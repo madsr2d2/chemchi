@@ -2524,6 +2524,36 @@ def test_an_angle_edit_reports_near_misses():
           and contact(rotate_bond(F, 0, 1, 90.0)) == (2.8723, 2, 3))
 
 
+def test_an_edit_reuses_the_bonds_it_starts_from():
+    print("\nan edit asks once for the bonds of the geometry it starts from (D12)")
+
+    from orcamon.core import edit
+    from orcamon.core.edit import set_value
+
+    F = [("C", 0.0, 0.0, 0.0), ("C", 1.5, 0.0, 0.0), ("H", -0.5, 1.0, 0.0),
+         ("O", 2.0, 1.0, 0.0), ("H", 2.0, 1.0, 1.0)]
+
+    calls = []
+    real_bonded_pairs = edit.bonded_pairs
+    saved_cache = edit._PAIRS
+
+    def counted(atoms):
+        calls.append(atoms)
+        return real_bonded_pairs(atoms)
+
+    edit.bonded_pairs = counted
+    edit._PAIRS = (None, [])
+    try:
+        set_value(F, (0, 1, 3), 90.0)
+        set_value(F, (0, 1, 3), 90.0)
+    finally:
+        edit.bonded_pairs = real_bonded_pairs
+        edit._PAIRS = saved_cache
+
+    check("two set_values on the same list search its bonds once, plus once per new geometry",
+          len(calls) == 3, f"{len(calls)} calls")
+
+
 def test_a_draft_is_a_new_job_beside_the_old():
     print("\na draft is a new job directory beside the source, and never in it")
     import tempfile
@@ -2746,6 +2776,7 @@ if __name__ == "__main__":
     test_edits_move_one_side_and_report_contacts()
     test_set_angle_turns_one_arm()
     test_an_angle_edit_reports_near_misses()
+    test_an_edit_reuses_the_bonds_it_starts_from()
     test_a_draft_is_a_new_job_beside_the_old()
     test_the_input_names_every_atom_it_uses()
     test_the_first_geometry_is_kept()

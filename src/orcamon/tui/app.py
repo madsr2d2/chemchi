@@ -592,6 +592,9 @@ class RotatableGeometryImage(Widget):
         # The previewed edit the pane draws instead of the job's geometry, or
         # None (D7); never written until `w`.
         self.draft: DraftEdit | None = None
+        # The (geometry, picks) the open `e` prompt was opened for (D12), so
+        # its answer previews that context without re-running `_edit_context`.
+        self._prompt_edit: tuple[list, tuple] | None = None
         self._job: Job | None = None
         self._point = None
         self._request_seq = 0
@@ -940,7 +943,7 @@ class RotatableGeometryImage(Widget):
                 "an angle or a dihedral", severity="error")
             return None
         base = geometry_shown(self._job, self._point)[0]
-        problem = geometry_edit.selection_problem(base, selection)
+        problem = self.app.selection_note(base, selection)
         if problem:
             self.notify(problem, severity="error")
             return None
@@ -973,17 +976,32 @@ class RotatableGeometryImage(Widget):
             start_text = f"{target:.1f}"
         label = (f"set {kind} {'-'.join(str(i) for i in selection)} "
                  f"(now {now_text}) to, in {unit}; enter previews it, escape cancels")
+        # D12: the answer previews the context the prompt was opened on,
+        # without re-running the refusal checks and the bond search.
+        self._prompt_edit = context
         self.app.push_screen(ValuePrompt(label, start_text), self._value_entered)
 
     def _value_entered(self, value: str | None) -> None:
-        if value is None:
+        pending, self._prompt_edit = self._prompt_edit, None
+        if value is None or pending is None:
             return
         try:
             target = float(value)
         except ValueError:
             self.notify(f"not a number: {value!r}", severity="error")
             return
-        self.preview(target)
+        base, selection = pending
+        # The prompt is answered later, so the scan or an agent's focus may
+        # have replaced the geometry or the picks it was opened on. That
+        # state, unlike the live draft, decides whether the answer still
+        # belongs to what the prompt said; the preview is built fresh from
+        # it (`preview`), never from the draft.
+        if (self._job is None or self.selection != selection
+                or geometry_shown(self._job, self._point)[0] is not base):
+            self.notify("the geometry or the picks changed while the prompt "
+                        "was open; press e again", severity="error")
+            return
+        self.preview(base, selection, target)
 
     def action_nudge_up(self) -> None:
         """`+`: open the previewed value by one step (D7)."""
@@ -1005,18 +1023,15 @@ class RotatableGeometryImage(Widget):
         target += sign * NUDGE_STEP[len(selection)]
         if kind == "dihedral":
             target = ((target + 180.0) % 360.0) - 180.0
-        self.preview(target)
+        self.preview(base, selection, target)
 
-    def preview(self, target: float) -> None:
+    def preview(self, base: list, selection, target: float) -> None:
         """Preview `target` on the pane without writing anything (D7).
 
-        The result is computed from the job's own atoms every time, never
-        from the previous preview, so "was" always names the job's value; a
-        refused edit changes nothing."""
-        context = self._edit_context()
-        if context is None:
-            return
-        base, selection = context
+        `base` and `selection` are the ones the caller already checked with
+        `_edit_context` (D12). The result is computed from the job's own
+        atoms every time, never from the previous preview, so "was" always
+        names the job's value; a refused edit changes nothing."""
         try:
             result = geometry_edit.set_value(base, selection, target)
         except geometry_edit.EditError as error:
@@ -1687,7 +1702,8 @@ class MonitorApp(App):
         # changed nothing must not rewrite the shared state file (D3).
         self._published: dict | None = None
         # The last `selection_problem` answer for a (geometry atoms, selection)
-        # pair, so a redraw does not recompute every bond (`_publish_view`).
+        # pair, so the pane's edits and a redraw do not recompute every bond
+        # (`selection_note`).
         self._note_cache: tuple | None = None
         # The agent's last `orcamon focus` (D1), published for the agent to
         # read back in the view file.
@@ -2225,6 +2241,22 @@ class MonitorApp(App):
         self._show_tail(tail, job)
         self._publish_view(job, point)
 
+    def selection_note(self, atoms, selection) -> str | None:
+        """The refusal `set_value` would give for `selection` on `atoms`, or
+        None when it is fine -- cached by the atom list and the picks (D12),
+        so the pane's `e`/`+`/`-` and a redraw do not each rerun the whole
+        edit, and a `+` press computes the bonds of the geometry it starts
+        from once.
+
+        The cache holds the atom LIST, not its id, because an id can be
+        reused by a superseded geometry."""
+        cached = self._note_cache
+        if cached is not None and cached[0] is atoms and cached[1] == selection:
+            return cached[2]
+        note = geometry_edit.selection_problem(atoms, selection)
+        self._note_cache = (atoms, selection, note)
+        return note
+
     def _publish_view(self, job: Job | None, point) -> None:
         """Write what the TUI is showing to the shared state file (D3), so an
         agent's `orcamon view` can read which job, which geometry and which
@@ -2285,13 +2317,7 @@ class MonitorApp(App):
                      *(str(i) for i in geometry.selection), "VALUE", *args,
                      "--draft", "DIR"])
                 selection = tuple(geometry.selection)
-                if (self._note_cache is not None and self._note_cache[0] is atoms
-                        and self._note_cache[1] == selection):
-                    note = self._note_cache[2]
-                else:
-                    note = geometry_edit.selection_problem(atoms, selection)
-                    self._note_cache = (atoms, selection, note)
-                doc["selection_note"] = note
+                doc["selection_note"] = self.selection_note(atoms, selection)
             if geometry.mode_index is not None:
                 mode = vibrations.find_mode(job.state, geometry.mode_index)
                 if mode is not None:
