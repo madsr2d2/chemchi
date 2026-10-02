@@ -11,7 +11,7 @@ Plan: `docs/plans/PLAN_ORCAMON_TUI_UX.md`. Branch `master` from `master` (`e121c
 | UX5 d goes, escape clears | DONE | bcd4ef6 | 1 | 293/382 pass, 0 failure(s); 3 new checks pass; README `d` line left for UX10 (backlog) |
 | UX6 pick what is drawn | DONE | b75c5aa | 1 | 298/384 pass, 0 failure(s); 5+2 new checks pass; `pilot.click` needed the content offset (reported); foreign user commit 6cd9ab1 (LANDSCAPE.md) sat under the task commit, not reviewed |
 | UX7 tree rows | DONE | 29af552 | 1 | 306/384 pass, 0 failure(s); 8 checks pass; stdlib-only imports confirmed |
-| UX8 the job tree | TODO | | | |
+| UX8 the job tree | DONE | 1a2a4f0, 12dc2c0 | 2 | 306/394 pass, 0 failure(s); round 1 REVISE (fold reset selected_label), fixed Option A + regression test accepted; test_orcamon +1 over plan (393→394) |
 | UX9 the ? key panel | TODO | | | |
 | UX10 README and skill | TODO | | | |
 | UX11 the person tries it | TODO | | | |
@@ -30,6 +30,7 @@ Statuses: TODO | DONE | BLOCKED
 | UX5 | 293 pass, 0 failure(s) | 382 pass, 0 failure(s) |
 | UX6 | 298 pass, 0 failure(s) | 384 pass, 0 failure(s) |
 | UX7 | 306 pass, 0 failure(s) | 384 pass, 0 failure(s) |
+| UX8 | 306 pass, 0 failure(s) | 394 pass, 0 failure(s) |
 
 ## Gates
 
@@ -45,6 +46,9 @@ Statuses: TODO | DONE | BLOCKED
 - 2026-10-02T23:09Z UX6 DONE in b75c5aa (1 round). Reviewer PASS; tests 298/384 pass, 0 failure(s). Environment: an unrelated user commit 6cd9ab1 (`LANDSCAPE.md` only, author madsr2d2, 23:04:39Z) landed on master under the task commit; the review was scoped to b75c5aa and the reviewer was told to ignore it.
 - 2026-10-02T23:09Z NOTE: a second writer (the user `madsr2d2`) committed to master during UX6, so this checkout was not exclusive. The loop continued with the foreign commit excluded from review; if it recurs, the run should stop.
 - 2026-10-02T23:14Z UX7 DONE in 29af552 (1 round). Reviewer PASS; tests 306/384 pass, 0 failure(s).
+- 2026-10-02T23:24Z UX8 round 1 REVISE: fold/discovery rebuild let a transient row-0 highlight reset `selected_label`. 
+- 2026-10-02T23:29Z UX8 DONE in 1a2a4f0 + 12dc2c0 (2 rounds). Reviewer PASS; tests 306/394 pass, 0 failure(s). Accepted deviation: one extra regression test (`test_a_fold_keeps_the_last_job_selected`) the reviewer requested, so test_orcamon is 394, one above the plan's 393. Later tasks' plan counts are therefore +1.
+- 2026-10-02T23:29Z NOTE for later tasks: actual base counts are test_monitor 306, test_orcamon 394. UX9/UX10 expected ends become 397/397 rather than the plan's 396/396.
 
 ## Backlog
 
@@ -54,3 +58,4 @@ Statuses: TODO | DONE | BLOCKED
 - UX5 reviewer: `README.md:157` still says "`d` shows distances" — to be updated in UX10.
 - UX6 reviewer: `_push` does not clear `_pick_map` when the atom list is empty, or when it returns early on a stale or covered frame; the `is`/view guard in `on_click` makes this harmless today.
 - UX7 reviewer: `folders()` and `ancestors()` re-build the trie on every call; consider caching if the job list grows large.
+- UX8 reviewer: update the plan's UX8 acceptance count from 393 to 394 (plan is immutable; recorded here instead). The TUI `JobTree` reaches into `self.app._rows`, a private attribute; works but couples the widget to the app. `test_the_tui_runs_headless` keeps an unused `table = app.query_one("#job_table")` local, which the task forbids changing.
