@@ -289,28 +289,28 @@ geometry pane along it.
 
 ## Changing a geometry
 
-`orcamon edit JOB --rotate-bond I J DEG -o new.xyz` writes a copy of the
-job's geometry with one side of the bond I-J turned, so every dihedral across
-it grows by DEG degrees; `--set-dihedral A B C D DEG` and
-`--set-distance I J ANGSTROM` set one value instead. `--set-angle A B C DEG`
-sets the angle at B: one arm turns about B, perpendicular to the plane of the
-three atoms, so every bond keeps its length. It is refused when B is not
-bonded to both A and C (the message names the bond angle of those three atoms
-when there is one), when both arms are in a ring, and when the atoms are in a
-line. `--draft DIR` in place of `-o FILE` writes a new job: `DIR/<stem>.inp` is
-the job's input with its geometry line pointing at `DIR/<stem>.xyz`, nothing
-else is copied (a file the input names beside the old one is reported), the new
-input is checked as `orcamon check` would, and the draft is shown in the
-person's TUI unless `--no-focus`. A check error exits 1 and keeps the files.
-The smaller side moves
-(`--move ATOM` picks the other), the output names how many atoms moved — QM
-and environment on a multilayer job — and the closest new contact, and an
-existing file is never overwritten. It refuses atoms that are not bonded, a
-bond in a ring, and an edit that makes a new bond; do not pass
-`--allow-new-bonds` unless the person asked for that contact. A bond here is
-under 1.7 Å between heavy atoms, 1.4 Å to a hydrogen and 1.0 Å between
-hydrogens, so a hydrogen bond, a long transition-state bond or an ion's
-contact is not one.
+`orcamon edit JOB --rotate-bond I J DEG -o new.xyz` writes a copy of the job's
+geometry with one side of the bond I-J turned, so every dihedral across it
+grows by DEG degrees; `--set-dihedral A B C D DEG` and
+`--set-distance I J ANGSTROM` set one value instead. The smaller side moves
+(`--move ATOM` picks the other), the output names how many atoms moved — QM and
+environment on a multilayer job — and the closest new contact, and an existing
+file is never overwritten. It refuses atoms that are not bonded, a bond in a
+ring, and an edit that makes a new bond; do not pass `--allow-new-bonds` unless
+the person asked for that contact. A bond here is under 1.7 Å between heavy
+atoms, 1.4 Å to a hydrogen and 1.0 Å between hydrogens, so a hydrogen bond, a
+long transition-state bond or an ion's contact is not one.
+
+`--set-angle A B C DEG` sets the angle at B: one arm turns about B,
+perpendicular to the plane of the three atoms, so every bond keeps its length.
+It is refused when B is not bonded to both A and C (the message names the bond
+angle of those three atoms when there is one), when both arms are in a ring,
+and when the atoms are in a line. `--draft DIR` in place of `-o FILE` writes a
+new job: `DIR/<stem>.inp` is the job's input with its geometry line pointing at
+`DIR/<stem>.xyz`, nothing else is copied (a file the input names beside the old
+one is reported), the new input is checked as `orcamon check` would, and the
+draft is shown in the person's TUI unless `--no-focus`. A check error exits 1
+and keeps the files.
 
 `orcamon check JOB` reads a job's input before it runs: the geometry (inline
 or the `*xyzfile`), the whole system's electron count against the
