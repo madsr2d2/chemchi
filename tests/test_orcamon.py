@@ -2916,6 +2916,197 @@ def test_liveness_names_the_job_not_only_the_directory():
               f"{done.returncode} {done.stdout[:200]} {done.stderr[:200]}")
 
 
+# --- the remote helper -------------------------------------------------------
+
+# A stand-in for ssh in orcamon's tests: it drops ssh's options and the host
+# and runs the command on this machine. Host `unreachable` fails the way ssh
+# does; host `noisy` prints a login banner on stdout first.
+_FAKE_SSH = '''#!/bin/sh
+# A stand-in for ssh in orcamon's tests: it drops ssh's options and the host
+# and runs the command on this machine. Host `unreachable` fails the way ssh
+# does; host `noisy` prints a login banner on stdout first.
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -o|-O) shift 2 ;;
+    -*) shift ;;
+    *) break ;;
+  esac
+done
+host="$1"; shift
+if [ "$host" = "unreachable" ]; then
+  echo "ssh: connect to host unreachable port 22: Connection refused" >&2
+  exit 255
+fi
+[ "$host" = "noisy" ] && echo "Welcome to the cluster"
+[ $# -eq 0 ] && exit 0
+exec /bin/sh -c "$*"
+'''
+
+
+def _fake_ssh(directory):
+    """Write the stand-in ssh above as `directory/ssh` (mode 755); returns it."""
+    from pathlib import Path
+
+    directory = Path(directory)
+    directory.mkdir(parents=True, exist_ok=True)
+    ssh = directory / "ssh"
+    ssh.write_text(_FAKE_SSH)
+    ssh.chmod(0o755)
+    return ssh
+
+
+def _run_helper(request, path_env=None):
+    """Run `core/remote_helper.py` the way `core/remote.py` will: its source
+    and the request through the BOOT line's stdin. Returns `(header, chunks)`,
+    each chunk a `(its header, the compressed bytes)` pair."""
+    import json
+    from pathlib import Path
+
+    from orcamon.core import remote_helper
+
+    source = Path(remote_helper.__file__).read_bytes()
+    stdin = f"{len(source)}\n".encode() + source + json.dumps(request).encode()
+    env = dict(os.environ)
+    if path_env is not None:
+        env["PATH"] = path_env
+    done = subprocess.run([sys.executable, "-c", remote_helper.BOOT],
+                          input=stdin, stdout=subprocess.PIPE,
+                          stderr=subprocess.PIPE, env=env)
+    line, _, rest = done.stdout.partition(b"\n")
+    header = json.loads(line.decode("utf-8"))
+    chunks = []
+    while rest:
+        line, _, body = rest.partition(b"\n")
+        meta = json.loads(line.decode("utf-8"))
+        chunks.append((meta, body[:meta["zlen"]]))
+        rest = body[meta["zlen"]:]
+    return header, chunks
+
+
+def test_the_remote_helper_answers_in_its_protocol():
+    print("\nthe remote helper: 3.6 source, listing, chunks, squeue, processes")
+    import ast
+    import time as _time
+    import zlib
+    from pathlib import Path
+
+    from orcamon.core import discovery, liveness, remote_helper, runner
+
+    source = Path(remote_helper.__file__).read_text()
+    newer = (":=", "capture_output", "text=True", "from __future__", "dataclasses",
+             "fromisoformat", "removeprefix", "removesuffix", "=}",
+             "import orcamon", "from orcamon", "from .")
+    try:
+        ast.parse(source, feature_version=(3, 6))
+        parses = True
+        why = ""
+    except SyntaxError as exc:
+        parses = False
+        why = str(exc)
+    found = [text for text in newer if text in source]
+    check("the source parses as Python 3.6 and uses nothing newer",
+          parses and not found, f"parses={parses} {why} found={found}")
+
+    names = ("orca", "orca_scf_mpi", "orcamon", "orca2", "xorca", "")
+    check("the helper shares discovery's generated-input rule and liveness's ORCA names",
+          remote_helper.GENERATED_INP_RE.pattern == discovery._GENERATED_INP_RE.pattern
+          and all(remote_helper.is_orca_process(n) == liveness.is_orca_process(n) for n in names),
+          f"pattern={remote_helper.GENERATED_INP_RE.pattern} "
+          f"names={[(n, remote_helper.is_orca_process(n), liveness.is_orca_process(n)) for n in names]}")
+
+    with tempfile.TemporaryDirectory(prefix="orcamon_helper_") as tmpdir:
+        tmp = Path(tmpdir)
+        tree = tmp / "tree"
+        dirs = _tree(tree)
+        (dirs["ts/final"] / "start.xyz").write_text("1\n\nO 0 0 0\n")
+        with open(dirs["opt_done"] / "big.xyz", "wb") as f:
+            f.truncate(remote_helper.MAX_SIDE_FILE_BYTES + 1)
+        expected = {
+            "B97-3c_XTB /pair/freq.inp", "B97-3c_XTB /pair/opt.inp", "B97-3c_XTB /pair/opt.out",
+            "broken/job.inp", "broken/job.out", "not_yet/job.inp",
+            "opt_done/job.inp", "opt_done/job.out",
+            "opt_maxiter/job.inp", "opt_maxiter/job.out",
+            "scan_done/job.inp", "scan_done/job.out",
+            "scan_profile/job.inp", "scan_profile/job.out",
+            "scan_running/job.inp", "scan_running/job.out",
+            "ts/final/job.inp", "ts/final/job.out", "ts/final/start.xyz",
+        }
+        header, chunks = _run_helper(
+            {"protocol": 1, "root": str(tree), "known": {}, "budget": 1 << 30})
+        check("the listing is every job file in the tree, and no side-file over the limit",
+              header["protocol"] == 1 and header["root"] == os.path.realpath(tree)
+              and set(header["files"]) == expected and len(expected) == 19,
+              f"{sorted(header['files'])}")
+
+        total = sum((tree / rel).stat().st_size for rel in expected)
+        whole = all(
+            zlib.decompress(blob) == (tree / meta["path"]).read_bytes()
+            and meta["offset"] == 0 and meta["replace"] is True
+            for meta, blob in chunks)
+        check("the whole tree is planned, complete, and sent as compressed whole files",
+              header["chunks"] == 19 == len(chunks) and header["complete"] is True
+              and whole and header["pending"] == total,
+              f"chunks={header['chunks']}/{len(chunks)} complete={header['complete']} "
+              f"pending={header['pending']} total={total} whole={whole}")
+
+        again, nothing = _run_helper(
+            {"protocol": 1, "root": str(tree), "known": header["files"], "budget": 1 << 30})
+        check("a second request knowing the listing sends nothing",
+              again["chunks"] == 0 and nothing == []
+              and again["complete"] is True and again["pending"] == 0,
+              f"{again['chunks']} {len(nothing)} {again['complete']} {again['pending']}")
+
+        fakebin = tmp / "fakebin"
+        fakebin.mkdir()
+        running, queued = tree / "scan_running", tree / "not_yet"
+        squeue = fakebin / "squeue"
+        squeue.write_text("#!/bin/sh\n"
+                          f"echo '123|RUNNING|{running}|2026-10-02T10:00:00'\n"
+                          f"echo '124|PENDING|{queued}|N/A'\n"
+                          "echo '125|RUNNING|/nonexistent/elsewhere|N/A'\n")
+        squeue.chmod(0o755)
+        started = _time.mktime(_time.strptime("2026-10-02T10:00:00", "%Y-%m-%dT%H:%M:%S"))
+        with_squeue, _ = _run_helper(
+            {"protocol": 1, "root": str(tree), "known": header["files"]},
+            path_env=f"{fakebin}{os.pathsep}{os.environ['PATH']}")
+        emptybin = tmp / "emptybin"
+        emptybin.mkdir()
+        without_squeue, _ = _run_helper(
+            {"protocol": 1, "root": str(tree), "known": header["files"]},
+            path_env=str(emptybin))
+        expected_squeue = {
+            "present": True, "ok": True, "error": None,
+            "entries": [
+                ["123", "RUNNING", os.path.realpath(running), started],
+                ["124", "PENDING", os.path.realpath(queued), None],
+                ["125", "RUNNING", "/nonexistent/elsewhere", None],
+            ]}
+        check("squeue is read when it is on PATH, and its absence is not an error",
+              with_squeue["squeue"] == expected_squeue
+              and without_squeue["squeue"] ==
+              {"present": False, "ok": False, "error": None, "entries": []},
+              f"with={with_squeue['squeue']} without={without_squeue['squeue']}")
+
+        draft = tmp / "draft"
+        draft.mkdir()
+        (draft / "job.inp").write_text("! B97-3c Opt\n* xyz 0 1\nO 0 0 0\n*\n")
+        fake = _fake_orca(tmp / "bin")
+        pids = []
+        try:
+            pid, code, tail = runner.start_orca(fake, draft, "job", 0.5)
+            pids.append(pid)
+            running_now, _ = _run_helper(
+                {"protocol": 1, "root": str(tree), "known": header["files"]})
+            entries = [entry for entry in running_now["processes"]
+                       if entry[0] == "orca" and entry[1] == os.path.realpath(draft)]
+            check("a fake ORCA on this machine is reported with its start and args",
+                  code is None and any(abs(entry[2] - _time.time()) < 30
+                                       and "job.inp" in entry[3] for entry in entries),
+                  f"code={code} tail={tail} processes={running_now['processes']}")
+        finally:
+            runner.stop_tree(pids, 1.0)
+
+
 # --- the shipped skill -------------------------------------------------------
 
 _SKILL_PLACEHOLDERS = {"JOB": "opt_done", "REGEX": "FINAL", "COND": "done"}
@@ -3108,6 +3299,7 @@ if __name__ == "__main__":
     test_slurm_names_what_the_login_node_cannot_see()
     test_squeue_lines_parse()
     test_liveness_names_the_job_not_only_the_directory()
+    test_the_remote_helper_answers_in_its_protocol()
     test_the_skill_names_every_command()
     test_the_skill_examples_run()
     test_the_skill_reference_matches_the_parser()
