@@ -20,7 +20,7 @@ from collections import deque
 from pathlib import Path
 
 from .. import __version__  # noqa: F401 -- `orcamon --version` reads it here
-from ..core import cache, edit, inputcheck, paths, runner, steer
+from ..core import cache, edit, inputcheck, paths, remote, runner, steer
 from ..core.discovery import JobRef, discover
 from ..core.geometry import View, _check_in_range, measure, measurement_text, parse_atom_list
 from ..core.job import Job
@@ -42,6 +42,11 @@ TAIL_CAP = 400
 TAIL_GREP_WINDOW = 2000
 ERRORS_SHOWN = 20
 ENERGIES_DEFAULT_LAST = 50
+
+# Commands that only mean something on the machine that holds the jobs (D9):
+# `check` measures THIS machine's CPUs and memory, and the others write or
+# signal a job there.
+REMOTE_REFUSED = frozenset({"edit", "check", "run", "stop"})
 
 
 class UsageError(Exception):
@@ -85,11 +90,86 @@ def _error(message: str) -> int:
 
 
 def _probe(args) -> LivenessProbe:
+    mirror = getattr(args, "mirror", None)
+    if mirror is not None:
+        return mirror.probe(args.liveness, args.quiet_after)
     return make_probe(args.liveness, quiet_after=args.quiet_after)
 
 
 def _root(args) -> Path:
     return Path(args.root).expanduser()
+
+
+def _first_job(args):
+    """The first JOB argument of a command, a string or the head of a list."""
+    job = getattr(args, "job", None)
+    if isinstance(job, list):
+        job = job[0] if job else None
+    return job if isinstance(job, str) else None
+
+
+def _mirror_job_args(args, mirror: remote.Mirror) -> None:
+    """Every JOB argument under the remote root as its mirror path (D6), so
+    the remote path a person typed and the mirror path `orcamon view` prints
+    both work."""
+    root = mirror.remote_root
+    if root is None:
+        return
+    prefix = root if root.endswith("/") else root + "/"
+
+    def local(arg: str) -> str:
+        if arg == root or arg.startswith(prefix):
+            found = mirror.local_path(arg)
+            if found is not None:
+                return str(found)
+        return arg
+
+    job = getattr(args, "job", None)
+    if isinstance(job, list):
+        args.job = [local(arg) for arg in job]
+    elif isinstance(job, str):
+        args.job = local(job)
+
+
+def attach_remote(args) -> int | None:
+    """Point a command at the mirror of a remote root, or refuse (D6, D7, D9).
+
+    `--root HOST:PATH` and a JOB argument inside a mirror both name a remote
+    root; anything else takes today's local path unchanged (D15). A read
+    command syncs first unless the mirror is fresh, then its JOB arguments are
+    rewritten to mirror paths, so the rest of the command does not know."""
+    command = getattr(args, "command", None)
+    if command is None or command in ("view", "skill", "connect"):
+        return None
+    spec = remote.parse_spec(getattr(args, "tui_root", None) or args.root)
+    if spec is not None:
+        mirror = remote.Mirror(spec)
+    else:
+        first = _first_job(args)
+        mirror = remote.Mirror.containing(first) if first is not None else None
+    if mirror is None:
+        return None
+    if command in REMOTE_REFUSED:
+        return _error(f"`orcamon {command}` works only on a local root for now: "
+                      f"{mirror.spec} is a mirror of another machine")
+    args.mirror = mirror
+    args.root = str(mirror.root)
+    if getattr(args, "tui_root", None):
+        args.tui_root = str(mirror.root)
+    if command == "tui":
+        return None  # the TUI opens the connection itself, where a prompt can be answered
+
+    def progress(done: int, total: int) -> None:
+        if total >= 16_000_000:
+            print(f"orcamon: mirroring {mirror.spec}: {done / 1e6:.0f} of {total / 1e6:.0f} MB",
+                  file=sys.stderr)
+
+    try:
+        mirror.sync(max_age=remote.FRESH_S, progress=progress)
+    except remote.RemoteError as exc:
+        return _error(str(exc))
+    _mirror_job_args(args, mirror)
+    return None
 
 
 def _load_ref(ref: JobRef, root: Path, probe: LivenessProbe, snapshot, args, now=None) -> Job:
@@ -921,6 +1001,27 @@ def cmd_stop(args, job: Job) -> int:
     return EXIT_OK
 
 
+# --- connect ----------------------------------------------------------------
+
+
+def cmd_connect(args) -> int:
+    """Open the shared ssh connection a remote root uses (D5), so a password
+    or a second factor is typed once in a terminal and later calls reuse it.
+    `--check` only says whether it is already open, and never opens one."""
+    host = args.host
+    if args.check:
+        if remote.connected(host):
+            print(f"connected to {host}")
+            return EXIT_OK
+        return _error(f"no open connection to {host}: run `orcamon connect {host}` in a terminal")
+    code = remote.connect(host, interactive=sys.stdin.isatty())
+    if code == 0:
+        print(f"connected to {host}: orcamon reuses this connection for "
+              f"{remote.CONTROL_PERSIST} after its last use")
+        return EXIT_OK
+    return _error(f"could not connect to {host} (ssh exit {code})")
+
+
 # --- view -------------------------------------------------------------------
 
 
@@ -944,7 +1045,11 @@ def cmd_view(args) -> int:
         _emit_json({**doc, "age_s": round(age, 1)})
         return EXIT_OK
     out = Out(args.max_lines)
-    out(f"TUI pid {doc['pid']} on {doc['host']}, watching {doc['root']}, "
+    where = doc["root"]
+    mirror = remote.Mirror.containing(doc["root"])
+    if mirror is not None:
+        where = f"{mirror.spec} (mirrored at {doc['root']})"
+    out(f"TUI pid {doc['pid']} on {doc['host']}, watching {where}, "
         f"last change {format_age(age)} ago")
     job = doc.get("job")
     if job is None:
@@ -1453,10 +1558,21 @@ def cmd_wait(args) -> int:
             cache.restore(job.state)
     first: dict[int, JobReport] = {}
     deadline = time.monotonic() + max(0.0, args.timeout)
+    mirror = getattr(args, "mirror", None)
+    sync_failed = False
 
     def poll() -> tuple[list[JobReport], list[int]]:
         # One liveness snapshot per poll; each Job is kept across polls, so a
-        # poll reads only the bytes appended since the last.
+        # poll reads only the bytes appended since the last. A remote root is
+        # synced on every poll, so a wait sees the append it is waiting for.
+        nonlocal sync_failed
+        if mirror is not None:
+            try:
+                mirror.sync()
+            except remote.RemoteError as exc:
+                if not sync_failed:
+                    print(f"orcamon: sync failed ({exc}); retrying", file=sys.stderr)
+                    sync_failed = True
         snapshot = probe.snapshot([job.state.path for job in jobs])
         now = time.time()
         reports = []

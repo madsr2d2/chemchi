@@ -169,6 +169,66 @@ without `crash_lines` and `criteria`. Changing the key set bumps
   round; it is off by default, because a steady 5 frames a second at up to
   35 KB each is noticeable over a slow ssh link.
 
+## Jobs on another machine
+
+**Which setup.** orcamon can watch jobs in three arrangements; the first is
+the default, and the only one where the agent keeps working while the laptop
+is closed:
+
+- **orcamon and the agent on the machine that holds the jobs, the person
+  attached over ssh.** A cluster login node, a homelab box or a workstation
+  that is always on; nothing changes for people who work this way.
+- **orcamon on another always-on machine, the jobs on a shared cluster.**
+  `orcamon --root HOST:PATH` there, so the cluster installs and runs nothing
+  extra.
+- **orcamon and the agent on the laptop.** The same `HOST:PATH`; the agent
+  works while the person does, and the jobs never depend on the laptop.
+
+The rest of this section is the second and third arrangement: every read
+command takes `--root HOST:PATH`, and `orcamon tui HOST:PATH` draws the TUI
+on a directory of another machine.
+
+**The mirror.** orcamon keeps a local copy under
+`$XDG_CACHE_HOME/orcamon/remote/<host>/<name>-<sha8>/` of only the files it
+reads: each job's `.inp` (ORCA's own generated inputs excepted), its `.out`
+where one exists, and its `.xyz` files up to 64 MiB; hidden directories are
+not entered. The whole remote root is mirrored whatever `--exclude` says, so
+two callers with different filters cannot delete each other's files. Each
+sync sends a small standard-library Python script over the person's own ssh;
+it lists the tree, returns the bytes appended since the last sync, asks the
+machine's `squeue` and process table what is running, and exits. The
+unchanged parser, TUI and commands then run on the mirror. Only a `.out`
+grows: it is sent from its mirrored length onwards, while a re-run or any
+other changed file is sent whole. Bytes travel zlib-compressed, at most
+64 MiB of file bytes per ssh call. A 21 GB tree of ORCA output mirrors as
+under 1 GB, and the first sync takes seconds to minutes; while it moves more
+than 16 MB orcamon prints `orcamon: mirroring HOST:PATH: done of total MB`
+to stderr. Later syncs send only what changed, so a quiet tree costs one
+small listing. Nothing is installed there and nothing stays running: one
+short script per sync.
+
+**Freshness.** A one-shot command syncs first unless the mirror synced
+completely less than ten seconds ago; `wait` syncs on every poll, and the TUI
+every 15 seconds and on `r`. Two syncs of one mirror never overlap. Mirror
+mtimes are the remote's own, moved by the measured clock offset, so
+`--liveness mtime` reads the same ages as on the remote machine; `auto` uses
+the remote's `squeue` where it has one and its process table otherwise.
+
+**Read-only for now.** `orcamon edit`, `orcamon check`, `orcamon run` and
+`orcamon stop` exit 2 on a remote root: changing or judging a job needs the
+machine that holds it, and that comes in later plans.
+
+**The connection.** ssh is the person's own (`ORCAMON_SSH` overrides the
+program), and one connection is shared for 30 minutes after its last use.
+`orcamon connect HOST` opens it in the foreground, where a password or a
+second factor can be typed; `orcamon connect HOST --check` only says whether
+it is already open. A command that finds no connection fails at once with the
+`orcamon connect HOST` line to run, instead of waiting at a prompt.
+`ORCAMON_REMOTE_PYTHON` names the interpreter on the remote machine (default
+`python3`; it must be Python 3.6 or newer, standard library only). The paths
+`orcamon view` prints for a remote TUI are mirror paths, and every command
+accepts them.
+
 ## Working beside an agent
 
 While the TUI runs it publishes what it shows — the job, the geometry, the
@@ -325,6 +385,8 @@ usage: orcamon [-h] [--version] [--root DIR] [--liveness {auto,process,slurm,mti
 
     orcamon [ROOT]                 the TUI (needs the `tui` extra)
     orcamon tui [ROOT]             the same
+    orcamon HOST:PATH              the TUI on a directory of another machine,
+                                   mirrored over ssh (--root takes it too)
     orcamon <command> [args]       one bounded answer about a job, for agents,
                                    scripts and people in a shell
 
@@ -350,6 +412,8 @@ positional arguments:
     connectivity        the bonds a run formed and broke
     run                 start ORCA on a job on this machine, after checking it
     stop                stop a job's ORCA run on this machine: its whole process tree
+    connect             open the ssh connection a remote root uses, typing a password or
+                        second factor if asked
     view                what the person's orcamon TUI shows: job, geometry, picked atoms
     focus               show a job in the person's orcamon TUI: a geometry, picked
                         atoms, a mode
@@ -392,7 +456,8 @@ the terminal UI: every job under ROOT, live
 example: orcamon tui runs/
 
 positional arguments:
-  ROOT                  directory to watch (default: --root)
+  ROOT                  directory to watch, or HOST:PATH on another machine (default:
+                        --root)
 
 options:
   -h, --help            show this help message and exit
@@ -761,6 +826,32 @@ options:
                         state cache
   --grace S             seconds between SIGTERM and SIGKILL (default: 10.0)
   --json                print one JSON document instead of text
+```
+
+### `orcamon connect`
+
+```
+usage: orcamon connect [-h] [--root DIR] [--liveness {auto,process,slurm,mtime}]
+                       [--quiet-after S] [--no-cache] [--check]
+                       HOST
+
+open the ssh connection a remote root uses, typing a password or second factor if asked
+
+example: orcamon connect cluster
+
+positional arguments:
+  HOST
+
+options:
+  -h, --help            show this help message and exit
+  --root DIR            where jobs are looked for (default: $ORCAMON_ROOT or .)
+  --liveness {auto,process,slurm,mtime}
+                        how a job is known to be running (default: auto)
+  --quiet-after S       seconds without output before a job of unknown liveness is
+                        called quiet (default: 1800)
+  --no-cache            parse every output from scratch; neither read nor write the
+                        state cache
+  --check               only say whether the connection is open
 ```
 
 ### `orcamon view`
