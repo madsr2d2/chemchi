@@ -5,7 +5,7 @@ Plan: `docs/plans/PLAN_ORCAMON_TUI_UX.md`. Branch `master` from `master` (`e121c
 | Task | Status | Commits | Rounds | Note |
 |---|---|---|---|---|
 | UX1 README/skill paragraph placement | DONE | 13ec2ed | 1 | 290/374 pass, 0 failure(s); reviewer accepted wrap width unstated (README 79, SKILL 78 cols) |
-| UX2 angle near misses | TODO | | | |
+| UX2 angle near misses | DONE | fc06d00 | 1 | 292/374 pass, 0 failure(s); all hand-derived values held, no deviation |
 | UX3 bond cache for nudges | TODO | | | |
 | UX4 pop-ups hide the picture | TODO | | | |
 | UX5 d goes, escape clears | TODO | | | |
@@ -24,6 +24,7 @@ Statuses: TODO | DONE | BLOCKED
 |---|---|---|
 | baseline | 290 pass, 0 failure(s) | 374 pass, 0 failure(s) |
 | UX1 | 290 pass, 0 failure(s) | 374 pass, 0 failure(s) |
+| UX2 | 292 pass, 0 failure(s) | 374 pass, 0 failure(s) |
 
 ## Gates
 
@@ -32,5 +33,6 @@ Statuses: TODO | DONE | BLOCKED
 ## Log
 
 - 2026-10-02T22:38Z UX1 DONE in 13ec2ed (1 round). Reviewer PASS; tests 290/374 pass, 0 failure(s).
+- 2026-10-02T22:42Z UX2 DONE in fc06d00 (1 round). Reviewer PASS; tests 292/374 pass, 0 failure(s).
 
 ## Backlog
