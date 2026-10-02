@@ -1541,6 +1541,147 @@ def test_the_tui_selects_atoms_by_number():
         asyncio.run(drive(root))
 
 
+def test_the_tui_previews_an_edit():
+    print("\nthe TUI previews an edit with e, + and -, and escape drops it")
+    import asyncio
+    import tempfile
+    import time as _time
+    from pathlib import Path
+
+    from orcamon.core import steer
+    from orcamon.core.geometry import measure
+    from orcamon.core.report import geometry_shown
+    from orcamon.tui.app import MonitorApp, ValuePrompt
+
+    note = ("the angle 0-1-2 is not a bond angle: 1 is not bonded to 2 (1.52 Å); "
+            "the bond angle of these atoms is 1-0-2, now 104.5°")
+    mirror_refusal = ("this TUI mirrors h:/x: drafts are written on the machine "
+                      "that holds the jobs")
+
+    async def drive(root):
+        app = MonitorApp(root, liveness="mtime", graphics="text", notify_mode="off")
+        async with app.run_test(size=(180, 50)) as pilot:
+            geometry = app.query_one("#geometry")
+            deadline = _time.monotonic() + 5
+            while not (app.jobs and all(j.parsed for j in app.jobs)
+                       and geometry._job is not None
+                       and geometry._job.label == "water") and _time.monotonic() < deadline:
+                await pilot.pause(0.05)
+
+            seen = []
+            real = app.notify
+            app.notify = lambda message, **kw: (seen.append(str(message)), real(message, **kw))[1]
+            title = lambda: geometry.border_title
+            doc = lambda: steer.read_json(steer.view_path())
+
+            async def pick(numbers):
+                geometry.focus()
+                await pilot.press("s")
+                for _ in range(5):
+                    await pilot.press("backspace")
+                await pilot.press(*numbers)
+                await pilot.press("enter")
+                await pilot.pause(0.2)
+
+            await pick("1 0 2")
+            await pilot.press("e")
+            for _ in range(5):
+                await pilot.press("backspace")
+            await pilot.press(*"110")
+            await pilot.press("enter")
+            await pilot.pause(0.2)
+            previewed = geometry._atoms_for(geometry._job, geometry._point)
+            check("e types a value and the pane measures and draws the preview",
+                  geometry.draft is not None
+                  and "DRAFT set angle 1-0-2 to 110.0° (was 104.5°)" in title()
+                  and "angle 1-0-2: 110.0°" in title()
+                  and round(measure(previewed, [1, 0, 2])[1], 4) == 110.0,
+                  f"{geometry.draft} {title()!r}")
+
+            check("the preview leaves the job's own geometry and files alone",
+                  round(measure(geometry_shown(geometry._job, geometry._point)[0],
+                                [1, 0, 2])[1], 4) == 104.4703
+                  and sorted(os.listdir(root / "water")) == ["job.inp", "job.out"],
+                  f"{geometry_shown(geometry._job, geometry._point)[0]}")
+
+            await pilot.press("plus")
+            await pilot.pause(0.2)
+            stepped_up = "to 111.0° (was 104.5°)" in title()
+            await pilot.press("minus")
+            await pilot.press("minus")
+            await pilot.pause(0.2)
+            check("plus then minus walk the previewed angle up and back down",
+                  stepped_up and "to 109.0° (was 104.5°)" in title(),
+                  f"{stepped_up} {title()!r}")
+
+            check("the published view names the action of the preview",
+                  (doc() or {}).get("draft")
+                  == {"action": "set angle 1-0-2 to 109.0° (was 104.5°)"},
+                  f"{doc()}")
+
+            await pilot.press("escape")
+            await pilot.pause(0.2)
+            check("escape drops the preview and the pane measures the job again",
+                  geometry.draft is None and "DRAFT" not in title()
+                  and "angle 1-0-2: 104.5°" in title()
+                  and (doc() or {}).get("draft") is None,
+                  f"{geometry.draft} {title()!r} {doc()}")
+
+            await pick("0 1 2")
+            await pilot.press("e")
+            await pilot.pause(0.2)
+            check("a pick that is not a bond angle is refused without a prompt",
+                  geometry.draft is None and note in seen
+                  and not isinstance(app.screen, ValuePrompt),
+                  f"{geometry.draft} {seen!r} {app.screen!r}")
+
+            await pick("0 1")
+            await pilot.press("plus")
+            await pilot.pause(0.2)
+            previewed = geometry._atoms_for(geometry._job, geometry._point)
+            rounded = (previewed[1][0], round(previewed[1][1], 2),
+                       round(previewed[1][2], 2), round(previewed[1][3], 2))
+            check("plus on a distance previews the step and moves the far atom",
+                  "DRAFT set distance 0-1 to 1.010 Å (was 0.960 Å)" in title()
+                  and rounded == ("H", 1.21, 0.0, 0.0),
+                  f"{title()!r} {previewed[1]}")
+
+            chart = app.query_one("#chart")
+            chart.focus()
+            await pilot.press("left")
+            await pilot.pause(0.2)
+            check("scrubbing the chart drops a preview it was not made on",
+                  geometry.draft is None
+                  and any(str(message).startswith(
+                      "draft discarded: the pane no longer shows the geometry it was made on")
+                      for message in seen),
+                  f"{geometry.draft} {seen!r}")
+
+            app.drafts_refused = lambda: mirror_refusal
+            await pick("1 0 2")
+            await pilot.press("e")
+            await pilot.pause(0.2)
+            check("a mirroring TUI refuses an edit and names the machine",
+                  geometry.draft is None and mirror_refusal in seen
+                  and not isinstance(app.screen, ValuePrompt),
+                  f"{geometry.draft} {seen!r} {app.screen!r}")
+            del app.drafts_refused
+
+    saved = os.environ.get("XDG_STATE_HOME")
+    with tempfile.TemporaryDirectory() as tmp:
+        os.environ["XDG_STATE_HOME"] = tmp
+        try:
+            root = Path(tmp) / "tree"
+            root.mkdir()
+            _water_job(root, "water")
+            asyncio.run(drive(root))
+        finally:
+            if saved is None:
+                os.environ.pop("XDG_STATE_HOME", None)
+            else:
+                os.environ["XDG_STATE_HOME"] = saved
+
+
 def test_the_tui_tells_the_agent_what_it_shows():
     print("\nthe TUI publishes what it shows, and orcamon view reads it")
     import asyncio
@@ -4074,6 +4215,7 @@ if __name__ == "__main__":
     test_the_tui_scrubs_a_path()
     test_the_tui_cycles_real_modes()
     test_the_tui_selects_atoms_by_number()
+    test_the_tui_previews_an_edit()
     test_the_tui_tells_the_agent_what_it_shows()
     test_view_names_the_geometry_its_numbers_belong_to()
     test_view_hands_over_an_edit()
