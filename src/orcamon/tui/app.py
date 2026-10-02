@@ -5,6 +5,7 @@ import os
 import shlex
 import threading
 import time
+from dataclasses import dataclass
 from itertools import islice
 from pathlib import Path
 
@@ -78,6 +79,9 @@ NEG_EIG_COL_WIDTH = 9
 WALL_TIME_COL_WIDTH = 10
 
 ROTATE_STEP_DEG = 5.0
+
+# D7: what `+`/`-` step the previewed value by, per selection size.
+NUDGE_STEP = {2: 0.05, 3: 1.0, 4: 5.0}
 
 # Window over which repeated input is folded into one action. Long enough to
 # swallow a held key's repeat rate, short enough that a single press still
@@ -422,6 +426,10 @@ GEOMETRY_BINDINGS = [
     ("ctrl+right", "pan_right", "Pan +"),
     ("ctrl+up", "pan_up", "Pan up"),
     ("ctrl+down", "pan_down", "Pan down"),
+    ("e", "edit_value", "Set value"),
+    ("plus", "nudge_up", "Nudge +"),
+    ("minus", "nudge_down", "Nudge -"),
+    ("escape", "discard_draft", "Discard"),
 ]
 ZOOM_STEP = 1.2
 ZOOM_MIN = 0.2
@@ -429,6 +437,24 @@ ZOOM_MAX = 5.0
 PAN_STEP = 0.6  # angstrom, per keypress -- about half a bond length
 ROCK_AMPLITUDE_DEG = 15.0
 ROCK_PERIOD_S = 6.0
+
+
+@dataclass
+class DraftEdit:
+    """One previewed edit of the pane's own geometry (D7).
+
+    `base` is the atom list the result was computed from, held by identity so
+    the preview is dropped the moment the pane stops showing it. `w` is what
+    writes `result.atoms`; nothing is written before then.
+    """
+
+    job: Job
+    base: list
+    picked: tuple
+    target: float
+    result: geometry_edit.EditResult
+    action: str
+    where: str
 
 
 class AtomPrompt(ModalScreen):
@@ -457,6 +483,39 @@ class AtomPrompt(ModalScreen):
                 "3 an angle, 4 a dihedral; empty clears"
             )
             yield Input(value=self._value, id="atoms")
+
+    def on_input_submitted(self, event: Input.Submitted) -> None:
+        self.dismiss(event.value)
+
+    def key_escape(self) -> None:
+        self.dismiss(None)
+
+
+class ValuePrompt(ModalScreen):
+    """`e` and `w`: one value typed into a box, dismissed with the text on
+    enter and None on escape (D7)."""
+
+    DEFAULT_CSS = """
+    ValuePrompt {
+        align: center middle;
+    }
+    ValuePrompt > Vertical {
+        width: 80%;
+        height: auto;
+        border: round $accent;
+        padding: 1 2;
+    }
+    """
+
+    def __init__(self, label: str, value: str) -> None:
+        super().__init__()
+        self._label = label
+        self._value = value
+
+    def compose(self) -> ComposeResult:
+        with Vertical():
+            yield Static(self._label)
+            yield Input(value=self._value, id="value")
 
     def on_input_submitted(self, event: Input.Submitted) -> None:
         self.dismiss(event.value)
@@ -528,6 +587,9 @@ class RotatableGeometryImage(Widget):
         # while the job stays the same -- a scrub re-measures them on the new
         # geometry -- and cleared when the pane changes job.
         self.selection: tuple = ()
+        # The previewed edit the pane draws instead of the job's geometry, or
+        # None (D7); never written until `w`.
+        self.draft: DraftEdit | None = None
         self._job: Job | None = None
         self._point = None
         self._request_seq = 0
@@ -579,8 +641,14 @@ class RotatableGeometryImage(Widget):
     def _is_stale(self, seq: int) -> bool:
         return seq != self._request_seq
 
-    @staticmethod
-    def _atoms_for(job: Job | None, point) -> list:
+    def _atoms_for(self, job: Job | None, point) -> list:
+        """The atoms the pane draws: the preview's own while a draft made on
+        exactly this geometry is live (D7), the job's otherwise. Free of side
+        effects -- worker threads call it, so `self.draft` is read once."""
+        draft = self.draft
+        if (draft is not None and draft.job is job
+                and draft.base is geometry_shown(job, point)[0]):
+            return draft.result.atoms
         return geometry_shown(job, point)[0]
 
     def action_rotate_left(self) -> None:
@@ -750,7 +818,8 @@ class RotatableGeometryImage(Widget):
         structures to try when the pane's own geometry does not hold it, and
         the title label naming its place in the cycle. Shared by the `i`/`I`
         cycle and `show_mode`, so a mode the agent names is labelled exactly
-        as one reached by hand."""
+        as one reached by hand. A mode animation replaces the preview (D9)."""
+        self.draft = None
         indices = [mode.index for mode in modes]
         self.mode_index = indices[position]
         self._start_modes()
@@ -848,10 +917,143 @@ class RotatableGeometryImage(Widget):
 
     def set_selection(self, atoms) -> None:
         """Show `atoms` as picked: ringed and labelled, and measured in the
-        pane title (D5, D7)."""
+        pane title (D5, D7). A preview was made for other atoms, so it goes."""
         self.selection = tuple(atoms)
+        if self.draft is not None and self.draft.picked != self.selection:
+            self.draft = None
         self._input.request()
         self.app.update_detail()
+
+    def _edit_context(self) -> tuple[list, tuple] | None:
+        """The geometry and picked atoms `e`/`+`/`-` act on, or None after
+        saying why the pane refuses (D7, D11)."""
+        reason = self.app.drafts_refused()
+        if reason:
+            self.notify(reason, severity="error")
+            return None
+        selection = self.selection
+        if self._job is None or len(selection) not in (2, 3, 4):
+            self.notify(
+                "pick 2, 3 or 4 atoms first (s, or click them): a distance, "
+                "an angle or a dihedral", severity="error")
+            return None
+        base = geometry_shown(self._job, self._point)[0]
+        problem = geometry_edit.selection_problem(base, selection)
+        if problem:
+            self.notify(problem, severity="error")
+            return None
+        return base, selection
+
+    def _draft_target(self, selection) -> float | None:
+        """The target of the preview for `selection`, when one is live."""
+        if self.draft is not None and self.draft.picked == tuple(selection):
+            return self.draft.target
+        return None
+
+    def action_edit_value(self) -> None:
+        """`e`: type the value the picked distance, angle or dihedral should
+        have; enter previews it (D7)."""
+        context = self._edit_context()
+        if context is None:
+            return
+        base, selection = context
+        kind, now = measure(base, selection)
+        target = self._draft_target(selection)
+        if target is None:
+            target = now
+        if kind == "distance":
+            unit = "Å"
+            now_text = f"{now:.3f} Å"
+            start_text = f"{target:.3f}"
+        else:
+            unit = "degrees"
+            now_text = f"{now:.1f}°"
+            start_text = f"{target:.1f}"
+        label = (f"set {kind} {'-'.join(str(i) for i in selection)} "
+                 f"(now {now_text}) to, in {unit}; enter previews it, escape cancels")
+        self.app.push_screen(ValuePrompt(label, start_text), self._value_entered)
+
+    def _value_entered(self, value: str | None) -> None:
+        if value is None:
+            return
+        try:
+            target = float(value)
+        except ValueError:
+            self.notify(f"not a number: {value!r}", severity="error")
+            return
+        self.preview(target)
+
+    def action_nudge_up(self) -> None:
+        """`+`: open the previewed value by one step (D7)."""
+        self._nudge(1.0)
+
+    def action_nudge_down(self) -> None:
+        """`-`: close the previewed value by one step (D7)."""
+        self._nudge(-1.0)
+
+    def _nudge(self, sign: float) -> None:
+        context = self._edit_context()
+        if context is None:
+            return
+        base, selection = context
+        kind, now = measure(base, selection)
+        target = self._draft_target(selection)
+        if target is None:
+            target = now
+        target += sign * NUDGE_STEP[len(selection)]
+        if kind == "dihedral":
+            target = ((target + 180.0) % 360.0) - 180.0
+        self.preview(target)
+
+    def preview(self, target: float) -> None:
+        """Preview `target` on the pane without writing anything (D7).
+
+        The result is computed from the job's own atoms every time, never
+        from the previous preview, so "was" always names the job's value; a
+        refused edit changes nothing."""
+        context = self._edit_context()
+        if context is None:
+            return
+        base, selection = context
+        try:
+            result = geometry_edit.set_value(base, selection, target)
+        except geometry_edit.EditError as error:
+            self.notify(str(error), severity="error")
+            return
+        # The preview is what the pane draws now, so a running mode's
+        # animation would draw over it (D9).
+        self._stop_modes()
+        self._mode_alternates = []
+        _, shown = geometry_shown(self._job, self._point)
+        self.draft = DraftEdit(
+            job=self._job, base=base, picked=tuple(selection), target=target,
+            result=result, action=geometry_edit.set_text(selection, result),
+            where=describe_point(shown) or "latest")
+        if result.new_bonds:
+            bonds = ", ".join(f"{a}-{b} {d:.3f} Å" for a, b, d in result.new_bonds)
+            self.notify(f"the edit makes {len(result.new_bonds)} new bond(s): "
+                        f"{bonds}; w still writes it", severity="warning")
+        self._input.request()
+        self.app.update_detail()
+
+    def action_discard_draft(self) -> None:
+        """`escape`: drop the preview, writing nothing."""
+        if self.draft is None:
+            return
+        self.draft = None
+        self.notify("draft discarded")
+        self._input.request()
+        self.app.update_detail()
+
+    def drop_stale_draft(self, job: Job | None, point) -> bool:
+        """Drop the preview when the pane no longer shows the geometry it was
+        made on (D9); True when one was dropped, so the caller can say so."""
+        draft = self.draft
+        if draft is None or (draft.job is job
+                             and draft.base is geometry_shown(job, point)[0]):
+            return False
+        self.draft = None
+        return True
 
     def _pick_frame(self, width, height):
         """The pixel frame a click is picked in: the text pane draws braille
@@ -1549,6 +1751,14 @@ class MonitorApp(App):
         else:
             geometry.clear_mode()
 
+    def drafts_refused(self) -> str | None:
+        """Why this pane refuses to preview or write an edit, or None (D11):
+        a mirror cannot write on the machine that holds the jobs."""
+        if self.mirror is not None:
+            return (f"this TUI mirrors {self.mirror.spec}: drafts are written "
+                    "on the machine that holds the jobs")
+        return None
+
     def _select_label(self, label: str) -> None:
         """Show `label`'s job, moving the table cursor to its row: the agent
         names the job, and its row can have moved since the agent read the
@@ -1921,6 +2131,9 @@ class MonitorApp(App):
 
         chart.show_job(job)
         point = chart.selected_point()
+        if geometry.drop_stale_draft(job, point):
+            self.notify("draft discarded: the pane no longer shows the geometry "
+                        "it was made on", severity="warning")
         geometry.show_job(job, point)
         self._title_geometry(geometry, job, point)
 
@@ -1966,6 +2179,8 @@ class MonitorApp(App):
             "draft": None,
             "focus": self._last_focus,
         }
+        if geometry.draft is not None:
+            doc["draft"] = {"action": geometry.draft.action}
         if job is not None:
             atoms, shown = geometry_shown(job, point)
             following = chart.following
@@ -2029,8 +2244,10 @@ class MonitorApp(App):
     def _title_geometry(self, geometry, job: Job | None, point) -> None:
         """Say WHICH geometry the pane is drawing -- and, when the requested
         one had no coordinates printed, that it is drawing another -- and what
-        the atoms the person picked measure on it."""
-        atoms, shown = geometry_shown(job, point)
+        the atoms the person picked measure on it, plus the preview's action
+        while one is live (D7)."""
+        _, shown = geometry_shown(job, point)
+        atoms = geometry._atoms_for(job, point)
         title = self._geometry_title()
         where = describe_point(shown)
         if point is not None and shown is not point:
@@ -2041,6 +2258,13 @@ class MonitorApp(App):
         picked = describe_measurement(atoms, geometry.selection)
         if picked:
             title += f" · {picked}"
+        draft = geometry.draft
+        if draft is not None:
+            title += f" · DRAFT {draft.action}"
+            new = len(draft.result.new_bonds)
+            if new:
+                title += f" · {new} NEW BOND{'S' if new != 1 else ''}"
+            title += " · +/- nudge, w write, esc discard"
         if geometry.border_title != title:
             geometry.border_title = title
 
