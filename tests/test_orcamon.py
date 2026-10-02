@@ -1259,7 +1259,7 @@ def test_the_tui_runs_headless():
             # mode, off again, and nothing at all on a job with no Hessian.
             table = app.query_one("#job_table")
             mode_job = next(j for j in app.jobs if j.label == "mode_ts")
-            table.move_cursor(row=app.jobs.index(mode_job))
+            app._select_label(mode_job.label)
             deadline = _time.monotonic() + 2
             while geometry._job is not mode_job and _time.monotonic() < deadline:
                 await pilot.pause(0.05)
@@ -1274,7 +1274,7 @@ def test_the_tui_runs_headless():
                   geometry.mode_index is None and "cm-1" not in geometry.border_title,
                   f"{geometry.mode_index} {geometry.border_title!r}")
             no_freq = next(j for j in app.jobs if j.label == "opt_maxiter")
-            table.move_cursor(row=app.jobs.index(no_freq))
+            app._select_label(no_freq.label)
             deadline = _time.monotonic() + 2
             while geometry._job is not no_freq and _time.monotonic() < deadline:
                 await pilot.pause(0.05)
@@ -1539,6 +1539,129 @@ def test_the_tui_selects_atoms_by_number():
         _water_job(root, "water")
         _water_job(root, "water2")
         asyncio.run(drive(root))
+
+
+def test_the_job_tree_folds():
+    print("\nthe job list is a tree that folds and its folders count what needs a look "
+          "(D2, D7, D8, D9)")
+    import asyncio
+    import tempfile
+    import time as _time
+    from pathlib import Path
+
+    from orcamon.tui.app import MonitorApp
+
+    async def drive(root):
+        app = MonitorApp(root, liveness="mtime", graphics="text", notify_mode="off")
+        async with app.run_test(size=(180, 50)) as pilot:
+            table = app.query_one("#job_table")
+            table.focus()
+            deadline = _time.monotonic() + 5
+            while (not (app.jobs and all(j.parsed for j in app.jobs))
+                   and _time.monotonic() < deadline):
+                await pilot.pause(0.05)
+            # D2's folds are decided at the first scan after which every job
+            # is parsed; this pause lets that apply reach the table.
+            await pilot.pause(0.3)
+
+            keys = lambda: [row.key.value for row in table.ordered_rows]
+            cursor_key = lambda: keys()[table.cursor_coordinate.row]
+
+            check("the failed job's folder starts open and counts it (D2, D9)",
+                  keys() == ["dir:a", "a/bad", "a/ok", "dir:b/c", "top"]
+                  and str(table.get_cell("dir:a", "job")) == "▾ a/"
+                  and table.get_cell("dir:a", "status").plain == "1 failed"
+                  and table.get_cell("dir:b/c", "status").plain == "",
+                  f"{keys()} {table.get_cell('dir:a', 'status')!r} "
+                  f"{table.get_cell('dir:b/c', 'status')!r}")
+
+            table.move_cursor(row=3)
+            await pilot.press("l")
+            await pilot.pause(0.2)
+            rows = keys()
+            check("l opens the closed folder under the cursor (D8)",
+                  "dir:b/c" in rows and "b/c/deep" in rows
+                  and rows[rows.index("dir:b/c") + 1] == "b/c/deep"
+                  and str(table.get_cell("dir:b/c", "job")) == "▾ b/c/",
+                  f"{rows} {table.get_cell('dir:b/c', 'job')!r}")
+
+            await pilot.press("l")
+            await pilot.pause(0.2)
+            check("l again steps into the open folder's first row (D8)",
+                  cursor_key() == "b/c/deep" and app.selected_label == "b/c/deep",
+                  f"{cursor_key()} {app.selected_label!r}")
+
+            await pilot.press("h")
+            await pilot.pause(0.2)
+            check("h steps out to the parent folder and the panes stay on the job (D8)",
+                  cursor_key() == "dir:b/c" and app.selected_label == "b/c/deep",
+                  f"{cursor_key()} {app.selected_label!r}")
+
+            await pilot.press("h")
+            await pilot.pause(0.2)
+            check("h on the open folder closes it (D8)",
+                  keys() == ["dir:a", "a/bad", "a/ok", "dir:b/c", "top"], f"{keys()}")
+
+            for _ in range(3):
+                await pilot.press("k")
+            await pilot.pause(0.2)
+            await pilot.press("enter")
+            await pilot.pause(0.2)
+            check("enter folds the folder under the cursor (D8)",
+                  keys() == ["dir:a", "dir:b/c", "top"], f"{keys()}")
+
+            await pilot.press("E")
+            await pilot.pause(0.2)
+            opened = keys()
+            await pilot.press("W")
+            await pilot.pause(0.2)
+            check("E opens every folder and W closes every folder (D8)",
+                  opened == ["dir:a", "a/bad", "a/ok", "dir:b/c", "b/c/deep", "top"]
+                  and keys() == ["dir:a", "dir:b/c", "top"], f"{opened} {keys()}")
+
+            app._select_label("a/ok")
+            await pilot.pause(0.2)
+            check("a focus on a hidden job opens its folders and lands on its row (D8)",
+                  "a/ok" in keys() and cursor_key() == "a/ok",
+                  f"{keys()} {cursor_key()}")
+
+            await pilot.press("W")
+            await pilot.pause(0.2)
+            _water_job(root, "b/c/later")
+            await pilot.press("r")
+            deadline = _time.monotonic() + 5
+            while (not any(j.label == "b/c/later" for j in app.jobs)
+                   and _time.monotonic() < deadline):
+                await pilot.pause(0.1)
+            closed = keys()
+            await pilot.press("E")
+            await pilot.pause(0.2)
+            rows = keys()
+            check("a job discovered later joins its folder in discovery order (D7)",
+                  any(j.label == "b/c/later" for j in app.jobs)
+                  and closed == ["dir:a", "dir:b/c", "top"]
+                  and "b/c/deep" in rows and "b/c/later" in rows
+                  and rows[rows.index("b/c/deep") + 1] == "b/c/later", f"{closed} {rows}")
+
+    saved = os.environ.get("XDG_STATE_HOME")
+    with tempfile.TemporaryDirectory() as tmp:
+        os.environ["XDG_STATE_HOME"] = tmp
+        try:
+            root = Path(tmp) / "tree"
+            root.mkdir()
+            _water_job(root, "top")
+            _water_job(root, "b/c/deep")
+            _water_job(root, "a/ok")
+            bad = root / "a" / "bad"
+            bad.mkdir(parents=True)
+            (bad / "job.inp").write_text(_OPT_FREQ)
+            (bad / "job.out").write_text(_ERROR_OUT)
+            asyncio.run(drive(root))
+        finally:
+            if saved is None:
+                os.environ.pop("XDG_STATE_HOME", None)
+            else:
+                os.environ["XDG_STATE_HOME"] = saved
 
 
 def test_the_tui_previews_an_edit():
@@ -4646,6 +4769,7 @@ if __name__ == "__main__":
     test_the_tui_scrubs_a_path()
     test_the_tui_cycles_real_modes()
     test_the_tui_selects_atoms_by_number()
+    test_the_job_tree_folds()
     test_the_tui_previews_an_edit()
     test_a_nudge_computes_the_bonds_once()
     test_the_tui_writes_a_draft_job()
