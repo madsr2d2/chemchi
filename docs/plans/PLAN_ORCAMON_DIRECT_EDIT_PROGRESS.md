@@ -32,6 +32,17 @@ Statuses: TODO | DONE | BLOCKED
 
 ## Gates
 
+### DE9 — the person tries the editor
+
+Asked 2026-10-02. The user's answer, verbatim: "all defaults".
+
+- Nudge steps (0.05 Å, 1°, 5° for a dihedral): yes (default).
+- Default draft directory name (`<job>_edit1`, `_edit2`, …): yes (default).
+- TUI keeps writing an edit that makes a new bond (D8): yes (default).
+- Anything else to change: nothing (default).
+
+No non-default answers; nothing added to the Backlog.
+
 ## Deviations (plan said → evidence → what was done)
 
 - DE8: plan said the skill's `--set-angle` refusal sentence starts "It is refused when B is not bonded…" → that would give `grep -c "set-angle"` = 1, below the ≥2 acceptance → wrote "`--set-angle` is refused when B is not bonded…", same facts, two lines name the flag. Accepted by the reviewer.
