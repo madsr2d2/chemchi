@@ -1482,6 +1482,54 @@ def test_a_click_picks_the_atom_under_it():
           and pick_atom(five, View(), (100, 100), (0, 10), (1, 1)) is None)
 
 
+def test_a_click_picks_what_is_drawn_there():
+    print("\na click picks the atom drawn under it, front first (D5)")
+    from orcamon.core.geometry import View, pick_atom
+    from orcamon.tui import raster
+
+    pair = [("O", 1.0, 0.0, 0.0), ("C", -1.0, 0.3, 0.0)]
+    plain = View(elev=0, azim=0)
+    out = []
+    with_map = raster.render(pair, plain, size_px=(200, 100), owner_out=out)
+    without = raster.render(pair, plain, size_px=(200, 100))
+    check("owner_out hands back the frame's map and leaves the image unchanged",
+          len(out) == 1 and out[0].shape == (100, 200) and out[0].dtype.kind == "i"
+          and with_map.tobytes() == without.tobytes(),
+          f"{len(out)} {[a.shape for a in out]} {out[0].dtype if out else None}")
+
+    picked = [raster.atom_at(out[0], 2, cell, (20, 10))
+              for cell in ((10, 5), (11, 5), (9, 5), (2, 5), (10, 1))]
+    check("overlapping spheres name the front atom, not the nearest centre",
+          picked == [0, 1, 0, None, None]
+          and pick_atom(pair, plain, (200, 100), (20, 10), (10, 5)) == 1,
+          f"{picked}")
+
+    zoom = View(elev=0, azim=0, zoom=3.0)
+    zoomed = []
+    raster.render(pair, zoom, size_px=(200, 100), owner_out=zoomed)
+    edges = [raster.atom_at(zoomed[0], 2, cell, (20, 10)) for cell in ((5, 5), (6, 5))]
+    check("zoomed in, a click on a ball's edge still picks the ball",
+          edges == [0, 0]
+          and pick_atom(pair, zoom, (200, 100), (20, 10), (5, 5)) is None
+          and pick_atom(pair, zoom, (200, 100), (20, 10), (6, 5)) is None,
+          f"{edges}")
+
+    cc = [("C", 0.0, -0.75, 0.0), ("C", 0.0, 0.75, 0.0)]
+    wire_out = []
+    raster.render(cc, View(elev=0, azim=0, representation="wireframe"),
+                  size_px=(200, 100), owner_out=wire_out)
+    wire = [raster.atom_at(wire_out[0], 2, (x, 5), (20, 10)) for x in range(5, 16)]
+    check("a wireframe bond's halves name the atom they touch",
+          wire == [None, 0, 0, 0, 0, 1, 1, 1, 1, None, None], f"{wire}")
+
+    small_out = []
+    raster.render(pair, plain, size_px=(70, 35), owner_out=small_out)
+    small = [raster.atom_at(small_out[0], 2, cell, (20, 10))
+             for cell in ((10, 5), (11, 5), (2, 5))]
+    check("another pixel size reads through the same cell grid",
+          small == [0, 1, None], f"{small}")
+
+
 def test_every_marker_reaches_its_parser():
     print("\nevery marker line reaches its parser past the prefilter")
     check("validate.MARKER_CASES all read", validate.check_markers() == 0)
@@ -2758,6 +2806,7 @@ if __name__ == "__main__":
     test_text_mode_draws_the_right_enantiomer()
     test_the_selection_is_ringed_and_labelled()
     test_a_click_picks_the_atom_under_it()
+    test_a_click_picks_what_is_drawn_there()
     test_every_marker_reaches_its_parser()
     test_irc_rows_are_parsed()
     test_the_irc_path_is_built()
