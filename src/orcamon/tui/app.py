@@ -409,7 +409,6 @@ GEOMETRY_BINDINGS = [
     ("right", "rotate_right", "Rotate +"),
     ("up", "rotate_up", "Tilt +"),
     ("down", "rotate_down", "Tilt -"),
-    ("d", "toggle_distances", "Distances"),
     ("l", "toggle_labels", "Labels"),
     ("f", "toggle_fog", "Fog"),
     ("x", "toggle_see_through", "See-through"),
@@ -430,7 +429,7 @@ GEOMETRY_BINDINGS = [
     ("e", "edit_value", "Set value"),
     ("plus", "nudge_up", "Nudge +"),
     ("minus", "nudge_down", "Nudge -"),
-    ("escape", "discard_draft", "Discard"),
+    ("escape", "back_out", "Discard / clear"),
     ("w", "write_draft", "Write draft"),
 ]
 ZOOM_STEP = 1.2
@@ -714,10 +713,6 @@ class RotatableGeometryImage(Widget):
 
     def action_rotate_down(self) -> None:
         self.elev = (self.elev - ROTATE_STEP_DEG) % 360
-        self._input.request()
-
-    def action_toggle_distances(self) -> None:
-        self.show_distances = not self.show_distances
         self._input.request()
 
     def action_toggle_labels(self) -> None:
@@ -1093,8 +1088,19 @@ class RotatableGeometryImage(Widget):
         self._input.request()
         self.app.update_detail()
 
+    def action_back_out(self) -> None:
+        """`escape`: back out one step, the way the person clicked in (D1).
+
+        A live preview goes first, and the picks stay: they were there before
+        the preview and `escape` is undo, not clear. With no preview, the
+        picks clear; with neither, there is nothing to do."""
+        if self.draft is not None:
+            self.action_discard_draft()
+        elif self.selection:
+            self.set_selection(())
+
     def action_discard_draft(self) -> None:
-        """`escape`: drop the preview, writing nothing."""
+        """Drop the preview, writing nothing; `action_back_out`'s first step."""
         if self.draft is None:
             return
         self.draft = None
