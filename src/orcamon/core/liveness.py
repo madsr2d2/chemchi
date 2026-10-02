@@ -34,15 +34,16 @@ def input_stem(args: list[str]) -> str | None:
     return None
 
 
-def running_orca_cwds() -> dict[Path, float]:
-    """Working directory -> start time (epoch s) of the ORCA run there.
+def cwds_from(entries: list[tuple[str, Path, float, list[str]]]) -> dict[Path, float]:
+    """Working directory -> start time (epoch s) of the ORCA run there, from
+    `(name, cwd, started, args)` entries.
 
     ORCA is a driver (`orca`) that spawns per-module children (`orca_scf_mpi`,
     `orca_leanscf`, ...), all in the job's directory. The driver's start time
     is the run's; when it cannot be seen (another user's, or already reaped),
     the oldest `orca*` process in the directory stands in for it."""
     by_cwd: dict[Path, list[tuple[str, float]]] = {}
-    for name, cwd, started, _args in _orca_entries():
+    for name, cwd, started, _args in entries:
         by_cwd.setdefault(cwd, []).append((name, started))
 
     result: dict[Path, float] = {}
@@ -52,21 +53,32 @@ def running_orca_cwds() -> dict[Path, float]:
     return result
 
 
-def running_orca_stems() -> dict[Path, frozenset[str]]:
-    """Working directory -> the job stems an `orca` driver there names.
+def running_orca_cwds() -> dict[Path, float]:
+    """This machine's ORCA working directories, from its process table."""
+    return cwds_from(_orca_entries())
+
+
+def stems_from(entries: list[tuple[str, Path, float, list[str]]]) -> dict[Path, frozenset[str]]:
+    """Working directory -> the job stems an `orca` driver there names, from
+    `(name, cwd, started, args)` entries.
 
     Only the driver's own command line says which of a directory's several
     jobs it runs; a module (`orca_scf_mpi`) does not name one. A directory
     left out of the dict is one where no driver names its input, so its
     liveness stays directory-level."""
     by_cwd: dict[Path, set[str]] = {}
-    for name, cwd, _started, args in _orca_entries():
+    for name, cwd, _started, args in entries:
         if name != "orca":
             continue
         stem = input_stem(args)
         if stem is not None:
             by_cwd.setdefault(cwd, set()).add(stem)
     return {cwd: frozenset(stems) for cwd, stems in by_cwd.items()}
+
+
+def running_orca_stems() -> dict[Path, frozenset[str]]:
+    """This machine's ORCA job stems, from its process table."""
+    return stems_from(_orca_entries())
 
 
 def _boot_time() -> float:
@@ -255,6 +267,11 @@ class SlurmProbe(LivenessProbe):
         cls._cache = (now, found)
         return found
 
+    def _processes(self) -> tuple[dict, dict]:
+        """The process table's cwds and stems, in one pair. A probe whose
+        processes are elsewhere (a remote root's) overrides this."""
+        return running_orca_cwds(), running_orca_stems()
+
     def snapshot(self, job_dirs=None):
         """Every SLURM job matched to a job directory. The candidates under a
         working directory are found by walking IT, not taken from the
@@ -285,8 +302,8 @@ class SlurmProbe(LivenessProbe):
         # this probe wherever squeue exists, and without this a job started
         # by hand read as stopped once it had been quiet for --quiet-after,
         # with its process alive.
-        stems = running_orca_stems()
-        for cwd, started in running_orca_cwds().items():
+        cwds, stems = self._processes()
+        for cwd, started in cwds.items():
             if cwd not in live:
                 live[cwd] = Liveness(True, "process", since=started, stems=stems.get(cwd))
                 self._ambiguous.pop(cwd, None)
