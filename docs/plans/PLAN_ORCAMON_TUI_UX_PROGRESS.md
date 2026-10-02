@@ -1,0 +1,33 @@
+# orcamon — the TUI: picking, tree, pop-ups, key panel — Progress
+
+Plan: `docs/plans/PLAN_ORCAMON_TUI_UX.md`. Branch `master` from `master` (`e121c72`).
+
+| Task | Status | Commits | Rounds | Note |
+|---|---|---|---|---|
+| UX1 README/skill paragraph placement | TODO | | | |
+| UX2 angle near misses | TODO | | | |
+| UX3 bond cache for nudges | TODO | | | |
+| UX4 pop-ups hide the picture | TODO | | | |
+| UX5 d goes, escape clears | TODO | | | |
+| UX6 pick what is drawn | TODO | | | |
+| UX7 tree rows | TODO | | | |
+| UX8 the job tree | TODO | | | |
+| UX9 the ? key panel | TODO | | | |
+| UX10 README and skill | TODO | | | |
+| UX11 the person tries it | TODO | | | |
+
+Statuses: TODO | DONE | BLOCKED
+
+## Suite status
+
+| After | test_monitor.py | test_orcamon.py |
+|---|---|---|
+| baseline | 290 pass, 0 failure(s) | 374 pass, 0 failure(s) |
+
+## Gates
+
+## Deviations (plan said → evidence → what was done)
+
+## Log
+
+## Backlog
