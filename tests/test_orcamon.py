@@ -1682,6 +1682,149 @@ def test_the_tui_previews_an_edit():
                 os.environ["XDG_STATE_HOME"] = saved
 
 
+def test_the_tui_writes_a_draft_job():
+    print("\nthe TUI writes the preview as a draft job with w")
+    import asyncio
+    import tempfile
+    import time as _time
+    from pathlib import Path
+
+    from orcamon.core import steer
+    from orcamon.core.geometry import measure, read_xyz
+    from orcamon.tui.app import MonitorApp, ValuePrompt
+
+    async def drive(root, tmp):
+        app = MonitorApp(root, liveness="mtime", graphics="text", notify_mode="off")
+        async with app.run_test(size=(180, 50)) as pilot:
+            geometry = app.query_one("#geometry")
+            deadline = _time.monotonic() + 5
+            while not (app.jobs and all(j.parsed for j in app.jobs)
+                       and geometry._job is not None
+                       and geometry._job.label == "water") and _time.monotonic() < deadline:
+                await pilot.pause(0.05)
+
+            seen = []
+            real = app.notify
+            app.notify = lambda message, **kw: (seen.append(str(message)), real(message, **kw))[1]
+            title = lambda: geometry.border_title
+            doc = lambda: steer.read_json(steer.view_path())
+
+            async def pick(numbers):
+                geometry.focus()
+                await pilot.press("s")
+                for _ in range(5):
+                    await pilot.press("backspace")
+                await pilot.press(*numbers)
+                await pilot.press("enter")
+                await pilot.pause(0.2)
+
+            async def until(cond, seconds):
+                deadline = _time.monotonic() + seconds
+                while not cond() and _time.monotonic() < deadline:
+                    await pilot.pause(0.1)
+                return cond()
+
+            # The 110° draft of DE6, check 1.
+            await pick("1 0 2")
+            await pilot.press("e")
+            for _ in range(5):
+                await pilot.press("backspace")
+            await pilot.press(*"110")
+            await pilot.press("enter")
+            await pilot.pause(0.2)
+
+            await pilot.press("w")
+            await pilot.pause(0.2)
+            prompt = app.screen
+            field = prompt.query_one("#value") if isinstance(prompt, ValuePrompt) else None
+            check("w opens a prompt pre-filled with the first free draft directory",
+                  isinstance(prompt, ValuePrompt)
+                  and Path(field.value).expanduser().resolve()
+                  == (root / "water_edit1").resolve(),
+                  f"{prompt!r} {getattr(field, 'value', None)!r}")
+
+            await pilot.press("enter")
+            await pilot.pause(0.2)
+            text = (root / "water_edit1" / "job.inp").read_text()
+            atoms = read_xyz(root / "water_edit1" / "job.xyz")
+            check("enter writes the draft input and geometry under the source header",
+                  text == ("# orcamon draft: water · cycle 2 · set angle 1-0-2 to "
+                           "110.0° (was 104.5°)\n! B97-3c Opt Freq PAL4\n"
+                           "%maxcore 2000\n* xyzfile 0 1 job.xyz\n")
+                  and atoms is not None and len(atoms) == 3
+                  and round(measure(atoms, [1, 0, 2])[1], 4) == 110.0,
+                  f"{text!r} {atoms}")
+
+            check("the source job's directory is untouched",
+                  sorted(os.listdir(root / "water")) == ["job.inp", "job.out"],
+                  f"{sorted(os.listdir(root / 'water'))}")
+
+            check("the TUI says what it wrote and how the check went",
+                  any(str(message).startswith("draft written: water_edit1 · ")
+                      for message in seen),
+                  f"{seen!r}")
+
+            check("the TUI shows the draft it wrote, with the same atoms picked",
+                  await until(lambda: app.selected_label == "water_edit1"
+                              and geometry.selection == (1, 0, 2)
+                              and geometry.draft is None
+                              and "angle 1-0-2: 110.0°" in title(), 10),
+                  f"{app.selected_label} {geometry.selection} {geometry.draft} {title()!r}")
+
+            await pilot.press("b")
+            await pilot.pause(0.4)
+            check("b returns to the job the draft was made from, atoms kept",
+                  app.selected_label == "water" and geometry.selection == (1, 0, 2),
+                  f"{app.selected_label} {geometry.selection} {title()!r}")
+
+            check("the TUI's own draft never answers as an agent's focus",
+                  (doc() or {}).get("focus") is None,
+                  f"{(doc() or {}).get('focus')!r}")
+
+            await pilot.press("w")
+            await pilot.pause(0.2)
+            check("w with nothing previewed says how to make one",
+                  "nothing to write: e or +/- makes a draft first" in seen
+                  and not isinstance(app.screen, ValuePrompt),
+                  f"{seen!r} {app.screen!r}")
+
+            await pilot.press("plus")
+            await pilot.pause(0.2)
+            await pilot.press("w")
+            await pilot.pause(0.2)
+            app.screen.query_one("#value").value = str(root / "water_edit1")
+            await pilot.press("enter")
+            await pilot.pause(0.2)
+            check("a draft never goes into an existing directory, and the preview stays",
+                  any("exists: a draft never goes into an existing directory" in str(message)
+                      for message in seen) and geometry.draft is not None,
+                  f"{seen!r} {geometry.draft!r}")
+
+            await pilot.press("w")
+            await pilot.pause(0.2)
+            app.screen.query_one("#value").value = str(Path(tmp) / "outside")
+            await pilot.press("enter")
+            await pilot.pause(0.2)
+            check("a path outside the TUI's root is refused and not made",
+                  any("is outside the TUI's root" in str(message) for message in seen)
+                  and not (Path(tmp) / "outside").exists(),
+                  f"{seen!r} {(Path(tmp) / 'outside').exists()}")
+
+    saved = os.environ.get("XDG_STATE_HOME")
+    with tempfile.TemporaryDirectory() as tmp:
+        os.environ["XDG_STATE_HOME"] = tmp
+        try:
+            root = Path(tmp) / "tree"
+            root.mkdir()
+            _water_job(root, "water")
+            asyncio.run(drive(root, tmp))
+        finally:
+            if saved is None:
+                os.environ.pop("XDG_STATE_HOME", None)
+            else:
+                os.environ["XDG_STATE_HOME"] = saved
+
+
 def test_the_tui_tells_the_agent_what_it_shows():
     print("\nthe TUI publishes what it shows, and orcamon view reads it")
     import asyncio
@@ -4216,6 +4359,7 @@ if __name__ == "__main__":
     test_the_tui_cycles_real_modes()
     test_the_tui_selects_atoms_by_number()
     test_the_tui_previews_an_edit()
+    test_the_tui_writes_a_draft_job()
     test_the_tui_tells_the_agent_what_it_shows()
     test_view_names_the_geometry_its_numbers_belong_to()
     test_view_hands_over_an_edit()
