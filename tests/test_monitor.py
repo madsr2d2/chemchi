@@ -1530,6 +1530,60 @@ def test_a_click_picks_what_is_drawn_there():
           small == [0, 1, None], f"{small}")
 
 
+def test_the_job_tree_rows():
+    print("\nthe job list's rows are a pure function of labels and open folders (D7)")
+    from orcamon.tui import jobtree
+
+    L = ["a/bad", "a/ok", "b/c/deep", "top"]
+    L2 = ["p/q/r/s", "p/t"]
+
+    def rows(labels, open_folders, width=40):
+        return [(r.key, r.text) for r in jobtree.build_rows(labels, open_folders, width)]
+
+    got = rows(L, {"a"})
+    check("an open folder shows its children and a closed one hides them",
+          got == [("dir:a", "▾ a/"), ("a/bad", "    bad"), ("a/ok", "    ok"),
+                  ("dir:b/c", "▸ b/c/"), ("top", "  top")], f"{got}")
+
+    got = rows(L, {"a", "b/c"})
+    check("opening the merged folder shows the job two levels down",
+          got == [("dir:a", "▾ a/"), ("a/bad", "    bad"), ("a/ok", "    ok"),
+                  ("dir:b/c", "▾ b/c/"), ("b/c/deep", "    deep"),
+                  ("top", "  top")], f"{got}")
+
+    got = rows(L, set())
+    check("folders start closed and their jobs are not rows",
+          got == [("dir:a", "▸ a/"), ("dir:b/c", "▸ b/c/"), ("top", "  top")], f"{got}")
+
+    got = rows(["water", "water2"], set())
+    check("a tree with no folders lists the jobs in order, indented two spaces",
+          got == [("water", "  water"), ("water2", "  water2")], f"{got}")
+
+    opened = rows(["x", "x/y"], {"x"})
+    closed = rows(["x", "x/y"], set())
+    check("a job that folds carries the marker and no slash",
+          opened == [("x", "▾ x"), ("x/y", "    y")]
+          and closed == [("x", "▸ x")], f"{opened} {closed}")
+
+    got = rows(["b/1", "a/1", "b/2"], {"a", "b"})
+    check("children keep the order of first appearance of their labels",
+          got == [("dir:b", "▾ b/"), ("b/1", "    1"), ("b/2", "    2"),
+                  ("dir:a", "▾ a/"), ("a/1", "    1")], f"{got}")
+
+    merged = rows(L2, {"p", "p/q/r"})
+    check("a chain of single folder children merges into one row",
+          merged == [("dir:p", "▾ p/"), ("dir:p/q/r", "  ▾ q/r/"),
+                     ("p/q/r/s", "      s"), ("p/t", "    t")]
+          and jobtree.ancestors("p/q/r/s", L2) == ["p", "p/q/r"]
+          and jobtree.ancestors("b/c/deep", L) == ["b/c"]
+          and jobtree.ancestors("top", L) == []
+          and jobtree.folders(L) == ["a", "b/c"], f"{merged}")
+
+    got = jobtree.build_rows(["a/" + "n" * 50], {"a"}, width=20)[1].text
+    check("a name too long for the column is cut and ends in an ellipsis",
+          got == "    " + "n" * 15 + "…", f"{got!r}")
+
+
 def test_every_marker_reaches_its_parser():
     print("\nevery marker line reaches its parser past the prefilter")
     check("validate.MARKER_CASES all read", validate.check_markers() == 0)
@@ -2807,6 +2861,7 @@ if __name__ == "__main__":
     test_the_selection_is_ringed_and_labelled()
     test_a_click_picks_the_atom_under_it()
     test_a_click_picks_what_is_drawn_there()
+    test_the_job_tree_rows()
     test_every_marker_reaches_its_parser()
     test_irc_rows_are_parsed()
     test_the_irc_path_is_built()
