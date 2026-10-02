@@ -21,6 +21,7 @@ from textual.widgets.data_table import RowDoesNotExist
 from textual_plotext import PlotextPlot
 
 from ..core import cache, paths, remote, steer, vibrations
+from ..core import edit as geometry_edit
 from ..core.discovery import discover, short_label
 from ..core.events import events
 from ..core.geometry import (
@@ -1429,6 +1430,9 @@ class MonitorApp(App):
         # What `_publish_view` last wrote, without its timestamp: a tick that
         # changed nothing must not rewrite the shared state file (D3).
         self._published: dict | None = None
+        # The last `selection_problem` answer for a (geometry atoms, selection)
+        # pair, so a redraw does not recompute every bond (`_publish_view`).
+        self._note_cache: tuple | None = None
         # The agent's last `orcamon focus` (D1), published for the agent to
         # read back in the view file.
         self._last_focus: dict | None = None
@@ -1957,6 +1961,9 @@ class MonitorApp(App):
             "atoms_shown": None,
             "selection_atoms": [],
             "as_measure": None,
+            "as_edit": None,
+            "selection_note": None,
+            "draft": None,
             "focus": self._last_focus,
         }
         if job is not None:
@@ -1980,6 +1987,20 @@ class MonitorApp(App):
                     0 <= i < len(atoms) for i in geometry.selection):
                 doc["as_measure"] = shlex.join(
                     ["orcamon", "measure", file, *(str(i) for i in geometry.selection), *args])
+                flag = {2: "--set-distance", 3: "--set-angle",
+                        4: "--set-dihedral"}[len(geometry.selection)]
+                doc["as_edit"] = shlex.join(
+                    ["orcamon", "edit", file, flag,
+                     *(str(i) for i in geometry.selection), "VALUE", *args,
+                     "--draft", "DIR"])
+                selection = tuple(geometry.selection)
+                if (self._note_cache is not None and self._note_cache[0] is atoms
+                        and self._note_cache[1] == selection):
+                    note = self._note_cache[2]
+                else:
+                    note = geometry_edit.selection_problem(atoms, selection)
+                    self._note_cache = (atoms, selection, note)
+                doc["selection_note"] = note
             if geometry.mode_index is not None:
                 mode = vibrations.find_mode(job.state, geometry.mode_index)
                 if mode is not None:

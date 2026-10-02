@@ -1143,6 +1143,16 @@ def cmd_view(args) -> int:
     if doc.get("selection_atoms"):
         out(f"{'elements':<11}"
             + "-".join(a.get("element") or "?" for a in doc["selection_atoms"]))
+    # DE5: the pick's problem, a draft the TUI is previewing, and the edit
+    # command for it. An older document has none of the keys and prints
+    # exactly as before.
+    if doc.get("selection_note"):
+        out(f"{'note':<11}{doc['selection_note']}")
+    draft = doc.get("draft")
+    if draft is not None:
+        out(f"{'draft':<11}{draft['action']}, in the TUI, not written")
+    if doc.get("as_edit"):
+        out(f"{'as edit':<11}{doc['as_edit']}")
     if doc.get("as_measure"):
         out(f"{'as measure':<11}{doc['as_measure']}")
     out(f"{'as XYZ':<11}{doc['as_xyz']}")
