@@ -2251,6 +2251,71 @@ def test_edit_writes_a_checked_geometry():
               f"{code} {(out_text + err)!r}")
 
 
+def test_edit_sets_an_angle():
+    print("\nedit: set an angle about its vertex, with the refusals that matter")
+    import tempfile
+    from pathlib import Path
+
+    from orcamon.core.geometry import read_xyz
+
+    F = [("C", 0.0, 0.0, 0.0), ("C", 1.5, 0.0, 0.0), ("H", -0.5, 1.0, 0.0),
+         ("O", 2.0, 1.0, 0.0), ("H", 2.0, 1.0, 1.0)]
+    RING2 = [("C", 0.0, 0.0, 0.0), ("C", 1.5, 0.0, 0.0), ("C", 0.75, 1.3, 0.0),
+             ("H", 2.0, -0.9, 0.0)]
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        out = root / "out"
+        out.mkdir()
+        for name, atoms in (("f", F), ("r", RING2)):
+            d = root / name
+            d.mkdir()
+            (d / "job.inp").write_text(
+                "! B97-3c Opt\n* xyz 0 1\n"
+                + "".join(f"{el} {x} {y} {z}\n" for el, x, y, z in atoms) + "*\n")
+        argv = ["--root", str(root), "--liveness", "mtime", "--no-cache"]
+
+        code, out_text, err = _orcamon([*argv, "edit", "f", "--set-angle", "0", "1", "3", "90",
+                                        "-o", str(out / "a.xyz")])
+        check("setting an angle names the value, the moved side and the contact",
+              code == 0 and out_text.splitlines() == [
+                  "set angle 0-1-3 to 90.0° (was 116.6°)",
+                  "moved 2 of 5 atoms, the 3 side; --move 0 moves the other 2",
+                  "closest new contact: 0 C-4 H 2.121 Å",
+                  f"wrote {out / 'a.xyz'} (5 atoms)"],
+              f"{code} {(out_text + err)!r}")
+
+        atoms = read_xyz(out / "a.xyz")
+        check("the angle is set without changing the arm's bond lengths",
+              atoms is not None and (atoms[3][0],) + tuple(round(v, 6) for v in atoms[3][1:])
+              == ("O", 1.5, 1.118034, 0.0),
+              f"{atoms}")
+
+        code, doc, err = _json([*argv, "edit", "f", "--set-angle", "0", "1", "3", "90",
+                                "-o", str(out / "b.xyz")])
+        check("--json reports the set angle and the side that stayed",
+              doc is not None and code == 0
+              and doc["edit"] == {"kind": "set-angle", "atoms": [0, 1, 3], "value": 90.0}
+              and doc["before"] == 116.5651 and doc["after"] == 90.0
+              and doc["fixed_side"] == 2,
+              f"{code} {doc} {err}")
+
+        code, out_text, err = _orcamon([*argv, "edit", "f", "--set-angle", "3", "1", "4", "100",
+                                        "-o", str(out / "c.xyz")])
+        check("a vertex not bonded to its arm names the bond angle it can set instead",
+              code == 2 and "the angle 3-1-4 is not a bond angle: 1 is not bonded to 4 "
+                            "(1.50 Å); the bond angle of these atoms is 1-3-4, now 90.0°" in err
+              and not (out / "c.xyz").exists(),
+              f"{code} {(out_text + err)!r}")
+
+        code, out_text, err = _orcamon([*argv, "edit", "r", "--set-angle", "0", "1", "3", "100",
+                                        "-o", str(out / "d.xyz")])
+        check("an angle whose fixed arm is in a ring says so",
+              code == 0 and out_text.splitlines()[1]
+              == "moved 1 of 4 atoms, the 3 side; the 0 side is in a ring and cannot move",
+              f"{code} {(out_text + err)!r}")
+
+
 def test_check_finds_what_would_fail():
     print("\ncheck: the input faults that would waste a run, before it runs")
     import tempfile
@@ -3706,6 +3771,7 @@ if __name__ == "__main__":
     test_b_does_not_leave_the_agents_mode_running()
     test_the_tui_picks_atoms_by_click()
     test_edit_writes_a_checked_geometry()
+    test_edit_sets_an_angle()
     test_check_finds_what_would_fail()
     test_connectivity_names_bonds_made_and_broken()
     test_the_runner_finds_orca_and_stops_what_it_started()

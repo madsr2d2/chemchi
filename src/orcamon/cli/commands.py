@@ -682,6 +682,10 @@ def cmd_edit(args, job: Job) -> int:
         a, b, c, d = (number(text, int) for text in args.set_dihedral[:4])
         value = number(args.set_dihedral[4], float)
         kind, edit_atoms = "set-dihedral", [a, b, c, d]
+    elif args.set_angle is not None:
+        a, b, c = (number(text, int) for text in args.set_angle[:3])
+        value = number(args.set_angle[3], float)
+        kind, edit_atoms = "set-angle", [a, b, c]
     else:
         i, j = number(args.set_distance[0], int), number(args.set_distance[1], int)
         value = number(args.set_distance[2], float)
@@ -693,6 +697,8 @@ def cmd_edit(args, job: Job) -> int:
             result = edit.rotate_bond(point.atoms, *edit_atoms, value, move=args.move)
         elif kind == "set-dihedral":
             result = edit.set_dihedral(point.atoms, *edit_atoms, value, move=args.move)
+        elif kind == "set-angle":
+            result = edit.set_angle(point.atoms, *edit_atoms, value, move=args.move)
         else:
             result = edit.set_distance(point.atoms, *edit_atoms, value, move=args.move)
     except ValueError as exc:  # edit.EditError is one: the edit cannot be made
@@ -713,20 +719,19 @@ def cmd_edit(args, job: Job) -> int:
 
     if kind == "rotate-bond":
         action = f"rotate bond {edit_atoms[0]}-{edit_atoms[1]} by {value:+.1f}°"
-    elif kind == "set-dihedral":
-        a, b, c, d = edit_atoms
-        action = f"set dihedral {a}-{b}-{c}-{d} to {result.after:.1f}° (was {result.before:.1f}°)"
     else:
-        i, j = edit_atoms
-        action = f"set distance {i}-{j} to {result.after:.3f} Å (was {result.before:.3f} Å)"
+        action = edit.set_text(edit_atoms, result)
 
     def contact(a, b, distance):
         return f"{a} {point.atoms[a][0]}-{b} {point.atoms[b][0]} {distance:.3f} Å"
 
+    if result.fixed_side is None:  # an angle whose fixed arm is in a ring
+        other = f"the {result.fixed} side is in a ring and cannot move"
+    else:
+        other = f"--move {result.fixed} moves the other {result.fixed_side}"
     lines = [
         action,
-        f"moved {len(result.moved)} of {n} atoms, the {result.mover} side{split}; "
-        f"--move {result.fixed} moves the other {result.fixed_side}",
+        f"moved {len(result.moved)} of {n} atoms, the {result.mover} side{split}; {other}",
         "closest new contact: " + (contact(result.closest[1], result.closest[2], result.closest[0])
                                    if result.closest else "none"),
     ]
