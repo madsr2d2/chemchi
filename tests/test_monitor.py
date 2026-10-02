@@ -2491,6 +2491,123 @@ def test_set_angle_turns_one_arm():
           == "set dihedral 2-0-1-3 to -60.0° (was 0.0°)")
 
 
+def test_a_draft_is_a_new_job_beside_the_old():
+    print("\na draft is a new job directory beside the source, and never in it")
+    import tempfile
+
+    from orcamon.core.draft import (Draft, DraftError, check_draft, default_draft_dir,
+                                    write_draft, xyz_text)
+    from orcamon.core.edit import set_angle
+    from orcamon.core.geometry import read_xyz
+
+    F = [("C", 0.0, 0.0, 0.0), ("C", 1.5, 0.0, 0.0), ("H", -0.5, 1.0, 0.0),
+         ("O", 2.0, 1.0, 0.0), ("H", 2.0, 1.0, 1.0)]
+    atoms = set_angle(F, 0, 1, 3, 90.0).atoms
+    note = "f · input geometry · set angle 0-1-3 to 90.0° (was 116.6°)"
+    source = ("! B97-3c Opt\n* xyz 0 1\n"
+              + "".join(f"{el} {x} {y} {z}\n" for el, x, y, z in F) + "*\n")
+
+    def message(call):
+        try:
+            call()
+        except DraftError as error:
+            return str(error)
+        return None
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        (root / "f").mkdir()
+        (root / "f" / "job.inp").write_text(source)
+        job = Job(root / "f", "job", root)
+        job.refresh(Liveness(None, "mtime"))
+
+        draft = write_draft(job, atoms, root / "f_edit1", note)
+        check("write_draft returns the new job's paths and no warnings",
+              draft == Draft(root / "f_edit1", root / "f_edit1" / "job.inp",
+                             root / "f_edit1" / "job.xyz", []),
+              f"{draft}")
+
+        check("the draft input is the source with a note line and an xyzfile line",
+              draft.input.read_text()
+              == f"# orcamon draft: {note}\n! B97-3c Opt\n* xyzfile 0 1 job.xyz\n",
+              repr(draft.input.read_text()))
+
+        xyz = read_xyz(draft.geometry)
+        check("the draft XYZ holds the edited geometry under the note",
+              draft.geometry.read_text().splitlines()[0] == "5"
+              and draft.geometry.read_text().splitlines()[1] == note
+              and (xyz[3][0],) + tuple(round(v, 6) for v in xyz[3][1:])
+              == ("O", 1.5, 1.118034, 0.0),
+              f"{xyz}")
+
+        loaded, found = check_draft(draft, root)
+        check("check_draft loads it as the directory's job and checks it",
+              loaded.label == "f_edit1" and found.errors == [] and found.atoms == 5
+              and found.electrons == 22,
+              f"{loaded.label} {found}")
+
+        (root / "s").mkdir()
+        (root / "s" / "job.inp").write_text(
+            "! B97-3c OptTS Freq\n%moinp \"guess.gbw\"\n* xyzfile -1 2 start.xyz\n")
+        (root / "s" / "start.xyz").write_text(xyz_text(F, "start"))
+        (root / "s" / "guess.gbw").write_bytes(b"x")
+        job_s = Job(root / "s", "job", root)
+        job_s.refresh(Liveness(None, "mtime"))
+        written_s = write_draft(job_s, F, root / "s_edit1", "n")
+        check("a * xyzfile source keeps everything but its geometry line, and names the file left behind",
+              written_s.input.read_text()
+              == "# orcamon draft: n\n! B97-3c OptTS Freq\n%moinp \"guess.gbw\"\n"
+                 "* xyzfile -1 2 job.xyz\n"
+              and written_s.warnings == ["the input names guess.gbw, which is beside "
+                                         "the source input and not in the draft"],
+              f"{written_s.input.read_text()!r} {written_s.warnings}")
+
+        before = (root / "f_edit1" / "job.inp").read_text()
+        check("an existing draft directory is refused and its input left alone",
+              message(lambda: write_draft(job, atoms, root / "f_edit1", note))
+              == f"{root / 'f_edit1'} exists: a draft never goes into an existing directory"
+              and (root / "f_edit1" / "job.inp").read_text() == before,
+              f"{(root / 'f_edit1')}")
+
+        check("a missing parent directory is refused and nothing is created",
+              message(lambda: write_draft(job, atoms, root / "nope" / "x", note))
+              == f"{root / 'nope'} does not exist: a draft directory is made in an existing one"
+              and not (root / "nope").exists(),
+              f"{root / 'nope'}")
+
+        (root / "i").mkdir()
+        (root / "i" / "job.inp").write_text("! B97-3c\n* int 0 1\nC 0 0 0 0 0 0\n*\n")
+        job_i = Job(root / "i", "job", root)
+        job_i.refresh(Liveness(None, "mtime"))
+        check("an int geometry is refused by name and no directory is made",
+              message(lambda: write_draft(job_i, F, root / "i_edit1", note))
+              == "the input's geometry is `* int`: a draft replaces only "
+                 "`* xyz` and `* xyzfile`"
+              and not (root / "i_edit1").exists(),
+              f"{root / 'i_edit1'}")
+
+        check("a partial geometry cannot stand in for the whole system",
+              message(lambda: write_draft(job, atoms[:2], root / "f_two", note))
+              == "the geometry has 2 atoms but the system has 5: "
+                 "a draft needs the whole system's geometry"
+              and not (root / "f_two").exists(),
+              f"{root / 'f_two'}")
+
+        (root / "a" / "ts").mkdir(parents=True)
+        first = default_draft_dir(root / "a" / "ts", root)
+        (root / "a" / "ts_edit1").mkdir()
+        second = default_draft_dir(root / "a" / "ts", root)
+        check("the default draft directory is the first free _editN beside the job",
+              first == root / "a" / "ts_edit1" and second == root / "a" / "ts_edit2"
+              and default_draft_dir(root, root) == root / "edit1",
+              f"{first} {second}")
+
+        check("the source directory and its input are untouched",
+              sorted(os.listdir(root / "f")) == ["job.inp"]
+              and (root / "f" / "job.inp").read_text() == source,
+              f"{sorted(os.listdir(root / 'f'))}")
+
+
 def test_the_input_names_every_atom_it_uses():
     print("\nthe atom numbers an input uses are read from every syntax")
     from orcamon.core.orca_input import atom_references, qm_atoms
@@ -2595,6 +2712,7 @@ if __name__ == "__main__":
     test_the_edit_bond_rule()
     test_edits_move_one_side_and_report_contacts()
     test_set_angle_turns_one_arm()
+    test_a_draft_is_a_new_job_beside_the_old()
     test_the_input_names_every_atom_it_uses()
     test_the_first_geometry_is_kept()
     print(f"\n{len(FAILURES)} failure(s)"
