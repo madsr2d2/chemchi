@@ -12,7 +12,7 @@ Plan: `docs/plans/PLAN_ORCAMON_TUI_UX.md`. Branch `master` from `master` (`e121c
 | UX6 pick what is drawn | DONE | b75c5aa | 1 | 298/384 pass, 0 failure(s); 5+2 new checks pass; `pilot.click` needed the content offset (reported); foreign user commit 6cd9ab1 (LANDSCAPE.md) sat under the task commit, not reviewed |
 | UX7 tree rows | DONE | 29af552 | 1 | 306/384 pass, 0 failure(s); 8 checks pass; stdlib-only imports confirmed |
 | UX8 the job tree | DONE | 1a2a4f0, 12dc2c0 | 2 | 306/394 pass, 0 failure(s); round 1 REVISE (fold reset selected_label), fixed Option A + regression test accepted; test_orcamon +1 over plan (393→394) |
-| UX9 the ? key panel | TODO | | | |
+| UX9 the ? key panel | DONE | e28c041 | 1 | 306/397 pass, 0 failure(s); 3 checks pass; reviewer accepted VerticalScroll, Static.content, event.stop(), Footer CSS removal; pre-existing `#summary` teardown flake noted |
 | UX10 README and skill | TODO | | | |
 | UX11 the person tries it | TODO | | | |
 
@@ -31,6 +31,7 @@ Statuses: TODO | DONE | BLOCKED
 | UX6 | 298 pass, 0 failure(s) | 384 pass, 0 failure(s) |
 | UX7 | 306 pass, 0 failure(s) | 384 pass, 0 failure(s) |
 | UX8 | 306 pass, 0 failure(s) | 394 pass, 0 failure(s) |
+| UX9 | 306 pass, 0 failure(s) | 397 pass, 0 failure(s) |
 
 ## Gates
 
@@ -49,6 +50,8 @@ Statuses: TODO | DONE | BLOCKED
 - 2026-10-02T23:24Z UX8 round 1 REVISE: fold/discovery rebuild let a transient row-0 highlight reset `selected_label`. 
 - 2026-10-02T23:29Z UX8 DONE in 1a2a4f0 + 12dc2c0 (2 rounds). Reviewer PASS; tests 306/394 pass, 0 failure(s). Accepted deviation: one extra regression test (`test_a_fold_keeps_the_last_job_selected`) the reviewer requested, so test_orcamon is 394, one above the plan's 393. Later tasks' plan counts are therefore +1.
 - 2026-10-02T23:29Z NOTE for later tasks: actual base counts are test_monitor 306, test_orcamon 394. UX9/UX10 expected ends become 397/397 rather than the plan's 396/396.
+- 2026-10-02T23:40Z UX9 DONE in e28c041 (1 round). Reviewer PASS; tests 306/397 pass, 0 failure(s); NO tests added, so UX10's expected end stays 306/397 (plan says 396).
+- 2026-10-02T23:40Z UX9 note: implementer also removed the dead `Screen.maximized Footer { display: none; }` CSS rule; reviewer accepted. The implementer observed a pre-existing `NoMatches '#summary'` teardown flake once in 4 full runs; both reviewer runs were clean.
 
 ## Backlog
 
@@ -59,3 +62,4 @@ Statuses: TODO | DONE | BLOCKED
 - UX6 reviewer: `_push` does not clear `_pick_map` when the atom list is empty, or when it returns early on a stale or covered frame; the `is`/view guard in `on_click` makes this harmless today.
 - UX7 reviewer: `folders()` and `ancestors()` re-build the trie on every call; consider caching if the job list grows large.
 - UX8 reviewer: update the plan's UX8 acceptance count from 393 to 394 (plan is immutable; recorded here instead). The TUI `JobTree` reaches into `self.app._rows`, a private attribute; works but couples the widget to the app. `test_the_tui_runs_headless` keeps an unused `table = app.query_one("#job_table")` local, which the task forbids changing.
+- UX9 reviewer: the `Coalescer._fire`/`_render_detail` teardown race can raise `NoMatches` after `run_test` empties the default screen; guard it in a later task.
