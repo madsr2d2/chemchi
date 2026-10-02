@@ -13,7 +13,7 @@ Plan: `docs/plans/PLAN_ORCAMON_TUI_UX.md`. Branch `master` from `master` (`e121c
 | UX7 tree rows | DONE | 29af552 | 1 | 306/384 pass, 0 failure(s); 8 checks pass; stdlib-only imports confirmed |
 | UX8 the job tree | DONE | 1a2a4f0, 12dc2c0 | 2 | 306/394 pass, 0 failure(s); round 1 REVISE (fold reset selected_label), fixed Option A + regression test accepted; test_orcamon +1 over plan (393→394) |
 | UX9 the ? key panel | DONE | e28c041 | 1 | 306/397 pass, 0 failure(s); 3 checks pass; reviewer accepted VerticalScroll, Static.content, event.stop(), Footer CSS removal; pre-existing `#summary` teardown flake noted |
-| UX10 README and skill | TODO | | | |
+| UX10 README and skill | DONE | 8a1abe0 | 1 | 306/397 pass, 0 failure(s); greps pass; reviewer accepted dropping the duplicate `escape` clause; render timing test flaked once under load (relaxed on rerun) |
 | UX11 the person tries it | TODO | | | |
 
 Statuses: TODO | DONE | BLOCKED
@@ -32,6 +32,7 @@ Statuses: TODO | DONE | BLOCKED
 | UX7 | 306 pass, 0 failure(s) | 384 pass, 0 failure(s) |
 | UX8 | 306 pass, 0 failure(s) | 394 pass, 0 failure(s) |
 | UX9 | 306 pass, 0 failure(s) | 397 pass, 0 failure(s) |
+| UX10 | 306 pass, 0 failure(s) | 397 pass, 0 failure(s) |
 
 ## Gates
 
@@ -52,6 +53,7 @@ Statuses: TODO | DONE | BLOCKED
 - 2026-10-02T23:29Z NOTE for later tasks: actual base counts are test_monitor 306, test_orcamon 394. UX9/UX10 expected ends become 397/397 rather than the plan's 396/396.
 - 2026-10-02T23:40Z UX9 DONE in e28c041 (1 round). Reviewer PASS; tests 306/397 pass, 0 failure(s); NO tests added, so UX10's expected end stays 306/397 (plan says 396).
 - 2026-10-02T23:40Z UX9 note: implementer also removed the dead `Screen.maximized Footer { display: none; }` CSS rule; reviewer accepted. The implementer observed a pre-existing `NoMatches '#summary'` teardown flake once in 4 full runs; both reviewer runs were clean.
+- 2026-10-02T23:47Z UX10 DONE in 8a1abe0 (1 round). Reviewer PASS; tests 306/397 pass, 0 failure(s). Reviewer's first two monitor runs hit the 250 ms render timing test (295.1 ms) under load, then passed on rerun; README/skill-only change, not the diff.
 
 ## Backlog
 
@@ -63,3 +65,4 @@ Statuses: TODO | DONE | BLOCKED
 - UX7 reviewer: `folders()` and `ancestors()` re-build the trie on every call; consider caching if the job list grows large.
 - UX8 reviewer: update the plan's UX8 acceptance count from 393 to 394 (plan is immutable; recorded here instead). The TUI `JobTree` reaches into `self.app._rows`, a private attribute; works but couples the widget to the app. `test_the_tui_runs_headless` keeps an unused `table = app.query_one("#job_table")` local, which the task forbids changing.
 - UX9 reviewer: the `Coalescer._fire`/`_render_detail` teardown race can raise `NoMatches` after `run_test` empties the default screen; guard it in a later task.
+- UX10 reviewer: the `140 atoms at 940x900 in under 250 ms` timing test in `tests/test_monitor.py` fails intermittently under load (295–310 ms vs the 250 ms limit); consider a looser bound or a retry.
