@@ -2560,8 +2560,14 @@ class MonitorApp(App):
     def on_data_table_row_highlighted(self, event: DataTable.RowHighlighted) -> None:
         key = event.row_key.value
         # A folder row is not a job (D7, D8): the detail panes stay on the
-        # last job, and only a job row moves the selection.
-        if key is not None and not key.startswith("dir:"):
+        # last job, and only a job row moves the selection. Compare with the
+        # row the cursor is actually on: a rebuild clears the table, and
+        # adding its first row to the empty table posts a transient highlight
+        # for that row before `_restore_cursor` has moved the cursor back --
+        # without this, a fold with a job at row 0 would select it and drag
+        # the panes off the last job (D8).
+        if (key is not None and not key.startswith("dir:")
+                and key == self._cursor_key()):
             self.selected_label = key
         # Coalesced: scrolling the job list with a held arrow key would
         # otherwise rebuild the summary, the convergence table, the whole
