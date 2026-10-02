@@ -1682,6 +1682,72 @@ def test_the_tui_previews_an_edit():
                 os.environ["XDG_STATE_HOME"] = saved
 
 
+def test_a_nudge_computes_the_bonds_once():
+    print("\na + on an edit computes the bonds of the geometry it moves exactly once (D12)")
+    import asyncio
+    import tempfile
+    import time as _time
+    from pathlib import Path
+
+    from orcamon.core import edit
+    from orcamon.tui.app import MonitorApp
+
+    async def drive(root):
+        app = MonitorApp(root, liveness="mtime", graphics="text", notify_mode="off")
+        async with app.run_test(size=(180, 50)) as pilot:
+            geometry = app.query_one("#geometry")
+            deadline = _time.monotonic() + 5
+            while not (app.jobs and all(j.parsed for j in app.jobs)
+                       and geometry._job is not None
+                       and geometry._job.label == "water") and _time.monotonic() < deadline:
+                await pilot.pause(0.05)
+
+            geometry.focus()
+            await pilot.press("s")
+            for _ in range(5):
+                await pilot.press("backspace")
+            await pilot.press(*"1 0 2")
+            await pilot.press("enter")
+            await pilot.pause(0.2)
+
+            # The first + warms the caches the second one reuses.
+            await pilot.press("plus")
+            await pilot.pause(0.3)
+
+            calls = []
+            real_bonded_pairs = edit.bonded_pairs
+            saved_cache = edit._PAIRS
+
+            def counted(atoms):
+                calls.append(atoms)
+                return real_bonded_pairs(atoms)
+
+            edit.bonded_pairs = counted
+            try:
+                await pilot.press("plus")
+                await pilot.pause(0.3)
+            finally:
+                edit.bonded_pairs = real_bonded_pairs
+                edit._PAIRS = saved_cache
+
+            check("a second + computes the bonds of the geometry it moves once",
+                  len(calls) == 1, f"{len(calls)} calls")
+
+    saved = os.environ.get("XDG_STATE_HOME")
+    with tempfile.TemporaryDirectory() as tmp:
+        os.environ["XDG_STATE_HOME"] = tmp
+        try:
+            root = Path(tmp) / "tree"
+            root.mkdir()
+            _water_job(root, "water")
+            asyncio.run(drive(root))
+        finally:
+            if saved is None:
+                os.environ.pop("XDG_STATE_HOME", None)
+            else:
+                os.environ["XDG_STATE_HOME"] = saved
+
+
 def test_the_tui_writes_a_draft_job():
     print("\nthe TUI writes the preview as a draft job with w")
     import asyncio
@@ -4359,6 +4425,7 @@ if __name__ == "__main__":
     test_the_tui_cycles_real_modes()
     test_the_tui_selects_atoms_by_number()
     test_the_tui_previews_an_edit()
+    test_a_nudge_computes_the_bonds_once()
     test_the_tui_writes_a_draft_job()
     test_the_tui_tells_the_agent_what_it_shows()
     test_view_names_the_geometry_its_numbers_belong_to()

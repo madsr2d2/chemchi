@@ -86,6 +86,32 @@ def bonded_pairs(atoms: list) -> list[tuple[int, int]]:
     return sorted(kept)
 
 
+# One-entry cache of the bonds of the geometry an edit STARTS from (D12).
+# Holds the atom LIST -- not its id -- for the reason the TUI's `_bond_cache`
+# does: a freed list's address can come back on a new one; the tuple is read
+# and replaced whole, so a reader never sees half a cache.
+_PAIRS: tuple = (None, [])
+
+
+def _pairs_for(atoms: list) -> list[tuple[int, int]]:
+    """`bonded_pairs(atoms)`, cached for the one geometry an edit works on
+    (D12): a TUI `+` runs `selection_problem` and the preview on the same
+    list, so the 51 ms bond search of a large system must not run once per
+    call.
+
+    `rotate_bond`, `set_dihedral`, `set_distance` and `set_angle` ask for
+    the bonds of the geometry they start from; `_contacts` keeps computing
+    `bonded_pairs(after)` every time, because each edit reaches a different
+    geometry. Callers must not mutate the returned list."""
+    global _PAIRS
+    cached = _PAIRS
+    if cached[0] is atoms:
+        return cached[1]
+    pairs = bonded_pairs(atoms)
+    _PAIRS = (atoms, pairs)
+    return pairs
+
+
 class EditError(ValueError):
     """The edit is impossible or ill-posed: the atoms are not bonded, the
     bond is in a ring, the two atoms do not straddle it, `--move` names an
@@ -291,7 +317,7 @@ def rotate_bond(atoms: list, i: int, j: int, degrees: float, move: int | None = 
     The input list is left alone; the new one is in the result. The fixed and
     moving sides are D2's (the smaller moves; `move=ATOM` picks the other),
     and `before`/`after` are None -- a rotation aims at no value."""
-    pairs = bonded_pairs(atoms)
+    pairs = _pairs_for(atoms)
     side_i, side_j = _sides(atoms, pairs, i, j, True)
     fixed, mover, moved = _choose(side_i, side_j, i, j, move)
     after = _rotate(atoms, moved, fixed, mover, degrees)
@@ -311,7 +337,7 @@ def set_dihedral(atoms: list, a: int, b: int, c: int, d: int, target: float,
     with it and one choice reaches the target exactly. `a` must lie on b's
     side of the bond and `d` on c's; anything else names a dihedral that is
     not across b-c. The input list is left alone."""
-    pairs = bonded_pairs(atoms)
+    pairs = _pairs_for(atoms)
     side_b, side_c = _sides(atoms, pairs, b, c, True)
     if a not in side_b or d not in side_c:
         raise EditError(f"atoms {a} and {d} must lie on opposite sides of the bond {b}-{c}")
@@ -334,7 +360,7 @@ def set_distance(atoms: list, i: int, j: int, target: float, move: int | None = 
     list is left alone."""
     if target <= 0:
         raise EditError("a distance must be positive")
-    pairs = bonded_pairs(atoms)
+    pairs = _pairs_for(atoms)
     side_i, side_j = _sides(atoms, pairs, i, j, False)
     fixed, mover, moved = _choose(side_i, side_j, i, j, move)
     origin = atoms[fixed][1:]
@@ -373,7 +399,7 @@ def set_angle(atoms: list, a: int, b: int, c: int, target: float,
     for a one-atom arm every pair touches one of the edited atoms, so the
     older rule could report no near miss at all even as the arm came close to
     another atom. The input list is left alone."""
-    pairs = bonded_pairs(atoms)
+    pairs = _pairs_for(atoms)
     for x in (a, c):
         if (min(b, x), max(b, x)) not in pairs:
             d = math.dist(atoms[b][1:], atoms[x][1:])
