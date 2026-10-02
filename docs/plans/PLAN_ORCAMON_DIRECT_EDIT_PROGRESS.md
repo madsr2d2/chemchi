@@ -8,7 +8,7 @@ Plan: `docs/plans/PLAN_ORCAMON_DIRECT_EDIT.md`. Branch `master` from `master` (`
 | DE2 orcamon edit --set-angle | DONE | ffc472e | 1 | review PASS; test_monitor 279 pass / 0 failure(s), test_orcamon 339 pass / 0 failure(s); no deviations |
 | DE3 core/draft.py | DONE | 385f4d2 | 1 | review PASS; test_monitor 290 pass / 0 failure(s), test_orcamon 339 pass / 0 failure(s); no deviations |
 | DE4 orcamon edit --draft | DONE | 86b5694 | 1 | review PASS; test_monitor 290 pass / 0 failure(s), test_orcamon 348 pass / 0 failure(s); no deviations |
-| DE5 view: as edit, note, draft | TODO | | | |
+| DE5 view: as edit, note, draft | DONE | 9a8b47b | 1 | review PASS; test_monitor 290 pass / 0 failure(s), test_orcamon 355 pass / 0 failure(s); no deviations |
 | DE6 TUI preview: e, +, -, escape | TODO | | | |
 | DE7 TUI write: w | TODO | | | |
 | DE8 README and skill | TODO | | | |
@@ -25,6 +25,7 @@ Statuses: TODO | DONE | BLOCKED
 | after DE2 | 279 pass, 0 failure(s) | 339 pass, 0 failure(s) |
 | after DE3 | 290 pass, 0 failure(s) | 339 pass, 0 failure(s) |
 | after DE4 | 290 pass, 0 failure(s) | 348 pass, 0 failure(s) |
+| after DE5 | 290 pass, 0 failure(s) | 355 pass, 0 failure(s) |
 
 ## Gates
 
@@ -36,7 +37,9 @@ Statuses: TODO | DONE | BLOCKED
 - 2026-10-02T21:19:06Z DE2 DONE — commit ffc472e, review PASS round 1; test_monitor 279 pass / 0 failure(s), test_orcamon 339 pass / 0 failure(s); no deviations.
 - 2026-10-02T21:23:31Z DE3 DONE — commit 385f4d2, review PASS round 1; test_monitor 290 pass / 0 failure(s), test_orcamon 339 pass / 0 failure(s); no deviations.
 - 2026-10-02T21:27:48Z DE4 DONE — commit 86b5694, review PASS round 1; test_monitor 290 pass / 0 failure(s), test_orcamon 348 pass / 0 failure(s); no deviations.
+- 2026-10-02T21:32:37Z DE5 DONE — commit 9a8b47b, review PASS round 1; test_monitor 290 pass / 0 failure(s), test_orcamon 355 pass / 0 failure(s); no deviations.
 
 ## Backlog
 
 - README `orcamon edit` help block is stale — assigned to DE8 in this plan.
+- The plan's Execution table "Expected now" for `test_orcamon.py` (334) is stale; measured 355 after DE5.
