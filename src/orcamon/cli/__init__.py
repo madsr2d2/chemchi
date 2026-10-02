@@ -144,7 +144,7 @@ def build_parser() -> argparse.ArgumentParser:
                         "negative is backward) or the NEB image")
     _output(p, lines=False)
 
-    p = add("edit", "write a changed copy of a geometry: rotate a bond, set a dihedral or a distance",
+    p = add("edit", "write a changed copy of a geometry: rotate a bond, set a distance, an angle or a dihedral",
             "orcamon edit opt/ts --rotate-bond 12 15 60 -o rotated.xyz", commands.cmd_edit)
     _job(p)
     what = p.add_mutually_exclusive_group(required=True)
@@ -152,12 +152,15 @@ def build_parser() -> argparse.ArgumentParser:
                       help="turn the bond I-J: every dihedral across it grows by DEG degrees")
     what.add_argument("--set-dihedral", nargs=5, metavar=("A", "B", "C", "D", "DEG"),
                       help="turn the bond B-C until the dihedral A-B-C-D is DEG degrees")
+    what.add_argument("--set-angle", nargs=4, metavar=("A", "B", "C", "DEG"),
+                      help="turn one arm of the angle A-B-C about the vertex B until the angle is DEG degrees")
     what.add_argument("--set-distance", nargs=3, metavar=("I", "J", "ANGSTROM"),
                       help="move one side along I-J until they are ANGSTROM apart")
     p.add_argument("-o", "--output", required=True, metavar="FILE",
                    help="the XYZ file to write; an existing file is refused")
     p.add_argument("--move", type=int, metavar="ATOM",
-                   help="move the side of this atom of the edited bond (default: the smaller side)")
+                   help="move the side of this atom: one of the edited bond's, "
+                        "or an angle's outer atom (default: the smaller side)")
     p.add_argument("--allow-new-bonds", action="store_true",
                    help="write the file even when the edit makes a new bond")
     p.add_argument("--cycle", type=int, metavar="C", help="optimization cycle (within --step for a scan)")
