@@ -6,7 +6,7 @@ Plan: `docs/plans/PLAN_ORCAMON_DIRECT_EDIT.md`. Branch `master` from `master` (`
 |---|---|---|---|---|
 | DE1 set_angle and friends in the edit core | DONE | 8f8c8d0 | 1 | review PASS; test_monitor 279 pass / 0 failure(s), test_orcamon 334 pass / 0 failure(s); no deviations |
 | DE2 orcamon edit --set-angle | DONE | ffc472e | 1 | review PASS; test_monitor 279 pass / 0 failure(s), test_orcamon 339 pass / 0 failure(s); no deviations |
-| DE3 core/draft.py | TODO | | | |
+| DE3 core/draft.py | DONE | 385f4d2 | 1 | review PASS; test_monitor 290 pass / 0 failure(s), test_orcamon 339 pass / 0 failure(s); no deviations |
 | DE4 orcamon edit --draft | TODO | | | |
 | DE5 view: as edit, note, draft | TODO | | | |
 | DE6 TUI preview: e, +, -, escape | TODO | | | |
@@ -23,6 +23,7 @@ Statuses: TODO | DONE | BLOCKED
 | baseline | 266 pass, 0 failure(s) | 334 pass, 0 failure(s) |
 | after DE1 | 279 pass, 0 failure(s) | 334 pass, 0 failure(s) |
 | after DE2 | 279 pass, 0 failure(s) | 339 pass, 0 failure(s) |
+| after DE3 | 290 pass, 0 failure(s) | 339 pass, 0 failure(s) |
 
 ## Gates
 
@@ -32,6 +33,7 @@ Statuses: TODO | DONE | BLOCKED
 
 - 2026-10-02T21:15:44Z DE1 DONE — commit 8f8c8d0, review PASS round 1; test_monitor 279 pass / 0 failure(s), test_orcamon 334 pass / 0 failure(s); no deviations.
 - 2026-10-02T21:19:06Z DE2 DONE — commit ffc472e, review PASS round 1; test_monitor 279 pass / 0 failure(s), test_orcamon 339 pass / 0 failure(s); no deviations.
+- 2026-10-02T21:23:31Z DE3 DONE — commit 385f4d2, review PASS round 1; test_monitor 290 pass / 0 failure(s), test_orcamon 339 pass / 0 failure(s); no deviations.
 
 ## Backlog
 
