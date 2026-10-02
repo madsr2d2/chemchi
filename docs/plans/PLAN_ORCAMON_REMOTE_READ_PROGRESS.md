@@ -8,7 +8,7 @@ Plan: `docs/plans/PLAN_ORCAMON_REMOTE_READ.md`. Branch `master` from `master` (`
 | RR2 the mirror and its sync | DONE | 9573200 | 1 | reviewer PASS; 319/266 pass; no deviations; backlog: stderr not drained during chunks; marker not rewritten on mid-chunk raise |
 | RR3 liveness from the remote | DONE | cdab801 | 1 | reviewer PASS; 323/266 pass; no deviations; backlog: RemoteProbe.entries instance method overrides SlurmProbe classmethod (as the plan specifies) |
 | RR4 read commands, connect, README, skill | DONE | 60a93bd | 1 | reviewer PASS; 331/266 pass; accepted deviation: check 1 `ls` exits 1 on both sides (plan said 0; plan text error) |
-| RR5 the TUI on a remote root | TODO | | | |
+| RR5 the TUI on a remote root | DONE | c8525be | 1 | reviewer PASS; 334/266 pass; no deviations; plan-wide test diff additions only (+611/-0); backlog: on_mount scans empty mirror before first sync; README `orcamon HOST:PATH` form untested |
 
 Statuses: TODO | DONE | BLOCKED
 
@@ -21,6 +21,7 @@ Statuses: TODO | DONE | BLOCKED
 | RR2 | 266 | 319 |
 | RR3 | 266 | 323 |
 | RR4 | 266 | 331 |
+| RR5 | 266 | 334 |
 
 ## Gates
 
@@ -35,6 +36,7 @@ Statuses: TODO | DONE | BLOCKED
 - 2026-10-02T16:25Z RR2 DONE at 9573200, reviewer PASS round 1; no human gate.
 - 2026-10-02T16:30Z RR3 DONE at cdab801, reviewer PASS round 1; no human gate.
 - 2026-10-02T16:38Z RR4 DONE at 60a93bd, reviewer PASS round 1 (accepted the exit-code deviation as a plan text error); no human gate. Manual comparison: 80 jobs, 0 key differences, first sync 19.6 s with 15 progress lines.
+- 2026-10-02T16:44Z RR5 DONE at c8525be, reviewer PASS round 1; no human gate. Plan complete: RR1–RR5 DONE, both suites 0 failure(s).
 
 ## Backlog
 
@@ -44,3 +46,5 @@ Statuses: TODO | DONE | BLOCKED
 - RR3 review backlog: `RemoteProbe.entries` is an instance method that overrides `SlurmProbe.entries`, which is a classmethod — this is what the plan specifies, so no change is needed.
 - RR4 review backlog: the README freshness paragraph already says the TUI re-syncs every 15 s and on `r`, but TUI syncing arrives in RR5; verify the wording once RR5 lands.
 - RR4 review backlog: `/tmp/orcamon_remote` was recreated by the reviewer's suite run (the sandbox denied its removal there); it is scratch under `/tmp` only.
+- RR5 review backlog: `on_mount` scans the still-empty mirror before the first sync, and the 15 s `_sync` interval keeps running with `exclusive=True` covering overlap (observation only).
+- RR5 review backlog: the README's `orcamon HOST:PATH` form is not covered by a test; likely handled by existing argv routing, not verified.
