@@ -2421,7 +2421,7 @@ def test_set_angle_turns_one_arm():
     check("the arm's bond lengths are kept and the new contacts reported",
           round(measure(wide.atoms, [1, 3])[1], 6) == 1.118034
           and round(measure(wide.atoms, [3, 4])[1], 6) == 1.0
-          and wide.new_bonds == [] and contact(wide) == (2.1213, 0, 4))
+          and wide.new_bonds == [] and contact(wide) == (2.0035, 2, 3))
 
     moved_a = set_angle(F, 0, 1, 3, 90.0, move=0)
     check("move=0 turns A's arm instead, by the same angle",
@@ -2489,6 +2489,39 @@ def test_set_angle_turns_one_arm():
           == "set distance 0-1 to 2.000 Å (was 1.500 Å)"
           and set_text((2, 0, 1, 3), set_dihedral(F, 2, 0, 1, 3, -60.0))
           == "set dihedral 2-0-1-3 to -60.0° (was 0.0°)")
+
+
+def test_an_angle_edit_reports_near_misses():
+    print("\nan angle edit reports near misses beyond the pairs it already holds (D11)")
+    import math
+
+    from orcamon.core.edit import rotate_bond, set_angle
+
+    F = [("C", 0.0, 0.0, 0.0), ("C", 1.5, 0.0, 0.0), ("H", -0.5, 1.0, 0.0),
+         ("O", 2.0, 1.0, 0.0), ("H", 2.0, 1.0, 1.0)]
+
+    def coord(atoms, index):
+        element, x, y, z = atoms[index]
+        return element, round(x, 6), round(y, 6), round(z, 6)
+
+    def contact(result):
+        if result.closest is None:
+            return None
+        distance, a, b = result.closest
+        return round(distance, 4), a, b
+
+    one_atom = set_angle(F, 1, 3, 4, 120.0)
+    check("a one-atom arm now reports the near miss that touching the vertex hid",
+          one_atom.moved == [4]
+          and coord(one_atom.atoms, 4) == ("H", 2.223607, 1.447214, 0.866025)
+          and contact(one_atom) == (2.7909, 0, 4))
+
+    wide = set_angle(F, 0, 1, 3, 90.0)
+    check("an angle skips its 1-2 and 1-3 pairs; a rotation keeps today's rule",
+          round(math.dist(wide.atoms[1][1:], wide.atoms[4][1:]), 4) == 1.5
+          and round(math.dist(wide.atoms[0][1:], wide.atoms[3][1:]), 4) == 1.8708
+          and contact(wide) == (2.0035, 2, 3)
+          and contact(rotate_bond(F, 0, 1, 90.0)) == (2.8723, 2, 3))
 
 
 def test_a_draft_is_a_new_job_beside_the_old():
@@ -2712,6 +2745,7 @@ if __name__ == "__main__":
     test_the_edit_bond_rule()
     test_edits_move_one_side_and_report_contacts()
     test_set_angle_turns_one_arm()
+    test_an_angle_edit_reports_near_misses()
     test_a_draft_is_a_new_job_beside_the_old()
     test_the_input_names_every_atom_it_uses()
     test_the_first_geometry_is_kept()

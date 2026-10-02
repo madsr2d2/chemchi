@@ -222,7 +222,8 @@ def _rotate(atoms: list, moved: list, fixed: int, mover: int, degrees: float) ->
     return _turn(atoms, moved, origin, line, degrees)
 
 
-def _contacts(before_pairs: list, after: list, moved: list, edited: tuple) -> tuple[list, tuple | None]:
+def _contacts(before_pairs: list, after: list, moved: list, edited: tuple,
+              near: set | None = None) -> tuple[list, tuple | None]:
     """The bonds the motion formed between the two sides, and the closest new
     contact between them (D1).
 
@@ -231,9 +232,11 @@ def _contacts(before_pairs: list, after: list, moved: list, edited: tuple) -> tu
     pair inside the moving side was already there. `closest` is the smallest
     distance over every moved/unmoved pair that is not already a bond,
     whether or not the bond rule calls it one, because a near miss is what
-    says the edit is about to make a bond. The edited bond's own two atoms
-    are excluded from `closest`: each must stay near the other, and that pair
-    is not new."""
+    says the edit is about to make a bond. By default the edited bond's own
+    two atoms are excluded from `closest`: each must stay near the other, and
+    that pair is not new. When `near` is given, its pairs are skipped
+    instead, and `before_pairs` is skipped either way, so a caller can count
+    the approach to atoms beyond the edited bond (D11)."""
     known = set(before_pairs)
     moving = set(moved)
     new_bonds = []
@@ -244,15 +247,40 @@ def _contacts(before_pairs: list, after: list, moved: list, edited: tuple) -> tu
     closest = None
     for a in moving:
         for b in range(len(after)):
-            if b in moving or a in edited or b in edited:
-                continue
             key = (min(a, b), max(a, b))
-            if key in known:
+            if b in moving or key in known:
+                continue
+            if near is not None:
+                if key in near:
+                    continue
+            elif a in edited or b in edited:
                 continue
             d = math.dist(after[a][1:], after[b][1:])
             if closest is None or d < closest[0]:
                 closest = (d, key[0], key[1])
     return sorted(new_bonds), closest
+
+
+def _near_pairs(pairs: list, n: int) -> set[tuple[int, int]]:
+    """Every pair that is bonded or shares a bonded neighbour -- the 1-2 and
+    1-3 pairs -- in the bond list `pairs` of the geometry BEFORE an edit
+    (D11).
+
+    `set_angle` passes this to `_contacts` as its `near` set: the pairs a
+    person already counts as connected, so the closest new contact is the
+    first real approach beyond them. Rotations, dihedrals and distances keep
+    `_contacts`' default rule; the existing tests pin their results."""
+    neighbours: list[set[int]] = [set() for _ in range(n)]
+    for a, b in pairs:
+        neighbours[a].add(b)
+        neighbours[b].add(a)
+    near = set(pairs)
+    for i, bonded in enumerate(neighbours):
+        for k in bonded:
+            for j in neighbours[k]:
+                if j != i:
+                    near.add((min(i, j), max(i, j)))
+    return near
 
 
 def rotate_bond(atoms: list, i: int, j: int, degrees: float, move: int | None = None) -> EditResult:
@@ -339,8 +367,12 @@ def set_angle(atoms: list, a: int, b: int, c: int, target: float,
     asked for. The smaller arm moves, a tie moving C's; an arm whose bond to
     B is in a ring cannot move, and `move=A` or `move=C` picks the arm. All
     three atoms must be a bond angle -- B bonded to A and to C -- and must not
-    be in a line, where the plane is undefined (D2). The input list is left
-    alone."""
+    be in a line, where the plane is undefined (D2). Unlike a rotation, a
+    dihedral or a distance, the closest new contact skips the pairs that were
+    already bonded or one bond apart in the geometry before the edit (D11):
+    for a one-atom arm every pair touches one of the edited atoms, so the
+    older rule could report no near miss at all even as the arm came close to
+    another atom. The input list is left alone."""
     pairs = bonded_pairs(atoms)
     for x in (a, c):
         if (min(b, x), max(b, x)) not in pairs:
@@ -395,7 +427,8 @@ def set_angle(atoms: list, a: int, b: int, c: int, target: float,
             u[2] * v[0] - u[0] * v[2],
             u[0] * v[1] - u[1] * v[0])
     after = _turn(atoms, moved, atoms[b][1:], axis, target - current)
-    new_bonds, closest = _contacts(pairs, after, moved, (min(b, mover), max(b, mover)))
+    new_bonds, closest = _contacts(pairs, after, moved, (min(b, mover), max(b, mover)),
+                                   near=_near_pairs(pairs, len(atoms)))
     return EditResult(atoms=after, moved=sorted(moved), fixed=fixed, mover=mover,
                       fixed_side=fixed_side, new_bonds=new_bonds, closest=closest,
                       before=current, after=measure(after, [a, b, c])[1])
