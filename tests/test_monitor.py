@@ -1,10 +1,9 @@
 """
-The contract orcamon (`tools/orcamon/`) -- the terminal ORCA viewer -- holds
-ORCA output to.
+The contract orcamon -- the terminal ORCA viewer -- holds ORCA output to.
 
-    python test_monitor.py
+    python tests/test_monitor.py
 
-The monitor is a GENERAL viewer, not a reader for this project's jobs, so
+The monitor is a GENERAL viewer, not a reader for any one project's jobs, so
 every case here is a few lines of ORCA's own output fed through the parser,
 not a job in the tree. Each is a way the viewer showed the wrong thing:
 
@@ -18,8 +17,6 @@ not a job in the tree. Each is a way the viewer showed the wrong thing:
   oldest of the cycles it listed, never the one running;
 - a point whose coordinates ORCA never printed silently borrowed another
   geometry.
-
-`run_gates.py` discovers this file by its name, like any other gate.
 """
 import os
 import sys

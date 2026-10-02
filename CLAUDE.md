@@ -1,0 +1,41 @@
+# Working in this repository
+
+orcamon watches and queries ORCA jobs: a Textual TUI for a person and
+`orcamon <command>` for agents, built on one parser (`core/parser.py`) and one
+report model (`core/report.py`). `README.md` describes it; this file has the
+rules. `docs/plans/` holds the plans it was built from and why.
+
+## Tests
+
+```bash
+HERDR_ENV=0 .venv/bin/python tests/test_monitor.py   # parser, renderer, edits: last line "0 failure(s)"
+HERDR_ENV=0 .venv/bin/python tests/test_orcamon.py   # CLI, TUI, skill: last line "0 failure(s)"
+```
+
+Each file runs its tests from the explicit list at its bottom; a test not in
+that list never runs. Never define the same top-level name in both files: a
+fixture both need lives in `test_monitor.py` and `test_orcamon.py` imports it.
+
+## Rules
+
+- **The core and the CLI are standard library only** at module level
+  (`test_the_core_needs_only_the_standard_library` imports them with the TUI's
+  dependencies refused). numpy, PIL and Textual belong to `tui/`.
+- **orcamon is a general ORCA tool.** No project's paths, job names or
+  chemistry go into the package or the shipped skill
+  (`test_the_skill_is_general`), and every imaginary frequency is shown.
+- **Tests never read real jobs and never start ORCA**; they build synthetic
+  trees and use a stand-in ORCA. Anything that starts the TUI sets
+  `HERDR_ENV=0`, or it draws over the pane it runs in. Manual runs set
+  `XDG_CACHE_HOME` and `XDG_STATE_HOME` to scratch directories, so they never
+  read the person's cache or steer the person's TUI.
+- **Never start, stop or signal a real ORCA job** unless the person asked for
+  that job.
+- **The skill is package data** (`src/orcamon/SKILL.md`): the command
+  reference is generated from argparse. Never put an `orcamon …` line in a
+  fenced block there — `test_the_skill_examples_run` executes them. A new
+  command must be named in the skill's prose (`test_the_skill_names_every_command`).
+- **JSON documents are a contract**: never change an existing key set or
+  `REPORT_SCHEMA` without meaning to (`test_report_keys_are_stable`).
+- README `--help` blocks are pasted at `COLUMNS=90`.
+- Commit straight to `master`.

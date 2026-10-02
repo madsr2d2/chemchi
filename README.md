@@ -19,9 +19,11 @@ structured output (the property JSON) instead.
 
 ## Install
 
+From a clone of this repository:
+
 ```
-uv tool install './tools/orcamon[tui,images]'    # or: pipx install './tools/orcamon[tui,images]'
-pip install ./tools/orcamon                      # an agents-only server: standard library only
+uv tool install '.[tui,images]'    # or: pipx install '.[tui,images]'
+pip install .                      # an agents-only server: standard library only
 ```
 
 | extra | brings | for |
@@ -280,9 +282,18 @@ replaced or truncated. `--no-cache` bypasses it.
 
 ## Development
 
+```
+python3 -m venv .venv
+.venv/bin/pip install -e '.[tui,images]'
+HERDR_ENV=0 .venv/bin/python tests/test_monitor.py    # ~3 s, last line "0 failure(s)"
+HERDR_ENV=0 .venv/bin/python tests/test_orcamon.py    # ~40 s, last line "0 failure(s)"
+```
+
 orcamon is a general ORCA tool, not a reader for any one project's jobs, so
-its tests never read real jobs. Both are repository-root gates, discovered by
-`run_gates.py` like any other:
+its tests never read real jobs, and never start ORCA (a stand-in plays it).
+Each file runs its tests from the list at its bottom: a new test must be added
+there. They point the state cache and the TUI's state files at temporary
+directories, so a run never touches your own TUI.
 
 - **`test_monitor.py`** feeds the parser snippets of ORCA's own output. It
   holds the multilayer energy (the QM/QM2 total, not the QM1 region), scans
@@ -290,8 +301,12 @@ its tests never read real jobs. Both are repository-root gates, discovered by
   status and attention flags, and the palette-PNG frame.
 - **`test_orcamon.py`** runs every command, the report contract, the cache,
   the SLURM probe, a headless TUI and the shipped skill against a synthetic
-  tree. It also checks that the repository's installed skill is current:
-  after changing a command or a flag, run `orcamon skill install --project .`.
+  tree. After changing a command or a flag, reinstall the skill wherever it
+  is installed (`orcamon skill --check --project DIR` says whether it is
+  stale).
+
+`docs/plans/` holds the plans orcamon was built from, with their progress
+files: the reasoning behind most decisions is there, dated.
 
 `python -m orcamon.validate ROOT` runs the parser over a real tree, for a
 person to read against the outputs, and checks that every marker line
