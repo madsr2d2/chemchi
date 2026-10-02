@@ -8,7 +8,7 @@ Plan: `docs/plans/PLAN_ORCAMON_TUI_UX.md`. Branch `master` from `master` (`e121c
 | UX2 angle near misses | DONE | fc06d00 | 1 | 292/374 pass, 0 failure(s); all hand-derived values held, no deviation |
 | UX3 bond cache for nudges | DONE | 5ecaa41 | 1 | 293/375 pass, 0 failure(s); manual second pair 127.8–138.2 ms (<150 ms bar held); reviewer accepted no plan text for the new `_value_entered` refusal and the ≈214 ms baseline not reproducing |
 | UX4 pop-ups hide the picture | DONE | 04f4f67 | 1 | 293/379 pass, 0 failure(s); 4 new checks pass; herdr hide/show path untested (backlog) |
-| UX5 d goes, escape clears | TODO | | | |
+| UX5 d goes, escape clears | DONE | bcd4ef6 | 1 | 293/382 pass, 0 failure(s); 3 new checks pass; README `d` line left for UX10 (backlog) |
 | UX6 pick what is drawn | TODO | | | |
 | UX7 tree rows | TODO | | | |
 | UX8 the job tree | TODO | | | |
@@ -27,6 +27,7 @@ Statuses: TODO | DONE | BLOCKED
 | UX2 | 292 pass, 0 failure(s) | 374 pass, 0 failure(s) |
 | UX3 | 293 pass, 0 failure(s) | 375 pass, 0 failure(s) |
 | UX4 | 293 pass, 0 failure(s) | 379 pass, 0 failure(s) |
+| UX5 | 293 pass, 0 failure(s) | 382 pass, 0 failure(s) |
 
 ## Gates
 
@@ -38,9 +39,11 @@ Statuses: TODO | DONE | BLOCKED
 - 2026-10-02T22:42Z UX2 DONE in fc06d00 (1 round). Reviewer PASS; tests 292/374 pass, 0 failure(s).
 - 2026-10-02T22:49Z UX3 DONE in 5ecaa41 (1 round). Reviewer PASS; tests 293/375 pass, 0 failure(s); 2 backlog items recorded.
 - 2026-10-02T22:56Z UX4 DONE in 04f4f67 (1 round). Reviewer PASS; tests 293/379 pass, 0 failure(s).
+- 2026-10-02T23:00Z UX5 DONE in bcd4ef6 (1 round). Reviewer PASS; tests 293/382 pass, 0 failure(s).
 
 ## Backlog
 
 - UX3 reviewer: `app.py` `_value_entered` refuses with a notice when a live job parses a new point while the prompt is open; the old code re-resolved the geometry at answer time. Consider previewing the stored `base` in that case.
 - UX3 reviewer: there is no test for the new stale-context refusal path in `_value_entered`.
 - UX4 reviewer: the Herdr `_hide_image` and `_show_image` paths have no test (only kitty is driven under `run_test`, as the plan specified).
+- UX5 reviewer: `README.md:157` still says "`d` shows distances" — to be updated in UX10.
