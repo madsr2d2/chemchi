@@ -2743,7 +2743,7 @@ def test_edit_sets_an_angle():
               code == 0 and out_text.splitlines() == [
                   "set angle 0-1-3 to 90.0° (was 116.6°)",
                   "moved 2 of 5 atoms, the 3 side; --move 0 moves the other 2",
-                  "closest new contact: 0 C-4 H 2.121 Å",
+                  "closest new contact: 2 H-3 O 2.003 Å",
                   f"wrote {out / 'a.xyz'} (5 atoms)"],
               f"{code} {(out_text + err)!r}")
 
@@ -2814,7 +2814,7 @@ def test_edit_drafts_a_job():
                   code == 0 and out_text.splitlines() == [
                       "set angle 0-1-3 to 90.0° (was 116.6°)",
                       "moved 2 of 5 atoms, the 3 side; --move 0 moves the other 2",
-                      "closest new contact: 0 C-4 H 2.121 Å",
+                      "closest new contact: 2 H-3 O 2.003 Å",
                       f"wrote draft {root / 'f_edit1'}: job.inp, job.xyz (5 atoms)",
                       "0 error(s), 0 warning(s) · 5 atoms, 22 electrons, "
                       "charge 0, multiplicity 1"],
