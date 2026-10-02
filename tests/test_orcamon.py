@@ -3474,6 +3474,54 @@ def test_commands_answer_on_a_remote_root():
               f"{code} {lines[:1]} {err}")
 
 
+def test_the_tui_watches_a_remote_root():
+    print("\nthe TUI on a remote root: the first sync fills it in, `r` syncs again")
+    import asyncio
+    import time as _time
+
+    from orcamon.tui.app import MonitorApp
+    from test_monitor import SYNTHETIC_OUTPUT
+
+    labels = {"B97-3c_XTB /pair/freq", "B97-3c_XTB /pair/opt", "broken", "not_yet",
+              "opt_done", "opt_maxiter", "scan_done", "scan_profile", "scan_running",
+              "ts/final"}
+
+    async def drive(t):
+        t.mirror.root.mkdir(parents=True, exist_ok=True)
+        app = MonitorApp(t.mirror.root, liveness="mtime", graphics="text",
+                         notify_mode="off", mirror=t.mirror)
+        async with app.run_test(size=(180, 50)) as pilot:
+            deadline = _time.monotonic() + 15
+            while (not (app.jobs and all(job.parsed for job in app.jobs))
+                   and _time.monotonic() < deadline):
+                await pilot.pause(0.05)
+            check("the first sync fills the table with every job, parsed",
+                  {job.label for job in app.jobs} == labels
+                  and all(job.parsed for job in app.jobs),
+                  f"{sorted(job.label for job in app.jobs)}")
+
+            check("the header says the mirror synced",
+                  app.sub_title.startswith(f"fakehost:{t.root} · synced "), app.sub_title)
+
+            with open(t.dirs["scan_running"] / "job.out", "ab") as f:
+                f.write(SYNTHETIC_OUTPUT[
+                    len(SYNTHETIC_OUTPUT.split("VIBRATIONAL FREQUENCIES")[0]):].encode())
+            await pilot.press("r")
+            deadline = _time.monotonic() + 10
+            job = None
+            while _time.monotonic() < deadline:
+                job = next((j for j in app.jobs if j.label == "scan_running"), None)
+                if job is not None and job.status.value == "finished":
+                    break
+                await pilot.pause(0.05)
+            check("`r` re-syncs, and the append the remote tree got is finished",
+                  job is not None and job.status.value == "finished",
+                  None if job is None else job.status.value)
+
+    with _Remote() as t:
+        asyncio.run(drive(t))
+
+
 # --- the shipped skill -------------------------------------------------------
 
 _SKILL_PLACEHOLDERS = {"JOB": "opt_done", "REGEX": "FINAL", "COND": "done"}
@@ -3670,6 +3718,7 @@ if __name__ == "__main__":
     test_a_remote_root_is_mirrored()
     test_a_remote_root_knows_what_runs_there()
     test_commands_answer_on_a_remote_root()
+    test_the_tui_watches_a_remote_root()
     test_the_skill_names_every_command()
     test_the_skill_examples_run()
     test_the_skill_reference_matches_the_parser()

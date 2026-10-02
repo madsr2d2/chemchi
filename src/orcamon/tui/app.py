@@ -20,7 +20,7 @@ from textual.widgets import DataTable, Footer, Header, Input, RichLog, Static
 from textual.widgets.data_table import RowDoesNotExist
 from textual_plotext import PlotextPlot
 
-from ..core import cache, paths, steer, vibrations
+from ..core import cache, paths, remote, steer, vibrations
 from ..core.discovery import discover, short_label
 from ..core.events import events
 from ..core.geometry import (
@@ -44,6 +44,11 @@ from . import geometry_text, graphics_probe, herdr_graphics, kitty, notify
 # without it.
 
 REFRESH_SECONDS = 3.0
+
+# How often a remote root's mirror is brought up to date while the TUI runs
+# (D7). `r` syncs at once; the periodic sync is started as a worker, so the
+# screen never blocks on ssh.
+REMOTE_SYNC_S = 15.0
 
 # How often the tree is walked again for jobs submitted since launch, and
 # finished jobs re-checked for a re-run. Discovery is ~0.03 s on a local tree,
@@ -1372,9 +1377,16 @@ class MonitorApp(App):
         exclude: tuple[str, ...] = (), use_cache: bool = True,
         graphics: str = "text", graphics_note: str | None = None,
         notify_mode: str = "all", on_event: str | None = None,
+        mirror: remote.Mirror | None = None,
     ):
         super().__init__()
         self.root = root.resolve()
+        # The mirror when ROOT is a remote root (D1): the TUI syncs it on a
+        # timer and on `r`, off the main thread, and reads its liveness from
+        # the remote's last sync. `_sync_error` is the previous sync's error,
+        # so a persistent failure is announced once, not every 15 s.
+        self.mirror = mirror
+        self._sync_error = None
         self.exclude = tuple(exclude)
         self.use_cache = use_cache
         # Chosen BEFORE the app starts (see `run`): asking the terminal what
@@ -1393,7 +1405,10 @@ class MonitorApp(App):
         # only the jobs that read something since.
         self._cached_offsets: dict[int, int] = {}
         self._last_cache_save = time.monotonic()
-        self.probe = make_probe(liveness, quiet_after=quiet_after)
+        if mirror is not None:
+            self.probe = mirror.probe(liveness, quiet_after=quiet_after)
+        else:
+            self.probe = make_probe(liveness, quiet_after=quiet_after)
         self.quiet_after = quiet_after
         self.jobs: list[Job] = []
         self.selected_label: str | None = None
@@ -1486,6 +1501,12 @@ class MonitorApp(App):
         self.refresh_all()
         self.set_interval(REFRESH_SECONDS, self.refresh_all)
         self.set_interval(FOCUS_CHECK_S, self._check_focus)
+        if self.mirror is not None:
+            # The first sync fills the empty mirror the scan above ran on;
+            # `_synced` asks for a rediscovery when it brought anything.
+            self.sub_title = f"{self.mirror.spec} · connecting"
+            self._sync()
+            self.set_interval(REMOTE_SYNC_S, self._sync)
 
     def on_unmount(self) -> None:
         """A TUI that exits takes its own two files with it: a view file still
@@ -1499,6 +1520,8 @@ class MonitorApp(App):
     def action_refresh_now(self) -> None:
         self._force_discover = True
         self.refresh_all()
+        if self.mirror is not None:
+            self._sync()
 
     def action_agent_back(self) -> None:
         """`b`: return to the job, atoms and mode that were on screen before
@@ -1624,6 +1647,42 @@ class MonitorApp(App):
 
     def refresh_all(self) -> None:
         self._scan()
+
+    @work(thread=True, exclusive=True, group="sync")
+    def _sync(self) -> None:
+        """Bring a remote root's mirror up to date, off the main thread (D7).
+
+        The progress callback and the outcome come back to the main thread.
+        A failed sync changes only the header and is announced once: the
+        mirror keeps working with what the last complete sync left, so the
+        screen stays usable while the connection is down."""
+        try:
+            result = self.mirror.sync(
+                progress=lambda done, total: self.call_from_thread(self._mirror_progress))
+        except remote.RemoteError as exc:
+            self.call_from_thread(self._synced, str(exc), False)
+            return
+        self.call_from_thread(self._synced, None, result.changed)
+
+    def _mirror_progress(self) -> None:
+        # More bytes are in the mirror while the first sync of a big tree
+        # still runs: rediscover so the jobs just arrived get rows.
+        self._force_discover = True
+        self.refresh_all()
+
+    def _synced(self, error: str | None, changed: bool) -> None:
+        """Show the last sync's outcome in the header, and bring the table in
+        line when the sync moved anything."""
+        if error is not None:
+            self.sub_title = f"{self.mirror.spec} · sync failed: {error}"
+            if self._sync_error is None:
+                self.notify(error, title="remote sync failed", severity="error")
+        else:
+            self.sub_title = f"{self.mirror.spec} · synced {time.strftime('%H:%M:%S')}"
+            if changed:
+                self._force_discover = True
+                self.refresh_all()
+        self._sync_error = error
 
     @work(thread=True, exclusive=True)
     def _scan(self) -> None:
@@ -1978,6 +2037,7 @@ def run(root: Path, args=None) -> None:
         graphics=graphics, graphics_note=note,
         notify_mode=getattr(args, "notify", "all"),
         on_event=getattr(args, "on_event", None),
+        mirror=getattr(args, "mirror", None),
     )
     try:
         app.run()

@@ -246,6 +246,14 @@ def cmd_tui(args) -> int:
     if not (sys.stdin.isatty() and sys.stdout.isatty()):
         return _error("the TUI needs a terminal; from a script or an agent use "
                       "`orcamon ls`, `orcamon show JOB` or `orcamon --help`")
+    mirror = getattr(args, "mirror", None)
+    if mirror is not None:
+        # D5: open the shared connection HERE, before Textual owns the
+        # terminal, so ssh can ask the person for a password or a second
+        # factor; the first sync then runs behind the opening screen.
+        code = remote.connect(mirror.spec.host, interactive=True)
+        if code != 0:
+            return _error(f"could not connect to {mirror.spec.host} (ssh exit {code})")
     try:
         from ..tui.app import run
     except ImportError as exc:
@@ -253,7 +261,8 @@ def cmd_tui(args) -> int:
             print(TUI_MISSING, file=sys.stderr)
             return EXIT_USAGE
         raise
-    root = Path(args.tui_root if args.tui_root else args.root).expanduser()
+    root = mirror.root if mirror is not None else Path(
+        args.tui_root if args.tui_root else args.root).expanduser()
     run(root, args)
     return EXIT_OK
 

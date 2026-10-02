@@ -188,6 +188,12 @@ The rest of this section is the second and third arrangement: every read
 command takes `--root HOST:PATH`, and `orcamon tui HOST:PATH` draws the TUI
 on a directory of another machine.
 
+**The TUI on another machine.** `orcamon tui HOST:PATH` (or `orcamon
+HOST:PATH`) opens the ssh connection in the foreground first, so a password
+or a second factor is typed in the terminal before the screen opens. Jobs
+appear as the first sync arrives, and the TUI re-syncs every 15 seconds and
+on `r`; the header says when it last synced, or why it could not.
+
 **The mirror.** orcamon keeps a local copy under
 `$XDG_CACHE_HOME/orcamon/remote/<host>/<name>-<sha8>/` of only the files it
 reads: each job's `.inp` (ORCA's own generated inputs excepted), its `.out`
