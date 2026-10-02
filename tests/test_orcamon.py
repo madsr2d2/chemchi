@@ -2678,6 +2678,84 @@ def test_the_tui_picks_atoms_by_click():
         asyncio.run(drive(root))
 
 
+def test_a_pop_up_is_never_under_the_picture():
+    print("\na pop-up hides the pixel image while it is open (D6)")
+    import asyncio
+    import tempfile
+    import time as _time
+    from pathlib import Path
+
+    from orcamon.tui import kitty
+    from orcamon.tui.app import MonitorApp
+
+    async def drive(root):
+        app = MonitorApp(root, liveness="mtime", graphics="kitty", notify_mode="off")
+        async with app.run_test(size=(180, 50)) as pilot:
+            geometry = app.query_one("#geometry")
+            writes = []
+            real_write = geometry._write
+            geometry._write = lambda data: (writes.append(data), real_write(data))[1]
+            delete = kitty.delete(geometry.IMAGE_ID)
+
+            def transmitted(data):
+                return "a=T" in data
+
+            def placed(data):
+                return "a=p" in data
+
+            async def until(cond, seconds):
+                deadline = _time.monotonic() + seconds
+                while not cond() and _time.monotonic() < deadline:
+                    await pilot.pause(0.05)
+                return cond()
+
+            await until(lambda: any(transmitted(w) for w in writes), 5)
+            geometry.focus()
+
+            before = len(writes)
+            await pilot.press("s")
+            await pilot.pause(0.2)
+            check("s hides the image while the atom prompt is open",
+                  geometry._covered is True and delete in writes[before:],
+                  f"{geometry._covered} "
+                  f"{[w == delete for w in writes[before:]]}")
+
+            before = len(writes)
+            app.refresh_all()
+            await pilot.pause(1.0)
+            added = writes[before:]
+            check("with the prompt open a refresh places neither frame nor pixels",
+                  not any(transmitted(w) or placed(w) for w in added),
+                  f"{[(transmitted(w), placed(w)) for w in added]}")
+
+            before = len(writes)
+            await pilot.press("escape")
+            check("escape closes the prompt and the full frame comes back",
+                  await until(lambda: geometry._covered is False
+                              and any(transmitted(w) for w in writes[before:]), 3),
+                  f"{geometry._covered} "
+                  f"{[transmitted(w) for w in writes[before:]]}")
+
+            geometry.focus()
+            await pilot.press("s")
+            await pilot.press(*"1 0 2")
+            await pilot.press("enter")
+            await pilot.pause(0.2)
+            await pilot.press("e")
+            await pilot.pause(0.2)
+            covered = geometry._covered is True
+            await pilot.press("escape")
+            await pilot.pause(0.2)
+            check("the value prompt covers the pane too, and escape uncovers it",
+                  covered and geometry._covered is False,
+                  f"{covered} {geometry._covered}")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        _water_job(root, "water")
+        asyncio.run(drive(root))
+
+
 def test_edit_writes_a_checked_geometry():
     print("\nedit: a checked copy of a geometry, with the refusals that matter")
     import tempfile
@@ -4436,6 +4514,7 @@ if __name__ == "__main__":
     test_the_tui_takes_the_agents_focus()
     test_b_does_not_leave_the_agents_mode_running()
     test_the_tui_picks_atoms_by_click()
+    test_a_pop_up_is_never_under_the_picture()
     test_edit_writes_a_checked_geometry()
     test_edit_sets_an_angle()
     test_edit_drafts_a_job()

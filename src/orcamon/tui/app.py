@@ -459,7 +459,24 @@ class DraftEdit:
     where: str
 
 
-class AtomPrompt(ModalScreen):
+class OverlayScreen(ModalScreen):
+    """A prompt drawn over the app, with the pixel image hidden while it is
+    open (D6).
+
+    herdr and kitty draw the molecule in a layer above Textual's cells, so a
+    prompt left the person unable to see what they type. Every pop-up derives
+    from this and the app counts them, because a prompt's dismiss callback
+    still runs while its screen is mounted (Textual's `Screen.dismiss`), and a
+    callback that opens the next prompt must not uncover the pane in between."""
+
+    def on_mount(self) -> None:
+        self.app.cover_graphics(True)
+
+    def on_unmount(self) -> None:
+        self.app.cover_graphics(False)
+
+
+class AtomPrompt(OverlayScreen):
     """`s` in the geometry pane: up to four atom numbers."""
 
     DEFAULT_CSS = """
@@ -493,7 +510,7 @@ class AtomPrompt(ModalScreen):
         self.dismiss(None)
 
 
-class ValuePrompt(ModalScreen):
+class ValuePrompt(OverlayScreen):
     """`e` and `w`: one value typed into a box, dismissed with the text on
     enter and None on escape (D7)."""
 
@@ -599,6 +616,9 @@ class RotatableGeometryImage(Widget):
         self._point = None
         self._request_seq = 0
         self._write_lock = threading.Lock()
+        # True while a pop-up is open over the pane (D6): no push or self-heal
+        # may place the image the person has to read past.
+        self._covered = False
         self._bond_cache: tuple[list, list] | None = None  # (atoms, bonds)
         self._input = Coalescer(self, COALESCE_S, self._on_change)
 
@@ -645,6 +665,26 @@ class RotatableGeometryImage(Widget):
 
     def _is_stale(self, seq: int) -> bool:
         return seq != self._request_seq
+
+    def set_covered(self, covered: bool) -> None:
+        """Hide the image while a pop-up is open and show it again after (D6).
+
+        Only a CHANGE acts: `MonitorApp.cover_graphics` counts overlays, so a
+        second prompt opening over the first must not delete an already-hidden
+        image again."""
+        if covered == self._covered:
+            return
+        self._covered = covered
+        if covered:
+            self._hide_image()
+        else:
+            self._show_image()
+
+    def _hide_image(self) -> None:
+        """Nothing to hide in the text pane: its cells are Textual's own."""
+
+    def _show_image(self) -> None:
+        """Nothing to restore: the text pane repaints with the app."""
 
     def _atoms_for(self, job: Job | None, point) -> list:
         """The atoms the pane draws: the preview's own while a draft made on
@@ -1231,6 +1271,19 @@ class KittyGeometryImage(RotatableGeometryImage):
         # click is picked against that frame whatever the pane's cell size.
         return self.FULL_PX
 
+    def _hide_image(self) -> None:
+        # Taking a sequence number under the write lock makes every push
+        # still in flight stale, so none can place an image after this delete.
+        with self._write_lock:
+            self._next_seq()
+            self._write(kitty.delete(self.IMAGE_ID))
+            # The next heal must transmit rather than re-place the pixels the
+            # terminal no longer displays.
+            self._placed_region = None
+
+    def _show_image(self) -> None:
+        self._push(self._next_seq(), quality="full")
+
     def on_unmount(self) -> None:
         self._stop_modes()
         self._stop_rock()
@@ -1268,6 +1321,11 @@ class KittyGeometryImage(RotatableGeometryImage):
         self._heal()
 
     def _heal(self) -> None:
+        if self._covered:
+            # A pop-up is over the pane (D6): placing the hidden image would
+            # draw it over the prompt again. `_show_image` pushes a full frame
+            # when the last overlay closes.
+            return
         region = self.content_region
         if region.width <= 0 or region.height <= 0:
             return
@@ -1311,7 +1369,7 @@ class KittyGeometryImage(RotatableGeometryImage):
         atoms = self._atoms_for(job, point)
         if not atoms:
             with self._write_lock:
-                if not self._is_stale(seq):
+                if not self._is_stale(seq) and not self._covered:
                     self._write(kitty.delete(self.IMAGE_ID))
             return
         region = self.content_region
@@ -1334,7 +1392,9 @@ class KittyGeometryImage(RotatableGeometryImage):
         )
 
         with self._write_lock:
-            if self._is_stale(seq):
+            if self._is_stale(seq) or self._covered:
+                # A pop-up is over the pane (D6): the frame may not be placed
+                # until the last overlay closes.
                 return
             self._write(sequence)
             # `a=T` stores under IMAGE_ID as well as displaying, so later
@@ -1439,6 +1499,14 @@ class HerdrGeometryImage(RotatableGeometryImage):
             return (width * 10, height * 20)
         return (width * cells.width_px, height * cells.height_px)
 
+    def _hide_image(self) -> None:
+        with self._write_lock:
+            self._next_seq()
+            herdr_graphics.clear(self.LAYER_ID)
+
+    def _show_image(self) -> None:
+        self._push(self._next_seq(), quality="full")
+
     def on_unmount(self) -> None:
         self._stop_modes()
         self._stop_rock()
@@ -1514,7 +1582,7 @@ class HerdrGeometryImage(RotatableGeometryImage):
         atoms = self._atoms_for(job, point)
         if not atoms:
             with self._write_lock:
-                if not self._is_stale(seq):
+                if not self._is_stale(seq) and not self._covered:
                     herdr_graphics.clear(self.LAYER_ID)
             return
         region = self.content_region
@@ -1542,7 +1610,9 @@ class HerdrGeometryImage(RotatableGeometryImage):
             size_px=target, bond_list=self._bonds_for(atoms),
         )
         with self._write_lock:
-            if self._is_stale(seq):
+            if self._is_stale(seq) or self._covered:
+                # A pop-up is over the pane (D6): the frame may not be placed
+                # until the last overlay closes.
                 return
             herdr_graphics.set_image(
                 image,
@@ -1685,6 +1755,11 @@ class MonitorApp(App):
         self.jobs: list[Job] = []
         self.selected_label: str | None = None
         self.maximized = False
+        # How many overlays are open (D6): the geometry image is hidden while
+        # any is, so `s`, `e`, `w` and `?` are readable over it. A count, not
+        # a flag, because a prompt's dismiss callback runs while it is still
+        # mounted and may open the next prompt before this one unmounts.
+        self._overlays = 0
         # What each pane is currently SHOWING. Every widget update dirties the
         # widget and a dirty widget is a repaint, which over ssh is the whole
         # cost of a tick on which nothing actually changed -- so each of these
@@ -1792,6 +1867,17 @@ class MonitorApp(App):
                 path.unlink(missing_ok=True)
             except OSError:
                 pass
+
+    def cover_graphics(self, covered: bool) -> None:
+        """Hide the geometry image while any pop-up is open (D6), and show it
+        again once the last one closes. An overlay mounting or unmounting
+        before the geometry pane exists is ignored."""
+        self._overlays = max(0, self._overlays + (1 if covered else -1))
+        try:
+            geometry = self.query_one("#geometry")
+        except NoMatches:
+            return
+        geometry.set_covered(self._overlays > 0)
 
     def action_refresh_now(self) -> None:
         self._force_discover = True
