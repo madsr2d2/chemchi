@@ -1664,6 +1664,67 @@ def test_the_job_tree_folds():
                 os.environ["XDG_STATE_HOME"] = saved
 
 
+def test_question_mark_lists_every_key():
+    print("\n? lists every key of the app and its widgets, and the footer is gone (D10)")
+    import asyncio
+    import tempfile
+    import time as _time
+    from pathlib import Path
+
+    from textual.widgets import Footer, Static
+
+    from orcamon.tui.app import (
+        ConvergencePlot, GEOMETRY_BINDINGS, JobTree, KeysPanel, MonitorApp,
+    )
+
+    async def drive(root):
+        app = MonitorApp(root, liveness="mtime", graphics="text", notify_mode="off")
+        async with app.run_test(size=(180, 50)) as pilot:
+            geometry = app.query_one("#geometry")
+            deadline = _time.monotonic() + 5
+            while not (app.jobs and all(j.parsed for j in app.jobs)
+                       and geometry._job is not None
+                       and geometry._job.label == "water") and _time.monotonic() < deadline:
+                await pilot.pause(0.05)
+            groups = (
+                ("jobs", JobTree.BINDINGS),
+                ("chart", ConvergencePlot.BINDINGS),
+                ("geometry", GEOMETRY_BINDINGS),
+                ("app", MonitorApp.BINDINGS),
+            )
+            descriptions = [description for _, bindings in groups
+                            for _, _, description in bindings]
+
+            await pilot.press("question_mark")
+            await pilot.pause(0.2)
+            panel = app.screen
+            text = "\n".join(str(widget.content) for widget in panel.query(Static))
+            check("? opens a panel holding the four titles and every binding's text",
+                  isinstance(panel, KeysPanel)
+                  and all(title in text for title, _ in groups)
+                  and all(description in text for description in descriptions),
+                  f"{type(panel).__name__} {text!r}")
+
+            await pilot.press("question_mark")
+            await pilot.pause(0.2)
+            closed = not isinstance(app.screen, KeysPanel)
+            await pilot.press("question_mark")
+            await pilot.pause(0.2)
+            await pilot.press("escape")
+            await pilot.pause(0.2)
+            check("? closes the panel, and ? then escape closes it too",
+                  closed and not isinstance(app.screen, KeysPanel),
+                  f"{closed} {type(app.screen).__name__}")
+
+            check("the key panel replaces the footer (D10)",
+                  len(app.query(Footer)) == 0, f"{len(app.query(Footer))}")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        _water_job(root, "water")
+        asyncio.run(drive(root))
+
+
 def test_a_fold_keeps_the_last_job_selected():
     print("\nfolding a folder with a job at row 0 keeps the detail panes on the last job (D8)")
     import asyncio
@@ -4823,6 +4884,7 @@ if __name__ == "__main__":
     test_the_tui_cycles_real_modes()
     test_the_tui_selects_atoms_by_number()
     test_the_job_tree_folds()
+    test_question_mark_lists_every_key()
     test_a_fold_keeps_the_last_job_selected()
     test_the_tui_previews_an_edit()
     test_a_nudge_computes_the_bonds_once()
