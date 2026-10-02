@@ -6,7 +6,7 @@ Plan: `docs/plans/PLAN_ORCAMON_TUI_UX.md`. Branch `master` from `master` (`e121c
 |---|---|---|---|---|
 | UX1 README/skill paragraph placement | DONE | 13ec2ed | 1 | 290/374 pass, 0 failure(s); reviewer accepted wrap width unstated (README 79, SKILL 78 cols) |
 | UX2 angle near misses | DONE | fc06d00 | 1 | 292/374 pass, 0 failure(s); all hand-derived values held, no deviation |
-| UX3 bond cache for nudges | TODO | | | |
+| UX3 bond cache for nudges | DONE | 5ecaa41 | 1 | 293/375 pass, 0 failure(s); manual second pair 127.8–138.2 ms (<150 ms bar held); reviewer accepted no plan text for the new `_value_entered` refusal and the ≈214 ms baseline not reproducing |
 | UX4 pop-ups hide the picture | TODO | | | |
 | UX5 d goes, escape clears | TODO | | | |
 | UX6 pick what is drawn | TODO | | | |
@@ -25,6 +25,7 @@ Statuses: TODO | DONE | BLOCKED
 | baseline | 290 pass, 0 failure(s) | 374 pass, 0 failure(s) |
 | UX1 | 290 pass, 0 failure(s) | 374 pass, 0 failure(s) |
 | UX2 | 292 pass, 0 failure(s) | 374 pass, 0 failure(s) |
+| UX3 | 293 pass, 0 failure(s) | 375 pass, 0 failure(s) |
 
 ## Gates
 
@@ -34,5 +35,9 @@ Statuses: TODO | DONE | BLOCKED
 
 - 2026-10-02T22:38Z UX1 DONE in 13ec2ed (1 round). Reviewer PASS; tests 290/374 pass, 0 failure(s).
 - 2026-10-02T22:42Z UX2 DONE in fc06d00 (1 round). Reviewer PASS; tests 292/374 pass, 0 failure(s).
+- 2026-10-02T22:49Z UX3 DONE in 5ecaa41 (1 round). Reviewer PASS; tests 293/375 pass, 0 failure(s); 2 backlog items recorded.
 
 ## Backlog
+
+- UX3 reviewer: `app.py` `_value_entered` refuses with a notice when a live job parses a new point while the prompt is open; the old code re-resolved the geometry at answer time. Consider previewing the stored `base` in that case.
+- UX3 reviewer: there is no test for the new stale-context refusal path in `_value_entered`.
