@@ -1728,6 +1728,81 @@ def test_view_names_the_geometry_its_numbers_belong_to():
                 os.environ["XDG_STATE_HOME"] = saved
 
 
+def test_view_hands_over_an_edit():
+    print("\nview hands over an edit command and names a pick that is not editable")
+    import tempfile
+    import time as _time
+
+    from orcamon.core import steer
+
+    file = "/r/w/job.inp"
+    note = ("the angle 0-1-2 is not a bond angle: 1 is not bonded to 2 (1.52 Å); "
+            "the bond angle of these atoms is 1-0-2, now 104.5°")
+    action = "set angle 1-0-2 to 110.0° (was 104.5°)"
+    as_edit = f"orcamon edit {file} --set-angle 1 0 2 VALUE --draft DIR"
+    saved = os.environ.get("XDG_STATE_HOME")
+    with tempfile.TemporaryDirectory() as tmp:
+        os.environ["XDG_STATE_HOME"] = tmp
+        try:
+            base = {
+                "schema": 1, "pid": os.getpid(), "host": steer.host_name(),
+                "root": "/r", "updated_unix_s": _time.time(),
+                "job": {"label": "w", "file": file},
+                "geometry": {"shown": "cycle 2", "following": True, "args": []},
+                "atoms_shown": 3, "mode": None,
+                "selection": [1, 0, 2],
+                "selection_atoms": [{"atom": 1, "element": "H"},
+                                    {"atom": 0, "element": "O"},
+                                    {"atom": 2, "element": "H"}],
+                "measurement": {"kind": "angle", "value": 104.4703, "unit": "degree"},
+                "as_measure": f"orcamon measure {file} 1 0 2",
+                "as_xyz": f"orcamon geom {file}",
+                "selection_note": note,
+                "draft": {"action": action},
+                "as_edit": as_edit,
+                "focus": None,
+            }
+
+            def view():
+                code, out, err = _orcamon(["view"])
+                return code, out.strip().split("\n"), err
+
+            steer.write_json(steer.view_path(), base)
+            code, lines, err = view()
+            check("view prints the note, the unwritten draft and the edit command "
+                  "above the ready measure command",
+                  code == 0 and lines[-5:] == [
+                      f"note       {note}",
+                      f"draft      {action}, in the TUI, not written",
+                      f"as edit    {as_edit}",
+                      f"as measure orcamon measure {file} 1 0 2",
+                      f"as XYZ     orcamon geom {file}",
+                  ],
+                  f"{code} {lines} {err!r}")
+
+            older = {k: v for k, v in base.items()
+                     if k not in ("selection_note", "draft", "as_edit")}
+            steer.write_json(steer.view_path(), older)
+            code, lines, err = view()
+            check("a document without the three keys prints none of the three rows",
+                  code == 0
+                  and not any(line.startswith(("note", "draft", "as edit"))
+                              for line in lines),
+                  f"{code} {lines} {err!r}")
+
+            steer.write_json(steer.view_path(), base)
+            code, doc, err = _json(["view"])
+            check("view --json carries the note, the draft and the edit command",
+                  code == 0 and doc["selection_note"] == note
+                  and doc["draft"] == {"action": action} and doc["as_edit"] == as_edit,
+                  f"{code} {doc} {err!r}")
+        finally:
+            if saved is None:
+                os.environ.pop("XDG_STATE_HOME", None)
+            else:
+                os.environ["XDG_STATE_HOME"] = saved
+
+
 def test_the_tui_publishes_the_numbering_it_shows():
     print("\nthe TUI publishes the numbering it shows, beside the geometry")
     import asyncio
@@ -1788,6 +1863,109 @@ def test_the_tui_publishes_the_numbering_it_shows():
             check("clearing the selection clears the elements and the command",
                   (doc() or {}).get("as_measure") is None
                   and (doc() or {}).get("selection_atoms") == [],
+                  f"{doc()}")
+
+    saved = os.environ.get("XDG_STATE_HOME")
+    with tempfile.TemporaryDirectory() as tmp:
+        os.environ["XDG_STATE_HOME"] = tmp
+        try:
+            root = Path(tmp) / "tree"
+            root.mkdir()
+            _water_job(root, "water")
+            file = str((root / "water" / "job.inp").resolve())
+            asyncio.run(drive(root, file))
+        finally:
+            if saved is None:
+                os.environ.pop("XDG_STATE_HOME", None)
+            else:
+                os.environ["XDG_STATE_HOME"] = saved
+
+
+def test_the_tui_publishes_an_edit_command():
+    print("\nthe TUI publishes the edit command for the atoms it shows picked")
+    import asyncio
+    import shlex
+    import tempfile
+    import time as _time
+    from pathlib import Path
+
+    from orcamon.core import steer
+    from orcamon.tui.app import MonitorApp
+
+    note = ("the angle 0-1-2 is not a bond angle: 1 is not bonded to 2 (1.52 Å); "
+            "the bond angle of these atoms is 1-0-2, now 104.5°")
+
+    async def drive(root, file):
+        app = MonitorApp(root, liveness="mtime", graphics="text", notify_mode="off")
+        async with app.run_test(size=(180, 50)) as pilot:
+            geometry = app.query_one("#geometry")
+            deadline = _time.monotonic() + 5
+            while not (app.jobs and all(j.parsed for j in app.jobs)
+                       and geometry._job is not None
+                       and geometry._job.label == "water") and _time.monotonic() < deadline:
+                await pilot.pause(0.05)
+
+            doc = lambda: steer.read_json(steer.view_path())
+
+            geometry.focus()
+            await pilot.press("s")
+            await pilot.press(*"1 0 2")
+            await pilot.press("enter")
+            await pilot.pause(0.2)
+            check("the published edit command names the picked angle with VALUE and DIR",
+                  (doc() or {}).get("as_edit")
+                  == shlex.join(["orcamon", "edit", file, "--set-angle", "1", "0", "2",
+                                 "VALUE", "--draft", "DIR"])
+                  and (doc() or {}).get("selection_note") is None
+                  and (doc() or {}).get("draft") is None,
+                  f"{doc()}")
+
+            await pilot.press("s")
+            for _ in range(5):
+                await pilot.press("backspace")
+            await pilot.press(*"0 1 2")
+            await pilot.press("enter")
+            await pilot.pause(0.2)
+            check("a vertex not bonded to both arms publishes the note",
+                  (doc() or {}).get("selection_note") == note, f"{doc()}")
+
+            await pilot.press("s")
+            for _ in range(5):
+                await pilot.press("backspace")
+            await pilot.press(*"0 1")
+            await pilot.press("enter")
+            await pilot.pause(0.2)
+            two = doc() or {}
+
+            await pilot.press("s")
+            for _ in range(3):
+                await pilot.press("backspace")
+            await pilot.press("0")
+            await pilot.press("enter")
+            await pilot.pause(0.2)
+            one = doc() or {}
+            check("two atoms publish a set-distance command and one publishes neither "
+                  "an edit command nor a note",
+                  two.get("as_edit")
+                  == shlex.join(["orcamon", "edit", file, "--set-distance", "0", "1",
+                                 "VALUE", "--draft", "DIR"])
+                  and one.get("as_edit") is None
+                  and one.get("selection_note") is None,
+                  f"{two} {one}")
+
+            await pilot.press("s")
+            await pilot.press("backspace")
+            await pilot.press(*"1 0 2")
+            await pilot.press("enter")
+            await pilot.pause(0.2)
+            chart = app.query_one("#chart")
+            chart.focus()
+            await pilot.press("left")
+            await pilot.pause(0.2)
+            check("a scrubbed geometry carries its --cycle into the edit command",
+                  (doc() or {}).get("as_edit")
+                  == shlex.join(["orcamon", "edit", file, "--set-angle", "1", "0", "2",
+                                 "VALUE", "--cycle", "1", "--draft", "DIR"]),
                   f"{doc()}")
 
     saved = os.environ.get("XDG_STATE_HOME")
@@ -3898,7 +4076,9 @@ if __name__ == "__main__":
     test_the_tui_selects_atoms_by_number()
     test_the_tui_tells_the_agent_what_it_shows()
     test_view_names_the_geometry_its_numbers_belong_to()
+    test_view_hands_over_an_edit()
     test_the_tui_publishes_the_numbering_it_shows()
+    test_the_tui_publishes_an_edit_command()
     test_focus_waits_for_the_tui_to_take_it()
     test_the_tui_takes_the_agents_focus()
     test_b_does_not_leave_the_agents_mode_running()
