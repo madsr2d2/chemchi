@@ -2756,6 +2756,70 @@ def test_a_pop_up_is_never_under_the_picture():
         asyncio.run(drive(root))
 
 
+def test_escape_backs_out_one_step():
+    print("\nescape backs out one step: the preview first, then the picks (D1, D4)")
+    import asyncio
+    import tempfile
+    import time as _time
+    from pathlib import Path
+
+    from orcamon.tui.app import GEOMETRY_BINDINGS, MonitorApp
+
+    async def drive(root):
+        app = MonitorApp(root, liveness="mtime", graphics="text", notify_mode="off")
+        async with app.run_test(size=(180, 50)) as pilot:
+            geometry = app.query_one("#geometry")
+            deadline = _time.monotonic() + 5
+            while not (app.jobs and all(j.parsed for j in app.jobs)
+                       and geometry._job is not None
+                       and geometry._job.label == "water") and _time.monotonic() < deadline:
+                await pilot.pause(0.05)
+            title = lambda: geometry.border_title
+            geometry.focus()
+
+            await pilot.press("d")
+            await pilot.pause(0.2)
+            check("d is no longer a geometry key, and pressing it shows no distances (D4)",
+                  not any(key == "d" or action == "toggle_distances"
+                          for key, action, _ in GEOMETRY_BINDINGS)
+                  and geometry.show_distances is False,
+                  f"{GEOMETRY_BINDINGS} {geometry.show_distances}")
+
+            async def pick(numbers):
+                geometry.focus()
+                await pilot.press("s")
+                for _ in range(5):
+                    await pilot.press("backspace")
+                await pilot.press(*numbers)
+                await pilot.press("enter")
+                await pilot.pause(0.2)
+
+            await pick("1 0 2")
+            await pilot.press("escape")
+            await pilot.pause(0.2)
+            check("with no preview escape clears the picks and the title (D1)",
+                  geometry.selection == () and "angle" not in title(),
+                  f"{geometry.selection} {title()!r}")
+
+            await pick("1 0 2")
+            await pilot.press("plus")
+            await pilot.pause(0.2)
+            previewed = geometry.draft is not None
+            await pilot.press("escape")
+            await pilot.pause(0.2)
+            kept = geometry.draft is None and geometry.selection == (1, 0, 2)
+            await pilot.press("escape")
+            await pilot.pause(0.2)
+            check("escape drops a live preview and keeps the picks, then clears them (D1)",
+                  previewed and kept and geometry.selection == (),
+                  f"{previewed} {kept} {geometry.selection} {title()!r}")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        _water_job(root, "water")
+        asyncio.run(drive(root))
+
+
 def test_edit_writes_a_checked_geometry():
     print("\nedit: a checked copy of a geometry, with the refusals that matter")
     import tempfile
@@ -4515,6 +4579,7 @@ if __name__ == "__main__":
     test_b_does_not_leave_the_agents_mode_running()
     test_the_tui_picks_atoms_by_click()
     test_a_pop_up_is_never_under_the_picture()
+    test_escape_backs_out_one_step()
     test_edit_writes_a_checked_geometry()
     test_edit_sets_an_angle()
     test_edit_drafts_a_job()
