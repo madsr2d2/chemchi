@@ -42,6 +42,7 @@ def render(
     qm_atom_indices: set[int] | None = None,
     size_px: tuple[int, int] = (900, 750),
     bond_list: list[tuple[int, int]] | None = None,
+    owner_out: list | None = None,
 ) -> Image.Image:
     """A frame of `atoms` under `view`.
 
@@ -51,6 +52,10 @@ def render(
     job) treats every atom as the high-level layer.
 
     `bond_list` may be passed in when the caller caches it -- a geometry's
-    bonds do not change as it is rotated."""
+    bonds do not change as it is rotated.
+
+    `owner_out`: when given, the frame's owner map is appended to it (D5), so
+    a click can name the atom drawn under it."""
     return raster.render(atoms, view, qm_atom_indices=qm_atom_indices,
-                         size_px=size_px, bond_list=bond_list)
+                         size_px=size_px, bond_list=bond_list,
+                         owner_out=owner_out)

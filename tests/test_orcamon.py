@@ -2820,6 +2820,86 @@ def test_escape_backs_out_one_step():
         asyncio.run(drive(root))
 
 
+def test_a_pixel_pane_picks_the_front_atom():
+    print("\na click on a pixel pane picks the atom drawn under it (D5)")
+    import asyncio
+    import tempfile
+    import time as _time
+    from dataclasses import replace
+    from pathlib import Path
+
+    from orcamon.core.geometry import pick_atom, screen_positions
+    from orcamon.tui import raster
+    from orcamon.tui.app import MonitorApp
+
+    async def drive(root):
+        app = MonitorApp(root, liveness="mtime", graphics="kitty", notify_mode="off")
+        async with app.run_test(size=(180, 50)) as pilot:
+            geometry = app.query_one("#geometry")
+            deadline = _time.monotonic() + 5
+            while not (app.jobs and all(j.parsed for j in app.jobs)
+                       and geometry._job is not None
+                       and geometry._job.label == "pair") and _time.monotonic() < deadline:
+                await pilot.pause(0.05)
+            geometry.elev = 0.0
+            geometry.azim = 0.0
+            geometry._input.request()
+
+            def current():
+                pick_map = geometry._pick_map
+                return (pick_map is not None
+                        and pick_map[0] is geometry._atoms_for(geometry._job, geometry._point)
+                        and pick_map[1] == replace(geometry.view(), selected=()))
+
+            deadline = _time.monotonic() + 5
+            while not current() and _time.monotonic() < deadline:
+                await pilot.pause(0.05)
+
+            cols, rows = geometry.content_size
+            W, H = geometry._pick_frame(cols, rows)
+            atoms = geometry._atoms_for(geometry._job, geometry._point)
+            viewed = replace(geometry.view(), selected=())
+            positions = screen_positions(atoms, viewed, (W, H))
+            # `pilot.click` offsets are to the pane's OUTER region; adding the
+            # content region's own offset (the round border) lands the click
+            # in a content cell.
+            dx = geometry.content_region.x - geometry.region.x
+            dy = geometry.content_region.y - geometry.region.y
+
+            async def click(x, y):
+                cell = (int(x / W * cols), int(y / H * rows))
+                await pilot.click("#geometry", offset=(cell[0] + dx, cell[1] + dy))
+                await pilot.pause(0.25)
+                return cell
+
+            # C sits behind O, whose ball covers C's projected centre.
+            back_cell = await click(positions[1][0], positions[1][1])
+            check("a click where the back atom hides picks the front atom (D5)",
+                  geometry.selection == (0,)
+                  and pick_atom(atoms, viewed, (W, H), (cols, rows), back_cell) == 1,
+                  f"{geometry.selection} {back_cell}")
+
+            await pilot.press("escape")
+            await pilot.pause(0.25)
+            _sx, _sy, _depth, scale = raster.project(atoms, viewed, (W, H))
+            # 0.8 of O's ball radius to its LEFT: inside the drawn ball, more
+            # than PICK_RADIUS_CELLS away from every projected centre.
+            edge_x = float(positions[0][0]) - 0.8 * raster.BALL_SCALE * 1.52 * scale
+            edge_cell = await click(edge_x, positions[0][1])
+            check("a click on a ball's edge still picks it where pick_atom misses (D5)",
+                  geometry.selection == (0,)
+                  and pick_atom(atoms, viewed, (W, H), (cols, rows), edge_cell) is None,
+                  f"{geometry.selection} {edge_cell} {edge_x:.1f}")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        job = root / "pair"
+        job.mkdir()
+        (job / "job.inp").write_text(
+            "! B97-3c\n* xyz 0 1\nO 1.0 0.0 0.0\nC -1.0 0.3 0.0\n*\n")
+        asyncio.run(drive(root))
+
+
 def test_edit_writes_a_checked_geometry():
     print("\nedit: a checked copy of a geometry, with the refusals that matter")
     import tempfile
@@ -4580,6 +4660,7 @@ if __name__ == "__main__":
     test_the_tui_picks_atoms_by_click()
     test_a_pop_up_is_never_under_the_picture()
     test_escape_backs_out_one_step()
+    test_a_pixel_pane_picks_the_front_atom()
     test_edit_writes_a_checked_geometry()
     test_edit_sets_an_angle()
     test_edit_drafts_a_job()

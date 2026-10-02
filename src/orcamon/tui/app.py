@@ -5,7 +5,7 @@ import os
 import shlex
 import threading
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from itertools import islice
 from pathlib import Path
 
@@ -615,6 +615,12 @@ class RotatableGeometryImage(Widget):
         self._point = None
         self._request_seq = 0
         self._write_lock = threading.Lock()
+        # The last pixel frame's owner map, `(atoms, view, owner)`, or None
+        # (D5): a click reads the atom drawn under it from it. Only the pixel
+        # backends set it, in `_push`'s locked write, and only while no mode
+        # animates; the text pane has no map and always falls back to
+        # `pick_atom`.
+        self._pick_map: tuple | None = None
         # True while a pop-up is open over the pane (D6): no push or self-heal
         # may place the image the person has to read past.
         self._covered = False
@@ -1175,16 +1181,45 @@ class RotatableGeometryImage(Widget):
         dots, 2 across and 4 down per cell."""
         return (2 * width, 4 * height)
 
+    def _shown_map(self, atoms: list, view: View, owner: list) -> tuple | None:
+        """The pick map for a frame `_push` just wrote (D5), or None while a
+        mode animates: every animated frame displaces the atoms, so no stored
+        map describes what is on screen. `selected` is dropped from the view
+        because picking rings pixels without changing any pixel's owner."""
+        if self.mode_index is not None:
+            return None
+        return (atoms, replace(view, selected=()), owner[0])
+
     def on_click(self, event: Click) -> None:
         """A click in the pane toggles the atom under it (D8); one that lands
-        on nothing does nothing."""
+        on nothing does nothing.
+
+        The pixel panes decide from the owner map of the frame on screen
+        (D5): the atom drawn under the click, the front one where two spheres
+        overlap, or the atom a bond half touches. When the map is missing or
+        does not describe the atoms and view on screen now -- a mode animates,
+        the molecule rocks, a new frame is still rendering -- today's
+        nearest-centre `pick_atom` decides. The text pane has no map and
+        always falls back."""
         offset = event.get_content_offset(self)
         if offset is None:
             return
         width, height = self.content_size.width, self.content_size.height
-        atom = pick_atom(self._atoms_for(self._job, self._point), self.view(),
-                         self._pick_frame(width, height), (width, height),
-                         (offset.x, offset.y))
+        atoms = self._atoms_for(self._job, self._point)
+        atom = None
+        pick_map = self._pick_map
+        if (pick_map is not None and self.mode_index is None
+                and pick_map[0] is atoms
+                and pick_map[1] == replace(self.view(), selected=())):
+            # numpy lives with the pixel renderer: the text pane must not
+            # need it just to click.
+            from . import raster
+
+            atom = raster.atom_at(pick_map[2], len(atoms),
+                                  (offset.x, offset.y), (width, height))
+        if atom is None:
+            atom = pick_atom(atoms, self.view(), self._pick_frame(width, height),
+                             (width, height), (offset.x, offset.y))
         if atom is None:
             return
         self.set_selection(toggle_selection(self.selection, atom))
@@ -1381,6 +1416,7 @@ class KittyGeometryImage(RotatableGeometryImage):
         region = self.content_region
         if region.width <= 0 or region.height <= 0:
             return
+        atoms_drawn = atoms
         atoms = self._apply_mode(atoms, job)
 
         from . import geometry_render
@@ -1388,9 +1424,13 @@ class KittyGeometryImage(RotatableGeometryImage):
         size = self.FULL_PX
         if quality == "preview":
             size = (max(1, int(size[0] * PREVIEW_SCALE)), max(1, int(size[1] * PREVIEW_SCALE)))
+        # Bound once, so the map stored below describes exactly the frame that
+        # was rendered even if the main thread changes the view meanwhile.
+        view = self.view()
+        owner: list = []
         image = geometry_render.render(
-            atoms, self.view(), qm_atom_indices=job.state.qm_atom_indices,
-            size_px=size, bond_list=self._bonds_for(atoms),
+            atoms, view, qm_atom_indices=job.state.qm_atom_indices,
+            size_px=size, bond_list=self._bonds_for(atoms), owner_out=owner,
         )
         sequence = kitty.transmit(
             geometry_render.frame_png(image), self.IMAGE_ID,
@@ -1407,6 +1447,7 @@ class KittyGeometryImage(RotatableGeometryImage):
             # self-heals can re-place these pixels instead of resending them.
             self._placed_region = (region.x, region.y, region.width, region.height)
             self._heals_since_transmit = 0
+            self._pick_map = self._shown_map(atoms_drawn, view, owner)
 
 
 class TextGeometry(RotatableGeometryImage):
@@ -1597,6 +1638,7 @@ class HerdrGeometryImage(RotatableGeometryImage):
         cells = herdr_graphics.cell_size()
         if cells is None:
             return
+        atoms_drawn = atoms
         atoms = self._apply_mode(atoms, job)
         # Render straight to the size that will actually be sent, which for a
         # full-quality frame is now simply the pane's own pixel extent. It
@@ -1611,9 +1653,13 @@ class HerdrGeometryImage(RotatableGeometryImage):
         target = (width, height)
         from . import geometry_render
 
+        # Bound once, as on KittyGeometryImage._push: the stored map must
+        # describe the frame that was rendered.
+        view = self.view()
+        owner: list = []
         image = geometry_render.render(
-            atoms, self.view(), qm_atom_indices=job.state.qm_atom_indices,
-            size_px=target, bond_list=self._bonds_for(atoms),
+            atoms, view, qm_atom_indices=job.state.qm_atom_indices,
+            size_px=target, bond_list=self._bonds_for(atoms), owner_out=owner,
         )
         with self._write_lock:
             if self._is_stale(seq) or self._covered:
@@ -1628,6 +1674,7 @@ class HerdrGeometryImage(RotatableGeometryImage):
                 viewport_row=region.y,
                 layer_id=self.LAYER_ID,
             )
+            self._pick_map = self._shown_map(atoms_drawn, view, owner)
 
 
 def _status_style(job: Job) -> str:

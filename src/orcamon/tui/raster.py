@@ -151,6 +151,56 @@ def project(atoms: list, view: View, size_px: tuple[int, int]):
     return sx, sy, depth, scale
 
 
+def _owner_atom(value: int, n_atoms: int) -> int | None:
+    """The atom an owner value names: sphere `v` or bond half `v - n`, or
+    None for the background and any value outside the map's own range."""
+    if value < 0:
+        return None
+    if value < n_atoms:
+        return value
+    if value < 2 * n_atoms:
+        return value - n_atoms
+    return None
+
+
+def atom_at(owner: np.ndarray, n_atoms: int, cell: tuple[int, int],
+            cells: tuple[int, int]) -> int | None:
+    """The atom drawn at `cell` in a frame's owner map (D5), or None.
+
+    `owner` is the map `render(..., owner_out=...)` appends, `cells` the
+    pane's width and height in cells. The pixel at the cell's centre decides
+    first, so the atom actually drawn under the click wins -- the front one
+    where two spheres overlap. When the centre pixel is background the cell's
+    whole block votes, most frequent atom first, ties to the lower index --
+    so a click anywhere on a ball's edge still picks the ball. A cell outside
+    the pane, or a block with no atom pixel, is None; the caller falls back
+    to `core.geometry.pick_atom`."""
+    height, width = owner.shape
+    cols, rows = cells
+    if cols <= 0 or rows <= 0:
+        return None
+    cx, cy = cell
+    if not (0 <= cx < cols and 0 <= cy < rows):
+        return None
+    px = min(width - 1, int((cx + 0.5) * width / cols))
+    py = min(height - 1, int((cy + 0.5) * height / rows))
+    atom = _owner_atom(int(owner[py, px]), n_atoms)
+    if atom is not None:
+        return atom
+    x0 = cx * width // cols
+    x1 = max(x0 + 1, (cx + 1) * width // cols)
+    y0 = cy * height // rows
+    y1 = max(y0 + 1, (cy + 1) * height // rows)
+    votes: dict[int, int] = {}
+    for value in owner[y0:y1, x0:x1].ravel():
+        atom = _owner_atom(int(value), n_atoms)
+        if atom is not None:
+            votes[atom] = votes.get(atom, 0) + 1
+    if not votes:
+        return None
+    return min(votes, key=lambda i: (-votes[i], i))
+
+
 @functools.lru_cache(maxsize=512)
 def _stamp(radius: int):
     """`mask`, `nz` (the unit-sphere height 0..1) and the `shade` and `spec`
@@ -491,9 +541,15 @@ def _apply_halos(zbuf, foreground, color):
 def render(atoms: list, view: View | None = None, *,
            qm_atom_indices: set | None = None,
            size_px: tuple[int, int] = (900, 750),
-           bond_list: list[tuple[int, int]] | None = None) -> Image.Image:
+           bond_list: list[tuple[int, int]] | None = None,
+           owner_out: list | None = None) -> Image.Image:
     """A shaded, z-buffered frame of `atoms` under `view`. An empty atom list
-    gives a background-filled image of `size_px`."""
+    gives a background-filled image of `size_px`.
+
+    `owner_out` (D5): when a list is given, the frame's owner map -- (h, w)
+    int, -1 where nothing is drawn, 0..n-1 an atom's sphere, n..2n-1 a bond
+    half touching atom `value - n` -- is appended to it, so a click can look
+    up the atom drawn under it (`atom_at`). The image is unchanged."""
     view = view or View()
     width, height = max(int(size_px[0]), 1), max(int(size_px[1]), 1)
     env = _Layer.empty(height, width)
@@ -532,6 +588,8 @@ def render(atoms: list, view: View | None = None, *,
         frame.color[env_wins] = (SEE_THROUGH_ALPHA * env.color[env_wins]
                                  + (1.0 - SEE_THROUGH_ALPHA) * behind[env_wins])
         frame.owner[env_wins & qm_behind] = qm.owner[env_wins & qm_behind]
+    if owner_out is not None:
+        owner_out.append(frame.owner.copy())
     foreground = frame.zbuf != -np.inf
     frame.color[~foreground] = np.asarray(BACKGROUND, dtype=float)
     if foreground.any():
