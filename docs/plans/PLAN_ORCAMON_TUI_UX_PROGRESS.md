@@ -4,7 +4,7 @@ Plan: `docs/plans/PLAN_ORCAMON_TUI_UX.md`. Branch `master` from `master` (`e121c
 
 | Task | Status | Commits | Rounds | Note |
 |---|---|---|---|---|
-| UX1 README/skill paragraph placement | TODO | | | |
+| UX1 README/skill paragraph placement | DONE | 13ec2ed | 1 | 290/374 pass, 0 failure(s); reviewer accepted wrap width unstated (README 79, SKILL 78 cols) |
 | UX2 angle near misses | TODO | | | |
 | UX3 bond cache for nudges | TODO | | | |
 | UX4 pop-ups hide the picture | TODO | | | |
@@ -23,11 +23,14 @@ Statuses: TODO | DONE | BLOCKED
 | After | test_monitor.py | test_orcamon.py |
 |---|---|---|
 | baseline | 290 pass, 0 failure(s) | 374 pass, 0 failure(s) |
+| UX1 | 290 pass, 0 failure(s) | 374 pass, 0 failure(s) |
 
 ## Gates
 
 ## Deviations (plan said → evidence → what was done)
 
 ## Log
+
+- 2026-10-02T22:38Z UX1 DONE in 13ec2ed (1 round). Reviewer PASS; tests 290/374 pass, 0 failure(s).
 
 ## Backlog
