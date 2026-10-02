@@ -3355,6 +3355,125 @@ def test_a_remote_root_knows_what_runs_there():
             os.environ["PATH"] = saved
 
 
+def test_commands_answer_on_a_remote_root():
+    print("\na remote root: the read commands, the refusals, connect, and the view path")
+    import threading
+    import time as _time
+
+    from orcamon.core import steer
+    from test_monitor import SYNTHETIC_OUTPUT
+
+    with _Remote() as t:
+        root, spec, mirror = t.root, t.spec, t.mirror
+        R = ["--root", spec, "--liveness", "mtime"]
+        L = ["--root", str(root), "--liveness", "mtime"]
+
+        code_r, doc_r, err_r = _json([*R, "ls"])
+        code_l, doc_l, err_l = _json([*L, "ls"])
+        labels = ["B97-3c_XTB /pair/freq", "B97-3c_XTB /pair/opt", "broken", "not_yet",
+                  "opt_done", "opt_maxiter", "scan_done", "scan_profile", "scan_running",
+                  "ts/final"]
+        jobs_r = (doc_r or {}).get("jobs", [])
+        jobs_l = (doc_l or {}).get("jobs", [])
+        keys = {k for j in jobs_r for k in j} - {"path", "last_output_age_s"}
+
+        def ages_close(r, l):
+            a, b = r["last_output_age_s"], l["last_output_age_s"]
+            return (a is None) == (b is None) and (a is None or abs(a - b) <= 5)
+
+        same = (len(jobs_r) == len(jobs_l) == len(labels)
+                and [j["label"] for j in jobs_r] == labels
+                and all(all(r[k] == l[k] for k in keys) for r, l in zip(jobs_r, jobs_l))
+                and all(ages_close(r, l) for r, l in zip(jobs_r, jobs_l)))
+        check("ls answers the same on HOST:PATH as locally, paths and ages aside",
+              code_r == 1 and code_l == 1 and same
+              and (doc_r or {}).get("root") == str(mirror.root.resolve()),
+              f"{code_r}/{code_l} equal={same} root={(doc_r or {}).get('root')} "
+              f"want={mirror.root.resolve()} err={err_r}{err_l}")
+
+        code, doc, err = _json([*R, "show", str(root / "opt_done")])
+        job = (doc or {}).get("job") or {}
+        check("show takes the remote path and answers from the mirror",
+              code == 0 and job.get("label") == "opt_done"
+              and job.get("path") == str((mirror.root / "opt_done").resolve())
+              and job.get("status") == "finished",
+              f"{code} {job.get('path')} {job.get('status')} {err}")
+
+        code, doc, err = _json(["--liveness", "mtime", "show",
+                                str(mirror.root / "opt_done" / "job.inp")])
+        job = (doc or {}).get("job") or {}
+        check("a mirror path is a handle: show reads it with no --root",
+              code == 0 and job.get("label") == "opt_done"
+              and job.get("status") == "finished",
+              f"{code} {job.get('label')} {job.get('status')} {err}")
+
+        def append_later():
+            _time.sleep(0.5)
+            with open(t.dirs["scan_running"] / "job.out", "ab") as f:
+                f.write(SYNTHETIC_OUTPUT[
+                    len(SYNTHETIC_OUTPUT.split("VIBRATIONAL FREQUENCIES")[0]):].encode())
+
+        code, doc, err = _json([*R, "wait", "opt_done", "--until", "done", "--timeout", "5"])
+        first_met = (doc or {}).get("met")
+        thread = threading.Thread(target=append_later)
+        thread.start()
+        try:
+            code2, doc2, err2 = _json([*R, "wait", "scan_running", "--until", "done",
+                                       "--interval", "0.2", "--timeout", "10"])
+        finally:
+            thread.join()
+        job2 = ((doc2 or {}).get("jobs") or [{}])[0]
+        check("wait on the remote root sees the append the remote tree gets",
+              code == 0 and first_met == ["opt_done"] and code2 == 0
+              and (doc2 or {}).get("met") == ["scan_running"]
+              and job2.get("status") == "finished",
+              f"{code} {first_met} / {code2} {(doc2 or {}).get('met')} "
+              f"{job2.get('status')} err={err}{err2}")
+
+        tmp = t.root.parent
+        refused = [
+            [*R, "edit", "opt_done", "--rotate-bond", "0", "1", "10", "-o", str(tmp / "x.xyz")],
+            [*R, "check", "opt_done"],
+            [*R, "run", "opt_done", "--dry-run"],
+            [*R, "stop", "opt_done"],
+        ]
+        results = []
+        for argv in refused:
+            code, out, err = _orcamon(argv)
+            results.append((code, err))
+        check("edit, check, run and stop refuse a remote root, and write nothing",
+              all(code == 2 and "works only on a local root" in err for code, err in results)
+              and not (tmp / "x.xyz").exists(),
+              f"{results}")
+
+        code, out, err = _orcamon(["--root", f"unreachable:{root}", "ls"])
+        check("a host orcamon cannot reach exits 2 and says how to connect",
+              code == 2 and "cannot reach unreachable over ssh" in err
+              and "orcamon connect unreachable" in err,
+              f"{code} {err}")
+
+        code, out, err = _orcamon(["connect", "fakehost"])
+        code2, out2, err2 = _orcamon(["connect", "unreachable", "--check"])
+        check("connect opens (or reuses) a connection; --check only looks",
+              code == 0 and out.startswith("connected to fakehost")
+              and code2 == 2 and "no open connection to unreachable" in err2,
+              f"{code} {out[:80]!r} / {code2} {err2!r}")
+
+        view = steer.view_path()
+        steer.write_json(view, {"schema": 1, "pid": os.getpid(), "host": steer.host_name(),
+                                "root": str(mirror.root.resolve()), "job": None,
+                                "updated_unix_s": _time.time()})
+        try:
+            code, out, err = _orcamon(["view"])
+        finally:
+            view.unlink(missing_ok=True)
+        lines = out.splitlines()
+        check("view names the remote root it is a mirror of",
+              code == 0 and bool(lines)
+              and f"watching {spec} (mirrored at {mirror.root.resolve()})" in lines[0],
+              f"{code} {lines[:1]} {err}")
+
+
 # --- the shipped skill -------------------------------------------------------
 
 _SKILL_PLACEHOLDERS = {"JOB": "opt_done", "REGEX": "FINAL", "COND": "done"}
@@ -3550,6 +3669,7 @@ if __name__ == "__main__":
     test_the_remote_helper_answers_in_its_protocol()
     test_a_remote_root_is_mirrored()
     test_a_remote_root_knows_what_runs_there()
+    test_commands_answer_on_a_remote_root()
     test_the_skill_names_every_command()
     test_the_skill_examples_run()
     test_the_skill_reference_matches_the_parser()

@@ -2,6 +2,8 @@
 
     orcamon [ROOT]                 the TUI (needs the `tui` extra)
     orcamon tui [ROOT]             the same
+    orcamon HOST:PATH              the TUI on a directory of another machine,
+                                   mirrored over ssh (--root takes it too)
     orcamon <command> [args]       one bounded answer about a job, for agents,
                                    scripts and people in a shell
 
@@ -88,7 +90,8 @@ def build_parser() -> argparse.ArgumentParser:
         return p
 
     p = add("tui", "the terminal UI: every job under ROOT, live", "orcamon tui runs/", commands.cmd_tui)
-    p.add_argument("tui_root", nargs="?", metavar="ROOT", help="directory to watch (default: --root)")
+    p.add_argument("tui_root", nargs="?", metavar="ROOT",
+                   help="directory to watch, or HOST:PATH on another machine (default: --root)")
     p.add_argument("--exclude", action="append", default=[], metavar="GLOB",
                    help="skip jobs and directories matching GLOB (repeatable)")
     commands.add_tui_options(p)
@@ -202,6 +205,11 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--grace", type=float, default=10.0, metavar="S",
                    help="seconds between SIGTERM and SIGKILL (default: %(default)s)")
     _output(p, lines=False)
+
+    p = add("connect", "open the ssh connection a remote root uses, typing a password or second factor if asked",
+            "orcamon connect cluster", commands.cmd_connect)
+    p.add_argument("host", metavar="HOST")
+    p.add_argument("--check", action="store_true", help="only say whether the connection is open")
 
     p = add("view", "what the person's orcamon TUI shows: job, geometry, picked atoms",
             "orcamon view --json", commands.cmd_view)
@@ -330,6 +338,9 @@ def main(argv: list[str] | None = None) -> int:
     except SystemExit as exc:
         return int(exc.code or 0)
     try:
+        code = commands.attach_remote(args)
+        if code is not None:
+            return code
         return args.func(args)
     except KeyboardInterrupt:
         print("interrupted", file=sys.stderr)
