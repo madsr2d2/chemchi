@@ -9,7 +9,7 @@ Plan: `docs/plans/PLAN_ORCAMON_DIRECT_EDIT.md`. Branch `master` from `master` (`
 | DE3 core/draft.py | DONE | 385f4d2 | 1 | review PASS; test_monitor 290 pass / 0 failure(s), test_orcamon 339 pass / 0 failure(s); no deviations |
 | DE4 orcamon edit --draft | DONE | 86b5694 | 1 | review PASS; test_monitor 290 pass / 0 failure(s), test_orcamon 348 pass / 0 failure(s); no deviations |
 | DE5 view: as edit, note, draft | DONE | 9a8b47b | 1 | review PASS; test_monitor 290 pass / 0 failure(s), test_orcamon 355 pass / 0 failure(s); no deviations |
-| DE6 TUI preview: e, +, -, escape | TODO | | | |
+| DE6 TUI preview: e, +, -, escape | DONE | b423aae | 1 | review PASS; test_monitor 290 pass / 0 failure(s), test_orcamon 364 pass / 0 failure(s); no deviations |
 | DE7 TUI write: w | TODO | | | |
 | DE8 README and skill | TODO | | | |
 | DE9 the person tries the editor | TODO | | | |
@@ -26,6 +26,7 @@ Statuses: TODO | DONE | BLOCKED
 | after DE3 | 290 pass, 0 failure(s) | 339 pass, 0 failure(s) |
 | after DE4 | 290 pass, 0 failure(s) | 348 pass, 0 failure(s) |
 | after DE5 | 290 pass, 0 failure(s) | 355 pass, 0 failure(s) |
+| after DE6 | 290 pass, 0 failure(s) | 364 pass, 0 failure(s) |
 
 ## Gates
 
@@ -38,8 +39,11 @@ Statuses: TODO | DONE | BLOCKED
 - 2026-10-02T21:23:31Z DE3 DONE — commit 385f4d2, review PASS round 1; test_monitor 290 pass / 0 failure(s), test_orcamon 339 pass / 0 failure(s); no deviations.
 - 2026-10-02T21:27:48Z DE4 DONE — commit 86b5694, review PASS round 1; test_monitor 290 pass / 0 failure(s), test_orcamon 348 pass / 0 failure(s); no deviations.
 - 2026-10-02T21:32:37Z DE5 DONE — commit 9a8b47b, review PASS round 1; test_monitor 290 pass / 0 failure(s), test_orcamon 355 pass / 0 failure(s); no deviations.
+- 2026-10-02T21:41:19Z DE6 DONE — commit b423aae, review PASS round 1; test_monitor 290 pass / 0 failure(s), test_orcamon 364 pass / 0 failure(s); no deviations.
 
 ## Backlog
 
 - README `orcamon edit` help block is stale — assigned to DE8 in this plan.
 - The plan's Execution table "Expected now" for `test_orcamon.py` (334) is stale; measured 355 after DE5.
+- `preview()` re-runs `_edit_context()` after `_nudge`/`_value_entered` already did, so the refusal checks run twice (harmless, no visible effect).
+- D9 says a preview is dropped "with a warning" when picks change or a mode starts, but DE6's task text says silently; the implementation follows the task. Worth a later plan revision.
