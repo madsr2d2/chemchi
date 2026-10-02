@@ -152,7 +152,17 @@ and only a bounded slice of it, never the whole file.
 `orcamon edit JOB --rotate-bond I J DEG -o new.xyz` writes a copy of the job's
 geometry with one side of the bond I-J turned so that every dihedral across it
 grows by DEG degrees; `--set-dihedral A B C D DEG` and
-`--set-distance I J ANGSTROM` set one value instead. The smaller side moves
+`--set-distance I J ANGSTROM` set one value instead. `--set-angle A B C DEG`
+sets the angle at B: one arm turns about B, perpendicular to the plane of the
+three atoms, so every bond keeps its length. `--set-angle` is refused when B
+is not bonded to both A and C (the message names the bond angle of those three
+atoms when there is one), when both arms are in a ring, and when the atoms are
+in a line. `--draft DIR` in place of `-o FILE` writes a new job:
+`DIR/<stem>.inp` is the job's input with its geometry line pointing at
+`DIR/<stem>.xyz`, nothing else is copied (a file the input names beside the
+old one is reported), the new input is checked as `orcamon check` would, and
+the draft is shown in the person's TUI unless `--no-focus`. A check error
+exits 1 and keeps the files. The smaller side moves
 (`--move ATOM` picks the other), the output names how many atoms moved — QM
 and environment on a multilayer job — and the closest new contact, and an
 existing file is never overwritten. It refuses atoms that are not bonded, a
@@ -178,12 +188,18 @@ asked for is the costliest mistake a run can hide. Distances are given before
 and after, so a bond that only crossed the threshold is visible as one.
 
 When the person asks for a change ("rotate this bond 60 degrees", "set this
-distance to 2.1"): run `orcamon view` for the job, the geometry and the atoms
-they mean; `orcamon edit` it into a new file in a new job directory; write the
-input there (your own project's conventions decide how); `orcamon check` it;
-`orcamon focus` the draft so the person sees the new structure; and when they
-say so, start it with `orcamon run` and follow it with `orcamon wait`. After
-the run, `orcamon connectivity` says what it did to the bonds.
+distance to 2.1", "open this angle to 100"): run `orcamon view`. If it prints
+a `note`, the atoms they picked do not make the edit they seem to: tell them
+what the note says, including the bond angle it names, and ask; do not work
+around it. Otherwise run its `as edit` line with VALUE and DIR filled in, DIR
+a new directory beside the job named for the change. `orcamon edit --draft`
+writes the job, checks it and shows it in their TUI: report the check's
+findings and any file it says the draft lacks. Start it with `orcamon run DIR`
+only when they say so, and follow it with `orcamon wait`; after the run,
+`orcamon connectivity` says what it did to the bonds. If `orcamon edit` cannot
+make the change, say so and ask. Never compute coordinates or write geometry
+code yourself: a hand-made rotation is where sign errors and wrong atom
+numbers come from.
 
 `orcamon run JOB` starts ORCA on this machine, by its full path, in the job's
 directory, with the output beside the input and detached from your shell. It
@@ -202,7 +218,13 @@ beside yours. When they say "this", "these atoms", "the bond I picked" or
 geometry their TUI shows and how many atoms that geometry has, the atoms they
 picked — ORCA's 0-based numbers, as the TUI labels them — with their elements
 and the distance, angle or dihedral between them, and two ready commands:
-`as measure` for the picked atoms and `as XYZ` for the geometry. An atom
+`as measure` for the picked atoms and `as XYZ` for the geometry. When the
+picked atoms can be edited, `view` also gives an `as edit` line; when they
+cannot (an angle whose middle atom is not bonded to both others, two atoms of
+one fragment that are not bonded), a `note` says why. The person can make the
+same edit themselves in the TUI (`e` types a value, `+`/`-` nudge it, `w`
+writes the draft job): a preview they have not written shows in `view` as
+`draft`, and a written one is simply the job their TUI shows. An atom
 number means something only in the geometry it was picked in: a QM/MM job's
 printed geometry can hold fewer atoms than the system, so keep the `--point`,
 `--step` or `--cycle` those commands carry when you run `orcamon measure`,
