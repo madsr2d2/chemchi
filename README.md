@@ -150,29 +150,34 @@ without `crash_lines` and `criteria`. Changing the key set bumps
   a webhook.
 - New jobs appear within 30 s (`r` forces a rescan). A job whose
   directory disappears is shown as `gone`.
-- Keys: `q` quit, `r` refresh, `m` maximize the geometry, `b` returns to where
-  you were before the agent's last `orcamon focus`. In the chart,
-  left/right scrub through geometries, `end` follows the newest, and `a`
-  shows all cycles of a scan. In the geometry pane, arrows rotate,
-  `[`/`]` zoom, ctrl+arrows pan, `d` shows distances, `l` hides the atom
-  labels (the index numbers in pixel mode; in text mode atoms become dots),
-  `v` cycles the representation, `f` toggles fog, `x` shows the QM region
-  through the environment (pixel panes), `i` animates the job's imaginary
-  normal modes, `I` steps through its real modes, lowest frequency first,
-  `s` picks atoms by number (up to four, as the labels show them; the pane
-  title gives their distance, angle or dihedral, and picked atoms are ringed
-  and labelled, environment atoms and hidden hydrogens included); `e` sets
-  the picked distance, angle or dihedral to a value you type and previews it
-  in the pane; `+`/`-` nudge it by 0.05 Å, 1° or 5° (dihedral); `w` writes
-  the preview as a new job beside the old one (its input copied, its geometry
+- Keys: `q` quit, `r` refresh, `m` maximize the geometry, `b` returns to
+  where you were before the agent's last `orcamon focus`. `?` lists every
+  key. In the chart, left/right scrub through geometries, `end` follows the
+  newest, and `a` shows all cycles of a scan. In the geometry pane, arrows
+  rotate, `[`/`]` zoom, ctrl+arrows pan, `l` hides the atom labels (the
+  index numbers in pixel mode; in text mode atoms become dots), `v` cycles
+  the representation, `f` toggles fog, `x` shows the QM region through the
+  environment (pixel panes), `i` animates the job's imaginary normal modes,
+  `I` steps through its real modes, lowest frequency first, `s` picks atoms
+  by number (up to four, as the labels show them; the pane title gives their
+  distance, angle or dihedral, and picked atoms are ringed and labelled,
+  environment atoms and hidden hydrogens included); `e` sets the picked
+  distance, angle or dihedral to a value you type and previews it in the
+  pane; `+`/`-` nudge it by 0.05 Å, 1° or 5° (dihedral); `w` writes the
+  preview as a new job beside the old one (its input copied, its geometry
   line pointing at the new XYZ, nothing written into an existing directory)
-  and shows it, with `b` to go back; `escape` drops the preview. A TUI on a
-  remote root does not edit. A click on an atom picks it and a second click
-  drops it (a fifth drops the oldest), `h` toggles hydrogens,
-  `p` steps through face-on principal-axis views, and `0` resets the camera.
-  `o` rocks the molecule gently (+/-15 degrees over 6 s) to show it in the
-  round; it is off by default, because a steady 5 frames a second at up to
-  35 KB each is noticeable over a slow ssh link.
+  and shows it, with `b` to go back. A TUI on a remote root does not edit. A
+  click anywhere on an atom picks it — the one in front where atoms overlap,
+  and on a bond the atom that half belongs to — and a second click drops it
+  (a fifth drops the oldest); `escape` drops a preview, and with none,
+  clears the picks. `h` toggles hydrogens, `p` steps through face-on
+  principal-axis views, and `0` resets the camera. `o` rocks the molecule
+  gently (+/-15 degrees over 6 s) to show it in the round; it is off by
+  default, because a steady 5 frames a second at up to 35 KB each is
+  noticeable over a slow ssh link. The job list is a tree: folders holding a
+  job that needs a look start open and the rest closed, a folder row counts
+  what needs a look below it, `j`/`k` move, `l`/`h` open and close (or step
+  in and out), `enter` folds, `E` opens and `W` closes everything.
 
 ## Jobs on another machine
 
