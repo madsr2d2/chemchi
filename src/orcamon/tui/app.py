@@ -24,6 +24,7 @@ from textual_plotext import PlotextPlot
 from ..core import cache, paths, remote, steer, vibrations
 from ..core import edit as geometry_edit
 from ..core.discovery import discover, short_label
+from ..core.draft import DraftError, check_draft, default_draft_dir, write_draft
 from ..core.events import events
 from ..core.geometry import (
     REPRESENTATIONS, TEXT_REPRESENTATIONS, View, bonds, camera_basis,
@@ -430,6 +431,7 @@ GEOMETRY_BINDINGS = [
     ("plus", "nudge_up", "Nudge +"),
     ("minus", "nudge_down", "Nudge -"),
     ("escape", "discard_draft", "Discard"),
+    ("w", "write_draft", "Write draft"),
 ]
 ZOOM_STEP = 1.2
 ZOOM_MIN = 0.2
@@ -1044,6 +1046,58 @@ class RotatableGeometryImage(Widget):
         self.notify("draft discarded")
         self._input.request()
         self.app.update_detail()
+
+    def action_write_draft(self) -> None:
+        """`w`: write the previewed edit as a new job directory (D10).
+
+        The prompt is pre-filled with the first free `<job>_edit<N>` beside
+        the job; a path outside the TUI's root is refused, because the TUI
+        could not show a draft it does not watch."""
+        reason = self.app.drafts_refused()
+        if reason:
+            self.notify(reason, severity="error")
+            return
+        draft = self.draft
+        if draft is None:
+            self.notify("nothing to write: e or +/- makes a draft first")
+            return
+        start = str(default_draft_dir(draft.job.state.path, self.app.root))
+        self.app.push_screen(
+            ValuePrompt("write the draft as a new job in this directory "
+                        "(it must not exist); enter writes, escape cancels", start),
+            self._draft_path_entered)
+
+    def _draft_path_entered(self, value: str | None) -> None:
+        if value is None:
+            return
+        draft = self.draft
+        if draft is None:
+            # The preview was dropped while the prompt was open: nothing to
+            # write.
+            return
+        path = Path(value.strip()).expanduser()
+        if not path.is_absolute():
+            path = self.app.root / path
+        if not path.resolve().is_relative_to(Path(self.app.root).resolve()):
+            self.notify(f"{path} is outside the TUI's root {self.app.root}: "
+                        "write the draft inside it", severity="error")
+            return
+        try:
+            written = write_draft(draft.job, draft.result.atoms, path,
+                                  f"{draft.job.label} · {draft.where} · {draft.action}")
+        except DraftError as error:
+            # The preview is kept: a refused path or a bad input changes
+            # nothing, and the person can answer the prompt again.
+            self.notify(str(error), severity="error")
+            return
+        job, found = check_draft(written, self.app.root)
+        self.notify(f"draft written: {job.label} · {len(found.errors)} error(s), "
+                    f"{len(found.warnings)} warning(s)",
+                    severity="error" if found.errors else "information")
+        for warning in written.warnings:
+            self.notify(warning, severity="warning")
+        self.draft = None
+        self.app.show_draft(written.input, draft.picked)
 
     def drop_stale_draft(self, job: Job | None, point) -> bool:
         """Drop the preview when the pane no longer shows the geometry it was
@@ -1759,6 +1813,20 @@ class MonitorApp(App):
                     "on the machine that holds the jobs")
         return None
 
+    def show_draft(self, inp_path, atoms) -> None:
+        """Show a draft this TUI itself wrote, through the focus path and with
+        the same atoms picked (D10). An agent's waiting request is answered
+        first, and the draft stays written: a person's `w` must never consume
+        the answer an agent's `orcamon focus` waits for."""
+        if self._pending_focus is not None:
+            self.notify("draft written but not shown: an agent's focus request is waiting")
+            return
+        self._pending_focus = {
+            "id": None, "file": str(inp_path), "atoms": list(atoms),
+            "_since": time.monotonic(), "_own": True,
+        }
+        self._check_focus()
+
     def _select_label(self, label: str) -> None:
         """Show `label`'s job, moving the table cursor to its row: the agent
         names the job, and its row can have moved since the agent read the
@@ -1831,17 +1899,25 @@ class MonitorApp(App):
         if doc.get("mode") is not None and not geometry.show_mode(doc["mode"]):
             notes.append(f"mode {doc['mode']} not shown: no such mode")
         self._back = doc["_back"]
-        self.notify(f"agent: showing {job.label} (b goes back)", timeout=8)
+        if doc.get("_own"):
+            self.notify(f"showing the draft {job.label} (b goes back)", timeout=8)
+        else:
+            self.notify(f"agent: showing {job.label} (b goes back)", timeout=8)
         self._finish_focus(doc, True, "; ".join([f"showing {job.label}", *notes]))
 
     def _finish_focus(self, doc: dict, ok: bool, message: str) -> None:
         """Finish one `orcamon focus` request: publish the answer the CLI
         waits for in the view file (D9), warn the person when it could not be
-        shown, and let the next request be taken."""
+        shown, and let the next request be taken. A draft shown through the
+        TUI's own focus never answers an agent (D10): `_last_focus` is left
+        alone, so a person's `w` cannot consume the agent's answer."""
         self._pending_focus = None
-        self._last_focus = {"id": doc.get("id"), "ok": ok, "message": message}
+        own = doc.get("_own")
+        if not own:
+            self._last_focus = {"id": doc.get("id"), "ok": ok, "message": message}
         if not ok:
-            self.notify(f"agent's focus not shown: {message}", severity="warning", timeout=8)
+            prefix = "draft not shown" if own else "agent's focus not shown"
+            self.notify(f"{prefix}: {message}", severity="warning", timeout=8)
         self.update_detail()
 
     def _geometry_title(self) -> str:
