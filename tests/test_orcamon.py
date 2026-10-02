@@ -1664,6 +1664,59 @@ def test_the_job_tree_folds():
                 os.environ["XDG_STATE_HOME"] = saved
 
 
+def test_a_fold_keeps_the_last_job_selected():
+    print("\nfolding a folder with a job at row 0 keeps the detail panes on the last job (D8)")
+    import asyncio
+    import tempfile
+    import time as _time
+    from pathlib import Path
+
+    from orcamon.tui.app import MonitorApp
+
+    async def drive(root):
+        app = MonitorApp(root, liveness="mtime", graphics="text", notify_mode="off")
+        async with app.run_test(size=(180, 50)) as pilot:
+            table = app.query_one("#job_table")
+            table.focus()
+            deadline = _time.monotonic() + 5
+            while (not (app.jobs and all(j.parsed for j in app.jobs))
+                   and _time.monotonic() < deadline):
+                await pilot.pause(0.05)
+            await pilot.pause(0.3)
+            keys = lambda: [row.key.value for row in table.ordered_rows]
+            cursor_key = lambda: keys()[table.cursor_coordinate.row]
+
+            # Flat `aa` comes first, so row 0 is a job: rebuilding the table
+            # after a fold posts a transient highlight for that row before
+            # the cursor is put back on the folder that was folded.
+            app._select_label("b/x")
+            await pilot.pause(0.2)
+            await pilot.press("k")  # onto the parent folder
+            await pilot.pause(0.2)
+            await pilot.press("enter")
+            await pilot.pause(0.2)
+            check("folding the folder under the cursor keeps the panes on the last job",
+                  keys() == ["aa", "dir:b"] and cursor_key() == "dir:b"
+                  and app.selected_label == "b/x",
+                  f"{keys()} {cursor_key()} {app.selected_label!r}")
+
+    saved = os.environ.get("XDG_STATE_HOME")
+    with tempfile.TemporaryDirectory() as tmp:
+        os.environ["XDG_STATE_HOME"] = tmp
+        try:
+            root = Path(tmp) / "tree"
+            root.mkdir()
+            _water_job(root, "aa")
+            _water_job(root, "b/x")
+            _water_job(root, "b/y")
+            asyncio.run(drive(root))
+        finally:
+            if saved is None:
+                os.environ.pop("XDG_STATE_HOME", None)
+            else:
+                os.environ["XDG_STATE_HOME"] = saved
+
+
 def test_the_tui_previews_an_edit():
     print("\nthe TUI previews an edit with e, + and -, and escape drops it")
     import asyncio
@@ -4770,6 +4823,7 @@ if __name__ == "__main__":
     test_the_tui_cycles_real_modes()
     test_the_tui_selects_atoms_by_number()
     test_the_job_tree_folds()
+    test_a_fold_keeps_the_last_job_selected()
     test_the_tui_previews_an_edit()
     test_a_nudge_computes_the_bonds_once()
     test_the_tui_writes_a_draft_job()
