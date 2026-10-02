@@ -161,9 +161,14 @@ without `crash_lines` and `criteria`. Changing the key set bumps
   normal modes, `I` steps through its real modes, lowest frequency first,
   `s` picks atoms by number (up to four, as the labels show them; the pane
   title gives their distance, angle or dihedral, and picked atoms are ringed
-  and labelled, environment atoms and hidden hydrogens included); a click on
-  an atom picks it and a second click drops it (a fifth drops the oldest),
-  `h` toggles hydrogens,
+  and labelled, environment atoms and hidden hydrogens included); `e` sets
+  the picked distance, angle or dihedral to a value you type and previews it
+  in the pane; `+`/`-` nudge it by 0.05 Å, 1° or 5° (dihedral); `w` writes
+  the preview as a new job beside the old one (its input copied, its geometry
+  line pointing at the new XYZ, nothing written into an existing directory)
+  and shows it, with `b` to go back; `escape` drops the preview. A TUI on a
+  remote root does not edit. A click on an atom picks it and a second click
+  drops it (a fifth drops the oldest), `h` toggles hydrogens,
   `p` steps through face-on principal-axis views, and `0` resets the camera.
   `o` rocks the molecule gently (+/-15 degrees over 6 s) to show it in the
   round; it is off by default, because a steady 5 frames a second at up to
@@ -287,7 +292,17 @@ geometry pane along it.
 `orcamon edit JOB --rotate-bond I J DEG -o new.xyz` writes a copy of the
 job's geometry with one side of the bond I-J turned, so every dihedral across
 it grows by DEG degrees; `--set-dihedral A B C D DEG` and
-`--set-distance I J ANGSTROM` set one value instead. The smaller side moves
+`--set-distance I J ANGSTROM` set one value instead. `--set-angle A B C DEG`
+sets the angle at B: one arm turns about B, perpendicular to the plane of the
+three atoms, so every bond keeps its length. It is refused when B is not
+bonded to both A and C (the message names the bond angle of those three atoms
+when there is one), when both arms are in a ring, and when the atoms are in a
+line. `--draft DIR` in place of `-o FILE` writes a new job: `DIR/<stem>.inp` is
+the job's input with its geometry line pointing at `DIR/<stem>.xyz`, nothing
+else is copied (a file the input names beside the old one is reported), the new
+input is checked as `orcamon check` would, and the draft is shown in the
+person's TUI unless `--no-focus`. A check error exits 1 and keeps the files.
+The smaller side moves
 (`--move ATOM` picks the other), the output names how many atoms moved — QM
 and environment on a multilayer job — and the closest new contact, and an
 existing file is never overwritten. It refuses atoms that are not bonded, a
@@ -313,12 +328,18 @@ asked for is the costliest mistake a run can hide. Distances are given before
 and after, so a bond that only crossed the threshold is visible as one.
 
 When the person asks for a change ("rotate this bond 60 degrees", "set this
-distance to 2.1"): run `orcamon view` for the job, the geometry and the atoms
-they mean; `orcamon edit` it into a new file in a new job directory; write the
-input there (your own project's conventions decide how); `orcamon check` it;
-`orcamon focus` the draft so the person sees the new structure; and run it
-only when they say so. After the run, `orcamon connectivity` says what it did
-to the bonds.
+distance to 2.1", "open this angle to 100"): run `orcamon view`. If it prints
+a `note`, the atoms they picked do not make the edit they seem to: tell them
+what the note says, including the bond angle it names, and ask; do not work
+around it. Otherwise run its `as edit` line with VALUE and DIR filled in, DIR
+a new directory beside the job named for the change. `orcamon edit --draft`
+writes the job, checks it and shows it in their TUI: report the check's
+findings and any file it says the draft lacks. Start it with `orcamon run DIR`
+only when they say so, and follow it with `orcamon wait`; after the run,
+`orcamon connectivity` says what it did to the bonds. If `orcamon edit` cannot
+make the change, say so and ask. Never compute coordinates or write geometry
+code yourself: a hand-made rotation is where sign errors and wrong atom
+numbers come from.
 
 ## Running and stopping
 
@@ -413,7 +434,7 @@ positional arguments:
     measure             the distance, angle or dihedral between 2 to 4 atoms of a
                         geometry
     edit                write a changed copy of a geometry: rotate a bond, set a
-                        dihedral or a distance
+                        distance, an angle or a dihedral
     check               what in a job's input would fail or mislead before it runs
     connectivity        the bonds a run formed and broke
     run                 start ORCA on a job on this machine, after checking it
@@ -675,12 +696,12 @@ options:
 ```
 usage: orcamon edit [-h] [--root DIR] [--liveness {auto,process,slurm,mtime}]
                     [--quiet-after S] [--no-cache]
-                    (--rotate-bond I J DEG | --set-dihedral A B C D DEG | --set-distance I J ANGSTROM)
-                    -o FILE [--move ATOM] [--allow-new-bonds] [--cycle C] [--step S]
-                    [--point N] [--json]
+                    (--rotate-bond I J DEG | --set-dihedral A B C D DEG | --set-angle A B C DEG | --set-distance I J ANGSTROM)
+                    (-o FILE | --draft DIR) [--no-focus] [--move ATOM]
+                    [--allow-new-bonds] [--cycle C] [--step S] [--point N] [--json]
                     JOB
 
-write a changed copy of a geometry: rotate a bond, set a dihedral or a distance
+write a changed copy of a geometry: rotate a bond, set a distance, an angle or a dihedral
 
 example: orcamon edit opt/ts --rotate-bond 12 15 60 -o rotated.xyz
 
@@ -700,12 +721,19 @@ options:
                         turn the bond I-J: every dihedral across it grows by DEG degrees
   --set-dihedral A B C D DEG
                         turn the bond B-C until the dihedral A-B-C-D is DEG degrees
+  --set-angle A B C DEG
+                        turn one arm of the angle A-B-C about the vertex B until the
+                        angle is DEG degrees
   --set-distance I J ANGSTROM
                         move one side along I-J until they are ANGSTROM apart
   -o FILE, --output FILE
                         the XYZ file to write; an existing file is refused
-  --move ATOM           move the side of this atom of the edited bond (default: the
-                        smaller side)
+  --draft DIR           write a new job instead: DIR/<stem>.inp (the job's input, its
+                        geometry line pointing at the new XYZ) and DIR/<stem>.xyz; check
+                        it and show it in the TUI
+  --no-focus            with --draft: do not show the draft in the person's TUI
+  --move ATOM           move the side of this atom: one of the edited bond's, or an
+                        angle's outer atom (default: the smaller side)
   --allow-new-bonds     write the file even when the edit makes a new bond
   --cycle C             optimization cycle (within --step for a scan)
   --step S              scan step (its last cycle unless --cycle)
