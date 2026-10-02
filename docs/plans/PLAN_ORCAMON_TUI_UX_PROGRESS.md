@@ -9,7 +9,7 @@ Plan: `docs/plans/PLAN_ORCAMON_TUI_UX.md`. Branch `master` from `master` (`e121c
 | UX3 bond cache for nudges | DONE | 5ecaa41 | 1 | 293/375 pass, 0 failure(s); manual second pair 127.8–138.2 ms (<150 ms bar held); reviewer accepted no plan text for the new `_value_entered` refusal and the ≈214 ms baseline not reproducing |
 | UX4 pop-ups hide the picture | DONE | 04f4f67 | 1 | 293/379 pass, 0 failure(s); 4 new checks pass; herdr hide/show path untested (backlog) |
 | UX5 d goes, escape clears | DONE | bcd4ef6 | 1 | 293/382 pass, 0 failure(s); 3 new checks pass; README `d` line left for UX10 (backlog) |
-| UX6 pick what is drawn | TODO | | | |
+| UX6 pick what is drawn | DONE | b75c5aa | 1 | 298/384 pass, 0 failure(s); 5+2 new checks pass; `pilot.click` needed the content offset (reported); foreign user commit 6cd9ab1 (LANDSCAPE.md) sat under the task commit, not reviewed |
 | UX7 tree rows | TODO | | | |
 | UX8 the job tree | TODO | | | |
 | UX9 the ? key panel | TODO | | | |
@@ -28,6 +28,7 @@ Statuses: TODO | DONE | BLOCKED
 | UX3 | 293 pass, 0 failure(s) | 375 pass, 0 failure(s) |
 | UX4 | 293 pass, 0 failure(s) | 379 pass, 0 failure(s) |
 | UX5 | 293 pass, 0 failure(s) | 382 pass, 0 failure(s) |
+| UX6 | 298 pass, 0 failure(s) | 384 pass, 0 failure(s) |
 
 ## Gates
 
@@ -40,6 +41,8 @@ Statuses: TODO | DONE | BLOCKED
 - 2026-10-02T22:49Z UX3 DONE in 5ecaa41 (1 round). Reviewer PASS; tests 293/375 pass, 0 failure(s); 2 backlog items recorded.
 - 2026-10-02T22:56Z UX4 DONE in 04f4f67 (1 round). Reviewer PASS; tests 293/379 pass, 0 failure(s).
 - 2026-10-02T23:00Z UX5 DONE in bcd4ef6 (1 round). Reviewer PASS; tests 293/382 pass, 0 failure(s).
+- 2026-10-02T23:09Z UX6 DONE in b75c5aa (1 round). Reviewer PASS; tests 298/384 pass, 0 failure(s). Environment: an unrelated user commit 6cd9ab1 (`LANDSCAPE.md` only, author madsr2d2, 23:04:39Z) landed on master under the task commit; the review was scoped to b75c5aa and the reviewer was told to ignore it.
+- 2026-10-02T23:09Z NOTE: a second writer (the user `madsr2d2`) committed to master during UX6, so this checkout was not exclusive. The loop continued with the foreign commit excluded from review; if it recurs, the run should stop.
 
 ## Backlog
 
@@ -47,3 +50,4 @@ Statuses: TODO | DONE | BLOCKED
 - UX3 reviewer: there is no test for the new stale-context refusal path in `_value_entered`.
 - UX4 reviewer: the Herdr `_hide_image` and `_show_image` paths have no test (only kitty is driven under `run_test`, as the plan specified).
 - UX5 reviewer: `README.md:157` still says "`d` shows distances" — to be updated in UX10.
+- UX6 reviewer: `_push` does not clear `_pick_map` when the atom list is empty, or when it returns early on a stale or covered frame; the `is`/view guard in `on_click` makes this harmless today.
