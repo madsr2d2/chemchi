@@ -1,18 +1,16 @@
 """
-The contract orcamon's command-line tier (`tools/orcamon/`) holds.
+The contract orcamon's command-line tier holds.
 
-    python test_orcamon.py
+    python tests/test_orcamon.py
 
 `test_monitor.py` holds the parser to ORCA's output; this holds what orcamon
 does with it: the dependency rule, job resolution, every command's output and
 exit status, the report contract, the cache, notifications, graphics
 selection, the scheduler probe, and the agent skill that ships with it.
 
-Every case runs on a temporary tree of synthetic outputs, never on the jobs
-in `computational/`: orcamon is a general tool, and a gate that read this
-project's jobs would pass or fail on whatever happened to be running.
-
-`run_gates.py` discovers this file by its name, like any other gate.
+Every case runs on a temporary tree of synthetic outputs, never on real jobs:
+orcamon is a general tool, and a test that read someone's jobs would pass or
+fail on whatever happened to be running.
 """
 import os
 import subprocess
@@ -3065,12 +3063,6 @@ def test_the_skill_is_general():
     check("none of this repository's names or paths", not found, f"{found}")
 
 
-def test_this_repository_has_the_current_skill():
-    print("\nthis repository's installed copy is the one this orcamon prints")
-    code, out, err = _orcamon(["skill", "--check", "--project", HERE])
-    check("orcamon skill --check --project <repo> (run `orcamon skill install --project .` after an upgrade)",
-          code == 0, out + err)
-
 if __name__ == "__main__":
     test_the_core_needs_only_the_standard_library()
     test_a_job_argument_names_one_job()
@@ -3121,7 +3113,6 @@ if __name__ == "__main__":
     test_the_skill_reference_matches_the_parser()
     test_skill_install_and_check()
     test_the_skill_is_general()
-    test_this_repository_has_the_current_skill()
     print(f"\n{len(FAILURES)} failure(s)"
           + (": " + ", ".join(FAILURES) if FAILURES else ""))
     raise SystemExit(1 if FAILURES else 0)
