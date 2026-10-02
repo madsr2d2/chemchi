@@ -12,7 +12,7 @@ Plan: `docs/plans/PLAN_ORCAMON_DIRECT_EDIT.md`. Branch `master` from `master` (`
 | DE6 TUI preview: e, +, -, escape | DONE | b423aae | 1 | review PASS; test_monitor 290 pass / 0 failure(s), test_orcamon 364 pass / 0 failure(s); no deviations |
 | DE7 TUI write: w | DONE | 6b05096 | 1 | review PASS; test_monitor 290 pass / 0 failure(s), test_orcamon 374 pass / 0 failure(s); no deviations |
 | DE8 README and skill | DONE | 3a7e41d | 1 | review PASS; test_monitor 290 pass / 0 failure(s), test_orcamon 374 pass / 0 failure(s); 2 deviations accepted (skill refusal wording, README capitalisation) |
-| DE9 the person tries the editor | TODO | | | |
+| DE9 the person tries the editor | DONE | 23990b0 | 1 | HUMAN-GATE: user answered "all defaults" (nudge steps yes, default draft dir yes, new-bond edit yes, nothing else); review PASS |
 
 Statuses: TODO | DONE | BLOCKED
 
@@ -29,6 +29,7 @@ Statuses: TODO | DONE | BLOCKED
 | after DE6 | 290 pass, 0 failure(s) | 364 pass, 0 failure(s) |
 | after DE7 | 290 pass, 0 failure(s) | 374 pass, 0 failure(s) |
 | after DE8 | 290 pass, 0 failure(s) | 374 pass, 0 failure(s) |
+| after DE9 | 290 pass, 0 failure(s) | 374 pass, 0 failure(s) (DE9 changes only the progress file) |
 
 ## Gates
 
@@ -58,6 +59,7 @@ No non-default answers; nothing added to the Backlog.
 - 2026-10-02T21:41:19Z DE6 DONE — commit b423aae, review PASS round 1; test_monitor 290 pass / 0 failure(s), test_orcamon 364 pass / 0 failure(s); no deviations.
 - 2026-10-02T21:46:44Z DE7 DONE — commit 6b05096, review PASS round 1; test_monitor 290 pass / 0 failure(s), test_orcamon 374 pass / 0 failure(s); no deviations.
 - 2026-10-02T21:52:45Z DE8 DONE — commit 3a7e41d, review PASS round 1; test_monitor 290 pass / 0 failure(s), test_orcamon 374 pass / 0 failure(s); 2 deviations accepted.
+- 2026-10-02T21:58:03Z DE9 DONE — human gate, commit 23990b0, user answered "all defaults" (nudge steps, default draft dir, new-bond edit, nothing else); review PASS; only the progress file changed.
 
 ## Backlog
 
