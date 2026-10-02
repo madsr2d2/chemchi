@@ -9,6 +9,14 @@ Which side moves is D2's: the smaller side, a tie moving the second atom's
 side, or `move=ATOM` naming an atom of the edited bond whose side moves
 instead. A fragment joined to neither side of the edited bond never moves.
 
+`set_angle` turns ONE arm of the angle A-B-C about the vertex B, about the
+axis through B perpendicular to the three atoms' plane, so every bond length
+in the arm is kept and the angle opens by the amount asked for (D1). The
+smaller arm moves, a tie moving C's; an arm whose bond B-A or B-C is in a
+ring cannot move alone, and `move=ATOM` names the outer atom whose arm moves
+instead. Three atoms that are not a bond angle, or are in a line, are refused:
+the vertex must bond both arms and the plane must exist (D2).
+
 Bonds in this module follow `bonded_pairs`, not the renderer's `bonds()` (D3):
 two heavy atoms under the renderer's `BOND_CUTOFF`, an atom and a hydrogen
 under `X_H_BOND_CUTOFF`, and two hydrogens under `H_H_BOND_CUTOFF`. Hydrogen
@@ -93,19 +101,21 @@ class EditResult:
     `fixed` is the bond atom that stayed and `mover` the one that moved;
     `fixed_side` is the number of atoms on the fixed atom's side, which is
     the count the report quotes to say how to move the other side instead
-    (D1). `new_bonds` are the bonds the motion formed between the moving and
+    (D1); it is None for an angle whose other arm is in a ring and cannot
+    move. `new_bonds` are the bonds the motion formed between the moving and
     the fixed side, and `closest` is the nearest approach between them
     whether or not the bond rule calls it a bond -- the pair a caller refuses
     an edit over, and the one a person wants to see. `before` and `after` are
-    the value a setter aimed at (a dihedral in degrees, a distance in
-    angstrom) and are None for a plain rotation, which aims at nothing.
+    the value a setter aimed at (a distance in angstrom, an angle or a
+    dihedral in degrees) and are None for a plain rotation, which aims at
+    nothing.
     """
 
     atoms: list
     moved: list
     fixed: int
     mover: int
-    fixed_side: int
+    fixed_side: int | None
     new_bonds: list
     closest: tuple | None
     before: float | None = None
@@ -172,18 +182,16 @@ def _choose(side_i: list, side_j: list, i: int, j: int, move: int | None) -> tup
     raise EditError(f"--move takes {i} or {j}, the atoms of the edited bond")
 
 
-def _rotate(atoms: list, moved: list, fixed: int, mover: int, degrees: float) -> list:
-    """`atoms` with every atom in `moved` turned about the axis from `fixed`
-    to `mover`, through `fixed`, by `degrees` under the right-hand rule (D4).
+def _turn(atoms: list, moved: list, origin: tuple, axis: tuple, degrees: float) -> list:
+    """`atoms` with every atom in `moved` turned by `degrees` about the unit
+    `axis` through the point `origin`, under the right-hand rule (D4).
 
     Rodrigues' formula, `v' = v cos t + (u x v) sin t + u (u . v)(1 - cos t)`
-    with `u` the unit axis and `v` the atom's position relative to `fixed`.
-    Every dihedral X-I-J-Y across the bond then changes by `degrees`, and by
-    the same angle whichever side is the moving one."""
-    origin = atoms[fixed][1:]
-    line = tuple(atoms[mover][k] - origin[k - 1] for k in (1, 2, 3))
-    length = math.sqrt(sum(component * component for component in line))
-    u = tuple(component / length for component in line)
+    with `u` the unit axis and `v` the atom's position relative to `origin`.
+    This is the one rotation `_rotate` and `set_angle` share; `axis` need not
+    be a unit vector."""
+    length = math.sqrt(sum(component * component for component in axis))
+    u = tuple(component / length for component in axis)
     cos_t = math.cos(math.radians(degrees))
     sin_t = math.sin(math.radians(degrees))
     moving = set(moved)
@@ -201,6 +209,17 @@ def _rotate(atoms: list, moved: list, fixed: int, mover: int, degrees: float) ->
             origin[k] + v[k] * cos_t + cross[k] * sin_t + u[k] * dot * (1.0 - cos_t)
             for k in range(3)))
     return turned
+
+
+def _rotate(atoms: list, moved: list, fixed: int, mover: int, degrees: float) -> list:
+    """`atoms` with every atom in `moved` turned about the axis from `fixed`
+    to `mover`, through `fixed`, by `degrees` under the right-hand rule (D4).
+
+    Every dihedral X-I-J-Y across the bond then changes by `degrees`, and by
+    the same angle whichever side is the moving one."""
+    origin = atoms[fixed][1:]
+    line = tuple(atoms[mover][k] - origin[k - 1] for k in (1, 2, 3))
+    return _turn(atoms, moved, origin, line, degrees)
 
 
 def _contacts(before_pairs: list, after: list, moved: list, edited: tuple) -> tuple[list, tuple | None]:
@@ -307,6 +326,130 @@ def set_distance(atoms: list, i: int, j: int, target: float, move: int | None = 
     return EditResult(atoms=pulled, moved=sorted(moved), fixed=fixed, mover=mover,
                       fixed_side=fixed_side, new_bonds=new_bonds, closest=closest,
                       before=current, after=math.dist(pulled[i][1:], pulled[j][1:]))
+
+
+def set_angle(atoms: list, a: int, b: int, c: int, target: float,
+              move: int | None = None) -> EditResult:
+    """Turn ONE arm of the angle A-B-C about the vertex B until the angle is
+    `target` degrees, reporting the value it started from (`before`) and
+    reached (`after`) (D1).
+
+    The axis runs through B perpendicular to the three atoms' plane, so every
+    bond length in the moving arm is kept and the angle opens by the amount
+    asked for. The smaller arm moves, a tie moving C's; an arm whose bond to
+    B is in a ring cannot move, and `move=A` or `move=C` picks the arm. All
+    three atoms must be a bond angle -- B bonded to A and to C -- and must not
+    be in a line, where the plane is undefined (D2). The input list is left
+    alone."""
+    pairs = bonded_pairs(atoms)
+    for x in (a, c):
+        if (min(b, x), max(b, x)) not in pairs:
+            d = math.dist(atoms[b][1:], atoms[x][1:])
+            hint = ""
+            for v in (a, c):
+                others = [atom for atom in (a, b, c) if atom != v]
+                if all((min(v, other), max(v, other)) in pairs for other in others):
+                    p, q = sorted(others)
+                    value = measure(atoms, [p, v, q])[1]
+                    hint = f"; the bond angle of these atoms is {p}-{v}-{q}, now {value:.1f}°"
+                    break
+            raise EditError(f"the angle {a}-{b}-{c} is not a bond angle: "
+                            f"{b} is not bonded to {x} ({d:.2f} Å)" + hint)
+    sides: dict[int, list | None] = {}
+    errors: dict[int, EditError] = {}
+    for x in (a, c):
+        try:
+            sides[x] = _sides(atoms, pairs, b, x, True)[1]
+        except EditError as error:
+            sides[x], errors[x] = None, error
+    if move is None:
+        if sides[c] is not None and (sides[a] is None or len(sides[c]) <= len(sides[a])):
+            mover = c
+        elif sides[a] is not None:
+            mover = a
+        else:
+            raise EditError(f"the bonds {b}-{a} and {b}-{c} are both in a ring: "
+                            "neither arm can move alone")
+    elif move == c:
+        if sides[c] is None:
+            raise errors[c]
+        mover = c
+    elif move == a:
+        if sides[a] is None:
+            raise errors[a]
+        mover = a
+    else:
+        raise EditError(f"--move takes {a} or {c}, the outer atoms of the angle")
+    fixed = a if mover == c else c
+    moved = sides[mover]
+    fixed_side = len(sides[fixed]) if sides[fixed] is not None else None
+    current = measure(atoms, [a, b, c])[1]
+    if abs(math.sin(math.radians(current))) < 1e-6:
+        raise EditError(f"the angle {a}-{b}-{c} is {current:.1f}°: its atoms are in a line, "
+                        "so the plane to turn in is undefined")
+    if not 0 < target < 180:
+        raise EditError("an angle must lie strictly between 0 and 180 degrees")
+    u = tuple(atoms[fixed][k] - atoms[b][k] for k in (1, 2, 3))
+    v = tuple(atoms[mover][k] - atoms[b][k] for k in (1, 2, 3))
+    axis = (u[1] * v[2] - u[2] * v[1],
+            u[2] * v[0] - u[0] * v[2],
+            u[0] * v[1] - u[1] * v[0])
+    after = _turn(atoms, moved, atoms[b][1:], axis, target - current)
+    new_bonds, closest = _contacts(pairs, after, moved, (min(b, mover), max(b, mover)))
+    return EditResult(atoms=after, moved=sorted(moved), fixed=fixed, mover=mover,
+                      fixed_side=fixed_side, new_bonds=new_bonds, closest=closest,
+                      before=current, after=measure(after, [a, b, c])[1])
+
+
+def set_value(atoms: list, selection, value: float, move: int | None = None) -> EditResult:
+    """Set the distance (2 atoms), angle (3) or dihedral (4) between the
+    picked atoms to `value` (D3).
+
+    One dispatcher for the CLI and the TUI, so the two cannot disagree about
+    what a selection means."""
+    count = len(selection)
+    if count == 2:
+        return set_distance(atoms, selection[0], selection[1], value, move)
+    if count == 3:
+        return set_angle(atoms, selection[0], selection[1], selection[2], value, move)
+    if count == 4:
+        return set_dihedral(atoms, selection[0], selection[1], selection[2], selection[3],
+                            value, move)
+    raise EditError("pick 2, 3 or 4 atoms: a distance, an angle or a dihedral")
+
+
+def selection_problem(atoms: list, selection) -> str | None:
+    """The refusal `set_value` would give for `selection` at its CURRENT
+    measured value, or None when the selection is not editable at all or is
+    fine (D3).
+
+    A count outside 2-4, an atom out of range and a repeated atom are None:
+    there is nothing to set. Feeding the TUI's refusals and the view's note
+    from here keeps them the same as the edit the CLI would run."""
+    if len(selection) not in (2, 3, 4):
+        return None
+    try:
+        value = measure(atoms, selection)[1]
+    except ValueError:
+        return None
+    try:
+        set_value(atoms, selection, value)
+    except EditError as error:
+        return str(error)
+    return None
+
+
+def set_text(selection, result: EditResult) -> str:
+    """The one line naming a set edit: `set angle 0-1-3 to 90.0° (was
+    116.6°)`, with three decimals for a distance (D3)."""
+    if len(selection) == 2:
+        return (f"set distance {selection[0]}-{selection[1]} "
+                f"to {result.after:.3f} Å (was {result.before:.3f} Å)")
+    if len(selection) == 3:
+        return (f"set angle {selection[0]}-{selection[1]}-{selection[2]} "
+                f"to {result.after:.1f}° (was {result.before:.1f}°)")
+    a, b, c, d = selection
+    return f"set dihedral {a}-{b}-{c}-{d} to {result.after:.1f}° (was {result.before:.1f}°)"
 
 
 def bond_changes(before_atoms: list, after_atoms: list) -> tuple[list, list, int]:

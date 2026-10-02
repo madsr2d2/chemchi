@@ -2376,6 +2376,121 @@ def test_edits_move_one_side_and_report_contacts():
           and broken == [] and bonds_after == 5)
 
 
+def test_set_angle_turns_one_arm():
+    print("\nset_angle turns one arm about the vertex and keeps every bond length")
+    from orcamon.core.edit import (EditError, selection_problem, set_angle, set_dihedral,
+                                   set_distance, set_text, set_value)
+    from orcamon.core.geometry import measure
+
+    F = [("C", 0.0, 0.0, 0.0), ("C", 1.5, 0.0, 0.0), ("H", -0.5, 1.0, 0.0),
+         ("O", 2.0, 1.0, 0.0), ("H", 2.0, 1.0, 1.0)]
+    RING = [("C", 0.0, 0.0, 0.0), ("C", 1.5, 0.0, 0.0), ("C", 0.75, 1.3, 0.0)]
+    RING2 = RING + [("H", 2.0, -0.9, 0.0)]
+    LINE = [("C", 0.0, 0.0, 0.0), ("C", 1.2, 0.0, 0.0), ("H", 2.2, 0.0, 0.0)]
+
+    def coord(atoms, index):
+        element, x, y, z = atoms[index]
+        return element, round(x, 6), round(y, 6), round(z, 6)
+
+    def contact(result):
+        if result.closest is None:
+            return None
+        distance, a, b = result.closest
+        return round(distance, 4), a, b
+
+    def message(call):
+        try:
+            call()
+        except EditError as error:
+            return str(error)
+        return None
+
+    wide = set_angle(F, 0, 1, 3, 90.0)
+    check("set_angle turns C's arm when the two arms tie, naming both sides",
+          wide.moved == [3, 4] and wide.fixed == 0 and wide.mover == 3
+          and wide.fixed_side == 2
+          and round(wide.before, 6) == 116.565051
+          and round(wide.after, 6) == 90.0)
+
+    check("the moving arm turns rigidly and the fixed atoms stay put",
+          coord(wide.atoms, 3) == ("O", 1.5, 1.118034, 0.0)
+          and coord(wide.atoms, 4) == ("H", 1.5, 1.118034, 1.0)
+          and [coord(wide.atoms, k) for k in (0, 1, 2)]
+          == [coord(F, k) for k in (0, 1, 2)])
+
+    check("the arm's bond lengths are kept and the new contacts reported",
+          round(measure(wide.atoms, [1, 3])[1], 6) == 1.118034
+          and round(measure(wide.atoms, [3, 4])[1], 6) == 1.0
+          and wide.new_bonds == [] and contact(wide) == (2.1213, 0, 4))
+
+    moved_a = set_angle(F, 0, 1, 3, 90.0, move=0)
+    check("move=0 turns A's arm instead, by the same angle",
+          moved_a.moved == [0, 2]
+          and coord(moved_a.atoms, 0) == ("C", 0.158359, 0.67082, 0.0)
+          and coord(moved_a.atoms, 2) == ("H", 0.158359, 1.788854, 0.0)
+          and round(moved_a.after, 6) == 90.0
+          and contact(moved_a) == (2.0035, 2, 3))
+
+    check("a vertex not bonded to an outer atom is refused with the bond angle when one exists",
+          message(lambda: set_angle(F, 3, 1, 4, 100.0))
+          == "the angle 3-1-4 is not a bond angle: 1 is not bonded to 4 (1.50 Å); "
+             "the bond angle of these atoms is 1-3-4, now 90.0°")
+
+    check("the hint is left out when the three atoms hold no bond angle",
+          message(lambda: set_angle(F, 0, 1, 4, 100.0))
+          == "the angle 0-1-4 is not a bond angle: 1 is not bonded to 4 (1.50 Å)")
+
+    ring_arm = set_angle(RING2, 0, 1, 3, 100.0)
+    check("an arm whose bond is in a ring stays put and the other moves alone",
+          ring_arm.moved == [3] and ring_arm.fixed_side is None
+          and round(ring_arm.after, 6) == 100.0
+          and message(lambda: set_angle(RING2, 0, 1, 3, 100.0, move=0))
+          == "the bond 1-0 is in a ring: both sides stay connected, so neither can move alone")
+
+    check("both arms in a ring is refused",
+          message(lambda: set_angle(RING, 0, 1, 2, 70.0))
+          == "the bonds 1-0 and 1-2 are both in a ring: neither arm can move alone")
+
+    check("three atoms in a line have no plane to turn in",
+          message(lambda: set_angle(LINE, 0, 1, 2, 120.0))
+          == "the angle 0-1-2 is 180.0°: its atoms are in a line, "
+             "so the plane to turn in is undefined")
+
+    check("a target outside (0, 180) or a foreign move atom is refused",
+          message(lambda: set_angle(F, 0, 1, 3, 180.0))
+          == "an angle must lie strictly between 0 and 180 degrees"
+          and message(lambda: set_angle(F, 0, 1, 3, 0.0))
+          == "an angle must lie strictly between 0 and 180 degrees"
+          and message(lambda: set_angle(F, 0, 1, 3, 90.0, move=2))
+          == "--move takes 0 or 3, the outer atoms of the angle")
+
+    check("set_value dispatches on the count to distance, angle and dihedral",
+          set_value(F, (0, 1), 2.0).atoms == set_distance(F, 0, 1, 2.0).atoms
+          and set_value(F, (0, 1, 3), 90.0).atoms == set_angle(F, 0, 1, 3, 90.0).atoms
+          and round(set_value(F, (2, 0, 1, 3), -60.0).after, 6) == -60.0
+          and message(lambda: set_value(F, (0,), 1.0))
+          == "pick 2, 3 or 4 atoms: a distance, an angle or a dihedral")
+
+    check("selection_problem names what set_value would refuse and nothing else",
+          selection_problem(F, (3, 1, 4))
+          == "the angle 3-1-4 is not a bond angle: 1 is not bonded to 4 (1.50 Å); "
+             "the bond angle of these atoms is 1-3-4, now 90.0°"
+          and selection_problem(F, (0, 1, 3)) is None
+          and selection_problem(F, (2, 4))
+          == "atoms 2 and 4 are 2.69 Å apart in one connected fragment: "
+             "moving either would bend it"
+          and selection_problem(F, (0,)) is None
+          and selection_problem(F, (0, 99)) is None)
+
+    check("set_text names the edit, its target and the value it started from",
+          set_text((0, 1, 3), set_angle(F, 0, 1, 3, 90.0))
+          == "set angle 0-1-3 to 90.0° (was 116.6°)"
+          and set_text((0, 1), set_distance(F, 0, 1, 2.0))
+          == "set distance 0-1 to 2.000 Å (was 1.500 Å)"
+          and set_text((2, 0, 1, 3), set_dihedral(F, 2, 0, 1, 3, -60.0))
+          == "set dihedral 2-0-1-3 to -60.0° (was 0.0°)")
+
+
 def test_the_input_names_every_atom_it_uses():
     print("\nthe atom numbers an input uses are read from every syntax")
     from orcamon.core.orca_input import atom_references, qm_atoms
@@ -2479,6 +2594,7 @@ if __name__ == "__main__":
     test_a_followed_path_point_is_addressed()
     test_the_edit_bond_rule()
     test_edits_move_one_side_and_report_contacts()
+    test_set_angle_turns_one_arm()
     test_the_input_names_every_atom_it_uses()
     test_the_first_geometry_is_kept()
     print(f"\n{len(FAILURES)} failure(s)"
