@@ -2983,6 +2983,48 @@ def _run_helper(request, path_env=None):
     return header, chunks
 
 
+class _Remote:
+    """The synthetic tree behind the stand-in ssh, the cache isolated.
+
+    No real host is reached: `ORCAMON_SSH` is the script above and
+    `ORCAMON_REMOTE_PYTHON` is this interpreter, so the remote side is this
+    machine under a fake host name."""
+
+    def __enter__(self):
+        from pathlib import Path
+
+        from orcamon.core import liveness, remote
+
+        self._tmp = tempfile.TemporaryDirectory(prefix="orcamon_remote_")
+        base = Path(self._tmp.name)
+        self._env = {k: os.environ.get(k) for k in (
+            "XDG_CACHE_HOME", "ORCAMON_ROOT", "COLUMNS",
+            "ORCAMON_SSH", "ORCAMON_REMOTE_PYTHON")}
+        os.environ["XDG_CACHE_HOME"] = str(base / "cache")
+        os.environ.pop("ORCAMON_ROOT", None)
+        os.environ["COLUMNS"] = "120"
+        os.environ["ORCAMON_SSH"] = str(_fake_ssh(base / "bin"))
+        os.environ["ORCAMON_REMOTE_PYTHON"] = sys.executable
+        self.root = base / "tree"
+        self.dirs = _tree(self.root)
+        liveness.PROBES["test"] = _AliveProbe
+        _AliveProbe.ALIVE = {self.dirs["scan_running"]}
+        self.spec = f"fakehost:{self.root}"
+        self.mirror = remote.Mirror(remote.parse_spec(self.spec))
+        return self
+
+    def __exit__(self, *exc):
+        from orcamon.core import liveness
+
+        liveness.PROBES.pop("test", None)
+        for k, v in self._env.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+        self._tmp.cleanup()
+
+
 def test_the_remote_helper_answers_in_its_protocol():
     print("\nthe remote helper: 3.6 source, listing, chunks, squeue, processes")
     import ast
@@ -3105,6 +3147,135 @@ def test_the_remote_helper_answers_in_its_protocol():
                   f"code={code} tail={tail} processes={running_now['processes']}")
         finally:
             runner.stop_tree(pids, 1.0)
+
+
+def test_a_remote_root_is_mirrored():
+    print("\nthe mirror: specs, the first sync, appends, replacements, removals, budget, errors")
+    import hashlib
+    import shutil
+    from pathlib import Path
+
+    from orcamon.core import remote
+    from orcamon.core.cache import cache_dir
+
+    with _Remote() as t:
+        check("HOST:PATH parses, and a local path that happens to hold a colon stays local",
+              remote.parse_spec("cluster:/scratch/jobs") == remote.RemoteSpec("cluster", "/scratch/jobs")
+              and remote.parse_spec("me@cluster:jobs") == remote.RemoteSpec("me@cluster", "jobs")
+              and remote.parse_spec("cluster:") == remote.RemoteSpec("cluster", "")
+              and remote.parse_spec("/abs/a:b") is None
+              and remote.parse_spec("dir/a:b") is None
+              and remote.parse_spec("plain") is None)
+
+        expected_root = (cache_dir() / "remote" / "fakehost"
+                         / f"tree-{hashlib.sha1(str(t.root).encode()).hexdigest()[:8]}")
+        expected = {
+            "B97-3c_XTB /pair/freq.inp", "B97-3c_XTB /pair/opt.inp", "B97-3c_XTB /pair/opt.out",
+            "broken/job.inp", "broken/job.out", "not_yet/job.inp",
+            "opt_done/job.inp", "opt_done/job.out",
+            "opt_maxiter/job.inp", "opt_maxiter/job.out",
+            "scan_done/job.inp", "scan_done/job.out",
+            "scan_profile/job.inp", "scan_profile/job.out",
+            "scan_running/job.inp", "scan_running/job.out",
+            "ts/final/job.inp", "ts/final/job.out",
+        }
+        first = t.mirror.sync()
+        mirrored = {str(p.relative_to(t.mirror.root)) for p in t.mirror.root.rglob("*")
+                    if p.is_file() and not p.name.startswith(".orcamon-")}
+        identical = all((t.mirror.root / rel).read_bytes() == (t.root / rel).read_bytes()
+                        for rel in expected)
+        check("the first sync fills D6's mirror root with all 18 files, byte for byte",
+              t.mirror.root == expected_root and first.complete
+              and mirrored == expected and identical,
+              f"root={t.mirror.root} want={expected_root} complete={first.complete} "
+              f"missing={sorted(expected - mirrored)} extra={sorted(mirrored - expected)} "
+              f"identical={identical}")
+
+        second = t.mirror.sync()
+        check("a second sync sends no file bytes and reports no change",
+              second.raw_bytes == 0 and second.changed is False, f"{second}")
+
+        inode = (t.mirror.root / "opt_done" / "job.out").stat().st_ino
+        with open(t.root / "opt_done" / "job.out", "ab") as f:
+            f.write(("x" * 999 + "\n").encode())
+        appended = t.mirror.sync()
+        check("an appended .out sends only the new bytes and keeps its inode",
+              appended.raw_bytes == 1000
+              and (t.mirror.root / "opt_done" / "job.out").read_bytes()
+              == (t.root / "opt_done" / "job.out").read_bytes()
+              and (t.mirror.root / "opt_done" / "job.out").stat().st_ino == inode,
+              f"raw={appended.raw_bytes} inode={inode}")
+
+        old_inode = (t.mirror.root / "scan_done" / "job.out").stat().st_ino
+        replacement = t.root / "scan_done" / ".replacement"
+        replacement.write_text("short\n")
+        os.replace(replacement, t.root / "scan_done" / "job.out")
+        t.mirror.sync()
+        content = (t.mirror.root / "scan_done" / "job.out").read_text()
+        new_inode = (t.mirror.root / "scan_done" / "job.out").stat().st_ino
+        check("a source .out replaced through os.replace restarts the mirror with a new inode",
+              content == "short\n" and new_inode != old_inode,
+              f"content={content!r} inode={old_inode}->{new_inode}")
+
+        shutil.rmtree(t.root / "not_yet")
+        removed = t.mirror.sync()
+        expected.discard("not_yet/job.inp")
+        check("a source directory that is gone leaves the mirror",
+              not (t.mirror.root / "not_yet").exists() and removed.changed is True,
+              f"exists={(t.mirror.root / 'not_yet').exists()} changed={removed.changed}")
+
+        shutil.rmtree(t.mirror.root)
+        rebuilt = t.mirror.sync(budget=4096)
+        mirrored = {str(p.relative_to(t.mirror.root)) for p in t.mirror.root.rglob("*")
+                    if p.is_file() and not p.name.startswith(".orcamon-")}
+        identical = all((t.mirror.root / rel).read_bytes() == (t.root / rel).read_bytes()
+                        for rel in expected)
+        drift = abs((t.mirror.root / "opt_done" / "job.out").stat().st_mtime
+                    - (t.root / "opt_done" / "job.out").stat().st_mtime)
+        check("a small budget takes several calls, still completes, and keeps the mtimes",
+              rebuilt.calls >= 3 and rebuilt.complete
+              and mirrored == expected and identical and drift < 2,
+              f"calls={rebuilt.calls} complete={rebuilt.complete} "
+              f"missing={sorted(expected - mirrored)} extra={sorted(mirrored - expected)} "
+              f"identical={identical} drift={drift:.3f}")
+
+        def message(mirror):
+            try:
+                mirror.sync()
+            except remote.RemoteError as exc:
+                return str(exc)
+            return None
+
+        unreachable = message(remote.Mirror(remote.RemoteSpec("unreachable", str(t.root))))
+        noisy = message(remote.Mirror(remote.RemoteSpec("noisy", str(t.root))))
+        os.environ["ORCAMON_REMOTE_PYTHON"] = "/nonexistent/python3"
+        try:
+            no_python = message(t.mirror)
+        finally:
+            os.environ["ORCAMON_REMOTE_PYTHON"] = sys.executable
+        missing = message(remote.Mirror(
+            remote.RemoteSpec("fakehost", "/nonexistent/orcamon-test")))
+        wanted = [
+            (unreachable, "cannot reach unreachable over ssh"),
+            (unreachable, "orcamon connect unreachable"),
+            (noisy, "answered something orcamon cannot read"),
+            (no_python, "has no /nonexistent/python3"),
+            (missing, "no such directory: /nonexistent/orcamon-test"),
+        ]
+        check("each failure is a RemoteError that says what to do",
+              all(text is not None and needle in text for text, needle in wanted),
+              f"unreachable={unreachable!r} noisy={noisy!r} "
+              f"no_python={no_python!r} missing={missing!r}")
+
+        found = remote.Mirror.containing(t.mirror.root / "opt_done" / "job.inp")
+        check("a mirror path names its mirror; a source path names none",
+              found is not None and found.root == t.mirror.root
+              and found.spec == t.mirror.spec
+              and remote.Mirror.containing(t.root / "opt_done") is None,
+              f"found={None if found is None else (str(found.root), str(found.spec))}")
+
+        check("clock skew is the round trip's midpoint minus the remote's clock",
+              remote.clock_skew(100.0, 102.0, 50.0) == 51.0)
 
 
 # --- the shipped skill -------------------------------------------------------
@@ -3300,6 +3471,7 @@ if __name__ == "__main__":
     test_squeue_lines_parse()
     test_liveness_names_the_job_not_only_the_directory()
     test_the_remote_helper_answers_in_its_protocol()
+    test_a_remote_root_is_mirrored()
     test_the_skill_names_every_command()
     test_the_skill_examples_run()
     test_the_skill_reference_matches_the_parser()
