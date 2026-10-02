@@ -11,7 +11,7 @@ Plan: `docs/plans/PLAN_ORCAMON_DIRECT_EDIT.md`. Branch `master` from `master` (`
 | DE5 view: as edit, note, draft | DONE | 9a8b47b | 1 | review PASS; test_monitor 290 pass / 0 failure(s), test_orcamon 355 pass / 0 failure(s); no deviations |
 | DE6 TUI preview: e, +, -, escape | DONE | b423aae | 1 | review PASS; test_monitor 290 pass / 0 failure(s), test_orcamon 364 pass / 0 failure(s); no deviations |
 | DE7 TUI write: w | DONE | 6b05096 | 1 | review PASS; test_monitor 290 pass / 0 failure(s), test_orcamon 374 pass / 0 failure(s); no deviations |
-| DE8 README and skill | TODO | | | |
+| DE8 README and skill | DONE | 3a7e41d | 1 | review PASS; test_monitor 290 pass / 0 failure(s), test_orcamon 374 pass / 0 failure(s); 2 deviations accepted (skill refusal wording, README capitalisation) |
 | DE9 the person tries the editor | TODO | | | |
 
 Statuses: TODO | DONE | BLOCKED
@@ -28,10 +28,14 @@ Statuses: TODO | DONE | BLOCKED
 | after DE5 | 290 pass, 0 failure(s) | 355 pass, 0 failure(s) |
 | after DE6 | 290 pass, 0 failure(s) | 364 pass, 0 failure(s) |
 | after DE7 | 290 pass, 0 failure(s) | 374 pass, 0 failure(s) |
+| after DE8 | 290 pass, 0 failure(s) | 374 pass, 0 failure(s) |
 
 ## Gates
 
 ## Deviations (plan said → evidence → what was done)
+
+- DE8: plan said the skill's `--set-angle` refusal sentence starts "It is refused when B is not bonded…" → that would give `grep -c "set-angle"` = 1, below the ≥2 acceptance → wrote "`--set-angle` is refused when B is not bonded…", same facts, two lines name the flag. Accepted by the reviewer.
+- DE8: README's pre-existing "a click on an atom" → capitalised to "A click on an atom" so it still reads as a sentence after the inserted TUI keys text; inserted text itself verbatim. Accepted by the reviewer.
 
 ## Log
 
@@ -42,10 +46,12 @@ Statuses: TODO | DONE | BLOCKED
 - 2026-10-02T21:32:37Z DE5 DONE — commit 9a8b47b, review PASS round 1; test_monitor 290 pass / 0 failure(s), test_orcamon 355 pass / 0 failure(s); no deviations.
 - 2026-10-02T21:41:19Z DE6 DONE — commit b423aae, review PASS round 1; test_monitor 290 pass / 0 failure(s), test_orcamon 364 pass / 0 failure(s); no deviations.
 - 2026-10-02T21:46:44Z DE7 DONE — commit 6b05096, review PASS round 1; test_monitor 290 pass / 0 failure(s), test_orcamon 374 pass / 0 failure(s); no deviations.
+- 2026-10-02T21:52:45Z DE8 DONE — commit 3a7e41d, review PASS round 1; test_monitor 290 pass / 0 failure(s), test_orcamon 374 pass / 0 failure(s); 2 deviations accepted.
 
 ## Backlog
 
-- README `orcamon edit` help block is stale — assigned to DE8 in this plan.
+- README `orcamon edit` help block was stale — resolved by DE8.
+- DE8's commit message body contains the pasted `--help` outputs with shell-expanded backticks; cosmetic only.
 - The plan's Execution table "Expected now" for `test_orcamon.py` (334) is stale; measured 355 after DE5.
 - `preview()` re-runs `_edit_context()` after `_nudge`/`_value_entered` already did, so the refusal checks run twice (harmless, no visible effect).
 - D9 says a preview is dropped "with a warning" when picks change or a mode starts, but DE6's task text says silently; the implementation follows the task. Worth a later plan revision.
