@@ -225,14 +225,17 @@ cannot (an angle whose middle atom is not bonded to both others, two atoms of
 one fragment that are not bonded), a `note` says why. The person can make the
 same edit themselves in the TUI (`e` types a value, `+`/`-` nudge it, `w`
 writes the draft job): a preview they have not written shows in `view` as
-`draft`, and a written one is simply the job their TUI shows. An atom
-number means something only in the geometry it was picked in: a QM/MM job's
-printed geometry can hold fewer atoms than the system, so keep the `--point`,
-`--step` or `--cycle` those commands carry when you run `orcamon measure`,
-`orcamon geom` or `orcamon snapshot` yourself. "Following the job" means their
-pane follows the job's own newest geometry (an IRC's TS); it never switches
-jobs by itself. `orcamon view` exits 2 when no TUI is running for this user on
-this machine: then ask which job and atoms they mean; do not guess.
+`draft`, and a written one is simply the job their TUI shows. Their
+job list is a tree whose closed folders still count what needs a look,
+and `?` shows them every key; neither changes what `orcamon view` reports.
+An atom number means something only in the geometry it was picked in: a
+QM/MM job's printed geometry can hold fewer atoms than the system, so keep
+the `--point`, `--step` or `--cycle` those commands carry when you run
+`orcamon measure`, `orcamon geom` or `orcamon snapshot` yourself. "Following
+the job" means their pane follows the job's own newest geometry (an IRC's
+TS); it never switches jobs by itself. `orcamon view` exits 2 when no TUI
+is running for this user on this machine: then ask which job and atoms they
+mean; do not guess.
 
 `orcamon focus JOB` puts a job in front of the person: their TUI jumps to it,
 with `--atoms 129,55` ringed and measured, `--point`, `--step` or `--cycle`
