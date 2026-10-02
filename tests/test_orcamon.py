@@ -2316,6 +2316,139 @@ def test_edit_sets_an_angle():
               f"{code} {(out_text + err)!r}")
 
 
+def test_edit_drafts_a_job():
+    print("\nedit --draft: a new checked job, shown in the person's TUI, in one command")
+    import tempfile
+    import time as _time
+    from pathlib import Path
+
+    from orcamon.core import steer
+
+    F = [("C", 0.0, 0.0, 0.0), ("C", 1.5, 0.0, 0.0), ("H", -0.5, 1.0, 0.0),
+         ("O", 2.0, 1.0, 0.0), ("H", 2.0, 1.0, 1.0)]
+    G = [("C", 0.0, 0.0, 0.0), ("C", 1.5, 0.0, 0.0), ("O", 2.1, 1.2, 0.0),
+         ("O", 2.1, -1.9, 0.0), ("H", -0.5, 0.9, 0.0), ("H", -0.5, -0.9, 0.0)]
+
+    saved = os.environ.get("XDG_STATE_HOME")
+    with tempfile.TemporaryDirectory() as tmp:
+        # The whole body steers a TUI of this process: its state must not be
+        # the person's own (§ Conventions).
+        os.environ["XDG_STATE_HOME"] = tmp
+        try:
+            root = Path(tmp) / "tree"
+            root.mkdir()
+            for name, atoms, chg in (("f", F, 1), ("g", G, 1), ("bad", F, 2)):
+                d = root / name
+                d.mkdir()
+                (d / "job.inp").write_text(
+                    f"! B97-3c Opt\n* xyz 0 {chg}\n"
+                    + "".join(f"{el} {x} {y} {z}\n" for el, x, y, z in atoms) + "*\n")
+            argv = ["--root", str(root), "--liveness", "mtime", "--no-cache"]
+
+            code, out_text, err = _orcamon([
+                *argv, "edit", "f", "--set-angle", "0", "1", "3", "90",
+                "--draft", str(root / "f_edit1")])
+            check("--draft writes the new job, the edit's lines and the check's",
+                  code == 0 and out_text.splitlines() == [
+                      "set angle 0-1-3 to 90.0° (was 116.6°)",
+                      "moved 2 of 5 atoms, the 3 side; --move 0 moves the other 2",
+                      "closest new contact: 0 C-4 H 2.121 Å",
+                      f"wrote draft {root / 'f_edit1'}: job.inp, job.xyz (5 atoms)",
+                      "0 error(s), 0 warning(s) · 5 atoms, 22 electrons, "
+                      "charge 0, multiplicity 1"],
+                  f"{code} {(out_text + err)!r}")
+
+            draft_input = (root / "f_edit1" / "job.inp").read_text()
+            check("the draft's input is the job's, its geometry line pointing at the new XYZ",
+                  draft_input == "# orcamon draft: f · input geometry · set angle 0-1-3 to 90.0° "
+                                 "(was 116.6°)\n! B97-3c Opt\n* xyzfile 0 1 job.xyz\n",
+                  repr(draft_input))
+
+            code, out_text, err = _orcamon([*argv, "measure", str(root / "f_edit1"), "0", "1", "3"])
+            check("the draft measures as a job of its own",
+                  code == 0 and out_text.splitlines()[0].startswith(
+                      "angle 0-1-3: 90.0° (C-C-O) · f_edit1"),
+                  f"{code} {(out_text + err)!r}")
+
+            code, doc, err = _json([
+                *argv, "edit", "f", "--set-angle", "0", "1", "3", "90",
+                "--draft", str(root / "f_edit2")])
+            check("--json reports the draft, its geometry and its check",
+                  doc is not None and code == 0
+                  and doc["written"] == str(root / "f_edit2" / "job.xyz")
+                  and doc["draft"] == {
+                      "directory": str(root / "f_edit2"),
+                      "input": str(root / "f_edit2" / "job.inp"),
+                      "warnings": [],
+                      "check": {"errors": [], "warnings": []},
+                      "focus_queued": False},
+                  f"{code} {doc} {err}")
+
+            code, out_text, err = _orcamon([
+                *argv, "edit", "f", "--set-angle", "0", "1", "3", "90",
+                "--draft", str(root / "f_edit1")])
+            check("an existing draft directory is refused and left untouched",
+                  code == 2
+                  and "exists: a draft never goes into an existing directory" in err
+                  and (root / "f_edit1" / "job.inp").read_text() == draft_input,
+                  f"{code} {(out_text + err)!r}")
+
+            code_a, _, err_a = _orcamon([
+                *argv, "edit", "f", "--set-angle", "0", "1", "3", "90",
+                "-o", "x.xyz", "--draft", "y"])
+            code_b, _, err_b = _orcamon([*argv, "edit", "f", "--set-angle", "0", "1", "3", "90"])
+            check("-o and --draft are a required, mutually exclusive pair",
+                  code_a == 2 and code_b == 2,
+                  f"{code_a} {err_a!r} {code_b} {err_b!r}")
+
+            code, out_text, err = _orcamon([
+                *argv, "edit", "g", "--rotate-bond", "0", "1", "180",
+                "--draft", str(root / "g_edit1")])
+            check("a refused new bond creates no draft directory",
+                  code == 2 and not (root / "g_edit1").exists(),
+                  f"{code} {(out_text + err)!r}")
+
+            code, out_text, err = _orcamon([
+                *argv, "edit", "bad", "--set-distance", "0", "1", "2.0",
+                "--draft", str(root / "bad_edit1")])
+            check("a draft whose input fails the check is kept and exits 1",
+                  code == 1 and (root / "bad_edit1" / "job.inp").exists()
+                  and "error: 22 electrons cannot have multiplicity 2: "
+                      "it needs an odd number" in out_text,
+                  f"{code} {(out_text + err)!r}")
+
+            steer.write_json(steer.view_path(), {
+                "schema": 1, "pid": os.getpid(), "host": steer.host_name(),
+                "root": str(root.resolve()), "updated_unix_s": _time.time(),
+                "job": {"label": "f", "file": str(root / "f" / "job.inp")},
+                "geometry": {"shown": "input geometry", "following": True, "args": []},
+                "atoms_shown": 5, "mode": None,
+                "selection": [0, 1, 3],
+                "selection_atoms": [{"atom": 0, "element": "C"}, {"atom": 1, "element": "C"},
+                                    {"atom": 3, "element": "O"}],
+                "measurement": {"kind": "angle", "value": 116.5651, "unit": "degree"},
+                "as_measure": f"orcamon measure {root / 'f' / 'job.inp'} 0 1 3",
+                "as_xyz": f"orcamon geom {root / 'f' / 'job.inp'}",
+                "focus": None,
+            })
+            code, out_text, err = _orcamon([
+                *argv, "edit", "f", "--set-angle", "0", "1", "3", "90",
+                "--draft", str(root / "f_edit3")])
+            focus = steer.read_json(steer.focus_path(os.getpid()))
+            check("a live TUI whose root holds the draft is asked to show it",
+                  code == 0
+                  and out_text.splitlines()[-1] == f"queued for the TUI (pid {os.getpid()})"
+                  and focus is not None
+                  and focus["file"] == str((root / "f_edit3" / "job.inp").resolve())
+                  and focus["atoms"] == [0, 1, 3],
+                  f"{code} {(out_text + err)!r} {focus}")
+        finally:
+            if saved is None:
+                os.environ.pop("XDG_STATE_HOME", None)
+            else:
+                os.environ["XDG_STATE_HOME"] = saved
+
+
 def test_check_finds_what_would_fail():
     print("\ncheck: the input faults that would waste a run, before it runs")
     import tempfile
@@ -3772,6 +3905,7 @@ if __name__ == "__main__":
     test_the_tui_picks_atoms_by_click()
     test_edit_writes_a_checked_geometry()
     test_edit_sets_an_angle()
+    test_edit_drafts_a_job()
     test_check_finds_what_would_fail()
     test_connectivity_names_bonds_made_and_broken()
     test_the_runner_finds_orca_and_stops_what_it_started()
