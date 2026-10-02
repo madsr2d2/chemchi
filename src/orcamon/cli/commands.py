@@ -20,7 +20,7 @@ from collections import deque
 from pathlib import Path
 
 from .. import __version__  # noqa: F401 -- `orcamon --version` reads it here
-from ..core import cache, edit, inputcheck, paths, remote, runner, steer
+from ..core import cache, draft, edit, inputcheck, paths, remote, runner, steer
 from ..core.discovery import JobRef, discover
 from ..core.geometry import View, _check_in_range, measure, measurement_text, parse_atom_list
 from ..core.job import Job
@@ -661,9 +661,13 @@ def cmd_edit(args, job: Job) -> int:
     or slid, and never in place (D1, D5): the source geometry is chosen as
     `geom` chooses it, the output is a NEW file, and an edit that is
     impossible or that would make a new bond is refused rather than written.
-    The exit code is 0 whatever the job's status: the file, not the job, is
-    the result."""
-    if os.path.exists(args.output):
+    With `--draft DIR` the new input and geometry go into a NEW job directory
+    instead, checked like `orcamon check` and shown in the person's TUI; a
+    check error exits 1 but keeps the files (D5). The exit code is 0 whatever
+    the job's status: the file, not the job, is the result."""
+    if args.draft is not None and os.path.exists(args.draft):
+        raise UsageError(f"{args.draft} exists: a draft never goes into an existing directory")
+    if args.output is not None and os.path.exists(args.output):
         raise UsageError(f"{args.output} exists: orcamon edit never overwrites a file")
     point = _requested_point(args, job)
     n = len(point.atoms)
@@ -755,6 +759,7 @@ def cmd_edit(args, job: Job) -> int:
         "new_bonds": [{"atoms": [a, b], "elements": [point.atoms[a][0], point.atoms[b][0]],
                        "distance": round(distance, 4)} for a, b, distance in result.new_bonds],
         "written": None,
+        "draft": None,
     }
 
     new = len(result.new_bonds)
@@ -766,11 +771,49 @@ def cmd_edit(args, job: Job) -> int:
         return _error(f"refused: the edit makes {new} new bond{'s' if new != 1 else ''}; "
                       "nothing written (--allow-new-bonds writes it anyway)")
 
-    xyz = [str(n), f"{job.label} · {describe_point(point) or 'latest'} · {action}"]
-    xyz += [f"{el:<2} {x:15.8f} {y:15.8f} {z:15.8f}" for el, x, y, z in result.atoms]
+    comment = f"{job.label} · {describe_point(point) or 'latest'} · {action}"
+    if args.draft is not None:
+        try:
+            written = draft.write_draft(job, result.atoms, Path(args.draft), comment)
+        except draft.DraftError as exc:
+            raise UsageError(str(exc)) from None
+        draft_job = _load(args, str(written.input))
+        found = inputcheck.check_input(draft_job)
+        queued = False
+        if not args.no_focus:
+            view = steer.current_view()
+            if view is not None:
+                file = written.input.resolve()
+                if file.is_relative_to(Path(view["root"])):
+                    _queue_focus(view, file, atoms=edit_atoms)
+                    queued = True
+        doc["written"] = str(written.geometry)
+        doc["draft"] = {
+            "directory": str(written.directory),
+            "input": str(written.input),
+            "warnings": written.warnings,
+            "check": {
+                "errors": [{"code": f.code, "message": f.message} for f in found.errors],
+                "warnings": [{"code": f.code, "message": f.message} for f in found.warnings],
+            },
+            "focus_queued": queued,
+        }
+        if args.json:
+            _emit_json(doc)
+        else:
+            text = [*lines,
+                    f"wrote draft {args.draft}: {written.input.name}, "
+                    f"{written.geometry.name} ({n} atoms)"]
+            text += [f"warning: {w}" for w in written.warnings]
+            text += _check_lines(found)
+            if queued:
+                text.append(f"queued for the TUI (pid {view['pid']})")
+            sys.stdout.write("\n".join(text) + "\n")
+        return EXIT_JOB_BAD if found.errors else EXIT_OK
+
     try:
         with open(args.output, "w") as f:
-            f.write("\n".join(xyz) + "\n")
+            f.write(draft.xyz_text(result.atoms, comment))
     except OSError as exc:
         raise UsageError(f"cannot write {args.output}: {exc}") from None
     if args.json:
@@ -782,6 +825,20 @@ def cmd_edit(args, job: Job) -> int:
 
 
 # --- check ------------------------------------------------------------------
+
+
+def _check_lines(result) -> list[str]:
+    """`check`'s text: one line per finding and the summary. Shared with
+    `edit --draft`, which checks the new input the same way (D5)."""
+    lines = [f"error: {finding.message}" for finding in result.errors]
+    lines += [f"warning: {finding.message}" for finding in result.warnings]
+    if result.atoms is not None and result.electrons is not None:
+        detail = (f"{result.atoms} atoms, {result.electrons} electrons, "
+                  f"charge {result.charge}, multiplicity {result.mult}")
+    else:
+        detail = "atoms not read"
+    lines.append(f"{len(result.errors)} error(s), {len(result.warnings)} warning(s) · {detail}")
+    return lines
 
 
 @_with_job
@@ -802,16 +859,8 @@ def cmd_check(args, job: Job) -> int:
             "warnings": [{"code": f.code, "message": f.message} for f in result.warnings],
         })
         return EXIT_JOB_BAD if result.errors else EXIT_OK
-    for finding in result.errors:
-        print(f"error: {finding.message}")
-    for finding in result.warnings:
-        print(f"warning: {finding.message}")
-    if result.atoms is not None and result.electrons is not None:
-        detail = (f"{result.atoms} atoms, {result.electrons} electrons, "
-                  f"charge {result.charge}, multiplicity {result.mult}")
-    else:
-        detail = "atoms not read"
-    print(f"{len(result.errors)} error(s), {len(result.warnings)} warning(s) · {detail}")
+    for line in _check_lines(result):
+        print(line)
     return EXIT_JOB_BAD if result.errors else EXIT_OK
 
 

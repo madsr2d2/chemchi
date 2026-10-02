@@ -156,8 +156,15 @@ def build_parser() -> argparse.ArgumentParser:
                       help="turn one arm of the angle A-B-C about the vertex B until the angle is DEG degrees")
     what.add_argument("--set-distance", nargs=3, metavar=("I", "J", "ANGSTROM"),
                       help="move one side along I-J until they are ANGSTROM apart")
-    p.add_argument("-o", "--output", required=True, metavar="FILE",
-                   help="the XYZ file to write; an existing file is refused")
+    out = p.add_mutually_exclusive_group(required=True)
+    out.add_argument("-o", "--output", metavar="FILE",
+                     help="the XYZ file to write; an existing file is refused")
+    out.add_argument("--draft", metavar="DIR",
+                     help="write a new job instead: DIR/<stem>.inp (the job's input, its geometry "
+                          "line pointing at the new XYZ) and DIR/<stem>.xyz; check it and show it "
+                          "in the TUI")
+    p.add_argument("--no-focus", action="store_true",
+                   help="with --draft: do not show the draft in the person's TUI")
     p.add_argument("--move", type=int, metavar="ATOM",
                    help="move the side of this atom: one of the edited bond's, "
                         "or an angle's outer atom (default: the smaller side)")
