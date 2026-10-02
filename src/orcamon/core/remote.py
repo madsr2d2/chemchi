@@ -49,6 +49,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from . import cache, remote_helper, steer
+from .liveness import Liveness, LivenessProbe, SlurmProbe, cwds_from, make_probe, stems_from
 
 # The marker at a mirror's root holding the last sync's state (D6).
 MARKER = ".orcamon-remote.json"
@@ -241,6 +242,80 @@ def _discard(proc: subprocess.Popen) -> None:
     _close(proc)
 
 
+class RemoteProbe(SlurmProbe):
+    """Liveness from the remote machine (D8).
+
+    This machine's process table and scheduler know nothing about the jobs
+    there; the last sync brought back the remote's own `squeue` answer and
+    `/proc` view. `auto` uses SLURM when the remote had `squeue` at the last
+    sync and its process table otherwise, and every remote time is moved onto
+    this clock by the measured skew."""
+
+    def __init__(self, mirror: Mirror, mode: str = "auto",
+                 quiet_after: float | None = None):
+        super().__init__(quiet_after)
+        self.mirror = mirror
+        self.use_slurm = mode == "slurm" or (
+            mode == "auto"
+            and bool(((mirror.state() or {}).get("squeue") or {}).get("present")))
+        self.name = "slurm" if self.use_slurm else "process"
+
+    def _state(self) -> dict:
+        """The last sync's marker; an empty document before the first sync."""
+        return self.mirror.state() or {}
+
+    def entries(self) -> list[tuple[str, str, Path, float | None]]:
+        """The remote's `squeue` entries whose working directory is in the
+        mirror, with their start times moved by the clock skew. The paths are
+        resolved because `lookup` resolves the directory it is asked about."""
+        state = self._state()
+        skew = state.get("skew_s", 0.0)
+        found = []
+        for job_id, job_state, workdir, start in (state.get("squeue") or {}).get("entries", []):
+            local = self.mirror.local_path(workdir)
+            if local is None:
+                continue
+            found.append((job_id, job_state, local.resolve(),
+                          start + skew if start is not None else None))
+        return found
+
+    def _processes(self) -> tuple[dict, dict]:
+        """The remote's `/proc` view, mapped into the mirror and moved by the
+        clock skew, as `cwds_from`/`stems_from` entries."""
+        state = self._state()
+        skew = state.get("skew_s", 0.0)
+        entries = []
+        for name, workdir, start, args in state.get("processes", []):
+            local = self.mirror.local_path(workdir)
+            if local is None:
+                continue
+            entries.append((name, local.resolve(), start + skew, args))
+        return cwds_from(entries), stems_from(entries)
+
+    def _job_dirs_under(self, workdir: Path) -> list[Path]:
+        """Job directories at or below a working directory in the MIRROR.
+        Uncached: the mirror changes under the probe and the local squeue
+        cache the base class keys on does not exist here."""
+        if not workdir.is_dir():
+            return []
+        from .discovery import discover
+
+        return sorted({ref.path for ref in discover(workdir)})
+
+    def snapshot(self, job_dirs=None):
+        """The remote's queue or its process table, mapped into the mirror."""
+        if self.use_slurm:
+            return super().snapshot(job_dirs)
+        cwds, stems = self._processes()
+        return {cwd: Liveness(True, "process", since=t, stems=stems.get(cwd))
+                for cwd, t in cwds.items()}
+
+    def default(self, job_dir):
+        if self.use_slurm:
+            return super().default(job_dir)
+        return Liveness(False, "process")
+
+
 class Mirror:
     """The local copy of one remote root (D1), brought up to date by `sync`."""
 
@@ -303,6 +378,15 @@ class Mirror:
             if current == base:
                 return None
             current = current.parent
+
+    def probe(self, mode: str = "auto", quiet_after: float | None = None) -> LivenessProbe:
+        """The liveness probe for this mirror (D8): `auto`, `process` and
+        `slurm` answer from the remote's last sync; any other mode -- `mtime`,
+        the tests' own probes -- is the usual local probe, over the mirrored
+        files."""
+        if mode in ("auto", "process", "slurm"):
+            return RemoteProbe(self, mode, quiet_after)
+        return make_probe(mode, quiet_after)
 
     def _apply(self, meta: dict, data: bytes, header: dict) -> None:
         """Write one received chunk into the mirror (D4).

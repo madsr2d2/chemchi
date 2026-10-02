@@ -3278,6 +3278,83 @@ def test_a_remote_root_is_mirrored():
               remote.clock_skew(100.0, 102.0, 50.0) == 51.0)
 
 
+def test_a_remote_root_knows_what_runs_there():
+    print("\nthe remote's liveness: its squeue, its process table, the local mtime mode")
+    import time as _time
+
+    from orcamon.core import liveness, runner
+
+    with _Remote() as t:
+        fakebin = t.root.parent / "fakebin"
+        fakebin.mkdir()
+        squeue = fakebin / "squeue"
+        squeue.write_text("#!/bin/sh\n"
+                          f"echo '123|RUNNING|{t.dirs['scan_running']}|2026-10-02T10:00:00'\n"
+                          f"echo '124|PENDING|{t.dirs['not_yet']}|N/A'\n"
+                          "echo '125|RUNNING|/nonexistent/elsewhere|N/A'\n")
+        squeue.chmod(0o755)
+
+        saved = os.environ.get("PATH", "")
+        try:
+            os.environ["PATH"] = f"{fakebin}{os.pathsep}{saved}"
+            t.mirror.sync()
+        finally:
+            os.environ["PATH"] = saved
+        probe = t.mirror.probe("auto")
+        snap = probe.snapshot()
+        job = liveness.lookup(snap, probe, t.mirror.root / "scan_running", "job")
+        started = _time.mktime(_time.strptime("2026-10-02T10:00:00", "%Y-%m-%dT%H:%M:%S"))
+        check("the remote's squeue names the mirrored job, moved by the clock skew",
+              job.alive is True and job.source == "slurm" and job.sched_id == "123"
+              and job.since is not None and abs(job.since - started) < 2,
+              f"{probe.name} {job}")
+
+        queued = liveness.lookup(snap, probe, t.mirror.root / "not_yet", "job")
+        inside = t.mirror.root.resolve()
+        check("a pending remote job is queued, and every key of the snapshot is in the mirror",
+              queued.alive is False and queued.queued is True and queued.sched_id == "124"
+              and all(key == inside or inside in key.parents for key in snap),
+              f"{queued} keys={sorted(map(str, snap))}")
+
+        emptybin = t.root.parent / "emptybin"
+        emptybin.mkdir()
+        pids = []
+        try:
+            fake = _fake_orca(t.root.parent / "bin")
+            pid, _code, _tail = runner.start_orca(fake, t.dirs["not_yet"], "job", 0.5)
+            pids.append(pid)
+            os.environ["PATH"] = str(emptybin)
+            t.mirror.sync()
+            process_probe = t.mirror.probe("auto")
+            process_snap = process_probe.snapshot()
+            running = liveness.lookup(process_snap, process_probe,
+                                      t.mirror.root / "not_yet", "job")
+            done = liveness.lookup(process_snap, process_probe,
+                                   t.mirror.root / "opt_done", "job")
+            check("without squeue the remote's process table names the running job",
+                  process_probe.name == "process" and running.alive is True
+                  and running.source == "process" and running.stems == frozenset({"job"})
+                  and done.alive is False and done.source == "process",
+                  f"{process_probe.name} {running} {done}")
+        finally:
+            os.environ["PATH"] = saved
+            runner.stop_tree(pids, 1.0)
+
+        try:
+            os.environ["PATH"] = str(emptybin)
+            t.mirror.sync()
+            slurm_probe = t.mirror.probe("slurm")
+            quiet = liveness.lookup(slurm_probe.snapshot(), slurm_probe,
+                                    t.mirror.root / "opt_done", "job")
+            mtime_probe = t.mirror.probe("mtime")
+            check("mtime stays a local probe, and explicit slurm reads the mirrored queue",
+                  isinstance(mtime_probe, liveness.MtimeProbe) and slurm_probe.name == "slurm"
+                  and quiet.alive is None,
+                  f"{type(mtime_probe).__name__} {slurm_probe.name} {quiet}")
+        finally:
+            os.environ["PATH"] = saved
+
+
 # --- the shipped skill -------------------------------------------------------
 
 _SKILL_PLACEHOLDERS = {"JOB": "opt_done", "REGEX": "FINAL", "COND": "done"}
@@ -3472,6 +3549,7 @@ if __name__ == "__main__":
     test_liveness_names_the_job_not_only_the_directory()
     test_the_remote_helper_answers_in_its_protocol()
     test_a_remote_root_is_mirrored()
+    test_a_remote_root_knows_what_runs_there()
     test_the_skill_names_every_command()
     test_the_skill_examples_run()
     test_the_skill_reference_matches_the_parser()
