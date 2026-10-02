@@ -12,12 +12,12 @@ from pathlib import Path
 from rich.text import Text
 from textual import work
 from textual.app import App, ComposeResult
-from textual.containers import Horizontal, Vertical
+from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.css.query import NoMatches
-from textual.events import Click
+from textual.events import Click, Key
 from textual.screen import ModalScreen
 from textual.widget import Widget
-from textual.widgets import DataTable, Footer, Header, Input, RichLog, Static
+from textual.widgets import DataTable, Header, Input, RichLog, Static
 from textual.widgets.data_table import CellDoesNotExist, RowDoesNotExist
 from textual_plotext import PlotextPlot
 
@@ -1785,6 +1785,76 @@ class JobTree(DataTable):
         self.app.close_all_folders()
 
 
+# How `?` writes a key (D10): what the person types, with the arrows drawn
+# rather than spelled out; anything else is its key name.
+KEY_LABELS = {
+    "plus": "+",
+    "minus": "-",
+    "escape": "esc",
+    "question_mark": "?",
+    "left": "←",
+    "right": "→",
+    "up": "↑",
+    "down": "↓",
+    "ctrl+left": "ctrl+←",
+    "ctrl+right": "ctrl+→",
+    "ctrl+up": "ctrl+↑",
+    "ctrl+down": "ctrl+↓",
+}
+
+
+def binding_line(key: str, description: str) -> str:
+    """One `KeysPanel` row: the key as a person types it, padded to 12
+    columns, then what it does."""
+    return f"{KEY_LABELS.get(key, key):<12}{description}"
+
+
+class KeysPanel(OverlayScreen):
+    """`?`: every key, grouped by the widget it acts on (D10).
+
+    The four lists are the widgets' own BINDINGS, so the panel cannot drift
+    from them. It replaces the footer, which showed only the focused widget's
+    slice, cut to the terminal width."""
+
+    DEFAULT_CSS = """
+    KeysPanel {
+        align: center middle;
+    }
+    KeysPanel > VerticalScroll {
+        width: 80%;
+        height: auto;
+        max-height: 90%;
+        border: round $accent;
+        padding: 1 2;
+    }
+    """
+
+    def compose(self) -> ComposeResult:
+        # Built here, not as a class attribute, because MonitorApp is defined
+        # below this screen.
+        groups = (
+            ("jobs", JobTree.BINDINGS),
+            ("chart", ConvergencePlot.BINDINGS),
+            ("geometry", GEOMETRY_BINDINGS),
+            ("app", MonitorApp.BINDINGS),
+        )
+        with VerticalScroll():
+            for title, bindings in groups:
+                yield Static(title, markup=False)
+                for key, _action, description in bindings:
+                    yield Static(binding_line(key, description), markup=False)
+
+    def key_escape(self, event: Key) -> None:
+        # Stop the key, or it bubbles on to `MonitorApp`'s bindings (`?`
+        # would reopen the panel it just closed).
+        event.stop()
+        self.dismiss(None)
+
+    def key_question_mark(self, event: Key) -> None:
+        event.stop()
+        self.dismiss(None)
+
+
 class MonitorApp(App):
     CSS = """
     Screen {
@@ -1823,7 +1893,6 @@ class MonitorApp(App):
     Screen.maximized #detail { display: none; }
     Screen.maximized #left { width: 1fr; }
     Screen.maximized Header { display: none; }
-    Screen.maximized Footer { display: none; }
 
     #summary {
         height: auto;
@@ -1867,6 +1936,7 @@ class MonitorApp(App):
         ("r", "refresh_now", "Refresh"),
         ("m", "toggle_maximize", "Maximize geometry"),
         ("b", "agent_back", "Back"),
+        ("question_mark", "show_keys", "Keys"),
     ]
 
     def __init__(
@@ -1974,7 +2044,6 @@ class MonitorApp(App):
                     id="tail", wrap=False, highlight=False, markup=False,
                     max_lines=TAIL_LINES,
                 )
-        yield Footer()
 
     def on_mount(self) -> None:
         # A TUI that died without cleaning up leaves view and focus files
@@ -2202,6 +2271,10 @@ class MonitorApp(App):
     def action_toggle_maximize(self) -> None:
         self.maximized = not self.maximized
         self.screen.set_class(self.maximized, "maximized")
+
+    def action_show_keys(self) -> None:
+        """`?`: the key panel (D10)."""
+        self.push_screen(KeysPanel())
 
     def refresh_all(self) -> None:
         self._scan()
