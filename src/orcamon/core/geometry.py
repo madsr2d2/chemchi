@@ -45,7 +45,7 @@ ATOMIC_NUMBERS = {
     "Bi": 83, "Po": 84, "At": 85, "Rn": 86,
 }
 
-# Bondi van der Waals radii (angstrom), the space-filling and ball scale.
+# Bondi van der Waals radii (angstrom), the vdW and CPK scale.
 VDW_RADII = {
     "H": 1.10, "C": 1.70, "N": 1.55, "O": 1.52, "F": 1.47, "P": 1.80,
     "S": 1.80, "Cl": 1.75, "Br": 1.85, "I": 1.98, "B": 1.92, "Si": 2.10,
@@ -54,10 +54,13 @@ VDW_RADII = {
 }
 DEFAULT_VDW_RADIUS = 1.70
 
-REPRESENTATIONS = ("ball-and-stick", "licorice", "space-filling", "wireframe")
+# VMD's names, the terms the person works in: CPK, vdW (spheres at the
+# van der Waals radius) and wireframe; the old four are gone (D4).
+REPRESENTATIONS = ("cpk", "vdw", "wireframe")
+REPRESENTATION_NAMES = {"cpk": "CPK", "vdw": "vdW", "wireframe": "wireframe"}
 # Text cells cannot shade or occlude, so only the two the braille renderer can
 # actually tell apart are offered there.
-TEXT_REPRESENTATIONS = ("ball-and-stick", "wireframe")
+TEXT_REPRESENTATIONS = ("cpk", "wireframe")
 
 # D5: a selection holds 1-4 distinct atoms; 2 measure a distance, 3 an angle
 # and 4 a dihedral. The number is ORCA's 0-based atom number, the one the
@@ -83,7 +86,7 @@ class View:
     azim: float = -60.0
     zoom: float = 1.0
     pan: tuple[float, float, float] = (0.0, 0.0, 0.0)
-    representation: str = "ball-and-stick"
+    representation: str = "cpk"
     fog: bool = True
     show_labels: bool = True
     show_distances: bool = False
@@ -342,8 +345,8 @@ def screen_positions(atoms: list, view: View, frame: tuple[int, int]) -> list[tu
 
     It must stay equal to `tui.raster.project`, which
     `test_a_click_picks_the_atom_under_it` holds: the framing sphere is
-    centred on `mean + pan` with radius the farthest atom, space-filling adds
-    each atom's own vdW radius to that extent, and a larger depth is nearer
+    centred on `mean + pan` with radius the farthest atom, vdW adds
+    each atom's own radius to that extent, and a larger depth is nearer
     the viewer."""
     if not atoms:
         return []
@@ -351,7 +354,7 @@ def screen_positions(atoms: list, view: View, frame: tuple[int, int]) -> list[tu
     mean = (sum(a[1] for a in atoms) / n, sum(a[2] for a in atoms) / n,
             sum(a[3] for a in atoms) / n)
     radius = max(math.dist((a[1], a[2], a[3]), mean) for a in atoms)
-    if view.representation == "space-filling":
+    if view.representation == "vdw":
         pad = max(math.dist((a[1], a[2], a[3]), mean)
                   + VDW_RADII.get(a[0], DEFAULT_VDW_RADIUS) for a in atoms) - radius
     else:

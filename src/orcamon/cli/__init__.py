@@ -245,7 +245,7 @@ def build_parser() -> argparse.ArgumentParser:
             "orcamon snapshot opt/ts -o ts.png", commands.cmd_snapshot)
     _job(p)
     p.add_argument("-o", "--output", required=True, metavar="FILE", help="where to write the PNG")
-    p.add_argument("--representation", choices=REPRESENTATIONS, default="ball-and-stick",
+    p.add_argument("--representation", choices=REPRESENTATIONS, default="cpk",
                    help="how to draw the high-level region (default: %(default)s)")
     p.add_argument("--size", default="900x750", metavar="WxH",
                    help="image size in pixels (default: %(default)s)")

@@ -40,13 +40,12 @@ BALL_SCALE = 0.28                     # ball radius = BALL_SCALE * vdW radius
 # Wireframe's QM sticks must stay THICKER than ENV_BOND_RADIUS. They were
 # 0.04 against the environment's 0.06, so wireframe drew the reactive centre
 # as the faintest thing in the pane -- the reverse of what the layer is for.
-BOND_RADIUS = {"ball-and-stick": 0.10, "licorice": 0.16, "wireframe": 0.09}
-LICORICE_RADIUS = 0.16                # licorice atom cap
+BOND_RADIUS = {"cpk": 0.10, "wireframe": 0.09}
 WIREFRAME_ATOM_RADIUS = 0.12          # the dot an unbonded atom keeps
 ENV_BOND_RADIUS = 0.06                # the environment layer's thin sticks
 ENV_DESATURATE = 0.5                  # mix environment colours halfway to grey
-BOUNDARY_BALL_SCALE = 0.6             # a host atom bonded to the QM region: this fraction of its ball-and-stick ball
-BALL_BOND_RGB = (184, 184, 184)       # ball-and-stick bonds: light grey
+BOUNDARY_BALL_SCALE = 0.6             # a host atom bonded to the QM region: this fraction of its CPK ball
+BALL_BOND_RGB = (184, 184, 184)       # CPK bonds: light grey
 SAMPLE_SPACING = 1.2                  # bond sample spacing, in bond radii
 MAX_SAMPLES_PER_BOND = 64
 LABEL_RGB = (255, 255, 255)
@@ -101,7 +100,7 @@ def _desaturate(rgb: np.ndarray) -> np.ndarray:
 def _framing_pad(atoms: list, centered: np.ndarray, view: View) -> float:
     """How much to add to the molecule's own radius so nothing clips.
 
-    Space-filling draws each atom at its full vdW radius, so the pad is
+    vdW draws each atom at its full radius, so the pad is
     `max(|p_i| + r_i) - max(|p_i|)` over the atoms -- the ACTUAL extent, not
     merely the largest radius: an atom at the frame edge is what clips, and
     the largest atom is not always the one there. (The plan's step 3 said
@@ -110,7 +109,7 @@ def _framing_pad(atoms: list, centered: np.ndarray, view: View) -> float:
     only half an angstrom of slack."""
     distances = np.linalg.norm(centered, axis=1)
     radius = float(distances.max())
-    if view.representation == "space-filling":
+    if view.representation == "vdw":
         radii = np.array([VDW_RADII.get(el, DEFAULT_VDW_RADIUS) for el, *_ in atoms])
         return float((distances + radii).max() - radius)
     return 0.5
@@ -276,9 +275,7 @@ def _bond_owner(atom_index: int, n: int) -> int:
 def _atom_radius(element: str, representation: str, bonded: bool):
     if representation == "wireframe":
         return None if bonded else WIREFRAME_ATOM_RADIUS
-    if representation == "licorice":
-        return LICORICE_RADIUS
-    if representation == "space-filling":
+    if representation == "vdw":
         return VDW_RADII.get(element, DEFAULT_VDW_RADIUS)
     return BALL_SCALE * VDW_RADII.get(element, DEFAULT_VDW_RADIUS)
 
@@ -307,9 +304,9 @@ def _draw_geometry(atoms, view, pairs, has_bond, sx, sy, depth, scale,
             layer = qm if qm_bond else env
             if qm_bond:
                 radius = BOND_RADIUS.get(representation)
-                if representation == "space-filling" or radius is None:
+                if representation == "vdw" or radius is None:
                     continue
-                if representation == "ball-and-stick":
+                if representation == "cpk":
                     rgb_a = rgb_b = np.asarray(BALL_BOND_RGB, dtype=float)
                 else:
                     rgb_a, rgb_b = _rgb(atoms[i][0]), _rgb(atoms[j][0])
@@ -322,15 +319,15 @@ def _draw_geometry(atoms, view, pairs, has_bond, sx, sy, depth, scale,
                        (sx[i], sy[i], depth[i]), (sx[j], sy[j], depth[j]),
                        length, radius, scale, rgb_a, rgb_b,
                        _bond_owner(i, len(atoms)), _bond_owner(j, len(atoms)))
-    # The environment never gets a full ball: on space-filling the host would
+    # The environment never gets a full ball: on vdW the host would
     # bury the QM region the pane exists to show, and on the other
     # representations its thin desaturated sticks are what marks it as the
     # lower layer. The exception is a host atom bonded to the QM region in
-    # ball-and-stick: it gets a small desaturated ball, because a host atom in
+    # CPK: it gets a small desaturated ball, because a host atom in
     # front of a QM ball was otherwise drawn only as the junction of thin
     # sticks, and the eye read a stick slicing through a ball rather than an
     # atom in front of it.
-    if representation == "ball-and-stick" and not all(is_qm):
+    if representation == "cpk" and not all(is_qm):
         boundary = set()
         for i, j in pairs:
             if not (visible[i] and visible[j]):

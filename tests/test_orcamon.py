@@ -567,9 +567,13 @@ def test_snapshot_writes_a_png():
 
         space = t.root.parent / "space.png"
         code, out, err = t.run("snapshot", "opt_done", "-o", str(space), "--size", "120x100",
-                               "--representation", "space-filling")
-        check("--representation space-filling renders too",
+                               "--representation", "vdw")
+        check("--representation vdw renders too",
               code == 0 and space.read_bytes()[:4] == b"\x89PNG", f"{code} {out} {err}")
+        code, out, err = t.run("snapshot", "opt_done", "-o", str(space), "--size", "120x100",
+                               "--representation", "licorice")
+        check("--representation licorice is refused: the choices are cpk, vdw and wireframe",
+              code == 2 and "licorice" in err, f"{code} {out} {err}")
 
         see = t.root.parent / "see.png"
         code, out, err = t.run("snapshot", "opt_done", "-o", str(see), "--size", "120x100",
@@ -1248,8 +1252,8 @@ def test_the_tui_runs_headless():
                   f"{geometry.representation} {geometry.border_title!r}")
             await pilot.press("v")
             await pilot.pause(0.2)
-            check("and again wraps back to ball-and-stick",
-                  geometry.representation == "ball-and-stick", geometry.representation)
+            check("and again wraps back to CPK",
+                  geometry.representation == "cpk", geometry.representation)
             hydrogens = geometry._show_hydrogens()
             await pilot.press("h")
             await pilot.pause(0.2)

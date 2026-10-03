@@ -910,7 +910,7 @@ def test_outlines_separate_overlapping_atoms():
 
 
 def test_representations_change_what_is_drawn():
-    print("\nthe four representations draw different amounts of ink")
+    print("\nthe three representations draw different amounts of ink")
     import numpy as np
     from orcamon.core.geometry import View
     from orcamon.tui import raster
@@ -924,15 +924,13 @@ def test_representations_change_what_is_drawn():
             size_px=(300, 240)))
         return int((np.abs(image - background).sum(axis=2) > 0).sum())
 
-    space, ball, wire, licorice = (ink(r) for r in
-                                   ("space-filling", "ball-and-stick", "wireframe", "licorice"))
-    check("space-filling covers more than ball-and-stick, which covers more than wireframe",
+    space, ball, wire = (ink(r) for r in ("vdw", "cpk", "wireframe"))
+    check("vdW covers more than CPK, which covers more than wireframe",
           space > ball > wire, f"space {space} ball {ball} wire {wire}")
-    check("licorice differs from ball-and-stick", licorice != ball, f"{licorice} vs {ball}")
 
 
 def test_space_filling_is_framed():
-    print("\nspace-filling is framed so its spheres do not touch the border")
+    print("\nvdW is framed so its spheres do not touch the border")
     import numpy as np
     from orcamon.core.geometry import View
     from orcamon.tui import raster
@@ -940,12 +938,24 @@ def test_space_filling_is_framed():
     atoms = [("O", 0.0, 0.0, 0.0), ("H", 1.4, 0.0, 0.0), ("H", -1.4, 0.0, 0.0),
              ("H", 0.0, 1.4, 0.0), ("H", 0.0, -1.4, 0.0)]
     image = np.asarray(raster.render(
-        atoms, View(representation="space-filling", show_labels=False), size_px=(200, 160)))
+        atoms, View(representation="vdw", show_labels=False), size_px=(200, 160)))
     background = np.asarray(raster.BACKGROUND)
     border = np.concatenate([image[0].reshape(-1, 3), image[-1].reshape(-1, 3),
                              image[:, 0].reshape(-1, 3), image[:, -1].reshape(-1, 3)])
     check("no foreground pixel on any edge",
           bool((np.abs(border - background).sum(axis=1) == 0).all()))
+
+
+def test_the_representations_are_cpk_vdw_and_wireframe():
+    print("\nthe representations are VMD's three: cpk, vdw, wireframe (D4)")
+    from orcamon.core.geometry import REPRESENTATIONS, TEXT_REPRESENTATIONS, View
+    from orcamon.tui import raster
+
+    check("cpk, vdW and wireframe; text keeps cpk and wireframe; the view starts CPK",
+          REPRESENTATIONS == ("cpk", "vdw", "wireframe")
+          and TEXT_REPRESENTATIONS == ("cpk", "wireframe")
+          and View().representation == "cpk"
+          and not hasattr(raster, "LICORICE_RADIUS"))
 
 
 def test_principal_axes_face_a_plane_on():
@@ -1133,7 +1143,7 @@ def test_halos_widen_with_the_depth_gap():
     for gap, width in ((0.6, 1), (1.2, 2), (3.0, 5)):
         atoms = [("K", 0.0, 0.0, 0.0), ("C", 2.75 + gap, -0.7, 0.0),
                  ("C", 2.75 + gap, 0.7, 0.0)]
-        view = View(elev=0, azim=0, representation="space-filling", fog=False,
+        view = View(elev=0, azim=0, representation="vdw", fog=False,
                     show_labels=False)
         sx, sy, _depth, _scale = raster.project(atoms, view, (750, 750))
         cx, cy = int(round(sx[0])), int(round(sy[0]))
@@ -1163,7 +1173,7 @@ def test_halos_widen_with_the_depth_gap():
 
 
 def test_boundary_host_atoms_get_a_ball():
-    print("\na host atom bonded to the QM region gets a small ball in ball-and-stick")
+    print("\na host atom bonded to the QM region gets a small ball in CPK")
     import numpy as np
     from orcamon.core.geometry import View
     from orcamon.tui import raster
@@ -1190,11 +1200,11 @@ def test_boundary_host_atoms_get_a_ball():
           57 <= column_rows(ball, 1) <= 65, f"{column_rows(ball, 1)}")
     check("the carbon one bond further out keeps only the stick end: 13 rows",
           11 <= column_rows(ball, 2) <= 15, f"{column_rows(ball, 2)}")
-    licorice = raster.render(atoms, View(elev=90, azim=-90, representation="licorice",
-                                         fog=False, show_labels=False),
-                             qm_atom_indices={0}, size_px=(400, 400))
-    check("licorice gets no boundary ball: the same 13 rows",
-          11 <= column_rows(licorice, 1) <= 15, f"{column_rows(licorice, 1)}")
+    wire = raster.render(atoms, View(elev=90, azim=-90, representation="wireframe",
+                                     fog=False, show_labels=False),
+                         qm_atom_indices={0}, size_px=(400, 400))
+    check("wireframe gets no boundary ball: the same 13 rows",
+          11 <= column_rows(wire, 1) <= 15, f"{column_rows(wire, 1)}")
 
 
 def test_see_through_shows_the_guest_behind_the_host():
@@ -2845,6 +2855,7 @@ if __name__ == "__main__":
     test_outlines_separate_overlapping_atoms()
     test_representations_change_what_is_drawn()
     test_space_filling_is_framed()
+    test_the_representations_are_cpk_vdw_and_wireframe()
     test_principal_axes_face_a_plane_on()
     test_labels_follow_occlusion()
     test_wireframe_keeps_labels_and_distances()
