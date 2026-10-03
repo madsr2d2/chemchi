@@ -16,11 +16,11 @@ from textual.css.query import NoMatches
 from textual.events import Click, Key
 from textual.screen import ModalScreen
 from textual.widget import Widget
-from textual.widgets import DataTable, Header, Input, RichLog, Static
+from textual.widgets import DataTable, Header, Input, Static
 from textual.widgets.data_table import CellDoesNotExist, RowDoesNotExist
 from textual_plotext import PlotextPlot
 
-from ..core import cache, paths, remote, runner, steer, trash, vibrations
+from ..core import cache, paths, remote, steer, vibrations
 from ..core import edit as geometry_edit
 from ..core.discovery import discover
 from ..core.draft import DraftError, check_draft, default_draft_dir, write_draft
@@ -538,47 +538,6 @@ class ValuePrompt(OverlayScreen):
 
     def key_escape(self) -> None:
         self.dismiss(None)
-
-
-class ConfirmPrompt(OverlayScreen):
-    """A yes/no question in a box (D7): `y` dismisses True, `n` or escape
-    False. The callback owns what happens on yes, so the prompt itself never
-    touches a job's files."""
-
-    DEFAULT_CSS = """
-    ConfirmPrompt {
-        align: center middle;
-    }
-    ConfirmPrompt > Vertical {
-        width: auto;
-        max-width: 80%;
-        height: auto;
-        border: round $accent;
-        padding: 1 2;
-    }
-    """
-
-    def __init__(self, message: str) -> None:
-        super().__init__()
-        self._message = message
-
-    def compose(self) -> ComposeResult:
-        with Vertical():
-            # Plain text: a directory named `rxn/[odd] label` must read as
-            # exactly that in the one prompt that guards a move.
-            yield Static(self._message, markup=False)
-
-    def key_y(self, event: Key) -> None:
-        event.stop()
-        self.dismiss(True)
-
-    def key_n(self, event: Key) -> None:
-        event.stop()
-        self.dismiss(False)
-
-    def key_escape(self, event: Key) -> None:
-        event.stop()
-        self.dismiss(False)
 
 
 class RotatableGeometryImage(Widget):
@@ -1776,7 +1735,6 @@ class JobTree(DataTable):
         ("space", "toggle_folder", "Fold"),
         ("E", "open_all", "Open all"),
         ("W", "close_all", "Close all"),
-        ("D", "delete_job", "Move to trash"),
     ]
 
     def _current(self) -> jobtree.Row | None:
@@ -1819,11 +1777,6 @@ class JobTree(DataTable):
     def action_close_all(self) -> None:
         self.app.close_all_folders()
 
-    def action_delete_job(self) -> None:
-        row = self._current()
-        if row is not None:
-            self.app.delete_job(row)
-
 
 # What `?` shows (D6): one entry per action group, as (the keys as the person
 # types them, the actions they fire, what they do). A test holds the actions
@@ -1834,7 +1787,6 @@ KEY_PANEL = {
         ("h l", ("close_or_leave", "open_or_enter"), "close / open"),
         ("⏎ ␣", ("toggle_folder",), "fold"),
         ("E W", ("open_all", "close_all"), "open / close all"),
-        ("D", ("delete_job",), "move to trash"),
     ),
     "geometry": (
         ("←→↑↓", ("rotate_left", "rotate_right", "rotate_up", "rotate_down"), "rotate / tilt"),
@@ -1862,7 +1814,6 @@ KEY_PANEL = {
     ),
     "app": (
         ("?", ("show_keys",), "keys"),
-        ("t", ("show_tail",), "output tail"),
         ("r", ("refresh_now",), "refresh"),
         ("m", ("toggle_maximize",), "maximize"),
         ("b", ("agent_back",), "back"),
@@ -1925,73 +1876,6 @@ class KeysPanel(OverlayScreen):
         self.dismiss(None)
 
     def key_question_mark(self, event: Key) -> None:
-        event.stop()
-        self.dismiss(None)
-
-
-class TailPanel(OverlayScreen):
-    """`t`: the selected job's output tail in a pop-up (D3).
-
-    The box follows a running job: every second, when the parser has read
-    more lines than the log holds, it rewrites the log and scrolls to the
-    end. The job's lock is taken without waiting -- iterating the tail deque
-    while the scan thread appends to it raises -- so a tick during a parse
-    is skipped and the next one draws it."""
-
-    DEFAULT_CSS = """
-    TailPanel {
-        align: center middle;
-    }
-    TailPanel > Vertical {
-        width: 90%;
-        height: 80%;
-        border: round $accent;
-    }
-    TailPanel > Vertical > RichLog {
-        width: 1fr;
-        height: 1fr;
-    }
-    """
-
-    def __init__(self, job: Job) -> None:
-        super().__init__()
-        self._job = job
-        self._seen = -1
-
-    def compose(self) -> ComposeResult:
-        with Vertical() as box:
-            box.border_title = f"output · {self._job.label}"
-            box.border_subtitle = "t or esc close"
-            yield RichLog(wrap=False, highlight=False, markup=False)
-
-    def on_mount(self) -> None:
-        super().on_mount()
-        self._follow()
-        self.set_interval(1.0, self._follow)
-
-    def _follow(self) -> None:
-        job = self._job
-        if not job.lock.acquire(blocking=False):
-            return
-        try:
-            state = job.state
-            if state.lines_seen == self._seen:
-                return
-            log = self.query_one(RichLog)
-            log.clear()
-            for line in state.tail:
-                log.write(line)
-            self._seen = state.lines_seen
-        finally:
-            job.lock.release()
-
-    def key_t(self, event: Key) -> None:
-        # Stop the key, or it bubbles on to `MonitorApp`'s bindings (`t`
-        # would reopen the panel it just closed), as `KeysPanel` does.
-        event.stop()
-        self.dismiss(None)
-
-    def key_escape(self, event: Key) -> None:
         event.stop()
         self.dismiss(None)
 
@@ -2062,7 +1946,6 @@ class MonitorApp(App):
         ("m", "toggle_maximize", "Maximize geometry"),
         ("b", "agent_back", "Back"),
         ("question_mark", "show_keys", "Keys"),
-        ("t", "show_tail", "Output tail"),
     ]
 
     def __init__(
@@ -2392,108 +2275,6 @@ class MonitorApp(App):
     def action_show_keys(self) -> None:
         """`?`: the key panel (D10)."""
         self.push_screen(KeysPanel())
-
-    def action_show_tail(self) -> None:
-        """`t`: the selected job's output tail in a pop-up (D3)."""
-        job = self.selected_job()
-        if job is None:
-            self.notify("no job selected")
-            return
-        self.push_screen(TailPanel(job))
-
-    def deletes_refused(self) -> str | None:
-        """Why this TUI refuses to move a job to the trash, or None (D7):
-        a mirror cannot move files on the machine that holds the jobs."""
-        if self.mirror is not None:
-            return (f"this TUI mirrors {self.mirror.spec}: delete jobs on the "
-                    "machine that holds them")
-        return None
-
-    def _busy_refusal(self, job: Job) -> str | None:
-        """Why `job` must not move now, or None: a status that may still be
-        writing (running, stalled?, quiet, queued) or ORCA processes on its
-        input (D7). Asked when `D` is pressed and again at `y`."""
-        if (job.status in (Status.RUNNING, Status.STALLED, Status.QUIET, Status.QUEUED)
-                or runner.driver_pids(job.state.path, job.state.stem)):
-            return (f"{job.label} is {job.status.value}: stop it before "
-                    "moving it to the trash")
-        return None
-
-    def delete_job(self, row: jobtree.Row) -> None:
-        """`D`: move the row's job directory into the root's trash after a
-        `y` (D7). Every refusal keeps the move away from a running job, a
-        directory shared by several jobs and the root itself; the move is one
-        `os.rename` inside the root and nothing is erased."""
-        reason = self.deletes_refused()
-        if reason is not None:
-            self.notify(reason, severity="error")
-            return
-        if row.folder is not None:
-            self.notify("D moves a job, not a folder: open it and pick the job",
-                        severity="error")
-            return
-        job = next((j for j in self.jobs if j.label == row.job), None)
-        if job is None:
-            return
-        job_dir = job.state.path
-        busy = self._busy_refusal(job)
-        if busy is not None:
-            self.notify(busy, severity="error")
-            return
-        if job_dir.resolve() == self.root:
-            self.notify(f"{job.label} sits in the root itself: move its files by hand",
-                        severity="error")
-            return
-        rel = str(job_dir.relative_to(self.root))
-        held = discover(job_dir, ())
-        if len(held) > 1:
-            self.notify(f"{rel} holds {len(held)} jobs: D moves only a directory "
-                        "with one job in it", severity="error")
-            return
-        files, size = trash.dir_summary(job_dir)
-        message = (f"move {rel} ({files} files, {trash.format_size(size)}) to "
-                   ".orcamon-trash/? y moves it, n or esc keeps it")
-        was_selected = self.selected_label == job.label
-
-        def _moved(confirmed: bool | None) -> None:
-            if not confirmed:
-                return
-            # Asked again at `y`: the prompt can stay open for as long as the
-            # person likes, and a job started meanwhile (by them, or by an
-            # agent's `orcamon run`) must not be moved while ORCA writes into
-            # it (D7).
-            busy = self._busy_refusal(job)
-            if busy is not None:
-                self.notify(busy, severity="error")
-                return
-            try:
-                target = trash.move_to_trash(self.root, job_dir)
-            except (trash.TrashError, OSError) as exc:
-                # An OSError (no permission, another filesystem mounted inside
-                # the root) is the person's to sort out, not a reason for the
-                # TUI to die: nothing has moved.
-                self.notify(f"{job.label} not moved: {exc}", severity="error")
-                return
-            self.notify(f"moved {rel} to {target.relative_to(self.root)}")
-            self.jobs.remove(job)
-            self._rendered_rows.pop(job.label, None)
-            self._gone.discard(job.label)
-            self._cached_offsets.pop(id(job), None)
-            self._rebuild_rows()
-            if was_selected:
-                table = self.query_one("#job_table", JobTree)
-                try:
-                    key = table.coordinate_to_cell_key(
-                        table.cursor_coordinate).row_key.value
-                except CellDoesNotExist:
-                    key = None
-                # The row the cursor lands on: its job, or none when that is
-                # a folder (or the tree is now empty).
-                self.selected_label = (key if key is not None
-                                       and not key.startswith("dir:") else None)
-            self.update_detail()
-
-        self.push_screen(ConfirmPrompt(message), _moved)
 
     def refresh_all(self) -> None:
         self._scan()

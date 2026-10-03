@@ -128,8 +128,7 @@ without `crash_lines` and `criteria`. Changing the key set bumps
   job's summary and its convergence chart on the right. The summary is one
   labelled row per fact -- status, run types, level of theory, solvent,
   system and QM region, the reaction path (IRC, NEB), progress or result,
-  imaginary modes, energy, then the flags. `t` opens the selected job's output tail over the screen, and
-  follows the job while it is open (`t` or `escape` closes it).
+  imaginary modes, energy, then the flags.
 - **Geometry**: `--graphics auto|herdr|kitty|text`. `auto` uses herdr's
   graphics API if it answers, and text inside tmux or screen. Otherwise it
   asks the terminal whether it speaks the Kitty graphics protocol and uses
@@ -184,10 +183,6 @@ without `crash_lines` and `criteria`. Changing the key set bumps
   job that needs a look start open and the rest closed, a folder row counts
   what needs a look below it, `j`/`k` move, `l`/`h` open and close (or step
   in and out), `enter` folds, `E` opens and `W` closes everything.
-- **Moving a dead job aside**: `D` on a job row moves that directory to
-  `<root>/.orcamon-trash/<time>/…` after a `y`; a running job, a directory
-  holding more than one job and a remote root are refused. Nothing empties
-  the trash, and moving the directory back restores the job.
 
 ## Jobs on another machine
 
