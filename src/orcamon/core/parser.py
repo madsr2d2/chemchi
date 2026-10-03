@@ -970,10 +970,14 @@ def new_state(job_dir: Path, stem: str = "job",
         from .xtblog import XtbState
 
         state = XtbState(path=job_dir, stem=stem)
+    elif program == "crest":
+        # Imported here, not at module level: crestlog imports this module.
+        from .crestlog import CrestState
+
+        state = CrestState(path=job_dir, stem=stem)
     elif program == "orca":
         state = JobState(path=job_dir, stem=stem)
     else:
-        # XC4 adds "crest".
         raise ValueError(f"unknown program {program!r}")
     state.log_name = log_name
     return state
