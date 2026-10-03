@@ -9,10 +9,11 @@ since -- the same incremental read the TUI does between ticks.
 An entry is trusted only when all of these hold, and is otherwise discarded
 and the output parsed from zero:
 
-- `CACHE_KEY` matches. It is the hash of `parser.py`'s own SOURCE, so any
-  change to the parser invalidates every entry by itself; there is no version
-  number for anyone to forget to bump.
-- the `.out` is the same file (inode) and at least as long as the entry's
+- `CACHE_KEY` matches. It is the hash of the source of every parser module
+  (`_PARSER_SOURCES`: `parser.py` and each program's parser), so a change to
+  any of them invalidates every entry by itself; there is no version number
+  for anyone to forget to bump.
+- the log is the same file (inode) and at least as long as the entry's
   offset -- a re-run replaces or truncates it.
 
 Any failure to read, unpickle or check an entry means "no entry", never an
@@ -29,13 +30,20 @@ from pathlib import Path
 from . import parser
 from .parser import JobState
 
+# Every source file whose dataclasses and parsing can reach the pickled
+# state, in hash order; a program's parser is added here by its task.
+_PARSER_SOURCES = ("parser.py",)
+
 
 def _parser_key() -> str:
-    try:
-        source = Path(parser.__file__).read_bytes()
-    except OSError:
-        source = b""
-    return hashlib.sha1(source).hexdigest()
+    directory = Path(parser.__file__).parent
+    sources = []
+    for name in _PARSER_SOURCES:
+        try:
+            sources.append((directory / name).read_bytes())
+        except OSError:
+            sources.append(b"")
+    return hashlib.sha1(b"".join(sources)).hexdigest()
 
 
 CACHE_KEY = _parser_key()
@@ -51,14 +59,16 @@ def entry_path(out_path: Path) -> Path:
 
 
 def restore(state: JobState) -> bool:
-    """Replace `state`'s contents with the cached entry for its output, when
+    """Replace `state`'s contents with the cached entry for its log, when
     one exists and is still valid. Returns whether it did."""
-    out = state.path / f"{state.stem}.out"
+    out = state.log_path()
+    if out is None:
+        return False
     try:
         st = out.stat()
         with open(entry_path(out), "rb") as f:
             key, cached = pickle.load(f)
-        if key != CACHE_KEY or not isinstance(cached, JobState):
+        if key != CACHE_KEY or type(cached) is not type(state):
             return False
         if cached.inode != st.st_ino or st.st_size < cached.offset:
             return False
@@ -72,13 +82,14 @@ def restore(state: JobState) -> bool:
 
 
 def save(state: JobState) -> bool:
-    """Write `state` for its output. Skipped when there is nothing to save,
+    """Write `state` for its log. Skipped when there is nothing to save,
     and when the parser is inside a block: the partial block would be
     restored as if it were complete-so-far state, which it is not -- the next
     call reparses from the last good entry or from zero instead."""
-    if not state.has_out or state.offset == 0 or state._in_block():
+    out = state.log_path()
+    if out is None or not state.has_out or state.offset == 0 or state._in_block():
         return False
-    target = entry_path(state.path / f"{state.stem}.out")
+    target = entry_path(out)
     try:
         target.parent.mkdir(parents=True, exist_ok=True)
         fd, tmp = tempfile.mkstemp(dir=target.parent, prefix=".tmp-")
