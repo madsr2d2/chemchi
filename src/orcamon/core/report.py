@@ -494,16 +494,21 @@ def summary_lines(report: JobReport) -> list[Line]:
         cycle = (f"{report.cycle}/{report.max_cycles}"
                  if report.cycle and report.max_cycles
                  else str(report.cycle) if report.cycle else "")
-        if report.opt_converged:
+        # A scan first: its cycle counts restart at every step, so "converged
+        # at cycle 27/200" would describe the last step as if it were the job.
+        if report.scan_step is not None:
+            segs = [(f"scan step {report.scan_step}"
+                     + (f"/{report.scan_total}" if report.scan_total else ""), None)]
+            if report.opt_converged:
+                segs.append((" · last step converged", "green"))
+            lines.append(row("result", segs))
+        elif report.opt_converged:
             segs = [(f"converged at cycle {cycle}", "green")]
             if report._converged_reason is not None:
                 segs.append((" (relaxed rule)", None))
             lines.append(row("result", segs))
         elif report.opt_maxiter_reached:
             lines.append(row("result", [(f"not converged: MaxIter at cycle {cycle}", "red")]))
-        elif report.scan_step is not None:
-            lines.append(row("result", [(f"scan step {report.scan_step}"
-                                         + (f"/{report.scan_total}" if report.scan_total else ""), None)]))
 
     if report.imaginary_freqs is not None:
         if report.imaginary_freqs:
