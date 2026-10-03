@@ -2668,11 +2668,15 @@ class MonitorApp(App):
             job.lock.release()
 
     def _render_detail(self, job: Job | None, placeholder: str = "No job selected") -> None:
-        summary = self.query_one("#summary", Static)
-        chart = self.query_one("#chart", ConvergencePlot)
-        geometry = self.query_one("#geometry")
-        convergence = self.query_one("#convergence", Static)
-        tail = self.query_one("#tail", RichLog)
+        try:
+            summary = self.query_one("#summary", Static)
+            chart = self.query_one("#chart", ConvergencePlot)
+            geometry = self.query_one("#geometry")
+            convergence = self.query_one("#convergence", Static)
+            tail = self.query_one("#tail", RichLog)
+        except NoMatches:
+            # A coalesced update can fire after the screen is torn down.
+            return
 
         chart.show_job(job)
         point = chart.selected_point()

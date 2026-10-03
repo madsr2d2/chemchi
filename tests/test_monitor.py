@@ -1317,14 +1317,15 @@ def test_the_renderer_is_fast_enough():
     image = None
     runs = []
     for _ in range(3):
-        started = time.perf_counter()
+        started = time.process_time()
         image = geometry_render.render(atoms, view, qm_atom_indices=qm, size_px=(940, 900))
-        runs.append((time.perf_counter() - started) * 1000)
-    # The FASTEST of three: the gate suite runs eight gates in parallel, so an
-    # average measures the machine's load, not the renderer. The bound is
-    # deliberately loose (a real regression is a multiple, not a few percent).
+        runs.append((time.process_time() - started) * 1000)
+    # The FASTEST of three: CPU time is what the renderer costs, while wall
+    # time measures the machine's load (this suite runs beside others). The
+    # bound is deliberately loose (a real regression is a multiple, not a few
+    # percent).
     elapsed = min(runs)
-    check("140 atoms at 940x900 in under 250 ms (generous; measured below)",
+    check("140 atoms at 940x900 in under 250 ms (generous; measured below, CPU time)",
           elapsed < 250, f"{elapsed:.1f} ms of {[round(r) for r in runs]}")
     size = len(geometry_render.frame_png(image))
     check("and its frame_png is under 80 KB", size < 80 * 1024, f"{size} bytes")
