@@ -27,7 +27,7 @@ from ..core.discovery import discover
 from ..core.draft import DraftError, check_draft, default_draft_dir, write_draft
 from ..core.events import events
 from ..core.geometry import (
-    REPRESENTATIONS, TEXT_REPRESENTATIONS, View, bonds, camera_basis,
+    REPRESENTATIONS, REPRESENTATION_NAMES, TEXT_REPRESENTATIONS, View, bonds, camera_basis,
     describe_measurement, measure, parse_atom_list, pick_atom, principal_axes,
     toggle_selection, view_along,
 )
@@ -576,7 +576,7 @@ class RotatableGeometryImage(Widget):
         # Atom labels: the index numbers on the pixel render, the element
         # symbols in text mode. Off shows the bare structure.
         self.show_labels = True
-        self.representation = "ball-and-stick"
+        self.representation = "cpk"
         self.fog = True
         self.see_through = False
         self.zoom = 1.0
@@ -2261,7 +2261,7 @@ class MonitorApp(App):
         fog = " · fog" if geometry.fog else ""
         see_through = " · see-through" if geometry.see_through else ""
         mode = f" · {geometry.mode_label}" if geometry.mode_label else ""
-        return f"geometry ({self.graphics}{note} · {geometry.representation}{fog}{see_through}{mode})"
+        return f"geometry ({self.graphics}{note} · {REPRESENTATION_NAMES[geometry.representation]}{fog}{see_through}{mode})"
 
     def action_toggle_maximize(self) -> None:
         self.maximized = not self.maximized

@@ -117,12 +117,12 @@ def render(
         _line(int(projected[i][0]), int(projected[i][1]), int(projected[j][0]), int(projected[j][1]),
               projected[i][2], projected[j][2], style, plot)
 
-    # Text can tell only two representations apart: ball-and-stick (symbols or
-    # dots over bonds) and wireframe (bonds only, an unbonded atom as a dot).
-    # A caller that sends licorice or space-filling gets ball-and-stick.
+    # Text can tell only two representations apart: cpk (symbols or dots over
+    # bonds) and wireframe (bonds only, an unbonded atom as a dot). Anything
+    # that is not wireframe draws as cpk.
     representation = view.representation
     if representation not in TEXT_REPRESENTATIONS:
-        representation = "ball-and-stick"
+        representation = "cpk"
 
     # Atoms over bonds, nearest last so it wins a shared cell.
     glyphs: dict[int, tuple[str, Style]] = {}
