@@ -1751,6 +1751,69 @@ def test_question_mark_lists_every_key():
         asyncio.run(drive(root))
 
 
+def test_t_shows_the_output_tail():
+    print("\nt shows the selected job's output tail in a pop-up, and t or escape closes it (D3)")
+    import asyncio
+    import tempfile
+    import time as _time
+    from pathlib import Path
+
+    from textual.containers import Vertical
+    from textual.widgets import RichLog
+
+    from orcamon.tui.app import MonitorApp, TailPanel
+
+    async def drive(root):
+        app = MonitorApp(root, liveness="mtime", graphics="text", notify_mode="off")
+        async with app.run_test(size=(180, 50)) as pilot:
+            geometry = app.query_one("#geometry")
+            deadline = _time.monotonic() + 5
+            while not (app.jobs and all(j.parsed for j in app.jobs)
+                       and geometry._job is not None
+                       and geometry._job.label == "water") and _time.monotonic() < deadline:
+                await pilot.pause(0.05)
+
+            check("the detail pane has neither the steps table nor the tail panel (D1, D3)",
+                  len(app.query("#convergence")) == 0 and len(app.query("#tail")) == 0,
+                  f"{len(app.query('#convergence'))} {len(app.query('#tail'))}")
+
+            async def open_tail():
+                await pilot.press("t")
+                end = _time.monotonic() + 2
+                while not isinstance(app.screen, TailPanel) and _time.monotonic() < end:
+                    await pilot.pause(0.05)
+                return app.screen
+
+            panel = await open_tail()
+            box = panel.query_one(Vertical)
+            log = panel.query_one(RichLog)
+            deadline = _time.monotonic() + 2
+            while not log.lines and _time.monotonic() < deadline:
+                await pilot.pause(0.05)
+            check("t opens a pop-up titled for the job, holding the end of its output (D3)",
+                  isinstance(panel, TailPanel)
+                  and box.border_title == "output · water"
+                  and box.border_subtitle == "t or esc close"
+                  and any("ORCA TERMINATED NORMALLY" in line.text for line in log.lines),
+                  f"{type(panel).__name__} {box.border_title!r} "
+                  f"{[line.text for line in log.lines][-2:]}")
+
+            await pilot.press("t")
+            await pilot.pause(0.2)
+            closed = not isinstance(app.screen, TailPanel)
+            await open_tail()
+            await pilot.press("escape")
+            await pilot.pause(0.2)
+            check("t closes the panel, and t then escape closes it too (D3)",
+                  closed and not isinstance(app.screen, TailPanel),
+                  f"{closed} {type(app.screen).__name__}")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        _water_job(root, "water")
+        asyncio.run(drive(root))
+
+
 def test_a_fold_keeps_the_last_job_selected():
     print("\nfolding a folder with a job at row 0 keeps the detail panes on the last job (D8)")
     import asyncio
@@ -5126,6 +5189,7 @@ if __name__ == "__main__":
     test_the_job_tree_folds()
     test_the_header_names_orcamon_and_the_root()
     test_question_mark_lists_every_key()
+    test_t_shows_the_output_tail()
     test_a_fold_keeps_the_last_job_selected()
     test_the_tui_previews_an_edit()
     test_a_typed_value_lands_on_the_geometry_shown()
