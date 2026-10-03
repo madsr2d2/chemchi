@@ -7,7 +7,7 @@ Plan: `docs/plans/PLAN_ORCAMON_GEOMETRY_FIRST.md`. Branch `master` from `master`
 | LY1 remove tail and trash | DONE | f5d733e | 1 | Reviewer PASS round 1; suites 310/407 pass, 0 failures |
 | LY2 geometry names its job | DONE | ba884d3 | 1 | Reviewer PASS round 1 (accepted deviation); suites 310/408 pass, 0 failures |
 | LY3 chart marker on its point | DONE | 263ddea | 1 | Reviewer PASS round 1; suites 310/409 pass, 0 failures |
-| LY4 name and short status | TODO | | | |
+| LY4 name and short status | DONE | 034af36 | 1 | Reviewer PASS round 1; suites 311/411 pass, 0 failures |
 | LY5 side column, S and C | TODO | | | |
 | LY6 keywords for a draft | TODO | | | |
 | LY7 README and skill | TODO | | | |
@@ -32,9 +32,11 @@ Statuses: TODO | DONE | BLOCKED
 - 2026-10-03T21:29Z — LY1 DONE (f5d733e), reviewer PASS round 1; test_monitor 310 pass / 0 failure(s), test_orcamon 407 pass / 0 failure(s).
 - 2026-10-03T21:33Z — LY2 DONE (ba884d3), reviewer PASS round 1 (accepted deviation); test_monitor 310 pass / 0 failure(s), test_orcamon 408 pass / 0 failure(s).
 - 2026-10-03T21:37Z — LY3 DONE (263ddea), reviewer PASS round 1; test_monitor 310 pass / 0 failure(s), test_orcamon 409 pass / 0 failure(s).
+- 2026-10-03T21:44Z — LY4 DONE (034af36), reviewer PASS round 1; test_monitor 311 pass / 0 failure(s), test_orcamon 411 pass / 0 failure(s).
 
 ## Backlog
 
 - LY7 must fix `README.md:7` ("the output tail") and the comment at `src/orcamon/tui/app.py:2615` ("output tail"); LY7's acceptance greps for `output tail`.
 - `src/orcamon.egg-info/PKG-INFO` (build artifact) still says "output tail"; outside the acceptance grep scope.
 - LY2: the `markup[0]` check in `test_the_summary_rows` could assert the row's plain text starts with `status` so it cannot silently drift to another row again.
+- LY4: a folder cell with a count of ten million or more could overflow the 7-cell status column (needs an absurd number of jobs).
