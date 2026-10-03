@@ -3224,6 +3224,79 @@ def test_escape_backs_out_one_step():
         asyncio.run(drive(root))
 
 
+def test_escape_stops_an_animation():
+    print("\nescape stops a mode animation or a rocking molecule, keeping the picks (D5)")
+    import asyncio
+    import tempfile
+    import time as _time
+    from pathlib import Path
+
+    from orcamon.tui.app import MonitorApp
+
+    async def drive(root):
+        app = MonitorApp(root, liveness="mtime", graphics="text", notify_mode="off")
+        async with app.run_test(size=(180, 50)) as pilot:
+            geometry = app.query_one("#geometry")
+            deadline = _time.monotonic() + 5
+            while not (app.jobs and all(j.parsed for j in app.jobs)) and _time.monotonic() < deadline:
+                await pilot.pause(0.05)
+            mode_job = next(j for j in app.jobs if j.label == "mode_ts")
+            app._select_label(mode_job.label)
+            deadline = _time.monotonic() + 2
+            while geometry._job is not mode_job and _time.monotonic() < deadline:
+                await pilot.pause(0.05)
+            title = lambda: geometry.border_title
+
+            async def pick(numbers):
+                geometry.focus()
+                await pilot.press("s")
+                for _ in range(5):
+                    await pilot.press("backspace")
+                await pilot.press(*numbers)
+                await pilot.press("enter")
+                await pilot.pause(0.2)
+
+            await pick("0 1")
+            await pilot.press("i")
+            await pilot.pause(0.2)
+            started = geometry.mode_index
+            await pilot.press("escape")
+            await pilot.pause(0.2)
+            check("escape stops a mode animation and keeps the picks (D5)",
+                  started == 0 and geometry.mode_index is None
+                  and geometry.selection == (0, 1) and "cm-1" not in title(),
+                  f"{started} {geometry.mode_index} {geometry.selection} {title()!r}")
+
+            await pilot.press("o")
+            await pilot.pause(0.2)
+            rocking = geometry._rock_timer is not None
+            await pilot.press("escape")
+            await pilot.pause(0.2)
+            kept = geometry._rock_timer is None and geometry.selection == (0, 1)
+            await pilot.press("escape")
+            await pilot.pause(0.2)
+            check("escape stops the rocking and keeps the picks, then clears them (D5)",
+                  rocking and kept and geometry.selection == (),
+                  f"{rocking} {kept} {geometry._rock_timer} {geometry.selection}")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        _water_job(root, "water")
+        # A job with an imaginary mode, written the way `test_the_tui_runs_
+        # headless` writes `mode_ts`: the tree's own frequency jobs carry no
+        # `NORMAL MODES` block.
+        mode_dir = root / "mode_ts"
+        mode_dir.mkdir()
+        (mode_dir / "job.inp").write_text(_OPT_FREQ)
+        vectors = {0: [0.1, 0.0, 0.0, 0.0, -0.2, 0.0, 0.0, 0.0, 0.3]}
+        vectors.update({i: [0.0] * 9 for i in range(1, 9)})
+        (mode_dir / "job.out").write_text(
+            _opt(2, [-80.00, -80.10]) + _CONVERGED + "\n"
+            + _freqs([-100.0, 10.0, 20.0, 30.0, 40.0, 50.0, 60.0, 70.0, 80.0])
+            + _normal_modes(vectors) + _DONE + "\n")
+        asyncio.run(drive(root))
+
+
 def test_a_pixel_pane_picks_the_front_atom():
     print("\na click on a pixel pane picks the atom drawn under it (D5)")
     import asyncio
@@ -5070,6 +5143,7 @@ if __name__ == "__main__":
     test_a_pop_up_is_never_under_the_picture()
     test_a_herdr_pane_hides_its_layer()
     test_escape_backs_out_one_step()
+    test_escape_stops_an_animation()
     test_a_pixel_pane_picks_the_front_atom()
     test_edit_writes_a_checked_geometry()
     test_edit_sets_an_angle()
