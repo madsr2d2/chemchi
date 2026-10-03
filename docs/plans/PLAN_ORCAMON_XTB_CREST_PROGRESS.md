@@ -4,7 +4,7 @@ Plan: `docs/plans/PLAN_ORCAMON_XTB_CREST.md`. Branch `master` from `master` (`b5
 
 | Task | Status | Commits | Rounds | Note |
 |---|---|---|---|---|
-| XC1 program and log on the state | TODO | | | |
+| XC1 program and log on the state | DONE | b3d460f | 1 | monitor 322/0, orcamon 416/0; no deviations |
 | XC2 JobRef and Job carry them | TODO | | | |
 | XC3 xtb log parser | TODO | | | |
 | XC4 CREST log parser | TODO | | | |
@@ -26,11 +26,14 @@ Statuses: TODO | DONE | BLOCKED
 | After | test_monitor.py | test_orcamon.py |
 |---|---|---|
 | baseline | 316 pass, 0 failure(s) | 416 pass, 0 failure(s) |
+| XC1 | 322 pass, 0 failure(s) | 416 pass, 0 failure(s) |
 
 ## Gates
 
 ## Deviations (plan said → evidence → what was done)
 
 ## Log
+
+- 2026-10-03T23:12:10Z XC1 DONE (b3d460f), reviewed PASS round 1: monitor 322 pass/0 failure(s), orcamon 416 pass/0 failure(s); no deviations.
 
 ## Backlog
