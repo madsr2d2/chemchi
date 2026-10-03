@@ -14,7 +14,7 @@ Plan: `docs/plans/PLAN_ORCAMON_TUI_UX.md`. Branch `master` from `master` (`e121c
 | UX8 the job tree | DONE | 1a2a4f0, 12dc2c0 | 2 | 306/394 pass, 0 failure(s); round 1 REVISE (fold reset selected_label), fixed Option A + regression test accepted; test_orcamon +1 over plan (393→394) |
 | UX9 the ? key panel | DONE | e28c041 | 1 | 306/397 pass, 0 failure(s); 3 checks pass; reviewer accepted VerticalScroll, Static.content, event.stop(), Footer CSS removal; pre-existing `#summary` teardown flake noted |
 | UX10 README and skill | DONE | 8a1abe0 | 1 | 306/397 pass, 0 failure(s); greps pass; reviewer accepted dropping the duplicate `escape` clause; render timing test flaked once under load (relaxed on rerun) |
-| UX11 the person tries it | TODO | | | |
+| UX11 the person tries it | DONE | f67ae41 | 1 | Human gate: the person tried the TUI and answered all four gate questions with the defaults (`yes` / `yes` / `yes` / nothing); no non-default answers, so no backlog. Files: the progress file only. |
 
 Statuses: TODO | DONE | BLOCKED
 
@@ -65,6 +65,7 @@ No non-default answer, so nothing is added to the `## Backlog` from this gate.
 - 2026-10-02T23:40Z UX9 DONE in e28c041 (1 round). Reviewer PASS; tests 306/397 pass, 0 failure(s); NO tests added, so UX10's expected end stays 306/397 (plan says 396).
 - 2026-10-02T23:40Z UX9 note: implementer also removed the dead `Screen.maximized Footer { display: none; }` CSS rule; reviewer accepted. The implementer observed a pre-existing `NoMatches '#summary'` teardown flake once in 4 full runs; both reviewer runs were clean.
 - 2026-10-02T23:47Z UX10 DONE in 8a1abe0 (1 round). Reviewer PASS; tests 306/397 pass, 0 failure(s). Reviewer's first two monitor runs hit the 250 ms render timing test (295.1 ms) under load, then passed on rerun; README/skill-only change, not the diff.
+- 2026-10-03T09:14Z UX11 DONE in f67ae41 (human gate). The person used the TUI and answered all four gate questions with the defaults; no non-default answers, so no new backlog. No code changed; the task's only file is the progress file.
 
 ## Backlog
 
