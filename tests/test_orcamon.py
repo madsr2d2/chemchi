@@ -5457,6 +5457,117 @@ def test_a_job_knows_its_program_and_log():
               f"{job.state.log_name} {job.parsed} {job.state.cycle}")
 
 
+def test_a_directory_names_its_runs():
+    print("\na directory names the xtb and CREST runs it holds")
+    import os
+    import tempfile
+    import time
+    from pathlib import Path
+    from orcamon.core.discovery import other_runs, probe_log
+    from test_monitor import (
+        CREST_CONFORMERS_XYZ, CREST_DONE_LOG, CREST_HEAD, CREST_KILLED_LOG,
+        WATER_XYZ, XTB_BANNER, XTB_FAIL_LOG, XTB_OPT_LOG,
+    )
+
+    with tempfile.TemporaryDirectory() as tmp:
+        d = Path(tmp)
+        (d / "xtb_opt.out").write_text(XTB_OPT_LOG)
+        (d / "xtb_fail.out").write_text(XTB_FAIL_LOG)
+        (d / "crest.out").write_text(CREST_DONE_LOG)
+        (d / "orca.out").write_text(
+            "                                 * O   R   C   A *\n" + XTB_BANNER)
+        (d / "crest_xtb.out").write_text(CREST_HEAD + "   * xtb version 6.7.1\n")
+        got = (probe_log(d / "xtb_opt.out"), probe_log(d / "xtb_fail.out"),
+               probe_log(d / "crest.out"), probe_log(d / "orca.out"),
+               probe_log(d / "crest_xtb.out"))
+        check("a log is told by its banner, and an xtb one by its namespace",
+              got == (("xtb", None), ("xtb", "fast"), ("crest", None),
+                      (None, None), ("crest", None)),
+              f"{got}")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        d = Path(tmp)
+        (d / "crest.out").write_text(CREST_DONE_LOG)
+        (d / "crest_conformers.xyz").write_text(CREST_CONFORMERS_XYZ)
+        (d / "wbo").write_text("")
+        (d / "xtbrestart").write_text("")
+        got = other_runs(d, os.listdir(d), [])
+        check("a CREST log under any name is the directory's one CREST run",
+              got == [("crest", "crest", "crest.out")], f"{got}")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        d = Path(tmp)
+        (d / "slurm-123.out").write_text(XTB_OPT_LOG)
+        (d / "xtbopt.xyz").write_text(WATER_XYZ)
+        (d / ".xtboptok").write_text("")
+        got = other_runs(d, os.listdir(d), [])
+        check("an xtb log named by SLURM is the directory's xtb run",
+              got == [("xtb", "slurm-123", "slurm-123.out")], f"{got}")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        d = Path(tmp)
+        (d / ".fast.xtboptok").write_text("")
+        (d / "fast.xtbopt.xyz").write_text(WATER_XYZ)
+        (d / "xtbopt.xyz").write_text(WATER_XYZ)
+        got = other_runs(d, os.listdir(d), [])
+        check("without a log, xtb's fixed-name files give one run per namespace",
+              got == [("xtb", "fast", None), ("xtb", "xtb", None)], f"{got}")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        d = Path(tmp)
+        (d / "job.inp").write_text("! XTB Opt\n* xyz 0 1\nH 0 0 0\n*\n")
+        (d / "job.out").write_text(XTB_OPT_LOG)
+        (d / "xtbrestart").write_text("")
+        got = other_runs(d, os.listdir(d), ["job"])
+        check("an ORCA job's .out is never probed and its files give no run",
+              got == [], f"{got}")
+
+    script = 'cd "$(dirname "$0")"\n/opt/crest/crest mol.xyz --gfnff > crest.out 2>&1\n'
+    with tempfile.TemporaryDirectory() as tmp:
+        d = Path(tmp)
+        (d / "run.sh").write_text(script)
+        (d / "mol.xyz").write_text(WATER_XYZ)
+        with_coord = other_runs(d, os.listdir(d), [])
+    with tempfile.TemporaryDirectory() as tmp:
+        d = Path(tmp)
+        (d / "run.sh").write_text(script)
+        without_coord = other_runs(d, os.listdir(d), [])
+    check("a launcher naming a program and an existing structure is a not-run job",
+          with_coord == [("crest", "crest", None)] and without_coord == [],
+          f"{with_coord} {without_coord}")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        d = Path(tmp)
+        now = time.time()
+        (d / "old.out").write_text(CREST_KILLED_LOG)
+        os.utime(d / "old.out", (now - 100, now - 100))
+        (d / "new.out").write_text(CREST_DONE_LOG)
+        os.utime(d / "new.out", (now, now))
+        got = other_runs(d, os.listdir(d), [])
+        check("the newest CREST log is the run, an older one is ignored",
+              got == [("crest", "new", "new.out")], f"{got}")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        d = Path(tmp)
+        (d / "run.log").write_text(XTB_OPT_LOG)
+        got = other_runs(d, os.listdir(d), ["run"])
+        check("a run whose stem is an ORCA stem gains its program",
+              got == [("xtb", "run.xtb", "run.log")], f"{got}")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        d = Path(tmp)
+        (d / "xtb.out").write_text("")
+        got = other_runs(d, os.listdir(d), [])
+        check("an empty candidate log alone is no run", got == [], f"{got}")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        d = Path(tmp)
+        (d / "xtbopt.log").write_text(XTB_OPT_LOG)
+        got = other_runs(d, os.listdir(d), [])
+        check("xtbopt.log is a program file, never a log",
+              got == [("xtb", "xtb", None)], f"{got}")
+
+
 if __name__ == "__main__":
     test_the_core_needs_only_the_standard_library()
     test_a_job_argument_names_one_job()
@@ -5536,6 +5647,7 @@ if __name__ == "__main__":
     test_skill_install_and_check()
     test_the_skill_is_general()
     test_a_job_knows_its_program_and_log()
+    test_a_directory_names_its_runs()
     print(f"\n{len(FAILURES)} failure(s)"
           + (": " + ", ".join(FAILURES) if FAILURES else ""))
     raise SystemExit(1 if FAILURES else 0)
