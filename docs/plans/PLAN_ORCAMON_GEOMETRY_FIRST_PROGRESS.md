@@ -9,7 +9,7 @@ Plan: `docs/plans/PLAN_ORCAMON_GEOMETRY_FIRST.md`. Branch `master` from `master`
 | LY3 chart marker on its point | DONE | 263ddea | 1 | Reviewer PASS round 1; suites 310/409 pass, 0 failures |
 | LY4 name and short status | DONE | 034af36 | 1 | Reviewer PASS round 1; suites 311/411 pass, 0 failures |
 | LY5 side column, S and C | DONE | 2bee0ba | 1 | Reviewer PASS round 1; suites 311/414 pass, 0 failures |
-| LY6 keywords for a draft | TODO | | | |
+| LY6 keywords for a draft | DONE | 4648162 | 1 | Reviewer PASS round 1 (accepted deviation); suites 316/416 pass, 0 failures |
 | LY7 README and skill | TODO | | | |
 | LY8 the person tries it | TODO | | | |
 
@@ -26,6 +26,7 @@ Statuses: TODO | DONE | BLOCKED
 ## Deviations (plan said → evidence → what was done)
 
 - LY2: plan's named changes for `test_the_summary_rows` did not name the status-style index → with the label row gone `Text.from_markup(markup[1])` reads the `run` row and the "status styled" check fails (`styles == [[], []]`) → implementer changed it to `markup[0]`; reviewer accepted (mechanical consequence, assertion unchanged).
+- LY6: D7's "escape keeps the preview" did not hold as written → `ValuePrompt.key_escape` dismissed without `event.stop()`, so escape bubbled to the geometry's `back_out` and discarded the draft (instrumented run: `ACTION_BACK_OUT called`, `draft: None`) → implementer added `event.stop()` to `ValuePrompt.key_escape`; reviewer accepted (needed for D7, same stop `KeysPanel.key_escape` already does).
 
 ## Log
 
@@ -34,6 +35,7 @@ Statuses: TODO | DONE | BLOCKED
 - 2026-10-03T21:37Z — LY3 DONE (263ddea), reviewer PASS round 1; test_monitor 310 pass / 0 failure(s), test_orcamon 409 pass / 0 failure(s).
 - 2026-10-03T21:44Z — LY4 DONE (034af36), reviewer PASS round 1; test_monitor 311 pass / 0 failure(s), test_orcamon 411 pass / 0 failure(s).
 - 2026-10-03T21:50Z — LY5 DONE (2bee0ba), reviewer PASS round 1; test_monitor 311 pass / 0 failure(s), test_orcamon 414 pass / 0 failure(s).
+- 2026-10-03T21:58Z — LY6 DONE (4648162), reviewer PASS round 1 (accepted deviation); test_monitor 316 pass / 0 failure(s), test_orcamon 416 pass / 0 failure(s).
 
 ## Backlog
 
@@ -41,3 +43,6 @@ Statuses: TODO | DONE | BLOCKED
 - `src/orcamon.egg-info/PKG-INFO` (build artifact) still says "output tail"; outside the acceptance grep scope.
 - LY2: the `markup[0]` check in `test_the_summary_rows` could assert the row's plain text starts with `status` so it cannot silently drift to another row again.
 - LY4: a folder cell with a count of ten million or more could overflow the 7-cell status column (needs an absurd number of jobs).
+- LY6: `AtomPrompt.key_escape` (`src/orcamon/tui/app.py` ~line 508) lacks `event.stop()`; `s` then escape would discard a live draft preview by the same bubbling mechanism the LY6 deviation fixed. Reviewer confirmed the code shape, not reproduced at runtime.
+- LY6: `_asks_for` is fed the raw `keywords` with any `#` comment still in it, so `"! XTB Opt # NEB"` would count `NEB` and suppress the warning (`keyword_line` cuts comments, the typed path does not). Rare edge case.
+- LY6: `keywords="!"` (or `"! "`) passes the empty check after `strip()` and writes a bare `!` line.
