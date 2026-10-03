@@ -3017,6 +3017,51 @@ def test_the_first_geometry_is_kept():
           copied.start_atoms == state.start_atoms, f"{copied.start_atoms}")
 
 
+def test_the_log_is_named_by_the_state():
+    print("\na job's log is named by its program and its log_name")
+    import tempfile
+
+    from orcamon.core.parser import new_state, update_job
+
+    with tempfile.TemporaryDirectory() as tmp:
+        P = Path(tmp)
+        check("an ORCA log is <stem>.out",
+              JobState(path=P, stem="job").log_path() == P / "job.out")
+
+        run = JobState(path=P, stem="run", program="xtb", log_name="run.log")
+        check("another program's log is the file its banner was found in",
+              run.log_path() == P / "run.log")
+
+        no_log = JobState(path=P, stem="x", program="xtb")
+        check("a program whose log was not found has no log path",
+              no_log.log_path() is None)
+
+        (P / "x.out").write_text("not a log\n")
+        update_job(no_log)
+        check("update_job reads no file for a state with no log",
+              no_log.has_out is False and no_log.offset == 0,
+              f"{no_log.has_out} {no_log.offset}")
+
+        restarted = JobState(path=P, stem="a", program="xtb", log_name="a.log")
+        restarted.cycle = 5
+        restarted.reset_for_restart()
+        check("a restart keeps the program and the log, drops the cycle",
+              restarted.program == "xtb" and restarted.log_name == "a.log"
+              and restarted.cycle == 0,
+              f"{restarted.program} {restarted.log_name} {restarted.cycle}")
+
+        refused = None
+        try:
+            new_state(P, "x", "nwchem")
+        except ValueError as exc:
+            refused = str(exc)
+        check("new_state builds an ORCA state and refuses an unknown program",
+              type(new_state(P, "job")) is JobState
+              and new_state(P, "job").program == "orca"
+              and refused == "unknown program 'nwchem'",
+              f"{refused}")
+
+
 if __name__ == "__main__":
     test_a_multilayer_energy_is_the_total()
     test_a_scan_is_keyed_by_step_and_cycle()
@@ -3090,6 +3135,7 @@ if __name__ == "__main__":
     test_a_draft_takes_new_keywords()
     test_the_input_names_every_atom_it_uses()
     test_the_first_geometry_is_kept()
+    test_the_log_is_named_by_the_state()
     print(f"\n{len(FAILURES)} failure(s)"
           + (": " + ", ".join(FAILURES) if FAILURES else ""))
     raise SystemExit(1 if FAILURES else 0)

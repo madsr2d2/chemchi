@@ -281,6 +281,11 @@ class NebRow:
 class JobState:
     path: Path
     stem: str = "job"
+    # Which program wrote the log ("orca", "xtb", "crest"), and -- for a
+    # program whose log is not `<stem>.out` -- the log's file name in `path`.
+    # Set by `new_state`; identity, so a restart keeps both (D3).
+    program: str = "orca"
+    log_name: str | None = None
     has_out: bool = False
     offset: int = 0
     # st_ino of the job.out `offset` counts into. A re-run that replaces the
@@ -418,11 +423,25 @@ class JobState:
     _modes_all: dict = field(default_factory=dict)
     _modes_filled: dict = field(default_factory=dict)
 
-    _IDENTITY_FIELDS = frozenset({"path", "stem", "has_out", "offset", "inode", "mtime"})
+    _IDENTITY_FIELDS = frozenset(
+        {"path", "stem", "program", "log_name", "has_out", "offset", "inode", "mtime"}
+    )
 
     @property
     def n_imaginary(self) -> int | None:
         return None if self.imaginary_freqs is None else len(self.imaginary_freqs)
+
+    def log_path(self) -> Path | None:
+        """The file this job's log lives in.
+
+        An ORCA log is `<stem>.out`. Another program's log is whatever file
+        its banner was found in (D2), named by `log_name`; None means no log
+        was found for the run."""
+        if self.program == "orca":
+            return self.path / f"{self.stem}.out"
+        if self.log_name is not None:
+            return self.path / self.log_name
+        return None
 
     def current_point(self) -> GeometryPoint:
         """The point for the geometry being computed now, opened on first use.
@@ -450,7 +469,7 @@ class JobState:
         replacement values off a fresh instance rather than restating them
         here means a field added to this dataclass is reset automatically
         instead of being silently kept across a restart."""
-        fresh = JobState(path=self.path, stem=self.stem)
+        fresh = type(self)(path=self.path, stem=self.stem)
         for f in fields(self):
             if f.name not in self._IDENTITY_FIELDS:
                 setattr(self, f.name, getattr(fresh, f.name))
@@ -887,7 +906,12 @@ class JobState:
 
 
 def update_job(state: JobState) -> None:
-    out_path = state.path / f"{state.stem}.out"
+    out_path = state.log_path()
+    if out_path is None:
+        # A run with no log has nothing to read; `has_out` stays False and no
+        # caller ever opens a path.
+        state.has_out = False
+        return
     try:
         st = out_path.stat()
     except OSError:
@@ -939,5 +963,11 @@ def read_appended(state: JobState, out_path: Path, chunk_bytes: int = READ_CHUNK
             carry = data[last_nl + 1 :]
 
 
-def new_state(job_dir: Path, stem: str = "job") -> JobState:
-    return JobState(path=job_dir, stem=stem)
+def new_state(job_dir: Path, stem: str = "job",
+              program: str = "orca", log_name: str | None = None) -> JobState:
+    if program != "orca":
+        # XC3 and XC4 add "xtb" and "crest".
+        raise ValueError(f"unknown program {program!r}")
+    state = JobState(path=job_dir, stem=stem)
+    state.log_name = log_name
+    return state
