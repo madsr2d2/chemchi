@@ -1233,8 +1233,9 @@ def test_the_tui_runs_headless():
             label = app.selected_label
             job = app.selected_job()
             summary = str(app.query_one("#summary").render())
-            check("the summary shows the selected job's label and status",
-                  label in summary and job.status.value in summary, summary[:200])
+            check("the geometry pane names the job, the summary its status",
+                  label in app.query_one("#geometry").border_subtitle
+                  and job.status.value in summary, summary[:200])
             await pilot.press("m")
             await pilot.pause(0.1)
             check("m maximizes the geometry", app.maximized)
@@ -1687,6 +1688,42 @@ def test_the_header_names_orcamon_and_the_root():
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         _water_job(root, "water")
+        asyncio.run(drive(root))
+
+
+def test_the_geometry_pane_names_its_job():
+    print("\nthe geometry pane's bottom border names the job it draws (D3)")
+    import asyncio
+    import tempfile
+    import time as _time
+    from pathlib import Path
+
+    from orcamon.tui.app import MonitorApp
+
+    async def drive(root):
+        app = MonitorApp(root, liveness="mtime", graphics="text", notify_mode="off")
+        async with app.run_test(size=(180, 50)) as pilot:
+            table = app.query_one("#job_table")
+            geometry = app.query_one("#geometry")
+            deadline = _time.monotonic() + 5
+            while (not (app.jobs and all(j.parsed for j in app.jobs))
+                   or geometry._job is None
+                   or geometry._job.label != "water") and _time.monotonic() < deadline:
+                await pilot.pause(0.05)
+            first = geometry.border_subtitle == "water"
+            table.focus()
+            await pilot.press("down")
+            deadline = _time.monotonic() + 2
+            while geometry.border_subtitle != "water2" and _time.monotonic() < deadline:
+                await pilot.pause(0.05)
+            check("the pane names the job it draws, and follows the list's cursor (D3)",
+                  first and geometry.border_subtitle == "water2",
+                  f"{first} {geometry.border_subtitle!r}")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        _water_job(root, "water")
+        _water_job(root, "water2")
         asyncio.run(drive(root))
 
 
@@ -5170,6 +5207,7 @@ if __name__ == "__main__":
     test_the_tui_selects_atoms_by_number()
     test_the_job_tree_folds()
     test_the_header_names_orcamon_and_the_root()
+    test_the_geometry_pane_names_its_job()
     test_question_mark_lists_every_key()
     test_the_key_panel_is_compact_and_complete()
     test_a_fold_keeps_the_last_job_selected()

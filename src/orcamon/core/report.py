@@ -423,11 +423,14 @@ def summary_lines(report: JobReport) -> list[Line]:
     TUI-only: `orcamon show` keeps `report_lines`, whose identity block and
     criteria lists are for a reader with the whole screen. Here the run, the
     level, the solvent and the system each get a row of their own; criteria,
-    the Hessian line, liveness and resources are left out."""
+    the Hessian line, liveness and resources are left out.
+
+    The label is not a row: the geometry pane's bottom border and the job
+    list carry it (D3)."""
     def row(label: str, segs: list[Segment]) -> Line:
         return (label.strip(), [(f"{label:<9}", None), *segs])
 
-    lines: list[Line] = [("label", [(report.label, "b")])]
+    lines: list[Line] = []
     status = Status(report.status)
 
     segs: list[Segment] = [(report.status, status_style(report)),
