@@ -965,9 +965,15 @@ def read_appended(state: JobState, out_path: Path, chunk_bytes: int = READ_CHUNK
 
 def new_state(job_dir: Path, stem: str = "job",
               program: str = "orca", log_name: str | None = None) -> JobState:
-    if program != "orca":
-        # XC3 and XC4 add "xtb" and "crest".
+    if program == "xtb":
+        # Imported here, not at module level: xtblog imports this module.
+        from .xtblog import XtbState
+
+        state = XtbState(path=job_dir, stem=stem)
+    elif program == "orca":
+        state = JobState(path=job_dir, stem=stem)
+    else:
+        # XC4 adds "crest".
         raise ValueError(f"unknown program {program!r}")
-    state = JobState(path=job_dir, stem=stem)
     state.log_name = log_name
     return state

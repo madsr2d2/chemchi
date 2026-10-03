@@ -38,6 +38,242 @@ from orcamon.core.job import Job  # noqa: E402
 from orcamon.core.liveness import Liveness  # noqa: E402
 from orcamon.core.status import QUIET_AFTER_S, Status, attention, compute_status  # noqa: E402
 
+XTB_BANNER = '''      -----------------------------------------------------------
+     |                   =====================                   |
+     |                           x T B                           |
+     |                   =====================                   |
+     |                         S. Grimme                         |
+      -----------------------------------------------------------
+
+   * xtb version 6.7.1 (edcfbbe) compiled by 'builder@host' on 2024-07-22
+
+ * started run on 2026/10/03 at 12:00:00.000
+'''
+
+XTB_OPT_LOG = XTB_BANNER + '''
+           -------------------------------------------------
+          |                Calculation Setup                |
+           -------------------------------------------------
+
+          program call               : /opt/xtb/bin/xtb mol.xyz --ohess vtight --alpb water --chrg -1 --uhf 1 --json
+          coordinate file            : mol.xyz
+          omp threads                :                     4
+
+          ...................................................
+          :                      SETUP                      :
+          :.................................................:
+          :  Hamiltonian                  GFN2-xTB          :
+          :  net charge                         -1          :
+          :  unpaired electrons                  1          :
+          ...................................................
+
+          ...................................................
+          :                      SETUP                      :
+          :.................................................:
+          :   optimization level            vtight          :
+          :   max. optcycles                   200          :
+          ...................................................
+
+........................................................................
+.............................. CYCLE    1 ..............................
+........................................................................
+ * total energy  :    -5.0700000 Eh     change        0.0000000E+00 Eh
+   gradient norm :     0.0228180 Eh/α   predicted     0.0000000E+00 (-100.00%)
+
+........................................................................
+.............................. CYCLE    2 ..............................
+........................................................................
+ * total energy  :    -5.0800000 Eh     change       -0.1000000E-01 Eh
+   gradient norm :     0.0050000 Eh/α   predicted    -0.9000000E-02 ( -10.00%)
+
+........................................................................
+.............................. CYCLE    3 ..............................
+........................................................................
+ * total energy  :    -5.0850000 Eh     change       -0.5000000E-02 Eh
+   gradient norm :     0.0003000 Eh/α   predicted    -0.4000000E-02 ( -20.00%)
+
+   *** GEOMETRY OPTIMIZATION CONVERGED AFTER 3 ITERATIONS ***
+
+optimized geometry written to: xtbopt.xyz
+
+ projected vibrational frequencies (cm⁻¹)
+eigval :       -0.00    -0.00     0.00     0.00     0.00     0.00
+eigval :     -183.34   210.44  1600.00
+
+           -------------------------------------------------
+          | TOTAL ENERGY               -5.085021281017 Eh   |
+          | TOTAL FREE ENERGY          -5.070000000000 Eh   |
+          | GRADIENT NORM               0.000300000000 Eh/α |
+           -------------------------------------------------
+
+------------------------------------------------------------------------
+ * finished run on 2026/10/03 at 12:01:02.500
+------------------------------------------------------------------------
+ total:
+ * wall-time:     0 d,  0 h,  1 min,  2.500 sec
+ *  cpu-time:     0 d,  0 h,  4 min,  0.036 sec
+ * ratio c/w:     3.841 speedup
+ SCF:
+ * wall-time:     0 d,  0 h,  0 min, 30.000 sec
+ *  cpu-time:     0 d,  0 h,  2 min,  0.000 sec
+
+normal termination of xtb
+'''
+
+XTB_FAIL_LOG = XTB_BANNER + '''
+          program call               : xtb mol.xyz --opt --gfnff --namespace fast --cycles 2
+          coordinate file            : mol.xyz
+          omp threads                :                     1
+
+          ...................................................
+          :                      SETUP                      :
+          :.................................................:
+          :   optimization level            normal          :
+          :   max. optcycles                     2          :
+          ...................................................
+
+........................................................................
+.............................. CYCLE    1 ..............................
+........................................................................
+ * total energy  :    -1.2100000 Eh     change        0.0000000E+00 Eh
+
+........................................................................
+.............................. CYCLE    2 ..............................
+........................................................................
+ * total energy  :    -1.2120000 Eh     change       -0.2000000E-02 Eh
+
+   *** FAILED TO CONVERGE GEOMETRY OPTIMIZATION IN 2 ITERATIONS ***
+
+optimized geometry written to: xtbopt.xyz
+
+           -------------------------------------------------
+          | TOTAL ENERGY               -1.212000000000 Eh   |
+           -------------------------------------------------
+
+ total:
+ * wall-time:     0 d,  0 h,  0 min,  0.038 sec
+
+normal termination of xtb
+'''
+
+XTB_ERROR_LOG = XTB_BANNER + '''########################################################################
+[ERROR] Program stopped due to fatal error
+-2- reading geometry input 'bad.xyz' failed
+-1- Error: Cannot map symbol to atomic number
+########################################################################
+abnormal termination of xtb
+'''
+
+CREST_HEAD = '''       ╔════════════════════════════════════════════════╗
+       ║                                                ║
+       ║    Conformer-Rotamer Ensemble Sampling Tool    ║
+       ║            based on the xTB methods            ║
+       ║                                                ║
+       ╚════════════════════════════════════════════════╝
+        Version 3.0.2, Tue, 16 June 10:18:10, 06/16/2026
+
+ Command line input:
+ $ crest mol.xyz --gfn2 --alpb water -T 8 --chrg 1 -nci
+
+ ----------------
+ Calculation info
+ ----------------
+> User-defined calculation level:
+ : GFN2-xTB calculation via tblite lib
+ :   Molecular charge    : 1
+ :   Solvation model     : alpb
+ :   Solvent             : water
+
+ -----------------------------
+ Initial Geometry Optimization
+ -----------------------------
+ Geometry successfully optimized.
+
+ Σ(t(MTD)) / ps :    60.0 (6 MTDs)
+
+ ------------------------------
+ Meta-Dynamics Iteration 1
+ ------------------------------
+  ::::::::::::: starting MTD    1 :::::::::::::
+  |   MD simulation time   :    10.0 ps       |
+*MTD   1 completed successfully ...        1 min,  2.000 sec
+  ::::::::::::: starting MTD    2 :::::::::::::
+*MTD   2 completed successfully ...        1 min,  3.000 sec
+'''
+
+CREST_DONE_LOG = CREST_HEAD + '''
+ ======================================
+ |  Multilevel Ensemble Optimization  |
+ ======================================
+CREGEN> E lowest :   -12.50000
+
+   ================================================
+   |           Final Geometry Optimization        |
+   ================================================
+CREGEN> E lowest :   -12.51000
+
+ --------------------------
+ Final Ensemble Information
+ --------------------------
+E lowest                              :   -12.51234
+ number of unique conformers for further calc            3
+ list of relative energies saved as "crest.energies"
+
+ -----------------
+ Wall Time Summary
+ -----------------
+ CREST runtime (total)               0 d,  1 h,  2 min,  3.500 sec
+
+ CREST terminated normally.
+'''
+
+CREST_KILLED_LOG = CREST_HEAD + '''
+ ------------------------------
+ Meta-Dynamics Iteration 2
+ ------------------------------
+  ::::::::::::: starting MTD    1 :::::::::::::
+*MTD   1 completed successfully ...        1 min,  1.000 sec
+  ::::::::::::: starting MTD    2 :::::::::::::
+'''
+
+CREST_SEGV_LOG = CREST_HEAD + '''
+ ======================================
+ |  Multilevel Ensemble Optimization  |
+ ======================================
+Program received signal SIGSEGV: Segmentation fault - invalid memory reference.
+
+Backtrace for this error:
+ recieved SIGTERM, trying to terminate CREST...
+'''
+
+CREST_INTERRUPTED_LOG = CREST_HEAD + ''' recieved SIGINT, trying to terminate CREST...
+ CREST terminated abnormally.
+'''
+
+CREST_CONFORMERS_XYZ = '''3
+       -12.51234000
+O     0.000000     0.000000     0.000000
+H     0.957000     0.000000     0.000000
+H    -0.240000     0.927000     0.000000
+3
+       -12.51000000
+O     0.000000     0.000000     0.100000
+H     0.957000     0.000000     0.100000
+H    -0.240000     0.927000     0.100000
+3
+       -12.50500000
+O     0.000000     0.000000     0.200000
+H     0.957000     0.000000     0.200000
+H    -0.240000     0.927000     0.200000
+'''
+
+WATER_XYZ = '''3
+water
+O     0.000000     0.000000     0.000000
+H     0.957000     0.000000     0.000000
+H    -0.240000     0.927000     0.000000
+'''
+
 FAILURES = []
 
 
@@ -3062,6 +3298,97 @@ def test_the_log_is_named_by_the_state():
               f"{refused}")
 
 
+def test_an_xtb_log_is_read():
+    print("\nan xtb log's own markers fill the same state fields")
+    import pickle
+
+    from orcamon.core.parser import new_state
+    from orcamon.core.xtblog import XtbState
+
+    P = Path("/nonexistent")
+
+    def state_of(text):
+        state = XtbState(path=P, stem="xtb")
+        state.feed_text(text)
+        return state
+
+    opt = state_of(XTB_OPT_LOG)
+    check("xtb's setup lines name the run",
+          opt.command_line == "/opt/xtb/bin/xtb mol.xyz --ohess vtight --alpb water "
+                               "--chrg -1 --uhf 1 --json"
+          and opt.coordinate_file == "mol.xyz"
+          and opt.omp_threads == 4
+          and opt.log_charge == -1
+          and opt.log_uhf == 1
+          and opt.namespace is None,
+          f"{opt.command_line} {opt.coordinate_file} {opt.omp_threads} "
+          f"{opt.log_charge} {opt.log_uhf} {opt.namespace}")
+
+    check("every optimization cycle is a point with its energy",
+          opt.cycle == 3 and opt.max_cycles == 200
+          and [p.cycle for p in opt.points] == [1, 2, 3]
+          and [p.energy for p in opt.points] == [-5.07, -5.08, -5.085],
+          f"{opt.cycle} {opt.max_cycles} {[(p.cycle, p.energy) for p in opt.points]}")
+
+    check("the convergence banner, not xtboptok, says how the opt ended",
+          opt.opt_converged is True and opt.opt_maxiter_reached is False
+          and opt.result_geometry_file == "xtbopt.xyz",
+          f"{opt.opt_converged} {opt.opt_maxiter_reached} {opt.result_geometry_file}")
+
+    check("the frequency block's values are kept and its imaginary mode found",
+          opt.frequencies == [-0.0, -0.0, 0.0, 0.0, 0.0, 0.0, -183.34, 210.44, 1600.0]
+          and opt.imaginary_freqs == [-183.34]
+          and opt.freqs_final is True and opt.freq_cycle is None,
+          f"{opt.frequencies} {opt.imaginary_freqs} {opt.freqs_final} {opt.freq_cycle}")
+
+    check("the final energy, the wall time and the end of the run",
+          opt.final_energy == -5.085021281017 and opt.wall_time_s == 62.5
+          and opt.normal_completion is True and opt.crashed_marker is False,
+          f"{opt.final_energy} {opt.wall_time_s} {opt.normal_completion} "
+          f"{opt.crashed_marker}")
+
+    by_line = XtbState(path=P, stem="xtb")
+    for line in XTB_OPT_LOG.split("\n")[:-1]:
+        by_line.feed_line(line)
+    check("feed_text leaves the state feeding each line would",
+          _state_fields(by_line) == _state_fields(opt),
+          f"{[k for k, v in _state_fields(by_line).items() if v != _state_fields(opt)[k]]}")
+
+    failed = state_of(XTB_FAIL_LOG)
+    check("a namespaced opt that hit MaxIter says so",
+          failed.namespace == "fast" and failed.opt_maxiter_reached is True
+          and failed.opt_converged is False
+          and failed.result_geometry_file == "fast.xtbopt.xyz"
+          and failed.max_cycles == 2,
+          f"{failed.namespace} {failed.opt_maxiter_reached} {failed.opt_converged} "
+          f"{failed.result_geometry_file} {failed.max_cycles}")
+
+    errored = state_of(XTB_ERROR_LOG)
+    check("a fatal error keeps its printed detail lines as crash lines",
+          errored.crashed_marker is True and errored.normal_completion is False
+          and errored.command_line is None
+          and list(errored.crash_lines) == [
+              "[ERROR] Program stopped due to fatal error",
+              "-2- reading geometry input 'bad.xyz' failed",
+              "-1- Error: Cannot map symbol to atomic number",
+              "abnormal termination of xtb",
+          ],
+          f"{errored.crashed_marker} {errored.normal_completion} {errored.command_line} "
+          f"{list(errored.crash_lines)}")
+
+    built = new_state(P, "xtb", "xtb", "xtb.out")
+    check("new_state builds an XtbState whose log is its log_name",
+          isinstance(built, XtbState) and built.program == "xtb"
+          and built.log_path() == P / "xtb.out",
+          f"{type(built).__name__} {built.program} {built.log_path()}")
+
+    copied = pickle.loads(pickle.dumps(opt))
+    check("a pickled xtb state is an XtbState with the same fields",
+          isinstance(copied, XtbState) and _state_fields(copied) == _state_fields(opt),
+          f"{type(copied).__name__} "
+          f"{[k for k, v in _state_fields(copied).items() if v != _state_fields(opt)[k]]}")
+
+
 if __name__ == "__main__":
     test_a_multilayer_energy_is_the_total()
     test_a_scan_is_keyed_by_step_and_cycle()
@@ -3136,6 +3463,7 @@ if __name__ == "__main__":
     test_the_input_names_every_atom_it_uses()
     test_the_first_geometry_is_kept()
     test_the_log_is_named_by_the_state()
+    test_an_xtb_log_is_read()
     print(f"\n{len(FAILURES)} failure(s)"
           + (": " + ", ".join(FAILURES) if FAILURES else ""))
     raise SystemExit(1 if FAILURES else 0)
