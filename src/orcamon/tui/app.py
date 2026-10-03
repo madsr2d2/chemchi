@@ -33,11 +33,11 @@ from ..core.geometry import (
 from ..core.job import Job
 from ..core.liveness import lookup, make_probe
 from ..core.report import (
-    FINISHED_WITH_FLAGS_STYLE, STATUS_STYLE, build_report, cycle_label, describe_point,
+    FINISHED_WITH_FLAGS_STYLE, STATUS_STYLE, build_report, describe_point,
     geometry_shown, render_summary_markup,
 )
 from ..core.status import QUIET_AFTER_S, TERMINAL, Status
-from ..core.units import EH_TO_KJ_PER_MOL, format_wall_time
+from ..core.units import EH_TO_KJ_PER_MOL
 from . import geometry_text, graphics_probe, herdr_graphics, jobtree, kitty, notify
 
 # `geometry_render` (numpy, PIL -- the `images` extra) is imported
@@ -71,11 +71,9 @@ CACHE_SAVE_S = 60.0
 READING = "reading…"
 READING_STYLE = "dim italic"
 
-JOB_COL_WIDTH = 40
-STATUS_COL_WIDTH = 17
-CYCLE_COL_WIDTH = 7
-NEG_EIG_COL_WIDTH = 9
-WALL_TIME_COL_WIDTH = 10
+# D5: the list has a name and a short status; the summary carries the rest.
+JOB_COL_WIDTH = 22
+STATUS_COL_WIDTH = 7
 
 ROTATE_STEP_DEG = 5.0
 
@@ -1689,35 +1687,29 @@ def _job_needs_a_look(job: Job) -> bool:
 
 
 def _folder_status(jobs) -> Text:
-    """A folder row's status cell (D9): what the jobs below it need a look
-    at, grouped and counted, and empty when nothing does. `jobs` are the
+    """A folder row's status cell (D5): only its most severe kind and its
+    count -- failed or stopped before running, stalled? or quiet, before
+    queue, before flag -- and empty when nothing needs a look. `jobs` are the
     parsed, not-gone jobs under the folder; the caller filters them."""
+    failed = sum(job.status in (Status.FAILED, Status.STOPPED) for job in jobs)
     running = sum(job.status in (Status.RUNNING, Status.STALLED, Status.QUIET)
                   for job in jobs)
     queued = sum(job.status is Status.QUEUED for job in jobs)
-    failed = sum(job.status in (Status.FAILED, Status.STOPPED) for job in jobs)
     flagged = sum(
         bool(job.flags) and job.status not in (
             Status.RUNNING, Status.STALLED, Status.QUIET,
             Status.QUEUED, Status.FAILED, Status.STOPPED)
         for job in jobs
     )
-    counted = ((running, "run"), (queued, "queued"),
-               (failed, "fail"), (flagged, "flag"))
-    text = " · ".join(f"{count} {word}" for count, word in counted if count)
-    if len(text) > STATUS_COL_WIDTH:
-        text = text[:STATUS_COL_WIDTH - 1] + "…"
     if failed:
-        style = STATUS_STYLE[Status.FAILED]
-    elif running:
-        style = STATUS_STYLE[Status.RUNNING]
-    elif queued:
-        style = STATUS_STYLE[Status.QUEUED]
-    elif flagged:
-        style = FINISHED_WITH_FLAGS_STYLE
-    else:
-        style = ""
-    return Text(text, style=style)
+        return Text(f"{failed} fail", style=STATUS_STYLE[Status.FAILED])
+    if running:
+        return Text(f"{running} run", style=STATUS_STYLE[Status.RUNNING])
+    if queued:
+        return Text(f"{queued} queue", style=STATUS_STYLE[Status.QUEUED])
+    if flagged:
+        return Text(f"{flagged} flag", style=FINISHED_WITH_FLAGS_STYLE)
+    return Text("")
 
 
 class JobTree(DataTable):
@@ -2064,9 +2056,6 @@ class MonitorApp(App):
         table.zebra_stripes = True
         table.add_column("job", width=JOB_COL_WIDTH, key="job")
         table.add_column("status", width=STATUS_COL_WIDTH, key="status")
-        table.add_column("cycle", width=CYCLE_COL_WIDTH, key="cycle")
-        table.add_column("neg eig", width=NEG_EIG_COL_WIDTH, key="neg_eig")
-        table.add_column("wall time", width=WALL_TIME_COL_WIDTH, key="wall_time")
         if self.jobs:
             self.selected_label = self.jobs[0].label
             # Before the first complete scan every folder is closed except
@@ -2400,17 +2389,17 @@ class MonitorApp(App):
                 and job.label.startswith(folder + "/")]
 
     def _row_cells(self, row: jobtree.Row, jobs: dict[str, Job]) -> tuple:
-        """The four cells of one tree row: a job's cached cells, or D9's
-        count for a folder."""
+        """The status cell of one tree row (D5): a job's cached short status,
+        or the folder's count of its most severe kind."""
         if row.job is None:
-            return (_folder_status(self._jobs_under(row.folder)), "", "", "")
+            return (_folder_status(self._jobs_under(row.folder)),)
         job = jobs[row.job]
         if job.label in self._gone:
-            return (Text("gone", style="dim"), "-", "-", "-")
+            return (Text("gone", style="dim"),)
         if job.parsed and job.label in self._rendered_rows:
-            status, cycle, neg_eig, wall = self._rendered_rows[job.label]
-            return (Text(status, style=_status_style(job)), cycle, neg_eig, wall)
-        return (Text(READING, style=READING_STYLE), "-", "-", "-")
+            status = self._rendered_rows[job.label][0]
+            return (Text(status, style=_status_style(job)),)
+        return (Text(READING, style=READING_STYLE),)
 
     def _cursor_key(self) -> str | None:
         """The key of the row under the cursor, for keeping it across a
@@ -2441,7 +2430,7 @@ class MonitorApp(App):
     def _rebuild_rows(self) -> None:
         """Rebuild the visible tree after a fold or a discovery (D7, D8).
 
-        `clear()` keeps the five columns (`columns=False` is its default).
+        `clear()` keeps the two columns (`columns=False` is its default).
         A job a fold hides keeps its cells in `_rendered_rows`, so opening
         the folder shows current data without a rescan; the cursor returns
         to the row it was on, or to the folder that now hides it."""
@@ -2550,37 +2539,25 @@ class MonitorApp(App):
         for job in self.jobs:
             if not job.parsed or job.label in self._gone:
                 continue  # still showing READING from add_row, or gone
-            neg_eig = "-"
-            if job.state.eigen_history:
-                neg_eig = str(job.state.eigen_history[-1][1])
-            # A finished job with flags is marked, not shown as a plain
-            # success: the whole reason status was rewritten.
-            cells = (
-                job.status.value + (" !" if job.flags else ""),
-                cycle_label(job.state),
-                neg_eig,
-                format_wall_time(job.wall_time_s),
-            )
-            # Every one of these was rewritten every tick regardless of whether
-            # anything had moved -- on this tree that is 15 jobs x 4 cells with,
-            # typically, zero jobs whose data had actually changed, and each
-            # update_cell repaints the whole table.
+            # D5: the list carries the short status; the summary has the
+            # cycles, the negative eigenvalues and the wall time.
+            cells = (jobtree.status_short(job.status.value, bool(job.flags)),)
+            # This was rewritten every tick regardless of whether anything had
+            # moved -- on this tree that is 15 jobs x 1 cell with, typically,
+            # zero jobs whose data had actually changed, and each update_cell
+            # repaints the whole table.
             changed = self._rendered_rows.get(job.label) != cells
             # Recorded for every job, but written only when its row is shown
             # (D7): a fold hides rows, not the data a later open needs.
             self._rendered_rows[job.label] = cells
             if not changed or job.label not in self._shown_keys:
                 continue
-            status, cycle, neg, wall = cells
             table.update_cell(
                 job.label,
                 "status",
-                Text(status, style=_status_style(job)),
+                Text(cells[0], style=_status_style(job)),
                 update_width=False,
             )
-            table.update_cell(job.label, "cycle", cycle)
-            table.update_cell(job.label, "neg_eig", neg)
-            table.update_cell(job.label, "wall_time", wall)
         self._refresh_folder_rows(table)
         # D2's one decision: the first scan after which every job is parsed
         # sets the starting folds; a later job needing a look does not open

@@ -1669,6 +1669,58 @@ def test_the_job_tree_folds():
                 os.environ["XDG_STATE_HOME"] = saved
 
 
+def test_the_job_list_is_name_and_status():
+    print("\nthe job list is a name and a short status, and a folder counts its worst (D5)")
+    import asyncio
+    import tempfile
+    import time as _time
+    from pathlib import Path
+
+    from orcamon.tui.app import MonitorApp
+
+    async def drive(root):
+        app = MonitorApp(root, liveness="mtime", graphics="text", notify_mode="off")
+        async with app.run_test(size=(180, 50)) as pilot:
+            table = app.query_one("#job_table")
+            table.focus()
+            deadline = _time.monotonic() + 5
+            while (not (app.jobs and all(j.parsed for j in app.jobs))
+                   and _time.monotonic() < deadline):
+                await pilot.pause(0.05)
+            await pilot.pause(0.3)
+
+            columns = [column.key.value for column in table.ordered_columns]
+            check("the list's columns are the name and the short status (D5)",
+                  columns == ["job", "status"]
+                  and str(table.get_cell("top", "status")) == "fin"
+                  and str(table.get_cell("a/bad", "status")) == "fail !",
+                  f"{columns} {table.get_cell('top', 'status')!r} "
+                  f"{table.get_cell('a/bad', 'status')!r}")
+            check("a folder shows only its most severe kind and its count (D5)",
+                  str(table.get_cell("dir:a", "status")) == "1 fail",
+                  f"{table.get_cell('dir:a', 'status')!r}")
+
+    saved = os.environ.get("XDG_STATE_HOME")
+    with tempfile.TemporaryDirectory() as tmp:
+        os.environ["XDG_STATE_HOME"] = tmp
+        try:
+            root = Path(tmp) / "tree"
+            root.mkdir()
+            _water_job(root, "top")
+            _water_job(root, "b/c/deep")
+            _water_job(root, "a/ok")
+            bad = root / "a" / "bad"
+            bad.mkdir(parents=True)
+            (bad / "job.inp").write_text(_OPT_FREQ)
+            (bad / "job.out").write_text(_ERROR_OUT)
+            asyncio.run(drive(root))
+        finally:
+            if saved is None:
+                os.environ.pop("XDG_STATE_HOME", None)
+            else:
+                os.environ["XDG_STATE_HOME"] = saved
+
+
 def test_the_header_names_orcamon_and_the_root():
     print("\nthe header reads orcamon and shows the root as its subtitle (D9)")
     import asyncio
@@ -5252,6 +5304,7 @@ if __name__ == "__main__":
     test_the_tui_cycles_real_modes()
     test_the_tui_selects_atoms_by_number()
     test_the_job_tree_folds()
+    test_the_job_list_is_name_and_status()
     test_the_header_names_orcamon_and_the_root()
     test_the_geometry_pane_names_its_job()
     test_the_chart_marks_the_point_it_selected()
