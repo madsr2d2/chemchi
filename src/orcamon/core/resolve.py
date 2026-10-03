@@ -1,15 +1,15 @@
 """A JOB argument on the command line -> the job it names.
 
-Tried in order: an existing path (a job directory, or a `.inp`/`.out` file),
-then the job's label under the root -- exactly, then as a case-sensitive
-substring. Anything ambiguous is refused with the candidates rather than
+Tried in order: an existing path (a job directory, or a job's input or log
+file), then the job's label under the root -- exactly, then as a
+case-sensitive substring. Anything ambiguous is refused with the candidates rather than
 guessed at: an agent that asked about `ts` and was answered about `ts5`
 would report the wrong job's numbers with confidence."""
 from __future__ import annotations
 
 from pathlib import Path
 
-from .discovery import JobRef, discover, label_for, stems_in
+from .discovery import JobRef, discover, label_for, probe_log, refs_in, stems_in
 
 MAX_CANDIDATES = 20
 
@@ -61,13 +61,32 @@ def resolve(arg: str, root: Path, exclude=()) -> JobRef:
 def _from_path(path: Path, root: Path) -> JobRef:
     path = path.resolve()
     if path.is_file():
-        if path.suffix not in (".inp", ".out"):
-            raise ResolveError(f"{path} is not a .inp or .out file")
-        return JobRef(path.parent, path.stem, label_for(root, path.parent, path.stem))
-    stems = stems_in(path)
-    if not stems:
-        # A directory with an output but no input -- a copied result, say.
-        stems = sorted(p.stem for p in path.glob("*.out"))
+        directory = path.parent
+        # An ORCA `.inp`/`.out` resolves by its name as it always has; a file
+        # that carries another program's banner is that run's log (D2).
+        if path.suffix in (".inp", ".out") and (
+                path.stem in stems_in(directory) or probe_log(path)[0] is None):
+            return JobRef(directory, path.stem, label_for(root, directory, path.stem))
+        match = next((ref for ref in refs_in(directory, root) if ref.log == path.name), None)
+        if match is not None:
+            return match
+        raise ResolveError(f"{path} is not a job's input or log")
+    refs = refs_in(path, root)
+    if refs:
+        if len(refs) == 1:
+            return refs[0]
+        candidates = [
+            f"{path / (ref.stem + '.inp')}" if ref.program == "orca"
+            else str(path / ref.log) if ref.log is not None
+            else str(path)
+            for ref in refs
+        ]
+        raise ResolveError(
+            f"{path} holds {len(refs)} jobs; name the file instead:\n"
+            + _candidates(candidates)
+        )
+    # A directory with an output but no input -- a copied result, say.
+    stems = sorted(p.stem for p in path.glob("*.out"))
     if not stems:
         raise _NoJobHere(f"no ORCA job (.inp or .out) in {path}")
     if len(stems) > 1:

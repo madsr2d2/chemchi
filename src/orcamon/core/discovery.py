@@ -288,36 +288,71 @@ def other_runs(directory: Path, names: list[str],
     return sorted(runs, key=lambda run: run[1])
 
 
+def _refs_here(directory: Path, rel: str, stems: list[str],
+               runs: list[tuple[str, str, str | None]]) -> list[JobRef]:
+    """The refs one directory's ORCA stems and xtb/CREST runs make.
+
+    The label is the directory when it holds one job, else the directory and
+    the stem -- one ORCA job beside a run is two jobs, so both gain a stem
+    (D2)."""
+    count = len(stems) + len(runs)
+    refs = [JobRef(directory, stem, rel if count == 1 else _join(rel, stem))
+            for stem in stems]
+    refs += [JobRef(directory, stem, rel if count == 1 else _join(rel, stem),
+                    program, log)
+             for program, stem, log in runs]
+    return refs
+
+
+def refs_in(directory: Path, root: Path) -> list[JobRef]:
+    """The refs `discover` would give for this one directory: its ORCA stems
+    and its xtb and CREST runs, labelled as `discover` labels them, sorted by
+    stem (D2)."""
+    directory = directory.resolve()
+    try:
+        names = os.listdir(directory)
+    except OSError:
+        return []
+    stems = stems_in(directory)
+    runs = other_runs(directory, names, stems)
+    refs = _refs_here(directory, _rel_or_path(root.resolve(), directory), stems, runs)
+    return sorted(refs, key=lambda r: r.stem)
+
+
 def discover(root: Path, exclude: tuple[str, ...] | list[str] = ()) -> list[JobRef]:
     """Every job under `root`, sorted by label.
 
     Hidden directories are skipped (a `.git` or a `.venv` holds no job
     worth watching and can be large). `exclude` takes shell globs, matched
     against each job's label and against every directory's path relative to
-    the root -- a matched directory is not descended into."""
+    the root -- a matched directory is not descended into. An xtb or CREST
+    run is a job too (D2); a CREST run's scratch subdirectories are not
+    entered inside its directory (D5)."""
     root = root.resolve()
-    by_dir: dict[Path, list[str]] = {}
+    by_dir: dict[Path, tuple[list[str], list[tuple[str, str, str | None]]]] = {}
     for dirpath, dirnames, filenames in os.walk(root):
         here = Path(dirpath)
         rel = _rel(root, here)
-        dirnames[:] = sorted(
-            d for d in dirnames
-            if not d.startswith(".") and not _excluded(_join(rel, d), exclude)
-        )
         stems = sorted(
             f[:-4] for f in filenames
             if f.endswith(".inp") and not is_generated_input(f) and looks_like_orca_input(here / f)
         )
-        if stems:
-            by_dir[here] = stems
+        runs = other_runs(here, filenames, stems)
+        crest_run = any(run[0] == "crest" for run in runs)
+        dirnames[:] = sorted(
+            d for d in dirnames
+            if not d.startswith(".") and not _excluded(_join(rel, d), exclude)
+            and not (crest_run and any(fnmatch.fnmatchcase(d, g) for g in CREST_SCRATCH))
+        )
+        if stems or runs:
+            by_dir[here] = (stems, runs)
 
     refs = []
-    for job_dir, stems in by_dir.items():
+    for job_dir, (stems, runs) in by_dir.items():
         rel = _rel(root, job_dir)
-        for stem in stems:
-            label = rel if len(stems) == 1 else _join(rel, stem)
-            if not _excluded(label, exclude):
-                refs.append(JobRef(job_dir, stem, label))
+        for ref in _refs_here(job_dir, rel, stems, runs):
+            if not _excluded(ref.label, exclude):
+                refs.append(ref)
     return sorted(refs, key=lambda r: r.label)
 
 
@@ -325,16 +360,22 @@ def label_for(root: Path, job_dir: Path, stem: str) -> str:
     """The label `discover` would give this job -- or, for a directory
     outside the root, its path as it stands."""
     job_dir = job_dir.resolve()
-    try:
-        rel = str(job_dir.relative_to(root.resolve())) or "."
-    except ValueError:
-        rel = str(job_dir)
-    return rel if len(stems_in(job_dir)) <= 1 else _join(rel, stem)
+    refs = refs_in(job_dir, root)
+    rel = _rel_or_path(root.resolve(), job_dir)
+    return rel if len(refs) <= 1 else _join(rel, stem)
 
 
 def _rel(root: Path, path: Path) -> str:
     rel = str(path.relative_to(root))
     return "." if rel in ("", ".") else rel
+
+
+def _rel_or_path(root: Path, path: Path) -> str:
+    """A directory's label under `root`, or its path when it is outside."""
+    try:
+        return _rel(root, path)
+    except ValueError:
+        return str(path)
 
 
 def _join(rel: str, name: str) -> str:
