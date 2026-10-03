@@ -20,7 +20,7 @@ from textual.widgets import DataTable, Header, Input, RichLog, Static
 from textual.widgets.data_table import CellDoesNotExist, RowDoesNotExist
 from textual_plotext import PlotextPlot
 
-from ..core import cache, paths, remote, steer, vibrations
+from ..core import cache, paths, remote, runner, steer, trash, vibrations
 from ..core import edit as geometry_edit
 from ..core.discovery import discover
 from ..core.draft import DraftError, check_draft, default_draft_dir, write_draft
@@ -538,6 +538,45 @@ class ValuePrompt(OverlayScreen):
 
     def key_escape(self) -> None:
         self.dismiss(None)
+
+
+class ConfirmPrompt(OverlayScreen):
+    """A yes/no question in a box (D7): `y` dismisses True, `n` or escape
+    False. The callback owns what happens on yes, so the prompt itself never
+    touches a job's files."""
+
+    DEFAULT_CSS = """
+    ConfirmPrompt {
+        align: center middle;
+    }
+    ConfirmPrompt > Vertical {
+        width: auto;
+        max-width: 80%;
+        height: auto;
+        border: round $accent;
+        padding: 1 2;
+    }
+    """
+
+    def __init__(self, message: str) -> None:
+        super().__init__()
+        self._message = message
+
+    def compose(self) -> ComposeResult:
+        with Vertical():
+            yield Static(self._message)
+
+    def key_y(self, event: Key) -> None:
+        event.stop()
+        self.dismiss(True)
+
+    def key_n(self, event: Key) -> None:
+        event.stop()
+        self.dismiss(False)
+
+    def key_escape(self, event: Key) -> None:
+        event.stop()
+        self.dismiss(False)
 
 
 class RotatableGeometryImage(Widget):
@@ -1735,6 +1774,7 @@ class JobTree(DataTable):
         ("space", "toggle_folder", "Fold"),
         ("E", "open_all", "Open all"),
         ("W", "close_all", "Close all"),
+        ("D", "delete_job", "Move to trash"),
     ]
 
     def _current(self) -> jobtree.Row | None:
@@ -1777,6 +1817,11 @@ class JobTree(DataTable):
     def action_close_all(self) -> None:
         self.app.close_all_folders()
 
+    def action_delete_job(self) -> None:
+        row = self._current()
+        if row is not None:
+            self.app.delete_job(row)
+
 
 # What `?` shows (D6): one entry per action group, as (the keys as the person
 # types them, the actions they fire, what they do). A test holds the actions
@@ -1787,6 +1832,7 @@ KEY_PANEL = {
         ("h l", ("close_or_leave", "open_or_enter"), "close / open"),
         ("⏎ ␣", ("toggle_folder",), "fold"),
         ("E W", ("open_all", "close_all"), "open / close all"),
+        ("D", ("delete_job",), "move to trash"),
     ),
     "geometry": (
         ("←→↑↓", ("rotate_left", "rotate_right", "rotate_up", "rotate_down"), "rotate / tilt"),
@@ -2352,6 +2398,80 @@ class MonitorApp(App):
             self.notify("no job selected")
             return
         self.push_screen(TailPanel(job))
+
+    def deletes_refused(self) -> str | None:
+        """Why this TUI refuses to move a job to the trash, or None (D7):
+        a mirror cannot move files on the machine that holds the jobs."""
+        if self.mirror is not None:
+            return (f"this TUI mirrors {self.mirror.spec}: delete jobs on the "
+                    "machine that holds them")
+        return None
+
+    def delete_job(self, row: jobtree.Row) -> None:
+        """`D`: move the row's job directory into the root's trash after a
+        `y` (D7). Every refusal keeps the move away from a running job, a
+        directory shared by several jobs and the root itself; the move is one
+        `os.rename` inside the root and nothing is erased."""
+        reason = self.deletes_refused()
+        if reason is not None:
+            self.notify(reason, severity="error")
+            return
+        if row.folder is not None:
+            self.notify("D moves a job, not a folder: open it and pick the job",
+                        severity="error")
+            return
+        job = next((j for j in self.jobs if j.label == row.job), None)
+        if job is None:
+            return
+        job_dir = job.state.path
+        if (job.status in (Status.RUNNING, Status.STALLED, Status.QUIET, Status.QUEUED)
+                or runner.driver_pids(job_dir, job.state.stem)):
+            self.notify(f"{job.label} is {job.status.value}: stop it before "
+                        "moving it to the trash", severity="error")
+            return
+        if job_dir.resolve() == self.root:
+            self.notify(f"{job.label} sits in the root itself: move its files by hand",
+                        severity="error")
+            return
+        rel = str(job_dir.relative_to(self.root))
+        held = discover(job_dir, ())
+        if len(held) > 1:
+            self.notify(f"{rel} holds {len(held)} jobs: D moves only a directory "
+                        "with one job in it", severity="error")
+            return
+        files, size = trash.dir_summary(job_dir)
+        message = (f"move {rel} ({files} files, {trash.format_size(size)}) to "
+                   ".orcamon-trash/? y moves it, n or esc keeps it")
+        was_selected = self.selected_label == job.label
+
+        def _moved(confirmed: bool | None) -> None:
+            if not confirmed:
+                return
+            try:
+                target = trash.move_to_trash(self.root, job_dir)
+            except trash.TrashError as exc:
+                self.notify(str(exc), severity="error")
+                return
+            self.notify(f"moved {rel} to {target.relative_to(self.root)}")
+            self.jobs.remove(job)
+            self._rendered_rows.pop(job.label, None)
+            self._gone.discard(job.label)
+            self._cached_offsets.pop(id(job), None)
+            self._rebuild_rows()
+            if was_selected:
+                table = self.query_one("#job_table", JobTree)
+                try:
+                    key = table.coordinate_to_cell_key(
+                        table.cursor_coordinate).row_key.value
+                except CellDoesNotExist:
+                    key = None
+                # The row the cursor lands on: its job, or none when that is
+                # a folder (or the tree is now empty).
+                self.selected_label = (key if key is not None
+                                       and not key.startswith("dir:") else None)
+            self.update_detail()
+
+        self.push_screen(ConfirmPrompt(message), _moved)
 
     def refresh_all(self) -> None:
         self._scan()

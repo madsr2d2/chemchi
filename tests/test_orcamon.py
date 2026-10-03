@@ -1668,6 +1668,122 @@ def test_the_job_tree_folds():
                 os.environ["XDG_STATE_HOME"] = saved
 
 
+def test_d_moves_a_job_to_the_trash():
+    print("\nD moves a job's directory into the root's trash after a y, and refuses "
+          "what must not move (D7)")
+    import asyncio
+    import tempfile
+    import time as _time
+    from pathlib import Path
+
+    from textual.widgets import Static
+
+    from orcamon.core.status import Status
+    from orcamon.tui.app import ConfirmPrompt, MonitorApp
+
+    async def drive(root):
+        app = MonitorApp(root, liveness="mtime", graphics="text", notify_mode="off")
+        async with app.run_test(size=(180, 50)) as pilot:
+            table = app.query_one("#job_table")
+            table.focus()
+            deadline = _time.monotonic() + 5
+            while (not (app.jobs and all(j.parsed for j in app.jobs))
+                   and _time.monotonic() < deadline):
+                await pilot.pause(0.05)
+            await pilot.pause(0.3)
+
+            seen = []
+            real = app.notify
+            app.notify = lambda message, **kw: (seen.append(str(message)), real(message, **kw))[1]
+            keys = lambda: [row.key.value for row in table.ordered_rows]
+
+            await pilot.press("E")
+            await pilot.pause(0.3)
+
+            table.move_cursor(row=keys().index("water2"))
+            await pilot.pause(0.2)
+            await pilot.press("D")
+            await pilot.pause(0.2)
+            prompt = app.screen
+            text = (str(prompt.query_one(Static).content)
+                    if isinstance(prompt, ConfirmPrompt) else "")
+            await pilot.press("n")
+            await pilot.pause(0.2)
+            check("D asks first, naming the directory and the trash, and n keeps it",
+                  isinstance(prompt, ConfirmPrompt)
+                  and "move water2 (2 files," in text
+                  and "to .orcamon-trash/" in text
+                  and not isinstance(app.screen, ConfirmPrompt)
+                  and (root / "water2").exists(),
+                  f"{type(prompt).__name__} {text!r} {type(app.screen).__name__} "
+                  f"{(root / 'water2').exists()}")
+
+            await pilot.press("D")
+            await pilot.pause(0.2)
+            await pilot.press("y")
+            await pilot.pause(0.3)
+            moved = sorted((root / ".orcamon-trash").glob("*/water2"))
+            check("D then y moves the directory to the trash, drops the job and says where",
+                  not (root / "water2").exists()
+                  and len(moved) == 1 and (moved[0] / "job.inp").exists()
+                  and not any(j.label == "water2" for j in app.jobs)
+                  and "water2" not in keys()
+                  and any(str(m).startswith("moved water2 to .orcamon-trash/")
+                          for m in seen),
+                  f"{(root / 'water2').exists()} {moved} "
+                  f"{[j.label for j in app.jobs]} {keys()} {seen!r}")
+
+            table.move_cursor(row=keys().index("pair/opt"))
+            await pilot.pause(0.2)
+            await pilot.press("D")
+            await pilot.pause(0.2)
+            check("a directory holding several jobs is refused, not moved",
+                  not isinstance(app.screen, ConfirmPrompt)
+                  and "pair holds 2 jobs: D moves only a directory with one job in it" in seen,
+                  f"{type(app.screen).__name__} {seen!r}")
+
+            table.move_cursor(row=keys().index("dir:f"))
+            await pilot.pause(0.2)
+            await pilot.press("D")
+            await pilot.pause(0.2)
+            check("a folder row is refused: D moves a job, not a folder",
+                  not isinstance(app.screen, ConfirmPrompt)
+                  and "D moves a job, not a folder: open it and pick the job" in seen,
+                  f"{type(app.screen).__name__} {seen!r}")
+
+            water = next(j for j in app.jobs if j.label == "water")
+            table.move_cursor(row=keys().index("water"))
+            await pilot.pause(0.2)
+            water.status = Status.RUNNING
+            await pilot.press("D")
+            await pilot.pause(0.2)
+            check("a running job is refused: it must be stopped before the trash",
+                  not isinstance(app.screen, ConfirmPrompt)
+                  and "water is running: stop it before moving it to the trash" in seen,
+                  f"{type(app.screen).__name__} {seen!r}")
+
+            app.deletes_refused = lambda: (
+                "this TUI mirrors h:/x: delete jobs on the machine that holds them")
+            await pilot.press("D")
+            await pilot.pause(0.2)
+            check("a mirrored TUI refuses: the machine that holds the job must do it",
+                  not isinstance(app.screen, ConfirmPrompt)
+                  and "this TUI mirrors h:/x: delete jobs on the machine that holds them" in seen,
+                  f"{type(app.screen).__name__} {seen!r}")
+            del app.deletes_refused
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        _water_job(root, "water")
+        _water_job(root, "water2")
+        pair = root / "pair"
+        pair.mkdir()
+        (pair / "opt.inp").write_text(_OPT_FREQ)
+        (pair / "freq.inp").write_text(_OPT_FREQ)
+        _water_job(root, "f/x")
+        asyncio.run(drive(root))
+
+
 def test_the_header_names_orcamon_and_the_root():
     print("\nthe header reads orcamon and shows the root as its subtitle (D9)")
     import asyncio
@@ -5232,6 +5348,7 @@ if __name__ == "__main__":
     test_the_tui_cycles_real_modes()
     test_the_tui_selects_atoms_by_number()
     test_the_job_tree_folds()
+    test_d_moves_a_job_to_the_trash()
     test_the_header_names_orcamon_and_the_root()
     test_question_mark_lists_every_key()
     test_the_key_panel_is_compact_and_complete()
