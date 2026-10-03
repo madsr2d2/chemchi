@@ -1700,7 +1700,8 @@ def test_question_mark_lists_every_key():
     from textual.widgets import Footer, Static
 
     from orcamon.tui.app import (
-        ConvergencePlot, GEOMETRY_BINDINGS, JobTree, KeysPanel, MonitorApp,
+        ConvergencePlot, GEOMETRY_BINDINGS, JobTree, KEY_PANEL, KeysPanel,
+        MonitorApp,
     )
 
     async def drive(root):
@@ -1718,8 +1719,8 @@ def test_question_mark_lists_every_key():
                 ("geometry", GEOMETRY_BINDINGS),
                 ("app", MonitorApp.BINDINGS),
             )
-            descriptions = [description for _, bindings in groups
-                            for _, _, description in bindings]
+            descriptions = [text for entries in KEY_PANEL.values()
+                            for _keys, _actions, text in entries]
 
             await pilot.press("question_mark")
             await pilot.pause(0.2)
@@ -1744,6 +1745,50 @@ def test_question_mark_lists_every_key():
 
             check("the key panel replaces the footer (D10)",
                   len(app.query(Footer)) == 0, f"{len(app.query(Footer))}")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        _water_job(root, "water")
+        asyncio.run(drive(root))
+
+
+def test_the_key_panel_is_compact_and_complete():
+    print("\nthe ? panel names every action the four widgets bind and stays compact (D6)")
+    import asyncio
+    import tempfile
+    import time as _time
+    from pathlib import Path
+
+    from textual.containers import Horizontal
+
+    from orcamon.tui.app import (
+        ConvergencePlot, GEOMETRY_BINDINGS, JobTree, KEY_PANEL, KeysPanel,
+        MonitorApp,
+    )
+
+    async def drive(root):
+        app = MonitorApp(root, liveness="mtime", graphics="text", notify_mode="off")
+        async with app.run_test(size=(180, 50)) as pilot:
+            await pilot.pause(0.2)
+            await pilot.press("question_mark")
+            deadline = _time.monotonic() + 2
+            while not isinstance(app.screen, KeysPanel) and _time.monotonic() < deadline:
+                await pilot.pause(0.05)
+            panel = app.screen
+            listed = {action for entries in KEY_PANEL.values()
+                      for _keys, actions, _text in entries for action in actions}
+            bound = {action for _, action, _ in (
+                list(JobTree.BINDINGS) + list(ConvergencePlot.BINDINGS)
+                + list(GEOMETRY_BINDINGS) + list(MonitorApp.BINDINGS))}
+            check("the ? panel names every action the four widgets bind (D6)",
+                  listed == bound, f"{sorted(listed ^ bound)}")
+            box = panel.query_one(Horizontal)
+            deadline = _time.monotonic() + 2
+            while box.region.width == 0 and _time.monotonic() < deadline:
+                await pilot.pause(0.05)
+            check("the ? panel is at most 100 cells wide and 26 rows tall (D6)",
+                  box.region.width <= 100 and box.region.height <= 26,
+                  f"{box.region.width}x{box.region.height}")
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
@@ -5189,6 +5234,7 @@ if __name__ == "__main__":
     test_the_job_tree_folds()
     test_the_header_names_orcamon_and_the_root()
     test_question_mark_lists_every_key()
+    test_the_key_panel_is_compact_and_complete()
     test_t_shows_the_output_tail()
     test_a_fold_keeps_the_last_job_selected()
     test_the_tui_previews_an_edit()

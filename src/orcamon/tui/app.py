@@ -11,7 +11,7 @@ from pathlib import Path
 from rich.text import Text
 from textual import work
 from textual.app import App, ComposeResult
-from textual.containers import Horizontal, Vertical, VerticalScroll
+from textual.containers import Horizontal, Vertical
 from textual.css.query import NoMatches
 from textual.events import Click, Key
 from textual.screen import ModalScreen
@@ -1778,64 +1778,97 @@ class JobTree(DataTable):
         self.app.close_all_folders()
 
 
-# How `?` writes a key (D10): what the person types, with the arrows drawn
-# rather than spelled out; anything else is its key name.
-KEY_LABELS = {
-    "plus": "+",
-    "minus": "-",
-    "escape": "esc",
-    "question_mark": "?",
-    "left": "←",
-    "right": "→",
-    "up": "↑",
-    "down": "↓",
-    "ctrl+left": "ctrl+←",
-    "ctrl+right": "ctrl+→",
-    "ctrl+up": "ctrl+↑",
-    "ctrl+down": "ctrl+↓",
+# What `?` shows (D6): one entry per action group, as (the keys as the person
+# types them, the actions they fire, what they do). A test holds the actions
+# equal to the widgets' own BINDINGS, so the panel cannot drift from them.
+KEY_PANEL = {
+    "jobs": (
+        ("j k", ("cursor_down", "cursor_up"), "move"),
+        ("h l", ("close_or_leave", "open_or_enter"), "close / open"),
+        ("⏎ ␣", ("toggle_folder",), "fold"),
+        ("E W", ("open_all", "close_all"), "open / close all"),
+    ),
+    "geometry": (
+        ("←→↑↓", ("rotate_left", "rotate_right", "rotate_up", "rotate_down"), "rotate / tilt"),
+        ("[ ]", ("zoom_out", "zoom_in"), "zoom"),
+        ("^←→↑↓", ("pan_left", "pan_right", "pan_up", "pan_down"), "pan"),
+        ("0", ("reset_view",), "reset view"),
+        ("p", ("next_axis",), "principal axes"),
+        ("o", ("toggle_rock",), "rock"),
+        ("v", ("next_representation",), "CPK · vdW · wire"),
+        ("l", ("toggle_labels",), "labels"),
+        ("h", ("toggle_hydrogens",), "hydrogens"),
+        ("f", ("toggle_fog",), "fog"),
+        ("x", ("toggle_see_through",), "see-through"),
+        ("i I", ("cycle_modes", "cycle_real_modes"), "modes / real modes"),
+        ("s", ("select_atoms",), "pick atoms"),
+        ("e", ("edit_value",), "set value"),
+        ("+ -", ("nudge_up", "nudge_down"), "nudge value"),
+        ("w", ("write_draft",), "write draft"),
+        ("esc", ("back_out",), "back out"),
+    ),
+    "chart": (
+        ("← →", ("select_prev", "select_next"), "prev / next"),
+        ("end", ("select_latest",), "newest"),
+        ("a", ("toggle_all_cycles",), "all cycles"),
+    ),
+    "app": (
+        ("?", ("show_keys",), "keys"),
+        ("t", ("show_tail",), "output tail"),
+        ("r", ("refresh_now",), "refresh"),
+        ("m", ("toggle_maximize",), "maximize"),
+        ("b", ("agent_back",), "back"),
+        ("q", ("quit",), "quit"),
+    ),
 }
 
-
-def binding_line(key: str, description: str) -> str:
-    """One `KeysPanel` row: the key as a person types it, padded to 12
-    columns, then what it does."""
-    return f"{KEY_LABELS.get(key, key):<12}{description}"
+# The panel's three columns, each a group or two names from `KEY_PANEL` (D6).
+KEY_PANEL_COLUMNS = (("jobs",), ("geometry",), ("chart", "app"))
 
 
 class KeysPanel(OverlayScreen):
-    """`?`: every key, grouped by the widget it acts on (D10).
+    """`?`: every key in three compact columns, grouped by the widget it acts
+    on (D6).
 
-    The four lists are the widgets' own BINDINGS, so the panel cannot drift
-    from them. It replaces the footer, which showed only the focused widget's
-    slice, cut to the terminal width."""
+    The entries are `KEY_PANEL`, whose actions a test holds equal to the four
+    widgets' own BINDINGS. It replaces the footer, which showed only the
+    focused widget's slice, cut to the terminal width."""
 
     DEFAULT_CSS = """
     KeysPanel {
         align: center middle;
     }
-    KeysPanel > VerticalScroll {
-        width: 80%;
+    KeysPanel > Horizontal {
+        width: auto;
         height: auto;
-        max-height: 90%;
         border: round $accent;
-        padding: 1 2;
+        padding: 0 1;
+    }
+    KeysPanel > Horizontal > Vertical {
+        width: auto;
+        height: auto;
+        padding: 0 1;
+    }
+    KeysPanel > Horizontal > Vertical > Static {
+        width: auto;
+    }
+    KeysPanel .key-title {
+        color: $accent;
+        text-style: bold;
     }
     """
 
     def compose(self) -> ComposeResult:
-        # Built here, not as a class attribute, because MonitorApp is defined
-        # below this screen.
-        groups = (
-            ("jobs", JobTree.BINDINGS),
-            ("chart", ConvergencePlot.BINDINGS),
-            ("geometry", GEOMETRY_BINDINGS),
-            ("app", MonitorApp.BINDINGS),
-        )
-        with VerticalScroll():
-            for title, bindings in groups:
-                yield Static(title, markup=False)
-                for key, _action, description in bindings:
-                    yield Static(binding_line(key, description), markup=False)
+        with Horizontal() as box:
+            box.border_title = "keys"
+            box.border_subtitle = "esc close"
+            for column in KEY_PANEL_COLUMNS:
+                with Vertical():
+                    for group in column:
+                        yield Static(group, classes="key-title")
+                        for keys, _actions, text in KEY_PANEL[group]:
+                            # The keys bold and padded, so the texts line up.
+                            yield Static(Text.assemble((f"{keys:<6}", "bold"), text))
 
     def key_escape(self, event: Key) -> None:
         # Stop the key, or it bubbles on to `MonitorApp`'s bindings (`?`
