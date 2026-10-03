@@ -12,7 +12,7 @@ Plan: `docs/plans/PLAN_ORCAMON_TUI_POLISH.md`. Branch `master` from `master` (`e
 | PX6 summary rows | DONE | 1257b96 | 1 | monitor 309 pass/0 fail, orcamon 405 pass/0 fail; `summary_lines`/`render_summary_plain`/`render_summary_markup` added, TUI `#summary` uses it; two hand-derived line sets byte-for-byte; reviewer's first attempt failed to launch (retried once), second PASS |
 | PX7 two panels and t | DONE | ccfb176 | 1 | monitor 309 pass/0 fail, orcamon 408 pass/0 fail; `#convergence`/`#tail` removed, `#chart` 1fr, `#summary` max-height 20; `TailPanel` behind `t`; reviewer re-ran both suites |
 | PX8 compact key panel | DONE | f1e3cfa | 1 | monitor 309 pass/0 fail, orcamon 410 pass/0 fail; three-column `KEY_PANEL`, box measured 73×20 (bound 100×26); action-set completeness check; reviewer re-ran both suites and accepted `KEY_PANEL_COLUMNS` + inner padding |
-| PX9 core trash | TODO | | | |
+| PX9 core trash | DONE | e6d1cc1 | 1 | monitor 313 pass/0 fail, orcamon 410 pass/0 fail; `core/trash.py` (rename-only, no erase calls) + 4-check test; discovery already skips hidden dirs; reviewer re-ran and grepped |
 | PX10 D moves a job to the trash | TODO | | | |
 | PX11 README and skill | TODO | | | |
 | PX12 the person tries it | TODO | | | |
@@ -32,6 +32,7 @@ Statuses: TODO | DONE | BLOCKED
 | after PX6 | 309 pass, 0 failure(s) | 405 pass, 0 failure(s) |
 | after PX7 | 309 pass, 0 failure(s) | 408 pass, 0 failure(s) |
 | after PX8 | 309 pass, 0 failure(s) | 410 pass, 0 failure(s) |
+| after PX9 | 313 pass, 0 failure(s) | 410 pass, 0 failure(s) |
 
 ## Gates
 
@@ -53,6 +54,7 @@ Statuses: TODO | DONE | BLOCKED
 - 2026-10-03T10:49Z PX6 DONE (1257b96): `summary_lines` + `render_summary_plain`/`render_summary_markup` in `core/report.py`; TUI `#summary` shows the labelled rows (D2); `test_the_summary_rows` (3 checks) reproduces both hand-derived line sets. Reviewer PASS (round 1; first launch attempt failed, retried once).
 - 2026-10-03T10:55Z PX7 DONE (ccfb176): `#convergence` and `#tail` removed, `#chart` is `1fr`, `#summary` max-height 20; `TailPanel` behind `t` (90%×80%, 1 s follow) and `("t", "show_tail", "Output tail")`; `test_t_shows_the_output_tail` (3 checks). Reviewer PASS (round 1).
 - 2026-10-03T11:01Z PX8 DONE (f1e3cfa): compact three-column `KEY_PANEL` (`KEY_PANEL_COLUMNS`), box 73×20; named `test_question_mark_lists_every_key` change and new completeness/size test. Reviewer PASS (round 1).
+- 2026-10-03T11:06Z PX9 DONE (e6d1cc1): new `core/trash.py` (`TRASH_DIR`, `TrashError`, `trash_target`, `move_to_trash` by one `os.rename`, `dir_summary`, `format_size`); `test_a_job_moves_into_the_trash` (4 checks). Reviewer PASS (round 1).
 
 ## Backlog
 
@@ -63,3 +65,5 @@ Statuses: TODO | DONE | BLOCKED
 - `tests/test_orcamon.py:576` only checks that "licorice" appears in stderr, which argparse's invalid-choice message satisfies; the assertion could be stronger. (reviewer PX4)
 - `core/report.py`'s new 169 lines duplicate `report_lines` for crash-line and scan-max rendering; a shared helper could remove that later. (reviewer PX6)
 - `TailPanel._follow` skips the first fill if the job lock is momentarily held, so the panel can show empty for up to 1 s; harmless, matches the documented design. (reviewer PX7)
+- `core/trash.py`'s `dir_summary` has no direct assertion in PX9's 4 checks; PX10's confirmation message is expected to exercise it. (reviewer PX9)
+- Every PX commit ends with a `Co-Authored-By: DeepSeek V4.1 Flash` trailer after the `Task: PX<id>` line, so the task line is not the literal last line; cosmetic. (reviewer PX3, PX9)
