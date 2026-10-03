@@ -2911,6 +2911,69 @@ def test_a_draft_is_a_new_job_beside_the_old():
               f"{sorted(os.listdir(root / 'f'))}")
 
 
+def test_a_draft_takes_new_keywords():
+    print("\na draft's keywords replace the source's, with a warning for a block they drop (D7)")
+    import tempfile
+
+    from orcamon.core.draft import DraftError, keyword_line, write_draft
+
+    F = [("C", 0.0, 0.0, 0.0), ("C", 1.5, 0.0, 0.0), ("H", -0.5, 1.0, 0.0),
+         ("O", 2.0, 1.0, 0.0), ("H", 2.0, 1.0, 1.0)]
+    body = "".join(f"{el} {x} {y} {z}\n" for el, x, y, z in F)
+
+    def message(call):
+        try:
+            call()
+        except DraftError as error:
+            return str(error)
+        return None
+
+    check("keyword_line joins every ! line, cuts a # comment and adds the ! back",
+          keyword_line("! B97-3c Opt\n! TightSCF # strict\n%maxcore 100\n")
+          == "! B97-3c Opt TightSCF")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        (root / "f").mkdir()
+        (root / "f" / "job.inp").write_text("! B97-3c Opt\n* xyz 0 1\n" + body + "*\n")
+        job = Job(root / "f", "job", root)
+        job.refresh(Liveness(None, "mtime"))
+
+        written = write_draft(job, F, root / "k1", "n", keywords="! B97-3c OptTS Freq")
+        check("the new keywords line takes the source's ! line's place, no warning",
+              written.input.read_text()
+              == "# orcamon draft: n\n! B97-3c OptTS Freq\n* xyzfile 0 1 job.xyz\n"
+              and written.warnings == [],
+              f"{written.input.read_text()!r} {written.warnings}")
+
+        written = write_draft(job, F, root / "k2", "n", keywords="B97-3c SP")
+        check("a keywords line without a leading ! gets one",
+              written.input.read_text().splitlines()[1] == "! B97-3c SP",
+              repr(written.input.read_text()))
+
+        (root / "n").mkdir()
+        (root / "n" / "job.inp").write_text(
+            "! XTB NEB-TS\n%neb\n  NEB_End_XYZFile \"end.xyz\"\nend\n* xyz 0 1\n"
+            + body + "*\n")
+        (root / "n" / "end.xyz").write_text("5\nend\n" + body)
+        job_n = Job(root / "n", "job", root)
+        job_n.refresh(Liveness(None, "mtime"))
+        named = ["the input names end.xyz, which is beside the source input and not in the draft"]
+        with_new = write_draft(job_n, F, root / "k3", "n", keywords="! XTB Opt")
+        without = write_draft(job_n, F, root / "k4", "n")
+        check("a %neb block whose keywords no longer run NEB is warned about",
+              with_new.warnings == named + ["the input keeps a %neb block, "
+                                            "but its keywords run no NEB"]
+              and without.warnings == named,
+              f"{with_new.warnings} {without.warnings}")
+
+        check("empty keywords are refused before the directory is made",
+              message(lambda: write_draft(job, F, root / "k5", "n", keywords="  "))
+              == "the keywords line is empty"
+              and not (root / "k5").exists(),
+              f"{root / 'k5'}")
+
+
 def test_the_input_names_every_atom_it_uses():
     print("\nthe atom numbers an input uses are read from every syntax")
     from orcamon.core.orca_input import atom_references, qm_atoms
@@ -3024,6 +3087,7 @@ if __name__ == "__main__":
     test_an_angle_edit_reports_near_misses()
     test_an_edit_reuses_the_bonds_it_starts_from()
     test_a_draft_is_a_new_job_beside_the_old()
+    test_a_draft_takes_new_keywords()
     test_the_input_names_every_atom_it_uses()
     test_the_first_geometry_is_kept()
     print(f"\n{len(FAILURES)} failure(s)"

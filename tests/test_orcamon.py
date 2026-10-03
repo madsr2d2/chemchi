@@ -2387,6 +2387,10 @@ def test_the_tui_writes_a_draft_job():
 
             await pilot.press("enter")
             await pilot.pause(0.2)
+            # D7: the second prompt wants the keywords, pre-filled from the
+            # source; enter accepts them.
+            await pilot.press("enter")
+            await pilot.pause(0.2)
             text = (root / "water_edit1" / "job.inp").read_text()
             atoms = read_xyz(root / "water_edit1" / "job.xyz")
             check("enter writes the draft input and geometry under the source header",
@@ -2460,6 +2464,86 @@ def test_the_tui_writes_a_draft_job():
             root.mkdir()
             _water_job(root, "water")
             asyncio.run(drive(root, tmp))
+        finally:
+            if saved is None:
+                os.environ.pop("XDG_STATE_HOME", None)
+            else:
+                os.environ["XDG_STATE_HOME"] = saved
+
+
+def test_w_asks_for_the_keywords():
+    print("\nw asks for the draft's keywords, pre-filled from the source (D7)")
+    import asyncio
+    import tempfile
+    import time as _time
+    from pathlib import Path
+
+    from orcamon.tui.app import MonitorApp, ValuePrompt
+
+    async def drive(root):
+        app = MonitorApp(root, liveness="mtime", graphics="text", notify_mode="off")
+        async with app.run_test(size=(180, 50)) as pilot:
+            geometry = app.query_one("#geometry")
+            deadline = _time.monotonic() + 5
+            while not (app.jobs and all(j.parsed for j in app.jobs)
+                       and geometry._job is not None
+                       and geometry._job.label == "water") and _time.monotonic() < deadline:
+                await pilot.pause(0.05)
+
+            geometry.focus()
+            await pilot.press("s")
+            for _ in range(5):
+                await pilot.press("backspace")
+            await pilot.press(*"1 0 2")
+            await pilot.press("enter")
+            await pilot.pause(0.2)
+            await pilot.press("e")
+            for _ in range(5):
+                await pilot.press("backspace")
+            await pilot.press(*"110")
+            await pilot.press("enter")
+            await pilot.pause(0.2)
+
+            await pilot.press("w")
+            await pilot.pause(0.2)
+            await pilot.press("enter")
+            await pilot.pause(0.2)
+            prompt = app.screen
+            field = prompt.query_one("#value") if isinstance(prompt, ValuePrompt) else None
+            await pilot.press("escape")
+            await pilot.pause(0.2)
+            check("after the directory, w asks for the keywords from the source; "
+                  "escape writes nothing and keeps the preview",
+                  isinstance(prompt, ValuePrompt)
+                  and getattr(field, "value", None) == "! B97-3c Opt Freq PAL4"
+                  and not isinstance(app.screen, ValuePrompt)
+                  and not (root / "water_edit1").exists()
+                  and geometry.draft is not None,
+                  f"{prompt!r} {getattr(field, 'value', None)!r} {app.screen!r} "
+                  f"{(root / 'water_edit1').exists()} {geometry.draft}")
+
+            await pilot.press("w")
+            await pilot.pause(0.2)
+            await pilot.press("enter")
+            await pilot.pause(0.2)
+            app.screen.query_one("#value").value = "! B97-3c OptTS Freq"
+            await pilot.press("enter")
+            await pilot.pause(0.2)
+            text = (root / "water_edit1" / "job.inp").read_text()
+            check("the keywords line replaces the source's ! lines in the written input",
+                  text == ("# orcamon draft: water · cycle 2 · set angle 1-0-2 to "
+                           "110.0° (was 104.5°)\n! B97-3c OptTS Freq\n"
+                           "%maxcore 2000\n* xyzfile 0 1 job.xyz\n"),
+                  repr(text))
+
+    saved = os.environ.get("XDG_STATE_HOME")
+    with tempfile.TemporaryDirectory() as tmp:
+        os.environ["XDG_STATE_HOME"] = tmp
+        try:
+            root = Path(tmp) / "tree"
+            root.mkdir()
+            _water_job(root, "water")
+            asyncio.run(drive(root))
         finally:
             if saved is None:
                 os.environ.pop("XDG_STATE_HOME", None)
@@ -5384,6 +5468,7 @@ if __name__ == "__main__":
     test_a_typed_value_lands_on_the_geometry_shown()
     test_a_nudge_computes_the_bonds_once()
     test_the_tui_writes_a_draft_job()
+    test_w_asks_for_the_keywords()
     test_the_tui_tells_the_agent_what_it_shows()
     test_view_names_the_geometry_its_numbers_belong_to()
     test_view_hands_over_an_edit()

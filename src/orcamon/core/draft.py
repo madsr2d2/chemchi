@@ -8,6 +8,10 @@ anything else is refused before a directory exists. A quoted file beside the
 source input (a `%moinp` guess, a Hessian) is not copied, only reported as a
 warning: a draft never guesses at what else a job needs.
 
+A draft does not have to inherit its source's run type (D7): `keywords`
+replaces every `!` line with the one given, and a `%neb`/`%irc` block the new
+keywords no longer run is warned about rather than copied silently.
+
 Nothing existing is ever written into: the draft directory must not exist and
 its parent must, and the source job's files are read, never written.
 """
@@ -25,6 +29,10 @@ from .orca_input import _COORDS_RE
 # The names an input quote: `%moinp "guess.gbw"`, a Hessian, an XTB parameter
 # file. Only the ones beside the source input are worth reporting (D4).
 _QUOTED_RE = re.compile(r'"([^"\n]+)"')
+
+# A block a draft can leave behind while its keywords no longer run it (D7).
+_NEB_RE = re.compile(r"^\s*%neb\b", re.IGNORECASE | re.MULTILINE)
+_IRC_RE = re.compile(r"^\s*%irc\b", re.IGNORECASE | re.MULTILINE)
 
 
 class DraftError(ValueError):
@@ -47,6 +55,43 @@ def xyz_text(atoms, comment: str) -> str:
     return "\n".join(lines) + "\n"
 
 
+def keyword_line(text: str) -> str:
+    """The source input's `!` lines as the one keywords line a draft gets
+    (D7): each line's text after `!`, a `#` comment cut, the tokens joined by
+    one space. Empty when the input has no `!` line."""
+    tokens = []
+    for line in text.splitlines():
+        stripped = line.strip()
+        if stripped.startswith("!"):
+            tokens += stripped[1:].split("#", 1)[0].split()
+    return "! " + " ".join(tokens) if tokens else ""
+
+
+def _with_keywords(text: str, keywords: str) -> str:
+    """`text` with every `!` line replaced by one `keywords` line (D7),
+    which takes the first `!` line's place; a source without one gets it
+    first."""
+    new_line = keywords if keywords.startswith("!") else f"! {keywords}"
+    lines = []
+    placed = False
+    for line in text.splitlines(keepends=True):
+        if line.strip().startswith("!"):
+            if not placed:
+                lines.append(new_line + "\n")
+                placed = True
+            continue
+        lines.append(line)
+    if not placed:
+        lines.insert(0, new_line + "\n")
+    return "".join(lines)
+
+
+def _asks_for(line: str, keyword: str) -> bool:
+    """Whether a keywords line asks for `keyword` (D7): any token of it,
+    ignoring the `!` itself, starts with the keyword."""
+    return any(part.lstrip("!").upper().startswith(keyword) for part in line.split())
+
+
 def _closing_star_end(text: str, end: int) -> int:
     """Just past the line whose `.strip()` is `*`, searching from `end`;
     `DraftError` at the end of the text when there is none."""
@@ -59,13 +104,21 @@ def _closing_star_end(text: str, end: int) -> int:
     raise DraftError("the input's `* xyz` block has no closing `*` line")
 
 
-def write_draft(job: Job, atoms: list, directory, note: str) -> Draft:
+def write_draft(job: Job, atoms: list, directory, note: str,
+                keywords: str | None = None) -> Draft:
     """Make the draft job `directory` from `job` with the geometry `atoms`.
 
     Every refusal comes before anything is created; the directory is made
     only after the input has been read, the geometry span found and the
-    system's size checked (D4)."""
+    system's size checked (D4). `keywords` (D7) replaces every `!` line of
+    the source with the one line, prefixed `! ` when it does not start with
+    one, so the copy does not inherit a run type the person did not ask for;
+    None keeps the source's own `!` lines."""
     directory = Path(directory)
+    if keywords is not None:
+        keywords = keywords.strip()
+        if not keywords:
+            raise DraftError("the keywords line is empty")
     if directory.exists():
         raise DraftError(f"{directory} exists: a draft never goes into an existing directory")
     if not directory.parent.is_dir():
@@ -76,7 +129,8 @@ def write_draft(job: Job, atoms: list, directory, note: str) -> Draft:
     except OSError:
         raise DraftError(f"no readable input: {job.inp_path}") from None
 
-    m = _COORDS_RE.search(text)
+    written_text = text if keywords is None else _with_keywords(text, keywords)
+    m = _COORDS_RE.search(written_text)
     if m is None:
         if job.input is not None and job.input.coords_kind == "%coords":
             raise DraftError("the input's geometry is `%coords`: a draft replaces only "
@@ -94,12 +148,12 @@ def write_draft(job: Job, atoms: list, directory, note: str) -> Draft:
 
     # The whole `*` line (not only the matched part), and for `* xyz` together
     # with the atom block up to and including its closing `*` line.
-    star = text.index("*", m.start())
-    start = text.rfind("\n", 0, star) + 1
-    line_end = text.find("\n", star)
-    end = len(text) if line_end < 0 else line_end + 1
+    star = written_text.index("*", m.start())
+    start = written_text.rfind("\n", 0, star) + 1
+    line_end = written_text.find("\n", star)
+    end = len(written_text) if line_end < 0 else line_end + 1
     if kind == "xyz":
-        end = _closing_star_end(text, end)
+        end = _closing_star_end(written_text, end)
 
     warnings = []
     named: set[str] = set()
@@ -113,9 +167,16 @@ def write_draft(job: Job, atoms: list, directory, note: str) -> Draft:
         warnings.append(f"the input names {name}, which is beside the source input "
                         "and not in the draft")
 
+    # D7: a block the written `!` line no longer runs is kept, but said aloud.
+    written_keywords = keywords if keywords is not None else keyword_line(text)
+    if _NEB_RE.search(text) and not _asks_for(written_keywords, "NEB"):
+        warnings.append("the input keeps a %neb block, but its keywords run no NEB")
+    if _IRC_RE.search(text) and not _asks_for(written_keywords, "IRC"):
+        warnings.append("the input keeps a %irc block, but its keywords run no IRC")
+
     stem = job.inp_path.stem
-    content = (f"# orcamon draft: {note}\n" + text[:start]
-               + f"* xyzfile {m.group(2)} {m.group(3)} {stem}.xyz\n" + text[end:])
+    content = (f"# orcamon draft: {note}\n" + written_text[:start]
+               + f"* xyzfile {m.group(2)} {m.group(3)} {stem}.xyz\n" + written_text[end:])
     directory.mkdir()
     geometry = directory / f"{stem}.xyz"
     geometry.write_text(xyz_text(atoms, note))
