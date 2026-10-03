@@ -30,8 +30,9 @@ from orcamon import validate  # noqa: E402
 from orcamon.core.orca_input import describe_spin, parse_input  # noqa: E402
 from orcamon.core.parser import IrcRow, JobState, NebRow  # noqa: E402
 from orcamon.core.report import (  # noqa: E402
-    REPORT_SCHEMA, STEP_ROWS, build_report, geometry_shown, render_markup, render_plain,
-    render_steps_markup, render_steps_plain, steps_rows,
+    REPORT_SCHEMA, STEP_ROWS, JobReport, build_report, geometry_shown, render_markup,
+    render_plain, render_steps_markup, render_steps_plain, render_summary_markup,
+    render_summary_plain, status_style, steps_rows,
 )
 from orcamon.core.job import Job  # noqa: E402
 from orcamon.core.liveness import Liveness  # noqa: E402
@@ -2127,6 +2128,89 @@ def test_plain_and_markup_say_the_same_thing():
           any("*" in line for line in steps_plain[2:]))
 
 
+def test_the_summary_rows():
+    print("\nthe summary rows label what the job is, one fact per line")
+    from rich.text import Text
+
+    # Built by hand, every field given (D2): the plain lines below are the
+    # plan's hand-derived ones, so a change in `summary_lines` that reshuffles
+    # or drops a row has to be meant.
+    finished = JobReport(
+        schema=REPORT_SCHEMA, label="computational/x/ts/optts_bridge",
+        path="/roots/x/ts/optts_bridge/optts_bridge.out", stem="optts_bridge",
+        run_types=["OptTS", "Freq", "TightOpt"],
+        method="QM/XTB B97-3c ddCOSMO(Water) TightSCF", basis="def2-mTZVP",
+        charge=0, mult=1, layers={"total": {"charge": 0, "mult": 1}}, multilayer=True,
+        n_atoms=137, n_qm_atoms=21, nprocs=None, maxcore_mb=None,
+        status="finished", liveness_source=None, sched_id=None,
+        cycle=88, max_cycles=400, scan_step=None, scan_total=None, scan_coordinate=None,
+        wall_time_s=4598, last_output_age_s=670000, opt_converged=True,
+        opt_maxiter_reached=False, criteria=None, negative_eigenvalues=None,
+        imaginary_freqs=[-490.3, -9.8], freq_cycle=None, energy_eh=-1011.288478,
+        energy_label="QM/QM2", delta_kj_mol=None, scan_max_kj_mol=None, scan_max_at=None,
+        qm2_errors=0, crash_lines=[],
+        attention=[{"code": "ts_imaginary",
+                    "message": "2 imaginary frequencies (a TS wants 1)"}],
+        _input_read=True, _liveness_note=None, _converged_reason="gradient overachieved",
+        _path_summary=None, _path_progress=None,
+    )
+    running = JobReport(
+        schema=REPORT_SCHEMA, label="a/b/c", path="/roots/a/b/c/job.out", stem="job",
+        run_types=["Opt"], method="B97-3c", basis=None, charge=0, mult=1,
+        layers={}, multilayer=False, n_atoms=3, n_qm_atoms=None,
+        nprocs=None, maxcore_mb=None, status="running", liveness_source=None, sched_id=None,
+        cycle=6, max_cycles=200, scan_step=None, scan_total=None, scan_coordinate=None,
+        wall_time_s=723, last_output_age_s=4, opt_converged=False,
+        opt_maxiter_reached=False, criteria=None, negative_eigenvalues=None,
+        imaginary_freqs=None, freq_cycle=None, energy_eh=-76.1, energy_label=None,
+        delta_kj_mol=None, scan_max_kj_mol=None, scan_max_at=None, qm2_errors=0,
+        crash_lines=[], attention=[],
+        _input_read=True, _liveness_note=None, _converged_reason=None,
+        _path_summary=None, _path_progress=None,
+    )
+
+    finished_plain = [
+        "computational/x/ts/optts_bridge",
+        "status   finished · 1:16:38",
+        "run      OptTS + Freq · TightOpt",
+        "level    QM/XTB · B97-3c / def2-mTZVP",
+        "solvent  ddCOSMO(Water)",
+        "system   137 atoms · charge 0 · singlet",
+        "QM       21 atoms · charge 0 · singlet",
+        "result   converged at cycle 88/400 (relaxed rule)",
+        "imag     2 imaginary: -490.3, -9.8 cm⁻¹",
+        "energy   -1011.288478 Eh (QM/QM2)",
+        "! 2 imaginary frequencies (a TS wants 1)",
+    ]
+    running_plain = [
+        "a/b/c",
+        "status   running · 0:12:03 · output <1 min ago",
+        "run      Opt",
+        "level    B97-3c",
+        "system   3 atoms · charge 0 · singlet",
+        "progress cycle 6/200",
+        "energy   -76.100000 Eh",
+    ]
+    check("a finished multilayer job renders its 11 rows exactly",
+          render_summary_plain(finished).split("\n") == finished_plain,
+          render_summary_plain(finished))
+    check("a running job renders its 7 rows exactly",
+          render_summary_plain(running).split("\n") == running_plain,
+          render_summary_plain(running))
+
+    both = [(finished, finished_plain), (running, running_plain)]
+    stripped, status_styles = [], []
+    for report, _ in both:
+        markup = render_summary_markup(report).split("\n")
+        stripped.append([Text.from_markup(line).plain for line in markup])
+        status_styles.append([str(span.style) for span in Text.from_markup(markup[1]).spans])
+    check("and the markup strips back to the plain rows, with the status styled",
+          stripped == [plain for _, plain in both]
+          and all(status_style(report) in styles
+                  for (report, _), styles in zip(both, status_styles)),
+          f"{stripped} / {status_styles}")
+
+
 def test_report_keys_are_stable():
     print("\nthe report's JSON keys are a contract")
     keys = set(build_report(_report_job(JobState(path=Path("/nonexistent")), None,
@@ -2883,6 +2967,7 @@ if __name__ == "__main__":
     test_attention_flags()
     test_orca_says_why_it_converged()
     test_plain_and_markup_say_the_same_thing()
+    test_the_summary_rows()
     test_report_keys_are_stable()
     test_a_job_that_prints_no_geometry_shows_the_one_it_wrote()
     test_the_summary_counts_the_whole_system()

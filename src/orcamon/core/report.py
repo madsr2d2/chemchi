@@ -374,6 +374,175 @@ def render_markup(report: JobReport) -> str:
     return _markup(report_lines(report))
 
 
+# --- the summary pane (D2) --------------------------------------------------
+#
+# The TUI's summary, not `orcamon show`: one labelled row per fact, so what
+# the job IS -- run, level, solvent, system -- reads at a glance. The dense
+# identity block, the criteria and the Hessian line stay in `report_lines`:
+# the chart, the tree's neg eig column and the input already carry them.
+
+_RUN_STRICTNESS = frozenset({"looseopt", "normalopt", "tightopt", "verytightopt"})
+_SOLVENT_RE = re.compile(r"(cpcm|cpcmc|smd|ddcosmo|cosmo|alpb|gbsa)(\(.*\))?", re.IGNORECASE)
+_DROPPED_LEVEL_RE = re.compile(r"(\w*scf|(def|final)?grid\d+|nofinalgrid)", re.IGNORECASE)
+# An ended job's output age is not news; a live job's is how the person
+# tells a running job from a quiet one.
+_ENDED_STATUSES = (Status.FINISHED, Status.FAILED, Status.STOPPED, Status.NOT_RUN)
+_LIVE_STATUSES = (Status.RUNNING, Status.STALLED, Status.QUIET, Status.QUEUED)
+
+
+def _run_text(run_types: list[str]) -> str:
+    """The run types, strictness last: `OptTS + Freq · TightOpt`."""
+    strict = [r for r in run_types if r.lower() in _RUN_STRICTNESS]
+    rest = [r for r in run_types if r.lower() not in _RUN_STRICTNESS]
+    text = " + ".join(rest) or "SP"
+    return f"{text} · {' '.join(strict)}" if strict else text
+
+
+def _level_parts(method: str) -> tuple[list[str], list[str], list[str]]:
+    """`method`'s tokens, split into the multilayer methods, the solvent
+    models and the rest -- in input order; SCF and grid keywords are dropped."""
+    multilayer: list[str] = []
+    solvent: list[str] = []
+    rest: list[str] = []
+    for token in method.split():
+        low = token.lower()
+        if low.startswith("qm/") or low.startswith("oniom"):
+            multilayer.append(token)
+        elif _SOLVENT_RE.fullmatch(token):
+            solvent.append(token)
+        elif _DROPPED_LEVEL_RE.fullmatch(token):
+            continue
+        else:
+            rest.append(token)
+    return multilayer, solvent, rest
+
+
+def summary_lines(report: JobReport) -> list[Line]:
+    """The summary pane's labelled rows (D2), one fact per line.
+
+    TUI-only: `orcamon show` keeps `report_lines`, whose identity block and
+    criteria lists are for a reader with the whole screen. Here the run, the
+    level, the solvent and the system each get a row of their own; criteria,
+    the Hessian line, liveness and resources are left out."""
+    def row(label: str, segs: list[Segment]) -> Line:
+        return (label.strip(), [(f"{label:<9}", None), *segs])
+
+    lines: list[Line] = [("label", [(report.label, "b")])]
+    status = Status(report.status)
+
+    segs: list[Segment] = [(report.status, status_style(report)),
+                           (f" · {format_wall_time(report.wall_time_s)}", None)]
+    if status not in _ENDED_STATUSES and report.last_output_age_s is not None:
+        segs.append((f" · output {format_age(report.last_output_age_s)} ago", None))
+    lines.append(row("status", segs))
+
+    if not report._input_read:
+        lines.append(row("run", [(f"no {report.stem}.inp read", "dim")]))
+    else:
+        lines.append(row("run", [(_run_text(report.run_types), None)]))
+
+        multilayer, solvent, rest = _level_parts(report.method)
+        parts = [*multilayer]
+        if rest:
+            parts.append(" ".join(rest))
+        level = " · ".join(parts)
+        if report.basis and report.basis.lower() not in {t.lower() for t in rest}:
+            # A basis the method already names is not repeated.
+            level = f"{level} / {report.basis}" if level else report.basis
+        if level:
+            lines.append(row("level", [(level, None)]))
+        if solvent:
+            lines.append(row("solvent", [(" ".join(solvent), None)]))
+
+        atoms = f"{report.n_atoms} atoms · " if report.n_atoms else ""
+        if report.multilayer:
+            total = report.layers.get("total")
+            if total:
+                lines.append(row("system", [(atoms, None),
+                                            (describe_spin(total["charge"], total["mult"]), None)]))
+            else:
+                lines.append(row("system", [(atoms, None), ("total charge/mult not set", "dim")]))
+        else:
+            lines.append(row("system", [(atoms, None),
+                                        (describe_spin(report.charge, report.mult), None)]))
+
+        if report.multilayer:
+            qm = f"{report.n_qm_atoms} atoms · " if report.n_qm_atoms else ""
+            lines.append(row("QM", [(qm, None), (describe_spin(report.charge, report.mult), None)]))
+            for name, cm in report.layers.items():
+                if name != "total":
+                    lines.append(row(name, [(describe_spin(cm["charge"], cm["mult"]), None)]))
+
+    if report._path_summary is not None:
+        lines.append(row("path", [(report._path_summary, None)]))
+
+    if status in _LIVE_STATUSES:
+        if report._path_progress is not None:
+            progress = report._path_progress
+        else:
+            bits = []
+            if report.scan_step is not None:
+                bits.append(f"scan step {report.scan_step}"
+                            + (f"/{report.scan_total}" if report.scan_total else ""))
+            if report.cycle:
+                bits.append(f"cycle {report.cycle}"
+                            + (f"/{report.max_cycles}" if report.max_cycles else ""))
+            progress = " · ".join(bits)
+        if progress:
+            lines.append(row("progress", [(progress, None)]))
+    else:
+        cycle = (f"{report.cycle}/{report.max_cycles}"
+                 if report.cycle and report.max_cycles
+                 else str(report.cycle) if report.cycle else "")
+        if report.opt_converged:
+            segs = [(f"converged at cycle {cycle}", "green")]
+            if report._converged_reason is not None:
+                segs.append((" (relaxed rule)", None))
+            lines.append(row("result", segs))
+        elif report.opt_maxiter_reached:
+            lines.append(row("result", [(f"not converged: MaxIter at cycle {cycle}", "red")]))
+        elif report.scan_step is not None:
+            lines.append(row("result", [(f"scan step {report.scan_step}"
+                                         + (f"/{report.scan_total}" if report.scan_total else ""), None)]))
+
+    if report.imaginary_freqs is not None:
+        if report.imaginary_freqs:
+            values = ", ".join(f"{f:.1f}" for f in report.imaginary_freqs)
+            segs = [(f"{len(report.imaginary_freqs)} imaginary: {values} cm⁻¹", None)]
+        else:
+            segs = [("none", None)]
+        if report.freq_cycle is not None:
+            segs.append((f" (Hessian at cycle {report.freq_cycle}, not the result)", "dim"))
+        lines.append(row("imag", segs))
+
+    if report.energy_eh is not None:
+        segs = [(f"{report.energy_eh:.6f} Eh", None)]
+        if report.energy_label:
+            segs.append((f" ({report.energy_label})", None))
+        if report.scan_max_kj_mol is not None:
+            at = report.scan_max_at
+            where = f"{at:g}" if isinstance(at, float) else f"step {at}"
+            segs.append((f" · scan max {report.scan_max_kj_mol:+.1f} kJ/mol at {where}", None))
+        lines.append(row("energy", segs))
+
+    for flag in report.attention:
+        style = "bold red" if flag["code"] in RED_FLAGS else "yellow"
+        lines.append(("flag", [(f"! {flag['message']}", style)]))
+    if report.crash_lines:
+        lines.append(("crash", [("crash markers:", "bold red")]))
+        for cl in report.crash_lines[-CRASH_LINES_SHOWN:]:
+            lines.append(("crash", [(f"  {cl}", None)]))
+    return lines
+
+
+def render_summary_plain(report: JobReport) -> str:
+    return _plain(summary_lines(report))
+
+
+def render_summary_markup(report: JobReport) -> str:
+    return _markup(summary_lines(report))
+
+
 # --- the convergence table --------------------------------------------------
 
 
