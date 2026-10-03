@@ -6,7 +6,7 @@ Plan: `docs/plans/PLAN_ORCAMON_GEOMETRY_FIRST.md`. Branch `master` from `master`
 |---|---|---|---|---|
 | LY1 remove tail and trash | DONE | f5d733e | 1 | Reviewer PASS round 1; suites 310/407 pass, 0 failures |
 | LY2 geometry names its job | DONE | ba884d3 | 1 | Reviewer PASS round 1 (accepted deviation); suites 310/408 pass, 0 failures |
-| LY3 chart marker on its point | TODO | | | |
+| LY3 chart marker on its point | DONE | 263ddea | 1 | Reviewer PASS round 1; suites 310/409 pass, 0 failures |
 | LY4 name and short status | TODO | | | |
 | LY5 side column, S and C | TODO | | | |
 | LY6 keywords for a draft | TODO | | | |
@@ -31,6 +31,7 @@ Statuses: TODO | DONE | BLOCKED
 
 - 2026-10-03T21:29Z — LY1 DONE (f5d733e), reviewer PASS round 1; test_monitor 310 pass / 0 failure(s), test_orcamon 407 pass / 0 failure(s).
 - 2026-10-03T21:33Z — LY2 DONE (ba884d3), reviewer PASS round 1 (accepted deviation); test_monitor 310 pass / 0 failure(s), test_orcamon 408 pass / 0 failure(s).
+- 2026-10-03T21:37Z — LY3 DONE (263ddea), reviewer PASS round 1; test_monitor 310 pass / 0 failure(s), test_orcamon 409 pass / 0 failure(s).
 
 ## Backlog
 
