@@ -6,7 +6,6 @@ import shlex
 import threading
 import time
 from dataclasses import dataclass, replace
-from itertools import islice
 from pathlib import Path
 
 from rich.text import Text
@@ -33,10 +32,9 @@ from ..core.geometry import (
 )
 from ..core.job import Job
 from ..core.liveness import lookup, make_probe
-from ..core.parser import TAIL_LINES, JobState
 from ..core.report import (
     FINISHED_WITH_FLAGS_STYLE, STATUS_STYLE, build_report, cycle_label, describe_point,
-    geometry_shown, render_steps_markup, render_summary_markup, steps_rows,
+    geometry_shown, render_summary_markup,
 )
 from ..core.status import QUIET_AFTER_S, TERMINAL, Status
 from ..core.units import EH_TO_KJ_PER_MOL, format_wall_time
@@ -1850,6 +1848,73 @@ class KeysPanel(OverlayScreen):
         self.dismiss(None)
 
 
+class TailPanel(OverlayScreen):
+    """`t`: the selected job's output tail in a pop-up (D3).
+
+    The box follows a running job: every second, when the parser has read
+    more lines than the log holds, it rewrites the log and scrolls to the
+    end. The job's lock is taken without waiting -- iterating the tail deque
+    while the scan thread appends to it raises -- so a tick during a parse
+    is skipped and the next one draws it."""
+
+    DEFAULT_CSS = """
+    TailPanel {
+        align: center middle;
+    }
+    TailPanel > Vertical {
+        width: 90%;
+        height: 80%;
+        border: round $accent;
+    }
+    TailPanel > Vertical > RichLog {
+        width: 1fr;
+        height: 1fr;
+    }
+    """
+
+    def __init__(self, job: Job) -> None:
+        super().__init__()
+        self._job = job
+        self._seen = -1
+
+    def compose(self) -> ComposeResult:
+        with Vertical() as box:
+            box.border_title = f"output · {self._job.label}"
+            box.border_subtitle = "t or esc close"
+            yield RichLog(wrap=False, highlight=False, markup=False)
+
+    def on_mount(self) -> None:
+        super().on_mount()
+        self._follow()
+        self.set_interval(1.0, self._follow)
+
+    def _follow(self) -> None:
+        job = self._job
+        if not job.lock.acquire(blocking=False):
+            return
+        try:
+            state = job.state
+            if state.lines_seen == self._seen:
+                return
+            log = self.query_one(RichLog)
+            log.clear()
+            for line in state.tail:
+                log.write(line)
+            self._seen = state.lines_seen
+        finally:
+            job.lock.release()
+
+    def key_t(self, event: Key) -> None:
+        # Stop the key, or it bubbles on to `MonitorApp`'s bindings (`t`
+        # would reopen the panel it just closed), as `KeysPanel` does.
+        event.stop()
+        self.dismiss(None)
+
+    def key_escape(self, event: Key) -> None:
+        event.stop()
+        self.dismiss(None)
+
+
 class MonitorApp(App):
     TITLE = "orcamon"
 
@@ -1893,35 +1958,17 @@ class MonitorApp(App):
 
     #summary {
         height: auto;
-        max-height: 16;
+        max-height: 20;
         padding: 0 1;
         border: round $panel-darken-2;
         border-title-color: $text-muted;
     }
     #chart {
-        height: 16;
+        height: 1fr;
         border: round $panel-darken-2;
         border-title-color: $text-muted;
     }
     #chart:focus {
-        border: round $accent;
-        border-title-color: $accent;
-        border-title-style: bold;
-    }
-    #convergence {
-        height: auto;
-        max-height: 10;
-        padding: 0 1;
-        border: round $panel-darken-2;
-        border-title-color: $text-muted;
-    }
-    #tail {
-        height: 1fr;
-        border: round $panel-darken-2;
-        border-title-color: $text-muted;
-        scrollbar-size: 1 1;
-    }
-    #tail:focus {
         border: round $accent;
         border-title-color: $accent;
         border-title-style: bold;
@@ -1934,6 +1981,7 @@ class MonitorApp(App):
         ("m", "toggle_maximize", "Maximize geometry"),
         ("b", "agent_back", "Back"),
         ("question_mark", "show_keys", "Keys"),
+        ("t", "show_tail", "Output tail"),
     ]
 
     def __init__(
@@ -1998,8 +2046,6 @@ class MonitorApp(App):
         self._rendered_rows: dict[str, tuple] = {}
         self._rendered_folders: dict[str, str] = {}
         self._rendered_text: dict[str, str] = {}
-        self._tail_state: JobState | None = None
-        self._tail_seen = 0
         self._detail = Coalescer(self, COALESCE_S, self.update_detail)
         # Held for the duration of a scan. Ticks are 3s apart but a scan can
         # outlast one on a big tree, and two of them would be mutating the
@@ -2033,14 +2079,6 @@ class MonitorApp(App):
             with Vertical(id="detail"):
                 yield Static(id="summary")
                 yield ConvergencePlot(id="chart")
-                yield Static(id="convergence")
-                # max_lines matches the parser's own tail window: the log is
-                # appended to rather than cleared and rewritten, so it needs
-                # its own bound to stay the same length.
-                yield RichLog(
-                    id="tail", wrap=False, highlight=False, markup=False,
-                    max_lines=TAIL_LINES,
-                )
 
     def on_mount(self) -> None:
         # A TUI that died without cleaning up leaves view and focus files
@@ -2072,8 +2110,6 @@ class MonitorApp(App):
         self.query_one("#geometry").border_title = self._geometry_title()
         self.query_one("#summary", Static).border_title = "summary"
         self.query_one("#chart", ConvergencePlot).border_title = "convergence"
-        self.query_one("#convergence", Static).border_title = "geometry steps"
-        self.query_one("#tail", RichLog).border_title = "output tail"
 
         table.focus()
         self.refresh_all()
@@ -2275,6 +2311,14 @@ class MonitorApp(App):
     def action_show_keys(self) -> None:
         """`?`: the key panel (D10)."""
         self.push_screen(KeysPanel())
+
+    def action_show_tail(self) -> None:
+        """`t`: the selected job's output tail in a pop-up (D3)."""
+        job = self.selected_job()
+        if job is None:
+            self.notify("no job selected")
+            return
+        self.push_screen(TailPanel(job))
 
     def refresh_all(self) -> None:
         self._scan()
@@ -2592,38 +2636,6 @@ class MonitorApp(App):
         self._rendered_text[widget.id] = text
         widget.update(text)
 
-    def _show_tail(self, tail: RichLog, job: Job | None) -> None:
-        """Bring the output tail up to date with the fewest writes.
-
-        This used to clear the log and rewrite all 300 lines on every tick and
-        every cursor move. Now a genuine selection change rewrites it and
-        everything else appends only the lines the parser has read since --
-        usually none at all, and on a running job a handful."""
-        state = job.state if job is not None else None
-        if state is not self._tail_state:
-            self._tail_state = state
-            self._tail_seen = state.lines_seen if state is not None else 0
-            tail.clear()
-            if state is not None:
-                for line in state.tail:
-                    tail.write(line)
-            return
-        if state is None:
-            return
-        new_lines = state.lines_seen - self._tail_seen
-        if new_lines == 0:
-            return
-        self._tail_seen = state.lines_seen
-        if new_lines < 0 or new_lines >= len(state.tail):
-            # A re-run reset the counter, or more arrived than the deque holds:
-            # nothing to append onto, so redraw the window we have.
-            tail.clear()
-            for line in state.tail:
-                tail.write(line)
-            return
-        for line in islice(state.tail, len(state.tail) - new_lines, None):
-            tail.write(line)
-
     def selected_job(self) -> Job | None:
         for job in self.jobs:
             if job.label == self.selected_label:
@@ -2672,8 +2684,6 @@ class MonitorApp(App):
             summary = self.query_one("#summary", Static)
             chart = self.query_one("#chart", ConvergencePlot)
             geometry = self.query_one("#geometry")
-            convergence = self.query_one("#convergence", Static)
-            tail = self.query_one("#tail", RichLog)
         except NoMatches:
             # A coalesced update can fire after the screen is torn down.
             return
@@ -2688,14 +2698,10 @@ class MonitorApp(App):
 
         if job is None:
             self._show_text(summary, placeholder)
-            self._show_text(convergence, "")
-            self._show_tail(tail, None)
             self._publish_view(None, None)
             return
 
         self._show_text(summary, render_summary_markup(build_report(job)))
-        self._show_text(convergence, render_steps_markup(steps_rows(job.state)))
-        self._show_tail(tail, job)
         self._publish_view(job, point)
 
     def selection_note(self, atoms, selection) -> str | None:
