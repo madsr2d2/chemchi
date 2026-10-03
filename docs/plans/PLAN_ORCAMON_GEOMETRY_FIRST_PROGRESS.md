@@ -11,7 +11,7 @@ Plan: `docs/plans/PLAN_ORCAMON_GEOMETRY_FIRST.md`. Branch `master` from `master`
 | LY5 side column, S and C | DONE | 2bee0ba | 1 | Reviewer PASS round 1; suites 311/414 pass, 0 failures |
 | LY6 keywords for a draft | DONE | 4648162 | 1 | Reviewer PASS round 1 (accepted deviation); suites 316/416 pass, 0 failures |
 | LY7 README and skill | DONE | 55a8030 | 1 | Reviewer PASS round 1; suites 316/416 pass, 0 failures |
-| LY8 the person tries it | TODO | | | |
+| LY8 the person tries it | DONE | 568ccdf | 1 | Reviewer PASS round 1; gate answers recorded (1-3 default, 4 filed to Backlog); no code changed |
 
 Statuses: TODO | DONE | BLOCKED
 
@@ -20,6 +20,7 @@ Statuses: TODO | DONE | BLOCKED
 | After | test_monitor.py | test_orcamon.py |
 |---|---|---|
 | baseline | 314 pass, 0 failure(s) | 419 pass, 0 failure(s) |
+| after LY7/LY8 (final) | 316 pass, 0 failure(s) | 416 pass, 0 failure(s) |
 
 ## Gates
 
@@ -50,6 +51,7 @@ Recorded per question:
 - 2026-10-03T21:50Z — LY5 DONE (2bee0ba), reviewer PASS round 1; test_monitor 311 pass / 0 failure(s), test_orcamon 414 pass / 0 failure(s).
 - 2026-10-03T21:58Z — LY6 DONE (4648162), reviewer PASS round 1 (accepted deviation); test_monitor 316 pass / 0 failure(s), test_orcamon 416 pass / 0 failure(s).
 - 2026-10-03T22:05Z — LY7 DONE (55a8030), reviewer PASS round 1; test_monitor 316 pass / 0 failure(s), test_orcamon 416 pass / 0 failure(s).
+- 2026-10-03T22:18Z — LY8 DONE (568ccdf), reviewer PASS round 1; human gate answered (1-3 default yes, 4 non-default filed to Backlog); no code changed; suites 316/416 pass, 0 failures.
 
 ## Backlog
 
