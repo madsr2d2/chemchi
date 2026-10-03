@@ -1721,6 +1721,74 @@ def test_the_job_list_is_name_and_status():
                 os.environ["XDG_STATE_HOME"] = saved
 
 
+def test_the_geometry_gets_the_screen():
+    print("\nthe side column holds the list, summary and chart, and S, C and m switch it (D6)")
+    import asyncio
+    import tempfile
+    import time as _time
+    from pathlib import Path
+
+    from orcamon.tui.app import MonitorApp
+
+    async def drive(root):
+        app = MonitorApp(root, liveness="mtime", graphics="text", notify_mode="off")
+        async with app.run_test(size=(200, 55)) as pilot:
+            side = app.query_one("#side")
+            table = app.query_one("#job_table")
+            summary = app.query_one("#summary")
+            chart = app.query_one("#chart")
+            geometry = app.query_one("#geometry")
+            deadline = _time.monotonic() + 5
+            while (not (app.jobs and all(j.parsed for j in app.jobs))
+                   and _time.monotonic() < deadline):
+                await pilot.pause(0.05)
+            await pilot.pause(0.2)
+
+            check("the side column is 36 wide and holds the list, summary and chart, "
+                  "and the geometry takes the rest (D6)",
+                  side.region.width == 36
+                  and table.parent is side and summary.parent is side and chart.parent is side
+                  and geometry.region.x == 36 and geometry.region.width >= 160,
+                  f"{side.region} {geometry.region}")
+
+            list_height = table.region.height
+            await pilot.press("S")
+            await pilot.pause(0.2)
+            summary_hidden = summary.display is False and table.region.height > list_height
+            await pilot.press("S")
+            await pilot.pause(0.2)
+            summary_shown = summary.display is True
+
+            list_height = table.region.height
+            await pilot.press("C")
+            await pilot.pause(0.2)
+            chart_hidden = chart.display is False and table.region.height > list_height
+            await pilot.press("C")
+            await pilot.pause(0.2)
+            check("S hides the summary and C the chart, each growing the job list, "
+                  "and each key shows it again (D6)",
+                  summary_hidden and summary_shown
+                  and chart_hidden and chart.display is True,
+                  f"{summary_hidden} {summary_shown} {chart_hidden} {chart.display} "
+                  f"{list_height} -> {table.region.height}")
+
+            await pilot.press("m")
+            await pilot.pause(0.2)
+            maximized = side.display is False and geometry.region.width == 200
+            await pilot.press("m")
+            await pilot.pause(0.2)
+            check("m hides the side column and the geometry spans the screen, "
+                  "and m restores it (D6)",
+                  maximized and side.display is True
+                  and geometry.region.x == 36 and geometry.region.width == 164,
+                  f"{maximized} {side.display} {geometry.region}")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        _water_job(root, "water")
+        asyncio.run(drive(root))
+
+
 def test_the_header_names_orcamon_and_the_root():
     print("\nthe header reads orcamon and shows the root as its subtitle (D9)")
     import asyncio
@@ -5305,6 +5373,7 @@ if __name__ == "__main__":
     test_the_tui_selects_atoms_by_number()
     test_the_job_tree_folds()
     test_the_job_list_is_name_and_status()
+    test_the_geometry_gets_the_screen()
     test_the_header_names_orcamon_and_the_root()
     test_the_geometry_pane_names_its_job()
     test_the_chart_marks_the_point_it_selected()
