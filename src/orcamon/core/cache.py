@@ -32,7 +32,7 @@ from .parser import JobState
 
 # Every source file whose dataclasses and parsing can reach the pickled
 # state, in hash order; a program's parser is added here by its task.
-_PARSER_SOURCES = ("parser.py",)
+_PARSER_SOURCES = ("parser.py", "xtblog.py")
 
 
 def _parser_key() -> str:
