@@ -564,7 +564,9 @@ class ConfirmPrompt(OverlayScreen):
 
     def compose(self) -> ComposeResult:
         with Vertical():
-            yield Static(self._message)
+            # Plain text: a directory named `rxn/[odd] label` must read as
+            # exactly that in the one prompt that guards a move.
+            yield Static(self._message, markup=False)
 
     def key_y(self, event: Key) -> None:
         event.stop()
@@ -2407,6 +2409,16 @@ class MonitorApp(App):
                     "machine that holds them")
         return None
 
+    def _busy_refusal(self, job: Job) -> str | None:
+        """Why `job` must not move now, or None: a status that may still be
+        writing (running, stalled?, quiet, queued) or ORCA processes on its
+        input (D7). Asked when `D` is pressed and again at `y`."""
+        if (job.status in (Status.RUNNING, Status.STALLED, Status.QUIET, Status.QUEUED)
+                or runner.driver_pids(job.state.path, job.state.stem)):
+            return (f"{job.label} is {job.status.value}: stop it before "
+                    "moving it to the trash")
+        return None
+
     def delete_job(self, row: jobtree.Row) -> None:
         """`D`: move the row's job directory into the root's trash after a
         `y` (D7). Every refusal keeps the move away from a running job, a
@@ -2424,10 +2436,9 @@ class MonitorApp(App):
         if job is None:
             return
         job_dir = job.state.path
-        if (job.status in (Status.RUNNING, Status.STALLED, Status.QUIET, Status.QUEUED)
-                or runner.driver_pids(job_dir, job.state.stem)):
-            self.notify(f"{job.label} is {job.status.value}: stop it before "
-                        "moving it to the trash", severity="error")
+        busy = self._busy_refusal(job)
+        if busy is not None:
+            self.notify(busy, severity="error")
             return
         if job_dir.resolve() == self.root:
             self.notify(f"{job.label} sits in the root itself: move its files by hand",
@@ -2447,10 +2458,21 @@ class MonitorApp(App):
         def _moved(confirmed: bool | None) -> None:
             if not confirmed:
                 return
+            # Asked again at `y`: the prompt can stay open for as long as the
+            # person likes, and a job started meanwhile (by them, or by an
+            # agent's `orcamon run`) must not be moved while ORCA writes into
+            # it (D7).
+            busy = self._busy_refusal(job)
+            if busy is not None:
+                self.notify(busy, severity="error")
+                return
             try:
                 target = trash.move_to_trash(self.root, job_dir)
-            except trash.TrashError as exc:
-                self.notify(str(exc), severity="error")
+            except (trash.TrashError, OSError) as exc:
+                # An OSError (no permission, another filesystem mounted inside
+                # the root) is the person's to sort out, not a reason for the
+                # TUI to die: nothing has moved.
+                self.notify(f"{job.label} not moved: {exc}", severity="error")
                 return
             self.notify(f"moved {rel} to {target.relative_to(self.root)}")
             self.jobs.remove(job)

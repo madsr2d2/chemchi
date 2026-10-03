@@ -573,7 +573,7 @@ def test_snapshot_writes_a_png():
         code, out, err = t.run("snapshot", "opt_done", "-o", str(space), "--size", "120x100",
                                "--representation", "licorice")
         check("--representation licorice is refused: the choices are cpk, vdw and wireframe",
-              code == 2 and "licorice" in err, f"{code} {out} {err}")
+              code == 2 and "invalid choice: 'licorice'" in err, f"{code} {out} {err}")
 
         see = t.root.parent / "see.png"
         code, out, err = t.run("snapshot", "opt_done", "-o", str(see), "--size", "120x100",
@@ -1666,6 +1666,93 @@ def test_the_job_tree_folds():
                 os.environ.pop("XDG_STATE_HOME", None)
             else:
                 os.environ["XDG_STATE_HOME"] = saved
+
+
+def test_the_trash_asks_again_at_y_and_survives_errors():
+    print("\nD checks the job again at y, turns an OS error into a notice, and shows "
+          "the path verbatim")
+    import asyncio
+    import tempfile
+    import time as _time
+    from pathlib import Path
+
+    from textual.widgets import Static
+
+    from orcamon.core import trash
+    from orcamon.core.status import Status
+    from orcamon.tui.app import ConfirmPrompt, MonitorApp
+
+    async def drive(root):
+        app = MonitorApp(root, liveness="mtime", graphics="text", notify_mode="off")
+        async with app.run_test(size=(180, 50)) as pilot:
+            table = app.query_one("#job_table")
+            table.focus()
+            deadline = _time.monotonic() + 5
+            while (not (app.jobs and all(j.parsed for j in app.jobs))
+                   and _time.monotonic() < deadline):
+                await pilot.pause(0.05)
+            await pilot.pause(0.3)
+            seen = []
+            real = app.notify
+            app.notify = lambda message, **kw: (seen.append(str(message)), real(message, **kw))[1]
+            keys = lambda: [row.key.value for row in table.ordered_rows]
+            await pilot.press("E")
+            await pilot.pause(0.3)
+
+            # A job started while the prompt is open (by the person, or by an
+            # agent's `orcamon run`) must not be moved under ORCA.
+            job = next(j for j in app.jobs if j.label == "water2")
+            table.move_cursor(row=keys().index("water2"))
+            await pilot.pause(0.2)
+            await pilot.press("D")
+            await pilot.pause(0.2)
+            job.status = Status.RUNNING
+            await pilot.press("y")
+            await pilot.pause(0.3)
+            check("a job that started between D and y is not moved",
+                  (root / "water2").exists()
+                  and not (root / ".orcamon-trash").exists()
+                  and "water2 is running: stop it before moving it to the trash" in seen,
+                  f"{(root / 'water2').exists()} {seen!r}")
+
+            def refuse(*_args, **_kwargs):
+                raise PermissionError("denied")
+
+            job.status = Status.FINISHED
+            real_move = trash.move_to_trash
+            trash.move_to_trash = refuse
+            try:
+                await pilot.press("D")
+                await pilot.pause(0.2)
+                await pilot.press("y")
+                await pilot.pause(0.3)
+            finally:
+                trash.move_to_trash = real_move
+            check("an OS error during the move is a notice, and the TUI keeps running",
+                  app.is_running and (root / "water2").exists()
+                  and "water2 not moved: denied" in seen
+                  and any(j.label == "water2" for j in app.jobs),
+                  f"{app.is_running} {seen!r}")
+
+            table.move_cursor(row=keys().index("br/[odd] label"))
+            await pilot.pause(0.2)
+            await pilot.press("D")
+            await pilot.pause(0.2)
+            prompt = app.screen
+            # What is DRAWN, not the string handed in: markup would eat `[odd]`.
+            text = (prompt.query_one(Static).render().plain
+                    if isinstance(prompt, ConfirmPrompt) else "")
+            await pilot.press("n")
+            await pilot.pause(0.2)
+            check("the prompt shows a bracketed path exactly as it is",
+                  text.startswith("move br/[odd] label ("), f"{text!r}")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp) / "tree"
+        root.mkdir()
+        _water_job(root, "water2")
+        _water_job(root, "br/[odd] label")
+        asyncio.run(drive(root))
 
 
 def test_d_moves_a_job_to_the_trash():
@@ -5349,6 +5436,7 @@ if __name__ == "__main__":
     test_the_tui_selects_atoms_by_number()
     test_the_job_tree_folds()
     test_d_moves_a_job_to_the_trash()
+    test_the_trash_asks_again_at_y_and_survives_errors()
     test_the_header_names_orcamon_and_the_root()
     test_question_mark_lists_every_key()
     test_the_key_panel_is_compact_and_complete()
