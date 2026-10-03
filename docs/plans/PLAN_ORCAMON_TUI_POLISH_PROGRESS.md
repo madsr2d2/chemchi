@@ -4,7 +4,7 @@ Plan: `docs/plans/PLAN_ORCAMON_TUI_POLISH.md`. Branch `master` from `master` (`e
 
 | Task | Status | Commits | Rounds | Note |
 |---|---|---|---|---|
-| PX1 timing test and teardown race | TODO | | | |
+| PX1 timing test and teardown race | DONE | fc5ce20 | 1 | monitor 306 pass/0 fail, orcamon 397 pass/0 fail (reviewer re-ran under parallel load: 131.4/130.9 ms CPU, best of 3); reviewer accepted guarding all five `_render_detail` query_one calls instead of four |
 | PX2 herdr hiding test, typed value re-resolved | TODO | | | |
 | PX3 header and folder counts | TODO | | | |
 | PX4 CPK, vdW, wireframe | TODO | | | |
@@ -24,11 +24,18 @@ Statuses: TODO | DONE | BLOCKED
 | After | test_monitor.py | test_orcamon.py |
 |---|---|---|
 | baseline | 306 pass, 0 failure(s) | 397 pass, 0 failure(s) |
+| after PX1 | 306 pass, 0 failure(s) | 397 pass, 0 failure(s) |
 
 ## Gates
 
 ## Deviations (plan said → evidence → what was done)
 
+- PX1: the plan said wrap the four `_render_detail` `query_one` calls → the method makes five (`#summary`, `#chart`, `#geometry`, `#convergence`, `#tail`) and teardown raises `NoMatches` for `#geometry` too → all five are inside the `try`, goal (return quietly when widgets are gone) unchanged. Reviewer accepted.
+
 ## Log
 
+- 2026-10-03T10:19Z PX1 DONE (fc5ce20): renderer timing test uses `time.process_time()` (best of three, bound `< 250`, label ", CPU time"); `_render_detail` guards its lookups against `NoMatches`. Reviewer PASS (round 1).
+
 ## Backlog
+
+- The Execution section forbids running the suites in parallel, but PX1's acceptance requires a parallel run; the rule could be relaxed now that the timing test uses CPU time. (reviewer)
