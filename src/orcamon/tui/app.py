@@ -36,7 +36,7 @@ from ..core.liveness import lookup, make_probe
 from ..core.parser import TAIL_LINES, JobState
 from ..core.report import (
     FINISHED_WITH_FLAGS_STYLE, STATUS_STYLE, build_report, cycle_label, describe_point,
-    geometry_shown, render_markup, render_steps_markup, steps_rows,
+    geometry_shown, render_steps_markup, render_summary_markup, steps_rows,
 )
 from ..core.status import QUIET_AFTER_S, TERMINAL, Status
 from ..core.units import EH_TO_KJ_PER_MOL, format_wall_time
@@ -2693,7 +2693,7 @@ class MonitorApp(App):
             self._publish_view(None, None)
             return
 
-        self._show_text(summary, render_markup(build_report(job)))
+        self._show_text(summary, render_summary_markup(build_report(job)))
         self._show_text(convergence, render_steps_markup(steps_rows(job.state)))
         self._show_tail(tail, job)
         self._publish_view(job, point)
