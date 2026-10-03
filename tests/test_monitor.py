@@ -1596,6 +1596,21 @@ def test_the_job_tree_rows():
           got == "    " + "n" * 15 + "…", f"{got!r}")
 
 
+def test_a_status_reads_in_five_letters():
+    print("\nthe job list's status is short enough for its column (D5)")
+    from orcamon.tui import jobtree
+
+    order = (Status.RUNNING, Status.STALLED, Status.QUIET, Status.QUEUED,
+             Status.FINISHED, Status.FAILED, Status.STOPPED, Status.NOT_RUN)
+    short = [jobtree.status_short(status.value, False) for status in order]
+    flagged = jobtree.status_short("finished", True)
+    check("every status maps to its D5 word, flags append ' !', and none overflows",
+          short == ["run", "run?", "quiet", "queue", "fin", "fail", "stop", "—"]
+          and flagged == "fin !"
+          and all(len(text) <= 7 for text in [*short, flagged]),
+          f"{short} {flagged!r}")
+
+
 def test_every_marker_reaches_its_parser():
     print("\nevery marker line reaches its parser past the prefilter")
     check("validate.MARKER_CASES all read", validate.check_markers() == 0)
@@ -2986,6 +3001,7 @@ if __name__ == "__main__":
     test_a_click_picks_the_atom_under_it()
     test_a_click_picks_what_is_drawn_there()
     test_the_job_tree_rows()
+    test_a_status_reads_in_five_letters()
     test_every_marker_reaches_its_parser()
     test_irc_rows_are_parsed()
     test_the_irc_path_is_built()

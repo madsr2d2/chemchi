@@ -11,6 +11,24 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
+# D5: a job's status in the list, short enough for its 7-cell column; ` !`
+# marks one carrying attention flags. The styles stay `_status_style`'s.
+STATUS_SHORT = {
+    "running": "run",
+    "stalled?": "run?",
+    "quiet": "quiet",
+    "queued": "queue",
+    "finished": "fin",
+    "failed": "fail",
+    "stopped": "stop",
+    "not run": "—",
+}
+
+
+def status_short(status_value: str, flagged: bool) -> str:
+    """The list's status cell for a job (D5)."""
+    return STATUS_SHORT[status_value] + (" !" if flagged else "")
+
 
 @dataclass(frozen=True)
 class Row:
