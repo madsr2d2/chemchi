@@ -10,7 +10,7 @@ Plan: `docs/plans/PLAN_ORCAMON_XTB_CREST.md`. Branch `master` from `master` (`b5
 | XC4 CREST log parser | DONE | 432b437 | 1 | monitor 340/0, orcamon 419/0; no deviations |
 | XC5 runs in a directory | DONE | bc1ae19 | 1 | monitor 340/0, orcamon 429/0; no deviations |
 | XC6 discovery, labels, resolve | DONE | 5e7d81c | 1 | monitor 340/0, orcamon 437/0; no deviations |
-| XC7 identity from the command line | TODO | | | |
+| XC7 identity from the command line | DONE | d2e6a5e | 1 | monitor 347/0, orcamon 437/0; no deviations |
 | XC8 status, flags, geometry | TODO | | | |
 | XC9 xtb and crest processes | TODO | | | |
 | XC10 report schema 2 | TODO | | | |
@@ -32,6 +32,7 @@ Statuses: TODO | DONE | BLOCKED
 | XC4 | 340 pass, 0 failure(s) | 419 pass, 0 failure(s) |
 | XC5 | 340 pass, 0 failure(s) | 429 pass, 0 failure(s) |
 | XC6 | 340 pass, 0 failure(s) | 437 pass, 0 failure(s) |
+| XC7 | 347 pass, 0 failure(s) | 437 pass, 0 failure(s) |
 
 ## Gates
 
@@ -45,6 +46,7 @@ Statuses: TODO | DONE | BLOCKED
 - 2026-10-03T23:32:38Z XC4 DONE (432b437), reviewed PASS round 1: monitor 340 pass/0 failure(s), orcamon 419 pass/0 failure(s); no deviations.
 - 2026-10-03T23:40:14Z XC5 DONE (bc1ae19), reviewed PASS round 1: monitor 340 pass/0 failure(s), orcamon 429 pass/0 failure(s); no deviations.
 - 2026-10-03T23:46:45Z XC6 DONE (5e7d81c), reviewed PASS round 1: monitor 340 pass/0 failure(s), orcamon 437 pass/0 failure(s); no deviations.
+- 2026-10-03T23:53:29Z XC7 DONE (d2e6a5e), reviewed PASS round 1: monitor 347 pass/0 failure(s), orcamon 437 pass/0 failure(s); no deviations.
 
 ## Backlog
 
@@ -55,3 +57,5 @@ Statuses: TODO | DONE | BLOCKED
 - XC5: `--namespace=foo` (equals form) is not parsed; the plan only specifies the token after `--namespace`.
 - XC6: `refs_in` lists a directory twice (once directly, once via `stems_in`); negligible cost.
 - XC6: docstring wrap in `resolve.py` (lines 3–6) is uneven; cosmetic.
+- XC7: helpers `_tokens`/`_value_after`/`_int_value_after`/`_file_int`/`_INTEGER_RE` are duplicated across `xtblog.py` and `crestlog.py`; could be shared later.
+- XC7: xtb `--metaopt` never reads an optimization level after it (the plan specified levels only for `--opt`, `--ohess`, `--omd`).
