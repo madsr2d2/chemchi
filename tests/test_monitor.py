@@ -3389,6 +3389,85 @@ def test_an_xtb_log_is_read():
           f"{[k for k, v in _state_fields(copied).items() if v != _state_fields(opt)[k]]}")
 
 
+def test_a_crest_log_is_read():
+    print("\na CREST log's own markers fill the same state fields")
+    import pickle
+
+    from orcamon.core.crestlog import CrestState, crest_progress
+    from orcamon.core.parser import new_state
+
+    P = Path("/nonexistent")
+
+    def state_of(text):
+        state = CrestState(path=P, stem="crest")
+        state.feed_text(text)
+        return state
+
+    done = state_of(CREST_DONE_LOG)
+    check("CREST's command input and molecular charge are read",
+          done.command_line == "crest mol.xyz --gfn2 --alpb water -T 8 --chrg 1 -nci"
+          and done.log_charge == 1,
+          f"{done.command_line} {done.log_charge}")
+
+    check("the final energy, the conformer count, the runtime and the end",
+          done.final_energy == -12.51234
+          and done.final_energy_label == "lowest conformer"
+          and done.conformer_count == 3
+          and done.wall_time_s == 3723.5
+          and done.normal_completion is True
+          and done.crashed_marker is False
+          and done.result_geometry_file == "crest_best.xyz",
+          f"{done.final_energy} {done.final_energy_label} {done.conformer_count} "
+          f"{done.wall_time_s} {done.normal_completion} {done.crashed_marker} "
+          f"{done.result_geometry_file}")
+
+    check("the last stage and metadynamics iteration are the ones kept",
+          done.stage == "final ensemble" and done.iteration == 1
+          and done.mtd_total == 6 and done.mtd_done == 2,
+          f"{done.stage} {done.iteration} {done.mtd_total} {done.mtd_done}")
+
+    killed = state_of(CREST_KILLED_LOG)
+    check("an interrupted iteration says how far it got, with no result",
+          killed.normal_completion is False and killed.crashed_marker is False
+          and killed.result_geometry_file is None
+          and crest_progress(killed) == "MTD iteration 2 · 1/6 MTDs",
+          f"{killed.normal_completion} {killed.crashed_marker} "
+          f"{killed.result_geometry_file} {crest_progress(killed)}")
+
+    segv = state_of(CREST_SEGV_LOG)
+    check("a failure before the interrupt it caused is still a crash",
+          segv.crashed_marker is True
+          and list(segv.crash_lines) == [
+              "Program received signal SIGSEGV: Segmentation fault - invalid memory reference.",
+          ]
+          and segv.interrupted is True,
+          f"{segv.crashed_marker} {list(segv.crash_lines)} {segv.interrupted}")
+
+    stopped = state_of(CREST_INTERRUPTED_LOG)
+    check("a failure after an interrupt is a stop, not a crash",
+          stopped.crashed_marker is False and stopped.interrupted is True
+          and stopped.normal_completion is False,
+          f"{stopped.crashed_marker} {stopped.interrupted} {stopped.normal_completion}")
+
+    by_line = CrestState(path=P, stem="crest")
+    for line in CREST_DONE_LOG.split("\n")[:-1]:
+        by_line.feed_line(line)
+    check("feed_text leaves the state feeding each line would",
+          _state_fields(by_line) == _state_fields(done),
+          f"{[k for k, v in _state_fields(by_line).items() if v != _state_fields(done)[k]]}")
+
+    built = new_state(P, "crest", "crest", "crest.out")
+    copied = pickle.loads(pickle.dumps(done))
+    check("new_state builds a CrestState and a pickled one keeps its fields",
+          isinstance(built, CrestState) and built.program == "crest"
+          and built.log_path() == P / "crest.out"
+          and isinstance(copied, CrestState)
+          and _state_fields(copied) == _state_fields(done),
+          f"{type(built).__name__} {built.program} {built.log_path()} "
+          f"{type(copied).__name__} "
+          f"{[k for k, v in _state_fields(copied).items() if v != _state_fields(done)[k]]}")
+
+
 if __name__ == "__main__":
     test_a_multilayer_energy_is_the_total()
     test_a_scan_is_keyed_by_step_and_cycle()
@@ -3464,6 +3543,7 @@ if __name__ == "__main__":
     test_the_first_geometry_is_kept()
     test_the_log_is_named_by_the_state()
     test_an_xtb_log_is_read()
+    test_a_crest_log_is_read()
     print(f"\n{len(FAILURES)} failure(s)"
           + (": " + ", ".join(FAILURES) if FAILURES else ""))
     raise SystemExit(1 if FAILURES else 0)
