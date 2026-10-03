@@ -23,7 +23,7 @@ from textual_plotext import PlotextPlot
 from ..core import cache, paths, remote, steer, vibrations
 from ..core import edit as geometry_edit
 from ..core.discovery import discover
-from ..core.draft import DraftError, check_draft, default_draft_dir, write_draft
+from ..core.draft import DraftError, check_draft, default_draft_dir, keyword_line, write_draft
 from ..core.events import events
 from ..core.geometry import (
     REPRESENTATIONS, REPRESENTATION_NAMES, TEXT_REPRESENTATIONS, View, bonds, camera_basis,
@@ -538,7 +538,11 @@ class ValuePrompt(OverlayScreen):
     def on_input_submitted(self, event: Input.Submitted) -> None:
         self.dismiss(event.value)
 
-    def key_escape(self) -> None:
+    def key_escape(self, event: Key) -> None:
+        # Stop the key, or it bubbles on to the geometry's `escape` binding:
+        # `back_out` would discard the preview this prompt is deciding about
+        # (D7).
+        event.stop()
         self.dismiss(None)
 
 
@@ -1130,6 +1134,9 @@ class RotatableGeometryImage(Widget):
             self._draft_path_entered)
 
     def _draft_path_entered(self, value: str | None) -> None:
+        """The directory answer: refuse it here when it exists or lies
+        outside the root, so the keywords are not asked for a draft that
+        cannot be written (D7)."""
         if value is None:
             return
         draft = self.draft
@@ -1144,12 +1151,39 @@ class RotatableGeometryImage(Widget):
             self.notify(f"{path} is outside the TUI's root {self.app.root}: "
                         "write the draft inside it", severity="error")
             return
+        if path.exists():
+            # D7: refused at once; `write_draft` would refuse it again after
+            # the keywords.
+            self.notify(f"{path} exists: a draft never goes into an existing directory",
+                        severity="error")
+            return
+        try:
+            source = draft.job.inp_path.read_text(errors="replace")
+        except OSError:
+            source = ""
+        self.app.push_screen(
+            ValuePrompt("keywords for the draft (the source's are filled in); "
+                        "enter writes, escape cancels", keyword_line(source)),
+            lambda answer: self._draft_keywords_entered(path, answer))
+
+    def _draft_keywords_entered(self, path: Path, value: str | None) -> None:
+        """The keywords answer (D7): None writes nothing and keeps the
+        preview; an empty line is refused by `write_draft`; the draft lands
+        in `path`, the directory the first prompt accepted."""
+        if value is None:
+            return
+        draft = self.draft
+        if draft is None:
+            # The preview was dropped while the prompt was open: nothing to
+            # write.
+            return
         try:
             written = write_draft(draft.job, draft.result.atoms, path,
-                                  f"{draft.job.label} · {draft.where} · {draft.action}")
+                                  f"{draft.job.label} · {draft.where} · {draft.action}",
+                                  keywords=value)
         except DraftError as error:
-            # The preview is kept: a refused path or a bad input changes
-            # nothing, and the person can answer the prompt again.
+            # The preview is kept: a refused line or a bad input changes
+            # nothing, and the person can answer `w` again.
             self.notify(str(error), severity="error")
             return
         job, found = check_draft(written, self.app.root)
