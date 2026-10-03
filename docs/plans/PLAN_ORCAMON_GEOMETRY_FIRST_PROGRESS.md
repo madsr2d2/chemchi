@@ -8,7 +8,7 @@ Plan: `docs/plans/PLAN_ORCAMON_GEOMETRY_FIRST.md`. Branch `master` from `master`
 | LY2 geometry names its job | DONE | ba884d3 | 1 | Reviewer PASS round 1 (accepted deviation); suites 310/408 pass, 0 failures |
 | LY3 chart marker on its point | DONE | 263ddea | 1 | Reviewer PASS round 1; suites 310/409 pass, 0 failures |
 | LY4 name and short status | DONE | 034af36 | 1 | Reviewer PASS round 1; suites 311/411 pass, 0 failures |
-| LY5 side column, S and C | TODO | | | |
+| LY5 side column, S and C | DONE | 2bee0ba | 1 | Reviewer PASS round 1; suites 311/414 pass, 0 failures |
 | LY6 keywords for a draft | TODO | | | |
 | LY7 README and skill | TODO | | | |
 | LY8 the person tries it | TODO | | | |
@@ -33,6 +33,7 @@ Statuses: TODO | DONE | BLOCKED
 - 2026-10-03T21:33Z — LY2 DONE (ba884d3), reviewer PASS round 1 (accepted deviation); test_monitor 310 pass / 0 failure(s), test_orcamon 408 pass / 0 failure(s).
 - 2026-10-03T21:37Z — LY3 DONE (263ddea), reviewer PASS round 1; test_monitor 310 pass / 0 failure(s), test_orcamon 409 pass / 0 failure(s).
 - 2026-10-03T21:44Z — LY4 DONE (034af36), reviewer PASS round 1; test_monitor 311 pass / 0 failure(s), test_orcamon 411 pass / 0 failure(s).
+- 2026-10-03T21:50Z — LY5 DONE (2bee0ba), reviewer PASS round 1; test_monitor 311 pass / 0 failure(s), test_orcamon 414 pass / 0 failure(s).
 
 ## Backlog
 
