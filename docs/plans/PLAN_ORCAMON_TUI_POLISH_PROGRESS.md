@@ -5,7 +5,7 @@ Plan: `docs/plans/PLAN_ORCAMON_TUI_POLISH.md`. Branch `master` from `master` (`e
 | Task | Status | Commits | Rounds | Note |
 |---|---|---|---|---|
 | PX1 timing test and teardown race | DONE | fc5ce20 | 1 | monitor 306 pass/0 fail, orcamon 397 pass/0 fail (reviewer re-ran under parallel load: 131.4/130.9 ms CPU, best of 3); reviewer accepted guarding all five `_render_detail` query_one calls instead of four |
-| PX2 herdr hiding test, typed value re-resolved | TODO | | | |
+| PX2 herdr hiding test, typed value re-resolved | DONE | 6288789 | 1 | monitor 306 pass/0 fail, orcamon 401 pass/0 fail (3 herdr + 1 typed-value checks); reviewer re-ran both suites |
 | PX3 header and folder counts | TODO | | | |
 | PX4 CPK, vdW, wireframe | TODO | | | |
 | PX5 escape stops an animation | TODO | | | |
@@ -25,6 +25,7 @@ Statuses: TODO | DONE | BLOCKED
 |---|---|---|
 | baseline | 306 pass, 0 failure(s) | 397 pass, 0 failure(s) |
 | after PX1 | 306 pass, 0 failure(s) | 397 pass, 0 failure(s) |
+| after PX2 | 306 pass, 0 failure(s) | 401 pass, 0 failure(s) |
 
 ## Gates
 
@@ -35,7 +36,9 @@ Statuses: TODO | DONE | BLOCKED
 ## Log
 
 - 2026-10-03T10:19Z PX1 DONE (fc5ce20): renderer timing test uses `time.process_time()` (best of three, bound `< 250`, label ", CPU time"); `_render_detail` guards its lookups against `NoMatches`. Reviewer PASS (round 1).
+- 2026-10-03T10:26Z PX2 DONE (6288789): `test_a_herdr_pane_hides_its_layer` (3 checks) and `test_a_typed_value_lands_on_the_geometry_shown` (1 check); `_value_entered` re-resolves `_edit_context()` at enter and the UX3 refusal is gone. Reviewer PASS (round 1).
 
 ## Backlog
 
-- The Execution section forbids running the suites in parallel, but PX1's acceptance requires a parallel run; the rule could be relaxed now that the timing test uses CPU time. (reviewer)
+- The Execution section forbids running the suites in parallel, but PX1's acceptance requires a parallel run; the rule could be relaxed now that the timing test uses CPU time. (reviewer PX1)
+- `app.py`'s docstring near line 1063 still cites D12 for `_edit_context`; the citation may now be stale. (reviewer PX2)
