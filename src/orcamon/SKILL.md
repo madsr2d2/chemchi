@@ -224,8 +224,9 @@ picked atoms can be edited, `view` also gives an `as edit` line; when they
 cannot (an angle whose middle atom is not bonded to both others, two atoms of
 one fragment that are not bonded), a `note` says why. The person can make the
 same edit themselves in the TUI (`e` types a value, `+`/`-` nudge it, `w`
-writes the draft job): a preview they have not written shows in `view` as
-`draft`, and a written one is simply the job their TUI shows. Their
+writes the draft job and sets its keywords as they write it): a preview
+they have not written shows in `view` as `draft`, and a written one is
+simply the job their TUI shows. Their
 job list is a tree whose closed folders still count what needs a look,
 and `?` shows them every key; neither changes what `orcamon view` reports.
 Never delete, move or rename job files yourself. An atom number means

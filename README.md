@@ -4,7 +4,7 @@ Watch and query [ORCA](https://www.faccts.de/orca/) quantum-chemistry jobs
 from the terminal. There are two tiers, both built on one parser and one report model:
 
 - **`orcamon tui`, for people**: every job under a directory, live, over
-  ssh, with convergence charts, the geometry, the output tail, and a
+  ssh, with the job list, convergence charts, the geometry, and a
   notification when something needs you.
 - **`orcamon <command>`, for agents** (and scripts, and people in a shell):
   short, bounded answers about a job, with `--json` on every command and
@@ -124,11 +124,33 @@ without `crash_lines` and `criteria`. Changing the key set bumps
 
 ## The TUI over ssh
 
-- **The screen**: the job tree and the molecule on the left, the selected
-  job's summary and its convergence chart on the right. The summary is one
-  labelled row per fact -- status, run types, level of theory, solvent,
-  system and QM region, the reaction path (IRC, NEB), progress or result,
-  imaginary modes, energy, then the flags.
+- **The screen**: a narrow column on the left holds the job list, the
+  selected job's summary and its convergence chart; the geometry pane takes
+  the rest of the width and the full height, and names its job on its
+  bottom border. `S` and `C` switch the summary and the chart off and on
+  (the job list grows into the space), and `m` hides the column. The
+  summary is one labelled row per fact -- status, run types, level of
+  theory, solvent, system and QM region, the reaction path (IRC, NEB),
+  progress or result, imaginary modes, energy, then the flags.
+
+  The status column is short; a job with attention flags gets ` !` after
+  its status, so `fin !` is a finished job with a flag:
+
+  | short | status |
+  |---|---|
+  | `run` | running |
+  | `run?` | stalled? |
+  | `quiet` | quiet |
+  | `queue` | queued |
+  | `fin` | finished |
+  | `fail` | failed |
+  | `stop` | stopped |
+  | `—` | not run |
+
+  A folder row shows only its most severe kind and its count: `{n} fail`
+  (failed or stopped) before `{n} run` (running, stalled? or quiet) before
+  `{n} queue` before `{n} flag`; empty when no job under it needs a look.
+
 - **Geometry**: `--graphics auto|herdr|kitty|text`. `auto` uses herdr's
   graphics API if it answers, and text inside tmux or screen. Otherwise it
   asks the terminal whether it speaks the Kitty graphics protocol and uses
@@ -167,10 +189,13 @@ without `crash_lines` and `criteria`. Changing the key set bumps
   distance, angle or dihedral, and picked atoms are ringed and labelled,
   environment atoms and hidden hydrogens included); `e` sets the picked
   distance, angle or dihedral to a value you type and previews it in the
-  pane; `+`/`-` nudge it by 0.05 Å, 1° or 5° (dihedral); `w` writes the
-  preview as a new job beside the old one (its input copied, its geometry
-  line pointing at the new XYZ, nothing written into an existing directory)
-  and shows it, with `b` to go back. A TUI on a remote root does not edit. A
+  pane; `+`/`-` nudge it by 0.05 Å, 1° or 5° (dihedral); `w` asks for the
+  directory and then the keywords, pre-filled with the source job's, and
+  writes the preview as a new job beside the old one (the keywords replace
+  the source's `!` lines, its geometry line points at the new XYZ, nothing
+  is written into an existing directory; the draft warns about a `%neb` or
+  `%irc` block its keywords no longer run) and shows it, with `b` to go
+  back. A TUI on a remote root does not edit. A
   click anywhere on an atom picks it — the one in front where atoms overlap,
   and on a bond the atom that half belongs to — and a second click drops it
   (a fifth drops the oldest); `escape` backs out one layer at a time: a live
@@ -180,9 +205,9 @@ without `crash_lines` and `criteria`. Changing the key set bumps
   gently (+/-15 degrees over 6 s) to show it in the round; it is off by
   default, because a steady 5 frames a second at up to 35 KB each is
   noticeable over a slow ssh link. The job list is a tree: folders holding a
-  job that needs a look start open and the rest closed, a folder row counts
-  what needs a look below it, `j`/`k` move, `l`/`h` open and close (or step
-  in and out), `enter` folds, `E` opens and `W` closes everything.
+  job that needs a look start open and the rest closed, `j`/`k` move, `l`/`h`
+  open and close (or step in and out), `enter` folds, `E` opens and `W`
+  closes everything.
 
 ## Jobs on another machine
 
