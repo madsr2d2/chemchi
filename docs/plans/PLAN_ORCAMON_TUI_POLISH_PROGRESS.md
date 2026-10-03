@@ -11,7 +11,7 @@ Plan: `docs/plans/PLAN_ORCAMON_TUI_POLISH.md`. Branch `master` from `master` (`e
 | PX5 escape stops an animation | DONE | d66d669 | 1 | monitor 306 pass/0 fail, orcamon 405 pass/0 fail; `escape` order now preview → mode/rock → picks; new 2-check test; reviewer re-ran both suites |
 | PX6 summary rows | DONE | 1257b96 | 1 | monitor 309 pass/0 fail, orcamon 405 pass/0 fail; `summary_lines`/`render_summary_plain`/`render_summary_markup` added, TUI `#summary` uses it; two hand-derived line sets byte-for-byte; reviewer's first attempt failed to launch (retried once), second PASS |
 | PX7 two panels and t | DONE | ccfb176 | 1 | monitor 309 pass/0 fail, orcamon 408 pass/0 fail; `#convergence`/`#tail` removed, `#chart` 1fr, `#summary` max-height 20; `TailPanel` behind `t`; reviewer re-ran both suites |
-| PX8 compact key panel | TODO | | | |
+| PX8 compact key panel | DONE | f1e3cfa | 1 | monitor 309 pass/0 fail, orcamon 410 pass/0 fail; three-column `KEY_PANEL`, box measured 73×20 (bound 100×26); action-set completeness check; reviewer re-ran both suites and accepted `KEY_PANEL_COLUMNS` + inner padding |
 | PX9 core trash | TODO | | | |
 | PX10 D moves a job to the trash | TODO | | | |
 | PX11 README and skill | TODO | | | |
@@ -31,6 +31,7 @@ Statuses: TODO | DONE | BLOCKED
 | after PX5 | 306 pass, 0 failure(s) | 405 pass, 0 failure(s) |
 | after PX6 | 309 pass, 0 failure(s) | 405 pass, 0 failure(s) |
 | after PX7 | 309 pass, 0 failure(s) | 408 pass, 0 failure(s) |
+| after PX8 | 309 pass, 0 failure(s) | 410 pass, 0 failure(s) |
 
 ## Gates
 
@@ -40,6 +41,7 @@ Statuses: TODO | DONE | BLOCKED
 - PX4: the plan named only check labels → three stale announcement/label strings naming the old representations were renamed too (`four` → `three representations`, `space-filling is framed` → `vdW is framed`, `ball-and-stick` → `CPK`); function names and registrations unchanged → reviewer accepted.
 - PX6: the plan did not name an import change → `render_markup` was dropped from `tui/app.py`'s import once `#summary` moved to `render_summary_markup` and nothing there used it → reviewer called it reasonable. Two corner readings the plan's examples do not exercise: a level row with basis and no method tokens renders the basis alone (no leading `" / "`), and `delta_kj_mol` is omitted from the energy row.
 - PX7: the plan named "drop imports that become unused" → dead `_show_tail`, `_tail_state`, `_tail_seen` and the imports `islice`, `TAIL_LINES`, `JobState`, `render_steps_markup`, `steps_rows` were dropped too → reviewer accepted; `steps_rows`/`render_steps_*` stay in `core/report.py` for `orcamon conv`.
+- PX8: the plan named only `(keys, actions, text)` groups and the columns `("jobs",)`, `("geometry",)`, `("chart", "app")` → `KEY_PANEL_COLUMNS` was added and `KEY_PANEL` made a dict keyed by group name; each inner `Vertical` got `padding: 0 1` for a column gap → reviewer accepted (box 73×20, goal met).
 
 ## Log
 
@@ -50,6 +52,7 @@ Statuses: TODO | DONE | BLOCKED
 - 2026-10-03T10:43Z PX5 DONE (d66d669): `action_back_out` stops a mode animation or the rocking before clearing picks (D5); `test_escape_stops_an_animation` (2 checks). Reviewer PASS (round 1).
 - 2026-10-03T10:49Z PX6 DONE (1257b96): `summary_lines` + `render_summary_plain`/`render_summary_markup` in `core/report.py`; TUI `#summary` shows the labelled rows (D2); `test_the_summary_rows` (3 checks) reproduces both hand-derived line sets. Reviewer PASS (round 1; first launch attempt failed, retried once).
 - 2026-10-03T10:55Z PX7 DONE (ccfb176): `#convergence` and `#tail` removed, `#chart` is `1fr`, `#summary` max-height 20; `TailPanel` behind `t` (90%×80%, 1 s follow) and `("t", "show_tail", "Output tail")`; `test_t_shows_the_output_tail` (3 checks). Reviewer PASS (round 1).
+- 2026-10-03T11:01Z PX8 DONE (f1e3cfa): compact three-column `KEY_PANEL` (`KEY_PANEL_COLUMNS`), box 73×20; named `test_question_mark_lists_every_key` change and new completeness/size test. Reviewer PASS (round 1).
 
 ## Backlog
 
