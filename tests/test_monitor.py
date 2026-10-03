@@ -3468,6 +3468,91 @@ def test_a_crest_log_is_read():
           f"{[k for k, v in _state_fields(copied).items() if v != _state_fields(done)[k]]}")
 
 
+def test_a_command_line_says_what_a_run_is():
+    print("\nan xtb or CREST run's command line says what the run is")
+    import tempfile
+
+    from orcamon.core.crestlog import CrestState, crest_input
+    from orcamon.core.xtblog import XtbState, xtb_input
+
+    P = Path("/nonexistent")
+
+    def xtb_of(text, path=P):
+        state = XtbState(path=path, stem="xtb")
+        state.feed_text(text)
+        return state
+
+    def crest_of(text, path=P):
+        state = CrestState(path=path, stem="crest")
+        state.feed_text(text)
+        return state
+
+    opt = xtb_input(xtb_of(XTB_OPT_LOG))
+    check("an xtb setup's flags become its keywords and run types",
+          opt.keywords == ["GFN2-xTB", "ALPB(water)"]
+          and opt.run_types == ["Opt", "Freq", "VeryTightOpt"]
+          and opt.charge == -1 and opt.mult == 2 and opt.nprocs == 4
+          and opt.coords_file == "mol.xyz"
+          and opt.method == "GFN2-xTB ALPB(water)",
+          f"{opt.keywords} {opt.run_types} {opt.charge} {opt.mult} "
+          f"{opt.nprocs} {opt.coords_file} {opt.method}")
+
+    failed = xtb_input(xtb_of(XTB_FAIL_LOG))
+    check("a GFN-FF opt is not read as the default Hamiltonian",
+          failed.keywords == ["GFN-FF"] and failed.run_types == ["Opt"]
+          and failed.charge == 0 and failed.mult == 1 and failed.nprocs == 1
+          and failed.coords_file == "mol.xyz",
+          f"{failed.keywords} {failed.run_types} {failed.charge} {failed.mult} "
+          f"{failed.nprocs} {failed.coords_file}")
+
+    state = XtbState(path=P, stem="xtb")
+    state.command_line = "xtb coord --gfn 1 --gbsa h2o -c 2 -u 2 -P 6"
+    short = xtb_input(state)
+    check("the Hamiltonian number, solvent, charge, multiplicity and threads",
+          short.keywords == ["GFN1-xTB", "GBSA(h2o)"] and short.run_types == []
+          and short.charge == 2 and short.mult == 3
+          and short.nprocs == 6 and short.coords_file == "coord",
+          f"{short.keywords} {short.run_types} {short.charge} {short.mult} "
+          f"{short.nprocs} {short.coords_file}")
+
+    with tempfile.TemporaryDirectory() as td:
+        d = Path(td)
+        (d / ".CHRG").write_text("-2\n")
+        state = XtbState(path=d, stem="xtb")
+        state.command_line = "xtb mol.xyz --sp"
+        from_file = xtb_input(state)
+        check("a charge the log does not state comes from .CHRG",
+              from_file.charge == -2 and from_file.mult == 1,
+              f"{from_file.charge} {from_file.mult}")
+
+    done = crest_input(crest_of(CREST_DONE_LOG))
+    check("a CREST setup's flags become its keywords and run types",
+          done.keywords == ["GFN2-xTB", "ALPB(water)"]
+          and done.run_types == ["Conformers", "NCI"]
+          and done.charge == 1 and done.mult == 1 and done.nprocs == 8
+          and done.coords_file == "mol.xyz",
+          f"{done.keywords} {done.run_types} {done.charge} {done.mult} "
+          f"{done.nprocs} {done.coords_file}")
+
+    state = CrestState(path=P, stem="crest")
+    state.command_line = ("/opt/crest/crest struc.xyz -gfnff -alpb h2o -T 4 "
+                          "-uhf 1 -mquick -cinp c.inp")
+    quick = crest_input(state)
+    check("one-dash CREST flags, a full path to the program, its own threads",
+          quick.keywords == ["GFN-FF", "ALPB(h2o)"]
+          and quick.run_types == ["Conformers", "MQuick"]
+          and quick.charge == 0 and quick.mult == 2
+          and quick.nprocs == 4 and quick.coords_file == "struc.xyz",
+          f"{quick.keywords} {quick.run_types} {quick.charge} {quick.mult} "
+          f"{quick.nprocs} {quick.coords_file}")
+
+    no_command = xtb_input(xtb_of(XTB_ERROR_LOG))
+    no_log = crest_input(CrestState(path=P, stem="crest"))
+    check("a run with no command line has no identity to read",
+          no_command is None and no_log is None,
+          f"{no_command} {no_log}")
+
+
 if __name__ == "__main__":
     test_a_multilayer_energy_is_the_total()
     test_a_scan_is_keyed_by_step_and_cycle()
@@ -3544,6 +3629,7 @@ if __name__ == "__main__":
     test_the_log_is_named_by_the_state()
     test_an_xtb_log_is_read()
     test_a_crest_log_is_read()
+    test_a_command_line_says_what_a_run_is()
     print(f"\n{len(FAILURES)} failure(s)"
           + (": " + ", ".join(FAILURES) if FAILURES else ""))
     raise SystemExit(1 if FAILURES else 0)

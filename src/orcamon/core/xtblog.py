@@ -11,13 +11,18 @@ and TUI work on it unchanged (D3).
 
 The run's outcome is its own termination line, never the `.xtboptok` file:
 xtb writes that marker even after an optimization that FAILED to converge
-(D6)."""
+(D6). What the run IS -- Hamiltonian, solvent, run types, charge,
+multiplicity, threads and coordinate file -- is read back off the command
+line into the existing `JobInput` (D7), so `show`, the summary and the flags
+use their existing code."""
 from __future__ import annotations
 
 import re
 import shlex
 from dataclasses import dataclass, field
+from pathlib import Path
 
+from .orca_input import JobInput
 from .parser import JobState
 
 _COMMAND_RE = re.compile(r"^\s*program call\s*:\s*(.+?)\s*$")
@@ -48,6 +53,9 @@ _ERROR_RE = re.compile(r"^\[ERROR\]")
 # A fatal error prints [ERROR] and then numbered lines naming its cause; the
 # next line that is not one of them ends the error block.
 _ERROR_DETAIL_RE = re.compile(r"^-\d+-\s")
+# `.CHRG` and `.UHF` hold one integer each; no more than that is promised
+# about their format (D7).
+_INTEGER_RE = re.compile(r"-?\d+")
 
 
 def _tokens(command: str) -> list[str]:
@@ -209,3 +217,160 @@ class XtbState(JobState):
         self.imaginary_freqs = [v for v in self._freq_values if v < 0]
         self.freqs_final = True
         self.freq_cycle = None
+
+
+# The method flags xtb accepts, spelled as xtb writes them. `--gfn 0/1/2`
+# carries its number as the next token, so it is read separately.
+_SOLVENT_NAMES = {
+    "--alpb": "ALPB", "--gbsa": "GBSA", "--cosmo": "COSMO", "--cpcmx": "CPCMX",
+}
+_RUN_TYPE_FLAGS = {
+    "--opt": ("Opt",),
+    "--ohess": ("Opt", "Freq"),
+    "--hess": ("Freq",),
+    "--md": ("MD",),
+    "--omd": ("Opt", "MD"),
+    "--grad": ("EnGrad",),
+    "--metaopt": ("Opt",),
+}
+# A level after --opt/--ohess/--omd adds its own run type after that flag's;
+# `normal` is xtb's default and adds nothing (D7).
+_OPT_LEVELS = {
+    "crude": "CrudeOpt",
+    "sloppy": "SloppyOpt",
+    "loose": "LooseOpt",
+    "lax": "LaxOpt",
+    "normal": None,
+    "tight": "TightOpt",
+    "vtight": "VeryTightOpt",
+    "extreme": "ExtremeOpt",
+}
+
+
+def _value_after(tokens: list[str], *flags: str) -> str | None:
+    """The token right after the first occurrence of one of `flags`, or None.
+
+    xtb writes each option's value as the next argument, so the value of a
+    flag is simply the token that follows it."""
+    for at, token in enumerate(tokens):
+        if token in flags and at + 1 < len(tokens):
+            return tokens[at + 1]
+    return None
+
+
+def _int_value_after(tokens: list[str], *flags: str) -> int | None:
+    """The integer value of the first of `flags`, or None when the flag or a
+    parseable number after it is absent."""
+    value = _value_after(tokens, *flags)
+    if value is None:
+        return None
+    try:
+        return int(value)
+    except ValueError:
+        return None
+
+
+def _file_int(path: Path) -> int | None:
+    """The first integer in `path`, or None when the file is missing,
+    unreadable or holds no number. `.CHRG`/`.UHF` are a last resort (D7),
+    so a failure to read one is not an error."""
+    try:
+        text = path.read_text(errors="replace")
+    except OSError:
+        return None
+    m = _INTEGER_RE.search(text)
+    return int(m.group(0)) if m else None
+
+
+def _method(tokens: list[str]) -> str:
+    """The Hamiltonian xtb was called with, in command order.
+
+    `--gfn 0/1/2` names its number in the next token; any other spelling of
+    `--gfn`, or no method flag at all, is xtb's default GFN2-xTB (D7)."""
+    for at, token in enumerate(tokens):
+        if token in ("--gfnff", "--gff"):
+            return "GFN-FF"
+        if token == "--gfn" and at + 1 < len(tokens) and tokens[at + 1] in ("0", "1", "2"):
+            return f"GFN{tokens[at + 1]}-xTB"
+        if token == "--ptb":
+            return "PTB"
+    return "GFN2-xTB"
+
+
+def _solvent(tokens: list[str]) -> str | None:
+    """The implicit-solvation flag and its solvent, as `NAME(solvent)`.
+
+    A flag with no value (the next token is another flag) names no solvent."""
+    for at, token in enumerate(tokens):
+        name = _SOLVENT_NAMES.get(token)
+        if name is not None and at + 1 < len(tokens) and not tokens[at + 1].startswith("-"):
+            return f"{name}({tokens[at + 1]})"
+    return None
+
+
+def _run_types(tokens: list[str]) -> list[str]:
+    """Every run type the command's flags ask for, in command order.
+
+    A level after --opt/--ohess/--omd adds its own type last for that flag
+    (D7); `normal` is the default and adds nothing."""
+    types: list[str] = []
+    for at, token in enumerate(tokens):
+        base = _RUN_TYPE_FLAGS.get(token)
+        if base is None:
+            continue
+        types.extend(base)
+        if token in ("--opt", "--ohess", "--omd") and at + 1 < len(tokens):
+            level = _OPT_LEVELS.get(tokens[at + 1])
+            if level is not None:
+                types.append(level)
+    return types
+
+
+def xtb_input(state: XtbState) -> JobInput | None:
+    """What an xtb run is, read from the command line in its own log (D7).
+
+    The log's net-charge and unpaired-electron lines are what xtb actually
+    ran with and come first; the command line fills what they do not say,
+    and xtb's `.CHRG`/`.UHF` files are the last resort. None means the log
+    names no command, so the run has no identity to read."""
+    if state.command_line is None:
+        return None
+    tokens = _tokens(state.command_line)
+    if not tokens:
+        return None
+
+    charge = state.log_charge
+    if charge is None:
+        charge = _int_value_after(tokens, "--chrg", "-c")
+    if charge is None:
+        charge = _file_int(state.path / ".CHRG")
+    if charge is None:
+        charge = 0
+
+    unpaired = state.log_uhf
+    if unpaired is None:
+        unpaired = _int_value_after(tokens, "--uhf", "-u")
+    if unpaired is None:
+        unpaired = _file_int(state.path / ".UHF")
+    if unpaired is None:
+        unpaired = 0
+
+    nprocs = state.omp_threads
+    if nprocs is None:
+        nprocs = _int_value_after(tokens, "-P", "--parallel")
+
+    # The first non-flag token is the coordinate file xtb was pointed at.
+    coords_file = state.coordinate_file
+    if coords_file is None and len(tokens) > 1 and not tokens[1].startswith("-"):
+        coords_file = tokens[1]
+
+    method = _method(tokens)
+    solvent = _solvent(tokens)
+    return JobInput(
+        keywords=[method] + ([solvent] if solvent else []),
+        run_types=_run_types(tokens),
+        charge=charge,
+        mult=unpaired + 1,
+        nprocs=nprocs,
+        coords_file=coords_file,
+    )

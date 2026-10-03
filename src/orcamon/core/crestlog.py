@@ -11,12 +11,19 @@ and TUI work on it unchanged (D3).
 
 The run's outcome is its own termination line, never the fixed-name files:
 a killed run leaves `crest_conformers.xyz` from an earlier stage, and only
-`CREST terminated normally.` makes that ensemble a result (D6)."""
+`CREST terminated normally.` makes that ensemble a result (D6). What the run
+IS -- method, solvent, run types, charge, multiplicity, threads and
+coordinate file -- is read back off the command line into the existing
+`JobInput` (D7), so `show`, the summary and the flags use their existing
+code."""
 from __future__ import annotations
 
 import re
+import shlex
 from dataclasses import dataclass
+from pathlib import Path
 
+from .orca_input import JobInput
 from .parser import JobState
 
 _COMMAND_HEADER_RE = re.compile(r"^\s*Command line input:\s*$")
@@ -49,6 +56,9 @@ _FAILURE_RE = re.compile(
     r"CREST terminated (?:abnormally|due to|with)|Program received signal"
     r"|Safety termination of CREST|Error termination"
 )
+# `.CHRG` and `.UHF` hold one integer each; no more than that is promised
+# about their format (D7).
+_INTEGER_RE = re.compile(r"-?\d+")
 
 
 @dataclass
@@ -165,3 +175,156 @@ def crest_progress(state: CrestState) -> str | None:
             return f"{state.stage} · {state.mtd_done} MTDs done"
         return f"{state.stage} · {state.mtd_done}/{state.mtd_total} MTDs"
     return state.stage
+
+
+# The method flags CREST accepts, by their normalized names (without the
+# leading dash or dashes). The default when none is given is GFN2-xTB (D7).
+_METHOD_FLAGS = {
+    "gfnff": "GFN-FF",
+    "gfn2": "GFN2-xTB",
+    "gfn1": "GFN1-xTB",
+    "gfn0": "GFN0-xTB",
+    "gfn2//gfnff": "GFN2-xTB//GFN-FF",
+}
+_SOLVENT_NAMES = {"alpb": "ALPB", "gbsa": "GBSA"}
+_RUN_TYPE_FLAGS = {
+    "nci": "NCI",
+    "quick": "Quick",
+    "squick": "SQuick",
+    "mquick": "MQuick",
+    "entropy": "Entropy",
+    "cregen": "CREGEN",
+    "protonate": "Protonate",
+    "deprotonate": "Deprotonate",
+    "tautomerize": "Tautomerize",
+    "qcg": "QCG",
+}
+
+
+def _tokens(command: str) -> list[str]:
+    """A command line as argv. Falls back to plain whitespace splitting when
+    shlex refuses it -- CREST echoes what it was called with, and a quote the
+    caller left unbalanced is no reason to lose the whole line."""
+    try:
+        return shlex.split(command)
+    except ValueError:
+        return command.split()
+
+
+def _flag(token: str) -> str | None:
+    """A flag's normalized name, or None for a token that is not a flag.
+
+    CREST accepts one dash or two for the same option, so the dashes are
+    stripped and the rest lower-cased before any lookup (D7)."""
+    return token.lstrip("-").lower() if token.startswith("-") else None
+
+
+def _value_after(tokens: list[str], *names: str) -> str | None:
+    """The token right after the first flag of the given normalized names, or
+    None. CREST writes each option's value as the next argument."""
+    for at, token in enumerate(tokens):
+        if _flag(token) in names and at + 1 < len(tokens):
+            return tokens[at + 1]
+    return None
+
+
+def _int_value_after(tokens: list[str], *names: str) -> int | None:
+    """The integer value of the first flag of `names`, or None when the flag
+    or a parseable number after it is absent."""
+    value = _value_after(tokens, *names)
+    if value is None:
+        return None
+    try:
+        return int(value)
+    except ValueError:
+        return None
+
+
+def _file_int(path: Path) -> int | None:
+    """The first integer in `path`, or None when the file is missing,
+    unreadable or holds no number. `.CHRG`/`.UHF` are a last resort (D7),
+    so a failure to read one is not an error."""
+    try:
+        text = path.read_text(errors="replace")
+    except OSError:
+        return None
+    m = _INTEGER_RE.search(text)
+    return int(m.group(0)) if m else None
+
+
+def _method(tokens: list[str]) -> str:
+    """The method CREST was called with, in command order.
+
+    The first method flag wins; no method flag at all is CREST's default
+    GFN2-xTB (D7)."""
+    for token in tokens:
+        name = _flag(token)
+        if name in _METHOD_FLAGS:
+            return _METHOD_FLAGS[name]
+    return "GFN2-xTB"
+
+
+def _solvent(tokens: list[str]) -> str | None:
+    """The implicit-solvation flag and its solvent, as `NAME(solvent)`.
+
+    A flag with no value (the next token is another flag) names no solvent."""
+    for at, token in enumerate(tokens):
+        name = _flag(token)
+        if name in _SOLVENT_NAMES and at + 1 < len(tokens) and not tokens[at + 1].startswith("-"):
+            return f"{_SOLVENT_NAMES[name]}({tokens[at + 1]})"
+    return None
+
+
+def _run_types(tokens: list[str]) -> list[str]:
+    """Every run type the command's flags ask for, in command order, always
+    starting from Conformers: every CREST run samples conformers (D7)."""
+    types = ["Conformers"]
+    for token in tokens:
+        mapped = _RUN_TYPE_FLAGS.get(_flag(token))
+        if mapped is not None:
+            types.append(mapped)
+    return types
+
+
+def crest_input(state: CrestState) -> JobInput | None:
+    """What a CREST run is, read from the command line in its own log (D7).
+
+    The log's molecular-charge line is what CREST actually ran with and comes
+    first; the command line fills what it does not say, and CREST's
+    `.CHRG`/`.UHF` files are the last resort. None means the log names no
+    command, so the run has no identity to read."""
+    if state.command_line is None:
+        return None
+    tokens = _tokens(state.command_line)
+    if not tokens:
+        return None
+
+    charge = state.log_charge
+    if charge is None:
+        charge = _int_value_after(tokens, "chrg")
+    if charge is None:
+        charge = _file_int(state.path / ".CHRG")
+    if charge is None:
+        charge = 0
+
+    unpaired = _int_value_after(tokens, "uhf")
+    if unpaired is None:
+        unpaired = _file_int(state.path / ".UHF")
+    if unpaired is None:
+        unpaired = 0
+
+    nprocs = _int_value_after(tokens, "t")
+
+    # The first non-flag token is the structure CREST was pointed at.
+    coords_file = tokens[1] if len(tokens) > 1 and not tokens[1].startswith("-") else None
+
+    method = _method(tokens)
+    solvent = _solvent(tokens)
+    return JobInput(
+        keywords=[method] + ([solvent] if solvent else []),
+        run_types=_run_types(tokens),
+        charge=charge,
+        mult=unpaired + 1,
+        nprocs=nprocs,
+        coords_file=coords_file,
+    )
