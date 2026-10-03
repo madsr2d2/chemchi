@@ -124,6 +124,12 @@ without `crash_lines` and `criteria`. Changing the key set bumps
 
 ## The TUI over ssh
 
+- **The screen**: the job tree and the molecule on the left, the selected
+  job's summary and its convergence chart on the right. The summary is one
+  labelled row per fact -- status, run types, level of theory, solvent,
+  system and QM region, progress or result, imaginary modes, energy, then
+  the flags. `t` opens the selected job's output tail over the screen, and
+  follows the job while it is open (`t` or `escape` closes it).
 - **Geometry**: `--graphics auto|herdr|kitty|text`. `auto` uses herdr's
   graphics API if it answers, and text inside tmux or screen. Otherwise it
   asks the terminal whether it speaks the Kitty graphics protocol and uses
@@ -132,15 +138,15 @@ without `crash_lines` and `criteria`. Changing the key set bumps
   (environment) layer fades harder with depth, so its near parts stay bright,
   a nearer object casts a dark halo on what is behind it, wider the larger
   the depth gap, environment atoms bonded to the QM region are drawn as
-  small balls in ball-and-stick, and `x` shows the QM region through the
-  environment. `v` cycles the representation -- ball-and-stick,
-  licorice, space-filling and wireframe -- and `h` hides hydrogens. `i`
+  small balls in CPK, and `x` shows the QM region through the environment.
+  `v` cycles the representation -- CPK, vdW and wireframe -- and `h` hides
+  hydrogens. `i`
   animates the job's imaginary normal modes, most negative first, and `I`
   steps through its real modes, lowest frequency first, in the text pane as
   well as the pixel ones. The text pane draws bonds in braille
   and atoms as element symbols; it cannot shade
-  or occlude, so it offers ball-and-stick and wireframe only, works in any
-  terminal, and costs a few KB a frame.
+  or occlude, so it offers CPK and wireframe only, works in any terminal,
+  and costs a few KB a frame.
 - **Notifications**: `--notify off|bell|osc|all` (default `all`) announces a
   job that finishes, fails, stops, stalls or goes quiet, and any new flag.
   It uses the terminal bell and OSC 9 / OSC 777 desktop notifications.
@@ -169,8 +175,9 @@ without `crash_lines` and `criteria`. Changing the key set bumps
   and shows it, with `b` to go back. A TUI on a remote root does not edit. A
   click anywhere on an atom picks it — the one in front where atoms overlap,
   and on a bond the atom that half belongs to — and a second click drops it
-  (a fifth drops the oldest); `escape` drops a preview, and with none,
-  clears the picks. `h` toggles hydrogens, `p` steps through face-on
+  (a fifth drops the oldest); `escape` backs out one layer at a time: a live
+  preview first, then a running animation (a mode or the rocking molecule),
+  then the picks. `h` toggles hydrogens, `p` steps through face-on
   principal-axis views, and `0` resets the camera. `o` rocks the molecule
   gently (+/-15 degrees over 6 s) to show it in the round; it is off by
   default, because a steady 5 frames a second at up to 35 KB each is
@@ -178,6 +185,10 @@ without `crash_lines` and `criteria`. Changing the key set bumps
   job that needs a look start open and the rest closed, a folder row counts
   what needs a look below it, `j`/`k` move, `l`/`h` open and close (or step
   in and out), `enter` folds, `E` opens and `W` closes everything.
+- **Moving a dead job aside**: `D` on a job row moves that directory to
+  `<root>/.orcamon-trash/<time>/…` after a `y`; a running job, a directory
+  holding more than one job and a remote root are refused. Nothing empties
+  the trash, and moving the directory back restores the job.
 
 ## Jobs on another machine
 
@@ -957,10 +968,9 @@ options:
 ```
 usage: orcamon snapshot [-h] [--root DIR] [--liveness {auto,process,slurm,mtime}]
                         [--quiet-after S] [--no-cache] -o FILE
-                        [--representation {ball-and-stick,licorice,space-filling,wireframe}]
-                        [--size WxH] [--elev DEG] [--azim DEG] [--no-labels] [--no-fog]
-                        [--see-through] [--point N] [--mode N] [--phase DEG]
-                        [--distances]
+                        [--representation {cpk,vdw,wireframe}] [--size WxH] [--elev DEG]
+                        [--azim DEG] [--no-labels] [--no-fog] [--see-through]
+                        [--point N] [--mode N] [--phase DEG] [--distances]
                         JOB
 
 render a job's geometry to a PNG (needs the images extra)
@@ -981,8 +991,8 @@ options:
                         state cache
   -o FILE, --output FILE
                         where to write the PNG
-  --representation {ball-and-stick,licorice,space-filling,wireframe}
-                        how to draw the high-level region (default: ball-and-stick)
+  --representation {cpk,vdw,wireframe}
+                        how to draw the high-level region (default: cpk)
   --size WxH            image size in pixels (default: 900x750)
   --elev DEG            elevation angle (default: 20)
   --azim DEG            azimuth angle (default: -60)
