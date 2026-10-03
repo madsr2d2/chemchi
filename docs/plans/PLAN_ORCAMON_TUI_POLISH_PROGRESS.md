@@ -7,7 +7,7 @@ Plan: `docs/plans/PLAN_ORCAMON_TUI_POLISH.md`. Branch `master` from `master` (`e
 | PX1 timing test and teardown race | DONE | fc5ce20 | 1 | monitor 306 pass/0 fail, orcamon 397 pass/0 fail (reviewer re-ran under parallel load: 131.4/130.9 ms CPU, best of 3); reviewer accepted guarding all five `_render_detail` query_one calls instead of four |
 | PX2 herdr hiding test, typed value re-resolved | DONE | 6288789 | 1 | monitor 306 pass/0 fail, orcamon 401 pass/0 fail (3 herdr + 1 typed-value checks); reviewer re-ran both suites |
 | PX3 header and folder counts | DONE | 1e19fef | 1 | monitor 306 pass/0 fail, orcamon 402 pass/0 fail; header `orcamon` + root subtitle, folder counts `{n} run/queued/fail/flag`; reviewer re-ran both suites |
-| PX4 CPK, vdW, wireframe | TODO | | | |
+| PX4 CPK, vdW, wireframe | DONE | bffdbad | 1 | monitor 306 pass/0 fail, orcamon 403 pass/0 fail; reprs renamed, licorice gone, wireframe boundary check measured exactly 13 (old 11–15 bound kept); reviewer re-ran both suites; accepted label renames |
 | PX5 escape stops an animation | TODO | | | |
 | PX6 summary rows | TODO | | | |
 | PX7 two panels and t | TODO | | | |
@@ -27,18 +27,21 @@ Statuses: TODO | DONE | BLOCKED
 | after PX1 | 306 pass, 0 failure(s) | 397 pass, 0 failure(s) |
 | after PX2 | 306 pass, 0 failure(s) | 401 pass, 0 failure(s) |
 | after PX3 | 306 pass, 0 failure(s) | 402 pass, 0 failure(s) |
+| after PX4 | 306 pass, 0 failure(s) | 403 pass, 0 failure(s) |
 
 ## Gates
 
 ## Deviations (plan said → evidence → what was done)
 
 - PX1: the plan said wrap the four `_render_detail` `query_one` calls → the method makes five (`#summary`, `#chart`, `#geometry`, `#convergence`, `#tail`) and teardown raises `NoMatches` for `#geometry` too → all five are inside the `try`, goal (return quietly when widgets are gone) unchanged. Reviewer accepted.
+- PX4: the plan named only check labels → three stale announcement/label strings naming the old representations were renamed too (`four` → `three representations`, `space-filling is framed` → `vdW is framed`, `ball-and-stick` → `CPK`); function names and registrations unchanged → reviewer accepted.
 
 ## Log
 
 - 2026-10-03T10:19Z PX1 DONE (fc5ce20): renderer timing test uses `time.process_time()` (best of three, bound `< 250`, label ", CPU time"); `_render_detail` guards its lookups against `NoMatches`. Reviewer PASS (round 1).
 - 2026-10-03T10:26Z PX2 DONE (6288789): `test_a_herdr_pane_hides_its_layer` (3 checks) and `test_a_typed_value_lands_on_the_geometry_shown` (1 check); `_value_entered` re-resolves `_edit_context()` at enter and the UX3 refusal is gone. Reviewer PASS (round 1).
 - 2026-10-03T10:31Z PX3 DONE (1e19fef): `MonitorApp.TITLE = "orcamon"` with the root as the no-mirror subtitle; folder counts `{n} run`, `{n} queued`, `{n} fail`, `{n} flag`; named `"1 failed"` → `"1 fail"`; new header test. Reviewer PASS (round 1).
+- 2026-10-03T10:35Z PX4 DONE (bffdbad): `REPRESENTATIONS = ("cpk", "vdw", "wireframe")`, `TEXT_REPRESENTATIONS`, `REPRESENTATION_NAMES`, `View.representation="cpk"`; licorice removed; snapshot default `cpk`; new monitor + snapshot-refusal checks. Reviewer PASS (round 1); accepted three label renames and removal of the licorice check.
 
 ## Backlog
 
@@ -46,3 +49,4 @@ Statuses: TODO | DONE | BLOCKED
 - `app.py`'s docstring near line 1063 still cites D12 for `_edit_context`; the citation may now be stale. (reviewer PX2)
 - The plan's Verification table still says `397 pass lines` for `test_orcamon.py`, but the base after PX2 is 401 and after PX3 402. The plan text is stale. (reviewer PX3)
 - Commit 1e19fef carries the implementer's `Co-Authored-By: DeepSeek V4.1 Flash` trailer; cosmetic. (reviewer PX3)
+- `tests/test_orcamon.py:576` only checks that "licorice" appears in stderr, which argparse's invalid-choice message satisfies; the assertion could be stronger. (reviewer PX4)
