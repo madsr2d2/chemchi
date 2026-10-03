@@ -158,8 +158,7 @@ without `crash_lines` and `criteria`. Changing the key set bumps
   far ones, spheres are lit, and distant atoms fade; the low-level
   (environment) layer fades harder with depth, so its near parts stay bright,
   a nearer object casts a dark halo on what is behind it, wider the larger
-  the depth gap, environment atoms bonded to the QM region are drawn as
-  small balls in CPK, and `x` shows the QM region through the environment.
+  the depth gap, and `x` shows the QM region through the environment.
   `v` cycles the representation -- CPK, vdW and wireframe -- and `h` hides
   hydrogens. `i` animates the job's imaginary normal modes, most negative
   first, and `I` steps through its real modes, lowest frequency first, in
