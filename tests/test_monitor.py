@@ -2170,7 +2170,6 @@ def test_the_summary_rows():
     )
 
     finished_plain = [
-        "computational/x/ts/optts_bridge",
         "status   finished · 1:16:38",
         "run      OptTS + Freq · TightOpt",
         "level    QM/XTB · B97-3c / def2-mTZVP",
@@ -2183,7 +2182,6 @@ def test_the_summary_rows():
         "! 2 imaginary frequencies (a TS wants 1)",
     ]
     running_plain = [
-        "a/b/c",
         "status   running · 0:12:03 · output <1 min ago",
         "run      Opt",
         "level    B97-3c",
@@ -2191,10 +2189,10 @@ def test_the_summary_rows():
         "progress cycle 6/200",
         "energy   -76.100000 Eh",
     ]
-    check("a finished multilayer job renders its 11 rows exactly",
+    check("a finished multilayer job renders its 10 rows exactly",
           render_summary_plain(finished).split("\n") == finished_plain,
           render_summary_plain(finished))
-    check("a running job renders its 7 rows exactly",
+    check("a running job renders its 6 rows exactly",
           render_summary_plain(running).split("\n") == running_plain,
           render_summary_plain(running))
 
@@ -2203,7 +2201,7 @@ def test_the_summary_rows():
     for report, _ in both:
         markup = render_summary_markup(report).split("\n")
         stripped.append([Text.from_markup(line).plain for line in markup])
-        status_styles.append([str(span.style) for span in Text.from_markup(markup[1]).spans])
+        status_styles.append([str(span.style) for span in Text.from_markup(markup[0]).spans])
     check("and the markup strips back to the plain rows, with the status styled",
           stripped == [plain for _, plain in both]
           and all(status_style(report) in styles

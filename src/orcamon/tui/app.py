@@ -2766,7 +2766,8 @@ class MonitorApp(App):
         """Say WHICH geometry the pane is drawing -- and, when the requested
         one had no coordinates printed, that it is drawing another -- and what
         the atoms the person picked measure on it, plus the preview's action
-        while one is live (D7)."""
+        while one is live (D7). The bottom border names the job the pane
+        draws, so a maximized pane still names its file (D3)."""
         _, shown = geometry_shown(job, point)
         atoms = geometry._atoms_for(job, point)
         title = self._geometry_title()
@@ -2788,6 +2789,9 @@ class MonitorApp(App):
             title += " · +/- nudge, w write, esc discard"
         if geometry.border_title != title:
             geometry.border_title = title
+        label = job.label if job is not None else ""
+        if geometry.border_subtitle != label:
+            geometry.border_subtitle = label
 
 
 def run(root: Path, args=None) -> None:
