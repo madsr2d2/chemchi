@@ -36,6 +36,17 @@ Statuses: TODO | DONE | BLOCKED
 
 ## Gates
 
+### UX11 — the person tries it (2026-10-03)
+
+The person used the TUI on their own tree and answered the four gate questions. Reply, verbatim: `yes`.
+
+1. Does a click pick the atom you aimed at, front first? **yes** (default).
+2. Are the pop-ups readable over the picture, and does the picture come back after? **yes** (default).
+3. Is the tree's start state (open where something needs a look) right, and are the keys right? **yes** (default).
+4. Anything else? **nothing** (default).
+
+No non-default answer, so nothing is added to the `## Backlog` from this gate.
+
 ## Deviations (plan said → evidence → what was done)
 
 ## Log
