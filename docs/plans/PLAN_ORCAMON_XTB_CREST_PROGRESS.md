@@ -9,7 +9,7 @@ Plan: `docs/plans/PLAN_ORCAMON_XTB_CREST.md`. Branch `master` from `master` (`b5
 | XC3 xtb log parser | DONE | 626c94d | 1 | monitor 332/0, orcamon 419/0; no deviations |
 | XC4 CREST log parser | DONE | 432b437 | 1 | monitor 340/0, orcamon 419/0; no deviations |
 | XC5 runs in a directory | DONE | bc1ae19 | 1 | monitor 340/0, orcamon 429/0; no deviations |
-| XC6 discovery, labels, resolve | TODO | | | |
+| XC6 discovery, labels, resolve | DONE | 5e7d81c | 1 | monitor 340/0, orcamon 437/0; no deviations |
 | XC7 identity from the command line | TODO | | | |
 | XC8 status, flags, geometry | TODO | | | |
 | XC9 xtb and crest processes | TODO | | | |
@@ -31,6 +31,7 @@ Statuses: TODO | DONE | BLOCKED
 | XC3 | 332 pass, 0 failure(s) | 419 pass, 0 failure(s) |
 | XC4 | 340 pass, 0 failure(s) | 419 pass, 0 failure(s) |
 | XC5 | 340 pass, 0 failure(s) | 429 pass, 0 failure(s) |
+| XC6 | 340 pass, 0 failure(s) | 437 pass, 0 failure(s) |
 
 ## Gates
 
@@ -43,6 +44,7 @@ Statuses: TODO | DONE | BLOCKED
 - 2026-10-03T23:26:10Z XC3 DONE (626c94d), reviewed PASS round 1: monitor 332 pass/0 failure(s), orcamon 419 pass/0 failure(s); no deviations.
 - 2026-10-03T23:32:38Z XC4 DONE (432b437), reviewed PASS round 1: monitor 340 pass/0 failure(s), orcamon 419 pass/0 failure(s); no deviations.
 - 2026-10-03T23:40:14Z XC5 DONE (bc1ae19), reviewed PASS round 1: monitor 340 pass/0 failure(s), orcamon 429 pass/0 failure(s); no deviations.
+- 2026-10-03T23:46:45Z XC6 DONE (5e7d81c), reviewed PASS round 1: monitor 340 pass/0 failure(s), orcamon 437 pass/0 failure(s); no deviations.
 
 ## Backlog
 
@@ -51,3 +53,5 @@ Statuses: TODO | DONE | BLOCKED
 - XC3: a frequency block still open at the end of a truncated xtb log is never finalized (matches the spec as written).
 - XC5: a launch-script coordinate like `../x.xyz` or `sub/x.xyz` passes the "existing file in the directory" check (loose but harmless).
 - XC5: `--namespace=foo` (equals form) is not parsed; the plan only specifies the token after `--namespace`.
+- XC6: `refs_in` lists a directory twice (once directly, once via `stems_in`); negligible cost.
+- XC6: docstring wrap in `resolve.py` (lines 3–6) is uneven; cosmetic.
