@@ -2211,6 +2211,36 @@ def test_the_summary_rows():
           f"{stripped} / {status_styles}")
 
 
+def test_a_scan_summary_names_the_step_not_the_cycle():
+    print("\na finished scan's result row names the scan step, not the last step's cycle")
+    import dataclasses
+
+    # The real case: a 15-step relaxed scan whose last step converged at its
+    # own cycle 27. "converged at cycle 27/200" read as if the whole job had.
+    scan = JobReport(
+        schema=REPORT_SCHEMA, label="x/scan_anion", path="/roots/x/scan_anion/job.out",
+        stem="job", run_types=["Opt", "Scan", "TightOpt"], method="B97-3c", basis=None,
+        charge=-1, mult=1, layers={}, multilayer=False, n_atoms=17, n_qm_atoms=None,
+        nprocs=None, maxcore_mb=None, status="finished", liveness_source=None,
+        sched_id=None, cycle=27, max_cycles=200, scan_step=15, scan_total=15,
+        scan_coordinate=None, wall_time_s=3510, last_output_age_s=None,
+        opt_converged=True, opt_maxiter_reached=False, criteria=None,
+        negative_eigenvalues=None, imaginary_freqs=None, freq_cycle=None,
+        energy_eh=None, energy_label=None, delta_kj_mol=None, scan_max_kj_mol=None,
+        scan_max_at=None, qm2_errors=0, crash_lines=[], attention=[],
+        _converged_reason="gradient overachieved",
+    )
+    rows = [line for line in render_summary_plain(scan).split("\n")
+            if line.startswith("result")]
+    stopped = dataclasses.replace(scan, status="stopped", scan_step=4, opt_converged=False)
+    stopped_rows = [line for line in render_summary_plain(stopped).split("\n")
+                    if line.startswith("result")]
+    check("the result is the scan step, with the last step's convergence after it",
+          rows == ["result   scan step 15/15 · last step converged"]
+          and stopped_rows == ["result   scan step 4/15"],
+          f"{rows} {stopped_rows}")
+
+
 def test_report_keys_are_stable():
     print("\nthe report's JSON keys are a contract")
     keys = set(build_report(_report_job(JobState(path=Path("/nonexistent")), None,
@@ -3025,6 +3055,7 @@ if __name__ == "__main__":
     test_orca_says_why_it_converged()
     test_plain_and_markup_say_the_same_thing()
     test_the_summary_rows()
+    test_a_scan_summary_names_the_step_not_the_cycle()
     test_report_keys_are_stable()
     test_a_job_that_prints_no_geometry_shows_the_one_it_wrote()
     test_the_summary_counts_the_whole_system()

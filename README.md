@@ -127,8 +127,8 @@ without `crash_lines` and `criteria`. Changing the key set bumps
 - **The screen**: the job tree and the molecule on the left, the selected
   job's summary and its convergence chart on the right. The summary is one
   labelled row per fact -- status, run types, level of theory, solvent,
-  system and QM region, progress or result, imaginary modes, energy, then
-  the flags. `t` opens the selected job's output tail over the screen, and
+  system and QM region, the reaction path (IRC, NEB), progress or result,
+  imaginary modes, energy, then the flags. `t` opens the selected job's output tail over the screen, and
   follows the job while it is open (`t` or `escape` closes it).
 - **Geometry**: `--graphics auto|herdr|kitty|text`. `auto` uses herdr's
   graphics API if it answers, and text inside tmux or screen. Otherwise it
@@ -140,13 +140,12 @@ without `crash_lines` and `criteria`. Changing the key set bumps
   the depth gap, environment atoms bonded to the QM region are drawn as
   small balls in CPK, and `x` shows the QM region through the environment.
   `v` cycles the representation -- CPK, vdW and wireframe -- and `h` hides
-  hydrogens. `i`
-  animates the job's imaginary normal modes, most negative first, and `I`
-  steps through its real modes, lowest frequency first, in the text pane as
-  well as the pixel ones. The text pane draws bonds in braille
-  and atoms as element symbols; it cannot shade
-  or occlude, so it offers CPK and wireframe only, works in any terminal,
-  and costs a few KB a frame.
+  hydrogens. `i` animates the job's imaginary normal modes, most negative
+  first, and `I` steps through its real modes, lowest frequency first, in
+  the text pane as well as the pixel ones. The text pane draws bonds in
+  braille and atoms as element symbols; it cannot shade or occlude, so it
+  offers CPK and wireframe only, works in any terminal, and costs a few KB a
+  frame.
 - **Notifications**: `--notify off|bell|osc|all` (default `all`) announces a
   job that finishes, fails, stops, stalls or goes quiet, and any new flag.
   It uses the terminal bell and OSC 9 / OSC 777 desktop notifications.
