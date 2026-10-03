@@ -61,3 +61,4 @@ Recorded per question:
 - LY6: `keywords="!"` (or `"! "`) passes the empty check after `strip()` and writes a bare `!` line.
 - LY7: the stale "output tail" comment at `src/orcamon/tui/app.py:2641` remains (outside LY7's file list).
 - LY7: the plan's "Expected now" verification-table counts (314 and 419) no longer match the suite after the earlier tasks; the per-task acceptance counts do.
+- LY8 gate: in multilayer calculations, the connection atoms between the QM1 and QM2 regions should render at the low level (wireframe); no special connection-atom rendering. Person's answer to question 4 (non-default); a follow-up plan builds it — nothing was built in LY8.
