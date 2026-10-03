@@ -10,7 +10,7 @@ Plan: `docs/plans/PLAN_ORCAMON_TUI_POLISH.md`. Branch `master` from `master` (`e
 | PX4 CPK, vdW, wireframe | DONE | bffdbad | 1 | monitor 306 pass/0 fail, orcamon 403 pass/0 fail; reprs renamed, licorice gone, wireframe boundary check measured exactly 13 (old 11–15 bound kept); reviewer re-ran both suites; accepted label renames |
 | PX5 escape stops an animation | DONE | d66d669 | 1 | monitor 306 pass/0 fail, orcamon 405 pass/0 fail; `escape` order now preview → mode/rock → picks; new 2-check test; reviewer re-ran both suites |
 | PX6 summary rows | DONE | 1257b96 | 1 | monitor 309 pass/0 fail, orcamon 405 pass/0 fail; `summary_lines`/`render_summary_plain`/`render_summary_markup` added, TUI `#summary` uses it; two hand-derived line sets byte-for-byte; reviewer's first attempt failed to launch (retried once), second PASS |
-| PX7 two panels and t | TODO | | | |
+| PX7 two panels and t | DONE | ccfb176 | 1 | monitor 309 pass/0 fail, orcamon 408 pass/0 fail; `#convergence`/`#tail` removed, `#chart` 1fr, `#summary` max-height 20; `TailPanel` behind `t`; reviewer re-ran both suites |
 | PX8 compact key panel | TODO | | | |
 | PX9 core trash | TODO | | | |
 | PX10 D moves a job to the trash | TODO | | | |
@@ -30,6 +30,7 @@ Statuses: TODO | DONE | BLOCKED
 | after PX4 | 306 pass, 0 failure(s) | 403 pass, 0 failure(s) |
 | after PX5 | 306 pass, 0 failure(s) | 405 pass, 0 failure(s) |
 | after PX6 | 309 pass, 0 failure(s) | 405 pass, 0 failure(s) |
+| after PX7 | 309 pass, 0 failure(s) | 408 pass, 0 failure(s) |
 
 ## Gates
 
@@ -38,6 +39,7 @@ Statuses: TODO | DONE | BLOCKED
 - PX1: the plan said wrap the four `_render_detail` `query_one` calls → the method makes five (`#summary`, `#chart`, `#geometry`, `#convergence`, `#tail`) and teardown raises `NoMatches` for `#geometry` too → all five are inside the `try`, goal (return quietly when widgets are gone) unchanged. Reviewer accepted.
 - PX4: the plan named only check labels → three stale announcement/label strings naming the old representations were renamed too (`four` → `three representations`, `space-filling is framed` → `vdW is framed`, `ball-and-stick` → `CPK`); function names and registrations unchanged → reviewer accepted.
 - PX6: the plan did not name an import change → `render_markup` was dropped from `tui/app.py`'s import once `#summary` moved to `render_summary_markup` and nothing there used it → reviewer called it reasonable. Two corner readings the plan's examples do not exercise: a level row with basis and no method tokens renders the basis alone (no leading `" / "`), and `delta_kj_mol` is omitted from the energy row.
+- PX7: the plan named "drop imports that become unused" → dead `_show_tail`, `_tail_state`, `_tail_seen` and the imports `islice`, `TAIL_LINES`, `JobState`, `render_steps_markup`, `steps_rows` were dropped too → reviewer accepted; `steps_rows`/`render_steps_*` stay in `core/report.py` for `orcamon conv`.
 
 ## Log
 
@@ -47,6 +49,7 @@ Statuses: TODO | DONE | BLOCKED
 - 2026-10-03T10:35Z PX4 DONE (bffdbad): `REPRESENTATIONS = ("cpk", "vdw", "wireframe")`, `TEXT_REPRESENTATIONS`, `REPRESENTATION_NAMES`, `View.representation="cpk"`; licorice removed; snapshot default `cpk`; new monitor + snapshot-refusal checks. Reviewer PASS (round 1); accepted three label renames and removal of the licorice check.
 - 2026-10-03T10:43Z PX5 DONE (d66d669): `action_back_out` stops a mode animation or the rocking before clearing picks (D5); `test_escape_stops_an_animation` (2 checks). Reviewer PASS (round 1).
 - 2026-10-03T10:49Z PX6 DONE (1257b96): `summary_lines` + `render_summary_plain`/`render_summary_markup` in `core/report.py`; TUI `#summary` shows the labelled rows (D2); `test_the_summary_rows` (3 checks) reproduces both hand-derived line sets. Reviewer PASS (round 1; first launch attempt failed, retried once).
+- 2026-10-03T10:55Z PX7 DONE (ccfb176): `#convergence` and `#tail` removed, `#chart` is `1fr`, `#summary` max-height 20; `TailPanel` behind `t` (90%×80%, 1 s follow) and `("t", "show_tail", "Output tail")`; `test_t_shows_the_output_tail` (3 checks). Reviewer PASS (round 1).
 
 ## Backlog
 
@@ -56,3 +59,4 @@ Statuses: TODO | DONE | BLOCKED
 - Commit 1e19fef carries the implementer's `Co-Authored-By: DeepSeek V4.1 Flash` trailer; cosmetic. (reviewer PX3)
 - `tests/test_orcamon.py:576` only checks that "licorice" appears in stderr, which argparse's invalid-choice message satisfies; the assertion could be stronger. (reviewer PX4)
 - `core/report.py`'s new 169 lines duplicate `report_lines` for crash-line and scan-max rendering; a shared helper could remove that later. (reviewer PX6)
+- `TailPanel._follow` skips the first fill if the job lock is momentarily held, so the panel can show empty for up to 1 s; harmless, matches the documented design. (reviewer PX7)
