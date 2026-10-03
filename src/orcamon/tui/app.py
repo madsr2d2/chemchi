@@ -1695,9 +1695,9 @@ def _folder_status(jobs) -> Text:
             Status.QUEUED, Status.FAILED, Status.STOPPED)
         for job in jobs
     )
-    counted = ((running, "running"), (queued, "queued"),
-               (failed, "failed"), (flagged, "flagged"))
-    text = ", ".join(f"{count} {word}" for count, word in counted if count)
+    counted = ((running, "run"), (queued, "queued"),
+               (failed, "fail"), (flagged, "flag"))
+    text = " · ".join(f"{count} {word}" for count, word in counted if count)
     if len(text) > STATUS_COL_WIDTH:
         text = text[:STATUS_COL_WIDTH - 1] + "…"
     if failed:
@@ -1846,6 +1846,8 @@ class KeysPanel(OverlayScreen):
 
 
 class MonitorApp(App):
+    TITLE = "orcamon"
+
     CSS = """
     Screen {
         background: $surface;
@@ -2078,6 +2080,9 @@ class MonitorApp(App):
             self.sub_title = f"{self.mirror.spec} · connecting"
             self._sync()
             self.set_interval(REMOTE_SYNC_S, self._sync)
+        else:
+            # No mirror: the subtitle names the tree this TUI watches (D9).
+            self.sub_title = str(self.root)
 
     def on_unmount(self) -> None:
         """A TUI that exits takes its own two files with it: a view file still

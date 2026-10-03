@@ -1570,7 +1570,7 @@ def test_the_job_tree_folds():
             check("the failed job's folder starts open and counts it (D2, D9)",
                   keys() == ["dir:a", "a/bad", "a/ok", "dir:b/c", "top"]
                   and str(table.get_cell("dir:a", "job")) == "▾ a/"
-                  and table.get_cell("dir:a", "status").plain == "1 failed"
+                  and table.get_cell("dir:a", "status").plain == "1 fail"
                   and table.get_cell("dir:b/c", "status").plain == "",
                   f"{keys()} {table.get_cell('dir:a', 'status')!r} "
                   f"{table.get_cell('dir:b/c', 'status')!r}")
@@ -1662,6 +1662,28 @@ def test_the_job_tree_folds():
                 os.environ.pop("XDG_STATE_HOME", None)
             else:
                 os.environ["XDG_STATE_HOME"] = saved
+
+
+def test_the_header_names_orcamon_and_the_root():
+    print("\nthe header reads orcamon and shows the root as its subtitle (D9)")
+    import asyncio
+    import tempfile
+    from pathlib import Path
+
+    from orcamon.tui.app import MonitorApp
+
+    async def drive(root):
+        app = MonitorApp(root, liveness="mtime", graphics="text", notify_mode="off")
+        async with app.run_test(size=(180, 50)) as pilot:
+            await pilot.pause(0.1)
+            check("the header reads orcamon, with the root below it (D9)",
+                  app.title == "orcamon" and app.sub_title == str(app.root),
+                  f"{app.title!r} {app.sub_title!r}")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        _water_job(root, "water")
+        asyncio.run(drive(root))
 
 
 def test_question_mark_lists_every_key():
@@ -5025,6 +5047,7 @@ if __name__ == "__main__":
     test_the_tui_cycles_real_modes()
     test_the_tui_selects_atoms_by_number()
     test_the_job_tree_folds()
+    test_the_header_names_orcamon_and_the_root()
     test_question_mark_lists_every_key()
     test_a_fold_keeps_the_last_job_selected()
     test_the_tui_previews_an_edit()
