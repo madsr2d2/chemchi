@@ -10,7 +10,7 @@ Plan: `docs/plans/PLAN_ORCAMON_GEOMETRY_FIRST.md`. Branch `master` from `master`
 | LY4 name and short status | DONE | 034af36 | 1 | Reviewer PASS round 1; suites 311/411 pass, 0 failures |
 | LY5 side column, S and C | DONE | 2bee0ba | 1 | Reviewer PASS round 1; suites 311/414 pass, 0 failures |
 | LY6 keywords for a draft | DONE | 4648162 | 1 | Reviewer PASS round 1 (accepted deviation); suites 316/416 pass, 0 failures |
-| LY7 README and skill | TODO | | | |
+| LY7 README and skill | DONE | 55a8030 | 1 | Reviewer PASS round 1; suites 316/416 pass, 0 failures |
 | LY8 the person tries it | TODO | | | |
 
 Statuses: TODO | DONE | BLOCKED
@@ -36,13 +36,15 @@ Statuses: TODO | DONE | BLOCKED
 - 2026-10-03T21:44Z — LY4 DONE (034af36), reviewer PASS round 1; test_monitor 311 pass / 0 failure(s), test_orcamon 411 pass / 0 failure(s).
 - 2026-10-03T21:50Z — LY5 DONE (2bee0ba), reviewer PASS round 1; test_monitor 311 pass / 0 failure(s), test_orcamon 414 pass / 0 failure(s).
 - 2026-10-03T21:58Z — LY6 DONE (4648162), reviewer PASS round 1 (accepted deviation); test_monitor 316 pass / 0 failure(s), test_orcamon 416 pass / 0 failure(s).
+- 2026-10-03T22:05Z — LY7 DONE (55a8030), reviewer PASS round 1; test_monitor 316 pass / 0 failure(s), test_orcamon 416 pass / 0 failure(s).
 
 ## Backlog
 
-- LY7 must fix `README.md:7` ("the output tail") and the comment at `src/orcamon/tui/app.py:2615` ("output tail"); LY7's acceptance greps for `output tail`.
 - `src/orcamon.egg-info/PKG-INFO` (build artifact) still says "output tail"; outside the acceptance grep scope.
 - LY2: the `markup[0]` check in `test_the_summary_rows` could assert the row's plain text starts with `status` so it cannot silently drift to another row again.
 - LY4: a folder cell with a count of ten million or more could overflow the 7-cell status column (needs an absurd number of jobs).
 - LY6: `AtomPrompt.key_escape` (`src/orcamon/tui/app.py` ~line 508) lacks `event.stop()`; `s` then escape would discard a live draft preview by the same bubbling mechanism the LY6 deviation fixed. Reviewer confirmed the code shape, not reproduced at runtime.
 - LY6: `_asks_for` is fed the raw `keywords` with any `#` comment still in it, so `"! XTB Opt # NEB"` would count `NEB` and suppress the warning (`keyword_line` cuts comments, the typed path does not). Rare edge case.
 - LY6: `keywords="!"` (or `"! "`) passes the empty check after `strip()` and writes a bare `!` line.
+- LY7: the stale "output tail" comment at `src/orcamon/tui/app.py:2641` remains (outside LY7's file list).
+- LY7: the plan's "Expected now" verification-table counts (314 and 419) no longer match the suite after the earlier tasks; the per-task acceptance counts do.
