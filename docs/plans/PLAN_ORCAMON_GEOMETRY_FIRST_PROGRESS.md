@@ -23,6 +23,19 @@ Statuses: TODO | DONE | BLOCKED
 
 ## Gates
 
+### LY8 — the person tries it `[HUMAN-GATE]`
+
+Asked 2026-10-03, after the person had used the TUI on their own tree (the side column, `S`, `C`, `m`, the chart's marker while scrubbing, a draft written with new keywords). The person's answer, verbatim:
+
+> All is fine, but the connection atoms beteween teh qm1 and qm2 regions in multilayer calculations should just be rendered at the lovel level - so in wireframe. No need for the extra weird special conection atom.
+
+Recorded per question:
+
+1. Is the side column's width right (36), and the chart's height (10)? — Yes (default).
+2. Do the short statuses read at a glance? — Yes (default).
+3. Is the geometry pane's redraw still quick enough at its new size over your connection? — Yes (default).
+4. Anything else? — Non-default: the connection atoms between the QM1 and QM2 regions in multilayer calculations should be rendered at the low level (wireframe); no special connection-atom rendering. Filed to the Backlog for a follow-up plan; nothing built in LY8.
+
 ## Deviations (plan said → evidence → what was done)
 
 - LY2: plan's named changes for `test_the_summary_rows` did not name the status-style index → with the label row gone `Text.from_markup(markup[1])` reads the `run` row and the "status styled" check fails (`styles == [[], []]`) → implementer changed it to `markup[0]`; reviewer accepted (mechanical consequence, assertion unchanged).
