@@ -1085,13 +1085,18 @@ class RotatableGeometryImage(Widget):
         self.app.update_detail()
 
     def action_back_out(self) -> None:
-        """`escape`: back out one step, the way the person clicked in (D1).
+        """`escape`: back out one step, the way the person clicked in (D1, D5).
 
         A live preview goes first, and the picks stay: they were there before
-        the preview and `escape` is undo, not clear. With no preview, the
-        picks clear; with neither, there is nothing to do."""
+        the preview and `escape` is undo, not clear. With no preview, a mode
+        animation or a rocking molecule stops -- both together, as `o` stops
+        the rock -- and the picks still stay. With nothing animating either,
+        the picks clear; with neither, there is nothing to do."""
         if self.draft is not None:
             self.action_discard_draft()
+        elif self.mode_index is not None or self._rock_timer is not None:
+            self._stop_rock()
+            self.clear_mode()
         elif self.selection:
             self.set_selection(())
 
