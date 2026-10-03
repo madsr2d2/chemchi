@@ -8,7 +8,7 @@ Plan: `docs/plans/PLAN_ORCAMON_TUI_POLISH.md`. Branch `master` from `master` (`e
 | PX2 herdr hiding test, typed value re-resolved | DONE | 6288789 | 1 | monitor 306 pass/0 fail, orcamon 401 pass/0 fail (3 herdr + 1 typed-value checks); reviewer re-ran both suites |
 | PX3 header and folder counts | DONE | 1e19fef | 1 | monitor 306 pass/0 fail, orcamon 402 pass/0 fail; header `orcamon` + root subtitle, folder counts `{n} run/queued/fail/flag`; reviewer re-ran both suites |
 | PX4 CPK, vdW, wireframe | DONE | bffdbad | 1 | monitor 306 pass/0 fail, orcamon 403 pass/0 fail; reprs renamed, licorice gone, wireframe boundary check measured exactly 13 (old 11–15 bound kept); reviewer re-ran both suites; accepted label renames |
-| PX5 escape stops an animation | TODO | | | |
+| PX5 escape stops an animation | DONE | d66d669 | 1 | monitor 306 pass/0 fail, orcamon 405 pass/0 fail; `escape` order now preview → mode/rock → picks; new 2-check test; reviewer re-ran both suites |
 | PX6 summary rows | TODO | | | |
 | PX7 two panels and t | TODO | | | |
 | PX8 compact key panel | TODO | | | |
@@ -28,6 +28,7 @@ Statuses: TODO | DONE | BLOCKED
 | after PX2 | 306 pass, 0 failure(s) | 401 pass, 0 failure(s) |
 | after PX3 | 306 pass, 0 failure(s) | 402 pass, 0 failure(s) |
 | after PX4 | 306 pass, 0 failure(s) | 403 pass, 0 failure(s) |
+| after PX5 | 306 pass, 0 failure(s) | 405 pass, 0 failure(s) |
 
 ## Gates
 
@@ -42,6 +43,7 @@ Statuses: TODO | DONE | BLOCKED
 - 2026-10-03T10:26Z PX2 DONE (6288789): `test_a_herdr_pane_hides_its_layer` (3 checks) and `test_a_typed_value_lands_on_the_geometry_shown` (1 check); `_value_entered` re-resolves `_edit_context()` at enter and the UX3 refusal is gone. Reviewer PASS (round 1).
 - 2026-10-03T10:31Z PX3 DONE (1e19fef): `MonitorApp.TITLE = "orcamon"` with the root as the no-mirror subtitle; folder counts `{n} run`, `{n} queued`, `{n} fail`, `{n} flag`; named `"1 failed"` → `"1 fail"`; new header test. Reviewer PASS (round 1).
 - 2026-10-03T10:35Z PX4 DONE (bffdbad): `REPRESENTATIONS = ("cpk", "vdw", "wireframe")`, `TEXT_REPRESENTATIONS`, `REPRESENTATION_NAMES`, `View.representation="cpk"`; licorice removed; snapshot default `cpk`; new monitor + snapshot-refusal checks. Reviewer PASS (round 1); accepted three label renames and removal of the licorice check.
+- 2026-10-03T10:43Z PX5 DONE (d66d669): `action_back_out` stops a mode animation or the rocking before clearing picks (D5); `test_escape_stops_an_animation` (2 checks). Reviewer PASS (round 1).
 
 ## Backlog
 
