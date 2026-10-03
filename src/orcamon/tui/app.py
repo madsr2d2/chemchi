@@ -608,9 +608,6 @@ class RotatableGeometryImage(Widget):
         # The previewed edit the pane draws instead of the job's geometry, or
         # None (D7); never written until `w`.
         self.draft: DraftEdit | None = None
-        # The (geometry, picks) the open `e` prompt was opened for (D12), so
-        # its answer previews that context without re-running `_edit_context`.
-        self._prompt_edit: tuple[list, tuple] | None = None
         self._job: Job | None = None
         self._point = None
         self._request_seq = 0
@@ -1017,31 +1014,24 @@ class RotatableGeometryImage(Widget):
             start_text = f"{target:.1f}"
         label = (f"set {kind} {'-'.join(str(i) for i in selection)} "
                  f"(now {now_text}) to, in {unit}; enter previews it, escape cancels")
-        # D12: the answer previews the context the prompt was opened on,
-        # without re-running the refusal checks and the bond search.
-        self._prompt_edit = context
         self.app.push_screen(ValuePrompt(label, start_text), self._value_entered)
 
     def _value_entered(self, value: str | None) -> None:
-        pending, self._prompt_edit = self._prompt_edit, None
-        if value is None or pending is None:
+        if value is None:
             return
         try:
             target = float(value)
         except ValueError:
             self.notify(f"not a number: {value!r}", severity="error")
             return
-        base, selection = pending
-        # The prompt is answered later, so the scan or an agent's focus may
-        # have replaced the geometry or the picks it was opened on. That
-        # state, unlike the live draft, decides whether the answer still
-        # belongs to what the prompt said; the preview is built fresh from
-        # it (`preview`), never from the draft.
-        if (self._job is None or self.selection != selection
-                or geometry_shown(self._job, self._point)[0] is not base):
-            self.notify("the geometry or the picks changed while the prompt "
-                        "was open; press e again", severity="error")
+        # The prompt is answered later, so the scan may have printed a new
+        # cycle while it was open: re-resolve what `e` acts on and preview the
+        # value on the geometry the pane shows now (D11). `_edit_context`
+        # refuses a selection that can no longer be edited and says why.
+        context = self._edit_context()
+        if context is None:
             return
+        base, selection = context
         self.preview(base, selection, target)
 
     def action_nudge_up(self) -> None:

@@ -1919,6 +1919,71 @@ def test_the_tui_previews_an_edit():
                 os.environ["XDG_STATE_HOME"] = saved
 
 
+def test_a_typed_value_lands_on_the_geometry_shown():
+    print("\na value typed into e previews the geometry the pane shows at enter (D11)")
+    import asyncio
+    import tempfile
+    import time as _time
+    from pathlib import Path
+
+    from orcamon.tui.app import MonitorApp
+
+    async def drive(root):
+        app = MonitorApp(root, liveness="mtime", graphics="text", notify_mode="off")
+        async with app.run_test(size=(180, 50)) as pilot:
+            geometry = app.query_one("#geometry")
+            deadline = _time.monotonic() + 5
+            while not (app.jobs and all(j.parsed for j in app.jobs)
+                       and geometry._job is not None
+                       and geometry._job.label == "water") and _time.monotonic() < deadline:
+                await pilot.pause(0.05)
+
+            geometry.focus()
+            await pilot.press("s")
+            for _ in range(5):
+                await pilot.press("backspace")
+            await pilot.press(*"1 0 2")
+            await pilot.press("enter")
+            await pilot.pause(0.2)
+
+            await pilot.press("e")
+            await pilot.pause(0.2)
+            # The prompt is answered later, and the pane can move meanwhile
+            # (a running job printing a new cycle, here the chart scrubbing
+            # to cycle 1): the value belongs on the geometry shown at enter,
+            # not the one the prompt was opened on (D11).
+            chart = app.query_one("#chart")
+            chart.select_point(cycle=1)
+            app.update_detail()
+            await pilot.pause(0.2)
+
+            for _ in range(5):
+                await pilot.press("backspace")
+            await pilot.press(*"110")
+            await pilot.press("enter")
+            await pilot.pause(0.2)
+
+            check("the typed value previews on the geometry shown at enter (D11)",
+                  geometry.draft is not None
+                  and geometry.draft.where == "cycle 1"
+                  and "DRAFT set angle 1-0-2 to 110.0°" in geometry.border_title,
+                  f"{geometry.draft} {geometry.border_title!r}")
+
+    saved = os.environ.get("XDG_STATE_HOME")
+    with tempfile.TemporaryDirectory() as tmp:
+        os.environ["XDG_STATE_HOME"] = tmp
+        try:
+            root = Path(tmp) / "tree"
+            root.mkdir()
+            _water_job(root, "water")
+            asyncio.run(drive(root))
+        finally:
+            if saved is None:
+                os.environ.pop("XDG_STATE_HOME", None)
+            else:
+                os.environ["XDG_STATE_HOME"] = saved
+
+
 def test_a_nudge_computes_the_bonds_once():
     print("\na + on an edit computes the bonds of the geometry it moves exactly once (D12)")
     import asyncio
@@ -2991,6 +3056,82 @@ def test_a_pop_up_is_never_under_the_picture():
         root = Path(tmp)
         _water_job(root, "water")
         asyncio.run(drive(root))
+
+
+def test_a_herdr_pane_hides_its_layer():
+    print("\na herdr pane clears its layer under a pop-up and places it again after (D6)")
+    import asyncio
+    import tempfile
+    import time as _time
+    from pathlib import Path
+
+    from orcamon.tui import herdr_graphics
+    from orcamon.tui.app import MonitorApp
+
+    saved_calls = (herdr_graphics.available, herdr_graphics.cell_size,
+                   herdr_graphics.set_image, herdr_graphics.clear)
+    layers = []
+    clears = []
+
+    herdr_graphics.available = lambda: True
+    # `on_resize` re-probes with refresh=True.
+    herdr_graphics.cell_size = lambda *, refresh=False: herdr_graphics.CellSize(10, 20)
+    herdr_graphics.set_image = (
+        lambda image, **kwargs: (layers.append(kwargs["layer_id"]), True)[1])
+    herdr_graphics.clear = clears.append
+
+    async def drive(root):
+        app = MonitorApp(root, liveness="mtime", graphics="herdr", notify_mode="off")
+        async with app.run_test(size=(180, 50)) as pilot:
+            geometry = app.query_one("#geometry")
+            deadline = _time.monotonic() + 5
+            while not (app.jobs and all(j.parsed for j in app.jobs)
+                       and geometry._job is not None
+                       and geometry._job.label == "water"
+                       and layers) and _time.monotonic() < deadline:
+                await pilot.pause(0.05)
+
+            async def until(cond, seconds):
+                end = _time.monotonic() + seconds
+                while not cond() and _time.monotonic() < end:
+                    await pilot.pause(0.05)
+                return cond()
+
+            geometry.focus()
+            await pilot.press("s")
+            await pilot.pause(0.2)
+            check("s clears the herdr layer while the atom prompt is open",
+                  geometry._covered is True and geometry.LAYER_ID in clears,
+                  f"{geometry._covered} {clears!r}")
+
+            placed = len(layers)
+            app.refresh_all()
+            await pilot.pause(1.0)
+            check("with the prompt open a refresh places no herdr layer",
+                  len(layers) == placed, f"{len(layers) - placed} placed")
+
+            placed = len(layers)
+            await pilot.press("escape")
+            check("escape places the herdr layer again",
+                  await until(lambda: geometry._covered is False
+                              and len(layers) > placed, 3),
+                  f"{geometry._covered} {len(layers) - placed}")
+
+    saved_state = os.environ.get("XDG_STATE_HOME")
+    with tempfile.TemporaryDirectory() as tmp:
+        os.environ["XDG_STATE_HOME"] = tmp
+        try:
+            root = Path(tmp) / "tree"
+            root.mkdir()
+            _water_job(root, "water")
+            asyncio.run(drive(root))
+        finally:
+            (herdr_graphics.available, herdr_graphics.cell_size,
+             herdr_graphics.set_image, herdr_graphics.clear) = saved_calls
+            if saved_state is None:
+                os.environ.pop("XDG_STATE_HOME", None)
+            else:
+                os.environ["XDG_STATE_HOME"] = saved_state
 
 
 def test_escape_backs_out_one_step():
@@ -4887,6 +5028,7 @@ if __name__ == "__main__":
     test_question_mark_lists_every_key()
     test_a_fold_keeps_the_last_job_selected()
     test_the_tui_previews_an_edit()
+    test_a_typed_value_lands_on_the_geometry_shown()
     test_a_nudge_computes_the_bonds_once()
     test_the_tui_writes_a_draft_job()
     test_the_tui_tells_the_agent_what_it_shows()
@@ -4899,6 +5041,7 @@ if __name__ == "__main__":
     test_b_does_not_leave_the_agents_mode_running()
     test_the_tui_picks_atoms_by_click()
     test_a_pop_up_is_never_under_the_picture()
+    test_a_herdr_pane_hides_its_layer()
     test_escape_backs_out_one_step()
     test_a_pixel_pane_picks_the_front_atom()
     test_edit_writes_a_checked_geometry()
