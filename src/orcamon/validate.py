@@ -25,7 +25,7 @@ def main(argv: list[str] | None = None) -> int:
     snapshot = probe.snapshot([ref.path for ref in jobs])
     print(f"discover found {len(jobs)} jobs under {root}\n")
     for ref in jobs:
-        job = Job(ref.path, ref.stem, root, label=ref.label)
+        job = Job.from_ref(ref, root)
         job.refresh(lookup(snapshot, probe, ref.path, ref.stem))
         state = job.state
         print(f"--- {ref.label} ({ref.stem}) ---")

@@ -143,7 +143,7 @@ def check_input(job) -> InputCheck:
             warnings.append(Finding(
                 "memory", f"{p} process{'es' if p != 1 else ''} x {inp.maxcore_mb} MB maxcore = "
                           f"{p * inp.maxcore_mb} MB is more than this machine's {memory} MB"))
-    if job.out_path.exists():
+    if job.out_path is not None and job.out_path.exists():
         warnings.append(Finding("output_exists", f"{job.state.stem}.out exists: "
                                                   "running this job again overwrites it"))
 

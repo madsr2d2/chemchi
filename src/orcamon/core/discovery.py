@@ -42,6 +42,10 @@ class JobRef:
     stem: str
     label: str   # what the job is called: its directory relative to the root,
                  # plus `/stem` when the directory holds more than one job
+    program: str = "orca"  # which program wrote the run (D3)
+    # The log's file name in `path`; None for ORCA (whose log is `<stem>.out`)
+    # or when no log was found (D2).
+    log: str | None = None
 
 
 def is_generated_input(name: str) -> bool:
