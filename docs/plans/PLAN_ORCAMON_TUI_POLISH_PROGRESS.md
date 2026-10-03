@@ -14,7 +14,7 @@ Plan: `docs/plans/PLAN_ORCAMON_TUI_POLISH.md`. Branch `master` from `master` (`e
 | PX8 compact key panel | DONE | f1e3cfa | 1 | monitor 309 pass/0 fail, orcamon 410 pass/0 fail; three-column `KEY_PANEL`, box measured 73×20 (bound 100×26); action-set completeness check; reviewer re-ran both suites and accepted `KEY_PANEL_COLUMNS` + inner padding |
 | PX9 core trash | DONE | e6d1cc1 | 1 | monitor 313 pass/0 fail, orcamon 410 pass/0 fail; `core/trash.py` (rename-only, no erase calls) + 4-check test; discovery already skips hidden dirs; reviewer re-ran and grepped |
 | PX10 D moves a job to the trash | DONE | bc4c7c0 | 1 | monitor 313 pass/0 fail, orcamon 416 pass/0 fail; `D` binding + KEY_PANEL entry, `ConfirmPrompt`, `deletes_refused`/`delete_job` with D7 refusals; 6-check test; only pre-existing `unlink` in `app.py`; reviewer re-ran both suites |
-| PX11 README and skill | TODO | | | |
+| PX11 README and skill | DONE | bf85a12 | 1 | monitor 313 pass/0 fail, orcamon 416 pass/0 fail; README TUI section + snapshot `--help` block (diff empty) and SKILL.md `D`/trash sentence; four skill tests pass; reviewer independently diffed the help block and greps |
 | PX12 the person tries it | TODO | | | |
 
 Statuses: TODO | DONE | BLOCKED
@@ -34,6 +34,7 @@ Statuses: TODO | DONE | BLOCKED
 | after PX8 | 309 pass, 0 failure(s) | 410 pass, 0 failure(s) |
 | after PX9 | 313 pass, 0 failure(s) | 410 pass, 0 failure(s) |
 | after PX10 | 313 pass, 0 failure(s) | 416 pass, 0 failure(s) |
+| after PX11 | 313 pass, 0 failure(s) | 416 pass, 0 failure(s) |
 
 ## Gates
 
@@ -57,6 +58,7 @@ Statuses: TODO | DONE | BLOCKED
 - 2026-10-03T11:01Z PX8 DONE (f1e3cfa): compact three-column `KEY_PANEL` (`KEY_PANEL_COLUMNS`), box 73×20; named `test_question_mark_lists_every_key` change and new completeness/size test. Reviewer PASS (round 1).
 - 2026-10-03T11:06Z PX9 DONE (e6d1cc1): new `core/trash.py` (`TRASH_DIR`, `TrashError`, `trash_target`, `move_to_trash` by one `os.rename`, `dir_summary`, `format_size`); `test_a_job_moves_into_the_trash` (4 checks). Reviewer PASS (round 1).
 - 2026-10-03T11:14Z PX10 DONE (bc4c7c0): `D` moves the selected job's directory to `<root>/.orcamon-trash/<stamp>/…` after `y`, with every D7 refusal; `ConfirmPrompt`; `test_d_moves_a_job_to_the_trash` (6 checks). Reviewer PASS (round 1).
+- 2026-10-03T11:20Z PX11 DONE (bf85a12): README TUI section rewritten (two panels, `t`, CPK/vdW/wireframe, `escape` order, `D`/trash) and `snapshot --help` pasted at COLUMNS=90; SKILL.md `## Working beside a person` sentence added. Reviewer PASS (round 1).
 
 ## Backlog
 
@@ -70,3 +72,5 @@ Statuses: TODO | DONE | BLOCKED
 - `core/trash.py`'s `dir_summary` has no direct assertion in PX9's 4 checks; PX10's confirmation message is expected to exercise it. (reviewer PX9)
 - Every PX commit ends with a `Co-Authored-By: DeepSeek V4.1 Flash` trailer after the `Task: PX<id>` line, so the task line is not the literal last line; cosmetic. (reviewer PX3, PX9)
 - `MonitorApp.delete_job` returns silently when the row's job is not in `self.jobs`; harmless and unlikely. (reviewer PX10)
+- README's one-sentence list of summary rows omits the `path` row `summary_lines` emits. (reviewer PX11)
+- README's `v`/`h` geometry sentence reflows awkwardly (`hydrogens. \`i\`` alone on a line); cosmetic. (reviewer PX11)
