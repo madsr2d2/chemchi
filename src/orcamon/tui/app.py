@@ -136,7 +136,6 @@ class Coalescer:
             self._timer = None
 
 
-SELECTION_MARKER = "○"
 SELECTION_COLOR = "red"
 # One braille sub-dot per point: a whole-cell marker quantises a 16-row chart
 # to about a tenth of its range per row, and near-equal energies merge.
@@ -293,7 +292,12 @@ class ConvergencePlot(PlotextPlot):
             self._place_selection()
             if self.selected_index is not None and len(points) > 1:
                 i = self.selected_index
-                self.plt.scatter([xs[i]], [ys[i]], marker=SELECTION_MARKER, color=SELECTION_COLOR)
+                # A cell marker (`○`) sat up to half a cell off its dot: a cell
+                # holds 2x4 braille dots. Mark the point in the chart's own
+                # resolution instead (D4): a red line through it and the dot
+                # itself red, drawn after the series so it is on top.
+                self.plt.vline(xs[i], SELECTION_COLOR)
+                self.plt.scatter([xs[i]], [ys[i]], marker=POINT_MARKER, color=SELECTION_COLOR)
         self._signature = self._signature_of(job)
         self.refresh()
 

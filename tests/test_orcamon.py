@@ -1727,6 +1727,52 @@ def test_the_geometry_pane_names_its_job():
         asyncio.run(drive(root))
 
 
+def test_the_chart_marks_the_point_it_selected():
+    print("\nthe chart marks the selected point in its own braille resolution (D4)")
+    import asyncio
+    import tempfile
+    import time as _time
+    from pathlib import Path
+
+    from orcamon.tui.app import POINT_MARKER, SELECTION_COLOR, MonitorApp
+
+    async def drive(root):
+        app = MonitorApp(root, liveness="mtime", graphics="text", notify_mode="off")
+        async with app.run_test(size=(180, 50)) as pilot:
+            chart = app.query_one("#chart")
+            deadline = _time.monotonic() + 5
+            while not (app.jobs and all(j.parsed for j in app.jobs)
+                       and len(chart._points) > 1) and _time.monotonic() < deadline:
+                await pilot.pause(0.05)
+
+            calls = {"vline": [], "scatter": []}
+            real_vline, real_scatter = chart.plt.vline, chart.plt.scatter
+            chart.plt.vline = lambda *args, **kw: (
+                calls["vline"].append((args, kw)), real_vline(*args, **kw))[1]
+            chart.plt.scatter = lambda *args, **kw: (
+                calls["scatter"].append((args, kw)), real_scatter(*args, **kw))[1]
+
+            chart.select_point(cycle=1)
+            app.update_detail()
+            await pilot.pause(0.2)
+
+            vline = [args for args, _ in calls["vline"]
+                     if len(args) >= 2 and args[0] == 1 and args[1] == SELECTION_COLOR]
+            marked = [args for args, kw in calls["scatter"]
+                      if len(args) >= 2 and args[0] == [1] and len(args[1]) == 1
+                      and kw.get("marker") == POINT_MARKER
+                      and kw.get("color") == SELECTION_COLOR]
+            check("the selection is a red line at cycle 1 and a red braille dot on it (D4)",
+                  vline and marked
+                  and all(kw.get("marker") == POINT_MARKER for _, kw in calls["scatter"]),
+                  f"{calls!r}")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        _water_job(root, "water")
+        asyncio.run(drive(root))
+
+
 def test_question_mark_lists_every_key():
     print("\n? lists every key of the app and its widgets, and the footer is gone (D10)")
     import asyncio
@@ -5208,6 +5254,7 @@ if __name__ == "__main__":
     test_the_job_tree_folds()
     test_the_header_names_orcamon_and_the_root()
     test_the_geometry_pane_names_its_job()
+    test_the_chart_marks_the_point_it_selected()
     test_question_mark_lists_every_key()
     test_the_key_panel_is_compact_and_complete()
     test_a_fold_keeps_the_last_job_selected()
