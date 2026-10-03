@@ -2868,6 +2868,63 @@ def test_a_draft_is_a_new_job_beside_the_old():
               f"{sorted(os.listdir(root / 'f'))}")
 
 
+def test_a_job_moves_into_the_trash():
+    print("\na job directory moves into the root's trash, one os.rename (D8)")
+    import tempfile
+
+    from orcamon.core.discovery import discover
+    from orcamon.core.trash import TrashError, format_size, move_to_trash
+
+    source = "! B97-3c\n* xyz 0 1\nH 0 0 0\n*\n"
+
+    def message(call):
+        try:
+            call()
+        except TrashError as error:
+            return str(error)
+        return None
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp).resolve()
+        (root / "a" / "j").mkdir(parents=True)
+        (root / "a" / "j" / "job.inp").write_text(source)
+        (root / "b").mkdir()
+        (root / "b" / "job.inp").write_text(source)
+
+        target = move_to_trash(root, root / "a" / "j", stamp="T1")
+        check("move_to_trash renames the job directory under .orcamon-trash/<stamp>",
+              target == root / ".orcamon-trash" / "T1" / "a" / "j"
+              and (target / "job.inp").read_text() == source
+              and not (root / "a" / "j").exists(),
+              f"{target}")
+
+        check("the trash is hidden from discovery",
+              [r.label for r in discover(root, ())] == ["b"],
+              f"{[r.label for r in discover(root, ())]}")
+
+        outside = root.parent / "not-here"
+        check("the root, a path outside it and a path already in the trash are refused",
+              message(lambda: move_to_trash(root, root, stamp="T2"))
+              == "the root itself cannot go to the trash"
+              and message(lambda: move_to_trash(root, outside, stamp="T2"))
+              == f"{outside} is not inside {root}"
+              and message(lambda: move_to_trash(root, target, stamp="T2"))
+              == "it is already in the trash"
+              and (target / "job.inp").exists()
+              and not (root / ".orcamon-trash" / "T2").exists())
+
+        (root / "a" / "j").mkdir()
+        (root / "a" / "j" / "job.inp").write_text(source)
+        check("an existing target is refused, the second job stays, and sizes read for a person",
+              message(lambda: move_to_trash(root, root / "a" / "j", stamp="T1"))
+              == f"{target} exists: nothing moved"
+              and (root / "a" / "j" / "job.inp").read_text() == source
+              and format_size(512) == "512 B"
+              and format_size(1536) == "1.5 KB"
+              and format_size(5 * 1024 ** 2) == "5.0 MB",
+              f"{target}")
+
+
 def test_the_input_names_every_atom_it_uses():
     print("\nthe atom numbers an input uses are read from every syntax")
     from orcamon.core.orca_input import atom_references, qm_atoms
@@ -2979,6 +3036,7 @@ if __name__ == "__main__":
     test_an_angle_edit_reports_near_misses()
     test_an_edit_reuses_the_bonds_it_starts_from()
     test_a_draft_is_a_new_job_beside_the_old()
+    test_a_job_moves_into_the_trash()
     test_the_input_names_every_atom_it_uses()
     test_the_first_geometry_is_kept()
     print(f"\n{len(FAILURES)} failure(s)"
