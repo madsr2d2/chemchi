@@ -2422,6 +2422,13 @@ class MonitorApp(App):
         refs = discover(self.root, self.exclude)
         known = {job.label for job in self.jobs}
         current = {ref.label for ref in refs}
+        by_label = {job.label: job for job in self.jobs}
+        for ref in refs:
+            job = by_label.get(ref.label)
+            if job is not None and ref.log != job.state.log_name:
+                # A run's log may have appeared since the job was built; read
+                # the file discovered now, not the one it had (D2).
+                job.set_log(ref.log)
         new = [Job.from_ref(ref, self.root) for ref in refs if ref.label not in known]
         gone = known - current
         if new or gone != self._gone:

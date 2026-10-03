@@ -5568,6 +5568,105 @@ def test_a_directory_names_its_runs():
               got == [("xtb", "xtb", None)], f"{got}")
 
 
+def _runs_tree(root):
+    """The ORCA, xtb and CREST jobs XC6's test reads: a finished and a killed
+    CREST run (with one scratch directory), a SLURM-named xtb run, an ORCA job
+    sharing its directory with an xtb run, a launcher for a run not started,
+    and a directory that is no job at all (D2, D5)."""
+    from pathlib import Path
+    from test_monitor import (
+        CREST_CONFORMERS_XYZ, CREST_DONE_LOG, CREST_KILLED_LOG, WATER_XYZ,
+        XTB_FAIL_LOG, XTB_OPT_LOG,
+    )
+
+    root = Path(root)
+
+    def write(rel, text):
+        path = root / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+
+    write("crest_done/crest.out", CREST_DONE_LOG)
+    write("crest_done/crest_conformers.xyz", CREST_CONFORMERS_XYZ)
+    write("crest_done/crest_best.xyz", WATER_XYZ)
+    write("crest_done/MDFILES/xtbopt.xyz", WATER_XYZ)
+    write("crest_killed/crest.out", CREST_KILLED_LOG)
+    write("crest_killed/crest_conformers.xyz", CREST_CONFORMERS_XYZ)
+    write("xtb_slurm/slurm-7.out", XTB_OPT_LOG)
+    write("xtb_slurm/xtbopt.xyz", WATER_XYZ)
+    write("xtb_slurm/mol.xyz", WATER_XYZ)
+    write("mixed/job.inp", "! B97-3c SP\n* xyz 0 1\nH 0 0 0\n*\n")
+    write("mixed/run.log", XTB_FAIL_LOG)
+    write("notrun/run.sh",
+          'cd "$(dirname "$0")"\n/opt/crest/crest mol.xyz --gfnff > crest.out 2>&1\n')
+    write("notrun/mol.xyz", WATER_XYZ)
+    write("nothing/mol.xyz", WATER_XYZ)
+    write("orca/job.inp", "! B97-3c SP\n* xyz 0 1\nH 0 0 0\n*\n")
+
+
+def test_xtb_and_crest_runs_are_jobs():
+    print("\ndiscover, resolution and the TUI find xtb and CREST runs")
+    import tempfile
+    from pathlib import Path
+    from orcamon.core.discovery import discover
+    from orcamon.core.job import Job
+
+    labels = ["crest_done", "crest_killed", "mixed/fast", "mixed/job",
+              "notrun", "orca", "xtb_slurm"]
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp) / "runs"
+        root.mkdir()
+        _runs_tree(root)
+        refs = discover(root)
+        check("discover labels every ORCA, xtb and CREST job",
+              [r.label for r in refs] == labels, f"{[r.label for r in refs]}")
+        check("each ref carries its program and its log",
+              {r.label: (r.program, r.log) for r in refs} == {
+                  "crest_done": ("crest", "crest.out"),
+                  "crest_killed": ("crest", "crest.out"),
+                  "mixed/fast": ("xtb", "run.log"),
+                  "mixed/job": ("orca", None),
+                  "notrun": ("crest", None),
+                  "orca": ("orca", None),
+                  "xtb_slurm": ("xtb", "slurm-7.out")},
+              f"{ {r.label: (r.program, r.log) for r in refs} }")
+        check("a CREST run's scratch directory is not entered",
+              not any("MDFILES" in r.label for r in refs))
+
+        saved = os.environ.get("XDG_CACHE_HOME")
+        os.environ["XDG_CACHE_HOME"] = str(Path(tmp) / "cache")
+        try:
+            args = ["--root", str(root), "--liveness", "mtime", "--no-cache"]
+            code, out, err = _orcamon(
+                [*args, "show", str(root / "xtb_slurm" / "slurm-7.out")])
+            check("a run's log path resolves and names the run",
+                  code == 0 and out.splitlines()[:1] == ["xtb_slurm"],
+                  f"{code} {out[:200]} {err[:200]}")
+            code, out, err = _orcamon([*args, "show", str(root / "crest_done")])
+            check("a CREST run resolves by its directory",
+                  code == 0 and out.splitlines()[:1] == ["crest_done"],
+                  f"{code} {out[:200]} {err[:200]}")
+            code, out, err = _orcamon([*args, "show", str(root / "mixed")])
+            check("a directory holding two programs' jobs is refused with both files",
+                  code == 2 and "job.inp" in err and "run.log" in err,
+                  f"{code} {out[:200]} {err[:200]}")
+            code, out, err = _orcamon([*args, "show", "fast"])
+            check("a run is reachable by its label alone",
+                  code == 0 and out.splitlines()[:1] == ["mixed/fast"],
+                  f"{code} {out[:200]} {err[:200]}")
+        finally:
+            if saved is None:
+                os.environ.pop("XDG_CACHE_HOME", None)
+            else:
+                os.environ["XDG_CACHE_HOME"] = saved
+
+        job = Job.from_ref(next(r for r in refs if r.label == "xtb_slurm"), root)
+        job.set_log("other.out")
+        check("rediscovery can point a run at a log found later",
+              job.state.log_name == "other.out" and job.state.offset == 0,
+              f"{job.state.log_name} {job.state.offset}")
+
+
 if __name__ == "__main__":
     test_the_core_needs_only_the_standard_library()
     test_a_job_argument_names_one_job()
@@ -5648,6 +5747,7 @@ if __name__ == "__main__":
     test_the_skill_is_general()
     test_a_job_knows_its_program_and_log()
     test_a_directory_names_its_runs()
+    test_xtb_and_crest_runs_are_jobs()
     print(f"\n{len(FAILURES)} failure(s)"
           + (": " + ", ".join(FAILURES) if FAILURES else ""))
     raise SystemExit(1 if FAILURES else 0)
