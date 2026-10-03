@@ -6,7 +6,7 @@ Plan: `docs/plans/PLAN_ORCAMON_XTB_CREST.md`. Branch `master` from `master` (`b5
 |---|---|---|---|---|
 | XC1 program and log on the state | DONE | b3d460f | 1 | monitor 322/0, orcamon 416/0; no deviations |
 | XC2 JobRef and Job carry them | DONE | 5dbb108 | 1 | monitor 322/0, orcamon 419/0; deviation: also converted the fifth Job build site `cmd_wait` to `from_ref` (accepted) |
-| XC3 xtb log parser | TODO | | | |
+| XC3 xtb log parser | DONE | 626c94d | 1 | monitor 332/0, orcamon 419/0; no deviations |
 | XC4 CREST log parser | TODO | | | |
 | XC5 runs in a directory | TODO | | | |
 | XC6 discovery, labels, resolve | TODO | | | |
@@ -28,6 +28,7 @@ Statuses: TODO | DONE | BLOCKED
 | baseline | 316 pass, 0 failure(s) | 416 pass, 0 failure(s) |
 | XC1 | 322 pass, 0 failure(s) | 416 pass, 0 failure(s) |
 | XC2 | 322 pass, 0 failure(s) | 419 pass, 0 failure(s) |
+| XC3 | 332 pass, 0 failure(s) | 419 pass, 0 failure(s) |
 
 ## Gates
 
@@ -37,8 +38,10 @@ Statuses: TODO | DONE | BLOCKED
 
 - 2026-10-03T23:12:10Z XC1 DONE (b3d460f), reviewed PASS round 1: monitor 322 pass/0 failure(s), orcamon 416 pass/0 failure(s); no deviations.
 - 2026-10-03T23:19:00Z XC2 DONE (5dbb108), reviewed PASS round 1: monitor 322 pass/0 failure(s), orcamon 419 pass/0 failure(s); deviation accepted: `cmd_wait` also moved to `Job.from_ref`.
+- 2026-10-03T23:26:10Z XC3 DONE (626c94d), reviewed PASS round 1: monitor 332 pass/0 failure(s), orcamon 419 pass/0 failure(s); no deviations.
 
 ## Backlog
 
 - `cmd_run` (`commands.py:973-1018`) still uses `job.out_path` unguarded; ORCA-only, and XC12 refuses other programs.
 - `inputcheck.py:61` and `draft.py` still use `inp_path` directly; ORCA-only paths.
+- XC3: a frequency block still open at the end of a truncated xtb log is never finalized (matches the spec as written).
