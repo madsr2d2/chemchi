@@ -1812,6 +1812,8 @@ KEY_PANEL = {
         ("?", ("show_keys",), "keys"),
         ("r", ("refresh_now",), "refresh"),
         ("m", ("toggle_maximize",), "maximize"),
+        ("S", ("toggle_summary",), "summary"),
+        ("C", ("toggle_chart",), "chart"),
         ("b", ("agent_back",), "back"),
         ("q", ("quit",), "quit"),
     ),
@@ -1884,9 +1886,9 @@ class MonitorApp(App):
         background: $surface;
     }
 
-    #left { width: 96; }
+    #side { width: 36; }
     #job_table {
-        height: 16;
+        height: 1fr;
         border: round $panel-darken-2;
         border-title-color: $text-muted;
     }
@@ -1900,6 +1902,7 @@ class MonitorApp(App):
         background: $panel;
     }
     #geometry {
+        width: 1fr;
         height: 1fr;
         border: round $panel-darken-2;
         border-title-color: $text-muted;
@@ -1910,22 +1913,20 @@ class MonitorApp(App):
         border-title-style: bold;
     }
 
-    #detail { width: 1fr; }
-
-    Screen.maximized #job_table { display: none; }
-    Screen.maximized #detail { display: none; }
-    Screen.maximized #left { width: 1fr; }
+    Screen.no-summary #summary { display: none; }
+    Screen.no-chart #chart { display: none; }
+    Screen.maximized #side { display: none; }
     Screen.maximized Header { display: none; }
 
     #summary {
         height: auto;
-        max-height: 20;
+        max-height: 16;
         padding: 0 1;
         border: round $panel-darken-2;
         border-title-color: $text-muted;
     }
     #chart {
-        height: 1fr;
+        height: 10;
         border: round $panel-darken-2;
         border-title-color: $text-muted;
     }
@@ -1940,6 +1941,8 @@ class MonitorApp(App):
         ("q", "quit", "Quit"),
         ("r", "refresh_now", "Refresh"),
         ("m", "toggle_maximize", "Maximize geometry"),
+        ("S", "toggle_summary", "Summary"),
+        ("C", "toggle_chart", "Chart"),
         ("b", "agent_back", "Back"),
         ("question_mark", "show_keys", "Keys"),
     ]
@@ -2031,14 +2034,13 @@ class MonitorApp(App):
     def compose(self) -> ComposeResult:
         yield Header()
         with Horizontal():
-            with Vertical(id="left"):
+            with Vertical(id="side"):
                 yield JobTree(id="job_table")
-                widget = {"herdr": HerdrGeometryImage, "kitty": KittyGeometryImage}.get(
-                    self.graphics, TextGeometry)
-                yield widget(id="geometry")
-            with Vertical(id="detail"):
                 yield Static(id="summary")
                 yield ConvergencePlot(id="chart")
+            widget = {"herdr": HerdrGeometryImage, "kitty": KittyGeometryImage}.get(
+                self.graphics, TextGeometry)
+            yield widget(id="geometry")
 
     def on_mount(self) -> None:
         # A TUI that died without cleaning up leaves view and focus files
@@ -2264,6 +2266,15 @@ class MonitorApp(App):
     def action_toggle_maximize(self) -> None:
         self.maximized = not self.maximized
         self.screen.set_class(self.maximized, "maximized")
+
+    def action_toggle_summary(self) -> None:
+        """`S`: hide the summary so the job list grows into its rows (D6)."""
+        self.screen.toggle_class("no-summary")
+
+    def action_toggle_chart(self) -> None:
+        """`C`: hide the convergence chart so the job list grows into its
+        rows (D6)."""
+        self.screen.toggle_class("no-chart")
 
     def action_show_keys(self) -> None:
         """`?`: the key panel (D10)."""
