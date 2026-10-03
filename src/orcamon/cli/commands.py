@@ -173,7 +173,7 @@ def attach_remote(args) -> int | None:
 
 
 def _load_ref(ref: JobRef, root: Path, probe: LivenessProbe, snapshot, args, now=None) -> Job:
-    job = Job(ref.path, ref.stem, root, label=ref.label)
+    job = Job.from_ref(ref, root)
     use_cache = not args.no_cache
     restored = use_cache and cache.restore(job.state)
     offset = job.state.offset
@@ -1204,7 +1204,7 @@ def cmd_focus(args, job: Job) -> int:
         if vibrations.find_mode(job.state, args.mode) is None:
             raise UsageError(f"no mode {args.mode} in this job; {vibrations.available_text(job.state)}")
     pid = view["pid"]
-    file = job.inp_path.resolve()
+    file = job.file.resolve()
     tui_root = Path(view["root"])
     if not file.is_relative_to(tui_root):
         raise UsageError(f"the TUI (pid {pid}) watches {tui_root}; {file} is outside it")
@@ -1519,6 +1519,8 @@ def scan_errors(path: Path, context: int, keep: int = ERRORS_SHOWN) -> tuple[lis
 
 @_with_job
 def cmd_errors(args, job: Job) -> int:
+    if job.out_path is None:
+        raise UsageError(f"no log found for {job.label}")
     if not job.out_path.exists():
         raise UsageError(f"no output yet: {job.out_path}")
     matches, n_crash, n_qm2 = scan_errors(job.out_path, max(0, args.context))
@@ -1566,6 +1568,8 @@ def last_lines(path: Path, n: int, block: int = 65536) -> list[str]:
 
 @_with_job
 def cmd_tail(args, job: Job) -> int:
+    if job.out_path is None:
+        raise UsageError(f"no log found for {job.label}")
     if not job.out_path.exists():
         raise UsageError(f"no output yet: {job.out_path}")
     n = max(0, min(args.n, TAIL_CAP))
@@ -1624,7 +1628,7 @@ def cmd_wait(args) -> int:
         return _error(str(exc))
 
     probe = _probe(args)
-    jobs = [Job(ref.path, ref.stem, root, label=ref.label) for ref in refs]
+    jobs = [Job.from_ref(ref, root) for ref in refs]
     use_cache = not args.no_cache
     if use_cache:
         for job in jobs:

@@ -5426,6 +5426,37 @@ def test_the_skill_is_general():
     check("none of this repository's names or paths", not found, f"{found}")
 
 
+def test_a_job_knows_its_program_and_log():
+    print("\na job carries its program and the file that stands for it")
+    import tempfile
+    from pathlib import Path
+    from orcamon.core import cache
+    from orcamon.core.discovery import JobRef
+    from orcamon.core.job import Job
+    from orcamon.core.parser import JobState
+
+    with tempfile.TemporaryDirectory() as tmp:
+        P = Path(tmp)
+        (P / "job.inp").write_text("! B97-3c SP\n* xyz 0 1\nH 0 0 0\n*\n")
+        job = Job.from_ref(JobRef(P, "job", "x"), P)
+        check("a ref's program and log reach the job's state, and ORCA's file is its input",
+              job.state.program == "orca" and job.file == P / "job.inp"
+              and job.out_path == P / "job.out",
+              f"{job.state.program} {job.file} {job.out_path}")
+
+        logless = JobState(path=P, stem="x", program="xtb")
+        check("a state with no log is neither saved to nor restored from the cache",
+              cache.save(logless) is False and cache.restore(logless) is False)
+
+        job = Job(P, "job", P)
+        job.parsed = True
+        job.state.cycle = 5
+        job.set_log("job.out")
+        check("set_log names a newly found log and drops what was parsed for the old one",
+              job.state.log_name == "job.out" and job.parsed is False and job.state.cycle == 0,
+              f"{job.state.log_name} {job.parsed} {job.state.cycle}")
+
+
 if __name__ == "__main__":
     test_the_core_needs_only_the_standard_library()
     test_a_job_argument_names_one_job()
@@ -5504,6 +5535,7 @@ if __name__ == "__main__":
     test_the_skill_reference_matches_the_parser()
     test_skill_install_and_check()
     test_the_skill_is_general()
+    test_a_job_knows_its_program_and_log()
     print(f"\n{len(FAILURES)} failure(s)"
           + (": " + ", ".join(FAILURES) if FAILURES else ""))
     raise SystemExit(1 if FAILURES else 0)

@@ -2084,7 +2084,7 @@ class MonitorApp(App):
         except OSError:
             pass
         refs = discover(self.root, self.exclude)
-        self.jobs = [Job(ref.path, ref.stem, self.root, label=ref.label) for ref in refs]
+        self.jobs = [Job.from_ref(ref, self.root) for ref in refs]
 
         table = self.query_one("#job_table", JobTree)
         table.border_title = "jobs"
@@ -2225,7 +2225,7 @@ class MonitorApp(App):
             self._finish_focus(doc, False, f"{path} is outside the TUI's root {self.root}")
             return
         job = next((j for j in self.jobs
-                    if j.label not in self._gone and j.inp_path.resolve() == path), None)
+                    if j.label not in self._gone and j.file.resolve() == path), None)
         if job is None or not job.parsed:
             if time.monotonic() - doc["_since"] >= FOCUS_WAIT_S:
                 self._finish_focus(doc, False, f"{path} not found under {self.root} within 10 s")
@@ -2422,7 +2422,7 @@ class MonitorApp(App):
         refs = discover(self.root, self.exclude)
         known = {job.label for job in self.jobs}
         current = {ref.label for ref in refs}
-        new = [Job(ref.path, ref.stem, self.root, label=ref.label) for ref in refs if ref.label not in known]
+        new = [Job.from_ref(ref, self.root) for ref in refs if ref.label not in known]
         gone = known - current
         if new or gone != self._gone:
             self.call_from_thread(self._apply_discovery, new, gone)
@@ -2738,7 +2738,7 @@ class MonitorApp(App):
             atoms, shown = geometry_shown(job, point)
             following = chart.following
             args = steer.geometry_address(shown, following)
-            file = str(job.inp_path)
+            file = str(job.file)
             doc["job"] = {"label": job.label, "file": file}
             doc["geometry"] = {
                 "shown": describe_point(shown) or "latest",

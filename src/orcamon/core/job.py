@@ -7,7 +7,7 @@ import threading
 import time
 from pathlib import Path
 
-from .discovery import relative_label
+from .discovery import JobRef, relative_label
 from .geometry import FileGeometry, read_xyz, xyz_atom_count
 from .liveness import Liveness
 from .orca_input import JobInput, read_input
@@ -16,8 +16,9 @@ from .status import QUIET_AFTER_S, Flag, Status, attention, compute_status
 
 
 class Job:
-    def __init__(self, job_dir: Path, stem: str, root: Path, label: str | None = None):
-        self.state: JobState = new_state(job_dir, stem)
+    def __init__(self, job_dir: Path, stem: str, root: Path, label: str | None = None,
+                 program: str = "orca", log: str | None = None):
+        self.state: JobState = new_state(job_dir, stem, program, log)
         self.label = label if label is not None else relative_label(root, job_dir)
         self.status: Status = Status.NOT_RUN
         self.flags: list[Flag] = []
@@ -42,13 +43,42 @@ class Job:
         # because iterating a deque another thread is appending to raises.
         self.lock = threading.Lock()
 
+    @classmethod
+    def from_ref(cls, ref: JobRef, root: Path) -> Job:
+        """The Job a discovered ref names, carrying its program and log (D3)."""
+        return cls(ref.path, ref.stem, root, label=ref.label,
+                   program=ref.program, log=ref.log)
+
+    def set_log(self, log: str | None) -> None:
+        """Point the job at the log a rediscovery found for it.
+
+        A run's log may only be found after the job was built (it was
+        launched since), so the state is reset to its own fresh contents --
+        what was parsed belonged to another file (D2)."""
+        if log == self.state.log_name:
+            return
+        self.state.log_name = log
+        self.state.reset_for_restart()
+        self.state.offset = 0
+        self.state.inode = None
+        self.state.has_out = False
+        self.parsed = False
+
     @property
-    def out_path(self) -> Path:
-        return self.state.path / f"{self.state.stem}.out"
+    def out_path(self) -> Path | None:
+        return self.state.log_path()
 
     @property
     def inp_path(self) -> Path:
         return self.state.path / f"{self.state.stem}.inp"
+
+    @property
+    def file(self) -> Path:
+        """The file that stands for this job on a command line: its input for
+        ORCA, and the log (or, with none yet, its directory) for a run (D3)."""
+        if self.state.program == "orca":
+            return self.inp_path
+        return self.out_path if self.out_path is not None else self.state.path
 
     def refresh(
         self, liveness: Liveness, now: float | None = None, quiet_after: float = QUIET_AFTER_S,
@@ -148,16 +178,23 @@ class Job:
         return largest or None
 
     def pending_bytes(self) -> int:
-        """How much of job.out this job has still to read -- the order key
-        for a scan. 0 when there is no output yet."""
+        """How much of this job's log it has still to read -- the order key
+        for a scan. 0 when there is no log yet."""
+        out_path = self.out_path
+        if out_path is None:
+            return 0
         try:
-            return max(0, self.out_path.stat().st_size - self.state.offset)
+            return max(0, out_path.stat().st_size - self.state.offset)
         except OSError:
             return 0
 
     def _read_input(self) -> None:
         """Re-read the input whenever it changes -- it is edited between
         re-runs far more often than the output is replaced."""
+        if self.state.program != "orca":
+            # Another program has no `.inp`; its identity comes from the
+            # command line its log carries (D7).
+            return
         path = self.inp_path
         try:
             # mtime AND size: two writes inside the filesystem's timestamp
