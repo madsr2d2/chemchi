@@ -228,9 +228,11 @@ writes the draft job): a preview they have not written shows in `view` as
 `draft`, and a written one is simply the job their TUI shows. Their
 job list is a tree whose closed folders still count what needs a look,
 and `?` shows them every key; neither changes what `orcamon view` reports.
-An atom number means something only in the geometry it was picked in: a
-QM/MM job's printed geometry can hold fewer atoms than the system, so keep
-the `--point`, `--step` or `--cycle` those commands carry when you run
+The person can move a finished or failed job's directory to
+`<root>/.orcamon-trash/` with `D`; never delete, move or rename job files
+yourself. An atom number means something only in the geometry it was picked
+in: a QM/MM job's printed geometry can hold fewer atoms than the system, so
+keep the `--point`, `--step` or `--cycle` those commands carry when you run
 `orcamon measure`, `orcamon geom` or `orcamon snapshot` yourself. "Following
 the job" means their pane follows the job's own newest geometry (an IRC's
 TS); it never switches jobs by itself. `orcamon view` exits 2 when no TUI
