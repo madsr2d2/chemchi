@@ -1,11 +1,13 @@
-"""An IRC or NEB reaction path: its points in path order, built once.
+"""An IRC, NEB or CREST ensemble path: its points in path order, built once.
 
 A reaction path here is the sequence of geometries ORCA computed along an
 IRC or an NEB, each with the energy it printed for it -- the transition state
 between the two IRC directions, or image 0 of an NEB. The energies come from
 the iteration ROWS in the log and the geometries from the trajectory files
-the log names; D2-D6 of `PLAN_ORCAMON_PATHS.md` hold. `reaction_path` is the
-one builder, cached on the job, so the CLI and the TUI cannot be shown
+the log names; D2-D6 of `PLAN_ORCAMON_PATHS.md` hold. A finished CREST run's
+ensemble is a path of the same shape (D10): the frames of
+`crest_conformers.xyz`, each with the energy in its comment. `reaction_path`
+is the one builder, cached on the job, so the CLI and the TUI cannot be shown
 different lists.
 """
 from __future__ import annotations
@@ -78,7 +80,8 @@ def _stamp(path: Path) -> tuple | None:
 
 
 def reaction_path(job) -> PathView | None:
-    """The job's IRC or NEB path, or None when it has neither.
+    """The job's IRC, NEB or finished CREST ensemble path, or None when it
+    has none.
 
     Built once and cached on `job.path_view`, keyed by the signature of what
     the path is made from: the row counts, whether the job ended, and the
@@ -87,6 +90,10 @@ def reaction_path(job) -> PathView | None:
     so a pane that decides to redraw by identity cannot redraw the same path
     twice and a rebuild cannot answer differently."""
     state = job.state
+    if state.program == "crest":
+        # A CREST run's result is its conformer ensemble, and only its own
+        # termination line makes that ensemble a result (D6, D10).
+        return _ensemble_path(job)
     backward = state.irc_rows.get("backward", [])
     forward = state.irc_rows.get("forward", [])
     if not backward and not forward:
@@ -232,6 +239,46 @@ def _neb_view(state, frames: list, name: str) -> PathView | None:
         ))
     focus = latest.image if latest is not None and latest.image < len(points) else 0
     return PathView("neb", points, focus)
+
+
+def _ensemble_path(job) -> PathView | None:
+    """A finished CREST run's ensemble as a path (D10): one point per frame of
+    `crest_conformers.xyz`, numbered from 1 in file order, each energy the
+    first float in its comment and its dE from the lowest conformer. The run
+    must have ended normally (D6) -- CREST leaves the file from an earlier
+    stage behind when it is killed -- and a frame whose comment carries no
+    energy ends the path."""
+    state = job.state
+    if not state.normal_completion:
+        return None
+    file = state.path / "crest_conformers.xyz"
+    frames = _frames(file)
+    if not frames:
+        return None
+    signature = (state.normal_completion, _stamp(file))
+    cached = getattr(job, "path_view", None)
+    if cached is not None and cached[0] == signature:
+        return cached[1]
+    energies = []
+    for comment, _atoms in frames:
+        m = re.search(r"-?\d+\.\d+", comment)
+        if m is None:
+            break
+        energies.append(float(m.group(0)))
+    if not energies:
+        return None
+    lowest = min(energies)
+    points = []
+    for k, (_comment, atoms) in enumerate(frames[: len(energies)]):
+        points.append(PathPoint(
+            kind="ensemble", index=k + 1, label=f"conformer {k + 1}",
+            energy=energies[k],
+            de_kj_mol=(energies[k] - lowest) * EH_TO_KJ_PER_MOL, atoms=atoms,
+            source="crest_conformers.xyz",
+        ))
+    view = PathView("ensemble", points, 0)
+    job.path_view = (signature, view)
+    return view
 
 
 def path_summary(state) -> tuple[str, str] | None:

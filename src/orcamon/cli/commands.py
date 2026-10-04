@@ -411,9 +411,11 @@ def cmd_conv(args, job: Job) -> int:
 
 
 def _energies_path(args, job: Job, state, view, label: str | None) -> int:
-    """The energies of an IRC or NEB path: one row per point, with ORCA's own
-    dE from the TS (IRC) or from image 0 (NEB) and, for an IRC, the monitored
-    internals the header names."""
+    """The energies of an IRC or NEB path, or a finished CREST ensemble: one
+    row per point, with ORCA's own dE from the TS (IRC) or from image 0 (NEB)
+    and, for an IRC, the monitored internals the header names. A CREST
+    ensemble's dE is from its lowest conformer, and its label line is not
+    printed: `label` names the run's final energy, which only one row is."""
     rows = view.points[-args.last:] if args.last else view.points
     if args.json:
         _emit_json({"job": job.label, "mode": view.kind, "truncated": False,
@@ -432,8 +434,10 @@ def _energies_path(args, job: Job, state, view, label: str | None) -> int:
             value = p.monitors.get(name)
             line += f"  {value:>16.2f}" if value is not None else f"  {'-':>16}"
         out(line)
-    out("dE from the TS" if view.kind == "irc" else "dE from image 0")
-    if label:
+    footer = {"irc": "dE from the TS", "neb": "dE from image 0",
+              "ensemble": "dE from the lowest conformer"}[view.kind]
+    out(footer)
+    if label and view.kind != "ensemble":
         out(f"energies are the {label} total")
     out.flush()
     return _job_exit(job)
@@ -543,12 +547,13 @@ def _range(values) -> str:
 
 
 def _path_point(job: Job, n: int):
-    """The path point the signed IRC point or NEB image `n` names. Refused
-    with the path's range when there is no path or no such point, and by
-    label when its geometry has not been written yet."""
+    """The path point the signed IRC point, NEB image or ensemble conformer
+    `n` names. Refused with the path's range when there is no path or no such
+    point, and by label when its geometry has not been written yet."""
     view = paths.reaction_path(job)
     if view is None:
-        raise UsageError("--point needs an IRC or NEB job; this job has no reaction path")
+        raise UsageError("--point needs an IRC, an NEB or a finished CREST ensemble; "
+                         "this job has none")
     point = next((p for p in view.points if p.index == n), None)
     if point is None:
         first, last = view.points[0], view.points[-1]

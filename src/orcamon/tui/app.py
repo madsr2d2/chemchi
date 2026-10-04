@@ -138,6 +138,11 @@ SELECTION_COLOR = "red"
 # One braille sub-dot per point: a whole-cell marker quantises a 16-row chart
 # to about a tenth of its range per row, and near-equal energies merge.
 POINT_MARKER = "braille"
+# The modes whose points are a reaction path -- an IRC, an NEB or a finished
+# CREST ensemble -- rather than the job's own cycle history. Module-level so
+# every method of `ConvergencePlot` can branch on it by name.
+PATH_MODES = ("irc", "neb", "ensemble")
+
 
 class ConvergencePlot(PlotextPlot):
     """Energy per geometry -- one dot each -- or, for a job with only one
@@ -167,8 +172,9 @@ class ConvergencePlot(PlotextPlot):
         super().__init__(*args, **kwargs)
         self._job: Job | None = None
         self._points: list = []
-        # The path view when the job is an IRC or NEB, otherwise None, and the
-        # mode `_series` chose -- the selection rules below branch on both.
+        # The path view when the job is an IRC, NEB or CREST ensemble,
+        # otherwise None, and the mode `_series` chose -- the selection rules
+        # below branch on both.
         self._mode: str | None = None
         self._view = None
         self.selected_index: int | None = None
@@ -255,15 +261,19 @@ class ConvergencePlot(PlotextPlot):
             else:
                 self.plt.title("no energies yet")
         else:
-            if mode in ("irc", "neb"):
+            if mode in PATH_MODES:
                 xs = [p.index for p in points]
                 ys = [p.de_kj_mol for p in points]
                 if mode == "irc":
                     self.plt.title(f"IRC: {len(points)} points, dE from the TS")
                     self.plt.xlabel("point (backward < 0, TS 0, forward > 0)")
-                else:
+                elif mode == "neb":
                     self.plt.title(f"NEB: {len(points)} images, dE from image 0")
                     self.plt.xlabel("image")
+                else:
+                    self.plt.title(f"CREST ensemble: {len(points)} conformers, "
+                                   "dE from the lowest")
+                    self.plt.xlabel("conformer")
             else:
                 ref = points[0].energy if points else 0.0
                 ys = [(p.energy - ref) * EH_TO_KJ_PER_MOL for p in points]
@@ -303,7 +313,7 @@ class ConvergencePlot(PlotextPlot):
         if not self._points:
             self.selected_index = None
             return
-        if self._mode in ("irc", "neb") and self._view is not None:
+        if self._mode in PATH_MODES and self._view is not None:
             if not self._following_latest and self._selected is not None:
                 # A path's points are rebuilt when the path grows, so the old
                 # selection is re-found by index, never by identity.
@@ -332,7 +342,7 @@ class ConvergencePlot(PlotextPlot):
         no dot to put a ring on. A path point is returned while following too:
         its focus IS a point, and the pane draws it rather than the job's
         printed geometry."""
-        if self._mode in ("irc", "neb"):
+        if self._mode in PATH_MODES:
             if self.selected_index is None:
                 return None
             return self._points[self.selected_index]
@@ -349,7 +359,7 @@ class ConvergencePlot(PlotextPlot):
     def _select(self, index: int) -> None:
         self.selected_index = index
         self._selected = self._points[index]
-        if self._mode in ("irc", "neb"):
+        if self._mode in PATH_MODES:
             # A person who scrubbed stays where they scrubbed, even at the
             # last point of the path: `end` is how following resumes.
             self._following_latest = False
@@ -364,7 +374,7 @@ class ConvergencePlot(PlotextPlot):
         can say so and leave the newest showing (D1)."""
         for i, p in enumerate(self._points):
             if (
-                (point is not None and self._mode in ("irc", "neb") and p.index == point)
+                (point is not None and self._mode in PATH_MODES and p.index == point)
                 or (step is not None and self._mode == "scan" and p.scan_step == step)
                 or (cycle is not None and self._mode == "opt" and p.cycle == cycle)
             ):
@@ -385,7 +395,7 @@ class ConvergencePlot(PlotextPlot):
         self._select(min(len(self._points) - 1, self.selected_index + 1))
 
     def action_select_latest(self) -> None:
-        if self._mode in ("irc", "neb"):
+        if self._mode in PATH_MODES:
             self._following_latest = True
             # Re-place the focus HERE: `update_detail` -> `show_job`
             # early-returns while the signature is unchanged, and
