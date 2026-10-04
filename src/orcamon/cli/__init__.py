@@ -125,6 +125,11 @@ def build_parser() -> argparse.ArgumentParser:
     _job(p)
     _output(p)
 
+    p = add("files", "a job directory's files grouped by kind: counts, bytes and the newest",
+            "orcamon files opt/ts", commands.cmd_files)
+    _job(p)
+    _output(p)
+
     p = add("conv", "the geometry convergence table, one row per cycle", "orcamon conv opt/ts --last 20", commands.cmd_conv)
     _job(p)
     p.add_argument("--last", type=int, default=10, metavar="N", help="cycles to show (default: %(default)s)")
