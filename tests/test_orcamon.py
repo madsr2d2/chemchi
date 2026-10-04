@@ -2266,6 +2266,53 @@ def test_the_command_palette_is_off():
         asyncio.run(drive(t.root))
 
 
+def test_the_tui_survives_a_missing_geometry_pane():
+    print("\nthe focus check, the view publish and b survive a missing #geometry pane (D3)")
+    import asyncio
+    import time as _time
+
+    from orcamon.tui.app import MonitorApp
+
+    async def drive(root):
+        app = MonitorApp(root, liveness="test", graphics="text", notify_mode="off")
+        async with app.run_test(size=(180, 50)) as pilot:
+            deadline = _time.monotonic() + 5
+            while not (app.jobs and all(j.parsed for j in app.jobs)) and _time.monotonic() < deadline:
+                await pilot.pause(0.05)
+            await app.query_one("#geometry").remove()
+            await pilot.pause(0.1)
+            job = next(j for j in app.jobs if j.label == "opt_done")
+
+            try:
+                app._pending_focus = {"file": str(job.file), "_since": _time.monotonic()}
+                app._check_focus()
+                focus_exc = None
+            except Exception as exc:
+                focus_exc = exc
+            check("a focus check with the pane gone raises nothing",
+                  focus_exc is None, repr(focus_exc))
+
+            try:
+                app._publish_view(job, None)
+                publish_exc = None
+            except Exception as exc:
+                publish_exc = exc
+            check("publishing the view with the pane gone raises nothing",
+                  publish_exc is None, repr(publish_exc))
+
+            app._back = ("opt_done", frozenset(), 0, None)
+            try:
+                app.action_agent_back()
+                back_exc = None
+            except Exception as exc:
+                back_exc = exc
+            check("going back with the pane gone raises nothing",
+                  back_exc is None, repr(back_exc))
+
+    with _Tree() as t:
+        asyncio.run(drive(t.root))
+
+
 def test_a_fold_keeps_the_last_job_selected():
     print("\nfolding a folder with a job at row 0 keeps the detail panes on the last job (D8)")
     import asyncio
@@ -7232,6 +7279,7 @@ if __name__ == "__main__":
     test_question_mark_lists_every_key()
     test_the_key_panel_is_compact_and_complete()
     test_the_command_palette_is_off()
+    test_the_tui_survives_a_missing_geometry_pane()
     test_a_fold_keeps_the_last_job_selected()
     test_the_tui_previews_an_edit()
     test_a_typed_value_lands_on_the_geometry_shown()

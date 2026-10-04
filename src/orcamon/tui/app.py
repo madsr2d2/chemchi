@@ -2263,7 +2263,12 @@ class MonitorApp(App):
             return
         label, selection, mode, group = self._back
         self._select_label(label)
-        geometry = self.query_one("#geometry")
+        try:
+            geometry = self.query_one("#geometry")
+        except NoMatches:
+            # The pane can be gone while the app shuts down; `_back` stays,
+            # so a pane that comes back still gets the return.
+            return
         job = self.selected_job()
         if job is None or geometry._job is not job:
             # The scan held the job's lock, so the pane skipped the render;
@@ -2349,7 +2354,12 @@ class MonitorApp(App):
                 self._force_discover = True
                 self.refresh_all()
             return
-        geometry = self.query_one("#geometry")
+        try:
+            geometry = self.query_one("#geometry")
+        except NoMatches:
+            # The pane can be gone while the app shuts down; the request
+            # stays in `_pending_focus` and the next tick retries.
+            return
         if "_back" not in doc:
             doc["_back"] = (self.selected_label, geometry.selection,
                             geometry.mode_index, geometry.group)
@@ -2862,8 +2872,13 @@ class MonitorApp(App):
         The document is compared with the last one written: a tick that
         changed nothing must not rewrite the file, or the newest live TUI
         would be the one whose timestamp merely moved."""
-        chart = self.query_one("#chart", ConvergencePlot)
-        geometry = self.query_one("#geometry")
+        try:
+            chart = self.query_one("#chart", ConvergencePlot)
+            geometry = self.query_one("#geometry")
+        except NoMatches:
+            # A last render can fire after the screen is torn down: nothing
+            # is on screen to publish.
+            return
         doc = {
             "schema": steer.STEER_SCHEMA,
             "pid": os.getpid(),
