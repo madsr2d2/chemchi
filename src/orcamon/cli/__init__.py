@@ -52,6 +52,16 @@ _Formatter = argparse.RawDescriptionHelpFormatter
 _VALUED_OPTIONS = {"--root", "--liveness", "--quiet-after"}
 
 
+class _Step(argparse.Action):
+    """One selection step: record `(dest, value)` in the order the command
+    line gives it, so `select` can apply its steps in that order (D10)."""
+
+    def __call__(self, parser, namespace, values, option_string=None):
+        steps = list(getattr(namespace, "steps", None) or [])
+        steps.append((self.dest, values))
+        setattr(namespace, "steps", steps)
+
+
 def _common(parser: argparse.ArgumentParser, suppress: bool) -> None:
     """Options every command accepts, before or after its name. The copy on
     each subcommand defaults to SUPPRESS, so an option given before the
@@ -145,6 +155,45 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--step", type=int, metavar="S", help="scan step (its last cycle unless --cycle)")
     p.add_argument("--point", type=int, metavar="N", help=POINT_HELP)
     _output(p, lines=False)
+
+    p = add("select", "a group of atoms found by walking the bonds: a molecule, one side of a bond, a ring, or everything near",
+            "orcamon select opt/ts --atoms 42 --molecule", commands.cmd_select)
+    _job(p)
+    p.set_defaults(steps=[])
+    p.add_argument("--atoms", action=_Step, metavar="SPEC",
+                   help="add these atoms: ORCA's 0-based numbers and inclusive ranges, e.g. 0:12,15")
+    p.add_argument("--name", action=_Step, metavar="NAME", help="add a saved selection")
+    p.add_argument("--input", action=_Step, nargs=0, help="add the input's QMAtoms")
+    p.add_argument("--subtract", action=_Step, metavar="SPEC", help="remove these atoms")
+    p.add_argument("--molecule", action=_Step, nargs=0,
+                   help="add every atom bonded to a selected one, through any path")
+    p.add_argument("--grow", action=_Step, type=int, metavar="N", help="add the atoms within N bonds")
+    p.add_argument("--shrink", action=_Step, type=int, metavar="N",
+                   help="remove the outer layer N times")
+    p.add_argument("--side", action=_Step, nargs=2, type=int, metavar=("I", "J"),
+                   help="add J's side of the bond I-J")
+    p.add_argument("--ring", action=_Step, type=int, metavar="ATOM",
+                   help="add the smallest ring through ATOM")
+    p.add_argument("--ring-system", action=_Step, type=int, metavar="ATOM",
+                   help="add ATOM's fused ring system")
+    p.add_argument("--within", action=_Step, type=float, metavar="R",
+                   help="add every atom within R Å of a selected one")
+    p.add_argument("--within-molecules", action=_Step, type=float, metavar="R",
+                   help="add every molecule with an atom within R Å of a selected one")
+    p.add_argument("--hydrogens", action=_Step, nargs=0,
+                   help="add the hydrogens bonded to selected atoms")
+    p.add_argument("--clean-cuts", action=_Step, nargs=0,
+                   help="grow until every cut bond is a single C-C bond outside a ring")
+    p.add_argument("--invert", action=_Step, nargs=0, help="select every other atom")
+    p.add_argument("--cut", action="append", nargs=2, type=int, dest="cuts", default=[],
+                   metavar=("I", "J"), help="never cross the bond I-J (repeatable)")
+    p.add_argument("--cycle", type=int, metavar="C", help="optimization cycle (within --step for a scan)")
+    p.add_argument("--step", type=int, metavar="S", help="scan step (its last cycle unless --cycle)")
+    p.add_argument("--point", type=int, metavar="N", help=POINT_HELP)
+    p.add_argument("--save", metavar="NAME", help="save the result under NAME for this job")
+    p.add_argument("--list", action="store_true", help="list this job's saved selections")
+    p.add_argument("--delete", metavar="NAME", help="delete the saved selection NAME")
+    _output(p)
 
     p = add("edit", "write a changed copy of a geometry: rotate a bond, set a distance, an angle or a dihedral",
             "orcamon edit opt/ts --rotate-bond 12 15 60 -o rotated.xyz", commands.cmd_edit)

@@ -193,6 +193,24 @@ def _water_job(root, name="water"):
     return d
 
 
+def _select_jobs(root):
+    """The `select` fixture: `sel`, the ten-atom cyclopropyl-methanethiol of
+    `test_monitor.SELECT_ATOMS` with only an input, and `qm`, the same
+    geometry whose input also names `QMAtoms {7:9}`. Nothing is ever written
+    into either job directory."""
+    from test_monitor import SELECT_ATOMS
+
+    geometry = "".join(f"{el} {x} {y} {z}\n" for el, x, y, z in SELECT_ATOMS)
+    sel = root / "sel"
+    sel.mkdir(parents=True)
+    (sel / "job.inp").write_text("! B97-3c\n* xyz 0 1\n" + geometry + "*\n")
+    qm = root / "qm"
+    qm.mkdir(parents=True)
+    (qm / "job.inp").write_text(
+        "! B97-3c\n%qmmm QMAtoms {7:9} end end\n* xyz 0 1\n" + geometry + "*\n")
+    return sel, qm
+
+
 _OPT_FREQ = "! B97-3c Opt Freq PAL4\n%maxcore 2000\n* xyz 0 1\nO 0 0 0\n*\n"
 _OPTTS_FREQ = "! B97-3c OptTS Freq\n* xyzfile -1 2 start.xyz\n"
 _SCAN_INPUT = "! B97-3c Opt\n%geom\n  Scan\n    B 0 1 = 1.0, 2.0, 3\n  end\nend\n* xyz 0 1\n*\n"
@@ -4262,6 +4280,161 @@ def test_connectivity_names_bonds_made_and_broken():
               f"{code} {text!r} {err!r}")
 
 
+def test_select_builds_a_group_step_by_step():
+    print("\nselect: atoms, walks and saved groups applied in command-line order")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        _select_jobs(root)
+        argv = ["--root", str(root), "--liveness", "mtime", "--no-cache"]
+
+        code, out, err = _orcamon([*argv, "select", "sel", "--atoms", "5", "--molecule"])
+        lines = out.splitlines()
+        check("a picked atom's molecule: count, formula, ranges, no cuts, electrons and the focus command",
+              code == 0 and lines[0] == "7 atoms C4H2S · sel · input geometry"
+              and lines[1] == "atoms      {0:6}"
+              and lines[2] == "cuts       none"
+              and lines[3] == "electrons  42 with 0 H caps: even at charge 0"
+              and lines[4].startswith("as focus   orcamon focus ") and lines[4].endswith(" --group 0:6"),
+              f"{code} {out!r} {err!r}")
+
+        code, doc, err = _json([*argv, "select", "sel", "--atoms", "0", "--ring", "0"])
+        check("--json: the ring's atoms, formula, one clean cut, its electrons and the cap",
+              code == 0 and doc is not None and doc["atoms"] == [0, 1, 2] and doc["formula"] == "C3"
+              and doc["cuts"] == [{"inside": 0, "outside": 3, "inside_element": "C",
+                                   "outside_element": "C", "distance": 1.5, "clean": True,
+                                   "reasons": []}]
+              and doc["electrons"] == 19 and doc["caps"] == 1 and doc["orca"] == "{0:2}",
+              f"{code} {doc} {err!r}")
+
+        code, out, err = _orcamon([*argv, "select", "sel", "--atoms", "0:3"])
+        lines = out.splitlines()
+        cuts_at = next((k for k, line in enumerate(lines) if line == "cuts       2 bonds, 0 clean"), None)
+        check("every unclean cut is named with its distance and reason",
+              code == 0 and cuts_at is not None
+              and lines[cuts_at + 1] == "           3 C-4 S 1.82 Å: not C-C"
+              and lines[cuts_at + 2] == "           3 C-6 H 1.12 Å: hydrogen"
+              and "electrons  26 with 2 H caps: even at charge 0" in lines,
+              f"{code} {out!r} {err!r}")
+
+        for extra, expected, why in (
+            (["--atoms", "4", "--grow", "1", "--hydrogens"], [3, 4, 5, 6],
+             "grow before hydrogens reaches C3, so its H6 joins"),
+            (["--atoms", "4", "--hydrogens", "--grow", "1"], [3, 4, 5],
+             "hydrogens before grow only sees S4's own neighbours"),
+            (["--atoms", "0", "--grow", "1", "--subtract", "1"], [0, 2, 3],
+             "subtract comes after the grow it trims"),
+        ):
+            code, doc, err = _json([*argv, "select", "sel", *extra])
+            check(f"steps run in order: {why}",
+                  code == 0 and doc is not None and doc["atoms"] == expected,
+                  f"{code} {doc and doc.get('atoms')} {err!r}")
+
+        code, doc, err = _json([*argv, "select", "sel", "--atoms", "5", "--molecule", "--cut", "0", "3"])
+        check("a cut bond is never crossed by a walk",
+              code == 0 and doc is not None and doc["atoms"] == [3, 4, 5, 6], f"{code} {doc and doc.get('atoms')} {err!r}")
+        code, out, err = _orcamon([*argv, "select", "sel", "--atoms", "5", "--molecule",
+                                   "--cut", "0", "4"])
+        check("a cut that names no bond is refused with its distance",
+              code == 2 and "--cut 0 4: atoms 0 and 4 are not bonded: 2.36 Å apart" in err,
+              f"{code} {out!r} {err!r}")
+
+        code, doc, err = _json([*argv, "select", "sel", "--atoms", "7", "--within", "3.6"])
+        check("within R adds the atoms in range",
+              code == 0 and doc is not None and doc["atoms"] == [1, 7, 8, 9], f"{code} {doc and doc.get('atoms')} {err!r}")
+        code, doc, err = _json([*argv, "select", "sel", "--atoms", "7", "--invert"])
+        check("invert takes every other atom",
+              code == 0 and doc is not None and doc["atoms"] == [0, 1, 2, 3, 4, 5, 6, 8, 9],
+              f"{code} {doc and doc.get('atoms')} {err!r}")
+
+        code, out, err = _orcamon([*argv, "select", "sel", "--atoms", "0", "--side", "0", "1"])
+        check("the side of a ring bond is refused",
+              code == 2 and "the bond 0-1 is in a ring" in err, f"{code} {out!r} {err!r}")
+        code, out, err = _orcamon([*argv, "select", "sel", "--atoms", "3", "--ring", "3"])
+        check("an atom in no ring is refused, naming it",
+              code == 2 and "atom 3 is in no ring" in err, f"{code} {out!r} {err!r}")
+        code, out, err = _orcamon([*argv, "select", "sel", "--atoms", "0:12"])
+        check("an atom outside the geometry is refused with its range",
+              code == 2 and "atom 10 is out of range: the geometry has 10 atoms (0-9)" in err,
+              f"{code} {out!r} {err!r}")
+        code, out, err = _orcamon([*argv, "select", "sel"])
+        check("no steps says what to select",
+              code == 2 and "say what to select: --atoms, --name or --input, then the steps that change it" in err,
+              f"{code} {out!r} {err!r}")
+
+        code, doc, err = _json([*argv, "select", "sel", "--atoms", "0:3", "--clean-cuts"])
+        check("clean-cuts grows until every cut bond is clean",
+              code == 0 and doc is not None and doc["atoms"] == [0, 1, 2, 3, 4, 5, 6], f"{code} {doc and doc.get('atoms')} {err!r}")
+
+        code, out, err = _orcamon([*argv, "select", "sel", "--atoms", "0", "--molecule"])
+        check("one molecule has no pieces row", code == 0 and "pieces" not in out, f"{code} {out!r} {err!r}")
+        code, out, err = _orcamon([*argv, "select", "sel", "--atoms", "0,7"])
+        check("two molecules are a pieces row",
+              code == 0 and "pieces     2, not bonded to each other" in out, f"{code} {out!r} {err!r}")
+
+        code, doc, err = _json([*argv, "select", "qm", "--input"])
+        check("--input takes the input's QMAtoms", code == 0 and doc is not None and doc["atoms"] == [7, 8, 9],
+              f"{code} {doc and doc.get('atoms')} {err!r}")
+        code, out, err = _orcamon([*argv, "select", "sel", "--input"])
+        check("--input on an input with no QMAtoms is refused",
+              code == 2 and "the input has no QMAtoms" in err, f"{code} {out!r} {err!r}")
+
+
+def test_select_saves_and_lists_named_groups():
+    print("\nselect: named groups live per job under the state directory, never in the job")
+    import tempfile
+    from pathlib import Path
+
+    old_state = os.environ.get("XDG_STATE_HOME")
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp) / "jobs"
+        root.mkdir()
+        sel, _ = _select_jobs(root)
+        os.environ["XDG_STATE_HOME"] = str(Path(tmp) / "state")
+        argv = ["--root", str(root), "--liveness", "mtime", "--no-cache"]
+        try:
+            code, out, err = _orcamon([*argv, "select", "sel", "--list"])
+            check("a job with nothing saved says so",
+                  code == 0 and out.strip() == "no saved selections for sel", f"{code} {out!r} {err!r}")
+
+            code, out, err = _orcamon([*argv, "select", "sel", "--atoms", "7:9", "--save", "guest"])
+            check("saving a group prints its name", code == 0 and "saved      guest" in out,
+                  f"{code} {out!r} {err!r}")
+            code, out, err = _orcamon([*argv, "select", "sel", "--atoms", "7:9", "--save", "guest"])
+            check("saving the same name again says it replaced it",
+                  code == 0 and "saved      guest (replaced)" in out, f"{code} {out!r} {err!r}")
+
+            code, out, err = _orcamon([*argv, "select", "sel", "--list"])
+            check("--list names the group, its size and its ranges",
+                  code == 0 and any(line.startswith("guest") and "3 atoms {7:9}" in line
+                                    for line in out.splitlines()), f"{code} {out!r} {err!r}")
+
+            code, doc, err = _json([*argv, "select", "sel", "--name", "guest", "--hydrogens"])
+            check("a saved group is a step like any other",
+                  code == 0 and doc is not None and doc["atoms"] == [7, 8, 9], f"{code} {doc and doc.get('atoms')} {err!r}")
+
+            code, out, err = _orcamon([*argv, "select", "sel", "--delete", "guest"])
+            check("--delete prints what it deleted", code == 0 and out.strip() == "deleted guest",
+                  f"{code} {out!r} {err!r}")
+            code, out, err = _orcamon([*argv, "select", "sel", "--name", "guest"])
+            check("a deleted name is refused, naming the job",
+                  code == 2 and "no selection named guest for sel" in err, f"{code} {out!r} {err!r}")
+            code, out, err = _orcamon([*argv, "select", "sel", "--list", "--atoms", "1"])
+            check("--list takes no selection steps",
+                  code == 2 and "--list and --delete take no selection steps" in err,
+                  f"{code} {out!r} {err!r}")
+            check("nothing was written into the job directory",
+                  sorted(p.name for p in sel.iterdir()) == ["job.inp"],
+                  f"{sorted(p.name for p in sel.iterdir())}")
+        finally:
+            if old_state is None:
+                os.environ.pop("XDG_STATE_HOME", None)
+            else:
+                os.environ["XDG_STATE_HOME"] = old_state
+
+
 def test_the_runner_finds_orca_and_stops_what_it_started():
     print("\nthe runner: finding ORCA, starting it detached, stopping its tree")
     import socket
@@ -6152,6 +6325,8 @@ if __name__ == "__main__":
     test_edit_drafts_a_job()
     test_check_finds_what_would_fail()
     test_connectivity_names_bonds_made_and_broken()
+    test_select_builds_a_group_step_by_step()
+    test_select_saves_and_lists_named_groups()
     test_the_runner_finds_orca_and_stops_what_it_started()
     test_run_starts_orca_only_when_it_should()
     test_stop_ends_the_whole_run()
