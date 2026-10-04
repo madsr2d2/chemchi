@@ -2076,6 +2076,9 @@ class MonitorApp(App):
     }
     """
 
+    # The `?` keys panel replaced Textual's ctrl+p command palette (D14).
+    ENABLE_COMMAND_PALETTE = False
+
     BINDINGS = [
         ("q", "quit", "Quit"),
         ("r", "refresh_now", "Refresh"),
