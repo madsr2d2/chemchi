@@ -128,7 +128,7 @@ class Flag:
 FLAG_CODES = (
     "failed", "stopped", "stalled", "quiet", "opt_not_converged", "scan_incomplete",
     "irc_not_converged", "ts_hessian", "ts_imaginary", "minimum_imaginary", "qm2_errors",
-    "no_log",
+    "hessian_incomplete", "no_log",
 )
 
 
@@ -203,6 +203,9 @@ def attention(
 
     if state.qm2_error_count:
         flags.append(Flag("qm2_errors", _plural(state.qm2_error_count, "QM2 error")))
+    if state.numerical_incomplete:
+        flags.append(Flag("hessian_incomplete",
+                          "the numerical Hessian did not finish: no frequencies were produced"))
     return flags
 
 

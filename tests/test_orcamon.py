@@ -416,8 +416,8 @@ def test_a_numerical_hessian_job_reports_progress():
         (d / "job.out").write_text(_NUMFREQ_OUT)
         code, doc, err = _json(["--root", str(t.root), "--liveness", "mtime", "--no-cache",
                                 "show", "numfreq_running", "--json"])
-        check("the job's report carries the count, the total and report schema 3",
-              code == 0 and doc.get("schema") == 1 and doc["job"]["schema"] == 3
+        check("the job's report carries the count, the total and report schema 4",
+              code == 0 and doc.get("schema") == 1 and doc["job"]["schema"] == 4
               and doc["job"]["hessian_done"] == 3 and doc["job"]["hessian_total"] == 5,
               err or str(doc.get("job", {}).get("hessian_done")))
         code, out, err = _orcamon(["--root", str(t.root), "--liveness", "mtime", "--no-cache",

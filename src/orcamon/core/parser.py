@@ -124,6 +124,10 @@ _NUMFREQ_HEADER_RE = re.compile(r"^ORCA NUMERICAL FREQUENCIES\s*$")
 _DISPLACEMENT_RE = re.compile(
     r"Calculating gradient on displaced geometry\s+(\d+)\s+\(of\s+(\d+)\)"
 )
+# ORCA prints this when a numerical Hessian was interrupted -- e.g. a job
+# killed during its trailing frequencies. `hessian_done == hessian_total` can
+# be true of the same output, so this is the only evidence no frequencies came.
+_NUMERIC_INCOMPLETE_RE = re.compile(r"Numerical calculation ISN'T COMPLETE")
 # The `NORMAL MODES` block ORCA prints after a Hessian's frequencies: an
 # all-integer column header (the mode indices, six per block) then one row per
 # Cartesian coordinate with that many floats. A column header is all integers
@@ -161,7 +165,7 @@ _RARE_MARKERS_RE = re.compile(
     r"|did not converge but reached the maximum|saved to"
     r"|convergence is overachieved|Everything but the energy has converged"
     r"|FORWARD IRC|BACKWARD IRC|STOPPING IRC RUN|trajectory in|dE\(kcal/mol\)"
-    r"|E\(0\)|Current trajectory will be written"
+    r"|E\(0\)|Current trajectory will be written|Numerical calculation"
 )
 _CONV_HINT_RE = re.compile(r"gradient|step|Energy change")
 
@@ -380,6 +384,9 @@ class JobState:
     # None again once the frequency block prints the result.
     hessian_done: int | None = None
     hessian_total: int | None = None
+    # ORCA printed that the numerical Hessian did not finish. The displacement
+    # count cannot say this: a killed job can have started every displacement.
+    numerical_incomplete: bool = False
     wall_time_s: float | None = None
     tail: deque = field(default_factory=lambda: deque(maxlen=TAIL_LINES))
     # Monotonic count of lines ever fed. `tail` is a bounded deque, so it
@@ -592,6 +599,9 @@ class JobState:
 
         if _QM2_ERROR_RE.search(line):
             self.qm2_error_count += 1
+
+        if _NUMERIC_INCOMPLETE_RE.search(line):
+            self.numerical_incomplete = True
 
         if _CRASH_RE.search(line):
             self.crashed_marker = True
