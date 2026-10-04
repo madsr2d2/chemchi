@@ -20,7 +20,7 @@ from textual.widgets import DataTable, Header, Input, Static
 from textual.widgets.data_table import CellDoesNotExist, ColumnKey, RowDoesNotExist
 from textual_plotext import PlotextPlot
 
-from ..core import cache, paths, remote, steer, vibrations
+from ..core import cache, paths, remote, selection, steer, vibrations
 from ..core import edit as geometry_edit
 from ..core.discovery import discover
 from ..core.draft import DraftError, check_draft, default_draft_dir, keyword_line, write_draft
@@ -446,6 +446,10 @@ GEOMETRY_BINDINGS = [
     ("minus", "nudge_down", "Nudge -"),
     ("escape", "back_out", "Discard / clear"),
     ("w", "write_draft", "Write draft"),
+    ("right_curly_bracket", "grow_group", "Group +"),
+    ("left_curly_bracket", "shrink_group", "Group -"),
+    ("M", "group_molecule", "Group molecule"),
+    ("g", "group_picks", "Group picks"),
 ]
 ZOOM_STEP = 1.2
 ZOOM_MIN = 0.2
@@ -624,6 +628,11 @@ class RotatableGeometryImage(Widget):
         # while the job stays the same -- a scrub re-measures them on the new
         # geometry -- and cleared when the pane changes job.
         self.selection: tuple = ()
+        # The person's group (D1, D5): a second, unordered selection of any
+        # size, separate from the picks. `_group_undo` holds the groups `}`
+        # and `M` replaced, so `{` undoes them exactly.
+        self.group: frozenset = frozenset()
+        self._group_undo: list[frozenset] = []
         # The previewed edit the pane draws instead of the job's geometry, or
         # None (D7); never written until `w`.
         self.draft: DraftEdit | None = None
@@ -653,7 +662,7 @@ class RotatableGeometryImage(Widget):
             pan=self.pan, representation=self.representation, fog=self.fog,
             show_labels=self.show_labels, show_distances=self.show_distances,
             show_hydrogens=self._show_hydrogens(), see_through=self.see_through,
-            selected=self.selection,
+            selected=self.selection, group=self.group,
         )
 
     def _show_hydrogens(self) -> bool:
@@ -986,6 +995,67 @@ class RotatableGeometryImage(Widget):
         self._input.request()
         self.app.update_detail()
 
+    def set_group(self, atoms, keep_undo: bool = False) -> None:
+        """Show `atoms` as the group (D1): tinted in both renderers, never
+        ringed. Every change empties the undo stack except those `{`/`}`/`M`
+        make, which keep it so `{` undoes them exactly (D5)."""
+        self.group = frozenset(atoms)
+        if not keep_undo:
+            self._group_undo.clear()
+        self._input.request()
+        self.app.update_detail()
+
+    def _group_graph(self) -> tuple[int, list[list[int]]]:
+        """The bond graph of the atoms drawn now, for the group's walks (D2)."""
+        atoms = self._atoms_for(self._job, self._point)
+        return len(atoms), selection.adjacency(len(atoms), self._bonds_for(atoms))
+
+    def action_grow_group(self) -> None:
+        """`}`: add one bond shell to the group, starting from the picks when
+        it is empty (D5, D6)."""
+        base = self.group or frozenset(self.selection)
+        if not base:
+            self.notify("pick an atom first (click it), or ctrl+click to start a group",
+                        severity="error")
+            return
+        _, adj = self._group_graph()
+        self._group_undo.append(self.group)
+        self.set_group(selection.grow(adj, base), keep_undo=True)
+
+    def action_group_molecule(self) -> None:
+        """`M`: the whole molecule(s) the group -- or the picks, when the
+        group is empty -- sit in (D5, D6)."""
+        base = self.group or frozenset(self.selection)
+        if not base:
+            self.notify("pick an atom first (click it), or ctrl+click to start a group",
+                        severity="error")
+            return
+        _, adj = self._group_graph()
+        self._group_undo.append(self.group)
+        self.set_group(selection.molecule(adj, base), keep_undo=True)
+
+    def action_shrink_group(self) -> None:
+        """`{`: undo the last `}`/`M`; with nothing to undo, take the group's
+        outer layer off (D5)."""
+        if self._group_undo:
+            self.set_group(self._group_undo.pop(), keep_undo=True)
+        elif self.group:
+            _, adj = self._group_graph()
+            self.set_group(selection.shrink(adj, self.group), keep_undo=True)
+
+    def action_group_picks(self) -> None:
+        """`g`: move the picks into the group, or out when every one of them
+        is already in it; either way the picks clear (D6)."""
+        picks = frozenset(self.selection)
+        if not picks:
+            self.notify("pick atoms first (s, or click them)", severity="error")
+            return
+        if picks <= self.group:
+            self.set_group(self.group - picks)
+        else:
+            self.set_group(self.group | picks)
+        self.set_selection(())
+
     def _edit_context(self) -> tuple[list, tuple] | None:
         """The geometry and picked atoms `e`/`+`/`-` act on, or None after
         saying why the pane refuses (D7, D11)."""
@@ -1110,7 +1180,8 @@ class RotatableGeometryImage(Widget):
         the preview and `escape` is undo, not clear. With no preview, a mode
         animation or a rocking molecule stops -- both together, as `o` stops
         the rock -- and the picks still stay. With nothing animating either,
-        the picks clear; with neither, there is nothing to do."""
+        the picks clear, then the group; with none of those, there is nothing
+        to do."""
         if self.draft is not None:
             self.action_discard_draft()
         elif self.mode_index is not None or self._rock_timer is not None:
@@ -1118,6 +1189,8 @@ class RotatableGeometryImage(Widget):
             self.clear_mode()
         elif self.selection:
             self.set_selection(())
+        elif self.group:
+            self.set_group(frozenset())
 
     def action_discard_draft(self) -> None:
         """Drop the preview, writing nothing; `action_back_out`'s first step."""
@@ -1267,6 +1340,10 @@ class RotatableGeometryImage(Widget):
                              (width, height), (offset.x, offset.y))
         if atom is None:
             return
+        if event.ctrl:
+            # D6: ctrl+click adjusts the group and leaves the picks alone.
+            self.set_group(self.group ^ {atom})
+            return
         self.set_selection(toggle_selection(self.selection, atom))
 
     def action_zoom_in(self) -> None:
@@ -1387,8 +1464,11 @@ class KittyGeometryImage(RotatableGeometryImage):
         if job is not self._job:
             self._stop_modes()
             # D5: a new job starts with nothing picked; a new geometry of the
-            # same job keeps the selection, re-measured on its atoms.
+            # same job keeps the selection, re-measured on its atoms. D14:
+            # the group is cleared with the job, its undo together with it.
             self.selection = ()
+            self.group = frozenset()
+            self._group_undo = []
         self._job = job
         self._point = point
         if is_new_selection:
@@ -1524,8 +1604,11 @@ class TextGeometry(RotatableGeometryImage):
         if job is not self._job:
             self._hydrogens = None
             self._stop_modes()
-            # D5: a new job starts with nothing picked.
+            # D5: a new job starts with nothing picked. D14: the group goes
+            # with it, and its undo stack too.
             self.selection = ()
+            self.group = frozenset()
+            self._group_undo = []
         self._job, self._point = job, point
         atoms = self._atoms_for(job, point)
         qm = job.state.qm_atom_indices if job is not None else None
@@ -1624,8 +1707,11 @@ class HerdrGeometryImage(RotatableGeometryImage):
         is_new_selection = job is not self._job or point is not self._point
         if job is not self._job:
             self._stop_modes()
-            # D5: a new job starts with nothing picked.
+            # D5: a new job starts with nothing picked. D14: the group goes
+            # with it, and its undo stack too.
             self.selection = ()
+            self.group = frozenset()
+            self._group_undo = []
         self._job = job
         self._point = point
         if is_new_selection:
@@ -1848,6 +1934,8 @@ KEY_PANEL = {
         ("x", ("toggle_see_through",), "see-through"),
         ("i I", ("cycle_modes", "cycle_real_modes"), "modes / real modes"),
         ("s", ("select_atoms",), "pick atoms"),
+        ("{ }", ("shrink_group", "grow_group"), "group − / +"),
+        ("M g", ("group_molecule", "group_picks"), "group molecule / picks"),
         ("e", ("edit_value",), "set value"),
         ("+ -", ("nudge_up", "nudge_down"), "nudge value"),
         ("w", ("write_draft",), "write draft"),
@@ -2856,6 +2944,8 @@ class MonitorApp(App):
         picked = describe_measurement(atoms, geometry.selection)
         if picked:
             title += f" · {picked}"
+        if geometry.group:
+            title += f" · group {len(geometry.group)}"
         draft = geometry.draft
         if draft is not None:
             title += f" · DRAFT {draft.action}"
