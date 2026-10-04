@@ -4584,6 +4584,67 @@ def test_derive_replaces_the_seed_in_place():
               f"{code} {out!r} {err!r}")
 
 
+def test_derive_reads_a_hessian_from_another_job():
+    print("\nderive --inhess: the written input starts from another job's Hessian")
+    import shutil
+
+    with _Tree() as t:
+        (t.root / "ts" / "final" / "job.hess").write_text("hessian\n")
+        src = t.root / "opt_geom"
+        shutil.copytree(t.root / "opt_done", src)
+        (src / "job.inp").write_text(
+            "! B97-3c Opt Freq\n%geom\n  Calc_Hess true\n  Recalc_Hess 5\n"
+            "  MaxIter 50\nend\n* xyz 0 1\nO 0 0 0\n*\n")
+        hess_job = str(t.root / "ts" / "final")
+
+        code, out, err = t.run(
+            "derive", str(src), "--keywords", "! B97-3c OptTS", "--inhess", hess_job,
+            "--no-focus", "--draft", str(t.root / "ts_from_hess"))
+        lines = (t.root / "ts_from_hess" / "job.inp").read_text().splitlines()
+        check("the draft reads the Hessian from the other job",
+              code == 0
+              and any(line.strip() == "inhess Read" for line in lines)
+              and any(line.strip() == 'InHessName "../ts/final/job.hess"' for line in lines),
+              f"{code} {(out + err)!r}")
+
+        check("its Calc_Hess line goes and its other %geom lines stay",
+              not any(line.strip().startswith("Calc_Hess") for line in lines)
+              and any(line.strip() == "Recalc_Hess 5" for line in lines)
+              and any(line.strip() == "MaxIter 50" for line in lines)
+              and sum(line.startswith("%geom") for line in lines) == 1,
+              "\n".join(lines))
+
+        code, doc, err = t.json("check", str(t.root / "ts_from_hess"))
+        errors = [] if doc is None else doc.get("errors", [])
+        check("check finds the Hessian the draft names",
+              code == 0 and doc is not None
+              and not any(f["code"] == "hessian_file" for f in errors),
+              f"{code} {doc} {err}")
+
+        code, out, err = t.run(
+            "derive", "opt_done", "--keywords", "! B97-3c OptTS", "--inhess", hess_job,
+            "--no-focus", "--draft", str(t.root / "opt_from_hess"))
+        lines = (t.root / "opt_from_hess" / "job.inp").read_text().splitlines()
+
+        def index_of(pred):
+            return next((i for i, line in enumerate(lines) if pred(line)), None)
+
+        i_geom = index_of(lambda line: line.startswith("%geom"))
+        i_read = index_of(lambda line: line.strip() == "inhess Read")
+        i_xyz = index_of(lambda line: line.startswith("* xyzfile"))
+        check("without a %geom block one is made before the geometry line",
+              code == 0 and None not in (i_geom, i_read, i_xyz) and i_geom < i_read < i_xyz,
+              f"{code} {(out + err)!r}")
+
+        code, out, err = t.run(
+            "derive", str(src), "--keywords", "! B97-3c OptTS",
+            "--inhess", str(t.root / "opt_maxiter"), "--no-focus",
+            "--draft", str(t.root / "no_hess"))
+        check("a Hessian job without its .hess is refused before anything is written",
+              code == 2 and not (t.root / "no_hess").exists(),
+              f"{code} {(out + err)!r}")
+
+
 def test_edit_replaces_the_seed_in_place():
     print("\nedit --replace: the same in-place path for a geometry edit")
     import tempfile
@@ -7074,6 +7135,7 @@ if __name__ == "__main__":
     test_edit_drafts_a_job()
     test_derive_writes_a_child_job()
     test_derive_replaces_the_seed_in_place()
+    test_derive_reads_a_hessian_from_another_job()
     test_edit_replaces_the_seed_in_place()
     test_check_finds_what_would_fail()
     test_check_names_a_missing_hessian_and_the_freq_cost()
