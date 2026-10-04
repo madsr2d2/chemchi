@@ -9,7 +9,7 @@ Plan: `docs/plans/PLAN_ORCAMON_GROUP_SELECT.md`. Branch `master` from `master` (
 | GS3 rings, cuts, formula | DONE | f4dbebd | 1 | monitor 407/0, orcamon 471/0; Tarjan used verbatim |
 | GS4 named selections | DONE | bb8a152 | 1 | monitor 418/0, orcamon 471/0 |
 | GS5 orcamon select | DONE | dee422d | 1 | monitor 418/0, orcamon 499/0; `--list`+`--delete` lists (plan silent) |
-| GS6 focus --group, view rows | TODO | | | |
+| GS6 focus --group, view rows | DONE | bb494b0 | 1 | monitor 418/0, orcamon 504/0; `cmd_view` local `selection` renamed to `picks` |
 | GS7 draw a group | TODO | | | |
 | GS8 build a group in the TUI | TODO | | | |
 | GS9 share the group | TODO | | | |
@@ -28,10 +28,13 @@ Statuses: TODO | DONE | BLOCKED
 | GS3 | 0 failure(s) (407 pass) | 0 failure(s) (471 pass) |
 | GS4 | 0 failure(s) (418 pass) | 0 failure(s) (471 pass) |
 | GS5 | 0 failure(s) (418 pass) | 0 failure(s) (499 pass) |
+| GS6 | 0 failure(s) (418 pass) | 0 failure(s) (504 pass) |
 
 ## Gates
 
 ## Deviations (plan said → evidence → what was done)
+
+- GS6: plan's `cmd_view` line `selection.orca_ranges(group)` → `cmd_view` had a local `selection = doc.get("selection") or []` shadowing the imported core module, raising `AttributeError: 'list' object has no attribute 'orca_ranges'` → renamed the local to `picks` (D1's term); output unchanged. Accepted by the GS6 reviewer.
 
 ## Log
 
@@ -40,6 +43,7 @@ Statuses: TODO | DONE | BLOCKED
 - 2026-10-04T18:35Z GS3 DONE (f4dbebd), review PASS round 1: monitor 407 pass, orcamon 471 pass, 0 failures. No deviations accepted.
 - 2026-10-04T18:43Z GS4 DONE (bb8a152), review PASS round 1: monitor 418 pass, orcamon 471 pass, 0 failures. No deviations accepted.
 - 2026-10-04T18:53Z GS5 DONE (dee422d), review PASS round 1: monitor 418 pass, orcamon 499 pass, 0 failures. No deviations accepted.
+- 2026-10-04T18:59Z GS6 DONE (bb494b0), review PASS round 1: monitor 418 pass, orcamon 504 pass, 0 failures. One deviation accepted (rename local `selection` -> `picks` in `cmd_view`).
 
 ## Backlog
 
@@ -50,3 +54,4 @@ Statuses: TODO | DONE | BLOCKED
 - `named.py` `_named`: `isinstance(i, int)` also accepts JSON booleans in `atoms` (`bool` is an `int` subclass) and accepts negative indices; cosmetic, hand-edited-store only. (GS4 reviewer)
 - Untested `select` edge cases (`--shrink 0`, `--within 0`, `--delete` of a missing name, `--list` staleness, `--point` in the focus line); not in the acceptance list. (GS5 reviewer)
 - `select --list --delete` together lists and ignores `--delete`; the plan defines no priority. (GS5 reviewer)
+- README `### orcamon focus` help block lacks `--group` until GS10 replaces it. (GS6 reviewer)
