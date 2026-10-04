@@ -5667,6 +5667,106 @@ def test_xtb_and_crest_runs_are_jobs():
               f"{job.state.log_name} {job.state.offset}")
 
 
+def test_a_run_says_how_it_stands():
+    print("\nan xtb or CREST run's status, flags and geometry come from its own files")
+    import tempfile
+    import time
+    from pathlib import Path
+    from test_monitor import (
+        CREST_DONE_LOG, CREST_KILLED_LOG, WATER_XYZ, XTB_ERROR_LOG, XTB_FAIL_LOG,
+        XTB_OPT_LOG,
+    )
+    from orcamon.core.discovery import JobRef
+    from orcamon.core.job import Job
+    from orcamon.core.liveness import Liveness
+    from orcamon.core.status import Status
+
+    def refresh(directory, stem, program, log, liveness):
+        job = Job.from_ref(JobRef(directory, stem, "x", program, log), directory)
+        job.refresh(liveness, now=time.time(), quiet_after=1800)
+        return job
+
+    with tempfile.TemporaryDirectory() as tmp:
+        d = Path(tmp)
+        (d / "xtb.out").write_text(XTB_OPT_LOG)
+        (d / "mol.xyz").write_text(WATER_XYZ)
+        (d / "xtbopt.xyz").write_text(WATER_XYZ)
+        job = refresh(d, "xtb", "xtb", "xtb.out", Liveness(False, "process"))
+        check("a finished xtb run is finished, with the geometry it wrote",
+              job.status is Status.FINISHED
+              and [f.code for f in job.flags] == ["minimum_imaginary"]
+              and job.file_geometry is not None
+              and job.file_geometry.source == "xtbopt.xyz",
+              f"{job.status} {[f.code for f in job.flags]} {job.file_geometry}")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        d = Path(tmp)
+        (d / "xtb.out").write_text(XTB_ERROR_LOG)
+        job = refresh(d, "xtb", "xtb", "xtb.out", Liveness(False, "process"))
+        check("a failed xtb run names xtb, not ORCA, in its first flag",
+              job.status is Status.FAILED and job.flags
+              and job.flags[0].message == "xtb error: [ERROR] Program stopped due to fatal error",
+              f"{job.status} {[(f.code, f.message) for f in job.flags]}")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        d = Path(tmp)
+        (d / "run.log").write_text(XTB_FAIL_LOG)
+        job = refresh(d, "fast", "xtb", "run.log", Liveness(False, "process"))
+        check("an xtb opt that hit MaxIter is finished, with its own flag message",
+              job.status is Status.FINISHED
+              and [f.to_dict() for f in job.flags] == [{
+                  "code": "opt_not_converged",
+                  "message": "optimization hit MaxIter (2) without converging"}],
+              f"{job.status} {[f.to_dict() for f in job.flags]}")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        d = Path(tmp)
+        (d / "crest.out").write_text(CREST_KILLED_LOG)
+        (d / "crest_conformers.xyz").write_text(WATER_XYZ)
+        os.utime(d / "crest_conformers.xyz", (time.time() - 100000, time.time() - 100000))
+        job = refresh(d, "crest", "crest", "crest.out", Liveness(False, "process"))
+        check("a killed CREST run is stopped, not failed",
+              job.status is Status.STOPPED
+              and [f.code for f in job.flags] == ["stopped"],
+              f"{job.status} {[f.code for f in job.flags]}")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        d = Path(tmp)
+        (d / "crest.out").write_text(CREST_DONE_LOG)
+        (d / "crest_best.xyz").write_text(WATER_XYZ)
+        job = refresh(d, "crest", "crest", "crest.out", Liveness(False, "process"))
+        check("a finished CREST run is finished, with crest_best.xyz as its geometry",
+              job.status is Status.FINISHED and [f.code for f in job.flags] == []
+              and job.file_geometry is not None
+              and job.file_geometry.source == "crest_best.xyz",
+              f"{job.status} {[f.code for f in job.flags]} {job.file_geometry}")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        d = Path(tmp)
+        (d / "xtbopt.xyz").write_text(WATER_XYZ)
+        (d / ".xtboptok").write_text("")
+        job = refresh(d, "xtb", "xtb", None, Liveness(False, "process"))
+        gone = (job.status is Status.STOPPED
+                and [f.code for f in job.flags] == ["stopped", "no_log"]
+                and job.file_geometry is not None
+                and job.file_geometry.source == "xtbopt.xyz")
+        job.refresh(Liveness(None, "mtime"), now=time.time(), quiet_after=1800)
+        check("a run with no log stands by its process and file ages, and says so",
+              gone and job.status is Status.RUNNING
+              and [f.code for f in job.flags] == ["no_log"],
+              f"{gone} {job.status} {[f.code for f in job.flags]}")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        d = Path(tmp)
+        (d / "run.sh").write_text(
+            'cd "$(dirname "$0")"\n/opt/crest/crest mol.xyz --gfnff > crest.out 2>&1\n')
+        (d / "mol.xyz").write_text(WATER_XYZ)
+        job = refresh(d, "crest", "crest", None, Liveness(False, "process"))
+        check("a launcher's run that never wrote a file is not run, with no flag",
+              job.status is Status.NOT_RUN and job.flags == [],
+              f"{job.status} {job.flags}")
+
+
 if __name__ == "__main__":
     test_the_core_needs_only_the_standard_library()
     test_a_job_argument_names_one_job()
@@ -5748,6 +5848,7 @@ if __name__ == "__main__":
     test_a_job_knows_its_program_and_log()
     test_a_directory_names_its_runs()
     test_xtb_and_crest_runs_are_jobs()
+    test_a_run_says_how_it_stands()
     print(f"\n{len(FAILURES)} failure(s)"
           + (": " + ", ".join(FAILURES) if FAILURES else ""))
     raise SystemExit(1 if FAILURES else 0)

@@ -34,6 +34,10 @@ from .units import format_age
 # flag, never FAILED or STOPPED.
 QUIET_AFTER_S = 1800.0
 
+# How each program is spelled in a message or a row. Defined once, here, and
+# imported wherever a program needs naming.
+PROGRAM_NAMES = {"orca": "ORCA", "xtb": "xtb", "crest": "CREST"}
+
 
 class Status(Enum):
     NOT_RUN = "not run"
@@ -87,6 +91,29 @@ def compute_status(
     return Status.STOPPED
 
 
+def no_log_status(
+    liveness: Liveness | None, newest_age: float | None, quiet_after: float = QUIET_AFTER_S,
+) -> Status:
+    """Where a run with no log stands, from its process and its files (D8).
+
+    There is no termination line to read, so a live process is RUNNING, a
+    queued one QUEUED, no program file at all means the run was never
+    started, and with the process unknown only the newest file's age can
+    tell RUNNING from QUIET. A run whose process is gone and whose files
+    remain is STOPPED -- never FAILED: nothing said it failed."""
+    alive = liveness.alive if liveness is not None else False
+    queued = liveness is not None and liveness.queued
+    if alive:
+        return Status.RUNNING
+    if queued:
+        return Status.QUEUED
+    if newest_age is None:
+        return Status.NOT_RUN
+    if alive is None:
+        return Status.RUNNING if newest_age < quiet_after else Status.QUIET
+    return Status.STOPPED
+
+
 @dataclass(frozen=True)
 class Flag:
     code: str
@@ -101,6 +128,7 @@ class Flag:
 FLAG_CODES = (
     "failed", "stopped", "stalled", "quiet", "opt_not_converged", "scan_incomplete",
     "irc_not_converged", "ts_hessian", "ts_imaginary", "minimum_imaginary", "qm2_errors",
+    "no_log",
 )
 
 
@@ -125,7 +153,7 @@ def attention(
 
     if status is Status.FAILED:
         first = state.crash_lines[0] if state.crash_lines else "error marker in output"
-        flags.append(Flag("failed", f"ORCA error: {first}"))
+        flags.append(Flag("failed", f"{PROGRAM_NAMES[state.program]} error: {first}"))
     if status is Status.STOPPED:
         flags.append(Flag("stopped", "ended without a termination line"))
     if status is Status.STALLED:
