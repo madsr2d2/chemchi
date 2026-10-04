@@ -1,10 +1,10 @@
-# orcamon — the agent workflow around a job (WF1–WF8)
+# orcamon — the agent workflow around a job (WF1–WF11)
 
-**Written:** 2026-10-04. **Verified against:** `master` at `2c99e78` (every file, signature and line below was read at this commit; suite counts were measured on it plus the group-selection run's uncommitted GS10 docs).
+**Written:** 2026-10-04. **Verified against:** `master` at `e58432b` (every file, signature and line below was read there; suite counts 424/530 were measured there).
 **Branch:** `master` (the agents commit straight to `master`, per `CLAUDE.md`).
 **Progress file:** `docs/plans/PLAN_ORCAMON_AGENT_WORKFLOW_PROGRESS.md` (template at the end).
 
-An ORCA agent session (`~/masterThesis/orcamon_session.md`, 2026-10-04) spent 80 tool calls and a large context on ONE transition state: 30 raw shell calls (`mkdir`, `cp`, `rg`, `ls`, `du`, `ps`) beside 39 `orcamon` calls, two `ls -la` dumps of a directory holding ~13,500 scratch files, four raw passes over a 60 MB `job.out` to recover facts orcamon did not print, and a killed Hessian that `show` still called `running`. This plan closes the gaps that cost those calls, without changing any number or behaviour a current test pins except the deliberate schema bump and the whole-log `--grep`. **The goal a deviation must still meet:** an agent can start, inspect, derive and clean up an ORCA job through `orcamon` alone — no hand-written geometry, no `ls` of scratch, no raw `grep` of the log, no `rm -rf` — and every existing read command answers exactly as it did.
+An ORCA agent session (`~/masterThesis/orcamon_session.md`, 2026-10-04) spent 80 tool calls and a large context on ONE transition state: 30 raw shell calls (`mkdir`, `cp`, `rg`, `ls`, `du`, `ps`) beside 39 `orcamon` calls, two `ls -la` dumps of a directory holding ~13,500 scratch files, four raw passes over a 60 MB `job.out` to recover facts orcamon did not print, and a killed Hessian that `show` still called `running`. This plan closes the gaps that cost those calls, without changing any number or behaviour a current test pins except the deliberate schema bump and the whole-log `--grep`. It also removes the TUI's stale command palette (the `?` keys panel replaced it) and adds an in-place replace path, so a retry can overwrite the seed instead of accumulating a new directory — always after the agent asks. **The goal a deviation must still meet:** an agent can start, inspect, derive, replace and clean up an ORCA job through `orcamon` alone — no hand-written geometry, no `ls` of scratch, no raw `grep` of the log, no `rm -rf` — and every existing read command answers exactly as it did.
 
 ## Execution
 
@@ -51,7 +51,7 @@ A different name or path for the same thing is not a stop: adapt, and report it 
 
 ## Scope
 
-**In scope:** `orcamon files` (WF1); whole-log `tail --grep` (WF2); the setup facts `input` prints (WF3); the incomplete-numerical-Hessian flag and the schema bump (WF4); `orcamon derive` (WF5); `check`'s quoted-Hessian validation and frequency-cost estimate (WF6); a launched job's recorded pid in liveness (WF7); `orcamon clean --scratch` (WF8); the tests for each; `src/orcamon/SKILL.md` where a task names it.
+**In scope:** `orcamon files` (WF1); whole-log `tail --grep` (WF2); the setup facts `input` prints (WF3); the incomplete-numerical-Hessian flag and the schema bump (WF4); `orcamon derive` (WF5); `check`'s quoted-Hessian validation and frequency-cost estimate (WF6); a launched job's recorded pid in liveness (WF7); `orcamon clean --scratch` (WF8); disabling the TUI command palette (WF9); `derive --replace` and `edit --replace` with backups and an explicit `--yes` (WF10–WF11); the tests for each; `src/orcamon/SKILL.md` where a task names it.
 **Out of scope:** see § Out of scope.
 
 ## Decisions
@@ -71,6 +71,9 @@ A different name or path for the same thing is not a stop: adapt, and report it 
 | D11 | The root `README.md` is left alone this plan (out of scope): the user is editing it, and two tests read it. README coverage of the new commands is a follow-up. | user, 2026-10-04 |
 | D12 | The `input` document's `hessian` field reports the raw source; WF6's `check` consumes `orca_input.initial_hessian` so the parsing lives in one place. | planner, 2026-10-04 |
 | D13 | Commits go straight to `master`, one per task. The workspace was clean of everything except the group-selection run's GS10 docs at planning time; the hand-off waits for that run to commit and the tree to be clean. | user, 2026-10-04 |
+| D14 | The TUI's command palette is turned off (`MonitorApp.ENABLE_COMMAND_PALETTE = False`). The `?` keys panel is where keys are learned now, and the palette's system-command list (theme, quit) is stale beside it. | user, 2026-10-04 |
+| D15 | A retry may REPLACE the seed in place instead of making a new directory: `derive --replace` (and `edit --replace`) rewrite the source job's `<stem>.inp` and the geometry it points at (or its inline `* xyz` block), backing up the old `.inp` as `<stem>.inp.bak` and the old geometry as `<name>.bak`. It needs an explicit `--yes`, and `--replace` and `--draft` are mutually exclusive; the default stays a new directory. | user, 2026-10-04 |
+| D16 | When the agent is about to set up a new calculation from an existing job, it ALWAYS asks the person first whether to make a new directory or replace the seed in place, and never passes `--replace` without their explicit yes. This is a skill rule (`src/orcamon/SKILL.md`), enforced in the tool by the required `--yes`. | user, 2026-10-04 |
 
 ## Facts (verified 2026-10-04)
 
@@ -394,6 +397,80 @@ A different name or path for the same thing is not a stop: adapt, and report it 
 
 ---
 
+# Phase 4 — the TUI
+
+### WF9 — drop the command palette
+
+**Why:** The `?` keys panel (`show_keys`, `app.py:2015`) is now where every key is learned. Textual's built-in command palette (`ctrl+p`/`super+p`, a search box at the top listing system commands such as theme and quit) is stale beside it and was never part of orcamon's design. It is on by default in Textual 8.2.8 (`App.ENABLE_COMMAND_PALETTE`, `textual/app.py:427`).
+
+**Depends on:** none.
+**Files:** `src/orcamon/tui/app.py`, `tests/test_orcamon.py`.
+
+**Do:**
+1. In `MonitorApp` (`src/orcamon/tui/app.py:2020`) add, at the top of the class beside `BINDINGS`, `ENABLE_COMMAND_PALETTE = False` with a one-line comment: the `?` keys panel replaced it. Textual only installs the palette's `ctrl+p` binding when this is True (`textual/app.py:874`).
+2. In `tests/test_orcamon.py`, add `test_the_command_palette_is_off` (add its call to `__main__`) making exactly TWO `check(...)` assertions: (1) `MonitorApp.ENABLE_COMMAND_PALETTE is False`; (2) with `_Tree()`, `MonitorApp(t.root, liveness="test", graphics="text")` run through `app.run_test(size=(180, 50))`, `app.use_command_palette is False` (Textual copies the class var onto the instance, `textual/app.py:712`).
+
+**If unsure:** if a later Textual renames the class var, import the app and assert `getattr(MonitorApp, "ENABLE_COMMAND_PALETTE", None) is False`; state the name in the commit message.
+
+**Acceptance:**
+- `HERDR_ENV=0 XDG_CACHE_HOME=/tmp/orcamon_wf/xdg XDG_STATE_HOME=/tmp/orcamon_wf/state .venv/bin/python tests/test_orcamon.py` ends `0 failure(s)`; the count rises by exactly the **2** checks this task adds, to **558** `pass`.
+- `HERDR_ENV=0 .venv/bin/python tests/test_monitor.py` ends `0 failure(s)` with **427** `pass`.
+- `MonitorApp.ENABLE_COMMAND_PALETTE` is `False`.
+
+---
+
+# Phase 5 — replace the seed instead of accumulating
+
+### WF10 — `derive --replace`: overwrite the seed in place
+
+**Why:** Every retry in the session made a new directory (7 hand-written `job.inp` files; transcript lines 415–433, 1605–1639, 2474–2509, 3046–3081, 3584–3617, 3980–4013, 7413–7448), and the user's review asked for the option to overwrite the seed instead. `draft.write_draft` refuses an existing directory by design (D15), so there is no in-place path at all.
+
+**Depends on:** WF5.
+**Files:** `src/orcamon/core/draft.py`, `src/orcamon/cli/__init__.py`, `src/orcamon/cli/commands.py`, `src/orcamon/SKILL.md`, `tests/test_orcamon.py`.
+
+**Do:**
+1. In `draft.py`, add `Replace` (dataclass: `input: Path`, `geometry: Path | None`, `backups: list[Path]`, `warnings: list[str]`) and `write_replace(job, atoms, note, keywords=None) -> Replace`, reusing `_with_keywords`, `_COORDS_RE`, `_COMMENT_RE`-free span helpers (`_closing_star_end`), `xyz_text` and the `_QUOTED_RE`/`_NEB_RE`/`_IRC_RE` warning scan from `write_draft`. Behaviour:
+   - Read `job.inp_path`; `written_text = text if keywords is None else _with_keywords(text, keywords)`; the `*` geometry must be `xyz` or `xyzfile` (else `DraftError`, same message as `write_draft`).
+   - Back up the input: copy `job.inp_path` to `job.inp_path.with_suffix(".inp.bak")` (an existing `.bak` is overwritten — one backup only).
+   - If `kind == "xyzfile"`: `geometry = job.state.path / m.group(4)` (the file the input names); copy it to `<geometry.name>.bak` when it exists; write `xyz_text(atoms, note)` over it; write `written_text` over `job.inp_path` (the `* xyzfile` line is unchanged; only `!` lines may differ).
+   - If `kind == "xyz"`: `geometry = None`; replace the span from the `*` line through its closing `*` (`_closing_star_end`) with `f"* xyz {m.group(2)} {m.group(3)}\n" + "\n".join(f"{el:<2} {x:15.8f} {y:15.8f} {z:15.8f}" for el, x, y, z in atoms) + "\n*\n"`; write that.
+   - Prepend `# orcamon replace: {note}\n` when the input has no leading `# orcamon ` line.
+2. In `cli/__init__.py`, change `derive`'s output from `--draft` required to a required mutually-exclusive group: `--draft DIR` (the current behaviour) and `--replace` (store_true), plus `p.add_argument("--yes", action="store_true", help="with --replace: confirm the overwrite")`. `--replace` and `--draft` cannot be combined.
+3. In `cmd_derive`, branch on `args.replace`: when set, refuse without `args.yes` with `UsageError("--replace overwrites the seed; pass --yes only after the person agreed")`, else call `draft.write_replace(job, point.atoms, note, keywords=args.keywords)`; print `replaced {job.inp_path.name} (backup {bak.name}); {n} atoms` and each warning, then `_load` the rewritten input and `_check_lines`. JSON is `{"job", "point", "replace": {"input", "geometry", "backups", "warnings", "check": {"errors", "warnings"}}}`. Return `EXIT_JOB_BAD if found.errors else EXIT_OK`. The `--draft` branch is unchanged.
+4. In `src/orcamon/SKILL.md`: extend the derive paragraph with the replace option, and add the D16 rule — before making a new calculation from an existing job, ALWAYS ask the person whether to make a new directory (default) or replace the seed in place, and never pass `--replace`/`--yes` without their explicit yes.
+5. In `tests/test_orcamon.py`, add `test_derive_replaces_the_seed_in_place` (add its call to `__main__`) making exactly FOUR `check(...)` assertions. Under `tempfile.TemporaryDirectory()`, build a job with `job.inp = "! B97-3c Opt\n* xyzfile 0 1 seed.xyz\n"`, `seed.xyz` = 3 atoms, and `job.out = _opt(3, [-76.10, -76.20, -76.25]) + _CONVERGED + "\n" + _DONE + "\n"` (the same helpers `_tree` uses). Then: (1) `derive <dir> --replace --keywords "! B97-3c Freq" --yes --no-focus` exits 0 and `job.inp` now has the `! B97-3c Freq` line; (2) `job.inp.bak` exists and holds the old `! B97-3c Opt` line; (3) `seed.xyz.bak` exists; (4) the same command without `--yes` exits non-zero and `job.inp` is unchanged.
+
+**If unsure:** if the input's `* xyzfile` names a file that is not beside it, refuse with `DraftError` rather than writing outside the job directory. If the `.bak` copy fails, raise `DraftError` before any file is overwritten.
+
+**Acceptance:**
+- `HERDR_ENV=0 XDG_CACHE_HOME=/tmp/orcamon_wf/xdg XDG_STATE_HOME=/tmp/orcamon_wf/state .venv/bin/python tests/test_orcamon.py` ends `0 failure(s)`; the count rises by exactly the **4** checks this task adds, to **562** `pass`.
+- `HERDR_ENV=0 .venv/bin/python tests/test_monitor.py` ends `0 failure(s)` with **427** `pass`.
+- `derive --replace` without `--yes` deletes and overwrites nothing.
+
+---
+
+### WF11 — `edit --replace`: the same in-place path for a geometry edit
+
+**Why:** `edit --draft` (the other place a person's geometry edit becomes a job) still only writes a new directory (`cli/__init__.py:210-218`). A reviewer editing the worked-on job would accumulate directories the same way. D15 gives both commands the replace path.
+
+**Depends on:** WF10.
+**Files:** `src/orcamon/cli/__init__.py`, `src/orcamon/cli/commands.py`, `src/orcamon/SKILL.md`, `tests/test_orcamon.py`.
+
+**Do:**
+1. In `cli/__init__.py`, add to `edit`'s existing required mutually-exclusive output group (`cli/__init__.py:210-218`): `out.add_argument("--replace", action="store_true", help="replace the source job's geometry in place (needs --yes)")`, and `p.add_argument("--yes", action="store_true", help="with --replace: confirm the overwrite")`.
+2. In `cmd_edit` (`commands.py:934`), after `result` is computed and before the `-o`/`--draft` branch, add the `args.replace` branch: refuse without `args.yes` with the same `UsageError` wording as WF10; call `draft.write_replace(job, result.atoms, comment, keywords=None)` (the source's `!` lines stay); print the replace summary, each warning, and `_check_lines`; return `EXIT_JOB_BAD if found.errors else EXIT_OK`. JSON is `{"job", "point", "edit": {...}, "replace": {"input", "geometry", "backups", "warnings", "check": {...}}}`.
+3. In `src/orcamon/SKILL.md`, extend the `edit --draft` sentence to name `--replace` and point at the D16 ask rule (ask before replacing).
+4. In `tests/test_orcamon.py`, add `test_edit_replaces_the_seed_in_place` (add its call to `__main__`) making exactly THREE `check(...)` assertions. Under `tempfile.TemporaryDirectory()`, build the small inline job the existing `test_edit_drafts_a_job` uses (`F = [("C",0,0,0),("C",1.5,0,0),("H",-0.5,1,0),("O",2,1,0),("H",2,1,1)]`, `job.inp = "! B97-3c Opt\n* xyz 0 1\n" + atoms + "*\n"`). Then: (1) `edit <dir> --set-angle 0 1 3 90 --replace --yes --no-focus` exits 0 and `job.inp.bak` exists; (2) `measure <dir> 0 1 3` reports `90.0°`; (3) `job.inp` still starts with the original `! B97-3c Opt` line (edit keeps the source's keywords).
+
+**If unsure:** an inline input stays inline (the atom block is rewritten); a `* xyzfile` input keeps its file line and the file is overwritten. Never write outside the job directory.
+
+**Acceptance:**
+- `HERDR_ENV=0 XDG_CACHE_HOME=/tmp/orcamon_wf/xdg XDG_STATE_HOME=/tmp/orcamon_wf/state .venv/bin/python tests/test_orcamon.py` ends `0 failure(s)`; the count rises by exactly the **3** checks this task adds, to **565** `pass`.
+- `HERDR_ENV=0 .venv/bin/python tests/test_monitor.py` ends `0 failure(s)` with **427** `pass`.
+- `test_the_skill_names_every_command` and `test_the_skill_reference_matches_the_parser` pass with `edit --replace` registered.
+
+---
+
 ## Out of scope
 
 1. Root `README.md` updates for the new commands (D11): the user is editing it and two tests read it. A follow-up plan.
@@ -402,14 +479,15 @@ A different name or path for the same thing is not a stop: adapt, and report it 
 4. `run_gates.py` does not exist in this repository; no gate work.
 5. Behaviour change to `compute_status` for jobs orcamon did NOT start (WF7 is scoped to the recorded-pid file).
 6. A `--json` key set for the `input` document pinned by a test (WF3 adds keys freely; pinning it is a later decision).
-7. Any TUI change.
+7. Any TUI change beyond disabling the command palette (WF9); the layout, panes and key handling are untouched.
+8. Making `--replace` or `--yes` a prompt inside the CLI itself: the ask is the agent's (D16), and the tool stays non-interactive.
 
 ## Progress template
 
 ```markdown
-# The agent workflow around a job (WF1–WF8) — Progress
+# The agent workflow around a job (WF1–WF11) — Progress
 
-Plan: `docs/plans/PLAN_ORCAMON_AGENT_WORKFLOW.md`. Branch `master` from `master` (`2c99e78`).
+Plan: `docs/plans/PLAN_ORCAMON_AGENT_WORKFLOW.md`. Branch `master` from `master` (`e58432b`).
 
 | Task | Status | Commits | Rounds | Note |
 |---|---|---|---|---|
@@ -421,6 +499,9 @@ Plan: `docs/plans/PLAN_ORCAMON_AGENT_WORKFLOW.md`. Branch `master` from `master`
 | WF6 check Hessian and cost | TODO | | | |
 | WF7 recorded-pid liveness | TODO | | | |
 | WF8 orcamon clean | TODO | | | |
+| WF9 drop the command palette | TODO | | | |
+| WF10 derive --replace | TODO | | | |
+| WF11 edit --replace | TODO | | | |
 
 Statuses: TODO | DONE | BLOCKED
 
