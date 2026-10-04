@@ -13,7 +13,7 @@ Plan: `docs/plans/PLAN_ORCAMON_GROUP_SELECT.md`. Branch `master` from `master` (
 | GS7 draw a group | DONE | 24848c9 | 1 | monitor 424/0, orcamon 504/0 |
 | GS8 build a group in the TUI | DONE | 370cc10 | 1 | monitor 424/0, orcamon 522/0; key-panel fallback not needed |
 | GS9 share the group | DONE | 49af6dd | 1 | monitor 424/0, orcamon 528/0; local `selection` in `_publish_view` renamed to `picked` |
-| GS10 README and skill | TODO | | | |
+| GS10 README and skill | DONE | 8f83884 | 1 | monitor 424/0, orcamon 530/0; three accepted doc-consistency deviations |
 
 Statuses: TODO | DONE | BLOCKED
 
@@ -32,6 +32,7 @@ Statuses: TODO | DONE | BLOCKED
 | GS7 | 0 failure(s) (424 pass) | 0 failure(s) (504 pass) |
 | GS8 | 0 failure(s) (424 pass) | 0 failure(s) (522 pass) |
 | GS9 | 0 failure(s) (424 pass) | 0 failure(s) (528 pass) |
+| GS10 | 0 failure(s) (424 pass) | 0 failure(s) (530 pass) |
 
 ## Gates
 
@@ -39,6 +40,9 @@ Statuses: TODO | DONE | BLOCKED
 
 - GS6: plan's `cmd_view` line `selection.orca_ranges(group)` → `cmd_view` had a local `selection = doc.get("selection") or []` shadowing the imported core module, raising `AttributeError: 'list' object has no attribute 'orca_ranges'` → renamed the local to `picks` (D1's term); output unchanged. Accepted by the GS6 reviewer.
 - GS9: plan's `_publish_view` line `selection.cli_ranges(chosen)` → `_publish_view` had a local `selection = tuple(geometry.selection)` shadowing the imported `selection` module, so the plan's literal line could not work → renamed the local to `picked`; behaviour unchanged. Accepted by the GS9 reviewer.
+- GS10: plan item 3 named only the `select` and `focus` blocks → the top-level `--help` block was also stale by the two `select` lines → pasted those rows too. Accepted by the GS10 reviewer.
+- GS10: plan item 4 allows the existing skill sentence to stay or be folded → it was folded into the new `## Selecting atoms` section. Accepted by the GS10 reviewer.
+- GS10: the README's every-program command list did not include `select`, which has no ORCA-only guard → added `select` to that sentence. Accepted by the GS10 reviewer.
 
 ## Log
 
@@ -51,6 +55,7 @@ Statuses: TODO | DONE | BLOCKED
 - 2026-10-04T19:06Z GS7 DONE (24848c9), review PASS round 1: monitor 424 pass, orcamon 504 pass, 0 failures. No deviations accepted.
 - 2026-10-04T19:14Z GS8 DONE (370cc10), review PASS round 1: monitor 424 pass, orcamon 522 pass, 0 failures. No deviations accepted. (The review command first returned "claude CLI not on PATH"; the retry succeeded.)
 - 2026-10-04T19:21Z GS9 DONE (49af6dd), review PASS round 1: monitor 424 pass, orcamon 528 pass, 0 failures. One deviation accepted (rename local `selection` -> `picked` in `_publish_view`).
+- 2026-10-04T19:36Z GS10 DONE (8f83884), review PASS round 1: monitor 424 pass, orcamon 530 pass, 0 failures. Three documentation-consistency deviations accepted. All GS1–GS10 DONE.
 
 ## Backlog
 
