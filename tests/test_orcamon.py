@@ -4584,6 +4584,41 @@ def test_derive_replaces_the_seed_in_place():
               f"{code} {out!r} {err!r}")
 
 
+def test_edit_replaces_the_seed_in_place():
+    print("\nedit --replace: the same in-place path for a geometry edit")
+    import tempfile
+    from pathlib import Path
+
+    F = [("C", 0.0, 0.0, 0.0), ("C", 1.5, 0.0, 0.0), ("H", -0.5, 1.0, 0.0),
+         ("O", 2.0, 1.0, 0.0), ("H", 2.0, 1.0, 1.0)]
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp) / "tree"
+        d = root / "job"
+        d.mkdir(parents=True)
+        atoms = "".join(f"{el} {x} {y} {z}\n" for el, x, y, z in F)
+        (d / "job.inp").write_text("! B97-3c Opt\n* xyz 0 1\n" + atoms + "*\n")
+        argv = ["--root", str(root), "--liveness", "mtime", "--no-cache"]
+
+        code, out, err = _orcamon([
+            *argv, "edit", str(d), "--set-angle", "0", "1", "3", "90",
+            "--replace", "--yes", "--no-focus"])
+        check("--replace --yes rewrites the input in place and backs it up",
+              code == 0 and (d / "job.inp.bak").is_file(),
+              f"{code} {(out + err)!r}")
+
+        code, out, err = _orcamon([*argv, "measure", str(d), "0", "1", "3"])
+        check("the replaced geometry measures as edited",
+              code == 0 and "90.0°" in out, f"{code} {(out + err)!r}")
+
+        # write_replace prepends a "# orcamon replace:" provenance line, so the
+        # source's keyword line is no longer the file's first line.
+        lines = (d / "job.inp").read_text().splitlines()
+        check("the source's own keywords survive the replace",
+              any(line.startswith("! B97-3c Opt") for line in lines)
+              and sum(line.startswith("! ") for line in lines) == 1,
+              repr((d / "job.inp").read_text()))
+
+
 def test_check_finds_what_would_fail():
     print("\ncheck: the input faults that would waste a run, before it runs")
     import tempfile
@@ -7039,6 +7074,7 @@ if __name__ == "__main__":
     test_edit_drafts_a_job()
     test_derive_writes_a_child_job()
     test_derive_replaces_the_seed_in_place()
+    test_edit_replaces_the_seed_in_place()
     test_check_finds_what_would_fail()
     test_check_names_a_missing_hessian_and_the_freq_cost()
     test_connectivity_names_bonds_made_and_broken()

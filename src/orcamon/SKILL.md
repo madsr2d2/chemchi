@@ -213,7 +213,13 @@ are in a ring, and when the atoms are in a line. `--draft DIR` in place of
 geometry line pointing at `DIR/<stem>.xyz`, nothing else is copied (a file the
 input names beside the old one is reported), the new input is checked as
 `orcamon check` would, and the draft is shown in the person's TUI unless
-`--no-focus`. A check error exits 1 and keeps the files.
+`--no-focus`. A check error exits 1 and keeps the files. `--replace` in place
+of `--draft` rewrites the source job's own geometry instead: an inline
+`* xyz` block is rewritten in the input, a `* xyzfile` input keeps its file
+line and overwrites the file that line names, the input's own `!` lines stay,
+and the old input and geometry are kept as `.bak` (the first backup is never
+overwritten). It needs an explicit `--yes`, and the ask rule above applies:
+ask the person before replacing the seed.
 
 `orcamon check JOB` reads a job's input before it runs: the geometry (inline
 or the `*xyzfile`), the whole system's electron count against the
