@@ -53,6 +53,10 @@ the key names (`_eh`, `_kj_mol`, `_s`), and `attention` is a list of
 | `stopped` | gone without a termination line (killed, time limit, lost node) | `orcamon tail JOB` |
 | `not run` | an input with no output | `orcamon input JOB` |
 
+A job `orcamon run` started records its process, so where liveness cannot tell
+(`liveness: pidfile` in `show`), a job whose process is gone reads `stopped`
+rather than `running`.
+
 An xtb or CREST run beside the ORCA jobs is a job too, found and listed the
 same way; `show` says which program wrote the log. A finished CREST run's
 ensemble is a path like an IRC or an NEB: `energies` is one row per
