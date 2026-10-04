@@ -117,7 +117,9 @@ def human_bytes(n: int) -> str:
     """`n` bytes as a short string, so a text line stays bounded."""
     value = float(n)
     for unit in _UNITS[:-1]:
-        if value < 1024:
+        # Compare what is printed, so 1048575 bytes reads "1.0 MB", not "1024.0 kB".
+        shown = value if unit == "B" else round(value, 1)
+        if shown < 1024:
             return f"{value:.0f} {unit}" if unit == "B" else f"{value:.1f} {unit}"
         value /= 1024
     return f"{value:.1f} {_UNITS[-1]}"

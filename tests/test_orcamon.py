@@ -1108,6 +1108,31 @@ def test_input_reports_the_setup():
               f"{doc} {err}")
 
 
+def test_input_names_one_frozen_atom():
+    print("\ninput: a constraint that freezes one atom is singular")
+    import tempfile
+    from pathlib import Path
+    with tempfile.TemporaryDirectory() as tmp:
+        (Path(tmp) / "job.inp").write_text(
+            "! B97-3c Opt\n"
+            "%geom\n"
+            "  Constraints\n"
+            "    { C 2 C }\n"
+            "  end\n"
+            "end\n"
+            "* xyz 0 1\n"
+            "O 0 0 0\n"
+            "H 0 0 1\n"
+            "H 0 1 0\n"
+            "H 1 0 0\n"
+            "*\n")
+        code, out, err = _orcamon(["--root", tmp, "--liveness", "mtime", "--no-cache",
+                                   "input", tmp])
+        check("'frozen     1 atom: 2', never '1 atoms'",
+              code == 0 and "frozen     1 atom: 2" in out and "1 atoms" not in out,
+              f"{code} {out!r} {err}")
+
+
 def test_a_cached_state_equals_a_fresh_parse():
     print("\nthe state cache: a resumed parse equals a fresh one, and a stale entry is refused")
     import tempfile
@@ -7184,6 +7209,7 @@ if __name__ == "__main__":
     test_files_summarises_a_job_directory()
     test_tail_grep_searches_the_whole_log()
     test_input_reports_the_setup()
+    test_input_names_one_frozen_atom()
     test_a_cached_state_equals_a_fresh_parse()
     test_the_cli_uses_the_cache_and_can_refuse_it()
     test_events_announce_changes_not_the_first_scan()
