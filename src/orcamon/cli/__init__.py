@@ -343,7 +343,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("-n", type=int, default=40, metavar="N", dest="n",
                    help=f"lines (default: %(default)s, at most {commands.TAIL_CAP})")
     p.add_argument("--grep", metavar="REGEX",
-                   help=f"only lines matching REGEX among the last {commands.TAIL_GREP_WINDOW}")
+                   help="only lines matching REGEX; the whole output is searched")
     _output(p, lines=False)
 
     p = add("wait", "block until a job meets a condition, then show it", "orcamon wait opt/ts --until done", commands.cmd_wait)
