@@ -228,7 +228,9 @@ beside yours. When they say "this", "these atoms", "the bond I picked" or
 geometry their TUI shows and how many atoms that geometry has, the atoms they
 picked — ORCA's 0-based numbers, as the TUI labels them — with their elements
 and the distance, angle or dihedral between them, and two ready commands:
-`as measure` for the picked atoms and `as XYZ` for the geometry. When the
+`as measure` for the picked atoms and `as XYZ` for the geometry.
+`orcamon select JOB --atoms N --molecule` turns picked atoms into the group
+they belong to. When the
 picked atoms can be edited, `view` also gives an `as edit` line; when they
 cannot (an angle whose middle atom is not bonded to both others, two atoms of
 one fragment that are not bonded), a `note` says why. The person can make the

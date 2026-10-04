@@ -12,6 +12,7 @@ import json
 import math
 import os
 import re
+import shlex
 import shutil
 import signal
 import sys
@@ -20,11 +21,12 @@ from collections import deque
 from pathlib import Path
 
 from .. import __version__  # noqa: F401 -- `orcamon --version` reads it here
-from ..core import cache, draft, edit, inputcheck, paths, remote, runner, steer
+from ..core import cache, draft, edit, inputcheck, named, paths, remote, runner, selection, steer
 from ..core.discovery import JobRef, discover
-from ..core.geometry import View, _check_in_range, measure, measurement_text, parse_atom_list
+from ..core.geometry import View, _check_in_range, bonds, measure, measurement_text, parse_atom_list
 from ..core.job import Job
 from ..core.liveness import LivenessProbe, lookup, make_probe
+from ..core.orca_input import qm_atoms
 from ..core.parser import _CRASH_RE, _QM2_ERROR_RE, HISTORY_LEN, READ_CHUNK_BYTES
 from ..core.report import (
     JobReport, build_report, describe_point, render_plain, render_steps_plain, scan_profile,
@@ -673,6 +675,255 @@ def cmd_measure(args, job: Job) -> int:
         line += f" · {where}"
     print(line)
     return _job_exit(job)
+
+
+# --- select -----------------------------------------------------------------
+
+
+def _check_cuts(args, atoms, pairs) -> None:
+    """Refuse a `--cut I J` that names an atom the geometry does not have or a
+    pair the bond rule does not bond, naming the distance so the person can
+    see the mistake."""
+    for i, j in args.cuts:
+        try:
+            _check_in_range((i, j), len(atoms))
+        except ValueError as exc:
+            raise UsageError(str(exc)) from None
+        if (min(i, j), max(i, j)) not in pairs:
+            distance = math.dist(atoms[i][1:], atoms[j][1:])
+            raise UsageError(f"--cut {i} {j}: atoms {i} and {j} are not bonded: "
+                             f"{distance:.2f} Å apart")
+
+
+def _apply_steps(args, job: Job, atoms: list, adj: list[list[int]], key: str) -> frozenset[int]:
+    """The selection `args.steps` build, applied in command-line order to an
+    empty set (D10): an `atoms` step adds a range, `name` a saved selection,
+    `input` the input's QMAtoms, and each other step the walk or operation of
+    its name. Every `ValueError` a core call raises is a usage error."""
+    n = len(atoms)
+    sel = frozenset()
+    for step, value in args.steps:
+        try:
+            if step == "atoms":
+                sel = sel | selection.parse_ranges(value, n)
+            elif step == "name":
+                saved = named.load_all(key).get(value)
+                if saved is None:
+                    raise UsageError(f"no selection named {value} for {job.label}")
+                reason = named.stale(saved, atoms)
+                if reason is not None:
+                    raise UsageError(f"the selection {value} was {reason}")
+                _check_in_range(saved.atoms, n)
+                sel = sel | frozenset(saved.atoms)
+            elif step == "input":
+                if job.state.program != "orca":
+                    raise UsageError(
+                        f"--input reads an ORCA input's QMAtoms; {job.label} is a "
+                        f"{PROGRAM_NAMES[job.state.program]} job")
+                qm = qm_atoms(job.inp_path.read_text(errors="replace"))
+                if qm is None:
+                    raise UsageError("the input has no QMAtoms")
+                _check_in_range(qm, n)
+                sel = sel | frozenset(qm)
+            elif step == "subtract":
+                sel = sel - selection.parse_ranges(value, n)
+            elif step == "molecule":
+                sel = selection.molecule(adj, sel)
+            elif step == "grow":
+                if value < 1:
+                    raise UsageError("--grow needs N of 1 or more")
+                sel = selection.grow(adj, sel, value)
+            elif step == "shrink":
+                if value < 1:
+                    raise UsageError("--shrink needs N of 1 or more")
+                sel = selection.shrink(adj, sel, value)
+            elif step == "side":
+                _check_in_range(value, n)
+                sel = sel | selection.side(atoms, adj, value[0], value[1])
+            elif step == "ring":
+                _check_in_range((value,), n)
+                sel = sel | selection.smallest_ring(adj, value)
+            elif step == "ring_system":
+                _check_in_range((value,), n)
+                sel = sel | selection.ring_system(adj, value)
+            elif step == "within":
+                if value <= 0:
+                    raise UsageError("--within needs R greater than 0")
+                sel = selection.within(atoms, sel, value)
+            elif step == "within_molecules":
+                if value <= 0:
+                    raise UsageError("--within-molecules needs R greater than 0")
+                sel = selection.within_molecules(atoms, adj, sel, value)
+            elif step == "hydrogens":
+                sel = selection.hydrogens(atoms, adj, sel)
+            elif step == "clean_cuts":
+                sel = selection.clean_cuts(atoms, adj, sel)
+            elif step == "invert":
+                sel = selection.invert(n, sel)
+        except ValueError as exc:
+            raise UsageError(str(exc)) from None
+    return sel
+
+
+def _cuts_doc(atoms: list, found: list) -> list[dict]:
+    """The JSON cut blocks: both atoms and elements, the distance to three
+    decimals, and D8's reasons why the cut is not clean."""
+    return [
+        {
+            "inside": c.inside,
+            "outside": c.outside,
+            "inside_element": atoms[c.inside][0],
+            "outside_element": atoms[c.outside][0],
+            "distance": round(c.distance, 3),
+            "clean": c.clean,
+            "reasons": list(c.reasons),
+        }
+        for c in found
+    ]
+
+
+def _select_list(args, job: Job, key: str) -> int:
+    """`select --list`: this job's saved selections by name, with why one
+    cannot be used on the geometry this command names. The geometry is read
+    only here; a job with none still lists its selections, without
+    staleness."""
+    saved = named.load_all(key)
+    geometry = None
+    try:
+        geometry = _requested_point(args, job).atoms
+    except UsageError:
+        pass
+    rows = [(name, saved[name], named.stale(saved[name], geometry) if geometry is not None else None)
+            for name in sorted(saved)]
+    if args.json:
+        _emit_json({
+            "job": job.label,
+            "selections": [
+                {"name": name, "atoms": list(item.atoms), "count": len(item.atoms),
+                 "stale": reason, "saved_unix_s": item.saved_unix_s}
+                for name, item, reason in rows
+            ],
+        })
+        return EXIT_OK
+    out = Out(args.max_lines)
+    if not rows:
+        out(f"no saved selections for {job.label}")
+    for name, item, reason in rows:
+        line = f"{name:<16}{len(item.atoms)} atoms {selection.orca_ranges(item.atoms)}"
+        if reason:
+            line += f"  STALE: {reason}"
+        out(line)
+    out.flush()
+    return EXIT_OK
+
+
+def _select_delete(args, job: Job, key: str) -> int:
+    """`select --delete NAME`: remove one saved selection, or exit 2 when the
+    job has no selection under that name."""
+    if not named.delete(key, args.delete):
+        raise UsageError(f"no selection named {args.delete} for {job.label}")
+    if args.json:
+        _emit_json({"job": job.label, "deleted": args.delete})
+        return EXIT_OK
+    print(f"deleted {args.delete}")
+    return EXIT_OK
+
+
+@_with_job
+def cmd_select(args, job: Job) -> int:
+    """A group of atoms, built step by step in command-line order (D10) from
+    ORCA's 0-based numbers, saved selections, the input's QMAtoms and walks
+    over the bond graph. The bonds the group would cut as a QM or xtb layer
+    are checked and named (D8), with the group's formula, electron count and
+    parity (D9), and a ready `orcamon focus --group` command. The exit is 0
+    whatever the job's status, like `edit`."""
+    key = named.job_key(job.state.path, job.state.stem)
+    if args.list or args.delete is not None:
+        if args.steps:
+            raise UsageError("--list and --delete take no selection steps")
+        if args.list:
+            return _select_list(args, job, key)
+        return _select_delete(args, job, key)
+    if not args.steps:
+        raise UsageError("say what to select: --atoms, --name or --input, then the steps that change it")
+
+    point = _requested_point(args, job)
+    atoms = point.atoms
+    pairs = bonds(atoms)
+    _check_cuts(args, atoms, pairs)
+    adj = selection.adjacency(len(atoms), pairs, args.cuts)
+    sel = _apply_steps(args, job, atoms, adj, key)
+
+    ring = selection.ring_bonds(adj)
+    found = selection.cuts(atoms, adj, sel, ring)
+    caps = len(found)
+    electrons = selection.electrons(atoms, sel, caps)
+    replaced = False
+    if args.save is not None:
+        try:
+            replaced = named.save(key, args.save, sel, atoms)
+        except ValueError as exc:
+            raise UsageError(str(exc)) from None
+
+    if args.json:
+        _emit_json({
+            "job": job.label,
+            "point": _point_doc(point),
+            "atoms": sorted(sel),
+            "count": len(sel),
+            "formula": selection.formula(atoms, sel),
+            "orca": selection.orca_ranges(sel),
+            "pieces": selection.pieces(adj, sel),
+            "cuts": _cuts_doc(atoms, found),
+            "electrons": electrons,
+            "caps": caps,
+            "saved": args.save,
+            "replaced": replaced,
+        })
+        return EXIT_OK
+
+    out = Out(args.max_lines)
+    count = len(sel)
+    formula = selection.formula(atoms, sel)
+    line = f"{count} atom{'s' if count != 1 else ''}{' ' + formula if formula else ''} · {job.label}"
+    where = describe_point(point)
+    if where:
+        line += f" · {where}"
+    out(line)
+    out(f"{'atoms':<11}{selection.orca_ranges(sel)}")
+    pieces = selection.pieces(adj, sel)
+    if pieces > 1:
+        out(f"{'pieces':<11}{pieces}, not bonded to each other")
+    if not found:
+        out(f"{'cuts':<11}none")
+    else:
+        clean = sum(1 for c in found if c.clean)
+        out(f"{'cuts':<11}{len(found)} bond{'s' if len(found) != 1 else ''}, {clean} clean")
+        for c in found:
+            if c.clean:
+                continue
+            reasons = ", ".join(selection.REASON_TEXT[r] for r in c.reasons)
+            out(f"{'':<11}{c.inside} {atoms[c.inside][0]}-{c.outside} "
+                f"{atoms[c.outside][0]} {c.distance:.2f} Å: {reasons}")
+    if electrons is None:
+        out(f"{'electrons':<11}unknown: an element is not in the periodic table")
+    else:
+        out(f"{'electrons':<11}{electrons} with {caps} H cap{'s' if caps != 1 else ''}: "
+            f"{'even' if electrons % 2 == 0 else 'odd'} at charge 0")
+    if args.save is not None:
+        out(f"{'saved':<11}{args.save}{' (replaced)' if replaced else ''}")
+    if sel:
+        geometry_flags = []
+        if args.point is not None:
+            geometry_flags += ["--point", str(args.point)]
+        if args.step is not None:
+            geometry_flags += ["--step", str(args.step)]
+        if args.cycle is not None:
+            geometry_flags += ["--cycle", str(args.cycle)]
+        out(f"{'as focus':<11}" + shlex.join(
+            ["orcamon", "focus", str(job.file), "--group", selection.cli_ranges(sel), *geometry_flags]))
+    out.flush()
+    return EXIT_OK
 
 
 # --- edit -------------------------------------------------------------------
