@@ -16,7 +16,7 @@ Plan: `docs/plans/PLAN_ORCAMON_XTB_CREST.md`. Branch `master` from `master` (`b5
 | XC10 report schema 2 | DONE | 1707a20 | 1 | monitor 354/0, orcamon 449/0; named test change to `test_report_keys_are_stable` as specified; no deviations |
 | XC11 CREST ensemble as a path | DONE | 24be8bb | 1 | monitor 354/0, orcamon 455/0; 3 deviations accepted: updated 2 stale `--point` message substrings, skip "energies are…" label for ensemble, module-level `PATH_MODES` |
 | XC12 ORCA-only commands refuse | DONE | be54c71 | 1 | monitor 354/0, orcamon 461/0; no deviations |
-| XC13 README and skill | TODO | | | |
+| XC13 README and skill | DONE | 3d4e836 | 1 | monitor 354/0, orcamon 463/0; no deviations |
 | XC14 the person tries it | TODO | | | |
 
 Statuses: TODO | DONE | BLOCKED
@@ -38,6 +38,7 @@ Statuses: TODO | DONE | BLOCKED
 | XC10 | 354 pass, 0 failure(s) | 449 pass, 0 failure(s) |
 | XC11 | 354 pass, 0 failure(s) | 455 pass, 0 failure(s) |
 | XC12 | 354 pass, 0 failure(s) | 461 pass, 0 failure(s) |
+| XC13 | 354 pass, 0 failure(s) | 463 pass, 0 failure(s) |
 
 ## Gates
 
@@ -64,6 +65,7 @@ Statuses: TODO | DONE | BLOCKED
 - 2026-10-04T00:15:12Z XC10 DONE (1707a20), reviewed PASS round 1: monitor 354 pass/0 failure(s), orcamon 449 pass/0 failure(s); named change to `test_report_keys_are_stable` as specified.
 - 2026-10-04T00:24:50Z XC11 DONE (24be8bb), reviewed PASS round 1: monitor 354 pass/0 failure(s), orcamon 455 pass/0 failure(s); 3 deviations accepted (2 stale `--point` message substrings updated, ensemble label line skipped so the footer is last, `PATH_MODES` at module scope).
 - 2026-10-04T00:34:00Z XC12 DONE (be54c71), reviewed PASS round 1: monitor 354 pass/0 failure(s), orcamon 461 pass/0 failure(s); no deviations.
+- 2026-10-04T00:40:58Z XC13 DONE (3d4e836), reviewed PASS round 1: monitor 354 pass/0 failure(s), orcamon 463 pass/0 failure(s); no deviations.
 
 ## Backlog
 
@@ -81,3 +83,4 @@ Statuses: TODO | DONE | BLOCKED
 - XC9: `ProcessProbe.snapshot`/`SlurmProbe._processes` read the process table up to three times; an exit between reads yields `programs=None` (lenient, answers for all). A single read would be cleaner.
 - XC10: `paths.path_summary`'s crest branch reads `state.conformer_count` directly while `build_report` uses `getattr`; safe because the branch only runs for crest.
 - XC11: existing TUI tests build `MonitorApp` with caching on but without an isolated `XDG_CACHE_HOME`, so they can touch `~/.cache/orcamon`; pre-existing, the new TUI test isolates its cache.
+- XC13: README gained two external documentation links (xtb, CREST docs); harmless but not asked for.
