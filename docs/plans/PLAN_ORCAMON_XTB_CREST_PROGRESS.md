@@ -13,7 +13,7 @@ Plan: `docs/plans/PLAN_ORCAMON_XTB_CREST.md`. Branch `master` from `master` (`b5
 | XC7 identity from the command line | DONE | d2e6a5e | 1 | monitor 347/0, orcamon 437/0; no deviations |
 | XC8 status, flags, geometry | DONE | 6a48197 | 1 | monitor 347/0, orcamon 444/0; deviation accepted: plan's `test_the_irc_says_where_it_is` is really `test_the_irc_is_summarised_and_flagged` (passes unchanged) |
 | XC9 xtb and crest processes | DONE | 0c01fbb | 1 | monitor 347/0, orcamon 449/0; no deviations |
-| XC10 report schema 2 | TODO | | | |
+| XC10 report schema 2 | DONE | 1707a20 | 1 | monitor 354/0, orcamon 449/0; named test change to `test_report_keys_are_stable` as specified; no deviations |
 | XC11 CREST ensemble as a path | TODO | | | |
 | XC12 ORCA-only commands refuse | TODO | | | |
 | XC13 README and skill | TODO | | | |
@@ -35,6 +35,7 @@ Statuses: TODO | DONE | BLOCKED
 | XC7 | 347 pass, 0 failure(s) | 437 pass, 0 failure(s) |
 | XC8 | 347 pass, 0 failure(s) | 444 pass, 0 failure(s) |
 | XC9 | 347 pass, 0 failure(s) | 449 pass, 0 failure(s) |
+| XC10 | 354 pass, 0 failure(s) | 449 pass, 0 failure(s) |
 
 ## Gates
 
@@ -51,6 +52,7 @@ Statuses: TODO | DONE | BLOCKED
 - 2026-10-03T23:53:29Z XC7 DONE (d2e6a5e), reviewed PASS round 1: monitor 347 pass/0 failure(s), orcamon 437 pass/0 failure(s); no deviations.
 - 2026-10-04T00:01:13Z XC8 DONE (6a48197), reviewed PASS round 1: monitor 347 pass/0 failure(s), orcamon 444 pass/0 failure(s); deviations accepted: plan's `test_the_irc_says_where_it_is` is `test_the_irc_is_summarised_and_flagged` (unchanged), namespaced xtb geometry name chosen by namespace.
 - 2026-10-04T00:07:53Z XC9 DONE (0c01fbb), reviewed PASS round 1: monitor 347 pass/0 failure(s), orcamon 449 pass/0 failure(s); no deviations.
+- 2026-10-04T00:15:12Z XC10 DONE (1707a20), reviewed PASS round 1: monitor 354 pass/0 failure(s), orcamon 449 pass/0 failure(s); named change to `test_report_keys_are_stable` as specified.
 
 ## Backlog
 
@@ -66,3 +68,4 @@ Statuses: TODO | DONE | BLOCKED
 - XC8: `no_log_status` and `compute_status` duplicate the alive/queued unpacking; fine for now.
 - XC8: implementer's first commit message was mangled and re-committed after a soft reset of its own in-progress commit; final history is one clean commit.
 - XC9: `ProcessProbe.snapshot`/`SlurmProbe._processes` read the process table up to three times; an exit between reads yields `programs=None` (lenient, answers for all). A single read would be cleaner.
+- XC10: `paths.path_summary`'s crest branch reads `state.conformer_count` directly while `build_report` uses `getattr`; safe because the branch only runs for crest.
