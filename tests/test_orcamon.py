@@ -5973,6 +5973,21 @@ def test_ordinary_commands_answer_for_every_program():
                 os.environ["XDG_CACHE_HOME"] = saved
 
 
+def test_the_docs_name_xtb_and_crest():
+    print("\nthe README and the shipped skill tell xtb and CREST runs apart")
+    from pathlib import Path
+
+    from orcamon.cli import build_parser, skill
+
+    readme = (Path(__file__).resolve().parents[1] / "README.md").read_text(encoding="utf-8")
+    check("the README has an xtb and CREST section, the no_log flag and schema 2",
+          "## xtb and CREST" in readme and "no_log" in readme and '"schema": 2' in readme,
+          "the section, the flag or the schema number is missing")
+    text = skill.full_text(build_parser())
+    check("the shipped skill names CREST and the no_log flag",
+          "CREST" in text and "no_log" in text, "CREST or no_log is missing")
+
+
 if __name__ == "__main__":
     test_the_core_needs_only_the_standard_library()
     test_a_job_argument_names_one_job()
@@ -6059,6 +6074,7 @@ if __name__ == "__main__":
     test_a_crest_ensemble_is_a_path()
     test_the_tui_scrubs_an_ensemble()
     test_ordinary_commands_answer_for_every_program()
+    test_the_docs_name_xtb_and_crest()
     print(f"\n{len(FAILURES)} failure(s)"
           + (": " + ", ".join(FAILURES) if FAILURES else ""))
     raise SystemExit(1 if FAILURES else 0)

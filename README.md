@@ -1,7 +1,8 @@
 # orcamon
 
 Watch and query [ORCA](https://www.faccts.de/orca/) quantum-chemistry jobs
-from the terminal. There are two tiers, both built on one parser and one report model:
+and the standalone xtb and CREST runs beside them, from the terminal. There
+are two tiers, both built on one parser and one report model:
 
 - **`orcamon tui`, for people**: every job under a directory, live, over
   ssh, with the job list, convergence charts, the geometry, and a
@@ -65,9 +66,13 @@ upgrade that was not followed by a reinstall.
 
 Flag codes are part of the JSON contract: `failed`, `stopped`, `stalled`,
 `quiet`, `opt_not_converged`, `scan_incomplete`, `irc_not_converged`,
-`ts_hessian`, `ts_imaginary`, `minimum_imaginary`, `qm2_errors`. Imaginary
-modes are counted without a cutoff. Frequencies from a Hessian computed
-mid-optimization are shown with their cycle and raise no flag.
+`ts_hessian`, `ts_imaginary`, `minimum_imaginary`, `qm2_errors`, `no_log`.
+Imaginary modes are counted without a cutoff. Frequencies from a Hessian
+computed mid-optimization are shown with their cycle and raise no flag.
+
+An xtb or CREST run found without a log carries `no_log`: it has no
+termination line to read, so its status comes from its process and the age
+of its newest program file.
 
 An IRC direction that stopped at MaxIter before reaching a minimum raises
 `irc_not_converged`.
@@ -84,7 +89,7 @@ An IRC direction that stopped at MaxIter before reaching a minimum raises
 
 ## The JSON contract
 
-Every command's `--json` prints one document, `{"schema": 1, ...}`, and
+Every command's `--json` prints one document, `{"schema": 2, ...}`, and
 nothing else on stdout. Units are in the key names (`_eh`, `_kj_mol`,
 `_s`); an absent value is `null`. `show --json` carries the full report
 under `"job"`, with these keys:
@@ -97,11 +102,13 @@ under `"job"`, with these keys:
 `opt_maxiter_reached`, `criteria`, `negative_eigenvalues`,
 `imaginary_freqs`, `freq_cycle`, `energy_eh`, `energy_label`,
 `delta_kj_mol`, `scan_max_kj_mol`, `scan_max_at`, `qm2_errors`,
-`crash_lines`, `attention` (a list of `{code, message}`).
+`crash_lines`, `attention` (a list of `{code, message}`), `program`,
+`conformers`.
 
 `ls --json` gives `{"schema", "root", "jobs": [...]}`, the same keys
 without `crash_lines` and `criteria`. Changing the key set bumps
-`schema`.
+`schema`; schema 2 added `program` (`"orca"`, `"xtb"` or `"crest"`) and
+`conformers` (a CREST run's final unique conformer count, else `null`).
 
 ## Liveness: is the job running?
 
@@ -320,6 +327,49 @@ N is the signed IRC point (0 is the TS, negative is backward) or the NEB
 image. An NEB path is the CURRENT one: ORCA rewrites it every iteration. In
 the TUI, the chart's dots are the path's points and left/right scrub the
 geometry pane along it.
+
+## xtb and CREST
+
+A standalone [xtb](https://xtb-docs.readthedocs.io/) or
+[CREST](https://crest-lab.github.io/crest-docs/) run beside an ORCA job is a
+job too. orcamon finds it however it was launched: the log is recognized by
+its contents -- the program's own banner in its first 64 KB -- so
+`> crest.out`, a SLURM `slurm-123.out`, `nohup.out` and a name you chose
+yourself all work. A run that has not written a log yet is still found from
+the fixed-name files its program writes (`xtbopt.xyz`, `crest_best.xyz`,
+`crest_conformers.xyz`, ...), and a launch script naming the program beside
+an existing coordinate file is a job that has not run.
+
+CREST writes fixed file names, so it has one run per directory: the newest
+CREST log is the run and older ones are ignored. xtb has one run per
+directory and `--namespace`, again the newest log. A CREST run's scratch
+directories (`MDFILES`, `OPTIM`, ...) are not entered. When a directory
+holds an ORCA job or a CREST run, xtb runs there come only from xtb logs,
+never from xtb's files alone; a CREST run in an ORCA job's directory needs a
+log too.
+
+The programs' files are not results. xtb writes `.xtboptok` even when the
+optimization failed to converge, and a killed CREST run leaves the
+`crest_conformers.xyz` of an earlier stage behind, so a termination line --
+`normal termination of xtb`, `CREST terminated normally.` -- is what makes a
+run finished. A run found without a log has no termination line to read: its
+status comes from its process and the age of its newest program file
+(`running`, `queued`, `quiet`, `stopped`, or `not run` when there is no file
+at all), and it carries the `no_log` flag.
+
+A finished CREST run's ensemble is a path like an IRC or an NEB: `orcamon
+energies JOB` gives one row per conformer with its dE from the lowest,
+`orcamon geom JOB --point N` gives conformer N (1 is the lowest), and the
+TUI's chart draws the conformers and scrubs along them. There are no
+Boltzmann populations: CREST weights rotamer degeneracy, and a second
+number that disagreed with CREST's would mislead.
+
+`check`, `run`, `stop`, `input`, `errors` and `edit --draft` need ORCA and
+refuse an xtb or CREST run with exit 2; `show`, `ls`, `tail` (when the run
+has a log), `wait`, `energies`, `geom`, `measure`, `freqs`, `snapshot`,
+`focus`, `view` and `edit` without `--draft` answer for every program.
+Remote roots (`HOST:PATH`) do not show xtb and CREST runs yet: the mirror
+copies only ORCA files.
 
 ## Changing a geometry
 
