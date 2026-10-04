@@ -15,7 +15,7 @@ Plan: `docs/plans/PLAN_ORCAMON_XTB_CREST.md`. Branch `master` from `master` (`b5
 | XC9 xtb and crest processes | DONE | 0c01fbb | 1 | monitor 347/0, orcamon 449/0; no deviations |
 | XC10 report schema 2 | DONE | 1707a20 | 1 | monitor 354/0, orcamon 449/0; named test change to `test_report_keys_are_stable` as specified; no deviations |
 | XC11 CREST ensemble as a path | DONE | 24be8bb | 1 | monitor 354/0, orcamon 455/0; 3 deviations accepted: updated 2 stale `--point` message substrings, skip "energies are…" label for ensemble, module-level `PATH_MODES` |
-| XC12 ORCA-only commands refuse | TODO | | | |
+| XC12 ORCA-only commands refuse | DONE | be54c71 | 1 | monitor 354/0, orcamon 461/0; no deviations |
 | XC13 README and skill | TODO | | | |
 | XC14 the person tries it | TODO | | | |
 
@@ -37,6 +37,7 @@ Statuses: TODO | DONE | BLOCKED
 | XC9 | 347 pass, 0 failure(s) | 449 pass, 0 failure(s) |
 | XC10 | 354 pass, 0 failure(s) | 449 pass, 0 failure(s) |
 | XC11 | 354 pass, 0 failure(s) | 455 pass, 0 failure(s) |
+| XC12 | 354 pass, 0 failure(s) | 461 pass, 0 failure(s) |
 
 ## Gates
 
@@ -62,6 +63,7 @@ Statuses: TODO | DONE | BLOCKED
 - 2026-10-04T00:07:53Z XC9 DONE (0c01fbb), reviewed PASS round 1: monitor 347 pass/0 failure(s), orcamon 449 pass/0 failure(s); no deviations.
 - 2026-10-04T00:15:12Z XC10 DONE (1707a20), reviewed PASS round 1: monitor 354 pass/0 failure(s), orcamon 449 pass/0 failure(s); named change to `test_report_keys_are_stable` as specified.
 - 2026-10-04T00:24:50Z XC11 DONE (24be8bb), reviewed PASS round 1: monitor 354 pass/0 failure(s), orcamon 455 pass/0 failure(s); 3 deviations accepted (2 stale `--point` message substrings updated, ensemble label line skipped so the footer is last, `PATH_MODES` at module scope).
+- 2026-10-04T00:34:00Z XC12 DONE (be54c71), reviewed PASS round 1: monitor 354 pass/0 failure(s), orcamon 461 pass/0 failure(s); no deviations.
 
 ## Backlog
 
