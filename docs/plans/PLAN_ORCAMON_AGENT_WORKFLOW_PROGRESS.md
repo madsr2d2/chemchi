@@ -14,7 +14,7 @@ Plan: `docs/plans/PLAN_ORCAMON_AGENT_WORKFLOW.md`. Branch `master` from `master`
 | WF8 orcamon clean | DONE | d750a22 | 1 | reviewer: test_monitor 427 pass/0 fail, test_orcamon 562 pass/0 fail (plan's 561 + accepted +1 shift); accepted deviation: test adds `--no-cache` |
 | WF9 drop the command palette | DONE | 7d40fcd | 1 | reviewer: test_monitor 427 pass/0 fail, test_orcamon 564 pass/0 fail (plan's 563 + accepted +1 shift); no deviations |
 | WF10 derive --replace | DONE | f7494da | 1 | reviewer: test_monitor 427 pass/0 fail (one flaky CPU-timing run), test_orcamon 570 pass/0 fail (plan's 569 + accepted +1 shift); accepted deviation: in-place quoted-file warning reworded |
-| WF11 edit --replace | TODO | | | |
+| WF11 edit --replace | DONE | 998a213 | 1 | reviewer: test_monitor 427 pass/0 fail, test_orcamon 573 pass/0 fail (plan's 572 + accepted +1 shift); accepted deviations: assertion (3) checks the single `!` line not "starts with" (WF10 prepends provenance), `_orca_only` also guards `--replace` |
 | WF12 derive --inhess | TODO | | | |
 
 Statuses: TODO | DONE | BLOCKED
@@ -33,6 +33,8 @@ Statuses: TODO | DONE | BLOCKED
 - WF2/WF8 test argv omitted `--no-cache` in the plan → the committed tests pass it, matching the sibling direct-tempfile tests and avoiding cache writes → reviewer PASS accepted both.
 - WF4 plan put `hessian_incomplete` among the non-default `JobReport` fields → five existing tests construct `JobReport(...)` by keyword without it, so a non-default field would raise `TypeError` and force forbidden test edits → declared `hessian_incomplete: bool = False` in the defaulted tail; `to_dict` carries it and the key-set test passes → reviewer PASS accepted.
 - WF10 plan said reuse `write_draft`'s quoted-file warning verbatim → its "not in the draft" wording is false in place (nothing is copied away) → `write_replace` keeps the scan with "beside the input and not backed up" → reviewer PASS accepted.
+- WF11 plan's assertion (3) said `job.inp` "starts with" the original `!` line → WF10's `write_replace` prepends `# orcamon replace:` provenance, so that literal cannot hold → the test checks instead that the file still holds exactly the original `!` line (the stated intent) → reviewer PASS accepted.
+- WF11 plan's step 2 did not name `_orca_only` for the replace branch → it was applied to `args.replace` too, matching `cmd_derive` → reviewer PASS accepted.
 
 ## Log
 
@@ -46,6 +48,7 @@ Statuses: TODO | DONE | BLOCKED
 - 2026-10-04T21:09:36Z WF8 DONE (d750a22), review PASS round 1; test_orcamon 562 (expected 561 + the +1 shift), test_monitor 427.
 - 2026-10-04T21:19:09Z WF9 DONE (7d40fcd), review PASS round 1; test_orcamon 564 (expected 563 + the +1 shift), test_monitor 427.
 - 2026-10-04T21:28:40Z WF10 DONE (f7494da), review PASS round 1; test_orcamon 570 (expected 569 + the +1 shift), test_monitor 427 (one CPU-timing flake).
+- 2026-10-04T21:38:37Z WF11 DONE (998a213), review PASS round 1; test_orcamon 573 (expected 572 + the +1 shift), test_monitor 427 (a TUI text flake on one reviewer run).
 
 ## Backlog
 
@@ -65,3 +68,5 @@ Statuses: TODO | DONE | BLOCKED
 - WF10 `write_replace` has no atom-count check like `write_draft`'s "geometry has N atoms but the system has n", so a partial-system point could overwrite the seed.
 - WF10 a `* xyzfile` naming a missing file is created by a replace with no backup (the plan only backs up "when it exists").
 - WF10 if the input write fails after the geometry write, the seed geometry is already overwritten (the `.bak` copies exist, so nothing is lost).
+- TUI test `test_w_asks_for_the_keywords` crashed once with `NoMatches: No nodes match '#geometry'` (passed on reruns) — timing flake worth a separate task.
+- WF11 `edit --replace` JSON has no `next` field for `--rerun`, unlike `derive --replace` (the plan fixes it that way).
