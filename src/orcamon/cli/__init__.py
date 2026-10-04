@@ -234,8 +234,14 @@ def build_parser() -> argparse.ArgumentParser:
     p = add("derive", "write a new job from one of a job's geometries, optionally with new keywords",
             "orcamon derive opt/ts --keywords '! B97-3c Opt' --draft opt/ts_step2", commands.cmd_derive)
     _job(p)
-    p.add_argument("--draft", required=True, metavar="DIR",
-                   help="the new job directory; it must not exist")
+    out = p.add_mutually_exclusive_group(required=True)
+    out.add_argument("--draft", metavar="DIR",
+                     help="the new job directory; it must not exist")
+    out.add_argument("--replace", action="store_true",
+                     help="overwrite the source job's seed in place instead of making a "
+                          "new directory; needs --yes")
+    p.add_argument("--yes", action="store_true",
+                   help="with --replace: confirm the overwrite")
     p.add_argument("--keywords", metavar="LINE",
                    help="replace the source's ! lines with this one (e.g. \"! B97-3c Freq\"); "
                         "omit to keep the source's")

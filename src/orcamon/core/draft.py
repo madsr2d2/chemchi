@@ -12,12 +12,15 @@ A draft does not have to inherit its source's run type (D7): `keywords`
 replaces every `!` line with the one given, and a `%neb`/`%irc` block the new
 keywords no longer run is warned about rather than copied silently.
 
-Nothing existing is ever written into: the draft directory must not exist and
-its parent must, and the source job's files are read, never written.
+Nothing a draft makes is ever written over: the draft directory must not exist
+and its parent must, and the source job's files are read, never written.
+`write_replace` is the exception (D15): it overwrites the source job's own
+input and geometry in place, after keeping the old ones as `.bak`.
 """
 from __future__ import annotations
 
 import re
+import shutil
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -45,6 +48,16 @@ class Draft:
     input: Path
     geometry: Path
     warnings: list
+
+
+@dataclass
+class Replace:
+    """An in-place replace (D15): the seed files that were written and the
+    `.bak` files that hold what they were before."""
+    input: Path
+    geometry: Path | None
+    backups: list[Path]
+    warnings: list[str]
 
 
 def xyz_text(atoms, comment: str) -> str:
@@ -104,6 +117,39 @@ def _closing_star_end(text: str, end: int) -> int:
     raise DraftError("the input's `* xyz` block has no closing `*` line")
 
 
+def _geometry_span(text: str, m: re.Match) -> tuple[int, int]:
+    """The whole `*` line of the match (not only the matched part), and for
+    `* xyz` together with the atom block up to and including its closing `*`
+    line."""
+    star = text.index("*", m.start())
+    start = text.rfind("\n", 0, star) + 1
+    line_end = text.find("\n", star)
+    end = len(text) if line_end < 0 else line_end + 1
+    if m.group(1).lower() == "xyz":
+        end = _closing_star_end(text, end)
+    return start, end
+
+
+def _keyword_warnings(text: str, written_keywords: str) -> list[str]:
+    """D7: a `%neb`/`%irc` block the written `!` line no longer runs is kept,
+    but said aloud. Shared by `write_draft` and `write_replace`."""
+    warnings = []
+    if _NEB_RE.search(text) and not _asks_for(written_keywords, "NEB"):
+        warnings.append("the input keeps a %neb block, but its keywords run no NEB")
+    if _IRC_RE.search(text) and not _asks_for(written_keywords, "IRC"):
+        warnings.append("the input keeps a %irc block, but its keywords run no IRC")
+    return warnings
+
+
+def _copy_backup(path: Path, bak: Path) -> None:
+    """Copy `path` to `bak`; a failed copy is a `DraftError` raised before any
+    seed file is overwritten (D15)."""
+    try:
+        shutil.copyfile(path, bak)
+    except OSError as exc:
+        raise DraftError(f"cannot back up {path.name}: {exc}") from None
+
+
 def write_draft(job: Job, atoms: list, directory, note: str,
                 keywords: str | None = None) -> Draft:
     """Make the draft job `directory` from `job` with the geometry `atoms`.
@@ -146,14 +192,7 @@ def write_draft(job: Job, atoms: list, directory, note: str,
         raise DraftError(f"the geometry has {len(atoms)} atoms but the system has {n}: "
                          "a draft needs the whole system's geometry")
 
-    # The whole `*` line (not only the matched part), and for `* xyz` together
-    # with the atom block up to and including its closing `*` line.
-    star = written_text.index("*", m.start())
-    start = written_text.rfind("\n", 0, star) + 1
-    line_end = written_text.find("\n", star)
-    end = len(written_text) if line_end < 0 else line_end + 1
-    if kind == "xyz":
-        end = _closing_star_end(written_text, end)
+    start, end = _geometry_span(written_text, m)
 
     warnings = []
     named: set[str] = set()
@@ -169,10 +208,7 @@ def write_draft(job: Job, atoms: list, directory, note: str,
 
     # D7: a block the written `!` line no longer runs is kept, but said aloud.
     written_keywords = keywords if keywords is not None else keyword_line(text)
-    if _NEB_RE.search(text) and not _asks_for(written_keywords, "NEB"):
-        warnings.append("the input keeps a %neb block, but its keywords run no NEB")
-    if _IRC_RE.search(text) and not _asks_for(written_keywords, "IRC"):
-        warnings.append("the input keeps a %irc block, but its keywords run no IRC")
+    warnings += _keyword_warnings(text, written_keywords)
 
     stem = job.inp_path.stem
     content = (f"# orcamon draft: {note}\n" + written_text[:start]
@@ -183,6 +219,99 @@ def write_draft(job: Job, atoms: list, directory, note: str,
     input_path = directory / f"{stem}.inp"
     input_path.write_text(content)
     return Draft(directory, input_path, geometry, warnings)
+
+
+def write_replace(job: Job, atoms: list, note: str,
+                  keywords: str | None = None) -> Replace:
+    """Overwrite the job's own seed in place (D15) with the geometry `atoms`.
+
+    The input keeps its name and its `* xyzfile` line, and the file that line
+    names is rewritten; an inline `* xyz` block is rewritten in place. The old
+    input and geometry are kept beside them as `.bak`, and an existing `.bak`
+    is never overwritten: it holds the seed as it was before orcamon first
+    replaced it. Every refusal and every backup happens before a seed file is
+    overwritten, so a failed backup changes nothing. `keywords` (D7) replaces
+    every `!` line of the source; None keeps the source's own."""
+    if keywords is not None:
+        keywords = keywords.strip()
+        if not keywords:
+            raise DraftError("the keywords line is empty")
+
+    try:
+        text = job.inp_path.read_text(errors="replace")
+    except OSError:
+        raise DraftError(f"no readable input: {job.inp_path}") from None
+
+    written_text = text if keywords is None else _with_keywords(text, keywords)
+    m = _COORDS_RE.search(written_text)
+    if m is None:
+        if job.input is not None and job.input.coords_kind == "%coords":
+            raise DraftError("the input's geometry is `%coords`: a draft replaces only "
+                             "`* xyz` and `* xyzfile`")
+        raise DraftError("the input has no `*` geometry line to replace")
+    kind = m.group(1).lower()
+    if kind not in ("xyz", "xyzfile"):
+        raise DraftError(f"the input's geometry is `* {kind}`: a draft replaces only "
+                         "`* xyz` and `* xyzfile`")
+
+    geometry: Path | None = None
+    if kind == "xyzfile":
+        named = m.group(4)
+        if not named:
+            raise DraftError("the input's `* xyzfile` line names no geometry file")
+        geometry = job.state.path / named
+        if geometry.parent.resolve() != job.state.path.resolve():
+            raise DraftError(f"{named}: the seed geometry is not beside the input; "
+                             "a replace writes only inside the job directory")
+
+    warnings: list[str] = []
+    # D15: the first `.bak` is kept; it holds the seed as it was before the
+    # first replace.
+    input_bak = job.inp_path.with_suffix(".inp.bak")
+    if input_bak.exists():
+        warnings.append(f"{input_bak.name} already holds an earlier version and was kept")
+    else:
+        _copy_backup(job.inp_path, input_bak)
+    if geometry is not None and geometry.is_file():
+        geometry_bak = geometry.with_name(geometry.name + ".bak")
+        if geometry_bak.exists():
+            warnings.append(f"{geometry_bak.name} already holds an earlier version and was kept")
+        else:
+            _copy_backup(geometry, geometry_bak)
+
+    written_keywords = keywords if keywords is not None else keyword_line(text)
+    warnings += _keyword_warnings(text, written_keywords)
+    # A quoted file beside the input stays where it is; unlike a draft, nothing
+    # copies it, so only its lack of a backup is worth saying.
+    named_files: set[str] = set()
+    for quoted in _QUOTED_RE.finditer(text):
+        name = quoted.group(1)
+        if name in named_files:
+            continue
+        named_files.add(name)
+        if Path(name).is_absolute() or not (job.state.path / name).is_file():
+            continue
+        warnings.append(f"the input names {name}, which is beside the input and not backed up")
+
+    if geometry is not None:
+        geometry.write_text(xyz_text(atoms, note))
+    else:
+        start, end = _geometry_span(written_text, m)
+        block = (f"* xyz {m.group(2)} {m.group(3)}\n"
+                 + "\n".join(f"{el:<2} {x:15.8f} {y:15.8f} {z:15.8f}" for el, x, y, z in atoms)
+                 + "\n*\n")
+        written_text = written_text[:start] + block + written_text[end:]
+
+    if not text.startswith("# orcamon "):
+        written_text = f"# orcamon replace: {note}\n" + written_text
+    job.inp_path.write_text(written_text)
+
+    backups = [input_bak] if input_bak.exists() else []
+    if geometry is not None:
+        geometry_bak = geometry.with_name(geometry.name + ".bak")
+        if geometry_bak.exists():
+            backups.append(geometry_bak)
+    return Replace(job.inp_path, geometry, backups, warnings)
 
 
 def check_draft(draft: Draft, root) -> tuple[Job, InputCheck]:

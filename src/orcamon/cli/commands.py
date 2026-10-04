@@ -1152,8 +1152,56 @@ def cmd_derive(args, job: Job) -> int:
     geometry replaced by the requested point's. It is checked like
     `orcamon check` and shown in the person's TUI; a check error exits 1 but
     keeps the files. Every refusal (an existing directory, a `%coords`
-    source, an unreadable input) leaves nothing behind."""
+    source, an unreadable input) leaves nothing behind.
+
+    With `--replace` (D15) the source job's own seed is overwritten instead:
+    it needs an explicit `--yes`, refuses a job that may still be running,
+    keeps the old input and geometry as `.bak` (the first `.bak` is never
+    replaced) and names the `--rerun` the old output needs."""
     _orca_only(job, "derive")
+    if args.replace:
+        if not args.yes:
+            raise UsageError("--replace overwrites the seed; pass --yes only after "
+                             "the person agreed")
+        _refuse_if_running(job, "--replace rewrites")
+        point = _requested_point(args, job)
+        note = f"{job.label} · {describe_point(point) or 'latest'}"
+        try:
+            written = draft.write_replace(job, point.atoms, note, keywords=args.keywords)
+        except draft.DraftError as exc:
+            raise UsageError(str(exc)) from None
+        replaced_job = _load(args, str(written.input))
+        found = inputcheck.check_input(replaced_job)
+        has_out = job.out_path.exists()
+        if args.json:
+            _emit_json({
+                "job": job.label,
+                "point": _point_doc(point),
+                "replace": {
+                    "input": str(written.input),
+                    "geometry": None if written.geometry is None else str(written.geometry),
+                    "backups": [str(b) for b in written.backups],
+                    "warnings": written.warnings,
+                    "check": {
+                        "errors": [{"code": f.code, "message": f.message} for f in found.errors],
+                        "warnings": [{"code": f.code, "message": f.message}
+                                     for f in found.warnings],
+                    },
+                    "next": "orcamon run <label> --rerun" if has_out else None,
+                },
+            })
+        else:
+            text = [f"replaced {job.inp_path.name} "
+                    f"(backup {written.backups[0].name}); {len(point.atoms)} atoms"]
+            text += [f"warning: {w}" for w in written.warnings]
+            text += _check_lines(found)
+            if has_out:
+                text.append(
+                    f"the old {job.out_path.name} still describes the previous run: "
+                    f"orcamon run {job.label} --rerun keeps it as {job.state.stem}.out.N "
+                    f"and starts this one")
+            sys.stdout.write("\n".join(text) + "\n")
+        return EXIT_JOB_BAD if found.errors else EXIT_OK
     if os.path.exists(args.draft):
         raise UsageError(f"{args.draft} exists: a draft never goes into an existing directory")
     point = _requested_point(args, job)
