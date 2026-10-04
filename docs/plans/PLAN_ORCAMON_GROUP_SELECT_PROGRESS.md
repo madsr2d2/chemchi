@@ -11,7 +11,7 @@ Plan: `docs/plans/PLAN_ORCAMON_GROUP_SELECT.md`. Branch `master` from `master` (
 | GS5 orcamon select | DONE | dee422d | 1 | monitor 418/0, orcamon 499/0; `--list`+`--delete` lists (plan silent) |
 | GS6 focus --group, view rows | DONE | bb494b0 | 1 | monitor 418/0, orcamon 504/0; `cmd_view` local `selection` renamed to `picks` |
 | GS7 draw a group | DONE | 24848c9 | 1 | monitor 424/0, orcamon 504/0 |
-| GS8 build a group in the TUI | TODO | | | |
+| GS8 build a group in the TUI | DONE | 370cc10 | 1 | monitor 424/0, orcamon 522/0; key-panel fallback not needed |
 | GS9 share the group | TODO | | | |
 | GS10 README and skill | TODO | | | |
 
@@ -30,6 +30,7 @@ Statuses: TODO | DONE | BLOCKED
 | GS5 | 0 failure(s) (418 pass) | 0 failure(s) (499 pass) |
 | GS6 | 0 failure(s) (418 pass) | 0 failure(s) (504 pass) |
 | GS7 | 0 failure(s) (424 pass) | 0 failure(s) (504 pass) |
+| GS8 | 0 failure(s) (424 pass) | 0 failure(s) (522 pass) |
 
 ## Gates
 
@@ -46,6 +47,7 @@ Statuses: TODO | DONE | BLOCKED
 - 2026-10-04T18:53Z GS5 DONE (dee422d), review PASS round 1: monitor 418 pass, orcamon 499 pass, 0 failures. No deviations accepted.
 - 2026-10-04T18:59Z GS6 DONE (bb494b0), review PASS round 1: monitor 418 pass, orcamon 504 pass, 0 failures. One deviation accepted (rename local `selection` -> `picks` in `cmd_view`).
 - 2026-10-04T19:06Z GS7 DONE (24848c9), review PASS round 1: monitor 424 pass, orcamon 504 pass, 0 failures. No deviations accepted.
+- 2026-10-04T19:14Z GS8 DONE (370cc10), review PASS round 1: monitor 424 pass, orcamon 522 pass, 0 failures. No deviations accepted. (The review command first returned "claude CLI not on PATH"; the retry succeeded.)
 
 ## Backlog
 
@@ -59,3 +61,5 @@ Statuses: TODO | DONE | BLOCKED
 - README `### orcamon focus` help block lacks `--group` until GS10 replaces it. (GS6 reviewer)
 - `app.py` `on_click`: the comparison line is now over 100 characters (style nit). (GS7 reviewer)
 - The GS7 pixel-centre test rounds projected coordinates and does not guard atom-1 equality against the bond's tint; holds here. (GS7 reviewer)
+- The CPU-time test "140 atoms at 940x900 in under 250 ms" in `tests/test_monitor.py` flakes under load (1 of 3 reviewer runs). Its budget could be loosened or made robust. (GS8 reviewer)
+- `action_grow_group` and `action_group_molecule` repeat the same base/notify block and could share a helper. (GS8 reviewer)
