@@ -116,6 +116,14 @@ _FREQ_HEADER_RE = re.compile(r"^VIBRATIONAL FREQUENCIES\s*$")
 _FREQ_LINE_RE = re.compile(
     r"^\s*\d+:\s+(-?[\d.]+)\s+cm\*\*-1(\s+\*\*\*imaginary mode\*\*\*)?"
 )
+# A numerical Hessian (NumFreq, or Freq where ORCA falls back to numerical
+# differentiation) prints one line per displaced-geometry gradient, out of
+# order across its worker processes, under an `ORCA NUMERICAL FREQUENCIES`
+# banner. The running count is the only progress a Hessian offers.
+_NUMFREQ_HEADER_RE = re.compile(r"^ORCA NUMERICAL FREQUENCIES\s*$")
+_DISPLACEMENT_RE = re.compile(
+    r"Calculating gradient on displaced geometry\s+(\d+)\s+\(of\s+(\d+)\)"
+)
 # The `NORMAL MODES` block ORCA prints after a Hessian's frequencies: an
 # all-integer column header (the mode indices, six per block) then one row per
 # Cartesian coordinate with that many floats. A column header is all integers
@@ -175,6 +183,8 @@ _LINE_OF_INTEREST_PARTS = (
     "QM1 Subsystem",
     "Energy change|RMS gradient|MAX gradient|RMS step|MAX step",
     "VIBRATIONAL FREQUENCIES",
+    "ORCA NUMERICAL FREQUENCIES",
+    "Calculating gradient on displaced geometry",
     "NORMAL MODES",
     r"CARTESIAN COORDINATES \(ANGSTROEM\)",
 )
@@ -362,6 +372,14 @@ class JobState:
     # will find. `freq_cycle` is the cycle such a block was computed at.
     freqs_final: bool | None = None
     freq_cycle: int | None = None
+    # A numerical Hessian's progress, read from the `<< Calculating gradient on
+    # displaced geometry x (of N) >>` lines: how many DISTINCT displacements
+    # have started since the last `ORCA NUMERICAL FREQUENCIES` banner, and that
+    # banner's N (taken from the line, not the `Number of displacements` header,
+    # whose `411 - 3` does not equal the `(of 409)` printed). 0/None before one;
+    # None again once the frequency block prints the result.
+    hessian_done: int | None = None
+    hessian_total: int | None = None
     wall_time_s: float | None = None
     tail: deque = field(default_factory=lambda: deque(maxlen=TAIL_LINES))
     # Monotonic count of lines ever fed. `tail` is a bounded deque, so it
@@ -390,6 +408,7 @@ class JobState:
     _pending_step: dict = field(default_factory=dict)
     _in_freq_block: bool = False
     _freq_seen_line: bool = False
+    _hessian_seen: set = field(default_factory=set)
     _in_geom_block: bool = False
     _pending_atoms: list = field(default_factory=list)
     # The first GeometryPoint, so a later (larger) coordinate block of the
@@ -737,6 +756,15 @@ class JobState:
         own flag checked on every line, so neither can sit behind a prefilter
         -- but they can share the one strip() the three of them used to do
         separately."""
+        if _NUMFREQ_HEADER_RE.match(stripped):
+            self._hessian_seen = set()
+            self.hessian_done, self.hessian_total = 0, None
+        else:
+            m = _DISPLACEMENT_RE.search(line)
+            if m:
+                self._hessian_seen.add(int(m.group(1)))
+                self.hessian_done = len(self._hessian_seen)
+                self.hessian_total = int(m.group(2))
         if _FREQ_HEADER_RE.match(stripped):
             self._in_freq_block = True
             self._freq_imaginary = []
@@ -746,6 +774,9 @@ class JobState:
             # second Hessian has no NORMAL MODES must not keep the first's.
             self.modes = None
             self.normal_modes = None
+            self.hessian_done = None
+            self.hessian_total = None
+            self._hessian_seen = set()
         elif self._in_freq_block:
             m = _FREQ_LINE_RE.match(line)
             if m:

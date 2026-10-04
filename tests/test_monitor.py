@@ -410,6 +410,36 @@ Scaling factor for frequencies =  1.000000000  (already applied!)
           state.frequencies == [0.0, -229.18, -10.30, 8.88], f"{state.frequencies}")
 
 
+def test_a_numerical_hessian_reports_its_progress():
+    print("\na numerical Hessian reports how many displaced gradients it has started")
+    state = JobState(path=Path("/nonexistent"))
+    state.feed_line("                           ORCA NUMERICAL FREQUENCIES")
+    check("the banner starts it at 0 with no total yet",
+          state.hessian_done == 0 and state.hessian_total is None,
+          f"{state.hessian_done} {state.hessian_total}")
+    state.feed_line("\t<< Calculating gradient on displaced geometry   3 (of 5) >>")
+    check("the first displacement sets the total from its own (of N)",
+          state.hessian_done == 1 and state.hessian_total == 5,
+          f"{state.hessian_done} {state.hessian_total}")
+    state.feed_line("\t<< Calculating gradient on displaced geometry   1 (of 5) >>")
+    check("a second distinct one advances the count", state.hessian_done == 2,
+          f"{state.hessian_done}")
+    state.feed_line("\t<< Calculating gradient on displaced geometry   2 (of 5) >>")
+    check("and a third", state.hessian_done == 3, f"{state.hessian_done}")
+    state.feed_line("\t<< Calculating gradient on displaced geometry   3 (of 5) >>")
+    check("a repeated displacement is counted once", state.hessian_done == 3,
+          f"{state.hessian_done}")
+    state.feed_line("VIBRATIONAL FREQUENCIES")
+    check("the result block clears the progress",
+          state.hessian_done is None and state.hessian_total is None,
+          f"{state.hessian_done} {state.hessian_total}")
+    state.feed_line("                           ORCA NUMERICAL FREQUENCIES")
+    state.feed_line("\t<< Calculating gradient on displaced geometry   7 (of 9) >>")
+    check("a second Hessian starts over with its own total",
+          state.hessian_done == 1 and state.hessian_total == 9,
+          f"{state.hessian_done} {state.hessian_total}")
+
+
 def test_the_steps_pane_shows_the_latest_cycle():
     print("\nthe geometry-steps pane shows the latest cycle")
     state = JobState(path=Path("/nonexistent"))
@@ -3658,6 +3688,7 @@ if __name__ == "__main__":
     test_a_scan_is_keyed_by_step_and_cycle()
     test_a_missing_geometry_is_labelled_not_borrowed_silently()
     test_every_imaginary_frequency_is_kept()
+    test_a_numerical_hessian_reports_its_progress()
     test_the_steps_pane_shows_the_latest_cycle()
     test_the_input_names_charge_and_multiplicity()
     test_the_basis_is_the_one_orca_reports()
