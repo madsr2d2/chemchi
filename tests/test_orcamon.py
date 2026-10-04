@@ -6325,6 +6325,32 @@ def test_commands_answer_on_a_remote_root():
               f"{code} {lines[:1]} {err}")
 
 
+def test_derive_clean_and_files_refuse_a_remote_root():
+    print("\na remote root: derive, clean and files refuse like edit does")
+    with _Remote() as t:
+        R = ["--root", t.spec, "--liveness", "mtime"]
+        tmp = t.root.parent
+        (t.root / "opt_done" / "job_D00009.gbw").write_text("")
+
+        code, out, err = _orcamon([*R, "derive", "opt_done", "--no-focus",
+                                   "--draft", str(tmp / "drv")])
+        check("derive refuses the remote root and writes no draft",
+              code == 2 and "works only on a local root" in err
+              and not (tmp / "drv").exists(),
+              f"{code} {out!r} {err!r}")
+
+        code, out, err = _orcamon([*R, "clean", "opt_done", "--scratch", "--yes"])
+        check("clean refuses the remote root and deletes no scratch",
+              code == 2 and "works only on a local root" in err
+              and (t.root / "opt_done" / "job_D00009.gbw").exists(),
+              f"{code} {out!r} {err!r}")
+
+        code, out, err = _orcamon([*R, "files", "opt_done"])
+        check("files refuses the remote root",
+              code == 2 and "works only on a local root" in err,
+              f"{code} {out!r} {err!r}")
+
+
 def test_the_tui_watches_a_remote_root():
     print("\nthe TUI on a remote root: the first sync fills it in, `r` syncs again")
     import asyncio
@@ -7192,6 +7218,7 @@ if __name__ == "__main__":
     test_a_remote_root_is_mirrored()
     test_a_remote_root_knows_what_runs_there()
     test_commands_answer_on_a_remote_root()
+    test_derive_clean_and_files_refuse_a_remote_root()
     test_the_tui_watches_a_remote_root()
     test_the_skill_names_every_command()
     test_the_skill_examples_run()

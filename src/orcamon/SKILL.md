@@ -338,8 +338,9 @@ atom numbers come from.
 - Another machine: on a root of the form `HOST:PATH` (or `ORCAMON_ROOT` set
   to one), every read command runs on a local mirror that orcamon brings up
   to date over ssh first. The paths `orcamon view` prints for such a TUI are
-  mirror paths, which every command accepts. `orcamon edit`, `orcamon check`,
-  `orcamon run` and `orcamon stop` refuse on a remote root for now. When a
+  mirror paths, which every command accepts. `orcamon edit`, `orcamon derive`,
+  `orcamon check`, `orcamon run`, `orcamon stop`, `orcamon clean` and
+  `orcamon files` refuse on a remote root for now. When a
   command says it cannot reach the host, ask the person to run
   `orcamon connect HOST` in a terminal.
 - Where `squeue` is installed, liveness comes from SLURM, with this machine's
