@@ -55,7 +55,9 @@ the key names (`_eh`, `_kj_mol`, `_s`), and `attention` is a list of
 
 A job `orcamon run` started records its process, so where liveness cannot tell
 (`liveness: pidfile` in `show`), a job whose process is gone reads `stopped`
-rather than `running`.
+rather than `running`. `liveness: pidfile` speaks only for the run
+`orcamon run` started; if the person restarted the job some other way,
+ask them before reporting it stopped.
 
 An xtb or CREST run beside the ORCA jobs is a job too, found and listed the
 same way; `show` says which program wrote the log. A finished CREST run's
@@ -166,20 +168,7 @@ not contain.
 sanctioned way to look at raw lines. Read the `.out` directly only after that
 and only a bounded slice of it, never the whole file.
 
-## Changing a geometry
-
-`orcamon edit JOB --rotate-bond I J DEG -o new.xyz` writes a copy of the job's
-geometry with one side of the bond I-J turned so that every dihedral across it
-grows by DEG degrees; `--set-dihedral A B C D DEG` and
-`--set-distance I J ANGSTROM` set one value instead. The smaller side moves
-(`--move ATOM` picks the other), the output names how many atoms moved — QM
-and environment on a multilayer job — and the closest new contact, and an
-existing file is never overwritten. It refuses atoms that are not bonded, a
-bond in a ring, and an edit that makes a new bond. Do not pass
-`--allow-new-bonds` unless the person asked for that contact. A bond here is
-shorter than 1.2 × the sum of the two atoms' covalent radii (C–C 1.82 Å, C–H
-1.28 Å, O–H 1.16 Å, C–S 2.17 Å), and two hydrogens closer than 1.0 Å count
-too, so a hydrogen bond or a long transition-state bond is not one.
+## A new job from an existing one
 
 `orcamon derive SRC --draft DIR` makes a new job from an existing one without
 editing its geometry: it takes SRC's input text, replaces the geometry with the
@@ -210,6 +199,21 @@ Before making a new calculation from an existing job, ALWAYS ask the person
 whether to make a new directory (the default, `--draft`) or replace the seed
 in place (`--replace`), and never pass `--replace` or `--yes` without their
 explicit yes.
+
+## Changing a geometry
+
+`orcamon edit JOB --rotate-bond I J DEG -o new.xyz` writes a copy of the job's
+geometry with one side of the bond I-J turned so that every dihedral across it
+grows by DEG degrees; `--set-dihedral A B C D DEG` and
+`--set-distance I J ANGSTROM` set one value instead. The smaller side moves
+(`--move ATOM` picks the other), the output names how many atoms moved — QM
+and environment on a multilayer job — and the closest new contact, and an
+existing file is never overwritten. It refuses atoms that are not bonded, a
+bond in a ring, and an edit that makes a new bond. Do not pass
+`--allow-new-bonds` unless the person asked for that contact. A bond here is
+shorter than 1.2 × the sum of the two atoms' covalent radii (C–C 1.82 Å, C–H
+1.28 Å, O–H 1.16 Å, C–S 2.17 Å), and two hydrogens closer than 1.0 Å count
+too, so a hydrogen bond or a long transition-state bond is not one.
 
 `--set-angle A B C DEG` sets the angle at B: one arm turns about B,
 perpendicular to the plane of the three atoms, so every bond keeps its length.
