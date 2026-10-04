@@ -2426,7 +2426,8 @@ def test_the_summary_rows():
         status="finished", liveness_source=None, sched_id=None,
         cycle=88, max_cycles=400, scan_step=None, scan_total=None, scan_coordinate=None,
         wall_time_s=4598, last_output_age_s=670000, opt_converged=True,
-        opt_maxiter_reached=False, criteria=None, negative_eigenvalues=None,
+        opt_maxiter_reached=False, hessian_done=None, hessian_total=None,
+        criteria=None, negative_eigenvalues=None,
         imaginary_freqs=[-490.3, -9.8], freq_cycle=None, energy_eh=-1011.288478,
         energy_label="QM/QM2", delta_kj_mol=None, scan_max_kj_mol=None, scan_max_at=None,
         qm2_errors=0, crash_lines=[],
@@ -2442,7 +2443,8 @@ def test_the_summary_rows():
         nprocs=None, maxcore_mb=None, status="running", liveness_source=None, sched_id=None,
         cycle=6, max_cycles=200, scan_step=None, scan_total=None, scan_coordinate=None,
         wall_time_s=723, last_output_age_s=4, opt_converged=False,
-        opt_maxiter_reached=False, criteria=None, negative_eigenvalues=None,
+        opt_maxiter_reached=False, hessian_done=None, hessian_total=None,
+        criteria=None, negative_eigenvalues=None,
         imaginary_freqs=None, freq_cycle=None, energy_eh=-76.1, energy_label=None,
         delta_kj_mol=None, scan_max_kj_mol=None, scan_max_at=None, qm2_errors=0,
         crash_lines=[], attention=[],
@@ -2490,6 +2492,37 @@ def test_the_summary_rows():
           f"{stripped} / {status_styles}")
 
 
+def test_the_summary_and_show_report_hessian_progress():
+    print("\na numerical Hessian's gradient count is in the summary and in show")
+    import dataclasses
+
+    report = JobReport(
+        schema=REPORT_SCHEMA, label="a/b/freq", path="/roots/a/b/freq/job.out", stem="job",
+        run_types=["NumFreq"], method="B97-3c", basis=None, charge=0, mult=1,
+        layers={}, multilayer=False, n_atoms=3, n_qm_atoms=None,
+        nprocs=None, maxcore_mb=None, status="running", liveness_source="process", sched_id=None,
+        cycle=None, max_cycles=None, scan_step=None, scan_total=None, scan_coordinate=None,
+        wall_time_s=300, last_output_age_s=2, opt_converged=False, opt_maxiter_reached=False,
+        hessian_done=250, hessian_total=822,
+        criteria=None, negative_eigenvalues=None, imaginary_freqs=None, freq_cycle=None,
+        energy_eh=None, energy_label=None, delta_kj_mol=None, scan_max_kj_mol=None,
+        scan_max_at=None, qm2_errors=0, crash_lines=[], attention=[],
+        _input_read=True, _liveness_note=None, _converged_reason=None,
+        _path_summary=None, _path_progress=None,
+    )
+    check("the summary has a hessian row",
+          "hessian  250/822 gradients" in render_summary_plain(report).split("\n"),
+          render_summary_plain(report))
+    check("and show prints the same fact",
+          "Hessian    250/822 gradients" in render_plain(report).split("\n"),
+          render_plain(report))
+    empty = dataclasses.replace(report, hessian_done=None, hessian_total=None)
+    check("with no numerical Hessian neither renders a gradients line",
+          not any("gradients" in line for line in render_summary_plain(empty).split("\n"))
+          and not any("gradients" in line for line in render_plain(empty).split("\n")),
+          render_summary_plain(empty))
+
+
 def test_a_scan_summary_names_the_step_not_the_cycle():
     print("\na finished scan's result row names the scan step, not the last step's cycle")
     import dataclasses
@@ -2503,7 +2536,8 @@ def test_a_scan_summary_names_the_step_not_the_cycle():
         nprocs=None, maxcore_mb=None, status="finished", liveness_source=None,
         sched_id=None, cycle=27, max_cycles=200, scan_step=15, scan_total=15,
         scan_coordinate=None, wall_time_s=3510, last_output_age_s=None,
-        opt_converged=True, opt_maxiter_reached=False, criteria=None,
+        opt_converged=True, opt_maxiter_reached=False,
+        hessian_done=None, hessian_total=None, criteria=None,
         negative_eigenvalues=None, imaginary_freqs=None, freq_cycle=None,
         energy_eh=None, energy_label=None, delta_kj_mol=None, scan_max_kj_mol=None,
         scan_max_at=None, qm2_errors=0, crash_lines=[], attention=[],
@@ -2531,13 +2565,14 @@ def test_report_keys_are_stable():
         "status", "liveness_source", "sched_id", "cycle", "max_cycles",
         "scan_step", "scan_total", "scan_coordinate", "wall_time_s", "last_output_age_s",
         "opt_converged", "opt_maxiter_reached",
+        "hessian_done", "hessian_total",
         "criteria", "negative_eigenvalues", "imaginary_freqs", "freq_cycle", "energy_eh", "energy_label",
         "delta_kj_mol", "scan_max_kj_mol", "scan_max_at", "qm2_errors", "crash_lines", "attention",
     }
     check(f"the key set of schema {REPORT_SCHEMA} is unchanged (change it deliberately: "
           "bump REPORT_SCHEMA and edit this set)", keys == expected,
           f"added {sorted(keys - expected)}, removed {sorted(expected - keys)}")
-    check("and the schema is in the document", REPORT_SCHEMA == 2)
+    check("and the schema is in the document", REPORT_SCHEMA == 3)
 
 
 def test_a_job_that_prints_no_geometry_shows_the_one_it_wrote():
@@ -3742,6 +3777,7 @@ if __name__ == "__main__":
     test_orca_says_why_it_converged()
     test_plain_and_markup_say_the_same_thing()
     test_the_summary_rows()
+    test_the_summary_and_show_report_hessian_progress()
     test_a_scan_summary_names_the_step_not_the_cycle()
     test_report_keys_are_stable()
     test_a_job_that_prints_no_geometry_shows_the_one_it_wrote()
