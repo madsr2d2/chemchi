@@ -173,6 +173,17 @@ def _keyword_warnings(text: str, written_keywords: str) -> list[str]:
     return warnings
 
 
+def _replaced_hessian(text: str, inhess: Path | None) -> str | None:
+    """The source's `InHessName` file a new `inhess` line replaces (D17), or
+    None: a Hessian the written input no longer reads is not warned about."""
+    if inhess is None:
+        return None
+    source_hess = initial_hessian(text)
+    if source_hess is not None and source_hess.get("kind") == "inhess":
+        return source_hess.get("file")
+    return None
+
+
 def _copy_backup(path: Path, bak: Path) -> None:
     """Copy `path` to `bak`; a failed copy is a `DraftError` raised before any
     seed file is overwritten (D15)."""
@@ -234,11 +245,7 @@ def write_draft(job: Job, atoms: list, directory, note: str,
     named: set[str] = set()
     # D17: an `InHessName` the source quoted is not copied -- the written
     # input names the new job's Hessian -- so it is not warned about either.
-    replaced_hess = None
-    if inhess is not None:
-        source_hess = initial_hessian(text)
-        if source_hess is not None and source_hess.get("kind") == "inhess":
-            replaced_hess = source_hess.get("file")
+    replaced_hess = _replaced_hessian(text, inhess)
     for quoted in _QUOTED_RE.finditer(text):
         name = quoted.group(1)
         if name == replaced_hess or name in named:
@@ -334,11 +341,13 @@ def write_replace(job: Job, atoms: list, note: str,
     written_keywords = keywords if keywords is not None else keyword_line(text)
     warnings += _keyword_warnings(text, written_keywords)
     # A quoted file beside the input stays where it is; unlike a draft, nothing
-    # copies it, so only its lack of a backup is worth saying.
+    # copies it, so only its lack of a backup is worth saying. An `InHessName`
+    # the written input no longer reads is not one of them (D17).
     named_files: set[str] = set()
+    replaced_hess = _replaced_hessian(text, inhess)
     for quoted in _QUOTED_RE.finditer(text):
         name = quoted.group(1)
-        if name in named_files:
+        if name == replaced_hess or name in named_files:
             continue
         named_files.add(name)
         if Path(name).is_absolute() or not (job.state.path / name).is_file():
