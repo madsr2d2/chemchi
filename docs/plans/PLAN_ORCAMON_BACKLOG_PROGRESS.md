@@ -4,7 +4,7 @@ Plan: `docs/plans/PLAN_ORCAMON_BACKLOG.md`. Branch `master` from `master` (`8afb
 
 | Task | Status | Commits | Rounds | Note |
 |---|---|---|---|---|
-| BL1 the --rerun hint names the job | TODO | | | |
+| BL1 the --rerun hint names the job | DONE | 74687d7 | 1 | test_monitor 429, test_orcamon 586; reviewer PASS; no deviations |
 | BL2 replace --inhess warning | TODO | | | |
 | BL3 three wording slips | TODO | | | |
 | BL4 renderer timing test | TODO | | | |
@@ -20,6 +20,7 @@ Statuses: TODO | DONE | BLOCKED
 | After | test_monitor | test_orcamon |
 |---|---|---|
 | baseline | 0 failure(s) (429 pass) | 0 failure(s) (584 pass) |
+| BL1 | 0 failure(s) (429 pass) | 0 failure(s) (586 pass) |
 
 ## Gates
 
@@ -27,4 +28,8 @@ Statuses: TODO | DONE | BLOCKED
 
 ## Log
 
+- 2026-10-04T22:44:01Z BL1 DONE — 74687d7; round 1 reviewer PASS; test_monitor 429 pass, test_orcamon 586 pass, 0 failures.
+
 ## Backlog
+
+- BL1: no test covers a label containing a space, which is the quoting case the task's "Why" describes (reviewer, r1).
