@@ -11,7 +11,7 @@ Plan: `docs/plans/PLAN_ORCAMON_AGENT_WORKFLOW.md`. Branch `master` from `master`
 | WF5 orcamon derive | DONE | 2247e90 | 1 | reviewer: test_monitor 427 pass/0 fail, test_orcamon 547 pass/0 fail (plan's 546 + accepted +1 shift); no deviations |
 | WF6 check Hessian and cost | DONE | 5ee781e | 1 | reviewer: test_monitor 427 pass/0 fail, test_orcamon 552 pass/0 fail (plan's 551 + accepted +1 shift); no new deviation |
 | WF7 recorded-pid liveness | DONE | 5db2b57 | 1 | reviewer: test_monitor 427 pass/0 fail, test_orcamon 557 pass/0 fail (plan's 556 + accepted +1 shift); status.py untouched |
-| WF8 orcamon clean | TODO | | | |
+| WF8 orcamon clean | DONE | d750a22 | 1 | reviewer: test_monitor 427 pass/0 fail, test_orcamon 562 pass/0 fail (plan's 561 + accepted +1 shift); accepted deviation: test adds `--no-cache` |
 | WF9 drop the command palette | TODO | | | |
 | WF10 derive --replace | TODO | | | |
 | WF11 edit --replace | TODO | | | |
@@ -30,7 +30,7 @@ Statuses: TODO | DONE | BLOCKED
 ## Deviations (plan said → evidence → what was done)
 
 - Plan said `test_orcamon` rises to 534 after WF1 → measured 535, because the plan's own step 6 puts `orcamon files JOB` in a fenced skill block and `test_the_skill_examples_run` executes it (one extra `pass`) → design unchanged; reviewer PASS accepted and directed a +1 shift for WF2–WF12 (WF1 535, WF2 537, WF3 543, WF4 543, WF5 547, WF6 552, WF7 557, WF8 562, WF9 564, WF10 570, WF11 573, WF12 578).
-- WF2 test argv omitted `--no-cache` in the plan → the committed test passes it, matching the sibling direct-tempfile test and avoiding cache writes → reviewer PASS accepted.
+- WF2/WF8 test argv omitted `--no-cache` in the plan → the committed tests pass it, matching the sibling direct-tempfile tests and avoiding cache writes → reviewer PASS accepted both.
 - WF4 plan put `hessian_incomplete` among the non-default `JobReport` fields → five existing tests construct `JobReport(...)` by keyword without it, so a non-default field would raise `TypeError` and force forbidden test edits → declared `hessian_incomplete: bool = False` in the defaulted tail; `to_dict` carries it and the key-set test passes → reviewer PASS accepted.
 
 ## Log
@@ -42,6 +42,7 @@ Statuses: TODO | DONE | BLOCKED
 - 2026-10-04T20:38:52Z WF5 DONE (2247e90), review PASS round 1; test_orcamon 547 (expected 546 + the +1 shift), test_monitor 427.
 - 2026-10-04T20:56:36Z WF6 DONE (5ee781e), review PASS round 1; test_orcamon 552 (expected 551 + the +1 shift), test_monitor 427.
 - 2026-10-04T21:03:40Z WF7 DONE (5db2b57), review PASS round 1; test_orcamon 557 (expected 556 + the +1 shift), test_monitor 427.
+- 2026-10-04T21:09:36Z WF8 DONE (d750a22), review PASS round 1; test_orcamon 562 (expected 561 + the +1 shift), test_monitor 427.
 
 ## Backlog
 
@@ -55,3 +56,5 @@ Statuses: TODO | DONE | BLOCKED
 - WF6 `seed_hessian_displacements`/`final_hessian_displacements` are initialised before the `if atoms:` block that sets them (style only).
 - WF6: `check_input` is shared by `cmd_run`, so a run now also refuses an input whose quoted Hessian is missing (a direct consequence of the plan).
 - WF7 `write_pidfile` is not atomic (`write_text`); `read_pidfile` treats a half-written file as absent (harmless).
+- WF8 `clean` is not in `REMOTE_REFUSED`, so on a `--root HOST:PATH` mirror it would delete only the local mirror's scratch; `derive` (WF5) has the same gap.
+- WF8's prefix rule (`<stem>_*` in a scratch family) can match a sibling job's final wavefunction in the same directory when its stem begins with `<stem>_` (stem `opt` matches `opt_ts.gbw`) — follows D9 as written; a user decision on tightening is worthwhile.
