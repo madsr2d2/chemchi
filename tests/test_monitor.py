@@ -274,6 +274,15 @@ H     0.957000     0.000000     0.000000
 H    -0.240000     0.927000     0.000000
 '''
 
+# The group-selection fixture: cyclopropyl-methanethiol and a water 3.5 Å
+# away, ten atoms whose bonds and walks the GS tests share.
+SELECT_ATOMS = [
+    ("C", 0.0, 0.0, 0.0), ("C", 1.5, 0.0, 0.0), ("C", 0.75, 1.3, 0.0),
+    ("C", -1.5, 0.0, 0.0), ("S", -1.5, -1.82, 0.0), ("H", -1.5, -3.16, 0.0),
+    ("H", -2.5, 0.5, 0.0), ("O", 5.0, 0.0, 0.0), ("H", 5.96, 0.0, 0.0),
+    ("H", 4.76, 0.93, 0.0),
+]
+
 FAILURES = []
 
 
@@ -2796,15 +2805,38 @@ def test_the_edit_bond_rule():
     HH = [("H", 0.0, 0.0, 0.0), ("H", 0.9, 0.0, 0.0), ("H", 5.0, 0.0, 0.0),
           ("H", 6.1, 0.0, 0.0), ("O", 5.0, 1.39, 0.0), ("O", 6.1, 1.41, 0.0)]
 
-    check("an atom and a hydrogen bond under 1.4 Å, not under the renderer's 1.7",
+    check("an atom and a hydrogen bond under 1.2 × their covalent radii, so a hydrogen bond is not one",
           bonded_pairs(F) == [(0, 1), (0, 2), (1, 3), (3, 4)], f"{bonded_pairs(F)}")
-    check("two hydrogens closer than 1.0 Å are bonded",
-          bonded_pairs(HH) == [(0, 1), (2, 4), (4, 5)], f"{bonded_pairs(HH)}")
+    check("two hydrogens closer than 1.0 Å are bonded, and an O-H at 1.39 Å is not",
+          bonded_pairs(HH) == [(0, 1), (4, 5)], f"{bonded_pairs(HH)}")
     check("the atomic numbers run H through Rn in periodic-table order",
           ATOMIC_NUMBERS["H"] == 1 and ATOMIC_NUMBERS["C"] == 6
           and ATOMIC_NUMBERS["O"] == 8 and ATOMIC_NUMBERS["K"] == 19
           and ATOMIC_NUMBERS["Rn"] == 86 and len(ATOMIC_NUMBERS) == 86,
           f"{len(ATOMIC_NUMBERS)} elements")
+
+
+def test_the_covalent_bond_rule():
+    print("\nbonds come from the two covalent radii, and only from them (D2)")
+    from orcamon.core.geometry import ATOMIC_NUMBERS, COVALENT_RADII, bonds
+
+    check("the fixture bonds under 1.2 × the sum of the two covalent radii",
+          bonds(SELECT_ATOMS) == [(0, 1), (0, 2), (0, 3), (1, 2), (3, 4), (3, 6),
+                                  (4, 5), (7, 8), (7, 9)],
+          f"{bonds(SELECT_ATOMS)}")
+    check("an O-H at 1.6 Å is a hydrogen bond, not a bond: the O-H limit is 1.164 Å",
+          bonds([("O", 0.0, 0.0, 0.0), ("H", 1.6, 0.0, 0.0)]) == [])
+    check("a metal-ligand pair bonds: Fe-N at 2.0 Å is under 1.2 × (1.32 + 0.71)",
+          bonds([("Fe", 0.0, 0.0, 0.0), ("N", 2.0, 0.0, 0.0)]) == [(0, 1)])
+    check("an element outside the table takes part in no bond",
+          bonds([("Xx", 0.0, 0.0, 0.0), ("C", 1.0, 0.0, 0.0)]) == [])
+    check("two hydrogens bond at 0.74 Å (the H-H limit) but not at 0.75 Å",
+          bonds([("H", 0.0, 0.0, 0.0), ("H", 0.74, 0.0, 0.0)]) == [(0, 1)]
+          and bonds([("H", 0.0, 0.0, 0.0), ("H", 0.75, 0.0, 0.0)]) == [])
+    check("the radii table covers the periodic table, with Cordero's values",
+          set(COVALENT_RADII) == set(ATOMIC_NUMBERS)
+          and COVALENT_RADII["C"] == 0.76 and COVALENT_RADII["H"] == 0.31
+          and COVALENT_RADII["Fe"] == 1.32 and COVALENT_RADII["Cs"] == 2.44)
 
 
 def test_edits_move_one_side_and_report_contacts():
@@ -3785,6 +3817,7 @@ if __name__ == "__main__":
     test_the_steer_files_name_one_live_tui()
     test_a_followed_path_point_is_addressed()
     test_the_edit_bond_rule()
+    test_the_covalent_bond_rule()
     test_edits_move_one_side_and_report_contacts()
     test_set_angle_turns_one_arm()
     test_an_angle_edit_reports_near_misses()
