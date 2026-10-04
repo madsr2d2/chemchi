@@ -26,7 +26,8 @@ def main(argv: list[str] | None = None) -> int:
     print(f"discover found {len(jobs)} jobs under {root}\n")
     for ref in jobs:
         job = Job.from_ref(ref, root)
-        job.refresh(lookup(snapshot, probe, ref.path, ref.stem))
+        job.refresh(lookup(snapshot, probe, ref.path, ref.stem,
+                           program=job.state.program))
         state = job.state
         print(f"--- {ref.label} ({ref.stem}) ---")
         print(f"  status: {job.status.value}  (liveness: {job.liveness.source})")

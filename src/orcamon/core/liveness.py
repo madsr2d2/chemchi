@@ -1,4 +1,5 @@
-"""Is a job's ORCA process alive? Read from /proc, standard library only.
+"""Is a job's ORCA, xtb or CREST process alive? Read from /proc, standard
+library only.
 
 This used psutil, which made a third-party package a hard requirement of the
 one question every refresh asks. On Linux the answer is three small files per
@@ -8,6 +9,7 @@ when it happens to be installed.
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -25,6 +27,16 @@ def is_orca_process(name: str) -> bool:
     return name == "orca" or name.startswith("orca_")
 
 
+def program_of(name: str) -> str | None:
+    """Which program a process name is (`orca`, `xtb` or `crest`), or None
+    when it is none of them (XC9). `xtb_helper` and `orcamon` are neither."""
+    if is_orca_process(name):
+        return "orca"
+    if name == "xtb" or name == "crest":
+        return name
+    return None
+
+
 def input_stem(args: list[str]) -> str | None:
     """The job an `orca` driver was started on: its first argument that is
     an input file, as a stem (`/a/b/job.inp` -> `job`); None when none is."""
@@ -35,13 +47,14 @@ def input_stem(args: list[str]) -> str | None:
 
 
 def cwds_from(entries: list[tuple[str, Path, float, list[str]]]) -> dict[Path, float]:
-    """Working directory -> start time (epoch s) of the ORCA run there, from
+    """Working directory -> start time (epoch s) of the run there, from
     `(name, cwd, started, args)` entries.
 
     ORCA is a driver (`orca`) that spawns per-module children (`orca_scf_mpi`,
     `orca_leanscf`, ...), all in the job's directory. The driver's start time
     is the run's; when it cannot be seen (another user's, or already reaped),
-    the oldest `orca*` process in the directory stands in for it."""
+    the oldest process in the directory stands in for it. An `xtb` or `crest`
+    run has no driver, so its own start time is the run's."""
     by_cwd: dict[Path, list[tuple[str, float]]] = {}
     for name, cwd, started, _args in entries:
         by_cwd.setdefault(cwd, []).append((name, started))
@@ -54,7 +67,7 @@ def cwds_from(entries: list[tuple[str, Path, float, list[str]]]) -> dict[Path, f
 
 
 def running_orca_cwds() -> dict[Path, float]:
-    """This machine's ORCA working directories, from its process table."""
+    """This machine's job working directories, from its process table."""
     return cwds_from(_orca_entries())
 
 
@@ -79,6 +92,17 @@ def stems_from(entries: list[tuple[str, Path, float, list[str]]]) -> dict[Path, 
 def running_orca_stems() -> dict[Path, frozenset[str]]:
     """This machine's ORCA job stems, from its process table."""
     return stems_from(_orca_entries())
+
+
+def programs_from(entries: list[tuple[str, Path, float, list[str]]]) -> dict[Path, frozenset[str]]:
+    """Working directory -> the programs (`orca`, `xtb`, `crest`) with a
+    process there, from `(name, cwd, started, args)` entries."""
+    by_cwd: dict[Path, set[str]] = {}
+    for name, cwd, _started, _args in entries:
+        program = program_of(name)
+        if program is not None:
+            by_cwd.setdefault(cwd, set()).add(program)
+    return {cwd: frozenset(programs) for cwd, programs in by_cwd.items()}
 
 
 def _boot_time() -> float:
@@ -106,7 +130,7 @@ def _proc_entries() -> list[tuple[str, Path, float, list[str]]]:
             # like `orca_scf_mpi` survives but only the prefix is reliable.
             with open(f"{base}/comm") as f:
                 name = f.read().strip()
-            if not is_orca_process(name):
+            if program_of(name) is None:
                 continue
             cwd = Path(os.readlink(f"{base}/cwd"))
             with open(f"{base}/stat") as f:
@@ -136,7 +160,7 @@ def _psutil_entries() -> list[tuple[str, Path, float, list[str]]]:
         try:
             name = proc.info["name"] or ""
             cwd = proc.info["cwd"]
-            if not is_orca_process(name) or cwd is None:
+            if program_of(name) is None or cwd is None:
                 continue
             found.append((name, _resolve(Path(cwd)), proc.info["create_time"],
                           proc.info["cmdline"] or []))
@@ -168,6 +192,7 @@ class Liveness:
     sched_id: str | None = None
     note: str | None = None     # why the source could not decide, if it could not
     stems: frozenset | None = None  # the jobs (stems) known to run in this directory; None = cannot tell which
+    programs: frozenset | None = None  # the programs running here; None = cannot tell which (XC9)
 
 
 class LivenessProbe:
@@ -184,14 +209,17 @@ class LivenessProbe:
 
 
 class ProcessProbe(LivenessProbe):
-    """This machine's process table. A job directory with no `orca*` process
-    in it is not running -- on this machine, which is the only claim made."""
+    """This machine's process table. A job directory with no `orca*`, `xtb`
+    or `crest` process in it is not running -- on this machine, which is the
+    only claim made."""
 
     name = "process"
 
     def snapshot(self, job_dirs=None):
         stems = running_orca_stems()
-        return {cwd: Liveness(True, self.name, since=t, stems=stems.get(cwd))
+        programs = programs_from(_orca_entries())
+        return {cwd: Liveness(True, self.name, since=t, stems=stems.get(cwd),
+                              programs=programs.get(cwd))
                 for cwd, t in running_orca_cwds().items()}
 
     def default(self, job_dir):
@@ -267,10 +295,11 @@ class SlurmProbe(LivenessProbe):
         cls._cache = (now, found)
         return found
 
-    def _processes(self) -> tuple[dict, dict]:
-        """The process table's cwds and stems, in one pair. A probe whose
-        processes are elsewhere (a remote root's) overrides this."""
-        return running_orca_cwds(), running_orca_stems()
+    def _processes(self) -> tuple[dict, dict, dict]:
+        """The process table's cwds, stems and programs, in one tuple. A
+        probe whose processes are elsewhere (a remote root's) overrides this."""
+        return (running_orca_cwds(), running_orca_stems(),
+                programs_from(_orca_entries()))
 
     def snapshot(self, job_dirs=None):
         """Every SLURM job matched to a job directory. The candidates under a
@@ -302,10 +331,11 @@ class SlurmProbe(LivenessProbe):
         # this probe wherever squeue exists, and without this a job started
         # by hand read as stopped once it had been quiet for --quiet-after,
         # with its process alive.
-        cwds, stems = self._processes()
+        cwds, stems, programs = self._processes()
         for cwd, started in cwds.items():
             if cwd not in live:
-                live[cwd] = Liveness(True, "process", since=started, stems=stems.get(cwd))
+                live[cwd] = Liveness(True, "process", since=started, stems=stems.get(cwd),
+                                     programs=programs.get(cwd))
                 self._ambiguous.pop(cwd, None)
         return live
 
@@ -348,9 +378,15 @@ def _parse_start(text: str) -> float | None:
         return None  # "N/A", "Unknown" for a pending job
 
 
+# xtb's own success line. `abnormal termination of xtb` contains it as a
+# substring, so the lookbehind rejects the "ab" prefix (XC9).
+_XTB_NORMAL_RE = re.compile(rb"(?<!ab)normal termination of xtb")
+
+
 def _looks_finished(job_dir: Path) -> bool:
-    """Whether every output in the directory ends with ORCA's termination
-    line -- cheap enough to ask of a handful of candidate directories."""
+    """Whether every output in the directory ends with one of the three
+    programs' termination lines -- cheap enough to ask of a handful of
+    candidate directories."""
     outs = list(job_dir.glob("*.out"))
     if not outs:
         return False
@@ -358,9 +394,12 @@ def _looks_finished(job_dir: Path) -> bool:
         try:
             with open(out, "rb") as f:
                 f.seek(max(0, out.stat().st_size - 4096))
-                if b"ORCA TERMINATED NORMALLY" not in f.read():
-                    return False
+                tail = f.read()
         except OSError:
+            return False
+        if (b"ORCA TERMINATED NORMALLY" not in tail
+                and b"CREST terminated normally." not in tail
+                and _XTB_NORMAL_RE.search(tail) is None):
             return False
     return True
 
@@ -399,11 +438,14 @@ def make_probe(mode: str = "auto", quiet_after: float | None = None) -> Liveness
 
 
 def lookup(snapshot: dict[Path, Liveness], probe: LivenessProbe, job_dir: Path,
-           stem: str | None = None) -> Liveness:
+           stem: str | None = None, program: str = "orca") -> Liveness:
     entry = snapshot.get(_resolve(job_dir))
     if entry is None:
         return probe.default(job_dir)
+    # The source saw which program runs here and it is not this one (XC9).
+    if entry.programs is not None and program not in entry.programs:
+        return Liveness(False, entry.source)
     # A driver named the job it runs: this directory's other jobs are not it.
-    if stem is not None and entry.stems is not None and stem not in entry.stems:
+    if program == "orca" and stem is not None and entry.stems is not None and stem not in entry.stems:
         return Liveness(False, entry.source)
     return entry
