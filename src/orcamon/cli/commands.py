@@ -2006,7 +2006,8 @@ def cmd_input(args, job: Job) -> int:
             f"{name} {len(atoms)}" for name, atoms in inp.region_groups))
     if inp.constraints:
         for atoms in inp.constraints:
-            out(f"frozen     {len(atoms)} atoms: {','.join(str(a) for a in atoms)}")
+            out(f"frozen     {len(atoms)} atom{'' if len(atoms) == 1 else 's'}: "
+                f"{','.join(str(a) for a in atoms)}")
     if inp.initial_hessian:
         hess = inp.initial_hessian
         if hess["kind"] == "inhess":

@@ -1635,6 +1635,15 @@ def test_the_renderer_is_fast_enough():
     check("and its frame_png is under 80 KB", size < 80 * 1024, f"{size} bytes")
 
 
+def test_human_bytes_rounds_into_the_next_unit():
+    print("\nhuman_bytes: the printed figure never reads 1024")
+    from orcamon.core.inventory import human_bytes
+
+    check("1048575 bytes climbs to 1.0 MB instead of rounding to 1024.0 kB",
+          [human_bytes(n) for n in (0, 1023, 1024, 1536, 1048575, 1048576)]
+          == ["0 B", "1023 B", "1.0 kB", "1.5 kB", "1.0 MB", "1.0 MB"])
+
+
 def test_the_view_is_not_mirrored():
     print("\nthe camera basis is right-handed: screen right really is right")
     from orcamon.core.geometry import camera_basis, camera_forward
@@ -4183,6 +4192,7 @@ if __name__ == "__main__":
     test_see_through_ghosts_the_environment()
     test_the_camera_tumbles_over_the_pole()
     test_the_renderer_is_fast_enough()
+    test_human_bytes_rounds_into_the_next_unit()
     test_the_view_is_not_mirrored()
     test_text_mode_draws_the_right_enantiomer()
     test_the_selection_is_ringed_and_labelled()

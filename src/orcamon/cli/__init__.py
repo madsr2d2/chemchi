@@ -125,7 +125,7 @@ def build_parser() -> argparse.ArgumentParser:
     _job(p)
     _output(p)
 
-    p = add("files", "a job directory's files grouped by kind: counts, bytes and the newest",
+    p = add("files", "a job directory's files grouped by kind: counts and bytes",
             "orcamon files opt/ts", commands.cmd_files)
     _job(p)
     _output(p)
