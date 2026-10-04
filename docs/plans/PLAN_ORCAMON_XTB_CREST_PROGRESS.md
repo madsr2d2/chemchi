@@ -14,7 +14,7 @@ Plan: `docs/plans/PLAN_ORCAMON_XTB_CREST.md`. Branch `master` from `master` (`b5
 | XC8 status, flags, geometry | DONE | 6a48197 | 1 | monitor 347/0, orcamon 444/0; deviation accepted: plan's `test_the_irc_says_where_it_is` is really `test_the_irc_is_summarised_and_flagged` (passes unchanged) |
 | XC9 xtb and crest processes | DONE | 0c01fbb | 1 | monitor 347/0, orcamon 449/0; no deviations |
 | XC10 report schema 2 | DONE | 1707a20 | 1 | monitor 354/0, orcamon 449/0; named test change to `test_report_keys_are_stable` as specified; no deviations |
-| XC11 CREST ensemble as a path | TODO | | | |
+| XC11 CREST ensemble as a path | DONE | 24be8bb | 1 | monitor 354/0, orcamon 455/0; 3 deviations accepted: updated 2 stale `--point` message substrings, skip "energies are…" label for ensemble, module-level `PATH_MODES` |
 | XC12 ORCA-only commands refuse | TODO | | | |
 | XC13 README and skill | TODO | | | |
 | XC14 the person tries it | TODO | | | |
@@ -36,10 +36,18 @@ Statuses: TODO | DONE | BLOCKED
 | XC8 | 347 pass, 0 failure(s) | 444 pass, 0 failure(s) |
 | XC9 | 347 pass, 0 failure(s) | 449 pass, 0 failure(s) |
 | XC10 | 354 pass, 0 failure(s) | 449 pass, 0 failure(s) |
+| XC11 | 354 pass, 0 failure(s) | 455 pass, 0 failure(s) |
 
 ## Gates
 
 ## Deviations (plan said → evidence → what was done)
+
+- XC2 → a fifth `Job(ref.path, ...)` build site existed in `cmd_wait` → converted it to `Job.from_ref` (ORCA-identical).
+- XC8 → plan names `test_the_irc_says_where_it_is` → the real test is `test_the_irc_is_summarised_and_flagged`; it passes unchanged.
+- XC8 → plan's `f"{ns}.xtbopt.xyz"`/`"xtbopt.xyz"` read as one name selected by namespace (xtb writes only one) → implemented that way.
+- XC11 → required new `_path_point` message broke two tests asserting the old substring → updated only those two substrings; exit codes and the rest unchanged.
+- XC11 → acceptance needs the text footer last, but the `energies are the … total` label line printed after it → the label line is skipped for `ensemble` only; IRC/NEB output unchanged.
+- XC11 → bare `PATH_MODES` needs module scope → defined at module level just above `ConvergencePlot`; behaviour identical.
 
 ## Log
 
@@ -53,6 +61,7 @@ Statuses: TODO | DONE | BLOCKED
 - 2026-10-04T00:01:13Z XC8 DONE (6a48197), reviewed PASS round 1: monitor 347 pass/0 failure(s), orcamon 444 pass/0 failure(s); deviations accepted: plan's `test_the_irc_says_where_it_is` is `test_the_irc_is_summarised_and_flagged` (unchanged), namespaced xtb geometry name chosen by namespace.
 - 2026-10-04T00:07:53Z XC9 DONE (0c01fbb), reviewed PASS round 1: monitor 347 pass/0 failure(s), orcamon 449 pass/0 failure(s); no deviations.
 - 2026-10-04T00:15:12Z XC10 DONE (1707a20), reviewed PASS round 1: monitor 354 pass/0 failure(s), orcamon 449 pass/0 failure(s); named change to `test_report_keys_are_stable` as specified.
+- 2026-10-04T00:24:50Z XC11 DONE (24be8bb), reviewed PASS round 1: monitor 354 pass/0 failure(s), orcamon 455 pass/0 failure(s); 3 deviations accepted (2 stale `--point` message substrings updated, ensemble label line skipped so the footer is last, `PATH_MODES` at module scope).
 
 ## Backlog
 
@@ -69,3 +78,4 @@ Statuses: TODO | DONE | BLOCKED
 - XC8: implementer's first commit message was mangled and re-committed after a soft reset of its own in-progress commit; final history is one clean commit.
 - XC9: `ProcessProbe.snapshot`/`SlurmProbe._processes` read the process table up to three times; an exit between reads yields `programs=None` (lenient, answers for all). A single read would be cleaner.
 - XC10: `paths.path_summary`'s crest branch reads `state.conformer_count` directly while `build_report` uses `getattr`; safe because the branch only runs for crest.
+- XC11: existing TUI tests build `MonitorApp` with caching on but without an isolated `XDG_CACHE_HOME`, so they can touch `~/.cache/orcamon`; pre-existing, the new TUI test isolates its cache.
