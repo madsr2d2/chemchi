@@ -8,7 +8,7 @@ Plan: `docs/plans/PLAN_ORCAMON_AGENT_WORKFLOW.md`. Branch `master` from `master`
 | WF2 tail --grep whole log | DONE | ba1c269 | 1 | reviewer: test_monitor 424 pass/0 fail, test_orcamon 537 pass/0 fail; accepted deviation: test adds `--no-cache` (keeps it out of the caller's cache) |
 | WF3 input setup facts | DONE | 2ada0df | 1 | reviewer: test_monitor 424 pass/0 fail, test_orcamon 543 pass/0 fail (plan's 542 + accepted +1 shift); no deviations |
 | WF4 incomplete Hessian flag | DONE | 1baf565 | 1 | reviewer: test_monitor 427 pass/0 fail, test_orcamon 543 pass/0 fail; accepted deviation: `hessian_incomplete: bool = False` in the defaulted tail (five tests build `JobReport` by keyword; a non-default field would be a TypeError) |
-| WF5 orcamon derive | TODO | | | |
+| WF5 orcamon derive | DONE | 2247e90 | 1 | reviewer: test_monitor 427 pass/0 fail, test_orcamon 547 pass/0 fail (plan's 546 + accepted +1 shift); no deviations |
 | WF6 check Hessian and cost | TODO | | | |
 | WF7 recorded-pid liveness | TODO | | | |
 | WF8 orcamon clean | TODO | | | |
@@ -39,6 +39,7 @@ Statuses: TODO | DONE | BLOCKED
 - 2026-10-04T20:18:36Z WF2 DONE (ba1c269), review PASS round 1; test_orcamon 537 (expected 536 + the +1 shift), test_monitor 424.
 - 2026-10-04T20:24:47Z WF3 DONE (2ada0df), review PASS round 1; test_orcamon 543 (expected 542 + the +1 shift), test_monitor 424.
 - 2026-10-04T20:33:29Z WF4 DONE (1baf565), review PASS round 1; test_monitor 427 (+3), test_orcamon 543 (unchanged, +1 shift).
+- 2026-10-04T20:38:52Z WF5 DONE (2247e90), review PASS round 1; test_orcamon 547 (expected 546 + the +1 shift), test_monitor 427.
 
 ## Backlog
 
@@ -48,3 +49,4 @@ Statuses: TODO | DONE | BLOCKED
 - `README.md:1336` still prints the old "among the last 2000" `--grep` help (deferred to the README follow-up).
 - `docs/plans/PLAN_ORCAMON.md:549` describes the old 2000-line window (historical plan document).
 - WF3 `frozen     1 atoms: 5` reads awkwardly for a single atom (wording fixed by the plan).
+- WF5's SKILL.md derive paragraph sits inside the `edit` flag material in `## Changing a geometry`; a short separate section would read better.
