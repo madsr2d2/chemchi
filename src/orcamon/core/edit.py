@@ -17,13 +17,13 @@ ring cannot move alone, and `move=ATOM` names the outer atom whose arm moves
 instead. Three atoms that are not a bond angle, or are in a line, are refused:
 the vertex must bond both arms and the plane must exist (D2).
 
-Bonds in this module follow `bonded_pairs`, not the renderer's `bonds()` (D3):
-two heavy atoms under the renderer's `BOND_CUTOFF`, an atom and a hydrogen
-under `X_H_BOND_CUTOFF`, and two hydrogens under `H_H_BOND_CUTOFF`. Hydrogen
-bonds sit at 1.6-1.7 Å, so the renderer's cutoff would count them and an edit
-that merely brought a hydrogen near an acceptor would be refused as making a
-new bond. `bonds()` is unchanged on purpose: it draws what a viewer expects to
-see, and this rule is only for edits and connectivity.
+Bonds in this module follow `bonded_pairs` (D3): the drawing rule `bonds()`
+(D2) plus H-H pairs closer than `H_H_BOND_CUTOFF`. Two hydrogens an edit
+pushes under 1.0 Å are a clash it must see, and `bonds()` alone can miss the
+ones between the H-H covalent limit (0.744 Å) and 1.0 Å. A hydrogen bond is
+not a bond under the covalent rule (the O-H limit is 1.164 Å), so an edit
+that merely brings a hydrogen near an acceptor is not refused as making a new
+bond.
 
 An angle here is the change of EVERY dihedral X-I-J-Y across the edited bond
 (D4) -- X on I's side, Y on J's side -- turning the moving side about the axis
@@ -39,31 +39,24 @@ from dataclasses import dataclass
 
 from .geometry import bonds, measure
 
-# D3: a bond to a hydrogen is much shorter than a heavy-atom bond, and 1.4 Å
-# keeps the 1.6-1.7 Å hydrogen bonds out -- under the renderer's 1.7 Å a
-# rotation would refuse itself the moment it made one.
-X_H_BOND_CUTOFF = 1.4
-# D3: the renderer skips H-H outright, but two hydrogens can end up in one
-# 1 Å cell in a rotation and must still be a real, close pair.
+# D3: the renderer's covalent rule can miss two hydrogens between the H-H
+# limit (0.744 Å) and 1.0 Å, and an edit that pushes them that close must
+# still see a real, close pair.
 H_H_BOND_CUTOFF = 1.0
 
 
 def bonded_pairs(atoms: list) -> list[tuple[int, int]]:
-    """The edit and connectivity bond rule (D3): the renderer's pairs with
-    the hydrogen bonds dropped, plus the hydrogen pairs it does not look for.
+    """The edit bond rule (D3): the drawing rule (D2) plus close H-H pairs.
 
-    Two heavy atoms bond under `geometry.BOND_CUTOFF`; an atom and a hydrogen
-    under `X_H_BOND_CUTOFF`; two hydrogens under `H_H_BOND_CUTOFF`. Pairs are
-    `(i, j)` with `i < j` and the list is sorted. The renderer's `bonds()` is
-    unchanged on purpose -- an edit must not be refused because a rotation
-    brought a hydrogen near an acceptor.
+    `bonds(atoms)` gives every pair under 1.2 × the sum of the two covalent
+    radii; an H-H pair under `H_H_BOND_CUTOFF` that it missed is added too,
+    because two hydrogens an edit pushes under 1.0 Å are a clash it must see.
+    A hydrogen bond is not a bond under the covalent rule (the O-H limit is
+    1.164 Å), so an edit that merely brings a hydrogen near an acceptor is not
+    refused as making a new bond. Pairs are `(i, j)` with `i < j`, sorted and
+    without duplicates.
     """
-    kept = []
-    for i, j in bonds(atoms):
-        if atoms[i][0] == "H" or atoms[j][0] == "H":
-            if math.dist(atoms[i][1:], atoms[j][1:]) >= X_H_BOND_CUTOFF:
-                continue
-        kept.append((i, j))
+    kept = set(bonds(atoms))
     # H-H pairs are found by binning the hydrogens into 1 Å cells and looking
     # in the 27 neighbouring ones, the same grid idea as `bonds()`.
     grid: dict[tuple[int, int, int], list[int]] = {}
@@ -82,7 +75,7 @@ def bonded_pairs(atoms: list) -> list[tuple[int, int]]:
                 if j <= i:
                     continue
                 if math.dist(atoms[i][1:], atoms[j][1:]) ** 2 < cutoff2:
-                    kept.append((i, j))
+                    kept.add((i, j))
     return sorted(kept)
 
 

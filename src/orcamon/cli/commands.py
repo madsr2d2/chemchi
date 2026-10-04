@@ -938,7 +938,7 @@ def cmd_connectivity(args, job: Job) -> int:
         for a, b, d0, d1 in items:
             lines.append(f"{label}  {a} {before_atoms[a][0]}-{b} {before_atoms[b][0]}  "
                          f"{d0:.2f} -> {d1:.2f} Å")
-    lines.append("bonds: under 1.7 Å between heavy atoms, 1.4 Å to a hydrogen, "
+    lines.append("bonds: under 1.2 × the sum of the two covalent radii (Cordero 2008), "
                  "1.0 Å between hydrogens")
     sys.stdout.write("\n".join(lines) + "\n")
     return _job_exit(job)

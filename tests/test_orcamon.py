@@ -4226,7 +4226,7 @@ def test_connectivity_names_bonds_made_and_broken():
               code == 0 and lines[0] == "first printed geometry -> cycle 2: 1 bond formed, 1 broken"
               and "formed  2 O-3 O  3.10 -> 1.00 Å" in lines
               and "broken  1 C-2 O  1.34 -> 2.09 Å" in lines
-              and lines[-1] == "bonds: under 1.7 Å between heavy atoms, 1.4 Å to a hydrogen, "
+              and lines[-1] == "bonds: under 1.2 × the sum of the two covalent radii (Cordero 2008), "
                                "1.0 Å between hydrogens",
               f"{code} {text!r}")
 

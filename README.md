@@ -389,9 +389,10 @@ grows by DEG degrees; `--set-dihedral A B C D DEG` and
 environment on a multilayer job — and the closest new contact, and an existing
 file is never overwritten. It refuses atoms that are not bonded, a bond in a
 ring, and an edit that makes a new bond; do not pass `--allow-new-bonds` unless
-the person asked for that contact. A bond here is under 1.7 Å between heavy
-atoms, 1.4 Å to a hydrogen and 1.0 Å between hydrogens, so a hydrogen bond, a
-long transition-state bond or an ion's contact is not one.
+the person asked for that contact. A bond here is shorter than 1.2 × the sum
+of the two atoms' covalent radii (C–C 1.82 Å, C–H 1.28 Å, O–H 1.16 Å, C–S
+2.17 Å), and two hydrogens closer than 1.0 Å count too, so a hydrogen bond or
+a long transition-state bond is not one.
 
 `--set-angle A B C DEG` sets the angle at B: one arm turns about B,
 perpendicular to the plane of the three atoms, so every bond keeps its length.

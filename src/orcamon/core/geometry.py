@@ -27,7 +27,27 @@ ELEMENT_COLORS = {
     "Fe": "#E06633", "Cu": "#C88033", "Zn": "#7D80B0",
 }
 DEFAULT_ELEMENT_COLOR = "#c060c0"
-BOND_CUTOFF = 1.7  # angstrom, generous single-bond distance cutoff
+
+# Covalent radii in angstrom, Cordero et al., Dalton Trans. 2008, 2832; Mn,
+# Fe and Co are the low-spin values. Two atoms are bonded under D2 when their
+# distance is below BOND_TOLERANCE times the sum of their radii, and an
+# element missing from the table takes part in no bond.
+COVALENT_RADII: dict[str, float] = {
+    "H": 0.31, "He": 0.28, "Li": 1.28, "Be": 0.96, "B": 0.84, "C": 0.76, "N": 0.71,
+    "O": 0.66, "F": 0.57, "Ne": 0.58, "Na": 1.66, "Mg": 1.41, "Al": 1.21, "Si": 1.11,
+    "P": 1.07, "S": 1.05, "Cl": 1.02, "Ar": 1.06, "K": 2.03, "Ca": 1.76, "Sc": 1.70,
+    "Ti": 1.60, "V": 1.53, "Cr": 1.39, "Mn": 1.39, "Fe": 1.32, "Co": 1.26, "Ni": 1.24,
+    "Cu": 1.32, "Zn": 1.22, "Ga": 1.22, "Ge": 1.20, "As": 1.19, "Se": 1.20, "Br": 1.20,
+    "Kr": 1.16, "Rb": 2.20, "Sr": 1.95, "Y": 1.90, "Zr": 1.75, "Nb": 1.64, "Mo": 1.54,
+    "Tc": 1.47, "Ru": 1.46, "Rh": 1.42, "Pd": 1.39, "Ag": 1.45, "Cd": 1.44, "In": 1.42,
+    "Sn": 1.39, "Sb": 1.39, "Te": 1.38, "I": 1.39, "Xe": 1.40, "Cs": 2.44, "Ba": 2.15,
+    "La": 2.07, "Ce": 2.04, "Pr": 2.03, "Nd": 2.01, "Pm": 1.99, "Sm": 1.98, "Eu": 1.98,
+    "Gd": 1.96, "Tb": 1.94, "Dy": 1.92, "Ho": 1.92, "Er": 1.89, "Tm": 1.90, "Yb": 1.87,
+    "Lu": 1.87, "Hf": 1.75, "Ta": 1.70, "W": 1.62, "Re": 1.51, "Os": 1.44, "Ir": 1.41,
+    "Pt": 1.36, "Au": 1.36, "Hg": 1.32, "Tl": 1.45, "Pb": 1.46, "Bi": 1.48, "Po": 1.40,
+    "At": 1.50, "Rn": 1.50,
+}
+BOND_TOLERANCE = 1.2  # angstrom: a bond is under this multiple of the radii sum
 
 # Atomic numbers, H (1) to Rn (86) in periodic-table order: `check` sums these
 # to count a whole system's electrons against its multiplicity (D6).
@@ -145,17 +165,27 @@ def _cross(a, b) -> tuple[float, float, float]:
 
 
 def bonds(atoms: list) -> list[tuple[int, int]]:
-    """Index pairs closer than BOND_CUTOFF, H-H excluded, by grid binning.
+    """The one bond rule (D2): i and j are bonded when they are closer than
+    `BOND_TOLERANCE * (r_i + r_j)`, with `r` the element's Cordero covalent
+    radius (`COVALENT_RADII`). An element missing from the table takes part in
+    no bond.
 
-    Both renderers and `snapshot` must bond the same pairs, so this is the one
-    implementation; the search bins atoms into BOND_CUTOFF-sized cells, making
-    it linear in the atom count rather than quadratic (300 atoms is ~2,000
-    distance checks, not 45,000)."""
-    cell = BOND_CUTOFF
+    The panes, `snapshot`, selection, edits, `connectivity` and `check` all
+    call this, so what is drawn as bonded is exactly what every walk and edit
+    sees. The search bins the atoms into a grid of cells sized by the longest
+    bond the geometry's elements can make (`2 * BOND_TOLERANCE * max radius`)
+    and looks in the 27 neighbouring cells, so it is linear in the atom count
+    rather than quadratic (300 atoms is ~2,000 distance checks, not 45,000).
+    Returns `(i, j)` pairs with `i < j`, sorted."""
+    radii = [COVALENT_RADII[atom[0]] for atom in atoms if atom[0] in COVALENT_RADII]
+    if not radii:
+        return []
+    cell = 2.0 * BOND_TOLERANCE * max(radii)
     grid: dict[tuple[int, int, int], list[int]] = {}
-    for i, (_el, x, y, z) in enumerate(atoms):
-        grid.setdefault((int(math.floor(x / cell)), int(math.floor(y / cell)), int(math.floor(z / cell))), []).append(i)
-    cutoff2 = cell * cell
+    for i, (element, x, y, z) in enumerate(atoms):
+        if element not in COVALENT_RADII:
+            continue
+        grid.setdefault((math.floor(x / cell), math.floor(y / cell), math.floor(z / cell)), []).append(i)
     found = []
     for (cx, cy, cz), members in grid.items():
         near = []
@@ -164,16 +194,16 @@ def bonds(atoms: list) -> list[tuple[int, int]]:
                 for dz in (-1, 0, 1):
                     near.extend(grid.get((cx + dx, cy + dy, cz + dz), ()))
         for i in members:
-            el_i, xi, yi, zi = atoms[i]
+            element_i, xi, yi, zi = atoms[i]
+            r_i = COVALENT_RADII[element_i]
             for j in near:
                 if j <= i:
                     continue
-                el_j, xj, yj, zj = atoms[j]
-                if el_i == "H" and el_j == "H":
-                    continue
-                if (xi - xj) ** 2 + (yi - yj) ** 2 + (zi - zj) ** 2 < cutoff2:
+                element_j, xj, yj, zj = atoms[j]
+                limit = BOND_TOLERANCE * (r_i + COVALENT_RADII[element_j])
+                if (xi - xj) ** 2 + (yi - yj) ** 2 + (zi - zj) ** 2 < limit * limit:
                     found.append((i, j))
-    return found
+    return sorted(found)
 
 
 def principal_axes(coords: list) -> list[tuple[tuple[float, float, float], float]]:

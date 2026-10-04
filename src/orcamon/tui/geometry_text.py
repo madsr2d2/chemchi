@@ -12,8 +12,9 @@ the circumscribed sphere like the pixel frame, so no rotation pushes an atom
 out of the pane.
 
 Pure Python plus Rich: no numpy. The bond search bins atoms into a grid of
-BOND_CUTOFF-sized cells, so it is linear in the atom count rather than
-quadratic -- 300 atoms is ~2,000 distance checks, not 45,000.
+cells sized by the longest bond the geometry's elements can make, so it is
+linear in the atom count rather than quadratic -- 300 atoms is ~2,000
+distance checks, not 45,000.
 """
 from __future__ import annotations
 
