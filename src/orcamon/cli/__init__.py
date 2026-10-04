@@ -231,6 +231,21 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--point", type=int, metavar="N", help=POINT_HELP)
     _output(p, lines=False)
 
+    p = add("derive", "write a new job from one of a job's geometries, optionally with new keywords",
+            "orcamon derive opt/ts --keywords '! B97-3c Opt' --draft opt/ts_step2", commands.cmd_derive)
+    _job(p)
+    p.add_argument("--draft", required=True, metavar="DIR",
+                   help="the new job directory; it must not exist")
+    p.add_argument("--keywords", metavar="LINE",
+                   help="replace the source's ! lines with this one (e.g. \"! B97-3c Freq\"); "
+                        "omit to keep the source's")
+    p.add_argument("--no-focus", action="store_true",
+                   help="do not show the new job in the person's TUI")
+    p.add_argument("--cycle", type=int, metavar="C", help="optimization cycle (within --step for a scan)")
+    p.add_argument("--step", type=int, metavar="S", help="scan step (its last cycle unless --cycle)")
+    p.add_argument("--point", type=int, metavar="N", help=POINT_HELP)
+    _output(p, lines=False)
+
     p = add("check", "what in a job's input would fail or mislead before it runs",
             "orcamon check opt/ts", commands.cmd_check)
     _job(p)
