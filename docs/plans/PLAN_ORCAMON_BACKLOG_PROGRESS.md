@@ -11,7 +11,7 @@ Plan: `docs/plans/PLAN_ORCAMON_BACKLOG.md`. Branch `master` from `master` (`8afb
 | BL5 TUI geometry-pane guards | DONE | 5060134 | 1 | test_monitor 432, test_orcamon 590; reviewer PASS; `_time.monotonic()` alias deviation accepted |
 | BL6 skill derive section and pidfile note | DONE | 64eb436 | 1 | test_monitor 432, test_orcamon 590; reviewer PASS; four derive paragraphs moved byte-identical, D4 sentence added |
 | BL7 README help blocks | DONE | cbca076 | 1 | test_monitor 432, test_orcamon 590; reviewer PASS; help-block check all `same`, `order same`; changes below `## Command reference` |
-| BL8 README prose | TODO | | | |
+| BL8 README prose | DONE | a5f50ea | 1 | test_monitor 432, test_orcamon 592; reviewer PASS; all docs and help-block checks pass |
 
 Statuses: TODO | DONE | BLOCKED
 
@@ -27,6 +27,7 @@ Statuses: TODO | DONE | BLOCKED
 | BL5 | 0 failure(s) (432 pass) | 0 failure(s) (590 pass) |
 | BL6 | 0 failure(s) (432 pass) | 0 failure(s) (590 pass) |
 | BL7 | 0 failure(s) (432 pass) | 0 failure(s) (590 pass) |
+| BL8 | 0 failure(s) (432 pass) | 0 failure(s) (592 pass) |
 
 ## Gates
 
@@ -41,9 +42,11 @@ Statuses: TODO | DONE | BLOCKED
 - 2026-10-04T23:05:58Z BL5 DONE — 5060134; round 1 reviewer PASS; test_monitor 432 pass, test_orcamon 590 pass, 0 failures. Deviation accepted: test uses `_time.monotonic()` (module alias) instead of `time.monotonic()`.
 - 2026-10-04T23:14:06Z BL6 DONE — 64eb436; round 1 reviewer PASS; test_monitor 432 pass, test_orcamon 590 pass, 0 failures.
 - 2026-10-04T23:19:01Z BL7 DONE — cbca076; round 1 reviewer PASS; test_monitor 432 pass, test_orcamon 590 pass, 0 failures; README help-block check all `same`, `order same`.
+- 2026-10-04T23:26:47Z BL8 DONE — a5f50ea; round 1 reviewer PASS; test_monitor 432 pass, test_orcamon 592 pass, 0 failures; README help-block check all `same`, `order same`.
 
 ## Backlog
 
 - BL1: no test covers a label containing a space, which is the quoting case the task's "Why" describes (reviewer, r1).
 - BL5: the `action_agent_back` guard comes after `self._select_label(label)`, so on `NoMatches` the label is already selected and `_back` is left set (reviewer, r1).
 - BL7: commit cbca076 carries a `Co-Authored-By: DeepSeek V4.1 Flash` trailer; not a rubric item (reviewer, r1).
+- BL8: `## Changing a geometry`'s `--replace` sentence says "the rule above applies" where the skill says "the ask rule above applies"; harmless wording drift (reviewer, r1).
