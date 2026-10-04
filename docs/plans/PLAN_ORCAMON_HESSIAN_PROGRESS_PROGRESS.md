@@ -7,7 +7,7 @@ Plan: `docs/plans/PLAN_ORCAMON_HESSIAN_PROGRESS.md`. Branch `master` from `maste
 | HP1 Parse the displaced-gradient progress | DONE | 9f44513 | 1 | 361/468 pass, 0 failures; reviewer PASS. Accepted deviation: the plan's probe passes `'VIBRATIONAL FREQUENCIES'` without a trailing newline, which `feed_text` requires; run with `\n` it printed the expected `mid 822 822` / `after None None`. |
 | HP2 Report and render it (schema 3) | DONE | 61ccf79 | 1 | 364/468 pass, 0 failures; reviewer PASS. Accepted deviation: a fourth hand-built `JobReport` in `tests/test_orcamon.py` (line 1046) needed the two constructor kwargs because the fields are non-default. |
 | HP3 CLI and cache proof | DONE | 0c9cf8f | 1 | 364/471 pass, 0 failures; reviewer PASS. Accepted deviation: adding `numfreq_running` to `_tree`'s jobs dict would break `test_ls_lists_every_job_boundedly`'s pinned count, so the new test writes its own job under `t.root`; all three required properties hold. |
-| HP4 README | TODO | | | |
+| HP4 README | DONE | 4aeb76b | 1 | 364/471 pass, 0 failures; reviewer PASS; README key list, schema 3 note and TUI sentence added. |
 
 Statuses: TODO | DONE | BLOCKED
 
@@ -19,6 +19,7 @@ Statuses: TODO | DONE | BLOCKED
 | HP1 | 361 | 468 |
 | HP2 | 364 | 468 |
 | HP3 | 364 | 471 |
+| HP4 | 364 | 471 |
 
 ## Gates
 
@@ -33,8 +34,10 @@ Statuses: TODO | DONE | BLOCKED
 - 2026-10-04T13:26:39Z — HP1 DONE (commit 9f44513), reviewer PASS round 1; suites 361/468 pass, 0 failures.
 - 2026-10-04T13:32:43Z — HP2 DONE (commit 61ccf79), reviewer PASS round 1; suites 364/468 pass, 0 failures; `REPORT_SCHEMA = 3`.
 - 2026-10-04T13:37:32Z — HP3 DONE (commit 0c9cf8f), reviewer PASS round 1; suites 364/471 pass, 0 failures; cache test unchanged.
+- 2026-10-04T13:41:29Z — HP4 DONE (commit 4aeb76b), reviewer PASS round 1; suites 364/471 pass, 0 failures. Plan complete.
 
 ## Backlog
 
 - `feed_text` loops forever on a chunk whose last line lacks a trailing newline (pre-existing at base `a31f25b`; the plan's probe text should include `\n`).
 - The plan's HP3 step 2 conflicts with its own Never list; fix the plan text if it is reused.
+- The HP4 commit trailer is `Co-Authored-By: DeepSeek V4.1 Flash`. Cosmetic.
