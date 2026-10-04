@@ -1003,6 +1003,33 @@ def test_the_other_commands_answer_boundedly():
               code == 2 and "orcamon ls" in err, err)
 
 
+def test_files_summarises_a_job_directory():
+    print("\nfiles: a job directory by family, never a line per file")
+    import tempfile
+    from pathlib import Path
+    with tempfile.TemporaryDirectory() as tmp:
+        d = Path(tmp)
+        for name in ("job.inp", "job.out", "job.hess", "job_D00001.gbw",
+                     "job_D00002.gbw", "job_D00003.gbw", "job_L_QM2.xtb.cosmo",
+                     "job_extra.tmp"):
+            (d / name).write_text("")
+        code, doc, err = _json(["--root", tmp, "--liveness", "mtime", "--no-cache",
+                                "files", tmp, "--json"])
+        groups = {g["name"]: g for g in doc["groups"]} if doc else {}
+        check("the displaced Hessian gradients are one group of three",
+              groups.get("displaced", {}).get("files") == 3, f"{doc} {err}")
+        check("cosmo and tmp are groups of their own",
+              groups.get("cosmo", {}).get("files") == 1 and groups.get("tmp", {}).get("files") == 1,
+              f"{doc} {err}")
+        check("the directory's eight files are the total",
+              doc is not None and doc["total_files"] == 8, f"{doc} {err}")
+        code, out, err = _orcamon(["--root", tmp, "--liveness", "mtime", "--no-cache",
+                                   "files", tmp])
+        check("the text names the families, never a scratch file",
+              "displaced" in out and "job_D" not in out and ".cosmo" not in out
+              and ".tmp" not in out, out + err)
+
+
 def test_a_cached_state_equals_a_fresh_parse():
     print("\nthe state cache: a resumed parse equals a fresh one, and a stale entry is refused")
     import tempfile
@@ -6617,6 +6644,7 @@ if __name__ == "__main__":
     test_the_bond_cache_holds_the_geometry_it_answers_for()
     test_wait_returns_when_the_job_is_done()
     test_the_other_commands_answer_boundedly()
+    test_files_summarises_a_job_directory()
     test_a_cached_state_equals_a_fresh_parse()
     test_the_cli_uses_the_cache_and_can_refuse_it()
     test_events_announce_changes_not_the_first_scan()

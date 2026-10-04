@@ -21,8 +21,13 @@ yourself. Commands look under `--root` (default: the current directory).
 
 ```
 orcamon ls --attention        # every job that needs a look, and why
+orcamon files JOB             # what its directory holds, one line per kind
 orcamon show JOB              # one job: what it is, where it got, what is wrong
 ```
+
+Use `orcamon files JOB` instead of `ls -l` or `du` on a job directory: a
+numerical Hessian's thousands of displacement scratch files are counted in a
+handful of lines, and no scratch name is printed.
 
 In `ls`, PROGRESS `cyc 41/200` is cycle 41 of at most 200 (MaxIter), and
 `step 4/15·7` is scan step 4 of 15, cycle 7 within it. IMAG counts the

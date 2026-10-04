@@ -21,7 +21,7 @@ from collections import deque
 from pathlib import Path
 
 from .. import __version__  # noqa: F401 -- `orcamon --version` reads it here
-from ..core import cache, draft, edit, inputcheck, named, paths, remote, runner, selection, steer
+from ..core import cache, draft, edit, inputcheck, inventory, named, paths, remote, runner, selection, steer
 from ..core.discovery import JobRef, discover
 from ..core.geometry import View, _check_in_range, bonds, measure, measurement_text, parse_atom_list
 from ..core.job import Job
@@ -406,6 +406,35 @@ def cmd_show(args, job: Job) -> int:
         out = Out(args.max_lines)
         out(render_plain(report))
         out.flush()
+    return _job_exit(job)
+
+
+# --- files ------------------------------------------------------------------
+
+
+@_with_job
+def cmd_files(args, job: Job) -> int:
+    """The job's directory by family: counts and bytes, never a line per
+    file. A numerical Hessian's thousands of `_D` gradients cost one line."""
+    directory = job.state.path
+    inv = inventory.group_files(directory)
+    if args.json:
+        _emit_json({
+            "job": job.label,
+            "dir": str(directory),
+            "total_files": inv.total_files,
+            "total_bytes": inv.total_bytes,
+            "groups": [{"name": g.name, "files": g.files, "bytes": g.bytes} for g in inv.groups],
+        })
+        return _job_exit(job)
+    out = Out(args.max_lines)
+    for g in inv.groups:
+        out(f"{g.name:<10} {g.files:>7} file(s)  {inventory.human_bytes(g.bytes):>10}")
+    out(f"{'total':<10} {inv.total_files:>7} file(s)  {inventory.human_bytes(inv.total_bytes):>10}")
+    for label, path in (("input", job.inp_path), ("log", job.out_path)):
+        if path is not None and path.is_file():
+            out(f"{label:<10} {path.name}  {inventory.human_bytes(path.stat().st_size):>10}")
+    out.flush()
     return _job_exit(job)
 
 
