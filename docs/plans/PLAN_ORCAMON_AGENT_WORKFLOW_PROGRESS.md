@@ -10,7 +10,7 @@ Plan: `docs/plans/PLAN_ORCAMON_AGENT_WORKFLOW.md`. Branch `master` from `master`
 | WF4 incomplete Hessian flag | DONE | 1baf565 | 1 | reviewer: test_monitor 427 pass/0 fail, test_orcamon 543 pass/0 fail; accepted deviation: `hessian_incomplete: bool = False` in the defaulted tail (five tests build `JobReport` by keyword; a non-default field would be a TypeError) |
 | WF5 orcamon derive | DONE | 2247e90 | 1 | reviewer: test_monitor 427 pass/0 fail, test_orcamon 547 pass/0 fail (plan's 546 + accepted +1 shift); no deviations |
 | WF6 check Hessian and cost | DONE | 5ee781e | 1 | reviewer: test_monitor 427 pass/0 fail, test_orcamon 552 pass/0 fail (plan's 551 + accepted +1 shift); no new deviation |
-| WF7 recorded-pid liveness | TODO | | | |
+| WF7 recorded-pid liveness | DONE | 5db2b57 | 1 | reviewer: test_monitor 427 pass/0 fail, test_orcamon 557 pass/0 fail (plan's 556 + accepted +1 shift); status.py untouched |
 | WF8 orcamon clean | TODO | | | |
 | WF9 drop the command palette | TODO | | | |
 | WF10 derive --replace | TODO | | | |
@@ -41,6 +41,7 @@ Statuses: TODO | DONE | BLOCKED
 - 2026-10-04T20:33:29Z WF4 DONE (1baf565), review PASS round 1; test_monitor 427 (+3), test_orcamon 543 (unchanged, +1 shift).
 - 2026-10-04T20:38:52Z WF5 DONE (2247e90), review PASS round 1; test_orcamon 547 (expected 546 + the +1 shift), test_monitor 427.
 - 2026-10-04T20:56:36Z WF6 DONE (5ee781e), review PASS round 1; test_orcamon 552 (expected 551 + the +1 shift), test_monitor 427.
+- 2026-10-04T21:03:40Z WF7 DONE (5db2b57), review PASS round 1; test_orcamon 557 (expected 556 + the +1 shift), test_monitor 427.
 
 ## Backlog
 
@@ -53,3 +54,4 @@ Statuses: TODO | DONE | BLOCKED
 - WF5's SKILL.md derive paragraph sits inside the `edit` flag material in `## Changing a geometry`; a short separate section would read better.
 - WF6 `seed_hessian_displacements`/`final_hessian_displacements` are initialised before the `if atoms:` block that sets them (style only).
 - WF6: `check_input` is shared by `cmd_run`, so a run now also refuses an input whose quoted Hessian is missing (a direct consequence of the plan).
+- WF7 `write_pidfile` is not atomic (`write_text`); `read_pidfile` treats a half-written file as absent (harmless).
