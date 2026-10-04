@@ -4435,6 +4435,86 @@ def test_select_saves_and_lists_named_groups():
                 os.environ["XDG_STATE_HOME"] = old_state
 
 
+def test_focus_and_view_carry_a_group():
+    print("\nthe group travels both ways: view prints it, focus --group queues it")
+    import tempfile
+    import time as _time
+    from pathlib import Path
+
+    from orcamon.core import steer
+
+    saved = os.environ.get("XDG_STATE_HOME")
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp) / "jobs"
+        root.mkdir()
+        _select_jobs(root)
+        os.environ["XDG_STATE_HOME"] = str(Path(tmp) / "state")
+        file = str((root / "sel" / "job.inp").resolve())
+        cli = lambda *a: _orcamon(["--root", str(root), "--liveness", "mtime",
+                                   "--no-cache", *a])
+        try:
+            base = {
+                "schema": 1, "pid": os.getpid(), "host": steer.host_name(),
+                "root": str(root.resolve()), "updated_unix_s": _time.time(),
+                "job": {"label": "sel", "file": file},
+                "geometry": {"shown": "input geometry", "following": True, "args": []},
+                "atoms_shown": 10, "mode": None,
+                "selection": [0],
+                "selection_atoms": [{"atom": 0, "element": "C"}],
+                "measurement": None,
+                "group": [0, 1, 2, 5],
+                "as_select": "orcamon select /r/w/job.inp --atoms 0:2,5",
+                "as_measure": f"orcamon measure {file} 0",
+                "as_xyz": f"orcamon geom {file}",
+                "focus": None,
+            }
+
+            def view():
+                code, out, err = _orcamon(["view"])
+                return code, out.strip().split("\n"), err
+
+            steer.write_json(steer.view_path(), base)
+            code, lines, err = view()
+            check("view prints the group after the elements row and the select command "
+                  "directly before the measure command",
+                  code == 0
+                  and lines[lines.index("elements   C") + 1] == "group      4 atoms {0:2 5}"
+                  and lines[lines.index("as select  orcamon select /r/w/job.inp --atoms 0:2,5")
+                             + 1] == f"as measure orcamon measure {file} 0",
+                  f"{code} {lines} {err!r}")
+
+            older = {k: v for k, v in base.items() if k not in ("group", "as_select")}
+            steer.write_json(steer.view_path(), older)
+            code, lines, err = view()
+            check("a document without the two keys prints neither row",
+                  code == 0
+                  and not any(line.startswith(("group ", "as select")) for line in lines)
+                  and lines[-1] == f"as XYZ     orcamon geom {file}",
+                  f"{code} {lines} {err!r}")
+
+            code, out, err = cli("focus", "sel", "--group", "0:2", "--timeout", "0")
+            request = steer.read_json(steer.focus_path(os.getpid()))
+            check("focus --group queues the parsed, sorted group",
+                  code == 0 and request is not None and request.get("group") == [0, 1, 2],
+                  f"{code} {out!r} {err!r} {request}")
+
+            code, out, err = cli("focus", "sel", "--group", "0:12", "--timeout", "0")
+            check("a group atom outside the geometry is refused with the range",
+                  code == 2 and "atom 10 is out of range: the geometry has 10 atoms (0-9)" in err,
+                  f"{code} {out!r} {err!r}")
+
+            code, out, err = cli("focus", "sel", "--timeout", "0")
+            request = steer.read_json(steer.focus_path(os.getpid()))
+            check("focus without --group queues a null group",
+                  code == 0 and request is not None and request.get("group") is None,
+                  f"{code} {out!r} {err!r} {request}")
+        finally:
+            if saved is None:
+                os.environ.pop("XDG_STATE_HOME", None)
+            else:
+                os.environ["XDG_STATE_HOME"] = saved
+
+
 def test_the_runner_finds_orca_and_stops_what_it_started():
     print("\nthe runner: finding ORCA, starting it detached, stopping its tree")
     import socket
@@ -6327,6 +6407,7 @@ if __name__ == "__main__":
     test_connectivity_names_bonds_made_and_broken()
     test_select_builds_a_group_step_by_step()
     test_select_saves_and_lists_named_groups()
+    test_focus_and_view_carry_a_group()
     test_the_runner_finds_orca_and_stops_what_it_started()
     test_run_starts_orca_only_when_it_should()
     test_stop_ends_the_whole_run()
