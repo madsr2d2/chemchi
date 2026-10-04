@@ -5767,6 +5767,53 @@ def test_a_run_says_how_it_stands():
               f"{job.status} {job.flags}")
 
 
+def test_xtb_and_crest_processes_are_seen():
+    print("\nxtb and crest processes count as alive, for their own program only")
+    import tempfile
+    from pathlib import Path
+    from orcamon.core.liveness import (
+        Liveness, ProcessProbe, _looks_finished, lookup, program_of, programs_from,
+    )
+
+    names = ("orca", "orca_scf_mpi", "xtb", "crest", "orcamon", "xtb_helper")
+    check("a process name says which program it is, or none",
+          [program_of(n) for n in names] == ["orca", "orca", "xtb", "crest", None, None],
+          f"{[program_of(n) for n in names]}")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp).resolve()
+        P, Q = root / "p", root / "q"
+        P.mkdir()
+        Q.mkdir()
+        entries = [("crest", P, 1.0, []), ("orca_scf", Q, 2.0, []), ("xtb", Q, 3.0, [])]
+        check("a directory maps to the programs with a process there",
+              programs_from(entries) == {P: frozenset({"crest"}),
+                                         Q: frozenset({"orca", "xtb"})},
+              f"{programs_from(entries)}")
+
+        probe = ProcessProbe()
+        snap = {P: Liveness(True, "process", programs=frozenset({"crest"}))}
+        check("a process of another program does not keep this job alive",
+              lookup(snap, probe, P, "job", program="orca").alive is False
+              and lookup(snap, probe, P, "crest", program="crest").alive is True,
+              f"{lookup(snap, probe, P, 'job', program='orca')} "
+              f"{lookup(snap, probe, P, 'crest', program='crest')}")
+
+        check("a source that cannot name the program answers for all",
+              lookup({P: Liveness(True, "slurm")}, probe, P, program="xtb").alive is True,
+              f"{lookup({P: Liveness(True, 'slurm')}, probe, P, program='xtb')}")
+
+        (P / "crest.out").write_text(" CREST terminated normally.\n")
+        crest_done = _looks_finished(P)
+        (P / "crest.out").write_text("abnormal termination of xtb\n")
+        xtb_failed = _looks_finished(P)
+        (P / "crest.out").write_text("normal termination of xtb\n")
+        xtb_done = _looks_finished(P)
+        check("any of the three programs' termination lines counts as finished",
+              crest_done is True and xtb_failed is False and xtb_done is True,
+              f"{crest_done} {xtb_failed} {xtb_done}")
+
+
 if __name__ == "__main__":
     test_the_core_needs_only_the_standard_library()
     test_a_job_argument_names_one_job()
@@ -5849,6 +5896,7 @@ if __name__ == "__main__":
     test_a_directory_names_its_runs()
     test_xtb_and_crest_runs_are_jobs()
     test_a_run_says_how_it_stands()
+    test_xtb_and_crest_processes_are_seen()
     print(f"\n{len(FAILURES)} failure(s)"
           + (": " + ", ".join(FAILURES) if FAILURES else ""))
     raise SystemExit(1 if FAILURES else 0)

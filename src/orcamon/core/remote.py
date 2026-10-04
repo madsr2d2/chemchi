@@ -49,7 +49,8 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from . import cache, remote_helper, steer
-from .liveness import Liveness, LivenessProbe, SlurmProbe, cwds_from, make_probe, stems_from
+from .liveness import (Liveness, LivenessProbe, SlurmProbe, cwds_from, make_probe,
+                       programs_from, stems_from)
 
 # The marker at a mirror's root holding the last sync's state (D6).
 MARKER = ".orcamon-remote.json"
@@ -279,9 +280,9 @@ class RemoteProbe(SlurmProbe):
                           start + skew if start is not None else None))
         return found
 
-    def _processes(self) -> tuple[dict, dict]:
+    def _processes(self) -> tuple[dict, dict, dict]:
         """The remote's `/proc` view, mapped into the mirror and moved by the
-        clock skew, as `cwds_from`/`stems_from` entries."""
+        clock skew, as `cwds_from`/`stems_from`/`programs_from` entries."""
         state = self._state()
         skew = state.get("skew_s", 0.0)
         entries = []
@@ -290,7 +291,7 @@ class RemoteProbe(SlurmProbe):
             if local is None:
                 continue
             entries.append((name, local.resolve(), start + skew, args))
-        return cwds_from(entries), stems_from(entries)
+        return cwds_from(entries), stems_from(entries), programs_from(entries)
 
     def _job_dirs_under(self, workdir: Path) -> list[Path]:
         """Job directories at or below a working directory in the MIRROR.
@@ -306,8 +307,9 @@ class RemoteProbe(SlurmProbe):
         """The remote's queue or its process table, mapped into the mirror."""
         if self.use_slurm:
             return super().snapshot(job_dirs)
-        cwds, stems = self._processes()
-        return {cwd: Liveness(True, "process", since=t, stems=stems.get(cwd))
+        cwds, stems, programs = self._processes()
+        return {cwd: Liveness(True, "process", since=t, stems=stems.get(cwd),
+                              programs=programs.get(cwd))
                 for cwd, t in cwds.items()}
 
     def default(self, job_dir):
