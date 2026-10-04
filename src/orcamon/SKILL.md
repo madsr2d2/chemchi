@@ -228,9 +228,7 @@ beside yours. When they say "this", "these atoms", "the bond I picked" or
 geometry their TUI shows and how many atoms that geometry has, the atoms they
 picked — ORCA's 0-based numbers, as the TUI labels them — with their elements
 and the distance, angle or dihedral between them, and two ready commands:
-`as measure` for the picked atoms and `as XYZ` for the geometry.
-`orcamon select JOB --atoms N --molecule` turns picked atoms into the group
-they belong to. When the
+`as measure` for the picked atoms and `as XYZ` for the geometry. When the
 picked atoms can be edited, `view` also gives an `as edit` line; when they
 cannot (an angle whose middle atom is not bonded to both others, two atoms of
 one fragment that are not bonded), a `note` says why. The person can make the
@@ -258,6 +256,32 @@ input beside the others and focus it — the TUI draws a job's input geometry
 before there is any output. It waits up to `--timeout` seconds (default 5) for
 the TUI to take the request; exit 4 means it did not, exit 2 that it could not
 show it. The person can press `b` to go back.
+
+## Selecting atoms
+
+When the person says "the selected substrate", "this fragment", "these
+groups" or means a set of atoms rather than one, run `orcamon view` first.
+Take the `as select` line it prints — the group's atoms, or the picks when
+the group is empty — and add the steps that turn it into the set they mean:
+`--molecule` for the whole molecule an atom sits in, `--side I J` for the
+substituent on J's side of the bond I-J, `--within R` or
+`--within-molecules R` for every atom, or every molecule, within R Å of the
+set, and `--hydrogens` to complete it. Before using a group as a QM or xtb
+layer, add `--clean-cuts`: it grows the group until every bond it cuts is a
+single C-C bond outside a ring, where a link atom is safe.
+
+`orcamon select` reports the `cuts` and `electrons` rows and prints a ready
+`as focus` line. Read the cut bonds and their reasons — `hydrogen`, `metal`,
+`not C-C`, `ring`, `short C-C` — and when a cut is not clean say what it is
+and ask before using the group as a layer: the boundary changes the
+chemistry. The `electrons` row counts the neutral atoms plus one hydrogen cap
+per cut bond and gives the parity at charge 0; the charge is the person's to
+supply. Show the group with the `as focus` line (`orcamon focus JOB --group
+...` with the same geometry flags), and use `--save NAME` to keep a group the
+person names and `--name NAME` to add it to a later selection. Never assemble
+an atom list by reading coordinates or connectivity yourself: the walks in
+`orcamon select` are the tool for it, and a hand-made list is where wrong
+atom numbers come from.
 
 ## Other rules
 
