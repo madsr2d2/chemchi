@@ -11,7 +11,7 @@ Plan: `docs/plans/PLAN_ORCAMON_XTB_CREST.md`. Branch `master` from `master` (`b5
 | XC5 runs in a directory | DONE | bc1ae19 | 1 | monitor 340/0, orcamon 429/0; no deviations |
 | XC6 discovery, labels, resolve | DONE | 5e7d81c | 1 | monitor 340/0, orcamon 437/0; no deviations |
 | XC7 identity from the command line | DONE | d2e6a5e | 1 | monitor 347/0, orcamon 437/0; no deviations |
-| XC8 status, flags, geometry | TODO | | | |
+| XC8 status, flags, geometry | DONE | 6a48197 | 1 | monitor 347/0, orcamon 444/0; deviation accepted: plan's `test_the_irc_says_where_it_is` is really `test_the_irc_is_summarised_and_flagged` (passes unchanged) |
 | XC9 xtb and crest processes | TODO | | | |
 | XC10 report schema 2 | TODO | | | |
 | XC11 CREST ensemble as a path | TODO | | | |
@@ -33,6 +33,7 @@ Statuses: TODO | DONE | BLOCKED
 | XC5 | 340 pass, 0 failure(s) | 429 pass, 0 failure(s) |
 | XC6 | 340 pass, 0 failure(s) | 437 pass, 0 failure(s) |
 | XC7 | 347 pass, 0 failure(s) | 437 pass, 0 failure(s) |
+| XC8 | 347 pass, 0 failure(s) | 444 pass, 0 failure(s) |
 
 ## Gates
 
@@ -47,6 +48,7 @@ Statuses: TODO | DONE | BLOCKED
 - 2026-10-03T23:40:14Z XC5 DONE (bc1ae19), reviewed PASS round 1: monitor 340 pass/0 failure(s), orcamon 429 pass/0 failure(s); no deviations.
 - 2026-10-03T23:46:45Z XC6 DONE (5e7d81c), reviewed PASS round 1: monitor 340 pass/0 failure(s), orcamon 437 pass/0 failure(s); no deviations.
 - 2026-10-03T23:53:29Z XC7 DONE (d2e6a5e), reviewed PASS round 1: monitor 347 pass/0 failure(s), orcamon 437 pass/0 failure(s); no deviations.
+- 2026-10-04T00:01:13Z XC8 DONE (6a48197), reviewed PASS round 1: monitor 347 pass/0 failure(s), orcamon 444 pass/0 failure(s); deviations accepted: plan's `test_the_irc_says_where_it_is` is `test_the_irc_is_summarised_and_flagged` (unchanged), namespaced xtb geometry name chosen by namespace.
 
 ## Backlog
 
@@ -59,3 +61,5 @@ Statuses: TODO | DONE | BLOCKED
 - XC6: docstring wrap in `resolve.py` (lines 3–6) is uneven; cosmetic.
 - XC7: helpers `_tokens`/`_value_after`/`_int_value_after`/`_file_int`/`_INTEGER_RE` are duplicated across `xtblog.py` and `crestlog.py`; could be shared later.
 - XC7: xtb `--metaopt` never reads an optimization level after it (the plan specified levels only for `--opt`, `--ohess`, `--omd`).
+- XC8: `no_log_status` and `compute_status` duplicate the alive/queued unpacking; fine for now.
+- XC8: implementer's first commit message was mangled and re-committed after a soft reset of its own in-progress commit; final history is one clean commit.
