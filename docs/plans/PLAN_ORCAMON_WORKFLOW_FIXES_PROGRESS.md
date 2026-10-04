@@ -4,7 +4,7 @@ Plan: `docs/plans/PLAN_ORCAMON_WORKFLOW_FIXES.md`. Branch `master` from `master`
 
 | Task | Status | Commits | Rounds | Note |
 |---|---|---|---|---|
-| FX1 clean skips a sibling's files | TODO | | | |
+| FX1 clean skips a sibling's files | DONE | 165661b | 1 | Reviewer PASS; test_monitor 427 pass/0 fail, test_orcamon 581 pass/0 fail; no deviations |
 | FX2 remote root refuses derive, clean, files | TODO | | | |
 | FX3 replace refuses a partial geometry | TODO | | | |
 
@@ -15,6 +15,7 @@ Statuses: TODO | DONE | BLOCKED
 | After | test_monitor | test_orcamon |
 |---|---|---|
 | baseline | 0 failure(s) (427 pass) | 0 failure(s) (578 pass) |
+| FX1 | 0 failure(s) (427 pass) | 0 failure(s) (581 pass) |
 
 ## Gates
 
@@ -22,4 +23,8 @@ Statuses: TODO | DONE | BLOCKED
 
 ## Log
 
+- 2026-10-04T22:03Z FX1 DONE at 165661b (round 1): reviewer PASS; test_monitor 427 pass/0 failure, test_orcamon 581 pass/0 failure; no deviations.
+
 ## Backlog
+
+- FX1: `scratch_files` now calls `stems_in`, which reads every `.inp` in the directory (via `looks_like_orca_input`) on each call; fine at the current scale (reviewer).
