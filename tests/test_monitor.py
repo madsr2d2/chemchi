@@ -3664,6 +3664,39 @@ def test_a_replace_refuses_a_partial_geometry():
               f"{sorted(p.name for p in (root / 'r').iterdir())}")
 
 
+def test_a_replace_with_inhess_does_not_warn_about_the_old_hessian():
+    print("\na replace with --inhess does not warn about the Hessian it replaced")
+    import tempfile
+
+    from orcamon.core.draft import write_replace, xyz_text
+
+    F = [("C", 0.0, 0.0, 0.0), ("C", 1.5, 0.0, 0.0), ("H", -0.5, 1.0, 0.0),
+         ("O", 2.0, 1.0, 0.0), ("H", 2.0, 1.0, 1.0)]
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        (root / "r").mkdir()
+        (root / "r" / "job.inp").write_text(
+            '! B97-3c OptTS\n%geom\n  inhess Read\n  InHessName "old.hess"\n'
+            'end\n* xyzfile 0 1 seed.xyz\n')
+        (root / "r" / "seed.xyz").write_text(xyz_text(F, "seed"))
+        (root / "r" / "old.hess").write_text("old\n")
+        (root / "h").mkdir()
+        (root / "h" / "new.hess").write_text("new\n")
+        job = Job(root / "r", "job", root)
+        job.refresh(Liveness(None, "mtime"))
+
+        written = write_replace(job, F, "n", inhess=(root / "h" / "new.hess").resolve())
+
+        check("the replaced Hessian is not warned about",
+              not any("old.hess" in warning for warning in written.warnings),
+              f"{written.warnings}")
+        text = (root / "r" / "job.inp").read_text()
+        check("the input names the new Hessian and no longer the old one",
+              '  InHessName "../h/new.hess"' in text and "old.hess" not in text,
+              f"{text!r}")
+
+
 def test_the_input_names_every_atom_it_uses():
     print("\nthe atom numbers an input uses are read from every syntax")
     from orcamon.core.orca_input import atom_references, qm_atoms
@@ -4184,6 +4217,7 @@ if __name__ == "__main__":
     test_a_draft_is_a_new_job_beside_the_old()
     test_a_draft_takes_new_keywords()
     test_a_replace_refuses_a_partial_geometry()
+    test_a_replace_with_inhess_does_not_warn_about_the_old_hessian()
     test_the_input_names_every_atom_it_uses()
     test_the_first_geometry_is_kept()
     test_the_log_is_named_by_the_state()
