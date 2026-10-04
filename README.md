@@ -685,8 +685,9 @@ options:
                         state cache
   --cycle C             optimization cycle (within --step for a scan)
   --step S              scan step (its last cycle unless --cycle)
-  --point N             a point on an IRC or NEB path: the signed IRC point (0 is the
-                        TS, negative is backward) or the NEB image
+  --point N             a point on an IRC or NEB path, or a CREST ensemble: the signed
+                        IRC point (0 is the TS, negative is backward), the NEB image, or
+                        the conformer (1 is the lowest)
   --region {all,qm}     qm: only a multilayer job's high-level (QM1) atoms (default:
                         all)
   --json                print one JSON document instead of text
@@ -720,8 +721,9 @@ options:
                         state cache
   --cycle C             optimization cycle (within --step for a scan)
   --step S              scan step (its last cycle unless --cycle)
-  --point N             a point on an IRC or NEB path: the signed IRC point (0 is the
-                        TS, negative is backward) or the NEB image
+  --point N             a point on an IRC or NEB path, or a CREST ensemble: the signed
+                        IRC point (0 is the TS, negative is backward), the NEB image, or
+                        the conformer (1 is the lowest)
   --json                print one JSON document instead of text
 ```
 
@@ -771,8 +773,9 @@ options:
   --allow-new-bonds     write the file even when the edit makes a new bond
   --cycle C             optimization cycle (within --step for a scan)
   --step S              scan step (its last cycle unless --cycle)
-  --point N             a point on an IRC or NEB path: the signed IRC point (0 is the
-                        TS, negative is backward) or the NEB image
+  --point N             a point on an IRC or NEB path, or a CREST ensemble: the signed
+                        IRC point (0 is the TS, negative is backward), the NEB image, or
+                        the conformer (1 is the lowest)
   --json                print one JSON document instead of text
 ```
 
@@ -829,8 +832,9 @@ options:
                         state cache
   --cycle C             optimization cycle (within --step for a scan)
   --step S              scan step (its last cycle unless --cycle)
-  --point N             a point on an IRC or NEB path: the signed IRC point (0 is the
-                        TS, negative is backward) or the NEB image
+  --point N             a point on an IRC or NEB path, or a CREST ensemble: the signed
+                        IRC point (0 is the TS, negative is backward), the NEB image, or
+                        the conformer (1 is the lowest)
   --json                print one JSON document instead of text
   --max-lines N         cap on text output lines (default: 60)
 ```
@@ -971,8 +975,9 @@ options:
                         state cache
   --atoms I,J,…         atoms to ring and measure: ORCA's 0-based numbers, comma-
                         separated, up to 4
-  --point N             a point on an IRC or NEB path: the signed IRC point (0 is the
-                        TS, negative is backward) or the NEB image
+  --point N             a point on an IRC or NEB path, or a CREST ensemble: the signed
+                        IRC point (0 is the TS, negative is backward), the NEB image, or
+                        the conformer (1 is the lowest)
   --step S              scan step (its last cycle unless --cycle)
   --cycle C             optimization cycle (within --step for a scan)
   --mode N              animate this normal mode (ORCA's mode number)
@@ -1018,8 +1023,9 @@ options:
   --no-fog              do not fade distant atoms
   --see-through         show the QM region through the environment where the environment
                         covers it
-  --point N             a point on an IRC or NEB path: the signed IRC point (0 is the
-                        TS, negative is backward) or the NEB image
+  --point N             a point on an IRC or NEB path, or a CREST ensemble: the signed
+                        IRC point (0 is the TS, negative is backward), the NEB image, or
+                        the conformer (1 is the lowest)
   --mode N              animate a normal mode, imaginary or real: ORCA's mode number
                         (the one `orcamon freqs` prints)
   --phase DEG           where in the oscillation to draw, 0-360 degrees (default: 90.0)

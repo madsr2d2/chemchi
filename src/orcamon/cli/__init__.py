@@ -38,6 +38,12 @@ EXIT_CODES = (
 
 DEFAULT_MAX_LINES = 60
 
+# The `--point` help every command that names a path point shares: an IRC or
+# NEB path point, or a position in a finished CREST ensemble (D10).
+POINT_HELP = ("a point on an IRC or NEB path, or a CREST ensemble: the signed IRC point "
+              "(0 is the TS, negative is backward), the NEB image, or the conformer "
+              "(1 is the lowest)")
+
 
 _Formatter = argparse.RawDescriptionHelpFormatter
 
@@ -124,9 +130,7 @@ def build_parser() -> argparse.ArgumentParser:
     _job(p)
     p.add_argument("--cycle", type=int, metavar="C", help="optimization cycle (within --step for a scan)")
     p.add_argument("--step", type=int, metavar="S", help="scan step (its last cycle unless --cycle)")
-    p.add_argument("--point", type=int, metavar="N",
-                   help="a point on an IRC or NEB path: the signed IRC point (0 is the TS, "
-                        "negative is backward) or the NEB image")
+    p.add_argument("--point", type=int, metavar="N", help=POINT_HELP)
     p.add_argument("--region", choices=("all", "qm"), default="all",
                    help="qm: only a multilayer job's high-level (QM1) atoms (default: all)")
     _output(p, lines=False)
@@ -139,9 +143,7 @@ def build_parser() -> argparse.ArgumentParser:
                         "3 an angle, 4 a dihedral")
     p.add_argument("--cycle", type=int, metavar="C", help="optimization cycle (within --step for a scan)")
     p.add_argument("--step", type=int, metavar="S", help="scan step (its last cycle unless --cycle)")
-    p.add_argument("--point", type=int, metavar="N",
-                   help="a point on an IRC or NEB path: the signed IRC point (0 is the TS, "
-                        "negative is backward) or the NEB image")
+    p.add_argument("--point", type=int, metavar="N", help=POINT_HELP)
     _output(p, lines=False)
 
     p = add("edit", "write a changed copy of a geometry: rotate a bond, set a distance, an angle or a dihedral",
@@ -172,9 +174,7 @@ def build_parser() -> argparse.ArgumentParser:
                    help="write the file even when the edit makes a new bond")
     p.add_argument("--cycle", type=int, metavar="C", help="optimization cycle (within --step for a scan)")
     p.add_argument("--step", type=int, metavar="S", help="scan step (its last cycle unless --cycle)")
-    p.add_argument("--point", type=int, metavar="N",
-                   help="a point on an IRC or NEB path: the signed IRC point (0 is the TS, "
-                        "negative is backward) or the NEB image")
+    p.add_argument("--point", type=int, metavar="N", help=POINT_HELP)
     _output(p, lines=False)
 
     p = add("check", "what in a job's input would fail or mislead before it runs",
@@ -187,9 +187,7 @@ def build_parser() -> argparse.ArgumentParser:
     _job(p)
     p.add_argument("--cycle", type=int, metavar="C", help="optimization cycle (within --step for a scan)")
     p.add_argument("--step", type=int, metavar="S", help="scan step (its last cycle unless --cycle)")
-    p.add_argument("--point", type=int, metavar="N",
-                   help="a point on an IRC or NEB path: the signed IRC point (0 is the TS, "
-                        "negative is backward) or the NEB image")
+    p.add_argument("--point", type=int, metavar="N", help=POINT_HELP)
     _output(p)
 
     p = add("run", "start ORCA on a job on this machine, after checking it",
@@ -230,9 +228,7 @@ def build_parser() -> argparse.ArgumentParser:
     _job(p)
     p.add_argument("--atoms", metavar="I,J,…",
                    help="atoms to ring and measure: ORCA's 0-based numbers, comma-separated, up to 4")
-    p.add_argument("--point", type=int, metavar="N",
-                   help="a point on an IRC or NEB path: the signed IRC point (0 is the TS, "
-                        "negative is backward) or the NEB image")
+    p.add_argument("--point", type=int, metavar="N", help=POINT_HELP)
     p.add_argument("--step", type=int, metavar="S", help="scan step (its last cycle unless --cycle)")
     p.add_argument("--cycle", type=int, metavar="C", help="optimization cycle (within --step for a scan)")
     p.add_argument("--mode", type=int, metavar="N", help="animate this normal mode (ORCA's mode number)")
@@ -257,9 +253,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--no-fog", action="store_true", help="do not fade distant atoms")
     p.add_argument("--see-through", action="store_true",
                    help="show the QM region through the environment where the environment covers it")
-    p.add_argument("--point", type=int, metavar="N",
-                   help="a point on an IRC or NEB path: the signed IRC point (0 is the TS, "
-                        "negative is backward) or the NEB image")
+    p.add_argument("--point", type=int, metavar="N", help=POINT_HELP)
     p.add_argument("--mode", type=int, metavar="N",
                    help="animate a normal mode, imaginary or real: ORCA's mode number "
                         "(the one `orcamon freqs` prints)")

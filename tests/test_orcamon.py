@@ -657,7 +657,7 @@ def test_a_path_is_listed_and_drawn():
 
         code, out, err = _orcamon([*argv, "geom", "plain", "--point", "0"])
         check("a job with no path refuses --point",
-              code == 2 and "no reaction path" in err, err)
+              code == 2 and "--point needs an IRC, an NEB or a finished CREST ensemble" in err, err)
 
         png = root / "p.png"
         code, out, err = _orcamon([*argv, "snapshot", "irc", "--point", "-2", "-o", str(png)])
@@ -3071,7 +3071,8 @@ def test_focus_waits_for_the_tui_to_take_it():
             code, out, err = cli("focus", "water", "--step", "1", "--cycle", "1")
             two_axes = code == 2 and "focus takes one of --point, --step or --cycle" in err
             code, out, err = cli("focus", "water", "--point", "0")
-            no_path = code == 2 and "--point needs an IRC or NEB job" in err
+            no_path = (code == 2
+                       and "--point needs an IRC, an NEB or a finished CREST ensemble" in err)
             check("the geometry, the atoms and the mode are checked before anything is sent",
                   bad_atoms and no_freq and two_axes and no_path,
                   f"{bad_atoms} {no_freq} {two_axes} {no_path}")
@@ -5814,6 +5815,106 @@ def test_xtb_and_crest_processes_are_seen():
               f"{crest_done} {xtb_failed} {xtb_done}")
 
 
+def test_a_crest_ensemble_is_a_path():
+    print("\na finished CREST ensemble is a path: energies, geom --point and the footer")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp) / "runs"
+        _runs_tree(root)
+        argv = ["--root", str(root), "--liveness", "mtime", "--no-cache"]
+
+        saved = os.environ.get("XDG_CACHE_HOME")
+        os.environ["XDG_CACHE_HOME"] = str(Path(tmp) / "cache")
+        try:
+            code, doc, err = _json([*argv, "energies", "crest_done"])
+            rows = doc["rows"] if doc else []
+            check("energies --json lists one conformer per frame, dE from the lowest",
+                  code == 0 and doc is not None and doc["mode"] == "ensemble"
+                  and [r["point"] for r in rows] == [1, 2, 3]
+                  and all(abs(r["dE_kj_mol"] - want) < 1e-3
+                          for r, want in zip(rows, [0.0, 6.1437, 19.2712])),
+                  f"{code} {doc} {err}")
+
+            code, out, err = _orcamon([*argv, "energies", "crest_done"])
+            check("the text footer says the dE is from the lowest conformer",
+                  code == 0 and out.splitlines()[-1] == "dE from the lowest conformer",
+                  f"{code} {out!r} {err!r}")
+
+            code, doc, err = _json([*argv, "geom", "crest_done", "--point", "2"])
+            point = doc["point"] if doc else {}
+            atoms = doc["atoms"] if doc else []
+            code2, out, err2 = _orcamon([*argv, "geom", "crest_done", "--point", "2"])
+            check("geom --point gives that conformer's geometry and names it",
+                  code == 0 and point.get("energy_eh") == -12.51
+                  and point.get("source") == "crest_conformers.xyz"
+                  and len(atoms) == 3 and atoms[0] == ["O", 0.0, 0.0, 0.1]
+                  and code2 == 0 and "conformer 2" in out.split("\n")[1],
+                  f"{code} {doc} {err} {code2} {out!r} {err2}")
+
+            code, doc, err = _json([*argv, "energies", "crest_killed"])
+            rows = doc["rows"] if doc else None
+            code2, out, err2 = _orcamon([*argv, "geom", "crest_killed", "--point", "1"])
+            check("a killed CREST run is not a result: mode opt, no rows, --point refused",
+                  code == 0 and doc is not None and doc["mode"] == "opt" and rows == []
+                  and code2 == 2 and "finished CREST ensemble" in err2,
+                  f"{code} {doc} {err} {code2} {out!r} {err2}")
+        finally:
+            if saved is None:
+                os.environ.pop("XDG_CACHE_HOME", None)
+            else:
+                os.environ["XDG_CACHE_HOME"] = saved
+
+
+def test_the_tui_scrubs_an_ensemble():
+    print("\nthe TUI charts a finished CREST ensemble and scrubs its conformers")
+    import asyncio
+    import tempfile
+    import time as _time
+    from pathlib import Path
+
+    from orcamon.tui.app import MonitorApp
+    from test_monitor import CREST_CONFORMERS_XYZ, CREST_DONE_LOG
+
+    async def drive(root):
+        app = MonitorApp(root, liveness="mtime", graphics="text", notify_mode="off")
+        async with app.run_test(size=(180, 50)) as pilot:
+            chart = app.query_one("#chart")
+            deadline = _time.monotonic() + 5
+            while not (app.jobs and all(j.parsed for j in app.jobs)
+                       and chart._points) and _time.monotonic() < deadline:
+                await pilot.pause(0.05)
+
+            title = lambda: app.query_one("#geometry").border_title
+            check("the chart is the ensemble, one dot per conformer, on the first",
+                  chart._mode == "ensemble" and len(chart._points) == 3
+                  and title().endswith("· conformer 1"),
+                  f"{chart._mode} {len(chart._points)} {title()!r}")
+            chart.focus()
+            await pilot.press("right")
+            await pilot.pause(0.2)
+            check("right walks the pane to the next conformer",
+                  title().endswith("· conformer 2"), title())
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp) / "runs"
+        done = root / "crest_done"
+        done.mkdir(parents=True)
+        (done / "crest.out").write_text(CREST_DONE_LOG)
+        (done / "crest_conformers.xyz").write_text(CREST_CONFORMERS_XYZ)
+
+        saved = os.environ.get("XDG_CACHE_HOME")
+        os.environ["XDG_CACHE_HOME"] = str(Path(tmp) / "cache")
+        try:
+            asyncio.run(drive(root))
+        finally:
+            if saved is None:
+                os.environ.pop("XDG_CACHE_HOME", None)
+            else:
+                os.environ["XDG_CACHE_HOME"] = saved
+
+
 if __name__ == "__main__":
     test_the_core_needs_only_the_standard_library()
     test_a_job_argument_names_one_job()
@@ -5897,6 +5998,8 @@ if __name__ == "__main__":
     test_xtb_and_crest_runs_are_jobs()
     test_a_run_says_how_it_stands()
     test_xtb_and_crest_processes_are_seen()
+    test_a_crest_ensemble_is_a_path()
+    test_the_tui_scrubs_an_ensemble()
     print(f"\n{len(FAILURES)} failure(s)"
           + (": " + ", ".join(FAILURES) if FAILURES else ""))
     raise SystemExit(1 if FAILURES else 0)
