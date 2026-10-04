@@ -15,7 +15,7 @@ Plan: `docs/plans/PLAN_ORCAMON_AGENT_WORKFLOW.md`. Branch `master` from `master`
 | WF9 drop the command palette | DONE | 7d40fcd | 1 | reviewer: test_monitor 427 pass/0 fail, test_orcamon 564 pass/0 fail (plan's 563 + accepted +1 shift); no deviations |
 | WF10 derive --replace | DONE | f7494da | 1 | reviewer: test_monitor 427 pass/0 fail (one flaky CPU-timing run), test_orcamon 570 pass/0 fail (plan's 569 + accepted +1 shift); accepted deviation: in-place quoted-file warning reworded |
 | WF11 edit --replace | DONE | 998a213 | 1 | reviewer: test_monitor 427 pass/0 fail, test_orcamon 573 pass/0 fail (plan's 572 + accepted +1 shift); accepted deviations: assertion (3) checks the single `!` line not "starts with" (WF10 prepends provenance), `_orca_only` also guards `--replace` |
-| WF12 derive --inhess | TODO | | | |
+| WF12 derive --inhess | DONE | 227a91d | 1 | reviewer: test_monitor 427 pass/0 fail, test_orcamon 578 pass/0 fail (plan's 577 + accepted +1 shift); no deviations |
 
 Statuses: TODO | DONE | BLOCKED
 
@@ -24,6 +24,7 @@ Statuses: TODO | DONE | BLOCKED
 | After | test_monitor | test_orcamon |
 |---|---|---|
 | baseline | 0 failure(s) (424 pass) | 0 failure(s) (530 pass) |
+| final (WF12) | 0 failure(s) (427 pass) | 0 failure(s) (578 pass) |
 
 ## Gates
 
@@ -49,6 +50,7 @@ Statuses: TODO | DONE | BLOCKED
 - 2026-10-04T21:19:09Z WF9 DONE (7d40fcd), review PASS round 1; test_orcamon 564 (expected 563 + the +1 shift), test_monitor 427.
 - 2026-10-04T21:28:40Z WF10 DONE (f7494da), review PASS round 1; test_orcamon 570 (expected 569 + the +1 shift), test_monitor 427 (one CPU-timing flake).
 - 2026-10-04T21:38:37Z WF11 DONE (998a213), review PASS round 1; test_orcamon 573 (expected 572 + the +1 shift), test_monitor 427 (a TUI text flake on one reviewer run).
+- 2026-10-04T21:49:15Z WF12 DONE (227a91d), review PASS round 1; test_orcamon 578 (expected 577 + the +1 shift), test_monitor 427. All 12 tasks DONE.
 
 ## Backlog
 
@@ -70,3 +72,5 @@ Statuses: TODO | DONE | BLOCKED
 - WF10 if the input write fails after the geometry write, the seed geometry is already overwritten (the `.bak` copies exist, so nothing is lost).
 - TUI test `test_w_asks_for_the_keywords` crashed once with `NoMatches: No nodes match '#geometry'` (passed on reruns) — timing flake worth a separate task.
 - WF11 `edit --replace` JSON has no `next` field for `--rerun`, unlike `derive --replace` (the plan fixes it that way).
+- WF12 `write_replace`'s quoted-name warning still names a source `InHessName` file that `--inhess` removed (plan step 2 asked for the skip only in `write_draft`).
+- WF12 test passes the second derive's source as `"opt_done"`, not an absolute path (resolves through `--root`; no effect).
