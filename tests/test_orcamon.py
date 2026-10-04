@@ -4680,6 +4680,42 @@ def test_edit_replaces_the_seed_in_place():
               repr((d / "job.inp").read_text()))
 
 
+def test_the_rerun_hint_names_the_job():
+    print("\nthe --rerun hint names the real job in the text and the JSON")
+    import tempfile
+    from pathlib import Path
+
+    F = [("C", 0.0, 0.0, 0.0), ("C", 1.5, 0.0, 0.0), ("H", -0.5, 1.0, 0.0),
+         ("O", 2.0, 1.0, 0.0), ("H", 2.0, 1.0, 1.0)]
+    with tempfile.TemporaryDirectory() as tmp:
+        base = ["--root", tmp, "--liveness", "mtime", "--no-cache"]
+
+        r = Path(tmp) / "r"
+        r.mkdir()
+        (r / "job.inp").write_text("! B97-3c Opt\n* xyzfile 0 1 seed.xyz\n")
+        (r / "seed.xyz").write_text("3\nseed\nO 0 0 0\nH 0 0 1\nH 0 1 0\n")
+        (r / "job.out").write_text(_opt(3, [-76.10, -76.20, -76.25]) + _CONVERGED + "\n"
+                                   + _DONE + "\n")
+        code, doc, err = _json([*base, "derive", str(r), "--replace",
+                                "--keywords", "! B97-3c Freq", "--yes", "--no-focus"])
+        check("derive --replace's next names the job, not <label>",
+              code == 0 and doc is not None
+              and doc["replace"]["next"] == "orcamon run r --rerun",
+              f"{code} {doc} {err}")
+
+        e = Path(tmp) / "e"
+        e.mkdir()
+        atoms = "".join(f"{el} {x} {y} {z}\n" for el, x, y, z in F)
+        (e / "job.inp").write_text("! B97-3c Opt\n* xyz 0 1\n" + atoms + "*\n")
+        (e / "job.out").write_text(_DONE + "\n")
+        code, doc, err = _json([*base, "edit", str(e), "--set-angle", "0", "1", "3", "90",
+                                "--replace", "--yes", "--no-focus"])
+        check("edit --replace's next names the job too",
+              code == 0 and doc is not None
+              and doc["replace"]["next"] == "orcamon run e --rerun",
+              f"{code} {doc} {err}")
+
+
 def test_check_finds_what_would_fail():
     print("\ncheck: the input faults that would waste a run, before it runs")
     import tempfile
@@ -7199,6 +7235,7 @@ if __name__ == "__main__":
     test_derive_replaces_the_seed_in_place()
     test_derive_reads_a_hessian_from_another_job()
     test_edit_replaces_the_seed_in_place()
+    test_the_rerun_hint_names_the_job()
     test_check_finds_what_would_fail()
     test_check_names_a_missing_hessian_and_the_freq_cost()
     test_connectivity_names_bonds_made_and_broken()
