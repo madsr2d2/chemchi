@@ -1030,6 +1030,25 @@ def test_files_summarises_a_job_directory():
               and ".tmp" not in out, out + err)
 
 
+def test_tail_grep_searches_the_whole_log():
+    print("\ntail --grep: the whole log, not a window at its end")
+    import tempfile
+    from pathlib import Path
+    with tempfile.TemporaryDirectory() as tmp:
+        d = Path(tmp)
+        (d / "job.inp").write_text("! B97-3c Opt\n")
+        (d / "job.out").write_text(
+            "A_UNIQUE_SETUP_LINE\n" + "".join(f"filler {i}\n" for i in range(2500)) + "END\n")
+        code, out, err = _orcamon(["--root", tmp, "--liveness", "mtime", "--no-cache",
+                                   "tail", tmp, "--grep", "A_UNIQUE_SETUP_LINE"])
+        check("a match above the old 2000-line window is found",
+              code == 0 and out.strip() == "A_UNIQUE_SETUP_LINE", f"{code} {out!r} {err}")
+        code, out, err = _orcamon(["--root", tmp, "--liveness", "mtime", "--no-cache",
+                                   "tail", tmp, "--grep", "NO_SUCH_LINE_ANYWHERE"])
+        check("a pattern with no match prints nothing and exits 0",
+              code == 0 and out == "", f"{code} {out!r} {err}")
+
+
 def test_a_cached_state_equals_a_fresh_parse():
     print("\nthe state cache: a resumed parse equals a fresh one, and a stale entry is refused")
     import tempfile
@@ -6645,6 +6664,7 @@ if __name__ == "__main__":
     test_wait_returns_when_the_job_is_done()
     test_the_other_commands_answer_boundedly()
     test_files_summarises_a_job_directory()
+    test_tail_grep_searches_the_whole_log()
     test_a_cached_state_equals_a_fresh_parse()
     test_the_cli_uses_the_cache_and_can_refuse_it()
     test_events_announce_changes_not_the_first_scan()

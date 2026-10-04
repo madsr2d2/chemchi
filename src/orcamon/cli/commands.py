@@ -41,7 +41,6 @@ EXIT_OK, EXIT_JOB_BAD, EXIT_USAGE, EXIT_TIMEOUT = 0, 1, 2, 4
 BAD = frozenset({Status.FAILED.value, Status.STOPPED.value})
 
 TAIL_CAP = 400
-TAIL_GREP_WINDOW = 2000
 ERRORS_SHOWN = 20
 ENERGIES_DEFAULT_LAST = 50
 
@@ -1891,6 +1890,33 @@ def last_lines(path: Path, n: int, block: int = 65536) -> list[str]:
     return lines[-n:] if n else []
 
 
+def grep_lines(path: Path, rx: "re.Pattern[str]", keep: int) -> list[str]:
+    """Every line of `path` matching `rx`, streamed in bounded chunks, the
+    last `keep` of them. Bounded memory: one chunk plus the kept lines."""
+    kept: deque = deque(maxlen=keep)
+    with open(path, "rb") as f:
+        carry = b""
+        while True:
+            block = f.read(READ_CHUNK_BYTES)
+            if not block:
+                break
+            data = carry + block
+            cut = data.rfind(b"\n")
+            if cut == -1:
+                carry = data
+                continue
+            text = data[: cut + 1].decode("utf-8", errors="replace")
+            carry = data[cut + 1 :]
+            for line in text.split("\n")[:-1]:
+                if rx.search(line):
+                    kept.append(line)
+        if carry:
+            line = carry.decode("utf-8", errors="replace")
+            if rx.search(line):
+                kept.append(line)
+    return list(kept)
+
+
 @_with_job
 def cmd_tail(args, job: Job) -> int:
     if job.out_path is None:
@@ -1903,7 +1929,7 @@ def cmd_tail(args, job: Job) -> int:
             rx = re.compile(args.grep)
         except re.error as exc:
             raise UsageError(f"bad --grep pattern: {exc}") from None
-        lines = [ln for ln in last_lines(job.out_path, TAIL_GREP_WINDOW) if rx.search(ln)][-n:] if n else []
+        lines = grep_lines(job.out_path, rx, n) if n else []
     else:
         lines = last_lines(job.out_path, n)
     if args.json:

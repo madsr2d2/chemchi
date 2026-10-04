@@ -157,7 +157,7 @@ explains it, the log records no cause. Report that line as the failure and
 say the log gives no more; do not go looking for a cause the output does
 not contain.
 
-`orcamon tail JOB --grep REGEX` searches the end of the output and is the
+`orcamon tail JOB --grep REGEX` searches the whole output and is the
 sanctioned way to look at raw lines. Read the `.out` directly only after that
 and only a bounded slice of it, never the whole file.
 
