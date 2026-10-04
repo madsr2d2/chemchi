@@ -17,7 +17,7 @@ Plan: `docs/plans/PLAN_ORCAMON_XTB_CREST.md`. Branch `master` from `master` (`b5
 | XC11 CREST ensemble as a path | DONE | 24be8bb | 1 | monitor 354/0, orcamon 455/0; 3 deviations accepted: updated 2 stale `--point` message substrings, skip "energies are…" label for ensemble, module-level `PATH_MODES` |
 | XC12 ORCA-only commands refuse | DONE | be54c71 | 1 | monitor 354/0, orcamon 461/0; no deviations |
 | XC13 README and skill | DONE | 3d4e836 | 1 | monitor 354/0, orcamon 463/0; no deviations |
-| XC14 the person tries it | TODO | | | |
+| XC14 the person tries it | DONE | e483f53 | 1 | person accepted all four defaults; only the progress file changed; monitor 354/0, orcamon 463/0 |
 
 Statuses: TODO | DONE | BLOCKED
 
@@ -39,6 +39,7 @@ Statuses: TODO | DONE | BLOCKED
 | XC11 | 354 pass, 0 failure(s) | 455 pass, 0 failure(s) |
 | XC12 | 354 pass, 0 failure(s) | 461 pass, 0 failure(s) |
 | XC13 | 354 pass, 0 failure(s) | 463 pass, 0 failure(s) |
+| XC14 | 354 pass, 0 failure(s) | 463 pass, 0 failure(s) |
 
 ## Gates
 
@@ -82,6 +83,7 @@ No non-default answer, so nothing was added to `## Backlog`.
 - 2026-10-04T00:24:50Z XC11 DONE (24be8bb), reviewed PASS round 1: monitor 354 pass/0 failure(s), orcamon 455 pass/0 failure(s); 3 deviations accepted (2 stale `--point` message substrings updated, ensemble label line skipped so the footer is last, `PATH_MODES` at module scope).
 - 2026-10-04T00:34:00Z XC12 DONE (be54c71), reviewed PASS round 1: monitor 354 pass/0 failure(s), orcamon 461 pass/0 failure(s); no deviations.
 - 2026-10-04T00:40:58Z XC13 DONE (3d4e836), reviewed PASS round 1: monitor 354 pass/0 failure(s), orcamon 463 pass/0 failure(s); no deviations.
+- 2026-10-04T08:30:42Z XC14 DONE (e483f53), human gate accepted all four defaults, reviewed PASS round 1: only the progress file changed; monitor 354 pass/0 failure(s), orcamon 463 pass/0 failure(s).
 
 ## Backlog
 
@@ -100,3 +102,4 @@ No non-default answer, so nothing was added to `## Backlog`.
 - XC10: `paths.path_summary`'s crest branch reads `state.conformer_count` directly while `build_report` uses `getattr`; safe because the branch only runs for crest.
 - XC11: existing TUI tests build `MonitorApp` with caching on but without an isolated `XDG_CACHE_HOME`, so they can touch `~/.cache/orcamon`; pre-existing, the new TUI test isolates its cache.
 - XC13: README gained two external documentation links (xtb, CREST docs); harmless but not asked for.
+- XC14: the plan's verification table still says "Expected now" 316 / 416 passes; the real final counts are 354 / 463.
