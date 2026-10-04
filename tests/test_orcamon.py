@@ -6579,6 +6579,26 @@ def test_the_docs_name_xtb_and_crest():
           "CREST" in text and "no_log" in text, "CREST or no_log is missing")
 
 
+def test_the_docs_name_group_selection():
+    print("\nthe README and the shipped skill say how to select groups of atoms")
+    from pathlib import Path
+
+    from orcamon.cli import skill
+
+    readme = (Path(__file__).resolve().parents[1] / "README.md").read_text(encoding="utf-8")
+    check("the README has a group-selection section naming the command, ctrl+click, "
+          "--clean-cuts and focus --group",
+          "## Selecting groups of atoms" in readme and "orcamon select" in readme
+          and "--clean-cuts" in readme and "ctrl+click" in readme.lower()
+          and "focus --group" in readme,
+          "the section or one of the terms is missing")
+    body = skill.body()
+    check("the shipped skill says when and how to select atoms",
+          "## Selecting atoms" in body and "as select" in body
+          and "--molecule" in body and "--clean-cuts" in body,
+          "the section or one of the terms is missing")
+
+
 if __name__ == "__main__":
     test_the_core_needs_only_the_standard_library()
     test_a_job_argument_names_one_job()
@@ -6673,6 +6693,7 @@ if __name__ == "__main__":
     test_the_tui_scrubs_an_ensemble()
     test_ordinary_commands_answer_for_every_program()
     test_the_docs_name_xtb_and_crest()
+    test_the_docs_name_group_selection()
     print(f"\n{len(FAILURES)} failure(s)"
           + (": " + ", ".join(FAILURES) if FAILURES else ""))
     raise SystemExit(1 if FAILURES else 0)

@@ -201,7 +201,11 @@ such Hessian is running.
   `I` steps through its real modes, lowest frequency first, `s` picks atoms
   by number (up to four, as the labels show them; the pane title gives their
   distance, angle or dihedral, and picked atoms are ringed and labelled,
-  environment atoms and hidden hydrogens included); `e` sets the picked
+  environment atoms and hidden hydrogens included); ctrl+click adds or
+  removes one atom in the group; `}`/`{` grow and shrink the group by a bond
+  (`{` undoes the last `}` or `M`, then the outer layer), `M` makes it the
+  whole molecule(s), and `g` moves the picks into it, or out, and clears
+  them; `e` sets the picked
   distance, angle or dihedral to a value you type and previews it in the
   pane; `+`/`-` nudge it by 0.05 Å, 1° or 5° (dihedral); `w` asks for the
   directory and then the keywords, pre-filled with the source job's, and
@@ -214,10 +218,10 @@ such Hessian is running.
   and on a bond the atom that half belongs to — and a second click drops it
   (a fifth drops the oldest); `escape` backs out one layer at a time: a live
   preview first, then a running animation (a mode or the rocking molecule),
-  then the picks. `h` toggles hydrogens, `p` steps through face-on
-  principal-axis views, and `0` resets the camera. `o` rocks the molecule
-  gently (+/-15 degrees over 6 s) to show it in the round; it is off by
-  default, because a steady 5 frames a second at up to 35 KB each is
+  then the picks, then the group. `h` toggles hydrogens, `p` steps through
+  face-on principal-axis views, and `0` resets the camera. `o` rocks the
+  molecule gently (+/-15 degrees over 6 s) to show it in the round; it is off
+  by default, because a steady 5 frames a second at up to 35 KB each is
   noticeable over a slow ssh link. The job list is a tree: folders holding a
   job that needs a look start open and the rest closed, `j`/`k` move, `l`/`h`
   open and close (or step in and out), `enter` folds, `E` opens and `W`
@@ -299,18 +303,20 @@ the newest live TUI on this machine (a pid that no longer exists is
 ignored) and prints it as text or `--json`; a TUI that exits removes its own
 file. The view carries the number of atoms in the geometry shown, the picked
 atoms' elements and ready `orcamon measure` and `orcamon geom` commands for
-exactly that geometry. **Nothing written there touches a job**: these files
-are messages between the TUI and the agent, never input to ORCA.
+exactly that geometry, and the person's group with a ready `orcamon select`
+line (`as select`) when they have built one. **Nothing written there touches a
+job**: these files are messages between the TUI and the agent, never input to
+ORCA.
 
 `orcamon focus JOB` goes the other way: it makes that TUI jump to the job,
-with `--atoms` ringed and measured, `--point`, `--step` or `--cycle` for one
-geometry, and `--mode N` animated. A draft input the agent has just written
-can be shown too — the TUI draws a job's input geometry before there is any
-output — and a request it cannot match yet is kept for 10 s and one rescan,
-so a job found a moment later still arrives. `--timeout S` is how long the
-command waits for the TUI to take it (default 5; `0` queues it and returns at
-once). Exit 4 means it was not taken in time and stays queued, exit 2 that it
-could not be shown.
+with `--atoms` ringed and measured, `--group` highlighted, `--point`, `--step`
+or `--cycle` for one geometry, and `--mode N` animated. A draft input the
+agent has just written can be shown too — the TUI draws a job's input geometry
+before there is any output — and a request it cannot match yet is kept for
+10 s and one rescan, so a job found a moment later still arrives.
+`--timeout S` is how long the command waits for the TUI to take it (default
+5; `0` queues it and returns at once). Exit 4 means it was not taken in time
+and stays queued, exit 2 that it could not be shown.
 
 ## Saving a picture
 
@@ -374,8 +380,9 @@ number that disagreed with CREST's would mislead.
 
 `check`, `run`, `stop`, `input`, `errors` and `edit --draft` need ORCA and
 refuse an xtb or CREST run with exit 2; `show`, `ls`, `tail` (when the run
-has a log), `wait`, `energies`, `geom`, `measure`, `freqs`, `snapshot`,
-`focus`, `view` and `edit` without `--draft` answer for every program.
+has a log), `wait`, `energies`, `geom`, `measure`, `select`, `freqs`,
+`snapshot`, `focus`, `view` and `edit` without `--draft` answer for every
+program.
 Remote roots (`HOST:PATH`) do not show xtb and CREST runs yet: the mirror
 copies only ORCA files.
 
@@ -433,6 +440,67 @@ only when they say so, and follow it with `orcamon wait`; after the run,
 make the change, say so and ask. Never compute coordinates or write geometry
 code yourself: a hand-made rotation is where sign errors and wrong atom
 numbers come from.
+
+## Selecting groups of atoms
+
+The geometry pane holds two selections. The **picks** are the 1-4 ordered
+atoms a plain click or `s` adds by number; `measure` and the edit keys work
+on them, and they are unchanged. The **group** is a second, unordered
+selection of any size, drawn tinted amber (a picked atom keeps its ring and
+wins the cell): the atoms a change should move or calculate as one piece. The
+pane title says how many atoms it holds.
+
+Ctrl+click adds or removes one atom in the group and leaves the picks alone.
+`}` grows the group by one bond, starting from the picks when it is empty, and
+`M` makes it the whole molecule(s) the group or the picks sit in. `{` undoes
+the last `}` or `M`, exactly; with nothing to undo it removes the group's
+outer layer, so repeated `{` shrinks it one shell at a time. `g` moves the
+picks into the group, or out when every one of them is already in it, and
+clears the picks. `escape` backs out one layer at a time: a live preview
+first, then a running animation (a mode or the rocking molecule), then the
+picks, then the group.
+
+Selection walks exactly the bonds the pane draws: two atoms are bonded when
+they are closer than 1.2 × the sum of their covalent radii (C–C 1.82 Å, C–H
+1.28 Å, O–H 1.16 Å, C–S 2.17 Å), the one bond rule everywhere (see
+`## Changing a geometry` above).
+
+`orcamon select JOB --atoms 5 --molecule` builds a group on the command line,
+for an agent or a script. Its steps are applied to the set in the order they
+are written, starting from the empty set: `--atoms SPEC` adds ORCA's 0-based
+numbers and inclusive ranges (`0:12,15` or `{0:12 15}`), `--name NAME` adds a
+saved selection, `--input` adds the input's `QMAtoms` and `--subtract SPEC`
+removes atoms; `--molecule` adds every atom bonded to a selected one through
+any path, `--grow N` adds the atoms within N bonds and `--shrink N` removes
+the outer layer N times; `--side I J` adds J's side of the bond I-J,
+`--ring ATOM` and `--ring-system ATOM` add a ring, `--within R` and
+`--within-molecules R` add every atom, or every molecule, within R Å of a
+selected one, and `--invert` selects every other atom. `--cut I J`
+(repeatable) removes the bond I-J from the graph for every step, so no walk
+crosses it. `--point`, `--step` and `--cycle` choose the geometry the numbers
+belong to.
+
+Before using a group as a QM or xtb layer, read its cut bonds: `select`
+reports every bond the group boundary crosses with its distance and its
+reasons, `hydrogen` (an end is H), `metal` (an end is a metal), `not C-C`,
+`ring`, or `short C-C` (under 1.45 Å: a double or aromatic bond). A clean cut
+is a single C-C bond outside a ring, at least 1.45 Å long, where link atoms
+work; `--clean-cuts` grows the group until every cut is clean. The `electrons`
+row is the neutral count plus one hydrogen cap per cut bond, with whether it
+is even or odd at charge 0; the charge is the person's to supply.
+
+`--save NAME` saves the result under a name for this job and `--name NAME`
+adds it to a later selection; `--list` shows this job's saved selections with
+their ranges and says when one is stale (saved for a geometry with other
+elements or another atom count), and `--delete NAME` removes one. They live
+under `$XDG_STATE_HOME/orcamon/selections/` (default
+`~/.local/state/orcamon/`), keyed by the job, never in a job directory.
+
+The group travels both ways. The TUI's view file carries `group` and an
+`as select` line — `orcamon view` prints both — so an agent can take the
+person's group or picks and add steps to it. `select` prints an `as focus`
+line back, and `orcamon focus --group 0:3,7` highlights that group in their
+pane (`b` goes back). `select` exits 0 whatever the job's status, like `edit`.
 
 ## Running and stopping
 
@@ -526,6 +594,8 @@ positional arguments:
     geom                a geometry as XYZ: the latest, or a given cycle or scan step
     measure             the distance, angle or dihedral between 2 to 4 atoms of a
                         geometry
+    select              a group of atoms found by walking the bonds: a molecule, one
+                        side of a bond, a ring, or everything near
     edit                write a changed copy of a geometry: rotate a bond, set a
                         distance, an angle or a dihedral
     check               what in a job's input would fail or mislead before it runs
@@ -786,6 +856,63 @@ options:
   --json                print one JSON document instead of text
 ```
 
+### `orcamon select`
+
+```
+usage: orcamon select [-h] [--root DIR] [--liveness {auto,process,slurm,mtime}]
+                      [--quiet-after S] [--no-cache] [--atoms SPEC] [--name NAME]
+                      [--input] [--subtract SPEC] [--molecule] [--grow N] [--shrink N]
+                      [--side I J] [--ring ATOM] [--ring-system ATOM] [--within R]
+                      [--within-molecules R] [--hydrogens] [--clean-cuts] [--invert]
+                      [--cut I J] [--cycle C] [--step S] [--point N] [--save NAME]
+                      [--list] [--delete NAME] [--json] [--max-lines N]
+                      JOB
+
+a group of atoms found by walking the bonds: a molecule, one side of a bond, a ring, or everything near
+
+example: orcamon select opt/ts --atoms 42 --molecule
+
+positional arguments:
+  JOB                   a job directory, a .inp/.out file, or (part of) a job's label
+
+options:
+  -h, --help            show this help message and exit
+  --root DIR            where jobs are looked for (default: $ORCAMON_ROOT or .)
+  --liveness {auto,process,slurm,mtime}
+                        how a job is known to be running (default: auto)
+  --quiet-after S       seconds without output before a job of unknown liveness is
+                        called quiet (default: 1800)
+  --no-cache            parse every output from scratch; neither read nor write the
+                        state cache
+  --atoms SPEC          add these atoms: ORCA's 0-based numbers and inclusive ranges,
+                        e.g. 0:12,15
+  --name NAME           add a saved selection
+  --input               add the input's QMAtoms
+  --subtract SPEC       remove these atoms
+  --molecule            add every atom bonded to a selected one, through any path
+  --grow N              add the atoms within N bonds
+  --shrink N            remove the outer layer N times
+  --side I J            add J's side of the bond I-J
+  --ring ATOM           add the smallest ring through ATOM
+  --ring-system ATOM    add ATOM's fused ring system
+  --within R            add every atom within R Å of a selected one
+  --within-molecules R  add every molecule with an atom within R Å of a selected one
+  --hydrogens           add the hydrogens bonded to selected atoms
+  --clean-cuts          grow until every cut bond is a single C-C bond outside a ring
+  --invert              select every other atom
+  --cut I J             never cross the bond I-J (repeatable)
+  --cycle C             optimization cycle (within --step for a scan)
+  --step S              scan step (its last cycle unless --cycle)
+  --point N             a point on an IRC or NEB path, or a CREST ensemble: the signed
+                        IRC point (0 is the TS, negative is backward), the NEB image, or
+                        the conformer (1 is the lowest)
+  --save NAME           save the result under NAME for this job
+  --list                list this job's saved selections
+  --delete NAME         delete the saved selection NAME
+  --json                print one JSON document instead of text
+  --max-lines N         cap on text output lines (default: 60)
+```
+
 ### `orcamon edit`
 
 ```
@@ -1012,8 +1139,9 @@ options:
 
 ```
 usage: orcamon focus [-h] [--root DIR] [--liveness {auto,process,slurm,mtime}]
-                     [--quiet-after S] [--no-cache] [--atoms I,J,…] [--point N]
-                     [--step S] [--cycle C] [--mode N] [--timeout S] [--json]
+                     [--quiet-after S] [--no-cache] [--atoms I,J,…] [--group SPEC]
+                     [--point N] [--step S] [--cycle C] [--mode N] [--timeout S]
+                     [--json]
                      JOB
 
 show a job in the person's orcamon TUI: a geometry, picked atoms, a mode
@@ -1034,6 +1162,8 @@ options:
                         state cache
   --atoms I,J,…         atoms to ring and measure: ORCA's 0-based numbers, comma-
                         separated, up to 4
+  --group SPEC          a group to highlight: ORCA's 0-based numbers and inclusive
+                        ranges, e.g. 0:12,15
   --point N             a point on an IRC or NEB path, or a CREST ensemble: the signed
                         IRC point (0 is the TS, negative is backward), the NEB image, or
                         the conformer (1 is the lowest)
