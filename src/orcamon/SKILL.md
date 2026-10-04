@@ -76,6 +76,7 @@ from a termination line, so do not report a result from its files alone.
 | `ts_imaginary` | final frequencies of a TS with other than one imaginary mode | `orcamon freqs JOB` |
 | `minimum_imaginary` | final frequencies of a minimum search with an imaginary mode | `orcamon freqs JOB` |
 | `qm2_errors` | the low-level (QM2) region's calculation reported errors | `orcamon errors JOB` |
+| `hessian_incomplete` | a numerical frequency did not finish: no frequencies were produced | `orcamon errors JOB` |
 | `no_log` | an xtb or CREST run found without a log: its status comes from its process and file ages | `orcamon show JOB` |
 
 Imaginary modes are counted and never excused as "small". Whether a

@@ -117,6 +117,8 @@ MARKER_CASES = [
      lambda s: s.hessian_done == 0 and s.hessian_total is None),
     ("\t<< Calculating gradient on displaced geometry   3 (of 5) >>",
      lambda s: s.hessian_done == 1 and s.hessian_total == 5),
+    ("WARNING: It seems that the Numerical calculation ISN'T COMPLETE!",
+     lambda s: s.numerical_incomplete),
     ("       The gradient convergence is overachieved with ",
      lambda s: s._pending_converged_reason == "gradient overachieved"),
     ("       The step convergence is overachieved with ",

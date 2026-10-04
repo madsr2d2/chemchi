@@ -449,6 +449,24 @@ def test_a_numerical_hessian_reports_its_progress():
           f"{state.hessian_done} {state.hessian_total}")
 
 
+def test_an_incomplete_numerical_hessian_is_flagged():
+    print("\nan interrupted numerical Hessian is flagged as incomplete")
+    state = JobState(path=Path("/nonexistent"), stem="job")
+    _feed(state, """
+ORCA NUMERICAL FREQUENCIES
+\t<< Calculating gradient on displaced geometry 1 (of 6) >>
+\t<< Calculating gradient on displaced geometry 2 (of 6) >>
+WARNING: It seems that the Numerical calculation ISN'T COMPLETE!
+""")
+    report = build_report(_report_job(
+        state, "! B97-3c NumFreq\n* xyz 0 1\nH 0 0 0\n*\n", Liveness(False, "process")))
+    check("the parser records ORCA's incomplete warning",
+          state.numerical_incomplete is True)
+    check("the report carries it", report.to_dict()["hessian_incomplete"] is True)
+    check("and it is an attention flag",
+          "hessian_incomplete" in {f["code"] for f in report.to_dict()["attention"]})
+
+
 def test_the_steps_pane_shows_the_latest_cycle():
     print("\nthe geometry-steps pane shows the latest cycle")
     state = JobState(path=Path("/nonexistent"))
@@ -2626,14 +2644,14 @@ def test_report_keys_are_stable():
         "status", "liveness_source", "sched_id", "cycle", "max_cycles",
         "scan_step", "scan_total", "scan_coordinate", "wall_time_s", "last_output_age_s",
         "opt_converged", "opt_maxiter_reached",
-        "hessian_done", "hessian_total",
+        "hessian_done", "hessian_total", "hessian_incomplete",
         "criteria", "negative_eigenvalues", "imaginary_freqs", "freq_cycle", "energy_eh", "energy_label",
         "delta_kj_mol", "scan_max_kj_mol", "scan_max_at", "qm2_errors", "crash_lines", "attention",
     }
     check(f"the key set of schema {REPORT_SCHEMA} is unchanged (change it deliberately: "
           "bump REPORT_SCHEMA and edit this set)", keys == expected,
           f"added {sorted(keys - expected)}, removed {sorted(expected - keys)}")
-    check("and the schema is in the document", REPORT_SCHEMA == 3)
+    check("and the schema is in the document", REPORT_SCHEMA == 4)
 
 
 def test_a_job_that_prints_no_geometry_shows_the_one_it_wrote():
@@ -4058,6 +4076,7 @@ if __name__ == "__main__":
     test_a_missing_geometry_is_labelled_not_borrowed_silently()
     test_every_imaginary_frequency_is_kept()
     test_a_numerical_hessian_reports_its_progress()
+    test_an_incomplete_numerical_hessian_is_flagged()
     test_the_steps_pane_shows_the_latest_cycle()
     test_the_input_names_charge_and_multiplicity()
     test_the_basis_is_the_one_orca_reports()

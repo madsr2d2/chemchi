@@ -25,7 +25,7 @@ from .units import EH_TO_KJ_PER_MOL, format_age, format_wall_time
 
 # The JSON contract's version. `test_report_keys_are_stable` pins the key set;
 # changing it means bumping this and editing that test, deliberately.
-REPORT_SCHEMA = 3
+REPORT_SCHEMA = 4
 
 # Rich markup style per status. Strings, not Rich objects: the core imports
 # nothing outside the standard library, and the TUI hands these to Rich.
@@ -108,6 +108,9 @@ class JobReport:
     # unique conformers its ensemble ended with (D9).
     program: str = "orca"
     conformers: int | None = None
+    # ORCA printed that a numerical Hessian did not finish; defaulted so a
+    # hand-built JobReport need not name it.
+    hessian_incomplete: bool = False
     # Not part of the JSON: what the text renderers need that the contract
     # does not carry.
     _input_read: bool = field(default=True, repr=False)
@@ -193,6 +196,7 @@ def build_report(job: Job, now: float | None = None) -> JobReport:
         opt_converged=state.opt_converged,
         opt_maxiter_reached=state.opt_maxiter_reached,
         hessian_done=state.hessian_done, hessian_total=state.hessian_total,
+        hessian_incomplete=state.numerical_incomplete,
         criteria=criteria,
         negative_eigenvalues=state.eigen_history[-1][1] if state.eigen_history else None,
         imaginary_freqs=None if state.imaginary_freqs is None else list(state.imaginary_freqs),
