@@ -1711,6 +1711,58 @@ def test_the_selection_is_ringed_and_labelled():
                                                  View(show_hydrogens=False, selected=(2,))))))
 
 
+def test_a_group_is_drawn_tinted():
+    print("\na group is tinted amber in both renderers, and a pick wins its cell (D13)")
+    import numpy as np
+    from orcamon.core.geometry import View
+    from orcamon.tui import geometry_text, raster
+
+    W = [("O", 0.0, 0.0, 0.0), ("H", 0.96, 0.0, 0.0), ("H", -0.24, 0.9295, 0.0)]
+    size_px = (200, 160)
+
+    def spans(text):
+        return [(text.plain[s.start:s.end], s.style) for s in text.spans]
+
+    grouped_text = spans(geometry_text.render(W, 40, 12, View(group=frozenset({1}))))
+    check("text mode writes a group atom's glyph black on amber",
+          any("H" in chars and style == geometry_text.GROUP_STYLE
+              for chars, style in grouped_text),
+          f"{grouped_text}")
+
+    picked_text = spans(geometry_text.render(W, 40, 12,
+                                             View(group=frozenset({1}), selected=(1,))))
+    check("a picked cell keeps its reverse video and drops the group tint",
+          not any(style == geometry_text.GROUP_STYLE for _chars, style in picked_text)
+          and any("1" in chars and style == geometry_text.SELECTED_STYLE
+                  for chars, style in picked_text),
+          f"{picked_text}")
+
+    out_of_range = geometry_text.render(W, 40, 12, View(group=frozenset({7})))
+    check("a group index outside the geometry draws nothing",
+          out_of_range == geometry_text.render(W, 40, 12, View()),
+          f"{out_of_range.plain!r}")
+
+    view = View(show_labels=False)
+    plain_owner: list = []
+    grouped_owner: list = []
+    plain = np.asarray(raster.render(W, view, size_px=size_px, owner_out=plain_owner), float)
+    grouped = np.asarray(raster.render(W, View(show_labels=False, group=frozenset({0})),
+                                       size_px=size_px, owner_out=grouped_owner), float)
+    check("the group tint changes no pixel of the owner map",
+          np.array_equal(plain_owner[0], grouped_owner[0]),
+          f"{int((plain_owner[0] != grouped_owner[0]).sum())} different")
+
+    sx, sy, _depth, _scale = raster.project(W, view, size_px)
+    centre0 = int(round(float(sx[0]))), int(round(float(sy[0])))
+    centre1 = int(round(float(sx[1]))), int(round(float(sy[1])))
+    check("the group atom's centre is tinted toward amber (its green channel rises)",
+          grouped[centre0[1], centre0[0], 1] > plain[centre0[1], centre0[0], 1],
+          f"{plain[centre0[1], centre0[0]]} -> {grouped[centre0[1], centre0[0]]}")
+    check("an atom outside the group keeps its exact pixel",
+          np.array_equal(plain[centre1[1], centre1[0]], grouped[centre1[1], centre1[0]]),
+          f"{plain[centre1[1], centre1[0]]} vs {grouped[centre1[1], centre1[0]]}")
+
+
 def test_a_click_picks_the_atom_under_it():
     print("\na click picks the atom its projection is nearest, and toggles it")
     from orcamon.core.geometry import (
@@ -4045,6 +4097,7 @@ if __name__ == "__main__":
     test_the_view_is_not_mirrored()
     test_text_mode_draws_the_right_enantiomer()
     test_the_selection_is_ringed_and_labelled()
+    test_a_group_is_drawn_tinted()
     test_a_click_picks_the_atom_under_it()
     test_a_click_picks_what_is_drawn_there()
     test_the_job_tree_rows()
