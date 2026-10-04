@@ -8,7 +8,7 @@ Plan: `docs/plans/PLAN_ORCAMON_BACKLOG.md`. Branch `master` from `master` (`8afb
 | BL2 replace --inhess warning | DONE | 689439a | 1 | test_monitor 431, test_orcamon 586; reviewer PASS; helper variant (plan's "better still") |
 | BL3 three wording slips | DONE | 1699c67 | 1 | test_monitor 432, test_orcamon 587; reviewer PASS; f-string wrapped over two lines (formatting only) |
 | BL4 renderer timing test | DONE | 3eabf82 | 1 | test_monitor 432, test_orcamon 587; reviewer PASS; test procedure changed per D2, 250 ms bound and frame_png check unchanged |
-| BL5 TUI geometry-pane guards | TODO | | | |
+| BL5 TUI geometry-pane guards | DONE | 5060134 | 1 | test_monitor 432, test_orcamon 590; reviewer PASS; `_time.monotonic()` alias deviation accepted |
 | BL6 skill derive section and pidfile note | TODO | | | |
 | BL7 README help blocks | TODO | | | |
 | BL8 README prose | TODO | | | |
@@ -24,6 +24,7 @@ Statuses: TODO | DONE | BLOCKED
 | BL2 | 0 failure(s) (431 pass) | 0 failure(s) (586 pass) |
 | BL3 | 0 failure(s) (432 pass) | 0 failure(s) (587 pass) |
 | BL4 | 0 failure(s) (432 pass) | 0 failure(s) (587 pass) |
+| BL5 | 0 failure(s) (432 pass) | 0 failure(s) (590 pass) |
 
 ## Gates
 
@@ -35,7 +36,9 @@ Statuses: TODO | DONE | BLOCKED
 - 2026-10-04T22:51:54Z BL2 DONE — 689439a; round 1 reviewer PASS; test_monitor 431 pass, test_orcamon 586 pass, 0 failures.
 - 2026-10-04T22:56:35Z BL3 DONE — 1699c67; round 1 reviewer PASS; test_monitor 432 pass, test_orcamon 587 pass, 0 failures.
 - 2026-10-04T23:00:51Z BL4 DONE — 3eabf82; round 1 reviewer PASS; test_monitor 432 pass, test_orcamon 587 pass, 0 failures. No flaky rerun needed.
+- 2026-10-04T23:05:58Z BL5 DONE — 5060134; round 1 reviewer PASS; test_monitor 432 pass, test_orcamon 590 pass, 0 failures. Deviation accepted: test uses `_time.monotonic()` (module alias) instead of `time.monotonic()`.
 
 ## Backlog
 
 - BL1: no test covers a label containing a space, which is the quoting case the task's "Why" describes (reviewer, r1).
+- BL5: the `action_agent_back` guard comes after `self._select_label(label)`, so on `NoMatches` the label is already selected and `_back` is left set (reviewer, r1).
