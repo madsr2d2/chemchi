@@ -7,7 +7,7 @@ Plan: `docs/plans/PLAN_ORCAMON_BACKLOG.md`. Branch `master` from `master` (`8afb
 | BL1 the --rerun hint names the job | DONE | 74687d7 | 1 | test_monitor 429, test_orcamon 586; reviewer PASS; no deviations |
 | BL2 replace --inhess warning | DONE | 689439a | 1 | test_monitor 431, test_orcamon 586; reviewer PASS; helper variant (plan's "better still") |
 | BL3 three wording slips | DONE | 1699c67 | 1 | test_monitor 432, test_orcamon 587; reviewer PASS; f-string wrapped over two lines (formatting only) |
-| BL4 renderer timing test | TODO | | | |
+| BL4 renderer timing test | DONE | 3eabf82 | 1 | test_monitor 432, test_orcamon 587; reviewer PASS; test procedure changed per D2, 250 ms bound and frame_png check unchanged |
 | BL5 TUI geometry-pane guards | TODO | | | |
 | BL6 skill derive section and pidfile note | TODO | | | |
 | BL7 README help blocks | TODO | | | |
@@ -23,6 +23,7 @@ Statuses: TODO | DONE | BLOCKED
 | BL1 | 0 failure(s) (429 pass) | 0 failure(s) (586 pass) |
 | BL2 | 0 failure(s) (431 pass) | 0 failure(s) (586 pass) |
 | BL3 | 0 failure(s) (432 pass) | 0 failure(s) (587 pass) |
+| BL4 | 0 failure(s) (432 pass) | 0 failure(s) (587 pass) |
 
 ## Gates
 
@@ -33,6 +34,7 @@ Statuses: TODO | DONE | BLOCKED
 - 2026-10-04T22:44:01Z BL1 DONE — 74687d7; round 1 reviewer PASS; test_monitor 429 pass, test_orcamon 586 pass, 0 failures.
 - 2026-10-04T22:51:54Z BL2 DONE — 689439a; round 1 reviewer PASS; test_monitor 431 pass, test_orcamon 586 pass, 0 failures.
 - 2026-10-04T22:56:35Z BL3 DONE — 1699c67; round 1 reviewer PASS; test_monitor 432 pass, test_orcamon 587 pass, 0 failures.
+- 2026-10-04T23:00:51Z BL4 DONE — 3eabf82; round 1 reviewer PASS; test_monitor 432 pass, test_orcamon 587 pass, 0 failures. No flaky rerun needed.
 
 ## Backlog
 
