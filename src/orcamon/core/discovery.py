@@ -172,6 +172,30 @@ def _is_candidate_log(name: str, orca_out: set[str]) -> bool:
     return name.endswith(LOG_SUFFIXES) or bool(_LOG_NAME_RE.match(name))
 
 
+def program_files(directory: Path, program: str,
+                  namespace: str | None) -> list[Path]:
+    """The fixed-name files a program has already written in `directory`,
+    sorted by name.
+
+    An xtb run's names carry its namespace -- except `.xtboptok`, which
+    becomes `.{NS}.xtboptok` -- and a CREST run's are the same whatever it
+    was called (`XTB_FILES`, `CREST_FILES`, D2). Only files that are there
+    are returned: with no log, their names and ages are all the run has to
+    stand on (D8)."""
+    if program == "crest":
+        names = CREST_FILES
+    elif program == "xtb":
+        if namespace is None:
+            names = XTB_FILES
+        else:
+            names = {f".{namespace}.xtboptok" if n == ".xtboptok" else f"{namespace}.{n}"
+                     for n in XTB_FILES}
+    else:
+        return []
+    return sorted((p for p in (directory / n for n in names) if p.is_file()),
+                  key=lambda p: p.name)
+
+
 def _fixed_namespaces(names: list[str]) -> set[str | None]:
     """The xtb namespaces the fixed-name files in `names` speak for: `None`
     for the plain names, else the NS the namespaced ones carry (D2)."""

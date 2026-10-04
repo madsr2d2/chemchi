@@ -7,12 +7,16 @@ import threading
 import time
 from pathlib import Path
 
-from .discovery import JobRef, relative_label
+from .crestlog import crest_input
+from .discovery import JobRef, program_files, relative_label
 from .geometry import FileGeometry, read_xyz, xyz_atom_count
 from .liveness import Liveness
 from .orca_input import JobInput, read_input
 from .parser import JobState, new_state, update_job
-from .status import QUIET_AFTER_S, Flag, Status, attention, compute_status
+from .status import (
+    PROGRAM_NAMES, QUIET_AFTER_S, Flag, Status, attention, compute_status, no_log_status,
+)
+from .xtblog import xtb_input
 
 
 class Job:
@@ -90,8 +94,16 @@ class Job:
         with self.lock:
             self._read_input()
             update_job(self.state)
+            if self.state.program == "xtb":
+                self.input = xtb_input(self.state)
+            elif self.state.program == "crest":
+                self.input = crest_input(self.state)
             self.liveness = liveness
-            self.status = compute_status(self.state, liveness, now, quiet_after)
+            no_log = self.state.program != "orca" and self.state.log_name is None
+            if no_log:
+                self.status = no_log_status(liveness, self._newest_program_age(now), quiet_after)
+            else:
+                self.status = compute_status(self.state, liveness, now, quiet_after)
             if self.state.wall_time_s is not None:
                 self.wall_time_s = self.state.wall_time_s
             elif liveness.alive and liveness.since is not None:
@@ -99,17 +111,43 @@ class Job:
             else:
                 self.wall_time_s = None
             self.flags = attention(self.state, self.input, self.status, now)
+            if no_log and self.status is not Status.NOT_RUN:
+                self.flags.append(Flag("no_log",
+                    "no log found: status from processes and file ages, not from "
+                    f"{PROGRAM_NAMES[self.state.program]}'s termination line"))
             self._update_file_geometry()
             self.parsed = True
+
+    def _namespace(self) -> str | None:
+        """The xtb namespace a run's fixed-name files are under.
+
+        A discovered run's stem IS its namespace, and the plain `xtb` stem
+        means none (D2, D4)."""
+        return None if self.state.stem == self.state.program else self.state.stem
+
+    def _newest_program_age(self, now: float) -> float | None:
+        """How long ago a run with no log last left a file, or None when it
+        left none (D8)."""
+        newest = None
+        for path in program_files(self.state.path, self.state.program, self._namespace()):
+            try:
+                mtime = path.stat().st_mtime
+            except OSError:
+                continue
+            if newest is None or mtime > newest:
+                newest = mtime
+        return None if newest is None else now - newest
 
     def _update_file_geometry(self) -> None:
         """A geometry for a job whose log prints no coordinates.
 
         ORCA's SOLVATOR, for one, only writes its cluster to a file. In
         order: the file the log announced it wrote, then the input's own
-        geometry (its `*xyzfile`, or an inline `* xyz` block). Only asked
-        while nothing has been printed -- a printed geometry always wins --
-        and re-read only when the file changes. `source` says which it is."""
+        geometry (its `*xyzfile`, or an inline `* xyz` block); a run with no
+        log, which announced nothing, falls back to the fixed names its
+        program writes (D8). Only asked while nothing has been printed -- a
+        printed geometry always wins -- and re-read only when the file
+        changes. `source` says which it is."""
         if self.state.atoms or any(p.atoms for p in self.state.points):
             self.file_geometry, self._file_stamp = None, None
             return
@@ -118,6 +156,16 @@ class Job:
             candidates.append((self.state.result_geometry_file, self.state.result_geometry_file))
         if self.input is not None and self.input.coords_file:
             candidates.append((self.input.coords_file, f"input geometry, {self.input.coords_file}"))
+        if self.state.log_name is None:
+            # A run with no log never announced a file; the fixed names it
+            # writes are all that is there to draw (D8).
+            namespace = self._namespace()
+            if self.state.program == "xtb":
+                name = f"{namespace}.xtbopt.xyz" if namespace else "xtbopt.xyz"
+                candidates.append((name, name))
+            elif self.state.program == "crest":
+                candidates.append(("crest_best.xyz", "crest_best.xyz"))
+                candidates.append(("crest_input_copy.xyz", "crest_input_copy.xyz"))
         for name, source in candidates:
             path = self.state.path / name
             try:
