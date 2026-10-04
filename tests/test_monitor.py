@@ -3016,6 +3016,79 @@ def test_selection_rings_and_cuts():
           chain_rings == set())
 
 
+def test_named_selections_are_kept_per_job():
+    print("\nnamed selections live under the state directory, per job (D4)")
+    import tempfile
+    from orcamon.core import named
+
+    saved = os.environ.get("XDG_STATE_HOME")
+    try:
+        with tempfile.TemporaryDirectory() as tmp, tempfile.TemporaryDirectory() as job_dir:
+            os.environ["XDG_STATE_HOME"] = tmp
+            key = named.job_key(Path(job_dir), "job")
+            path = named.store_path(key)
+
+            check("the first save of a name is not a replacement, the second is",
+                  named.save(key, "guest", {7, 8, 9}, SELECT_ATOMS) is False
+                  and named.save(key, "guest", {7, 8, 9}, SELECT_ATOMS) is True)
+
+            store = named.load_all(key)
+            guest = store.get("guest")
+            check("a selection round-trips with its atoms ascending and its geometry's shape",
+                  guest is not None and guest.atoms == (7, 8, 9) and guest.n_atoms == 10
+                  and guest.fingerprint == named.fingerprint(SELECT_ATOMS))
+            check("the store is one file under $XDG_STATE_HOME/orcamon/selections",
+                  path.parent == Path(tmp) / "orcamon" / "selections"
+                  and path.suffix == ".json" and path.exists(), f"{path}")
+            check("nothing is written into the job the key names",
+                  os.listdir(job_dir) == [], f"{os.listdir(job_dir)}")
+            check("another job's key sees no selections",
+                  named.load_all(named.job_key(Path(job_dir), "other")) == {})
+
+            changed = list(SELECT_ATOMS)
+            changed[4] = ("O", -1.5, -1.82, 0.0)
+            check("a selection is stale on another atom count and on other elements",
+                  guest is not None
+                  and named.stale(guest, SELECT_ATOMS) is None
+                  and named.stale(guest, SELECT_ATOMS[:9])
+                  == "saved for a geometry of 10 atoms; this one has 9"
+                  and named.stale(guest, changed)
+                  == "saved for a geometry with other elements")
+
+            def message(call):
+                try:
+                    call()
+                except ValueError as error:
+                    return str(error)
+                return None
+
+            check("a name with a space and an empty selection are refused, by message",
+                  message(lambda: named.save(key, "bad name", {0}, SELECT_ATOMS))
+                  == "not a selection name: 'bad name' (letters, digits, _ . -, at most 40)"
+                  and message(lambda: named.save(key, "x", frozenset(), SELECT_ATOMS))
+                  == "nothing selected: nothing to save")
+
+            check("deleting names the selection once, then says it is not there",
+                  named.delete(key, "guest") is True and named.delete(key, "guest") is False)
+
+            path.write_text('{"schema": 2, "selections": {}}')
+            check("a store of another schema reads as nothing", named.load_all(key) == {})
+            path.write_text('{"schema": 1, "selections": {"good": {"atoms": [1],'
+                            ' "n_atoms": 2, "fingerprint": "abc", "saved_unix_s": 1.0},'
+                            ' "bad": 1}}')
+            found = named.load_all(key)
+            check("a malformed entry is skipped, not the whole store",
+                  list(found) == ["good"] and found["good"].atoms == (1,))
+
+            path.write_text("not json")
+            check("a store that is not JSON reads as nothing", named.load_all(key) == {})
+    finally:
+        if saved is None:
+            os.environ.pop("XDG_STATE_HOME", None)
+        else:
+            os.environ["XDG_STATE_HOME"] = saved
+
+
 def test_edits_move_one_side_and_report_contacts():
     print("\nan edit moves one side rigidly and reports the contacts it makes")
     from orcamon.core.edit import (EditError, bond_changes, rotate_bond,
@@ -4011,6 +4084,7 @@ if __name__ == "__main__":
     test_atom_ranges_read_and_write()
     test_selection_walks_the_bond_graph()
     test_selection_rings_and_cuts()
+    test_named_selections_are_kept_per_job()
     print(f"\n{len(FAILURES)} failure(s)"
           + (": " + ", ".join(FAILURES) if FAILURES else ""))
     raise SystemExit(1 if FAILURES else 0)
