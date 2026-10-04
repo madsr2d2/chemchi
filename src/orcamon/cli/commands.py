@@ -230,6 +230,14 @@ def _refuse_if_running(job: Job, what: str) -> None:
             f"--liveness process reads this machine's processes)")
 
 
+def _rerun_hint(job: Job) -> str:
+    """The command that keeps a replaced job's old output as `.out.N`: the
+    label is shell-quoted, a label may hold spaces. `edit` and `derive` both
+    print it, in the text line and as the JSON `next` value, so an agent can
+    run what it reads."""
+    return f"orcamon run {shlex.quote(job.label)} --rerun"
+
+
 def _with_job(func):
     """Resolve the JOB argument (exit 2 on no match or several) and hand the
     loaded job to `func`."""
@@ -1113,6 +1121,7 @@ def cmd_edit(args, job: Job) -> int:
                 "errors": [{"code": f.code, "message": f.message} for f in found.errors],
                 "warnings": [{"code": f.code, "message": f.message} for f in found.warnings],
             },
+            "next": _rerun_hint(job) if job.out_path.exists() else None,
         }
         if args.json:
             _emit_json(doc)
@@ -1124,7 +1133,7 @@ def cmd_edit(args, job: Job) -> int:
             if job.out_path.exists():
                 text.append(
                     f"the old {job.out_path.name} still describes the previous run: "
-                    f"orcamon run {job.label} --rerun keeps it as {job.state.stem}.out.N "
+                    f"{_rerun_hint(job)} keeps it as {job.state.stem}.out.N "
                     f"and starts this one")
             sys.stdout.write("\n".join(text) + "\n")
         return EXIT_JOB_BAD if found.errors else EXIT_OK
@@ -1244,7 +1253,7 @@ def cmd_derive(args, job: Job) -> int:
                         "warnings": [{"code": f.code, "message": f.message}
                                      for f in found.warnings],
                     },
-                    "next": "orcamon run <label> --rerun" if has_out else None,
+                    "next": _rerun_hint(job) if has_out else None,
                 },
             })
         else:
@@ -1255,7 +1264,7 @@ def cmd_derive(args, job: Job) -> int:
             if has_out:
                 text.append(
                     f"the old {job.out_path.name} still describes the previous run: "
-                    f"orcamon run {job.label} --rerun keeps it as {job.state.stem}.out.N "
+                    f"{_rerun_hint(job)} keeps it as {job.state.stem}.out.N "
                     f"and starts this one")
             sys.stdout.write("\n".join(text) + "\n")
         return EXIT_JOB_BAD if found.errors else EXIT_OK
