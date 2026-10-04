@@ -4470,6 +4470,40 @@ def test_edit_drafts_a_job():
                 os.environ["XDG_STATE_HOME"] = saved
 
 
+def test_derive_writes_a_child_job():
+    print("\nderive: a new checked job from a source geometry, with new keywords")
+    with _Tree() as t:
+        child = t.root / "opt_done_freq"
+        code, out_text, err = _orcamon([
+            *t.args, "derive", "opt_done", "--keywords", "! B97-3c Freq",
+            "--no-focus", "--draft", str(child)])
+        check("exit 0 writes job.inp and job.xyz",
+              code == 0 and (child / "job.inp").is_file() and (child / "job.xyz").is_file(),
+              f"{code} {(out_text + err)!r}")
+
+        lines = (child / "job.inp").read_text().splitlines()
+        check("the new input has exactly the new keywords line, no old one, and its xyzfile",
+              sum(line.startswith("! B97-3c Freq") for line in lines) == 1
+              and not any(line.startswith("! B97-3c Opt") for line in lines)
+              and any(line.startswith("* xyzfile") and "job.xyz" in line for line in lines),
+              (child / "job.inp").read_text())
+
+        code, out_text, err = _orcamon([
+            *t.args, "derive", "opt_done", "--keywords", "! B97-3c Freq",
+            "--no-focus", "--draft", str(child)])
+        check("a second run into the same directory exits 2",
+              code == 2 and "exists" in err, f"{code} {(out_text + err)!r}")
+
+        code, doc, err = t.json(
+            "derive", "opt_done", "--keywords", "! B97-3c Freq",
+            "--no-focus", "--draft", str(t.root / "opt_done_freq2"))
+        check("--json reports the draft directory and a clean check",
+              code == 0 and doc is not None
+              and doc["draft"]["directory"] == str(t.root / "opt_done_freq2")
+              and doc["draft"]["check"]["errors"] == [],
+              f"{code} {doc} {err}")
+
+
 def test_check_finds_what_would_fail():
     print("\ncheck: the input faults that would waste a run, before it runs")
     import tempfile
@@ -6771,6 +6805,7 @@ if __name__ == "__main__":
     test_edit_writes_a_checked_geometry()
     test_edit_sets_an_angle()
     test_edit_drafts_a_job()
+    test_derive_writes_a_child_job()
     test_check_finds_what_would_fail()
     test_connectivity_names_bonds_made_and_broken()
     test_select_builds_a_group_step_by_step()

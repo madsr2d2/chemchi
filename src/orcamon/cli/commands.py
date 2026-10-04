@@ -1128,6 +1128,62 @@ def cmd_edit(args, job: Job) -> int:
     return EXIT_OK
 
 
+# --- derive -----------------------------------------------------------------
+
+
+@_with_job
+def cmd_derive(args, job: Job) -> int:
+    """Write a NEW job from one of the job's geometries (D6): the source
+    input's text with its `!` lines optionally replaced by --keywords and its
+    geometry replaced by the requested point's. It is checked like
+    `orcamon check` and shown in the person's TUI; a check error exits 1 but
+    keeps the files. Every refusal (an existing directory, a `%coords`
+    source, an unreadable input) leaves nothing behind."""
+    _orca_only(job, "derive")
+    if os.path.exists(args.draft):
+        raise UsageError(f"{args.draft} exists: a draft never goes into an existing directory")
+    point = _requested_point(args, job)
+    note = f"{job.label} · {describe_point(point) or 'latest'}"
+    try:
+        written = draft.write_draft(job, point.atoms, Path(args.draft), note, keywords=args.keywords)
+    except draft.DraftError as exc:
+        raise UsageError(str(exc)) from None
+    draft_job = _load(args, str(written.input))
+    found = inputcheck.check_input(draft_job)
+    queued = False
+    if not args.no_focus:
+        view = steer.current_view()
+        if view is not None:
+            file = written.input.resolve()
+            if file.is_relative_to(Path(view["root"])):
+                _queue_focus(view, file)
+                queued = True
+    if args.json:
+        _emit_json({
+            "job": job.label,
+            "point": _point_doc(point),
+            "draft": {
+                "directory": str(written.directory),
+                "input": str(written.input),
+                "warnings": written.warnings,
+                "check": {
+                    "errors": [{"code": f.code, "message": f.message} for f in found.errors],
+                    "warnings": [{"code": f.code, "message": f.message} for f in found.warnings],
+                },
+                "focus_queued": queued,
+            },
+        })
+    else:
+        text = [f"wrote draft {args.draft}: {written.input.name}, "
+                f"{written.geometry.name} ({len(point.atoms)} atoms)"]
+        text += [f"warning: {w}" for w in written.warnings]
+        text += _check_lines(found)
+        if queued:
+            text.append(f"queued for the TUI (pid {view['pid']})")
+        sys.stdout.write("\n".join(text) + "\n")
+    return EXIT_JOB_BAD if found.errors else EXIT_OK
+
+
 # --- check ------------------------------------------------------------------
 
 
