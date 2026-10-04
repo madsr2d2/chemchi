@@ -3581,6 +3581,120 @@ def test_the_tui_grows_a_group():
         asyncio.run(drive(root))
 
 
+def test_the_tui_shares_its_group_with_an_agent():
+    print("\nthe view hands over the group and its select command; focus --group shows one and b restores the old (D11, D12)")
+    import asyncio
+    import tempfile
+    import time as _time
+    from pathlib import Path
+
+    from orcamon.core import steer
+    from orcamon.core.geometry import screen_positions
+    from orcamon.tui.app import MonitorApp
+
+    async def drive(root):
+        app = MonitorApp(root, liveness="mtime", graphics="text", notify_mode="off")
+        async with app.run_test(size=(180, 50)) as pilot:
+            geometry = app.query_one("#geometry")
+            cli = lambda *a: _orcamon(["--root", str(root), "--liveness", "mtime",
+                                       "--no-cache", *a])
+            doc = lambda: steer.read_json(steer.view_path()) or {}
+
+            async def until(cond, seconds):
+                deadline = _time.monotonic() + seconds
+                while not cond() and _time.monotonic() < deadline:
+                    await pilot.pause(0.1)
+                return cond()
+
+            deadline = _time.monotonic() + 5
+            while not (app.jobs and all(j.parsed for j in app.jobs)
+                       and geometry._job is not None
+                       and geometry._job.label == "water") and _time.monotonic() < deadline:
+                await pilot.pause(0.05)
+
+            width, height = geometry.content_size.width, geometry.content_size.height
+            atoms = geometry._atoms_for(geometry._job, geometry._point)
+            frame = geometry._pick_frame(width, height)
+            positions = screen_positions(atoms, geometry.view(), frame)
+
+            def cell(i):
+                return (int(positions[i][0] / frame[0] * width),
+                        int(positions[i][1] / frame[1] * height))
+
+            async def click(c, control=False):
+                # + 1: the click offset is to the pane's outer region, and the
+                # first content cell sits one cell inside the round border.
+                await pilot.click("#geometry", offset=(c[0] + 1, c[1] + 1), control=control)
+                await pilot.pause(0.2)
+
+            async def press(key):
+                geometry.focus()
+                await pilot.press(key)
+                await pilot.pause(0.2)
+
+            await click(cell(0), control=True)
+            await click(cell(2), control=True)
+            check("the view carries the group and the ready select command",
+                  await until(lambda: doc().get("group") == [0, 2]
+                              and str(doc().get("as_select", "")).startswith("orcamon select ")
+                              and str(doc().get("as_select", "")).endswith("--atoms 0,2"), 3),
+                  f"{doc()}")
+
+            await press("escape")
+            check("with no group and no picks the view is empty and has no select command",
+                  await until(lambda: doc().get("group") == []
+                              and doc().get("as_select") is None, 3),
+                  f"{doc()}")
+
+            await click(cell(1))
+            check("with the picks and no group, the select command names the picks",
+                  await until(lambda: doc().get("group") == []
+                              and str(doc().get("as_select", "")).endswith("--atoms 1"), 3),
+                  f"{doc()}")
+
+            await press("escape")
+            code, out, err = cli("focus", "water", "--group", "0:1", "--timeout", "0")
+            check("focus --group is taken and shows the group in the pane",
+                  code == 0 and await until(lambda: geometry.group == frozenset({0, 1}), 3),
+                  f"{code} {geometry.group} {out!r} {err!r}")
+
+            await pilot.press("b")
+            await pilot.pause(0.3)
+            check("b restores the group the pane held before the focus",
+                  geometry.group == frozenset() and geometry.selection == (),
+                  f"{geometry.group} {geometry.selection} {geometry.border_title!r}")
+
+            await click(cell(0), control=True)
+            # The CLI refuses `--group 5` before it queues it, so write the
+            # request the CLI would never make and check the pane's own guard.
+            steer.write_json(steer.focus_path(os.getpid()), {
+                "schema": steer.STEER_SCHEMA, "id": "out-of-range",
+                "file": str(geometry._job.file), "point": None, "step": None,
+                "cycle": None, "mode": None, "atoms": [], "group": [5],
+                "requested_unix_s": _time.time(),
+            })
+            check("a group atom out of range keeps the pane's group and is named in the note",
+                  await until(lambda: (doc().get("focus") or {}).get("message")
+                              == "showing water; group not shown: an atom is out of range "
+                                 "(the geometry has 3 atoms)", 3)
+                  and geometry.group == frozenset({0}),
+                  f"{doc().get('focus')} {geometry.group}")
+
+    saved = os.environ.get("XDG_STATE_HOME")
+    with tempfile.TemporaryDirectory() as tmp:
+        os.environ["XDG_STATE_HOME"] = str(Path(tmp) / "state")
+        try:
+            root = Path(tmp) / "tree"
+            root.mkdir()
+            _water_job(root, "water")
+            asyncio.run(drive(root))
+        finally:
+            if saved is None:
+                os.environ.pop("XDG_STATE_HOME", None)
+            else:
+                os.environ["XDG_STATE_HOME"] = saved
+
+
 def test_a_pop_up_is_never_under_the_picture():
     print("\na pop-up hides the pixel image while it is open (D6)")
     import asyncio
@@ -6520,6 +6634,7 @@ if __name__ == "__main__":
     test_b_does_not_leave_the_agents_mode_running()
     test_the_tui_picks_atoms_by_click()
     test_the_tui_grows_a_group()
+    test_the_tui_shares_its_group_with_an_agent()
     test_a_pop_up_is_never_under_the_picture()
     test_a_herdr_pane_hides_its_layer()
     test_escape_backs_out_one_step()

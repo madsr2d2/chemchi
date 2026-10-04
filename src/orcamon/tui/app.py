@@ -2258,7 +2258,7 @@ class MonitorApp(App):
         if self._back is None:
             self.notify("nothing to go back to")
             return
-        label, selection, mode = self._back
+        label, selection, mode, group = self._back
         self._select_label(label)
         geometry = self.query_one("#geometry")
         job = self.selected_job()
@@ -2269,6 +2269,7 @@ class MonitorApp(App):
             return
         self._back = None
         geometry.set_selection(selection)
+        geometry.set_group(group)
         if mode is not None:
             geometry.show_mode(mode)
         else:
@@ -2347,7 +2348,8 @@ class MonitorApp(App):
             return
         geometry = self.query_one("#geometry")
         if "_back" not in doc:
-            doc["_back"] = (self.selected_label, geometry.selection, geometry.mode_index)
+            doc["_back"] = (self.selected_label, geometry.selection,
+                            geometry.mode_index, geometry.group)
         self._select_label(job.label)
         if geometry._job is not job:
             # The scan holds the job's lock, so the render was skipped; the
@@ -2370,6 +2372,14 @@ class MonitorApp(App):
                 notes.append(f"atoms not picked: {exc}")
             else:
                 geometry.set_selection(picked)
+        group = doc.get("group")
+        if isinstance(group, list) and group:
+            n = len(geometry_shown(job, chart.selected_point())[0])
+            if all(isinstance(i, int) and 0 <= i < n for i in group):
+                geometry.set_group(frozenset(group))
+            else:
+                notes.append(f"group not shown: an atom is out of range "
+                             f"(the geometry has {n} atoms)")
         if doc.get("mode") is not None and not geometry.show_mode(doc["mode"]):
             notes.append(f"mode {doc['mode']} not shown: no such mode")
         self._back = doc["_back"]
@@ -2861,7 +2871,9 @@ class MonitorApp(App):
             "mode": None,
             "selection": [],
             "measurement": None,
+            "group": [],
             "as_xyz": None,
+            "as_select": None,
             "atoms_shown": None,
             "selection_atoms": [],
             "as_measure": None,
@@ -2899,13 +2911,19 @@ class MonitorApp(App):
                     ["orcamon", "edit", file, flag,
                      *(str(i) for i in geometry.selection), "VALUE", *args,
                      "--draft", "DIR"])
-                selection = tuple(geometry.selection)
-                doc["selection_note"] = self.selection_note(atoms, selection)
+                picked = tuple(geometry.selection)
+                doc["selection_note"] = self.selection_note(atoms, picked)
             if geometry.mode_index is not None:
                 mode = vibrations.find_mode(job.state, geometry.mode_index)
                 if mode is not None:
                     doc["mode"] = {"index": mode.index, "cm1": mode.cm1}
             doc["selection"] = list(geometry.selection)
+            doc["group"] = sorted(geometry.group)
+            chosen = geometry.group or frozenset(geometry.selection)
+            if chosen:
+                doc["as_select"] = shlex.join(
+                    ["orcamon", "select", file, "--atoms",
+                     selection.cli_ranges(chosen), *args])
             if 2 <= len(geometry.selection) <= 4:
                 try:
                     kind, value = measure(atoms, geometry.selection)
