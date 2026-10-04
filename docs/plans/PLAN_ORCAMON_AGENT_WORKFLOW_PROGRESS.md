@@ -7,7 +7,7 @@ Plan: `docs/plans/PLAN_ORCAMON_AGENT_WORKFLOW.md`. Branch `master` from `master`
 | WF1 orcamon files | DONE | ff2c87a | 1 | reviewer: test_monitor 424 pass/0 fail, test_orcamon 535 pass/0 fail; accepted deviation: plan's 534 arithmetic off by one (the required `orcamon files JOB` fenced skill example is executed by `test_the_skill_examples_run`), so WF2–WF12 plan counts are +1 |
 | WF2 tail --grep whole log | DONE | ba1c269 | 1 | reviewer: test_monitor 424 pass/0 fail, test_orcamon 537 pass/0 fail; accepted deviation: test adds `--no-cache` (keeps it out of the caller's cache) |
 | WF3 input setup facts | DONE | 2ada0df | 1 | reviewer: test_monitor 424 pass/0 fail, test_orcamon 543 pass/0 fail (plan's 542 + accepted +1 shift); no deviations |
-| WF4 incomplete Hessian flag | TODO | | | |
+| WF4 incomplete Hessian flag | DONE | 1baf565 | 1 | reviewer: test_monitor 427 pass/0 fail, test_orcamon 543 pass/0 fail; accepted deviation: `hessian_incomplete: bool = False` in the defaulted tail (five tests build `JobReport` by keyword; a non-default field would be a TypeError) |
 | WF5 orcamon derive | TODO | | | |
 | WF6 check Hessian and cost | TODO | | | |
 | WF7 recorded-pid liveness | TODO | | | |
@@ -31,12 +31,14 @@ Statuses: TODO | DONE | BLOCKED
 
 - Plan said `test_orcamon` rises to 534 after WF1 → measured 535, because the plan's own step 6 puts `orcamon files JOB` in a fenced skill block and `test_the_skill_examples_run` executes it (one extra `pass`) → design unchanged; reviewer PASS accepted and directed a +1 shift for WF2–WF12 (WF1 535, WF2 537, WF3 543, WF4 543, WF5 547, WF6 552, WF7 557, WF8 562, WF9 564, WF10 570, WF11 573, WF12 578).
 - WF2 test argv omitted `--no-cache` in the plan → the committed test passes it, matching the sibling direct-tempfile test and avoiding cache writes → reviewer PASS accepted.
+- WF4 plan put `hessian_incomplete` among the non-default `JobReport` fields → five existing tests construct `JobReport(...)` by keyword without it, so a non-default field would raise `TypeError` and force forbidden test edits → declared `hessian_incomplete: bool = False` in the defaulted tail; `to_dict` carries it and the key-set test passes → reviewer PASS accepted.
 
 ## Log
 
 - 2026-10-04T20:13:20Z WF1 DONE (ff2c87a), review PASS round 1; all 8 plan counts from WF2 on are +1 (535 measured vs 534 expected).
 - 2026-10-04T20:18:36Z WF2 DONE (ba1c269), review PASS round 1; test_orcamon 537 (expected 536 + the +1 shift), test_monitor 424.
 - 2026-10-04T20:24:47Z WF3 DONE (2ada0df), review PASS round 1; test_orcamon 543 (expected 542 + the +1 shift), test_monitor 424.
+- 2026-10-04T20:33:29Z WF4 DONE (1baf565), review PASS round 1; test_monitor 427 (+3), test_orcamon 543 (unchanged, +1 shift).
 
 ## Backlog
 
