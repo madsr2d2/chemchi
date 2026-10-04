@@ -20,12 +20,12 @@ from .job import Job
 from .orca_input import describe_spin
 from .parser import JobState
 from .paths import PathPoint, path_summary
-from .status import TS_RUN_TYPES, Status
+from .status import PROGRAM_NAMES, TS_RUN_TYPES, Status
 from .units import EH_TO_KJ_PER_MOL, format_age, format_wall_time
 
 # The JSON contract's version. `test_report_keys_are_stable` pins the key set;
 # changing it means bumping this and editing that test, deliberately.
-REPORT_SCHEMA = 1
+REPORT_SCHEMA = 2
 
 # Rich markup style per status. Strings, not Rich objects: the core imports
 # nothing outside the standard library, and the TUI hands these to Rich.
@@ -102,9 +102,14 @@ class JobReport:
     qm2_errors: int
     crash_lines: list[str]
     attention: list[dict]
+    # Which program wrote the log, and -- for a CREST run -- the number of
+    # unique conformers its ensemble ended with (D9).
+    program: str = "orca"
+    conformers: int | None = None
     # Not part of the JSON: what the text renderers need that the contract
     # does not carry.
     _input_read: bool = field(default=True, repr=False)
+    _log: str | None = field(default=None, repr=False)
     _liveness_note: str | None = field(default=None, repr=False)
     _converged_reason: str | None = field(default=None, repr=False)
     _path_summary: str | None = field(default=None, repr=False)
@@ -161,6 +166,7 @@ def build_report(job: Job, now: float | None = None) -> JobReport:
         label=job.label,
         path=str(state.path),
         stem=state.stem,
+        program=state.program,
         run_types=list(inp.run_types) if inp else [],
         method=inp.method if inp else "",
         basis=state.basis,
@@ -196,7 +202,9 @@ def build_report(job: Job, now: float | None = None) -> JobReport:
         qm2_errors=state.qm2_error_count,
         crash_lines=list(state.crash_lines),
         attention=[f.to_dict() for f in job.flags],
+        conformers=getattr(state, "conformer_count", None),
         _input_read=inp is not None,
+        _log=state.log_name,
         _liveness_note=liveness.note if liveness else None,
         _converged_reason=state.opt_converged_reason,
         _path_summary=summary[0] if summary else None,
@@ -238,11 +246,17 @@ def report_lines(report: JobReport) -> list[Line]:
     appears only when it has something to say."""
     lines: list[Line] = [("label", [(report.label, "b")])]
 
+    program = PROGRAM_NAMES[report.program]
     if not report._input_read:
-        lines.append(("run", [(f"no {report.stem}.inp read", "dim")]))
+        if report.program != "orca":
+            what = "no command line in the log" if report._log else "no log found"
+            lines.append(("run", [(f"{program} · ", None), (what, "dim")]))
+        else:
+            lines.append(("run", [(f"no {report.stem}.inp read", "dim")]))
     else:
         run = " ".join(report.run_types) or "SP"
-        segs = [(run, "b")]
+        segs = [(f"{program} · ", None)] if report.program != "orca" else []
+        segs.append((run, "b"))
         if report.method:
             segs.append((f"  {report.method}", None))
         lines.append(("run", segs))
@@ -440,9 +454,16 @@ def summary_lines(report: JobReport) -> list[Line]:
     lines.append(row("status", segs))
 
     if not report._input_read:
-        lines.append(row("run", [(f"no {report.stem}.inp read", "dim")]))
+        if report.program != "orca":
+            what = "no command line in the log" if report._log else "no log found"
+            lines.append(row("run", [(f"{PROGRAM_NAMES[report.program]} · ", None), (what, "dim")]))
+        else:
+            lines.append(row("run", [(f"no {report.stem}.inp read", "dim")]))
     else:
-        lines.append(row("run", [(_run_text(report.run_types), None)]))
+        run = _run_text(report.run_types)
+        if report.program != "orca":
+            run = f"{PROGRAM_NAMES[report.program]} · {run}"
+        lines.append(row("run", [(run, None)]))
 
         multilayer, solvent, rest = _level_parts(report.method)
         parts = [*multilayer]

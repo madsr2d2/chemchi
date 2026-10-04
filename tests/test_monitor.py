@@ -2495,7 +2495,7 @@ def test_report_keys_are_stable():
     keys = set(build_report(_report_job(JobState(path=Path("/nonexistent")), None,
                                         Liveness(False, "process"))).to_dict())
     expected = {
-        "schema", "label", "path", "stem",
+        "schema", "label", "path", "stem", "program", "conformers",
         "run_types", "method", "basis", "charge", "mult", "layers", "multilayer",
         "n_atoms", "n_qm_atoms", "nprocs", "maxcore_mb",
         "status", "liveness_source", "sched_id", "cycle", "max_cycles",
@@ -2507,7 +2507,7 @@ def test_report_keys_are_stable():
     check(f"the key set of schema {REPORT_SCHEMA} is unchanged (change it deliberately: "
           "bump REPORT_SCHEMA and edit this set)", keys == expected,
           f"added {sorted(keys - expected)}, removed {sorted(expected - keys)}")
-    check("and the schema is in the document", REPORT_SCHEMA == 1)
+    check("and the schema is in the document", REPORT_SCHEMA == 2)
 
 
 def test_a_job_that_prints_no_geometry_shows_the_one_it_wrote():
@@ -3553,6 +3553,106 @@ def test_a_command_line_says_what_a_run_is():
           f"{no_command} {no_log}")
 
 
+def test_an_xtb_and_a_crest_report():
+    print("\nan xtb or CREST run's report names its program and, for CREST, its ensemble")
+
+    from orcamon.core.crestlog import CrestState, crest_input
+    from orcamon.core.xtblog import XtbState, xtb_input
+
+    now = 1_000_000.0
+    P = Path("/nonexistent")
+
+    def report_of(program, stem, state, inp, log=None, liveness=Liveness(False, "process")):
+        # `Job.refresh`'s derivation, without the disk: a fed state never
+        # stat-ed its log, so `has_out` is set by hand (XC10).
+        job = Job(P, stem, Path("/"), label="x", program=program, log=log)
+        job.state = state
+        job.input = inp
+        job.liveness = liveness
+        job.parsed = True
+        job.state.has_out = True
+        job.status = compute_status(job.state, job.liveness, now)
+        job.flags = attention(job.state, job.input, job.status, now)
+        job.wall_time_s = job.state.wall_time_s
+        return build_report(job, now=now)
+
+    opt_state = XtbState(path=P, stem="xtb")
+    opt_state.feed_text(XTB_OPT_LOG)
+    opt = report_of("xtb", "xtb", opt_state, xtb_input(opt_state), log="xtb.out")
+    check("an xtb report is an xtb run, with its cycles and its one imaginary mode",
+          opt.program == "xtb"
+          and opt.run_types == ["Opt", "Freq", "VeryTightOpt"]
+          and opt.method == "GFN2-xTB ALPB(water)"
+          and opt.charge == -1 and opt.mult == 2 and opt.nprocs == 4
+          and opt.cycle == 3 and opt.max_cycles == 200
+          and opt.energy_eh == -5.085021281017
+          and abs(opt.delta_kj_mol - (-39.3825)) < 1e-3
+          and opt.imaginary_freqs == [-183.34]
+          and opt.conformers is None,
+          f"{opt.program} {opt.run_types} {opt.method} {opt.charge} {opt.mult} "
+          f"{opt.nprocs} {opt.cycle} {opt.max_cycles} {opt.energy_eh} "
+          f"{opt.delta_kj_mol} {opt.imaginary_freqs} {opt.conformers}")
+
+    check("its summary says xtb in the run row",
+          render_summary_plain(opt).split("\n") == [
+              "status   finished · 0:01:02",
+              "run      xtb · Opt + Freq · VeryTightOpt",
+              "level    GFN2-xTB",
+              "solvent  ALPB(water)",
+              "system   charge -1 · doublet",
+              "result   converged at cycle 3/200",
+              "imag     1 imaginary: -183.3 cm⁻¹",
+              "energy   -5.085021 Eh",
+              "! 1 imaginary frequency after a minimum search",
+          ],
+          render_summary_plain(opt))
+
+    check("show's run line speaks for the program too",
+          "xtb · Opt Freq VeryTightOpt  GFN2-xTB ALPB(water)"
+          in render_plain(opt).split("\n"),
+          render_plain(opt))
+
+    done_state = CrestState(path=P, stem="crest")
+    done_state.feed_text(CREST_DONE_LOG)
+    done = report_of("crest", "crest", done_state, crest_input(done_state), log="crest.out")
+    check("a finished CREST report carries the conformer count and the lowest energy",
+          done.program == "crest" and done.conformers == 3
+          and done.energy_eh == -12.51234
+          and done.energy_label == "lowest conformer"
+          and done.run_types == ["Conformers", "NCI"]
+          and done._path_summary == "ensemble   3 conformers",
+          f"{done.program} {done.conformers} {done.energy_eh} {done.energy_label} "
+          f"{done.run_types} {done._path_summary!r}")
+
+    check("its summary names CREST and the ensemble",
+          render_summary_plain(done).split("\n") == [
+              "status   finished · 1:02:03",
+              "run      CREST · Conformers + NCI",
+              "level    GFN2-xTB",
+              "solvent  ALPB(water)",
+              "system   charge +1 · singlet",
+              "path     ensemble   3 conformers",
+              "energy   -12.512340 Eh (lowest conformer)",
+          ],
+          render_summary_plain(done))
+
+    killed_state = CrestState(path=P, stem="crest")
+    killed_state.feed_text(CREST_KILLED_LOG)
+    killed = report_of("crest", "crest", killed_state, crest_input(killed_state),
+                       log="crest.out", liveness=Liveness(True, "process"))
+    check("a running CREST report shows the stage it is in",
+          killed._path_progress == "MTD iteration 2 · 1/6 MTDs"
+          and killed.status == "running",
+          f"{killed._path_progress!r} {killed.status}")
+
+    no_log_state = XtbState(path=P, stem="xtb")
+    no_log = report_of("xtb", "xtb", no_log_state, None)
+    run_row = next(line for line in render_summary_plain(no_log).split("\n")
+                   if line.startswith("run"))
+    check("a run with no log says so in the run row",
+          run_row == "run      xtb · no log found", run_row)
+
+
 if __name__ == "__main__":
     test_a_multilayer_energy_is_the_total()
     test_a_scan_is_keyed_by_step_and_cycle()
@@ -3630,6 +3730,7 @@ if __name__ == "__main__":
     test_an_xtb_log_is_read()
     test_a_crest_log_is_read()
     test_a_command_line_says_what_a_run_is()
+    test_an_xtb_and_a_crest_report()
     print(f"\n{len(FAILURES)} failure(s)"
           + (": " + ", ".join(FAILURES) if FAILURES else ""))
     raise SystemExit(1 if FAILURES else 0)

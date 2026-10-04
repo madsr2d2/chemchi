@@ -14,6 +14,7 @@ import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from .crestlog import crest_progress
 from .geometry import read_xyz, read_xyz_frames
 from .units import EH_TO_KJ_PER_MOL, KCAL_TO_KJ
 
@@ -234,9 +235,20 @@ def _neb_view(state, frames: list, name: str) -> PathView | None:
 
 
 def path_summary(state) -> tuple[str, str] | None:
-    """The one-line `show`/`ls` description of an IRC or NEB and its progress
-    fraction, read from the parsed state alone -- `ls` calls it for every job,
-    so it may not touch a file. None when the job has no path rows."""
+    """The one-line `show`/`ls` description of an IRC, NEB or finished CREST
+    ensemble and its progress fraction, read from the parsed state alone --
+    `ls` calls it for every job, so it may not touch a file. None when the
+    job has no path rows."""
+    if state.program == "crest":
+        # A CREST run's result is its ensemble: the conformer count once the
+        # run has one, otherwise the stage it is in (D9, D10).
+        if state.conformer_count is not None:
+            return (f"ensemble   {state.conformer_count} conformers",
+                    f"{state.conformer_count} conformers")
+        progress = crest_progress(state)
+        if progress is not None:
+            return (f"CREST      {progress}", progress)
+        return None
     backward = state.irc_rows.get("backward", [])
     forward = state.irc_rows.get("forward", [])
     if not backward and not forward:
