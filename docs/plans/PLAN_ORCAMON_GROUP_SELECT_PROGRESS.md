@@ -6,7 +6,7 @@ Plan: `docs/plans/PLAN_ORCAMON_GROUP_SELECT.md`. Branch `master` from `master` (
 |---|---|---|---|---|
 | GS1 covalent bond rule | DONE | 86b06de | 1 | monitor 370/0, orcamon 471/0; explicit `sorted()` in `bonds()`; plan's 354/468 counts stale at this base |
 | GS2 ranges and graph walks | DONE | d3b40d4 | 1 | monitor 390/0, orcamon 471/0; extra `_atom_token` import needed to name a bad token |
-| GS3 rings, cuts, formula | TODO | | | |
+| GS3 rings, cuts, formula | DONE | f4dbebd | 1 | monitor 407/0, orcamon 471/0; Tarjan used verbatim |
 | GS4 named selections | TODO | | | |
 | GS5 orcamon select | TODO | | | |
 | GS6 focus --group, view rows | TODO | | | |
@@ -25,6 +25,7 @@ Statuses: TODO | DONE | BLOCKED
 | baseline (this run, db8df5e) | 0 failure(s) (364 pass) | 0 failure(s) (471 pass) |
 | GS1 | 0 failure(s) (370 pass) | 0 failure(s) (471 pass) |
 | GS2 | 0 failure(s) (390 pass) | 0 failure(s) (471 pass) |
+| GS3 | 0 failure(s) (407 pass) | 0 failure(s) (471 pass) |
 
 ## Gates
 
@@ -34,8 +35,11 @@ Statuses: TODO | DONE | BLOCKED
 
 - 2026-10-04T18:23Z GS1 DONE (86b06de), review PASS round 1: monitor 370 pass, orcamon 471 pass, 0 failures. No deviations accepted.
 - 2026-10-04T18:29Z GS2 DONE (d3b40d4), review PASS round 1: monitor 390 pass, orcamon 471 pass, 0 failures. No deviations accepted.
+- 2026-10-04T18:35Z GS3 DONE (f4dbebd), review PASS round 1: monitor 407 pass, orcamon 471 pass, 0 failures. No deviations accepted.
 
 ## Backlog
 
 - Older plan files (`PLAN_ORCAMON_TUI_UX.md`, `PLAN_ORCAMON_DIRECT_EDIT.md`, `PLAN_ORCAMON_ACT_GEOMETRY.md`) still carry "never change `BOND_CUTOFF`" lines; historical and harmless. (GS1 reviewer)
 - The plan's acceptance line "orcamon still 468" disagrees with the real baseline of 471. (GS2 reviewer)
+- `smallest_ring` uses `queue.pop(0)` (O(n) per dequeue); `collections.deque` would be cleaner but is harmless at plan sizes. (GS3 reviewer)
+- `ring_system` recomputes `ring_bonds` when passed an empty `ring` set because `ring or ...` treats an empty set as missing; verbatim from the plan and the result is correct. (GS3 reviewer)
