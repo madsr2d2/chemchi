@@ -202,9 +202,13 @@ input names beside the old one is reported), the new input is checked as
 or the `*xyzfile`), the whole system's electron count against the
 multiplicity, every atom number the input uses (QM atoms, active atoms,
 constraints, scans, TS modes) against the geometry, the machine's CPUs and
-memory, and an output that a run would overwrite. Exit 1 means an error: fix
-it before running. It does not check the QM region's electrons — they depend
-on the link atoms ORCA creates.
+memory, and an output that a run would overwrite. It also validates that the
+file a quoted `InHessName` reads exists, and, where ORCA must build a Hessian
+numerically, estimates the seed (`Calc_Hess`) and final (frequency) Hessians'
+displaced gradients separately, so an `OptTS Freq` job's two Hessians can be
+named before it runs. Exit 1 means an error: fix it before running. It does
+not check the QM region's electrons — they depend on the link atoms ORCA
+creates.
 
 `orcamon connectivity JOB` lists the bonds a run formed and broke, from the
 first geometry the output printed to the latest (or `--cycle`, `--step`); on

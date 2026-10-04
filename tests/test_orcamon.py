@@ -4579,6 +4579,62 @@ def test_check_finds_what_would_fail():
               and doc["electrons"] == 10, f"{code} {doc} {err}")
 
 
+def test_check_names_a_missing_hessian_and_the_freq_cost():
+    print("\ncheck: the Hessian a quoted InHessName reads, and the numerical Hessians a job would run")
+    import tempfile
+    from pathlib import Path
+
+    atoms = "H 0 0 0\nH 0 0 1.5\nH 0 1.5 0\nH 1.5 0 0\n"
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+
+        def write(name, body):
+            d = root / name
+            d.mkdir()
+            (d / "job.inp").write_text(body)
+            return d
+
+        def check_json(d):
+            return _json(["--root", str(d), "--liveness", "mtime", "--no-cache", "check", str(d)])
+
+        read_hess = write("a_read", "! B97-3c OptTS NumFreq\n%geom\n inhess Read\n"
+                                    " InHessName \"job.hess\"\nend\n* xyz 0 1\n" + atoms + "*\n")
+        code, doc, err = check_json(read_hess)
+        check("a quoted Hessian that is not there is an error",
+              code == 1 and doc is not None
+              and any(f["code"] == "hessian_file" for f in doc["errors"]),
+              f"{code} {doc} {err}")
+        check("a read seed is not computed; a NumFreq final Hessian is",
+              doc is not None and doc["final_hessian_displacements"] == 24
+              and doc["seed_hessian_displacements"] is None, f"{doc}")
+
+        (read_hess / "job.hess").write_text("any text")
+        code, doc, err = check_json(read_hess)
+        check("the error goes when the Hessian file exists",
+              code == 0 and doc is not None
+              and all(f["code"] != "hessian_file" for f in doc["errors"]),
+              f"{code} {doc} {err}")
+
+        anfreq = write("b_anfreq", "! B97-3c OptTS AnFreq\n%geom\n Calc_Hess true\n"
+                                   " NumHess true\nend\n* xyz 0 1\n" + atoms + "*\n")
+        code, doc, err = check_json(anfreq)
+        check("a numerical seed is named; an analytic AnFreq final Hessian is not",
+              doc is not None and doc["seed_hessian_displacements"] == 12
+              and doc["final_hessian_displacements"] is None, f"{code} {doc} {err}")
+
+        freq = write("c_freq", "! B97-3c OptTS Freq\n%geom\n Calc_Hess true\nend\n"
+                               "* xyz 0 1\n" + atoms + "*\n")
+        code, doc, err = check_json(freq)
+        code_text, out_text, err_text = _orcamon(
+            ["--root", str(freq), "--liveness", "mtime", "--no-cache", "check", str(freq)])
+        check("a single-layer Freq computes neither Hessian numerically",
+              doc is not None and doc["seed_hessian_displacements"] is None
+              and doc["final_hessian_displacements"] is None
+              and code_text == 0 and "numerical Hessian" not in out_text,
+              f"{code} {doc} {code_text} {(out_text + err_text)!r}")
+
+
 def test_connectivity_names_bonds_made_and_broken():
     print("\nconnectivity: the bonds a run formed and broke, from what it started with")
     import tempfile
@@ -6807,6 +6863,7 @@ if __name__ == "__main__":
     test_edit_drafts_a_job()
     test_derive_writes_a_child_job()
     test_check_finds_what_would_fail()
+    test_check_names_a_missing_hessian_and_the_freq_cost()
     test_connectivity_names_bonds_made_and_broken()
     test_select_builds_a_group_step_by_step()
     test_select_saves_and_lists_named_groups()

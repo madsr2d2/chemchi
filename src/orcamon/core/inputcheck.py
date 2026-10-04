@@ -15,11 +15,13 @@ from __future__ import annotations
 
 import math
 import os
+import re
 from dataclasses import dataclass
+from pathlib import Path
 
 from .edit import bonded_pairs
 from .geometry import ATOMIC_NUMBERS, read_xyz
-from .orca_input import atom_references, qm_atoms
+from .orca_input import _COMMENT_RE, atom_references, initial_hessian, qm_atoms
 
 
 @dataclass
@@ -36,6 +38,11 @@ class InputCheck:
     mult: int | None
     errors: list
     warnings: list
+    # The displaced gradients ORCA computes for a numerical Hessian (D7):
+    # the seed (`Calc_Hess`) and the final frequencies, separately, or None
+    # where that Hessian is analytic or read from a file.
+    seed_hessian_displacements: int | None = None
+    final_hessian_displacements: int | None = None
 
 
 def _machine_memory_mb() -> int | None:
@@ -78,6 +85,16 @@ def check_input(job) -> InputCheck:
                                 f"a {inp.coords_kind} geometry is not read: "
                                 "the atom checks are skipped"))
 
+    hess = initial_hessian(text)
+    if hess and hess.get("kind") == "inhess" and hess.get("file"):
+        path = Path(hess["file"])
+        if not path.is_absolute():
+            path = job.state.path / path
+        if not path.is_file():
+            errors.append(Finding("hessian_file",
+                                  f"{hess['file']}: the Hessian this input reads does not exist"))
+    seed_hessian_displacements = final_hessian_displacements = None
+
     charge = mult = electrons = None
     numbers = None
     if atoms:
@@ -112,6 +129,16 @@ def check_input(job) -> InputCheck:
 
     if atoms:
         n = len(atoms)
+        # A numerical Hessian costs one displaced gradient per degree of
+        # freedom: the seed forward (3 × atoms), the frequencies central
+        # (6 × atoms). The estimate is "about": ORCA prints 3N − 2 / 6N − 6.
+        numhess = re.search(r"^\s*NumHess\s+true\b",
+                            _COMMENT_RE.sub("", text), re.I | re.M) is not None
+        if hess == {"kind": "Calc_Hess", "value": True} and (inp.multilayer or numhess):
+            seed_hessian_displacements = 3 * n
+        runs = {r.lower() for r in inp.run_types}
+        if "numfreq" in runs or ("freq" in runs and inp.multilayer):
+            final_hessian_displacements = 6 * n
         for name, indices in atom_references(text):
             first = next((i for i in indices if i >= n), None)
             if first is not None:
@@ -148,4 +175,6 @@ def check_input(job) -> InputCheck:
                                                   "running this job again overwrites it"))
 
     return InputCheck(atoms=len(atoms) if atoms else None, electrons=electrons,
-                      charge=charge, mult=mult, errors=errors, warnings=warnings)
+                      charge=charge, mult=mult, errors=errors, warnings=warnings,
+                      seed_hessian_displacements=seed_hessian_displacements,
+                      final_hessian_displacements=final_hessian_displacements)
