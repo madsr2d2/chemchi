@@ -2839,6 +2839,92 @@ def test_the_covalent_bond_rule():
           and COVALENT_RADII["Fe"] == 1.32 and COVALENT_RADII["Cs"] == 2.44)
 
 
+def test_atom_ranges_read_and_write():
+    print("\nthe selection core reads and writes ORCA's atom ranges")
+    from orcamon.core.selection import (SelectionError, cli_ranges, format_ranges,
+                                        orca_ranges, parse_ranges)
+
+    def message(call):
+        try:
+            call()
+        except ValueError as error:
+            return str(error)
+        return None
+
+    check("a range error is a ValueError, the CLI's UsageError source",
+          issubclass(SelectionError, ValueError))
+    check("a run of two or more consecutive numbers is written as a:b",
+          format_ranges([0, 1, 2, 3, 5, 7, 8, 9]) == "0:3 5 7:9"
+          and format_ranges([4, 5]) == "4:5" and format_ranges([]) == "")
+    check("ORCA wraps the ranges in braces; the CLI joins them with commas",
+          orca_ranges({9, 0, 1}) == "{0:1 9}" and cli_ranges([0, 1, 2, 5]) == "0:2,5")
+    check("braces, commas and whitespace all separate the same tokens",
+          parse_ranges("{0:3 5}", 10) == parse_ranges("0:3,5", 10)
+          == frozenset({0, 1, 2, 3, 5}))
+    check("a backwards range reads the same as its forward form",
+          parse_ranges("3:1", 10) == frozenset({1, 2, 3}))
+    check("an atom past the end of the geometry is refused by number",
+          message(lambda: parse_ranges("0:12", 10))
+          == "atom 10 is out of range: the geometry has 10 atoms (0-9)")
+    check("a word that is neither an atom nor a range names itself",
+          message(lambda: parse_ranges("1 x", 10)) == "not an atom number or range: 'x'")
+    check("a spec that names nothing says so",
+          message(lambda: parse_ranges(" ", 10)) == "no atoms given")
+
+
+def test_selection_walks_the_bond_graph():
+    print("\nthe selection core walks the bond graph in both directions")
+    from orcamon.core.geometry import bonds
+    from orcamon.core.selection import (SelectionError, adjacency, grow, hydrogens,
+                                        invert, molecule, shrink, side, within,
+                                        within_molecules)
+
+    def message(call):
+        try:
+            call()
+        except SelectionError as error:
+            return str(error)
+        return None
+
+    adj = adjacency(10, bonds(SELECT_ATOMS))
+    check("adjacency lists every bond from both ends, ascending",
+          adj == [[1, 2, 3], [0, 2], [0, 1], [0, 4, 6], [3, 5], [4], [3],
+                  [8, 9], [7], [7]], f"{adj}")
+
+    check("a molecule is every atom reachable from any selected one",
+          molecule(adj, {5}) == frozenset(range(7))
+          and molecule(adj, {8}) == frozenset({7, 8, 9})
+          and molecule(adj, ()) == frozenset())
+    sel = frozenset({4})
+    check("grow adds each atom's neighbours once per step and leaves its input alone",
+          grow(adj, sel) == frozenset({3, 4, 5})
+          and grow(adj, sel, 2) == frozenset({0, 3, 4, 5, 6}) and sel == frozenset({4}))
+    check("shrink drops the atoms with a neighbour outside the set",
+          shrink(adj, frozenset({0, 3, 4, 5, 6})) == frozenset({3, 4, 5, 6}))
+
+    check("a bond's side is what j reaches from it once the bond is gone",
+          side(SELECT_ATOMS, adj, 0, 3) == frozenset({3, 4, 5, 6})
+          and side(SELECT_ATOMS, adj, 3, 0) == frozenset({0, 1, 2}))
+    check("a bond in a ring has no side to take",
+          message(lambda: side(SELECT_ATOMS, adj, 0, 1)) == "the bond 0-1 is in a ring")
+    check("a side needs a bond, and the refusal names the distance",
+          message(lambda: side(SELECT_ATOMS, adj, 0, 4))
+          == "atoms 0 and 4 are not bonded: 2.36 Å apart")
+
+    check("hydrogens adds the H atoms bonded to the selection",
+          hydrogens(SELECT_ATOMS, adj, {3, 4}) == frozenset({3, 4, 5, 6}))
+    check("within R takes every atom at most R from a selected atom",
+          within(SELECT_ATOMS, {7}, 3.6) == frozenset({1, 7, 8, 9}))
+    check("within_molecules then takes the whole molecules that were touched",
+          within_molecules(SELECT_ATOMS, adj, {7}, 3.6) == frozenset(range(10)))
+    check("invert is every atom the geometry has that the set does not",
+          invert(10, {7, 8, 9}) == frozenset(range(7)))
+
+    cut = adjacency(10, bonds(SELECT_ATOMS), cut=[(3, 0)])
+    check("a cut bond removes the pair from both neighbour lists",
+          molecule(cut, {5}) == frozenset({3, 4, 5, 6}))
+
+
 def test_edits_move_one_side_and_report_contacts():
     print("\nan edit moves one side rigidly and reports the contacts it makes")
     from orcamon.core.edit import (EditError, bond_changes, rotate_bond,
@@ -3831,6 +3917,8 @@ if __name__ == "__main__":
     test_a_crest_log_is_read()
     test_a_command_line_says_what_a_run_is()
     test_an_xtb_and_a_crest_report()
+    test_atom_ranges_read_and_write()
+    test_selection_walks_the_bond_graph()
     print(f"\n{len(FAILURES)} failure(s)"
           + (": " + ", ".join(FAILURES) if FAILURES else ""))
     raise SystemExit(1 if FAILURES else 0)
