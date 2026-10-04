@@ -2222,6 +2222,25 @@ def test_the_key_panel_is_compact_and_complete():
         asyncio.run(drive(root))
 
 
+def test_the_command_palette_is_off():
+    print("\nTextual's ctrl+p command palette is off; the ? panel replaced it (D14)")
+    import asyncio
+
+    from orcamon.tui.app import MonitorApp
+
+    check("the app disables Textual's built-in command palette",
+          MonitorApp.ENABLE_COMMAND_PALETTE is False)
+
+    async def drive(root):
+        app = MonitorApp(root, liveness="test", graphics="text")
+        async with app.run_test(size=(180, 50)):
+            check("Textual copies the class flag onto the instance",
+                  app.use_command_palette is False, f"{app.use_command_palette}")
+
+    with _Tree() as t:
+        asyncio.run(drive(t.root))
+
+
 def test_a_fold_keeps_the_last_job_selected():
     print("\nfolding a folder with a job at row 0 keeps the detail panes on the last job (D8)")
     import asyncio
@@ -6931,6 +6950,7 @@ if __name__ == "__main__":
     test_the_chart_marks_the_point_it_selected()
     test_question_mark_lists_every_key()
     test_the_key_panel_is_compact_and_complete()
+    test_the_command_palette_is_off()
     test_a_fold_keeps_the_last_job_selected()
     test_the_tui_previews_an_edit()
     test_a_typed_value_lands_on_the_geometry_shown()
