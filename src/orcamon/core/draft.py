@@ -301,6 +301,11 @@ def write_replace(job: Job, atoms: list, note: str,
         raise DraftError(f"the input's geometry is `* {kind}`: a draft replaces only "
                          "`* xyz` and `* xyzfile`")
 
+    n = job.system_atoms()
+    if n is not None and len(atoms) < n:
+        raise DraftError(f"the geometry has {len(atoms)} atoms but the system has {n}: "
+                         "a replace needs the whole system's geometry")
+
     geometry: Path | None = None
     if kind == "xyzfile":
         named = m.group(4)
