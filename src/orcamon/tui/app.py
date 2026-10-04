@@ -17,7 +17,7 @@ from textual.events import Click, Key
 from textual.screen import ModalScreen
 from textual.widget import Widget
 from textual.widgets import DataTable, Header, Input, Static
-from textual.widgets.data_table import CellDoesNotExist, RowDoesNotExist
+from textual.widgets.data_table import CellDoesNotExist, ColumnKey, RowDoesNotExist
 from textual_plotext import PlotextPlot
 
 from ..core import cache, paths, remote, steer, vibrations
@@ -74,6 +74,12 @@ READING_STYLE = "dim italic"
 # D5: the list has a name and a short status; the summary carries the rest.
 JOB_COL_WIDTH = 22
 STATUS_COL_WIDTH = 7
+
+SIDE_WIDTH_DEFAULT = 36
+SIDE_WIDTH_MIN = 24
+SIDE_WIDTH_MAX = 72
+SIDE_WIDTH_STEP = 4
+GEOMETRY_MIN_WIDTH = 40
 
 ROTATE_STEP_DEG = 5.0
 
@@ -1855,6 +1861,7 @@ KEY_PANEL = {
         ("?", ("show_keys",), "keys"),
         ("r", ("refresh_now",), "refresh"),
         ("m", ("toggle_maximize",), "maximize"),
+        ("⌥← →", ("shrink_side", "grow_side"), "side width"),
         ("S", ("toggle_summary",), "summary"),
         ("C", ("toggle_chart",), "chart"),
         ("b", ("agent_back",), "back"),
@@ -1986,6 +1993,8 @@ class MonitorApp(App):
         ("m", "toggle_maximize", "Maximize geometry"),
         ("S", "toggle_summary", "Summary"),
         ("C", "toggle_chart", "Chart"),
+        ("alt+left", "shrink_side", "Narrow side"),
+        ("alt+right", "grow_side", "Widen side"),
         ("b", "agent_back", "Back"),
         ("question_mark", "show_keys", "Keys"),
     ]
@@ -2040,6 +2049,7 @@ class MonitorApp(App):
         self._rows: list[jobtree.Row] = []
         self._shown_keys: set[str] = set()
         self.maximized = False
+        self.side_width = SIDE_WIDTH_DEFAULT
         # How many overlays are open (D6): the geometry image is hidden while
         # any is, so `s`, `e`, `w` and `?` are readable over it. A count, not
         # a flag, because a prompt's dismiss callback runs while it is still
@@ -2306,6 +2316,28 @@ class MonitorApp(App):
         mode = f" · {geometry.mode_label}" if geometry.mode_label else ""
         return f"geometry ({self.graphics}{note} · {REPRESENTATION_NAMES[geometry.representation]}{fog}{see_through}{mode})"
 
+    def _job_col_width(self) -> int:
+        return JOB_COL_WIDTH + (self.side_width - SIDE_WIDTH_DEFAULT)
+
+    def _set_side_width(self, width: int) -> None:
+        limit = max(SIDE_WIDTH_MIN, min(SIDE_WIDTH_MAX, self.size.width - GEOMETRY_MIN_WIDTH))
+        width = max(SIDE_WIDTH_MIN, min(width, limit))
+        if width == self.side_width:
+            return
+        self.side_width = width
+        side = self.query_one("#side")
+        side.styles.width = width
+        table = self.query_one("#job_table", JobTree)
+        table.columns[ColumnKey("job")].width = self._job_col_width()
+        table.refresh()
+        self._rebuild_rows()
+
+    def action_grow_side(self) -> None:
+        self._set_side_width(self.side_width + SIDE_WIDTH_STEP)
+
+    def action_shrink_side(self) -> None:
+        self._set_side_width(self.side_width - SIDE_WIDTH_STEP)
+
     def action_toggle_maximize(self) -> None:
         self.maximized = not self.maximized
         self.screen.set_class(self.maximized, "maximized")
@@ -2500,7 +2532,7 @@ class MonitorApp(App):
         remembered = self._cursor_key()
         table.clear()
         self._rows = jobtree.build_rows(
-            [job.label for job in self.jobs], self.open_folders, JOB_COL_WIDTH)
+            [job.label for job in self.jobs], self.open_folders, self._job_col_width())
         self._shown_keys = {row.key for row in self._rows}
         self._rendered_folders = {}
         jobs = {job.label: job for job in self.jobs}
