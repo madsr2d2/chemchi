@@ -135,10 +135,11 @@ without `crash_lines` and `criteria`. Changing the key set bumps
   selected job's summary and its convergence chart; the geometry pane takes
   the rest of the width and the full height, and names its job on its
   bottom border. `S` and `C` switch the summary and the chart off and on
-  (the job list grows into the space), and `m` hides the column. The
-  summary is one labelled row per fact -- status, run types, level of
-  theory, solvent, system and QM region, the reaction path (IRC, NEB),
-  progress or result, imaginary modes, energy, then the flags.
+  (the job list grows into the space), and `m` hides the column. Alt+Left
+  and Alt+Right change the side column's width (24 to 72 cells, reset each
+  launch). The summary is one labelled row per fact -- status, run types,
+  level of theory, solvent, system and QM region, the reaction path (IRC,
+  NEB), progress or result, imaginary modes, energy, then the flags.
 
   The status column is short; a job with attention flags gets ` !` after
   its status, so `fin !` is a finished job with a flag:
@@ -182,8 +183,9 @@ without `crash_lines` and `criteria`. Changing the key set bumps
   a webhook.
 - New jobs appear within 30 s (`r` forces a rescan). A job whose
   directory disappears is shown as `gone`.
-- Keys: `q` quit, `r` refresh, `m` maximize the geometry, `b` returns to
-  where you were before the agent's last `orcamon focus`. `?` lists every
+- Keys: `q` quit, `r` refresh, `m` maximize the geometry, `alt+←`/`alt+→`
+  narrow or widen the side column, `b` returns to where you were before the
+  agent's last `orcamon focus`. `?` lists every
   key. In the chart, left/right scrub through geometries, `end` follows the
   newest, and `a` shows all cycles of a scan. In the geometry pane, arrows
   rotate, `[`/`]` zoom, ctrl+arrows pan, `l` hides the atom labels (the
