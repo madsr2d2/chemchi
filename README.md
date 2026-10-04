@@ -589,6 +589,7 @@ positional arguments:
     tui                 the terminal UI: every job under ROOT, live
     ls                  list every job under the root with its status and flags
     show                one job's summary: identity, status, criteria, energy, flags
+    files               a job directory's files grouped by kind: counts and bytes
     conv                the geometry convergence table, one row per cycle
     energies            the energy of every geometry, or of every scan step
     geom                a geometry as XYZ: the latest, or a given cycle or scan step
@@ -598,10 +599,15 @@ positional arguments:
                         side of a bond, a ring, or everything near
     edit                write a changed copy of a geometry: rotate a bond, set a
                         distance, an angle or a dihedral
+    derive              write a new job from one of a job's geometries, optionally with
+                        new keywords
     check               what in a job's input would fail or mislead before it runs
     connectivity        the bonds a run formed and broke
     run                 start ORCA on a job on this machine, after checking it
     stop                stop a job's ORCA run on this machine: its whole process tree
+    clean               delete a job's own scratch files (displaced-gradient, cosmo,
+                        gbw, tmp); its input, output, Hessian, geometry and final .gbw
+                        stay
     connect             open the ssh connection a remote root uses, typing a password or
                         second factor if asked
     view                what the person's orcamon TUI shows: job, geometry, picked atoms
@@ -713,6 +719,33 @@ usage: orcamon show [-h] [--root DIR] [--liveness {auto,process,slurm,mtime}]
 one job's summary: identity, status, criteria, energy, flags
 
 example: orcamon show opt/ts
+
+positional arguments:
+  JOB                   a job directory, a .inp/.out file, or (part of) a job's label
+
+options:
+  -h, --help            show this help message and exit
+  --root DIR            where jobs are looked for (default: $ORCAMON_ROOT or .)
+  --liveness {auto,process,slurm,mtime}
+                        how a job is known to be running (default: auto)
+  --quiet-after S       seconds without output before a job of unknown liveness is
+                        called quiet (default: 1800)
+  --no-cache            parse every output from scratch; neither read nor write the
+                        state cache
+  --json                print one JSON document instead of text
+  --max-lines N         cap on text output lines (default: 60)
+```
+
+### `orcamon files`
+
+```
+usage: orcamon files [-h] [--root DIR] [--liveness {auto,process,slurm,mtime}]
+                     [--quiet-after S] [--no-cache] [--json] [--max-lines N]
+                     JOB
+
+a job directory's files grouped by kind: counts and bytes
+
+example: orcamon files opt/ts
 
 positional arguments:
   JOB                   a job directory, a .inp/.out file, or (part of) a job's label
@@ -919,8 +952,9 @@ options:
 usage: orcamon edit [-h] [--root DIR] [--liveness {auto,process,slurm,mtime}]
                     [--quiet-after S] [--no-cache]
                     (--rotate-bond I J DEG | --set-dihedral A B C D DEG | --set-angle A B C DEG | --set-distance I J ANGSTROM)
-                    (-o FILE | --draft DIR) [--no-focus] [--move ATOM]
-                    [--allow-new-bonds] [--cycle C] [--step S] [--point N] [--json]
+                    (-o FILE | --draft DIR | --replace) [--no-focus] [--yes]
+                    [--move ATOM] [--allow-new-bonds] [--cycle C] [--step S] [--point N]
+                    [--json]
                     JOB
 
 write a changed copy of a geometry: rotate a bond, set a distance, an angle or a dihedral
@@ -953,10 +987,54 @@ options:
   --draft DIR           write a new job instead: DIR/<stem>.inp (the job's input, its
                         geometry line pointing at the new XYZ) and DIR/<stem>.xyz; check
                         it and show it in the TUI
+  --replace             replace the source job's geometry in place (needs --yes)
   --no-focus            with --draft: do not show the draft in the person's TUI
+  --yes                 with --replace: confirm the overwrite
   --move ATOM           move the side of this atom: one of the edited bond's, or an
                         angle's outer atom (default: the smaller side)
   --allow-new-bonds     write the file even when the edit makes a new bond
+  --cycle C             optimization cycle (within --step for a scan)
+  --step S              scan step (its last cycle unless --cycle)
+  --point N             a point on an IRC or NEB path, or a CREST ensemble: the signed
+                        IRC point (0 is the TS, negative is backward), the NEB image, or
+                        the conformer (1 is the lowest)
+  --json                print one JSON document instead of text
+```
+
+### `orcamon derive`
+
+```
+usage: orcamon derive [-h] [--root DIR] [--liveness {auto,process,slurm,mtime}]
+                      [--quiet-after S] [--no-cache] (--draft DIR | --replace) [--yes]
+                      [--keywords LINE] [--inhess JOB] [--no-focus] [--cycle C]
+                      [--step S] [--point N] [--json]
+                      JOB
+
+write a new job from one of a job's geometries, optionally with new keywords
+
+example: orcamon derive opt/ts --keywords '! B97-3c Opt' --draft opt/ts_step2
+
+positional arguments:
+  JOB                   a job directory, a .inp/.out file, or (part of) a job's label
+
+options:
+  -h, --help            show this help message and exit
+  --root DIR            where jobs are looked for (default: $ORCAMON_ROOT or .)
+  --liveness {auto,process,slurm,mtime}
+                        how a job is known to be running (default: auto)
+  --quiet-after S       seconds without output before a job of unknown liveness is
+                        called quiet (default: 1800)
+  --no-cache            parse every output from scratch; neither read nor write the
+                        state cache
+  --draft DIR           the new job directory; it must not exist
+  --replace             overwrite the source job's seed in place instead of making a new
+                        directory; needs --yes
+  --yes                 with --replace: confirm the overwrite
+  --keywords LINE       replace the source's ! lines with this one (e.g. "! B97-3c
+                        Freq"); omit to keep the source's
+  --inhess JOB          read JOB's <stem>.hess as the initial Hessian (inhess Read);
+                        replaces the input's Calc_Hess and inhess lines
+  --no-focus            do not show the new job in the person's TUI
   --cycle C             optimization cycle (within --step for a scan)
   --step S              scan step (its last cycle unless --cycle)
   --point N             a point on an IRC or NEB path, or a CREST ensemble: the signed
@@ -1083,6 +1161,37 @@ options:
   --no-cache            parse every output from scratch; neither read nor write the
                         state cache
   --grace S             seconds between SIGTERM and SIGKILL (default: 10.0)
+  --json                print one JSON document instead of text
+```
+
+### `orcamon clean`
+
+```
+usage: orcamon clean [-h] [--root DIR] [--liveness {auto,process,slurm,mtime}]
+                     [--quiet-after S] [--no-cache] [--scratch] [--dry-run] [--yes]
+                     [--json]
+                     JOB
+
+delete a job's own scratch files (displaced-gradient, cosmo, gbw, tmp); its input, output, Hessian, geometry and final .gbw stay
+
+example: orcamon clean opt/ts --scratch --dry-run
+
+positional arguments:
+  JOB                   a job directory, a .inp/.out file, or (part of) a job's label
+
+options:
+  -h, --help            show this help message and exit
+  --root DIR            where jobs are looked for (default: $ORCAMON_ROOT or .)
+  --liveness {auto,process,slurm,mtime}
+                        how a job is known to be running (default: auto)
+  --quiet-after S       seconds without output before a job of unknown liveness is
+                        called quiet (default: 1800)
+  --no-cache            parse every output from scratch; neither read nor write the
+                        state cache
+  --scratch             the job's scratch: <stem>_D*, <stem>*.cosmo, <stem>*.gbw* except
+                        <stem>.gbw, <stem>*.tmp (required)
+  --dry-run             say what would be removed; remove nothing
+  --yes                 confirm the deletion
   --json                print one JSON document instead of text
 ```
 
@@ -1333,7 +1442,7 @@ options:
   --no-cache            parse every output from scratch; neither read nor write the
                         state cache
   -n N                  lines (default: 40, at most 400)
-  --grep REGEX          only lines matching REGEX among the last 2000
+  --grep REGEX          only lines matching REGEX; the whole output is searched
   --json                print one JSON document instead of text
 ```
 
