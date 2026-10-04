@@ -13,7 +13,7 @@ Plan: `docs/plans/PLAN_ORCAMON_AGENT_WORKFLOW.md`. Branch `master` from `master`
 | WF7 recorded-pid liveness | DONE | 5db2b57 | 1 | reviewer: test_monitor 427 pass/0 fail, test_orcamon 557 pass/0 fail (plan's 556 + accepted +1 shift); status.py untouched |
 | WF8 orcamon clean | DONE | d750a22 | 1 | reviewer: test_monitor 427 pass/0 fail, test_orcamon 562 pass/0 fail (plan's 561 + accepted +1 shift); accepted deviation: test adds `--no-cache` |
 | WF9 drop the command palette | DONE | 7d40fcd | 1 | reviewer: test_monitor 427 pass/0 fail, test_orcamon 564 pass/0 fail (plan's 563 + accepted +1 shift); no deviations |
-| WF10 derive --replace | TODO | | | |
+| WF10 derive --replace | DONE | f7494da | 1 | reviewer: test_monitor 427 pass/0 fail (one flaky CPU-timing run), test_orcamon 570 pass/0 fail (plan's 569 + accepted +1 shift); accepted deviation: in-place quoted-file warning reworded |
 | WF11 edit --replace | TODO | | | |
 | WF12 derive --inhess | TODO | | | |
 
@@ -32,6 +32,7 @@ Statuses: TODO | DONE | BLOCKED
 - Plan said `test_orcamon` rises to 534 after WF1 → measured 535, because the plan's own step 6 puts `orcamon files JOB` in a fenced skill block and `test_the_skill_examples_run` executes it (one extra `pass`) → design unchanged; reviewer PASS accepted and directed a +1 shift for WF2–WF12 (WF1 535, WF2 537, WF3 543, WF4 543, WF5 547, WF6 552, WF7 557, WF8 562, WF9 564, WF10 570, WF11 573, WF12 578).
 - WF2/WF8 test argv omitted `--no-cache` in the plan → the committed tests pass it, matching the sibling direct-tempfile tests and avoiding cache writes → reviewer PASS accepted both.
 - WF4 plan put `hessian_incomplete` among the non-default `JobReport` fields → five existing tests construct `JobReport(...)` by keyword without it, so a non-default field would raise `TypeError` and force forbidden test edits → declared `hessian_incomplete: bool = False` in the defaulted tail; `to_dict` carries it and the key-set test passes → reviewer PASS accepted.
+- WF10 plan said reuse `write_draft`'s quoted-file warning verbatim → its "not in the draft" wording is false in place (nothing is copied away) → `write_replace` keeps the scan with "beside the input and not backed up" → reviewer PASS accepted.
 
 ## Log
 
@@ -44,6 +45,7 @@ Statuses: TODO | DONE | BLOCKED
 - 2026-10-04T21:03:40Z WF7 DONE (5db2b57), review PASS round 1; test_orcamon 557 (expected 556 + the +1 shift), test_monitor 427.
 - 2026-10-04T21:09:36Z WF8 DONE (d750a22), review PASS round 1; test_orcamon 562 (expected 561 + the +1 shift), test_monitor 427.
 - 2026-10-04T21:19:09Z WF9 DONE (7d40fcd), review PASS round 1; test_orcamon 564 (expected 563 + the +1 shift), test_monitor 427.
+- 2026-10-04T21:28:40Z WF10 DONE (f7494da), review PASS round 1; test_orcamon 570 (expected 569 + the +1 shift), test_monitor 427 (one CPU-timing flake).
 
 ## Backlog
 
@@ -59,4 +61,7 @@ Statuses: TODO | DONE | BLOCKED
 - WF7 `write_pidfile` is not atomic (`write_text`); `read_pidfile` treats a half-written file as absent (harmless).
 - WF8 `clean` is not in `REMOTE_REFUSED`, so on a `--root HOST:PATH` mirror it would delete only the local mirror's scratch; `derive` (WF5) has the same gap.
 - WF8's prefix rule (`<stem>_*` in a scratch family) can match a sibling job's final wavefunction in the same directory when its stem begins with `<stem>_` (stem `opt` matches `opt_ts.gbw`) — follows D9 as written; a user decision on tightening is worthwhile.
-- The `test_monitor.py` CPU-time render check ("140 atoms at 940x900 in under 250 ms") fails when the two suites run in parallel (CPU load); run the suite alone.
+- The `test_monitor.py` CPU-time render check ("140 atoms at 940x900 in under 250 ms") is flaky under CPU load (failed once in three reviewer runs); run the suite alone.
+- WF10 `write_replace` has no atom-count check like `write_draft`'s "geometry has N atoms but the system has n", so a partial-system point could overwrite the seed.
+- WF10 a `* xyzfile` naming a missing file is created by a replace with no backup (the plan only backs up "when it exists").
+- WF10 if the input write fails after the geometry write, the seed geometry is already overwritten (the `.bak` copies exist, so nothing is lost).
