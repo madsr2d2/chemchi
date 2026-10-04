@@ -48,6 +48,14 @@ the key names (`_eh`, `_kj_mol`, `_s`), and `attention` is a list of
 | `stopped` | gone without a termination line (killed, time limit, lost node) | `orcamon tail JOB` |
 | `not run` | an input with no output | `orcamon input JOB` |
 
+An xtb or CREST run beside the ORCA jobs is a job too, found and listed the
+same way; `show` says which program wrote the log. A finished CREST run's
+ensemble is a path like an IRC or an NEB: `energies` is one row per
+conformer with its dE from the lowest, and `geom --point N` is conformer N
+(1 is the lowest). A run found without a log carries the `no_log` flag: its
+status comes from its process and the age of its newest program file, not
+from a termination line, so do not report a result from its files alone.
+
 ## Attention flags
 
 | code | means | look next |
@@ -63,6 +71,7 @@ the key names (`_eh`, `_kj_mol`, `_s`), and `attention` is a list of
 | `ts_imaginary` | final frequencies of a TS with other than one imaginary mode | `orcamon freqs JOB` |
 | `minimum_imaginary` | final frequencies of a minimum search with an imaginary mode | `orcamon freqs JOB` |
 | `qm2_errors` | the low-level (QM2) region's calculation reported errors | `orcamon errors JOB` |
+| `no_log` | an xtb or CREST run found without a log: its status comes from its process and file ages | `orcamon show JOB` |
 
 Imaginary modes are counted and never excused as "small". Whether a
 -15 cm⁻¹ mode matters is a chemistry judgement, so report it and let the

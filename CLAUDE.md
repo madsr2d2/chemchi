@@ -1,9 +1,10 @@
 # Working in this repository
 
-orcamon watches and queries ORCA jobs: a Textual TUI for a person and
-`orcamon <command>` for agents, built on one parser (`core/parser.py`) and one
-report model (`core/report.py`). `README.md` describes it; this file has the
-rules. `docs/plans/` holds the plans it was built from and why.
+orcamon watches and queries ORCA jobs, and the standalone xtb and CREST runs
+beside them: a Textual TUI for a person and `orcamon <command>` for agents,
+built on one parser (`core/parser.py`) and one report model
+(`core/report.py`). `README.md` describes it; this file has the rules.
+`docs/plans/` holds the plans it was built from and why.
 
 ## Tests
 
