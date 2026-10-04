@@ -1228,11 +1228,12 @@ class RotatableGeometryImage(Widget):
     def _shown_map(self, atoms: list, view: View, owner: list) -> tuple | None:
         """The pick map for a frame `_push` just wrote (D5), or None while a
         mode animates: every animated frame displaces the atoms, so no stored
-        map describes what is on screen. `selected` is dropped from the view
-        because picking rings pixels without changing any pixel's owner."""
+        map describes what is on screen. `selected` and `group` are dropped
+        from the view because picking rings and tinting pixels without
+        changing any pixel's owner."""
         if self.mode_index is not None:
             return None
-        return (atoms, replace(view, selected=()), owner[0])
+        return (atoms, replace(view, selected=(), group=frozenset()), owner[0])
 
     def on_click(self, event: Click) -> None:
         """A click in the pane toggles the atom under it (D8); one that lands
@@ -1254,7 +1255,7 @@ class RotatableGeometryImage(Widget):
         pick_map = self._pick_map
         if (pick_map is not None and self.mode_index is None
                 and pick_map[0] is atoms
-                and pick_map[1] == replace(self.view(), selected=())):
+                and pick_map[1] == replace(self.view(), selected=(), group=frozenset())):
             # numpy lives with the pixel renderer: the text pane must not
             # need it just to click.
             from . import raster

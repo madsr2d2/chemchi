@@ -38,6 +38,10 @@ ENV_BOND_STYLE = Style(color="#6a6a6a")
 # `show_hydrogens` or the layers say -- the person must be able to find a
 # hidden hydrogen or an environment atom among 137 symbols.
 SELECTED_STYLE = Style(reverse=True, bold=True)
+# D13: a group atom's glyph is drawn black on amber, and the group is never
+# ringed. The picked-atom pass runs last, so a cell shared with a pick keeps
+# its reverse video.
+GROUP_STYLE = Style(color="black", bgcolor="#ffc400", bold=True)
 SHOW_HYDROGENS_UP_TO = 60  # atoms; above this, hydrogens start hidden
 ATOM_DOT = "●"  # an atom with its label off
 
@@ -143,6 +147,22 @@ def render(
             if 0 <= col + off < width:
                 glyphs[row * width + col + off] = (ch, style)
                 cell_depth[row * width + col + off] = projected[i][2]
+
+    # D13: group atoms next, so a wireframe bond that hides the atom still
+    # shows the group. `cell_depth` is infinite like a pick's, so fog never
+    # dims the tint, and the picked-atom pass below still wins a shared cell.
+    for i in sorted(view.group):
+        if not (0 <= i < n) or not visible[i]:
+            continue
+        el = atoms[i][0]
+        col, row = int(projected[i][0]) // 2, int(projected[i][1]) // 4
+        if not (0 <= row < height):
+            continue
+        chars = ATOM_DOT if representation == "wireframe" or not view.show_labels else el[:2]
+        for off, ch in enumerate(chars):
+            if 0 <= col + off < width:
+                glyphs[row * width + col + off] = (ch, GROUP_STYLE)
+                cell_depth[row * width + col + off] = math.inf
 
     # Picked atoms last, so a selection wins a cell shared with the glyph it
     # is written over, and with `cell_depth` infinite so fog never dims it.

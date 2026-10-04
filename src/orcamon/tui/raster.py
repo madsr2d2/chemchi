@@ -53,6 +53,11 @@ DISTANCE_RGB = (255, 224, 102)
 # can be found in a 137-atom structure -- environment atoms and hidden
 # hydrogens included, whatever `l`, the layers or the occluders say.
 SELECTION_RGB = (0, 229, 255)
+# D13: every pixel a group atom owns -- its sphere and its bond halves -- is
+# tinted this far toward amber, through the frame's owner map, so picking
+# still sees exactly what was drawn.
+GROUP_RGB = (255, 196, 0)
+GROUP_TINT = 0.55
 SELECTION_RING_SCALE = 1.4            # the ring, as a multiple of the ball radius
 SELECTION_RING_MIN_PX = 8
 SELECTION_RING_WIDTH = 3
@@ -567,6 +572,16 @@ def render(atoms: list, view: View | None = None, *,
         frame.color[env_wins] = (SEE_THROUGH_ALPHA * env.color[env_wins]
                                  + (1.0 - SEE_THROUGH_ALPHA) * behind[env_wins])
         frame.owner[env_wins & qm_behind] = qm.owner[env_wins & qm_behind]
+    if atoms and view.group:
+        # D13: tint the frame by the owner map, which is not changed, so a
+        # click still finds the atom that was drawn under it.
+        n = len(atoms)
+        ids = frame.owner
+        atom_ids = np.where(ids >= n, ids - n, ids)
+        members = np.array(sorted(i for i in view.group if 0 <= i < n), dtype=int)
+        mask = (ids >= 0) & np.isin(atom_ids, members)
+        frame.color[mask] = ((1 - GROUP_TINT) * frame.color[mask]
+                             + GROUP_TINT * np.asarray(GROUP_RGB, dtype=float))
     if owner_out is not None:
         owner_out.append(frame.owner.copy())
     foreground = frame.zbuf != -np.inf

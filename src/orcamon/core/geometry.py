@@ -115,6 +115,9 @@ class View:
     # ORCA's numbers of the atoms the person picked; ringed and labelled
     # whatever the other options say (D7).
     selected: tuple = ()
+    # D13: the person's group, an unordered set of ORCA's 0-based numbers.
+    # Both renderers draw it tinted; unlike the picks it is never ringed.
+    group: frozenset = frozenset()
 
 
 def camera_forward(elev_deg: float, azim_deg: float) -> tuple[float, float, float]:
