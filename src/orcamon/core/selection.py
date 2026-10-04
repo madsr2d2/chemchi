@@ -6,6 +6,11 @@ walk uses is `geometry.bonds()` (D2), so what a pane draws as bonded is
 exactly what the walks cross. A range `a:b` is ORCA's own, inclusive, and read
 backwards when written that way (`3:1` is 1, 2, 3).
 
+Beyond the walks, the module names the bonds a group would cut when it is
+used as a QM or xtb layer, with D8's reasons, and says what the group holds:
+its Hill formula, its electron count with one hydrogen cap per cut (D9), and
+how many pieces it makes.
+
 Everything here returns a NEW `frozenset`; a walk never mutates the set it
 starts from, so a caller can keep its group while it tries one. Errors a
 person causes are `SelectionError`, a ValueError, naming the atoms and
@@ -15,14 +20,41 @@ from __future__ import annotations
 
 import math
 import re
+from dataclasses import dataclass
 
-from .geometry import _check_in_range
+from .geometry import ATOMIC_NUMBERS, _check_in_range
 from .orca_input import _atom_token, _atoms_of
 
 
 class SelectionError(ValueError):
     """A group that cannot be built: a token that is not an atom or a range,
     an atom the geometry does not have, or a bond that has no two sides."""
+
+
+# D8: the non-metals of the periodic table (H to Rn). Every other element of
+# `geometry.ATOMIC_NUMBERS` is a metal, and an element outside the table is
+# neither, so it takes part in no bond.
+NON_METALS = frozenset({
+    "H", "He", "B", "C", "N", "O", "F", "Ne", "Si", "P", "S", "Cl", "Ar",
+    "Ge", "As", "Se", "Br", "Kr", "Sb", "Te", "I", "Xe", "At", "Rn",
+})
+# D8: a C-C cut at least this long is clean; under it the bond is short (a
+# double or aromatic bond), where a link atom would change the chemistry.
+CLEAN_CC_MIN = 1.45
+# D8: how each cut reason reads in a report.
+REASON_TEXT = {
+    "hydrogen": "hydrogen",
+    "metal": "metal",
+    "not_cc": "not C-C",
+    "ring": "ring",
+    "short": "short C-C",
+}
+
+
+def is_metal(element: str) -> bool:
+    """D8: a periodic-table element that is not one of `NON_METALS`. An
+    element outside the table is neither metal nor non-metal."""
+    return element in ATOMIC_NUMBERS and element not in NON_METALS
 
 
 def parse_ranges(text: str, n: int) -> frozenset[int]:
@@ -169,3 +201,198 @@ def hydrogens(atoms: list, adj: list[list[int]], sel) -> frozenset[int]:
 def invert(n: int, sel) -> frozenset[int]:
     """Every atom 0..n-1 that is not in `sel`."""
     return frozenset(i for i in range(n) if i not in sel)
+
+
+def ring_bonds(adj: list[list[int]]) -> set[tuple[int, int]]:
+    """Every bond of the graph that is not a bridge, `(min, max)`: the bonds a
+    ring closes (D8). Tarjan's search, iterative, so a 2000-atom chain cannot
+    hit the recursion limit."""
+    n = len(adj)
+    order, low = [-1] * n, [0] * n
+    bridges, counter = set(), 0
+    for root in range(n):
+        if order[root] != -1:
+            continue
+        order[root] = low[root] = counter
+        counter += 1
+        stack = [(root, -1, iter(adj[root]))]
+        while stack:
+            v, parent, neighbours = stack[-1]
+            advanced = False
+            for w in neighbours:
+                if w == parent:
+                    continue
+                if order[w] == -1:
+                    order[w] = low[w] = counter
+                    counter += 1
+                    stack.append((w, v, iter(adj[w])))
+                    advanced = True
+                    break
+                low[v] = min(low[v], order[w])
+            if not advanced:
+                stack.pop()
+                if parent != -1:
+                    low[parent] = min(low[parent], low[v])
+                    if low[v] > order[parent]:
+                        bridges.add((min(parent, v), max(parent, v)))
+    every = {(min(a, b), max(a, b)) for a in range(n) for b in adj[a]}
+    return every - bridges
+
+
+def smallest_ring(adj: list[list[int]], atom: int) -> frozenset[int]:
+    """The smallest ring through `atom`: from each neighbour ascending, the
+    breadth-first path back to `atom` with that one bond removed, keeping the
+    first strictly smallest cycle found (D8)."""
+    best = None
+    for b in adj[atom]:
+        parent = {b: -1}
+        queue = [b]
+        while queue:
+            v = queue.pop(0)
+            if v == atom:
+                break
+            for w in adj[v]:
+                if {v, w} == {b, atom}:
+                    continue  # do not walk the bond this search replaces
+                if w not in parent:
+                    parent[w] = v
+                    queue.append(w)
+        if atom in parent:
+            ring = {atom}
+            v = atom
+            while v != b:
+                v = parent[v]
+                ring.add(v)
+            if best is None or len(ring) < len(best):
+                best = ring
+    if best is None:
+        raise SelectionError(f"atom {atom} is in no ring")
+    return frozenset(best)
+
+
+def ring_system(adj: list[list[int]], atom: int, ring=None) -> frozenset[int]:
+    """Every atom reachable from `atom` through ring bonds alone: the fused
+    rings `atom` belongs to (D8). `ring` is `ring_bonds(adj)` when not given,
+    so a caller that checks many atoms computes it once."""
+    ring = ring or ring_bonds(adj)
+    ring_neighbours: dict[int, list[int]] = {}
+    for i, j in ring:
+        ring_neighbours.setdefault(i, []).append(j)
+        ring_neighbours.setdefault(j, []).append(i)
+    if atom not in ring_neighbours:
+        raise SelectionError(f"atom {atom} is in no ring")
+    seen = {atom}
+    stack = [atom]
+    while stack:
+        for w in ring_neighbours[stack.pop()]:
+            if w not in seen:
+                seen.add(w)
+                stack.append(w)
+    return frozenset(seen)
+
+
+@dataclass(frozen=True)
+class Cut:
+    """One bond a group would cut: the selected `inside` atom, the `outside`
+    atom it is bonded to, their distance in angstrom, and D8's reasons, in
+    D8's order, why the cut is not clean."""
+
+    inside: int
+    outside: int
+    distance: float
+    reasons: tuple[str, ...]
+
+    @property
+    def clean(self) -> bool:
+        """D8: a clean cut is a C-C bond, not in a ring, at least 1.45 Å."""
+        return not self.reasons
+
+
+def cuts(atoms: list, adj: list[list[int]], sel, ring=None) -> list[Cut]:
+    """Every bond the group cuts, from the group's side out: for each selected
+    atom ascending, each neighbour outside the group ascending, with the
+    unrounded distance and D8's reasons in D8's order."""
+    ring = ring if ring is not None else ring_bonds(adj)
+    found = []
+    for i in sorted(sel):
+        for o in adj[i]:
+            if o in sel:
+                continue
+            elements = atoms[i][0], atoms[o][0]
+            distance = math.dist(atoms[i][1:], atoms[o][1:])
+            reasons = []
+            if "H" in elements:
+                reasons.append("hydrogen")
+            if any(is_metal(element) for element in elements):
+                reasons.append("metal")
+            if not reasons and elements != ("C", "C"):
+                reasons.append("not_cc")
+            if (min(i, o), max(i, o)) in ring:
+                reasons.append("ring")
+            if elements == ("C", "C") and distance < CLEAN_CC_MIN:
+                reasons.append("short")
+            found.append(Cut(i, o, distance, tuple(reasons)))
+    return found
+
+
+def clean_cuts(atoms: list, adj: list[list[int]], sel) -> frozenset[int]:
+    """`sel` grown until every cut bond is clean: each round adds the outside
+    atom of every unclean cut, and the whole ring system of a cut unclean
+    because of a ring (D8)."""
+    ring = ring_bonds(adj)
+    result = frozenset(sel)
+    while True:
+        unclean = [c for c in cuts(atoms, adj, result, ring) if not c.clean]
+        if not unclean:
+            return result
+        grow_by = set()
+        for c in unclean:
+            grow_by.add(c.outside)
+            if "ring" in c.reasons:
+                grow_by |= ring_system(adj, c.outside, ring)
+        result |= grow_by
+
+
+def formula(atoms: list, sel) -> str:
+    """The group's Hill formula: C first, then H, then the other elements
+    alphabetically when carbon is present; every element alphabetically
+    without it. A count of one is not written, `""` for none."""
+    counts: dict[str, int] = {}
+    for i in sel:
+        counts[atoms[i][0]] = counts.get(atoms[i][0], 0) + 1
+    if not counts:
+        return ""
+    if "C" in counts:
+        rest = sorted(e for e in counts if e not in ("C", "H"))
+        order = ["C"] + (["H"] if "H" in counts else []) + rest
+    else:
+        order = sorted(counts)
+    return "".join(e + (str(counts[e]) if counts[e] > 1 else "") for e in order)
+
+
+def electrons(atoms: list, sel, caps: int) -> int | None:
+    """D9: the neutral atoms' electrons plus one hydrogen cap per cut bond, or
+    `None` when an element is not in the periodic table."""
+    total = caps
+    for i in sel:
+        number = ATOMIC_NUMBERS.get(atoms[i][0])
+        if number is None:
+            return None
+        total += number
+    return total
+
+
+def pieces(adj: list[list[int]], sel) -> int:
+    """How many connected components the selected atoms make in the bond
+    graph: 2 for two molecules, 1 for one, 0 for none."""
+    remaining = set(sel)
+    count = 0
+    while remaining:
+        count += 1
+        stack = [remaining.pop()]
+        while stack:
+            for neighbour in adj[stack.pop()]:
+                if neighbour in remaining:
+                    remaining.discard(neighbour)
+                    stack.append(neighbour)
+    return count
