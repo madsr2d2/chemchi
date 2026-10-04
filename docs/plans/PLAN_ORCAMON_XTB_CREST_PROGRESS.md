@@ -42,6 +42,22 @@ Statuses: TODO | DONE | BLOCKED
 
 ## Gates
 
+### XC14 — the person tries it
+
+Plan gate (verbatim): the person runs, from `/home/madsr2d2/dev/orcamon`:
+`XDG_CACHE_HOME=/tmp/orcamon_xc/xdg XDG_STATE_HOME=/tmp/orcamon_xc/state .venv/bin/orcamon --root <their tree> --liveness process ls`
+`HERDR_ENV=0 XDG_CACHE_HOME=/tmp/orcamon_xc/xdg XDG_STATE_HOME=/tmp/orcamon_xc/state .venv/bin/orcamon tui <their tree>`
+
+User reply (verbatim): `accepted` — the four proposed defaults are accepted.
+
+The four answers:
+1. Does `ls` list each xtb and CREST run once, with the status you expect? Default: yes. **Answer: yes.**
+2. Does a finished CREST run's chart show its conformers, and does scrubbing walk them? Default: yes. **Answer: yes.**
+3. Is anything listed that is not a job, or missing that is? Default: no. **Answer: no.**
+4. Anything else? Default: nothing. **Answer: nothing.**
+
+No non-default answer, so nothing was added to `## Backlog`.
+
 ## Deviations (plan said → evidence → what was done)
 
 - XC2 → a fifth `Job(ref.path, ...)` build site existed in `cmd_wait` → converted it to `Job.from_ref` (ORCA-identical).
