@@ -1197,6 +1197,13 @@ def _check_lines(result) -> list[str]:
                   f"charge {result.charge}, multiplicity {result.mult}")
     else:
         detail = "atoms not read"
+    parts = []
+    if result.seed_hessian_displacements is not None:
+        parts.append(f"seed about {result.seed_hessian_displacements}")
+    if result.final_hessian_displacements is not None:
+        parts.append(f"final about {result.final_hessian_displacements}")
+    if parts:
+        detail += " · numerical Hessian " + ", ".join(parts) + " displaced gradients"
     lines.append(f"{len(result.errors)} error(s), {len(result.warnings)} warning(s) · {detail}")
     return lines
 
@@ -1216,6 +1223,8 @@ def cmd_check(args, job: Job) -> int:
         _emit_json({
             "job": job.label, "atoms": result.atoms, "electrons": result.electrons,
             "charge": result.charge, "mult": result.mult,
+            "seed_hessian_displacements": result.seed_hessian_displacements,
+            "final_hessian_displacements": result.final_hessian_displacements,
             "errors": [{"code": f.code, "message": f.message} for f in result.errors],
             "warnings": [{"code": f.code, "message": f.message} for f in result.warnings],
         })
