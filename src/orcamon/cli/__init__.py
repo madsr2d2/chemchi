@@ -219,8 +219,12 @@ def build_parser() -> argparse.ArgumentParser:
                      help="write a new job instead: DIR/<stem>.inp (the job's input, its geometry "
                           "line pointing at the new XYZ) and DIR/<stem>.xyz; check it and show it "
                           "in the TUI")
+    out.add_argument("--replace", action="store_true",
+                     help="replace the source job's geometry in place (needs --yes)")
     p.add_argument("--no-focus", action="store_true",
                    help="with --draft: do not show the draft in the person's TUI")
+    p.add_argument("--yes", action="store_true",
+                   help="with --replace: confirm the overwrite")
     p.add_argument("--move", type=int, metavar="ATOM",
                    help="move the side of this atom: one of the edited bond's, "
                         "or an angle's outer atom (default: the smaller side)")

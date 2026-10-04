@@ -974,14 +974,16 @@ def cmd_select(args, job: Job) -> int:
 @_with_job
 def cmd_edit(args, job: Job) -> int:
     """Write a checked copy of a job's geometry with one side of a bond turned
-    or slid, and never in place (D1, D5): the source geometry is chosen as
-    `geom` chooses it, the output is a NEW file, and an edit that is
-    impossible or that would make a new bond is refused rather than written.
-    With `--draft DIR` the new input and geometry go into a NEW job directory
-    instead, checked like `orcamon check` and shown in the person's TUI; a
-    check error exits 1 but keeps the files (D5). The exit code is 0 whatever
-    the job's status: the file, not the job, is the result."""
-    if args.draft is not None:
+    or slid, and never in place unless `--replace` asks (D1, D5, D15): the
+    source geometry is chosen as `geom` chooses it, the output is a NEW file,
+    and an edit that is impossible or that would make a new bond is refused
+    rather than written. With `--draft DIR` the new input and geometry go into
+    a NEW job directory instead, checked like `orcamon check` and shown in the
+    person's TUI; a check error exits 1 but keeps the files (D5). With
+    `--replace` (D15) the source job's own seed is overwritten instead, after
+    `--yes`, keeping the old input and geometry as `.bak`. The exit code is 0
+    whatever the job's status: the file, not the job, is the result."""
+    if args.draft is not None or args.replace:
         _orca_only(job, "edit")
     if args.draft is not None and os.path.exists(args.draft):
         raise UsageError(f"{args.draft} exists: a draft never goes into an existing directory")
@@ -1090,6 +1092,41 @@ def cmd_edit(args, job: Job) -> int:
                       "nothing written (--allow-new-bonds writes it anyway)")
 
     comment = f"{job.label} · {describe_point(point) or 'latest'} · {action}"
+    if args.replace:
+        if not args.yes:
+            raise UsageError("--replace overwrites the seed; pass --yes only after "
+                             "the person agreed")
+        _refuse_if_running(job, "--replace rewrites")
+        try:
+            written = draft.write_replace(job, result.atoms, comment)
+        except draft.DraftError as exc:
+            raise UsageError(str(exc)) from None
+        replaced_job = _load(args, str(written.input))
+        found = inputcheck.check_input(replaced_job)
+        doc["replace"] = {
+            "input": str(written.input),
+            "geometry": None if written.geometry is None else str(written.geometry),
+            "backups": [str(b) for b in written.backups],
+            "warnings": written.warnings,
+            "check": {
+                "errors": [{"code": f.code, "message": f.message} for f in found.errors],
+                "warnings": [{"code": f.code, "message": f.message} for f in found.warnings],
+            },
+        }
+        if args.json:
+            _emit_json(doc)
+        else:
+            text = [f"replaced {job.inp_path.name} "
+                    f"(backup {written.backups[0].name}); {n} atoms"]
+            text += [f"warning: {w}" for w in written.warnings]
+            text += _check_lines(found)
+            if job.out_path.exists():
+                text.append(
+                    f"the old {job.out_path.name} still describes the previous run: "
+                    f"orcamon run {job.label} --rerun keeps it as {job.state.stem}.out.N "
+                    f"and starts this one")
+            sys.stdout.write("\n".join(text) + "\n")
+        return EXIT_JOB_BAD if found.errors else EXIT_OK
     if args.draft is not None:
         try:
             written = draft.write_draft(job, result.atoms, Path(args.draft), comment)
