@@ -1385,6 +1385,7 @@ def cmd_run(args, job: Job) -> int:
         return EXIT_JOB_BAD
 
     doc["pid"] = pid
+    runner.write_pidfile(job.state.path, stem, pid)
     if not args.json:
         print(f"started {job.label}: pid {pid}, {orca} {stem}.inp, output {job.out_path}")
     if not args.no_focus:

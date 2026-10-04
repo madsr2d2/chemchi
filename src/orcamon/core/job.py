@@ -10,7 +10,7 @@ from pathlib import Path
 from .crestlog import crest_input
 from .discovery import JobRef, program_files, relative_label
 from .geometry import FileGeometry, read_xyz, xyz_atom_count
-from .liveness import Liveness
+from .liveness import Liveness, recorded_alive
 from .orca_input import JobInput, read_input
 from .parser import JobState, new_state, update_job
 from .status import (
@@ -98,6 +98,12 @@ class Job:
                 self.input = xtb_input(self.state)
             elif self.state.program == "crest":
                 self.input = crest_input(self.state)
+            # A probe that cannot tell (None, not queued) leaves the pid `run`
+            # recorded as the only evidence: a definite probe answer wins (D8).
+            if liveness.alive is None and not liveness.queued:
+                recorded = recorded_alive(self.state.path, self.state.stem)
+                if recorded is not None:
+                    liveness = Liveness(recorded, "pidfile")
             self.liveness = liveness
             no_log = self.state.program != "orca" and self.state.log_name is None
             if no_log:

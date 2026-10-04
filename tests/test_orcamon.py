@@ -5215,6 +5215,53 @@ def test_run_starts_orca_only_when_it_should():
                 runner.stop_tree(still, 1.0)
 
 
+def test_a_launched_job_with_a_dead_pid_is_stopped():
+    print("\nliveness: a run's recorded pid decides when the probe cannot")
+    import socket
+    import tempfile
+    from pathlib import Path
+
+    from orcamon.core import runner
+
+    with tempfile.TemporaryDirectory(prefix="orcamon_pidfile_") as tmp:
+        d = Path(tmp)
+        (d / "job.inp").write_text("! B97-3c Opt\n* xyz 0 1\nH 0 0 0\n*\n")
+        (d / "job.out").write_text("CARTESIAN COORDINATES (ANGSTROEM)\n")
+        pidfile = d / f"job{runner.PIDFILE_SUFFIX}"
+        host = socket.gethostname()
+
+        gone = subprocess.Popen([sys.executable, "-c", "pass"])
+        gone.wait()
+        dead = gone.pid
+
+        def show():
+            return _json(["--root", str(d), "--liveness", "mtime", "--quiet-after", "999999",
+                          "--no-cache", "show", str(d)])[1]["job"]
+
+        pidfile.write_text(f"{dead} {host} 0\n")
+        job = show()
+        check("a recorded pid that is gone reads stopped, with the stopped flag",
+              job["status"] == "stopped"
+              and "stopped" in [f["code"] for f in job["attention"]], f"{job}")
+        check("and show names the pidfile as the source",
+              job["liveness_source"] == "pidfile", f"{job}")
+
+        runner.write_pidfile(d, "job", os.getpid())
+        job = show()
+        check("a live recorded pid with its real start time is not stopped",
+              job["status"] != "stopped", f"{job}")
+
+        pidfile.write_text(f"{os.getpid()} {host} 1\n")
+        job = show()
+        check("an alive pid whose start time differs was reused: stopped",
+              job["status"] == "stopped", f"{job}")
+
+        pidfile.write_text(f"{dead} other-host.invalid 0\n")
+        job = show()
+        check("a pidfile from another host is ignored",
+              job["status"] == "running" and job["liveness_source"] == "mtime", f"{job}")
+
+
 def test_stop_ends_the_whole_run():
     print("\nstop: ends the job's whole tree, gently first, and nothing else")
     import tempfile
@@ -6870,6 +6917,7 @@ if __name__ == "__main__":
     test_focus_and_view_carry_a_group()
     test_the_runner_finds_orca_and_stops_what_it_started()
     test_run_starts_orca_only_when_it_should()
+    test_a_launched_job_with_a_dead_pid_is_stopped()
     test_stop_ends_the_whole_run()
     test_slurm_names_what_the_login_node_cannot_see()
     test_squeue_lines_parse()

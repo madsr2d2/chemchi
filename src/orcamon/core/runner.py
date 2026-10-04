@@ -52,6 +52,11 @@ MIN_ORCA_MODULES = 10
 # every `run` up for longer than this.
 SINFO_TIMEOUT_S = 10.0
 
+# What `run` leaves beside the output: `<pid> <host> <start ticks>`. It is the
+# last word on liveness when the probe cannot tell (D8), and it is ignored on
+# a machine that did not start the process.
+PIDFILE_SUFFIX = ".orca.pid"
+
 
 class RunError(Exception):
     """A job cannot be run or stopped as asked. The message says what to do."""
@@ -122,6 +127,53 @@ def alive(pid: int) -> bool:
     already exited, and only its parent's `wait` is owed."""
     state = _state(pid)
     return state is not None and state != "Z"
+
+
+def start_ticks(pid: int) -> int | None:
+    """Field 22 of `/proc/<pid>/stat`: when the process started, in clock
+    ticks since boot, or None when it cannot be read or parsed. The file name
+    can hold spaces and `)`, so count fields from the LAST `)`, as `_state`
+    does. A platform without /proc answers None, which skips the pid-reuse
+    check."""
+    try:
+        stat = Path(f"/proc/{pid}/stat").read_text()
+    except OSError:
+        return None
+    end = stat.rfind(")")
+    if end < 0:
+        return None
+    rest = stat[end + 1:].split()
+    try:
+        return int(rest[19])
+    except (IndexError, ValueError):
+        return None
+
+
+def write_pidfile(job_dir: Path, stem: str, pid: int) -> Path:
+    """Record the process `run` started at `<stem>.orca.pid`, so a refresh
+    whose probe cannot tell can still say whether the job is dead (D8).
+    Ticks 0 means this machine cannot read them: the file then only says the
+    pid was seen, and the pid-reuse check is skipped."""
+    path = Path(job_dir) / f"{stem}{PIDFILE_SUFFIX}"
+    path.write_text(f"{pid} {socket.gethostname()} {start_ticks(pid) or 0}\n")
+    return path
+
+
+def read_pidfile(job_dir: Path, stem: str) -> tuple[int, str, int] | None:
+    """`(pid, host, ticks)` from `<stem>.orca.pid`, or None when the file is
+    absent, unreadable or malformed. A half-written file is read as absent,
+    never as a dead process."""
+    try:
+        text = (Path(job_dir) / f"{stem}{PIDFILE_SUFFIX}").read_text()
+    except OSError:
+        return None
+    parts = text.split()
+    if len(parts) != 3:
+        return None
+    try:
+        return int(parts[0]), parts[1], int(parts[2])
+    except ValueError:
+        return None
 
 
 def driver_pids(job_dir: Path, stem: str) -> list[int]:
