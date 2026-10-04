@@ -7235,6 +7235,26 @@ def test_the_docs_name_group_selection():
           "the section or one of the terms is missing")
 
 
+def test_the_docs_name_the_job_workflow():
+    print("\nthe README and the shipped skill describe the new job workflow")
+    from pathlib import Path
+
+    from orcamon.cli import skill
+
+    readme = (Path(__file__).resolve().parents[1] / "README.md").read_text(encoding="utf-8")
+    terms = ["## A new job from an existing one", "orcamon derive", "--inhess",
+             "--replace", "orcamon clean", "orcamon files", "hessian_incomplete",
+             "schema 4", "liveness: pidfile"]
+    check("the README names deriving, replacing, cleaning, files, the flag, "
+          "schema 4 and pidfile liveness",
+          all(term in readme for term in terms),
+          "missing: " + ", ".join(term for term in terms if term not in readme))
+    body = skill.body()
+    check("the shipped skill has the derivation section and the pidfile note",
+          "## A new job from an existing one" in body and "liveness: pidfile" in body,
+          "the section or the pidfile note is missing")
+
+
 if __name__ == "__main__":
     test_the_core_needs_only_the_standard_library()
     test_a_job_argument_names_one_job()
@@ -7346,6 +7366,7 @@ if __name__ == "__main__":
     test_ordinary_commands_answer_for_every_program()
     test_the_docs_name_xtb_and_crest()
     test_the_docs_name_group_selection()
+    test_the_docs_name_the_job_workflow()
     print(f"\n{len(FAILURES)} failure(s)"
           + (": " + ", ".join(FAILURES) if FAILURES else ""))
     raise SystemExit(1 if FAILURES else 0)

@@ -66,7 +66,10 @@ upgrade that was not followed by a reinstall.
 
 Flag codes are part of the JSON contract: `failed`, `stopped`, `stalled`,
 `quiet`, `opt_not_converged`, `scan_incomplete`, `irc_not_converged`,
-`ts_hessian`, `ts_imaginary`, `minimum_imaginary`, `qm2_errors`, `no_log`.
+`ts_hessian`, `ts_imaginary`, `minimum_imaginary`, `qm2_errors`,
+`hessian_incomplete`, `no_log`.
+A numerical frequency calculation that did not finish raises
+`hessian_incomplete`: no frequencies were produced.
 Imaginary modes are counted without a cutoff. Frequencies from a Hessian
 computed mid-optimization are shown with their cycle and raise no flag.
 
@@ -101,7 +104,7 @@ under `"job"`, with these keys:
 `wall_time_s`, `last_output_age_s`, `opt_converged`,
 `opt_maxiter_reached`, `criteria`, `negative_eigenvalues`,
 `imaginary_freqs`, `freq_cycle`, `hessian_done`, `hessian_total`,
-`energy_eh`, `energy_label`,
+`hessian_incomplete`, `energy_eh`, `energy_label`,
 `delta_kj_mol`, `scan_max_kj_mol`, `scan_max_at`, `qm2_errors`,
 `crash_lines`, `attention` (a list of `{code, message}`), `program`,
 `conformers`.
@@ -112,7 +115,8 @@ without `crash_lines` and `criteria`. Changing the key set bumps
 `conformers` (a CREST run's final unique conformer count, else `null`).
 schema 3 added `hessian_done` and `hessian_total`: a numerical Hessian's
 displaced-geometry gradients started and its total, both `null` when no
-such Hessian is running.
+such Hessian is running. schema 4 added `hessian_incomplete`, true when
+ORCA printed that the numerical frequency calculation is not complete.
 
 ## Liveness: is the job running?
 
@@ -132,6 +136,14 @@ such Hessian is running.
 - `mtime`: no process information (a copied or mounted tree). It never
   says a job is dead: a job is `running` while its output is fresh and
   `quiet` after `--quiet-after` (default 1800 s).
+
+A job `orcamon run` started records `<stem>.orca.pid` beside it: the pid,
+the host and the process's start time. When the probe cannot tell, that
+file decides and `show` says `liveness: pidfile`: a process that is gone,
+or a pid now used by another process, reads `stopped`, and a file from
+another host is ignored. It speaks only for the run `orcamon run` started;
+a job restarted some other way, where liveness cannot see it, can read
+`stopped`.
 
 ## The TUI over ssh
 
@@ -278,9 +290,11 @@ mtimes are the remote's own, moved by the measured clock offset, so
 `--liveness mtime` reads the same ages as on the remote machine; `auto` uses
 the remote's `squeue` where it has one and its process table otherwise.
 
-**Read-only for now.** `orcamon edit`, `orcamon check`, `orcamon run` and
-`orcamon stop` exit 2 on a remote root: changing or judging a job needs the
-machine that holds it, and that comes in later plans.
+**Read-only for now.** `orcamon edit`, `orcamon derive`, `orcamon check`,
+`orcamon run`, `orcamon stop`, `orcamon clean` and `orcamon files` exit 2 on
+a remote root: changing or judging a job needs the machine that holds it,
+and that comes in later plans. The mirror holds only inputs, outputs and
+`.xyz` files.
 
 **The connection.** ssh is the person's own (`ORCAMON_SSH` overrides the
 program), and one connection is shared for 30 minutes after its last use.
@@ -378,13 +392,45 @@ TUI's chart draws the conformers and scrubs along them. There are no
 Boltzmann populations: CREST weights rotamer degeneracy, and a second
 number that disagreed with CREST's would mislead.
 
-`check`, `run`, `stop`, `input`, `errors` and `edit --draft` need ORCA and
-refuse an xtb or CREST run with exit 2; `show`, `ls`, `tail` (when the run
-has a log), `wait`, `energies`, `geom`, `measure`, `select`, `freqs`,
-`snapshot`, `focus`, `view` and `edit` without `--draft` answer for every
-program.
+`check`, `run`, `stop`, `input`, `errors`, `derive`, `clean` and
+`edit --draft` need ORCA and refuse an xtb or CREST run with exit 2; `show`,
+`ls`, `files`, `tail` (when the run has a log), `wait`, `energies`, `geom`,
+`measure`, `select`, `freqs`, `snapshot`, `focus`, `view` and `edit` without
+`--draft` answer for every program.
 Remote roots (`HOST:PATH`) do not show xtb and CREST runs yet: the mirror
 copies only ORCA files.
+
+## A new job from an existing one
+
+`orcamon derive SRC --draft DIR` makes a new job from an existing one without
+editing its geometry: it takes SRC's input text, replaces the geometry with
+the one `--cycle`/`--step`/`--point` names (the latest printed otherwise),
+replaces every `!` line with `--keywords "! ..."` when given and keeps SRC's
+run types otherwise, checks the new input and shows it in the person's TUI
+unless `--no-focus`. Do not `mkdir`/`cp` a job or write the new input by
+hand: a copy keeps the old run type and names a geometry nothing wrote, and a
+hand-written header is where a wrong charge, multiplicity or method comes
+from. A check error exits 1 and keeps the files.
+
+To start an OptTS from a finished frequency job's Hessian, add
+`--inhess HJOB`: the written input's `%geom` block gets `inhess Read` and an
+`InHessName` path relative to the written input, and its `Calc_Hess` and old
+`inhess` lines go, so `check` then confirms the file exists. It refuses HJOB
+without a `<stem>.hess`. Never edit `%geom` Hessian lines by hand.
+
+`--replace` overwrites SRC's own seed in place instead, with `--keywords` and
+the geometry flags working the same; it cannot be combined with `--draft` and
+needs an explicit `--yes`. It refuses a job that may still be running and
+keeps the old input and the geometry file as `<stem>.inp.bak` and
+`<name>.bak`: the first backup is never overwritten, so it holds the seed as
+it was before the first replace. The old output still describes the previous
+run, so start the new one with `orcamon run SRC --rerun`, which keeps it as
+`<stem>.out.N`.
+
+Before making a new calculation from an existing job, always ask the person
+whether to make a new directory (the default, `--draft`) or replace the seed
+in place (`--replace`); an agent must never pass `--replace` or `--yes`
+without their explicit yes.
 
 ## Changing a geometry
 
@@ -410,15 +456,25 @@ new job: `DIR/<stem>.inp` is the job's input with its geometry line pointing at
 `DIR/<stem>.xyz`, nothing else is copied (a file the input names beside the old
 one is reported), the new input is checked as `orcamon check` would, and the
 draft is shown in the person's TUI unless `--no-focus`. A check error exits 1
-and keeps the files.
+and keeps the files. `--replace` in place of `--draft` rewrites the source
+job's own geometry instead: an inline `* xyz` block is rewritten in the
+input, a `* xyzfile` input keeps its file line and overwrites the file that
+line names, the input's own `!` lines stay, and the old input and geometry
+are kept as `.bak` (the first backup is never overwritten). It needs an
+explicit `--yes`, and the rule above applies: ask the person before replacing
+the seed.
 
 `orcamon check JOB` reads a job's input before it runs: the geometry (inline
 or the `*xyzfile`), the whole system's electron count against the
 multiplicity, every atom number the input uses (QM atoms, active atoms,
 constraints, scans, TS modes) against the geometry, the machine's CPUs and
-memory, and an output that a run would overwrite. Exit 1 means an error: fix
-it before running. It does not check the QM region's electrons — they depend
-on the link atoms ORCA creates.
+memory, and an output that a run would overwrite. It also validates that the
+file a quoted `InHessName` reads exists, and, where ORCA must build a Hessian
+numerically, estimates the seed (`Calc_Hess`) and final (frequency) Hessians'
+displaced gradients separately, so an `OptTS Freq` job's two Hessians can be
+named before it runs. Exit 1 means an error: fix it before running. It does
+not check the QM region's electrons — they depend on the link atoms ORCA
+creates.
 
 `orcamon connectivity JOB` lists the bonds a run formed and broke, from the
 first geometry the output printed to the latest (or `--cycle`, `--step`); on
@@ -520,6 +576,17 @@ machine. It sends SIGTERM, waits `--grace` seconds (default 10), then SIGKILLs
 anything still alive; `stop --json` reports which pids were terminated and
 which needed SIGKILL. A job SLURM runs is refused with the `scancel` command
 to use instead, since its processes are not on this node for `stop` to find.
+
+`orcamon clean JOB --scratch` frees space in a job's directory: run it with
+`--dry-run` first, then the same with `--yes`. It removes only the job's own
+displaced-gradient, cosmo, gbw and tmp scratch files, and keeps the input,
+output, Hessian, geometry and the final `<stem>.gbw`; it refuses a job that
+may still be running. A whole directory is never removed: when the person
+wants one gone, ask them to delete it themselves.
+
+`orcamon files JOB` counts and sums a directory's files by kind, in place of
+`ls -l` or `du`: a numerical Hessian's thousands of displacement scratch
+files are a handful of lines, and no scratch name is printed.
 
 ## State cache
 
