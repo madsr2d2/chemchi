@@ -1410,18 +1410,24 @@ def cmd_view(args) -> int:
     mode = doc.get("mode")
     if mode is not None:
         out(f"{'mode':<11}{mode['index']} ({mode['cm1']:.1f} cm-1)")
-    selection = doc.get("selection") or []
+    picks = doc.get("selection") or []
     measurement = doc.get("measurement")
     if measurement is not None:
-        picked = measurement_text(measurement["kind"], selection, measurement["value"])
-    elif selection:
-        picked = " ".join(str(i) for i in selection)
+        picked = measurement_text(measurement["kind"], picks, measurement["value"])
+    elif picks:
+        picked = " ".join(str(i) for i in picks)
     else:
         picked = "none"
     out(f"{'selection':<11}{picked}")
     if doc.get("selection_atoms"):
         out(f"{'elements':<11}"
             + "-".join(a.get("element") or "?" for a in doc["selection_atoms"]))
+    # GS6: the person's group and the ready `orcamon select` command for it
+    # (D11, D12). An older document has neither key and prints as before.
+    group = doc.get("group")
+    if group:
+        out(f"{'group':<11}{len(group)} atom{'s' if len(group) != 1 else ''} "
+            f"{selection.orca_ranges(group)}")
     # DE5: the pick's problem, a draft the TUI is previewing, and the edit
     # command for it. An older document has none of the keys and prints
     # exactly as before.
@@ -1432,6 +1438,8 @@ def cmd_view(args) -> int:
         out(f"{'draft':<11}{draft['action']}, in the TUI, not written")
     if doc.get("as_edit"):
         out(f"{'as edit':<11}{doc['as_edit']}")
+    if doc.get("as_select"):
+        out(f"{'as select':<11}{doc['as_select']}")
     if doc.get("as_measure"):
         out(f"{'as measure':<11}{doc['as_measure']}")
     out(f"{'as XYZ':<11}{doc['as_xyz']}")
@@ -1445,14 +1453,16 @@ def cmd_view(args) -> int:
 FOCUS_POLL_S = 0.1
 
 
-def _queue_focus(view, file, atoms=(), point=None, step=None, cycle=None, mode=None) -> str:
+def _queue_focus(view, file, atoms=(), point=None, step=None, cycle=None, mode=None,
+                 group=None) -> str:
     """Write one focus request for `view`'s TUI and return its id. The caller
     has already checked that `file` is inside the TUI's own root."""
     request_id = f"{time.time_ns()}-{os.getpid()}"
     steer.write_json(steer.focus_path(view["pid"]), {
         "schema": steer.STEER_SCHEMA, "id": request_id, "file": str(file),
         "point": point, "step": step, "cycle": cycle,
-        "mode": mode, "atoms": list(atoms), "requested_unix_s": time.time(),
+        "mode": mode, "atoms": list(atoms), "group": group,
+        "requested_unix_s": time.time(),
     })
     return request_id
 
@@ -1475,6 +1485,11 @@ def cmd_focus(args, job: Job) -> int:
         atoms = parse_atom_list(args.atoms or "", len(point.atoms))
     except ValueError as exc:
         raise UsageError(str(exc)) from None
+    try:
+        group = (sorted(selection.parse_ranges(args.group, len(point.atoms)))
+                 if args.group is not None else None)
+    except ValueError as exc:
+        raise UsageError(str(exc)) from None
     if args.mode is not None:
         from ..core import vibrations
 
@@ -1489,7 +1504,7 @@ def cmd_focus(args, job: Job) -> int:
         raise UsageError(f"the TUI (pid {pid}) watches {tui_root}; {file} is outside it")
 
     request_id = _queue_focus(view, file, atoms=atoms, point=args.point, step=args.step,
-                              cycle=args.cycle, mode=args.mode)
+                              cycle=args.cycle, mode=args.mode, group=group)
     document = {"tui_pid": pid, "request": request_id, "taken": False, "ok": None, "message": None}
     if args.timeout <= 0:
         if args.json:

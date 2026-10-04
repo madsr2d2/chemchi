@@ -277,6 +277,9 @@ def build_parser() -> argparse.ArgumentParser:
     _job(p)
     p.add_argument("--atoms", metavar="I,J,…",
                    help="atoms to ring and measure: ORCA's 0-based numbers, comma-separated, up to 4")
+    p.add_argument("--group", metavar="SPEC",
+                   help="a group to highlight: ORCA's 0-based numbers and inclusive ranges, "
+                        "e.g. 0:12,15")
     p.add_argument("--point", type=int, metavar="N", help=POINT_HELP)
     p.add_argument("--step", type=int, metavar="S", help="scan step (its last cycle unless --cycle)")
     p.add_argument("--cycle", type=int, metavar="C", help="optimization cycle (within --step for a scan)")
