@@ -1049,6 +1049,65 @@ def test_tail_grep_searches_the_whole_log():
               code == 0 and out == "", f"{code} {out!r} {err}")
 
 
+def test_input_reports_the_setup():
+    print("\ninput: solvation, QM/active groups, constraints and the Hessian source")
+    import tempfile
+    from pathlib import Path
+    atoms = ("O 0 0 0\nH 0 0 1\nH 0 1 0\nH 1 0 0\n")
+    with tempfile.TemporaryDirectory() as tmp:
+        d = Path(tmp) / "setup"
+        d.mkdir()
+        (d / "job.inp").write_text(
+            "! QM/XTB B97-3c ddCOSMO(Water) OptTS Freq TightSCF\n"
+            "%qmmm\n"
+            "QMATOMS { 0 1 }\n"
+            "ActiveAtoms { 0 1 2 3 }\n"
+            "END\n"
+            "%geom\n"
+            "  Constraints\n"
+            "    { C 0:1 C }\n"
+            "  end\n"
+            "  Calc_Hess true\n"
+            "end\n"
+            "* xyz 0 1\n" + atoms + "*\n")
+        code, doc, err = _json(["--root", str(d), "--liveness", "mtime", "--no-cache",
+                                "input", str(d), "--json"])
+        check("the solvation model and the solvent in its parentheses",
+              doc is not None
+              and doc["input"]["solvation"] == {"model": "ddCOSMO", "solvent": "Water"},
+              f"{doc} {err}")
+        check("the QM/active groups under their canonical names",
+              doc is not None
+              and doc["input"]["regions"] == {"QMAtoms": [0, 1], "ActiveAtoms": [0, 1, 2, 3]},
+              f"{doc} {err}")
+        check("the constraint is the range it freezes",
+              doc is not None and doc["input"]["constraints"] == [[0, 1]], f"{doc} {err}")
+        check("a Calc_Hess seed is named as such",
+              doc is not None and doc["input"]["hessian"] == {"kind": "Calc_Hess", "value": True},
+              f"{doc} {err}")
+        code, out, err = _orcamon(["--root", str(d), "--liveness", "mtime", "--no-cache",
+                                   "input", str(d)])
+        check("the text shows the same facts",
+              code == 0 and "ddCOSMO(Water)" in out and "frozen" in out
+              and "Calc_Hess" in out, out + err)
+
+        second = Path(tmp) / "inhess"
+        second.mkdir()
+        (second / "job.inp").write_text(
+            "! QM/XTB B97-3c OptTS Freq\n"
+            "%geom\n"
+            "  inhess Read\n"
+            '  InHessName "job.hess"\n'
+            "end\n"
+            "* xyz 0 1\n" + atoms + "*\n")
+        code, doc, err = _json(["--root", str(second), "--liveness", "mtime", "--no-cache",
+                                "input", str(second), "--json"])
+        check("an inhess read reports its mode and its InHessName file",
+              doc is not None
+              and doc["input"]["hessian"] == {"kind": "inhess", "mode": "Read", "file": "job.hess"},
+              f"{doc} {err}")
+
+
 def test_a_cached_state_equals_a_fresh_parse():
     print("\nthe state cache: a resumed parse equals a fresh one, and a stale entry is refused")
     import tempfile
@@ -6665,6 +6724,7 @@ if __name__ == "__main__":
     test_the_other_commands_answer_boundedly()
     test_files_summarises_a_job_directory()
     test_tail_grep_searches_the_whole_log()
+    test_input_reports_the_setup()
     test_a_cached_state_equals_a_fresh_parse()
     test_the_cli_uses_the_cache_and_can_refuse_it()
     test_events_announce_changes_not_the_first_scan()

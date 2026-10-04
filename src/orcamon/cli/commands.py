@@ -1744,6 +1744,10 @@ def cmd_input(args, job: Job) -> int:
         "charge": inp.charge, "mult": inp.mult, "multilayer": inp.multilayer, "layers": layers,
         "nprocs": inp.nprocs, "maxcore_mb": inp.maxcore_mb,
         "coords": inp.coords_kind, "coords_file": inp.coords_file,
+        "solvation": inp.solvation,
+        "regions": {name: atoms for name, atoms in inp.region_groups},
+        "constraints": inp.constraints,
+        "hessian": inp.initial_hessian,
         "basis_reported": job.state.basis,
     }
     if args.json:
@@ -1760,6 +1764,24 @@ def cmd_input(args, job: Job) -> int:
             out(f"  {name:<8} {describe_spin(c, m)}")
         if "total" not in inp.layers:
             out("  total    not set")
+    if inp.solvation:
+        model, solvent = inp.solvation["model"], inp.solvation["solvent"]
+        out(f"solvation  {model}({solvent})" if solvent else f"solvation  {model}")
+    if inp.region_groups:
+        out("regions    " + " · ".join(
+            f"{name} {len(atoms)}" for name, atoms in inp.region_groups))
+    if inp.constraints:
+        for atoms in inp.constraints:
+            out(f"frozen     {len(atoms)} atoms: {','.join(str(a) for a in atoms)}")
+    if inp.initial_hessian:
+        hess = inp.initial_hessian
+        if hess["kind"] == "inhess":
+            line = f"hessian    inhess {hess['mode']}"
+            if hess["file"]:
+                line += f' "{hess["file"]}"'
+            out(line)
+        else:
+            out(f"hessian    Calc_Hess {'true' if hess['value'] else 'false'}")
     coords = inp.coords_kind or "-"
     if inp.coords_file:
         coords += f" {inp.coords_file}"

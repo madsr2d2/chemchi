@@ -89,7 +89,7 @@ shown as `(Hessian at cycle N, not the result)` and raise no flag.
 orcamon conv JOB --last 20     # convergence per cycle; * marks a criterion met
 orcamon energies JOB           # energy per cycle, or the scan profile per step
 orcamon freqs JOB              # imaginary modes, then the lowest real ones
-orcamon input JOB              # run types, method, charge and multiplicity per layer
+orcamon input JOB              # run types, method, spin per layer, solvation model, QM/active groups, constraints, Hessian source
 orcamon errors JOB             # error lines with context (--context N widens it), QM2 error count
 orcamon geom JOB > latest.xyz  # the latest geometry as XYZ
 ```

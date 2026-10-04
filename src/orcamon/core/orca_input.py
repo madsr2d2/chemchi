@@ -63,6 +63,27 @@ _BRACE_RE = re.compile(r"\{([^{}]*)\}")
 _SCAN_COORD_RE = re.compile(r"^\s*([BAD])\s+(\d+(?:\s+\d+)*)\s*=", re.M)
 _RANGE_RE = re.compile(r"(-?\d+):(-?\d+)")
 _QMATOMS_RE = re.compile(r"qmatoms\s*\{([^}]*)\}", re.I)
+# The implicit-solvation models ORCA names as a `!` token, with the solvent
+# in parentheses (`ddCOSMO(Water)`) or absent (`CPCM-X`).
+_SOLVATION_MODELS = {"ddcosmo", "cpcmx", "cpcm-x", "alpb", "cpcm", "smd", "cosmo"}
+_KEYWORD_PAREN_RE = re.compile(r"^([^(]+)(?:\(([^)]*)\))?$")
+# The QM/active region groups. ORCA lets a later group of the same name
+# override an earlier one, so the caller keeps the last of each.
+_REGION_GROUP_RE = re.compile(
+    r"\b(qmatoms|activeatoms|hybrid_hess|ts_active_atoms)\s*\{([^}]*)\}", re.I)
+_REGION_NAMES = {
+    "qmatoms": "QMAtoms", "activeatoms": "ActiveAtoms",
+    "hybrid_hess": "Hybrid_Hess", "ts_active_atoms": "TS_Active_Atoms",
+}
+# The seed Hessian: `inhess Read` with its `InHessName "job.hess"`, or a
+# `Calc_Hess true` line. `inhess` needs whitespace after it, so its pattern
+# does not match an `InHessName` line.
+_INHESS_RE = re.compile(r"^\s*inhess\s+(\S+)", re.I | re.M)
+_INHESS_NAME_RE = re.compile(r'^\s*InHessName\s+"([^"]+)"', re.I | re.M)
+_CALC_HESS_RE = re.compile(r"^\s*Calc_Hess\s+(true|false)\s*$", re.I | re.M)
+# A constraint group: one atom (`{ C 5 C }`) or an inclusive range
+# (`{ C 128:136 C }`).
+_CONSTRAINT_RE = re.compile(r"\{\s*C\s+([^{}]*?)\s+C\s*\}", re.I)
 # B, A, C and D name a bond, an angle, a constraint and a dihedral; the number
 # after the letter is how many atoms it takes (`C 0:60 C` is one atom plus a
 # value, `TS_Mode {B 135 128}` is two).
@@ -91,6 +112,14 @@ class JobInput:
     # The atoms of an inline `* xyz` block, as (element, x, y, z): the job's
     # starting geometry, which a job that prints none can still be shown by.
     coords_atoms: list = field(default_factory=list)
+    # The implicit-solvation model and solvent on the `!` line, if any.
+    solvation: dict | None = field(default=None)
+    # Every QM/active region group, (canonical name, atoms) in file order.
+    region_groups: list[tuple[str, list[int]]] | None = field(default=None)
+    # Every `{ C atoms C }` constraint group's frozen atoms.
+    constraints: list[list[int]] | None = field(default=None)
+    # The seed Hessian: `inhess Read` + file, or `Calc_Hess true/false`.
+    initial_hessian: dict | None = field(default=None)
 
     @property
     def method(self) -> str:
@@ -152,6 +181,10 @@ def parse_input(text: str) -> JobInput:
     m = _MAXCORE_RE.search(text)
     if m:
         job.maxcore_mb = int(m.group(1))
+    job.solvation = solvation(job.keywords)
+    job.region_groups = named_atom_groups(text)
+    job.constraints = constraints(text)
+    job.initial_hessian = initial_hessian(text)
     return job
 
 
@@ -253,6 +286,69 @@ def qm_atoms(text: str) -> set | None:
         return None
     atoms = _atoms_of(m.group(1).replace(",", " ").split())
     return None if atoms is None else set(atoms)
+
+
+def solvation(keywords: list[str]) -> dict | None:
+    """The implicit-solvation model and solvent on the `!` line, or None.
+
+    ORCA writes the model as a keyword token with the solvent in parentheses
+    (`ddCOSMO(Water)`) or without (`CPCM-X`); the model is returned as
+    written, not normalised."""
+    for token in keywords:
+        m = _KEYWORD_PAREN_RE.match(token)
+        if m is None or m.group(1).lower() not in _SOLVATION_MODELS:
+            continue
+        return {"model": m.group(1), "solvent": m.group(2)}
+    return None
+
+
+def named_atom_groups(text: str) -> list[tuple[str, list[int]]]:
+    """Every QM/active region group in the input, in file order.
+
+    The name is returned in the canonical spelling (`QMAtoms`, not the
+    input's `QMATOMS`) so a caller can key on it; a caller that needs one set
+    of atoms keeps the last of a repeated name, as ORCA does. A group whose
+    words are not atoms or ranges is skipped, not guessed at."""
+    text = _COMMENT_RE.sub("", text)
+    groups = []
+    for m in _REGION_GROUP_RE.finditer(text):
+        atoms = _atoms_of(m.group(2).split())
+        if atoms is not None:
+            groups.append((_REGION_NAMES[m.group(1).lower()], atoms))
+    return groups
+
+
+def initial_hessian(text: str) -> dict | None:
+    """The seed Hessian the input asks for, or None.
+
+    An `inhess Read`/`inhess Generate` line reads or writes a Hessian file,
+    named by the first `InHessName "..."`; otherwise `Calc_Hess true` says
+    ORCA computes one. Both are reported in the input's own shape (D12)."""
+    text = _COMMENT_RE.sub("", text)
+    m = _INHESS_RE.search(text)
+    if m:
+        name = _INHESS_NAME_RE.search(text)
+        return {"kind": "inhess", "mode": m.group(1),
+                "file": name.group(1) if name else None}
+    m = _CALC_HESS_RE.search(text)
+    if m:
+        return {"kind": "Calc_Hess", "value": m.group(1).lower() == "true"}
+    return None
+
+
+def constraints(text: str) -> list[list[int]]:
+    """Every `{ C atoms C }` constraint group's frozen atoms, in file order.
+
+    ORCA writes one atom (`{ C 5 C }`) or an inclusive range
+    (`{ C 128:136 C }`); a group a value slipped into is skipped, not
+    guessed at."""
+    text = _COMMENT_RE.sub("", text)
+    found = []
+    for m in _CONSTRAINT_RE.finditer(text):
+        atoms = _atoms_of(m.group(1).split())
+        if atoms is not None:
+            found.append(atoms)
+    return found
 
 
 def describe_spin(charge: int | None, mult: int | None) -> str:
