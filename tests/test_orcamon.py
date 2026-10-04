@@ -5564,6 +5564,42 @@ def test_clean_removes_only_scratch():
               f"{code} {out!r} {err!r}")
 
 
+def test_clean_leaves_a_sibling_jobs_files():
+    print("\nclean --scratch never claims a sibling job's files, even a stem that extends this one")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        d = Path(tmp) / "d"
+        d.mkdir()
+        inp = "! B97-3c Opt\n* xyz 0 1\nH 0 0 0\n*\n"
+        (d / "opt.inp").write_text(inp)
+        (d / "opt_ts.inp").write_text(inp)
+        (d / "opt.out").write_text(_DONE + "\n")
+        (d / "opt_ts.out").write_text(_DONE + "\n")
+        for name in ("opt_D00001.gbw", "opt_ts.gbw", "opt_ts.tmp", "opt_ts_D00001.gbw"):
+            (d / name).write_text("")
+        base = ["--root", tmp, "--liveness", "mtime", "--no-cache"]
+
+        code, doc, err = _json([*base, "clean", str(d / "opt.inp"), "--scratch", "--dry-run"])
+        check("cleaning opt lists only opt's own scratch",
+              code == 0 and doc is not None and doc["files"] == ["opt_D00001.gbw"],
+              f"{code} {doc} {err}")
+
+        code, doc, err = _json([*base, "clean", str(d / "opt_ts.inp"), "--scratch", "--dry-run"])
+        check("cleaning opt_ts still claims its own scratch, not opt's",
+              code == 0 and doc is not None
+              and doc["files"] == ["opt_ts.tmp", "opt_ts_D00001.gbw"],
+              f"{code} {doc} {err}")
+
+        code, out, err = _orcamon([*base, "clean", str(d / "opt.inp"), "--scratch", "--yes"])
+        check("--yes removes opt's scratch and leaves every other file alone",
+              code == 0 and not (d / "opt_D00001.gbw").exists()
+              and all((d / name).is_file() for name in
+                      ("opt_ts.gbw", "opt_ts.tmp", "opt_ts_D00001.gbw", "opt.inp", "opt_ts.inp")),
+              f"{code} {out!r} {err!r} {sorted(p.name for p in d.iterdir())}")
+
+
 def test_slurm_names_what_the_login_node_cannot_see():
     print("\nSLURM: squeue's view of a job, and the fallbacks when it has none")
     import stat
@@ -7148,6 +7184,7 @@ if __name__ == "__main__":
     test_a_launched_job_with_a_dead_pid_is_stopped()
     test_stop_ends_the_whole_run()
     test_clean_removes_only_scratch()
+    test_clean_leaves_a_sibling_jobs_files()
     test_slurm_names_what_the_login_node_cannot_see()
     test_squeue_lines_parse()
     test_liveness_names_the_job_not_only_the_directory()

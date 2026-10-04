@@ -12,6 +12,8 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
+from .discovery import stems_in
+
 # (name, regex) in family order; the FIRST match wins, so a displaced
 # Hessian's scratch (`job_D00001.gbw`) is `displaced`, never `gbw`.
 _FAMILIES: tuple[tuple[str, re.Pattern], ...] = (
@@ -81,10 +83,14 @@ def scratch_files(directory: Path | str, stem: str) -> list[Path]:
     """The job's own scratch files directly in `directory`, sorted by name.
 
     Only names starting `<stem>.` or `<stem>_` in a scratch family (D9), so
-    another job's files in the same directory stay. `<stem>.gbw` is the final
-    wavefunction a restart reads with MORead — it is never scratch."""
+    another job's files in the same directory stay. A name belongs to the
+    LONGEST job stem it starts with, so a sibling job whose stem extends this
+    one (`<stem>_ts`) keeps its files and this job never claims them.
+    `<stem>.gbw` is the final wavefunction a restart reads with MORead — it is
+    never scratch."""
     dot, underscore = f"{stem}.", f"{stem}_"
     kept = f"{stem}.gbw"
+    stems = set(stems_in(Path(directory))) | {stem}
     found: list[Path] = []
     with os.scandir(directory) as entries:
         for entry in entries:
@@ -92,6 +98,11 @@ def scratch_files(directory: Path | str, stem: str) -> list[Path]:
             if not entry.is_file() or name == kept:
                 continue
             if not (name.startswith(dot) or name.startswith(underscore)):
+                continue
+            owner = max((s for s in stems
+                         if name.startswith(s + ".") or name.startswith(s + "_")),
+                        key=len)
+            if owner != stem:
                 continue
             if family(name) in SCRATCH_FAMILIES:
                 found.append(Path(entry.path))
