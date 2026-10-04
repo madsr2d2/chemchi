@@ -2925,6 +2925,97 @@ def test_selection_walks_the_bond_graph():
           molecule(cut, {5}) == frozenset({3, 4, 5, 6}))
 
 
+def test_selection_rings_and_cuts():
+    print("\nthe selection core names rings, cut bonds and what a group holds (D8, D9)")
+    from orcamon.core.geometry import bonds
+    from orcamon.core.selection import (NON_METALS, SelectionError, adjacency,
+                                        clean_cuts, cuts, electrons, formula,
+                                        is_metal, pieces, ring_bonds, ring_system,
+                                        smallest_ring)
+
+    def message(call):
+        try:
+            call()
+        except SelectionError as error:
+            return str(error)
+        return None
+
+    def cut_rows(found):
+        return [(c.inside, c.outside, round(c.distance, 3), c.reasons) for c in found]
+
+    adj = adjacency(10, bonds(SELECT_ATOMS))
+
+    check("D8's non-metals are the 24 the plan lists; every other table element is a metal",
+          len(NON_METALS) == 24 and "S" in NON_METALS and "Fe" not in NON_METALS
+          and is_metal("Fe") and not is_metal("Xx"))
+    check("a ring bond is a bond that is not a bridge",
+          ring_bonds(adj) == {(0, 1), (0, 2), (1, 2)}, f"{sorted(ring_bonds(adj))}")
+    check("the smallest ring through an atom is the first shortest cycle found",
+          smallest_ring(adj, 0) == frozenset({0, 1, 2})
+          and smallest_ring(adj, 1) == frozenset({0, 1, 2}))
+    check("a ring system is every atom reachable through ring bonds alone",
+          ring_system(adj, 1) == frozenset({0, 1, 2}))
+    check("an atom in no ring is refused by number, for both ring walks",
+          message(lambda: smallest_ring(adj, 3)) == "atom 3 is in no ring"
+          and message(lambda: ring_system(adj, 3)) == "atom 3 is in no ring")
+
+    found = cuts(SELECT_ATOMS, adj, {0, 1, 2})
+    check("a group whose one cut is clean keeps it",
+          cut_rows(found) == [(0, 3, 1.5, ())] and found[0].clean
+          and not found[0].reasons, f"{cut_rows(found)}")
+    check("a cut into a ring carries D8's reasons in D8's order",
+          cut_rows(cuts(SELECT_ATOMS, adj, {0, 3}))
+          == [(0, 1, 1.5, ("ring",)), (0, 2, 1.501, ("ring",)),
+              (3, 4, 1.82, ("not_cc",)), (3, 6, 1.118, ("hydrogen",))])
+    check("a cut to a sulfur and a cut to a hydrogen are named too",
+          cut_rows(cuts(SELECT_ATOMS, adj, {0, 1, 2, 3}))
+          == [(3, 4, 1.82, ("not_cc",)), (3, 6, 1.118, ("hydrogen",))])
+    check("clean_cuts grows until every cut bond is clean",
+          clean_cuts(SELECT_ATOMS, adj, {0, 1, 2, 3}) == frozenset(range(7))
+          and clean_cuts(SELECT_ATOMS, adj, {0, 1, 2}) == frozenset({0, 1, 2}))
+
+    B = [("C", 0.0, 0.0, 0.0), ("C", 1.5, 0.0, 0.0), ("C", 1.5, 1.5, 0.0),
+         ("C", 0.0, 1.5, 0.0), ("C", 3.0, 0.0, 0.0), ("C", 3.0, 1.5, 0.0),
+         ("C", -1.5, 0.0, 0.0)]
+    badj = adjacency(7, bonds(B))
+    check("two fused squares: the smallest ring is one square, the ring system both",
+          smallest_ring(badj, 0) == frozenset({0, 1, 2, 3})
+          and ring_system(badj, 0) == frozenset({0, 1, 2, 3, 4, 5}))
+    check("the tail bond is the only bridge of the fused squares",
+          ring_bonds(badj) == {(0, 1), (0, 3), (1, 2), (1, 4), (2, 3), (2, 5), (4, 5)},
+          f"{sorted(ring_bonds(badj))}")
+
+    two = [("C", 0.0, 0.0, 0.0), ("C", 1.34, 0.0, 0.0)]
+    check("a C-C cut under 1.45 Å is short: a double or aromatic bond",
+          cut_rows(cuts(two, adjacency(2, bonds(two)), {0}))
+          == [(0, 1, 1.34, ("short",))])
+    metal = [("Fe", 0.0, 0.0, 0.0), ("N", 2.0, 0.0, 0.0)]
+    check("a metal end makes a cut unclean whatever the other end is",
+          cut_rows(cuts(metal, adjacency(2, bonds(metal)), {1}))
+          == [(1, 0, 2.0, ("metal",))])
+
+    check("formula is Hill order, a count of one is unwritten, empty for none",
+          formula(SELECT_ATOMS, range(7)) == "C4H2S"
+          and formula(SELECT_ATOMS, {7, 8, 9}) == "H2O"
+          and formula(SELECT_ATOMS, {0, 1, 2, 3}) == "C4"
+          and formula(SELECT_ATOMS, ()) == "")
+    check("electrons adds the neutral atoms and one cap per cut bond",
+          electrons(SELECT_ATOMS, {0, 1, 2}, 1) == 19
+          and electrons(SELECT_ATOMS, {0, 1, 2, 3}, 2) == 26
+          and electrons(SELECT_ATOMS, {7, 8, 9}, 0) == 10
+          and electrons([("Xx", 0.0, 0.0, 0.0)], {0}, 0) is None)
+    check("pieces counts the connected components the selected atoms make",
+          pieces(adj, {0, 1, 2, 7}) == 2 and pieces(adj, ()) == 0)
+
+    chain = [("C", 1.5 * k, 0.0, 0.0) for k in range(2000)]
+    try:
+        chain_rings = ring_bonds(adjacency(len(chain), bonds(chain)))
+    except RecursionError:
+        chain_rings = None
+    check("a 2000-atom chain has no ring and the bridge search does not recurse",
+          chain_rings == set())
+
+
 def test_edits_move_one_side_and_report_contacts():
     print("\nan edit moves one side rigidly and reports the contacts it makes")
     from orcamon.core.edit import (EditError, bond_changes, rotate_bond,
@@ -3919,6 +4010,7 @@ if __name__ == "__main__":
     test_an_xtb_and_a_crest_report()
     test_atom_ranges_read_and_write()
     test_selection_walks_the_bond_graph()
+    test_selection_rings_and_cuts()
     print(f"\n{len(FAILURES)} failure(s)"
           + (": " + ", ".join(FAILURES) if FAILURES else ""))
     raise SystemExit(1 if FAILURES else 0)
