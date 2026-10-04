@@ -6,7 +6,7 @@ Plan: `docs/plans/PLAN_ORCAMON_AGENT_WORKFLOW.md`. Branch `master` from `master`
 |---|---|---|---|---|
 | WF1 orcamon files | DONE | ff2c87a | 1 | reviewer: test_monitor 424 pass/0 fail, test_orcamon 535 pass/0 fail; accepted deviation: plan's 534 arithmetic off by one (the required `orcamon files JOB` fenced skill example is executed by `test_the_skill_examples_run`), so WF2–WF12 plan counts are +1 |
 | WF2 tail --grep whole log | DONE | ba1c269 | 1 | reviewer: test_monitor 424 pass/0 fail, test_orcamon 537 pass/0 fail; accepted deviation: test adds `--no-cache` (keeps it out of the caller's cache) |
-| WF3 input setup facts | TODO | | | |
+| WF3 input setup facts | DONE | 2ada0df | 1 | reviewer: test_monitor 424 pass/0 fail, test_orcamon 543 pass/0 fail (plan's 542 + accepted +1 shift); no deviations |
 | WF4 incomplete Hessian flag | TODO | | | |
 | WF5 orcamon derive | TODO | | | |
 | WF6 check Hessian and cost | TODO | | | |
@@ -36,6 +36,7 @@ Statuses: TODO | DONE | BLOCKED
 
 - 2026-10-04T20:13:20Z WF1 DONE (ff2c87a), review PASS round 1; all 8 plan counts from WF2 on are +1 (535 measured vs 534 expected).
 - 2026-10-04T20:18:36Z WF2 DONE (ba1c269), review PASS round 1; test_orcamon 537 (expected 536 + the +1 shift), test_monitor 424.
+- 2026-10-04T20:24:47Z WF3 DONE (2ada0df), review PASS round 1; test_orcamon 543 (expected 542 + the +1 shift), test_monitor 424.
 
 ## Backlog
 
@@ -44,3 +45,4 @@ Statuses: TODO | DONE | BLOCKED
 - `human_bytes(1048575)` renders `1024.0 kB` instead of `1.0 MB` (cosmetic).
 - `README.md:1336` still prints the old "among the last 2000" `--grep` help (deferred to the README follow-up).
 - `docs/plans/PLAN_ORCAMON.md:549` describes the old 2000-line window (historical plan document).
+- WF3 `frozen     1 atoms: 5` reads awkwardly for a single atom (wording fixed by the plan).
