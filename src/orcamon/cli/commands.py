@@ -31,7 +31,7 @@ from ..core.report import (
     steps_rows,
 )
 from ..core.resolve import ResolveError, resolve
-from ..core.status import TERMINAL, Status
+from ..core.status import PROGRAM_NAMES, TERMINAL, Status
 from ..core.units import EH_TO_KJ_PER_MOL, format_age
 
 SCHEMA = 1
@@ -195,6 +195,23 @@ def _load(args, arg: str) -> Job:
 
 def _job_exit(job: Job) -> int:
     return EXIT_JOB_BAD if job.status.value in BAD else EXIT_OK
+
+
+def _orca_only(job: Job, command: str) -> None:
+    """Refuse a command that reads or writes an ORCA input or ORCA's own
+    error markers on another program's run (D11): there is no `<stem>.inp`
+    to check or run, and no ORCA error line to scan. The message names the
+    run's program and, for `input` and `errors`, where to look instead."""
+    if job.state.program == "orca":
+        return
+    message = (f"{command} works on ORCA jobs; {job.label} is a "
+               f"{PROGRAM_NAMES[job.state.program]} job")
+    command_line = getattr(job.state, "command_line", None)
+    if command == "input" and command_line is not None:
+        message += f" (its command: {command_line})"
+    if command == "errors":
+        message += "; show lists its crash lines"
+    raise UsageError(message)
 
 
 def _with_job(func):
@@ -671,6 +688,8 @@ def cmd_edit(args, job: Job) -> int:
     instead, checked like `orcamon check` and shown in the person's TUI; a
     check error exits 1 but keeps the files (D5). The exit code is 0 whatever
     the job's status: the file, not the job, is the result."""
+    if args.draft is not None:
+        _orca_only(job, "edit")
     if args.draft is not None and os.path.exists(args.draft):
         raise UsageError(f"{args.draft} exists: a draft never goes into an existing directory")
     if args.output is not None and os.path.exists(args.output):
@@ -854,6 +873,7 @@ def cmd_check(args, job: Job) -> int:
     its multiplicity, every atom number the input names, this machine's CPUs
     and memory, and an output a re-run would overwrite. Exit 1 on an error;
     a warning is not one, because ORCA would still start."""
+    _orca_only(job, "check")
     if job.input is None:
         raise UsageError(f"no readable input: {job.inp_path}")
     result = inputcheck.check_input(job)
@@ -946,6 +966,7 @@ def cmd_run(args, job: Job) -> int:
     `--dry-run` makes every check and starts nothing. The process is detached
     from this shell, and an ORCA that dies within `--settle` seconds is
     reported with its output's tail and exit 1."""
+    _orca_only(job, "run")
     if not args.local:
         login = runner.slurm_login_node()
         if login is not None:
@@ -1046,6 +1067,7 @@ def cmd_stop(args, job: Job) -> int:
     to all of them, then SIGKILL to whatever outlives `--grace` seconds. A
     job SLURM runs is refused with the `scancel` command to use instead: its
     processes are not on this node for `stop` to find."""
+    _orca_only(job, "stop")
     if job.liveness is not None and job.liveness.source == "slurm" and job.liveness.sched_id:
         raise UsageError(f"{job.label} runs under SLURM as job {job.liveness.sched_id}: "
                          f"stop it with scancel {job.liveness.sched_id}")
@@ -1418,6 +1440,7 @@ def cmd_freqs(args, job: Job) -> int:
 
 @_with_job
 def cmd_input(args, job: Job) -> int:
+    _orca_only(job, "input")
     inp = job.input
     if inp is None:
         raise UsageError(f"no readable input: {job.inp_path}")
@@ -1525,6 +1548,7 @@ def scan_errors(path: Path, context: int, keep: int = ERRORS_SHOWN) -> tuple[lis
 
 @_with_job
 def cmd_errors(args, job: Job) -> int:
+    _orca_only(job, "errors")
     if job.out_path is None:
         raise UsageError(f"no log found for {job.label}")
     if not job.out_path.exists():

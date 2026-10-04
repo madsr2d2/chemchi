@@ -5915,6 +5915,64 @@ def test_the_tui_scrubs_an_ensemble():
                 os.environ["XDG_CACHE_HOME"] = saved
 
 
+def test_ordinary_commands_answer_for_every_program():
+    print("\nORCA-only commands refuse another program's run; the rest answer for it")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp) / "runs"
+        _runs_tree(root)
+        argv = ["--root", str(root), "--liveness", "mtime", "--no-cache"]
+
+        saved = os.environ.get("XDG_CACHE_HOME")
+        os.environ["XDG_CACHE_HOME"] = str(Path(tmp) / "cache")
+        try:
+            refused = {command: _orcamon([*argv, command, "xtb_slurm"])
+                       for command in ("check", "run", "stop", "input", "errors")}
+            check("check, run, stop, input and errors refuse an xtb run",
+                  all(code == 2 and "is a xtb job" in err
+                      for code, _out, err in refused.values()),
+                  f"{ {c: (r[0], r[2][:120]) for c, r in refused.items()} }")
+            check("input's refusal names the run's own command line",
+                  "(its command: /opt/xtb/bin/xtb mol.xyz --ohess vtight --alpb water "
+                  "--chrg -1 --uhf 1 --json)" in refused["input"][2],
+                  f"{refused['input'][2]!r}")
+
+            draft = root / "d1"
+            code, out, err = _orcamon([*argv, "edit", "xtb_slurm", "--rotate-bond", "0", "1",
+                                       "10", "--draft", str(draft)])
+            check("edit --draft refuses before it would write the draft",
+                  code == 2 and "is a xtb job" in err and not draft.exists(),
+                  f"{code} {out[:120]} {err[:200]} {draft.exists()}")
+
+            code, out, err = _orcamon([*argv, "tail", "xtb_slurm"])
+            check("tail answers on an xtb run",
+                  code == 0 and out.splitlines()[-1] == "normal termination of xtb",
+                  f"{code} {out[-80:]!r} {err!r}")
+
+            code, doc, err = _json([*argv, "ls"])
+            jobs = doc["jobs"] if doc else []
+            programs = {j["label"]: j["program"] for j in jobs}
+            check("ls lists every program, and nothing is failed or stopped",
+                  code == 0 and programs == {
+                      "crest_done": "crest", "crest_killed": "crest", "mixed/fast": "xtb",
+                      "mixed/job": "orca", "notrun": "crest", "orca": "orca",
+                      "xtb_slurm": "xtb"},
+                  f"{code} {programs} {err}")
+
+            code, doc, err = _json([*argv, "freqs", "xtb_slurm"])
+            imaginary = doc["imaginary"] if doc else None
+            check("freqs reads an xtb run's own frequency block",
+                  code == 0 and imaginary == [{"mode": 6, "cm1": -183.34}],
+                  f"{code} {doc} {err}")
+        finally:
+            if saved is None:
+                os.environ.pop("XDG_CACHE_HOME", None)
+            else:
+                os.environ["XDG_CACHE_HOME"] = saved
+
+
 if __name__ == "__main__":
     test_the_core_needs_only_the_standard_library()
     test_a_job_argument_names_one_job()
@@ -6000,6 +6058,7 @@ if __name__ == "__main__":
     test_xtb_and_crest_processes_are_seen()
     test_a_crest_ensemble_is_a_path()
     test_the_tui_scrubs_an_ensemble()
+    test_ordinary_commands_answer_for_every_program()
     print(f"\n{len(FAILURES)} failure(s)"
           + (": " + ", ".join(FAILURES) if FAILURES else ""))
     raise SystemExit(1 if FAILURES else 0)
