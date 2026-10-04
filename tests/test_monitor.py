@@ -3627,6 +3627,43 @@ def test_a_draft_takes_new_keywords():
               f"{root / 'k5'}")
 
 
+def test_a_replace_refuses_a_partial_geometry():
+    print("\na replace refuses a geometry smaller than the system before it writes")
+    import tempfile
+
+    from orcamon.core.draft import DraftError, write_replace, xyz_text
+
+    F = [("C", 0.0, 0.0, 0.0), ("C", 1.5, 0.0, 0.0), ("H", -0.5, 1.0, 0.0),
+         ("O", 2.0, 1.0, 0.0), ("H", 2.0, 1.0, 1.0)]
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        (root / "r").mkdir()
+        (root / "r" / "job.inp").write_text("! B97-3c Opt\n* xyzfile 0 1 seed.xyz\n")
+        (root / "r" / "seed.xyz").write_text(xyz_text(F, "seed"))
+        job = Job(root / "r", "job", root)
+        job.refresh(Liveness(None, "mtime"))
+        before_inp = job.inp_path.read_text()
+        before_xyz = (root / "r" / "seed.xyz").read_text()
+
+        try:
+            write_replace(job, F[:2], "n")
+            text = None
+        except DraftError as error:
+            text = str(error)
+
+        check("a replace refuses a geometry with fewer atoms than the system",
+              text == "the geometry has 2 atoms but the system has 5: "
+                      "a replace needs the whole system's geometry",
+              f"{text!r}")
+        check("the refusal leaves the input and the geometry unchanged, with no backups",
+              job.inp_path.read_text() == before_inp
+              and (root / "r" / "seed.xyz").read_text() == before_xyz
+              and not (root / "r" / "job.inp.bak").exists()
+              and not (root / "r" / "seed.xyz.bak").exists(),
+              f"{sorted(p.name for p in (root / 'r').iterdir())}")
+
+
 def test_the_input_names_every_atom_it_uses():
     print("\nthe atom numbers an input uses are read from every syntax")
     from orcamon.core.orca_input import atom_references, qm_atoms
@@ -4146,6 +4183,7 @@ if __name__ == "__main__":
     test_an_edit_reuses_the_bonds_it_starts_from()
     test_a_draft_is_a_new_job_beside_the_old()
     test_a_draft_takes_new_keywords()
+    test_a_replace_refuses_a_partial_geometry()
     test_the_input_names_every_atom_it_uses()
     test_the_first_geometry_is_kept()
     test_the_log_is_named_by_the_state()
