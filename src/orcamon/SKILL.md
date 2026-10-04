@@ -191,6 +191,19 @@ keeps the old run type and names a geometry nothing wrote, and a hand-written
 header is where a wrong charge, multiplicity or method comes from. A check
 error exits 1 and keeps the files.
 
+`--replace` overwrites SRC's own seed in place instead, with `--keywords` and
+the geometry flags working the same; it cannot be combined with `--draft` and
+needs an explicit `--yes`. It refuses a job that may still be running and keeps
+the old input and the geometry file as `<stem>.inp.bak` and `<name>.bak`: the
+first backup is never overwritten, so it holds the seed as it was before the
+first replace. The old output still describes the previous run, so start the
+new one with `orcamon run SRC --rerun`, which keeps it as `<stem>.out.N`.
+
+Before making a new calculation from an existing job, ALWAYS ask the person
+whether to make a new directory (the default, `--draft`) or replace the seed
+in place (`--replace`), and never pass `--replace` or `--yes` without their
+explicit yes.
+
 `--set-angle A B C DEG` sets the angle at B: one arm turns about B,
 perpendicular to the plane of the three atoms, so every bond keeps its length.
 `--set-angle` is refused when B is not bonded to both A and C (the message

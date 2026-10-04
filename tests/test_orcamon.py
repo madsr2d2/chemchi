@@ -4523,6 +4523,67 @@ def test_derive_writes_a_child_job():
               f"{code} {doc} {err}")
 
 
+def test_derive_replaces_the_seed_in_place():
+    print("\nderive --replace: --yes overwrites the seed, the first backup is kept")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp) / "tree"
+        d = root / "job"
+        d.mkdir(parents=True)
+        (d / "job.inp").write_text("! B97-3c Opt\n* xyzfile 0 1 seed.xyz\n")
+        (d / "seed.xyz").write_text("3\nseed\nO 0 0 0\nH 0 0 1\nH 0 1 0\n")
+        (d / "job.out").write_text(_opt(3, [-76.10, -76.20, -76.25]) + _CONVERGED + "\n"
+                                   + _DONE + "\n")
+        argv = ["--root", str(root), "--liveness", "mtime", "--no-cache", "derive", str(d)]
+
+        code, out, err = _orcamon([*argv, "--replace", "--keywords", "! B97-3c Freq",
+                                   "--yes", "--no-focus"])
+        lines = (d / "job.inp").read_text().splitlines()
+        check("--replace --yes rewrites the input with the new keywords",
+              code == 0 and sum(line.startswith("! B97-3c Freq") for line in lines) == 1,
+              f"{code} {(out + err)!r}")
+
+        input_bak = d / "job.inp.bak"
+        check("the old input is kept as job.inp.bak",
+              input_bak.is_file()
+              and any(line.startswith("! B97-3c Opt")
+                      for line in input_bak.read_text().splitlines()),
+              f"{input_bak.read_text()!r}" if input_bak.is_file() else "absent")
+
+        check("the seed geometry is backed up too", (d / "seed.xyz.bak").is_file(),
+              f"{sorted(p.name for p in d.iterdir())}")
+
+        input_before = (d / "job.inp").read_text()
+        seed_before = (d / "seed.xyz").read_text()
+        code, out, err = _orcamon([*argv, "--replace", "--keywords", "! B97-3c Freq",
+                                   "--no-focus"])
+        check("without --yes it exits 2 and changes neither the input nor the seed",
+              code == 2 and (d / "job.inp").read_text() == input_before
+              and (d / "seed.xyz").read_text() == seed_before,
+              f"{code} {(out + err)!r}")
+
+        code, out, err = _orcamon([*argv, "--replace", "--keywords", "! B97-3c NumFreq",
+                                   "--yes", "--no-focus"])
+        lines = (d / "job.inp").read_text().splitlines()
+        check("a second replace keeps the first backup and names the rerun",
+              code == 0
+              and any(line.startswith("! B97-3c NumFreq") for line in lines)
+              and any(line.startswith("! B97-3c Opt")
+                      for line in (d / "job.inp.bak").read_text().splitlines())
+              and "--rerun" in out,
+              f"{code} {(out + err)!r}")
+
+    with _Tree() as t:
+        scan_input = t.dirs["scan_running"] / "job.inp"
+        before = scan_input.read_bytes()
+        code, out, err = t.run("derive", "scan_running", "--replace", "--yes", "--no-focus")
+        check("a job the probe calls alive is refused and its input stays byte for byte",
+              code == 2 and "is running" in err and scan_input.read_bytes() == before,
+              f"{code} {out!r} {err!r}")
+
+
 def test_check_finds_what_would_fail():
     print("\ncheck: the input faults that would waste a run, before it runs")
     import tempfile
@@ -6977,6 +7038,7 @@ if __name__ == "__main__":
     test_edit_sets_an_angle()
     test_edit_drafts_a_job()
     test_derive_writes_a_child_job()
+    test_derive_replaces_the_seed_in_place()
     test_check_finds_what_would_fail()
     test_check_names_a_missing_hessian_and_the_freq_cost()
     test_connectivity_names_bonds_made_and_broken()
