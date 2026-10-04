@@ -191,6 +191,13 @@ keeps the old run type and names a geometry nothing wrote, and a hand-written
 header is where a wrong charge, multiplicity or method comes from. A check
 error exits 1 and keeps the files.
 
+To start an OptTS from a finished frequency job's Hessian, add
+`--inhess HJOB` to `orcamon derive`: the written input's `%geom` block gets
+`inhess Read` and an `InHessName` path relative to the written input, and its
+`Calc_Hess` and old `inhess` lines go, so `check` then confirms the file
+exists. It refuses HJOB without a `<stem>.hess`. Never edit `%geom` Hessian
+lines by hand.
+
 `--replace` overwrites SRC's own seed in place instead, with `--keywords` and
 the geometry flags working the same; it cannot be combined with `--draft` and
 needs an explicit `--yes`. It refuses a job that may still be running and keeps

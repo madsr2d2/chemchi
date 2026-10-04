@@ -1194,8 +1194,25 @@ def cmd_derive(args, job: Job) -> int:
     With `--replace` (D15) the source job's own seed is overwritten instead:
     it needs an explicit `--yes`, refuses a job that may still be running,
     keeps the old input and geometry as `.bak` (the first `.bak` is never
-    replaced) and names the `--rerun` the old output needs."""
+    replaced) and names the `--rerun` the old output needs.
+
+    `--inhess HJOB` (D17) starts the written job from HJOB's finished Hessian:
+    its `inhess Read`/`InHessName` lines go into the input's `%geom` block and
+    its `Calc_Hess` line goes, both for a draft and for a replace. HJOB must
+    have a `<stem>.hess`; nothing is written without it."""
     _orca_only(job, "derive")
+    inhess = None
+    inhess_doc = None
+    if args.inhess:
+        try:
+            hjob = _load(args, args.inhess)
+        except ResolveError as exc:
+            raise UsageError(str(exc)) from None
+        hess = hjob.state.path / f"{hjob.state.stem}.hess"
+        if not hess.is_file():
+            raise UsageError(f"{hjob.label} has no {hess.name}: --inhess reads a finished Hessian")
+        inhess = hess.resolve()
+        inhess_doc = str(hess)
     if args.replace:
         if not args.yes:
             raise UsageError("--replace overwrites the seed; pass --yes only after "
@@ -1204,7 +1221,8 @@ def cmd_derive(args, job: Job) -> int:
         point = _requested_point(args, job)
         note = f"{job.label} · {describe_point(point) or 'latest'}"
         try:
-            written = draft.write_replace(job, point.atoms, note, keywords=args.keywords)
+            written = draft.write_replace(job, point.atoms, note, keywords=args.keywords,
+                                          inhess=inhess)
         except draft.DraftError as exc:
             raise UsageError(str(exc)) from None
         replaced_job = _load(args, str(written.input))
@@ -1219,6 +1237,7 @@ def cmd_derive(args, job: Job) -> int:
                     "geometry": None if written.geometry is None else str(written.geometry),
                     "backups": [str(b) for b in written.backups],
                     "warnings": written.warnings,
+                    "inhess": inhess_doc,
                     "check": {
                         "errors": [{"code": f.code, "message": f.message} for f in found.errors],
                         "warnings": [{"code": f.code, "message": f.message}
@@ -1244,7 +1263,8 @@ def cmd_derive(args, job: Job) -> int:
     point = _requested_point(args, job)
     note = f"{job.label} · {describe_point(point) or 'latest'}"
     try:
-        written = draft.write_draft(job, point.atoms, Path(args.draft), note, keywords=args.keywords)
+        written = draft.write_draft(job, point.atoms, Path(args.draft), note,
+                                    keywords=args.keywords, inhess=inhess)
     except draft.DraftError as exc:
         raise UsageError(str(exc)) from None
     draft_job = _load(args, str(written.input))
@@ -1265,6 +1285,7 @@ def cmd_derive(args, job: Job) -> int:
                 "directory": str(written.directory),
                 "input": str(written.input),
                 "warnings": written.warnings,
+                "inhess": inhess_doc,
                 "check": {
                     "errors": [{"code": f.code, "message": f.message} for f in found.errors],
                     "warnings": [{"code": f.code, "message": f.message} for f in found.warnings],

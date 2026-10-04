@@ -19,6 +19,7 @@ input and geometry in place, after keeping the old ones as `.bak`.
 """
 from __future__ import annotations
 
+import os
 import re
 import shutil
 from dataclasses import dataclass
@@ -27,11 +28,17 @@ from pathlib import Path
 from .inputcheck import InputCheck, check_input
 from .job import Job
 from .liveness import Liveness
-from .orca_input import _COORDS_RE
+from .orca_input import _COORDS_RE, initial_hessian
 
 # The names an input quote: `%moinp "guess.gbw"`, a Hessian, an XTB parameter
 # file. Only the ones beside the source input are worth reporting (D4).
 _QUOTED_RE = re.compile(r'"([^"\n]+)"')
+
+# The lines an `inhess Read` seed writes (D17): anchored at the line start, so
+# `Recalc_Hess` does not match `Calc_Hess`.
+_INHESS_LINES_RE = re.compile(r"^[ \t]*(?:inhess|InHessName|Calc_Hess)\b.*\n?",
+                              re.IGNORECASE | re.MULTILINE)
+_GEOM_LINE_RE = re.compile(r"^[ \t]*%geom\b.*$", re.IGNORECASE | re.MULTILINE)
 
 # A block a draft can leave behind while its keywords no longer run it (D7).
 _NEB_RE = re.compile(r"^\s*%neb\b", re.IGNORECASE | re.MULTILINE)
@@ -99,6 +106,31 @@ def _with_keywords(text: str, keywords: str) -> str:
     return "".join(lines)
 
 
+def with_inhess(text: str, hess: str) -> str:
+    """`text` with its initial Hessian switched to `inhess Read` of `hess`
+    (D17): every `inhess`, `InHessName` and `Calc_Hess` line is removed, and
+    the two lines go into the input's `%geom` block, which is made just before
+    the `*` geometry line when there is none. `Recalc_Hess` and every other
+    line stay. A one-line `%geom ... end` is refused rather than guessed at."""
+    text = _INHESS_LINES_RE.sub("", text)
+    lines = f'  inhess Read\n  InHessName "{hess}"\n'
+    m = _GEOM_LINE_RE.search(text)
+    if m is not None:
+        if re.search(r"\bend\b", m.group(0), re.IGNORECASE):
+            raise DraftError("the input's %geom block is on one line: write inhess Read by hand")
+        line_end = text.find("\n", m.end())
+        if line_end < 0:
+            return f"{text}\n{lines}"
+        return text[:line_end + 1] + lines + text[line_end + 1:]
+    m = _COORDS_RE.search(text)
+    if m is None:
+        # Let the caller raise its own `%coords`/no-geometry error on the
+        # final text; this only writes the Hessian lines.
+        return text
+    line_start = text.rfind("\n", 0, m.start()) + 1
+    return text[:line_start] + "%geom\n" + lines + "end\n" + text[line_start:]
+
+
 def _asks_for(line: str, keyword: str) -> bool:
     """Whether a keywords line asks for `keyword` (D7): any token of it,
     ignoring the `!` itself, starts with the keyword."""
@@ -151,7 +183,7 @@ def _copy_backup(path: Path, bak: Path) -> None:
 
 
 def write_draft(job: Job, atoms: list, directory, note: str,
-                keywords: str | None = None) -> Draft:
+                keywords: str | None = None, inhess: Path | None = None) -> Draft:
     """Make the draft job `directory` from `job` with the geometry `atoms`.
 
     Every refusal comes before anything is created; the directory is made
@@ -159,7 +191,9 @@ def write_draft(job: Job, atoms: list, directory, note: str,
     system's size checked (D4). `keywords` (D7) replaces every `!` line of
     the source with the one line, prefixed `! ` when it does not start with
     one, so the copy does not inherit a run type the person did not ask for;
-    None keeps the source's own `!` lines."""
+    None keeps the source's own `!` lines. `inhess` (D17) writes the seed's
+    `inhess Read` line and a path relative to the draft input's directory;
+    None leaves the source's Hessian lines alone."""
     directory = Path(directory)
     if keywords is not None:
         keywords = keywords.strip()
@@ -176,6 +210,8 @@ def write_draft(job: Job, atoms: list, directory, note: str,
         raise DraftError(f"no readable input: {job.inp_path}") from None
 
     written_text = text if keywords is None else _with_keywords(text, keywords)
+    if inhess is not None:
+        written_text = with_inhess(written_text, os.path.relpath(inhess, directory.resolve()))
     m = _COORDS_RE.search(written_text)
     if m is None:
         if job.input is not None and job.input.coords_kind == "%coords":
@@ -196,9 +232,16 @@ def write_draft(job: Job, atoms: list, directory, note: str,
 
     warnings = []
     named: set[str] = set()
+    # D17: an `InHessName` the source quoted is not copied -- the written
+    # input names the new job's Hessian -- so it is not warned about either.
+    replaced_hess = None
+    if inhess is not None:
+        source_hess = initial_hessian(text)
+        if source_hess is not None and source_hess.get("kind") == "inhess":
+            replaced_hess = source_hess.get("file")
     for quoted in _QUOTED_RE.finditer(text):
         name = quoted.group(1)
-        if name in named:
+        if name == replaced_hess or name in named:
             continue
         named.add(name)
         if Path(name).is_absolute() or not (job.state.path / name).is_file():
@@ -222,7 +265,7 @@ def write_draft(job: Job, atoms: list, directory, note: str,
 
 
 def write_replace(job: Job, atoms: list, note: str,
-                  keywords: str | None = None) -> Replace:
+                  keywords: str | None = None, inhess: Path | None = None) -> Replace:
     """Overwrite the job's own seed in place (D15) with the geometry `atoms`.
 
     The input keeps its name and its `* xyzfile` line, and the file that line
@@ -231,7 +274,9 @@ def write_replace(job: Job, atoms: list, note: str,
     is never overwritten: it holds the seed as it was before orcamon first
     replaced it. Every refusal and every backup happens before a seed file is
     overwritten, so a failed backup changes nothing. `keywords` (D7) replaces
-    every `!` line of the source; None keeps the source's own."""
+    every `!` line of the source; None keeps the source's own. `inhess` (D17)
+    writes the seed's `inhess Read` line and a path relative to the input's
+    directory; None leaves the source's Hessian lines alone."""
     if keywords is not None:
         keywords = keywords.strip()
         if not keywords:
@@ -243,6 +288,8 @@ def write_replace(job: Job, atoms: list, note: str,
         raise DraftError(f"no readable input: {job.inp_path}") from None
 
     written_text = text if keywords is None else _with_keywords(text, keywords)
+    if inhess is not None:
+        written_text = with_inhess(written_text, os.path.relpath(inhess, job.state.path.resolve()))
     m = _COORDS_RE.search(written_text)
     if m is None:
         if job.input is not None and job.input.coords_kind == "%coords":
