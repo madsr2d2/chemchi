@@ -77,6 +77,27 @@ def group_files(directory: Path | str) -> Inventory:
     return Inventory(total_files, total_bytes, groups)
 
 
+def scratch_files(directory: Path | str, stem: str) -> list[Path]:
+    """The job's own scratch files directly in `directory`, sorted by name.
+
+    Only names starting `<stem>.` or `<stem>_` in a scratch family (D9), so
+    another job's files in the same directory stay. `<stem>.gbw` is the final
+    wavefunction a restart reads with MORead — it is never scratch."""
+    dot, underscore = f"{stem}.", f"{stem}_"
+    kept = f"{stem}.gbw"
+    found: list[Path] = []
+    with os.scandir(directory) as entries:
+        for entry in entries:
+            name = entry.name
+            if not entry.is_file() or name == kept:
+                continue
+            if not (name.startswith(dot) or name.startswith(underscore)):
+                continue
+            if family(name) in SCRATCH_FAMILIES:
+                found.append(Path(entry.path))
+    return sorted(found, key=lambda path: path.name)
+
+
 # 1024-based, as `du -h` uses; the exact byte count is in `--json`.
 _UNITS = ("B", "kB", "MB", "GB", "TB")
 
