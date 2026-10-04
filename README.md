@@ -100,7 +100,8 @@ under `"job"`, with these keys:
 `max_cycles`, `scan_step`, `scan_total`, `scan_coordinate`,
 `wall_time_s`, `last_output_age_s`, `opt_converged`,
 `opt_maxiter_reached`, `criteria`, `negative_eigenvalues`,
-`imaginary_freqs`, `freq_cycle`, `energy_eh`, `energy_label`,
+`imaginary_freqs`, `freq_cycle`, `hessian_done`, `hessian_total`,
+`energy_eh`, `energy_label`,
 `delta_kj_mol`, `scan_max_kj_mol`, `scan_max_at`, `qm2_errors`,
 `crash_lines`, `attention` (a list of `{code, message}`), `program`,
 `conformers`.
@@ -109,6 +110,9 @@ under `"job"`, with these keys:
 without `crash_lines` and `criteria`. Changing the key set bumps
 `schema`; schema 2 added `program` (`"orca"`, `"xtb"` or `"crest"`) and
 `conformers` (a CREST run's final unique conformer count, else `null`).
+schema 3 added `hessian_done` and `hessian_total`: a numerical Hessian's
+displaced-geometry gradients started and its total, both `null` when no
+such Hessian is running.
 
 ## Liveness: is the job running?
 
@@ -139,7 +143,9 @@ without `crash_lines` and `criteria`. Changing the key set bumps
   and Alt+Right change the side column's width (24 to 72 cells, reset each
   launch). The summary is one labelled row per fact -- status, run types,
   level of theory, solvent, system and QM region, the reaction path (IRC,
-  NEB), progress or result, imaginary modes, energy, then the flags.
+  NEB), progress or result, imaginary modes, energy, then the flags. While
+  a numerical Hessian is being built, a `hessian` row shows `x/N gradients`
+  and disappears when the frequency block prints the result.
 
   The status column is short; a job with attention flags gets ` !` after
   its status, so `fin !` is a finished job with a flag:
