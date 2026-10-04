@@ -3457,6 +3457,130 @@ def test_the_tui_picks_atoms_by_click():
         asyncio.run(drive(root))
 
 
+def test_the_tui_grows_a_group():
+    print("\nctrl+click and } { M g build the group, escape backs out, the view carries it (D1, D5, D6, D7)")
+    import asyncio
+    import tempfile
+    import time as _time
+    from pathlib import Path
+
+    from orcamon.core.geometry import screen_positions
+    from orcamon.tui.app import MonitorApp
+
+    async def drive(root):
+        app = MonitorApp(root, liveness="mtime", graphics="text", notify_mode="off")
+        async with app.run_test(size=(180, 50)) as pilot:
+            geometry = app.query_one("#geometry")
+            deadline = _time.monotonic() + 5
+            while not (app.jobs and all(j.parsed for j in app.jobs)
+                       and geometry._job is not None
+                       and geometry._job.label == "water") and _time.monotonic() < deadline:
+                await pilot.pause(0.05)
+            title = lambda: geometry.border_title
+            width, height = geometry.content_size.width, geometry.content_size.height
+            atoms = geometry._atoms_for(geometry._job, geometry._point)
+            frame = geometry._pick_frame(width, height)
+            positions = screen_positions(atoms, geometry.view(), frame)
+
+            def cell(i):
+                return (int(positions[i][0] / frame[0] * width),
+                        int(positions[i][1] / frame[1] * height))
+
+            async def click(c, control=False):
+                # + 1: the click offset is to the pane's outer region, and the
+                # first content cell sits one cell inside the round border.
+                await pilot.click("#geometry", offset=(c[0] + 1, c[1] + 1), control=control)
+                await pilot.pause(0.2)
+
+            async def press(key):
+                geometry.focus()
+                await pilot.press(key)
+                await pilot.pause(0.2)
+
+            await click(cell(2), control=True)
+            check("a ctrl+click starts the group and leaves the picks alone",
+                  geometry.group == frozenset({2}) and geometry.selection == (),
+                  f"{geometry.group} {geometry.selection}")
+
+            await press("right_curly_bracket")
+            check("} grows the group by one bond",
+                  geometry.group == frozenset({0, 2}), f"{geometry.group}")
+
+            await press("right_curly_bracket")
+            check("} again reaches the whole molecule and the title names the group",
+                  geometry.group == frozenset({0, 1, 2}) and "group 3" in title(),
+                  f"{geometry.group} {title()!r}")
+
+            await press("left_curly_bracket")
+            check("{ undoes the last }", geometry.group == frozenset({0, 2}),
+                  f"{geometry.group}")
+
+            await press("left_curly_bracket")
+            check("{ undoes the first } too", geometry.group == frozenset({2}),
+                  f"{geometry.group}")
+
+            await press("left_curly_bracket")
+            check("with nothing to undo { takes the outer layer off",
+                  geometry.group == frozenset(), f"{geometry.group}")
+
+            await click(cell(1), control=True)
+            check("a ctrl+click adds an atom to the group",
+                  geometry.group == frozenset({1}), f"{geometry.group}")
+            await click(cell(1), control=True)
+            check("a ctrl+click on an atom already in the group takes it out",
+                  geometry.group == frozenset(), f"{geometry.group}")
+
+            await click(cell(1))
+            check("a plain click still picks the atom",
+                  geometry.selection == (1,) and geometry.group == frozenset(),
+                  f"{geometry.selection} {geometry.group}")
+
+            await press("M")
+            check("M takes the group from the picks' molecule",
+                  geometry.group == frozenset({0, 1, 2}), f"{geometry.group}")
+
+            await press("left_curly_bracket")
+            check("{ undoes M", geometry.group == frozenset(), f"{geometry.group}")
+
+            await press("M")
+            check("M again rebuilds the molecule from the picks",
+                  geometry.group == frozenset({0, 1, 2}), f"{geometry.group}")
+
+            await press("escape")
+            check("escape clears the picks before the group",
+                  geometry.selection == () and geometry.group == frozenset({0, 1, 2}),
+                  f"{geometry.selection} {geometry.group}")
+
+            await press("escape")
+            check("a second escape clears the group",
+                  geometry.group == frozenset(), f"{geometry.group}")
+
+            await click(cell(1))
+            await press("g")
+            check("g moves the picks into the group and clears them",
+                  geometry.group == frozenset({1}) and geometry.selection == (),
+                  f"{geometry.group} {geometry.selection}")
+
+            await click(cell(1))
+            await press("g")
+            check("g takes the picks out when they are all in the group",
+                  geometry.group == frozenset() and geometry.selection == (),
+                  f"{geometry.group} {geometry.selection}")
+
+            await press("right_curly_bracket")
+            check("} with no group and no picks changes nothing",
+                  geometry.group == frozenset(), f"{geometry.group}")
+
+            check("the view the renderers take carries the group",
+                  geometry.view().group == geometry.group,
+                  f"{geometry.view().group} {geometry.group}")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        _water_job(root, "water")
+        asyncio.run(drive(root))
+
+
 def test_a_pop_up_is_never_under_the_picture():
     print("\na pop-up hides the pixel image while it is open (D6)")
     import asyncio
@@ -6395,6 +6519,7 @@ if __name__ == "__main__":
     test_the_tui_takes_the_agents_focus()
     test_b_does_not_leave_the_agents_mode_running()
     test_the_tui_picks_atoms_by_click()
+    test_the_tui_grows_a_group()
     test_a_pop_up_is_never_under_the_picture()
     test_a_herdr_pane_hides_its_layer()
     test_escape_backs_out_one_step()
