@@ -302,9 +302,8 @@ class ConvergencePlot(PlotextPlot):
                 i = self.selected_index
                 # A cell marker (`○`) sat up to half a cell off its dot: a cell
                 # holds 2x4 braille dots. Mark the point in the chart's own
-                # resolution instead (D4): a red line through it and the dot
-                # itself red, drawn after the series so it is on top.
-                self.plt.vline(xs[i], SELECTION_COLOR)
+                # resolution instead (D4): the dot itself red, drawn after the
+                # series so it is on top.
                 self.plt.scatter([xs[i]], [ys[i]], marker=POINT_MARKER, color=SELECTION_COLOR)
         self._signature = self._signature_of(job)
         self.refresh()

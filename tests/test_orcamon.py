@@ -1876,14 +1876,12 @@ def test_the_chart_marks_the_point_it_selected():
             app.update_detail()
             await pilot.pause(0.2)
 
-            vline = [args for args, _ in calls["vline"]
-                     if len(args) >= 2 and args[0] == 1 and args[1] == SELECTION_COLOR]
             marked = [args for args, kw in calls["scatter"]
                       if len(args) >= 2 and args[0] == [1] and len(args[1]) == 1
                       and kw.get("marker") == POINT_MARKER
                       and kw.get("color") == SELECTION_COLOR]
-            check("the selection is a red line at cycle 1 and a red braille dot on it (D4)",
-                  vline and marked
+            check("the selection is a red braille dot at cycle 1 and no vertical line (D4)",
+                  marked and not calls["vline"]
                   and all(kw.get("marker") == POINT_MARKER for _, kw in calls["scatter"]),
                   f"{calls!r}")
 
