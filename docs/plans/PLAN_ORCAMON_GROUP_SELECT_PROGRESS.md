@@ -12,7 +12,7 @@ Plan: `docs/plans/PLAN_ORCAMON_GROUP_SELECT.md`. Branch `master` from `master` (
 | GS6 focus --group, view rows | DONE | bb494b0 | 1 | monitor 418/0, orcamon 504/0; `cmd_view` local `selection` renamed to `picks` |
 | GS7 draw a group | DONE | 24848c9 | 1 | monitor 424/0, orcamon 504/0 |
 | GS8 build a group in the TUI | DONE | 370cc10 | 1 | monitor 424/0, orcamon 522/0; key-panel fallback not needed |
-| GS9 share the group | TODO | | | |
+| GS9 share the group | DONE | 49af6dd | 1 | monitor 424/0, orcamon 528/0; local `selection` in `_publish_view` renamed to `picked` |
 | GS10 README and skill | TODO | | | |
 
 Statuses: TODO | DONE | BLOCKED
@@ -31,12 +31,14 @@ Statuses: TODO | DONE | BLOCKED
 | GS6 | 0 failure(s) (418 pass) | 0 failure(s) (504 pass) |
 | GS7 | 0 failure(s) (424 pass) | 0 failure(s) (504 pass) |
 | GS8 | 0 failure(s) (424 pass) | 0 failure(s) (522 pass) |
+| GS9 | 0 failure(s) (424 pass) | 0 failure(s) (528 pass) |
 
 ## Gates
 
 ## Deviations (plan said → evidence → what was done)
 
 - GS6: plan's `cmd_view` line `selection.orca_ranges(group)` → `cmd_view` had a local `selection = doc.get("selection") or []` shadowing the imported core module, raising `AttributeError: 'list' object has no attribute 'orca_ranges'` → renamed the local to `picks` (D1's term); output unchanged. Accepted by the GS6 reviewer.
+- GS9: plan's `_publish_view` line `selection.cli_ranges(chosen)` → `_publish_view` had a local `selection = tuple(geometry.selection)` shadowing the imported `selection` module, so the plan's literal line could not work → renamed the local to `picked`; behaviour unchanged. Accepted by the GS9 reviewer.
 
 ## Log
 
@@ -48,6 +50,7 @@ Statuses: TODO | DONE | BLOCKED
 - 2026-10-04T18:59Z GS6 DONE (bb494b0), review PASS round 1: monitor 418 pass, orcamon 504 pass, 0 failures. One deviation accepted (rename local `selection` -> `picks` in `cmd_view`).
 - 2026-10-04T19:06Z GS7 DONE (24848c9), review PASS round 1: monitor 424 pass, orcamon 504 pass, 0 failures. No deviations accepted.
 - 2026-10-04T19:14Z GS8 DONE (370cc10), review PASS round 1: monitor 424 pass, orcamon 522 pass, 0 failures. No deviations accepted. (The review command first returned "claude CLI not on PATH"; the retry succeeded.)
+- 2026-10-04T19:21Z GS9 DONE (49af6dd), review PASS round 1: monitor 424 pass, orcamon 528 pass, 0 failures. One deviation accepted (rename local `selection` -> `picked` in `_publish_view`).
 
 ## Backlog
 
