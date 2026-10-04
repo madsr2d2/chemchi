@@ -283,6 +283,17 @@ def build_parser() -> argparse.ArgumentParser:
                    help="seconds between SIGTERM and SIGKILL (default: %(default)s)")
     _output(p, lines=False)
 
+    p = add("clean", "delete a job's own scratch files (displaced-gradient, cosmo, gbw, tmp); "
+                     "its input, output, Hessian, geometry and final .gbw stay",
+            "orcamon clean opt/ts --scratch --dry-run", commands.cmd_clean)
+    _job(p)
+    p.add_argument("--scratch", action="store_true",
+                   help="the job's scratch: <stem>_D*, <stem>*.cosmo, <stem>*.gbw* except <stem>.gbw, "
+                        "<stem>*.tmp (required)")
+    p.add_argument("--dry-run", action="store_true", help="say what would be removed; remove nothing")
+    p.add_argument("--yes", action="store_true", help="confirm the deletion")
+    _output(p, lines=False)
+
     p = add("connect", "open the ssh connection a remote root uses, typing a password or second factor if asked",
             "orcamon connect cluster", commands.cmd_connect)
     p.add_argument("host", metavar="HOST")

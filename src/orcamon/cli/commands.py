@@ -215,6 +215,20 @@ def _orca_only(job: Job, command: str) -> None:
     raise UsageError(message)
 
 
+def _refuse_if_running(job: Job, what: str) -> None:
+    """Refuse a write or a delete when the job may still be running (D18).
+
+    `quiet` is refused too: liveness could not tell, and touching the files a
+    live ORCA is reading is worse than waiting. A driver pid is checked even
+    when the status looks terminal: a finished job's process tree can linger."""
+    if job.status in (Status.RUNNING, Status.STALLED, Status.QUIET, Status.QUEUED) \
+            or runner.driver_pids(job.state.path, job.state.stem):
+        raise UsageError(
+            f"{job.label} is {job.status.value}: {what} only a job that is not running; "
+            f"orcamon stop it first if the person asks (a quiet job's liveness is unknown: "
+            f"--liveness process reads this machine's processes)")
+
+
 def _with_job(func):
     """Resolve the JOB argument (exit 2 on no match or several) and hand the
     loaded job to `func`."""
@@ -1434,6 +1448,44 @@ def cmd_stop(args, job: Job) -> int:
         m = len(killed)
         print(f"SIGKILL to {m} that outlived {args.grace:g} s "
               f"({', '.join(map(str, killed))})")
+    return EXIT_OK
+
+
+# --- clean ------------------------------------------------------------------
+
+
+@_with_job
+def cmd_clean(args, job: Job) -> int:
+    """Delete the job's own scratch files (D9): the displaced-gradient,
+    cosmo, gbw and tmp files directly in its directory, never `<stem>.gbw`,
+    the final wavefunction a restart reads, and never its input, output,
+    Hessian, geometry or another job's files. `--dry-run` names what would go
+    and removes nothing; without `--yes` nothing is removed at all. A job
+    that may still be running is refused even for `--dry-run`, so the answer
+    is the same either way."""
+    _orca_only(job, "clean")
+    if not args.scratch:
+        raise UsageError("clean removes only --scratch files; pass --scratch")
+    _refuse_if_running(job, "clean touches")
+    files = inventory.scratch_files(job.state.path, job.state.stem)
+    total = sum(path.stat().st_size for path in files)
+    n = len(files)
+    doc = {"job": job.label, "removed": n, "bytes": total,
+           "dry_run": bool(args.dry_run), "files": [path.name for path in files]}
+    if args.dry_run:
+        if args.json:
+            _emit_json(doc)
+        else:
+            print(f"would remove {n} file(s), {inventory.human_bytes(total)}")
+        return EXIT_OK
+    if not args.yes:
+        return _error("refusing to delete without --yes (use --dry-run to see what it would remove)")
+    for path in files:
+        path.unlink()
+    if args.json:
+        _emit_json(doc)
+    else:
+        print(f"removed {n} file(s), {inventory.human_bytes(total)}")
     return EXIT_OK
 
 

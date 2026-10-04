@@ -5340,6 +5340,54 @@ def test_stop_ends_the_whole_run():
                 runner.stop_tree(still, 1.0)
 
 
+def test_clean_removes_only_scratch():
+    print("\nclean --scratch: the job's own scratch, dry-run first, --yes to delete")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory(prefix="orcamon_clean_") as tmp:
+        d = Path(tmp)
+        (d / "job.inp").write_text("! B97-3c Opt\n* xyz 0 1\nH 0 0 0\n*\n")
+        (d / "job.out").write_text(_DONE + "\n")
+        names = ("job.hess", "job.gbw", "job_D00001.gbw", "job_D00001.cosmo",
+                 "job_extra.tmp", "other_D00001.gbw")
+        for name in names:
+            (d / name).write_text("")
+        argv = ["--root", str(d), "--liveness", "mtime", "--no-cache", "clean", str(d)]
+
+        code, out, err = _orcamon([*argv, "--scratch", "--dry-run"])
+        check("--dry-run names the three scratch files and removes nothing",
+              code == 0 and "would remove 3 file(s)" in out
+              and all((d / name).exists() for name in ("job.inp", "job.out", *names)),
+              f"{code} {out!r} {err!r}")
+
+        code, out, err = _orcamon([*argv, "--scratch"])
+        check("without --yes it exits 2 and removes nothing",
+              code == 2 and "refusing to delete without --yes" in err
+              and all((d / name).exists() for name in ("job.inp", "job.out", *names)),
+              f"{code} {out!r} {err!r}")
+
+        code, out, err = _orcamon([*argv, "--scratch", "--yes"])
+        check("--yes removes exactly the three scratch files",
+              code == 0 and "removed 3 file(s)" in out
+              and not any((d / name).exists()
+                          for name in ("job_D00001.gbw", "job_D00001.cosmo", "job_extra.tmp")),
+              f"{code} {out!r} {err!r}")
+
+        check("the input, output, Hessian, final gbw and the other job's file stay",
+              all((d / name).is_file()
+                  for name in ("job.inp", "job.out", "job.hess", "job.gbw", "other_D00001.gbw")),
+              f"{sorted(p.name for p in d.iterdir())}")
+
+    with _Tree() as t:
+        scratch = t.root / "scan_running" / "job_D00001.gbw"
+        scratch.write_text("")
+        code, out, err = t.run("clean", "scan_running", "--scratch", "--yes")
+        check("a job the probe calls alive is refused and its scratch stays",
+              code == 2 and "is running" in err and scratch.is_file(),
+              f"{code} {out!r} {err!r}")
+
+
 def test_slurm_names_what_the_login_node_cannot_see():
     print("\nSLURM: squeue's view of a job, and the fallbacks when it has none")
     import stat
@@ -6919,6 +6967,7 @@ if __name__ == "__main__":
     test_run_starts_orca_only_when_it_should()
     test_a_launched_job_with_a_dead_pid_is_stopped()
     test_stop_ends_the_whole_run()
+    test_clean_removes_only_scratch()
     test_slurm_names_what_the_login_node_cannot_see()
     test_squeue_lines_parse()
     test_liveness_names_the_job_not_only_the_directory()

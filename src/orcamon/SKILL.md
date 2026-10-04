@@ -329,5 +329,12 @@ atom numbers come from.
   running job any other way. `orcamon stop JOB` ends the job's whole ORCA
   process tree on this machine — SIGTERM, then SIGKILL after `--grace`
   seconds — and nothing else; a job SLURM runs is stopped with `scancel`.
+- To free space in a job's directory, run `orcamon clean JOB --scratch
+  --dry-run` first, then the same with `--yes`. It removes only the job's own
+  displaced-gradient, cosmo, gbw and tmp scratch files and keeps the input,
+  output, Hessian, geometry and the final `<stem>.gbw`; it refuses a job that
+  may still be running. orcamon never removes a whole job directory: when the
+  person wants one gone, ask them to delete it themselves — never `rm -rf`
+  it.
 - `orcamon skill --check` says whether this copy of the skill matches the
   installed orcamon; if it is stale, `orcamon skill install` refreshes it.
