@@ -196,6 +196,14 @@ def _water_job(root, name="water"):
 _OPT_FREQ = "! B97-3c Opt Freq PAL4\n%maxcore 2000\n* xyz 0 1\nO 0 0 0\n*\n"
 _OPTTS_FREQ = "! B97-3c OptTS Freq\n* xyzfile -1 2 start.xyz\n"
 _SCAN_INPUT = "! B97-3c Opt\n%geom\n  Scan\n    B 0 1 = 1.0, 2.0, 3\n  end\nend\n* xyz 0 1\n*\n"
+_NUMFREQ_INPUT = "! B97-3c NumFreq\n* xyz 0 1\nO 0 0 0\n*\n"
+_NUMFREQ_OUT = (
+    "                           ORCA NUMERICAL FREQUENCIES\n"
+    "Number of displacements        ... 5 - 0\n"
+    "\t<< Calculating gradient on displaced geometry   3 (of 5) >>\n"
+    "\t<< Calculating gradient on displaced geometry   1 (of 5) >>\n"
+    "\t<< Calculating gradient on displaced geometry   2 (of 5) >>\n"
+)
 _ERROR_OUT = "\n".join([
     "some setup line",
     "     SCF ITERATIONS",
@@ -377,6 +385,32 @@ def test_a_job_argument_names_one_job():
               "B97-3c_XTB /pair/opt" in labels and "B97-3c_XTB /pair/freq" in labels, f"{labels}")
         check("and ORCA's generated inputs are not jobs",
               not any("scfgrad" in label for label in labels), f"{labels}")
+
+
+def test_a_numerical_hessian_job_reports_progress():
+    print("\nshow reports a numerical Hessian's displaced-gradient progress, then drops it at the result")
+    with _Tree() as t:
+        # Local to this test: `_tree`'s job count is pinned by
+        # test_ls_lists_every_job_boundedly.
+        d = t.root / "numfreq_running"
+        d.mkdir()
+        (d / "job.inp").write_text(_NUMFREQ_INPUT)
+        (d / "job.out").write_text(_NUMFREQ_OUT)
+        code, doc, err = _json(["--root", str(t.root), "--liveness", "mtime", "--no-cache",
+                                "show", "numfreq_running", "--json"])
+        check("the job's report carries the count, the total and report schema 3",
+              code == 0 and doc.get("schema") == 1 and doc["job"]["schema"] == 3
+              and doc["job"]["hessian_done"] == 3 and doc["job"]["hessian_total"] == 5,
+              err or str(doc.get("job", {}).get("hessian_done")))
+        code, out, err = _orcamon(["--root", str(t.root), "--liveness", "mtime", "--no-cache",
+                                   "show", "numfreq_running"])
+        check("show's text names the gradient count",
+              code == 0 and "Hessian    3/5 gradients" in out, out + err)
+        code, doc, err = _json(["--root", str(t.root), "--liveness", "mtime", "--no-cache",
+                                "show", "opt_done", "--json"])
+        check("a job whose Hessian printed its result carries no progress",
+              code == 0 and doc["job"]["hessian_done"] is None
+              and doc["job"]["hessian_total"] is None, err)
 
 
 def test_only_orca_inputs_are_jobs():
@@ -6057,6 +6091,7 @@ def test_the_docs_name_xtb_and_crest():
 if __name__ == "__main__":
     test_the_core_needs_only_the_standard_library()
     test_a_job_argument_names_one_job()
+    test_a_numerical_hessian_job_reports_progress()
     test_only_orca_inputs_are_jobs()
     test_ls_lists_every_job_boundedly()
     test_ls_prints_labels_an_agent_can_pass_back()
