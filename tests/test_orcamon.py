@@ -1789,6 +1789,73 @@ def test_the_geometry_gets_the_screen():
         asyncio.run(drive(root))
 
 
+def test_the_side_column_resizes():
+    print("\nAlt+Left and Alt+Right resize the side column and the job name with it (D5)")
+    import asyncio
+    import tempfile
+    import time as _time
+    from pathlib import Path
+
+    from textual.widgets.data_table import ColumnKey
+
+    from orcamon.tui.app import SIDE_WIDTH_MIN, MonitorApp
+
+    async def drive(root):
+        app = MonitorApp(root, liveness="mtime", graphics="text", notify_mode="off")
+        async with app.run_test(size=(200, 55)) as pilot:
+            side = app.query_one("#side")
+            table = app.query_one("#job_table")
+            deadline = _time.monotonic() + 5
+            while (not (app.jobs and all(j.parsed for j in app.jobs))
+                   and _time.monotonic() < deadline):
+                await pilot.pause(0.05)
+            await pilot.pause(0.2)
+            table.focus()
+            folder = lambda: [r for r in app._rows if r.folder == "long_label_directory"][0]
+
+            check("the side column starts at 36 with a 22-cell job column, so the "
+                  "long folder name is cut",
+                  side.region.width == 36
+                  and table.columns[ColumnKey("job")].width == 22
+                  and folder().text.endswith("…"),
+                  f"{side.region.width} {table.columns[ColumnKey('job')].width} "
+                  f"{folder().text!r}")
+
+            await pilot.press("alt+right")
+            await pilot.pause(0.1)
+            check("Alt+Right widens the side column and the job column together, "
+                  "and the name is whole",
+                  side.region.width == 40
+                  and table.columns[ColumnKey("job")].width == 26
+                  and folder().text == "▾ long_label_directory/",
+                  f"{side.region.width} {table.columns[ColumnKey('job')].width} "
+                  f"{folder().text!r}")
+
+            await pilot.press("alt+left")
+            await pilot.pause(0.1)
+            check("Alt+Left narrows it back", side.region.width == 36,
+                  f"{side.region.width}")
+
+            for _ in range(10):
+                await pilot.press("alt+left")
+            await pilot.pause(0.1)
+            check("ten Alt+Lefts stop at the 24-cell minimum",
+                  side.region.width == SIDE_WIDTH_MIN, f"{side.region.width}")
+
+            for _ in range(30):
+                await pilot.press("alt+right")
+            await pilot.pause(0.1)
+            check("thirty Alt+Rights stop at 72, the geometry keeping its 40",
+                  side.region.width == 72
+                  and table.columns[ColumnKey("job")].width == 58,
+                  f"{side.region.width} {table.columns[ColumnKey('job')].width}")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        _water_job(root, "long_label_directory/task")
+        asyncio.run(drive(root))
+
+
 def test_the_header_names_orcamon_and_the_root():
     print("\nthe header reads orcamon and shows the root as its subtitle (D9)")
     import asyncio
@@ -6018,6 +6085,7 @@ if __name__ == "__main__":
     test_the_job_tree_folds()
     test_the_job_list_is_name_and_status()
     test_the_geometry_gets_the_screen()
+    test_the_side_column_resizes()
     test_the_header_names_orcamon_and_the_root()
     test_the_geometry_pane_names_its_job()
     test_the_chart_marks_the_point_it_selected()
