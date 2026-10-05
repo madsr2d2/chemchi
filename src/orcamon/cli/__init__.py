@@ -377,6 +377,10 @@ def build_parser() -> argparse.ArgumentParser:
     _job(p)
     p.add_argument("--orca", metavar="PATH",
                    help="the ORCA binary (default: $ORCAMON_ORCA, else orca on PATH)")
+    p.add_argument("--xtb", metavar="PATH",
+                   help="the xtb binary (default: $ORCAMON_XTB, else xtb on PATH)")
+    p.add_argument("--crest", metavar="PATH",
+                   help="the CREST binary (default: $ORCAMON_CREST, else crest on PATH)")
     p.add_argument("--rerun", action="store_true",
                    help="run a job that has an output: the old one is kept as <stem>.out.N")
     p.add_argument("--local", action="store_true",
