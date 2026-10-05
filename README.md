@@ -186,21 +186,22 @@ a job restarted some other way, where liveness cannot see it, can read
   a nearer object casts a dark halo on what is behind it, wider the larger
   the depth gap, and `x` shows the QM region through the environment.
   `v` cycles the representation -- CPK, vdW and wireframe -- and `h` hides
-  hydrogens. Every job opens in CPK with fog on, and a multilayer job
-  (QM/MM, QM/XTB, ONIOM) also opens with see-through on; `v`, `f` and `x`
-  change that until the next job. The pane's border title names the
-  representation and what is on -- `geometry (CPK · fog · see-through)` --
-  not the graphics mode. `i` animates the job's imaginary normal modes,
-  most negative first, and `I` steps through its real modes, lowest
-  frequency first, in the text pane as well as the pixel ones. The text
-  pane draws bonds in braille and atoms as element symbols; it cannot shade
-  or occlude, so it offers CPK and wireframe only, works in any terminal,
-  and costs a few KB a frame.
+  hydrogens. Every job opens in CPK with fog on and the atom labels off, and
+  a multilayer job (QM/MM, QM/XTB, ONIOM) also opens with see-through on;
+  `v`, `f`, `x` and `l` change that until the next job. The pane's border
+  title names the representation and what is on -- `geometry (CPK · fog ·
+  see-through)` -- not the graphics mode. `i` animates the job's imaginary
+  normal modes, most negative first, and `I` steps through its real modes,
+  lowest frequency first, in the text pane as well as the pixel ones. The
+  text pane draws bonds in braille and atoms as element symbols; it cannot
+  shade or occlude, so it offers CPK and wireframe only, works in any
+  terminal, and costs a few KB a frame.
 - **Theme**: `T` opens a theme picker of the 19 themes the chart and the pixel
   pane can draw with: the two ANSI ones are left out, because they draw with
   the terminal's own colours. Moving the highlight previews a theme, Enter
   keeps the previewed one and Escape puts back the one the picker opened on.
-  The choice is kept in `~/.config/orcamon/settings.json`
+  Until a theme is chosen the TUI opens on `tokyo-night`. The choice is kept in
+  `~/.config/orcamon/settings.json`
   (`$XDG_CONFIG_HOME/orcamon/settings.json` when the variable is set) and
   applied at the next start; an unknown saved name is ignored. Statuses, the
   summary, the chart's selected point, the pixel panes' background and the
@@ -224,8 +225,8 @@ a job restarted some other way, where liveness cannot see it, can read
   that close it. In the chart, left/right scrub through geometries, `end`
   follows the newest, and `a` shows all cycles of a scan. In the geometry
   pane, arrows rotate and tilt, Shift+arrows pan, `+`/`-`/`=` zoom unless a
-  preview is live (then they step it), `l` hides the atom labels
-  (the index numbers in pixel mode; in text mode atoms become dots), `v`
+  preview is live (then they step it), `l` toggles the atom labels, off by
+  default (the index numbers in pixel mode, element symbols in text mode), `v`
   cycles the representation, `f` toggles fog, `x` shows the QM region through
   the environment (pixel panes), `i` animates the job's imaginary normal
   modes, `I` steps through its real modes, lowest frequency first, `s` picks
