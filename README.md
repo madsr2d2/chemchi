@@ -556,11 +556,12 @@ belong to.
 Before using a group as a QM or xtb layer, read its cut bonds: `select`
 reports every bond the group boundary crosses with its distance and its
 reasons, `hydrogen` (an end is H), `metal` (an end is a metal), `not C-C`,
-`ring`, or `short C-C` (under 1.45 Å: a double or aromatic bond). A clean cut
-is a single C-C bond outside a ring, at least 1.45 Å long, where link atoms
-work; `--clean-cuts` grows the group until every cut is clean. The `electrons`
-row is the neutral count plus one hydrogen cap per cut bond, with whether it
-is even or odd at charge 0; the charge is the person's to supply.
+`ring` (the bond lies on a ring of at most 8 atoms; a macrocycle's backbone is
+not one), or `short C-C` (under 1.45 Å: a double or aromatic bond). A clean
+cut is a single C-C bond outside a small ring, at least 1.45 Å long, where
+link atoms work; `--clean-cuts` grows the group until every cut is clean. The
+`electrons` row is the neutral count plus one hydrogen cap per cut bond, with
+whether it is even or odd at charge 0; the charge is the person's to supply.
 
 **Moving a group.** `orcamon edit JOB --move-group SPEC --away-from SPEC --by D`
 moves the group as one rigid body along the direction from the centre
@@ -1049,7 +1050,8 @@ options:
   --within R            add every atom within R Å of a selected one
   --within-molecules R  add every molecule with an atom within R Å of a selected one
   --hydrogens           add the hydrogens bonded to selected atoms
-  --clean-cuts          grow until every cut bond is a single C-C bond outside a ring
+  --clean-cuts          grow until every cut bond is a single C-C bond outside a ring of
+                        up to 8 atoms
   --invert              select every other atom
   --cut I J             never cross the bond I-J (repeatable)
   --cycle C             optimization cycle (within --step for a scan)
