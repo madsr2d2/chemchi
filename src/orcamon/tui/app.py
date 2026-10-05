@@ -1176,7 +1176,12 @@ class RotatableGeometryImage(Widget):
 
     def _nudge(self, sign: float) -> None:
         if self.draft is not None and self.draft.group is not None:
-            self.preview_move(self.draft.target + sign * GROUP_MOVE_STEP)
+            target = self.draft.target + sign * GROUP_MOVE_STEP
+            if abs(target) < 1e-9:
+                # D4: a 0 Å move is refused, so a step heading through zero
+                # goes one more step and lands on the other side.
+                target += sign * GROUP_MOVE_STEP
+            self.preview_move(target)
             return
         context = self._edit_context()
         if context is None:
@@ -1287,7 +1292,7 @@ class RotatableGeometryImage(Widget):
             return
         draft = self.draft
         if draft is None:
-            self.notify("nothing to write: e or +/- makes a draft first")
+            self.notify("nothing to write: e, +/- or t makes a draft first")
             return
         start = str(default_draft_dir(draft.job.state.path, self.app.root))
         self.app.push_screen(
@@ -1355,7 +1360,7 @@ class RotatableGeometryImage(Widget):
         for warning in written.warnings:
             self.notify(warning, severity="warning")
         self.draft = None
-        self.app.show_draft(written.input, draft.picked)
+        self.app.show_draft(written.input, draft.picked, group=draft.group)
 
     def drop_stale_draft(self, job: Job | None, point) -> bool:
         """Drop the preview when the pane no longer shows the geometry it was
@@ -2366,18 +2371,23 @@ class MonitorApp(App):
                     "on the machine that holds the jobs")
         return None
 
-    def show_draft(self, inp_path, atoms) -> None:
+    def show_draft(self, inp_path, atoms, group=None) -> None:
         """Show a draft this TUI itself wrote, through the focus path and with
-        the same atoms picked (D10). An agent's waiting request is answered
-        first, and the draft stays written: a person's `w` must never consume
-        the answer an agent's `orcamon focus` waits for."""
+        the same atoms picked (D10); a move draft also carries the group that
+        moved, so it is highlighted like the preview was (D5). An agent's
+        waiting request is answered first, and the draft stays written: a
+        person's `w` must never consume the answer an agent's `orcamon focus`
+        waits for."""
         if self._pending_focus is not None:
             self.notify("draft written but not shown: an agent's focus request is waiting")
             return
-        self._pending_focus = {
+        request = {
             "id": None, "file": str(inp_path), "atoms": list(atoms),
             "_since": time.monotonic(), "_own": True,
         }
+        if group is not None:
+            request["group"] = sorted(group)
+        self._pending_focus = request
         self._check_focus()
 
     def _select_label(self, label: str) -> None:
