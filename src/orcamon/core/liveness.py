@@ -447,7 +447,7 @@ def lookup(snapshot: dict[Path, Liveness], probe: LivenessProbe, job_dir: Path,
     return entry
 
 
-def recorded_alive(job_dir: Path, stem: str) -> bool | None:
+def recorded_alive(job_dir: Path, stem: str, program: str = "orca") -> bool | None:
     """What the pidfile `run` wrote says about the job, or None when it cannot
     speak (D8): no file, a file from another machine (its `/proc` is not
     ours), or a file that does not parse. A pid that is gone, or alive with a
@@ -455,7 +455,7 @@ def recorded_alive(job_dir: Path, stem: str) -> bool | None:
     dead."""
     import socket
     from . import runner  # runner imports this module: a module-level import would cycle
-    rec = runner.read_pidfile(job_dir, stem)
+    rec = runner.read_pidfile(job_dir, stem, program)
     if rec is None:
         return None
     pid, host, ticks = rec

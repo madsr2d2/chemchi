@@ -1,4 +1,5 @@
-"""Start and stop ORCA: find the binary, tell a login node, end a tree.
+"""Start and stop ORCA, xtb and CREST: find the binary, tell a login node,
+end a tree.
 
 The two places a mistake costs the most are starting a job and stopping one,
 so both live here, each with one way to do it (D4-D7); a wrong binary or a
@@ -9,25 +10,33 @@ job's directory, with stdout and stderr into a NEW `<stem>.out` (mode "x", so
 an output that already exists is never overwritten), stdin from /dev/null and
 `start_new_session=True` so the agent's shell exiting or timing out does not
 take the job down. It watches for `settle` seconds: an ORCA that exits in that
-time is reported with its status and the output's last lines.
+time is reported with its status and the output's last lines. `start_program`
+starts an xtb or CREST job the same way, from the job file's own command,
+without a shell, with the threads the command names in `OMP_NUM_THREADS`,
+`OMP_STACKSIZE=4G` when the parent sets none, and the child's stack soft limit
+raised to its hard limit, which xtb asks for on large molecules.
 
 D5 -- which binary. `--orca PATH`, else `$ORCAMON_ORCA`, else `orca` on PATH,
 resolved with `os.path.realpath`. It must be an executable file whose
 directory holds at least `MIN_ORCA_MODULES` entries named `orca_*` -- the real
 ORCA's own modules, which no other program called `orca` (the GNOME screen
-reader is one) has.
+reader is one) has. xtb and CREST take `--xtb`/`--crest`, else `$ORCAMON_XTB`
+/ `$ORCAMON_CREST`, else `xtb`/`crest` on PATH, and must say their own name in
+`--version`: they ship no module directory to recognize them by.
 
 D6 -- where. A SLURM login node is a machine where `squeue` and `sinfo` are
 on PATH and `sinfo -h -N -o %N` lists nodes that do not include this machine's
-hostname or its short name. ORCA started there would run on the login node,
+hostname or its short name. A job started there would run on the login node,
 so `run` refuses unless `--local`; where `sinfo` cannot answer, nothing is
 refused.
 
 D7 -- stop. `stop_tree` signals only the job's own processes: every process
 named `orca` (its `/proc/<pid>/comm`) whose working directory is the job's and
-whose command line names `<stem>.inp`, plus all their descendants. SIGTERM to
-all of them, then SIGKILL to any still alive after `grace` seconds. A zombie
-counts as gone, and `os.waitpid` reaps one where it is ours to reap.
+whose command line names `<stem>.inp`, plus all their descendants. An xtb or
+CREST process has no driver, so its own name and the coordinate file its
+command line holds decide (`program_pids`). SIGTERM to all of them, then
+SIGKILL to any still alive after `grace` seconds. A zombie counts as gone, and
+`os.waitpid` reaps one where it is ours to reap.
 
 Linux `/proc`, standard library only: this is what an agents-only server has.
 """
@@ -38,6 +47,7 @@ import shutil
 import signal
 import socket
 import subprocess
+import tempfile
 import time
 from pathlib import Path
 
@@ -56,6 +66,18 @@ SINFO_TIMEOUT_S = 10.0
 # last word on liveness when the probe cannot tell (D8), and it is ignored on
 # a machine that did not start the process.
 PIDFILE_SUFFIX = ".orca.pid"
+
+# What each program's `--version` must say for the binary to be itself (D4):
+# xtb and CREST have no `orca_*` neighbours to recognize them by, and a
+# wrong program started on a job wastes the person's time.
+VERSION_MARKERS = {"xtb": "xtb version",
+                   "crest": "Conformer-Rotamer Ensemble Sampling Tool"}
+
+# A `--version` that hangs must not hang `run` with it.
+VERSION_TIMEOUT_S = 10.0
+
+# The tokens that name an xtb or CREST run's thread count (D5).
+THREAD_FLAGS = {"xtb": ("-P", "--parallel"), "crest": ("-T",)}
 
 
 class RunError(Exception):
@@ -79,6 +101,50 @@ def find_orca(explicit: str | None = None) -> Path:
         raise RunError(f"{path} is not ORCA: no orca_* programs beside it "
                        "(pass --orca PATH or set ORCAMON_ORCA)")
     return path
+
+
+def find_program(program: str, explicit: str | None = None) -> Path:
+    """D4: the xtb or CREST binary: `explicit`, else `$ORCAMON_XTB` /
+    `$ORCAMON_CREST`, else `xtb` / `crest` on PATH.
+
+    Unlike ORCA, neither program has module files to recognize it by, so the
+    program must say its own name in `--version`; anything else is refused
+    before a job is started on it. The check runs in a throwaway directory,
+    so a program that writes a file while asked its version cannot litter the
+    job's."""
+    candidate = (explicit or os.environ.get(f"ORCAMON_{program.upper()}")
+                 or shutil.which(program))
+    if not candidate:
+        raise RunError(f"{program} not found: pass --{program} PATH or set "
+                       f"ORCAMON_{program.upper()}")
+    path = Path(os.path.realpath(candidate))
+    if not path.is_file() or not os.access(path, os.X_OK):
+        raise RunError(f"{path} is not an executable file")
+    try:
+        with tempfile.TemporaryDirectory() as scratch:
+            done = subprocess.run([str(path), "--version"], cwd=scratch,
+                                  stdin=subprocess.DEVNULL,
+                                  capture_output=True, text=True,
+                                  timeout=VERSION_TIMEOUT_S)
+    except (OSError, subprocess.TimeoutExpired):
+        done = None  # could not start, or answered too slowly to be trusted
+    if done is None or VERSION_MARKERS[program] not in done.stdout + done.stderr:
+        raise RunError(f"{path} is not {program}: its --version does not say so "
+                       f"(pass --{program} PATH or set ORCAMON_{program.upper()})")
+    return path
+
+
+def command_threads(program: str, tokens: list[str]) -> int | None:
+    """D5: the thread count an xtb or CREST command line names, or None when
+    it names none. Only the flag-then-value form counts; a value that is not
+    an integer is not a thread count this runner can use."""
+    for at, token in enumerate(tokens):
+        if token in THREAD_FLAGS[program] and at + 1 < len(tokens):
+            try:
+                return int(tokens[at + 1])
+            except ValueError:
+                return None
+    return None
 
 
 def slurm_login_node() -> str | None:
@@ -149,22 +215,31 @@ def start_ticks(pid: int) -> int | None:
         return None
 
 
-def write_pidfile(job_dir: Path, stem: str, pid: int) -> Path:
-    """Record the process `run` started at `<stem>.orca.pid`, so a refresh
+def pidfile_path(job_dir: Path, stem: str, program: str = "orca") -> Path:
+    """D6: where `run` records the process it started. ORCA keeps
+    `<stem>.orca.pid` (D8); xtb and CREST get `<stem>.<program>.pid`, so one
+    directory can hold a job of each without them overwriting each other."""
+    suffix = PIDFILE_SUFFIX if program == "orca" else f".{program}.pid"
+    return Path(job_dir) / f"{stem}{suffix}"
+
+
+def write_pidfile(job_dir: Path, stem: str, pid: int, program: str = "orca") -> Path:
+    """Record the process `run` started at the job's pid file, so a refresh
     whose probe cannot tell can still say whether the job is dead (D8).
     Ticks 0 means this machine cannot read them: the file then only says the
     pid was seen, and the pid-reuse check is skipped."""
-    path = Path(job_dir) / f"{stem}{PIDFILE_SUFFIX}"
+    path = pidfile_path(job_dir, stem, program)
     path.write_text(f"{pid} {socket.gethostname()} {start_ticks(pid) or 0}\n")
     return path
 
 
-def read_pidfile(job_dir: Path, stem: str) -> tuple[int, str, int] | None:
-    """`(pid, host, ticks)` from `<stem>.orca.pid`, or None when the file is
+def read_pidfile(job_dir: Path, stem: str,
+                 program: str = "orca") -> tuple[int, str, int] | None:
+    """`(pid, host, ticks)` from the job's pid file, or None when the file is
     absent, unreadable or malformed. A half-written file is read as absent,
     never as a dead process."""
     try:
-        text = (Path(job_dir) / f"{stem}{PIDFILE_SUFFIX}").read_text()
+        text = pidfile_path(job_dir, stem, program).read_text()
     except OSError:
         return None
     parts = text.split()
@@ -205,6 +280,42 @@ def driver_pids(job_dir: Path, stem: str) -> list[int]:
         except OSError:
             continue  # gone or not ours since the scan began
         if liveness.input_stem(args) == stem and alive(pid):
+            found.append(pid)
+    return sorted(found)
+
+
+def program_pids(job_dir: Path, program: str, coordinate: str) -> list[int]:
+    """D6: the pids of the `program` processes running `coordinate` in
+    `job_dir`.
+
+    xtb and CREST have no driver: the coordinate file on the process's own
+    command line decides, together with `/proc`'s name for it and its working
+    directory. Any argument is looked at, as `driver_pids` looks at any
+    argument for the input stem: a shebang script's interpreter inserts its
+    own path before the command's arguments. Another user's process files are
+    unreadable and skipped, as in `driver_pids`."""
+    wanted = Path(job_dir).resolve()
+    found = []
+    try:
+        entries = [entry for entry in os.scandir("/proc") if entry.name.isdigit()]
+    except OSError:
+        return []
+    for entry in entries:
+        pid = int(entry.name)
+        base = f"/proc/{pid}"
+        try:
+            with open(f"{base}/comm") as f:
+                name = f.read().strip()
+            if name != program:
+                continue
+            cwd = Path(os.readlink(f"{base}/cwd")).resolve()
+            if cwd != wanted:
+                continue
+            with open(f"{base}/cmdline", "rb") as f:
+                args = f.read().decode("utf-8", "replace").split("\0")
+        except OSError:
+            continue  # gone or not ours since the scan began
+        if coordinate in args[1:] and alive(pid):
             found.append(pid)
     return sorted(found)
 
@@ -258,6 +369,58 @@ def start_orca(orca: Path, job_dir: Path, stem: str,
             stderr=subprocess.STDOUT,
             start_new_session=True,
             close_fds=True,
+        )
+    deadline = time.monotonic() + settle
+    while proc.poll() is None and time.monotonic() < deadline:
+        time.sleep(0.05)
+    if proc.poll() is None:
+        return proc.pid, None, []
+    lines = out_path.read_text(errors="replace").splitlines()
+    return proc.pid, proc.returncode, lines[-10:]
+
+
+def _raise_stack_limit() -> None:
+    """D5: give the child the largest stack the machine allows. xtb asks for
+    RLIMIT_STACK's soft limit raised to its hard limit on large molecules; a
+    platform that refuses leaves the inherited limit alone, and the program
+    still runs."""
+    try:
+        import resource
+        _soft, hard = resource.getrlimit(resource.RLIMIT_STACK)
+        resource.setrlimit(resource.RLIMIT_STACK, (hard, hard))
+    except (ImportError, OSError, ValueError):
+        pass
+
+
+def start_program(binary: Path, job_dir: Path, stem: str, tokens: list[str],
+                  settle: float) -> tuple[int, int | None, list[str]]:
+    """D4-D5: start an xtb or CREST job, detached, and watch it for `settle`
+    seconds; returns `(pid, returncode, tail)` as `start_orca` does.
+
+    The command is the job file's tokens with its own first element -- the
+    program's name -- replaced by the resolved binary, run without a shell.
+    The environment is the parent's, plus the threads the command names and
+    `OMP_STACKSIZE=4G` when the parent sets none; the child's stack limit is
+    raised in `preexec_fn`. Mode `"x"` output, as for ORCA: never overwrite."""
+    job_dir = Path(job_dir)
+    out_path = job_dir / f"{stem}.out"
+    env = os.environ.copy()
+    threads = command_threads(tokens[0], tokens)
+    if threads is not None:
+        env["OMP_NUM_THREADS"] = str(threads)
+    if "OMP_STACKSIZE" not in env:
+        env["OMP_STACKSIZE"] = "4G"
+    with open(out_path, "x") as out:
+        proc = subprocess.Popen(
+            [str(binary), *tokens[1:]],
+            cwd=job_dir,
+            stdin=subprocess.DEVNULL,
+            stdout=out,
+            stderr=subprocess.STDOUT,
+            start_new_session=True,
+            close_fds=True,
+            env=env,
+            preexec_fn=_raise_stack_limit,
         )
     deadline = time.monotonic() + settle
     while proc.poll() is None and time.monotonic() < deadline:
