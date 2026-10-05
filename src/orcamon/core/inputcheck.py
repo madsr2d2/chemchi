@@ -7,9 +7,11 @@ processes or memory than this machine has, or an output a re-run would
 overwrite. Everything here is read-only.
 
 The electron count checked is the WHOLE system's (D6): on a multilayer job
-the QM region's count depends on the link atoms ORCA inserts, which cannot
-be reproduced from the input, so `Charge_Total`/`Mult_Total` are what is
-compared. A multilayer job that sets neither is a warning, not an error.
+the QM region's count depends on the link atoms ORCA inserts, so
+`Charge_Total`/`Mult_Total` are what is compared. A multilayer job that sets
+neither is a warning, not an error. The QM region's own `qm_parity` warning
+is separate and reads one link hydrogen per bond crossing the boundary: that
+count is orcamon's reading of the input geometry, not ORCA's.
 """
 from __future__ import annotations
 
@@ -19,8 +21,9 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
+from . import selection
 from .edit import bonded_pairs
-from .geometry import ATOMIC_NUMBERS, read_xyz
+from .geometry import ATOMIC_NUMBERS, bonds, read_xyz
 from .orca_input import _COMMENT_RE, atom_references, initial_hessian, qm_atoms
 
 
@@ -158,6 +161,34 @@ def check_input(job) -> InputCheck:
                     "qm_boundary_h", f"QM atom {q} {atoms[q][0]} is {d:.2f} Å from "
                                      f"environment atom {e} {atoms[e][0]}: "
                                      "a bond to hydrogen crosses the QM boundary"))
+        # D7: a cut bond that is not a plain C-C one gets a link atom where
+        # it fits least. An out-of-range QM index is already an `index_range`
+        # error; `cuts` cannot walk past the geometry's end.
+        if all(0 <= i < len(atoms) for i in qm):
+            found = selection.cuts(atoms, selection.adjacency(len(atoms), bonds(atoms)), qm)
+            for c in found:
+                reason_text = ", ".join(selection.REASON_TEXT[r] for r in c.reasons
+                                        if r != "hydrogen")
+                if reason_text:
+                    warnings.append(Finding(
+                        "qm_boundary_cut",
+                        f"the QM boundary cuts {c.inside} {atoms[c.inside][0]}-"
+                        f"{c.outside} {atoms[c.outside][0]} ({c.distance:.2f} Å): "
+                        f"{reason_text}; a link atom fits a single C-C bond best"))
+            # D6: the QM region's electrons, one hydrogen cap per cut bond
+            # (orcamon's reading), against the `*` line's multiplicity.
+            if inp.charge is not None and inp.mult is not None:
+                z = selection.electrons(atoms, qm, 0)
+                if z is not None:
+                    caps = len(found)
+                    e = z + caps - inp.charge
+                    if (e - (inp.mult - 1)) % 2 != 0:
+                        warnings.append(Finding(
+                            "qm_parity",
+                            f"the QM region has {e} electrons ({z} from its {len(qm)} atoms, "
+                            f"{caps} from link atoms, charge {inp.charge}): multiplicity "
+                            f"{inp.mult} needs an "
+                            f"{'odd' if inp.mult % 2 == 0 else 'even'} number"))
 
     cpus = os.cpu_count()
     if inp.nprocs is not None and cpus is not None and inp.nprocs > cpus:
