@@ -9667,6 +9667,100 @@ def test_check_reads_an_xtb_or_crest_job():
               f"{code} {(out_text + err)!r}")
 
 
+def test_derive_writes_an_xtb_or_crest_job():
+    print("\nderive --xtb/--crest: a program job, with the source's charge, spin and hold")
+    import tempfile
+    from pathlib import Path
+
+    from orcamon.core.geometry import read_xyz
+    from test_monitor import DIOL_XYZ
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        (root / "diol.xyz").write_text(DIOL_XYZ)
+        argv = ["--root", str(root), "--liveness", "mtime", "--no-cache"]
+        _orcamon([*argv, "new", str(root / "diol.xyz"), "--charge", "0", "--mult", "1",
+                  "--draft", str(root / "diol"), "--no-focus"])
+
+        def contents(path):
+            path = Path(path)
+            return path.read_text() if path.is_file() else None
+
+        code, out, err = _orcamon([
+            *argv, "derive", "diol", "--xtb", "--opt --gfnff --alpb water -P 4",
+            "--draft", str(root / "x1"), "--no-focus"])
+        text = contents(root / "x1" / "job.xtb")
+        atoms = read_xyz(root / "x1" / "job.xyz")
+        lines = out.splitlines()
+        check("an --xtb derive writes the arguments with the source's charge and spin",
+              code == 0
+              and text == "# orcamon xtb job: diol · input geometry, job.xyz\n"
+                          "xtb job.xyz --opt --gfnff --alpb water -P 4 --chrg 0 --uhf 0\n"
+              and atoms is not None and len(atoms) == 26
+              and lines[:1] == [f"wrote xtb job {root}/x1: job.xtb, job.xyz (26 atoms)"]
+              and lines[-1:] == ["0 error(s), 0 warning(s) · 26 atoms, 80 electrons, "
+                                 "charge 0, multiplicity 1"],
+              f"{code} {(out + err)!r} {text!r} {atoms!r}")
+
+        code, out, err = _orcamon([
+            *argv, "derive", "diol", "--crest", "--gfnff --alpb water -T 8 -mquick",
+            "--hold", "0:15", "--draft", str(root / "c1"), "--no-focus"])
+        crest = contents(root / "c1" / "job.crest") or ""
+        command = next((line for line in crest.splitlines() if line.startswith("crest ")), None)
+        xcontrol = contents(root / "c1" / "job.xcontrol")
+        check("a --crest --hold derive writes the constraint file and passes it with -cinp",
+              code == 0
+              and command == "crest job.xyz --gfnff --alpb water -T 8 -mquick "
+                             "--chrg 0 --uhf 0 -cinp job.xcontrol"
+              and xcontrol == "$constrain\n   atoms: 1-16\n   force constant=0.5\n"
+                             "   reference=job.xyz\n$metadyn\n   atoms: 17-26\n$end\n"
+              and "holding atoms {0:15} (16 atoms) with force constant 0.5: job.xcontrol" in out,
+              f"{code} {(out + err)!r} {command!r} {xcontrol!r}")
+
+        code, out, err = _orcamon([
+            *argv, "derive", "diol", "--xtb", "--opt --chrg 1 --uhf 1",
+            "--draft", str(root / "x2"), "--no-focus"])
+        xtb = contents(root / "x2" / "job.xtb") or ""
+        command = next((line for line in xtb.splitlines() if line.startswith("xtb ")), None)
+        check("charge and spin the arguments name themselves are not added again",
+              code == 0 and command == "xtb job.xyz --opt --chrg 1 --uhf 1",
+              f"{code} {(out + err)!r} {command!r}")
+
+        refusals = [
+            (["--xtb", "--namespace n --opt"], "leave out --namespace"),
+            (["--xtb", "--opt --input c.x", "--hold", "0:3"], "leave out --input"),
+            (["--crest", "--gfnff", "--hold", "0:25"], "--hold covers every atom"),
+            (["--xtb", "job.xyz --opt"], "the arguments start with a flag"),
+            (["--xtb", "--opt", "--keywords", "! XTB"], "are for ORCA inputs"),
+        ]
+        messages = []
+        for i, (flags, message) in enumerate(refusals):
+            target = root / f"r{i}"
+            code, out, err = _orcamon([*argv, "derive", "diol", *flags,
+                                       "--draft", str(target), "--no-focus"])
+            messages.append((code, target.exists(), message in err, err.strip()))
+        check("every bad --xtb/--crest derive exits 2 with its message and creates nothing",
+              all(code == 2 and not exists and said for code, exists, said, _ in messages),
+              f"{messages}")
+
+        code, doc, err = _json([*argv, "ls"])
+        by_label = {j["label"]: j for j in doc["jobs"]} if doc else {}
+        check("ls lists the derived xtb job with its program and not-run status",
+              code == 0 and by_label.get("x1", {}).get("program") == "xtb"
+              and by_label.get("x1", {}).get("status") == "not run",
+              f"{code} {doc} {err}")
+
+        code, doc, err = _json([*argv, "derive", "diol", "--xtb", "--opt --gfnff",
+                                "--draft", str(root / "x3"), "--no-focus"])
+        draft = doc["draft"] if doc else {}
+        check("--json reports the directory, program, command, hold and check",
+              code == 0 and set(draft) == {"directory", "program", "command", "hold",
+                                           "check", "focus_queued"}
+              and draft["command"][:2] == ["xtb", "job.xyz"]
+              and draft["hold"] is None,
+              f"{code} {doc} {err}")
+
+
 if __name__ == "__main__":
     test_the_core_needs_only_the_standard_library()
     test_a_job_argument_names_one_job()
@@ -9811,6 +9905,7 @@ if __name__ == "__main__":
     test_new_and_build_refuse_a_remote_root()
     test_a_job_file_is_a_job()
     test_check_reads_an_xtb_or_crest_job()
+    test_derive_writes_an_xtb_or_crest_job()
     print(f"\n{len(FAILURES)} failure(s)"
           + (": " + ", ".join(FAILURES) if FAILURES else ""))
     raise SystemExit(1 if FAILURES else 0)

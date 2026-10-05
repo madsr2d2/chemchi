@@ -5,14 +5,21 @@ CREST have no input format of their own: the person's command IS the job, so
 orcamon writes it into `<stem>.xtb`/`<stem>.crest` -- comment lines and
 exactly one command line -- and reads that back as the run's identity,
 whether or not it has run (D1, D7). `check` reads the same file before the
-program starts, the way `inputcheck` reads an ORCA input."""
+program starts, the way `inputcheck` reads an ORCA input, and `derive
+--xtb/--crest` writes it through `write_command_job` (D2): the source's
+geometry, a command line holding the person's arguments, the charge and spin
+filled from the source, and, with `--hold`, a `$constrain` file (D3)."""
 from __future__ import annotations
 
 import shlex
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from .geometry import ATOMIC_NUMBERS, read_xyz
 from .inputcheck import Finding, InputCheck
+
+if TYPE_CHECKING:
+    from .draft import Draft
 
 # Each program's job-file suffix, and the program the file commands (D1).
 JOB_FILE_SUFFIXES = {".xtb": "xtb", ".crest": "crest"}
@@ -20,6 +27,13 @@ JOB_FILE_SUFFIXES = {".xtb": "xtb", ".crest": "crest"}
 # The flags that name a constraint file, per program: what `--hold` writes
 # for `derive` later (D3), and so what `check` must find before the run.
 CONSTRAINT_FLAGS = {"xtb": ("--input", "-I"), "crest": ("-cinp", "--cinp")}
+# The flag `--hold` passes the written `job.xcontrol` under, per program (D3).
+HOLD_FLAGS = {"xtb": "--input", "crest": "-cinp"}
+
+# The flags that name the charge and the spin, per program (D2):
+# `write_command_job` fills in whichever the person's arguments do not name.
+CHARGE_FLAGS = {"xtb": ("--chrg", "-c"), "crest": ("--chrg", "-chrg")}
+SPIN_FLAGS = {"xtb": ("--uhf", "-u"), "crest": ("--uhf", "-uhf")}
 
 # A job file is one command line; anything larger is not one, and is not read
 # at all. The same bound log probing uses.
@@ -55,6 +69,94 @@ def read_job_file(path: Path, program: str) -> list[str] | None:
     if len(tokens) < 2 or tokens[0] != program or tokens[1].startswith("-"):
         return None
     return tokens
+
+
+def names_charge(program: str, args) -> bool:
+    """Whether `args` name the charge themselves, so `write_command_job`
+    leaves their value alone (D2)."""
+    return any(flag in args for flag in CHARGE_FLAGS[program])
+
+
+def names_spin(program: str, args) -> bool:
+    """Whether `args` name the spin themselves, so `write_command_job`
+    leaves their value alone (D2)."""
+    return any(flag in args for flag in SPIN_FLAGS[program])
+
+
+def xtb_ranges(atoms) -> str:
+    """`atoms` as the 1-based comma-joined ranges xtb's `$constrain` takes
+    (D3, § Conventions): a run of two or more as `a-b`, a lone atom as
+    itself, ascending (`1-16,20`)."""
+    numbers = sorted(set(atoms))
+    parts = []
+    i = 0
+    while i < len(numbers):
+        j = i
+        while j + 1 < len(numbers) and numbers[j + 1] == numbers[j] + 1:
+            j += 1
+        parts.append(f"{numbers[i]}-{numbers[j]}" if j > i else str(numbers[i]))
+        i = j + 1
+    return ",".join(parts)
+
+
+def write_command_job(atoms, directory, program: str, args: list[str], note: str,
+                      charge: int | None, mult: int | None, hold=None,
+                      force: float = 0.5) -> Draft:
+    """Write a NEW xtb or CREST job from `atoms` (D2, D3).
+
+    The person's `args` are copied as given, after the coordinate file
+    orcamon puts first (xtb and CREST take it before their options): their
+    first token must be a flag. `charge` and `mult` fill `--chrg` and
+    `--uhf` from the source unless `args` already name them; the person's
+    own values are never overwritten by a guess. `hold` (ORCA's 0-based
+    atoms, parsed by the caller) writes `job.xcontrol` -- a `$constrain`
+    block holding the group's shape with `force`, plus CREST's `$metadyn`
+    over every other atom -- and passes it under the program's
+    `--input`/`-cinp`. `args` must not name `--namespace` (orcamon names the
+    run's files) nor, with `hold`, a constraint file of their own. Every
+    refusal comes before anything is created, as in `write_draft`."""
+    from .draft import Draft, DraftError, xyz_text
+
+    directory = Path(directory)
+    if directory.exists():
+        raise DraftError(f"{directory} exists: a draft never goes into an existing directory")
+    if not directory.parent.is_dir():
+        raise DraftError(f"{directory.parent} does not exist: a draft directory is made in an existing one")
+    if not args or not args[0].startswith("-"):
+        raise DraftError("the arguments start with a flag: orcamon puts the coordinate file first")
+    if "--namespace" in args:
+        raise DraftError("orcamon names the run's files: leave out --namespace")
+    if hold is not None:
+        for flag in CONSTRAINT_FLAGS[program]:
+            if flag in args:
+                raise DraftError(f"--hold writes the constraint file: leave out {flag}")
+        if program == "crest" and len(hold) == len(atoms):
+            raise DraftError("--hold covers every atom: nothing is left for CREST to search")
+
+    added: list[str] = []
+    if charge is not None and not names_charge(program, args):
+        added += ["--chrg", str(charge)]
+    if mult is not None and not names_spin(program, args):
+        added += ["--uhf", str(mult - 1)]
+    if hold is not None:
+        added += [HOLD_FLAGS[program], "job.xcontrol"]
+
+    command = [program, "job.xyz", *args, *added]
+    directory.mkdir()
+    geometry = directory / "job.xyz"
+    geometry.write_text(xyz_text(atoms, note))
+    job_path = directory / f"job.{program}"
+    job_path.write_text(f"# orcamon {program} job: {note}\n" + shlex.join(command) + "\n")
+    if hold is not None:
+        held = xtb_ranges(i + 1 for i in hold)
+        free = xtb_ranges(i + 1 for i in range(len(atoms)) if i not in hold)
+        lines = ["$constrain", f"   atoms: {held}",
+                 f"   force constant={force:g}", "   reference=job.xyz"]
+        if program == "crest":
+            lines += ["$metadyn", f"   atoms: {free}"]
+        lines.append("$end")
+        (directory / "job.xcontrol").write_text("\n".join(lines) + "\n")
+    return Draft(directory, job_path, geometry, [])
 
 
 def check_command_job(job) -> InputCheck:

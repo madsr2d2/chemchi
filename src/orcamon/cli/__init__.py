@@ -51,6 +51,32 @@ _Formatter = argparse.RawDescriptionHelpFormatter
 # that value is not mistaken for the first positional word.
 _VALUED_OPTIONS = {"--root", "--liveness", "--quiet-after"}
 
+# `--xtb ARGS` and `--crest ARGS` take the program's whole argument list as
+# one shell word. That word may itself start with a dash (`"--opt"`,
+# `"--gfnff"`) and hold no space, which argparse would read as the next
+# option and then refuse the pair for missing its value; joining the two with
+# `=` hands it over as the value the person wrote.
+_PROGRAM_ARGS = ("--xtb", "--crest")
+
+
+def _join_program_args(argv: list[str]) -> list[str]:
+    """`--xtb ARGS` and `--crest ARGS` as `--xtb=ARGS` pairs, so an ARGS that
+    starts with a dash is still the option's value. Everything from `--` on
+    is left alone."""
+    joined: list[str] = []
+    i = 0
+    while i < len(argv):
+        if argv[i] == "--":
+            joined += argv[i:]
+            break
+        if argv[i] in _PROGRAM_ARGS and i + 1 < len(argv):
+            joined.append(f"{argv[i]}={argv[i + 1]}")
+            i += 2
+        else:
+            joined.append(argv[i])
+            i += 1
+    return joined
+
 
 class _Step(argparse.Action):
     """One selection step: record `(dest, value)` in the order the command
@@ -259,6 +285,18 @@ def build_parser() -> argparse.ArgumentParser:
                           "new directory; needs --yes")
     p.add_argument("--yes", action="store_true",
                    help="with --replace: confirm the overwrite")
+    program = p.add_mutually_exclusive_group()
+    program.add_argument("--xtb", metavar="ARGS",
+                         help="write an xtb job instead of an ORCA one: the program's arguments, "
+                              "without the coordinate file")
+    program.add_argument("--crest", metavar="ARGS",
+                         help="write a CREST job instead of an ORCA one: the program's arguments, "
+                              "without the coordinate file")
+    p.add_argument("--hold", metavar="SPEC",
+                   help="with --xtb/--crest: hold these atoms' shape with a $constrain block "
+                        "(ORCA 0-based ranges)")
+    p.add_argument("--hold-force", type=float, metavar="K",
+                   help="the $constrain force constant, Eh/bohr² (default: 0.5)")
     p.add_argument("--keywords", metavar="LINE",
                    help="replace the source's ! lines with this one (e.g. \"! B97-3c Freq\"); "
                         "omit to keep the source's")
@@ -485,7 +523,7 @@ def _first_positional(argv: list[str]) -> int | None:
 
 
 def main(argv: list[str] | None = None) -> int:
-    argv = list(sys.argv[1:] if argv is None else argv)
+    argv = _join_program_args(list(sys.argv[1:] if argv is None else argv))
     parser = build_parser()
     known = set(subcommands(parser))
     # `orcamon [ROOT]` is the TUI: a first positional word that is not a
