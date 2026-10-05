@@ -33,7 +33,7 @@ def _normalize(v):
     return tuple(c / n for c in v) if n else v
 
 
-BACKGROUND = (30, 30, 30)             # "#1e1e1e", as today
+BACKGROUND = (30, 30, 30)             # "#1e1e1e", the default View.background
 LIGHT = _normalize((-0.4, 0.55, 0.73))  # camera space: upper left, in front
 AMBIENT, DIFFUSE, SPECULAR, SHININESS = 0.28, 0.72, 0.45, 40.0
 BALL_SCALE = 0.28                     # ball radius = BALL_SCALE * vdW radius
@@ -54,15 +54,16 @@ DISTANCE_RGB = (255, 224, 102)
 # hydrogens included, whatever `l`, the layers or the occluders say.
 SELECTION_RGB = (0, 229, 255)
 # D13: every pixel a group atom owns -- its sphere and its bond halves -- is
-# tinted this far toward amber, through the frame's owner map, so picking
-# still sees exactly what was drawn.
-GROUP_RGB = (255, 196, 0)
+# tinted this far toward magenta (D9), through the frame's owner map, so
+# picking still sees exactly what was drawn. Magenta, not the old amber, so
+# the group no longer reads as the yellow of "stalled" or a flagged finish.
+GROUP_RGB = (230, 60, 230)
 GROUP_TINT = 0.55
 SELECTION_RING_SCALE = 1.4            # the ring, as a multiple of the ball radius
 SELECTION_RING_MIN_PX = 8
 SELECTION_RING_WIDTH = 3
-FOG = 0.6                             # how far the farthest pixel fades to BACKGROUND
-HOST_FOG = 0.85                       # how far the farthest host pixel fades to BACKGROUND
+FOG = 0.6                             # how far the farthest pixel fades to the view's background
+HOST_FOG = 0.85                       # how far the farthest host pixel fades to the view's background
 HOST_FOG_POWER = 2.0                  # the host fade grows as t**2, so the near host stays bright
 OUTLINE_JUMP = 0.35                   # angstrom a nearer neighbour must be to ring
 OUTLINE_DARKEN = 0.25                 # silhouette pixels are multiplied by this
@@ -460,8 +461,9 @@ def _fog_depths(atoms: list, view: View) -> tuple[float, float]:
     return mid + extent, mid - extent
 
 
-def _apply_fog(layer: _Layer, near: float, far: float, amount: float, power: float) -> None:
-    """Fade a layer's foreground toward BACKGROUND between `near` and `far`:
+def _apply_fog(layer: _Layer, near: float, far: float, amount: float, power: float,
+               background: tuple) -> None:
+    """Fade a layer's foreground toward `background` between `near` and `far`:
     `near` untouched, `far` at `amount`, the fade growing as `t ** power`.
 
     The layers are fogged separately, not the composited frame, because the
@@ -480,7 +482,7 @@ def _apply_fog(layer: _Layer, near: float, far: float, amount: float, power: flo
     t = np.clip((near - layer.zbuf[foreground]) / span, 0.0, 1.0) ** power
     mix = (amount * t)[:, None]
     layer.color[foreground] = (layer.color[foreground] * (1.0 - mix)
-                               + np.asarray(BACKGROUND, dtype=float) * mix)
+                               + np.asarray(background, dtype=float) * mix)
 
 
 def _apply_halos(zbuf, foreground, color):
@@ -551,8 +553,8 @@ def render(atoms: list, view: View | None = None, *,
                        is_qm, visible, env, qm)
         if view.fog:
             near, far = _fog_depths(atoms, view)
-            _apply_fog(qm, near, far, FOG, 1.0)
-            _apply_fog(env, near, far, HOST_FOG, HOST_FOG_POWER)
+            _apply_fog(qm, near, far, FOG, 1.0, view.background)
+            _apply_fog(env, near, far, HOST_FOG, HOST_FOG_POWER, view.background)
 
     frame, env_wins = _composite(env, qm)
     if view.see_through:
@@ -568,7 +570,7 @@ def render(atoms: list, view: View | None = None, *,
         # really is behind, so a covered guest atom keeps its label.
         qm_behind = qm.zbuf != -np.inf
         behind = np.where(qm_behind[..., None], qm.color,
-                          np.asarray(BACKGROUND, dtype=float))
+                          np.asarray(view.background, dtype=float))
         frame.color[env_wins] = (SEE_THROUGH_ALPHA * env.color[env_wins]
                                  + (1.0 - SEE_THROUGH_ALPHA) * behind[env_wins])
         frame.owner[env_wins & qm_behind] = qm.owner[env_wins & qm_behind]
@@ -585,7 +587,7 @@ def render(atoms: list, view: View | None = None, *,
     if owner_out is not None:
         owner_out.append(frame.owner.copy())
     foreground = frame.zbuf != -np.inf
-    frame.color[~foreground] = np.asarray(BACKGROUND, dtype=float)
+    frame.color[~foreground] = np.asarray(view.background, dtype=float)
     if foreground.any():
         _apply_halos(frame.zbuf, foreground, frame.color)
     image = Image.fromarray(np.clip(frame.color, 0, 255).astype(np.uint8), "RGB")
