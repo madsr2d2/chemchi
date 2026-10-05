@@ -9440,6 +9440,80 @@ def test_connectivity_names_a_ring_that_left_its_chair():
               f"{code} {doc} {err!r}")
 
 
+def test_an_xtb_optimisation_keeps_its_frames_as_it_grows():
+    print("\na growing xtb optimisation keeps each cycle's own frame (D1)")
+    import tempfile
+    from pathlib import Path
+
+    from test_monitor import RING_BOAT, RING_CHAIR, XTB_OPT_LOG, _xtbopt_frame
+    from orcamon.core import cache
+    from orcamon.core.job import Job
+    from orcamon.core.liveness import Liveness
+
+    def same(got, want):
+        """`got`'s [element, x, y, z] rows against `want`'s atoms, within 1e-6."""
+        return (len(got) == len(want)
+                and all(row[0] == atom[0]
+                        and all(abs(a - b) <= 1e-6 for a, b in zip(row[1:], atom[1:]))
+                        for row, atom in zip(got, want)))
+
+    # Cycles 1-2 only, and the two frames the first refresh can see (D1).
+    cut = XTB_OPT_LOG.index("........................................................................\n"
+                             ".............................. CYCLE    3")
+    head, tail = XTB_OPT_LOG[:cut], XTB_OPT_LOG[cut:]
+    first_frames = _xtbopt_frame(RING_CHAIR, -5.07) + _xtbopt_frame(RING_CHAIR, -5.08)
+
+    with tempfile.TemporaryDirectory() as tmp:
+        d = Path(tmp)
+        (d / "xtb.out").write_text(head)
+        (d / "xtbopt.log").write_text(first_frames)
+        job = Job(d, "xtb", d, program="xtb", log="xtb.out")
+        job.refresh(Liveness(True, "process"))
+        first = [(p.cycle, len(p.atoms)) for p in job.state.points]
+
+        (d / "xtb.out").write_text(head + tail)
+        with (d / "xtbopt.log").open("a") as f:
+            f.write(_xtbopt_frame(RING_BOAT, -5.085))
+        job.refresh(Liveness(False, "process"))
+        by_cycle = {p.cycle: p.atoms for p in job.state.points}
+        check("cycle 3 takes frame 2 and cycle 1 keeps frame 0 as the log grows (D1)",
+              first == [(1, 6), (2, 6)]
+              and same(by_cycle.get(3, []), RING_BOAT)
+              and same(by_cycle.get(1, []), RING_CHAIR),
+              f"{first} {by_cycle}")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        ring = root / "ring"
+        ring.mkdir()
+        (ring / "xtb.out").write_text(head)
+        (ring / "xtbopt.log").write_text(first_frames)
+        argv = ["--root", str(root), "--liveness", "mtime"]
+
+        saved = os.environ.get("XDG_CACHE_HOME")
+        os.environ["XDG_CACHE_HOME"] = str(Path(tmp) / "cache")
+        try:
+            code, _out, err = _orcamon([*argv, "show", "ring"])
+            entry = cache.entry_path(ring / "xtb.out")
+            cached = code == 0 and err == "" and entry.exists()
+
+            (ring / "xtb.out").write_text(head + tail)
+            with (ring / "xtbopt.log").open("a") as f:
+                f.write(_xtbopt_frame(RING_BOAT, -5.085))
+
+            code, doc, err = _json([*argv, "connectivity", "ring"])
+            check("a cycle read after a cached parse is its own frame: the ring left its chair (D1)",
+                  cached and code == 0 and doc is not None
+                  and doc["rings"] == [{"atoms": [0, 1, 2, 3, 4, 5],
+                                        "before": "chair", "after": "not a chair"}],
+                  f"{cached} {code} {doc} {err!r}")
+        finally:
+            if saved is None:
+                os.environ.pop("XDG_CACHE_HOME", None)
+            else:
+                os.environ["XDG_CACHE_HOME"] = saved
+
+
 if __name__ == "__main__":
     test_the_core_needs_only_the_standard_library()
     test_a_job_argument_names_one_job()
@@ -9579,6 +9653,7 @@ if __name__ == "__main__":
     test_an_xtb_optimisation_has_geometries()
     test_connectivity_names_a_ring_that_left_its_chair()
     test_the_docs_describe_building()
+    test_an_xtb_optimisation_keeps_its_frames_as_it_grows()
     print(f"\n{len(FAILURES)} failure(s)"
           + (": " + ", ".join(FAILURES) if FAILURES else ""))
     raise SystemExit(1 if FAILURES else 0)

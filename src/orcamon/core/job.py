@@ -133,22 +133,20 @@ class Job:
         """Give an xtb optimisation's cycles the frames of its own
         `xtbopt.log` (D10).
 
-        Frame k is cycle k+1, measured on xtb 6.7.1: frame 0 is the input
+        Frame c - 1 is cycle c, by number, so a later refresh or a state
+        restored from the cache gives each cycle its own frame (D1), never
+        the next unclaimed one. Measured on xtb 6.7.1: frame 0 is the input
         geometry, carrying cycle 1's energy, and the file is named for the
         namespace the run used (`fast.xtbopt.log`), or `xtbopt.log` without
-        one. Each optimisation point takes the next frame while it has no
-        geometry of its own; the first frame is the run's start. No file, no
-        change."""
+        one. No file, no change."""
         namespace = self.state.namespace
         name = f"{namespace}.xtbopt.log" if namespace else "xtbopt.log"
         geo_frames = frames(self.state.path / name)
         if not geo_frames:
             return
-        k = 0
         for point in self.state.points:
-            if point.cycle >= 1 and k < len(geo_frames) and not point.atoms:
-                point.atoms = geo_frames[k][1]
-                k += 1
+            if point.cycle >= 1 and not point.atoms and point.cycle - 1 < len(geo_frames):
+                point.atoms = geo_frames[point.cycle - 1][1]
         if not self.state.start_atoms:
             self.state.start_atoms = geo_frames[0][1]
 
