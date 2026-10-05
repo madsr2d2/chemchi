@@ -4688,6 +4688,14 @@ def test_edit_moves_a_group():
                   f"{code} {(out_text + err)!r}")
 
             code, out_text, err = _orcamon([
+                *argv, "edit", "mv", "--move-group", "2:4", "--away-from", "0:1",
+                "--by", "1", "--until-clear", "2", "-o", str(root / "x.xyz")])
+            check("--by with --until-clear is refused: they exclude each other",
+                  code == 2 and "--by and --until-clear cannot be combined: give one" in err
+                  and not (root / "x.xyz").exists(),
+                  f"{code} {(out_text + err)!r}")
+
+            code, out_text, err = _orcamon([
                 *argv, "edit", "mv", "--move-group", "2:4", "--away-from", "0:1", "--by", "1",
                 "--move", "0", "-o", str(root / "x.xyz")])
             check("--move does not apply to --move-group",

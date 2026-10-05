@@ -1022,6 +1022,8 @@ def cmd_edit(args, job: Job) -> int:
     if args.move_group is not None:
         if args.away_from is None:
             raise UsageError("--move-group needs --away-from")
+        if args.by is not None and args.until_clear is not None:
+            raise UsageError("--by and --until-clear cannot be combined: give one")
         if (args.by is None) == (args.until_clear is None):
             raise UsageError("--move-group needs --by or --until-clear")
         if args.move is not None:
