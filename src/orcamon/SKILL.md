@@ -180,11 +180,16 @@ keeps the old run type and names a geometry nothing wrote, and a hand-written
 header is where a wrong charge, multiplicity or method comes from. A check
 error exits 1 and keeps the files.
 
-Put atoms in the QM region with `--add-qm SPEC` or move them to the xtb
-layer of a QM/XTB job with `--remove-qm SPEC` (`--qm-atoms SPEC` sets the
-whole list): the input's existing `QMAtoms { }` list is rewritten, and a list
-that changed warns that the `*` line's charge and multiplicity are the QM
-region's and must be checked again.
+Put atoms in the QM region of a multilayer job with `--add-qm SPEC`, or move
+them to the xtb layer of a QM/XTB job with `--remove-qm SPEC`
+(`--qm-atoms SPEC` sets the whole list): the input's existing `QMAtoms { }`
+list is rewritten, and an input without one is refused — making a job
+multilayer is more than an atom list. Write a draft and show it; a changed
+list makes `derive` warn that the `*` line's charge and multiplicity are the
+QM region's, so check them. `orcamon check` then reports the `qm_parity`
+finding when the region's electrons and multiplicity disagree, and
+`qm_boundary_cut` for a boundary cut that is not a plain C-C bond. Report both
+and ask the person about the charge and multiplicity before running the job.
 
 To start an OptTS from a finished frequency job's Hessian, add
 `--inhess HJOB` to `orcamon derive`: the written input's `%geom` block gets
@@ -223,6 +228,19 @@ too, so a hydrogen bond or a long transition-state bond is not one.
 
 `orcamon edit JOB --move-group SPEC --away-from SPEC --by D` (or
 `--until-clear X`) moves a group rigidly away from the centre of other atoms.
+When the person says "move the selected substrate" out of or away from
+something, take the group from `orcamon view`'s `as select` line; ask which
+atoms to move away from when it is not clear, and for a guest in a cavity use
+the far rim's atoms, whose centre lies on the cavity axis (one rim atom would
+point through the wall). Prefer `--until-clear X`: it moves by the smallest
+amount that leaves nothing outside the group closer than X Å and names the
+atoms it passes on the way. `--by D` is signed, and a negative distance moves
+toward the reference. Write a draft and show it; report the move, the `passed`
+atoms, the closest new contact and any new bond. It is refused when the group
+is bonded to the rest (a rigid move would stretch the bond), when the
+reference is inside the group, and when the two centres are under 0.1 Å apart,
+and a move that makes a new bond is refused unless the person asked for that
+contact.
 
 `--set-angle A B C DEG` sets the angle at B: one arm turns about B,
 perpendicular to the plane of the three atoms, so every bond keeps its length.
@@ -249,9 +267,11 @@ memory, and an output that a run would overwrite. It also validates that the
 file a quoted `InHessName` reads exists, and, where ORCA must build a Hessian
 numerically, estimates the seed (`Calc_Hess`) and final (frequency) Hessians'
 displaced gradients separately, so an `OptTS Freq` job's two Hessians can be
-named before it runs. Exit 1 means an error: fix it before running. It does
-not check the QM region's electrons — they depend on the link atoms ORCA
-creates.
+named before it runs. Exit 1 means an error: fix it before running. On a
+multilayer input it also warns about the QM region: `qm_parity` when the
+region's electrons and multiplicity disagree, and `qm_boundary_cut` for a
+boundary cut that is not a plain C-C bond. Both are warnings, not errors: the
+link atoms are orcamon's reading of the geometry's bonds, not ORCA's count.
 
 `orcamon connectivity JOB` lists the bonds a run formed and broke, from the
 first geometry the output printed to the latest (or `--cycle`, `--step`); on
@@ -259,6 +279,14 @@ an IRC or NEB, `--point N` compares the TS (image 0) with point N. Run it
 after an optimization or a scan and before trusting the result: a bond nobody
 asked for is the costliest mistake a run can hide. Distances are given before
 and after, so a bond that only crossed the threshold is visible as one.
+
+`connectivity` also reads the bond orders the run printed, where they belong
+to the geometry it compared: ORCA's Mayer block (some geometries only, often
+the first cycle, and only the QM region of a multilayer job) or xtb's `wbo`
+file for the run's own optimized geometry. A `weak` pair is bonded by distance
+with an order under 0.5; a `partial` pair is not bonded by distance but has an
+order of at least 0.2 — often a forming or breaking bond. Never treat the
+distance rule alone as proof that a bond exists in a transition state.
 
 When the person asks for a change ("rotate this bond 60 degrees", "set this
 distance to 2.1", "open this angle to 100"): run `orcamon view`. If it prints

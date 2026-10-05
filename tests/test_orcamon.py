@@ -7714,6 +7714,24 @@ def test_the_docs_name_group_selection():
           "the section or one of the terms is missing")
 
 
+def test_the_docs_name_group_moves():
+    print("\nthe README and the shipped skill describe moving a group and QMAtoms")
+    from pathlib import Path
+
+    from orcamon.cli import skill
+
+    readme = (Path(__file__).resolve().parents[1] / "README.md").read_text(encoding="utf-8")
+    terms = ["--move-group", "--until-clear", "--remove-qm", "qm_parity", "partial"]
+    check("the README names moving a group, the QMAtoms rewrite and the bond orders",
+          all(term in readme for term in terms),
+          "missing: " + ", ".join(term for term in terms if term not in readme))
+    body = skill.body()
+    terms = ["--move-group", "--remove-qm", "partial", "qm_boundary_cut"]
+    check("the shipped skill names the move and QMAtoms flags and the bond-order warning",
+          all(term in body for term in terms),
+          "missing: " + ", ".join(term for term in terms if term not in body))
+
+
 def test_the_docs_name_the_job_workflow():
     print("\nthe README and the shipped skill describe the new job workflow")
     from pathlib import Path
@@ -7850,6 +7868,7 @@ if __name__ == "__main__":
     test_ordinary_commands_answer_for_every_program()
     test_the_docs_name_xtb_and_crest()
     test_the_docs_name_group_selection()
+    test_the_docs_name_group_moves()
     test_the_docs_name_the_job_workflow()
     print(f"\n{len(FAILURES)} failure(s)"
           + (": " + ", ".join(FAILURES) if FAILURES else ""))
