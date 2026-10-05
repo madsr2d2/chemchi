@@ -4428,6 +4428,141 @@ def test_edit_sets_an_angle():
               f"{code} {(out_text + err)!r}")
 
 
+def test_edit_moves_a_group():
+    print("\nedit --move-group: a rigid group move through the other edits' paths")
+    import tempfile
+    import time as _time
+    from pathlib import Path
+
+    from orcamon.core import steer
+    from orcamon.core.geometry import read_xyz
+
+    from test_monitor import MOVE_ATOMS
+
+    saved = os.environ.get("XDG_STATE_HOME")
+    with tempfile.TemporaryDirectory() as tmp:
+        # The draft below steers a TUI of this process: its state must not be
+        # the person's own (§ Conventions).
+        os.environ["XDG_STATE_HOME"] = tmp
+        try:
+            root = Path(tmp) / "tree"
+            mv = root / "mv"
+            mv.mkdir(parents=True)
+            (mv / "job.inp").write_text(
+                "! B97-3c\n* xyz 0 1\n"
+                + "".join(f"{el} {x} {y} {z}\n" for el, x, y, z in MOVE_ATOMS) + "*\n")
+            argv = ["--root", str(root), "--liveness", "mtime", "--no-cache"]
+
+            code, out_text, err = _orcamon([
+                *argv, "edit", "mv", "--move-group", "2:4", "--away-from", "0:1", "--by", "1",
+                "-o", str(root / "out.xyz")])
+            check("a group move names the move, the atoms and the closest new contact",
+                  code == 0 and out_text.splitlines()[:3] == [
+                      "move 3 atoms (2:4) +1.00 Å away from 0:1",
+                      "moved 3 of 6 atoms, along (1.000, 0.000, 0.000)",
+                      "closest new contact: 3 H-5 He 2.043 Å"]
+                  and out_text.splitlines()[-1] == f"wrote {root / 'out.xyz'} (6 atoms)",
+                  f"{code} {(out_text + err)!r}")
+
+            atoms = read_xyz(root / "out.xyz")
+            check("the rigid move lands the O at x = 5.0 and leaves the other atoms alone",
+                  atoms is not None and len(atoms) == 6
+                  and tuple(round(v, 9) for v in atoms[2][1:]) == (5.0, 0.0, 0.0)
+                  and atoms[0] == MOVE_ATOMS[0] and atoms[5] == MOVE_ATOMS[5],
+                  f"{atoms}")
+
+            code, out_text, err = _orcamon([
+                *argv, "edit", "mv", "--move-group", "2:4", "--away-from", "0:1", "--by", "-1",
+                "-o", str(root / "out2.xyz")])
+            check("a move that makes a new bond is refused and writes nothing",
+                  code == 2 and "refused: the edit makes 1 new bond" in err
+                  and not (root / "out2.xyz").exists(),
+                  f"{code} {(out_text + err)!r}")
+
+            code, doc, err = _json([
+                *argv, "edit", "mv", "--move-group", "2:4", "--away-from", "0:1",
+                "--until-clear", "2.8", "-o", str(root / "out3.xyz")])
+            check("--json reports the group, the reference, the sweep and the atoms passed",
+                  doc is not None and code == 0
+                  and doc["edit"] == {
+                      "kind": "move-group", "atoms": [2, 3, 4], "value": 6.3,
+                      "away_from": [0, 1], "until_clear": 2.8,
+                      "direction": [1.0, 0.0, 0.0], "passed": [5]}
+                  and doc["before"] is None and doc["after"] is None and doc["fixed_side"] is None,
+                  f"{code} {doc} {err}")
+
+            code, out_text, err = _orcamon([
+                *argv, "edit", "mv", "--move-group", "2:4", "--away-from", "0:1",
+                "--until-clear", "2.8", "-o", str(root / "out4.xyz")])
+            check("a sweep names the atoms it passes closer than the limit to",
+                  code == 0
+                  and "on the way it passes closer than 2.80 Å to: 5 He" in out_text,
+                  f"{code} {(out_text + err)!r}")
+
+            code, out_text, err = _orcamon([
+                *argv, "edit", "mv", "--move-group", "2:3", "--away-from", "0:1", "--by", "1",
+                "-o", str(root / "x.xyz")])
+            check("a group bonded to the rest is refused",
+                  code == 2 and "the group is bonded to the rest" in err
+                  and not (root / "x.xyz").exists(),
+                  f"{code} {(out_text + err)!r}")
+
+            code, out_text, err = _orcamon([
+                *argv, "edit", "mv", "--rotate-bond", "0", "1", "10", "--by", "1",
+                "-o", str(root / "x.xyz")])
+            check("--by without --move-group is refused",
+                  code == 2 and "--away-from, --by and --until-clear go with --move-group" in err,
+                  f"{code} {(out_text + err)!r}")
+
+            code, out_text, err = _orcamon([
+                *argv, "edit", "mv", "--move-group", "2:4", "--by", "1",
+                "-o", str(root / "x.xyz")])
+            check("--move-group without --away-from is refused",
+                  code == 2 and "--move-group needs --away-from" in err,
+                  f"{code} {(out_text + err)!r}")
+
+            code, out_text, err = _orcamon([
+                *argv, "edit", "mv", "--move-group", "2:4", "--away-from", "0:1",
+                "-o", str(root / "x.xyz")])
+            check("--move-group with neither --by nor --until-clear is refused",
+                  code == 2 and "--move-group needs --by or --until-clear" in err,
+                  f"{code} {(out_text + err)!r}")
+
+            code, out_text, err = _orcamon([
+                *argv, "edit", "mv", "--move-group", "2:4", "--away-from", "0:1", "--by", "1",
+                "--move", "0", "-o", str(root / "x.xyz")])
+            check("--move does not apply to --move-group",
+                  code == 2 and "--move does not apply to --move-group" in err,
+                  f"{code} {(out_text + err)!r}")
+
+            steer.write_json(steer.view_path(), {
+                "schema": 1, "pid": os.getpid(), "host": steer.host_name(),
+                "root": str(root.resolve()), "updated_unix_s": _time.time(),
+                "job": {"label": "mv", "file": str(mv / "job.inp")},
+                "geometry": {"shown": "input geometry", "following": True, "args": []},
+                "atoms_shown": 6, "mode": None,
+                "selection": [], "selection_atoms": [],
+                "group": [2, 3, 4],
+                "focus": None,
+            })
+            code, out_text, err = _orcamon([
+                *argv, "edit", "mv", "--move-group", "2:4", "--away-from", "0:1", "--by", "1",
+                "--draft", str(root / "mv_out")])
+            focus = steer.read_json(steer.focus_path(os.getpid()))
+            atoms = read_xyz(root / "mv_out" / "job.xyz")
+            check("--draft writes the moved geometry and asks the TUI to show the group",
+                  code == 0 and atoms is not None
+                  and tuple(round(v, 9) for v in atoms[2][1:]) == (5.0, 0.0, 0.0)
+                  and (root / "mv_out" / "job.inp").is_file()
+                  and focus is not None and focus["group"] == [2, 3, 4] and focus["atoms"] == [],
+                  f"{code} {(out_text + err)!r} {focus}")
+        finally:
+            if saved is None:
+                os.environ.pop("XDG_STATE_HOME", None)
+            else:
+                os.environ["XDG_STATE_HOME"] = saved
+
+
 def test_edit_drafts_a_job():
     print("\nedit --draft: a new checked job, shown in the person's TUI, in one command")
     import tempfile
@@ -7324,6 +7459,7 @@ if __name__ == "__main__":
     test_a_pixel_pane_picks_the_front_atom()
     test_edit_writes_a_checked_geometry()
     test_edit_sets_an_angle()
+    test_edit_moves_a_group()
     test_edit_drafts_a_job()
     test_derive_writes_a_child_job()
     test_derive_replaces_the_seed_in_place()

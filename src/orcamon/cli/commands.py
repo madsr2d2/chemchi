@@ -1007,7 +1007,24 @@ def cmd_edit(args, job: Job) -> int:
         except ValueError:
             raise UsageError(f"not a number: {text!r}") from None
 
-    if args.rotate_bond is not None:
+    if args.move_group is None and (
+            args.away_from is not None or args.by is not None or args.until_clear is not None):
+        raise UsageError("--away-from, --by and --until-clear go with --move-group")
+
+    if args.move_group is not None:
+        if args.away_from is None:
+            raise UsageError("--move-group needs --away-from")
+        if (args.by is None) == (args.until_clear is None):
+            raise UsageError("--move-group needs --by or --until-clear")
+        if args.move is not None:
+            raise UsageError("--move does not apply to --move-group")
+        try:
+            group = sorted(selection.parse_ranges(args.move_group, n))
+            reference = sorted(selection.parse_ranges(args.away_from, n))
+        except ValueError as exc:
+            raise UsageError(str(exc)) from None
+        kind, edit_atoms = "move-group", group
+    elif args.rotate_bond is not None:
         i, j = number(args.rotate_bond[0], int), number(args.rotate_bond[1], int)
         value = number(args.rotate_bond[2], float)
         kind, edit_atoms = "rotate-bond", [i, j]
@@ -1032,6 +1049,9 @@ def cmd_edit(args, job: Job) -> int:
             result = edit.set_dihedral(point.atoms, *edit_atoms, value, move=args.move)
         elif kind == "set-angle":
             result = edit.set_angle(point.atoms, *edit_atoms, value, move=args.move)
+        elif kind == "move-group":
+            result = edit.move_group(point.atoms, group, reference,
+                                     distance=args.by, until_clear=args.until_clear)
         else:
             result = edit.set_distance(point.atoms, *edit_atoms, value, move=args.move)
     except ValueError as exc:  # edit.EditError is one: the edit cannot be made
@@ -1052,28 +1072,57 @@ def cmd_edit(args, job: Job) -> int:
 
     if kind == "rotate-bond":
         action = f"rotate bond {edit_atoms[0]}-{edit_atoms[1]} by {value:+.1f}°"
+    elif kind == "move-group":
+        action = edit.move_text(group, reference, result)
     else:
         action = edit.set_text(edit_atoms, result)
 
     def contact(a, b, distance):
         return f"{a} {point.atoms[a][0]}-{b} {point.atoms[b][0]} {distance:.3f} Å"
 
-    if result.fixed_side is None:  # an angle whose fixed arm is in a ring
-        other = f"the {result.fixed} side is in a ring and cannot move"
+    closest_line = ("closest new contact: "
+                    + (contact(result.closest[1], result.closest[2], result.closest[0])
+                       if result.closest else "none"))
+    if kind == "move-group":
+        ux, uy, uz = result.direction
+        lines = [
+            action,
+            f"moved {len(result.moved)} of {n} atoms{split}, "
+            f"along ({ux:.3f}, {uy:.3f}, {uz:.3f})",
+            closest_line,
+        ]
     else:
-        other = f"--move {result.fixed} moves the other {result.fixed_side}"
-    lines = [
-        action,
-        f"moved {len(result.moved)} of {n} atoms, the {result.mover} side{split}; {other}",
-        "closest new contact: " + (contact(result.closest[1], result.closest[2], result.closest[0])
-                                   if result.closest else "none"),
-    ]
+        if result.fixed_side is None:  # an angle whose fixed arm is in a ring
+            other = f"the {result.fixed} side is in a ring and cannot move"
+        else:
+            other = f"--move {result.fixed} moves the other {result.fixed_side}"
+        lines = [
+            action,
+            f"moved {len(result.moved)} of {n} atoms, the {result.mover} side{split}; {other}",
+            closest_line,
+        ]
     lines += [f"new bond: {contact(a, b, distance)}" for a, b, distance in result.new_bonds]
+    if kind == "move-group" and result.passed:
+        lines.append(f"on the way it passes closer than {args.until_clear:.2f} Å to: "
+                     + ", ".join(f"{b} {point.atoms[b][0]}" for b in result.passed))
+
+    if kind == "move-group":
+        edit_doc = {
+            "kind": kind,
+            "atoms": sorted(group),
+            "value": round(result.distance, 4),
+            "away_from": sorted(reference),
+            "until_clear": args.until_clear or None,
+            "direction": [round(component, 4) for component in result.direction],
+            "passed": result.passed,
+        }
+    else:
+        edit_doc = {"kind": kind, "atoms": edit_atoms, "value": value}
 
     doc = {
         "job": job.label,
         "point": _point_doc(point),
-        "edit": {"kind": kind, "atoms": edit_atoms, "value": value},
+        "edit": edit_doc,
         "before": None if result.before is None else round(result.before, 4),
         "after": None if result.after is None else round(result.after, 4),
         "moved": result.moved,
@@ -1150,7 +1199,10 @@ def cmd_edit(args, job: Job) -> int:
             if view is not None:
                 file = written.input.resolve()
                 if file.is_relative_to(Path(view["root"])):
-                    _queue_focus(view, file, atoms=edit_atoms)
+                    if kind == "move-group":
+                        _queue_focus(view, file, group=sorted(group))
+                    else:
+                        _queue_focus(view, file, atoms=edit_atoms)
                     queued = True
         doc["written"] = str(written.geometry)
         doc["draft"] = {

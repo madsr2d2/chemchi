@@ -200,7 +200,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--delete", metavar="NAME", help="delete the saved selection NAME")
     _output(p)
 
-    p = add("edit", "write a changed copy of a geometry: rotate a bond, set a distance, an angle or a dihedral",
+    p = add("edit", "write a changed copy of a geometry: rotate a bond, set a distance, an angle "
+                    "or a dihedral, or move a group",
             "orcamon edit opt/ts --rotate-bond 12 15 60 -o rotated.xyz", commands.cmd_edit)
     _job(p)
     what = p.add_mutually_exclusive_group(required=True)
@@ -212,6 +213,17 @@ def build_parser() -> argparse.ArgumentParser:
                       help="turn one arm of the angle A-B-C about the vertex B until the angle is DEG degrees")
     what.add_argument("--set-distance", nargs=3, metavar=("I", "J", "ANGSTROM"),
                       help="move one side along I-J until they are ANGSTROM apart")
+    what.add_argument("--move-group", metavar="SPEC",
+                      help="move these atoms as one rigid body: ORCA's 0-based numbers and "
+                           "inclusive ranges, e.g. 12:30")
+    p.add_argument("--away-from", metavar="SPEC",
+                   help="with --move-group: the atoms whose centre the group moves away from "
+                        "(a group, or one atom)")
+    p.add_argument("--by", type=float, metavar="ANGSTROM",
+                   help="with --move-group: how far to move; negative moves toward")
+    p.add_argument("--until-clear", type=float, metavar="ANGSTROM",
+                   help="with --move-group: move until no atom of the group is closer than "
+                        "this to the rest")
     out = p.add_mutually_exclusive_group(required=True)
     out.add_argument("-o", "--output", metavar="FILE",
                      help="the XYZ file to write; an existing file is refused")
