@@ -13,6 +13,7 @@ from .geometry import FileGeometry, read_xyz, xyz_atom_count
 from .liveness import Liveness, recorded_alive
 from .orca_input import JobInput, read_input
 from .parser import JobState, new_state, update_job
+from .paths import frames
 from .status import (
     PROGRAM_NAMES, QUIET_AFTER_S, Flag, Status, attention, compute_status, no_log_status,
 )
@@ -94,6 +95,10 @@ class Job:
         with self.lock:
             self._read_input()
             update_job(self.state)
+            # An xtb optimisation's per-cycle geometries live in its
+            # `xtbopt.log`, not in the log (D10).
+            if self.state.program == "xtb" and self.state.log_name is not None:
+                self._attach_xtb_frames()
             if self.state.program == "xtb":
                 self.input = xtb_input(self.state)
             elif self.state.program == "crest":
@@ -123,6 +128,29 @@ class Job:
                     f"{PROGRAM_NAMES[self.state.program]}'s termination line"))
             self._update_file_geometry()
             self.parsed = True
+
+    def _attach_xtb_frames(self) -> None:
+        """Give an xtb optimisation's cycles the frames of its own
+        `xtbopt.log` (D10).
+
+        Frame k is cycle k+1, measured on xtb 6.7.1: frame 0 is the input
+        geometry, carrying cycle 1's energy, and the file is named for the
+        namespace the run used (`fast.xtbopt.log`), or `xtbopt.log` without
+        one. Each optimisation point takes the next frame while it has no
+        geometry of its own; the first frame is the run's start. No file, no
+        change."""
+        namespace = self.state.namespace
+        name = f"{namespace}.xtbopt.log" if namespace else "xtbopt.log"
+        geo_frames = frames(self.state.path / name)
+        if not geo_frames:
+            return
+        k = 0
+        for point in self.state.points:
+            if point.cycle >= 1 and k < len(geo_frames) and not point.atoms:
+                point.atoms = geo_frames[k][1]
+                k += 1
+        if not self.state.start_atoms:
+            self.state.start_atoms = geo_frames[0][1]
 
     def _namespace(self) -> str | None:
         """The xtb namespace a run's fixed-name files are under.

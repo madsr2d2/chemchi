@@ -320,6 +320,23 @@ H     -0.178835    1.401834   -0.103509
 # The bridge fragment BD3's build test fits onto two picked atoms (D4).
 BRIDGE = "[*:1]C(=O)OCC(=O)COC(=O)[*:2]"
 
+# The two six-membered ring shapes BD7's chair check tells apart, and the
+# frames BD6's xtb test reads: each frame is one optimisation cycle, frame 0
+# the input geometry, so frame k is cycle k+1 (D10).
+RING_CHAIR = [("C", 1.452, 0.0, 0.25), ("C", 0.726, 1.2575, -0.25), ("C", -0.726, 1.2575, 0.25),
+              ("C", -1.452, 0.0, -0.25), ("C", -0.726, -1.2575, 0.25), ("C", 0.726, -1.2575, -0.25)]
+RING_BOAT = [("C", 1.452, 0.0, 0.0), ("C", 0.726, 1.2575, 0.45), ("C", -0.726, 1.2575, 0.0),
+             ("C", -1.452, 0.0, 0.0), ("C", -0.726, -1.2575, 0.45), ("C", 0.726, -1.2575, 0.0)]
+
+
+def _xtbopt_frame(atoms, energy):
+    return (f"{len(atoms)}\n energy: {energy:.7f} gnorm: 0.020000000000 xtb: 6.7.1 (edcfbbe)\n"
+            + "".join(f"{el} {x:14.8f} {y:14.8f} {z:14.8f}\n" for el, x, y, z in atoms))
+
+
+XTBOPT_RINGS = (_xtbopt_frame(RING_CHAIR, -5.07) + _xtbopt_frame(RING_CHAIR, -5.08)
+                + _xtbopt_frame(RING_BOAT, -5.085))
+
 # The group-selection fixture: cyclopropyl-methanethiol and a water 3.5 Å
 # away, ten atoms whose bonds and walks the GS tests share.
 SELECT_ATOMS = [
