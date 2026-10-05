@@ -35,6 +35,11 @@ os.environ["XDG_STATE_HOME"] = _STATE_HOME.name
 _CONFIG_HOME = tempfile.TemporaryDirectory(prefix="orcamon_config_")
 os.environ["XDG_CONFIG_HOME"] = _CONFIG_HOME.name
 
+# The TUI writes its parse cache at unmount (UP6), so a run must not write
+# into the person's own ~/.cache either.
+_CACHE_HOME = tempfile.TemporaryDirectory(prefix="orcamon_cache_")
+os.environ["XDG_CACHE_HOME"] = _CACHE_HOME.name
+
 FAILURES = []
 
 
@@ -1222,6 +1227,112 @@ def test_the_cli_uses_the_cache_and_can_refuse_it():
         check("and a second run from it reports the same", first == second or
               {k: v for k, v in first["job"].items() if k != "last_output_age_s"}
               == {k: v for k, v in second["job"].items() if k != "last_output_age_s"})
+
+
+def test_the_tui_saves_its_cache_early():
+    print("\nthe TUI saves the cache after its first full scan, at exit and on SIGHUP (D10)")
+    import asyncio
+    import pickle
+    import signal
+    import time as _time
+    from pathlib import Path
+
+    from orcamon.core import cache
+
+    script = textwrap.dedent("""
+        import asyncio, os, signal, sys, time
+        from pathlib import Path
+
+        from orcamon.tui.app import MonitorApp
+
+
+        async def main(root):
+            app = MonitorApp(Path(root), liveness="mtime", graphics="text",
+                             notify_mode="off")
+            async with app.run_test(size=(120, 40)) as pilot:
+                deadline = time.monotonic() + 10
+                while not (app.jobs and all(job.parsed for job in app.jobs)) \\
+                        and time.monotonic() < deadline:
+                    await pilot.pause(0.05)
+                os.kill(os.getpid(), signal.SIGHUP)
+                await asyncio.sleep(1)
+            print("exited", flush=True)
+
+
+        asyncio.run(main(sys.argv[1]))
+    """)
+
+    saved = os.environ.get("XDG_CACHE_HOME")
+    with tempfile.TemporaryDirectory(prefix="orcamon_tui_cache_") as tmp:
+        base = Path(tmp)
+        os.environ["XDG_CACHE_HOME"] = str(base / "cache")
+        try:
+            root = base / "tree"
+            root.mkdir()
+            water = _water_job(root)
+            out = water / "job.out"
+
+            async def drive():
+                from orcamon.tui.app import MonitorApp
+
+                app = MonitorApp(root, liveness="mtime", graphics="text", notify_mode="off")
+                async with app.run_test(size=(120, 40)) as pilot:
+                    deadline = _time.monotonic() + 5
+                    while not (app.jobs and all(job.parsed for job in app.jobs)) \
+                            and _time.monotonic() < deadline:
+                        await pilot.pause(0.05)
+                    # The first full scan writes the entry itself: neither the
+                    # 60 s timer nor unmount is needed for it.
+                    job = app.jobs[0]
+                    entry = cache.entry_path(job.state.log_path())
+                    deadline = _time.monotonic() + 5
+                    while not entry.exists() and _time.monotonic() < deadline:
+                        await pilot.pause(0.05)
+                    check("the cache entry is written while the app still runs",
+                          entry.exists(), f"{entry}")
+
+                    # A terminal job is not re-read until a rediscovery, so
+                    # `r` forces the scan that reads the appended newline; the
+                    # unmount save must then write that offset.
+                    with open(out, "a") as f:
+                        f.write("\n")
+                    size = out.stat().st_size
+                    await pilot.press("r")
+                    deadline = _time.monotonic() + 10
+                    while job.state.offset != size and _time.monotonic() < deadline:
+                        await pilot.pause(0.05)
+                    check("the forced scan reads the appended newline",
+                          job.state.offset == size, f"{job.state.offset} != {size}")
+                with open(cache.entry_path(out), "rb") as f:
+                    _key, cached = pickle.load(f)
+                check("leaving the TUI writes the cache with the offset it read to",
+                      cached.offset == size, f"{cached.offset} != {size}")
+
+            asyncio.run(drive())
+
+            env = {
+                **os.environ,
+                "HERDR_ENV": "0",
+                "XDG_CACHE_HOME": str(base / "sub_cache"),
+                "XDG_STATE_HOME": str(base / "sub_state"),
+                "XDG_CONFIG_HOME": str(base / "sub_config"),
+            }
+            done = subprocess.run(
+                [sys.executable, "-c", script, str(root)],
+                capture_output=True, text=True, timeout=60, env=env, cwd=HERE)
+            check("a SIGHUP is handled and the process exits cleanly",
+                  done.returncode == 0 and "exited" in done.stdout,
+                  f"rc={done.returncode} out={done.stdout[-200:]!r} err={done.stderr[-300:]!r}")
+            os.environ["XDG_CACHE_HOME"] = str(base / "sub_cache")
+            sub_entry = cache.entry_path(out)
+            os.environ["XDG_CACHE_HOME"] = str(base / "cache")
+            check("and the process left the cache entry behind",
+                  sub_entry.exists(), f"{sub_entry}")
+        finally:
+            if saved is None:
+                os.environ.pop("XDG_CACHE_HOME", None)
+            else:
+                os.environ["XDG_CACHE_HOME"] = saved
 
 
 def test_events_announce_changes_not_the_first_scan():
@@ -8068,6 +8179,7 @@ if __name__ == "__main__":
     test_input_names_one_frozen_atom()
     test_a_cached_state_equals_a_fresh_parse()
     test_the_cli_uses_the_cache_and_can_refuse_it()
+    test_the_tui_saves_its_cache_early()
     test_events_announce_changes_not_the_first_scan()
     test_notifications_reach_the_terminal_through_tmux()
     test_the_geometry_pane_degrades_to_text()
