@@ -697,6 +697,101 @@ def test_mayer_bond_orders_are_read():
     check("the link-atom count is read", link.link_atoms == 2, f"{link.link_atoms}")
 
 
+def test_bond_orders_map_and_classify():
+    print("\nbond orders map to the shown geometry and name the disagreements (D8-D10)")
+    import tempfile
+
+    from orcamon.core.bondorders import (
+        BondOrders, disagreements, for_point, order, read_wbo,
+    )
+    from orcamon.core.geometry import FileGeometry, bonds
+    from orcamon.core.parser import GeometryPoint
+
+    with tempfile.TemporaryDirectory() as tmp:
+        d = Path(tmp)
+
+        wbo = d / "xtb_slurm.wbo"
+        wbo.write_text("           2           1  0.96244885145753034     \n"
+                       "           3           1  0.95\n")
+        check("an xtb wbo maps 1-based pairs to 0-based with i < j",
+              read_wbo(wbo, 3) == {(0, 1): 0.96244885145753034, (0, 2): 0.95},
+              f"{read_wbo(wbo, 3)}")
+        check("an index outside the geometry refuses the whole file",
+              read_wbo(wbo, 2) is None, f"{read_wbo(wbo, 2)}")
+        check("a missing file has no orders", read_wbo(d / "absent.wbo", 3) is None)
+        bad = d / "bad.wbo"
+        bad.write_text("1 2 not-a-number\n")
+        check("a line that does not parse refuses the whole file",
+              read_wbo(bad, 3) is None, f"{read_wbo(bad, 3)}")
+
+        (d / "job.inp").write_text("! B97-3c\n* xyz 0 1\nH 0 0 0\n*\n")
+        job = Job(d, "job", d.parent)
+        atoms = [("C", float(k), 0.0, 0.0) for k in range(5)]
+        point = GeometryPoint(None, 1, atoms=atoms,
+                              bond_orders={(0, 1): 1.2, (0, 2): 0.9})
+        job.state.qm_atom_indices = {1, 3}
+        job.state.link_atoms = 1
+        bo = for_point(job, point)
+        check("a whole-system point maps the printed QM numbers through sorted(qm)",
+              bo is not None and bo.source == "Mayer" and bo.orders == {(1, 3): 1.2}
+              and bo.covered == frozenset({1, 3}),
+              f"{bo.source} {bo.orders} {bo.covered}")
+        check("order() answers for a covered pair and refuses an uncovered one",
+              order(bo, 1, 3) == 1.2 and order(bo, 0, 1) is None,
+              f"{order(bo, 1, 3)} {order(bo, 0, 1)}")
+
+        subsystem = GeometryPoint(
+            None, 1, atoms=[("C", float(k), 0.0, 0.0) for k in range(3)],
+            bond_orders={(0, 1): 1.2, (0, 2): 0.9})
+        sub_bo = for_point(job, subsystem)
+        check("the subsystem point keeps the printed numbers and covers it whole",
+              sub_bo.orders == {(0, 1): 1.2, (0, 2): 0.9}
+              and sub_bo.covered == frozenset({0, 1, 2}),
+              f"{sub_bo.orders} {sub_bo.covered}")
+
+        job.state.qm_atom_indices = None
+        plain = for_point(job, point)
+        check("a job with no QM layer keeps the raw orders and covers every atom",
+              plain.orders == {(0, 1): 1.2, (0, 2): 0.9}
+              and plain.covered == frozenset(range(5)),
+              f"{plain.orders} {plain.covered}")
+
+        xtb = Job(d, "xtb_slurm", d.parent, program="xtb")
+        xtb.file_geometry = FileGeometry([("O", 0.0, 0.0, 0.0),
+                                          ("H", 0.96, 0.0, 0.0),
+                                          ("H", -0.24, 0.93, 0.0)], "xtbopt.xyz")
+        xtb.state.result_geometry_file = "xtbopt.xyz"
+        xtb_bo = for_point(xtb, xtb.file_geometry)
+        check("an xtb run's own result geometry reads its namespace's wbo",
+              xtb_bo is not None and xtb_bo.source == "Wiberg"
+              and xtb_bo.orders == {(0, 1): 0.96244885145753034, (0, 2): 0.95}
+              and xtb_bo.covered == frozenset({0, 1, 2}),
+              f"{xtb_bo.source} {xtb_bo.orders} {xtb_bo.covered}")
+        check("a point with no printed block has no orders",
+              for_point(job, GeometryPoint(None, 1, atoms=atoms)) is None)
+
+    both = BondOrders("Mayer", {(0, 1): 0.9, (3, 4): 0.3, (1, 7): 0.25},
+                      frozenset(range(10)))
+    found = disagreements(SELECT_ATOMS, bonds(SELECT_ATOMS), both)
+    rows = {(i, j): (distance, value, kind) for i, j, distance, value, kind in found}
+    check("a distance bond at or above WEAK_BELOW is not named",
+          (0, 1) not in rows, f"{rows.get((0, 1))}")
+    check("a distance bond the block omits is weak at 0.0",
+          rows.get((0, 2), (None, None, None))[1:] == (0.0, "weak"),
+          f"{rows.get((0, 2))}")
+    check("a distance bond below WEAK_BELOW is weak with its printed order",
+          rows.get((3, 4), (None, None, None))[1:] == (0.3, "weak"),
+          f"{rows.get((3, 4))}")
+    partial = [row for row in found if row[4] == "partial"]
+    check("an unbonded pair at PARTIAL_FROM is partial at its distance",
+          len(partial) == 1 and partial[0][:2] == (1, 7)
+          and abs(partial[0][2] - 3.5) < 1e-9 and partial[0][3:] == (0.25, "partial"),
+          f"{partial}")
+    check("the rows are sorted by (i, j)",
+          [(i, j) for i, j, *_ in found] == sorted((i, j) for i, j, *_ in found),
+          f"{[(i, j) for i, j, *_ in found]}")
+
+
 def test_normal_modes_are_parsed():
     print("\nan imaginary mode's printed displacement vector is read from NORMAL MODES")
     state = JobState(path=Path("/nonexistent"))
@@ -4364,6 +4459,7 @@ if __name__ == "__main__":
     test_the_basis_is_the_one_orca_reports()
     test_the_fast_path_reads_what_the_line_path_reads()
     test_mayer_bond_orders_are_read()
+    test_bond_orders_map_and_classify()
     test_normal_modes_are_parsed()
     test_normal_modes_keep_only_imaginary()
     test_normal_modes_take_the_last_block()
