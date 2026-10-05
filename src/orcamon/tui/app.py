@@ -2009,36 +2009,17 @@ class JobTree(DataTable):
         self.app.close_all_folders()
 
 
-# What `?` shows (D6): one entry per action group, as (the keys as the person
-# types them, the actions they fire, what they do). A test holds the actions
-# equal to the widgets' own BINDINGS, so the panel cannot drift from them.
+# What `?` shows (D5): one entry per action group, as (the keys as the person
+# types them, the actions they fire, what they do). The geometry keys split
+# into viewing and picking so the column stays inside the panel's box. A test
+# holds the actions equal to the widgets' own BINDINGS, so the panel cannot
+# drift from them.
 KEY_PANEL = {
     "jobs": (
         ("j k", ("cursor_down", "cursor_up"), "move"),
         ("h l", ("close_or_leave", "open_or_enter"), "close / open"),
         ("⏎/␣", ("toggle_folder",), "fold"),
         ("E W", ("open_all", "close_all"), "open / close all"),
-    ),
-    "geometry": (
-        ("←→↑↓", ("rotate_left", "rotate_right", "rotate_up", "rotate_down"), "rotate / tilt"),
-        ("+ = -", ("more", "less"), "zoom; a preview: step"),
-        ("⇧←→↑↓", ("pan_left", "pan_right", "pan_up", "pan_down"), "pan"),
-        ("0", ("reset_view",), "reset view"),
-        ("p", ("next_axis",), "principal axes"),
-        ("o", ("toggle_rock",), "rock"),
-        ("v", ("next_representation",), "CPK · vdW · wire"),
-        ("l", ("toggle_labels",), "labels"),
-        ("h", ("toggle_hydrogens",), "hydrogens"),
-        ("f", ("toggle_fog",), "fog"),
-        ("x", ("toggle_see_through",), "see-through"),
-        ("i I", ("cycle_modes", "cycle_real_modes"), "modes / real modes"),
-        ("s", ("select_atoms",), "pick atoms"),
-        ("[ ]", ("shrink_group", "grow_group"), "group − / +"),
-        ("M g", ("group_molecule", "group_picks"), "group molecule / picks"),
-        ("t", ("move_group",), "move group"),
-        ("e", ("edit_value",), "set value"),
-        ("w", ("write_draft",), "write draft"),
-        ("esc", ("back_out",), "back out"),
     ),
     "chart": (
         ("← →", ("select_prev", "select_next"), "prev / next"),
@@ -2056,10 +2037,35 @@ KEY_PANEL = {
         ("b", ("agent_back",), "back"),
         ("q", ("quit",), "quit"),
     ),
+    "geometry · view": (
+        ("←→↑↓", ("rotate_left", "rotate_right", "rotate_up", "rotate_down"), "rotate / tilt"),
+        ("⇧←→↑↓", ("pan_left", "pan_right", "pan_up", "pan_down"), "pan"),
+        ("+ = -", ("more", "less"), "zoom; a preview: step"),
+        ("0", ("reset_view",), "reset view"),
+        ("p", ("next_axis",), "principal axes"),
+        ("o", ("toggle_rock",), "rock"),
+        ("v", ("next_representation",), "CPK · vdW · wire"),
+        ("l", ("toggle_labels",), "labels"),
+        ("h", ("toggle_hydrogens",), "hydrogens"),
+        ("f", ("toggle_fog",), "fog"),
+        ("x", ("toggle_see_through",), "see-through"),
+        ("i I", ("cycle_modes", "cycle_real_modes"), "modes / real modes"),
+    ),
+    "geometry · picks": (
+        ("s", ("select_atoms",), "pick atoms"),
+        ("[ ]", ("shrink_group", "grow_group"), "group − / +"),
+        ("M g", ("group_molecule", "group_picks"), "group molecule / picks"),
+        ("t", ("move_group",), "move group"),
+        ("e", ("edit_value",), "set value"),
+        ("w", ("write_draft",), "write draft"),
+        ("esc", ("back_out",), "back out"),
+    ),
 }
 
-# The panel's three columns, each a group or two names from `KEY_PANEL` (D6).
-KEY_PANEL_COLUMNS = (("jobs",), ("geometry",), ("chart", "app"))
+# The panel's three columns: jobs, chart and app; geometry · view; geometry ·
+# picks (D5). Each name is a group from `KEY_PANEL`.
+KEY_PANEL_COLUMNS = (("jobs", "chart", "app"), ("geometry · view",),
+                     ("geometry · picks",))
 
 
 class KeysPanel(OverlayScreen):
