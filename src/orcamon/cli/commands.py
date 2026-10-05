@@ -21,7 +21,7 @@ from collections import deque
 from pathlib import Path
 
 from .. import __version__  # noqa: F401 -- `orcamon --version` reads it here
-from ..core import bondorders, cache, draft, edit, inputcheck, inventory, named, paths, remote, runner, selection, steer
+from ..core import bondorders, cache, draft, edit, inputcheck, inventory, named, paths, remote, rings, runner, selection, steer
 from ..core.discovery import JobRef, discover
 from ..core.geometry import (
     View, _check_in_range, bonds, measure, measurement_text, parse_atom_list, read_molfile, read_xyz,
@@ -1690,6 +1690,12 @@ def cmd_connectivity(args, job: Job) -> int:
     if bo is not None:
         where = describe_point(bo_point) or "latest"
         found = bondorders.disagreements(bo_point.atoms, bonds(bo_point.atoms), bo)
+    # D11: every six-ring both geometries still hold whose chair reading moved.
+    shape = rings.shape_changes(before_atoms, after_atoms)
+
+    def chair(is_a_chair: bool) -> str:
+        return "chair" if is_a_chair else "not a chair"
+
     if args.json:
         def changes(items):
             return [{"atoms": [a, b], "elements": [before_atoms[a][0], before_atoms[b][0]],
@@ -1707,7 +1713,9 @@ def cmd_connectivity(args, job: Job) -> int:
                         "source": bo.source, "point": where,
                         "weak": orders([row for row in found if row[4] == "weak"]),
                         "partial": orders([row for row in found if row[4] == "partial"]),
-                    }})
+                    },
+                    "rings": [{"atoms": list(ring), "before": chair(was), "after": chair(now)}
+                              for ring, was, now in shape]})
         return _job_exit(job)
     lines = []
     if formed or broken:
@@ -1733,6 +1741,9 @@ def cmd_connectivity(args, job: Job) -> int:
                 value = f"{o:.2f}" if o >= 0.1 else "under 0.1"
                 lines.append(f"{kind:<9}{i} {bo_point.atoms[i][0]}-{j} "
                              f"{bo_point.atoms[j][0]} {d:.2f} Å: {side}{value}")
+    for ring, was, now in shape:
+        lines.append(f"ring {'-'.join(map(str, ring))} "
+                     f"({selection.formula(before_atoms, ring)}): {chair(was)} -> {chair(now)}")
     lines.append("bonds: under 1.2 × the sum of the two covalent radii (Cordero 2008), "
                  "1.0 Å between hydrogens")
     sys.stdout.write("\n".join(lines) + "\n")

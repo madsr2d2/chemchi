@@ -9392,6 +9392,36 @@ def test_an_xtb_optimisation_has_geometries():
               f"{code} {doc} {err!r}")
 
 
+def test_connectivity_names_a_ring_that_left_its_chair():
+    print("\nconnectivity: a six-ring that flipped out of its chair (D11)")
+    import tempfile
+    from pathlib import Path
+
+    from test_monitor import XTB_OPT_LOG, XTBOPT_RINGS
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        ring = root / "ring"
+        ring.mkdir()
+        (ring / "xtb.out").write_text(XTB_OPT_LOG)
+        (ring / "xtbopt.log").write_text(XTBOPT_RINGS)
+        argv = ["--root", str(root), "--liveness", "mtime", "--no-cache"]
+
+        code, text, err = _orcamon([*argv, "connectivity", "ring"])
+        lines = text.splitlines()
+        check("the ring is named with its formula, second to last before the bond rule",
+              code == 0 and len(lines) >= 2
+              and lines[-2] == "ring 0-1-2-3-4-5 (C6): chair -> not a chair",
+              f"{code} {text!r} {err!r}")
+
+        code, doc, err = _json([*argv, "connectivity", "ring"])
+        check("--json carries the ring's atoms and its two shapes",
+              code == 0 and doc is not None
+              and doc["rings"] == [{"atoms": [0, 1, 2, 3, 4, 5],
+                                    "before": "chair", "after": "not a chair"}],
+              f"{code} {doc} {err!r}")
+
+
 if __name__ == "__main__":
     test_the_core_needs_only_the_standard_library()
     test_a_job_argument_names_one_job()
@@ -9529,6 +9559,7 @@ if __name__ == "__main__":
     test_build_writes_a_checked_draft()
     test_view_hands_over_a_build()
     test_an_xtb_optimisation_has_geometries()
+    test_connectivity_names_a_ring_that_left_its_chair()
     print(f"\n{len(FAILURES)} failure(s)"
           + (": " + ", ".join(FAILURES) if FAILURES else ""))
     raise SystemExit(1 if FAILURES else 0)

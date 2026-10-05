@@ -4670,6 +4670,22 @@ def test_scans_read_less():
           answers == [True, False, False, True, False, False], f"{answers}")
 
 
+def test_a_ring_shape_is_read():
+    print("\nring shapes: the six-rings of the bond graph and the chairs among them (D11)")
+    from orcamon.core.rings import is_chair, shape_changes, six_rings
+
+    ring = (0, 1, 2, 3, 4, 5)
+    check("six_rings reads the one ring in ring order, and the chair is a chair",
+          six_rings(RING_CHAIR) == [ring] and is_chair(RING_CHAIR, ring) is True,
+          f"{six_rings(RING_CHAIR)} {is_chair(RING_CHAIR, ring)}")
+    check("the boat is not a chair", is_chair(RING_BOAT, ring) is False,
+          f"{is_chair(RING_BOAT, ring)}")
+    check("the chair-to-boat change is named once, and an unchanged ring is not",
+          shape_changes(RING_CHAIR, RING_BOAT) == [(ring, True, False)]
+          and shape_changes(RING_CHAIR, RING_CHAIR) == [],
+          f"{shape_changes(RING_CHAIR, RING_BOAT)} {shape_changes(RING_CHAIR, RING_CHAIR)}")
+
+
 if __name__ == "__main__":
     test_a_multilayer_energy_is_the_total()
     test_a_scan_is_keyed_by_step_and_cycle()
@@ -4768,6 +4784,7 @@ if __name__ == "__main__":
     test_a_macrocycle_bond_is_not_a_ring_cut()
     test_named_selections_are_kept_per_job()
     test_scans_read_less()
+    test_a_ring_shape_is_read()
     print(f"\n{len(FAILURES)} failure(s)"
           + (": " + ", ".join(FAILURES) if FAILURES else ""))
     raise SystemExit(1 if FAILURES else 0)
