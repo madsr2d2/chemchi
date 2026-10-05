@@ -4957,6 +4957,80 @@ def test_derive_reads_a_hessian_from_another_job():
               f"{code} {(out + err)!r}")
 
 
+def test_derive_rewrites_qm_atoms():
+    print("\nderive --qm-atoms/--add-qm/--remove-qm rewrite an existing QMAtoms list")
+    import tempfile
+    from pathlib import Path
+
+    from test_monitor import SELECT_ATOMS
+
+    geometry = "".join(f"{el} {x} {y} {z}\n" for el, x, y, z in SELECT_ATOMS)
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp) / "tree"
+        qmx = root / "qmx"
+        qmx.mkdir(parents=True)
+        (qmx / "job.inp").write_text(
+            "! QM/XTB B97-3c\n%qmmm\n  QMAtoms {0:3} end\n  Charge_Total 0\n"
+            "  Mult_Total 1\nend\n* xyz 0 1\n" + geometry + "*\n")
+        plain = root / "plain"
+        plain.mkdir()
+        (plain / "job.inp").write_text("! B97-3c\n* xyz 0 1\n" + geometry + "*\n")
+        argv = ["--root", str(root), "--liveness", "mtime", "--no-cache"]
+
+        code, out, err = _orcamon([*argv, "derive", "qmx", "--remove-qm", "3",
+                                   "--draft", str(root / "d1")])
+        draft_input = (root / "d1" / "job.inp").read_text()
+        check("--remove-qm shrinks the list and prints both sizes with the charge warning",
+              code == 0 and "QMAtoms {0:2}" in draft_input
+              and "QMAtoms 4 -> 3 atoms: {0:2}" in out
+              and "warning: the * line's charge 0 and multiplicity 1 are the QM region's; "
+                  "QMAtoms changed, so check them" in out,
+              f"{code} {(out + err)!r}")
+
+        code, doc, err = _json([*argv, "derive", "qmx", "--add-qm", "7:9",
+                                "--draft", str(root / "d2")])
+        check("--add-qm's JSON carries the before and after atoms",
+              code == 0 and doc is not None
+              and doc["draft"]["qm_atoms"] == {"before": [0, 1, 2, 3],
+                                               "after": [0, 1, 2, 3, 7, 8, 9]},
+              f"{code} {doc} {err}")
+
+        code, out, err = _orcamon([*argv, "derive", "qmx", "--qm-atoms", "0:3",
+                                   "--draft", str(root / "d3")])
+        check("--qm-atoms sets the list and warns about no change",
+              code == 0 and "QMAtoms 4 -> 4 atoms: {0:3}" in out
+              and "QMAtoms changed" not in out,
+              f"{code} {(out + err)!r}")
+
+        code, out, err = _orcamon([*argv, "derive", "plain", "--add-qm", "1",
+                                   "--draft", str(root / "d4")])
+        check("an input without a QMAtoms list is refused before a draft exists",
+              code == 2 and "the input has no QMAtoms { } list to change" in err
+              and not (root / "d4").exists(),
+              f"{code} {(out + err)!r}")
+
+        code, out, err = _orcamon([*argv, "derive", "qmx", "--remove-qm", "0:3",
+                                   "--draft", str(root / "d5")])
+        check("removing every QM atom is refused as an empty region",
+              code == 2 and "the QM region would be empty" in err
+              and not (root / "d5").exists(),
+              f"{code} {(out + err)!r}")
+
+        code, out, err = _orcamon([*argv, "derive", "qmx", "--add-qm", "12",
+                                   "--draft", str(root / "d6")])
+        check("an atom outside the geometry is refused naming the range",
+              code == 2 and "atom 12 is out of range: the geometry has 10 atoms (0-9)" in err
+              and not (root / "d6").exists(),
+              f"{code} {(out + err)!r}")
+
+        code, out, err = _orcamon([*argv, "derive", "qmx", "--remove-qm", "3",
+                                   "--replace", "--yes", "--no-focus"])
+        check("--replace rewrites the seed's QMAtoms and keeps the old input as .bak",
+              code == 0 and "QMAtoms {0:2}" in (qmx / "job.inp").read_text()
+              and "QMAtoms {0:3}" in (qmx / "job.inp.bak").read_text(),
+              f"{code} {(out + err)!r}")
+
+
 def test_edit_replaces_the_seed_in_place():
     print("\nedit --replace: the same in-place path for a geometry edit")
     import tempfile
@@ -7570,6 +7644,7 @@ if __name__ == "__main__":
     test_derive_writes_a_child_job()
     test_derive_replaces_the_seed_in_place()
     test_derive_reads_a_hessian_from_another_job()
+    test_derive_rewrites_qm_atoms()
     test_edit_replaces_the_seed_in_place()
     test_the_rerun_hint_names_the_job()
     test_check_finds_what_would_fail()

@@ -1261,7 +1261,12 @@ def cmd_derive(args, job: Job) -> int:
     `--inhess HJOB` (D17) starts the written job from HJOB's finished Hessian:
     its `inhess Read`/`InHessName` lines go into the input's `%geom` block and
     its `Calc_Hess` line goes, both for a draft and for a replace. HJOB must
-    have a `<stem>.hess`; nothing is written without it."""
+    have a `<stem>.hess`; nothing is written without it.
+
+    `--qm-atoms`, `--add-qm` and `--remove-qm` (D5) rewrite the atoms of the
+    input's existing `QMAtoms { }` list; an input without one is refused. A
+    changed list warns that the `*` line's charge and multiplicity are the QM
+    region's and must be checked again."""
     _orca_only(job, "derive")
     inhess = None
     inhess_doc = None
@@ -1275,16 +1280,44 @@ def cmd_derive(args, job: Job) -> int:
             raise UsageError(f"{hjob.label} has no {hess.name}: --inhess reads a finished Hessian")
         inhess = hess.resolve()
         inhess_doc = str(hess)
+    point = _requested_point(args, job)
+    after = None
+    qm_doc = None
+    qm_lines: list[str] = []
+    if args.qm_atoms is not None or args.add_qm is not None or args.remove_qm is not None:
+        before = qm_atoms(job.inp_path.read_text(errors="replace"))
+        if before is None:
+            raise UsageError("the input has no QMAtoms { } list to change: "
+                             "make the job multilayer by hand first")
+        spec = next(value for value in (args.qm_atoms, args.add_qm, args.remove_qm)
+                    if value is not None)
+        try:
+            chosen = selection.parse_ranges(spec, len(point.atoms))
+        except ValueError as exc:
+            raise UsageError(str(exc)) from None
+        if args.qm_atoms is not None:
+            after = chosen
+        elif args.add_qm is not None:
+            after = before | chosen
+        else:
+            after = before - chosen
+        qm_doc = {"before": sorted(before), "after": sorted(after)}
+        qm_lines = [f"QMAtoms {len(before)} -> {len(after)} atoms: "
+                    f"{selection.orca_ranges(after)}"]
+        if after != before:
+            charge = "?" if job.input is None or job.input.charge is None else job.input.charge
+            mult = "?" if job.input is None or job.input.mult is None else job.input.mult
+            qm_lines.append(f"warning: the * line's charge {charge} and multiplicity {mult} "
+                            "are the QM region's; QMAtoms changed, so check them")
     if args.replace:
         if not args.yes:
             raise UsageError("--replace overwrites the seed; pass --yes only after "
                              "the person agreed")
         _refuse_if_running(job, "--replace rewrites")
-        point = _requested_point(args, job)
         note = f"{job.label} · {describe_point(point) or 'latest'}"
         try:
             written = draft.write_replace(job, point.atoms, note, keywords=args.keywords,
-                                          inhess=inhess)
+                                          inhess=inhess, qm_atoms=after)
         except draft.DraftError as exc:
             raise UsageError(str(exc)) from None
         replaced_job = _load(args, str(written.input))
@@ -1300,6 +1333,7 @@ def cmd_derive(args, job: Job) -> int:
                     "backups": [str(b) for b in written.backups],
                     "warnings": written.warnings,
                     "inhess": inhess_doc,
+                    "qm_atoms": qm_doc,
                     "check": {
                         "errors": [{"code": f.code, "message": f.message} for f in found.errors],
                         "warnings": [{"code": f.code, "message": f.message}
@@ -1311,6 +1345,7 @@ def cmd_derive(args, job: Job) -> int:
         else:
             text = [f"replaced {job.inp_path.name} "
                     f"(backup {written.backups[0].name}); {len(point.atoms)} atoms"]
+            text += qm_lines
             text += [f"warning: {w}" for w in written.warnings]
             text += _check_lines(found)
             if has_out:
@@ -1322,11 +1357,10 @@ def cmd_derive(args, job: Job) -> int:
         return EXIT_JOB_BAD if found.errors else EXIT_OK
     if os.path.exists(args.draft):
         raise UsageError(f"{args.draft} exists: a draft never goes into an existing directory")
-    point = _requested_point(args, job)
     note = f"{job.label} · {describe_point(point) or 'latest'}"
     try:
         written = draft.write_draft(job, point.atoms, Path(args.draft), note,
-                                    keywords=args.keywords, inhess=inhess)
+                                    keywords=args.keywords, inhess=inhess, qm_atoms=after)
     except draft.DraftError as exc:
         raise UsageError(str(exc)) from None
     draft_job = _load(args, str(written.input))
@@ -1348,6 +1382,7 @@ def cmd_derive(args, job: Job) -> int:
                 "input": str(written.input),
                 "warnings": written.warnings,
                 "inhess": inhess_doc,
+                "qm_atoms": qm_doc,
                 "check": {
                     "errors": [{"code": f.code, "message": f.message} for f in found.errors],
                     "warnings": [{"code": f.code, "message": f.message} for f in found.warnings],
@@ -1358,6 +1393,7 @@ def cmd_derive(args, job: Job) -> int:
     else:
         text = [f"wrote draft {args.draft}: {written.input.name}, "
                 f"{written.geometry.name} ({len(point.atoms)} atoms)"]
+        text += qm_lines
         text += [f"warning: {w}" for w in written.warnings]
         text += _check_lines(found)
         if queued:

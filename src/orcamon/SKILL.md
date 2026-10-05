@@ -180,6 +180,12 @@ keeps the old run type and names a geometry nothing wrote, and a hand-written
 header is where a wrong charge, multiplicity or method comes from. A check
 error exits 1 and keeps the files.
 
+Put atoms in the QM region with `--add-qm SPEC` or move them to the xtb
+layer of a QM/XTB job with `--remove-qm SPEC` (`--qm-atoms SPEC` sets the
+whole list): the input's existing `QMAtoms { }` list is rewritten, and a list
+that changed warns that the `*` line's charge and multiplicity are the QM
+region's and must be checked again.
+
 To start an OptTS from a finished frequency job's Hessian, add
 `--inhess HJOB` to `orcamon derive`: the written input's `%geom` block gets
 `inhess Read` and an `InHessName` path relative to the written input, and its
