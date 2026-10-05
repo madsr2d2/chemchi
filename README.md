@@ -151,9 +151,9 @@ a job restarted some other way, where liveness cannot see it, can read
   selected job's summary and its convergence chart; the geometry pane takes
   the rest of the width and the full height, and names its job on its
   bottom border. `S` and `C` switch the summary and the chart off and on
-  (the job list grows into the space), and `m` hides the column. Alt+Left
-  and Alt+Right change the side column's width (24 to 72 cells, reset each
-  launch). The summary is one labelled row per fact -- status, run types,
+  (the job list grows into the space), and `m` hides the column. `<` and `>`
+  change the side column's width (24 to 72 cells, reset each launch). The
+  summary is one labelled row per fact -- status, run types,
   level of theory, solvent, system and QM region, the reaction path (IRC,
   NEB), progress or result, imaginary modes, energy, then the flags. While
   a numerical Hessian is being built, a `hessian` row shows `x/N gradients`
@@ -201,44 +201,43 @@ a job restarted some other way, where liveness cannot see it, can read
   a webhook.
 - New jobs appear within 30 s (`r` forces a rescan). A job whose
   directory disappears is shown as `gone`.
-- Keys: `q` quit, `r` refresh, `m` maximize the geometry, `alt+←`/`alt+→`
-  narrow or widen the side column, `b` returns to where you were before the
-  agent's last `orcamon focus`. `?` lists every
-  key. In the chart, left/right scrub through geometries, `end` follows the
-  newest, and `a` shows all cycles of a scan. In the geometry pane, arrows
-  rotate, `[`/`]` zoom, ctrl+arrows pan, `l` hides the atom labels (the
-  index numbers in pixel mode; in text mode atoms become dots), `v` cycles
-  the representation, `f` toggles fog, `x` shows the QM region through the
-  environment (pixel panes), `i` animates the job's imaginary normal modes,
-  `I` steps through its real modes, lowest frequency first, `s` picks atoms
-  by number (up to four, as the labels show them; the pane title gives their
-  distance, angle or dihedral, and picked atoms are ringed and labelled,
-  environment atoms and hidden hydrogens included); ctrl+click adds or
-  removes one atom in the group; `}`/`{` grow and shrink the group by a bond
-  (`{` undoes the last `}` or `M`, then the outer layer), `M` makes it the
-  whole molecule(s), and `g` moves the picks into it, or out, and clears
-  them; `t` previews moving the group away from the picks by a distance you
-  type; `e` sets the picked
-  distance, angle or dihedral to a value you type and previews it in the
-  pane; `+`/`-` nudge it by 0.05 Å, 1° or 5° (dihedral), or step a group-move
-  preview 0.25 Å at a time; `w` asks for the
-  directory and then the keywords, pre-filled with the source job's, and
-  writes the preview as a new job beside the old one (the keywords replace
-  the source's `!` lines, its geometry line points at the new XYZ, nothing
-  is written into an existing directory; the draft warns about a `%neb` or
-  `%irc` block its keywords no longer run) and shows it, with `b` to go
-  back. A TUI on a remote root does not edit. A
-  click anywhere on an atom picks it — the one in front where atoms overlap,
-  and on a bond the atom that half belongs to — and a second click drops it
-  (a fifth drops the oldest); `escape` backs out one layer at a time: a live
-  preview first, then a running animation (a mode or the rocking molecule),
-  then the picks, then the group. `h` toggles hydrogens, `p` steps through
-  face-on principal-axis views, and `0` resets the camera. `o` rocks the
-  molecule gently (+/-15 degrees over 6 s) to show it in the round; it is off
-  by default, because a steady 5 frames a second at up to 35 KB each is
+- Keys: `q` quit, `r` refresh, `m` maximize the geometry, `<`/`>` narrow or
+  widen the side column, `tab`/`shift+tab` move between the panes, `b`
+  returns to where you were before the agent's last `orcamon focus`, and `?`
+  lists every key. In the chart, left/right scrub through geometries, `end`
+  follows the newest, and `a` shows all cycles of a scan. In the geometry
+  pane, arrows rotate and tilt, Shift+arrows pan, `+`/`-`/`=` zoom (while a
+  preview is live, `+`/`-`/`=` step it instead), `l` hides the atom labels
+  (the index numbers in pixel mode; in text mode atoms become dots), `v`
+  cycles the representation, `f` toggles fog, `x` shows the QM region through
+  the environment (pixel panes), `i` animates the job's imaginary normal
+  modes, `I` steps through its real modes, lowest frequency first, `s` picks
+  atoms by number (up to four, as the labels show them; the pane title gives
+  their distance, angle or dihedral, and picked atoms are ringed and labelled,
+  environment atoms and hidden hydrogens included); ctrl+click adds or removes
+  one atom in the group; `[`/`]` shrink and grow the group by a bond (`[`
+  undoes the last `]` or `M`, then the outer layer), `M` makes it the whole
+  molecule(s), and `g` moves the picks into it, or out, and clears them; `t`
+  previews moving the group away from the picks by a distance you type; `e`
+  sets the picked distance, angle or dihedral to a value you type and previews
+  it in the pane; `+`/`-` step it by 0.05 Å, 1° or 5° (dihedral), or step a
+  group-move preview 0.25 Å at a time; `w` asks for the directory and then the
+  keywords, pre-filled with the source job's, and writes the preview as a new
+  job beside the old one (the keywords replace the source's `!` lines, its
+  geometry line points at the new XYZ, nothing is written into an existing
+  directory; the draft warns about a `%neb` or `%irc` block its keywords no
+  longer run) and shows it, with `b` to go back. A TUI on a remote root does
+  not edit. A click anywhere on an atom picks it — the one in front where
+  atoms overlap, and on a bond the atom that half belongs to — and a second
+  click drops it (a fifth drops the oldest); `escape` backs out one layer at a
+  time: a live preview first, then a running animation (a mode or the rocking
+  molecule), then the picks, then the group. `h` toggles hydrogens, `p` steps
+  through face-on principal-axis views, and `0` resets the camera. `o` rocks
+  the molecule gently (+/-15 degrees over 6 s) to show it in the round; it is
+  off by default, because a steady 5 frames a second at up to 35 KB each is
   noticeable over a slow ssh link. The job list is a tree: folders holding a
   job that needs a look start open and the rest closed, `j`/`k` move, `l`/`h`
-  open and close (or step in and out), `enter` folds, `E` opens and `W`
+  open and close (or step in and out), `⏎`/space folds, `E` opens and `W`
   closes everything.
 
 ## Jobs on another machine
@@ -524,10 +523,10 @@ wins the cell): the atoms a change should move or calculate as one piece. The
 pane title says how many atoms it holds.
 
 Ctrl+click adds or removes one atom in the group and leaves the picks alone.
-`}` grows the group by one bond, starting from the picks when it is empty, and
-`M` makes it the whole molecule(s) the group or the picks sit in. `{` undoes
-the last `}` or `M`, exactly; with nothing to undo it removes the group's
-outer layer, so repeated `{` shrinks it one shell at a time. `g` moves the
+`]` grows the group by one bond, starting from the picks when it is empty, and
+`M` makes it the whole molecule(s) the group or the picks sit in. `[` undoes
+the last `]` or `M`, exactly; with nothing to undo it removes the group's
+outer layer, so repeated `[` shrinks it one shell at a time. `g` moves the
 picks into the group, or out when every one of them is already in it, and
 clears the picks. `escape` backs out one layer at a time: a live preview
 first, then a running animation (a mode or the rocking molecule), then the
