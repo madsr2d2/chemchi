@@ -2440,6 +2440,24 @@ def test_the_keys_need_no_ctrl_or_alt():
                   and abs(geometry.zoom - zoom_before) < 1e-9,
                   f"{title()!r} {geometry.zoom} {zoom_before}")
 
+            # D1: picks alone must not turn + into an edit key, so pick 0 1
+            # (dropping the live preview), bring the camera back to 1.0 with
+            # - and check that + zooms rather than starting a preview.
+            geometry.focus()
+            await pilot.press("s")
+            for _ in range(5):
+                await pilot.press("backspace")
+            await pilot.press(*"0 1")
+            await pilot.press("enter")
+            await pilot.pause(0.2)
+            await pilot.press("minus")
+            await pilot.pause(0.2)
+            await pilot.press("plus")
+            await pilot.pause(0.2)
+            check("with picks but no live preview, + and - zoom the camera (D1)",
+                  geometry.draft is None and abs(geometry.zoom - 1.2) < 1e-9,
+                  f"{geometry.draft} {geometry.zoom}")
+
             table = app.query_one("#job_table")
             table.focus()
             await pilot.pause(0.1)
@@ -2800,6 +2818,9 @@ def test_the_tui_previews_an_edit():
                   f"{geometry.draft} {seen!r} {app.screen!r}")
 
             await pick("0 1")
+            await pilot.press("e")
+            await pilot.press("enter")
+            await pilot.pause(0.2)
             await pilot.press("plus")
             await pilot.pause(0.2)
             previewed = geometry._atoms_for(geometry._job, geometry._point)
@@ -2936,6 +2957,10 @@ def test_a_nudge_computes_the_bonds_once():
             for _ in range(5):
                 await pilot.press("backspace")
             await pilot.press(*"1 0 2")
+            await pilot.press("enter")
+            await pilot.pause(0.2)
+
+            await pilot.press("e")
             await pilot.press("enter")
             await pilot.pause(0.2)
 
@@ -3087,6 +3112,9 @@ def test_the_tui_writes_a_draft_job():
                   and not isinstance(app.screen, ValuePrompt),
                   f"{seen!r} {app.screen!r}")
 
+            await pilot.press("e")
+            await pilot.press("enter")
+            await pilot.pause(0.2)
             await pilot.press("plus")
             await pilot.pause(0.2)
             await pilot.press("w")
@@ -4589,6 +4617,9 @@ def test_escape_backs_out_one_step():
                   f"{geometry.selection} {title()!r}")
 
             await pick("1 0 2")
+            await pilot.press("e")
+            await pilot.press("enter")
+            await pilot.pause(0.2)
             await pilot.press("plus")
             await pilot.pause(0.2)
             previewed = geometry.draft is not None
