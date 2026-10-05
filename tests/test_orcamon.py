@@ -8924,6 +8924,24 @@ def test_the_docs_name_g():
           "missing: " + ", ".join(term for term in terms if term not in readme))
 
 
+def test_the_docs_describe_building():
+    print("\nthe README and the shipped skill describe building a molecule")
+    from pathlib import Path
+
+    from orcamon.cli import build_parser, skill
+
+    readme = (Path(__file__).resolve().parents[1] / "README.md").read_text(encoding="utf-8")
+    terms = ["## Building a molecule", "orcamon[build]", "### `orcamon build`"]
+    check("the README has a building section, the extra and the build reference",
+          all(term in readme for term in terms),
+          "missing: " + ", ".join(term for term in terms if term not in readme))
+    text = skill.full_text(build_parser())
+    terms = ["orcamon build", "orcamon new", "[*:1]"]
+    check("the shipped skill names new and build and the fragment's ends",
+          all(term in text for term in terms),
+          "missing: " + ", ".join(term for term in terms if term not in text))
+
+
 def test_the_build_extra_is_its_own_package():
     print("\nthe build extra is its own package")
     import orcamon.build
@@ -9560,6 +9578,7 @@ if __name__ == "__main__":
     test_view_hands_over_a_build()
     test_an_xtb_optimisation_has_geometries()
     test_connectivity_names_a_ring_that_left_its_chair()
+    test_the_docs_describe_building()
     print(f"\n{len(FAILURES)} failure(s)"
           + (": " + ", ".join(FAILURES) if FAILURES else ""))
     raise SystemExit(1 if FAILURES else 0)

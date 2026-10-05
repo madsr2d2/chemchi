@@ -33,6 +33,7 @@ pip install .                      # an agents-only server: standard library onl
 | `tui` | textual, textual-plotext, plotext | `orcamon tui` |
 | `images` | numpy, pillow | the pixel geometry pane (without it the pane is text) |
 | `procs` | psutil | liveness on a platform without `/proc` |
+| `build` | rdkit | `orcamon build` (replace picked atoms with a fragment) |
 
 Python 3.10 or later.
 
@@ -633,6 +634,56 @@ person's group or picks and add steps to it. `select` prints an `as focus`
 line back, and `orcamon focus --group 0:3,7` highlights that group in their
 pane (`b` goes back). `select` exits 0 whatever the job's status, like `edit`.
 
+## Building a molecule
+
+`orcamon new FILE --charge C --mult M --draft DIR` turns a structure file into
+a checked, not-run job: an `.xyz`, or a V2000 `.mol` or `.sdf` (its first
+record), with `--keywords` (default `! XTB Opt`), `--stem` (default `job`) and
+`--no-focus` as for the other writers. Charge and multiplicity are required:
+orcamon does not guess them. For a macrocycle or a sugar, take the coordinates
+from a measured structure — a database molfile, or a PDB extract whose bonds
+and hydrogens were prepared — not from a SMILES: a conformer generated from
+SMILES puts the rings out of the shape the measured structure has.
+
+A build is split between the person and the agent. The person picks the atoms
+to change in the TUI: one pick substitutes, two picks bridge. One rule covers
+both: each picked atom, with everything on its far side, is replaced by one
+end of a fragment written as SMILES with `[*:1]` (and `[*:2]`). The far side
+is the part a single non-ring bond of the picked atom separates off, the
+smallest such part, and it must not be the larger part of the molecule.
+Picking a hydrogen replaces just that hydrogen; picking the first atom of a
+group replaces the group. One pick with a `[*:1]` fragment substitutes; two
+picks with a `[*:1]…[*:2]` fragment bridge.
+
+`orcamon view` prints the person's picks and an `as build` line carrying their
+numbers; the agent fills FRAGMENT in with exactly the fragment the person gave
+— never an invented one — and DIR with a new directory beside the job. A
+substitution is one pick with a one-ended fragment, e.g. `--fragment '[*:1]C'`
+replaces that atom's group with a methyl; a bridge is two picks with a
+two-ended fragment, e.g. `--fragment '[*:1]CC[*:2]'` joins them by a
+two-carbon chain. `orcamon build JOB --at I [J] --fragment SMILES --draft DIR`
+writes a checked draft job, shown in the person's TUI unless `--no-focus`;
+`-o FILE` writes the XYZ alone. It reads bond orders at the job's charge and
+works on a single-layer job only: build the single-layer system and set its
+`QMAtoms` afterwards with `orcamon derive --qm-atoms`. It needs the `build`
+extra (RDKit): without it, it exits 2 with
+`orcamon build needs RDKit: pip install 'orcamon[build]'`.
+
+`build` prints what it did: the atoms each pick removed, the new bonds and
+their lengths, the fit onto the two picked sites (a bridge), the closest new
+contact, the formula and charge before and after, and the atom ranges — kept
+atoms come first and the new atoms after, so a later `orcamon select`,
+`--qm-atoms` or `--cycle` can name them. Every kept atom stays exactly where
+it was; only the new atoms were given coordinates.
+
+Run nothing else until the person says so. After their run, `orcamon
+connectivity` checks the relaxation: the bonds formed and broken from the
+first printed geometry — an xtb optimisation's per-cycle geometries from its
+`xtbopt.log` included — the bond orders where the run printed them, and every
+six-membered ring whose shape changed between the two geometries, as `chair`
+or `not a chair`. A ring that left its chair and a bond nobody asked for are
+what to look for before trusting a built molecule.
+
 ## Running and stopping
 
 `orcamon run JOB` starts ORCA on this machine, by its full path, in the job's
@@ -745,6 +796,10 @@ positional arguments:
                         distance, an angle or a dihedral, or move a group
     derive              write a new job from one of a job's geometries, optionally with
                         new keywords
+    new                 write a new job from a structure file (.xyz, .mol, .sdf),
+                        checked and not run
+    build               replace picked atoms (and what lies beyond them) with a
+                        fragment: a substituent or a bridge
     check               what in a job's input would fail or mislead before it runs
     connectivity        the bonds a run formed and broke
     run                 start ORCA on a job on this machine, after checking it
@@ -1194,6 +1249,81 @@ options:
   --remove-qm SPEC      remove these atoms from QMAtoms (in QM/XTB: put them in the xtb
                         layer)
   --no-focus            do not show the new job in the person's TUI
+  --cycle C             optimization cycle (within --step for a scan)
+  --step S              scan step (its last cycle unless --cycle)
+  --point N             a point on an IRC or NEB path, or a CREST ensemble: the signed
+                        IRC point (0 is the TS, negative is backward), the NEB image, or
+                        the conformer (1 is the lowest)
+  --json                print one JSON document instead of text
+```
+
+### `orcamon new`
+
+```
+usage: orcamon new [-h] [--root DIR] [--liveness {auto,process,slurm,mtime}]
+                   [--quiet-after S] [--no-cache] --charge C --mult M --draft DIR
+                   [--keywords LINE] [--stem STEM] [--no-focus] [--json]
+                   FILE
+
+write a new job from a structure file (.xyz, .mol, .sdf), checked and not run
+
+example: orcamon new mol.xyz --charge 0 --mult 1 --draft mol
+
+positional arguments:
+  FILE                  a structure file: an .xyz, or a V2000 .mol/.sdf (its first
+                        record)
+
+options:
+  -h, --help            show this help message and exit
+  --root DIR            where jobs are looked for (default: $ORCAMON_ROOT or .)
+  --liveness {auto,process,slurm,mtime}
+                        how a job is known to be running (default: auto)
+  --quiet-after S       seconds without output before a job of unknown liveness is
+                        called quiet (default: 1800)
+  --no-cache            parse every output from scratch; neither read nor write the
+                        state cache
+  --charge C            the system's total charge (required: orcamon does not guess it)
+  --mult M              the multiplicity (required: orcamon does not guess it)
+  --draft DIR           the new job directory; it must not exist
+  --keywords LINE       the input's keywords line (default: "! XTB Opt")
+  --stem STEM           the files' stem (default: job)
+  --no-focus            do not show the new job in the person's TUI
+  --json                print one JSON document instead of text
+```
+
+### `orcamon build`
+
+```
+usage: orcamon build [-h] [--root DIR] [--liveness {auto,process,slurm,mtime}]
+                     [--quiet-after S] [--no-cache] --at ATOM [ATOM ...] --fragment
+                     SMILES (-o FILE | --draft DIR) [--no-focus] [--cycle C] [--step S]
+                     [--point N] [--json]
+                     JOB
+
+replace picked atoms (and what lies beyond them) with a fragment: a substituent or a bridge
+
+example: orcamon build opt/ts --at 12 30 --fragment '[*:1]CC[*:2]' --draft opt/ts_bridged
+
+positional arguments:
+  JOB                   a job directory, a .inp/.out file, or (part of) a job's label
+
+options:
+  -h, --help            show this help message and exit
+  --root DIR            where jobs are looked for (default: $ORCAMON_ROOT or .)
+  --liveness {auto,process,slurm,mtime}
+                        how a job is known to be running (default: auto)
+  --quiet-after S       seconds without output before a job of unknown liveness is
+                        called quiet (default: 1800)
+  --no-cache            parse every output from scratch; neither read nor write the
+                        state cache
+  --at ATOM [ATOM ...]  one or two atoms to replace, ORCA's 0-based numbers
+  --fragment SMILES     the fragment, with [*:1] (and [*:2]) where it bonds
+  -o FILE, --output FILE
+                        the XYZ file to write; an existing file is refused
+  --draft DIR           write a new job instead: DIR/<stem>.inp (the job's input, its
+                        geometry line pointing at the new XYZ) and DIR/<stem>.xyz; check
+                        it and show it in the TUI
+  --no-focus            with --draft: do not show the draft in the person's TUI
   --cycle C             optimization cycle (within --step for a scan)
   --step S              scan step (its last cycle unless --cycle)
   --point N             a point on an IRC or NEB path, or a CREST ensemble: the signed
