@@ -1398,7 +1398,8 @@ class RotatableGeometryImage(Widget):
         self.app.update_detail()
 
     def action_write_draft(self) -> None:
-        """`w`: write the previewed edit as a new job directory (D10).
+        """`w`: write the live preview, or the pending QM-region change, as a
+        new job directory (D6, D10).
 
         The prompt is pre-filled with the first free `<job>_edit<N>` beside
         the job; a path outside the TUI's root is refused, because the TUI
@@ -1408,10 +1409,11 @@ class RotatableGeometryImage(Widget):
             self.notify(reason, severity="error")
             return
         draft = self.draft
-        if draft is None:
-            self.notify("nothing to write: e, +/- or t makes a draft first")
+        if draft is None and self.layer_change is None:
+            self.notify("nothing to write: e, t or G makes a change first")
             return
-        start = str(default_draft_dir(draft.job.state.path, self.app.root))
+        job = draft.job if draft is not None else self._job
+        start = str(default_draft_dir(job.state.path, self.app.root))
         self.app.push_screen(
             ValuePrompt("write the draft as a new job in this directory "
                         "(it must not exist); enter writes, escape cancels", start,
@@ -1425,10 +1427,11 @@ class RotatableGeometryImage(Widget):
         if value is None:
             return
         draft = self.draft
-        if draft is None:
-            # The preview was dropped while the prompt was open: nothing to
+        if draft is None and self.layer_change is None:
+            # The change was dropped while the prompt was open: nothing to
             # write.
             return
+        job = draft.job if draft is not None else self._job
         path = Path(value.strip()).expanduser()
         if not path.is_absolute():
             path = self.app.root / path
@@ -1443,7 +1446,7 @@ class RotatableGeometryImage(Widget):
                         severity="error")
             return
         try:
-            source = draft.job.inp_path.read_text(errors="replace")
+            source = job.inp_path.read_text(errors="replace")
         except OSError:
             source = ""
         self.app.push_screen(
@@ -1459,27 +1462,45 @@ class RotatableGeometryImage(Widget):
         if value is None:
             return
         draft = self.draft
-        if draft is None:
-            # The preview was dropped while the prompt was open: nothing to
+        change = self.layer_change
+        if draft is None and change is None:
+            # The change was dropped while the prompt was open: nothing to
             # write.
             return
+        if draft is not None:
+            job = draft.job
+            atoms, where = draft.result.atoms, draft.where
+            picked, group = draft.picked, draft.group
+        else:
+            job = self._job
+            atoms, shown = geometry_shown(self._job, self._point)
+            where = describe_point(shown) or "latest"
+            picked, group = tuple(self.selection), self.group or None
+        actions = [draft.action] if draft is not None else []
+        if change is not None:
+            actions.append(f"QMAtoms {len(change[0])} -> {len(change[1])}")
         try:
-            written = write_draft(draft.job, draft.result.atoms, path,
-                                  f"{draft.job.label} · {draft.where} · {draft.action}",
-                                  keywords=value)
+            written = write_draft(job, atoms, path,
+                                  f"{job.label} · {where} · {' · '.join(actions)}",
+                                  keywords=value,
+                                  qm_atoms=change[1] if change is not None else None)
         except DraftError as error:
             # The preview is kept: a refused line or a bad input changes
             # nothing, and the person can answer `w` again.
             self.notify(str(error), severity="error")
             return
-        job, found = check_draft(written, self.app.root)
-        self.notify(f"draft written: {job.label} · {len(found.errors)} error(s), "
+        written_job, found = check_draft(written, self.app.root)
+        self.notify(f"draft written: {written_job.label} · {len(found.errors)} error(s), "
                     f"{len(found.warnings)} warning(s)",
                     severity="error" if found.errors else "information")
         for warning in written.warnings:
             self.notify(warning, severity="warning")
+        for finding in found.warnings:
+            if finding.code in ("qm_parity", "qm_boundary_cut", "qm_boundary_h"):
+                self.notify(finding.message, severity="warning")
         self.draft = None
-        self.app.show_draft(written.input, draft.picked, group=draft.group)
+        self.set_layer_change(None)
+        self.app.show_draft(written.input, picked, group=group)
 
     def drop_stale_draft(self, job: Job | None, point) -> bool:
         """Drop the preview when the pane no longer shows the geometry it was
