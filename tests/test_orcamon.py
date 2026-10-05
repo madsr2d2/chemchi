@@ -2744,7 +2744,7 @@ def test_the_tui_writes_a_draft_job():
             await pilot.press("w")
             await pilot.pause(0.2)
             check("w with nothing previewed says how to make one",
-                  "nothing to write: e or +/- makes a draft first" in seen
+                  "nothing to write: e, +/- or t makes a draft first" in seen
                   and not isinstance(app.screen, ValuePrompt),
                   f"{seen!r} {app.screen!r}")
 
@@ -3911,6 +3911,16 @@ def test_the_tui_previews_a_group_move():
                        and geometry._job is not None
                        and geometry._job.label == "mv") and _time.monotonic() < deadline:
                 await pilot.pause(0.05)
+            seen = []
+            real = app.notify
+            app.notify = lambda message, **kw: (seen.append(str(message)), real(message, **kw))[1]
+
+            async def until(cond, seconds):
+                deadline = _time.monotonic() + seconds
+                while not cond() and _time.monotonic() < deadline:
+                    await pilot.pause(0.1)
+                return cond()
+
             title = lambda: geometry.border_title
 
             geometry.set_group(frozenset({2, 3, 4}))
@@ -3966,6 +3976,13 @@ def test_the_tui_previews_a_group_move():
                   and geometry.selection == (0, 1),
                   f"{geometry.draft} {geometry.group} {geometry.selection}")
 
+            await pilot.press("w")
+            await pilot.pause(0.2)
+            check("w with no draft names t among the ways to make one",
+                  "nothing to write: e, +/- or t makes a draft first" in seen
+                  and not isinstance(app.screen, ValuePrompt),
+                  f"{seen!r} {app.screen!r}")
+
             geometry.set_selection(())
             geometry.focus()
             await pilot.press("t")
@@ -3985,6 +4002,43 @@ def test_the_tui_previews_a_group_move():
             await pilot.pause(0.2)
             check("a new group drops the preview made for the old one",
                   had and geometry.draft is None, f"{had} {geometry.draft}")
+
+            # D4: a step from 0.25 Å by - would land on 0 Å, which a move
+            # refuses, so the step goes over zero to -0.25 and back.
+            geometry.set_group(frozenset({2, 3, 4}))
+            geometry.set_selection((0, 1))
+            geometry.focus()
+            await pilot.press("t")
+            for _ in range(5):
+                await pilot.press("backspace")
+            await pilot.press(*"0.25")
+            await pilot.press("enter")
+            await pilot.pause(0.2)
+            await pilot.press("minus")
+            await pilot.pause(0.2)
+            over = (geometry.draft is not None
+                    and abs(geometry.draft.target + 0.25) < 1e-9
+                    and abs(geometry.draft.result.atoms[2][1] - 3.75) < 1e-9)
+            await pilot.press("plus")
+            await pilot.pause(0.2)
+            back = (geometry.draft is not None
+                    and abs(geometry.draft.target - 0.25) < 1e-9
+                    and abs(geometry.draft.result.atoms[2][1] - 4.25) < 1e-9)
+            check("- and + step the preview over a zero move: 0.25 to -0.25 and back",
+                  over and back, f"{over} {back} {geometry.draft}")
+
+            # D5: writing that move draft shows it with the group that moved.
+            await pilot.press("w")
+            await pilot.pause(0.2)
+            await pilot.press("enter")
+            await pilot.pause(0.2)
+            await pilot.press("enter")
+            await pilot.pause(0.2)
+            check("a move draft written with w is shown with the group that moved",
+                  await until(lambda: app.selected_label == "mv_edit1"
+                              and geometry.group == frozenset({2, 3, 4})
+                              and geometry.draft is None, 10),
+                  f"{app.selected_label} {geometry.group} {geometry.draft} {seen!r}")
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
