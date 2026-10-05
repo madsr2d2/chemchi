@@ -216,11 +216,12 @@ class ProcessProbe(LivenessProbe):
     name = "process"
 
     def snapshot(self, job_dirs=None):
-        stems = running_orca_stems()
-        programs = programs_from(_orca_entries())
+        entries = _orca_entries()
+        stems = stems_from(entries)
+        programs = programs_from(entries)
         return {cwd: Liveness(True, self.name, since=t, stems=stems.get(cwd),
                               programs=programs.get(cwd))
-                for cwd, t in running_orca_cwds().items()}
+                for cwd, t in cwds_from(entries).items()}
 
     def default(self, job_dir):
         return Liveness(False, self.name)
@@ -298,8 +299,8 @@ class SlurmProbe(LivenessProbe):
     def _processes(self) -> tuple[dict, dict, dict]:
         """The process table's cwds, stems and programs, in one tuple. A
         probe whose processes are elsewhere (a remote root's) overrides this."""
-        return (running_orca_cwds(), running_orca_stems(),
-                programs_from(_orca_entries()))
+        entries = _orca_entries()
+        return cwds_from(entries), stems_from(entries), programs_from(entries)
 
     def snapshot(self, job_dirs=None):
         """Every SLURM job matched to a job directory. The candidates under a
