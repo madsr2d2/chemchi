@@ -2662,8 +2662,8 @@ def test_the_theme_picker_previews_and_remembers():
             app = MonitorApp(root, liveness="mtime", graphics="text", notify_mode="off")
             async with app.run_test(size=(180, 50)) as pilot:
                 await pilot.pause(0.2)
-                check("a fresh app starts on textual-dark when nothing is saved (D6)",
-                      app.theme == "textual-dark", app.theme)
+                check("a fresh app starts on tokyo-night when nothing is saved (D6)",
+                      app.theme == "tokyo-night", app.theme)
 
                 await pilot.press("T")
                 await pilot.pause(0.2)
@@ -2672,14 +2672,14 @@ def test_the_theme_picker_previews_and_remembers():
 
                 await pilot.press("down")
                 await pilot.pause(0.2)
-                check("the highlight previews the next sorted theme, unsaved",
-                      app.theme == "textual-light" and not config.exists(),
+                check("the highlight previews the first theme when the last wraps, unsaved",
+                      app.theme == "atom-one-dark" and not config.exists(),
                       f"{app.theme} {config.exists()}")
 
                 await pilot.press("escape")
                 await pilot.pause(0.2)
                 check("escape restores the theme it opened on and writes nothing",
-                      app.theme == "textual-dark" and not config.exists()
+                      app.theme == "tokyo-night" and not config.exists()
                       and not isinstance(app.screen, ThemePicker),
                       f"{app.theme} {config.exists()}")
 
@@ -2691,7 +2691,7 @@ def test_the_theme_picker_previews_and_remembers():
                 await pilot.pause(0.2)
                 stored = json.loads(config.read_text()) if config.exists() else None
                 check("enter keeps the previewed theme and saves its name (D6)",
-                      app.theme == "textual-light" and stored == {"theme": "textual-light"},
+                      app.theme == "atom-one-dark" and stored == {"theme": "atom-one-dark"},
                       f"{app.theme} {stored}")
 
         with tempfile.TemporaryDirectory() as tmp:
@@ -2701,17 +2701,17 @@ def test_the_theme_picker_previews_and_remembers():
 
             app = MonitorApp(root, liveness="mtime", graphics="text", notify_mode="off")
             check("a new app applies the saved theme at start (D6)",
-                  app.theme == "textual-light", app.theme)
+                  app.theme == "atom-one-dark", app.theme)
 
             config.write_text(json.dumps({"theme": "no-such-theme"}))
             app = MonitorApp(root, liveness="mtime", graphics="text", notify_mode="off")
             check("an unknown saved name is ignored (D6)",
-                  app.theme == "textual-dark", app.theme)
+                  app.theme == "tokyo-night", app.theme)
 
             config.write_text("not json")
             app = MonitorApp(root, liveness="mtime", graphics="text", notify_mode="off")
             check("a malformed settings file is ignored like no settings (D6)",
-                  app.theme == "textual-dark", app.theme)
+                  app.theme == "tokyo-night", app.theme)
     finally:
         if previous is None:
             config.unlink(missing_ok=True)
@@ -2858,8 +2858,8 @@ def test_every_theme_is_readable():
 
             config.write_text(json.dumps({"theme": "ansi-dark"}))
             app = MonitorApp(root, liveness="mtime", graphics="text", notify_mode="off")
-            check("a saved ANSI theme is ignored and textual-dark stays (D3)",
-                  app.theme == "textual-dark", app.theme)
+            check("a saved ANSI theme is ignored and tokyo-night stays (D3)",
+                  app.theme == "tokyo-night", app.theme)
     finally:
         if previous is None:
             config.unlink(missing_ok=True)

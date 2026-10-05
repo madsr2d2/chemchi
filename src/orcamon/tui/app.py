@@ -2476,6 +2476,8 @@ class MonitorApp(App):
         saved_theme = settings.load().get("theme")
         if isinstance(saved_theme, str) and saved_theme in pickable_themes(self):
             self.theme = saved_theme
+        else:
+            self.theme = "tokyo-night"
         self.root = root.resolve()
         # The mirror when ROOT is a remote root (D1): the TUI syncs it on a
         # timer and on `r`, off the main thread, and reads its liveness from
