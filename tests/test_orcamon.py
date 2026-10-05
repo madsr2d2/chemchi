@@ -5503,11 +5503,13 @@ def test_bond_orders_reach_connectivity_and_select():
         (plain / "job.out").write_text(
             _opt(2, [-80.00, -80.10]) + _CONVERGED + "\n" + _DONE + "\n")
         _runs_tree(root)
-        # The discovered run's stem is its log's name, `slurm-7`; AG8's
-        # `for_point` reads a run's wbo as `<stem>.wbo` unless the stem is the
-        # program's own, so `slurm-7.wbo` is the file `select` looks for.
-        (root / "xtb_slurm" / "slurm-7.wbo").write_text(
+        # xtb writes a plain `wbo` unless its command line named a namespace,
+        # so `wbo` is the file `select` reads; `slurm-7.wbo` beside it is a
+        # decoy the old stem rule would have picked.
+        (root / "xtb_slurm" / "wbo").write_text(
             "           2           1  0.96244885145753034\n           3           1  0.95\n")
+        (root / "xtb_slurm" / "slurm-7.wbo").write_text(
+            "           2           1  0.5\n           3           1  0.5\n")
         argv = ["--root", str(root), "--liveness", "mtime", "--no-cache"]
 
         rule = ("bonds: under 1.2 × the sum of the two covalent radii (Cordero 2008), "

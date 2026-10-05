@@ -761,6 +761,7 @@ def test_bond_orders_map_and_classify():
                                           ("H", 0.96, 0.0, 0.0),
                                           ("H", -0.24, 0.93, 0.0)], "xtbopt.xyz")
         xtb.state.result_geometry_file = "xtbopt.xyz"
+        xtb.state.namespace = "xtb_slurm"
         xtb_bo = for_point(xtb, xtb.file_geometry)
         check("an xtb run's own result geometry reads its namespace's wbo",
               xtb_bo is not None and xtb_bo.source == "Wiberg"
@@ -790,6 +791,37 @@ def test_bond_orders_map_and_classify():
     check("the rows are sorted by (i, j)",
           [(i, j) for i, j, *_ in found] == sorted((i, j) for i, j, *_ in found),
           f"{[(i, j) for i, j, *_ in found]}")
+
+
+def test_xtb_bond_orders_follow_the_namespace():
+    print("\nan xtb run's wbo is named by its command line, not the job's stem (D9)")
+    import tempfile
+
+    from orcamon.core.bondorders import for_point
+
+    with tempfile.TemporaryDirectory() as tmp:
+        d = Path(tmp)
+        (d / "slurm-7.out").write_text(XTB_OPT_LOG)
+        (d / "xtbopt.xyz").write_text(WATER_XYZ)
+        (d / "wbo").write_text("           2           1  0.9\n")
+        job = Job(d, "slurm-7", d.parent, program="xtb", log="slurm-7.out")
+        job.refresh(Liveness(False, "process"))
+        bo = for_point(job, job.file_geometry)
+        check("a run whose command line named no namespace reads the plain wbo",
+              bo is not None and bo.source == "Wiberg"
+              and bo.orders == {(0, 1): 0.9} and bo.covered == frozenset({0, 1, 2}),
+              f"{bo and (bo.source, bo.orders, bo.covered)}")
+
+        job.state.namespace = "fast"
+        (d / "fast.wbo").write_text("           3           1  0.7\n")
+        fast = for_point(job, job.file_geometry)
+        check("a run with a namespace reads <namespace>.wbo",
+              fast is not None and fast.orders == {(0, 2): 0.7},
+              f"{fast and fast.orders}")
+
+        (d / "fast.wbo").unlink()
+        check("a namespaced run does not fall back to the plain wbo",
+              for_point(job, job.file_geometry) is None)
 
 
 def test_normal_modes_are_parsed():
@@ -4460,6 +4492,7 @@ if __name__ == "__main__":
     test_the_fast_path_reads_what_the_line_path_reads()
     test_mayer_bond_orders_are_read()
     test_bond_orders_map_and_classify()
+    test_xtb_bond_orders_follow_the_namespace()
     test_normal_modes_are_parsed()
     test_normal_modes_keep_only_imaginary()
     test_normal_modes_take_the_last_block()
