@@ -6,7 +6,7 @@ Plan: `docs/plans/PLAN_ORCAMON_UI_POLISH.md`. Branch `master` from `master` (`b4
 |---|---|---|---|---|
 | UP1 keys without Ctrl or Alt | DONE | ef21621 | 1 | monitor 481 pass / orcamon 642 pass, 0 failure(s); deviation accepted (see below) |
 | UP2 regrouped ? panel, README keys | DONE | 3ca595b | 1 | monitor 481 pass / orcamon 642 pass, 0 failure(s); panel 89×21 ≤ 100×26 |
-| UP3 theme picker | TODO | | | |
+| UP3 theme picker | DONE | 99f5846 | 1 | monitor 481 pass / orcamon 650 pass, 0 failure(s); settings.json at $XDG_CONFIG_HOME/orcamon |
 | UP4 theme colours for statuses and chart | TODO | | | |
 | UP5 renderers on any background, group hue | TODO | | | |
 | UP6 cache saved early, at exit, on hang-up | TODO | | | |
@@ -22,6 +22,7 @@ Statuses: TODO | DONE | BLOCKED
 | baseline | 0 failure(s) (481 pass) | 0 failure(s) (637 pass) |
 | after UP1 | 0 failure(s) (481 pass) | 0 failure(s) (642 pass) |
 | after UP2 | 0 failure(s) (481 pass) | 0 failure(s) (642 pass) |
+| after UP3 | 0 failure(s) (481 pass) | 0 failure(s) (650 pass) |
 
 ## Gates
 
@@ -33,6 +34,7 @@ Statuses: TODO | DONE | BLOCKED
 
 - 2026-10-05T08:36Z — UP1 DONE (ef21621), round 1 PASS. Reviewer accepted the picks-aware `action_more`/`action_less` deviation; both suites 0 failure(s).
 - 2026-10-05T08:45Z — UP2 DONE (3ca595b), round 1 PASS. Panel regrouped to jobs/chart/app/geometry · view/geometry · picks (89×21), README keys rewritten, grep acceptance clean; both suites 0 failure(s).
+- 2026-10-05T08:54Z — UP3 DONE (99f5846), round 1 PASS. Theme picker (`T`), `tui/settings.py`, saved theme applied at start, `XDG_CONFIG_HOME` scratch dir in tests, CLAUDE.md sentence; both suites 0 failure(s).
 
 ## Backlog
 
@@ -40,3 +42,5 @@ Statuses: TODO | DONE | BLOCKED
 - UP1: `action_nudge_up`/`action_nudge_down` and their `nudge_*` methods are no longer bound (kept per the task).
 - UP1: README key text (`README.md:204–220`, `:527–530`) still describes the old keys; UP2 covers it. (Resolved by UP2.)
 - UP2: the `KeysPanel` docstring and other comments still say `(D6)`; outside UP2's scope.
+- UP3: `settings.save()` has `except BaseException: os.unlink(tmp)`, which could itself raise on an error path; cosmetic.
+- UP3: the commit's `Co-Authored-By` line names DeepSeek rather than the session's attribution line; cosmetic.
