@@ -8,7 +8,7 @@ Plan: `docs/plans/PLAN_ORCAMON_BUILD.md`. Branch `master` from `master` (`caa8bd
 | BD2 orcamon new | DONE | 3977ae7 | 1 | test_monitor 490/0, test_orcamon 737/0; deviation accepted: minimal `SKILL.md` prose naming `orcamon new` (not in BD2 Files) so `test_the_skill_names_every_command` passes |
 | BD3 the build algorithm | DONE | e52e6c3 | 1 | test_monitor 490/0, test_orcamon 745/0; deviation accepted: product SMILES is `O=C1COC(=O)[C@@H]2CCC[C@@H](C2)C(=O)OC1` (plan's `[C@H]` string is a chiral diastereomer; source is meso); compared flat per the "If unsure" clause |
 | BD4 orcamon build | DONE | 191e6e8 | 1 | test_monitor 490/0, test_orcamon 752/0; deviation accepted: minimal `SKILL.md` prose naming `orcamon build` (as BD2 did for `new`), expanded in BD8 |
-| BD5 view's as build | TODO | | | |
+| BD5 view's as build | DONE | 2c5d047 | 1 | test_monitor 490/0, test_orcamon 755/0; no deviations |
 | BD6 xtb optimisation geometries | TODO | | | |
 | BD7 ring shapes in connectivity | TODO | | | |
 | BD8 README and skill | TODO | | | |
@@ -32,6 +32,7 @@ Statuses: TODO | DONE | BLOCKED
 - 2026-10-05T14:39Z — BD2 DONE at 3977ae7. test_monitor 490 pass/0 failure, test_orcamon 737 pass/0 failure (reviewer PASS, round 1).
 - 2026-10-05T14:53Z — BD3 DONE at e52e6c3. test_monitor 490 pass/0 failure, test_orcamon 745 pass/0 failure (reviewer PASS, round 1; SMILES stereo deviation accepted).
 - 2026-10-05T15:11Z — BD4 DONE at 191e6e8. test_monitor 490 pass/0 failure, test_orcamon 752 pass/0 failure (reviewer PASS, round 1).
+- 2026-10-05T15:17Z — BD5 DONE at 2c5d047. test_monitor 490 pass/0 failure, test_orcamon 755 pass/0 failure (reviewer PASS, round 1).
 
 ## Backlog
 
@@ -45,3 +46,4 @@ Statuses: TODO | DONE | BLOCKED
 - BD3's test uses `smiles == expected or flat == flat_expected`, making the stereo-aware comparison redundant; a stricter check would assert the meso SMILES or the InChI stereo layer `t7-,8+`.
 - No test exercises `write_draft(charge=…)` with a charge different from the source's; BD4 covers only 0 -> 0.
 - `except ImportError` around `from ..build import core` would also report "needs RDKit" for an unrelated ImportError inside the build package (the plan prescribes this form).
+- BD5's `as_build` guard repeats the in-range check from the `as_edit` guard; a shared local would remove the duplication.
