@@ -2557,7 +2557,9 @@ def test_statuses_take_the_theme_colours():
     import time as _time
     from pathlib import Path
 
-    from orcamon.tui.app import MonitorApp, themed, themed_markup
+    from textual.color import Color
+
+    from orcamon.tui.app import POINT_MARKER, MonitorApp, themed, themed_markup
 
     check("themed() rewrites only the words the palette knows",
           themed("bold red", {"red": "#BF616A"}) == "bold #BF616A"
@@ -2581,6 +2583,21 @@ def test_statuses_take_the_theme_colours():
                 await pilot.pause(0.05)
             await pilot.pause(0.2)
 
+            # UP4 backlog: _retheme clears the chart's signature, so the next
+            # draw after a theme change redraws the selected dot. Record what
+            # the chart passes, as test_the_chart_marks_the_point_it_selected
+            # does, and read the colour after the switch.
+            chart = app.query_one("#chart")
+            deadline = _time.monotonic() + 5
+            while len(chart._points) < 2 and _time.monotonic() < deadline:
+                await pilot.pause(0.05)
+            chart.select_point(cycle=1)
+            await pilot.pause(0.2)
+            calls = []
+            real_scatter = chart.plt.scatter
+            chart.plt.scatter = lambda *args, **kw: (
+                calls.append((args, kw)), real_scatter(*args, **kw))[1]
+
             app.theme = "nord"
             await pilot.pause()
             await pilot.pause()
@@ -2590,6 +2607,16 @@ def test_statuses_take_the_theme_colours():
             summary = app._rendered_text.get("summary", "")
             check("the summary is markup in nord's success colour (D7)",
                   "#A3BE8C" in summary, summary[:200])
+
+            # The chart reads the theme's error colour directly; readable()
+            # is what theme_palette applies to the status colours.
+            selection_color = Color.parse(app.theme_variables["error"]).rgb
+            marked = [args for args, kw in calls
+                      if len(args) >= 2 and args[0] == [1] and len(args[1]) == 1
+                      and kw.get("marker") == POINT_MARKER
+                      and kw.get("color") == selection_color]
+            check("the chart redraws the selected dot in nord's error colour (D7)",
+                  marked, f"{calls!r} expected color {selection_color!r}")
 
             app.theme = "textual-light"
             await pilot.pause()
