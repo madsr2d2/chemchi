@@ -317,6 +317,9 @@ H     -0.247465    0.936220   -1.796496
 H     -0.178835    1.401834   -0.103509
 '''
 
+# The bridge fragment BD3's build test fits onto two picked atoms (D4).
+BRIDGE = "[*:1]C(=O)OCC(=O)COC(=O)[*:2]"
+
 # The group-selection fixture: cyclopropyl-methanethiol and a water 3.5 Å
 # away, ten atoms whose bonds and walks the GS tests share.
 SELECT_ATOMS = [
