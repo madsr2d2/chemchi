@@ -1857,31 +1857,56 @@ def _first_free_output(out_path: Path, stem: str) -> int:
 
 @_with_job
 def cmd_run(args, job: Job) -> int:
-    """Start ORCA on this machine (D3, D4). Every refusal comes before
-    anything is written, so the job's directory is untouched unless the run
-    actually starts: a login node, no ORCA, a job already running, an input
-    with errors, `nprocs` above 1 with no `mpirun`, or an output that is
-    already there. `--rerun` keeps the old output as `<stem>.out.N`;
-    `--dry-run` makes every check and starts nothing. The process is detached
-    from this shell, and an ORCA that dies within `--settle` seconds is
-    reported with its output's tail and exit 1."""
-    _orca_only(job, "run")
+    """Start ORCA, xtb or CREST on this machine (D3, D4, D6). Every refusal
+    comes before anything is written, so the job's directory is untouched
+    unless the run actually starts: a login node, no binary, a job already
+    running, an input with errors, `nprocs` above 1 with no `mpirun`, or an
+    output that is already there. An xtb or CREST job is started from the
+    command its job file holds (D1). `--rerun` keeps the old output as
+    `<stem>.out.N`; `--dry-run` makes every check and starts nothing. The
+    process is detached from this shell, and a program that dies within
+    `--settle` seconds is reported with its output's tail and exit 1."""
+    program = job.state.program
+    stem = job.state.stem
+    tokens = None
+    if program != "orca":
+        # The job file is the command `run` starts; without one there is
+        # nothing to run (D1, D6).
+        tokens = commandjob.read_job_file(
+            commandjob.job_file(job.state.path, stem, program), program)
+        if tokens is None:
+            raise UsageError(f"{job.label} has no {stem}.{program} job file: "
+                             f"write one with orcamon derive --{program}")
     if not args.local:
         login = runner.slurm_login_node()
         if login is not None:
             raise UsageError(login)
     try:
-        orca = runner.find_orca(args.orca)
+        if program == "orca":
+            binary = runner.find_orca(args.orca)
+        else:
+            binary = runner.find_program(program, getattr(args, program))
     except runner.RunError as exc:
         raise UsageError(str(exc)) from None
-    if (job.liveness is not None and (job.liveness.alive is True or job.liveness.queued)) \
-            or runner.driver_pids(job.state.path, job.state.stem):
+    if program == "orca":
+        running = ((job.liveness is not None and (job.liveness.alive is True
+                                                  or job.liveness.queued))
+                   or runner.driver_pids(job.state.path, stem))
+    else:
+        # An xtb or CREST run has no driver: its own process on the job's
+        # coordinate file is the run (D6).
+        running = ((job.liveness is not None and (job.liveness.alive is True
+                                                  or job.liveness.queued))
+                   or runner.program_pids(job.state.path, program, tokens[1]))
+    if running:
         raise UsageError(f"{job.label} is already running: orcamon stop it first, "
                          "if the person asks")
-    if job.input is None:
-        raise UsageError(f"no readable input: {job.inp_path}")
-
-    result = inputcheck.check_input(job)
+    if program == "orca":
+        if job.input is None:
+            raise UsageError(f"no readable input: {job.inp_path}")
+        result = inputcheck.check_input(job)
+    else:
+        result = commandjob.check_command_job(job)
     for finding in result.errors:
         print(f"error: {finding.message}")
     if result.errors:
@@ -1889,23 +1914,28 @@ def cmd_run(args, job: Job) -> int:
         raise UsageError(f"the input has {n} error{'s' if n != 1 else ''}: "
                          f"fix them before running (orcamon check {job.label})")
     warnings = [f for f in result.warnings if f.code != "output_exists"]
-    nprocs = job.input.nprocs or 1
-    if nprocs > 1 and shutil.which("mpirun") is None:
-        raise UsageError(f"nprocs {nprocs} needs mpirun on PATH: "
-                         "ORCA runs its parallel modules through it")
+    if program == "orca":
+        nprocs = job.input.nprocs or 1
+        if nprocs > 1 and shutil.which("mpirun") is None:
+            raise UsageError(f"nprocs {nprocs} needs mpirun on PATH: "
+                             "ORCA runs its parallel modules through it")
 
-    stem = job.state.stem
+    # ORCA's output is its log path; an xtb or CREST run always writes
+    # `<stem>.out`, whether or not discovery has found a log for it yet (D1).
+    out = job.out_path if program == "orca" else job.state.path / f"{stem}.out"
     free = previous = None
-    if job.out_path.exists():
-        free = _first_free_output(job.out_path, stem)
+    if out.exists():
+        free = _first_free_output(out, stem)
         if not args.rerun:
             raise UsageError(f"{stem}.out exists: --rerun moves it to "
                              f"{stem}.out.{free} and runs again")
-        previous = str(job.out_path.with_name(f"{stem}.out.{free}"))
+        previous = str(out.with_name(f"{stem}.out.{free}"))
 
     doc = {
-        "job": job.label, "dry_run": bool(args.dry_run), "orca": str(orca),
-        "output": str(job.out_path), "previous_output": previous,
+        "job": job.label, "dry_run": bool(args.dry_run),
+        "orca": str(binary) if program == "orca" else None,
+        "program": program, "binary": str(binary),
+        "output": str(out), "previous_output": previous,
         "pid": None, "exited": None, "tail": [],
         "warnings": [{"code": f.code, "message": f.message} for f in warnings],
         "focus_queued": False,
@@ -1920,13 +1950,22 @@ def cmd_run(args, job: Job) -> int:
         else:
             if previous is not None:
                 print(f"would move {stem}.out to {stem}.out.{free}")
-            print(f"would start: {orca} {stem}.inp in {job.state.path}")
+            if program == "orca":
+                print(f"would start: {binary} {stem}.inp in {job.state.path}")
+            else:
+                print(f"would start: {binary} {shlex.join(tokens[1:])} "
+                      f"in {job.state.path}")
         return EXIT_OK
 
     if previous is not None:
-        os.replace(job.out_path, previous)
+        os.replace(out, previous)
 
-    pid, code, tail = runner.start_orca(orca, job.state.path, stem, args.settle)
+    if program == "orca":
+        pid, code, tail = runner.start_orca(binary, job.state.path, stem,
+                                            args.settle)
+    else:
+        pid, code, tail = runner.start_program(binary, job.state.path, stem,
+                                               tokens, args.settle)
     doc["tail"] = tail
     if code is not None:
         doc["exited"] = code
@@ -1935,18 +1974,23 @@ def cmd_run(args, job: Job) -> int:
         else:
             for line in tail:
                 print(line)
-        print(f"orcamon: ORCA exited with status {code} within {args.settle:g} s; "
+        name = "ORCA" if program == "orca" else program
+        print(f"orcamon: {name} exited with status {code} within {args.settle:g} s; "
               "the output's last lines are above", file=sys.stderr)
         return EXIT_JOB_BAD
 
     doc["pid"] = pid
-    runner.write_pidfile(job.state.path, stem, pid)
+    runner.write_pidfile(job.state.path, stem, pid, program)
     if not args.json:
-        print(f"started {job.label}: pid {pid}, {orca} {stem}.inp, output {job.out_path}")
+        if program == "orca":
+            print(f"started {job.label}: pid {pid}, {binary} {stem}.inp, output {out}")
+        else:
+            print(f"started {job.label}: pid {pid}, "
+                  f"{binary} {shlex.join(tokens[1:])}, output {out}")
     if not args.no_focus:
         view = steer.current_view()
         if view is not None:
-            file = job.inp_path.resolve()
+            file = (job.inp_path if program == "orca" else job.file).resolve()
             if file.is_relative_to(Path(view["root"])):
                 _queue_focus(view, file)
                 doc["focus_queued"] = True
@@ -1962,19 +2006,35 @@ def cmd_run(args, job: Job) -> int:
 
 @_with_job
 def cmd_stop(args, job: Job) -> int:
-    """End a job's ORCA run on this machine (D7): the `orca` driver running
-    that job's input and its whole process tree, and nothing else -- SIGTERM
-    to all of them, then SIGKILL to whatever outlives `--grace` seconds. A
-    job SLURM runs is refused with the `scancel` command to use instead: its
-    processes are not on this node for `stop` to find."""
-    _orca_only(job, "stop")
+    """End a job's ORCA, xtb or CREST run on this machine (D6, D7): the
+    `orca` driver running that job's input, or the `xtb`/`crest` processes
+    on the coordinate file its command names, and their whole process trees,
+    and nothing else -- SIGTERM to all of them, then SIGKILL to whatever
+    outlives `--grace` seconds. A job SLURM runs is refused with the
+    `scancel` command to use instead: its processes are not on this node for
+    `stop` to find."""
+    program = job.state.program
+    stem = job.state.stem
     if job.liveness is not None and job.liveness.source == "slurm" and job.liveness.sched_id:
         raise UsageError(f"{job.label} runs under SLURM as job {job.liveness.sched_id}: "
                          f"stop it with scancel {job.liveness.sched_id}")
-    roots = runner.driver_pids(job.state.path, job.state.stem)
-    if not roots:
-        raise UsageError(f"{job.label} is not running: no ORCA in {job.state.path} "
-                         f"names {job.state.stem}.inp")
+    if program == "orca":
+        roots = runner.driver_pids(job.state.path, stem)
+        if not roots:
+            raise UsageError(f"{job.label} is not running: no ORCA in {job.state.path} "
+                             f"names {stem}.inp")
+    else:
+        # An xtb or CREST job file names the coordinate file directly; a run
+        # found from its log alone says it in the log, and one whose first
+        # output is not written yet keeps the fixed name `run` writes (D6).
+        tokens = commandjob.read_job_file(
+            commandjob.job_file(job.state.path, stem, program), program)
+        coordinate = tokens[1] if tokens is not None else (
+            getattr(job.state, "coordinate_file", None) or "job.xyz")
+        roots = runner.program_pids(job.state.path, program, coordinate)
+        if not roots:
+            raise UsageError(f"{job.label} is not running: no {program} in "
+                             f"{job.state.path} runs {coordinate}")
     try:
         terminated, killed = runner.stop_tree(roots, args.grace)
     except runner.RunError as exc:

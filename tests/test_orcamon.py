@@ -8854,12 +8854,22 @@ def test_ordinary_commands_answer_for_every_program():
         saved = os.environ.get("XDG_CACHE_HOME")
         os.environ["XDG_CACHE_HOME"] = str(Path(tmp) / "cache")
         try:
+            # RX5 gives run and stop their own path for an xtb or CREST job:
+            # with no job file they answer rather than refuse as ORCA-only.
             refused = {command: _orcamon([*argv, command, "xtb_slurm"])
-                       for command in ("check", "run", "stop", "input", "errors")}
-            check("check, run, stop, input and errors refuse an xtb run",
+                       for command in ("check", "input", "errors")}
+            run = _orcamon([*argv, "run", "xtb_slurm"])
+            stop = _orcamon([*argv, "stop", "xtb_slurm"])
+            check("check, input and errors still refuse an xtb run; run and stop "
+                  "answer for it from its log alone",
                   all(code == 2 and "is a xtb job" in err
-                      for code, _out, err in refused.values()),
-                  f"{ {c: (r[0], r[2][:120]) for c, r in refused.items()} }")
+                      for code, _out, err in refused.values())
+                  and run[0] == 2
+                  and "has no slurm-7.xtb job file: write one with orcamon derive --xtb"
+                  in run[2]
+                  and stop[0] == 2 and "is not running: no xtb in" in stop[2],
+                  f"{ {c: (r[0], r[2][:120]) for c, r in refused.items()} } "
+                  f"run={run} stop={stop}")
             check("input's refusal names the run's own command line",
                   "(its command: /opt/xtb/bin/xtb mol.xyz --ohess vtight --alpb water "
                   "--chrg -1 --uhf 1 --json)" in refused["input"][2],
@@ -9950,6 +9960,106 @@ def test_the_runner_starts_and_stops_xtb_and_crest():
                 runner.stop_tree(still, 1.0)
 
 
+def test_run_and_stop_an_xtb_or_crest_job():
+    print("\nrun and stop: an xtb or CREST job starts and ends with the same commands")
+    import tempfile
+    from pathlib import Path
+
+    from orcamon.core import runner
+    from test_monitor import WATER_XYZ, XTB_OPT_LOG
+
+    started = []
+    with tempfile.TemporaryDirectory(prefix="orcamon_cli_program_") as tmp:
+        root = Path(tmp)
+        fake = {"xtb": _fake_program(root / "xtb_bin", "xtb"),
+                "crest": _fake_program(root / "crest_bin", "crest")}
+        (root / "water.xyz").write_text(WATER_XYZ)
+        base = ["--root", str(root), "--liveness", "process", "--no-cache"]
+        try:
+            _orcamon([*base, "new", str(root / "water.xyz"), "--charge", "0",
+                      "--mult", "1", "--draft", str(root / "src"), "--no-focus"])
+            for target, program, args in (("x1", "xtb", "--opt"),
+                                          ("c1", "crest", "--gfnff -T 2"),
+                                          ("f1", "xtb", "--opt FAKE_FAIL"),
+                                          ("d1", "xtb", "--opt")):
+                _orcamon([*base, "derive", "src", f"--{program}", args,
+                          "--draft", str(root / target), "--no-focus"])
+
+            def run(name, program, *extra):
+                return _orcamon([*base, "run", name, f"--{program}", str(fake[program]),
+                                 "--settle", "0.5", "--no-focus", *extra])
+
+            def pid_of(text):
+                first = text.splitlines()[0] if text else ""
+                return int(first.split("pid ", 1)[1].split(",", 1)[0]) if "pid " in first else 0
+
+            code, out, err = run("x1", "xtb")
+            pid = pid_of(out)
+            started.append(pid)
+            code_ls, doc, err_ls = _json([*base, "ls"])
+            by_label = {j["label"]: j for j in doc["jobs"]} if doc else {}
+            x1 = by_label.get("x1", {})
+            check("run x1 starts the fake xtb, records job.xtb.pid, and ls sees it running",
+                  code == 0 and out.startswith("started x1: pid ")
+                  and "job.xyz --opt --chrg 0 --uhf 0, output " in out
+                  and (root / "x1" / "job.xtb.pid").is_file()
+                  and x1.get("status") == "running" and x1.get("program") == "xtb",
+                  f"{code} {out!r} {err!r} | {code_ls} {x1} {err_ls!r}")
+
+            code, out, err = run("x1", "xtb")
+            check("a second run is refused while the fake xtb is alive",
+                  code == 2 and "x1 is already running" in err, f"{code} {out!r} {err!r}")
+
+            code, out, err = _orcamon([*base, "stop", "x1"])
+            left = runner.program_pids(root / "x1", "xtb", "job.xyz")
+            check("stop x1 ends the fake xtb and its child",
+                  code == 0 and left == [], f"{code} {out!r} {err!r} left={left}")
+
+            code, out, err = run("x1", "xtb")
+            code2, out2, err2 = run("x1", "xtb", "--rerun")
+            started.append(pid_of(out2))
+            code3, out3, err3 = _orcamon([*base, "stop", "x1"])
+            check("the old output needs --rerun, which keeps it as job.out.1 and runs again",
+                  code == 2 and "job.out exists: --rerun" in err
+                  and code2 == 0 and (root / "x1" / "job.out.1").is_file()
+                  and code3 == 0
+                  and runner.program_pids(root / "x1", "xtb", "job.xyz") == [],
+                  f"{code} {out!r} {err!r} | {code2} {out2!r} {err2!r} | "
+                  f"{code3} {out3!r} {err3!r}")
+
+            code, out, err = run("f1", "xtb")
+            check("an xtb that dies at once is reported with its status and exit 1",
+                  code == 1 and "abnormal termination of xtb" in out
+                  and "xtb exited with status 1 within 0.5 s" in err,
+                  f"{code} {out!r} {err!r}")
+
+            code, out, err = run("c1", "crest")
+            started.append(pid_of(out))
+            code2, out2, err2 = _orcamon([*base, "stop", "c1"])
+            check("run c1 starts CREST with its thread flag, and stop c1 ends it",
+                  code == 0 and "-T 2" in (out.splitlines() or [""])[0]
+                  and code2 == 0
+                  and runner.program_pids(root / "c1", "crest", "job.xyz") == [],
+                  f"{code} {out!r} {err!r} | {code2} {out2!r} {err2!r}")
+
+            logjob = root / "logjob"
+            logjob.mkdir()
+            (logjob / "xtb.out").write_text(XTB_OPT_LOG)
+            code, out, err = run("logjob", "xtb")
+            code2, out2, err2 = run("d1", "xtb", "--dry-run")
+            check("a log-only run has no job file to start, and --dry-run starts nothing",
+                  code == 2
+                  and "has no xtb.xtb job file: write one with orcamon derive --xtb" in err
+                  and code2 == 0 and "would start: " in out2
+                  and not (root / "d1" / "job.out").exists()
+                  and runner.program_pids(root / "d1", "xtb", "job.xyz") == [],
+                  f"{code} {out!r} {err!r} | {code2} {out2!r} {err2!r}")
+        finally:
+            still = [p for p in started if p and runner.alive(p)]
+            if still:
+                runner.stop_tree(still, 1.0)
+
+
 if __name__ == "__main__":
     test_the_core_needs_only_the_standard_library()
     test_a_job_argument_names_one_job()
@@ -10096,6 +10206,7 @@ if __name__ == "__main__":
     test_check_reads_an_xtb_or_crest_job()
     test_derive_writes_an_xtb_or_crest_job()
     test_the_runner_starts_and_stops_xtb_and_crest()
+    test_run_and_stop_an_xtb_or_crest_job()
     print(f"\n{len(FAILURES)} failure(s)"
           + (": " + ", ".join(FAILURES) if FAILURES else ""))
     raise SystemExit(1 if FAILURES else 0)
