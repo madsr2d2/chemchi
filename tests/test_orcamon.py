@@ -4478,6 +4478,101 @@ def test_the_tui_previews_a_group_move():
         asyncio.run(drive(root))
 
 
+def test_g_moves_atoms_between_the_layers():
+    print("\nG toggles the group or the picks between the QM region and the environment (D5-D7)")
+    import asyncio
+    import tempfile
+    import time as _time
+    from pathlib import Path
+
+    from test_monitor import SELECT_ATOMS
+
+    from orcamon.tui.app import MonitorApp
+
+    atoms_text = "".join(f"{el} {x} {y} {z}\n" for el, x, y, z in SELECT_ATOMS)
+
+    async def drive(root):
+        app = MonitorApp(root, liveness="mtime", graphics="text", notify_mode="off")
+        async with app.run_test(size=(180, 50)) as pilot:
+            pane = app.query_one("#geometry")
+            deadline = _time.monotonic() + 5
+            while not (app.jobs and all(j.parsed for j in app.jobs)) and _time.monotonic() < deadline:
+                await pilot.pause(0.05)
+            qmx_job = next(j for j in app.jobs if j.label == "qmx")
+            app._select_label(qmx_job.label)
+            deadline = _time.monotonic() + 3
+            while pane._job is not qmx_job and _time.monotonic() < deadline:
+                await pilot.pause(0.05)
+            seen = []
+            real = app.notify
+            app.notify = lambda message, **kw: (seen.append(str(message)), real(message, **kw))[1]
+            title = lambda: pane.border_title
+
+            async def press(key):
+                pane.focus()
+                await pilot.press(key)
+                await pilot.pause(0.2)
+
+            pane.set_group(frozenset({7, 8, 9}))
+            await press("G")
+            check("G puts the group into the QM region and names the change in the title",
+                  pane.layer_change == (frozenset({0, 1, 2, 3}),
+                                        frozenset({0, 1, 2, 3, 7, 8, 9}))
+                  and pane._layer_qm(pane._job) == {0, 1, 2, 3, 7, 8, 9}
+                  and "QM 4 → 7 · w writes · esc drops" in title(),
+                  f"{pane.layer_change} {pane._layer_qm(pane._job)} {title()!r}")
+
+            await press("G")
+            check("G again takes the group back out and drops the pending change",
+                  pane.layer_change is None, f"{pane.layer_change} {title()!r}")
+
+            pane.set_group(frozenset())
+            pane.set_selection((3,))
+            await press("G")
+            check("G takes the picks out of the region when they are all in it",
+                  pane.layer_change == (frozenset({0, 1, 2, 3}),
+                                        frozenset({0, 1, 2})),
+                  f"{pane.layer_change}")
+
+            await press("escape")
+            check("escape drops the pending change and keeps the picks",
+                  pane.layer_change is None and pane.selection == (3,),
+                  f"{pane.layer_change} {pane.selection}")
+
+            pane.set_selection((0, 1, 2, 3))
+            await press("G")
+            check("G refuses to leave the QM region empty and changes nothing",
+                  "the QM region would be empty" in seen
+                  and pane.layer_change is None,
+                  f"{seen!r} {pane.layer_change}")
+
+            app._select_label("water")
+            deadline = _time.monotonic() + 3
+            while (pane._job is None or pane._job.label != "water") and _time.monotonic() < deadline:
+                await pilot.pause(0.05)
+            pane.set_selection((0,))
+            await press("G")
+            check("G on an input without a QMAtoms list refuses and changes nothing",
+                  "this input has no QMAtoms list: G changes the QM region of a "
+                  "multilayer job" in seen
+                  and pane.layer_change is None,
+                  f"{seen!r} {pane.layer_change}")
+
+            check("G wrote nothing into qmx",
+                  sorted(os.listdir(root / "qmx")) == ["job.inp"],
+                  f"{sorted(os.listdir(root / 'qmx'))}")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        qmx = root / "qmx"
+        qmx.mkdir(parents=True)
+        (qmx / "job.inp").write_text(
+            "! QM/XTB B97-3c\n%qmmm\n  QMAtoms {0:3} end\n  Charge_Total 0\n"
+            "  Mult_Total 1\nend\n* xyz 0 1\n" + atoms_text + "*\n")
+        _water_job(root, "water")
+        asyncio.run(drive(root))
+
+
 def test_a_pop_up_is_never_under_the_picture():
     print("\na pop-up hides the pixel image while it is open (D6)")
     import asyncio
@@ -8476,6 +8571,7 @@ if __name__ == "__main__":
     test_the_tui_grows_a_group()
     test_the_tui_shares_its_group_with_an_agent()
     test_the_tui_previews_a_group_move()
+    test_g_moves_atoms_between_the_layers()
     test_a_pop_up_is_never_under_the_picture()
     test_every_popup_shares_one_frame()
     test_a_herdr_pane_hides_its_layer()
