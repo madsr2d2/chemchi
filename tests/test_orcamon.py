@@ -3900,7 +3900,7 @@ def test_the_tui_previews_a_group_move():
 
     from test_monitor import MOVE_ATOMS
 
-    from orcamon.tui.app import MonitorApp
+    from orcamon.tui.app import MonitorApp, ValuePrompt
 
     async def drive(root):
         app = MonitorApp(root, liveness="mtime", graphics="text", notify_mode="off")
@@ -3932,6 +3932,21 @@ def test_the_tui_previews_a_group_move():
             check("the preview leaves the job directory alone",
                   sorted(os.listdir(root / "mv")) == ["job.inp"],
                   f"{sorted(os.listdir(root / 'mv'))}")
+
+            # The move distance is Å the group travels, not the picked value
+            # `e` sets, so it must not leak into `e`'s prompt (D4).
+            await pilot.press("e")
+            await pilot.pause(0.2)
+            prompt = app.screen
+            field = prompt.query_one("#value") if isinstance(prompt, ValuePrompt) else None
+            await pilot.press("escape")
+            await pilot.pause(0.2)
+            check("a group-move draft does not pre-fill e's prompt with the move distance",
+                  isinstance(prompt, ValuePrompt)
+                  and getattr(field, "value", None) == "1.500"
+                  and not isinstance(app.screen, ValuePrompt)
+                  and geometry.draft is not None,
+                  f"{prompt!r} {getattr(field, 'value', None)!r} {geometry.draft}")
 
             await pilot.press("plus")
             await pilot.pause(0.2)

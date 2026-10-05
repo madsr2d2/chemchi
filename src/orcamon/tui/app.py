@@ -1088,8 +1088,11 @@ class RotatableGeometryImage(Widget):
         return base, selection
 
     def _draft_target(self, selection) -> float | None:
-        """The target of the preview for `selection`, when one is live."""
-        if self.draft is not None and self.draft.picked == tuple(selection):
+        """The target of the live value preview for `selection`, when there is
+        one. A group-move draft's `target` is the distance the group travels,
+        not the picked value `e` sets, so it never answers here (D4)."""
+        if (self.draft is not None and self.draft.group is None
+                and self.draft.picked == tuple(selection)):
             return self.draft.target
         return None
 
