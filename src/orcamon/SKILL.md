@@ -215,6 +215,9 @@ shorter than 1.2 × the sum of the two atoms' covalent radii (C–C 1.82 Å, C�
 1.28 Å, O–H 1.16 Å, C–S 2.17 Å), and two hydrogens closer than 1.0 Å count
 too, so a hydrogen bond or a long transition-state bond is not one.
 
+`orcamon edit JOB --move-group SPEC --away-from SPEC --by D` (or
+`--until-clear X`) moves a group rigidly away from the centre of other atoms.
+
 `--set-angle A B C DEG` sets the angle at B: one arm turns about B,
 perpendicular to the plane of the three atoms, so every bond keeps its length.
 `--set-angle` is refused when B is not bonded to both A and C (the message
