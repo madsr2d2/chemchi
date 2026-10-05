@@ -326,7 +326,10 @@ one fragment that are not bonded), a `note` says why. The person can make the
 same edit themselves in the TUI (`e` types a value, `+`/`-` nudge it, `w`
 writes the draft job and sets its keywords as they write it): a preview
 they have not written shows in `view` as `draft`, and a written one is
-simply the job their TUI shows. Their
+simply the job their TUI shows. The person can also move atoms between the QM
+region and the environment of a multilayer job with `G` in the TUI; a change
+they have not written shows in `view` as `QM region`, with an `as derive`
+line that writes it (fill in a DIR, as `as edit`); `escape` drops it. Their
 job list is a tree whose closed folders still count what needs a look,
 and `?` shows them every key; neither changes what `orcamon view` reports.
 Never delete, move or rename job files yourself. An atom number means

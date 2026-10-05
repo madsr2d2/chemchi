@@ -3331,6 +3331,8 @@ class MonitorApp(App):
             "as_edit": None,
             "selection_note": None,
             "draft": None,
+            "qm_change": None,
+            "as_derive": None,
             "focus": self._last_focus,
         }
         if geometry.draft is not None:
@@ -3386,6 +3388,12 @@ class MonitorApp(App):
                         "value": round(value, 4),
                         "unit": "angstrom" if kind == "distance" else "degree",
                     }
+            if geometry.layer_change is not None:
+                before, after = geometry.layer_change
+                doc["qm_change"] = {"before": sorted(before), "after": sorted(after)}
+                doc["as_derive"] = shlex.join(
+                    ["orcamon", "derive", file, "--qm-atoms",
+                     selection.cli_ranges(after), *args, "--draft", "DIR"])
         if doc != self._published:
             doc["updated_unix_s"] = time.time()
             try:

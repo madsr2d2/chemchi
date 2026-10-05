@@ -3555,6 +3555,113 @@ def test_view_hands_over_an_edit():
                 os.environ["XDG_STATE_HOME"] = saved
 
 
+def test_view_shows_a_pending_qm_change():
+    print("\nview shows the pending QM change and the derive command that writes it (D8)")
+    import asyncio
+    import shlex
+    import tempfile
+    import time as _time
+    from pathlib import Path
+
+    from test_monitor import SELECT_ATOMS
+
+    from orcamon.core import steer
+    from orcamon.tui.app import MonitorApp
+
+    file = "/r/w/job.inp"
+    atoms_text = "".join(f"{el} {x} {y} {z}\n" for el, x, y, z in SELECT_ATOMS)
+
+    async def drive(root):
+        app = MonitorApp(root, liveness="mtime", graphics="text", notify_mode="off")
+        async with app.run_test(size=(180, 50)) as pilot:
+            pane = app.query_one("#geometry")
+            deadline = _time.monotonic() + 5
+            while (not (app.jobs and all(j.parsed for j in app.jobs))
+                   and _time.monotonic() < deadline):
+                await pilot.pause(0.05)
+            qmx_job = next(j for j in app.jobs if j.label == "qmx")
+            app._select_label(qmx_job.label)
+            deadline = _time.monotonic() + 3
+            while pane._job is not qmx_job and _time.monotonic() < deadline:
+                await pilot.pause(0.05)
+            pane.set_group(frozenset({7, 8, 9}))
+            pane.focus()
+            await pilot.press("G")
+            await pilot.pause(0.2)
+            doc = steer.read_json(steer.view_path()) or {}
+            check("the TUI publishes the pending QM change and the derive command",
+                  doc.get("qm_change") == {"before": [0, 1, 2, 3],
+                                           "after": [0, 1, 2, 3, 7, 8, 9]}
+                  and doc.get("as_derive")
+                  == shlex.join(["orcamon", "derive",
+                                 str((root / "qmx" / "job.inp").resolve()),
+                                 "--qm-atoms", "0:3,7:9", "--draft", "DIR"]),
+                  f"{doc}")
+            await pilot.press("escape")
+            await pilot.pause(0.2)
+            doc = steer.read_json(steer.view_path()) or {}
+            check("escape drops the pending change from the published view",
+                  doc.get("qm_change") is None and doc.get("as_derive") is None,
+                  f"{doc}")
+
+    saved = os.environ.get("XDG_STATE_HOME")
+    with tempfile.TemporaryDirectory() as tmp:
+        os.environ["XDG_STATE_HOME"] = tmp
+        try:
+            base = {
+                "schema": 1, "pid": os.getpid(), "host": steer.host_name(),
+                "root": "/r", "updated_unix_s": _time.time(),
+                "job": {"label": "w", "file": file},
+                "geometry": {"shown": "cycle 2", "following": True, "args": []},
+                "atoms_shown": 10, "mode": None,
+                "selection": [], "selection_atoms": [], "measurement": None,
+                "as_xyz": f"orcamon geom {file}",
+                "qm_change": {"before": [0, 1, 2, 3],
+                              "after": [0, 1, 2, 3, 7, 8, 9]},
+                "as_derive": f"orcamon derive {file} --qm-atoms 0:3,7:9 --draft DIR",
+                "focus": None,
+            }
+
+            def view():
+                code, out, err = _orcamon(["view"])
+                return code, out.strip().split("\n"), err
+
+            steer.write_json(steer.view_path(), base)
+            code, lines, err = view()
+            check("view prints the pending QM region and the derive command "
+                  "that writes it, above as XYZ",
+                  code == 0 and lines[-3:] == [
+                      "QM region  4 -> 7 atoms {0:3 7:9}, in the TUI, not written",
+                      f"as derive  orcamon derive {file} --qm-atoms 0:3,7:9 --draft DIR",
+                      f"as XYZ     orcamon geom {file}",
+                  ],
+                  f"{code} {lines} {err!r}")
+
+            older = {k: v for k, v in base.items()
+                     if k not in ("qm_change", "as_derive")}
+            steer.write_json(steer.view_path(), older)
+            code, lines, err = view()
+            check("a document without the two keys prints neither row",
+                  code == 0
+                  and not any(line.startswith(("QM region", "as derive"))
+                              for line in lines),
+                  f"{code} {lines} {err!r}")
+
+            root = Path(tmp) / "tree"
+            root.mkdir()
+            qmx = root / "qmx"
+            qmx.mkdir(parents=True)
+            (qmx / "job.inp").write_text(
+                "! QM/XTB B97-3c\n%qmmm\n  QMAtoms {0:3} end\n  Charge_Total 0\n"
+                "  Mult_Total 1\nend\n* xyz 0 1\n" + atoms_text + "*\n")
+            asyncio.run(drive(root))
+        finally:
+            if saved is None:
+                os.environ.pop("XDG_STATE_HOME", None)
+            else:
+                os.environ["XDG_STATE_HOME"] = saved
+
+
 def test_the_tui_publishes_the_numbering_it_shows():
     print("\nthe TUI publishes the numbering it shows, beside the geometry")
     import asyncio
@@ -8600,6 +8707,7 @@ if __name__ == "__main__":
     test_the_tui_tells_the_agent_what_it_shows()
     test_view_names_the_geometry_its_numbers_belong_to()
     test_view_hands_over_an_edit()
+    test_view_shows_a_pending_qm_change()
     test_the_tui_publishes_the_numbering_it_shows()
     test_the_tui_publishes_an_edit_command()
     test_focus_waits_for_the_tui_to_take_it()
