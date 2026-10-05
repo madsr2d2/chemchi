@@ -359,15 +359,16 @@ substituent on J's side of the bond I-J, `--within R` or
 `--within-molecules R` for every atom, or every molecule, within R Å of the
 set, and `--hydrogens` to complete it. Before using a group as a QM or xtb
 layer, add `--clean-cuts`: it grows the group until every bond it cuts is a
-single C-C bond outside a ring, where a link atom is safe.
+single C-C bond outside a small ring, where a link atom is safe.
 
 `orcamon select` reports the `cuts` and `electrons` rows and prints a ready
 `as focus` line. Read the cut bonds and their reasons — `hydrogen`, `metal`,
-`not C-C`, `ring`, `short C-C` — and when a cut is not clean say what it is
-and ask before using the group as a layer: the boundary changes the
-chemistry. The `electrons` row counts the neutral atoms plus one hydrogen cap
-per cut bond and gives the parity at charge 0; the charge is the person's to
-supply. Show the group with the `as focus` line (`orcamon focus JOB --group
+`not C-C`, `ring` (a bond on a ring of at most 8 atoms), `short C-C` — and
+when a cut is not clean say what it is and ask before using the group as a
+layer: the boundary changes the chemistry. The `electrons` row counts the
+neutral atoms plus one hydrogen cap per cut bond and gives the parity at
+charge 0; the charge is the person's to supply. Show the group with the `as
+focus` line (`orcamon focus JOB --group
 ...` with the same geometry flags), and use `--save NAME` to keep a group the
 person names and `--name NAME` to add it to a later selection. Never assemble
 an atom list by reading coordinates or connectivity yourself: the walks in

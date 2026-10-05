@@ -908,8 +908,7 @@ def cmd_select(args, job: Job) -> int:
     adj = selection.adjacency(len(atoms), pairs, args.cuts)
     sel = _apply_steps(args, job, atoms, adj, key)
 
-    ring = selection.ring_bonds(adj)
-    found = selection.cuts(atoms, adj, sel, ring)
+    found = selection.cuts(atoms, adj, sel)
     bo = bondorders.for_point(job, point)
     caps = len(found)
     electrons = selection.electrons(atoms, sel, caps)

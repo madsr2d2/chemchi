@@ -3274,6 +3274,55 @@ def test_selection_rings_and_cuts():
           chain_rings == set())
 
 
+def test_a_macrocycle_bond_is_not_a_ring_cut():
+    print("\na cut is a ring cut only when the ring through it is small (D2)")
+    import math
+
+    from orcamon.core.geometry import bonds
+    from orcamon.core.selection import (SMALL_RING, adjacency, clean_cuts, cuts,
+                                        small_ring)
+
+    def ngon(n):
+        radius = 1.5 / (2 * math.sin(math.pi / n))
+        return [("C", radius * math.cos(2 * math.pi * k / n),
+                 radius * math.sin(2 * math.pi * k / n), 0.0) for k in range(n)]
+
+    def rows(found):
+        return [(c.inside, c.outside, c.reasons) for c in found]
+
+    adj6, adj8 = adjacency(6, bonds(ngon(6))), adjacency(8, bonds(ngon(8)))
+    n9, n12 = ngon(9), ngon(12)
+    adj9, adj12 = adjacency(9, bonds(n9)), adjacency(12, bonds(n12))
+
+    check("the small-ring limit is the eight atoms D2 names",
+          SMALL_RING == 8)
+    check("the smallest ring through the bond is the whole ring up to eight atoms",
+          small_ring(adj6, 0, 1) == frozenset(range(6))
+          and small_ring(adj8, 0, 1) == frozenset(range(8))
+          and small_ring(adj9, 0, 1) is None
+          and small_ring(adj12, 0, 1) is None)
+
+    macro = cuts(n12, adj12, {0})
+    check("a macrocycle's backbone bond is not a ring cut",
+          rows(macro) == [(0, 1, ()), (0, 11, ())]
+          and all(abs(c.distance - 1.5) < 1e-9 for c in macro)
+          and all(c.clean for c in macro), f"{rows(macro)}")
+    check("an eight-membered ring is a ring cut, a nine-membered one is not",
+          rows(cuts(ngon(8), adj8, {0})) == [(0, 1, ("ring",)), (0, 7, ("ring",))]
+          and rows(cuts(n9, adj9, {0})) == [(0, 1, ()), (0, 8, ())])
+
+    pendant = ngon(6) + [("C", 3.0, 0.0, 0.0)]
+    padj = adjacency(7, bonds(pendant))
+    check("the hexagon-plus-pendant fixture has the seven bonds of the plan",
+          bonds(pendant) == [(0, 1), (0, 5), (0, 6), (1, 2), (2, 3), (3, 4), (4, 5)],
+          f"{bonds(pendant)}")
+    check("clean_cuts takes the small ring through a cut, not the whole macrocycle",
+          clean_cuts(pendant, padj, {0}) == frozenset(range(6))
+          and clean_cuts(n12, adj12, {0}) == frozenset({0}),
+          f"{sorted(clean_cuts(pendant, padj, {0}))} "
+          f"{sorted(clean_cuts(n12, adj12, {0}))}")
+
+
 def test_named_selections_are_kept_per_job():
     print("\nnamed selections live under the state directory, per job (D4)")
     import tempfile
@@ -4573,6 +4622,7 @@ if __name__ == "__main__":
     test_atom_ranges_read_and_write()
     test_selection_walks_the_bond_graph()
     test_selection_rings_and_cuts()
+    test_a_macrocycle_bond_is_not_a_ring_cut()
     test_named_selections_are_kept_per_job()
     print(f"\n{len(FAILURES)} failure(s)"
           + (": " + ", ".join(FAILURES) if FAILURES else ""))

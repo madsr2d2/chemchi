@@ -188,7 +188,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--hydrogens", action=_Step, nargs=0,
                    help="add the hydrogens bonded to selected atoms")
     p.add_argument("--clean-cuts", action=_Step, nargs=0,
-                   help="grow until every cut bond is a single C-C bond outside a ring")
+                   help="grow until every cut bond is a single C-C bond outside a ring of up "
+                        "to 8 atoms")
     p.add_argument("--invert", action=_Step, nargs=0, help="select every other atom")
     p.add_argument("--cut", action="append", nargs=2, type=int, dest="cuts", default=[],
                    metavar=("I", "J"), help="never cross the bond I-J (repeatable)")

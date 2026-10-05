@@ -7,9 +7,10 @@ exactly what the walks cross. A range `a:b` is ORCA's own, inclusive, and read
 backwards when written that way (`3:1` is 1, 2, 3).
 
 Beyond the walks, the module names the bonds a group would cut when it is
-used as a QM or xtb layer, with D8's reasons, and says what the group holds:
-its Hill formula, its electron count with one hydrogen cap per cut (D9), and
-how many pieces it makes.
+used as a QM or xtb layer, with D8's reasons (a `ring` cut is a bond on a
+ring of at most `SMALL_RING` atoms; a macrocycle's backbone is not one), and
+says what the group holds: its Hill formula, its electron count with one
+hydrogen cap per cut (D9), and how many pieces it makes.
 
 Everything here returns a NEW `frozenset`; a walk never mutates the set it
 starts from, so a caller can keep its group while it tries one. Errors a
@@ -20,6 +21,7 @@ from __future__ import annotations
 
 import math
 import re
+from collections import deque
 from dataclasses import dataclass
 
 from .geometry import ATOMIC_NUMBERS, _check_in_range
@@ -41,6 +43,10 @@ NON_METALS = frozenset({
 # D8: a C-C cut at least this long is clean; under it the bond is short (a
 # double or aromatic bond), where a link atom would change the chemistry.
 CLEAN_CC_MIN = 1.45
+# D2: a cut bond is a ring cut only when the smallest ring through it has at
+# most this many atoms: a link atom should not split a ring this small, while
+# a macrocycle's backbone is fine.
+SMALL_RING = 8
 # D8: how each cut reason reads in a report.
 REASON_TEXT = {
     "hydrogen": "hydrogen",
@@ -291,6 +297,33 @@ def ring_system(adj: list[list[int]], atom: int, ring=None) -> frozenset[int]:
     return frozenset(seen)
 
 
+def small_ring(adj: list[list[int]], i: int, j: int,
+               limit: int = SMALL_RING) -> frozenset[int] | None:
+    """The atoms of the smallest ring through the bond i–j when it has at
+    most `limit` atoms, else None: a breadth-first search from j to i that
+    does not use the bond itself."""
+    prev = {j: None}
+    queue = deque([(j, 0)])
+    while queue:
+        v, depth = queue.popleft()
+        if depth + 1 >= limit:
+            continue
+        for w in adj[v]:
+            if v == j and w == i:
+                continue
+            if w in prev:
+                continue
+            prev[w] = v
+            if w == i:
+                path, x = [], i
+                while x is not None:
+                    path.append(x)
+                    x = prev[x]
+                return frozenset(path)
+            queue.append((w, depth + 1))
+    return None
+
+
 @dataclass(frozen=True)
 class Cut:
     """One bond a group would cut: the selected `inside` atom, the `outside`
@@ -304,15 +337,15 @@ class Cut:
 
     @property
     def clean(self) -> bool:
-        """D8: a clean cut is a C-C bond, not in a ring, at least 1.45 Å."""
+        """D8: a clean cut is a C-C bond, not in a ring of at most 8 atoms,
+        at least 1.45 Å."""
         return not self.reasons
 
 
-def cuts(atoms: list, adj: list[list[int]], sel, ring=None) -> list[Cut]:
+def cuts(atoms: list, adj: list[list[int]], sel) -> list[Cut]:
     """Every bond the group cuts, from the group's side out: for each selected
     atom ascending, each neighbour outside the group ascending, with the
     unrounded distance and D8's reasons in D8's order."""
-    ring = ring if ring is not None else ring_bonds(adj)
     found = []
     for i in sorted(sel):
         for o in adj[i]:
@@ -327,7 +360,7 @@ def cuts(atoms: list, adj: list[list[int]], sel, ring=None) -> list[Cut]:
                 reasons.append("metal")
             if not reasons and elements != ("C", "C"):
                 reasons.append("not_cc")
-            if (min(i, o), max(i, o)) in ring:
+            if small_ring(adj, i, o) is not None:
                 reasons.append("ring")
             if elements == ("C", "C") and distance < CLEAN_CC_MIN:
                 reasons.append("short")
@@ -337,19 +370,18 @@ def cuts(atoms: list, adj: list[list[int]], sel, ring=None) -> list[Cut]:
 
 def clean_cuts(atoms: list, adj: list[list[int]], sel) -> frozenset[int]:
     """`sel` grown until every cut bond is clean: each round adds the outside
-    atom of every unclean cut, and the whole ring system of a cut unclean
+    atom of every unclean cut, and the smallest ring through a cut unclean
     because of a ring (D8)."""
-    ring = ring_bonds(adj)
     result = frozenset(sel)
     while True:
-        unclean = [c for c in cuts(atoms, adj, result, ring) if not c.clean]
+        unclean = [c for c in cuts(atoms, adj, result) if not c.clean]
         if not unclean:
             return result
         grow_by = set()
         for c in unclean:
             grow_by.add(c.outside)
             if "ring" in c.reasons:
-                grow_by |= ring_system(adj, c.outside, ring)
+                grow_by |= small_ring(adj, c.inside, c.outside)
         result |= grow_by
 
 
