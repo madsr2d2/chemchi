@@ -54,7 +54,7 @@ def check(label, ok, detail=""):
 # module importing any of them would make `pip install orcamon` on an
 # agents-only server fail at the first command.
 _FORBIDDEN = ("textual", "rich", "plotext", "textual_plotext", "matplotlib",
-              "numpy", "PIL", "psutil")
+              "numpy", "PIL", "psutil", "rdkit")
 
 _STDLIB_ONLY_PROBE = textwrap.dedent("""
     import importlib, io, sys, contextlib, pkgutil
@@ -8924,6 +8924,16 @@ def test_the_docs_name_g():
           "missing: " + ", ".join(term for term in terms if term not in readme))
 
 
+def test_the_build_extra_is_its_own_package():
+    print("\nthe build extra is its own package")
+    import orcamon.build
+
+    version = orcamon.build.rdkit_version()
+    check("orcamon.build reports RDKit's version and refuses with a ValueError",
+          version.startswith("20") and issubclass(orcamon.build.BuildError, ValueError),
+          f"rdkit {version!r}")
+
+
 if __name__ == "__main__":
     test_the_core_needs_only_the_standard_library()
     test_a_job_argument_names_one_job()
@@ -9055,6 +9065,7 @@ if __name__ == "__main__":
     test_the_docs_name_the_job_workflow()
     test_the_docs_name_the_polish()
     test_the_docs_name_g()
+    test_the_build_extra_is_its_own_package()
     print(f"\n{len(FAILURES)} failure(s)"
           + (": " + ", ".join(FAILURES) if FAILURES else ""))
     raise SystemExit(1 if FAILURES else 0)
