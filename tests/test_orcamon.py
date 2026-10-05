@@ -9344,6 +9344,54 @@ def test_view_hands_over_a_build():
                 os.environ["XDG_STATE_HOME"] = saved
 
 
+def test_an_xtb_optimisation_has_geometries():
+    print("\nan xtb optimisation's cycles are the frames of its xtbopt.log (D10)")
+    import tempfile
+    from pathlib import Path
+
+    from test_monitor import (
+        RING_BOAT, RING_CHAIR, XTB_FAIL_LOG, XTB_OPT_LOG, XTBOPT_RINGS, _xtbopt_frame,
+    )
+
+    def same(got, want):
+        """`got`'s [element, x, y, z] rows against `want`'s atoms, within 1e-6."""
+        return (len(got) == len(want)
+                and all(row[0] == atom[0]
+                        and all(abs(a - b) <= 1e-6 for a, b in zip(row[1:], atom[1:]))
+                        for row, atom in zip(got, want)))
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        ring = root / "ring"
+        ring.mkdir()
+        (ring / "xtb.out").write_text(XTB_OPT_LOG)
+        (ring / "xtbopt.log").write_text(XTBOPT_RINGS)
+        fast = root / "fast"
+        fast.mkdir()
+        (fast / "run.log").write_text(XTB_FAIL_LOG)
+        (fast / "fast.xtbopt.log").write_text(
+            _xtbopt_frame(RING_CHAIR, -5.07) + _xtbopt_frame(RING_CHAIR, -5.08))
+        argv = ["--root", str(root), "--liveness", "mtime", "--no-cache"]
+
+        code, doc, err = _json([*argv, "geom", "ring", "--cycle", "3"])
+        code1, doc1, err1 = _json([*argv, "geom", "ring", "--cycle", "1"])
+        check("frame k is cycle k+1: cycle 3 is the boat, cycle 1 the chair (within 1e-6)",
+              code == 0 and doc is not None and same(doc["atoms"], RING_BOAT)
+              and code1 == 0 and doc1 is not None and same(doc1["atoms"], RING_CHAIR),
+              f"{code} {doc} {err!r} {code1} {doc1} {err1!r}")
+
+        code, out, err = _orcamon([*argv, "connectivity", "ring"])
+        check("the first frame is what the run started from, and no bond changed",
+              code == 0 and out.splitlines()[:1]
+              == ["first printed geometry -> cycle 3: no bond formed or broken (6 bonds)"],
+              f"{code} {out!r} {err!r}")
+
+        code, doc, err = _json([*argv, "geom", "fast", "--cycle", "2"])
+        check("a namespaced run reads its own fast.xtbopt.log",
+              code == 0 and doc is not None and same(doc["atoms"], RING_CHAIR),
+              f"{code} {doc} {err!r}")
+
+
 if __name__ == "__main__":
     test_the_core_needs_only_the_standard_library()
     test_a_job_argument_names_one_job()
@@ -9480,6 +9528,7 @@ if __name__ == "__main__":
     test_build_replaces_the_picked_atoms()
     test_build_writes_a_checked_draft()
     test_view_hands_over_a_build()
+    test_an_xtb_optimisation_has_geometries()
     print(f"\n{len(FAILURES)} failure(s)"
           + (": " + ", ".join(FAILURES) if FAILURES else ""))
     raise SystemExit(1 if FAILURES else 0)

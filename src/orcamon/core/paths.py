@@ -54,7 +54,7 @@ _FRAME_CACHE: dict[tuple, list] = {}
 _FRAME_CACHE_MAX = 8
 
 
-def _frames(path: Path) -> list:
+def frames(path: Path) -> list:
     """`read_xyz_frames` memoised on the file's stamp. A missing file gives
     [] and is cached as such, so a trajectory that is not written yet is not
     stat-ed twice for nothing."""
@@ -68,6 +68,11 @@ def _frames(path: Path) -> list:
         if len(_FRAME_CACHE) > _FRAME_CACHE_MAX:
             del _FRAME_CACHE[next(iter(_FRAME_CACHE))]
     return _FRAME_CACHE[key]
+
+
+# The name the path builders below were written with; `frames` is the public
+# one, for the job's xtb `xtbopt.log` (D10).
+_frames = frames
 
 
 def _stamp(path: Path) -> tuple | None:
