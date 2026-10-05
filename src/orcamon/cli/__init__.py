@@ -280,6 +280,24 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--point", type=int, metavar="N", help=POINT_HELP)
     _output(p, lines=False)
 
+    p = add("new", "write a new job from a structure file (.xyz, .mol, .sdf), checked and not run",
+            "orcamon new mol.xyz --charge 0 --mult 1 --draft mol", commands.cmd_new)
+    p.add_argument("file", metavar="FILE",
+                   help="a structure file: an .xyz, or a V2000 .mol/.sdf (its first record)")
+    p.add_argument("--charge", type=int, required=True, metavar="C",
+                   help="the system's total charge (required: orcamon does not guess it)")
+    p.add_argument("--mult", type=int, required=True, metavar="M",
+                   help="the multiplicity (required: orcamon does not guess it)")
+    p.add_argument("--draft", metavar="DIR", required=True,
+                   help="the new job directory; it must not exist")
+    p.add_argument("--keywords", metavar="LINE", default="! XTB Opt",
+                   help='the input\'s keywords line (default: "%(default)s")')
+    p.add_argument("--stem", metavar="STEM", default="job",
+                   help="the files' stem (default: %(default)s)")
+    p.add_argument("--no-focus", action="store_true",
+                   help="do not show the new job in the person's TUI")
+    _output(p, lines=False)
+
     p = add("check", "what in a job's input would fail or mislead before it runs",
             "orcamon check opt/ts", commands.cmd_check)
     _job(p)

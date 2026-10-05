@@ -482,6 +482,31 @@ def read_xyz(path: Path) -> list | None:
     return atoms or None
 
 
+def read_molfile(path: Path) -> list | None:
+    """The first record of a V2000 molfile as (element, x, y, z) tuples, or
+    None when the file cannot be read or does not parse. The counts line's
+    first three columns are the atom count; each atom line's fixed columns
+    hold x, y and z and then the element. A V3000 counts line is not read
+    (D9): its atoms are not in the V2000 columns this parses."""
+    try:
+        with open(path, errors="replace") as f:
+            f.readline()
+            f.readline()
+            f.readline()
+            counts = f.readline()
+            if "V3000" in counts:
+                return None
+            n = int(counts[0:3])
+            atoms = []
+            for _ in range(n):
+                line = f.readline()
+                atoms.append((line[31:34].strip(), float(line[0:10]),
+                              float(line[10:20]), float(line[20:30])))
+    except (OSError, ValueError, IndexError):
+        return None
+    return atoms or None
+
+
 def xyz_atom_count(path: Path) -> int | None:
     """The atom count an XYZ file announces, without reading its atoms: a
     137-atom trajectory's count costs one line. None when the file is missing
