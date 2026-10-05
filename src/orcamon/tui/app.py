@@ -37,6 +37,7 @@ from ..core.geometry import (
 )
 from ..core.job import Job
 from ..core.liveness import lookup, make_probe
+from ..core.orca_input import qm_atoms
 from ..core.report import (
     FINISHED_WITH_FLAGS_STYLE, STATUS_STYLE, build_report, describe_point,
     geometry_shown, render_summary_markup,
@@ -459,6 +460,7 @@ GEOMETRY_BINDINGS = [
     ("left_square_bracket", "shrink_group", "Group -"),
     ("M", "group_molecule", "Group molecule"),
     ("g", "group_picks", "Group picks"),
+    ("G", "cycle_layer", "QM layer"),
     ("t", "move_group", "Move group"),
 ]
 ZOOM_STEP = 1.2
@@ -658,6 +660,11 @@ class RotatableGeometryImage(Widget):
         # The previewed edit the pane draws instead of the job's geometry, or
         # None (D7); never written until `w`.
         self.draft: DraftEdit | None = None
+        # The pending QM-region change `G` made (D6): (before, after) as the
+        # input's QMAtoms and the region the pane draws, or None. The pane
+        # draws `after` as the QM split, escape drops it, a new job drops it,
+        # and `w` writes it as a checked draft.
+        self.layer_change: tuple[frozenset, frozenset] | None = None
         self._job: Job | None = None
         self._point = None
         self._request_seq = 0
@@ -755,6 +762,22 @@ class RotatableGeometryImage(Widget):
             return draft.result.atoms
         return geometry_shown(job, point)[0]
 
+    def set_layer_change(self, change: tuple[frozenset, frozenset] | None) -> None:
+        """Show `change` as the pane's QM split, or drop it with None (D6):
+        `G` builds it, escape and a new job drop it, `w` writes it. The pane
+        redraws with the new split and the title that names it is rebuilt."""
+        self.layer_change = change
+        self._input.request()
+        self.app.update_detail()
+
+    def _layer_qm(self, job: Job | None) -> set | None:
+        """The QM region the pane draws (D6): the pending change's `after`
+        while one is set for this job, else the job's own split, or None."""
+        change = self.layer_change
+        if change is not None and job is self._job:
+            return set(change[1])
+        return job.state.qm_atom_indices if job is not None else None
+
     def action_rotate_left(self) -> None:
         self.azim = (self.azim - ROTATE_STEP_DEG) % 360
         self._input.request()
@@ -814,7 +837,7 @@ class RotatableGeometryImage(Widget):
         else every atom -- so `p` frames what the pane is actually drawing.
         A new job selection restarts the cycle."""
         atoms = self._atoms_for(self._job, self._point)
-        qm = self._job.state.qm_atom_indices if self._job is not None else None
+        qm = self._layer_qm(self._job)
         if self._job is not self._axis_job:
             self._axis_step = 0
             self._axis_job = self._job
@@ -1089,6 +1112,52 @@ class RotatableGeometryImage(Widget):
             self.set_group(self.group | picks)
         self.set_selection(())
 
+    def action_cycle_layer(self) -> None:
+        """`G`: toggle the group -- or the picks when there is no group --
+        between the QM region and the environment of an ORCA multilayer job,
+        as a pending layer change the pane draws and `w` writes (D5-D7).
+
+        Every refusal says why and changes nothing; the `before` set is
+        always the input's own `QMAtoms`, never the output's (D7)."""
+        reason = self.app.drafts_refused()
+        if reason:
+            self.notify(reason, severity="error")
+            return
+        job = self._job
+        if job is None:
+            return
+        if job.state.program != "orca":
+            self.notify(f"G changes an ORCA job's QM region; this is a "
+                        f"{job.state.program} job", severity="error")
+            return
+        try:
+            text = job.inp_path.read_text(errors="replace")
+        except OSError:
+            text = ""
+        found = qm_atoms(text)
+        if found is None:
+            self.notify("this input has no QMAtoms list: G changes the QM "
+                        "region of a multilayer job", severity="error")
+            return
+        before = frozenset(found)
+        shown = self._atoms_for(job, self._point)
+        system = job.system_atoms()
+        if system is not None and len(shown) < system:
+            self.notify(f"the pane shows {len(shown)} of the system's {system} "
+                        "atoms: pick a geometry of the whole system", severity="error")
+            return
+        target = self.group or frozenset(self.selection)
+        if not target:
+            self.notify("pick atoms (click them) or build a group first",
+                        severity="error")
+            return
+        current = self.layer_change[1] if self.layer_change is not None else before
+        after = current - target if target <= current else current | target
+        if not after:
+            self.notify("the QM region would be empty", severity="error")
+            return
+        self.set_layer_change(None if after == before else (before, after))
+
     def _edit_context(self) -> tuple[list, tuple] | None:
         """The geometry and picked atoms `e`/`+`/`-` act on, or None after
         saying why the pane refuses (D7, D11)."""
@@ -1301,13 +1370,16 @@ class RotatableGeometryImage(Widget):
         """`escape`: back out one step, the way the person clicked in (D1, D5).
 
         A live preview goes first, and the picks stay: they were there before
-        the preview and `escape` is undo, not clear. With no preview, a mode
-        animation or a rocking molecule stops -- both together, as `o` stops
-        the rock -- and the picks still stay. With nothing animating either,
-        the picks clear, then the group; with none of those, there is nothing
-        to do."""
+        the preview and `escape` is undo, not clear. The pending QM-region
+        change goes next, keeping the picks for the same reason. With no
+        preview and no change, a mode animation or a rocking molecule stops --
+        both together, as `o` stops the rock -- and the picks still stay. With
+        nothing animating either, the picks clear, then the group; with none
+        of those, there is nothing to do."""
         if self.draft is not None:
             self.action_discard_draft()
+        elif self.layer_change is not None:
+            self.set_layer_change(None)
         elif self.mode_index is not None or self._rock_timer is not None:
             self._stop_rock()
             self.clear_mode()
@@ -1591,10 +1663,12 @@ class KittyGeometryImage(RotatableGeometryImage):
             self._stop_modes()
             # D5: a new job starts with nothing picked; a new geometry of the
             # same job keeps the selection, re-measured on its atoms. D14:
-            # the group is cleared with the job, its undo together with it.
+            # the group is cleared with the job, its undo together with it,
+            # and so is a pending QM-region change (D6).
             self.selection = ()
             self.group = frozenset()
             self._group_undo = []
+            self.layer_change = None
         self._job = job
         self._point = point
         if is_new_selection:
@@ -1680,7 +1754,7 @@ class KittyGeometryImage(RotatableGeometryImage):
         view = self.view()
         owner: list = []
         image = geometry_render.render(
-            atoms, view, qm_atom_indices=job.state.qm_atom_indices,
+            atoms, view, qm_atom_indices=self._layer_qm(job),
             size_px=size, bond_list=self._bonds_for(atoms), owner_out=owner,
         )
         sequence = kitty.transmit(
@@ -1731,10 +1805,12 @@ class TextGeometry(RotatableGeometryImage):
             self._hydrogens = None
             self._stop_modes()
             # D5: a new job starts with nothing picked. D14: the group goes
-            # with it, and its undo stack too.
+            # with it, its undo stack too, and a pending QM-region change
+            # (D6).
             self.selection = ()
             self.group = frozenset()
             self._group_undo = []
+            self.layer_change = None
         self._job, self._point = job, point
         atoms = self._atoms_for(job, point)
         qm = job.state.qm_atom_indices if job is not None else None
@@ -1752,7 +1828,7 @@ class TextGeometry(RotatableGeometryImage):
             return ""
         atoms = self._apply_mode(atoms, self._job)
         return geometry_text.render(atoms, size.width, size.height, self.view(),
-                                    self._qm, self._bonds_for(atoms))
+                                    self._layer_qm(self._job), self._bonds_for(atoms))
 
 
 class HerdrGeometryImage(RotatableGeometryImage):
@@ -1834,10 +1910,12 @@ class HerdrGeometryImage(RotatableGeometryImage):
         if job is not self._job:
             self._stop_modes()
             # D5: a new job starts with nothing picked. D14: the group goes
-            # with it, and its undo stack too.
+            # with it, its undo stack too, and a pending QM-region change
+            # (D6).
             self.selection = ()
             self.group = frozenset()
             self._group_undo = []
+            self.layer_change = None
         self._job = job
         self._point = point
         if is_new_selection:
@@ -1915,7 +1993,7 @@ class HerdrGeometryImage(RotatableGeometryImage):
         view = self.view()
         owner: list = []
         image = geometry_render.render(
-            atoms, view, qm_atom_indices=job.state.qm_atom_indices,
+            atoms, view, qm_atom_indices=self._layer_qm(job),
             size_px=target, bond_list=self._bonds_for(atoms), owner_out=owner,
         )
         with self._write_lock:
@@ -2154,6 +2232,7 @@ KEY_PANEL = {
         ("M g", ("group_molecule", "group_picks"), "group molecule / picks"),
         ("t", ("move_group",), "move group"),
         ("e", ("edit_value",), "set value"),
+        ("G", ("cycle_layer",), "QM ⇄ environment"),
         ("w", ("write_draft",), "write draft"),
         ("esc", ("back_out",), "back out"),
     ),
@@ -3322,6 +3401,10 @@ class MonitorApp(App):
             if new:
                 title += f" · {new} NEW BOND{'S' if new != 1 else ''}"
             title += " · +/- nudge, w write, esc discard"
+        change = geometry.layer_change
+        if change is not None:
+            title += (f" · QM {len(change[0])} → {len(change[1])} · "
+                      "w writes · esc drops")
         if geometry.border_title != title:
             geometry.border_title = title
         label = job.label if job is not None else ""
