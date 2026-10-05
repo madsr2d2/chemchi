@@ -86,6 +86,9 @@ ROTATE_STEP_DEG = 5.0
 # D7: what `+`/`-` step the previewed value by, per selection size.
 NUDGE_STEP = {2: 0.05, 3: 1.0, 4: 5.0}
 
+# D4: what `+`/`-` step a live group-move preview by (angstrom).
+GROUP_MOVE_STEP = 0.25
+
 # Window over which repeated input is folded into one action. Long enough to
 # swallow a held key's repeat rate, short enough that a single press still
 # feels immediate -- which it is, because the first press of a burst is acted
@@ -450,6 +453,7 @@ GEOMETRY_BINDINGS = [
     ("left_curly_bracket", "shrink_group", "Group -"),
     ("M", "group_molecule", "Group molecule"),
     ("g", "group_picks", "Group picks"),
+    ("t", "move_group", "Move group"),
 ]
 ZOOM_STEP = 1.2
 ZOOM_MIN = 0.2
@@ -465,16 +469,19 @@ class DraftEdit:
 
     `base` is the atom list the result was computed from, held by identity so
     the preview is dropped the moment the pane stops showing it. `w` is what
-    writes `result.atoms`; nothing is written before then.
+    writes `result.atoms`; nothing is written before then. `result` is an
+    `EditResult` for a value edit and a `GroupMove` for a group move; `group`
+    names the moved atoms of a group move and is None for a value edit (D4).
     """
 
     job: Job
     base: list
     picked: tuple
     target: float
-    result: geometry_edit.EditResult
+    result: geometry_edit.EditResult | geometry_edit.GroupMove
     action: str
     where: str
+    group: frozenset | None = None
 
 
 class OverlayScreen(ModalScreen):
@@ -998,8 +1005,12 @@ class RotatableGeometryImage(Widget):
     def set_group(self, atoms, keep_undo: bool = False) -> None:
         """Show `atoms` as the group (D1): tinted in both renderers, never
         ringed. Every change empties the undo stack except those `{`/`}`/`M`
-        make, which keep it so `{` undoes them exactly (D5)."""
+        make, which keep it so `{` undoes them exactly (D5). A group-move
+        preview was made for other atoms, so it goes (D4)."""
         self.group = frozenset(atoms)
+        if (self.draft is not None and self.draft.group is not None
+                and self.draft.group != self.group):
+            self.draft = None
         if not keep_undo:
             self._group_undo.clear()
         self._input.request()
@@ -1123,6 +1134,35 @@ class RotatableGeometryImage(Widget):
         base, selection = context
         self.preview(base, selection, target)
 
+    def action_move_group(self) -> None:
+        """`t`: type a distance and preview moving the whole group away from
+        the picks (D4)."""
+        reason = self.app.drafts_refused()
+        if reason:
+            self.notify(reason, severity="error")
+            return
+        if not self.group or not self.selection:
+            self.notify("ctrl+click the atoms to move, then click the atoms to move them away from",
+                        severity="error")
+            return
+        start = "1.00"
+        draft = self.draft
+        if draft is not None and draft.group is not None:
+            start = f"{draft.target:.2f}"
+        label = (f"move the group of {len(self.group)} atoms away from the picked atoms by, "
+                 f"in Å (negative moves it closer); enter previews it, escape cancels")
+        self.app.push_screen(ValuePrompt(label, start), self._move_entered)
+
+    def _move_entered(self, value: str | None) -> None:
+        if value is None:
+            return
+        try:
+            distance = float(value)
+        except ValueError:
+            self.notify(f"not a number: {value!r}", severity="error")
+            return
+        self.preview_move(distance)
+
     def action_nudge_up(self) -> None:
         """`+`: open the previewed value by one step (D7)."""
         self._nudge(1.0)
@@ -1132,6 +1172,9 @@ class RotatableGeometryImage(Widget):
         self._nudge(-1.0)
 
     def _nudge(self, sign: float) -> None:
+        if self.draft is not None and self.draft.group is not None:
+            self.preview_move(self.draft.target + sign * GROUP_MOVE_STEP)
+            return
         context = self._edit_context()
         if context is None:
             return
@@ -1166,6 +1209,34 @@ class RotatableGeometryImage(Widget):
             job=self._job, base=base, picked=tuple(selection), target=target,
             result=result, action=geometry_edit.set_text(selection, result),
             where=describe_point(shown) or "latest")
+        if result.new_bonds:
+            bonds = ", ".join(f"{a}-{b} {d:.3f} Å" for a, b, d in result.new_bonds)
+            self.notify(f"the edit makes {len(result.new_bonds)} new bond(s): "
+                        f"{bonds}; w still writes it", severity="warning")
+        self._input.request()
+        self.app.update_detail()
+
+    def preview_move(self, distance: float) -> None:
+        """Preview moving the group away from the picks by `distance` Å (D4).
+
+        The result is computed from the job's own atoms every time, like
+        `preview`; a refused move says why and changes nothing."""
+        base, shown = geometry_shown(self._job, self._point)
+        try:
+            result = geometry_edit.move_group(base, self.group, set(self.selection),
+                                              distance=distance)
+        except ValueError as error:
+            self.notify(str(error), severity="error")
+            return
+        # The preview is what the pane draws now, so a running mode's
+        # animation would draw over it (D9).
+        self._stop_modes()
+        self._mode_alternates = []
+        self.draft = DraftEdit(
+            job=self._job, base=base, picked=tuple(self.selection), target=distance,
+            result=result,
+            action=geometry_edit.move_text(self.group, self.selection, result),
+            where=describe_point(shown) or "latest", group=frozenset(self.group))
         if result.new_bonds:
             bonds = ", ".join(f"{a}-{b} {d:.3f} Å" for a, b, d in result.new_bonds)
             self.notify(f"the edit makes {len(result.new_bonds)} new bond(s): "
@@ -1936,6 +2007,7 @@ KEY_PANEL = {
         ("s", ("select_atoms",), "pick atoms"),
         ("{ }", ("shrink_group", "grow_group"), "group − / +"),
         ("M g", ("group_molecule", "group_picks"), "group molecule / picks"),
+        ("t", ("move_group",), "move group"),
         ("e", ("edit_value",), "set value"),
         ("+ -", ("nudge_up", "nudge_down"), "nudge value"),
         ("w", ("write_draft",), "write draft"),
