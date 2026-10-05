@@ -13,6 +13,8 @@ import shlex
 from dataclasses import dataclass
 from pathlib import Path
 
+from .commandjob import JOB_FILE_SUFFIXES, read_job_file
+
 # Inputs ORCA writes for itself inside a real job's directory, which are not
 # jobs of their own: the numerical Hessian's displaced-geometry gradients
 # (job_D00159.scfgrad.inp) and the plain gradient helper (job.scfgrad.inp).
@@ -298,19 +300,46 @@ def other_runs(directory: Path, names: list[str],
         taken.add(stem)
         runs.append((program, stem, log))
 
+    # A job file is the run it commands (D1, D7), before every rule that
+    # reads logs or fixed files: it is what `run` would start, and the person
+    # sees the job before it has run. Its coordinate file must be here, a
+    # stem an ORCA job claims is that job's, and its log is its own
+    # `<stem>.out` only when that file was probed as the same program.
+    probed = {(entry[0], entry[2]) for entry in logs}
+    job_programs: set[str] = set()
+    job_logs: set[tuple[str, str]] = set()
+    for name in sorted(names):
+        suffix = Path(name).suffix
+        if suffix not in JOB_FILE_SUFFIXES:
+            continue
+        program = JOB_FILE_SUFFIXES[suffix]
+        stem = Path(name).stem
+        if stem in orca_stems:
+            continue
+        tokens = read_job_file(directory / name, program)
+        if tokens is None or tokens[1] not in names:
+            continue
+        log = f"{stem}.out" if (program, f"{stem}.out") in probed else None
+        if log is not None:
+            job_logs.add((program, log))
+        job_programs.add(program)
+        add(program, stem, log)
+
     # CREST (D4): its newest log, or none when only its files are present.
-    # Beside an ORCA job, files alone are not enough (D5).
+    # Beside an ORCA job, files alone are not enough (D5). A CREST job file
+    # already claimed the run (D7).
     crest_logs = [entry for entry in logs if entry[0] == "crest"]
-    if crest_logs or any(name in CREST_FILES for name in names):
+    if "crest" not in job_programs and (crest_logs or any(name in CREST_FILES for name in names)):
         crest_log = (max(crest_logs, key=lambda e: (e[3], e[2]))[2]
                      if crest_logs else None)
         if crest_log is not None or not orca_stems:
             add("crest", Path(crest_log).stem if crest_log else "crest", crest_log)
 
-    # xtb (D4): one run per namespace, from its newest log.
+    # xtb (D4): one run per namespace, from its newest log. The log a job
+    # file runs under is that run's, not a second one (D7).
     groups: dict[str | None, list[tuple[str, str | None, str, float]]] = {}
     for entry in logs:
-        if entry[0] == "xtb":
+        if entry[0] == "xtb" and (entry[0], entry[2]) not in job_logs:
             groups.setdefault(entry[1], []).append(entry)
     for namespace, entries in groups.items():
         newest = max(entries, key=lambda e: (e[3], e[2]))
@@ -318,12 +347,17 @@ def other_runs(directory: Path, names: list[str],
 
     # xtb's fixed-name files, only when no ORCA job and no CREST run claims
     # the directory (D5), and only for namespaces no log already covers.
+    # The plain files are skipped when a job file is the directory's xtb run
+    # (D7).
     if not orca_stems and not any(run[0] == "crest" for run in runs):
         for namespace in _fixed_namespaces(names):
+            if namespace is None and "xtb" in job_programs:
+                continue
             if namespace not in groups:
                 add("xtb", namespace or "xtb", None)
 
-    # A launch script naming a program no run was found for (D2).
+    # A launch script naming a program no run was found for (D2). A job
+    # file's program is a run already (D7).
     found = {run[0] for run in runs}
     for program in ("crest", "xtb"):
         if program not in found and _script_names_run(directory, names, program):
