@@ -589,6 +589,15 @@ class ValuePrompt(OverlayScreen):
         self.dismiss(None)
 
 
+def is_multilayer(job: Job | None) -> bool:
+    """D5: a job is multilayer when its parsed output named QM atoms or its
+    input carries a `%qmmm` block -- ORCA's QM/MM, QM/XTB, QM/QM2 and ONIOM
+    all use `%qmmm`."""
+    if job is None:
+        return False
+    return bool(job.state.qm_atom_indices) or bool(getattr(job.input, "multilayer", False))
+
+
 class RotatableGeometryImage(Widget):
     """Shared elev/azim state, key bindings, and stale-completion guarding
     for both geometry-image backends.
@@ -680,6 +689,14 @@ class RotatableGeometryImage(Widget):
         self._covered = False
         self._bond_cache: tuple[list, list] | None = None  # (atoms, bonds)
         self._input = Coalescer(self, COALESCE_S, self._on_change)
+
+    def _apply_display_defaults(self, job: Job | None) -> None:
+        """D4/D5: every job opens with CPK and fog; a multilayer job also
+        opens with see-through on. The person's `v`, `f` and `x` last until
+        the next job change."""
+        self.representation = "cpk"
+        self.fog = True
+        self.see_through = is_multilayer(job)
 
     def render(self) -> str:
         return ""
@@ -1685,11 +1702,13 @@ class KittyGeometryImage(RotatableGeometryImage):
             # D5: a new job starts with nothing picked; a new geometry of the
             # same job keeps the selection, re-measured on its atoms. D14:
             # the group is cleared with the job, its undo together with it,
-            # and so is a pending QM-region change (D6).
+            # and so is a pending QM-region change (D6). D4: so is the
+            # person's view -- the job opens in its type's defaults.
             self.selection = ()
             self.group = frozenset()
             self._group_undo = []
             self.layer_change = None
+            self._apply_display_defaults(job)
         self._job = job
         self._point = point
         if is_new_selection:
@@ -1827,11 +1846,13 @@ class TextGeometry(RotatableGeometryImage):
             self._stop_modes()
             # D5: a new job starts with nothing picked. D14: the group goes
             # with it, its undo stack too, and a pending QM-region change
-            # (D6).
+            # (D6). D4: so does the person's view: the job opens in its
+            # type's defaults.
             self.selection = ()
             self.group = frozenset()
             self._group_undo = []
             self.layer_change = None
+            self._apply_display_defaults(job)
         self._job, self._point = job, point
         atoms = self._atoms_for(job, point)
         qm = job.state.qm_atom_indices if job is not None else None
@@ -1932,11 +1953,13 @@ class HerdrGeometryImage(RotatableGeometryImage):
             self._stop_modes()
             # D5: a new job starts with nothing picked. D14: the group goes
             # with it, its undo stack too, and a pending QM-region change
-            # (D6).
+            # (D6). D4: so does the person's view: the job opens in its
+            # type's defaults.
             self.selection = ()
             self.group = frozenset()
             self._group_undo = []
             self.layer_change = None
+            self._apply_display_defaults(job)
         self._job = job
         self._point = point
         if is_new_selection:
