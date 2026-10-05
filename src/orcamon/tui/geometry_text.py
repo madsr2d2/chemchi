@@ -30,18 +30,24 @@ from ..core.geometry import (
 
 # The pixel renderer draws carbon dark grey on its own dark background, where
 # it reads through the sphere's shading and black edge. A bare letter in that
-# colour all but vanishes on a dark terminal, so text mode lifts it.
+# colour all but vanishes on a dark terminal, so text mode lifts it. On a
+# LIGHT pane background (D8) the lift reverses: H and C are drawn darker
+# still, or white H and lifted C vanish into the light surface.
 TEXT_ELEMENT_COLORS = {**ELEMENT_COLORS, "C": "#a8a8a8"}
+TEXT_ELEMENT_COLORS_LIGHT = {**TEXT_ELEMENT_COLORS, "H": "#707070", "C": "#383838"}
 QM_BOND_STYLE = Style(color="#cccccc")
 ENV_BOND_STYLE = Style(color="#6a6a6a")
+QM_BOND_STYLE_LIGHT = Style(color="#333333")
+ENV_BOND_STYLE_LIGHT = Style(color="#9a9a9a")
 # D7: a picked atom is drawn as its number in reverse video, whatever
 # `show_hydrogens` or the layers say -- the person must be able to find a
 # hidden hydrogen or an environment atom among 137 symbols.
 SELECTED_STYLE = Style(reverse=True, bold=True)
-# D13: a group atom's glyph is drawn black on amber, and the group is never
-# ringed. The picked-atom pass runs last, so a cell shared with a pick keeps
-# its reverse video.
-GROUP_STYLE = Style(color="black", bgcolor="#ffc400", bold=True)
+# D13: a group atom's glyph is drawn black on magenta (D9), and the group is
+# never ringed. Magenta, not the old amber, so it no longer reads as the
+# yellow of "stalled" or a flagged finish. The picked-atom pass runs last, so
+# a cell shared with a pick keeps its reverse video.
+GROUP_STYLE = Style(color="black", bgcolor="#e63ce6", bold=True)
 SHOW_HYDROGENS_UP_TO = 60  # atoms; above this, hydrogens start hidden
 ATOM_DOT = "●"  # an atom with its label off
 
@@ -50,6 +56,14 @@ _BRAILLE_BIT = {
     (0, 0): 0x01, (0, 1): 0x02, (0, 2): 0x04, (1, 0): 0x08,
     (1, 1): 0x10, (1, 2): 0x20, (0, 3): 0x40, (1, 3): 0x80,
 }
+
+
+def _is_light(rgb) -> bool:
+    """Whether a pane background `(r, g, b)` is light, by the ITU-R BT.601
+    luma `0.299 r + 0.587 g + 0.114 b > 128` (D8). Text mode then picks the
+    dark H, C and bond styles, or the light glyphs vanish into the surface."""
+    r, g, b = rgb
+    return 0.299 * r + 0.587 * g + 0.114 * b > 128
 
 
 def render(
@@ -66,6 +80,12 @@ def render(
     view = view or View()
     if not atoms or width <= 0 or height <= 0:
         return Text("\n".join(" " * max(0, width) for _ in range(max(0, height))))
+    # D8: one pick of element colours and both bond styles, from the pane's
+    # background. A light surface takes the dark H, C and bond greys.
+    light = _is_light(view.background)
+    element_colors = TEXT_ELEMENT_COLORS_LIGHT if light else TEXT_ELEMENT_COLORS
+    qm_bond_style = QM_BOND_STYLE_LIGHT if light else QM_BOND_STYLE
+    env_bond_style = ENV_BOND_STYLE_LIGHT if light else ENV_BOND_STYLE
     n = len(atoms)
     multilayer = qm_atom_indices is not None and 0 < len(qm_atom_indices) < n
     is_qm = [(i in qm_atom_indices) if multilayer else True for i in range(n)]
@@ -106,7 +126,7 @@ def render(
             k = (dy // 4) * width + (dx // 2)
             cells[k] |= _BRAILLE_BIT[(dx % 2, dy % 4)]
             cell_depth[k] = max(cell_depth[k], depth)
-            if bond_style[k] is not QM_BOND_STYLE:
+            if bond_style[k] is not qm_bond_style:
                 bond_style[k] = style
 
     pairs = bond_list if bond_list is not None else bonds(atoms)
@@ -118,7 +138,7 @@ def render(
     for i, j in pairs:
         if not (visible[i] and visible[j]):
             continue
-        style = QM_BOND_STYLE if (is_qm[i] and is_qm[j]) else ENV_BOND_STYLE
+        style = qm_bond_style if (is_qm[i] and is_qm[j]) else env_bond_style
         _line(int(projected[i][0]), int(projected[i][1]), int(projected[j][0]), int(projected[j][1]),
               projected[i][2], projected[j][2], style, plot)
 
@@ -140,7 +160,7 @@ def render(
         col, row = int(projected[i][0]) // 2, int(projected[i][1]) // 4
         if not (0 <= row < height):
             continue
-        color = TEXT_ELEMENT_COLORS.get(el, DEFAULT_ELEMENT_COLOR)
+        color = element_colors.get(el, DEFAULT_ELEMENT_COLOR)
         style = Style(color=color, bold=is_qm[i], dim=not is_qm[i])
         chars = ATOM_DOT if representation == "wireframe" or not view.show_labels else el[:2]
         for off, ch in enumerate(chars):

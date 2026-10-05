@@ -118,6 +118,10 @@ class View:
     # D13: the person's group, an unordered set of ORCA's 0-based numbers.
     # Both renderers draw it tinted; unlike the picks it is never ringed.
     group: frozenset = frozenset()
+    # D8: the pane's background as (r, g, b), the theme's `surface`; the pixel
+    # renderer paints and fogs toward it and the text renderer darkens its
+    # element greys on a light one.
+    background: tuple = (30, 30, 30)
 
 
 def camera_forward(elev_deg: float, azim_deg: float) -> tuple[float, float, float]:

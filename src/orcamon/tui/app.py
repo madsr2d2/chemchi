@@ -668,12 +668,19 @@ class RotatableGeometryImage(Widget):
 
     def view(self) -> View:
         """The shared view description every render call takes."""
+        try:
+            # D8: the pane's background is the theme's surface, so both
+            # renderers paint and fog toward it and text mode picks its greys.
+            background = Color.parse(self.app.theme_variables["surface"]).rgb
+        except Exception:
+            # No app or no surface yet: the historical dark grey.
+            background = (30, 30, 30)
         return View(
             elev=self.elev, azim=self.azim + self._rock_offset, zoom=self.zoom,
             pan=self.pan, representation=self.representation, fog=self.fog,
             show_labels=self.show_labels, show_distances=self.show_distances,
             show_hydrogens=self._show_hydrogens(), see_through=self.see_through,
-            selected=self.selection, group=self.group,
+            selected=self.selection, group=self.group, background=background,
         )
 
     def _show_hydrogens(self) -> bool:

@@ -1970,6 +1970,36 @@ def test_a_group_is_drawn_tinted():
           f"{plain[centre1[1], centre1[0]]} vs {grouped[centre1[1], centre1[0]]}")
 
 
+def test_a_light_background_redraws_the_molecule():
+    print("\na light pane background darkens H and fills the pixel pane's empty pixels (D8)")
+    from orcamon.core.geometry import View
+    from orcamon.tui import geometry_text, raster
+
+    W = [("O", 0.0, 0.0, 0.0), ("H", 0.96, 0.0, 0.0), ("H", -0.24, 0.9295, 0.0)]
+    size_px = (200, 160)
+
+    def h_triplets(text):
+        return [s.style.color.triplet for s in text.spans
+                if s.style is not None and s.style.color is not None
+                and "H" in text.plain[s.start:s.end]]
+
+    light = h_triplets(geometry_text.render(W, 40, 12, View(background=(240, 240, 240))))
+    check("a light background draws H in #707070 rather than white (D8)",
+          (112, 112, 112) in light and (255, 255, 255) not in light, f"{light}")
+
+    dark = h_triplets(geometry_text.render(W, 40, 12))
+    check("the default dark background keeps today's white H",
+          (255, 255, 255) in dark and (112, 112, 112) not in dark, f"{dark}")
+
+    light_image = raster.render(W, View(show_labels=False, background=(240, 240, 240)),
+                                size_px=size_px)
+    dark_image = raster.render(W, View(show_labels=False), size_px=size_px)
+    check("the pixel pane fills its empty pixels with the view background (D8)",
+          light_image.getpixel((0, 0)) == (240, 240, 240)
+          and dark_image.getpixel((0, 0)) == (30, 30, 30),
+          f"{light_image.getpixel((0, 0))} {dark_image.getpixel((0, 0))}")
+
+
 def test_a_click_picks_the_atom_under_it():
     print("\na click picks the atom its projection is nearest, and toggles it")
     from orcamon.core.geometry import (
@@ -4580,6 +4610,7 @@ if __name__ == "__main__":
     test_text_mode_draws_the_right_enantiomer()
     test_the_selection_is_ringed_and_labelled()
     test_a_group_is_drawn_tinted()
+    test_a_light_background_redraws_the_molecule()
     test_a_click_picks_the_atom_under_it()
     test_a_click_picks_what_is_drawn_there()
     test_the_job_tree_rows()

@@ -2462,6 +2462,13 @@ def test_statuses_take_the_theme_colours():
             check("the summary is markup in nord's success colour (D7)",
                   "#A3BE8C" in summary, summary[:200])
 
+            app.theme = "textual-light"
+            await pilot.pause()
+            await pilot.pause()
+            background = app.query_one("#geometry").view().background
+            check("the geometry pane takes the theme's surface as its background (D8)",
+                  background == (216, 216, 216), f"{background}")
+
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         _water_job(root, "water")
