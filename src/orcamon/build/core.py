@@ -138,8 +138,8 @@ def _picked_parts(source: Chem.Mol, picks: list[int]) -> tuple[list[set[int]], l
     Per pick, over each neighbour, the part that neighbour's non-ring bond
     separates off; the smallest part wins and its neighbour is the anchor.
     Every refusal here is exact and in this order: ring-only, a part that is
-    more than half the molecule, an anchor another pick replaces, and
-    overlapping parts.
+    more than half the molecule, a bond that is not single, an anchor another
+    pick replaces, and overlapping parts.
     """
     n = source.GetNumAtoms()
     adj = {i: [nb.GetIdx() for nb in source.GetAtomWithIdx(i).GetNeighbors()]
@@ -161,6 +161,12 @@ def _picked_parts(source: Chem.Mol, picks: list[int]) -> tuple[list[set[int]], l
         if len(part) > n / 2:
             raise BuildError(f"replacing atom {picked} would remove {len(part)} "
                              f"of {n} atoms: pick the atom that leaves, not one that stays")
+        # a fragment always attaches by one single bond (D2)
+        bond = source.GetBondBetweenAtoms(picked, anchor)
+        if bond.GetBondType() != Chem.BondType.SINGLE:
+            name = str(bond.GetBondType()).lower()
+            raise BuildError(f"atom {picked} is joined to atom {anchor} by a {name} "
+                             "bond: build replaces an atom only across a single bond")
         removed.append(part)
         anchors.append(anchor)
     if len(picks) == 2:
