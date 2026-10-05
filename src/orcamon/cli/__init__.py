@@ -298,6 +298,29 @@ def build_parser() -> argparse.ArgumentParser:
                    help="do not show the new job in the person's TUI")
     _output(p, lines=False)
 
+    p = add("build", "replace picked atoms (and what lies beyond them) with a fragment: "
+                     "a substituent or a bridge",
+            "orcamon build opt/ts --at 12 30 --fragment '[*:1]CC[*:2]' --draft opt/ts_bridged",
+            commands.cmd_build)
+    _job(p)
+    p.add_argument("--at", nargs="+", type=int, required=True, metavar="ATOM",
+                   help="one or two atoms to replace, ORCA's 0-based numbers")
+    p.add_argument("--fragment", required=True, metavar="SMILES",
+                   help="the fragment, with [*:1] (and [*:2]) where it bonds")
+    out = p.add_mutually_exclusive_group(required=True)
+    out.add_argument("-o", "--output", metavar="FILE",
+                     help="the XYZ file to write; an existing file is refused")
+    out.add_argument("--draft", metavar="DIR",
+                     help="write a new job instead: DIR/<stem>.inp (the job's input, its geometry "
+                          "line pointing at the new XYZ) and DIR/<stem>.xyz; check it and show it "
+                          "in the TUI")
+    p.add_argument("--no-focus", action="store_true",
+                   help="with --draft: do not show the draft in the person's TUI")
+    p.add_argument("--cycle", type=int, metavar="C", help="optimization cycle (within --step for a scan)")
+    p.add_argument("--step", type=int, metavar="S", help="scan step (its last cycle unless --cycle)")
+    p.add_argument("--point", type=int, metavar="N", help=POINT_HELP)
+    _output(p, lines=False)
+
     p = add("check", "what in a job's input would fail or mislead before it runs",
             "orcamon check opt/ts", commands.cmd_check)
     _job(p)
