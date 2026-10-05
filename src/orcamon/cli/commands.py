@@ -50,7 +50,8 @@ ENERGIES_DEFAULT_LAST = 50
 # `check` measures THIS machine's CPUs and memory, and the others write or
 # signal a job there. The mirror holds only inputs, outputs and `.xyz` files,
 # so a command that writes a job or reads its other files cannot answer from it.
-REMOTE_REFUSED = frozenset({"edit", "check", "run", "stop", "derive", "clean", "files"})
+REMOTE_REFUSED = frozenset({"edit", "check", "run", "stop", "derive", "clean", "files",
+                            "new", "build"})
 
 
 class UsageError(Exception):

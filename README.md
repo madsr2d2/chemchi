@@ -315,10 +315,10 @@ mtimes are the remote's own, moved by the measured clock offset, so
 the remote's `squeue` where it has one and its process table otherwise.
 
 **Read-only for now.** `orcamon edit`, `orcamon derive`, `orcamon check`,
-`orcamon run`, `orcamon stop`, `orcamon clean` and `orcamon files` exit 2 on
-a remote root: changing or judging a job needs the machine that holds it,
-and that comes in later plans. The mirror holds only inputs, outputs and
-`.xyz` files.
+`orcamon run`, `orcamon stop`, `orcamon clean`, `orcamon files`, `orcamon new`
+and `orcamon build` exit 2 on a remote root: changing or judging a job needs
+the machine that holds it, and that comes in later plans. The mirror holds
+only inputs, outputs and `.xyz` files.
 
 **The connection.** ssh is the person's own (`ORCAMON_SSH` overrides the
 program), and one connection is shared for 30 minutes after its last use.

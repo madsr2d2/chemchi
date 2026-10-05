@@ -9536,6 +9536,27 @@ def test_build_replaces_only_across_a_single_bond():
               f"{got!r}")
 
 
+def test_new_and_build_refuse_a_remote_root():
+    print("\na remote root: new and build refuse like edit does, before any ssh")
+    with _Remote() as t:
+        tmp = t.root.parent
+        # `unreachable` is the stand-in ssh's unreachable host, so a command
+        # that got as far as the mirror would fail with `cannot reach`; the
+        # refusal must come first (D4).
+        R = ["--root", f"unreachable:{t.root}", "--liveness", "mtime"]
+        results = []
+        for argv in ([*R, "build", "foo", "--at", "1", "--fragment", "[*:1]C",
+                      "-o", str(tmp / "b.xyz")],
+                     [*R, "new", str(tmp / "w.xyz"), "--charge", "0", "--mult", "1",
+                      "--draft", str(tmp / "n")]):
+            results.append(_orcamon(argv))
+        check("new and build refuse the remote root before ssh and write nothing",
+              all(code == 2 and "works only on a local root" in err
+                  and "cannot reach" not in err for code, out, err in results)
+              and not (tmp / "b.xyz").exists() and not (tmp / "n").exists(),
+              f"{[(code, err) for code, out, err in results]}")
+
+
 if __name__ == "__main__":
     test_the_core_needs_only_the_standard_library()
     test_a_job_argument_names_one_job()
@@ -9677,6 +9698,7 @@ if __name__ == "__main__":
     test_the_docs_describe_building()
     test_an_xtb_optimisation_keeps_its_frames_as_it_grows()
     test_build_replaces_only_across_a_single_bond()
+    test_new_and_build_refuse_a_remote_root()
     print(f"\n{len(FAILURES)} failure(s)"
           + (": " + ", ".join(FAILURES) if FAILURES else ""))
     raise SystemExit(1 if FAILURES else 0)
