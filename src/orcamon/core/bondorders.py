@@ -10,9 +10,10 @@ local `k < len(qm)` to `sorted(qm)[k]` and drops pairs touching a link atom,
 and only the QM atoms are covered; a point that holds the subsystem keeps the
 printed numbers and covers every atom.
 
-An xtb run's Wiberg orders come from its `wbo` file and belong only to the
-run's optimized geometry, the file geometry the log named (D9). CREST's `wbo`
-is not read.
+An xtb run's Wiberg orders come from its `<namespace>.wbo` file, or `wbo` when
+its command line named no namespace -- the namespace xtb was given with
+`--namespace`, never the job's stem -- and belong only to the run's optimized
+geometry, the file geometry the log named (D9). CREST's `wbo` is not read.
 
 Where the distance rule (`geometry.bonds`) and the orders disagree (D10): a
 pair bonded by distance with an order under `WEAK_BELOW` is **weak**, and a
@@ -90,7 +91,8 @@ def for_point(job, point) -> BondOrders | None:
     xtb: only for the run's own result geometry -- `point` is
     `job.file_geometry` and the state's `result_geometry_file` names its
     source -- read from `<namespace>.wbo`, or `wbo` when the run has no
-    namespace (D9)."""
+    namespace. The namespace is the one xtb's own command line gave
+    (`XtbState.namespace`), not the job's stem (D9)."""
     raw = getattr(point, "bond_orders", None)
     if raw is not None:
         qm = job.state.qm_atom_indices
@@ -111,7 +113,7 @@ def for_point(job, point) -> BondOrders | None:
         return BondOrders("Mayer", orders, covered)
     if (job.state.program == "xtb" and point is job.file_geometry
             and job.state.result_geometry_file == point.source):
-        namespace = None if job.state.stem == job.state.program else job.state.stem
+        namespace = getattr(job.state, "namespace", None)
         orders = read_wbo(job.state.path / (f"{namespace}.wbo" if namespace else "wbo"),
                           len(point.atoms))
         if orders is None:
