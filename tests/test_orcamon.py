@@ -9514,6 +9514,31 @@ def test_an_xtb_optimisation_keeps_its_frames_as_it_grows():
                 os.environ["XDG_CACHE_HOME"] = saved
 
 
+def test_build_replaces_only_across_a_single_bond():
+    print("\nbuild: a pick joined to its anchor by a double bond is refused (D2)")
+    import tempfile
+    from pathlib import Path
+
+    from orcamon.build.core import BuildError, build
+    from orcamon.core.geometry import read_xyz
+    from test_monitor import BRIDGE, DIOL_XYZ
+
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / "diol.xyz"
+        path.write_text(DIOL_XYZ)
+        bridged = build(read_xyz(path), 0, [1, 7], BRIDGE)
+
+        try:
+            build(bridged.atoms, 0, [17], "[*:1]C")
+            got = None
+        except BuildError as exc:
+            got = str(exc)
+        check("a pick joined to its anchor by a double bond is refused exactly (D2)",
+              got == "atom 17 is joined to atom 16 by a double bond: "
+                     "build replaces an atom only across a single bond",
+              f"{got!r}")
+
+
 if __name__ == "__main__":
     test_the_core_needs_only_the_standard_library()
     test_a_job_argument_names_one_job()
@@ -9654,6 +9679,7 @@ if __name__ == "__main__":
     test_connectivity_names_a_ring_that_left_its_chair()
     test_the_docs_describe_building()
     test_an_xtb_optimisation_keeps_its_frames_as_it_grows()
+    test_build_replaces_only_across_a_single_bond()
     print(f"\n{len(FAILURES)} failure(s)"
           + (": " + ", ".join(FAILURES) if FAILURES else ""))
     raise SystemExit(1 if FAILURES else 0)
