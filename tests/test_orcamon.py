@@ -278,6 +278,76 @@ def _fake_orca(directory):
     return orca
 
 
+# The fake xtb and CREST, in the fake ORCA's pattern: each renames itself so
+# `/proc/<pid>/comm` reads the program the way `program_pids` looks for it,
+# answers `--version` the way `find_program` checks it, and otherwise prints
+# the banner `_fake_program` substitutes before it starts one child and
+# sleeps. No test may ever start the real xtb or CREST.
+_FAKE_XTB = '''#!/usr/bin/env python3
+"""A stand-in for xtb in orcamon's tests: it calls itself `xtb`, prints a
+banner and its environment, and does what words in its arguments say."""
+import ctypes, os, signal, subprocess, sys, time
+ctypes.CDLL(None).prctl(15, b"xtb", 0, 0, 0)
+if sys.argv[1:] == ["--version"]:
+    print("   * xtb version 6.7.1 (fake)", flush=True)
+    sys.exit(0)
+print("""@@BANNER@@""", end="", flush=True)
+print(f"          program call               : xtb {' '.join(sys.argv[1:])}", flush=True)
+print(f"ENV OMP_NUM_THREADS={os.environ.get('OMP_NUM_THREADS')}", flush=True)
+print(f"ENV OMP_STACKSIZE={os.environ.get('OMP_STACKSIZE')}", flush=True)
+if "FAKE_FAIL" in sys.argv[1:]:
+    print("abnormal termination of xtb", flush=True)
+    sys.exit(1)
+if "FAKE_STUBBORN" in sys.argv[1:]:
+    signal.signal(signal.SIGTERM, signal.SIG_IGN)
+subprocess.Popen(["sleep", "60"])
+time.sleep(60)
+'''
+
+_FAKE_CREST = '''#!/usr/bin/env python3
+"""A stand-in for CREST in orcamon's tests: it calls itself `crest`, prints a
+banner and its environment, and does what words in its arguments say."""
+import ctypes, os, signal, subprocess, sys, time
+ctypes.CDLL(None).prctl(15, b"crest", 0, 0, 0)
+if sys.argv[1:] == ["--version"]:
+    print("       ║    Conformer-Rotamer Ensemble Sampling Tool    ║", flush=True)
+    sys.exit(0)
+print("""@@BANNER@@""", end="", flush=True)
+print(" Command line input:", flush=True)
+print(f" $ crest {' '.join(sys.argv[1:])}", flush=True)
+print(f"ENV OMP_NUM_THREADS={os.environ.get('OMP_NUM_THREADS')}", flush=True)
+print(f"ENV OMP_STACKSIZE={os.environ.get('OMP_STACKSIZE')}", flush=True)
+if "FAKE_FAIL" in sys.argv[1:]:
+    print(" CREST terminated abnormally.", flush=True)
+    sys.exit(1)
+if "FAKE_STUBBORN" in sys.argv[1:]:
+    signal.signal(signal.SIGTERM, signal.SIG_IGN)
+subprocess.Popen(["sleep", "60"])
+time.sleep(60)
+'''
+
+
+def _fake_program(directory, program):
+    """Write `_FAKE_XTB` or `_FAKE_CREST` as `directory/<program>` (mode 755),
+    with `test_monitor`'s own banner inside the script; returns its path."""
+    from pathlib import Path
+    from test_monitor import CREST_HEAD, XTB_BANNER
+
+    directory = Path(directory)
+    directory.mkdir(parents=True, exist_ok=True)
+    script = directory / program
+    if program == "xtb":
+        source, banner = _FAKE_XTB, XTB_BANNER
+    else:
+        # CREST's banner through its version line; the fake writes its own
+        # `Command line input:` block after it.
+        source = _FAKE_CREST
+        banner = "".join(CREST_HEAD.splitlines(keepends=True)[:7])
+    script.write_text(source.replace("@@BANNER@@", banner))
+    script.chmod(0o755)
+    return script
+
+
 def _tree(base):
     """Write the synthetic tree under `base`; returns {name: directory}."""
     from test_monitor import SYNTHETIC_OUTPUT
@@ -9761,6 +9831,125 @@ def test_derive_writes_an_xtb_or_crest_job():
               f"{code} {doc} {err}")
 
 
+def test_the_runner_starts_and_stops_xtb_and_crest():
+    print("\nthe runner: finding, starting and stopping xtb and CREST")
+    import tempfile
+    from pathlib import Path
+
+    from orcamon.core import liveness, runner
+
+    started = []
+    saved = {k: os.environ.get(k)
+             for k in ("PATH", "ORCAMON_XTB", "ORCAMON_CREST", "OMP_STACKSIZE")}
+    with tempfile.TemporaryDirectory(prefix="orcamon_program_") as tmp:
+        root = Path(tmp)
+        try:
+            fake_xtb = _fake_program(root / "xtb_bin", "xtb")
+            fake_crest = _fake_program(root / "crest_bin", "crest")
+            found = runner.find_program("xtb", str(fake_xtb))
+            silent = root / "silent"
+            silent.mkdir()
+            (silent / "xtb").write_text("#!/bin/sh\nexit 0\n")
+            (silent / "xtb").chmod(0o755)
+            try:
+                runner.find_program("xtb", str(silent / "xtb"))
+                not_xtb = ""
+            except runner.RunError as exc:
+                not_xtb = str(exc)
+            empty = root / "empty_path"
+            empty.mkdir()
+            os.environ.pop("ORCAMON_CREST", None)
+            os.environ["PATH"] = str(empty)
+            try:
+                runner.find_program("crest")
+                missing = ""
+            except runner.RunError as exc:
+                missing = str(exc)
+            finally:
+                if saved["PATH"] is None:
+                    os.environ.pop("PATH", None)
+                else:
+                    os.environ["PATH"] = saved["PATH"]
+            check("find_program resolves an explicit xtb, refuses a stand-in whose "
+                  "--version says nothing, and names what to pass when crest is "
+                  "not on PATH",
+                  found == fake_xtb.resolve()
+                  and "is not xtb: its --version does not say so" in not_xtb
+                  and missing == "crest not found: pass --crest PATH or set ORCAMON_CREST",
+                  f"found={found} not_xtb={not_xtb!r} missing={missing!r}")
+
+            d = root / "job"
+            d.mkdir()
+            os.environ.pop("OMP_STACKSIZE", None)
+            pid, code, tail = runner.start_program(
+                fake_xtb, d, "job", ["xtb", "job.xyz", "--opt", "-P", "4"], 0.5)
+            started.append(pid)
+            try:
+                comm = Path(f"/proc/{pid}/comm").read_text().strip()
+            except OSError:
+                comm = ""
+            out = (d / "job.out").read_text()
+            check("start_program leaves xtb detached and running, with the D5 "
+                  "environment and its command in job.out",
+                  code is None and runner.alive(pid) and comm == "xtb"
+                  and "program call               : xtb job.xyz --opt -P 4" in out
+                  and "ENV OMP_NUM_THREADS=4" in out
+                  and "ENV OMP_STACKSIZE=4G" in out,
+                  f"code={code} alive={runner.alive(pid)} comm={comm!r} "
+                  f"tail={tail!r} out={out!r}")
+
+            pidfile = runner.pidfile_path(d, "job", "xtb")
+            runner.write_pidfile(d, "job", pid, "xtb")
+            pids_before = runner.program_pids(d, "xtb", "job.xyz")
+            alive_before = liveness.recorded_alive(d, "job", "xtb")
+            stopped, killed = runner.stop_tree([pid], 2.0)
+            pids_after = runner.program_pids(d, "xtb", "job.xyz")
+            alive_after = liveness.recorded_alive(d, "job", "xtb")
+            check("program_pids finds xtb by its coordinate, the pidfile is "
+                  "job.xtb.pid, and stop_tree ends both",
+                  pids_before == [pid] and pidfile == d / "job.xtb.pid"
+                  and pidfile.exists() and alive_before is True
+                  and pids_after == [] and alive_after is False,
+                  f"before={pids_before}/{alive_before} pidfile={pidfile} "
+                  f"stopped={stopped} killed={killed} "
+                  f"after={pids_after}/{alive_after}")
+
+            c = root / "crest_job"
+            c.mkdir()
+            os.environ.pop("OMP_STACKSIZE", None)
+            pid_c, code_c, tail_c = runner.start_program(
+                fake_crest, c, "job", ["crest", "job.xyz", "--gfnff", "-T", "2"], 0.5)
+            started.append(pid_c)
+            try:
+                comm_c = Path(f"/proc/{pid_c}/comm").read_text().strip()
+            except OSError:
+                comm_c = ""
+            out_c = (c / "job.out").read_text()
+            runner.write_pidfile(c, "job", pid_c, "crest")
+            pids_before_c = runner.program_pids(c, "crest", "job.xyz")
+            runner.stop_tree([pid_c], 2.0)
+            pids_after_c = runner.program_pids(c, "crest", "job.xyz")
+            alive_c = liveness.recorded_alive(c, "job", "crest")
+            check("the same holds for CREST: -T 2 becomes OMP_NUM_THREADS, and "
+                  "its tree stops too",
+                  code_c is None and comm_c == "crest"
+                  and "ENV OMP_NUM_THREADS=2" in out_c
+                  and pids_before_c == [pid_c] and pids_after_c == []
+                  and alive_c is False,
+                  f"code={code_c} comm={comm_c!r} before={pids_before_c} "
+                  f"after={pids_after_c} alive={alive_c} tail={tail_c!r} "
+                  f"out={out_c!r}")
+        finally:
+            for key, value in saved.items():
+                if value is None:
+                    os.environ.pop(key, None)
+                else:
+                    os.environ[key] = value
+            still = [p for p in started if p and runner.alive(p)]
+            if still:
+                runner.stop_tree(still, 1.0)
+
+
 if __name__ == "__main__":
     test_the_core_needs_only_the_standard_library()
     test_a_job_argument_names_one_job()
@@ -9906,6 +10095,7 @@ if __name__ == "__main__":
     test_a_job_file_is_a_job()
     test_check_reads_an_xtb_or_crest_job()
     test_derive_writes_an_xtb_or_crest_job()
+    test_the_runner_starts_and_stops_xtb_and_crest()
     print(f"\n{len(FAILURES)} failure(s)"
           + (": " + ", ".join(FAILURES) if FAILURES else ""))
     raise SystemExit(1 if FAILURES else 0)

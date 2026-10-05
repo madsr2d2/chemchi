@@ -125,7 +125,8 @@ class Job:
             # A probe that cannot tell (None, not queued) leaves the pid `run`
             # recorded as the only evidence: a definite probe answer wins (D8).
             if liveness.alive is None and not liveness.queued:
-                recorded = recorded_alive(self.state.path, self.state.stem)
+                recorded = recorded_alive(self.state.path, self.state.stem,
+                                          self.state.program)
                 if recorded is not None:
                     liveness = Liveness(recorded, "pidfile")
             self.liveness = liveness
