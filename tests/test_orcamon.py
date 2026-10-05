@@ -8156,6 +8156,17 @@ def test_the_docs_name_the_job_workflow():
           "the section or the pidfile note is missing")
 
 
+def test_the_docs_name_the_polish():
+    print("\nthe README names the theme file, Shift+arrows and SIGHUP")
+    from pathlib import Path
+
+    readme = (Path(__file__).resolve().parents[1] / "README.md").read_text(encoding="utf-8")
+    check("the README names settings.json, Shift+arrows and SIGHUP",
+          "settings.json" in readme and "shift+arrows" in readme.lower()
+          and "SIGHUP" in readme,
+          "settings.json, Shift+arrows or SIGHUP is missing")
+
+
 if __name__ == "__main__":
     test_the_core_needs_only_the_standard_library()
     test_a_job_argument_names_one_job()
@@ -8278,6 +8289,7 @@ if __name__ == "__main__":
     test_the_docs_name_group_selection()
     test_the_docs_name_group_moves()
     test_the_docs_name_the_job_workflow()
+    test_the_docs_name_the_polish()
     print(f"\n{len(FAILURES)} failure(s)"
           + (": " + ", ".join(FAILURES) if FAILURES else ""))
     raise SystemExit(1 if FAILURES else 0)
