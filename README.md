@@ -192,13 +192,17 @@ a job restarted some other way, where liveness cannot see it, can read
   braille and atoms as element symbols; it cannot shade or occlude, so it
   offers CPK and wireframe only, works in any terminal, and costs a few KB a
   frame.
-- **Theme**: `T` opens a theme picker: moving the highlight previews a theme,
-  Enter keeps the previewed one and Escape puts back the one the picker opened
-  on. The choice is kept in `~/.config/orcamon/settings.json`
+- **Theme**: `T` opens a theme picker of the 19 themes the chart and the pixel
+  pane can draw with: the two ANSI ones are left out, because they draw with
+  the terminal's own colours. Moving the highlight previews a theme, Enter
+  keeps the previewed one and Escape puts back the one the picker opened on.
+  The choice is kept in `~/.config/orcamon/settings.json`
   (`$XDG_CONFIG_HOME/orcamon/settings.json` when the variable is set) and
   applied at the next start; an unknown saved name is ignored. Statuses, the
   summary, the chart's selected point, the pixel panes' background and the
-  molecule's greys on a light theme all follow it.
+  molecule's greys on a light theme all follow it; a status colour that would
+  read too faintly on the theme's background is darkened or lightened until it
+  stays readable.
 - **Notifications**: `--notify off|bell|osc|all` (default `all`) announces a
   job that finishes, fails, stops, stalls or goes quiet, and any new flag.
   It uses the terminal bell and OSC 9 / OSC 777 desktop notifications.
@@ -211,10 +215,12 @@ a job restarted some other way, where liveness cannot see it, can read
 - Keys: `q` quit, `r` refresh, `m` maximize the geometry, `<`/`>` narrow or
   widen the side column, `tab`/`shift+tab` move between the panes, `b`
   returns to where you were before the agent's last `orcamon focus`, and `?`
-  lists every key. In the chart, left/right scrub through geometries, `end`
+  lists every key. Every pop-up — `?`, the theme picker, the atom prompt and
+  the value prompts — shares one frame and names on its bottom border the keys
+  that close it. In the chart, left/right scrub through geometries, `end`
   follows the newest, and `a` shows all cycles of a scan. In the geometry
-  pane, arrows rotate and tilt, Shift+arrows pan, `+`/`-`/`=` zoom (while a
-  preview is live, `+`/`-`/`=` step it instead), `l` hides the atom labels
+  pane, arrows rotate and tilt, Shift+arrows pan, `+`/`-`/`=` zoom unless a
+  preview is live (then they step it), `l` hides the atom labels
   (the index numbers in pixel mode; in text mode atoms become dots), `v`
   cycles the representation, `f` toggles fog, `x` shows the QM region through
   the environment (pixel panes), `i` animates the job's imaginary normal
@@ -224,28 +230,32 @@ a job restarted some other way, where liveness cannot see it, can read
   environment atoms and hidden hydrogens included); ctrl+click adds or removes
   one atom in the group; `[`/`]` shrink and grow the group by a bond (`[`
   undoes the last `]` or `M`, then the outer layer), `M` makes it the whole
-  molecule(s), and `g` moves the picks into it, or out, and clears them; `t`
-  previews moving the group away from the picks by a distance you type; `e`
-  sets the picked distance, angle or dihedral to a value you type and previews
-  it in the pane; `+`/`-` step it by 0.05 Å, 1° or 5° (dihedral), or step a
-  group-move preview 0.25 Å at a time; `w` asks for the directory and then the
-  keywords, pre-filled with the source job's, and writes the preview as a new
-  job beside the old one (the keywords replace the source's `!` lines, its
+  molecule(s), and `g` moves the picks into it, or out, and clears them; `G`
+  moves the group, or the picks when there is no group, between a multilayer
+  job's QM region and its environment, previewed in the pane (`w` writes it,
+  `escape` drops it); `t` previews moving the group away from the picks by a
+  distance you type; `e` asks for the picked distance, angle or dihedral with
+  the current value filled in and previews what you type, so Enter at once
+  starts a preview at the current value; `+`/`-` step it by 0.05 Å, 1° or 5°
+  (dihedral), or step a group-move preview 0.25 Å at a time; `w` asks for the
+  directory and then the keywords, pre-filled with the source job's, and
+  writes the preview (or a pending QM change) as a new job beside the old one
+  (the keywords replace the source's `!` lines, its
   geometry line points at the new XYZ, nothing is written into an existing
   directory; the draft warns about a `%neb` or `%irc` block its keywords no
   longer run) and shows it, with `b` to go back. A TUI on a remote root does
   not edit. A click anywhere on an atom picks it — the one in front where
   atoms overlap, and on a bond the atom that half belongs to — and a second
   click drops it (a fifth drops the oldest); `escape` backs out one layer at a
-  time: a live preview first, then a running animation (a mode or the rocking
-  molecule), then the picks, then the group. `h` toggles hydrogens, `p` steps
-  through face-on principal-axis views, and `0` resets the camera. `o` rocks
-  the molecule gently (+/-15 degrees over 6 s) to show it in the round; it is
-  off by default, because a steady 5 frames a second at up to 35 KB each is
-  noticeable over a slow ssh link. The job list is a tree: folders holding a
-  job that needs a look start open and the rest closed, `j`/`k` move, `l`/`h`
-  open and close (or step in and out), `⏎`/space folds, `E` opens and `W`
-  closes everything.
+  time: a live preview first, then a pending QM change, then a running
+  animation (a mode or the rocking molecule), then the picks, then the group.
+  `h` toggles hydrogens, `p` steps through face-on principal-axis views,
+  and `0` resets the camera. `o` rocks the molecule gently (+/-15 degrees
+  over 6 s) to show it in the round; it is off by default, because a steady
+  5 frames a second at up to 35 KB each is noticeable over a slow ssh link.
+  The job list is a tree: folders holding a job that needs a look start open
+  and the rest closed, `j`/`k` move, `l`/`h` open and close (or step in and
+  out), `⏎`/space folds, `E` opens and `W` closes everything.
 
 ## Jobs on another machine
 
@@ -325,10 +335,12 @@ the newest live TUI on this machine (a pid that no longer exists is
 ignored) and prints it as text or `--json`; a TUI that exits removes its own
 file. The view carries the number of atoms in the geometry shown, the picked
 atoms' elements and ready `orcamon measure` and `orcamon geom` commands for
-exactly that geometry, and the person's group with a ready `orcamon select`
-line (`as select`) when they have built one. **Nothing written there touches a
-job**: these files are messages between the TUI and the agent, never input to
-ORCA.
+exactly that geometry, the person's group with a ready `orcamon select`
+line (`as select`) when they have built one, and a pending change to a
+multilayer job's QM region — made with `G` but not written — with an
+`as derive` line that writes it (fill in a DIR, like `as edit`). **Nothing
+written there touches a job**: these files are messages between the TUI and
+the agent, never input to ORCA.
 
 `orcamon focus JOB` goes the other way: it makes that TUI jump to the job,
 with `--atoms` ringed and measured, `--group` highlighted, `--point`, `--step`
