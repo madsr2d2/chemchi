@@ -3891,6 +3891,96 @@ def test_the_tui_shares_its_group_with_an_agent():
                 os.environ["XDG_STATE_HOME"] = saved
 
 
+def test_the_tui_previews_a_group_move():
+    print("\nthe TUI previews a group move with t, + and -, and drops it when the group changes (D4)")
+    import asyncio
+    import tempfile
+    import time as _time
+    from pathlib import Path
+
+    from test_monitor import MOVE_ATOMS
+
+    from orcamon.tui.app import MonitorApp
+
+    async def drive(root):
+        app = MonitorApp(root, liveness="mtime", graphics="text", notify_mode="off")
+        async with app.run_test(size=(180, 50)) as pilot:
+            geometry = app.query_one("#geometry")
+            deadline = _time.monotonic() + 5
+            while not (app.jobs and all(j.parsed for j in app.jobs)
+                       and geometry._job is not None
+                       and geometry._job.label == "mv") and _time.monotonic() < deadline:
+                await pilot.pause(0.05)
+            title = lambda: geometry.border_title
+
+            geometry.set_group(frozenset({2, 3, 4}))
+            geometry.set_selection((0, 1))
+            geometry.focus()
+            await pilot.press("t")
+            for _ in range(5):
+                await pilot.press("backspace")
+            await pilot.press("2")
+            await pilot.press("enter")
+            await pilot.pause(0.2)
+            moved = geometry.draft.result.atoms if geometry.draft is not None else []
+            check("t asks for a distance and previews moving the group away from the picks",
+                  geometry.draft is not None
+                  and geometry.draft.group == frozenset({2, 3, 4})
+                  and abs(moved[2][1] - 6.0) < 1e-9
+                  and "DRAFT move 3 atoms (2:4) +2.00 Å away from 0:1" in title(),
+                  f"{geometry.draft} {title()!r}")
+            check("the preview leaves the job directory alone",
+                  sorted(os.listdir(root / "mv")) == ["job.inp"],
+                  f"{sorted(os.listdir(root / 'mv'))}")
+
+            await pilot.press("plus")
+            await pilot.pause(0.2)
+            up = abs(geometry.draft.result.atoms[2][1] - 6.25) < 1e-9
+            await pilot.press("minus")
+            await pilot.press("minus")
+            await pilot.pause(0.2)
+            down = abs(geometry.draft.result.atoms[2][1] - 5.75) < 1e-9
+            check("+ and - walk the previewed move by GROUP_MOVE_STEP",
+                  up and down, f"{up} {down} {geometry.draft.result.atoms[2]}")
+
+            await pilot.press("escape")
+            await pilot.pause(0.2)
+            check("escape drops the preview and keeps the group and the picks",
+                  geometry.draft is None
+                  and geometry.group == frozenset({2, 3, 4})
+                  and geometry.selection == (0, 1),
+                  f"{geometry.draft} {geometry.group} {geometry.selection}")
+
+            geometry.set_selection(())
+            geometry.focus()
+            await pilot.press("t")
+            await pilot.pause(0.2)
+            check("t with no picks leaves no preview",
+                  geometry.draft is None, f"{geometry.draft}")
+
+            geometry.set_selection((0, 1))
+            await pilot.press("t")
+            for _ in range(5):
+                await pilot.press("backspace")
+            await pilot.press("1")
+            await pilot.press("enter")
+            await pilot.pause(0.2)
+            had = geometry.draft is not None
+            geometry.set_group(frozenset({2, 3}))
+            await pilot.pause(0.2)
+            check("a new group drops the preview made for the old one",
+                  had and geometry.draft is None, f"{had} {geometry.draft}")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        mv = root / "mv"
+        mv.mkdir(parents=True)
+        (mv / "job.inp").write_text(
+            "! B97-3c\n* xyz 0 1\n"
+            + "".join(f"{el} {x} {y} {z}\n" for el, x, y, z in MOVE_ATOMS) + "*\n")
+        asyncio.run(drive(root))
+
+
 def test_a_pop_up_is_never_under_the_picture():
     print("\na pop-up hides the pixel image while it is open (D6)")
     import asyncio
@@ -7452,6 +7542,7 @@ if __name__ == "__main__":
     test_the_tui_picks_atoms_by_click()
     test_the_tui_grows_a_group()
     test_the_tui_shares_its_group_with_an_agent()
+    test_the_tui_previews_a_group_move()
     test_a_pop_up_is_never_under_the_picture()
     test_a_herdr_pane_hides_its_layer()
     test_escape_backs_out_one_step()
