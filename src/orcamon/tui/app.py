@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import math
 import os
+import re
 import shlex
 import threading
 import time
@@ -11,6 +12,7 @@ from pathlib import Path
 from rich.text import Text
 from textual import work
 from textual.app import App, ComposeResult
+from textual.color import Color
 from textual.containers import Horizontal, Vertical
 from textual.css.query import NoMatches
 from textual.events import Click, Key
@@ -144,7 +146,6 @@ class Coalescer:
             self._timer = None
 
 
-SELECTION_COLOR = "red"
 # One braille sub-dot per point: a whole-cell marker quantises a 16-row chart
 # to about a tenth of its range per row, and near-equal energies merge.
 POINT_MARKER = "braille"
@@ -312,9 +313,12 @@ class ConvergencePlot(PlotextPlot):
                 i = self.selected_index
                 # A cell marker (`○`) sat up to half a cell off its dot: a cell
                 # holds 2x4 braille dots. Mark the point in the chart's own
-                # resolution instead (D4): the dot itself red, drawn after the
-                # series so it is on top.
-                self.plt.scatter([xs[i]], [ys[i]], marker=POINT_MARKER, color=SELECTION_COLOR)
+                # resolution instead (D4): the dot itself in the theme's error
+                # colour (D7), drawn after the series so it is on top.
+                self.plt.scatter(
+                    [xs[i]], [ys[i]], marker=POINT_MARKER,
+                    color=Color.parse(self.app.theme_variables["error"]).rgb,
+                )
         self._signature = self._signature_of(job)
         self.refresh()
 
@@ -1908,10 +1912,35 @@ class HerdrGeometryImage(RotatableGeometryImage):
             self._pick_map = self._shown_map(atoms_drawn, view, owner)
 
 
-def _status_style(job: Job) -> str:
+def theme_palette(app: App) -> dict[str, str]:
+    """The style words `core/report.py` uses, mapped to the current theme's
+    colours (D7): Rich's `red`, `green`, `yellow` and `cyan` become the
+    theme's `error`, `success`, `warning` and `primary`."""
+    v = app.theme_variables
+    return {"red": v["error"], "green": v["success"],
+            "yellow": v["warning"], "cyan": v["primary"]}
+
+
+def themed(style: str, palette: dict[str, str]) -> str:
+    """A style with each of its words that names a palette colour replaced by
+    that colour; a word the palette does not know (`bold`, `dim`) stays."""
+    return " ".join(palette.get(word, word) for word in style.split())
+
+
+def themed_markup(markup: str, palette: dict[str, str]) -> str:
+    """A Rich markup string from `core/report.py`, with every tag's style
+    themed. A bracket escaped as `\\[` is left alone."""
+    return re.sub(
+        r"(?<!\\)\[(/?)([a-z][a-z #0-9]*)\]",
+        lambda m: f"[{m.group(1)}{themed(m.group(2), palette)}]",
+        markup,
+    )
+
+
+def _status_style(job: Job, palette: dict[str, str]) -> str:
     if job.status is Status.FINISHED and job.flags:
-        return FINISHED_WITH_FLAGS_STYLE
-    return STATUS_STYLE[job.status]
+        return themed(FINISHED_WITH_FLAGS_STYLE, palette)
+    return themed(STATUS_STYLE[job.status], palette)
 
 
 def _job_needs_a_look(job: Job) -> bool:
@@ -1922,7 +1951,7 @@ def _job_needs_a_look(job: Job) -> bool:
             or bool(job.flags))
 
 
-def _folder_status(jobs) -> Text:
+def _folder_status(jobs, palette: dict[str, str]) -> Text:
     """A folder row's status cell (D5): only its most severe kind and its
     count -- failed or stopped before running, stalled? or quiet, before
     queue, before flag -- and empty when nothing needs a look. `jobs` are the
@@ -1938,13 +1967,13 @@ def _folder_status(jobs) -> Text:
         for job in jobs
     )
     if failed:
-        return Text(f"{failed} fail", style=STATUS_STYLE[Status.FAILED])
+        return Text(f"{failed} fail", style=themed(STATUS_STYLE[Status.FAILED], palette))
     if running:
-        return Text(f"{running} run", style=STATUS_STYLE[Status.RUNNING])
+        return Text(f"{running} run", style=themed(STATUS_STYLE[Status.RUNNING], palette))
     if queued:
-        return Text(f"{queued} queue", style=STATUS_STYLE[Status.QUEUED])
+        return Text(f"{queued} queue", style=themed(STATUS_STYLE[Status.QUEUED], palette))
     if flagged:
-        return Text(f"{flagged} flag", style=FINISHED_WITH_FLAGS_STYLE)
+        return Text(f"{flagged} flag", style=themed(FINISHED_WITH_FLAGS_STYLE, palette))
     return Text("")
 
 
@@ -2395,6 +2424,8 @@ class MonitorApp(App):
         else:
             # No mirror: the subtitle names the tree this TUI watches (D9).
             self.sub_title = str(self.root)
+        # D7: a theme change re-themes what this app wrote from the palette.
+        self.theme_changed_signal.subscribe(self, self._on_theme_changed)
 
     def on_unmount(self) -> None:
         """A TUI that exits takes its own two files with it: a view file still
@@ -2404,6 +2435,25 @@ class MonitorApp(App):
                 path.unlink(missing_ok=True)
             except OSError:
                 pass
+
+    def _on_theme_changed(self, theme) -> None:
+        """The theme's variables must be the new theme's before `_retheme`
+        reads them (D7): a signal fires with the theme, but `theme_variables`
+        only follows it on the next refresh, so re-theme after that."""
+        self.call_after_refresh(self._retheme)
+
+    def _retheme(self) -> None:
+        """Every colour this app wrote came from the old palette, so forget
+        what was rendered and render again (D7): the status cells, the folder
+        counts, the summary, the chart's selected dot and the geometry pane's
+        own frame. The chart's signature is cleared so the next `show_job`
+        redraws instead of skipping."""
+        self._rendered_rows.clear()
+        self._rendered_folders.clear()
+        self._rendered_text.clear()
+        self.query_one("#chart", ConvergencePlot)._signature = None
+        self._apply_scan()
+        self.query_one("#geometry")._input.request()
 
     def cover_graphics(self, covered: bool) -> None:
         """Hide the geometry image while any pop-up is open (D6), and show it
@@ -2785,13 +2835,13 @@ class MonitorApp(App):
         """The status cell of one tree row (D5): a job's cached short status,
         or the folder's count of its most severe kind."""
         if row.job is None:
-            return (_folder_status(self._jobs_under(row.folder)),)
+            return (_folder_status(self._jobs_under(row.folder), theme_palette(self)),)
         job = jobs[row.job]
         if job.label in self._gone:
             return (Text("gone", style="dim"),)
         if job.parsed and job.label in self._rendered_rows:
             status = self._rendered_rows[job.label][0]
-            return (Text(status, style=_status_style(job)),)
+            return (Text(status, style=_status_style(job, theme_palette(self))),)
         return (Text(READING, style=READING_STYLE),)
 
     def _cursor_key(self) -> str | None:
@@ -2882,7 +2932,7 @@ class MonitorApp(App):
         for row in self._rows:
             if row.job is not None:
                 continue
-            status = _folder_status(self._jobs_under(row.folder))
+            status = _folder_status(self._jobs_under(row.folder), theme_palette(self))
             if self._rendered_folders.get(row.key) == status.plain:
                 continue
             self._rendered_folders[row.key] = status.plain
@@ -2948,7 +2998,7 @@ class MonitorApp(App):
             table.update_cell(
                 job.label,
                 "status",
-                Text(cells[0], style=_status_style(job)),
+                Text(cells[0], style=_status_style(job, theme_palette(self))),
                 update_width=False,
             )
         self._refresh_folder_rows(table)
@@ -3031,7 +3081,10 @@ class MonitorApp(App):
             self._publish_view(None, None)
             return
 
-        self._show_text(summary, render_summary_markup(build_report(job)))
+        self._show_text(
+            summary,
+            themed_markup(render_summary_markup(build_report(job)), theme_palette(self)),
+        )
         self._publish_view(job, point)
 
     def selection_note(self, atoms, selection) -> str | None:
