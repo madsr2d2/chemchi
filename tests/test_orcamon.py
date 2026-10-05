@@ -2253,6 +2253,77 @@ def test_the_geometry_title_names_the_view_only():
           "graphics: images extra not installed" in seen, f"{seen!r}")
 
 
+def test_each_job_opens_in_its_defaults():
+    print("\nevery job opens in its display defaults, multilayer see-through (D4, D5)")
+    import asyncio
+    import tempfile
+    import time as _time
+    from pathlib import Path
+
+    from test_monitor import SELECT_ATOMS
+
+    from orcamon.tui.app import MonitorApp
+
+    async def drive(root):
+        app = MonitorApp(root, liveness="mtime", graphics="text", notify_mode="off")
+        async with app.run_test(size=(180, 50)) as pilot:
+            pane = app.query_one("#geometry")
+            deadline = _time.monotonic() + 5
+            while not (app.jobs and all(j.parsed for j in app.jobs)) and _time.monotonic() < deadline:
+                await pilot.pause(0.05)
+            qmx_job = next(j for j in app.jobs if j.label == "qmx")
+            water_job = next(j for j in app.jobs if j.label == "water")
+
+            async def show(job):
+                app._select_label(job.label)
+                deadline = _time.monotonic() + 3
+                while pane._job is not job and _time.monotonic() < deadline:
+                    await pilot.pause(0.05)
+                await pilot.pause(0.2)
+
+            async def press(key):
+                pane.focus()
+                await pilot.press(key)
+                await pilot.pause(0.2)
+
+            # D5: qmx carries only an input, but its `%qmmm` block makes it
+            # multilayer.
+            await show(qmx_job)
+            check("the multilayer job opens CPK, fog and see-through",
+                  pane.representation == "cpk" and pane.fog is True
+                  and pane.see_through is True
+                  and "see-through" in pane.border_title,
+                  f"{pane.representation} {pane.fog} {pane.see_through} {pane.border_title!r}")
+
+            await press("x")
+            await press("v")
+            check("x and v change it until the next job: see-through off, wireframe",
+                  pane.see_through is False and pane.representation == "wireframe",
+                  f"{pane.see_through} {pane.representation}")
+
+            await show(water_job)
+            check("the single-level job opens CPK and fog, without see-through",
+                  pane.representation == "cpk" and pane.fog is True
+                  and pane.see_through is False,
+                  f"{pane.representation} {pane.fog} {pane.see_through} {pane.border_title!r}")
+
+            await show(qmx_job)
+            check("and going back to the multilayer job restores its defaults",
+                  pane.see_through is True and pane.representation == "cpk",
+                  f"{pane.see_through} {pane.representation} {pane.border_title!r}")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        qmx = root / "qmx"
+        qmx.mkdir(parents=True)
+        atoms_text = "".join(f"{el} {x} {y} {z}\n" for el, x, y, z in SELECT_ATOMS)
+        (qmx / "job.inp").write_text(
+            "! QM/XTB B97-3c\n%qmmm\n  QMAtoms {0:3} end\n  Charge_Total 0\n"
+            "  Mult_Total 1\nend\n* xyz 0 1\n" + atoms_text + "*\n")
+        _water_job(root, "water")
+        asyncio.run(drive(root))
+
+
 def test_the_chart_marks_the_point_it_selected():
     print("\nthe chart marks the selected point in its own braille resolution (D4)")
     import asyncio
@@ -8880,6 +8951,7 @@ if __name__ == "__main__":
     test_the_header_names_orcamon_and_the_root()
     test_the_geometry_pane_names_its_job()
     test_the_geometry_title_names_the_view_only()
+    test_each_job_opens_in_its_defaults()
     test_the_chart_marks_the_point_it_selected()
     test_question_mark_lists_every_key()
     test_the_key_panel_is_compact_and_complete()
