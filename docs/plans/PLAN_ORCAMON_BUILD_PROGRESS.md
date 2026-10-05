@@ -11,7 +11,7 @@ Plan: `docs/plans/PLAN_ORCAMON_BUILD.md`. Branch `master` from `master` (`caa8bd
 | BD5 view's as build | DONE | 2c5d047 | 1 | test_monitor 490/0, test_orcamon 755/0; no deviations |
 | BD6 xtb optimisation geometries | DONE | 4a85d65 | 1 | test_monitor 490/0, test_orcamon 758/0; no deviations |
 | BD7 ring shapes in connectivity | DONE | 54bafba | 1 | test_monitor 493/0, test_orcamon 760/0; no deviations |
-| BD8 README and skill | TODO | | | |
+| BD8 README and skill | DONE | db210ba | 1 | test_monitor 493/0, test_orcamon 762/0; no deviations (top-level `--help` paste also refreshed) |
 | BD9 the person builds it | TODO | | | |
 
 Statuses: TODO | DONE | BLOCKED
@@ -35,6 +35,7 @@ Statuses: TODO | DONE | BLOCKED
 - 2026-10-05T15:17Z — BD5 DONE at 2c5d047. test_monitor 490 pass/0 failure, test_orcamon 755 pass/0 failure (reviewer PASS, round 1).
 - 2026-10-05T15:25Z — BD6 DONE at 4a85d65. test_monitor 490 pass/0 failure, test_orcamon 758 pass/0 failure (reviewer PASS, round 1).
 - 2026-10-05T15:33Z — BD7 DONE at 54bafba. test_monitor 493 pass/0 failure, test_orcamon 760 pass/0 failure (reviewer PASS, round 1).
+- 2026-10-05T15:41Z — BD8 DONE at db210ba. test_monitor 493 pass/0 failure, test_orcamon 762 pass/0 failure (reviewer PASS, round 1).
 
 ## Backlog
 
@@ -50,3 +51,4 @@ Statuses: TODO | DONE | BLOCKED
 - `except ImportError` around `from ..build import core` would also report "needs RDKit" for an unrelated ImportError inside the build package (the plan prescribes this form).
 - BD5's `as_build` guard repeats the in-range check from the `as_edit` guard; a shared local would remove the duplication.
 - `core/rings.py` imports the private `_dihedral_degrees` from `geometry` (same style as `edit.py`); a public name could be considered later.
+- `test_the_docs_describe_building` checks only substrings; a stale pasted README `--help` block would not be caught by a test (BD8's reviewer verified the pastes by hand). A test comparing the README help blocks to the live parser output could be added later.
