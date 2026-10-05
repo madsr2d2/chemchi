@@ -1973,7 +1973,7 @@ def test_the_geometry_gets_the_screen():
 
 
 def test_the_side_column_resizes():
-    print("\nAlt+Left and Alt+Right resize the side column and the job name with it (D5)")
+    print("\n< and > resize the side column and the job name with it (D5)")
     import asyncio
     import tempfile
     import time as _time
@@ -2004,9 +2004,9 @@ def test_the_side_column_resizes():
                   f"{side.region.width} {table.columns[ColumnKey('job')].width} "
                   f"{folder().text!r}")
 
-            await pilot.press("alt+right")
+            await pilot.press("greater_than_sign")
             await pilot.pause(0.1)
-            check("Alt+Right widens the side column and the job column together, "
+            check("> widens the side column and the job column together, "
                   "and the name is whole",
                   side.region.width == 40
                   and table.columns[ColumnKey("job")].width == 26
@@ -2014,21 +2014,21 @@ def test_the_side_column_resizes():
                   f"{side.region.width} {table.columns[ColumnKey('job')].width} "
                   f"{folder().text!r}")
 
-            await pilot.press("alt+left")
+            await pilot.press("less_than_sign")
             await pilot.pause(0.1)
-            check("Alt+Left narrows it back", side.region.width == 36,
+            check("< narrows it back", side.region.width == 36,
                   f"{side.region.width}")
 
             for _ in range(10):
-                await pilot.press("alt+left")
+                await pilot.press("less_than_sign")
             await pilot.pause(0.1)
-            check("ten Alt+Lefts stop at the 24-cell minimum",
+            check("ten < stop at the 24-cell minimum",
                   side.region.width == SIDE_WIDTH_MIN, f"{side.region.width}")
 
             for _ in range(30):
-                await pilot.press("alt+right")
+                await pilot.press("greater_than_sign")
             await pilot.pause(0.1)
-            check("thirty Alt+Rights stop at 72, the geometry keeping its 40",
+            check("thirty > stop at 72, the geometry keeping its 40",
                   side.region.width == 72
                   and table.columns[ColumnKey("job")].width == 58,
                   f"{side.region.width} {table.columns[ColumnKey('job')].width}")
@@ -2240,6 +2240,94 @@ def test_the_key_panel_is_compact_and_complete():
             check("the ? panel is at most 100 cells wide and 26 rows tall (D6)",
                   box.region.width <= 100 and box.region.height <= 26,
                   f"{box.region.width}x{box.region.height}")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        _water_job(root, "water")
+        asyncio.run(drive(root))
+
+
+def test_the_keys_need_no_ctrl_or_alt():
+    print("\nthe key map uses no Ctrl or Alt: + = - zoom, Shift+arrows pan, Tab changes pane (D1–D4)")
+    import asyncio
+    import tempfile
+    import time as _time
+    from pathlib import Path
+
+    from orcamon.tui.app import (
+        ConvergencePlot, GEOMETRY_BINDINGS, JobTree, MonitorApp,
+    )
+
+    async def drive(root):
+        app = MonitorApp(root, liveness="mtime", graphics="text", notify_mode="off")
+        async with app.run_test(size=(180, 50)) as pilot:
+            geometry = app.query_one("#geometry")
+            deadline = _time.monotonic() + 5
+            while not (app.jobs and all(j.parsed for j in app.jobs)
+                       and geometry._job is not None
+                       and geometry._job.label == "water") and _time.monotonic() < deadline:
+                await pilot.pause(0.05)
+            title = lambda: geometry.border_title
+
+            bound = (
+                list(JobTree.BINDINGS) + list(ConvergencePlot.BINDINGS)
+                + list(GEOMETRY_BINDINGS) + list(MonitorApp.BINDINGS)
+            )
+            chords = [key for key, _action, _text in bound
+                      if "ctrl+" in key or "alt+" in key]
+            check("no binding of the four widgets contains ctrl+ or alt+ (D1)",
+                  not chords, f"{chords}")
+
+            geometry.focus()
+            await pilot.press("plus")
+            await pilot.pause(0.2)
+            zoomed_in = abs(geometry.zoom - 1.2) < 1e-9
+            await pilot.press("minus")
+            await pilot.pause(0.2)
+            zoomed_out = abs(geometry.zoom - 1.0) < 1e-9
+            await pilot.press("equals_sign")
+            await pilot.pause(0.2)
+            zoomed_again = abs(geometry.zoom - 1.2) < 1e-9
+            check("with nothing picked, + - and = zoom the camera (D2)",
+                  zoomed_in and zoomed_out and zoomed_again,
+                  f"{geometry.zoom} {zoomed_in} {zoomed_out} {zoomed_again}")
+
+            await pilot.press("shift+right")
+            await pilot.pause(0.2)
+            check("Shift+Right pans the view (D1)",
+                  geometry.pan != (0.0, 0.0, 0.0), f"{geometry.pan}")
+
+            geometry.focus()
+            await pilot.press("s")
+            for _ in range(5):
+                await pilot.press("backspace")
+            await pilot.press(*"1 0 2")
+            await pilot.press("enter")
+            await pilot.pause(0.2)
+            await pilot.press("e")
+            for _ in range(5):
+                await pilot.press("backspace")
+            await pilot.press(*"110")
+            await pilot.press("enter")
+            await pilot.pause(0.2)
+            zoom_before = geometry.zoom
+            await pilot.press("plus")
+            await pilot.pause(0.2)
+            check("+ steps a live preview and leaves the zoom alone (D2)",
+                  geometry.draft is not None
+                  and "to 111.0° (was 104.5°)" in title()
+                  and abs(geometry.zoom - zoom_before) < 1e-9,
+                  f"{title()!r} {geometry.zoom} {zoom_before}")
+
+            table = app.query_one("#job_table")
+            table.focus()
+            await pilot.pause(0.1)
+            before = app.focused
+            await pilot.press("tab")
+            await pilot.pause(0.2)
+            check("Tab moves focus off the job list to another pane (D4)",
+                  before is table and app.focused is not None and app.focused is not before,
+                  f"{before!r} {app.focused!r}")
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
@@ -3654,7 +3742,7 @@ def test_the_tui_picks_atoms_by_click():
 
 
 def test_the_tui_grows_a_group():
-    print("\nctrl+click and } { M g build the group, escape backs out, the view carries it (D1, D5, D6, D7)")
+    print("\nctrl+click and ] [ M g build the group, escape backs out, the view carries it (D1, D5, D6, D7)")
     import asyncio
     import tempfile
     import time as _time
@@ -3698,25 +3786,25 @@ def test_the_tui_grows_a_group():
                   geometry.group == frozenset({2}) and geometry.selection == (),
                   f"{geometry.group} {geometry.selection}")
 
-            await press("right_curly_bracket")
-            check("} grows the group by one bond",
+            await press("right_square_bracket")
+            check("] grows the group by one bond",
                   geometry.group == frozenset({0, 2}), f"{geometry.group}")
 
-            await press("right_curly_bracket")
-            check("} again reaches the whole molecule and the title names the group",
+            await press("right_square_bracket")
+            check("] again reaches the whole molecule and the title names the group",
                   geometry.group == frozenset({0, 1, 2}) and "group 3" in title(),
                   f"{geometry.group} {title()!r}")
 
-            await press("left_curly_bracket")
-            check("{ undoes the last }", geometry.group == frozenset({0, 2}),
+            await press("left_square_bracket")
+            check("[ undoes the last ]", geometry.group == frozenset({0, 2}),
                   f"{geometry.group}")
 
-            await press("left_curly_bracket")
-            check("{ undoes the first } too", geometry.group == frozenset({2}),
+            await press("left_square_bracket")
+            check("[ undoes the first ] too", geometry.group == frozenset({2}),
                   f"{geometry.group}")
 
-            await press("left_curly_bracket")
-            check("with nothing to undo { takes the outer layer off",
+            await press("left_square_bracket")
+            check("with nothing to undo [ takes the outer layer off",
                   geometry.group == frozenset(), f"{geometry.group}")
 
             await click(cell(1), control=True)
@@ -3735,8 +3823,8 @@ def test_the_tui_grows_a_group():
             check("M takes the group from the picks' molecule",
                   geometry.group == frozenset({0, 1, 2}), f"{geometry.group}")
 
-            await press("left_curly_bracket")
-            check("{ undoes M", geometry.group == frozenset(), f"{geometry.group}")
+            await press("left_square_bracket")
+            check("[ undoes M", geometry.group == frozenset(), f"{geometry.group}")
 
             await press("M")
             check("M again rebuilds the molecule from the picks",
@@ -3763,8 +3851,8 @@ def test_the_tui_grows_a_group():
                   geometry.group == frozenset() and geometry.selection == (),
                   f"{geometry.group} {geometry.selection}")
 
-            await press("right_curly_bracket")
-            check("} with no group and no picks changes nothing",
+            await press("right_square_bracket")
+            check("] with no group and no picks changes nothing",
                   geometry.group == frozenset(), f"{geometry.group}")
 
             check("the view the renderers take carries the group",
@@ -7859,6 +7947,7 @@ if __name__ == "__main__":
     test_the_chart_marks_the_point_it_selected()
     test_question_mark_lists_every_key()
     test_the_key_panel_is_compact_and_complete()
+    test_the_keys_need_no_ctrl_or_alt()
     test_the_command_palette_is_off()
     test_the_tui_survives_a_missing_geometry_pane()
     test_a_fold_keeps_the_last_job_selected()
