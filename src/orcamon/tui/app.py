@@ -1,9 +1,11 @@
 from __future__ import annotations
 
+import asyncio
 import math
 import os
 import re
 import shlex
+import signal
 import threading
 import time
 from dataclasses import dataclass, replace
@@ -2327,6 +2329,12 @@ class MonitorApp(App):
         # only the jobs that read something since.
         self._cached_offsets: dict[int, int] = {}
         self._last_cache_save = time.monotonic()
+        # D10: the first scan in which every job is parsed writes the cache
+        # once, without waiting for the 60 s timer -- that cold scan is the
+        # expensive one to repeat after a restart.
+        self._first_save_done = False
+        # The loop and signals `on_mount` registered, for `on_unmount` (D10).
+        self._signal_handlers: list[tuple[asyncio.AbstractEventLoop, int]] = []
         if mirror is not None:
             self.probe = mirror.probe(liveness, quiet_after=quiet_after)
         else:
@@ -2433,15 +2441,46 @@ class MonitorApp(App):
             self.sub_title = str(self.root)
         # D7: a theme change re-themes what this app wrote from the palette.
         self.theme_changed_signal.subscribe(self, self._on_theme_changed)
+        # D10: a pane the multiplexer closes gets SIGHUP before Textual can
+        # shut down cleanly; handle that and SIGTERM by saving and exiting.
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            loop = None
+        if loop is not None:
+            for sig in (signal.SIGHUP, signal.SIGTERM):
+                try:
+                    loop.add_signal_handler(sig, self._hang_up)
+                except (NotImplementedError, RuntimeError, ValueError):
+                    continue
+                self._signal_handlers.append((loop, sig))
 
     def on_unmount(self) -> None:
         """A TUI that exits takes its own two files with it: a view file still
-        on disk would name a pid that no longer answers (D4)."""
+        on disk would name a pid that no longer answers (D4). It writes the
+        cache first (D10): this is the last point at which the jobs are still
+        here, and it is what a `run_test` or an ordinary quit reaches."""
+        if self.use_cache:
+            self.save_cache(lock_timeout=1.0)
+        for loop, sig in self._signal_handlers:
+            try:
+                loop.remove_signal_handler(sig)
+            except (NotImplementedError, RuntimeError, ValueError):
+                pass
+        self._signal_handlers.clear()
         for path in (steer.view_path(), steer.focus_path(os.getpid())):
             try:
                 path.unlink(missing_ok=True)
             except OSError:
                 pass
+
+    def _hang_up(self) -> None:
+        """SIGHUP/SIGTERM: the terminal (or the multiplexer) is going away,
+        so there is no clean shutdown to save from later. Write the cache
+        with a short lock timeout and exit (D10)."""
+        if self.use_cache:
+            self.save_cache(lock_timeout=1.0)
+        self.exit()
 
     def _on_theme_changed(self, theme) -> None:
         """The theme's variables must be the new theme's before `_retheme`
@@ -2805,6 +2844,13 @@ class MonitorApp(App):
                     last_apply = time.monotonic()
             if self.use_cache and time.monotonic() - self._last_cache_save >= CACHE_SAVE_S:
                 self.save_cache()
+            if (self.use_cache and not self._first_save_done
+                    and self.jobs and all(job.parsed for job in self.jobs)):
+                # D10: the first scan that read every job is the expensive
+                # one; write it now rather than risk a pane closing in the
+                # 60 s before the timer's first save.
+                self.save_cache()
+                self._first_save_done = True
         finally:
             self._scan_lock.release()
         self.call_from_thread(self._apply_scan)
@@ -3258,8 +3304,4 @@ def run(root: Path, args=None) -> None:
         on_event=getattr(args, "on_event", None),
         mirror=getattr(args, "mirror", None),
     )
-    try:
-        app.run()
-    finally:
-        if app.use_cache:
-            app.save_cache(lock_timeout=1.0)
+    app.run()
