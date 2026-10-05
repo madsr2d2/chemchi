@@ -9015,6 +9015,107 @@ def test_new_makes_a_job_from_a_structure_file():
               f"{code} {doc} {err!r}")
 
 
+def test_build_replaces_the_picked_atoms():
+    print("\nbuild: a picked atom and its far side give way to a fragment end")
+    import tempfile
+    from pathlib import Path
+
+    from rdkit import Chem
+    from rdkit.Chem import rdDetermineBonds
+
+    from orcamon.build.core import BuildError, build
+    from orcamon.core.geometry import read_xyz
+    from test_monitor import BRIDGE, DIOL_XYZ
+
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / "diol.xyz"
+        path.write_text(DIOL_XYZ)
+        atoms = read_xyz(path)
+
+        bridged = build(atoms, 0, [1, 7], BRIDGE)
+        check("a bridge replaces 5 + 5 atoms around two anchors: 16 kept, 30 atoms, "
+              "C8H16O2 -> C11H14O5 at charge 0, bonds (0, 16) and (4, 24) 1.40-1.60 A",
+              bridged.kept == 16 and bridged.removed == [5, 5]
+              and len(bridged.atoms) == 30
+              and bridged.formula == ("C8H16O2", "C11H14O5")
+              and bridged.charge == (0, 0)
+              and [(a, b) for a, b, _ in bridged.new_bonds] == [(0, 16), (4, 24)]
+              and all(1.40 <= d <= 1.60 for _, _, d in bridged.new_bonds),
+              f"{bridged.kept} {bridged.removed} {len(bridged.atoms)} "
+              f"{bridged.formula} {bridged.charge} {bridged.new_bonds}")
+
+        expected_kept = [2, 3, 4, 5, 6, 9, 13, 14, 15, 16, 17, 18, 19, 20, 24, 25]
+        check("the 16 kept atoms are the source's in order and keep their coordinates",
+              bridged.kept_atoms == expected_kept
+              and bridged.atoms[:16] == [atoms[i] for i in expected_kept],
+              f"{bridged.kept_atoms}")
+
+        block = (f"{len(bridged.atoms)}\n\n"
+                 + "".join(f"{el} {x!r} {y!r} {z!r}\n"
+                           for el, x, y, z in bridged.atoms))
+        product = Chem.MolFromXYZBlock(block)
+        rdDetermineBonds.DetermineBonds(product, charge=0)
+        Chem.AssignStereochemistryFrom3D(product)
+        smiles = Chem.MolToSmiles(Chem.RemoveHs(product))
+        expected = Chem.MolFromSmiles("O=C1COC(=O)[C@H]2CCC[C@@H](C2)C(=O)OC1")
+        flat = Chem.MolToSmiles(Chem.RemoveHs(product), isomericSmiles=False)
+        check("the product is the expected molecule; the kept atoms keep their "
+              "configuration, so the stereo marks differ and are compared flat",
+              smiles == Chem.MolToSmiles(expected)
+              or flat == Chem.MolToSmiles(expected, isomericSmiles=False),
+              f"got {smiles}, expected {Chem.MolToSmiles(expected)}")
+
+        check("the fit onto the two sites is real and the closest contact is clear",
+              bridged.contact[0] >= 1.5 and bridged.fit is not None
+              and 0.0 <= bridged.fit < 2.0,
+              f"contact {bridged.contact} fit {bridged.fit}")
+
+        methyl = build(atoms, 0, [10], "[*:1]C")
+        check("one pick substitutes the H on O0: 25 kept, 29 atoms, C9H18O2, no fit",
+              methyl.kept == 25 and len(methyl.atoms) == 29
+              and methyl.formula == ("C8H16O2", "C9H18O2")
+              and [(a, b) for a, b, _ in methyl.new_bonds] == [(0, 25)]
+              and methyl.fit is None,
+              f"{methyl.kept} {len(methyl.atoms)} {methyl.formula} "
+              f"{methyl.new_bonds} {methyl.fit}")
+
+        ketone = build(atoms, 0, [10], "[*:1]C(=O)C")
+        check("a three-heavy-atom fragment gives C10H18O3, bonded (0, 25), clear contact",
+              ketone.formula == ("C8H16O2", "C10H18O3")
+              and [(a, b) for a, b, _ in ketone.new_bonds] == [(0, 25)]
+              and ketone.contact[0] >= 1.5,
+              f"{ketone.formula} {ketone.new_bonds} {ketone.contact}")
+
+        def refused(picks_arg, charge_arg, fragment_arg, message, startswith=False):
+            try:
+                build(atoms, charge_arg, picks_arg, fragment_arg)
+            except BuildError as exc:
+                got = str(exc)
+                return got.startswith(message) if startswith else got == message
+            return False
+
+        check("the six refusals say exactly what is wrong",
+              refused([3], 0, "[*:1]C",
+                      "replacing atom 3 would remove 25 of 26 atoms: pick the atom "
+                      "that leaves, not one that stays")
+              and refused([1], 0, BRIDGE,
+                          "1 atom(s) given: the fragment needs exactly [*:1]")
+              and refused([1, 7], 0, "[*:1]C",
+                          "2 atom(s) given: the fragment needs exactly [*:1] and [*:2]")
+              and refused([1, 2], 0, "[*:1]CC[*:2]",
+                          "replacing atom 2 would remove 21 of 26 atoms: pick the atom "
+                          "that leaves, not one that stays")
+              and refused([1, 1], 0, "[*:1]CC[*:2]",
+                          "the two picked atoms replace overlapping parts of the molecule")
+              and refused([1, 7], 1, "[*:1]CC[*:2]",
+                          "the bond orders cannot be read at charge 1: ", startswith=True),
+              "one of the refusals was not exact")
+
+        again = build(atoms, 0, [1, 7], BRIDGE)
+        check("a second build gives identical atoms", again.atoms == bridged.atoms,
+              "the build is not deterministic")
+
+
 if __name__ == "__main__":
     test_the_core_needs_only_the_standard_library()
     test_a_job_argument_names_one_job()
@@ -9148,6 +9249,7 @@ if __name__ == "__main__":
     test_the_docs_name_g()
     test_the_build_extra_is_its_own_package()
     test_new_makes_a_job_from_a_structure_file()
+    test_build_replaces_the_picked_atoms()
     print(f"\n{len(FAILURES)} failure(s)"
           + (": " + ", ".join(FAILURES) if FAILURES else ""))
     raise SystemExit(1 if FAILURES else 0)
