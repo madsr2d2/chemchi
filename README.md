@@ -192,6 +192,13 @@ a job restarted some other way, where liveness cannot see it, can read
   braille and atoms as element symbols; it cannot shade or occlude, so it
   offers CPK and wireframe only, works in any terminal, and costs a few KB a
   frame.
+- **Theme**: `T` opens a theme picker: moving the highlight previews a theme,
+  Enter keeps the previewed one and Escape puts back the one the picker opened
+  on. The choice is kept in `~/.config/orcamon/settings.json`
+  (`$XDG_CONFIG_HOME/orcamon/settings.json` when the variable is set) and
+  applied at the next start; an unknown saved name is ignored. Statuses, the
+  summary, the chart's selected point, the pixel panes' background and the
+  molecule's greys on a light theme all follow it.
 - **Notifications**: `--notify off|bell|osc|all` (default `all`) announces a
   job that finishes, fails, stops, stalls or goes quiet, and any new flag.
   It uses the terminal bell and OSC 9 / OSC 777 desktop notifications.
@@ -644,7 +651,9 @@ files are a handful of lines, and no scratch name is printed.
 Parsed state is kept in `$XDG_CACHE_HOME/orcamon/` (default
 `~/.cache/orcamon/`), so a finished job's output is read once. An entry is
 dropped automatically when the parser's source changes or the output is
-replaced or truncated. `--no-cache` bypasses it.
+replaced or truncated. `--no-cache` bypasses it. The TUI writes the cache
+after its first full scan, every 60 s, at exit, and on SIGHUP/SIGTERM (a
+terminal or multiplexer pane can go away without a clean exit).
 
 ## Development
 
