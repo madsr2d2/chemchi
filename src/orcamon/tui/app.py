@@ -1934,13 +1934,57 @@ class HerdrGeometryImage(RotatableGeometryImage):
             self._pick_map = self._shown_map(atoms_drawn, view, owner)
 
 
+def pickable_themes(app: App) -> list[str]:
+    """The themes the picker offers (D3): every built-in theme except the two
+    ANSI ones, whose surface and text are the terminal's own colours, so the
+    chart and the pixel pane have no colour of their own to draw with."""
+    return sorted(name for name in app.available_themes
+                  if not name.startswith("ansi-"))
+
+
+def _luminance(rgb: tuple[int, int, int]) -> float:
+    """The WCAG relative luminance of an sRGB colour (0.0 black, 1.0 white)."""
+    channels = []
+    for value in rgb:
+        c = value / 255
+        channels.append(c / 12.92 if c <= 0.03928
+                        else ((c + 0.055) / 1.055) ** 2.4)
+    return 0.2126 * channels[0] + 0.7152 * channels[1] + 0.0722 * channels[2]
+
+
+def contrast(a: str, b: str) -> float:
+    """The WCAG contrast ratio of two `hex` colours (1.0 to 21.0)."""
+    first, second = _luminance(Color.parse(a).rgb), _luminance(Color.parse(b).rgb)
+    lighter, darker = max(first, second), min(first, second)
+    return (lighter + 0.05) / (darker + 0.05)
+
+
+def readable(hex_color: str, surface_hex: str, minimum: float = 3.0) -> str:
+    """`hex_color` made readable on `surface_hex` (D4): the colour unchanged
+    when its contrast with the surface is already `minimum`, else stepped
+    away from the surface (darkened on a light surface, lightened on a dark
+    one) up to 20 times, stopping at the first step that reaches `minimum`."""
+    color = Color.parse(hex_color)
+    if contrast(color.hex, surface_hex) >= minimum:
+        return color.hex
+    light_surface = _luminance(Color.parse(surface_hex).rgb) > 0.5
+    for _ in range(20):
+        color = color.darken(0.05) if light_surface else color.lighten(0.05)
+        if contrast(color.hex, surface_hex) >= minimum:
+            break
+    return color.hex
+
+
 def theme_palette(app: App) -> dict[str, str]:
     """The style words `core/report.py` uses, mapped to the current theme's
     colours (D7): Rich's `red`, `green`, `yellow` and `cyan` become the
-    theme's `error`, `success`, `warning` and `primary`."""
+    theme's `error`, `success`, `warning` and `primary`, each made readable
+    against the theme's surface (D4)."""
     v = app.theme_variables
-    return {"red": v["error"], "green": v["success"],
-            "yellow": v["warning"], "cyan": v["primary"]}
+    return {"red": readable(v["error"], v["surface"]),
+            "green": readable(v["success"], v["surface"]),
+            "yellow": readable(v["warning"], v["surface"]),
+            "cyan": readable(v["primary"], v["surface"])}
 
 
 def themed(style: str, palette: dict[str, str]) -> str:
@@ -2186,13 +2230,12 @@ class ThemePicker(OverlayScreen):
     def compose(self) -> ComposeResult:
         with popup("theme", "↑↓ preview · ⏎ keep · esc cancel"):
             yield OptionList(
-                *(Option(name, id=name)
-                  for name in sorted(self.app.available_themes)))
+                *(Option(name, id=name) for name in pickable_themes(self.app)))
 
     def on_mount(self) -> None:
         self._opened_with = self.app.theme
         options = self.query_one(OptionList)
-        options.highlighted = sorted(self.app.available_themes).index(self.app.theme)
+        options.highlighted = pickable_themes(self.app).index(self.app.theme)
         options.focus()
 
     def on_option_list_option_highlighted(self, event: OptionList.OptionHighlighted) -> None:
@@ -2296,9 +2339,10 @@ class MonitorApp(App):
     ):
         super().__init__()
         # D6: the theme chosen last time is applied before the first frame;
-        # an unknown name (an older or another orcamon's setting) is ignored.
+        # an unknown name (an older or another orcamon's setting) is ignored,
+        # as is an ANSI theme the picker no longer offers (D3).
         saved_theme = settings.load().get("theme")
-        if isinstance(saved_theme, str) and saved_theme in self.available_themes:
+        if isinstance(saved_theme, str) and saved_theme in pickable_themes(self):
             self.theme = saved_theme
         self.root = root.resolve()
         # The mirror when ROOT is a remote root (D1): the TUI syncs it on a
