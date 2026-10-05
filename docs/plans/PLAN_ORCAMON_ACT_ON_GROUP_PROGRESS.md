@@ -4,7 +4,7 @@ Plan: `docs/plans/PLAN_ORCAMON_ACT_ON_GROUP.md`. Branch `master` from `master` (
 
 | Task | Status | Commits | Rounds | Note |
 |---|---|---|---|---|
-| AG1 rigid group move | TODO | | | |
+| AG1 rigid group move | DONE | 2a4044e | 1 | reviewer PASS; monitor 444 pass/0 fail, orcamon 592 pass/0 fail |
 | AG2 edit --move-group | TODO | | | |
 | AG3 TUI move preview | TODO | | | |
 | AG4 rewrite QMAtoms | TODO | | | |
@@ -22,11 +22,14 @@ Statuses: TODO | DONE | BLOCKED
 | After | test_monitor | test_orcamon |
 |---|---|---|
 | baseline | 0 failure(s) (432 pass) | 0 failure(s) (592 pass) |
+| after AG1 | 0 failure(s) (444 pass) | 0 failure(s) (592 pass) |
 
 ## Gates
 
 ## Deviations (plan said → evidence → what was done)
 
 ## Log
+
+- 2026-10-05T00:02:10Z — AG1 DONE (2a4044e), 1 round, reviewer PASS: monitor 444 pass/0 fail, orcamon 592 pass/0 fail.
 
 ## Backlog
