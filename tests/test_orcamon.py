@@ -9075,12 +9075,9 @@ def test_build_replaces_the_picked_atoms():
         rdDetermineBonds.DetermineBonds(product, charge=0)
         Chem.AssignStereochemistryFrom3D(product)
         smiles = Chem.MolToSmiles(Chem.RemoveHs(product))
-        expected = Chem.MolFromSmiles("O=C1COC(=O)[C@H]2CCC[C@@H](C2)C(=O)OC1")
-        flat = Chem.MolToSmiles(Chem.RemoveHs(product), isomericSmiles=False)
-        check("the product is the expected molecule; the kept atoms keep their "
-              "configuration, so the stereo marks differ and are compared flat",
-              smiles == Chem.MolToSmiles(expected)
-              or flat == Chem.MolToSmiles(expected, isomericSmiles=False),
+        expected = Chem.MolFromSmiles("O=C1COC(=O)[C@@H]2CCC[C@@H](C2)C(=O)OC1")
+        check("the product is the meso diester: the kept ring keeps its cis configuration",
+              smiles == Chem.MolToSmiles(expected),
               f"got {smiles}, expected {Chem.MolToSmiles(expected)}")
 
         check("the fit onto the two sites is real and the closest contact is clear",
