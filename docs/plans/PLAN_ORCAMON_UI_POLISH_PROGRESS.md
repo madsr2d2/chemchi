@@ -5,7 +5,7 @@ Plan: `docs/plans/PLAN_ORCAMON_UI_POLISH.md`. Branch `master` from `master` (`b4
 | Task | Status | Commits | Rounds | Note |
 |---|---|---|---|---|
 | UP1 keys without Ctrl or Alt | DONE | ef21621 | 1 | monitor 481 pass / orcamon 642 pass, 0 failure(s); deviation accepted (see below) |
-| UP2 regrouped ? panel, README keys | TODO | | | |
+| UP2 regrouped ? panel, README keys | DONE | 3ca595b | 1 | monitor 481 pass / orcamon 642 pass, 0 failure(s); panel 89×21 ≤ 100×26 |
 | UP3 theme picker | TODO | | | |
 | UP4 theme colours for statuses and chart | TODO | | | |
 | UP5 renderers on any background, group hue | TODO | | | |
@@ -21,6 +21,7 @@ Statuses: TODO | DONE | BLOCKED
 |---|---|---|
 | baseline | 0 failure(s) (481 pass) | 0 failure(s) (637 pass) |
 | after UP1 | 0 failure(s) (481 pass) | 0 failure(s) (642 pass) |
+| after UP2 | 0 failure(s) (481 pass) | 0 failure(s) (642 pass) |
 
 ## Gates
 
@@ -31,9 +32,11 @@ Statuses: TODO | DONE | BLOCKED
 ## Log
 
 - 2026-10-05T08:36Z — UP1 DONE (ef21621), round 1 PASS. Reviewer accepted the picks-aware `action_more`/`action_less` deviation; both suites 0 failure(s).
+- 2026-10-05T08:45Z — UP2 DONE (3ca595b), round 1 PASS. Panel regrouped to jobs/chart/app/geometry · view/geometry · picks (89×21), README keys rewritten, grep acceptance clean; both suites 0 failure(s).
 
 ## Backlog
 
 - UP1: with 2–4 atoms picked and no preview, `+`/`-` start or step a value preview, so zoom is unavailable by key until the picks are cleared with `esc` (from the accepted gate deviation). A later task could add a dedicated zoom key or fix the gate.
 - UP1: `action_nudge_up`/`action_nudge_down` and their `nudge_*` methods are no longer bound (kept per the task).
-- UP1: README key text (`README.md:204–220`, `:527–530`) still describes the old keys; UP2 covers it.
+- UP1: README key text (`README.md:204–220`, `:527–530`) still describes the old keys; UP2 covers it. (Resolved by UP2.)
+- UP2: the `KeysPanel` docstring and other comments still say `(D6)`; outside UP2's scope.
