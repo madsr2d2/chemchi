@@ -2109,7 +2109,9 @@ def test_the_chart_marks_the_point_it_selected():
     import time as _time
     from pathlib import Path
 
-    from orcamon.tui.app import POINT_MARKER, SELECTION_COLOR, MonitorApp
+    from textual.color import Color
+
+    from orcamon.tui.app import POINT_MARKER, MonitorApp
 
     async def drive(root):
         app = MonitorApp(root, liveness="mtime", graphics="text", notify_mode="off")
@@ -2120,6 +2122,8 @@ def test_the_chart_marks_the_point_it_selected():
                        and len(chart._points) > 1) and _time.monotonic() < deadline:
                 await pilot.pause(0.05)
 
+            # D7: the dot is the theme's error colour, not a fixed Rich word.
+            selection_color = Color.parse(app.theme_variables["error"]).rgb
             calls = {"vline": [], "scatter": []}
             real_vline, real_scatter = chart.plt.vline, chart.plt.scatter
             chart.plt.vline = lambda *args, **kw: (
@@ -2134,11 +2138,12 @@ def test_the_chart_marks_the_point_it_selected():
             marked = [args for args, kw in calls["scatter"]
                       if len(args) >= 2 and args[0] == [1] and len(args[1]) == 1
                       and kw.get("marker") == POINT_MARKER
-                      and kw.get("color") == SELECTION_COLOR]
-            check("the selection is a red braille dot at cycle 1 and no vertical line (D4)",
+                      and kw.get("color") == selection_color]
+            check("the selection is the theme's error braille dot at cycle 1 "
+                  "and no vertical line (D4)",
                   marked and not calls["vline"]
                   and all(kw.get("marker") == POINT_MARKER for _, kw in calls["scatter"]),
-                  f"{calls!r}")
+                  f"{calls!r} expected color {selection_color!r}")
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
@@ -2414,6 +2419,53 @@ def test_the_theme_picker_previews_and_remembers():
             config.unlink(missing_ok=True)
         else:
             config.write_text(previous)
+
+
+def test_statuses_take_the_theme_colours():
+    print("\nstatuses, the summary and the chart follow the theme (D7)")
+    import asyncio
+    import tempfile
+    import time as _time
+    from pathlib import Path
+
+    from orcamon.tui.app import MonitorApp, themed, themed_markup
+
+    check("themed() rewrites only the words the palette knows",
+          themed("bold red", {"red": "#BF616A"}) == "bold #BF616A"
+          and themed("dim", {"red": "#BF616A"}) == "dim",
+          f"{themed('bold red', {'red': '#BF616A'})!r} "
+          f"{themed('dim', {'red': '#BF616A'})!r}")
+    escaped = r"[bold green]finished[/bold green] \[x]"
+    check("themed_markup() rewrites tag styles and leaves \\[ alone",
+          themed_markup(escaped, {"green": "#A3BE8C"})
+          == "[bold #A3BE8C]finished[/bold #A3BE8C] \\[x]",
+          themed_markup(escaped, {"green": "#A3BE8C"}))
+
+    async def drive(root):
+        app = MonitorApp(root, liveness="mtime", graphics="text", notify_mode="off")
+        async with app.run_test(size=(180, 50)) as pilot:
+            table = app.query_one("#job_table")
+            deadline = _time.monotonic() + 5
+            while not (app.jobs and all(job.parsed for job in app.jobs)
+                       and "water" in app._rendered_rows
+                       and "summary" in app._rendered_text) and _time.monotonic() < deadline:
+                await pilot.pause(0.05)
+            await pilot.pause(0.2)
+
+            app.theme = "nord"
+            await pilot.pause()
+            await pilot.pause()
+            status_style = str(table.get_cell("water", "status").style).lower()
+            check("a finished job's status cell takes nord's success colour (D7)",
+                  "#a3be8c" in status_style, status_style)
+            summary = app._rendered_text.get("summary", "")
+            check("the summary is markup in nord's success colour (D7)",
+                  "#A3BE8C" in summary, summary[:200])
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        _water_job(root, "water")
+        asyncio.run(drive(root))
 
 
 def test_the_command_palette_is_off():
@@ -8030,6 +8082,7 @@ if __name__ == "__main__":
     test_the_key_panel_is_compact_and_complete()
     test_the_keys_need_no_ctrl_or_alt()
     test_the_theme_picker_previews_and_remembers()
+    test_statuses_take_the_theme_colours()
     test_the_command_palette_is_off()
     test_the_tui_survives_a_missing_geometry_pane()
     test_a_fold_keeps_the_last_job_selected()
