@@ -6,7 +6,7 @@ Plan: `docs/plans/PLAN_ORCAMON_BUILD.md`. Branch `master` from `master` (`caa8bd
 |---|---|---|---|---|
 | BD1 the build extra | DONE | 800583f | 1 | test_monitor 490/0, test_orcamon 730/0; deviation accepted: `rdkit.__version__` prints `2026.03.6` (same 2026.3.6 wheel), criterion `startswith("20")` holds |
 | BD2 orcamon new | DONE | 3977ae7 | 1 | test_monitor 490/0, test_orcamon 737/0; deviation accepted: minimal `SKILL.md` prose naming `orcamon new` (not in BD2 Files) so `test_the_skill_names_every_command` passes |
-| BD3 the build algorithm | TODO | | | |
+| BD3 the build algorithm | DONE | e52e6c3 | 1 | test_monitor 490/0, test_orcamon 745/0; deviation accepted: product SMILES is `O=C1COC(=O)[C@@H]2CCC[C@@H](C2)C(=O)OC1` (plan's `[C@H]` string is a chiral diastereomer; source is meso); compared flat per the "If unsure" clause |
 | BD4 orcamon build | TODO | | | |
 | BD5 view's as build | TODO | | | |
 | BD6 xtb optimisation geometries | TODO | | | |
@@ -30,6 +30,7 @@ Statuses: TODO | DONE | BLOCKED
 
 - 2026-10-05T14:31Z — BD1 DONE at 800583f. test_monitor 490 pass/0 failure, test_orcamon 730 pass/0 failure (reviewer PASS, round 1).
 - 2026-10-05T14:39Z — BD2 DONE at 3977ae7. test_monitor 490 pass/0 failure, test_orcamon 737 pass/0 failure (reviewer PASS, round 1).
+- 2026-10-05T14:53Z — BD3 DONE at e52e6c3. test_monitor 490 pass/0 failure, test_orcamon 745 pass/0 failure (reviewer PASS, round 1; SMILES stereo deviation accepted).
 
 ## Backlog
 
@@ -39,3 +40,5 @@ Statuses: TODO | DONE | BLOCKED
 - `new` is not in `REMOTE_REFUSED`, so `orcamon new --root HOST:PATH …` would write into the local mirror instead of refusing as `derive`/`edit` do.
 - `read_molfile` accepts an atom line shorter than 34 columns and yields an empty element string instead of None.
 - Added commit lines carry a `Co-Authored-By: DeepSeek` trailer.
+- § Facts' expected BRIDGE SMILES should be corrected to `O=C1COC(=O)[C@@H]2CCC[C@@H](C2)C(=O)OC1`; BD4/BD9 text may also quote it.
+- BD3's test uses `smiles == expected or flat == flat_expected`, making the stereo-aware comparison redundant; a stricter check would assert the meso SMILES or the InChI stereo layer `t7-,8+`.
