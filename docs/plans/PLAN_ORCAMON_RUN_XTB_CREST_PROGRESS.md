@@ -8,7 +8,7 @@ Plan: `docs/plans/PLAN_ORCAMON_RUN_XTB_CREST.md`. Branch `master` from `master` 
 | RX2 check an xtb or CREST job | DONE | 81d07b6 | 1 | reviewer PASS; 493/774, 0 failure(s); no deviations |
 | RX3 derive --xtb/--crest, --hold | DONE | 2977b2f | 1 | reviewer PASS; 493/780, 0 failure(s); 2 deviations accepted (argparse join; --hold-force default) |
 | RX4 finding, starting, stopping | DONE | 1d972a5 | 1 | reviewer PASS; 493/784, 0 failure(s); 1 deviation accepted (program_pids matches coordinate in any arg) |
-| RX5 run and stop | TODO | | | |
+| RX5 run and stop | DONE | 152c488 | 1 | reviewer PASS; 493/791, 0 failure(s); 2 deviations accepted (in-place test edit; --help wording) |
 | RX6 README and skill | TODO | | | |
 | RX7 the person runs it | TODO | | | |
 
@@ -23,6 +23,7 @@ Statuses: TODO | DONE | BLOCKED
 | RX2 | 493 pass, 0 failure(s) | 774 pass, 0 failure(s) |
 | RX3 | 493 pass, 0 failure(s) | 780 pass, 0 failure(s) |
 | RX4 | 493 pass, 0 failure(s) | 784 pass, 0 failure(s) |
+| RX5 | 493 pass, 0 failure(s) | 791 pass, 0 failure(s) |
 
 ## Gates
 
@@ -31,6 +32,8 @@ Statuses: TODO | DONE | BLOCKED
 - RX3: plan said `--xtb "--opt"`/`--crest "--gfnff"` reach orcamon's own messages → stock argparse exits 2 reading `--opt` as an option → added `_join_program_args` in `cli.main` rewriting `--xtb VALUE`/`--crest VALUE` to `=`-form before `parse_args` (everything after `--` untouched); reviewer verified no other command/option changes and accepted.
 - RX3: plan said `--hold-force` parser default 0.5 but also `--hold-force` without `--xtb/--crest` → `UsageError` → a 0.5 default is indistinguishable from not passing it → declared `default=None`, mapped to 0.5 in `_derive_command_job`; help text, JSON `hold.force` and xcontrol still read 0.5; reviewer accepted.
 - RX4: plan/D6 said `program_pids` matches `cmdline`'s second element → a shebang stand-in's cmdline is `python3\0script\0job.xyz`, so the plan's own acceptance could not pass → matches the coordinate in any argument (as `driver_pids` does), keeping comm, cwd and alive filters; reviewer accepted.
+- RX5: RX5 has no "Named test changes" but its new run/stop messages contradict `test_ordinary_commands_answer_for_every_program`'s old `run`/`stop` assertions ("is a xtb job") → updated only those two checks in place to the exact new messages (`has no slurm-7.xtb job file: write one with orcamon derive --xtb`, `is not running: no xtb in`); `check`/`input`/`errors` keep their old assertions, no pass line added/lost, and 784→791 is the 7 new checks. Reviewer accepted and noted the plan's RX5 text should have named this test (PLAN is immutable, so recorded here).
+- RX5: `run --help` names each flag's own program ("the xtb binary …" / "the CREST binary …") instead of the plan's shared template "the xtb (CREST) binary …"; flags, metavar PATH, env names and defaults as written; reviewer accepted.
 
 ## Log
 
@@ -38,6 +41,7 @@ Statuses: TODO | DONE | BLOCKED
 - 2026-10-05T19:50Z RX2 DONE: 81d07b6 `feat: check reads an xtb or CREST job file`; reviewer PASS round 1; suites 493 and 774 pass, 0 failure(s).
 - 2026-10-05T20:00Z RX3 DONE: 2977b2f `feat: derive an xtb or CREST job from any job`; reviewer PASS round 1; suites 493 and 780 pass, 0 failure(s); two deviations accepted (see Deviations).
 - 2026-10-05T20:13Z RX4 DONE: 1d972a5 `feat: find, start and stop xtb and CREST`; reviewer PASS round 1; suites 493 and 784 pass, 0 failure(s); `program_pids` deviation accepted (see Deviations).
+- 2026-10-05T20:24Z RX5 DONE: 152c488 `feat: run and stop an xtb or CREST job`; reviewer PASS round 1; suites 493 and 791 pass, 0 failure(s); two deviations accepted (see Deviations, including the plan's missing Named test change).
 
 ## Backlog
 
@@ -48,3 +52,4 @@ Statuses: TODO | DONE | BLOCKED
 - RX3 review: a `--hold-force` given with `--xtb` but without `--hold` is silently ignored; the plan does not say to refuse it.
 - RX4 review: `program_pids` could be tightened to `args[1]` (or `args[2]` after an interpreter) to match D6's "first argument" wording; D6 and the plan's Facts may deserve a note about shebang scripts.
 - RX4 review: `command_threads` takes only the first `-P`/`-T` occurrence and returns None on a non-integer value; a reasonable reading of the plan.
+- RX5 review: the plan's RX5 text should name `test_ordinary_commands_answer_for_every_program` under "Named test changes" so the stop condition and the 791 count agree (PLAN immutable; recorded as a deviation).
