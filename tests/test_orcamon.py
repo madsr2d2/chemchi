@@ -2604,6 +2604,67 @@ def test_statuses_take_the_theme_colours():
         asyncio.run(drive(root))
 
 
+def test_every_theme_is_readable():
+    print("\nevery theme the picker offers draws every palette colour readably (D3, D4)")
+    import asyncio
+    import json
+    import tempfile
+    from pathlib import Path
+
+    from orcamon.tui import settings
+    from orcamon.tui.app import MonitorApp, contrast, pickable_themes, readable, theme_palette
+
+    check("readable() steps a colour that misses the minimum until it reaches it (D4)",
+          contrast(readable("#4EBF71", "#D8D8D8"), "#D8D8D8") >= 3.0
+          and readable("#4EBF71", "#D8D8D8") != "#4EBF71",
+          readable("#4EBF71", "#D8D8D8"))
+
+    config = settings.config_dir() / "settings.json"
+    previous = config.read_text() if config.exists() else None
+    config.unlink(missing_ok=True)
+    config.parent.mkdir(parents=True, exist_ok=True)
+
+    try:
+        async def drive(root):
+            app = MonitorApp(root, liveness="mtime", graphics="text", notify_mode="off")
+            names = pickable_themes(app)
+            check("the picker offers the 19 themes that are not ANSI (D3)",
+                  len(names) == 19 and not any(name.startswith("ansi-") for name in names),
+                  f"{names}")
+
+            async with app.run_test(size=(180, 50)) as pilot:
+                for name in names:
+                    app.theme = name
+                    await pilot.pause()
+                    await pilot.pause()
+                    palette = theme_palette(app)
+                    surface = app.theme_variables["surface"]
+                    worst = min(contrast(colour, surface) for colour in palette.values())
+                    check(f"{name}'s palette colours are readable on its surface (D4)",
+                          worst >= 3.0, f"{palette} on {surface}: {worst}")
+
+                app.theme = "nord"
+                await pilot.pause()
+                await pilot.pause()
+                check("a palette colour that is readable already is left alone (D4)",
+                      theme_palette(app)["green"] == "#A3BE8C", theme_palette(app))
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _water_job(root, "water")
+            asyncio.run(drive(root))
+
+            config.write_text(json.dumps({"theme": "ansi-dark"}))
+            app = MonitorApp(root, liveness="mtime", graphics="text", notify_mode="off")
+            check("a saved ANSI theme is ignored and textual-dark stays (D3)",
+                  app.theme == "textual-dark", app.theme)
+    finally:
+        if previous is None:
+            config.unlink(missing_ok=True)
+        else:
+            config.write_text(previous)
+
+
 def test_the_command_palette_is_off():
     print("\nTextual's ctrl+p command palette is off; the ? panel replaced it (D14)")
     import asyncio
@@ -8394,6 +8455,7 @@ if __name__ == "__main__":
     test_the_keys_need_no_ctrl_or_alt()
     test_the_theme_picker_previews_and_remembers()
     test_statuses_take_the_theme_colours()
+    test_every_theme_is_readable()
     test_the_command_palette_is_off()
     test_the_tui_survives_a_missing_geometry_pane()
     test_a_fold_keeps_the_last_job_selected()
