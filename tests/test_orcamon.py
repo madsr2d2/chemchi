@@ -9617,6 +9617,56 @@ def test_a_job_file_is_a_job():
               f"{code} {doc} {err}")
 
 
+def test_check_reads_an_xtb_or_crest_job():
+    print("\ncheck: an xtb or CREST job file is read before the program runs")
+    import tempfile
+    from pathlib import Path
+
+    from test_monitor import WATER_XYZ
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        argv = ["--root", str(root), "--liveness", "mtime", "--no-cache"]
+
+        def job(name, program, command):
+            d = root / name
+            d.mkdir()
+            (d / "job.xyz").write_text(WATER_XYZ)
+            (d / f"job.{program}").write_text(command)
+            return d
+
+        job("water", "xtb", "xtb job.xyz --opt --chrg 0 --uhf 0\n")
+        code, out_text, err = _orcamon([*argv, "check", "water"])
+        check("a clean xtb job exits 0 and counts its electrons",
+              code == 0 and out_text.splitlines()[-1]
+              == "0 error(s), 0 warning(s) · 3 atoms, 10 electrons, charge 0, multiplicity 1",
+              f"{code} {(out_text + err)!r}")
+
+        job("charged", "xtb", "xtb job.xyz --opt --chrg 1 --uhf 0\n")
+        code, out_text, err = _orcamon([*argv, "check", "charged"])
+        check("a charge the multiplicity cannot have is an error",
+              code == 1 and "error: 9 electrons cannot have multiplicity 1: "
+                            "it needs an even number" in out_text,
+              f"{code} {(out_text + err)!r}")
+
+        job("missing_xtb", "xtb", "xtb job.xyz --opt --chrg 0 --uhf 0 --input c.xcontrol\n")
+        job("missing_crest", "crest", "crest job.xyz --gfnff -cinp c.xcontrol\n")
+        code_x, out_x, err_x = _orcamon([*argv, "check", "missing_xtb"])
+        code_c, out_c, err_c = _orcamon([*argv, "check", "missing_crest"])
+        check("a constraint file the command names and that is not there is an error for both",
+              code_x == 1 and "error: c.xcontrol: the file the command names does not exist"
+              in out_x and code_c == 1
+              and "error: c.xcontrol: the file the command names does not exist" in out_c,
+              f"{code_x} {(out_x + err_x)!r} {code_c} {(out_c + err_c)!r}")
+
+        (root / "water" / "job.out").write_text("no banner here\n")
+        code, out_text, err = _orcamon([*argv, "check", "water"])
+        check("an output --rerun would keep is a warning, not an error",
+              code == 0 and "warning: job.out exists: run --rerun keeps it as job.out.N"
+              in out_text,
+              f"{code} {(out_text + err)!r}")
+
+
 if __name__ == "__main__":
     test_the_core_needs_only_the_standard_library()
     test_a_job_argument_names_one_job()
@@ -9760,6 +9810,7 @@ if __name__ == "__main__":
     test_build_replaces_only_across_a_single_bond()
     test_new_and_build_refuse_a_remote_root()
     test_a_job_file_is_a_job()
+    test_check_reads_an_xtb_or_crest_job()
     print(f"\n{len(FAILURES)} failure(s)"
           + (": " + ", ".join(FAILURES) if FAILURES else ""))
     raise SystemExit(1 if FAILURES else 0)

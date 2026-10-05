@@ -21,7 +21,7 @@ from collections import deque
 from pathlib import Path
 
 from .. import __version__  # noqa: F401 -- `orcamon --version` reads it here
-from ..core import bondorders, cache, draft, edit, inputcheck, inventory, named, paths, remote, rings, runner, selection, steer
+from ..core import bondorders, cache, commandjob, draft, edit, inputcheck, inventory, named, paths, remote, rings, runner, selection, steer
 from ..core.discovery import JobRef, discover
 from ..core.geometry import (
     View, _check_in_range, bonds, measure, measurement_text, parse_atom_list, read_molfile, read_xyz,
@@ -1625,12 +1625,19 @@ def cmd_check(args, job: Job) -> int:
     """What in the input would fail or mislead before it runs (D6): the
     geometry the atom checks need, the whole system's electron count against
     its multiplicity, every atom number the input names, this machine's CPUs
-    and memory, and an output a re-run would overwrite. Exit 1 on an error;
-    a warning is not one, because ORCA would still start."""
-    _orca_only(job, "check")
-    if job.input is None:
-        raise UsageError(f"no readable input: {job.inp_path}")
-    result = inputcheck.check_input(job)
+    and memory, and an output a re-run would overwrite. An xtb or CREST job
+    is checked from its job file instead (D1): the same geometry and electron
+    checks, plus the constraint file and the geometry format the command
+    names. Exit 1 on an error; a warning is not one, because the program
+    would still start."""
+    path = commandjob.job_file(job.state.path, job.state.stem, job.state.program)
+    if job.state.program in ("xtb", "crest") and path.is_file():
+        result = commandjob.check_command_job(job)
+    else:
+        _orca_only(job, "check")
+        if job.input is None:
+            raise UsageError(f"no readable input: {job.inp_path}")
+        result = inputcheck.check_input(job)
     if args.json:
         _emit_json({
             "job": job.label, "atoms": result.atoms, "electrons": result.electrons,
