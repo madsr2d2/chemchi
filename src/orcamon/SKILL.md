@@ -187,6 +187,12 @@ with `--keywords` (default `! XTB Opt`) and `--stem` (default `job`), checks
 it and shows it in the person's TUI unless `--no-focus`. Charge and
 multiplicity are required: orcamon does not guess them.
 
+To replace atoms of a job with a fragment, `orcamon build JOB --at I [J]
+--fragment SMILES` writes a checked draft job (`--draft DIR`, shown in the
+person's TUI unless `--no-focus`) or an XYZ (`-o FILE`): the picked atoms and
+what lies beyond them give way to the fragment's `[*:1]` (and `[*:2]`) ends.
+It reads bond orders at the job's charge and works on a single-layer job only.
+
 Put atoms in the QM region of a multilayer job with `--add-qm SPEC`, or move
 them to the xtb layer of a QM/XTB job with `--remove-qm SPEC`
 (`--qm-atoms SPEC` sets the whole list): the input's existing `QMAtoms { }`

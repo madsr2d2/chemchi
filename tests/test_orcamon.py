@@ -9116,6 +9116,112 @@ def test_build_replaces_the_picked_atoms():
               "the build is not deterministic")
 
 
+def test_build_writes_a_checked_draft():
+    print("\nbuild: a checked draft from a job, the picks and the fragment")
+    import tempfile
+    from pathlib import Path
+
+    from orcamon.core.geometry import read_xyz
+    from test_monitor import BRIDGE, DIOL_XYZ
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        P = str(root / "diol.xyz")
+        (root / "diol.xyz").write_text(DIOL_XYZ)
+        run = ["--root", str(root), "--liveness", "mtime", "--no-cache"]
+
+        code, out, err = _orcamon([*run, "new", P, "--charge", "0", "--mult", "1",
+                                   "--draft", str(root / "diol"), "--no-focus"])
+        made = code == 0 and not err
+
+        bridged = root / "bridged"
+        code, out, err = _orcamon([*run, "build", "diol", "--at", "1", "7",
+                                   "--fragment", BRIDGE, "--draft", str(bridged),
+                                   "--no-focus"])
+        lines = out.splitlines()
+        check("the text is the write, the replacements, the formula, the bonds, the fit, "
+              "the contact, the ranges and the check summary",
+              made and code == 0 and len(lines) == 8
+              and lines[0] == (f"wrote draft {bridged}: job.inp, job.xyz "
+                               "(30 atoms: 16 kept, 14 new)")
+              and lines[1] == (f"replaced atom 1 (and 4 beyond it), atom 7 (and 4 beyond it) "
+                               f"with {BRIDGE}")
+              and lines[2] == "formula C8H16O2 -> C11H14O5, charge 0 -> 0"
+              and lines[3].startswith("new bonds 0-16 C-C ") and ", 4-24 C-C " in lines[3]
+              and lines[4].startswith("fit onto the sites ")
+              and lines[5].startswith("closest new contact ")
+              and lines[6] == "kept atoms 0-15 keep their order; new atoms 16-29"
+              and lines[7] == ("0 error(s), 0 warning(s) · 30 atoms, 120 electrons, "
+                               "charge 0, multiplicity 1"),
+              f"{code} {lines!r}")
+
+        check("the draft input is the source input with the build note and the new charge",
+              (bridged / "job.inp").read_text()
+              == f"# orcamon draft: diol · input geometry, job.xyz · build {BRIDGE} at 1 7\n"
+                 f"# orcamon new: {P}\n! XTB Opt\n* xyzfile 0 1 job.xyz\n",
+              repr((bridged / "job.inp").read_text()))
+
+        written = read_xyz(bridged / "job.xyz")
+        source = read_xyz(root / "diol.xyz")
+        kept = [2, 3, 4, 5, 6, 9, 13, 14, 15, 16, 17, 18, 19, 20, 24, 25]
+        check("the draft xyz has 30 atoms and its first 16 are the source's kept atoms in order",
+              written is not None and len(written) == 30
+              and all(written[i][0] == source[j][0]
+                      and all(abs(written[i][k] - source[j][k]) <= 1e-6 for k in (1, 2, 3))
+                      for i, j in enumerate(kept)),
+              f"{len(written) if written else None}")
+
+        code, doc, err = _json([*run, "build", "diol", "--at", "1", "7",
+                                "--fragment", BRIDGE, "--draft", str(root / "b2"),
+                                "--no-focus"])
+        check("--json reports the counts, the formula and the new bonds",
+              code == 0 and doc is not None
+              and doc["build"]["atoms"] == 30 and doc["build"]["kept"] == 16
+              and doc["build"]["new"] == [16, 29] and doc["build"]["removed"] == [5, 5]
+              and doc["build"]["formula"] == ["C8H16O2", "C11H14O5"]
+              and [b["atoms"] for b in doc["build"]["new_bonds"]] == [[0, 16], [4, 24]],
+              f"{code} {doc} {err!r}")
+
+        ether = root / "ether.xyz"
+        code, out, err = _orcamon([*run, "build", "diol", "--at", "10",
+                                   "--fragment", "[*:1]C", "-o", str(ether)])
+        lines = out.splitlines()
+        over, out2, err2 = _orcamon([*run, "build", "diol", "--at", "10",
+                                     "--fragment", "[*:1]C", "-o", str(ether)])
+        single = read_xyz(ether)
+        check("one pick with -o writes a 29-atom XYZ and a second run never overwrites it",
+              code == 0 and len(lines) >= 6 and lines[1] == "replaced atom 10 with [*:1]C"
+              and not any(line.startswith("fit onto") for line in lines)
+              and single is not None and len(single) == 29
+              and over == 2 and "exists: build never writes over a file" in err2,
+              f"{code} {lines!r} {over} {(out2 + err2)!r}")
+
+        multi = root / "multi"
+        _orcamon([*run, "new", P, "--charge", "0", "--mult", "1",
+                  "--draft", str(multi), "--no-focus"])
+        (multi / "job.inp").write_text("! QM/XTB B97-3c Opt\n%qmmm QMAtoms {0:9} end end\n"
+                                       "* xyzfile 0 1 job.xyz\n")
+        code, out, err = _orcamon([*run, "build", "multi", "--at", "10",
+                                   "--fragment", "[*:1]C", "--draft", str(root / "bad1"),
+                                   "--no-focus"])
+        layered = code == 2 and "build works on a single-layer job" in err
+        code, out, err = _orcamon([*run, "build", "diol", "--at", "1", "7",
+                                   "--fragment", "[*:1]C", "--draft", str(root / "bad2"),
+                                   "--no-focus"])
+        check("a multilayer source and a fragment that does not match the picks are refused",
+              layered and code == 2
+              and "2 atom(s) given: the fragment needs exactly [*:1] and [*:2]" in err,
+              f"{layered} {code} {(out + err)!r}")
+
+        code, output = _stdlib_probe([[*run, "build", "diol", "--at", "10",
+                                      "--fragment", "[*:1]C",
+                                      "-o", str(root / "probe.xyz")]])
+        check("without RDKit the command exits 2 with the extra to install",
+              code == 0 and "-> 2" in output
+              and "orcamon build needs RDKit: pip install 'orcamon[build]'" in output,
+              output.strip()[-400:])
+
+
 if __name__ == "__main__":
     test_the_core_needs_only_the_standard_library()
     test_a_job_argument_names_one_job()
@@ -9250,6 +9356,7 @@ if __name__ == "__main__":
     test_the_build_extra_is_its_own_package()
     test_new_makes_a_job_from_a_structure_file()
     test_build_replaces_the_picked_atoms()
+    test_build_writes_a_checked_draft()
     print(f"\n{len(FAILURES)} failure(s)"
           + (": " + ", ".join(FAILURES) if FAILURES else ""))
     raise SystemExit(1 if FAILURES else 0)

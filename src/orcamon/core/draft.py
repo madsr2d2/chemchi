@@ -220,7 +220,8 @@ def _copy_backup(path: Path, bak: Path) -> None:
 
 def write_draft(job: Job, atoms: list, directory, note: str,
                 keywords: str | None = None, inhess: Path | None = None,
-                qm_atoms=None) -> Draft:
+                qm_atoms=None, whole_system: bool = True,
+                charge: int | None = None) -> Draft:
     """Make the draft job `directory` from `job` with the geometry `atoms`.
 
     Every refusal comes before anything is created; the directory is made
@@ -232,7 +233,11 @@ def write_draft(job: Job, atoms: list, directory, note: str,
     `inhess Read` line and a path relative to the draft input's directory;
     None leaves the source's Hessian lines alone. `qm_atoms` (D5) replaces
     the atoms of the input's first uncommented `QMAtoms { }` list; None
-    leaves the list alone."""
+    leaves the list alone. `whole_system=False` skips the size check: a
+    build's product replaces atoms and is the whole system of the new job
+    even when it is smaller than the source's (D7). `charge` (D7) writes
+    this charge on the `* xyzfile` line instead of the source's -- a build's
+    product can have another charge; None keeps the source's."""
     directory = Path(directory)
     if keywords is not None:
         keywords = keywords.strip()
@@ -265,7 +270,7 @@ def write_draft(job: Job, atoms: list, directory, note: str,
                          "`* xyz` and `* xyzfile`")
 
     n = job.system_atoms()
-    if n is not None and len(atoms) < n:
+    if whole_system and n is not None and len(atoms) < n:
         raise DraftError(f"the geometry has {len(atoms)} atoms but the system has {n}: "
                          "a draft needs the whole system's geometry")
 
@@ -291,8 +296,9 @@ def write_draft(job: Job, atoms: list, directory, note: str,
     warnings += _keyword_warnings(text, written_keywords)
 
     stem = job.inp_path.stem
+    line_charge = m.group(2) if charge is None else charge
     content = (f"# orcamon draft: {note}\n" + written_text[:start]
-               + f"* xyzfile {m.group(2)} {m.group(3)} {stem}.xyz\n" + written_text[end:])
+               + f"* xyzfile {line_charge} {m.group(3)} {stem}.xyz\n" + written_text[end:])
     directory.mkdir()
     geometry = directory / f"{stem}.xyz"
     geometry.write_text(xyz_text(atoms, note))
