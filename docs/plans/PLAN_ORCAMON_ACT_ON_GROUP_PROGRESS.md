@@ -11,7 +11,7 @@ Plan: `docs/plans/PLAN_ORCAMON_ACT_ON_GROUP.md`. Branch `master` from `master` (
 | AG5 derive QMAtoms flags | DONE | d7b5997 | 1 | reviewer PASS, accepted `_requested_point` moving before `--replace` checks; monitor 451 pass/0 fail, orcamon 617 pass/0 fail |
 | AG6 QM boundary and parity checks | DONE | ca6a816 | 1 | reviewer PASS; monitor 451 pass/0 fail (reviewer saw one unrelated flaky timing failure), orcamon 624 pass/0 fail |
 | AG7 parse Mayer bond orders | DONE | 8472ca4 | 1 | reviewer PASS; monitor 457 pass/0 fail, orcamon 624 pass/0 fail |
-| AG8 map and classify bond orders | TODO | | | |
+| AG8 map and classify bond orders | DONE | a207ba1 | 1 | reviewer PASS; monitor 472 pass/0 fail, orcamon 624 pass/0 fail |
 | AG9 bond orders in connectivity and select | TODO | | | |
 | AG10 README and skill | TODO | | | |
 
@@ -29,6 +29,7 @@ Statuses: TODO | DONE | BLOCKED
 | after AG5 | 0 failure(s) (451 pass) | 0 failure(s) (617 pass) |
 | after AG6 | 0 failure(s) (451 pass) | 0 failure(s) (624 pass) |
 | after AG7 | 0 failure(s) (457 pass) | 0 failure(s) (624 pass) |
+| after AG8 | 0 failure(s) (472 pass) | 0 failure(s) (624 pass) |
 
 ## Gates
 
@@ -45,6 +46,7 @@ Statuses: TODO | DONE | BLOCKED
 - 2026-10-05T00:43:35Z — AG5 DONE (d7b5997), 1 round, reviewer PASS: monitor 451 pass/0 fail, orcamon 617 pass/0 fail.
 - 2026-10-05T00:49:40Z — AG6 DONE (ca6a816), 1 round, reviewer PASS: monitor 451 pass/0 fail (one unrelated flaky timing test failed on the reviewer's first run), orcamon 624 pass/0 fail.
 - 2026-10-05T00:55:51Z — AG7 DONE (8472ca4), 1 round, reviewer PASS: monitor 457 pass/0 fail, orcamon 624 pass/0 fail.
+- 2026-10-05T01:01:46Z — AG8 DONE (a207ba1), 1 round, reviewer PASS: monitor 472 pass/0 fail, orcamon 624 pass/0 fail.
 
 ## Backlog
 
