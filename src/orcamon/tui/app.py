@@ -1188,21 +1188,21 @@ class RotatableGeometryImage(Widget):
         self._nudge(-1.0)
 
     def _steps_a_preview(self) -> bool:
-        """Whether `+`/`-`/`=` have a live preview to step, or 2–4 picks to
-        start one on, rather than a camera zoom to change (D2)."""
-        return self.draft is not None or len(self.selection) in (2, 3, 4)
+        """Whether `+`/`-`/`=` have a live preview to step, rather than a
+        camera zoom to change; picks alone do not start one (D1)."""
+        return self.draft is not None
 
     def action_more(self) -> None:
-        """`+`/`=`: step the preview, or one the picks make; zoom in when
-        there is neither (D2)."""
+        """`+`/`=`: step a live preview, or zoom the camera in when there is
+        none (D1)."""
         if self._steps_a_preview():
             self._nudge(1.0)
         else:
             self.action_zoom_in()
 
     def action_less(self) -> None:
-        """`-`: step the preview, or one the picks make; zoom out when there
-        is neither (D2)."""
+        """`-`: step a live preview, or zoom the camera out when there is
+        none (D1)."""
         if self._steps_a_preview():
             self._nudge(-1.0)
         else:
