@@ -490,6 +490,16 @@ class DraftEdit:
     group: frozenset | None = None
 
 
+def popup(title: str, keys: str) -> Vertical:
+    """The one frame every pop-up shares (D2): a centred `#popup` Vertical
+    with the shared border, titled `title` and subtitled with the keys that
+    close it."""
+    box = Vertical(id="popup")
+    box.border_title = title
+    box.border_subtitle = keys
+    return box
+
+
 class OverlayScreen(ModalScreen):
     """A prompt drawn over the app, with the pixel image hidden while it is
     open (D6).
@@ -498,7 +508,28 @@ class OverlayScreen(ModalScreen):
     prompt left the person unable to see what they type. Every pop-up derives
     from this and the app counts them, because a prompt's dismiss callback
     still runs while its screen is mounted (Textual's `Screen.dismiss`), and a
-    callback that opens the next prompt must not uncover the pane in between."""
+    callback that opens the next prompt must not uncover the pane in between.
+
+    Every pop-up's content sits in the one frame `popup()` builds (D2), so
+    the base class styles it once here. Textual dispatches `on_mount` and
+    `on_unmount` along the MRO, so a subclass that defines one must NOT call
+    the base's itself (that ran the cover count twice)."""
+
+    DEFAULT_CSS = """
+    OverlayScreen {
+        align: center middle;
+    }
+    OverlayScreen #popup {
+        width: 96;
+        height: 24;
+        max-width: 100%;
+        max-height: 100%;
+        border: round $accent;
+        border-title-color: $accent;
+        border-title-style: bold;
+        padding: 0 1;
+    }
+    """
 
     def on_mount(self) -> None:
         self.app.cover_graphics(True)
@@ -510,24 +541,12 @@ class OverlayScreen(ModalScreen):
 class AtomPrompt(OverlayScreen):
     """`s` in the geometry pane: up to four atom numbers."""
 
-    DEFAULT_CSS = """
-    AtomPrompt {
-        align: center middle;
-    }
-    AtomPrompt > Vertical {
-        width: 64;
-        height: auto;
-        border: round $accent;
-        padding: 1 2;
-    }
-    """
-
     def __init__(self, value: str) -> None:
         super().__init__()
         self._value = value
 
     def compose(self) -> ComposeResult:
-        with Vertical():
+        with popup("pick atoms", "⏎ pick · esc cancel"):
             yield Static(
                 "atom numbers as the labels show them: 2 give a distance, "
                 "3 an angle, 4 a dihedral; empty clears"
@@ -542,28 +561,18 @@ class AtomPrompt(OverlayScreen):
 
 
 class ValuePrompt(OverlayScreen):
-    """`e` and `w`: one value typed into a box, dismissed with the text on
-    enter and None on escape (D7)."""
+    """`e`, `t` and `w`: one value typed into a box, dismissed with the text
+    on enter and None on escape (D7). `title` names the box in the shared
+    frame (D2)."""
 
-    DEFAULT_CSS = """
-    ValuePrompt {
-        align: center middle;
-    }
-    ValuePrompt > Vertical {
-        width: 80%;
-        height: auto;
-        border: round $accent;
-        padding: 1 2;
-    }
-    """
-
-    def __init__(self, label: str, value: str) -> None:
+    def __init__(self, label: str, value: str, title: str = "value") -> None:
         super().__init__()
         self._label = label
         self._value = value
+        self._title = title
 
     def compose(self) -> ComposeResult:
-        with Vertical():
+        with popup(self._title, "⏎ ok · esc cancel"):
             yield Static(self._label)
             yield Input(value=self._value, id="value")
 
@@ -1130,7 +1139,8 @@ class RotatableGeometryImage(Widget):
             start_text = f"{target:.1f}"
         label = (f"set {kind} {'-'.join(str(i) for i in selection)} "
                  f"(now {now_text}) to, in {unit}; enter previews it, escape cancels")
-        self.app.push_screen(ValuePrompt(label, start_text), self._value_entered)
+        self.app.push_screen(
+            ValuePrompt(label, start_text, title="set value"), self._value_entered)
 
     def _value_entered(self, value: str | None) -> None:
         if value is None:
@@ -1167,7 +1177,8 @@ class RotatableGeometryImage(Widget):
             start = f"{draft.target:.2f}"
         label = (f"move the group of {len(self.group)} atoms away from the picked atoms by, "
                  f"in Å (negative moves it closer); enter previews it, escape cancels")
-        self.app.push_screen(ValuePrompt(label, start), self._move_entered)
+        self.app.push_screen(
+            ValuePrompt(label, start, title="move group"), self._move_entered)
 
     def _move_entered(self, value: str | None) -> None:
         if value is None:
@@ -1331,7 +1342,8 @@ class RotatableGeometryImage(Widget):
         start = str(default_draft_dir(draft.job.state.path, self.app.root))
         self.app.push_screen(
             ValuePrompt("write the draft as a new job in this directory "
-                        "(it must not exist); enter writes, escape cancels", start),
+                        "(it must not exist); enter writes, escape cancels", start,
+                        title="draft directory"),
             self._draft_path_entered)
 
     def _draft_path_entered(self, value: str | None) -> None:
@@ -1364,7 +1376,8 @@ class RotatableGeometryImage(Widget):
             source = ""
         self.app.push_screen(
             ValuePrompt("keywords for the draft (the source's are filled in); "
-                        "enter writes, escape cancels", keyword_line(source)),
+                        "enter writes, escape cancels", keyword_line(source),
+                        title="draft keywords"),
             lambda answer: self._draft_keywords_entered(path, answer))
 
     def _draft_keywords_entered(self, path: Path, value: str | None) -> None:
@@ -2117,21 +2130,17 @@ class KeysPanel(OverlayScreen):
     focused widget's slice, cut to the terminal width."""
 
     DEFAULT_CSS = """
-    KeysPanel {
-        align: center middle;
-    }
-    KeysPanel > Horizontal {
-        width: auto;
-        height: auto;
-        border: round $accent;
-        padding: 0 1;
-    }
-    KeysPanel > Horizontal > Vertical {
+    KeysPanel Horizontal {
         width: auto;
         height: auto;
         padding: 0 1;
     }
-    KeysPanel > Horizontal > Vertical > Static {
+    KeysPanel Horizontal > Vertical {
+        width: auto;
+        height: auto;
+        padding: 0 1;
+    }
+    KeysPanel Horizontal > Vertical > Static {
         width: auto;
     }
     KeysPanel .key-title {
@@ -2141,16 +2150,15 @@ class KeysPanel(OverlayScreen):
     """
 
     def compose(self) -> ComposeResult:
-        with Horizontal() as box:
-            box.border_title = "keys"
-            box.border_subtitle = "esc close"
-            for column in KEY_PANEL_COLUMNS:
-                with Vertical():
-                    for group in column:
-                        yield Static(group, classes="key-title")
-                        for keys, _actions, text in KEY_PANEL[group]:
-                            # The keys bold and padded, so the texts line up.
-                            yield Static(Text.assemble((f"{keys:<6}", "bold"), text))
+        with popup("keys", "esc close"):
+            with Horizontal():
+                for column in KEY_PANEL_COLUMNS:
+                    with Vertical():
+                        for group in column:
+                            yield Static(group, classes="key-title")
+                            for keys, _actions, text in KEY_PANEL[group]:
+                                # The keys bold and padded, so the texts line up.
+                                yield Static(Text.assemble((f"{keys:<6}", "bold"), text))
 
     def key_escape(self, event: Key) -> None:
         # Stop the key, or it bubbles on to `MonitorApp`'s bindings (`?`
@@ -2170,30 +2178,18 @@ class ThemePicker(OverlayScreen):
     opened on; the app saves a kept theme, never a previewed one."""
 
     DEFAULT_CSS = """
-    ThemePicker {
-        align: center middle;
-    }
-    ThemePicker > Vertical {
-        width: auto;
-        height: auto;
-        border: round $accent;
-        padding: 0 1;
-    }
     ThemePicker OptionList {
         border: none;
     }
     """
 
     def compose(self) -> ComposeResult:
-        with Vertical() as box:
-            box.border_title = "theme"
-            box.border_subtitle = "↑↓ preview · ⏎ keep · esc cancel"
+        with popup("theme", "↑↓ preview · ⏎ keep · esc cancel"):
             yield OptionList(
                 *(Option(name, id=name)
                   for name in sorted(self.app.available_themes)))
 
     def on_mount(self) -> None:
-        super().on_mount()
         self._opened_with = self.app.theme
         options = self.query_one(OptionList)
         options.highlighted = sorted(self.app.available_themes).index(self.app.theme)

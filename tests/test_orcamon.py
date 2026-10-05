@@ -4495,6 +4495,155 @@ def test_a_pop_up_is_never_under_the_picture():
         asyncio.run(drive(root))
 
 
+def test_every_popup_shares_one_frame():
+    print("\nevery pop-up shares one 96 x 24 frame, and closing it gives the picture back (D2)")
+    import asyncio
+    import tempfile
+    import time as _time
+    from pathlib import Path
+
+    from orcamon.tui import kitty, settings
+    from orcamon.tui.app import (
+        AtomPrompt, KeysPanel, MonitorApp, ThemePicker, ValuePrompt,
+    )
+
+    config = settings.config_dir() / "settings.json"
+    previous = config.read_text() if config.exists() else None
+    config.unlink(missing_ok=True)
+
+    try:
+        async def drive(root):
+            app = MonitorApp(root, liveness="mtime", graphics="text", notify_mode="off")
+            async with app.run_test(size=(180, 50)) as pilot:
+                geometry = app.query_one("#geometry")
+                deadline = _time.monotonic() + 5
+                while not (app.jobs and all(j.parsed for j in app.jobs)
+                           and geometry._job is not None
+                           and geometry._job.label == "water") and _time.monotonic() < deadline:
+                    await pilot.pause(0.05)
+
+                async def popup(expected, title, label):
+                    """Wait for `expected`'s `#popup` to lay out, then check the
+                    frame's size and title (D2)."""
+                    box = None
+                    deadline = _time.monotonic() + 3
+                    while _time.monotonic() < deadline:
+                        found = app.screen.query("#popup")
+                        box = found.first() if found else None
+                        if (isinstance(app.screen, expected) and box is not None
+                                and box.region.width == 96 and box.region.height == 24
+                                and box.border_title == title):
+                            break
+                        await pilot.pause(0.05)
+                    check(label,
+                          isinstance(app.screen, expected) and box is not None
+                          and (box.region.width, box.region.height) == (96, 24)
+                          and box.border_title == title,
+                          f"{type(app.screen).__name__} {getattr(box, 'region', None)} "
+                          f"{getattr(box, 'border_title', None)!r}")
+
+                geometry.focus()
+
+                await pilot.press("question_mark")
+                await popup(KeysPanel, "keys",
+                            "? opens the shared 96 x 24 frame titled keys")
+                await pilot.press("escape")
+                await pilot.pause(0.2)
+                check("closing ? clears the overlay count and gives the picture back",
+                      app._overlays == 0 and geometry._covered is False,
+                      f"{app._overlays} {geometry._covered}")
+
+                await pilot.press("T")
+                await popup(ThemePicker, "theme",
+                            "T opens the shared 96 x 24 frame titled theme")
+                await pilot.press("escape")
+                await pilot.pause(0.2)
+                check("closing the theme picker with escape gives the picture back",
+                      app._overlays == 0 and geometry._covered is False,
+                      f"{app._overlays} {geometry._covered}")
+
+                await pilot.press("T")
+                await pilot.pause(0.2)
+                await pilot.press("down")
+                await pilot.pause(0.2)
+                await pilot.press("enter")
+                await pilot.pause(0.2)
+                check("keeping a theme counts the picker out and gives the picture back (D2)",
+                      app._overlays == 0 and geometry._covered is False
+                      and not isinstance(app.screen, ThemePicker),
+                      f"{app._overlays} {geometry._covered} {type(app.screen).__name__}")
+
+                geometry.focus()
+                await pilot.press("s")
+                await popup(AtomPrompt, "pick atoms",
+                            "s opens the shared 96 x 24 frame titled pick atoms")
+                await pilot.press("escape")
+                await pilot.pause(0.2)
+                check("closing the atom prompt gives the picture back",
+                      app._overlays == 0 and geometry._covered is False,
+                      f"{app._overlays} {geometry._covered}")
+
+                await pilot.press("s")
+                for _ in range(5):
+                    await pilot.press("backspace")
+                await pilot.press(*"1 0 2")
+                await pilot.press("enter")
+                await pilot.pause(0.2)
+                await pilot.press("e")
+                await popup(ValuePrompt, "set value",
+                            "e opens the shared 96 x 24 frame titled set value")
+                await pilot.press("escape")
+                await pilot.pause(0.2)
+                check("closing the value prompt gives the picture back",
+                      app._overlays == 0 and geometry._covered is False,
+                      f"{app._overlays} {geometry._covered}")
+
+        async def drive_kitty(root):
+            app = MonitorApp(root, liveness="mtime", graphics="kitty", notify_mode="off")
+            async with app.run_test(size=(180, 50)) as pilot:
+                geometry = app.query_one("#geometry")
+                writes = []
+                real_write = geometry._write
+                geometry._write = lambda data: (writes.append(data), real_write(data))[1]
+                deadline = _time.monotonic() + 5
+                while not (app.jobs and all(j.parsed for j in app.jobs)
+                           and geometry._job is not None
+                           and geometry._job.label == "water"
+                           and any("a=T" in w for w in writes)) and _time.monotonic() < deadline:
+                    await pilot.pause(0.05)
+                geometry.focus()
+
+                before = len(writes)
+                await pilot.press("T")
+                await pilot.pause(0.2)
+                await pilot.press("down")
+                await pilot.pause(0.2)
+                await pilot.press("enter")
+                deadline = _time.monotonic() + 5
+                while (not any("a=T" in w for w in writes[before:])
+                       and _time.monotonic() < deadline):
+                    await pilot.pause(0.05)
+                added = writes[before:]
+                deleted = max((i for i, w in enumerate(added) if "a=d" in w), default=-1)
+                transmitted = max((i for i, w in enumerate(added) if "a=T" in w),
+                                  default=-1)
+                check("after T, down, enter the pane transmits a frame after the delete (D2)",
+                      deleted >= 0 and transmitted > deleted,
+                      f"{[('d' if 'a=d' in w else 'T' if 'a=T' in w else 'p')
+                         for w in added]}")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _water_job(root, "water")
+            asyncio.run(drive(root))
+            asyncio.run(drive_kitty(root))
+    finally:
+        if previous is None:
+            config.unlink(missing_ok=True)
+        else:
+            config.write_text(previous)
+
+
 def test_a_herdr_pane_hides_its_layer():
     print("\na herdr pane clears its layer under a pop-up and places it again after (D6)")
     import asyncio
@@ -8266,6 +8415,7 @@ if __name__ == "__main__":
     test_the_tui_shares_its_group_with_an_agent()
     test_the_tui_previews_a_group_move()
     test_a_pop_up_is_never_under_the_picture()
+    test_every_popup_shares_one_frame()
     test_a_herdr_pane_hides_its_layer()
     test_escape_backs_out_one_step()
     test_escape_stops_an_animation()
