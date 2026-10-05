@@ -2368,6 +2368,49 @@ def test_the_key_panel_is_compact_and_complete():
         asyncio.run(drive(root))
 
 
+def test_the_keys_fit_a_narrow_pane():
+    print("\nthe ? panel fits an 80 x 24 pane in a container that scrolls both ways (D2)")
+    import asyncio
+    import tempfile
+    import time as _time
+    from pathlib import Path
+
+    from textual.containers import Horizontal, ScrollableContainer
+
+    from orcamon.tui.app import KeysPanel, MonitorApp
+
+    async def drive(root):
+        app = MonitorApp(root, liveness="mtime", graphics="text", notify_mode="off")
+        async with app.run_test(size=(80, 24)) as pilot:
+            geometry = app.query_one("#geometry")
+            deadline = _time.monotonic() + 5
+            while not (app.jobs and all(j.parsed for j in app.jobs)
+                       and geometry._job is not None
+                       and geometry._job.label == "water") and _time.monotonic() < deadline:
+                await pilot.pause(0.05)
+            await pilot.press("question_mark")
+            deadline = _time.monotonic() + 2
+            while not isinstance(app.screen, KeysPanel) and _time.monotonic() < deadline:
+                await pilot.pause(0.05)
+            panel = app.screen
+            box = panel.query_one(Horizontal)
+            scroller = panel.query_one(ScrollableContainer)
+            deadline = _time.monotonic() + 2
+            while box.virtual_size.width == 0 and _time.monotonic() < deadline:
+                await pilot.pause(0.05)
+            check("at 80 x 24 the ? panel's columns fit the frame, inside a "
+                  "ScrollableContainer (D2)",
+                  box.virtual_size.width <= 76 and box.virtual_size.height <= 22
+                  and box.parent is scroller,
+                  f"{box.virtual_size.width}x{box.virtual_size.height} "
+                  f"parent {type(box.parent).__name__}")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        _water_job(root, "water")
+        asyncio.run(drive(root))
+
+
 def test_the_keys_need_no_ctrl_or_alt():
     print("\nthe key map uses no Ctrl or Alt: + = - zoom, Shift+arrows pan, Tab changes pane (D1–D4)")
     import asyncio
@@ -8736,6 +8779,7 @@ if __name__ == "__main__":
     test_the_chart_marks_the_point_it_selected()
     test_question_mark_lists_every_key()
     test_the_key_panel_is_compact_and_complete()
+    test_the_keys_fit_a_narrow_pane()
     test_the_keys_need_no_ctrl_or_alt()
     test_the_theme_picker_previews_and_remembers()
     test_statuses_take_the_theme_colours()

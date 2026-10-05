@@ -15,7 +15,7 @@ from rich.text import Text
 from textual import work
 from textual.app import App, ComposeResult
 from textual.color import Color
-from textual.containers import Horizontal, Vertical
+from textual.containers import Horizontal, ScrollableContainer, Vertical
 from textual.css.query import NoMatches
 from textual.events import Click, Key
 from textual.screen import ModalScreen
@@ -2214,7 +2214,7 @@ KEY_PANEL = {
         ("j k", ("cursor_down", "cursor_up"), "move"),
         ("h l", ("close_or_leave", "open_or_enter"), "close / open"),
         ("⏎/␣", ("toggle_folder",), "fold"),
-        ("E W", ("open_all", "close_all"), "open / close all"),
+        ("E W", ("open_all", "close_all"), "open / close"),
     ),
     "chart": (
         ("← →", ("select_prev", "select_next"), "prev / next"),
@@ -2229,14 +2229,14 @@ KEY_PANEL = {
         ("S", ("toggle_summary",), "summary"),
         ("C", ("toggle_chart",), "chart"),
         ("T", ("pick_theme",), "theme"),
-        ("tab ⇧tab", ("focus_next", "focus_previous"), "next / prev pane"),
+        ("tab ⇧tab", ("focus_next", "focus_previous"), "next / prev"),
         ("b", ("agent_back",), "back"),
         ("q", ("quit",), "quit"),
     ),
     "geometry · view": (
         ("←→↑↓", ("rotate_left", "rotate_right", "rotate_up", "rotate_down"), "rotate / tilt"),
         ("⇧←→↑↓", ("pan_left", "pan_right", "pan_up", "pan_down"), "pan"),
-        ("+ = -", ("more", "less"), "zoom; a preview: step"),
+        ("+ = -", ("more", "less"), "zoom; preview: step"),
         ("0", ("reset_view",), "reset view"),
         ("p", ("next_axis",), "principal axes"),
         ("o", ("toggle_rock",), "rock"),
@@ -2250,7 +2250,7 @@ KEY_PANEL = {
     "geometry · picks": (
         ("s", ("select_atoms",), "pick atoms"),
         ("[ ]", ("shrink_group", "grow_group"), "group − / +"),
-        ("M g", ("group_molecule", "group_picks"), "group molecule / picks"),
+        ("M g", ("group_molecule", "group_picks"), "group mol / picks"),
         ("t", ("move_group",), "move group"),
         ("e", ("edit_value",), "set value"),
         ("G", ("cycle_layer",), "QM ⇄ environment"),
@@ -2274,6 +2274,11 @@ class KeysPanel(OverlayScreen):
     focused widget's slice, cut to the terminal width."""
 
     DEFAULT_CSS = """
+    KeysPanel ScrollableContainer {
+        width: 1fr;
+        height: 1fr;
+        overflow: auto auto;
+    }
     KeysPanel Horizontal {
         width: auto;
         height: auto;
@@ -2295,14 +2300,17 @@ class KeysPanel(OverlayScreen):
 
     def compose(self) -> ComposeResult:
         with popup("keys", "esc close"):
-            with Horizontal():
-                for column in KEY_PANEL_COLUMNS:
-                    with Vertical():
-                        for group in column:
-                            yield Static(group, classes="key-title")
-                            for keys, _actions, text in KEY_PANEL[group]:
-                                # The keys bold and padded, so the texts line up.
-                                yield Static(Text.assemble((f"{keys:<6}", "bold"), text))
+            # The columns can be wider than a narrow pane's frame (D2); the
+            # scrollable container fills the frame and scrolls both ways.
+            with ScrollableContainer():
+                with Horizontal():
+                    for column in KEY_PANEL_COLUMNS:
+                        with Vertical():
+                            for group in column:
+                                yield Static(group, classes="key-title")
+                                for keys, _actions, text in KEY_PANEL[group]:
+                                    # The keys bold and padded, so the texts line up.
+                                    yield Static(Text.assemble((f"{keys:<5} ", "bold"), text))
 
     def key_escape(self, event: Key) -> None:
         # Stop the key, or it bubbles on to `MonitorApp`'s bindings (`?`
