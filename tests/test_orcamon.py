@@ -10060,6 +10060,24 @@ def test_run_and_stop_an_xtb_or_crest_job():
                 runner.stop_tree(still, 1.0)
 
 
+def test_the_docs_describe_running_xtb_and_crest():
+    print("\nthe README and the shipped skill say how to write, hold, run and stop a job")
+    from pathlib import Path
+
+    from orcamon.cli import build_parser, skill
+
+    readme = (Path(__file__).resolve().parents[1] / "README.md").read_text(encoding="utf-8")
+    check("the README has a Running xtb and CREST section naming ORCAMON_XTB "
+          "and the $constrain block",
+          "## Running xtb and CREST" in readme and "ORCAMON_XTB" in readme
+          and "$constrain" in readme,
+          "the section, the environment variable or the block is missing")
+    text = skill.full_text(build_parser())
+    check("the shipped skill names the xtb, CREST and hold flags",
+          "--xtb" in text and "--crest" in text and "--hold" in text,
+          "one of the flags is missing")
+
+
 if __name__ == "__main__":
     test_the_core_needs_only_the_standard_library()
     test_a_job_argument_names_one_job()
@@ -10207,6 +10225,7 @@ if __name__ == "__main__":
     test_derive_writes_an_xtb_or_crest_job()
     test_the_runner_starts_and_stops_xtb_and_crest()
     test_run_and_stop_an_xtb_or_crest_job()
+    test_the_docs_describe_running_xtb_and_crest()
     print(f"\n{len(FAILURES)} failure(s)"
           + (": " + ", ".join(FAILURES) if FAILURES else ""))
     raise SystemExit(1 if FAILURES else 0)

@@ -236,6 +236,17 @@ whether to make a new directory (the default, `--draft`) or replace the seed
 in place (`--replace`), and never pass `--replace` or `--yes` without their
 explicit yes.
 
+`orcamon derive SRC --xtb "ARGS"` (or `--crest "ARGS"`) writes a standalone
+xtb or CREST job instead of an ORCA one. The person names the program and its
+arguments, and you pass them as they gave them — never compose method,
+solvent or thread flags yourself — so `--xtb "--opt --gfnff --alpb water
+-P 4"`, not `--xtb "--opt --gfnff"` plus a guess; ARGS may not name
+`--namespace`. `--hold SPEC` takes the person's group — the `as select`
+ranges of `orcamon view`, ORCA's 0-based numbers — and holds its shape, not
+its position. Run such a job only when the person asks for it, with
+`orcamon run JOB`, then `orcamon wait`, then `orcamon connectivity` to check
+the bonds it formed and broke.
+
 ## Changing a geometry
 
 `orcamon edit JOB --rotate-bond I J DEG -o new.xyz` writes a copy of the job's

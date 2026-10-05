@@ -418,11 +418,13 @@ TUI's chart draws the conformers and scrubs along them. There are no
 Boltzmann populations: CREST weights rotamer degeneracy, and a second
 number that disagreed with CREST's would mislead.
 
-`check`, `run`, `stop`, `input`, `errors`, `derive`, `clean` and
-`edit --draft` need ORCA and refuse an xtb or CREST run with exit 2; `show`,
-`ls`, `files`, `tail` (when the run has a log), `wait`, `energies`, `geom`,
-`measure`, `select`, `freqs`, `snapshot`, `focus`, `view` and `edit` without
-`--draft` answer for every program.
+`show`, `ls`, `files`, `tail` (when the run has a log), `wait`, `energies`,
+`geom`, `measure`, `select`, `freqs`, `snapshot`, `focus`, `view` and `edit`
+without `--draft` answer for every program; `check` reads an xtb or CREST job
+file too, and `derive --xtb/--crest`, `run` and `stop` write, start and end
+such a job (`## Running xtb and CREST` below). Plain `derive` (without
+`--xtb`/`--crest`), `input`, `errors`, `clean` and `edit --draft` still need
+ORCA and refuse an xtb or CREST run with exit 2.
 Remote roots (`HOST:PATH`) do not show xtb and CREST runs yet: the mirror
 copies only ORCA files.
 
@@ -713,6 +715,57 @@ wants one gone, ask them to delete it themselves.
 `orcamon files JOB` counts and sums a directory's files by kind, in place of
 `ls -l` or `du`: a numerical Hessian's thousands of displacement scratch
 files are a handful of lines, and no scratch name is printed.
+
+## Running xtb and CREST
+
+orcamon writes, checks, starts and stops a standalone xtb or CREST job too,
+in place of a hand-made run script and constraint file. The job is one file
+orcamon writes: `<stem>.xtb` or `<stem>.crest` beside `<stem>.xyz`, holding
+`#` comment lines and exactly one command line, `<program> <stem>.xyz ARGS…`.
+`orcamon run` starts that command with the binary it resolved, with no shell,
+and writes the output to a new `<stem>.out`; orcamon never runs a person's
+script (D1).
+
+`orcamon derive SRC --xtb "ARGS"` (or `--crest "ARGS"`) writes the job from
+any program's job: the geometry `--cycle`/`--step`/`--point` names, the stem
+`job`, and the command. ARGS are the program's own arguments without the
+coordinate file, and they must start with a flag and must not name
+`--namespace`: orcamon names the run's files. orcamon adds `job.xyz` first,
+and the charge and spin the source gives (`--chrg C`, `--uhf M−1`), each only
+when ARGS does not name it (D2).
+
+`--hold SPEC` holds the chosen atoms' shape with a `$constrain` block on all
+their pairwise distances: `force constant=` from `--hold-force` (default 0.5
+Eh/bohr²) and `reference=job.xyz`, written to `job.xcontrol` and passed as
+`--input` (xtb) or `-cinp` (CREST). For CREST the block also names the atoms
+left free in `$metadyn atoms:`, so the search biases only the free part. It
+is `$constrain`, not `$fix`, because measured on xtb 6.7.1 with GFN-FF,
+`$fix atoms:` and `$fix freeze:` left the atoms as free as no constraint at
+all, while `$constrain` held them (D3). It holds the group's shape, not its
+absolute position. SPEC is ORCA's 0-based ranges — the ones `orcamon view`
+prints on its `as select` line.
+
+The binary comes from `--xtb PATH`/`--crest PATH` on `run`, else
+`$ORCAMON_XTB`/`$ORCAMON_CREST`, else `xtb`/`crest` on PATH; it must be an
+executable file whose `--version` says `xtb version` or
+`Conformer-Rotamer Ensemble Sampling Tool`, and a stand-in or a wrong program
+is refused (D4). The run gets the parent's environment plus `OMP_NUM_THREADS`
+from the command's thread flag (`-P N`/`--parallel N` for xtb, `-T N` for
+CREST) and `OMP_STACKSIZE=4G` unless the parent sets it; the child's stack
+soft limit is raised to the hard limit, which xtb asks for on large systems
+(D5).
+
+`check`, `run` and `stop` answer for these jobs as they do for ORCA. `check`
+reads the job file before it runs. `run` refuses a login node, a job already
+running, a check error or an existing `<stem>.out` (`--rerun` keeps it as
+`<stem>.out.N`), makes every check with `--dry-run`, reports a program that
+dies within `--settle` seconds with its exit status, records
+`<stem>.<program>.pid` and shows the started job in the TUI. `stop` ends the
+`xtb`/`crest` processes whose working directory is the job's and whose first
+argument is the job's coordinate file, with their descendants; a job SLURM
+runs is refused with the `scancel` command, as for ORCA. `run --json` carries
+`program` and `binary` beside the ORCA keys (D6). Remote roots (`HOST:PATH`)
+refuse `derive --xtb/--crest`, `run` and `stop`.
 
 ## State cache
 
@@ -1215,6 +1268,7 @@ options:
 ```
 usage: orcamon derive [-h] [--root DIR] [--liveness {auto,process,slurm,mtime}]
                       [--quiet-after S] [--no-cache] (--draft DIR | --replace) [--yes]
+                      [--xtb ARGS | --crest ARGS] [--hold SPEC] [--hold-force K]
                       [--keywords LINE] [--inhess JOB]
                       [--qm-atoms SPEC | --add-qm SPEC | --remove-qm SPEC] [--no-focus]
                       [--cycle C] [--step S] [--point N] [--json]
@@ -1240,6 +1294,13 @@ options:
   --replace             overwrite the source job's seed in place instead of making a new
                         directory; needs --yes
   --yes                 with --replace: confirm the overwrite
+  --xtb ARGS            write an xtb job instead of an ORCA one: the program's
+                        arguments, without the coordinate file
+  --crest ARGS          write a CREST job instead of an ORCA one: the program's
+                        arguments, without the coordinate file
+  --hold SPEC           with --xtb/--crest: hold these atoms' shape with a $constrain
+                        block (ORCA 0-based ranges)
+  --hold-force K        the $constrain force constant, Eh/bohr² (default: 0.5)
   --keywords LINE       replace the source's ! lines with this one (e.g. "! B97-3c
                         Freq"); omit to keep the source's
   --inhess JOB          read JOB's <stem>.hess as the initial Hessian (inhess Read);
@@ -1396,8 +1457,9 @@ options:
 
 ```
 usage: orcamon run [-h] [--root DIR] [--liveness {auto,process,slurm,mtime}]
-                   [--quiet-after S] [--no-cache] [--orca PATH] [--rerun] [--local]
-                   [--dry-run] [--settle S] [--no-focus] [--json]
+                   [--quiet-after S] [--no-cache] [--orca PATH] [--xtb PATH]
+                   [--crest PATH] [--rerun] [--local] [--dry-run] [--settle S]
+                   [--no-focus] [--json]
                    JOB
 
 start ORCA on a job on this machine, after checking it
@@ -1417,6 +1479,8 @@ options:
   --no-cache            parse every output from scratch; neither read nor write the
                         state cache
   --orca PATH           the ORCA binary (default: $ORCAMON_ORCA, else orca on PATH)
+  --xtb PATH            the xtb binary (default: $ORCAMON_XTB, else xtb on PATH)
+  --crest PATH          the CREST binary (default: $ORCAMON_CREST, else crest on PATH)
   --rerun               run a job that has an output: the old one is kept as
                         <stem>.out.N
   --local               run here even where SLURM says this is not one of its nodes
