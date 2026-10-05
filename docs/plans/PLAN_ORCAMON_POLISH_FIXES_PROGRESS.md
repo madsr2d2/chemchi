@@ -9,7 +9,7 @@ Plan: `docs/plans/PLAN_ORCAMON_POLISH_FIXES.md`. Branch `master` from `master` (
 | PF3 readable themes | DONE | b1b1a9a | 1 | reviewer PASS; test_monitor 490 pass / 0 failure, test_orcamon 695 pass / 0 failure |
 | PF4 G toggles the QM layer | DONE | af098e4 | 1 | reviewer PASS; test_monitor 490 pass / 0 failure, test_orcamon 702 pass / 0 failure; None-check-before-frozenset accepted as faithful to D7 |
 | PF5 w writes the layer change | DONE | 7678f2b | 1 | reviewer PASS; test_monitor 490 pass / 0 failure, test_orcamon 706 pass / 0 failure; stale plan text (same refusal string in a 2nd test) accepted as adaptation |
-| PF6 pending QM change in view | TODO | | | |
+| PF6 pending QM change in view | DONE | 51a4270 | 1 | reviewer PASS; test_monitor 490 pass / 0 failure, test_orcamon 710 pass / 0 failure |
 | PF7 two cleanups | TODO | | | |
 | PF8 README | TODO | | | |
 
@@ -25,6 +25,7 @@ Statuses: TODO | DONE | BLOCKED
 | PF3 | 0 failure(s) (490 pass) | 0 failure(s) (695 pass) |
 | PF4 | 0 failure(s) (490 pass) | 0 failure(s) (702 pass) |
 | PF5 | 0 failure(s) (490 pass) | 0 failure(s) (706 pass) |
+| PF6 | 0 failure(s) (490 pass) | 0 failure(s) (710 pass) |
 
 ## Gates
 
@@ -39,6 +40,7 @@ Statuses: TODO | DONE | BLOCKED
 - 2026-10-05 10:20 UTC — PF3 DONE on reviewer PASS (b1b1a9a). test_monitor 490 pass / 0 failure(s); test_orcamon 695 pass / 0 failure(s).
 - 2026-10-05 10:29 UTC — PF4 DONE on reviewer PASS (af098e4). test_monitor 490 pass / 0 failure(s); test_orcamon 702 pass / 0 failure(s).
 - 2026-10-05 10:37 UTC — PF5 DONE on reviewer PASS (7678f2b). test_monitor 490 pass / 0 failure(s); test_orcamon 706 pass / 0 failure(s).
+- 2026-10-05 10:45 UTC — PF6 DONE on reviewer PASS (51a4270). test_monitor 490 pass / 0 failure(s); test_orcamon 710 pass / 0 failure(s).
 
 ## Backlog
 
@@ -48,3 +50,4 @@ Statuses: TODO | DONE | BLOCKED
 - PF4: the test checks the title and `_layer_qm` but never inspects the rendered text pane or pixel `_push` output; the draw path is covered only by reading the code. (reviewer, PF4)
 - PF4: `TextGeometry.show_job` still caches `_qm` from the job's own split; harmless because `render` uses `_layer_qm`. (reviewer, PF4)
 - PF5: the plan's § Facts line ~143 still quotes the old refusal string `nothing to write: e, +/- or t makes a draft first`; the plan is immutable, so left as is. (reviewer, PF5)
+- PF6: the plan's verification table still says 661 passes for test_orcamon; the current figure is 710. (reviewer, PF6)
