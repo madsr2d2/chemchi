@@ -9,7 +9,7 @@ Plan: `docs/plans/PLAN_ORCAMON_BUILD.md`. Branch `master` from `master` (`caa8bd
 | BD3 the build algorithm | DONE | e52e6c3 | 1 | test_monitor 490/0, test_orcamon 745/0; deviation accepted: product SMILES is `O=C1COC(=O)[C@@H]2CCC[C@@H](C2)C(=O)OC1` (plan's `[C@H]` string is a chiral diastereomer; source is meso); compared flat per the "If unsure" clause |
 | BD4 orcamon build | DONE | 191e6e8 | 1 | test_monitor 490/0, test_orcamon 752/0; deviation accepted: minimal `SKILL.md` prose naming `orcamon build` (as BD2 did for `new`), expanded in BD8 |
 | BD5 view's as build | DONE | 2c5d047 | 1 | test_monitor 490/0, test_orcamon 755/0; no deviations |
-| BD6 xtb optimisation geometries | TODO | | | |
+| BD6 xtb optimisation geometries | DONE | 4a85d65 | 1 | test_monitor 490/0, test_orcamon 758/0; no deviations |
 | BD7 ring shapes in connectivity | TODO | | | |
 | BD8 README and skill | TODO | | | |
 | BD9 the person builds it | TODO | | | |
@@ -33,6 +33,7 @@ Statuses: TODO | DONE | BLOCKED
 - 2026-10-05T14:53Z — BD3 DONE at e52e6c3. test_monitor 490 pass/0 failure, test_orcamon 745 pass/0 failure (reviewer PASS, round 1; SMILES stereo deviation accepted).
 - 2026-10-05T15:11Z — BD4 DONE at 191e6e8. test_monitor 490 pass/0 failure, test_orcamon 752 pass/0 failure (reviewer PASS, round 1).
 - 2026-10-05T15:17Z — BD5 DONE at 2c5d047. test_monitor 490 pass/0 failure, test_orcamon 755 pass/0 failure (reviewer PASS, round 1).
+- 2026-10-05T15:25Z — BD6 DONE at 4a85d65. test_monitor 490 pass/0 failure, test_orcamon 758 pass/0 failure (reviewer PASS, round 1).
 
 ## Backlog
 
