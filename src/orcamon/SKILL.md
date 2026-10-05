@@ -180,6 +180,13 @@ keeps the old run type and names a geometry nothing wrote, and a hand-written
 header is where a wrong charge, multiplicity or method comes from. A check
 error exits 1 and keeps the files.
 
+To start from a structure file rather than an existing job, `orcamon new FILE
+--charge C --mult M --draft DIR` writes `DIR/<stem>.inp` and
+`DIR/<stem>.xyz` from an `.xyz`, `.mol` or `.sdf` (V2000, its first record),
+with `--keywords` (default `! XTB Opt`) and `--stem` (default `job`), checks
+it and shows it in the person's TUI unless `--no-focus`. Charge and
+multiplicity are required: orcamon does not guess them.
+
 Put atoms in the QM region of a multilayer job with `--add-qm SPEC`, or move
 them to the xtb layer of a QM/XTB job with `--remove-qm SPEC`
 (`--qm-atoms SPEC` sets the whole list): the input's existing `QMAtoms { }`

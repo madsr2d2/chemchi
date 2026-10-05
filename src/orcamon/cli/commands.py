@@ -23,7 +23,9 @@ from pathlib import Path
 from .. import __version__  # noqa: F401 -- `orcamon --version` reads it here
 from ..core import bondorders, cache, draft, edit, inputcheck, inventory, named, paths, remote, runner, selection, steer
 from ..core.discovery import JobRef, discover
-from ..core.geometry import View, _check_in_range, bonds, measure, measurement_text, parse_atom_list
+from ..core.geometry import (
+    View, _check_in_range, bonds, measure, measurement_text, parse_atom_list, read_molfile, read_xyz,
+)
 from ..core.job import Job
 from ..core.liveness import LivenessProbe, lookup, make_probe
 from ..core.orca_input import qm_atoms
@@ -1405,6 +1407,62 @@ def cmd_derive(args, job: Job) -> int:
                 f"{written.geometry.name} ({len(point.atoms)} atoms)"]
         text += qm_lines
         text += [f"warning: {w}" for w in written.warnings]
+        text += _check_lines(found)
+        if queued:
+            text.append(f"queued for the TUI (pid {view['pid']})")
+        sys.stdout.write("\n".join(text) + "\n")
+    return EXIT_JOB_BAD if found.errors else EXIT_OK
+
+
+# --- new --------------------------------------------------------------------
+
+
+def cmd_new(args) -> int:
+    """Write a NEW checked, not-run job from a structure file (D9): an
+    `.xyz`, `.mol` or `.sdf` (V2000, its first record) becomes `<stem>.xyz`
+    plus `<stem>.inp` with the keywords line given. Charge and multiplicity
+    are required -- orcamon does not guess them -- and the new job is checked
+    like `orcamon check` and shown in the person's TUI unless --no-focus."""
+    suffix = Path(args.file).suffix.lower()
+    if suffix not in (".xyz", ".mol", ".sdf"):
+        return _error(f"{args.file}: orcamon new reads .xyz, .mol and .sdf files")
+    source = Path(args.file)
+    atoms = read_xyz(source) if suffix == ".xyz" else read_molfile(source)
+    if not atoms:
+        return _error(f"no atoms in {args.file}")
+    try:
+        written = draft.write_new(atoms, Path(args.draft), str(args.file),
+                                  args.keywords, args.charge, args.mult, args.stem)
+    except draft.DraftError as exc:
+        return _error(str(exc))
+    draft_job = _load(args, str(written.input))
+    found = inputcheck.check_input(draft_job)
+    queued = False
+    if not args.no_focus:
+        view = steer.current_view()
+        if view is not None:
+            file = written.input.resolve()
+            if file.is_relative_to(Path(view["root"])):
+                _queue_focus(view, file)
+                queued = True
+    if args.json:
+        _emit_json({
+            "source": str(args.file),
+            "draft": {
+                "directory": str(written.directory),
+                "input": str(written.input),
+                "geometry": str(written.geometry),
+                "atoms": len(atoms),
+                "check": {
+                    "errors": [{"code": f.code, "message": f.message} for f in found.errors],
+                    "warnings": [{"code": f.code, "message": f.message} for f in found.warnings],
+                },
+                "focus_queued": queued,
+            },
+        })
+    else:
+        text = [f"wrote job {args.draft}: {written.input.name}, "
+                f"{written.geometry.name} ({len(atoms)} atoms)"]
         text += _check_lines(found)
         if queued:
             text.append(f"queued for the TUI (pid {view['pid']})")

@@ -8934,6 +8934,87 @@ def test_the_build_extra_is_its_own_package():
           f"rdkit {version!r}")
 
 
+def test_new_makes_a_job_from_a_structure_file():
+    print("\nnew: a checked job from a structure file, charge and multiplicity given")
+    import tempfile
+    from pathlib import Path
+
+    from orcamon.core.geometry import read_xyz
+    from test_monitor import WATER_MOL, WATER_XYZ
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        P = str(root / "water.xyz")
+        (root / "water.xyz").write_text(WATER_XYZ)
+        (root / "water.mol").write_text(WATER_MOL)
+        (root / "notes.txt").write_text("not a structure\n")
+        (root / "empty.xyz").write_text("")
+        run = ["--root", str(root), "--liveness", "mtime", "--no-cache", "new"]
+
+        w = root / "w"
+        code, out, err = _orcamon([*run, P, "--charge", "0", "--mult", "1",
+                                   "--draft", str(w), "--no-focus"])
+        check("exit 0 writes job.inp exactly and job.xyz with the same atoms",
+              code == 0
+              and (w / "job.inp").read_text()
+              == f"# orcamon new: {P}\n! XTB Opt\n* xyzfile 0 1 job.xyz\n"
+              and read_xyz(w / "job.xyz") == read_xyz(root / "water.xyz"),
+              f"{code} {(out + err)!r}")
+
+        check("stdout is the write line and the check summary",
+              out.splitlines() == [
+                  f"wrote job {root}/w: job.inp, job.xyz (3 atoms)",
+                  "0 error(s), 0 warning(s) · 3 atoms, 10 electrons, charge 0, multiplicity 1"],
+              repr(out))
+
+        code, out, err = _orcamon([*run, str(root / "water.mol"), "--charge", "0", "--mult", "1",
+                                   "--draft", str(root / "m"), "--no-focus"])
+        expected = read_xyz(root / "water.xyz")
+        written = read_xyz(root / "m" / "job.xyz")
+        check("a molfile's atoms reach the written xyz unchanged",
+              code == 0 and written is not None
+              and [a[0] for a in written] == [a[0] for a in expected]
+              and all(abs(a[i] - b[i]) <= 1e-6
+                      for a, b in zip(written, expected) for i in (1, 2, 3)),
+              f"{code} {written} {err!r}")
+
+        before = (w / "job.inp").read_text()
+        code, out, err = _orcamon([*run, P, "--charge", "0", "--mult", "1",
+                                   "--draft", str(w), "--no-focus"])
+        check("a second run into the same directory is refused and changes nothing",
+              code == 2 and "exists: a draft never goes into an existing directory" in err
+              and (w / "job.inp").read_text() == before,
+              f"{code} {(out + err)!r}")
+
+        code, out, err = _orcamon([*run, P, "--charge", "-1", "--mult", "2",
+                                   "--keywords", "B97-3c Opt", "--stem", "water",
+                                   "--draft", str(root / "a"), "--no-focus"])
+        check("the charge, multiplicity, keywords and stem reach a/water.inp",
+              code == 0
+              and (root / "a" / "water.inp").read_text()
+              == f"# orcamon new: {P}\n! B97-3c Opt\n* xyzfile -1 2 water.xyz\n",
+              f"{code} {(out + err)!r}")
+
+        code, out, err = _orcamon([*run, str(root / "notes.txt"), "--charge", "0", "--mult", "1",
+                                   "--draft", str(root / "n"), "--no-focus"])
+        suffix_refused = code == 2 and "orcamon new reads .xyz, .mol and .sdf files" in err
+        code, out, err = _orcamon([*run, str(root / "empty.xyz"), "--charge", "0", "--mult", "1",
+                                   "--draft", str(root / "e"), "--no-focus"])
+        check("a suffix that is not .xyz/.mol/.sdf and an empty xyz are refused",
+              suffix_refused and code == 2 and "no atoms in" in err,
+              f"{suffix_refused} {code} {(out + err)!r}")
+
+        code, doc, err = _json([*run, P, "--charge", "0", "--mult", "1",
+                                "--draft", str(root / "j"), "--no-focus"])
+        check("--json reports the source, the draft and a clean check",
+              code == 0 and doc is not None
+              and doc["draft"]["atoms"] == 3
+              and doc["draft"]["check"]["errors"] == []
+              and doc["draft"]["focus_queued"] is False
+              and set(doc) == {"schema", "source", "draft"},
+              f"{code} {doc} {err!r}")
+
+
 if __name__ == "__main__":
     test_the_core_needs_only_the_standard_library()
     test_a_job_argument_names_one_job()
@@ -9066,6 +9147,7 @@ if __name__ == "__main__":
     test_the_docs_name_the_polish()
     test_the_docs_name_g()
     test_the_build_extra_is_its_own_package()
+    test_new_makes_a_job_from_a_structure_file()
     print(f"\n{len(FAILURES)} failure(s)"
           + (": " + ", ".join(FAILURES) if FAILURES else ""))
     raise SystemExit(1 if FAILURES else 0)

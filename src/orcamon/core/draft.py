@@ -301,6 +301,33 @@ def write_draft(job: Job, atoms: list, directory, note: str,
     return Draft(directory, input_path, geometry, warnings)
 
 
+def write_new(atoms, directory, source: str, keywords: str, charge: int, mult: int,
+              stem: str = "job") -> Draft:
+    """Write a NEW job from a structure file, with no source job (D9).
+
+    `<stem>.xyz` holds `atoms` and `<stem>.inp` names it, with the one
+    keywords line, the charge and the multiplicity given. Every refusal
+    comes before anything is created, as in `write_draft`: the directory
+    must not exist and its parent must, and an empty keywords line is
+    refused. The files are named `<stem>`, not after a source input."""
+    directory = Path(directory)
+    keywords = keywords.strip()
+    if not keywords:
+        raise DraftError("the keywords line is empty")
+    if directory.exists():
+        raise DraftError(f"{directory} exists: a draft never goes into an existing directory")
+    if not directory.parent.is_dir():
+        raise DraftError(f"{directory.parent} does not exist: a draft directory is made in an existing one")
+    line = keywords if keywords.startswith("!") else f"! {keywords}"
+    note = f"orcamon new: {source}"
+    directory.mkdir()
+    geometry = directory / f"{stem}.xyz"
+    geometry.write_text(xyz_text(atoms, note))
+    input_path = directory / f"{stem}.inp"
+    input_path.write_text(f"# {note}\n{line}\n* xyzfile {charge} {mult} {stem}.xyz\n")
+    return Draft(directory, input_path, geometry, [])
+
+
 def write_replace(job: Job, atoms: list, note: str,
                   keywords: str | None = None, inhess: Path | None = None,
                   qm_atoms=None) -> Replace:
