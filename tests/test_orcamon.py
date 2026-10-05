@@ -3169,7 +3169,7 @@ def test_the_tui_writes_a_draft_job():
             await pilot.press("w")
             await pilot.pause(0.2)
             check("w with nothing previewed says how to make one",
-                  "nothing to write: e, +/- or t makes a draft first" in seen
+                  "nothing to write: e, t or G makes a change first" in seen
                   and not isinstance(app.screen, ValuePrompt),
                   f"{seen!r} {app.screen!r}")
 
@@ -4407,7 +4407,7 @@ def test_the_tui_previews_a_group_move():
             await pilot.press("w")
             await pilot.pause(0.2)
             check("w with no draft names t among the ways to make one",
-                  "nothing to write: e, +/- or t makes a draft first" in seen
+                  "nothing to write: e, t or G makes a change first" in seen
                   and not isinstance(app.screen, ValuePrompt),
                   f"{seen!r} {app.screen!r}")
 
@@ -4487,7 +4487,7 @@ def test_g_moves_atoms_between_the_layers():
 
     from test_monitor import SELECT_ATOMS
 
-    from orcamon.tui.app import MonitorApp
+    from orcamon.tui.app import MonitorApp, ValuePrompt
 
     atoms_text = "".join(f"{el} {x} {y} {z}\n" for el, x, y, z in SELECT_ATOMS)
 
@@ -4512,6 +4512,12 @@ def test_g_moves_atoms_between_the_layers():
                 pane.focus()
                 await pilot.press(key)
                 await pilot.pause(0.2)
+
+            await press("w")
+            check("w with nothing previewed and no pending change says how to make one",
+                  "nothing to write: e, t or G makes a change first" in seen
+                  and not isinstance(app.screen, ValuePrompt),
+                  f"{seen!r} {app.screen!r}")
 
             pane.set_group(frozenset({7, 8, 9}))
             await press("G")
@@ -4545,6 +4551,38 @@ def test_g_moves_atoms_between_the_layers():
                   "the QM region would be empty" in seen
                   and pane.layer_change is None,
                   f"{seen!r} {pane.layer_change}")
+
+            pane.set_selection(())
+            pane.set_group(frozenset({7, 8, 9}))
+            await press("G")
+            await press("w")
+            await pilot.pause(0.2)
+            prompt = app.screen
+            field = prompt.query_one("#value") if isinstance(prompt, ValuePrompt) else None
+            if field is not None:
+                field.value = str(root / "qmx_qm")
+            await pilot.press("enter")
+            await pilot.pause(0.2)
+            # The keywords prompt is pre-filled from the source; enter accepts
+            # it and writes the draft.
+            await pilot.press("enter")
+            await pilot.pause(0.2)
+            written = root / "qmx_qm" / "job.inp"
+            text = written.read_text() if written.is_file() else "no input"
+            check("w writes the pending QM change as a draft with the new QMAtoms",
+                  written.is_file() and "QMAtoms {0:3 7:9}" in text, text)
+            check("the draft's QM boundary finding is notified as a warning",
+                  any("the QM boundary cuts 3 C-4 S" in message for message in seen),
+                  f"{seen!r}")
+            check("w clears the pending QM change",
+                  pane.layer_change is None, f"{pane.layer_change}")
+
+            # The written draft is shown; let the focus finish before moving
+            # to the water job, so its pending request cannot steal the pane.
+            deadline = _time.monotonic() + 5
+            while (app.selected_label != "qmx_qm" or pane._job is None
+                   or pane._job.label != "qmx_qm") and _time.monotonic() < deadline:
+                await pilot.pause(0.05)
 
             app._select_label("water")
             deadline = _time.monotonic() + 3
