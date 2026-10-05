@@ -5233,6 +5233,75 @@ def test_check_names_a_missing_hessian_and_the_freq_cost():
               f"{code} {doc} {code_text} {(out_text + err_text)!r}")
 
 
+def test_check_reads_the_qm_boundary():
+    print("\ncheck: the QM boundary's cuts and the QM region's electron parity")
+    import tempfile
+    from pathlib import Path
+
+    from test_monitor import SELECT_ATOMS
+
+    geometry = "".join(f"{el} {x} {y} {z}\n" for el, x, y, z in SELECT_ATOMS)
+
+    def input_text(qm, mult):
+        return (f"! QM/XTB B97-3c\n%qmmm\n  QMAtoms {{{qm}}} end\n  Charge_Total 0\n"
+                f"  Mult_Total 1\nend\n* xyz 0 {mult}\n{geometry}*\n")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        for name, qm, mult in (("q02", "0:2", 1), ("q02t", "0:2", 2),
+                               ("q03", "0:3", 1), ("q0", "0", 1)):
+            d = root / name
+            d.mkdir()
+            (d / "job.inp").write_text(input_text(qm, mult))
+        argv = ["--root", str(root), "--liveness", "mtime", "--no-cache"]
+
+        code, doc, err = _json([*argv, "check", "q02"])
+        warnings = [] if doc is None else doc["warnings"]
+        check("a QM region with an odd electron count is named against its multiplicity",
+              code == 0 and any(
+                  w["code"] == "qm_parity" and w["message"] ==
+                  "the QM region has 19 electrons (18 from its 3 atoms, 1 from link atoms, "
+                  "charge 0): multiplicity 1 needs an even number" for w in warnings),
+              f"{code} {doc} {err}")
+        check("and its one clean C-C boundary cut is not warned about",
+              not any(w["code"] == "qm_boundary_cut" for w in warnings), f"{warnings}")
+
+        code, doc, err = _json([*argv, "check", "q02t"])
+        warnings = [] if doc is None else doc["warnings"]
+        check("the same region with multiplicity 2 needs no parity warning",
+              code == 0 and not any(w["code"] == "qm_parity" for w in warnings),
+              f"{code} {doc} {err}")
+
+        code, doc, err = _json([*argv, "check", "q03"])
+        warnings = [] if doc is None else doc["warnings"]
+        check("a C-S cut is named with its reason, and the C-H cut keeps its old finding",
+              code == 0 and any(
+                  w["code"] == "qm_boundary_cut" and w["message"] ==
+                  "the QM boundary cuts 3 C-4 S (1.82 Å): not C-C; "
+                  "a link atom fits a single C-C bond best" for w in warnings)
+              and any(w["code"] == "qm_boundary_h" for w in warnings),
+              f"{code} {doc} {err}")
+        check("26 electrons with multiplicity 1 need no parity warning",
+              not any(w["code"] == "qm_parity" for w in warnings), f"{warnings}")
+
+        code, doc, err = _json([*argv, "check", "q0"])
+        warnings = [] if doc is None else doc["warnings"]
+        cuts = [w for w in warnings if w["code"] == "qm_boundary_cut"]
+        check("a lone ring atom cuts both ring bonds, each with the ring reason",
+              code == 0 and [w["message"] for w in cuts] == [
+                  "the QM boundary cuts 0 C-1 C (1.50 Å): ring; "
+                  "a link atom fits a single C-C bond best",
+                  "the QM boundary cuts 0 C-2 C (1.50 Å): ring; "
+                  "a link atom fits a single C-C bond best"],
+              f"{code} {warnings}")
+        parity = [w for w in warnings if w["code"] == "qm_parity"]
+        check("and its 9 electrons cannot have multiplicity 1",
+              len(parity) == 1 and parity[0]["message"] ==
+              "the QM region has 9 electrons (6 from its 1 atoms, 3 from link atoms, "
+              "charge 0): multiplicity 1 needs an even number",
+              f"{parity}")
+
+
 def test_connectivity_names_bonds_made_and_broken():
     print("\nconnectivity: the bonds a run formed and broke, from what it started with")
     import tempfile
@@ -7649,6 +7718,7 @@ if __name__ == "__main__":
     test_the_rerun_hint_names_the_job()
     test_check_finds_what_would_fail()
     test_check_names_a_missing_hessian_and_the_freq_cost()
+    test_check_reads_the_qm_boundary()
     test_connectivity_names_bonds_made_and_broken()
     test_select_builds_a_group_step_by_step()
     test_select_saves_and_lists_named_groups()
