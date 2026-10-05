@@ -8,7 +8,7 @@ Plan: `docs/plans/PLAN_ORCAMON_UI_POLISH.md`. Branch `master` from `master` (`b4
 | UP2 regrouped ? panel, README keys | DONE | 3ca595b | 1 | monitor 481 pass / orcamon 642 pass, 0 failure(s); panel 89×21 ≤ 100×26 |
 | UP3 theme picker | DONE | 99f5846 | 1 | monitor 481 pass / orcamon 650 pass, 0 failure(s); settings.json at $XDG_CONFIG_HOME/orcamon |
 | UP4 theme colours for statuses and chart | DONE | fd2d201 | 1 | monitor 481 pass / orcamon 654 pass, 0 failure(s); deviation accepted (SELECTION_COLOR test) |
-| UP5 renderers on any background, group hue | TODO | | | |
+| UP5 renderers on any background, group hue | DONE | 1542991 | 1 | monitor 484 pass / orcamon 655 pass, 0 failure(s) |
 | UP6 cache saved early, at exit, on hang-up | TODO | | | |
 | UP7 cheaper scans | TODO | | | |
 | UP8 README themes and cache | TODO | | | |
@@ -24,6 +24,7 @@ Statuses: TODO | DONE | BLOCKED
 | after UP2 | 0 failure(s) (481 pass) | 0 failure(s) (642 pass) |
 | after UP3 | 0 failure(s) (481 pass) | 0 failure(s) (650 pass) |
 | after UP4 | 0 failure(s) (481 pass) | 0 failure(s) (654 pass) |
+| after UP5 | 0 failure(s) (484 pass) | 0 failure(s) (655 pass) |
 
 ## Gates
 
@@ -38,6 +39,7 @@ Statuses: TODO | DONE | BLOCKED
 - 2026-10-05T08:45Z — UP2 DONE (3ca595b), round 1 PASS. Panel regrouped to jobs/chart/app/geometry · view/geometry · picks (89×21), README keys rewritten, grep acceptance clean; both suites 0 failure(s).
 - 2026-10-05T08:54Z — UP3 DONE (99f5846), round 1 PASS. Theme picker (`T`), `tui/settings.py`, saved theme applied at start, `XDG_CONFIG_HOME` scratch dir in tests, CLAUDE.md sentence; both suites 0 failure(s).
 - 2026-10-05T09:01Z — UP4 DONE (fd2d201), round 1 PASS. Theme palette applied to statuses, folders, summary and the chart dot; re-theme on `theme_changed_signal`; reviewer accepted the one named-test edit forced by removing `SELECTION_COLOR`; both suites 0 failure(s).
+- 2026-10-05T09:09Z — UP5 DONE (1542991), round 1 PASS. `View.background`, pixel/text renderers follow it, magenta group hue, light-theme greys; monitor 484 / orcamon 655, 0 failure(s).
 
 ## Backlog
 
