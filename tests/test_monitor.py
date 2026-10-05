@@ -654,6 +654,49 @@ def test_the_fast_path_reads_what_the_line_path_reads():
                   f"{differ}")
 
 
+MAYER_OUT = """\
+CARTESIAN COORDINATES (ANGSTROEM)
+---------------------------------
+  O      0.000000    0.000000    0.000000
+  H      0.960000    0.000000    0.000000
+  H     -0.240000    0.930000    0.000000
+
+  Mayer bond orders larger than 0.100000
+B(  0-O ,  1-H ) :   0.9963 B(  0-O ,  2-H ) :   0.9961 
+
+"""
+
+
+def test_mayer_bond_orders_are_read():
+    print("\nORCA's Mayer bond orders and link-atom count are read")
+    line_state = JobState(path=Path("/nonexistent"))
+    for line in MAYER_OUT.split("\n")[:-1]:
+        line_state.feed_line(line)
+    text_state = JobState(path=Path("/nonexistent"))
+    text_state.feed_text(MAYER_OUT)
+    for path, state in (("feed_line", line_state), ("feed_text", text_state)):
+        check(f"{path} keeps the two pairs ORCA printed",
+              state.points[-1].bond_orders == {(0, 1): 0.9963, (0, 2): 0.9961},
+              f"{state.points[-1].bond_orders}")
+        check(f"{path} closes the block at its blank line",
+              state._in_mayer_block is False)
+
+    rows = JobState(path=Path("/nonexistent"))
+    rows.feed_text(
+        "  Mayer bond orders larger than 0.100000\n"
+        "B(  0-O ,  1-H ) :   0.9963 B(  2-C ,  8-C ) :   0.8311 \n"
+        "B(  5-C , 13-O ) :   0.2359 \n"
+        "\n"
+    )
+    check("a second row's pair joins the first row's two",
+          rows.points[-1].bond_orders == {(0, 1): 0.9963, (2, 8): 0.8311, (5, 13): 0.2359},
+          f"{rows.points[-1].bond_orders}")
+
+    link = JobState(path=Path("/nonexistent"))
+    link.feed_line("Number of link atoms                   ... 2")
+    check("the link-atom count is read", link.link_atoms == 2, f"{link.link_atoms}")
+
+
 def test_normal_modes_are_parsed():
     print("\nan imaginary mode's printed displacement vector is read from NORMAL MODES")
     state = JobState(path=Path("/nonexistent"))
@@ -4320,6 +4363,7 @@ if __name__ == "__main__":
     test_the_input_names_charge_and_multiplicity()
     test_the_basis_is_the_one_orca_reports()
     test_the_fast_path_reads_what_the_line_path_reads()
+    test_mayer_bond_orders_are_read()
     test_normal_modes_are_parsed()
     test_normal_modes_keep_only_imaginary()
     test_normal_modes_take_the_last_block()

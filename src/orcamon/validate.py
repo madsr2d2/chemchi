@@ -137,6 +137,10 @@ MARKER_CASES = [
      lambda s: s._in_neb_rows and s._neb_phase == "CI"),
     ("Current trajectory will be written to    ....  job_MEP_trj.xyz",
      lambda s: s.neb_file == "job_MEP_trj.xyz"),
+    ("Number of link atoms                   ... 2",
+     lambda s: s.link_atoms == 2),
+    ("  Mayer bond orders larger than 0.100000",
+     lambda s: s._in_mayer_block),
 ]
 
 

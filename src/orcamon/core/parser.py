@@ -140,6 +140,19 @@ _GEOM_HEADER_RE = re.compile(r"^CARTESIAN COORDINATES \(ANGSTROEM\)\s*$")
 _GEOM_ATOM_RE = re.compile(
     r"^\s*([A-Za-z]{1,2})\s+(-?\d+\.\d+)\s+(-?\d+\.\d+)\s+(-?\d+\.\d+)\s*$"
 )
+# ORCA's Mayer bond orders for a geometry, printed for the QM subsystem of a
+# multilayer job (the whole system of an ordinary one) as a header line, rows
+# of up to three pairs, then a blank line:
+#     Mayer bond orders larger than 0.100000
+#   B(  0-O ,  1-H ) :   0.9963 B(  0-O ,  2-H ) :   0.9961
+# The numbers are ORCA's own numbering of what it printed (D8); the link-atom
+# count says whether that numbering includes the link atoms a multilayer job
+# put on the QM boundary.
+_MAYER_HEADER = "Mayer bond orders larger than"
+_MAYER_PAIR_RE = re.compile(
+    r"B\(\s*(\d+)-\s*([A-Za-z]+)\s*,\s*(\d+)-\s*([A-Za-z]+)\s*\)\s*:\s*(-?\d+\.\d+)"
+)
+_LINK_ATOMS_RE = re.compile(r"^Number of link atoms\s*\.\.\.\s*(\d+)")
 _SCF_ITER_RE = re.compile(r"^\s*(\d+)\s+(-?\d+\.\d{4,})\s+-?\d+\.\d+e[+-]\d+")
 # A multilayer (QM/MM, QM/XTB, ONIOM) job prints this ONCE at startup, under
 # "Composition of different systems (atoms start counting at 0):" -- the
@@ -166,6 +179,7 @@ _RARE_MARKERS_RE = re.compile(
     r"|convergence is overachieved|Everything but the energy has converged"
     r"|FORWARD IRC|BACKWARD IRC|STOPPING IRC RUN|trajectory in|dE\(kcal/mol\)"
     r"|E\(0\)|Current trajectory will be written|Numerical calculation"
+    r"|Number of link atoms"
 )
 _CONV_HINT_RE = re.compile(r"gradient|step|Energy change")
 
@@ -185,6 +199,7 @@ _NUM = r"(-?[\d.]+(?:[eE][-+]?\d+)?)"
 _LINE_OF_INTEREST_PARTS = (
     _RARE_MARKERS_RE.pattern,
     "QM1 Subsystem",
+    "Mayer bond orders larger than",
     "Energy change|RMS gradient|MAX gradient|RMS step|MAX step",
     "VIBRATIONAL FREQUENCIES",
     "ORCA NUMERICAL FREQUENCIES",
@@ -248,6 +263,10 @@ class GeometryPoint:
     atoms: list = field(default_factory=list)
     energy: float | None = None
     energy_label: str | None = None
+    # ORCA's Mayer bond orders, as printed, in the numbering ORCA printed them
+    # in (the QM subsystem of a multilayer job, D8): {(i, j): order}, i < j.
+    # None when the job printed no such block for this geometry.
+    bond_orders: dict | None = None
 
     @property
     def key(self) -> tuple[int | None, int]:
@@ -411,6 +430,9 @@ class JobState:
     # multilayer (QM/MM, QM/XTB, ONIOM) job -- None for an ordinary job with
     # no layering at all, in which case every atom renders as the QM layer.
     qm_atom_indices: set | None = None
+    # How many link atoms ORCA put on the QM boundary of a multilayer job
+    # ("Number of link atoms ... 2"); 0 when it printed no such line.
+    link_atoms: int = 0
 
     _pending_step: dict = field(default_factory=dict)
     _in_freq_block: bool = False
@@ -424,6 +446,8 @@ class JobState:
     _in_qm1_composition: bool = False
     _in_scan_banner: bool = False
     _in_orbital_basis: bool = False
+    _in_mayer_block: bool = False
+    _mayer_pending: dict = field(default_factory=dict)
     _freq_imaginary: list = field(default_factory=list)
     _freq_all: list = field(default_factory=list)
     _pending_eig: int | None = None
@@ -540,7 +564,7 @@ class JobState:
             self._in_geom_block or self._in_freq_block
             or self._in_qm1_composition or self._in_scan_banner
             or self._in_modes_block or self._in_irc_rows
-            or self._in_neb_rows
+            or self._in_neb_rows or self._in_mayer_block
         )
 
     def _process(self, line: str) -> None:
@@ -566,6 +590,9 @@ class JobState:
 
         if self._in_qm1_composition or "QM1 Subsystem" in line:
             self._feed_qm1(line.strip())
+
+        if self._in_mayer_block or _MAYER_HEADER in line:
+            self._feed_mayer(line)
 
         if self.cycle == 0:
             m = _SCF_ITER_RE.match(line)
@@ -626,6 +653,10 @@ class JobState:
         m = _RESULT_FILE_RE.search(line)
         if m:
             self.result_geometry_file = m.group(1)
+
+        m = _LINK_ATOMS_RE.match(line.strip())
+        if m:
+            self.link_atoms = int(m.group(1))
 
         if _OPT_MAXITER_RE.search(line):
             self.opt_maxiter_reached = True
@@ -760,6 +791,25 @@ class JobState:
                 self.qm_atom_indices.update(int(tok) for tok in stripped.split())
             else:
                 self._in_qm1_composition = False
+
+    def _feed_mayer(self, line: str) -> None:
+        """ORCA's Mayer bond order block: the header opens it, every pair on
+        the rows after it is kept, and a line without one closes it. The
+        orders land on the point they follow, in ORCA's numbering (D8); a
+        later block for the same point replaces the earlier one."""
+        if _MAYER_HEADER in line:
+            self._in_mayer_block = True
+            self._mayer_pending = {}
+            return
+        pairs = _MAYER_PAIR_RE.findall(line)
+        if not pairs:
+            self._in_mayer_block = False
+            if self._mayer_pending:
+                self.current_point().bond_orders = self._mayer_pending
+            return
+        for i, _ei, j, _ej, order in pairs:
+            a, b = int(i), int(j)
+            self._mayer_pending[(min(a, b), max(a, b))] = float(order)
 
     def _feed_blocks(self, line: str, stripped: str) -> None:
         """The frequency and geometry block state machines. Both need their
