@@ -8,7 +8,7 @@ Plan: `docs/plans/PLAN_ORCAMON_POLISH_FIXES.md`. Branch `master` from `master` (
 | PF2 one pop-up template | DONE | 08f9e60 | 1 | reviewer PASS; test_monitor 490 pass / 0 failure, test_orcamon 672 pass / 0 failure; KeysPanel CSS selector adaptation accepted |
 | PF3 readable themes | DONE | b1b1a9a | 1 | reviewer PASS; test_monitor 490 pass / 0 failure, test_orcamon 695 pass / 0 failure |
 | PF4 G toggles the QM layer | DONE | af098e4 | 1 | reviewer PASS; test_monitor 490 pass / 0 failure, test_orcamon 702 pass / 0 failure; None-check-before-frozenset accepted as faithful to D7 |
-| PF5 w writes the layer change | TODO | | | |
+| PF5 w writes the layer change | DONE | 7678f2b | 1 | reviewer PASS; test_monitor 490 pass / 0 failure, test_orcamon 706 pass / 0 failure; stale plan text (same refusal string in a 2nd test) accepted as adaptation |
 | PF6 pending QM change in view | TODO | | | |
 | PF7 two cleanups | TODO | | | |
 | PF8 README | TODO | | | |
@@ -24,10 +24,13 @@ Statuses: TODO | DONE | BLOCKED
 | PF2 | 0 failure(s) (490 pass) | 0 failure(s) (672 pass) |
 | PF3 | 0 failure(s) (490 pass) | 0 failure(s) (695 pass) |
 | PF4 | 0 failure(s) (490 pass) | 0 failure(s) (702 pass) |
+| PF5 | 0 failure(s) (490 pass) | 0 failure(s) (706 pass) |
 
 ## Gates
 
 ## Deviations (plan said → evidence → what was done)
+
+- PF5: plan said `test_the_tui_writes_a_draft_job` holds the only expected value this task changes → the same old refusal string `nothing to write: e, +/- or t makes a draft first` is also asserted in `test_the_tui_previews_a_group_move` (line ~4410), so it had to change too → updated the same named value in both tests; reviewer accepted as a stale-count in the plan, not a stop condition.
 
 ## Log
 
@@ -35,6 +38,7 @@ Statuses: TODO | DONE | BLOCKED
 - 2026-10-05 10:14 UTC — PF2 DONE on reviewer PASS (08f9e60). test_monitor 490 pass / 0 failure(s); test_orcamon 672 pass / 0 failure(s).
 - 2026-10-05 10:20 UTC — PF3 DONE on reviewer PASS (b1b1a9a). test_monitor 490 pass / 0 failure(s); test_orcamon 695 pass / 0 failure(s).
 - 2026-10-05 10:29 UTC — PF4 DONE on reviewer PASS (af098e4). test_monitor 490 pass / 0 failure(s); test_orcamon 702 pass / 0 failure(s).
+- 2026-10-05 10:37 UTC — PF5 DONE on reviewer PASS (7678f2b). test_monitor 490 pass / 0 failure(s); test_orcamon 706 pass / 0 failure(s).
 
 ## Backlog
 
@@ -43,3 +47,4 @@ Statuses: TODO | DONE | BLOCKED
 - PF3: `readable()` steps 0.05 HSL-lightness at most 20 times and returns the colour anyway if it still misses `minimum`; all 19 themes reach it today. (reviewer, PF3)
 - PF4: the test checks the title and `_layer_qm` but never inspects the rendered text pane or pixel `_push` output; the draw path is covered only by reading the code. (reviewer, PF4)
 - PF4: `TextGeometry.show_job` still caches `_qm` from the job's own split; harmless because `render` uses `_layer_qm`. (reviewer, PF4)
+- PF5: the plan's § Facts line ~143 still quotes the old refusal string `nothing to write: e, +/- or t makes a draft first`; the plan is immutable, so left as is. (reviewer, PF5)
