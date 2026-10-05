@@ -4,7 +4,7 @@ Plan: `docs/plans/PLAN_ORCAMON_UI_POLISH.md`. Branch `master` from `master` (`b4
 
 | Task | Status | Commits | Rounds | Note |
 |---|---|---|---|---|
-| UP1 keys without Ctrl or Alt | TODO | | | |
+| UP1 keys without Ctrl or Alt | DONE | ef21621 | 1 | monitor 481 pass / orcamon 642 pass, 0 failure(s); deviation accepted (see below) |
 | UP2 regrouped ? panel, README keys | TODO | | | |
 | UP3 theme picker | TODO | | | |
 | UP4 theme colours for statuses and chart | TODO | | | |
@@ -20,11 +20,20 @@ Statuses: TODO | DONE | BLOCKED
 | After | test_monitor | test_orcamon |
 |---|---|---|
 | baseline | 0 failure(s) (481 pass) | 0 failure(s) (637 pass) |
+| after UP1 | 0 failure(s) (481 pass) | 0 failure(s) (642 pass) |
 
 ## Gates
 
 ## Deviations (plan said → evidence → what was done)
 
+- UP1: plan said `action_more`/`action_less` nudge only when `self.draft is not None`, else zoom → the literal gate makes four existing tests fail (`test_the_tui_previews_an_edit`, `test_a_nudge_computes_the_bonds_once`, `test_the_tui_writes_a_draft_job`, `test_escape_backs_out_one_step`), reviewer reproduced in a throwaway worktree → implemented `self.draft is not None or len(self.selection) in (2, 3, 4)`; every acceptance bullet and all existing assertions hold (reviewer accepted). Trade-off logged to Backlog.
+
 ## Log
 
+- 2026-10-05T08:36Z — UP1 DONE (ef21621), round 1 PASS. Reviewer accepted the picks-aware `action_more`/`action_less` deviation; both suites 0 failure(s).
+
 ## Backlog
+
+- UP1: with 2–4 atoms picked and no preview, `+`/`-` start or step a value preview, so zoom is unavailable by key until the picks are cleared with `esc` (from the accepted gate deviation). A later task could add a dedicated zoom key or fix the gate.
+- UP1: `action_nudge_up`/`action_nudge_down` and their `nudge_*` methods are no longer bound (kept per the task).
+- UP1: README key text (`README.md:204–220`, `:527–530`) still describes the old keys; UP2 covers it.
