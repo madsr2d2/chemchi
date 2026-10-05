@@ -28,8 +28,9 @@ fixture both need lives in `test_monitor.py` and `test_orcamon.py` imports it.
 - **Tests never read real jobs and never start ORCA**; they build synthetic
   trees and use a stand-in ORCA. Anything that starts the TUI sets
   `HERDR_ENV=0`, or it draws over the pane it runs in. Manual runs set
-  `XDG_CACHE_HOME` and `XDG_STATE_HOME` to scratch directories, so they never
-  read the person's cache or steer the person's TUI.
+  `XDG_CACHE_HOME`, `XDG_STATE_HOME` and `XDG_CONFIG_HOME` to scratch
+  directories, so they never read the person's cache or settings, or steer
+  the person's TUI.
 - **Never start, stop or signal a real ORCA job** unless the person asked for
   that job.
 - **The skill is package data** (`src/orcamon/SKILL.md`): the command

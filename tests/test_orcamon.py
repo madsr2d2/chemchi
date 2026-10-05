@@ -30,6 +30,11 @@ os.environ["HERDR_ENV"] = "0"
 _STATE_HOME = tempfile.TemporaryDirectory(prefix="orcamon_state_")
 os.environ["XDG_STATE_HOME"] = _STATE_HOME.name
 
+# The theme picker keeps its choice under $XDG_CONFIG_HOME/orcamon; a run must
+# never read or write the person's own settings either.
+_CONFIG_HOME = tempfile.TemporaryDirectory(prefix="orcamon_config_")
+os.environ["XDG_CONFIG_HOME"] = _CONFIG_HOME.name
+
 FAILURES = []
 
 
@@ -2333,6 +2338,82 @@ def test_the_keys_need_no_ctrl_or_alt():
         root = Path(tmp)
         _water_job(root, "water")
         asyncio.run(drive(root))
+
+
+def test_the_theme_picker_previews_and_remembers():
+    print("\nthe theme picker previews a theme, keeps it and remembers it (D6)")
+    import asyncio
+    import json
+    import tempfile
+    from pathlib import Path
+
+    from orcamon.tui import settings
+    from orcamon.tui.app import MonitorApp, ThemePicker
+
+    config = settings.config_dir() / "settings.json"
+    previous = config.read_text() if config.exists() else None
+    config.unlink(missing_ok=True)
+
+    try:
+        async def drive(root):
+            app = MonitorApp(root, liveness="mtime", graphics="text", notify_mode="off")
+            async with app.run_test(size=(180, 50)) as pilot:
+                await pilot.pause(0.2)
+                check("a fresh app starts on textual-dark when nothing is saved (D6)",
+                      app.theme == "textual-dark", app.theme)
+
+                await pilot.press("T")
+                await pilot.pause(0.2)
+                check("T opens the theme picker",
+                      isinstance(app.screen, ThemePicker), type(app.screen).__name__)
+
+                await pilot.press("down")
+                await pilot.pause(0.2)
+                check("the highlight previews the next sorted theme, unsaved",
+                      app.theme == "textual-light" and not config.exists(),
+                      f"{app.theme} {config.exists()}")
+
+                await pilot.press("escape")
+                await pilot.pause(0.2)
+                check("escape restores the theme it opened on and writes nothing",
+                      app.theme == "textual-dark" and not config.exists()
+                      and not isinstance(app.screen, ThemePicker),
+                      f"{app.theme} {config.exists()}")
+
+                await pilot.press("T")
+                await pilot.pause(0.2)
+                await pilot.press("down")
+                await pilot.pause(0.2)
+                await pilot.press("enter")
+                await pilot.pause(0.2)
+                stored = json.loads(config.read_text()) if config.exists() else None
+                check("enter keeps the previewed theme and saves its name (D6)",
+                      app.theme == "textual-light" and stored == {"theme": "textual-light"},
+                      f"{app.theme} {stored}")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _water_job(root, "water")
+            asyncio.run(drive(root))
+
+            app = MonitorApp(root, liveness="mtime", graphics="text", notify_mode="off")
+            check("a new app applies the saved theme at start (D6)",
+                  app.theme == "textual-light", app.theme)
+
+            config.write_text(json.dumps({"theme": "no-such-theme"}))
+            app = MonitorApp(root, liveness="mtime", graphics="text", notify_mode="off")
+            check("an unknown saved name is ignored (D6)",
+                  app.theme == "textual-dark", app.theme)
+
+            config.write_text("not json")
+            app = MonitorApp(root, liveness="mtime", graphics="text", notify_mode="off")
+            check("a malformed settings file is ignored like no settings (D6)",
+                  app.theme == "textual-dark", app.theme)
+    finally:
+        if previous is None:
+            config.unlink(missing_ok=True)
+        else:
+            config.write_text(previous)
 
 
 def test_the_command_palette_is_off():
@@ -7948,6 +8029,7 @@ if __name__ == "__main__":
     test_question_mark_lists_every_key()
     test_the_key_panel_is_compact_and_complete()
     test_the_keys_need_no_ctrl_or_alt()
+    test_the_theme_picker_previews_and_remembers()
     test_the_command_palette_is_off()
     test_the_tui_survives_a_missing_geometry_pane()
     test_a_fold_keeps_the_last_job_selected()
