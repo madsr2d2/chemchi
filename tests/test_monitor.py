@@ -1805,11 +1805,12 @@ def test_the_renderer_is_fast_enough():
         runs.append((time.process_time() - started) * 1000)
     # The FASTEST of five warm renders: CPU time is what the renderer costs,
     # while wall time measures the machine's load (this suite runs beside
-    # others). The bound is deliberately loose (a real regression is a
-    # multiple, not a few percent).
+    # others). Alone on the development machine it measures 118-149 ms, so the
+    # 500 ms bound is about 3x that: a loaded machine inflates even CPU time,
+    # and a real regression is a multiple, not a few percent.
     elapsed = min(runs)
-    check("140 atoms at 940x900 in under 250 ms (generous; measured below, CPU time)",
-          elapsed < 250, f"{elapsed:.1f} ms of {[round(r) for r in runs]}")
+    check("140 atoms at 940x900 in under 500 ms (generous; measured below, CPU time)",
+          elapsed < 500, f"{elapsed:.1f} ms of {[round(r) for r in runs]}")
     size = len(geometry_render.frame_png(image))
     check("and its frame_png is under 80 KB", size < 80 * 1024, f"{size} bytes")
 
