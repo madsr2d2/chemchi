@@ -12,7 +12,7 @@ Plan: `docs/plans/PLAN_ORCAMON_BUILD.md`. Branch `master` from `master` (`caa8bd
 | BD6 xtb optimisation geometries | DONE | 4a85d65 | 1 | test_monitor 490/0, test_orcamon 758/0; no deviations |
 | BD7 ring shapes in connectivity | DONE | 54bafba | 1 | test_monitor 493/0, test_orcamon 760/0; no deviations |
 | BD8 README and skill | DONE | db210ba | 1 | test_monitor 493/0, test_orcamon 762/0; no deviations (top-level `--help` paste also refreshed) |
-| BD9 the person builds it | TODO | | | |
+| BD9 the person builds it | DONE | 63d1b42 | 1 | gate answers recorded in `## Gates`: yes / yes / not run / nothing; builds nothing, sole file change the progress file; reviewer PASS |
 
 Statuses: TODO | DONE | BLOCKED
 
@@ -45,6 +45,7 @@ Context: the try-out was run on `docs/plans/data/alpha_cd_5MTU.xyz` (`orcamon ne
 - 2026-10-05T15:25Z — BD6 DONE at 4a85d65. test_monitor 490 pass/0 failure, test_orcamon 758 pass/0 failure (reviewer PASS, round 1).
 - 2026-10-05T15:33Z — BD7 DONE at 54bafba. test_monitor 493 pass/0 failure, test_orcamon 760 pass/0 failure (reviewer PASS, round 1).
 - 2026-10-05T15:41Z — BD8 DONE at db210ba. test_monitor 493 pass/0 failure, test_orcamon 762 pass/0 failure (reviewer PASS, round 1).
+- 2026-10-05T18:09Z — BD9 DONE at 63d1b42 (gate answers in `## Gates`; builds nothing). Reviewer PASS, round 1. Suite unchanged at test_monitor 493/0, test_orcamon 762/0.
 
 ## Backlog
 
@@ -61,3 +62,4 @@ Context: the try-out was run on `docs/plans/data/alpha_cd_5MTU.xyz` (`orcamon ne
 - BD5's `as_build` guard repeats the in-range check from the `as_edit` guard; a shared local would remove the duplication.
 - `core/rings.py` imports the private `_dihedral_degrees` from `geometry` (same style as `edit.py`); a public name could be considered later.
 - `test_the_docs_describe_building` checks only substrings; a stale pasted README `--help` block would not be caught by a test (BD8's reviewer verified the pastes by hand). A test comparing the README help blocks to the live parser output could be added later.
+- BD9's relaxation was not run (Q3 "not run"), so the chair / no-bond-change behaviour of the bridged α-cyclodextrin after `! XTB Opt` is unverified by a person.
