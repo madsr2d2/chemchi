@@ -186,12 +186,16 @@ a job restarted some other way, where liveness cannot see it, can read
   a nearer object casts a dark halo on what is behind it, wider the larger
   the depth gap, and `x` shows the QM region through the environment.
   `v` cycles the representation -- CPK, vdW and wireframe -- and `h` hides
-  hydrogens. `i` animates the job's imaginary normal modes, most negative
-  first, and `I` steps through its real modes, lowest frequency first, in
-  the text pane as well as the pixel ones. The text pane draws bonds in
-  braille and atoms as element symbols; it cannot shade or occlude, so it
-  offers CPK and wireframe only, works in any terminal, and costs a few KB a
-  frame.
+  hydrogens. Every job opens in CPK with fog on, and a multilayer job
+  (QM/MM, QM/XTB, ONIOM) also opens with see-through on; `v`, `f` and `x`
+  change that until the next job. The pane's border title names the
+  representation and what is on -- `geometry (CPK · fog · see-through)` --
+  not the graphics mode. `i` animates the job's imaginary normal modes,
+  most negative first, and `I` steps through its real modes, lowest
+  frequency first, in the text pane as well as the pixel ones. The text
+  pane draws bonds in braille and atoms as element symbols; it cannot shade
+  or occlude, so it offers CPK and wireframe only, works in any terminal,
+  and costs a few KB a frame.
 - **Theme**: `T` opens a theme picker of the 19 themes the chart and the pixel
   pane can draw with: the two ANSI ones are left out, because they draw with
   the terminal's own colours. Moving the highlight previews a theme, Enter
