@@ -16,8 +16,9 @@ from textual.css.query import NoMatches
 from textual.events import Click, Key
 from textual.screen import ModalScreen
 from textual.widget import Widget
-from textual.widgets import DataTable, Header, Input, Static
+from textual.widgets import DataTable, Header, Input, OptionList, Static
 from textual.widgets.data_table import CellDoesNotExist, ColumnKey, RowDoesNotExist
+from textual.widgets.option_list import Option
 from textual_plotext import PlotextPlot
 
 from ..core import cache, paths, remote, selection, steer, vibrations
@@ -38,7 +39,7 @@ from ..core.report import (
 )
 from ..core.status import QUIET_AFTER_S, TERMINAL, Status
 from ..core.units import EH_TO_KJ_PER_MOL
-from . import geometry_text, graphics_probe, herdr_graphics, jobtree, kitty, notify
+from . import geometry_text, graphics_probe, herdr_graphics, jobtree, kitty, notify, settings
 
 # `geometry_render` (numpy, PIL -- the `images` extra) is imported
 # inside the two pixel widgets' render paths, never here, so the TUI starts
@@ -2033,6 +2034,7 @@ KEY_PANEL = {
         ("< >", ("shrink_side", "grow_side"), "side width"),
         ("S", ("toggle_summary",), "summary"),
         ("C", ("toggle_chart",), "chart"),
+        ("T", ("pick_theme",), "theme"),
         ("tab ⇧tab", ("focus_next", "focus_previous"), "next / prev pane"),
         ("b", ("agent_back",), "back"),
         ("q", ("quit",), "quit"),
@@ -2123,6 +2125,57 @@ class KeysPanel(OverlayScreen):
         self.dismiss(None)
 
 
+class ThemePicker(OverlayScreen):
+    """`T`: Textual's themes, previewed as the highlight moves (D6).
+
+    Enter keeps the previewed theme and Escape puts back the one the picker
+    opened on; the app saves a kept theme, never a previewed one."""
+
+    DEFAULT_CSS = """
+    ThemePicker {
+        align: center middle;
+    }
+    ThemePicker > Vertical {
+        width: auto;
+        height: auto;
+        border: round $accent;
+        padding: 0 1;
+    }
+    ThemePicker OptionList {
+        border: none;
+    }
+    """
+
+    def compose(self) -> ComposeResult:
+        with Vertical() as box:
+            box.border_title = "theme"
+            box.border_subtitle = "↑↓ preview · ⏎ keep · esc cancel"
+            yield OptionList(
+                *(Option(name, id=name)
+                  for name in sorted(self.app.available_themes)))
+
+    def on_mount(self) -> None:
+        super().on_mount()
+        self._opened_with = self.app.theme
+        options = self.query_one(OptionList)
+        options.highlighted = sorted(self.app.available_themes).index(self.app.theme)
+        options.focus()
+
+    def on_option_list_option_highlighted(self, event: OptionList.OptionHighlighted) -> None:
+        if event.option_id is not None:
+            self.app.theme = event.option_id
+
+    def on_option_list_option_selected(self, event: OptionList.OptionSelected) -> None:
+        self.dismiss(event.option_id)
+
+    def key_escape(self, event: Key) -> None:
+        # Stop the key as `KeysPanel.key_escape` does: the dismiss ends this
+        # Escape, and the theme goes back before the picker closes.
+        event.stop()
+        self.app.theme = self._opened_with
+        self.dismiss(None)
+
+
 class MonitorApp(App):
     TITLE = "orcamon"
 
@@ -2191,6 +2244,7 @@ class MonitorApp(App):
         ("m", "toggle_maximize", "Maximize geometry"),
         ("S", "toggle_summary", "Summary"),
         ("C", "toggle_chart", "Chart"),
+        ("T", "pick_theme", "Theme"),
         ("less_than_sign", "shrink_side", "Narrow side"),
         ("greater_than_sign", "grow_side", "Widen side"),
         ("tab", "focus_next", "Next pane"),
@@ -2207,6 +2261,11 @@ class MonitorApp(App):
         mirror: remote.Mirror | None = None,
     ):
         super().__init__()
+        # D6: the theme chosen last time is applied before the first frame;
+        # an unknown name (an older or another orcamon's setting) is ignored.
+        saved_theme = settings.load().get("theme")
+        if isinstance(saved_theme, str) and saved_theme in self.available_themes:
+            self.theme = saved_theme
         self.root = root.resolve()
         # The mirror when ROOT is a remote root (D1): the TUI syncs it on a
         # timer and on `r`, off the main thread, and reads its liveness from
@@ -2579,6 +2638,21 @@ class MonitorApp(App):
     def action_show_keys(self) -> None:
         """`?`: the key panel (D10)."""
         self.push_screen(KeysPanel())
+
+    def action_pick_theme(self) -> None:
+        """`T`: choose the colour scheme, previewed as the highlight moves
+        (D6). Enter saves the kept name; an unwritable config says so and
+        keeps the theme anyway."""
+        def chosen(name: str | None) -> None:
+            if name is None:
+                return
+            try:
+                settings.save({"theme": name})
+            except OSError as exc:
+                self.notify(f"the theme is used but not saved: {exc}",
+                            severity="warning")
+
+        self.push_screen(ThemePicker(), chosen)
 
     def refresh_all(self) -> None:
         self._scan()
