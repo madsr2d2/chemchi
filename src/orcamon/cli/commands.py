@@ -1836,8 +1836,18 @@ def cmd_view(args) -> int:
     draft = doc.get("draft")
     if draft is not None:
         out(f"{'draft':<11}{draft['action']}, in the TUI, not written")
+    # PF6/D8: the pending QM-region change `G` made and the ready `orcamon
+    # derive` command that writes it. An older document has neither key and
+    # prints exactly as before.
+    qm_change = doc.get("qm_change")
+    if qm_change:
+        before, after = qm_change.get("before") or [], qm_change.get("after") or []
+        out(f"{'QM region':<11}{len(before)} -> {len(after)} atoms "
+            f"{selection.orca_ranges(after)}, in the TUI, not written")
     if doc.get("as_edit"):
         out(f"{'as edit':<11}{doc['as_edit']}")
+    if doc.get("as_derive"):
+        out(f"{'as derive':<11}{doc['as_derive']}")
     if doc.get("as_select"):
         out(f"{'as select':<11}{doc['as_select']}")
     if doc.get("as_measure"):
