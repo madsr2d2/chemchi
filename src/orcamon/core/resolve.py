@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from .commandjob import JOB_FILE_SUFFIXES
 from .discovery import JobRef, discover, label_for, probe_log, refs_in, stems_in
 
 MAX_CANDIDATES = 20
@@ -62,6 +63,14 @@ def _from_path(path: Path, root: Path) -> JobRef:
     path = path.resolve()
     if path.is_file():
         directory = path.parent
+        # A job file names the run it commands: the ref carries its program
+        # and stem (D1, D7).
+        if path.suffix in JOB_FILE_SUFFIXES:
+            program = JOB_FILE_SUFFIXES[path.suffix]
+            match = next((ref for ref in refs_in(directory, root)
+                          if ref.program == program and ref.stem == path.stem), None)
+            if match is not None:
+                return match
         # An ORCA `.inp`/`.out` resolves by its name as it always has; a file
         # that carries another program's banner is that run's log (D2).
         if path.suffix in (".inp", ".out") and (

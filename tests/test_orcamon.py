@@ -9557,6 +9557,66 @@ def test_new_and_build_refuse_a_remote_root():
               f"{[(code, err) for code, out, err in results]}")
 
 
+def test_a_job_file_is_a_job():
+    print("\nan xtb or CREST job file is that program's run, log or no log")
+    import tempfile
+    from pathlib import Path
+    from orcamon.core.discovery import discover
+    from test_monitor import (
+        CREST_CONFORMERS_XYZ, CREST_DONE_LOG, WATER_XYZ, XTB_OPT_LOG,
+    )
+
+    xtb_job = "# orcamon xtb job: test\nxtb job.xyz --opt --gfnff --chrg 0 --uhf 0\n"
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp) / "jobs"
+        for name in ("a", "b", "c", "d", "e"):
+            (root / name).mkdir(parents=True)
+        (root / "a" / "job.xyz").write_text(WATER_XYZ)
+        (root / "a" / "job.xtb").write_text(xtb_job)
+        (root / "b" / "job.xyz").write_text(WATER_XYZ)
+        (root / "b" / "job.crest").write_text("crest job.xyz --gfnff --chrg 0 --uhf 0\n")
+        (root / "b" / "job.out").write_text(CREST_DONE_LOG)
+        (root / "b" / "crest_conformers.xyz").write_text(CREST_CONFORMERS_XYZ)
+        (root / "c" / "job.xyz").write_text(WATER_XYZ)
+        (root / "c" / "job.xtb").write_text(xtb_job)
+        (root / "c" / "job.out").write_text(XTB_OPT_LOG)
+        (root / "c" / "xtbopt.xyz").write_text(WATER_XYZ)
+        (root / "d" / "job.xtb").write_text(xtb_job)
+        (root / "e" / "job.xyz").write_text(WATER_XYZ)
+        (root / "e" / "job.xtb").write_text("crest job.xyz --gfnff\n")
+
+        refs = discover(root)
+        check("a job file commands a run whose coordinate file is there, and "
+              "its own log is the run's log",
+              [r.label for r in refs] == ["a", "b", "c"]
+              and [(r.program, r.log) for r in refs]
+              == [("xtb", None), ("crest", "job.out"), ("xtb", "job.out")],
+              f"{[(r.label, r.program, r.log) for r in refs]}")
+
+        args = ["--root", str(root), "--liveness", "mtime", "--no-cache"]
+        code, doc, err = _json([*args, "show", "a"])
+        check("show reads the job file's command before the run",
+              code == 0 and doc is not None and doc["job"]["status"] == "not run"
+              and doc["job"]["program"] == "xtb"
+              and doc["job"]["run_types"] == ["Opt"]
+              and doc["job"]["method"] == "GFN-FF"
+              and doc["job"]["charge"] == 0 and doc["job"]["mult"] == 1,
+              f"{code} {doc} {err}")
+
+        code, out, err = _orcamon([*args, "show", str(root / "a" / "job.xtb")])
+        check("a job file's path resolves to the run it commands",
+              code == 0 and out.splitlines()[:1] == ["a"],
+              f"{code} {out[:200]} {err[:200]}")
+
+        code, doc, err = _json([*args, "ls"])
+        by_label = {j["label"]: j for j in doc["jobs"]} if doc else {}
+        check("ls lists each job file's run once: b finished from its log, c xtb",
+              code == 0 and set(by_label) == {"a", "b", "c"}
+              and by_label["b"]["status"] == "finished"
+              and by_label["c"]["program"] == "xtb",
+              f"{code} {doc} {err}")
+
+
 if __name__ == "__main__":
     test_the_core_needs_only_the_standard_library()
     test_a_job_argument_names_one_job()
@@ -9699,6 +9759,7 @@ if __name__ == "__main__":
     test_an_xtb_optimisation_keeps_its_frames_as_it_grows()
     test_build_replaces_only_across_a_single_bond()
     test_new_and_build_refuse_a_remote_root()
+    test_a_job_file_is_a_job()
     print(f"\n{len(FAILURES)} failure(s)"
           + (": " + ", ".join(FAILURES) if FAILURES else ""))
     raise SystemExit(1 if FAILURES else 0)

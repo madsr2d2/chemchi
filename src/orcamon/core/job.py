@@ -3,10 +3,12 @@ input, how it stands and what about it needs attention. No Textual here --
 the TUI and the CLI hold the same objects."""
 from __future__ import annotations
 
+import shlex
 import threading
 import time
 from pathlib import Path
 
+from .commandjob import job_file, read_job_file
 from .crestlog import crest_input
 from .discovery import JobRef, program_files, relative_label
 from .geometry import FileGeometry, read_xyz, xyz_atom_count
@@ -80,9 +82,14 @@ class Job:
     @property
     def file(self) -> Path:
         """The file that stands for this job on a command line: its input for
-        ORCA, and the log (or, with none yet, its directory) for a run (D3)."""
+        ORCA, the job file that commands an xtb or CREST run with no log yet,
+        and the log (or, with none yet, its directory) for a run (D1, D3)."""
         if self.state.program == "orca":
             return self.inp_path
+        if self.out_path is None:
+            path = job_file(self.state.path, self.state.stem, self.state.program)
+            if path.is_file():
+                return path
         return self.out_path if self.out_path is not None else self.state.path
 
     def refresh(
@@ -99,10 +106,22 @@ class Job:
             # `xtbopt.log`, not in the log (D10).
             if self.state.program == "xtb" and self.state.log_name is not None:
                 self._attach_xtb_frames()
-            if self.state.program == "xtb":
-                self.input = xtb_input(self.state)
-            elif self.state.program == "crest":
-                self.input = crest_input(self.state)
+            # An xtb or CREST run with no command line in its log has never
+            # run: its identity is the job file that would start it (D1, D7).
+            if self.state.program in ("xtb", "crest"):
+                command_state = self.state
+                if self.state.command_line is None:
+                    tokens = read_job_file(
+                        job_file(self.state.path, self.state.stem, self.state.program),
+                        self.state.program)
+                    if tokens is not None:
+                        command_state = new_state(self.state.path, self.state.stem,
+                                                  self.state.program)
+                        command_state.command_line = shlex.join(tokens)
+                if self.state.program == "xtb":
+                    self.input = xtb_input(command_state)
+                else:
+                    self.input = crest_input(command_state)
             # A probe that cannot tell (None, not queued) leaves the pid `run`
             # recorded as the only evidence: a definite probe answer wins (D8).
             if liveness.alive is None and not liveness.queued:
