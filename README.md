@@ -217,9 +217,11 @@ a job restarted some other way, where liveness cannot see it, can read
   removes one atom in the group; `}`/`{` grow and shrink the group by a bond
   (`{` undoes the last `}` or `M`, then the outer layer), `M` makes it the
   whole molecule(s), and `g` moves the picks into it, or out, and clears
-  them; `e` sets the picked
+  them; `t` previews moving the group away from the picks by a distance you
+  type; `e` sets the picked
   distance, angle or dihedral to a value you type and previews it in the
-  pane; `+`/`-` nudge it by 0.05 Å, 1° or 5° (dihedral); `w` asks for the
+  pane; `+`/`-` nudge it by 0.05 Å, 1° or 5° (dihedral), or step a group-move
+  preview 0.25 Å at a time; `w` asks for the
   directory and then the keywords, pre-filled with the source job's, and
   writes the preview as a new job beside the old one (the keywords replace
   the source's `!` lines, its geometry line points at the new XYZ, nothing
@@ -472,9 +474,12 @@ memory, and an output that a run would overwrite. It also validates that the
 file a quoted `InHessName` reads exists, and, where ORCA must build a Hessian
 numerically, estimates the seed (`Calc_Hess`) and final (frequency) Hessians'
 displaced gradients separately, so an `OptTS Freq` job's two Hessians can be
-named before it runs. Exit 1 means an error: fix it before running. It does
-not check the QM region's electrons — they depend on the link atoms ORCA
-creates.
+named before it runs. Exit 1 means an error: fix it before running. On a
+multilayer input it also warns about the QM region: `qm_parity` when its
+electrons and multiplicity disagree, and `qm_boundary_cut` when a boundary cut
+is not a plain C-C bond. Both are warnings, not errors, because the link-atom
+count is orcamon's reading of the geometry's bonds; see `## Selecting groups of
+atoms`.
 
 `orcamon connectivity JOB` lists the bonds a run formed and broke, from the
 first geometry the output printed to the latest (or `--cycle`, `--step`); on
@@ -482,6 +487,18 @@ an IRC or NEB, `--point N` compares the TS (image 0) with point N. Run it
 after an optimization or a scan and before trusting the result: a bond nobody
 asked for is the costliest mistake a run can hide. Distances are given before
 and after, so a bond that only crossed the threshold is visible as one.
+
+Some geometries also carry bond orders: ORCA's Mayer block (printed for only
+some geometries, often just the first optimization cycle, and for a multilayer
+job only over the QM region) or an xtb run's Wiberg `wbo` file, for the run's
+own optimized geometry. `connectivity` reads them for the geometry it
+compared, when it has them, and names the pairs the distance rule reads
+otherwise: a `weak` pair is bonded by distance but has an order under 0.5, and
+a `partial` pair is not bonded by distance but has an order of at least 0.2 —
+often a forming or breaking bond in a transition state, so never treat the
+distance rule alone as proof that a bond exists there. A pair the block omits
+counts as 0.0 between the atoms it covers (ORCA prints only orders above 0.1),
+and `select` appends the order to every unclean cut row.
 
 When the person asks for a change ("rotate this bond 60 degrees", "set this
 distance to 2.1", "open this angle to 100"): run `orcamon view`. If it prints
@@ -544,6 +561,40 @@ is a single C-C bond outside a ring, at least 1.45 Å long, where link atoms
 work; `--clean-cuts` grows the group until every cut is clean. The `electrons`
 row is the neutral count plus one hydrogen cap per cut bond, with whether it
 is even or odd at charge 0; the charge is the person's to supply.
+
+**Moving a group.** `orcamon edit JOB --move-group SPEC --away-from SPEC --by D`
+moves the group as one rigid body along the direction from the centre
+(unweighted mean) of the `--away-from` atoms to the group's centre; `--by` is
+signed, and a negative distance moves the group toward the reference.
+`--until-clear X` moves it instead by the smallest amount that leaves no atom
+of the group closer than X Å to an atom outside it, and the command names the
+atoms the move passes closer than X to on the way (`passed` in `--json`): it
+is a placement, not a path, so a passer-by is reported, not avoided. For a
+guest centred in a cavity, give the far rim's atoms as `--away-from`, not one
+rim atom, whose centre would point through the wall. The move is refused when
+the group is bonded to the rest (a rigid move would stretch that bond), when a
+reference atom is inside the group, when the two centres are under 0.1 Å apart
+(no direction), and, like every edit, when it would make a new bond unless
+`--allow-new-bonds` says the contact was asked for. `-o`, `--draft`,
+`--replace`, `--cycle`/`--step`/`--point` and `--json` work as for any edit;
+`--move` does not apply. In the TUI the group is what moves and the picks are
+the reference: `t` asks for a distance and previews the move, `+`/`-` step
+that preview 0.25 Å at a time, `w` writes it as a draft job, and escape
+discards it.
+
+**Putting a group in the QM region.** `orcamon derive SRC --qm-atoms SPEC`
+sets a multilayer input's existing `QMAtoms { }` list, `--add-qm SPEC` adds to
+it and `--remove-qm SPEC` removes from it — in a QM/XTB job that is how a
+group goes back into the xtb layer. An input without a `QMAtoms { }` list is
+refused: making a job multilayer is more than an atom list, so do it by hand
+first. The `*` line's charge and multiplicity are the QM region's on a
+multilayer job, so whenever the list changes `derive` warns to check them
+again. `orcamon check` then reads the region itself: `qm_parity` warns when
+the QM atoms' nuclear charge plus one link hydrogen per cut bond, less the `*`
+charge, does not have the parity the multiplicity needs, and `qm_boundary_cut`
+warns for every boundary cut that is not a plain C-C bond, where a link atom
+fits least. Both are warnings, not errors: the link atoms are orcamon's
+reading of the geometry's bonds, not ORCA's count.
 
 `--save NAME` saves the result under a name for this job and `--name NAME`
 adds it to a later selection; `--list` shows this job's saved selections with
@@ -665,7 +716,7 @@ positional arguments:
     select              a group of atoms found by walking the bonds: a molecule, one
                         side of a bond, a ring, or everything near
     edit                write a changed copy of a geometry: rotate a bond, set a
-                        distance, an angle or a dihedral
+                        distance, an angle or a dihedral, or move a group
     derive              write a new job from one of a job's geometries, optionally with
                         new keywords
     check               what in a job's input would fail or mislead before it runs
@@ -1018,13 +1069,14 @@ options:
 ```
 usage: orcamon edit [-h] [--root DIR] [--liveness {auto,process,slurm,mtime}]
                     [--quiet-after S] [--no-cache]
-                    (--rotate-bond I J DEG | --set-dihedral A B C D DEG | --set-angle A B C DEG | --set-distance I J ANGSTROM)
+                    (--rotate-bond I J DEG | --set-dihedral A B C D DEG | --set-angle A B C DEG | --set-distance I J ANGSTROM | --move-group SPEC)
+                    [--away-from SPEC] [--by ANGSTROM] [--until-clear ANGSTROM]
                     (-o FILE | --draft DIR | --replace) [--no-focus] [--yes]
                     [--move ATOM] [--allow-new-bonds] [--cycle C] [--step S] [--point N]
                     [--json]
                     JOB
 
-write a changed copy of a geometry: rotate a bond, set a distance, an angle or a dihedral
+write a changed copy of a geometry: rotate a bond, set a distance, an angle or a dihedral, or move a group
 
 example: orcamon edit opt/ts --rotate-bond 12 15 60 -o rotated.xyz
 
@@ -1049,6 +1101,14 @@ options:
                         angle is DEG degrees
   --set-distance I J ANGSTROM
                         move one side along I-J until they are ANGSTROM apart
+  --move-group SPEC     move these atoms as one rigid body: ORCA's 0-based numbers and
+                        inclusive ranges, e.g. 12:30
+  --away-from SPEC      with --move-group: the atoms whose centre the group moves away
+                        from (a group, or one atom)
+  --by ANGSTROM         with --move-group: how far to move; negative moves toward
+  --until-clear ANGSTROM
+                        with --move-group: move until no atom of the group is closer
+                        than this to the rest
   -o FILE, --output FILE
                         the XYZ file to write; an existing file is refused
   --draft DIR           write a new job instead: DIR/<stem>.inp (the job's input, its
@@ -1073,8 +1133,9 @@ options:
 ```
 usage: orcamon derive [-h] [--root DIR] [--liveness {auto,process,slurm,mtime}]
                       [--quiet-after S] [--no-cache] (--draft DIR | --replace) [--yes]
-                      [--keywords LINE] [--inhess JOB] [--no-focus] [--cycle C]
-                      [--step S] [--point N] [--json]
+                      [--keywords LINE] [--inhess JOB]
+                      [--qm-atoms SPEC | --add-qm SPEC | --remove-qm SPEC] [--no-focus]
+                      [--cycle C] [--step S] [--point N] [--json]
                       JOB
 
 write a new job from one of a job's geometries, optionally with new keywords
@@ -1101,6 +1162,10 @@ options:
                         Freq"); omit to keep the source's
   --inhess JOB          read JOB's <stem>.hess as the initial Hessian (inhess Read);
                         replaces the input's Calc_Hess and inhess lines
+  --qm-atoms SPEC       set the input's QMAtoms to these atoms
+  --add-qm SPEC         add these atoms to QMAtoms
+  --remove-qm SPEC      remove these atoms from QMAtoms (in QM/XTB: put them in the xtb
+                        layer)
   --no-focus            do not show the new job in the person's TUI
   --cycle C             optimization cycle (within --step for a scan)
   --step S              scan step (its last cycle unless --cycle)
