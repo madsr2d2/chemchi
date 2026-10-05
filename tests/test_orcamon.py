@@ -8675,6 +8675,17 @@ def test_the_docs_name_the_polish():
           "settings.json, Shift+arrows or SIGHUP is missing")
 
 
+def test_the_docs_name_g():
+    print("\nthe README names the QM layer key, the derive line and the ANSI themes")
+    from pathlib import Path
+
+    readme = (Path(__file__).resolve().parents[1] / "README.md").read_text(encoding="utf-8")
+    terms = ["`G`", "as derive", "ANSI"]
+    check("the README names `G`, the view's `as derive` line and the ANSI themes",
+          all(term in readme for term in terms),
+          "missing: " + ", ".join(term for term in terms if term not in readme))
+
+
 if __name__ == "__main__":
     test_the_core_needs_only_the_standard_library()
     test_a_job_argument_names_one_job()
@@ -8802,6 +8813,7 @@ if __name__ == "__main__":
     test_the_docs_name_group_moves()
     test_the_docs_name_the_job_workflow()
     test_the_docs_name_the_polish()
+    test_the_docs_name_g()
     print(f"\n{len(FAILURES)} failure(s)"
           + (": " + ", ".join(FAILURES) if FAILURES else ""))
     raise SystemExit(1 if FAILURES else 0)
