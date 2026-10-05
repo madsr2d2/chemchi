@@ -4559,6 +4559,54 @@ def test_an_xtb_and_a_crest_report():
           run_row == "run      xtb · no log found", run_row)
 
 
+def test_scans_read_less():
+    print("\none process-table read per scan, and discovery remembers what it read (D11)")
+    import tempfile
+    from orcamon.core import discovery, liveness
+
+    calls = []
+
+    def stub():
+        calls.append(1)
+        return []
+
+    real = liveness._orca_entries
+    liveness._orca_entries = stub
+    try:
+        liveness.ProcessProbe().snapshot()
+        check("a process snapshot walks the process table once", len(calls) == 1,
+              f"{len(calls)}")
+        calls.clear()
+        liveness.SlurmProbe()._processes()
+        check("a SLURM probe's local fallback walks it once too", len(calls) == 1,
+              f"{len(calls)}")
+    finally:
+        liveness._orca_entries = real
+
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / "job.inp"
+        first = b"! B97-3c\n* xyz 0 1\n*\n"
+        path.write_bytes(first)
+        st = path.stat()
+        check("an ORCA input is recognized",
+              discovery.looks_like_orca_input(path) is True)
+        # Same length as the first write, so the cache key (which holds the
+        # size) is the one already remembered.
+        path.write_bytes(b"x" * (len(first) - 1) + b"\n")
+        os.utime(path, ns=(st.st_atime_ns, st.st_mtime_ns))
+        check("its answer is remembered for the same path, inode, size and mtime",
+              discovery.looks_like_orca_input(path) is True)
+        path.write_text("hello\n")
+        check("a changed file is read again",
+              discovery.looks_like_orca_input(path) is False)
+
+    names = ["crest.out", "xtbopt.log", "run.xtbopt.log", "slurm-12.out",
+             "job.property.txt", "notes.md"]
+    answers = [discovery._is_candidate_log(name, set()) for name in names]
+    check("the suffix tuple gives the candidate rule the same answers",
+          answers == [True, False, False, True, False, False], f"{answers}")
+
+
 if __name__ == "__main__":
     test_a_multilayer_energy_is_the_total()
     test_a_scan_is_keyed_by_step_and_cycle()
@@ -4656,6 +4704,7 @@ if __name__ == "__main__":
     test_selection_rings_and_cuts()
     test_a_macrocycle_bond_is_not_a_ring_cut()
     test_named_selections_are_kept_per_job()
+    test_scans_read_less()
     print(f"\n{len(FAILURES)} failure(s)"
           + (": " + ", ".join(FAILURES) if FAILURES else ""))
     raise SystemExit(1 if FAILURES else 0)

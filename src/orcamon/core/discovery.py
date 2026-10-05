@@ -38,6 +38,9 @@ CREST_FILES = {"crest_input_copy.xyz", "crestopt.log", "crest_best.xyz",
 # one of these, or ending with "." + one, is never probed (D2).
 PROGRAM_LOGS = {"xtbopt.log", "crestopt.log", "ensemble_energies.log",
                 "g98.out", "xtbscan.log", "xtbsiman.log"}
+# `str.endswith` takes the suffixes as one tuple, so the `"." + p` strings
+# are built once here, not per directory entry (D11).
+_PROGRAM_LOG_SUFFIXES = tuple("." + p for p in PROGRAM_LOGS)
 # CREST scratch subdirectories: fixed-name files of a run, not runs of their
 # own. discover does not enter them inside a CREST run's directory (D5).
 CREST_SCRATCH = ("MDFILES", "calculation.level.*", "TMPCONF*", "METADYN*",
@@ -58,6 +61,10 @@ _SCRIPT_CALL_RE = re.compile(r"(?:^|[\s;&|(/])(crest|xtb)\s+(\S+)")
 # log that only grows is not read again (D2).
 _LOG_PROBE_CACHE: dict[tuple[str, int, int], tuple[str | None, str | None]] = {}
 _LOG_PROBE_CACHE_LIMIT = 10000
+# What `looks_like_orca_input` has already decided, keyed (path, inode, size,
+# mtime_ns) so a rediscovery does not read every `.inp` again (D11).
+_INPUT_PROBE_CACHE: dict[tuple[str, int, int, int], bool] = {}
+_INPUT_PROBE_CACHE_LIMIT = 10000
 # xtb's `program call :` line echoes the command it was run with; the token
 # after `--namespace` names the files it writes (D4). Read as bytes: the
 # probe should not fail on a byte that is not UTF-8.
@@ -68,11 +75,24 @@ def looks_like_orca_input(path: Path) -> bool:
     """Whether `path` reads as an ORCA input. A file that cannot be read is
     kept: hiding a job is worse than listing one that is not."""
     try:
+        st = path.stat()
+    except OSError:
+        return True
+    key = (str(path), st.st_ino, st.st_size, st.st_mtime_ns)
+    cached = _INPUT_PROBE_CACHE.get(key)
+    if cached is not None:
+        return cached
+    try:
         with open(path, "rb") as f:
             head = f.read(ORCA_INPUT_PROBE_BYTES)
     except OSError:
-        return True
-    return bool(_ORCA_INPUT_LINE_RE.search(head))
+        result = True
+    else:
+        result = bool(_ORCA_INPUT_LINE_RE.search(head))
+    if len(_INPUT_PROBE_CACHE) > _INPUT_PROBE_CACHE_LIMIT:
+        _INPUT_PROBE_CACHE.clear()
+    _INPUT_PROBE_CACHE[key] = result
+    return result
 
 
 @dataclass(frozen=True)
@@ -167,7 +187,7 @@ def _is_candidate_log(name: str, orca_out: set[str]) -> bool:
     decide whether it is one (D2)."""
     if name.startswith(".") or name in orca_out or name.endswith(".property.txt"):
         return False
-    if name in PROGRAM_LOGS or any(name.endswith("." + p) for p in PROGRAM_LOGS):
+    if name in PROGRAM_LOGS or name.endswith(_PROGRAM_LOG_SUFFIXES):
         return False
     return name.endswith(LOG_SUFFIXES) or bool(_LOG_NAME_RE.match(name))
 

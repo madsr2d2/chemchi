@@ -6660,15 +6660,16 @@ def test_slurm_names_what_the_login_node_cannot_see():
             check("--liveness process ignores squeue", job.get("status") == "stopped" and job.get("sched_id") is None)
             # A machine with SLURM installed can still run ORCA by hand: the
             # local process table answers for what squeue does not mention.
-            real = liveness.running_orca_cwds
-            liveness.running_orca_cwds = lambda: {(t.root / "lonely").resolve(): _time.time() - 60}
+            real = liveness._orca_entries
+            liveness._orca_entries = lambda: [
+                ("orca", (t.root / "lonely").resolve(), _time.time() - 60, ["orca", "job.inp"])]
             try:
                 reset()
                 job, _ = status("lonely")
                 check("in slurm mode a local ORCA process still counts, quiet or not",
                       job.get("status") == "running" and job.get("liveness_source") == "process", f"{job}")
             finally:
-                liveness.running_orca_cwds = real
+                liveness._orca_entries = real
 
             reset()
             os.environ["FAKE_SQUEUE_EXIT"] = "1"
