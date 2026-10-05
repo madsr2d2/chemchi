@@ -21,7 +21,8 @@ fixture both need lives in `test_monitor.py` and `test_orcamon.py` imports it.
 
 - **The core and the CLI are standard library only** at module level
   (`test_the_core_needs_only_the_standard_library` imports them with the TUI's
-  dependencies refused). numpy, PIL and Textual belong to `tui/`.
+  dependencies refused). numpy, PIL and Textual belong to `tui/`; RDKit belongs
+  to `build/`.
 - **orcamon is a general ORCA tool.** No project's paths, job names or
   chemistry go into the package or the shipped skill
   (`test_the_skill_is_general`), and every imaginary frequency is shown.
