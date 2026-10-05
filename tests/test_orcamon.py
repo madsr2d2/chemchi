@@ -4670,6 +4670,7 @@ def test_g_moves_atoms_between_the_layers():
 
     from test_monitor import SELECT_ATOMS
 
+    from orcamon.tui import geometry_render, geometry_text
     from orcamon.tui.app import MonitorApp, ValuePrompt
 
     atoms_text = "".join(f"{el} {x} {y} {z}\n" for el, x, y, z in SELECT_ATOMS)
@@ -4738,6 +4739,22 @@ def test_g_moves_atoms_between_the_layers():
             pane.set_selection(())
             pane.set_group(frozenset({7, 8, 9}))
             await press("G")
+            # SP3: with the group and the picks cleared, the picture itself
+            # must show the pending layer change -- not only the title.
+            width, height = pane.content_size.width, pane.content_size.height
+            atoms = pane._atoms_for(pane._job, pane._point)
+            pane.set_group(frozenset())
+            pane.set_selection(())
+            drawn = pane.render()
+            changed = geometry_text.render(atoms, width, height, pane.view(),
+                                           {0, 1, 2, 3, 7, 8, 9},
+                                           pane._bonds_for(atoms))
+            unchanged = geometry_text.render(atoms, width, height, pane.view(),
+                                             {0, 1, 2, 3},
+                                             pane._bonds_for(atoms))
+            check("G's pending layer change reaches the text renderer",
+                  drawn == changed and drawn != unchanged,
+                  f"{drawn == changed} {drawn != unchanged} {pane.layer_change}")
             await press("w")
             await pilot.pause(0.2)
             prompt = app.screen
@@ -4783,6 +4800,51 @@ def test_g_moves_atoms_between_the_layers():
                   sorted(os.listdir(root / "qmx")) == ["job.inp"],
                   f"{sorted(os.listdir(root / 'qmx'))}")
 
+    async def drive_pixels(root):
+        # The same job through the pixel renderer (SP3): the module's render
+        # call is the only place the pane hands the QM split to kitty.
+        app = MonitorApp(root, liveness="mtime", graphics="kitty", notify_mode="off")
+        recorded = []
+        real_render = geometry_render.render
+
+        def recording(*args, **kwargs):
+            recorded.append(kwargs.get("qm_atom_indices"))
+            return real_render(*args, **kwargs)
+
+        geometry_render.render = recording
+        try:
+            async with app.run_test(size=(180, 50)) as pilot:
+                pane = app.query_one("#geometry")
+                deadline = _time.monotonic() + 5
+                while not (app.jobs and all(j.parsed for j in app.jobs)) and _time.monotonic() < deadline:
+                    await pilot.pause(0.05)
+                qmx_job = next(j for j in app.jobs if j.label == "qmx")
+                app._select_label(qmx_job.label)
+                deadline = _time.monotonic() + 3
+                while pane._job is not qmx_job and _time.monotonic() < deadline:
+                    await pilot.pause(0.05)
+
+                pane.set_group(frozenset({7, 8, 9}))
+                pane.focus()
+                await pilot.press("G")
+                await pilot.pause(0.2)
+                # One more redraw after the pending change, then wait for the
+                # render workers to go quiet, so no stale frame can land once
+                # the check reads the last one.
+                pane._input.request()
+                frontier = len(recorded)
+                deadline = _time.monotonic() + 2
+                while _time.monotonic() < deadline:
+                    await pilot.pause(0.1)
+                    if len(recorded) > frontier:
+                        frontier = len(recorded)
+                        deadline = _time.monotonic() + 0.5
+                check("G's pending layer change reaches the kitty renderer",
+                      recorded and recorded[-1] == {0, 1, 2, 3, 7, 8, 9},
+                      f"{recorded[-1] if recorded else None}")
+        finally:
+            geometry_render.render = real_render
+
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         qmx = root / "qmx"
@@ -4792,6 +4854,7 @@ def test_g_moves_atoms_between_the_layers():
             "  Mult_Total 1\nend\n* xyz 0 1\n" + atoms_text + "*\n")
         _water_job(root, "water")
         asyncio.run(drive(root))
+        asyncio.run(drive_pixels(root))
 
 
 def test_a_pop_up_is_never_under_the_picture():
