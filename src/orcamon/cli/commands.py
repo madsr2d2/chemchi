@@ -2029,6 +2029,8 @@ def cmd_view(args) -> int:
             f"{selection.orca_ranges(after)}, in the TUI, not written")
     if doc.get("as_edit"):
         out(f"{'as edit':<11}{doc['as_edit']}")
+    if doc.get("as_build"):
+        out(f"{'as build':<11}{doc['as_build']}")
     if doc.get("as_derive"):
         out(f"{'as derive':<11}{doc['as_derive']}")
     if doc.get("as_select"):
