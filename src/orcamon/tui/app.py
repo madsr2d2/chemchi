@@ -438,19 +438,18 @@ GEOMETRY_BINDINGS = [
     ("p", "next_axis", "Principal"),
     ("o", "toggle_rock", "Rock"),
     ("0", "reset_view", "Reset"),
-    ("[", "zoom_out", "Zoom -"),
-    ("]", "zoom_in", "Zoom +"),
-    ("ctrl+left", "pan_left", "Pan -"),
-    ("ctrl+right", "pan_right", "Pan +"),
-    ("ctrl+up", "pan_up", "Pan up"),
-    ("ctrl+down", "pan_down", "Pan down"),
+    ("plus", "more", "Zoom + / step +"),
+    ("equals_sign", "more", "Zoom +"),
+    ("minus", "less", "Zoom - / step -"),
+    ("shift+left", "pan_left", "Pan -"),
+    ("shift+right", "pan_right", "Pan +"),
+    ("shift+up", "pan_up", "Pan up"),
+    ("shift+down", "pan_down", "Pan down"),
     ("e", "edit_value", "Set value"),
-    ("plus", "nudge_up", "Nudge +"),
-    ("minus", "nudge_down", "Nudge -"),
     ("escape", "back_out", "Discard / clear"),
     ("w", "write_draft", "Write draft"),
-    ("right_curly_bracket", "grow_group", "Group +"),
-    ("left_curly_bracket", "shrink_group", "Group -"),
+    ("right_square_bracket", "grow_group", "Group +"),
+    ("left_square_bracket", "shrink_group", "Group -"),
     ("M", "group_molecule", "Group molecule"),
     ("g", "group_picks", "Group picks"),
     ("t", "move_group", "Move group"),
@@ -636,8 +635,8 @@ class RotatableGeometryImage(Widget):
         # geometry -- and cleared when the pane changes job.
         self.selection: tuple = ()
         # The person's group (D1, D5): a second, unordered selection of any
-        # size, separate from the picks. `_group_undo` holds the groups `}`
-        # and `M` replaced, so `{` undoes them exactly.
+        # size, separate from the picks. `_group_undo` holds the groups `]`
+        # and `M` replaced, so `[` undoes them exactly.
         self.group: frozenset = frozenset()
         self._group_undo: list[frozenset] = []
         # The previewed edit the pane draws instead of the job's geometry, or
@@ -1004,8 +1003,8 @@ class RotatableGeometryImage(Widget):
 
     def set_group(self, atoms, keep_undo: bool = False) -> None:
         """Show `atoms` as the group (D1): tinted in both renderers, never
-        ringed. Every change empties the undo stack except those `{`/`}`/`M`
-        make, which keep it so `{` undoes them exactly (D5). A group-move
+        ringed. Every change empties the undo stack except those `[`/`]`/`M`
+        make, which keep it so `[` undoes them exactly (D5). A group-move
         preview was made for other atoms, so it goes (D4)."""
         self.group = frozenset(atoms)
         if (self.draft is not None and self.draft.group is not None
@@ -1022,7 +1021,7 @@ class RotatableGeometryImage(Widget):
         return len(atoms), selection.adjacency(len(atoms), self._bonds_for(atoms))
 
     def action_grow_group(self) -> None:
-        """`}`: add one bond shell to the group, starting from the picks when
+        """`]`: add one bond shell to the group, starting from the picks when
         it is empty (D5, D6)."""
         base = self.group or frozenset(self.selection)
         if not base:
@@ -1046,7 +1045,7 @@ class RotatableGeometryImage(Widget):
         self.set_group(selection.molecule(adj, base), keep_undo=True)
 
     def action_shrink_group(self) -> None:
-        """`{`: undo the last `}`/`M`; with nothing to undo, take the group's
+        """`[`: undo the last `]`/`M`; with nothing to undo, take the group's
         outer layer off (D5)."""
         if self._group_undo:
             self.set_group(self._group_undo.pop(), keep_undo=True)
@@ -1173,6 +1172,27 @@ class RotatableGeometryImage(Widget):
     def action_nudge_down(self) -> None:
         """`-`: close the previewed value by one step (D7)."""
         self._nudge(-1.0)
+
+    def _steps_a_preview(self) -> bool:
+        """Whether `+`/`-`/`=` have a live preview to step, or 2–4 picks to
+        start one on, rather than a camera zoom to change (D2)."""
+        return self.draft is not None or len(self.selection) in (2, 3, 4)
+
+    def action_more(self) -> None:
+        """`+`/`=`: step the preview, or one the picks make; zoom in when
+        there is neither (D2)."""
+        if self._steps_a_preview():
+            self._nudge(1.0)
+        else:
+            self.action_zoom_in()
+
+    def action_less(self) -> None:
+        """`-`: step the preview, or one the picks make; zoom out when there
+        is neither (D2)."""
+        if self._steps_a_preview():
+            self._nudge(-1.0)
+        else:
+            self.action_zoom_out()
 
     def _nudge(self, sign: float) -> None:
         if self.draft is not None and self.draft.group is not None:
@@ -1996,13 +2016,13 @@ KEY_PANEL = {
     "jobs": (
         ("j k", ("cursor_down", "cursor_up"), "move"),
         ("h l", ("close_or_leave", "open_or_enter"), "close / open"),
-        ("⏎ ␣", ("toggle_folder",), "fold"),
+        ("⏎/␣", ("toggle_folder",), "fold"),
         ("E W", ("open_all", "close_all"), "open / close all"),
     ),
     "geometry": (
         ("←→↑↓", ("rotate_left", "rotate_right", "rotate_up", "rotate_down"), "rotate / tilt"),
-        ("[ ]", ("zoom_out", "zoom_in"), "zoom"),
-        ("^←→↑↓", ("pan_left", "pan_right", "pan_up", "pan_down"), "pan"),
+        ("+ = -", ("more", "less"), "zoom; a preview: step"),
+        ("⇧←→↑↓", ("pan_left", "pan_right", "pan_up", "pan_down"), "pan"),
         ("0", ("reset_view",), "reset view"),
         ("p", ("next_axis",), "principal axes"),
         ("o", ("toggle_rock",), "rock"),
@@ -2013,11 +2033,10 @@ KEY_PANEL = {
         ("x", ("toggle_see_through",), "see-through"),
         ("i I", ("cycle_modes", "cycle_real_modes"), "modes / real modes"),
         ("s", ("select_atoms",), "pick atoms"),
-        ("{ }", ("shrink_group", "grow_group"), "group − / +"),
+        ("[ ]", ("shrink_group", "grow_group"), "group − / +"),
         ("M g", ("group_molecule", "group_picks"), "group molecule / picks"),
         ("t", ("move_group",), "move group"),
         ("e", ("edit_value",), "set value"),
-        ("+ -", ("nudge_up", "nudge_down"), "nudge value"),
         ("w", ("write_draft",), "write draft"),
         ("esc", ("back_out",), "back out"),
     ),
@@ -2030,9 +2049,10 @@ KEY_PANEL = {
         ("?", ("show_keys",), "keys"),
         ("r", ("refresh_now",), "refresh"),
         ("m", ("toggle_maximize",), "maximize"),
-        ("⌥← →", ("shrink_side", "grow_side"), "side width"),
+        ("< >", ("shrink_side", "grow_side"), "side width"),
         ("S", ("toggle_summary",), "summary"),
         ("C", ("toggle_chart",), "chart"),
+        ("tab ⇧tab", ("focus_next", "focus_previous"), "next / prev pane"),
         ("b", ("agent_back",), "back"),
         ("q", ("quit",), "quit"),
     ),
@@ -2165,8 +2185,10 @@ class MonitorApp(App):
         ("m", "toggle_maximize", "Maximize geometry"),
         ("S", "toggle_summary", "Summary"),
         ("C", "toggle_chart", "Chart"),
-        ("alt+left", "shrink_side", "Narrow side"),
-        ("alt+right", "grow_side", "Widen side"),
+        ("less_than_sign", "shrink_side", "Narrow side"),
+        ("greater_than_sign", "grow_side", "Widen side"),
+        ("tab", "focus_next", "Next pane"),
+        ("shift+tab", "focus_previous", "Previous pane"),
         ("b", "agent_back", "Back"),
         ("question_mark", "show_keys", "Keys"),
     ]
