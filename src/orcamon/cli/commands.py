@@ -21,7 +21,7 @@ from collections import deque
 from pathlib import Path
 
 from .. import __version__  # noqa: F401 -- `orcamon --version` reads it here
-from ..core import cache, draft, edit, inputcheck, inventory, named, paths, remote, runner, selection, steer
+from ..core import bondorders, cache, draft, edit, inputcheck, inventory, named, paths, remote, runner, selection, steer
 from ..core.discovery import JobRef, discover
 from ..core.geometry import View, _check_in_range, bonds, measure, measurement_text, parse_atom_list
 from ..core.job import Job
@@ -816,11 +816,14 @@ def _apply_steps(args, job: Job, atoms: list, adj: list[list[int]], key: str) ->
     return sel
 
 
-def _cuts_doc(atoms: list, found: list) -> list[dict]:
+def _cuts_doc(atoms: list, found: list, bo=None) -> list[dict]:
     """The JSON cut blocks: both atoms and elements, the distance to three
-    decimals, and D8's reasons why the cut is not clean."""
-    return [
-        {
+    decimals, D8's reasons why the cut is not clean, and the pair's bond
+    order -- `None` when `bo` has none for it (D10, D11)."""
+    rows = []
+    for c in found:
+        value = bondorders.order(bo, c.inside, c.outside)
+        rows.append({
             "inside": c.inside,
             "outside": c.outside,
             "inside_element": atoms[c.inside][0],
@@ -828,9 +831,9 @@ def _cuts_doc(atoms: list, found: list) -> list[dict]:
             "distance": round(c.distance, 3),
             "clean": c.clean,
             "reasons": list(c.reasons),
-        }
-        for c in found
-    ]
+            "bond_order": None if value is None else round(value, 4),
+        })
+    return rows
 
 
 def _select_list(args, job: Job, key: str) -> int:
@@ -907,6 +910,7 @@ def cmd_select(args, job: Job) -> int:
 
     ring = selection.ring_bonds(adj)
     found = selection.cuts(atoms, adj, sel, ring)
+    bo = bondorders.for_point(job, point)
     caps = len(found)
     electrons = selection.electrons(atoms, sel, caps)
     replaced = False
@@ -925,7 +929,7 @@ def cmd_select(args, job: Job) -> int:
             "formula": selection.formula(atoms, sel),
             "orca": selection.orca_ranges(sel),
             "pieces": selection.pieces(adj, sel),
-            "cuts": _cuts_doc(atoms, found),
+            "cuts": _cuts_doc(atoms, found, bo),
             "electrons": electrons,
             "caps": caps,
             "saved": args.save,
@@ -954,8 +958,13 @@ def cmd_select(args, job: Job) -> int:
             if c.clean:
                 continue
             reasons = ", ".join(selection.REASON_TEXT[r] for r in c.reasons)
-            out(f"{'':<11}{c.inside} {atoms[c.inside][0]}-{c.outside} "
-                f"{atoms[c.outside][0]} {c.distance:.2f} Å: {reasons}")
+            row = (f"{'':<11}{c.inside} {atoms[c.inside][0]}-{c.outside} "
+                   f"{atoms[c.outside][0]} {c.distance:.2f} Å: {reasons}")
+            value = bondorders.order(bo, c.inside, c.outside)
+            if value is not None:
+                row += (f", bond order {value:.2f}" if value >= 0.1
+                        else ", bond order under 0.1")
+            out(row)
     if electrons is None:
         out(f"{'electrons':<11}unknown: an element is not in the periodic table")
     else:
@@ -1481,13 +1490,40 @@ def cmd_connectivity(args, job: Job) -> int:
             f"{first_error} has {len(before_atoms)} atoms and {last_name} has {len(after_atoms)}: "
             "ORCA printed different parts of the system, so they cannot be compared")
     formed, broken, n = edit.bond_changes(before_atoms, after_atoms)
+    # The bond orders belong to a geometry, not to the comparison: the point
+    # asked for when it has a block, else -- only without --point -- the first
+    # printed geometry, which is where ORCA often prints its one Mayer block.
+    bo_point = last_point
+    bo = bondorders.for_point(job, last_point)
+    if bo is None and args.point is None:
+        start = next((p for p in job.state.points if p.atoms is job.state.start_atoms), None)
+        if start is not None:
+            bo = bondorders.for_point(job, start)
+            if bo is not None:
+                bo_point = start
+    where = None
+    found = []
+    if bo is not None:
+        where = describe_point(bo_point) or "latest"
+        found = bondorders.disagreements(bo_point.atoms, bonds(bo_point.atoms), bo)
     if args.json:
         def changes(items):
             return [{"atoms": [a, b], "elements": [before_atoms[a][0], before_atoms[b][0]],
                      "before": round(d0, 3), "after": round(d1, 3)}
                     for a, b, d0, d1 in items]
+
+        def orders(items):
+            return [{"atoms": [i, j], "elements": [bo_point.atoms[i][0], bo_point.atoms[j][0]],
+                     "distance": round(d, 3), "order": round(o, 4)}
+                    for i, j, d, o, kind in items]
+
         _emit_json({"job": job.label, "from": first_name, "to": last_name, "bonds": n,
-                    "formed": changes(formed), "broken": changes(broken)})
+                    "formed": changes(formed), "broken": changes(broken),
+                    "bond_orders": None if bo is None else {
+                        "source": bo.source, "point": where,
+                        "weak": orders([row for row in found if row[4] == "weak"]),
+                        "partial": orders([row for row in found if row[4] == "partial"]),
+                    }})
         return _job_exit(job)
     lines = []
     if formed or broken:
@@ -1500,6 +1536,19 @@ def cmd_connectivity(args, job: Job) -> int:
         for a, b, d0, d1 in items:
             lines.append(f"{label}  {a} {before_atoms[a][0]}-{b} {before_atoms[b][0]}  "
                          f"{d0:.2f} -> {d1:.2f} Å")
+    if bo is not None:
+        if not found:
+            lines.append(f"bond orders ({bo.source}, {where}): the distance rule agrees")
+        else:
+            count = len(found)
+            lines.append(f"bond orders ({bo.source}, {where}): {count} "
+                         f"pair{'s' if count != 1 else ''} the distance rule reads otherwise")
+            for i, j, d, o, kind in found:
+                side = ("bonded by distance, bond order " if kind == "weak"
+                        else "not bonded by distance, bond order ")
+                value = f"{o:.2f}" if o >= 0.1 else "under 0.1"
+                lines.append(f"{kind:<9}{i} {bo_point.atoms[i][0]}-{j} "
+                             f"{bo_point.atoms[j][0]} {d:.2f} Å: {side}{value}")
     lines.append("bonds: under 1.2 × the sum of the two covalent radii (Cordero 2008), "
                  "1.0 Å between hydrogens")
     sys.stdout.write("\n".join(lines) + "\n")

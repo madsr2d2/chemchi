@@ -5401,11 +5401,11 @@ def test_select_builds_a_group_step_by_step():
               f"{code} {out!r} {err!r}")
 
         code, doc, err = _json([*argv, "select", "sel", "--atoms", "0", "--ring", "0"])
-        check("--json: the ring's atoms, formula, one clean cut, its electrons and the cap",
+        check("--json: the ring's atoms, formula, one clean cut, its electrons, the cap and no bond order",
               code == 0 and doc is not None and doc["atoms"] == [0, 1, 2] and doc["formula"] == "C3"
               and doc["cuts"] == [{"inside": 0, "outside": 3, "inside_element": "C",
                                    "outside_element": "C", "distance": 1.5, "clean": True,
-                                   "reasons": []}]
+                                   "reasons": [], "bond_order": None}]
               and doc["electrons"] == 19 and doc["caps"] == 1 and doc["orca"] == "{0:2}",
               f"{code} {doc} {err!r}")
 
@@ -5480,6 +5480,102 @@ def test_select_builds_a_group_step_by_step():
         code, out, err = _orcamon([*argv, "select", "sel", "--input"])
         check("--input on an input with no QMAtoms is refused",
               code == 2 and "the input has no QMAtoms" in err, f"{code} {out!r} {err!r}")
+
+
+def test_bond_orders_reach_connectivity_and_select():
+    print("\nconnectivity and select name the bond-order disagreements (D10, D11)")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        d = root / "bo"
+        d.mkdir()
+        (d / "job.inp").write_text(_OPT_FREQ)
+        (d / "job.out").write_text(
+            _opt(2, [-80.00, -80.10])
+            + "  Mayer bond orders larger than 0.100000\n"
+            + "B(  0-O ,  1-H ) :   0.9963 B(  1-H ,  2-H ) :   0.3000 \n\n"
+            + _CONVERGED + "\n" + _DONE + "\n")
+        plain = root / "plain"
+        plain.mkdir()
+        (plain / "job.inp").write_text(_OPT_FREQ)
+        (plain / "job.out").write_text(
+            _opt(2, [-80.00, -80.10]) + _CONVERGED + "\n" + _DONE + "\n")
+        _runs_tree(root)
+        # The discovered run's stem is its log's name, `slurm-7`; AG8's
+        # `for_point` reads a run's wbo as `<stem>.wbo` unless the stem is the
+        # program's own, so `slurm-7.wbo` is the file `select` looks for.
+        (root / "xtb_slurm" / "slurm-7.wbo").write_text(
+            "           2           1  0.96244885145753034\n           3           1  0.95\n")
+        argv = ["--root", str(root), "--liveness", "mtime", "--no-cache"]
+
+        rule = ("bonds: under 1.2 × the sum of the two covalent radii (Cordero 2008), "
+                "1.0 Å between hydrogens")
+        code, text, err = _orcamon([*argv, "connectivity", "bo"])
+        lines = text.splitlines()
+        at = next((k for k, line in enumerate(lines) if line == rule), None)
+        check("the bond orders sit directly before the bond-rule line, weak and partial named",
+              code == 0 and at is not None and at >= 3 and lines[at - 3:at] == [
+                  "bond orders (Mayer, cycle 2): 2 pairs the distance rule reads otherwise",
+                  "weak     0 O-2 H 0.96 Å: bonded by distance, bond order under 0.1",
+                  "partial  1 H-2 H 1.52 Å: not bonded by distance, bond order 0.30"],
+              f"{code} {text!r} {err!r}")
+
+        code, doc, err = _json([*argv, "connectivity", "bo"])
+        orders = doc.get("bond_orders") if doc else None
+        check("--json carries the Mayer source, the point and both pairs",
+              code == 0 and orders is not None and orders["source"] == "Mayer"
+              and orders["point"] == "cycle 2" and len(orders["weak"]) == 1
+              and orders["weak"][0]["atoms"] == [0, 2] and orders["weak"][0]["order"] == 0.0
+              and len(orders["partial"]) == 1 and orders["partial"][0]["atoms"] == [1, 2]
+              and orders["partial"][0]["order"] == 0.3,
+              f"{code} {doc} {err!r}")
+
+        code, text, err = _orcamon([*argv, "connectivity", "plain"])
+        check("a run with no bond-order block prints no bond orders line",
+              code == 0 and "bond orders" not in text, f"{code} {text!r} {err!r}")
+        code, doc, err = _json([*argv, "connectivity", "plain"])
+        check("and its JSON says bond_orders is null",
+              code == 0 and doc is not None and doc["bond_orders"] is None,
+              f"{code} {doc} {err!r}")
+
+        first = root / "bo_first"
+        first.mkdir()
+        (first / "job.inp").write_text(_OPT_FREQ)
+        (first / "job.out").write_text(
+            _opt(1, [-80.00])
+            + "  Mayer bond orders larger than 0.100000\n"
+            + "B(  0-O ,  1-H ) :   0.9963 B(  1-H ,  2-H ) :   0.3000 \n\n"
+            + "\n".join([_CYCLE.format(n=2), _coords(0.2),
+                        "FINAL SINGLE POINT ENERGY     -80.100000000",
+                        _TABLE.format(g=5e-3, c="YES")]) + "\n"
+            + _CONVERGED + "\n" + _DONE + "\n")
+        code, doc, err = _json([*argv, "connectivity", "bo_first"])
+        orders = doc.get("bond_orders") if doc else None
+        check("a block printed after an earlier cycle is used, and that point is named",
+              code == 0 and orders is not None and orders["point"] == "cycle 1"
+              and orders["weak"] == [{"atoms": [0, 2], "elements": ["O", "H"],
+                                      "distance": 0.96, "order": 0.0}]
+              and orders["partial"] == [{"atoms": [1, 2], "elements": ["H", "H"],
+                                         "distance": 1.518, "order": 0.3}],
+              f"{code} {doc} {err!r}")
+
+        code, doc, err = _json([*argv, "select", "xtb_slurm", "--atoms", "0"])
+        cuts = doc.get("cuts") if doc else None
+        check("each select cut carries its Wiberg bond order",
+              code == 0 and cuts is not None
+              and [(c["inside"], c["outside"], c["bond_order"]) for c in cuts]
+                  == [(0, 1, 0.9624), (0, 2, 0.95)],
+              f"{code} {doc} {err!r}")
+
+        code, text, err = _orcamon([*argv, "select", "xtb_slurm", "--atoms", "0"])
+        rows = [line for line in text.splitlines() if line.startswith("           0 ")]
+        check("the select text rows end with the bond order",
+              code == 0 and rows == [
+                  "           0 O-1 H 0.96 Å: hydrogen, bond order 0.96",
+                  "           0 O-2 H 0.96 Å: hydrogen, bond order 0.95"],
+              f"{code} {text!r} {err!r}")
 
 
 def test_select_saves_and_lists_named_groups():
@@ -7721,6 +7817,7 @@ if __name__ == "__main__":
     test_check_reads_the_qm_boundary()
     test_connectivity_names_bonds_made_and_broken()
     test_select_builds_a_group_step_by_step()
+    test_bond_orders_reach_connectivity_and_select()
     test_select_saves_and_lists_named_groups()
     test_focus_and_view_carry_a_group()
     test_the_runner_finds_orca_and_stops_what_it_started()
