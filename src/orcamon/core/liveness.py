@@ -89,11 +89,6 @@ def stems_from(entries: list[tuple[str, Path, float, list[str]]]) -> dict[Path, 
     return {cwd: frozenset(stems) for cwd, stems in by_cwd.items()}
 
 
-def running_orca_stems() -> dict[Path, frozenset[str]]:
-    """This machine's ORCA job stems, from its process table."""
-    return stems_from(_orca_entries())
-
-
 def programs_from(entries: list[tuple[str, Path, float, list[str]]]) -> dict[Path, frozenset[str]]:
     """Working directory -> the programs (`orca`, `xtb`, `crest`) with a
     process there, from `(name, cwd, started, args)` entries."""
