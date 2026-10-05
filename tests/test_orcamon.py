@@ -1541,10 +1541,13 @@ def test_the_tui_runs_headless():
             await pilot.press("m")
             geometry = app.query_one("#geometry")
             geometry.focus()
+            check("the atom labels are off when the pane opens",
+                  geometry.show_labels is False, f"{geometry.show_labels}")
             await pilot.press("l")
             await pilot.pause(0.2)
-            check("l on the geometry pane turns the atom labels off", geometry.show_labels is False)
+            check("l on the geometry pane turns the atom labels on", geometry.show_labels is True)
             await pilot.press("l")
+            await pilot.pause(0.2)
             await pilot.press("v")
             await pilot.pause(0.2)
             check("v cycles the text pane to wireframe, and the title says so",
@@ -2295,6 +2298,12 @@ def test_each_job_opens_in_its_defaults():
                   and "see-through" in pane.border_title,
                   f"{pane.representation} {pane.fog} {pane.see_through} {pane.border_title!r}")
 
+            check("the multilayer job opens with atom labels off", pane.show_labels is False,
+                  f"{pane.show_labels}")
+            await press("l")
+            check("l turns the atom labels on until the next job", pane.show_labels is True,
+                  f"{pane.show_labels}")
+
             await press("x")
             await press("v")
             check("x and v change it until the next job: see-through off, wireframe",
@@ -2307,10 +2316,16 @@ def test_each_job_opens_in_its_defaults():
                   and pane.see_through is False,
                   f"{pane.representation} {pane.fog} {pane.see_through} {pane.border_title!r}")
 
+            check("the single-level job opens with atom labels off again", pane.show_labels is False,
+                  f"{pane.show_labels}")
+
             await show(qmx_job)
             check("and going back to the multilayer job restores its defaults",
                   pane.see_through is True and pane.representation == "cpk",
                   f"{pane.see_through} {pane.representation} {pane.border_title!r}")
+
+            check("and the defaults include atom labels off again", pane.show_labels is False,
+                  f"{pane.show_labels}")
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
