@@ -7,7 +7,7 @@ Plan: `docs/plans/PLAN_ORCAMON_UI_POLISH.md`. Branch `master` from `master` (`b4
 | UP1 keys without Ctrl or Alt | DONE | ef21621 | 1 | monitor 481 pass / orcamon 642 pass, 0 failure(s); deviation accepted (see below) |
 | UP2 regrouped ? panel, README keys | DONE | 3ca595b | 1 | monitor 481 pass / orcamon 642 pass, 0 failure(s); panel 89×21 ≤ 100×26 |
 | UP3 theme picker | DONE | 99f5846 | 1 | monitor 481 pass / orcamon 650 pass, 0 failure(s); settings.json at $XDG_CONFIG_HOME/orcamon |
-| UP4 theme colours for statuses and chart | TODO | | | |
+| UP4 theme colours for statuses and chart | DONE | fd2d201 | 1 | monitor 481 pass / orcamon 654 pass, 0 failure(s); deviation accepted (SELECTION_COLOR test) |
 | UP5 renderers on any background, group hue | TODO | | | |
 | UP6 cache saved early, at exit, on hang-up | TODO | | | |
 | UP7 cheaper scans | TODO | | | |
@@ -23,18 +23,21 @@ Statuses: TODO | DONE | BLOCKED
 | after UP1 | 0 failure(s) (481 pass) | 0 failure(s) (642 pass) |
 | after UP2 | 0 failure(s) (481 pass) | 0 failure(s) (642 pass) |
 | after UP3 | 0 failure(s) (481 pass) | 0 failure(s) (650 pass) |
+| after UP4 | 0 failure(s) (481 pass) | 0 failure(s) (654 pass) |
 
 ## Gates
 
 ## Deviations (plan said → evidence → what was done)
 
 - UP1: plan said `action_more`/`action_less` nudge only when `self.draft is not None`, else zoom → the literal gate makes four existing tests fail (`test_the_tui_previews_an_edit`, `test_a_nudge_computes_the_bonds_once`, `test_the_tui_writes_a_draft_job`, `test_escape_backs_out_one_step`), reviewer reproduced in a throwaway worktree → implemented `self.draft is not None or len(self.selection) in (2, 3, 4)`; every acceptance bullet and all existing assertions hold (reviewer accepted). Trade-off logged to Backlog.
+- UP4: plan said remove `SELECTION_COLOR` but its removal breaks `test_the_chart_marks_the_point_it_selected` (imported the constant) → reviewer confirmed it was unavoidable and no assertion weakened → edited that test to pin `Color.parse(app.theme_variables["error"]).rgb`, the value the code draws.
 
 ## Log
 
 - 2026-10-05T08:36Z — UP1 DONE (ef21621), round 1 PASS. Reviewer accepted the picks-aware `action_more`/`action_less` deviation; both suites 0 failure(s).
 - 2026-10-05T08:45Z — UP2 DONE (3ca595b), round 1 PASS. Panel regrouped to jobs/chart/app/geometry · view/geometry · picks (89×21), README keys rewritten, grep acceptance clean; both suites 0 failure(s).
 - 2026-10-05T08:54Z — UP3 DONE (99f5846), round 1 PASS. Theme picker (`T`), `tui/settings.py`, saved theme applied at start, `XDG_CONFIG_HOME` scratch dir in tests, CLAUDE.md sentence; both suites 0 failure(s).
+- 2026-10-05T09:01Z — UP4 DONE (fd2d201), round 1 PASS. Theme palette applied to statuses, folders, summary and the chart dot; re-theme on `theme_changed_signal`; reviewer accepted the one named-test edit forced by removing `SELECTION_COLOR`; both suites 0 failure(s).
 
 ## Backlog
 
@@ -44,3 +47,4 @@ Statuses: TODO | DONE | BLOCKED
 - UP2: the `KeysPanel` docstring and other comments still say `(D6)`; outside UP2's scope.
 - UP3: `settings.save()` has `except BaseException: os.unlink(tmp)`, which could itself raise on an error path; cosmetic.
 - UP3: the commit's `Co-Authored-By` line names DeepSeek rather than the session's attribution line; cosmetic.
+- UP4: no test shows the chart dot changing colour after a theme switch; `_retheme` clearing the chart `_signature` is unverified by a test.
