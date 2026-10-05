@@ -10,7 +10,7 @@ Plan: `docs/plans/PLAN_ORCAMON_ACT_ON_GROUP.md`. Branch `master` from `master` (
 | AG4 rewrite QMAtoms | DONE | 8c890f4 | 1 | reviewer PASS; monitor 451 pass/0 fail, orcamon 610 pass/0 fail |
 | AG5 derive QMAtoms flags | DONE | d7b5997 | 1 | reviewer PASS, accepted `_requested_point` moving before `--replace` checks; monitor 451 pass/0 fail, orcamon 617 pass/0 fail |
 | AG6 QM boundary and parity checks | DONE | ca6a816 | 1 | reviewer PASS; monitor 451 pass/0 fail (reviewer saw one unrelated flaky timing failure), orcamon 624 pass/0 fail |
-| AG7 parse Mayer bond orders | TODO | | | |
+| AG7 parse Mayer bond orders | DONE | 8472ca4 | 1 | reviewer PASS; monitor 457 pass/0 fail, orcamon 624 pass/0 fail |
 | AG8 map and classify bond orders | TODO | | | |
 | AG9 bond orders in connectivity and select | TODO | | | |
 | AG10 README and skill | TODO | | | |
@@ -28,6 +28,7 @@ Statuses: TODO | DONE | BLOCKED
 | after AG4 | 0 failure(s) (451 pass) | 0 failure(s) (610 pass) |
 | after AG5 | 0 failure(s) (451 pass) | 0 failure(s) (617 pass) |
 | after AG6 | 0 failure(s) (451 pass) | 0 failure(s) (624 pass) |
+| after AG7 | 0 failure(s) (457 pass) | 0 failure(s) (624 pass) |
 
 ## Gates
 
@@ -43,6 +44,7 @@ Statuses: TODO | DONE | BLOCKED
 - 2026-10-05T00:35:17Z — AG4 DONE (8c890f4), 1 round, reviewer PASS: monitor 451 pass/0 fail, orcamon 610 pass/0 fail.
 - 2026-10-05T00:43:35Z — AG5 DONE (d7b5997), 1 round, reviewer PASS: monitor 451 pass/0 fail, orcamon 617 pass/0 fail.
 - 2026-10-05T00:49:40Z — AG6 DONE (ca6a816), 1 round, reviewer PASS: monitor 451 pass/0 fail (one unrelated flaky timing test failed on the reviewer's first run), orcamon 624 pass/0 fail.
+- 2026-10-05T00:55:51Z — AG7 DONE (8472ca4), 1 round, reviewer PASS: monitor 457 pass/0 fail, orcamon 624 pass/0 fail.
 
 ## Backlog
 
@@ -52,3 +54,4 @@ Statuses: TODO | DONE | BLOCKED
 - AG3 reviewer: `_move_entered` previews on `self.selection` and `self.group` as they are when enter is pressed, not when the prompt opened (harmless; `preview_move` re-resolves against the current pane).
 - AG5 reviewer: the `--qm-atoms 0:3` check is titled "warns about no change" but asserts no warning (cosmetic).
 - AG6 reviewer: the "140 atoms … under 250 ms" timing assertion in `tests/test_monitor.py` is flaky under load (failed once in two runs).
+- AG7 reviewer: a Mayer block still open at end of input is never stored (only a non-pair line commits it); consistent with the task text, noted only.
