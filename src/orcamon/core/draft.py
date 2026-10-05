@@ -12,6 +12,10 @@ A draft does not have to inherit its source's run type (D7): `keywords`
 replaces every `!` line with the one given, and a `%neb`/`%irc` block the new
 keywords no longer run is warned about rather than copied silently.
 
+`qm_atoms` (D5) rewrites the atoms of the input's first uncommented
+`QMAtoms { }` list. An input without one is refused, because making a job
+multilayer is more than an atom list.
+
 Nothing a draft makes is ever written over: the draft directory must not exist
 and its parent must, and the source job's files are read, never written.
 `write_replace` is the exception (D15): it overwrites the source job's own
@@ -28,7 +32,8 @@ from pathlib import Path
 from .inputcheck import InputCheck, check_input
 from .job import Job
 from .liveness import Liveness
-from .orca_input import _COORDS_RE, initial_hessian
+from .orca_input import _COORDS_RE, _QMATOMS_RE, initial_hessian
+from .selection import format_ranges
 
 # The names an input quote: `%moinp "guess.gbw"`, a Hessian, an XTB parameter
 # file. Only the ones beside the source input are worth reporting (D4).
@@ -131,6 +136,26 @@ def with_inhess(text: str, hess: str) -> str:
     return text[:line_start] + "%geom\n" + lines + "end\n" + text[line_start:]
 
 
+def with_qm_atoms(text: str, atoms) -> str:
+    """`text` with the atoms of its first uncommented `QMAtoms { }` list
+    replaced by `atoms` (D5), written back as ORCA ranges.
+
+    A commented-out list is not the input's list and is skipped. An input
+    without one is refused -- making a job multilayer is more than an atom
+    list -- and an empty `atoms` would leave the QM region empty. Everything
+    else, including the `QMAtoms` spelling, whitespace and `end`, is kept."""
+    for m in _QMATOMS_RE.finditer(text):
+        line_start = text.rfind("\n", 0, m.start()) + 1
+        if "#" not in text[line_start:m.start()]:
+            break
+    else:
+        raise DraftError("the input has no QMAtoms { } list to change: "
+                         "make the job multilayer by hand first")
+    if not atoms:
+        raise DraftError("the QM region would be empty")
+    return text[:m.start(1)] + format_ranges(atoms) + text[m.end(1):]
+
+
 def _asks_for(line: str, keyword: str) -> bool:
     """Whether a keywords line asks for `keyword` (D7): any token of it,
     ignoring the `!` itself, starts with the keyword."""
@@ -194,7 +219,8 @@ def _copy_backup(path: Path, bak: Path) -> None:
 
 
 def write_draft(job: Job, atoms: list, directory, note: str,
-                keywords: str | None = None, inhess: Path | None = None) -> Draft:
+                keywords: str | None = None, inhess: Path | None = None,
+                qm_atoms=None) -> Draft:
     """Make the draft job `directory` from `job` with the geometry `atoms`.
 
     Every refusal comes before anything is created; the directory is made
@@ -204,7 +230,9 @@ def write_draft(job: Job, atoms: list, directory, note: str,
     one, so the copy does not inherit a run type the person did not ask for;
     None keeps the source's own `!` lines. `inhess` (D17) writes the seed's
     `inhess Read` line and a path relative to the draft input's directory;
-    None leaves the source's Hessian lines alone."""
+    None leaves the source's Hessian lines alone. `qm_atoms` (D5) replaces
+    the atoms of the input's first uncommented `QMAtoms { }` list; None
+    leaves the list alone."""
     directory = Path(directory)
     if keywords is not None:
         keywords = keywords.strip()
@@ -223,6 +251,8 @@ def write_draft(job: Job, atoms: list, directory, note: str,
     written_text = text if keywords is None else _with_keywords(text, keywords)
     if inhess is not None:
         written_text = with_inhess(written_text, os.path.relpath(inhess, directory.resolve()))
+    if qm_atoms is not None:
+        written_text = with_qm_atoms(written_text, qm_atoms)
     m = _COORDS_RE.search(written_text)
     if m is None:
         if job.input is not None and job.input.coords_kind == "%coords":
@@ -272,7 +302,8 @@ def write_draft(job: Job, atoms: list, directory, note: str,
 
 
 def write_replace(job: Job, atoms: list, note: str,
-                  keywords: str | None = None, inhess: Path | None = None) -> Replace:
+                  keywords: str | None = None, inhess: Path | None = None,
+                  qm_atoms=None) -> Replace:
     """Overwrite the job's own seed in place (D15) with the geometry `atoms`.
 
     The input keeps its name and its `* xyzfile` line, and the file that line
@@ -283,7 +314,9 @@ def write_replace(job: Job, atoms: list, note: str,
     overwritten, so a failed backup changes nothing. `keywords` (D7) replaces
     every `!` line of the source; None keeps the source's own. `inhess` (D17)
     writes the seed's `inhess Read` line and a path relative to the input's
-    directory; None leaves the source's Hessian lines alone."""
+    directory; None leaves the source's Hessian lines alone. `qm_atoms` (D5)
+    replaces the atoms of the input's first uncommented `QMAtoms { }` list;
+    None leaves the list alone."""
     if keywords is not None:
         keywords = keywords.strip()
         if not keywords:
@@ -297,6 +330,8 @@ def write_replace(job: Job, atoms: list, note: str,
     written_text = text if keywords is None else _with_keywords(text, keywords)
     if inhess is not None:
         written_text = with_inhess(written_text, os.path.relpath(inhess, job.state.path.resolve()))
+    if qm_atoms is not None:
+        written_text = with_qm_atoms(written_text, qm_atoms)
     m = _COORDS_RE.search(written_text)
     if m is None:
         if job.input is not None and job.input.coords_kind == "%coords":

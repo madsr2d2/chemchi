@@ -3805,6 +3805,67 @@ def test_a_replace_with_inhess_does_not_warn_about_the_old_hessian():
               f"{text!r}")
 
 
+def test_qm_atoms_are_rewritten():
+    print("\nQMAtoms is rewritten in a written input (D5)")
+    import tempfile
+
+    from orcamon.core.draft import (DraftError, with_qm_atoms, write_draft,
+                                    write_replace)
+
+    def message(call):
+        try:
+            call()
+        except DraftError as error:
+            return str(error)
+        return None
+
+    check("a same-line QMAtoms list is rewritten as ranges, spelling and end kept",
+          with_qm_atoms("%qmmm\n  QMAtoms {0:2} end\nend\n", {0, 1, 2, 3})
+          == "%qmmm\n  QMAtoms {0:3} end\nend\n")
+
+    check("a three-line QMAtoms list keeps its layout",
+          with_qm_atoms("%QMMM\nQMATOMS\n\t{61 64 120}\nEND\nEND\n", {61, 64, 120, 121})
+          == "%QMMM\nQMATOMS\n\t{61 64 120:121}\nEND\nEND\n")
+
+    check("a commented-out list is skipped for the live one",
+          with_qm_atoms("# QMAtoms {9}\n%qmmm QMAtoms {1 2} end end\n", {5})
+          == "# QMAtoms {9}\n%qmmm QMAtoms {5} end end\n")
+
+    check("an input without an uncommented QMAtoms list is refused",
+          message(lambda: with_qm_atoms("! B97-3c\n* xyz 0 1\n*\n", {0}))
+          == "the input has no QMAtoms { } list to change: "
+             "make the job multilayer by hand first"
+          and message(lambda: with_qm_atoms("# QMAtoms {9}\n", {0}))
+          == "the input has no QMAtoms { } list to change: "
+             "make the job multilayer by hand first")
+
+    check("an empty QM region is refused",
+          message(lambda: with_qm_atoms("%qmmm QMAtoms {1 2} end end\n", frozenset()))
+          == "the QM region would be empty")
+
+    body = "".join(f"{el} {x} {y} {z}\n" for el, x, y, z in SELECT_ATOMS)
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        (root / "q").mkdir()
+        (root / "q" / "job.inp").write_text(
+            "%qmmm\n  QMAtoms {0:2} end end\n* xyz 0 1\n" + body + "*\n")
+        job = Job(root / "q", "job", root)
+        job.refresh(Liveness(False, "process"))
+
+        draft = write_draft(job, SELECT_ATOMS, root / "q_draft", "n", qm_atoms={7, 8, 9})
+        check("write_draft rewrites QMAtoms when asked",
+              "QMAtoms {7:9}" in draft.input.read_text(),
+              repr(draft.input.read_text()))
+
+        write_replace(job, SELECT_ATOMS, "n", qm_atoms={0})
+        check("write_replace rewrites the source input's QMAtoms and keeps a .bak",
+              "QMAtoms {0}" in job.inp_path.read_text()
+              and (root / "q" / "job.inp.bak").is_file()
+              and "QMAtoms {0:2}" in (root / "q" / "job.inp.bak").read_text(),
+              f"{job.inp_path.read_text()!r} "
+              f"{sorted(p.name for p in (root / 'q').iterdir())}")
+
+
 def test_the_input_names_every_atom_it_uses():
     print("\nthe atom numbers an input uses are read from every syntax")
     from orcamon.core.orca_input import atom_references, qm_atoms
@@ -4328,6 +4389,7 @@ if __name__ == "__main__":
     test_a_draft_takes_new_keywords()
     test_a_replace_refuses_a_partial_geometry()
     test_a_replace_with_inhess_does_not_warn_about_the_old_hessian()
+    test_qm_atoms_are_rewritten()
     test_the_input_names_every_atom_it_uses()
     test_the_first_geometry_is_kept()
     test_the_log_is_named_by_the_state()
