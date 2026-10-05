@@ -9,7 +9,7 @@ Plan: `docs/plans/PLAN_ORCAMON_RUN_XTB_CREST.md`. Branch `master` from `master` 
 | RX3 derive --xtb/--crest, --hold | DONE | 2977b2f | 1 | reviewer PASS; 493/780, 0 failure(s); 2 deviations accepted (argparse join; --hold-force default) |
 | RX4 finding, starting, stopping | DONE | 1d972a5 | 1 | reviewer PASS; 493/784, 0 failure(s); 1 deviation accepted (program_pids matches coordinate in any arg) |
 | RX5 run and stop | DONE | 152c488 | 1 | reviewer PASS; 493/791, 0 failure(s); 2 deviations accepted (in-place test edit; --help wording) |
-| RX6 README and skill | TODO | | | |
+| RX6 README and skill | DONE | 8019010 | 1 | reviewer PASS; 493/793, 0 failure(s); no deviations |
 | RX7 the person runs it | TODO | | | |
 
 Statuses: TODO | DONE | BLOCKED
@@ -24,6 +24,7 @@ Statuses: TODO | DONE | BLOCKED
 | RX3 | 493 pass, 0 failure(s) | 780 pass, 0 failure(s) |
 | RX4 | 493 pass, 0 failure(s) | 784 pass, 0 failure(s) |
 | RX5 | 493 pass, 0 failure(s) | 791 pass, 0 failure(s) |
+| RX6 | 493 pass, 0 failure(s) | 793 pass, 0 failure(s) |
 
 ## Gates
 
@@ -42,6 +43,7 @@ Statuses: TODO | DONE | BLOCKED
 - 2026-10-05T20:00Z RX3 DONE: 2977b2f `feat: derive an xtb or CREST job from any job`; reviewer PASS round 1; suites 493 and 780 pass, 0 failure(s); two deviations accepted (see Deviations).
 - 2026-10-05T20:13Z RX4 DONE: 1d972a5 `feat: find, start and stop xtb and CREST`; reviewer PASS round 1; suites 493 and 784 pass, 0 failure(s); `program_pids` deviation accepted (see Deviations).
 - 2026-10-05T20:24Z RX5 DONE: 152c488 `feat: run and stop an xtb or CREST job`; reviewer PASS round 1; suites 493 and 791 pass, 0 failure(s); two deviations accepted (see Deviations, including the plan's missing Named test change).
+- 2026-10-05T20:32Z RX6 DONE: 8019010 `docs: describe running xtb and CREST jobs`; reviewer PASS round 1; suites 493 and 793 pass, 0 failure(s); no deviations. Reviewer confirmed both README `--help` blocks match `COLUMNS=90` output and the skill has no fenced `orcamon` line.
 
 ## Backlog
 
@@ -53,3 +55,4 @@ Statuses: TODO | DONE | BLOCKED
 - RX4 review: `program_pids` could be tightened to `args[1]` (or `args[2]` after an interpreter) to match D6's "first argument" wording; D6 and the plan's Facts may deserve a note about shebang scripts.
 - RX4 review: `command_threads` takes only the first `-P`/`-T` occurrence and returns None on a non-integer value; a reasonable reading of the plan.
 - RX5 review: the plan's RX5 text should name `test_ordinary_commands_answer_for_every_program` under "Named test changes" so the stop condition and the 791 count agree (PLAN immutable; recorded as a deviation).
+- RX6 review: the new docs test only checks substrings, so it would not catch the README and the parsers drifting apart; `CLAUDE.md` has a separate rule that the `--help` blocks match the real output.
