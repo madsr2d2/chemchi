@@ -2571,6 +2571,10 @@ class MonitorApp(App):
         self._rebuild_rows()
 
         self.query_one("#geometry").border_title = self._geometry_title()
+        # D3: with the backend's name no longer in the title, its note (the
+        # images extra is what forces text) is said once, here.
+        if self.graphics_note:
+            self.notify(f"graphics: {self.graphics_note}", timeout=8)
         self.query_one("#summary", Static).border_title = "summary"
         self.query_one("#chart", ConvergencePlot).border_title = "convergence"
 
@@ -2834,15 +2838,20 @@ class MonitorApp(App):
         self.update_detail()
 
     def _geometry_title(self) -> str:
-        note = f", {self.graphics_note}" if self.graphics_note else ""
+        """D3: the title names the view -- representation, fog, see-through,
+        the mode -- and not the graphics backend that draws it."""
         try:
             geometry = self.query_one("#geometry")
         except NoMatches:
-            return f"geometry ({self.graphics}{note})"
-        fog = " · fog" if geometry.fog else ""
-        see_through = " · see-through" if geometry.see_through else ""
-        mode = f" · {geometry.mode_label}" if geometry.mode_label else ""
-        return f"geometry ({self.graphics}{note} · {REPRESENTATION_NAMES[geometry.representation]}{fog}{see_through}{mode})"
+            return "geometry"
+        parts = [REPRESENTATION_NAMES[geometry.representation]]
+        if geometry.fog:
+            parts.append("fog")
+        if geometry.see_through:
+            parts.append("see-through")
+        if geometry.mode_label:
+            parts.append(geometry.mode_label)
+        return f"geometry ({' · '.join(parts)})"
 
     def _job_col_width(self) -> int:
         return JOB_COL_WIDTH + (self.side_width - SIDE_WIDTH_DEFAULT)

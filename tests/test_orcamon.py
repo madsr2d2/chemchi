@@ -2213,6 +2213,46 @@ def test_the_geometry_pane_names_its_job():
         asyncio.run(drive(root))
 
 
+def test_the_geometry_title_names_the_view_only():
+    print("\nthe geometry title names the view, not the graphics backend (D3)")
+    import asyncio
+    import tempfile
+    import time as _time
+    from pathlib import Path
+
+    from orcamon.tui.app import MonitorApp
+
+    async def drive(root, graphics, note=None):
+        seen = []
+        app = MonitorApp(root, liveness="mtime", graphics=graphics,
+                         graphics_note=note, notify_mode="off")
+        # Patched before the app mounts: the note is announced in `on_mount`.
+        real = app.notify
+        app.notify = lambda message, **kw: (seen.append(str(message)), real(message, **kw))[1]
+        async with app.run_test(size=(180, 50)) as pilot:
+            geometry = app.query_one("#geometry")
+            deadline = _time.monotonic() + 5
+            while (not (app.jobs and all(j.parsed for j in app.jobs))
+                   or geometry._job is None) and _time.monotonic() < deadline:
+                await pilot.pause(0.05)
+            title = geometry.border_title
+            inside = title[title.index("(") + 1:title.index(")")] if "(" in title else title
+            check(f"the {graphics} pane's title names the view and not the backend",
+                  title.startswith("geometry (CPK · fog")
+                  and not any(name in inside for name in ("text", "kitty", "herdr")),
+                  f"{title!r}")
+        return seen
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        _water_job(root)
+        asyncio.run(drive(root, "text"))
+        asyncio.run(drive(root, "kitty"))
+        seen = asyncio.run(drive(root, "text", note="images extra not installed"))
+    check("a graphics note is shown once as a notification",
+          "graphics: images extra not installed" in seen, f"{seen!r}")
+
+
 def test_the_chart_marks_the_point_it_selected():
     print("\nthe chart marks the selected point in its own braille resolution (D4)")
     import asyncio
@@ -8839,6 +8879,7 @@ if __name__ == "__main__":
     test_the_side_column_resizes()
     test_the_header_names_orcamon_and_the_root()
     test_the_geometry_pane_names_its_job()
+    test_the_geometry_title_names_the_view_only()
     test_the_chart_marks_the_point_it_selected()
     test_question_mark_lists_every_key()
     test_the_key_panel_is_compact_and_complete()
