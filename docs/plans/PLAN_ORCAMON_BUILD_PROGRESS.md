@@ -24,6 +24,15 @@ Statuses: TODO | DONE | BLOCKED
 
 ## Gates
 
+BD9 gate, answered 2026-10-05 (the user's words verbatim):
+
+1. Was picking the two atoms and handing over to the agent natural? — "yes"
+2. Does the built bridge look right in the TUI? — "yes"
+3. After a relaxation, did `connectivity` report what you expected? — "not run"
+4. Anything else? — nothing (no other item was given)
+
+Context: the try-out was run on `docs/plans/data/alpha_cd_5MTU.xyz` (`orcamon new` into a scratch directory, atoms 5 and 38 picked in the TUI, and the published `as build` line with `[*:1]C(=O)OCC(=O)COC(=O)[*:2]`); the bridged draft was inspected and judged right. No relaxation was started, which the gate allows ("yes, or not run"). Question 4 was not answered, so its default ("nothing") stands. No non-default answer to add to the Backlog.
+
 ## Deviations (plan said → evidence → what was done)
 
 ## Log
