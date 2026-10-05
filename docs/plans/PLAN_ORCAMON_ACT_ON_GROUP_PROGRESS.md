@@ -5,7 +5,7 @@ Plan: `docs/plans/PLAN_ORCAMON_ACT_ON_GROUP.md`. Branch `master` from `master` (
 | Task | Status | Commits | Rounds | Note |
 |---|---|---|---|---|
 | AG1 rigid group move | DONE | 2a4044e | 1 | reviewer PASS; monitor 444 pass/0 fail, orcamon 592 pass/0 fail |
-| AG2 edit --move-group | TODO | | | |
+| AG2 edit --move-group | DONE | 283760c | 1 | reviewer PASS; monitor 444 pass/0 fail, orcamon 603 pass/0 fail |
 | AG3 TUI move preview | TODO | | | |
 | AG4 rewrite QMAtoms | TODO | | | |
 | AG5 derive QMAtoms flags | TODO | | | |
@@ -23,6 +23,7 @@ Statuses: TODO | DONE | BLOCKED
 |---|---|---|
 | baseline | 0 failure(s) (432 pass) | 0 failure(s) (592 pass) |
 | after AG1 | 0 failure(s) (444 pass) | 0 failure(s) (592 pass) |
+| after AG2 | 0 failure(s) (444 pass) | 0 failure(s) (603 pass) |
 
 ## Gates
 
@@ -31,5 +32,9 @@ Statuses: TODO | DONE | BLOCKED
 ## Log
 
 - 2026-10-05T00:02:10Z — AG1 DONE (2a4044e), 1 round, reviewer PASS: monitor 444 pass/0 fail, orcamon 592 pass/0 fail.
+- 2026-10-05T00:10:09Z — AG2 DONE (283760c), 1 round, reviewer PASS: monitor 444 pass/0 fail, orcamon 603 pass/0 fail.
 
 ## Backlog
+
+- AG2 reviewer: `until_clear` in `edit` JSON uses `args.until_clear or None`, so `--until-clear 0` reports null (plan says "X or None", so it follows the spec).
+- AG2 reviewer: giving both `--by` and `--until-clear` yields "needs --by or --until-clear" (the wording the plan fixes).
