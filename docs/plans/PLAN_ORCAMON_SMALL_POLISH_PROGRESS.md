@@ -9,7 +9,7 @@ Plan: `docs/plans/PLAN_ORCAMON_SMALL_POLISH.md`. Branch `master` from `master` (
 | SP3 G reaches both renderers | DONE | 49a96bd | 1 | Reviewer PASS (mutation-checked); suites 490/716 pass, 0 failures; accepted deviation: text check sits at the second G on {7,8,9} (the first is followed by the group-toggle check) |
 | SP4 title without the backend | DONE | f6c08e4 | 1 | Reviewer PASS; suites 490/720 pass, 0 failures; note notification fires in on_mount |
 | SP5 display defaults by job type | DONE | d5978c5 | 1 | Reviewer PASS; suites 490/724 pass, 0 failures; accepted deviation: omitted the `update_detail()` call (title is rebuilt right after `show_job`; the call would be a no-op or recurse) |
-| SP6 README | TODO | | | |
+| SP6 README | DONE | cbe6c7d | 1 | Reviewer PASS; suites 490/724 pass, 0 failures; README only |
 
 Statuses: TODO | DONE | BLOCKED
 
@@ -23,6 +23,7 @@ Statuses: TODO | DONE | BLOCKED
 | after SP3 | 0 failure(s) (490 pass) | 0 failure(s) (716 pass) |
 | after SP4 | 0 failure(s) (490 pass) | 0 failure(s) (720 pass) |
 | after SP5 | 0 failure(s) (490 pass) | 0 failure(s) (724 pass) |
+| after SP6 | 0 failure(s) (490 pass) | 0 failure(s) (724 pass) |
 
 ## Gates
 
@@ -37,6 +38,7 @@ Statuses: TODO | DONE | BLOCKED
 - 2026-10-05T11:52:43Z SP3 DONE (49a96bd), reviewer PASS round 1 with a mutation check; suites 490/716 pass, 0 failures.
 - 2026-10-05T12:01:14Z SP4 DONE (f6c08e4), reviewer PASS round 1; suites 490/720 pass, 0 failures.
 - 2026-10-05T12:10:46Z SP5 DONE (d5978c5), reviewer PASS round 1 (accepted deviation: no `update_detail()` in `show_job`); suites 490/724 pass, 0 failures.
+- 2026-10-05T12:19:07Z SP6 DONE (cbe6c7d), reviewer PASS round 1; suites 490/724 pass, 0 failures. All SP1–SP6 DONE.
 
 ## Backlog
 
@@ -45,3 +47,4 @@ Statuses: TODO | DONE | BLOCKED
 - SP2: the new test's `virtual_size.width == 0` wait loop is a loose readiness guard.
 - SP3: commit 49a96bd's body says "herdr test run" where it means the targeted `HERDR_ENV=0` run (wording typo, no code effect).
 - SP4: the notification check only runs for the `text` backend with a note (acceptance met; a `kitty` case would be extra).
+- SP6: the README sentence lists QM/MM, QM/XTB and ONIOM but not QM/QM2, which SP5 also treats as multilayer; the plan's own text lists only those three.
