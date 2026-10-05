@@ -11,7 +11,7 @@ Plan: `docs/plans/PLAN_ORCAMON_UI_POLISH.md`. Branch `master` from `master` (`b4
 | UP5 renderers on any background, group hue | DONE | 1542991 | 1 | monitor 484 pass / orcamon 655 pass, 0 failure(s) |
 | UP6 cache saved early, at exit, on hang-up | DONE | 9a12ceb | 1 | monitor 484 pass / orcamon 660 pass, 0 failure(s); deviation accepted (import XDG_CACHE_HOME) |
 | UP7 cheaper scans | DONE | 9cf5b58 | 1 | monitor 490 pass / orcamon 660 pass, 0 failure(s); 2 deviations accepted |
-| UP8 README themes and cache | TODO | | | |
+| UP8 README themes and cache | DONE | 73dbf06 | 1 | monitor 490 pass / orcamon 661 pass, 0 failure(s) |
 
 Statuses: TODO | DONE | BLOCKED
 
@@ -27,6 +27,7 @@ Statuses: TODO | DONE | BLOCKED
 | after UP5 | 0 failure(s) (484 pass) | 0 failure(s) (655 pass) |
 | after UP6 | 0 failure(s) (484 pass) | 0 failure(s) (660 pass) |
 | after UP7 | 0 failure(s) (490 pass) | 0 failure(s) (660 pass) |
+| after UP8 | 0 failure(s) (490 pass) | 0 failure(s) (661 pass) |
 
 ## Gates
 
@@ -47,6 +48,7 @@ Statuses: TODO | DONE | BLOCKED
 - 2026-10-05T09:09Z — UP5 DONE (1542991), round 1 PASS. `View.background`, pixel/text renderers follow it, magenta group hue, light-theme greys; monitor 484 / orcamon 655, 0 failure(s).
 - 2026-10-05T09:19Z — UP6 DONE (9a12ceb), round 1 PASS. Cache saved after the first full scan, at unmount and on SIGHUP/SIGTERM; reviewer accepted the import-level `XDG_CACHE_HOME`; monitor 484 / orcamon 660, 0 failure(s).
 - 2026-10-05T09:28Z — UP7 DONE (9cf5b58), round 1 PASS. One process-table read per liveness snapshot, suffix tuple for candidate logs, memoized input probes; reviewer accepted the 21-byte input correction and the `test_slurm_names...` injection move; monitor 490 / orcamon 660, 0 failure(s).
+- 2026-10-05T09:33Z — UP8 DONE (73dbf06), round 1 PASS. README names the theme picker, its settings file and all four cache write points; monitor 490 / orcamon 661, 0 failure(s). All tasks UP1–UP8 DONE.
 
 ## Backlog
 
@@ -60,3 +62,4 @@ Statuses: TODO | DONE | BLOCKED
 - UP6: the SIGHUP subprocess check cannot show that `_hang_up` itself saved, since the first-scan save already writes the entry; a stronger test would stub the first-scan save.
 - UP6: `_first_save_done` is set only after `save_cache()` returns, so an exception inside it would retry every scan; harmless and matches the plan.
 - UP7: `running_orca_stems` now has no callers in `src/` or tests; remove or keep it in a later cleanup.
+- UP8: the test's `shift+arrows` check was already satisfied at base (README:216), so only `settings.json` and `SIGHUP` guard new text; matches what the task asked for.
