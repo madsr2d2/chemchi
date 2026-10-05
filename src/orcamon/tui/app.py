@@ -631,7 +631,7 @@ class RotatableGeometryImage(Widget):
         self.show_distances = False
         # Atom labels: the index numbers on the pixel render, the element
         # symbols in text mode. Off shows the bare structure.
-        self.show_labels = True
+        self.show_labels = False
         self.representation = "cpk"
         self.fog = True
         self.see_through = False
@@ -697,6 +697,7 @@ class RotatableGeometryImage(Widget):
         self.representation = "cpk"
         self.fog = True
         self.see_through = is_multilayer(job)
+        self.show_labels = False
 
     def render(self) -> str:
         return ""
