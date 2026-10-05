@@ -12,7 +12,7 @@ Plan: `docs/plans/PLAN_ORCAMON_ACT_ON_GROUP.md`. Branch `master` from `master` (
 | AG6 QM boundary and parity checks | DONE | ca6a816 | 1 | reviewer PASS; monitor 451 pass/0 fail (reviewer saw one unrelated flaky timing failure), orcamon 624 pass/0 fail |
 | AG7 parse Mayer bond orders | DONE | 8472ca4 | 1 | reviewer PASS; monitor 457 pass/0 fail, orcamon 624 pass/0 fail |
 | AG8 map and classify bond orders | DONE | a207ba1 | 1 | reviewer PASS; monitor 472 pass/0 fail, orcamon 624 pass/0 fail |
-| AG9 bond orders in connectivity and select | TODO | | | |
+| AG9 bond orders in connectivity and select | DONE | a021596 | 1 | reviewer PASS, accepted 2 deviations (wbo named `<stem>.wbo`, select cut dict gained `bond_order: None`); monitor 472 pass/0 fail, orcamon 631 pass/0 fail |
 | AG10 README and skill | TODO | | | |
 
 Statuses: TODO | DONE | BLOCKED
@@ -30,12 +30,15 @@ Statuses: TODO | DONE | BLOCKED
 | after AG6 | 0 failure(s) (451 pass) | 0 failure(s) (624 pass) |
 | after AG7 | 0 failure(s) (457 pass) | 0 failure(s) (624 pass) |
 | after AG8 | 0 failure(s) (472 pass) | 0 failure(s) (624 pass) |
+| after AG9 | 0 failure(s) (472 pass) | 0 failure(s) (631 pass) |
 
 ## Gates
 
 ## Deviations (plan said → evidence → what was done)
 
 - AG5: the plan says "resolve `point` once, before the branch" → `_requested_point` now runs before the `--replace` `--yes`/running-job checks → only error precedence for a geometry-less job changes; reviewer accepted, all existing derive tests pass.
+- AG9: plan says the test writes `xtb_slurm/wbo` → AG8's `for_point` reads `<stem>.wbo`, so a discovered run opens `slurm-7.wbo` → test writes `xtb_slurm/slurm-7.wbo`; acceptance values unchanged, reviewer reproduced and accepted.
+- AG9: plan says existing select tests pass unchanged, but D11 adds `bond_order` to every cut → the exact cut-dict equality in `test_select_builds_a_group_step_by_step` gained `"bond_order": None` (title reworded); equality still exact, reviewer accepted.
 
 ## Log
 
@@ -47,6 +50,7 @@ Statuses: TODO | DONE | BLOCKED
 - 2026-10-05T00:49:40Z — AG6 DONE (ca6a816), 1 round, reviewer PASS: monitor 451 pass/0 fail (one unrelated flaky timing test failed on the reviewer's first run), orcamon 624 pass/0 fail.
 - 2026-10-05T00:55:51Z — AG7 DONE (8472ca4), 1 round, reviewer PASS: monitor 457 pass/0 fail, orcamon 624 pass/0 fail.
 - 2026-10-05T01:01:46Z — AG8 DONE (a207ba1), 1 round, reviewer PASS: monitor 472 pass/0 fail, orcamon 624 pass/0 fail.
+- 2026-10-05T01:10:40Z — AG9 DONE (a021596), 1 round, reviewer PASS: monitor 472 pass/0 fail, orcamon 631 pass/0 fail.
 
 ## Backlog
 
@@ -57,3 +61,4 @@ Statuses: TODO | DONE | BLOCKED
 - AG5 reviewer: the `--qm-atoms 0:3` check is titled "warns about no change" but asserts no warning (cosmetic).
 - AG6 reviewer: the "140 atoms … under 250 ms" timing assertion in `tests/test_monitor.py` is flaky under load (failed once in two runs).
 - AG7 reviewer: a Mayer block still open at end of input is never stored (only a non-pair line commits it); consistent with the task text, noted only.
+- AG9 reviewer: `core/bondorders.for_point` names the xtb `wbo` after `job.state.stem` (e.g. `slurm-7`) instead of the parsed namespace, so a real un-namespaced `xtb mol.xyz > slurm-7.out` run never finds its plain `wbo`. AG8's convention; worth a follow-up fix in `bondorders.py` with AG8's stem test updated.
