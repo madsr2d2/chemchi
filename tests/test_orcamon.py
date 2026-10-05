@@ -2559,7 +2559,8 @@ def test_statuses_take_the_theme_colours():
 
     from textual.color import Color
 
-    from orcamon.tui.app import POINT_MARKER, MonitorApp, themed, themed_markup
+    from orcamon.tui.app import (POINT_MARKER, MonitorApp, contrast,
+                                 theme_palette, themed, themed_markup)
 
     check("themed() rewrites only the words the palette knows",
           themed("bold red", {"red": "#BF616A"}) == "bold #BF616A"
@@ -2608,15 +2609,20 @@ def test_statuses_take_the_theme_colours():
             check("the summary is markup in nord's success colour (D7)",
                   "#A3BE8C" in summary, summary[:200])
 
-            # The chart reads the theme's error colour directly; readable()
-            # is what theme_palette applies to the status colours.
-            selection_color = Color.parse(app.theme_variables["error"]).rgb
+            # The chart marks the selected point in the palette's readable
+            # red (D1), not the theme's raw error colour (2.45:1 on nord).
+            palette_red = theme_palette(app)["red"]
+            selection_color = Color.parse(palette_red).rgb
             marked = [args for args, kw in calls
                       if len(args) >= 2 and args[0] == [1] and len(args[1]) == 1
                       and kw.get("marker") == POINT_MARKER
                       and kw.get("color") == selection_color]
-            check("the chart redraws the selected dot in nord's error colour (D7)",
+            check("the chart redraws the selected dot in nord's readable red (D1)",
                   marked, f"{calls!r} expected color {selection_color!r}")
+            surface = app.theme_variables["surface"]
+            check("the chart dot's red is readable on nord's surface (D1)",
+                  contrast(palette_red, surface) >= 3.0,
+                  f"{palette_red} on {surface}: {contrast(palette_red, surface)}")
 
             app.theme = "textual-light"
             await pilot.pause()

@@ -316,11 +316,11 @@ class ConvergencePlot(PlotextPlot):
                 i = self.selected_index
                 # A cell marker (`○`) sat up to half a cell off its dot: a cell
                 # holds 2x4 braille dots. Mark the point in the chart's own
-                # resolution instead (D4): the dot itself in the theme's error
-                # colour (D7), drawn after the series so it is on top.
+                # resolution instead (D4): the dot itself in the palette's
+                # readable red (D1), drawn after the series so it is on top.
                 self.plt.scatter(
                     [xs[i]], [ys[i]], marker=POINT_MARKER,
-                    color=Color.parse(self.app.theme_variables["error"]).rgb,
+                    color=Color.parse(theme_palette(self.app)["red"]).rgb,
                 )
         self._signature = self._signature_of(job)
         self.refresh()
