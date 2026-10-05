@@ -1257,6 +1257,82 @@ def cmd_edit(args, job: Job) -> int:
 # --- derive -----------------------------------------------------------------
 
 
+def _derive_command_job(args, job: Job) -> int:
+    """`derive --xtb/--crest` (D2, D3): write a new xtb or CREST job from one
+    of the source's geometries, with the source's charge and multiplicity and,
+    with `--hold`, the `$constrain` file the person's atoms make. Any
+    program's job is a source; the ORCA-only options are refused."""
+    program = "xtb" if args.xtb is not None else "crest"
+    spec = args.xtb if args.xtb is not None else args.crest
+    if args.replace or args.keywords is not None or args.inhess is not None \
+            or args.qm_atoms is not None or args.add_qm is not None or args.remove_qm is not None:
+        raise UsageError("--xtb and --crest write a new xtb or CREST job: --replace, "
+                         "--keywords, --inhess and the QM options are for ORCA inputs")
+    try:
+        tokens = shlex.split(spec)
+    except ValueError as exc:
+        raise UsageError(str(exc)) from None
+    point = _requested_point(args, job)
+    charge = job.input.charge if job.input is not None else None
+    mult = job.input.mult if job.input is not None else None
+    if (charge is None or mult is None) and not (
+            commandjob.names_charge(program, tokens) and commandjob.names_spin(program, tokens)):
+        raise UsageError("the source's charge and multiplicity are not known: "
+                         "give --chrg and --uhf in the arguments")
+    hold = None
+    if args.hold is not None:
+        try:
+            hold = selection.parse_ranges(args.hold, len(point.atoms))
+        except ValueError as exc:
+            raise UsageError(str(exc)) from None
+    force = 0.5 if args.hold_force is None else args.hold_force
+    note = f"{job.label} · {describe_point(point) or 'latest'}"
+    try:
+        written = commandjob.write_command_job(
+            point.atoms, Path(args.draft), program, tokens, note, charge, mult,
+            hold=hold, force=force)
+    except draft.DraftError as exc:
+        raise UsageError(str(exc)) from None
+    draft_job = _load(args, str(written.input))
+    found = commandjob.check_command_job(draft_job)
+    queued = False
+    if not args.no_focus:
+        view = steer.current_view()
+        if view is not None:
+            file = draft_job.file.resolve()
+            if file.is_relative_to(Path(view["root"])):
+                _queue_focus(view, file)
+                queued = True
+    command_tokens = commandjob.read_job_file(written.input, program) or []
+    if args.json:
+        _emit_json({
+            "job": job.label,
+            "point": _point_doc(point),
+            "draft": {
+                "directory": str(written.directory),
+                "program": program,
+                "command": command_tokens,
+                "hold": None if hold is None else {"atoms": sorted(hold), "force": force},
+                "check": {
+                    "errors": [{"code": f.code, "message": f.message} for f in found.errors],
+                    "warnings": [{"code": f.code, "message": f.message} for f in found.warnings],
+                },
+                "focus_queued": queued,
+            },
+        })
+    else:
+        text = [f"wrote {program} job {args.draft}: job.{program}, job.xyz "
+                f"({len(point.atoms)} atoms)"]
+        if hold is not None:
+            text.append(f"holding atoms {selection.orca_ranges(hold)} ({len(hold)} atoms) "
+                        f"with force constant {force:g}: job.xcontrol")
+        text += _check_lines(found)
+        if queued:
+            text.append(f"queued for the TUI (pid {view['pid']})")
+        sys.stdout.write("\n".join(text) + "\n")
+    return EXIT_JOB_BAD if found.errors else EXIT_OK
+
+
 @_with_job
 def cmd_derive(args, job: Job) -> int:
     """Write a NEW job from one of the job's geometries (D6): the source
@@ -1279,7 +1355,16 @@ def cmd_derive(args, job: Job) -> int:
     `--qm-atoms`, `--add-qm` and `--remove-qm` (D5) rewrite the atoms of the
     input's existing `QMAtoms { }` list; an input without one is refused. A
     changed list warns that the `*` line's charge and multiplicity are the QM
-    region's and must be checked again."""
+    region's and must be checked again.
+
+    With `--xtb ARGS` or `--crest ARGS` (D2) the new job is that program's
+    instead: the source's geometry, a one-line job file holding the person's
+    arguments with the source's charge and spin filled in, and, with `--hold`
+    (D3), a `$constrain` file holding the chosen atoms' shape."""
+    if args.xtb is not None or args.crest is not None:
+        return _derive_command_job(args, job)
+    if args.hold is not None or args.hold_force is not None:
+        raise UsageError("--hold works with --xtb or --crest")
     _orca_only(job, "derive")
     inhess = None
     inhess_doc = None
