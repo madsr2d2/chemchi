@@ -9222,6 +9222,128 @@ def test_build_writes_a_checked_draft():
               output.strip()[-400:])
 
 
+def test_view_hands_over_a_build():
+    print("\nview hands over the build command for the atoms the person picked (D2)")
+    import asyncio
+    import shlex
+    import tempfile
+    import time as _time
+    from pathlib import Path
+
+    from orcamon.core import steer
+    from orcamon.tui.app import MonitorApp
+
+    async def drive(root, file):
+        app = MonitorApp(root, liveness="mtime", graphics="text", notify_mode="off")
+        async with app.run_test(size=(180, 50)) as pilot:
+            geometry = app.query_one("#geometry")
+            deadline = _time.monotonic() + 5
+            while not (app.jobs and all(j.parsed for j in app.jobs)
+                       and geometry._job is not None
+                       and geometry._job.label == "water") and _time.monotonic() < deadline:
+                await pilot.pause(0.05)
+
+            doc = lambda: steer.read_json(steer.view_path())
+
+            geometry.focus()
+            await pilot.press("s")
+            await pilot.press(*"0 1")
+            await pilot.press("enter")
+            await pilot.pause(0.2)
+            two = doc() or {}
+
+            await pilot.press("s")
+            for _ in range(3):
+                await pilot.press("backspace")
+            await pilot.press("0")
+            await pilot.press("enter")
+            await pilot.pause(0.2)
+            one = doc() or {}
+
+            await pilot.press("s")
+            await pilot.press("backspace")
+            await pilot.press(*"0 1")
+            await pilot.press("enter")
+            await pilot.pause(0.2)
+            chart = app.query_one("#chart")
+            chart.focus()
+            await pilot.press("left")
+            await pilot.pause(0.2)
+            scrubbed = doc() or {}
+
+            check("the TUI publishes the build command for two picks and for one, "
+                  "with the geometry's own arguments",
+                  two.get("as_build") == shlex.join(
+                      ["orcamon", "build", file, "--at", "0", "1",
+                       "--fragment", "FRAGMENT", "--draft", "DIR"])
+                  and one.get("as_build") == shlex.join(
+                      ["orcamon", "build", file, "--at", "0",
+                       "--fragment", "FRAGMENT", "--draft", "DIR"])
+                  and scrubbed.get("as_build") == shlex.join(
+                      ["orcamon", "build", file, "--at", "0", "1",
+                       "--fragment", "FRAGMENT", "--cycle", "1", "--draft", "DIR"])
+                  and scrubbed.get("as_edit") == shlex.join(
+                      ["orcamon", "edit", file, "--set-distance", "0", "1",
+                       "VALUE", "--cycle", "1", "--draft", "DIR"]),
+                  f"{two} {one} {scrubbed}")
+
+    view_file = "/r/w/job.inp"
+    as_edit = f"orcamon edit {view_file} --set-distance 0 1 VALUE --cycle 1 --draft DIR"
+    as_build = (f"orcamon build {view_file} --at 0 1 --fragment FRAGMENT "
+                "--cycle 1 --draft DIR")
+    saved = os.environ.get("XDG_STATE_HOME")
+    with tempfile.TemporaryDirectory() as tmp:
+        os.environ["XDG_STATE_HOME"] = tmp
+        try:
+            root = Path(tmp) / "tree"
+            root.mkdir()
+            _water_job(root, "water")
+            water_file = str((root / "water" / "job.inp").resolve())
+            asyncio.run(drive(root, water_file))
+
+            base = {
+                "schema": 1, "pid": os.getpid(), "host": steer.host_name(),
+                "root": "/r", "updated_unix_s": _time.time(),
+                "job": {"label": "w", "file": view_file},
+                "geometry": {"shown": "cycle 1", "following": False,
+                             "args": ["--cycle", "1"]},
+                "atoms_shown": 3, "mode": None,
+                "selection": [0, 1],
+                "selection_atoms": [{"atom": 0, "element": "O"},
+                                    {"atom": 1, "element": "H"}],
+                "as_edit": as_edit,
+                "as_build": as_build,
+                "as_xyz": f"orcamon geom {view_file} --cycle 1",
+                "focus": None,
+            }
+
+            def view():
+                code, out, err = _orcamon(["view"])
+                return code, out.strip().split("\n"), err
+
+            steer.write_json(steer.view_path(), base)
+            code, lines, err = view()
+            edit_row = f"as edit    {as_edit}"
+            build_row = f"as build   {as_build}"
+            check("view prints the build command right after the edit command",
+                  code == 0 and build_row in lines
+                  and lines[lines.index(edit_row) + 1] == build_row,
+                  f"{code} {lines} {err!r}")
+
+            older = {k: v for k, v in base.items() if k != "as_build"}
+            steer.write_json(steer.view_path(), older)
+            code, lines, err = view()
+            check("a document without as_build prints no as build row",
+                  code == 0
+                  and not any(line.startswith("as build") for line in lines),
+                  f"{code} {lines} {err!r}")
+        finally:
+            if saved is None:
+                os.environ.pop("XDG_STATE_HOME", None)
+            else:
+                os.environ["XDG_STATE_HOME"] = saved
+
+
 if __name__ == "__main__":
     test_the_core_needs_only_the_standard_library()
     test_a_job_argument_names_one_job()
@@ -9357,6 +9479,7 @@ if __name__ == "__main__":
     test_new_makes_a_job_from_a_structure_file()
     test_build_replaces_the_picked_atoms()
     test_build_writes_a_checked_draft()
+    test_view_hands_over_a_build()
     print(f"\n{len(FAILURES)} failure(s)"
           + (": " + ", ".join(FAILURES) if FAILURES else ""))
     raise SystemExit(1 if FAILURES else 0)

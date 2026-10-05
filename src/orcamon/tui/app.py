@@ -3372,6 +3372,7 @@ class MonitorApp(App):
             "selection_atoms": [],
             "as_measure": None,
             "as_edit": None,
+            "as_build": None,
             "selection_note": None,
             "draft": None,
             "qm_change": None,
@@ -3409,6 +3410,14 @@ class MonitorApp(App):
                      "--draft", "DIR"])
                 picked = tuple(geometry.selection)
                 doc["selection_note"] = self.selection_note(atoms, picked)
+            if 1 <= len(geometry.selection) <= 2 and all(
+                    0 <= i < len(atoms) for i in geometry.selection):
+                # D2: the person's picks are the build's --at; the agent
+                # copies this line and fills in FRAGMENT and DIR.
+                doc["as_build"] = shlex.join(
+                    ["orcamon", "build", file, "--at",
+                     *(str(i) for i in geometry.selection), "--fragment", "FRAGMENT",
+                     *args, "--draft", "DIR"])
             if geometry.mode_index is not None:
                 mode = vibrations.find_mode(job.state, geometry.mode_index)
                 if mode is not None:
