@@ -264,6 +264,14 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--inhess", metavar="JOB",
                    help="read JOB's <stem>.hess as the initial Hessian (inhess Read); "
                         "replaces the input's Calc_Hess and inhess lines")
+    qm = p.add_mutually_exclusive_group()
+    qm.add_argument("--qm-atoms", metavar="SPEC",
+                    help="set the input's QMAtoms to these atoms")
+    qm.add_argument("--add-qm", metavar="SPEC",
+                    help="add these atoms to QMAtoms")
+    qm.add_argument("--remove-qm", metavar="SPEC",
+                    help="remove these atoms from QMAtoms (in QM/XTB: put them in the "
+                         "xtb layer)")
     p.add_argument("--no-focus", action="store_true",
                    help="do not show the new job in the person's TUI")
     p.add_argument("--cycle", type=int, metavar="C", help="optimization cycle (within --step for a scan)")
