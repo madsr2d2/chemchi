@@ -283,6 +283,14 @@ SELECT_ATOMS = [
     ("H", 4.76, 0.93, 0.0),
 ]
 
+# The rigid-group-move fixture: an O-H2 group strung along +x away from a
+# C-C pair, with a helium atom beyond the group, six atoms the group-move
+# tests share (D1-D3).
+MOVE_ATOMS = [
+    ("C", 0.0, 0.0, 0.0), ("C", 1.5, 0.0, 0.0), ("O", 4.0, 0.0, 0.0),
+    ("H", 4.6, 0.75, 0.0), ("H", 4.6, -0.75, 0.0), ("He", 7.5, 0.0, 0.0),
+]
+
 FAILURES = []
 
 
@@ -3457,6 +3465,96 @@ def test_an_edit_reuses_the_bonds_it_starts_from():
           len(calls) == 3, f"{len(calls)} calls")
 
 
+def test_a_group_moves_rigidly():
+    print("\na group moves rigidly away from the reference atoms (D1-D3)")
+    import math
+
+    from orcamon.core.edit import move_group, move_text
+
+    def coord(atoms, index):
+        element, x, y, z = atoms[index]
+        return element, round(x, 9), round(y, 9), round(z, 9)
+
+    def message(call):
+        try:
+            call()
+        except ValueError as error:
+            return str(error)
+        return None
+
+    before = [tuple(atom) for atom in MOVE_ATOMS]
+    move = move_group(MOVE_ATOMS, {2, 3, 4}, {0, 1}, distance=1.0)
+    check("a distance move shifts only the group, along the reference->group line",
+          coord(move.atoms, 2) == ("O", 5.0, 0.0, 0.0)
+          and [tuple(move.atoms[k]) for k in (0, 1, 5)]
+          == [before[k] for k in (0, 1, 5)]
+          and all(abs(a - b) < 1e-9 for a, b in zip(move.direction, (1.0, 0.0, 0.0)))
+          and move.moved == [2, 3, 4] and move.distance == 1.0
+          and move.new_bonds == [] and move.passed == []
+          and round(move.closest[0], 4) == 2.0427
+          and move.closest[1:] in ((3, 5), (4, 5)))
+    check("the input list is unchanged", [tuple(atom) for atom in MOVE_ATOMS] == before)
+
+    back = move_group(MOVE_ATOMS, {2, 3, 4}, {0, 1}, distance=-1.0)
+    check("a negative distance moves toward the reference and names the bond it forms",
+          len(back.new_bonds) == 1
+          and [(a, b, round(d, 9)) for a, b, d in back.new_bonds] == [(1, 2, 1.5)])
+
+    clear = move_group(MOVE_ATOMS, {2, 3, 4}, {0, 1}, until_clear=2.8)
+    check("until-clear finds the first clear placement and names what it passed",
+          round(clear.distance, 6) == 6.3 and clear.passed == [5]
+          and abs(math.dist(clear.atoms[2][1:], clear.atoms[5][1:]) - 2.8) < 1e-9)
+
+    wider = move_group(MOVE_ATOMS, {2, 3, 4}, {0, 1}, until_clear=3.0)
+    check("a wider clear distance moves further and passes the same atom",
+          round(wider.distance, 6) == 6.5 and wider.passed == [5])
+
+    check("a group already clear need not move",
+          message(lambda: move_group(MOVE_ATOMS, {2, 3, 4}, {0, 1}, until_clear=2.5))
+          == "nothing is closer than 2.50 Å to the group already: it need not move")
+
+    check("a group bonded to the rest is refused with the bond it would stretch",
+          message(lambda: move_group(MOVE_ATOMS, {2, 3}, {0, 1}, distance=1.0))
+          == "the group is bonded to the rest: 2 O-4 H 0.96 Å; a rigid move would stretch it "
+             "(select the whole molecule, or move a group that is not bonded)")
+
+    check("an atom in both the group and the reference is refused",
+          message(lambda: move_group(MOVE_ATOMS, {2, 3, 4}, {1, 2}, distance=1.0))
+          == "atom 2 is in both the group and the reference")
+
+    centred = [("C", -2.0, 0.0, 0.0), ("C", 2.0, 0.0, 0.0), ("He", 0.0, 0.0, 0.0)]
+    check("centres on top of each other give no direction",
+          message(lambda: move_group(centred, {2}, {0, 1}, distance=1.0))
+          == "the group's centre is 0.00 Å from the reference's centre, too close to give "
+             "a direction: choose reference atoms off to one side (for a guest in a cavity, "
+             "the far rim's atoms)")
+
+    check("an empty group or reference, a zero amount and an out-of-range atom are refused",
+          message(lambda: move_group(MOVE_ATOMS, set(), {0, 1}, distance=1.0))
+          == "the group is empty"
+          and message(lambda: move_group(MOVE_ATOMS, {2}, set(), distance=1.0))
+          == "no reference atoms to move away from"
+          and message(lambda: move_group(MOVE_ATOMS, {2, 3, 4}, {0, 1}, distance=0.0))
+          == "a move of 0 Å changes nothing"
+          and message(lambda: move_group(MOVE_ATOMS, {2, 3, 4}, {0, 1}, until_clear=0.0))
+          == "--until-clear needs a distance above 0 Å"
+          and message(lambda: move_group(MOVE_ATOMS, {2, 6}, {0, 1}, distance=1.0))
+          == "atom 6 is out of range: the geometry has 6 atoms (0-5)"
+          and message(lambda: move_group(MOVE_ATOMS, {2, 3, 4}, {0, 9}, distance=1.0))
+          == "atom 9 is out of range: the geometry has 6 atoms (0-5)")
+
+    check("move_text names the group, the amount and the reference",
+          move_text({2, 3, 4}, {0, 1}, move)
+          == "move 3 atoms (2:4) +1.00 Å away from 0:1")
+
+    check("a missing or doubled amount is refused before anything else",
+          message(lambda: move_group(MOVE_ATOMS, {2, 3, 4}, {0, 1}))
+          == "give exactly one of distance and until_clear"
+          and message(lambda: move_group(MOVE_ATOMS, {2, 3, 4}, {0, 1}, distance=1.0,
+                                         until_clear=2.0))
+          == "give exactly one of distance and until_clear")
+
+
 def test_a_draft_is_a_new_job_beside_the_old():
     print("\na draft is a new job directory beside the source, and never in it")
     import tempfile
@@ -4225,6 +4323,7 @@ if __name__ == "__main__":
     test_set_angle_turns_one_arm()
     test_an_angle_edit_reports_near_misses()
     test_an_edit_reuses_the_bonds_it_starts_from()
+    test_a_group_moves_rigidly()
     test_a_draft_is_a_new_job_beside_the_old()
     test_a_draft_takes_new_keywords()
     test_a_replace_refuses_a_partial_geometry()

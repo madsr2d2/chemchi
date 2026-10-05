@@ -31,13 +31,23 @@ from the fixed atom to the moving one by the right-hand rule, so the same
 degrees arrive whichever side moves. `set_dihedral` turns the bond until one
 named dihedral reaches its target, wrapped into [-180, 180), and
 `set_distance` slides one side along the line between the two atoms.
+
+A group move (`move_group`) is a rigid translation of a GROUP away from a
+REFERENCE group (D1): the direction is the unit vector from the reference's
+unweighted centre to the group's. The amount is either a signed distance
+along that direction or the smallest move that leaves no group atom closer
+than `until_clear` angstrom to an atom outside the group, naming the atoms the
+group passes closer than that on the way -- a placement, not a path (D2). A
+group bonded to the rest, a reference atom inside the group, and centres under
+0.1 angstrom apart are refused (D3).
 """
 from __future__ import annotations
 
 import math
 from dataclasses import dataclass
 
-from .geometry import bonds, measure
+from .geometry import _check_in_range, bonds, measure
+from .selection import cli_ranges
 
 # D3: the renderer's covalent rule can miss two hydrogens between the H-H
 # limit (0.744 Å) and 1.0 Å, and an edit that pushes them that close must
@@ -139,6 +149,32 @@ class EditResult:
     closest: tuple | None
     before: float | None = None
     after: float | None = None
+
+
+@dataclass
+class GroupMove:
+    """What one rigid group move did, with the geometry left alone (D1-D3).
+
+    `moved` is the sorted group and `distance` is how far it went along
+    `direction`, a unit vector from the reference's unweighted centre to the
+    group's; a negative distance moved toward the reference. `new_bonds` and
+    `closest` are `_contacts`' answer for the move. `passed` is the sorted
+    atoms outside the group it came closer than `until_clear` angstrom to on
+    the way -- a placement, not a path (D2) -- and is empty for a plain
+    distance. `before`, `after` and `fixed_side` are None, so code that reads
+    an `EditResult` reads this the same way.
+    """
+
+    atoms: list
+    moved: list
+    distance: float
+    direction: tuple
+    new_bonds: list
+    closest: tuple | None
+    passed: list
+    before: None = None
+    after: None = None
+    fixed_side: None = None
 
 
 def _component(n: int, pairs: list, start: int, cut: tuple) -> list[int]:
@@ -300,6 +336,105 @@ def _near_pairs(pairs: list, n: int) -> set[tuple[int, int]]:
                 if j != i:
                     near.add((min(i, j), max(i, j)))
     return near
+
+
+def move_group(atoms: list, group, reference, distance: float | None = None,
+               until_clear: float | None = None) -> GroupMove:
+    """Move `group` rigidly away from `reference` (D1-D3): a translation
+    along the unit vector from the reference's unweighted centre to the
+    group's, by `distance` angstrom (signed: negative moves toward the
+    reference) or by the smallest move that leaves no group atom closer than
+    `until_clear` angstrom to an atom outside the group (D2).
+
+    Exactly one of `distance` and `until_clear` must be given; otherwise the
+    call is ill-posed and a `ValueError` is raised. The move is refused, each
+    time with an `EditError`, when the group or the reference is empty, an
+    atom is in both, a bond crosses the group boundary (a rigid move would
+    stretch it), the two centres are under 0.1 angstrom apart (no direction),
+    `distance` is 0, or `until_clear` is not above 0. `until_clear` names the
+    atoms the group passes closer than the limit to on the way -- a placement,
+    not a path. The input list is left alone."""
+    if (distance is None) == (until_clear is None):
+        raise ValueError("give exactly one of distance and until_clear")
+    group = sorted(set(group))
+    reference = sorted(set(reference))
+    if not group:
+        raise EditError("the group is empty")
+    if not reference:
+        raise EditError("no reference atoms to move away from")
+    _check_in_range(group, len(atoms))
+    _check_in_range(reference, len(atoms))
+    overlap = sorted(set(group) & set(reference))
+    if overlap:
+        raise EditError(f"atom {overlap[0]} is in both the group and the reference")
+    group_set = set(group)
+    crossing = []
+    for a, b in _pairs_for(atoms):
+        if (a in group_set) == (b in group_set):
+            continue
+        if b in group_set:
+            a, b = b, a
+        crossing.append((a, b))
+    if crossing:
+        found = ", ".join(
+            f"{a} {atoms[a][0]}-{b} {atoms[b][0]} "
+            f"{math.dist(atoms[a][1:], atoms[b][1:]):.2f} Å" for a, b in crossing)
+        raise EditError("the group is bonded to the rest: " + found +
+                        "; a rigid move would stretch it (select the whole molecule, "
+                        "or move a group that is not bonded)")
+
+    def centre(indices: list) -> tuple:
+        return tuple(sum(atoms[i][k] for i in indices) / len(indices) for k in (1, 2, 3))
+
+    group_centre = centre(group)
+    reference_centre = centre(reference)
+    apart = math.dist(group_centre, reference_centre)
+    if apart < 0.1:
+        raise EditError(
+            f"the group's centre is {apart:.2f} Å from the reference's centre, too close "
+            "to give a direction: choose reference atoms off to one side (for a guest "
+            "in a cavity, the far rim's atoms)")
+    u = tuple((group_centre[k] - reference_centre[k]) / apart for k in range(3))
+    if distance is not None:
+        if distance == 0:
+            raise EditError("a move of 0 Å changes nothing")
+        t = distance
+        passed: list[int] = []
+    else:
+        if until_clear <= 0:
+            raise EditError("--until-clear needs a distance above 0 Å")
+        intervals = []
+        for a in group:
+            for b in range(len(atoms)):
+                if b in group_set:
+                    continue
+                p = (atoms[a][1] - atoms[b][1], atoms[a][2] - atoms[b][2],
+                     atoms[a][3] - atoms[b][3])
+                s = u[0] * p[0] + u[1] * p[1] + u[2] * p[2]
+                disc = s * s - (p[0] ** 2 + p[1] ** 2 + p[2] ** 2) + until_clear * until_clear
+                if disc > 0:
+                    root = math.sqrt(disc)
+                    intervals.append((-s - root, -s + root, b))
+        t = 0.0
+        for lo, hi, _b in sorted(intervals):
+            if lo >= t:
+                break
+            if hi > t:
+                t = hi
+        passed = sorted({b for lo, _hi, b in intervals if 0 <= lo < t})
+        if t == 0:
+            raise EditError(f"nothing is closer than {until_clear:.2f} Å to the group "
+                            "already: it need not move")
+    after = []
+    for index, atom in enumerate(atoms):
+        if index in group_set:
+            after.append((atom[0],) + tuple(
+                atom[k] + t * u[k - 1] for k in (1, 2, 3)))
+        else:
+            after.append(atom)
+    new_bonds, closest = _contacts(_pairs_for(atoms), after, group, (-1, -1))
+    return GroupMove(atoms=after, moved=group, distance=t, direction=u,
+                     new_bonds=new_bonds, closest=closest, passed=passed)
 
 
 def rotate_bond(atoms: list, i: int, j: int, degrees: float, move: int | None = None) -> EditResult:
@@ -502,6 +637,13 @@ def set_text(selection, result: EditResult) -> str:
                 f"to {result.after:.1f}° (was {result.before:.1f}°)")
     a, b, c, d = selection
     return f"set dihedral {a}-{b}-{c}-{d} to {result.after:.1f}° (was {result.before:.1f}°)"
+
+
+def move_text(group, reference, move: GroupMove) -> str:
+    """The one line naming a group move: `move 3 atoms (2:4) +1.00 Å away
+    from 0:1` (D1)."""
+    return (f"move {len(group)} atoms ({cli_ranges(group)}) "
+            f"{move.distance:+.2f} Å away from {cli_ranges(reference)}")
 
 
 def bond_changes(before_atoms: list, after_atoms: list) -> tuple[list, list, int]:
