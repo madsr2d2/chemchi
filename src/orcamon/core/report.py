@@ -552,7 +552,9 @@ def summary_lines(report: JobReport) -> list[Line]:
 
     if status in _LIVE_STATUSES:
         if report._path_progress is not None:
-            progress = report._path_progress
+            # A path row may already carry it (a CREST stage): say it once.
+            progress = ("" if report._path_progress in (report._path_summary or "")
+                        else report._path_progress)
         else:
             bits = []
             if report.scan_step is not None:
