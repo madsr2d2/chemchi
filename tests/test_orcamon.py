@@ -1575,7 +1575,11 @@ def test_text_fog_holds_still_under_rotation():
 def test_the_tui_runs_headless():
     print("\nthe TUI, headless: selection, maximize, refresh, a new job, an event")
     import asyncio
+    import io
     import time as _time
+
+    from rich.console import Console
+
     from orcamon.tui.app import MonitorApp
 
     async def drive(t, hook_file):
@@ -1601,9 +1605,12 @@ def test_the_tui_runs_headless():
             await pilot.pause(0.3)
             label = app.selected_label
             job = app.selected_job()
-            # The summary is a Rich renderable now (RV4); the themed markup
-            # it was built from is what the app keeps as its rendered text.
-            summary = app._rendered_text.get("summary", "")
+            # The summary is a Rich renderable (RV4): render the Group the
+            # widget actually holds. `Static.render()` would give its repr,
+            # and the app's cache only the markup from before the update.
+            buf = io.StringIO()
+            Console(width=80, file=buf).print(app.query_one("#summary").content)
+            summary = buf.getvalue()
             check("the geometry pane names the job, the summary its status",
                   label in app.query_one("#geometry").border_subtitle
                   and job.status.value in summary, summary[:200])
