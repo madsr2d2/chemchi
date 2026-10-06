@@ -10,7 +10,7 @@ Plan: `docs/plans/PLAN_ORCAMON_REVIEW.md`. Branch `master` from `master` (`52d5b
 | RV4 Summary wrapping, CREST progress once | DONE | f519ec8, 4dee48a | 2 | test_monitor 500, test_orcamon 798; reviewer PASS. Accepted deviations: cache key is themed markup (not the plan's tuple), and `test_the_tui_runs_headless` reads the widget's `.content` |
 | RV5 One boundary-hydrogen warning | DONE | 7ec2a7a | 1 | test_monitor 500, test_orcamon 800; reviewer PASS, no findings |
 | RV6 conv and files for xtb/CREST | DONE | 44a5afd | 1 | test_monitor 500, test_orcamon 802; reviewer PASS, no findings |
-| RV7 Python 3.11, CREST TOML reader | TODO | | | |
+| RV7 Python 3.11, CREST TOML reader | DONE | 66ea120 | 1 | test_monitor 505, test_orcamon 802; reviewer PASS, no findings |
 | RV8 A CREST TOML file is a job | TODO | | | |
 | RV9 Read a TOML-driven CREST run | TODO | | | |
 | RV10 check reads a CREST TOML | TODO | | | |
@@ -35,6 +35,7 @@ Statuses: TODO | DONE | BLOCKED
 | RV4 | 500 pass, 0 failure(s) | 798 pass, 0 failure(s) |
 | RV5 | 500 pass, 0 failure(s) | 800 pass, 0 failure(s) |
 | RV6 | 500 pass, 0 failure(s) | 802 pass, 0 failure(s) |
+| RV7 | 505 pass, 0 failure(s) | 802 pass, 0 failure(s) |
 
 ## Gates
 
@@ -51,6 +52,7 @@ Statuses: TODO | DONE | BLOCKED
 - 2026-10-06T11:25Z RV4 DONE at f519ec8, 4dee48a, 2 rounds (round 1 REVISE: test read the app cache instead of the widget; fixed), reviewer PASS. test_monitor 500, test_orcamon 798.
 - 2026-10-06T11:31Z RV5 DONE at 7ec2a7a, 1 round, reviewer PASS. test_monitor 500, test_orcamon 800.
 - 2026-10-06T11:41Z RV6 DONE at 44a5afd, 1 round, reviewer PASS. test_monitor 500, test_orcamon 802. Phase 1 complete.
+- 2026-10-06T11:52Z RV7 DONE at 66ea120, 1 round, reviewer PASS. test_monitor 505, test_orcamon 802.
 
 ## Backlog
 
@@ -60,3 +62,4 @@ Statuses: TODO | DONE | BLOCKED
 - RV4: the plan's step 3 wording (a tuple in `_rendered_text["summary"]`) conflicts with `test_statuses_take_the_theme_colours`; the plan text should be corrected.
 - RV4: `summary_lines` skips `progress` by setting `progress = ""` rather than an explicit early skip (behaves the same).
 - RV5: the `k > 6` ("and N more") branch has no automated test; it was checked by hand only.
+- RV7: `toml_input` accepts `True` for `chrg`, `uhf` or `threads`, since `bool` subclasses `int` (unlikely edge case).
