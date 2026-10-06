@@ -20,7 +20,7 @@ from __future__ import annotations
 
 import re
 import shlex
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from . import cresttoml
@@ -44,6 +44,14 @@ _STAGES = (
 )
 _LOWEST_ENERGY_RE = re.compile(r"^\s*(?:CREGEN>\s*)?E lowest\s*:\s*(-?\d+\.\d+)\s*$")
 _CONFORMERS_RE = re.compile(r"number of unique conformers for further calc\s+(\d+)")
+# A screen's result table (D5): CREST prints each stage's structures as a
+# `structure  ΔE(kcal/mol)  Etot(Eh)` table and renames the final one to
+# protonated/deprotonated/tautomers.xyz. The last table before that rename is
+# the result, and its first Etot (the lowest) is the screen's energy.
+_TABLE_HEADER_RE = re.compile(r"^\s*structure\s+ΔE\(kcal/mol\)\s+Etot\(Eh\)\s*$")
+_TABLE_ROW_RE = re.compile(r"^\s+(\d+)\s+(-?\d+\.\d+)\s+(-?\d+\.\d+)\s*$")
+_SCREEN_RENAME_RE = re.compile(
+    r"^> Sorted file was renamed to (protonated\.xyz|deprotonated\.xyz|tautomers\.xyz)\s*$")
 # The echoed input block (D11): CREST copies the TOML it was given into its
 # log, between two rules of `*`, each file line prefixed by `* `.
 _ECHO_HEADER_RE = re.compile(r"^\* INPUT FILE \S+ content \(without comments\):\s*$")
@@ -97,6 +105,13 @@ class CrestState(JobState):
     mtd_done: int = 0
     conformer_count: int | None = None
     interrupted: bool = False
+    # A finished protonation, deprotonation or tautomer screen (D5): the file
+    # CREST renamed the result to and the row count and lowest Etot of the
+    # last `structure  ΔE(kcal/mol)  Etot(Eh)` table it printed.
+    screen_file: str | None = None
+    screen_count: int | None = None
+    _table: list = field(default_factory=list)
+    _in_table: bool = False
     # The TOML CREST copied into its log (D11): a run says what it is even
     # when its job file is gone.
     toml_text: str | None = None
@@ -141,6 +156,20 @@ class CrestState(JobState):
             self._echo = 1
             self.toml_text = ""
             return
+
+        # A screen's result table (D5): its header starts one, its rows hold
+        # each structure's Etot, and any other line ends it. Rows are not read
+        # as any other line of the log.
+        if _TABLE_HEADER_RE.match(line):
+            self._in_table = True
+            self._table = []
+            return
+        if self._in_table:
+            m = _TABLE_ROW_RE.match(line)
+            if m:
+                self._table.append(float(m.group(3)))
+                return
+            self._in_table = False
 
         # The line after "Command line input:" is the command that was run.
         # Blank lines in between are stepped over; the first non-blank line
@@ -223,6 +252,15 @@ class CrestState(JobState):
         m = _CONFORMERS_RE.search(line)
         if m:
             self.conformer_count = int(m.group(1))
+
+        m = _SCREEN_RENAME_RE.match(line)
+        if m:
+            # The last table before the rename is the screen's result (D5).
+            self.screen_file = m.group(1)
+            self.screen_count = len(self._table)
+            if self._table:
+                self.final_energy = self._table[0]
+                self.final_energy_label = "lowest structure"
 
         m = _RUNTIME_RE.search(line)
         if m:

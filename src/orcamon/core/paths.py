@@ -304,8 +304,9 @@ def path_summary(state) -> tuple[str, str] | None:
     job has no path rows."""
     if state.program == "crest":
         # A CREST run's result is its ensemble: the conformer count once the
-        # run has one, otherwise the stage it is in (D9, D10). An entropy
-        # run's S(total) joins the count it was computed from (RV9).
+        # run has one, otherwise the stage it is in (D9, D10). A finished
+        # screen counts its structures instead (D5). An entropy run's S(total)
+        # joins the count it was computed from (RV9).
         if state.conformer_count is not None:
             entropy = ""
             if state.entropy_total is not None:
@@ -313,6 +314,10 @@ def path_summary(state) -> tuple[str, str] | None:
                            f"at {state.entropy_temperature:g} K")
             return (f"ensemble   {state.conformer_count} conformers{entropy}",
                     f"{state.conformer_count} conformers{entropy}")
+        if state.screen_count is not None:
+            # A finished screen found structures, not an ensemble (D5).
+            n = state.screen_count
+            return (f"structures {n} in {state.screen_file}", f"{n} structures")
         progress = crest_progress(state)
         if progress is not None:
             return (f"CREST      {progress}", progress)

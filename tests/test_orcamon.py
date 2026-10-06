@@ -10605,6 +10605,69 @@ def test_a_newer_job_file_has_not_run():
               f"{code} {doc} {err!r}")
 
 
+def test_a_finished_screen_reads_as_one():
+    print("\na finished deprotonation screen says what it found (D5)")
+    import tempfile
+    from pathlib import Path
+
+    from test_monitor import WATER_XYZ
+
+    toml = (
+        "# orcamon crest job: test\n"
+        'input = "job.xyz"\n'
+        'runtype = "deprotonate"\n'
+        "threads = 2\n"
+        "\n"
+        "[calculation]\n"
+        "\n"
+        "[[calculation.level]]\n"
+        'method = "gfnff"\n'
+        "chrg = 0\n"
+        "uhf = 0\n"
+    )
+    log = (
+        "       ║    Conformer-Rotamer Ensemble Sampling Tool    ║\n"
+        " Command line input:\n"
+        " $ crest job.toml\n"
+        " structure      ΔE(kcal/mol)                 Etot(Eh)\n"
+        "         1            0.0000            -1.7531691900\n"
+        "         2            1.3000            -1.6194968900\n"
+        "> Sorted file was renamed to deprotonated.xyz\n"
+        " CREST terminated normally.\n"
+    )
+    deprotonated = (
+        "2\n"
+        "  -1.75316919  1.0\n"
+        "O     0.000000     0.000000     0.000000\n"
+        "H     0.957000     0.000000     0.000000\n"
+        "2\n"
+        "  -1.61949689  1.0\n"
+        "O     0.000000     0.000000     0.100000\n"
+        "H     0.957000     0.000000     0.100000\n"
+    )
+
+    with tempfile.TemporaryDirectory(prefix="orcamon_cli_screen_") as tmp:
+        root = Path(tmp)
+        d = root / "screen"
+        d.mkdir()
+        (d / "job.xyz").write_text(WATER_XYZ)
+        (d / "job.toml").write_text(toml)
+        (d / "job.out").write_text(log)
+        (d / "deprotonated.xyz").write_text(deprotonated)
+
+        base = ["--root", str(root), "--liveness", "mtime", "--no-cache"]
+        code, out, err = _orcamon([*base, "ls"])
+        row = next((line for line in out.splitlines() if "screen" in line), "")
+        check("ls lists the finished screen as the structures it found",
+              code == 0 and "2 structures" in row,
+              f"{code} {out!r} {err!r}")
+
+        code, out, err = _orcamon([*base, "energies", "screen"])
+        check("energies ends by naming the lowest structure",
+              code == 0 and out.splitlines()[-1] == "dE from the lowest structure",
+              f"{code} {out!r} {err!r}")
+
+
 def test_the_docs_describe_running_xtb_and_crest():
     print("\nthe README and the shipped skill say how to write, hold, run and stop a job")
     from pathlib import Path
@@ -10781,6 +10844,7 @@ if __name__ == "__main__":
     test_run_reports_a_quick_finish()
     test_a_crest_toml_job_is_found()
     test_a_newer_job_file_has_not_run()
+    test_a_finished_screen_reads_as_one()
     test_the_docs_describe_running_xtb_and_crest()
     print(f"\n{len(FAILURES)} failure(s)"
           + (": " + ", ".join(FAILURES) if FAILURES else ""))

@@ -4770,6 +4770,52 @@ def test_a_screen_keeps_its_asked_charge():
           f"{fields and fields.charge}")
 
 
+def test_a_screen_counts_its_structures():
+    print("\na finished screen counts its last table's structures (D5)")
+    from orcamon.core.crestlog import CrestState
+    from orcamon.core.paths import path_summary
+
+    P = Path("/nonexistent")
+
+    def state_of(text):
+        state = CrestState(path=P, stem="crest")
+        state.feed_text(text)
+        return state
+
+    protonate = state_of(
+        " structure      ΔE(kcal/mol)                 Etot(Eh)\n"
+        "         1            0.0000            -8.1111111100\n"
+        "         2            1.0000            -8.1011111100\n"
+        "> Sorted file was renamed to protonate_3.xyz\n"
+        "\n"
+        " structure      ΔE(kcal/mol)                 Etot(Eh)\n"
+        "         1            0.0000            -8.2566672300\n"
+        "\n"
+        "> Sorted file was renamed to protonated.xyz\n"
+        "> All other temporary protonate_*.xyz files are removed by default.\n")
+    check("only the last table before the rename is the screen's result",
+          protonate.screen_file == "protonated.xyz"
+          and protonate.screen_count == 1
+          and protonate.final_energy == -8.25666723
+          and protonate.final_energy_label == "lowest structure",
+          f"{protonate.screen_file} {protonate.screen_count} "
+          f"{protonate.final_energy} {protonate.final_energy_label}")
+
+    deprotonate = state_of(
+        " structure      ΔE(kcal/mol)                 Etot(Eh)\n"
+        "         1            0.0000            -1.7531691900\n"
+        "         2            1.3000            -1.6194968900\n"
+        "> Sorted file was renamed to deprotonated.xyz\n")
+    check("a screen's count is its last table's rows",
+          deprotonate.screen_file == "deprotonated.xyz"
+          and deprotonate.screen_count == 2,
+          f"{deprotonate.screen_file} {deprotonate.screen_count}")
+    check("the summary names the structures and the file that holds them",
+          path_summary(deprotonate) == ("structures 2 in deprotonated.xyz",
+                                        "2 structures"),
+          f"{path_summary(deprotonate)}")
+
+
 def test_a_command_line_says_what_a_run_is():
     print("\nan xtb or CREST run's command line says what the run is")
     import tempfile
@@ -5115,6 +5161,7 @@ if __name__ == "__main__":
     test_a_crest_toml_is_read()
     test_a_toml_crest_run_is_read()
     test_a_screen_keeps_its_asked_charge()
+    test_a_screen_counts_its_structures()
     test_a_command_line_says_what_a_run_is()
     test_an_xtb_and_a_crest_report()
     test_atom_ranges_read_and_write()
