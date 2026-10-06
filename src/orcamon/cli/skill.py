@@ -2,12 +2,14 @@
 
 The skill describes commands, flags, exit codes and JSON keys. Kept anywhere
 else it goes stale the first time a command changes, so it lives in the
-package (`SKILL.md`, package data) and is released with the commands. Only
-the judgement calls are written by hand; the command reference is generated
-from the argparse parsers every time it is printed, so a flag cannot be
-documented that does not exist, or exist undocumented.
+package (`skill/`, package data) and is released with the commands. Only
+the judgement calls are written by hand -- SKILL.md and its topic files --
+and the command reference (`reference.md`) is generated from the argparse
+parsers every time it is printed, so a flag cannot be documented that does
+not exist, or exist undocumented.
 
-    orcamon skill                          print it
+    orcamon skill                          print SKILL.md
+    orcamon skill --file NAME              print another of the skill's files
     orcamon skill install [--user | --project DIR] [--force]
     orcamon skill --check [--user | --project DIR]
 """
@@ -27,9 +29,22 @@ _FRONTMATTER_RE = re.compile(r"\A---\n(.*?)\n---\n", re.S)
 _VERSION_RE = re.compile(rf"^\s*{VERSION_KEY}:\s*(\S+)\s*$", re.M)
 
 
+def files() -> dict[str, str]:
+    """The hand-written skill files: SKILL.md first, the rest by name."""
+    directory = resources.files("orcamon").joinpath("skill")
+    names = sorted(entry.name for entry in directory.iterdir() if entry.name.endswith(".md"))
+    names.sort(key=lambda name: name != "SKILL.md")
+    return {name: directory.joinpath(name).read_text(encoding="utf-8") for name in names}
+
+
 def body() -> str:
-    """The hand-written skill: frontmatter and body."""
-    return resources.files("orcamon").joinpath("SKILL.md").read_text(encoding="utf-8")
+    """Every hand-written file's text, joined, in `files()` order."""
+    return "\n".join(files().values())
+
+
+def skill_md() -> str:
+    """SKILL.md's text."""
+    return files()["SKILL.md"]
 
 
 def _usage(action: argparse.Action) -> str:
@@ -53,13 +68,16 @@ def reference(parser: argparse.ArgumentParser) -> str:
     line per flag -- because it is read by a model with a context budget."""
     from . import EXIT_CODES, subcommands
 
-    lines = ["## Command reference", "",
-             "Generated from the installed orcamon's own parser; the flags below are the ones that exist.",
-             "", "Global options (before or after the command):", ""]
+    commands = subcommands(parser)
+    lines = ["# orcamon command reference", "", "## Contents", ""]
+    lines += [f"- orcamon {name}" for name in commands]
+    lines += ["", "## Commands", "",
+              "Generated from the installed orcamon's own parser; the flags below are the ones that exist.",
+              "", "Global options (before or after the command):", ""]
     for action in parser._actions:
         if action.option_strings and action.dest not in ("help", "version"):
             lines.append(f"- `{_usage(action)}`: {_help(action)}")
-    for name, sub in subcommands(parser).items():
+    for name, sub in commands.items():
         lines += ["", f"### orcamon {name}", "", (sub.description or "").split("\n")[0], ""]
         for action in sub._actions:
             if action.dest in ("help", "root", "liveness", "quiet_after", "no_cache"):
@@ -74,8 +92,15 @@ def reference(parser: argparse.ArgumentParser) -> str:
     return "\n".join(lines) + "\n"
 
 
+def all_files(parser: argparse.ArgumentParser) -> dict[str, str]:
+    """The skill as printed and installed: the hand-written files plus the
+    generated `reference.md`."""
+    return {**files(), "reference.md": reference(parser)}
+
+
 def full_text(parser: argparse.ArgumentParser) -> str:
-    return body().rstrip("\n") + "\n\n" + reference(parser)
+    """Every file of `all_files`, joined."""
+    return "\n".join(all_files(parser).values())
 
 
 def stamped(text: str) -> str:
@@ -97,10 +122,17 @@ def cmd_skill(args) -> int:
     from . import build_parser
 
     parser = build_parser()
+    if args.file is not None:
+        names = all_files(parser)
+        if args.file not in names:
+            print(f"no skill file {args.file!r}: {', '.join(names)}", file=sys.stderr)
+            return 2
+        sys.stdout.write(names[args.file])
+        return 0
     if args.check:
         return _check(args, parser)
     if args.action is None:
-        sys.stdout.write(full_text(parser))
+        sys.stdout.write(skill_md())
         return 0
     if args.action == "install":
         return _install(args, parser)
@@ -121,7 +153,9 @@ def _install(args, parser) -> int:
                   "--force to replace it", file=sys.stderr)
             return 2
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(stamped(full_text(parser)), encoding="utf-8")
+    for name, text in all_files(parser).items():
+        (path.parent / name).write_text(stamped(text) if name == "SKILL.md" else text,
+                                        encoding="utf-8")
     print(path)
     return 0
 
@@ -148,10 +182,21 @@ def _check(args, parser) -> int:
     if m.group(1) != __version__:
         print(f"installed skill is {m.group(1)}, orcamon is {__version__}: run `orcamon skill install`")
         return 1
-    if installed != stamped(full_text(parser)):
-        print(f"{path} differs from what orcamon {__version__} prints (edited, or a stale build): "
-              "run `orcamon skill install`")
-        return 1
+    for name, text in all_files(parser).items():
+        file_path = path.parent / name
+        expected = stamped(text) if name == "SKILL.md" else text
+        try:
+            current = file_path.read_text(encoding="utf-8")
+        except FileNotFoundError:
+            print(f"{file_path} is missing: run `orcamon skill install`")
+            return 1
+        except OSError as exc:
+            print(f"cannot read {file_path}: {exc}")
+            return 1
+        if current != expected:
+            print(f"{file_path} differs from what orcamon {__version__} prints (edited, or a stale build): "
+                  "run `orcamon skill install`")
+            return 1
     print(f"{path} is current (orcamon {__version__})")
     return 0
 
@@ -163,6 +208,8 @@ def add_parser(add) -> None:
                    help="write the skill to .claude/skills/orcamon/SKILL.md")
     p.add_argument("--check", action="store_true",
                    help="exit 0 if the installed skill is current, 1 if stale or edited, 2 if absent")
+    p.add_argument("--file", metavar="NAME",
+                   help="print one of the skill's other files (reference.md, …)")
     where = p.add_mutually_exclusive_group()
     where.add_argument("--user", action="store_true", help="under ~/.claude (the default)")
     where.add_argument("--project", metavar="DIR", help="under DIR/.claude instead")

@@ -34,10 +34,11 @@ fixture both need lives in `test_monitor.py` and `test_orcamon.py` imports it.
   the person's TUI.
 - **Never start, stop or signal a real ORCA job** unless the person asked for
   that job.
-- **The skill is package data** (`src/orcamon/SKILL.md`): the command
-  reference is generated from argparse. Never put an `orcamon …` line in a
-  fenced block there — `test_the_skill_examples_run` executes them. A new
-  command must be named in the skill's prose (`test_the_skill_names_every_command`).
+- **The skill is package data** (`src/orcamon/skill/`): every file in it is
+  package data, `reference.md` is generated from argparse. Never put an
+  `orcamon …` line in a fenced block there — `test_the_skill_examples_run`
+  executes them. A new command must be named in the skill's prose
+  (`test_the_skill_names_every_command`).
 - **JSON documents are a contract**: never change an existing key set or
   `REPORT_SCHEMA` without meaning to (`test_report_keys_are_stable`).
 - README `--help` blocks are pasted at `COLUMNS=90`.

@@ -8456,6 +8456,19 @@ def test_skill_install_and_check():
               text.replace(f"metadata:\n  orcamon_version: {__version__}\n", "") == out, "")
         code, out, err = _orcamon(["skill", "--check", *where])
         check("current: --check exits 0", code == 0, out + err)
+        reference = path.parent / "reference.md"
+        check("install writes reference.md beside SKILL.md",
+              reference.exists() and reference.read_text().startswith("# orcamon command reference"),
+              out + err)
+        code, out, err = _orcamon(["skill", "--file", "reference.md"])
+        unknown_code, unknown_out, unknown_err = _orcamon(["skill", "--file", "nope.md"])
+        check("`skill --file NAME` prints one file, and an unknown name exits 2",
+              code == 0 and out.startswith("# orcamon command reference") and unknown_code == 2,
+              out + err + unknown_out + unknown_err)
+        reference.unlink()
+        code, out, err = _orcamon(["skill", "--check", *where])
+        check("a missing file: --check exits 1 and says so",
+              code == 1 and "is missing" in out, out + err)
         path.write_text(text.replace("## Waiting", "## Waiting (edited)"))
         code, out, err = _orcamon(["skill", "--check", *where])
         check("edited: --check exits 1", code == 1 and "differs" in out, out)
