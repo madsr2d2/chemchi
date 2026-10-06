@@ -491,8 +491,9 @@ def _energies_path(args, job: Job, state, view, label: str | None) -> int:
     """The energies of an IRC or NEB path, or a finished CREST ensemble: one
     row per point, with ORCA's own dE from the TS (IRC) or from image 0 (NEB)
     and, for an IRC, the monitored internals the header names. A CREST
-    ensemble's dE is from its lowest conformer, and its label line is not
-    printed: `label` names the run's final energy, which only one row is."""
+    ensemble's dE is from its lowest conformer -- a screen's from its lowest
+    structure -- and its label line is not printed: `label` names the run's
+    final energy, which only one row is."""
     rows = view.points[-args.last:] if args.last else view.points
     if args.json:
         _emit_json({"job": job.label, "mode": view.kind, "truncated": False,
@@ -513,6 +514,10 @@ def _energies_path(args, job: Job, state, view, label: str | None) -> int:
         out(line)
     footer = {"irc": "dE from the TS", "neb": "dE from image 0",
               "ensemble": "dE from the lowest conformer"}[view.kind]
+    if (view.kind == "ensemble" and view.points
+            and view.points[0].label.startswith("structure")):
+        # A screen's rows are structures, not conformers (D5).
+        footer = "dE from the lowest structure"
     out(footer)
     if label and view.kind != "ensemble":
         out(f"energies are the {label} total")
