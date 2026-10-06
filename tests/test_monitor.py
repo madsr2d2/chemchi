@@ -3132,6 +3132,31 @@ def test_the_summary_shows_the_input():
               f"{keys} (status {job.status.value})")
 
 
+def test_a_crest_run_says_its_progress_once():
+    print("\na live CREST run says its stage once, not in both the path and progress rows")
+    from orcamon.core.crestlog import CrestState, crest_input
+
+    P = Path("/nonexistent")
+    state = CrestState(path=P, stem="crest")
+    state.feed_text(CREST_KILLED_LOG)
+    job = Job(P, "crest", Path("/"), label="x", program="crest", log="crest.out")
+    job.state = state
+    job.input = crest_input(state)
+    job.liveness = Liveness(True, "process")
+    job.parsed = True
+    state.has_out = True
+    job.status = compute_status(state, job.liveness, None)
+    job.flags = attention(state, job.input, job.status, None)
+    job.wall_time_s = state.wall_time_s
+    report = build_report(job)
+    keys = [key for key, _ in summary_lines(report)]
+    check("a live CREST run has a path row and no repeated progress row",
+          report._path_progress is not None
+          and report._path_progress in (report._path_summary or "")
+          and "path" in keys and "progress" not in keys,
+          f"{keys} from {report._path_summary!r} and {report._path_progress!r}")
+
+
 def test_the_steer_files_name_one_live_tui():
     print("\nthe steer files name the one live TUI on this host")
     import subprocess
@@ -4846,6 +4871,7 @@ if __name__ == "__main__":
     test_the_summary_counts_the_whole_system()
     test_an_input_names_its_qm_region()
     test_the_summary_shows_the_input()
+    test_a_crest_run_says_its_progress_once()
     test_the_steer_files_name_one_live_tui()
     test_a_followed_path_point_is_addressed()
     test_the_edit_bond_rule()

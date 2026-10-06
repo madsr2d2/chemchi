@@ -11,6 +11,8 @@ import time
 from dataclasses import dataclass, replace
 from pathlib import Path
 
+from rich.console import Group
+from rich.table import Table
 from rich.text import Text
 from textual import work
 from textual.app import App, ComposeResult
@@ -39,8 +41,8 @@ from ..core.job import Job
 from ..core.liveness import lookup, make_probe
 from ..core.orca_input import qm_atoms
 from ..core.report import (
-    FINISHED_WITH_FLAGS_STYLE, STATUS_STYLE, build_report, describe_point,
-    geometry_shown, render_summary_markup,
+    FINISHED_WITH_FLAGS_STYLE, STATUS_STYLE, Line, build_report, describe_point,
+    geometry_shown, render_summary_markup, summary_lines,
 )
 from ..core.status import QUIET_AFTER_S, TERMINAL, Status
 from ..core.units import EH_TO_KJ_PER_MOL
@@ -2126,6 +2128,24 @@ def themed_markup(markup: str, palette: dict[str, str]) -> str:
     )
 
 
+def summary_renderable(lines: list[Line], palette: dict[str, str]) -> Group:
+    """The summary pane's rows as Rich renderables: every labelled row is a
+    two-column grid whose value wraps under itself, not under the label."""
+    items = []
+    for key, segs in lines:
+        assembled = [(t, themed(s, palette)) if s else t for t, s in segs]
+        if key in ("flag", "crash"):
+            items.append(Text.assemble(*assembled))
+            continue
+        table = Table.grid(padding=0)
+        table.add_column(width=9, no_wrap=True)
+        table.add_column(ratio=1)
+        table.add_row(Text(segs[0][0].rstrip()),
+                      Text.assemble(*assembled[1:]))
+        items.append(table)
+    return Group(*items)
+
+
 def _status_style(job: Job, palette: dict[str, str]) -> str:
     if job.status is Status.FINISHED and job.flags:
         return themed(FINISHED_WITH_FLAGS_STYLE, palette)
@@ -3326,10 +3346,15 @@ class MonitorApp(App):
             self._publish_view(None, None)
             return
 
-        self._show_text(
-            summary,
-            themed_markup(render_summary_markup(build_report(job)), theme_palette(self)),
-        )
+        report = build_report(job)
+        palette = theme_palette(self)
+        # The key is the themed markup, not the renderable: it changes with
+        # either the rows or the palette, which is exactly when the summary
+        # must be replaced (D7). The plain text alone would not.
+        shown = themed_markup(render_summary_markup(report), palette)
+        if self._rendered_text.get("summary") != shown:
+            self._rendered_text["summary"] = shown
+            summary.update(summary_renderable(summary_lines(report), palette))
         self._publish_view(job, point)
 
     def selection_note(self, atoms, selection) -> str | None:

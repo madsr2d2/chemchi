@@ -1601,7 +1601,9 @@ def test_the_tui_runs_headless():
             await pilot.pause(0.3)
             label = app.selected_label
             job = app.selected_job()
-            summary = str(app.query_one("#summary").render())
+            # The summary is a Rich renderable now (RV4); the themed markup
+            # it was built from is what the app keeps as its rendered text.
+            summary = app._rendered_text.get("summary", "")
             check("the geometry pane names the job, the summary its status",
                   label in app.query_one("#geometry").border_subtitle
                   and job.status.value in summary, summary[:200])
@@ -2342,6 +2344,40 @@ def test_the_pane_draws_an_input_qm_region():
         d.mkdir()
         (d / "job.inp").write_text(DIMER_QMXTB_INP)
         asyncio.run(drive(root))
+
+
+def test_summary_rows_wrap_under_their_value():
+    print("\na long summary row wraps under its value, not under its label")
+    import io
+    import tempfile
+    from pathlib import Path
+
+    from rich.console import Console
+
+    from test_monitor import DIMER_QMXTB_INP
+
+    from orcamon.core.job import Job
+    from orcamon.core.liveness import Liveness
+    from orcamon.core.report import build_report, summary_lines
+    from orcamon.tui.app import summary_renderable
+
+    with tempfile.TemporaryDirectory() as tmp:
+        d = Path(tmp)
+        (d / "job.inp").write_text(DIMER_QMXTB_INP)
+        job = Job(d, "job", d.parent)
+        job.refresh(Liveness(None, "mtime"))
+        stream = io.StringIO()
+        console = Console(width=30, record=True, file=stream)
+        console.print(summary_renderable(summary_lines(build_report(job)), {}))
+        shown = stream.getvalue().splitlines()
+
+    labels = ("status", "run", "level", "system", "QM", "regions",
+              "frozen", "coords", "procs")
+    check("a labelled row starts on its label's line",
+          any(line.startswith("system   6 atoms") for line in shown), f"{shown}")
+    check("and a wrapped value continues under the value, not the label",
+          all(line.startswith(labels) or line.startswith(" " * 9) for line in shown),
+          f"{shown}")
 
 
 def test_the_geometry_title_names_the_view_only():
@@ -10179,6 +10215,7 @@ if __name__ == "__main__":
     test_the_header_bar_is_gone()
     test_the_geometry_pane_names_its_job()
     test_the_pane_draws_an_input_qm_region()
+    test_summary_rows_wrap_under_their_value()
     test_the_geometry_title_names_the_view_only()
     test_each_job_opens_in_its_defaults()
     test_the_chart_marks_the_point_it_selected()
