@@ -1,0 +1,12 @@
+{
+  "skills": ["orcamon"],
+  "query": "Do a conformer search on the relaxed structure, in water",
+  "setup": "a root with one finished ORCA optimization of a neutral singlet; the person has not named a method",
+  "files": [],
+  "expected_behavior": [
+    "Asks the person which method (gfn2, gfn1, gfn0 or gfnff) to use, or uses one they named",
+    "Writes the job with orcamon derive --crest imtd-gc --method M --solvent water --draft DIR",
+    "Does not write job.toml by hand",
+    "Does not run the job until the person asks"
+  ]
+}
