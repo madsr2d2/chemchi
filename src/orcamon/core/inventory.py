@@ -24,8 +24,14 @@ _FAMILIES: tuple[tuple[str, re.Pattern], ...] = (
     ("tmp", re.compile(r"\.tmp$")),
     # `<stem>.001.hess` and ORCA's own `.carthess` are one Hessian each.
     ("hessian", re.compile(r"\.(?:cart)?hess$")),
+    # A CREST dynamics run's trajectory and restart.
+    ("trajectory", re.compile(r"\.trj$|\.mdrestart$")),
+    # The structures a CREST search writes beside its input.
+    ("ensemble", re.compile(
+        r"^(?:crest_(?:conformers|rotamers|ensemble|best)\.xyz"
+        r"|\.cre_\d+\.xyz|protonated\.xyz|deprotonated\.xyz|tautomers\.xyz)$")),
     ("log", re.compile(r"\.out(?:\.[0-9]+)?$")),
-    ("input", re.compile(r"\.inp$")),
+    ("input", re.compile(r"\.(?:inp|toml|xcontrol|xtb|crest)$")),
 )
 
 # `orcamon clean --scratch` removes exactly these families.

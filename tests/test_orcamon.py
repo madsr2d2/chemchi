@@ -9035,6 +9035,36 @@ def test_ordinary_commands_answer_for_every_program():
                 os.environ["XDG_CACHE_HOME"] = saved
 
 
+def test_conv_and_files_speak_for_crest_and_xtb():
+    print("\nconv names what an xtb run has; files know a CREST run's own files")
+    import tempfile
+    from pathlib import Path
+
+    from orcamon.core import inventory
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp) / "runs"
+        _runs_tree(root)
+        argv = ["--root", str(root), "--liveness", "mtime", "--no-cache"]
+        code, out, err = _orcamon([*argv, "conv", "xtb_slurm"])
+        wanted = ("xtb prints no ORCA convergence criteria: orcamon energies "
+                  "xtb_slurm gives the energy of every cycle")
+        check("conv on an xtb run names its energies instead of ORCA's criteria",
+              code == 0 and out.splitlines() == [wanted], f"{code} {out!r} {err!r}")
+
+        d = Path(tmp) / "crest_files"
+        d.mkdir()
+        (d / "crest_dynamics.trj").write_bytes(b"x" * 100)
+        for name in ("crest_0.mdrestart", "crest_conformers.xyz", "crest_best.xyz",
+                     ".cre_1.xyz", "job.toml", "job.xcontrol"):
+            (d / name).write_text("")
+        inv = inventory.group_files(d)
+        groups = {g.name: g.files for g in inv.groups}
+        check("files groups a CREST run's trajectory, ensembles and input apart",
+              groups == {"trajectory": 2, "ensemble": 3, "input": 2}
+              and inv.total_files == 7, f"{groups} total={inv.total_files}")
+
+
 def test_the_docs_name_xtb_and_crest():
     print("\nthe README and the shipped skill tell xtb and CREST runs apart")
     from pathlib import Path
@@ -10333,6 +10363,7 @@ if __name__ == "__main__":
     test_a_crest_ensemble_is_a_path()
     test_the_tui_scrubs_an_ensemble()
     test_ordinary_commands_answer_for_every_program()
+    test_conv_and_files_speak_for_crest_and_xtb()
     test_the_docs_name_xtb_and_crest()
     test_the_docs_name_group_selection()
     test_the_docs_name_group_moves()
