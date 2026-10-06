@@ -15,7 +15,7 @@ Plan: `docs/plans/PLAN_ORCAMON_REVIEW.md`. Branch `master` from `master` (`52d5b
 | RV9 Read a TOML-driven CREST run | DONE | 0eb993f | 1 | test_monitor 509, test_orcamon 808; reviewer PASS, no findings |
 | RV10 check reads a CREST TOML | DONE | 6a754d6 | 1 | test_monitor 509, test_orcamon 815; reviewer PASS, no findings |
 | RV11 derive --crest RUNTYPE | DONE | 4ecaa55 | 1 | test_monitor 509, test_orcamon 817 (815-6+8); reviewer PASS. Deviations accepted: no `metavar` so `--help` shows choices; `x1/job.xtb` hand-written with `--chrg 0 --uhf 0` |
-| RV12 input describes a CREST TOML | TODO | | | |
+| RV12 input describes a CREST TOML | DONE | e7b7b0b | 1 | test_monitor 509, test_orcamon 819; reviewer PASS. Deviation accepted: `_crest_input` takes `source` and optional `name` so the header/JSON can say file vs log |
 | RV13 README for CREST and the header | TODO | | | |
 | RV14 Skill directory, print, install, check | TODO | | | |
 | RV15 Split the skill | TODO | | | |
@@ -40,6 +40,7 @@ Statuses: TODO | DONE | BLOCKED
 | RV9 | 509 pass, 0 failure(s) | 808 pass, 0 failure(s) |
 | RV10 | 509 pass, 0 failure(s) | 815 pass, 0 failure(s) |
 | RV11 | 509 pass, 0 failure(s) | 817 pass, 0 failure(s) |
+| RV12 | 509 pass, 0 failure(s) | 819 pass, 0 failure(s) |
 
 ## Gates
 
@@ -49,6 +50,7 @@ Statuses: TODO | DONE | BLOCKED
 - RV4: "Named test changes: none" → the summary is now a Rich `Group`, so `str(render())` returned its repr → `test_the_tui_runs_headless` reads `app.query_one("#summary").content` rendered through a `Console`; the assertion `job.status.value in summary` is unchanged; reviewer accepted.
 - RV11: plan step 2 wrote `--crest RUNTYPE` → `metavar="RUNTYPE"` hides the choices that the acceptance requires in `--help` → the option has no metavar, so argparse prints the choices list; no behaviour change; reviewer accepted.
 - RV11: the run test's `x1` assertion `"job.xyz --opt --chrg 0 --uhf 0, output "` needed arguments only the old `derive --xtb` wrote → the hand-written `x1/job.xtb` carries `--chrg 0 --uhf 0`; the plan's "If unsure" branch covers this; reviewer accepted.
+- RV12: plan step 1's `_crest_input(args, job, doc)` cannot carry the file-vs-log source steps 2 and 3 need → it takes `source` and an optional `name`; behaviour unchanged; reviewer accepted.
 
 ## Log
 
@@ -63,6 +65,7 @@ Statuses: TODO | DONE | BLOCKED
 - 2026-10-06T12:16Z RV9 DONE at 0eb993f, 1 round, reviewer PASS. test_monitor 509, test_orcamon 808.
 - 2026-10-06T12:26Z RV10 DONE at 6a754d6, 1 round, reviewer PASS. test_monitor 509, test_orcamon 815.
 - 2026-10-06T12:40Z RV11 DONE at 4ecaa55, 1 round, reviewer PASS. test_monitor 509, test_orcamon 817 (derive test 6 -> 8 checks).
+- 2026-10-06T12:49Z RV12 DONE at e7b7b0b, 1 round, reviewer PASS. test_monitor 509, test_orcamon 819.
 
 ## Backlog
 
@@ -79,3 +82,5 @@ Statuses: TODO | DONE | BLOCKED
 - RV10: `freeze` parsing scans every digit run in the string, so unusual syntaxes like `"atoms: 1,2"` would also be scanned (within the spec).
 - RV11: the new derive test no longer checks the exact first text line, the check-summary last line, or the JSON `draft` key set (the plan's 8 checks do not list them).
 - RV11: no test coverage for `--charge`/`--mult` overrides, the `--threads < 1` refusal, the `--md-length <= 0` refusal, or `--solvent` (the plan did not list them).
+- RV12: `_crest_input` also reads `ensemble_input` as a fallback for `input_ensemble` (undocumented extra, harmless).
+- RV12: the log-echo path (`source: "log"`) and the dynamics/freeze lines have no test; checked by hand only.
