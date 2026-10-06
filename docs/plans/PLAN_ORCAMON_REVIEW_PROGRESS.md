@@ -48,6 +48,21 @@ Statuses: TODO | DONE | BLOCKED
 
 ## Gates
 
+### RV17 — The person tries it (asked 2026-10-06)
+
+Each answer, verbatim.
+
+1. *Start `orcamon tui` on a tree with a multilayer input that has not run. Is the ⭘ bar gone, does the jobs pane's bottom border show the root, and is the QM region drawn with the summary listing regions, frozen atoms, coords and procs?* — **"yes."**
+2. *In a scratch directory, `orcamon new` → `orcamon derive --crest ancopt` → `orcamon run` → `orcamon wait` → `show` → `energies`. Does `show` say `CREST · Opt` with `GFN-FF`, and does `energies` list cycles?* — **"you do the test yourself."** The orchestrator ran it (real CREST 3.0.2, water, gfnff, 4 threads) in `/tmp/opencode/rv17-scratch` with scratch XDG dirs:
+   - `derive src --crest ancopt --method gfnff --threads 4` exited 0 with 0 errors, 0 warnings (no `geometry_unread` warning).
+   - `orcamon run opt` exited 1 without a pid: CREST finished in 0.017 s, inside the default 3 s `--settle` window. A second identical job run with `--settle 0` printed a pid and exited 0.
+   - `orcamon wait opt --until done` exited 0 and reported `finished · cycle 4/200 · optimization converged`.
+   - `orcamon show opt` printed `CREST · Opt  GFN-FF`, `charge 0 · singlet · 3 atoms   4 procs`.
+   - `orcamon energies opt` printed one row per cycle 1–4: -0.327261300, -0.327630600, -0.327654400, -0.327656000 Eh.
+   - `opt/job.out` contains the echo block `* INPUT FILE job.toml content (without comments):` with every TOML line, so the log alone says what ran.
+   Result: **yes** — `show` names `CREST · Opt` with `GFN-FF`, and `energies` lists cycles.
+3. *Run `orcamon skill install` and start a fresh Claude session. Does it find the CREST section when you ask for a conformer search?* — **"does not look like the CREST is being picked up."** (the person's fresh session reported no CREST section in `.claude/skills/orcamon/SKILL.md` and mentioned a separate `run-crest-xtb` skill). Orchestrator evidence read-only after that install: `/home/madsr2d2/.claude/skills/orcamon/` holds `SKILL.md`, `crest.md`, `reference.md`, `monitoring.md`, `new-jobs.md`, `editing.md`, `building.md` (all written 14:06); `SKILL.md`'s description names CREST and its `## Read next` table links `(crest.md)`. So the installed skill now carries the CREST section; the session appears to have read an older install. Recorded as a "no" per the plan → Backlog.
+
 ## Deviations (plan said → evidence → what was done)
 
 - RV4: plan step 3 said the summary cache key is `(plain text, sorted palette items)` stored in `self._rendered_text["summary"]` → `test_statuses_take_the_theme_colours` reads that entry as a string → the themed markup is stored instead; the reviewer accepted it (the key still changes with rows and palette).
@@ -100,3 +115,5 @@ Statuses: TODO | DONE | BLOCKED
 - RV15: the plan's RV15 "Named test changes: none" should have listed `test_the_docs_name_the_job_workflow`.
 - RV15: three moved paragraphs name a section now in another file (see Deviations); the planner should reword them.
 - RV16: the implementer's commit trailer reads `Co-Authored-By: DeepSeek V4.1 Flash`; the reviewer noted this as a plan-loop matter, not a rubric failure.
+- RV17 gate 2: `orcamon run` exits 1 (and prints no pid) when a CREST job genuinely finishes inside the default 3 s `--settle` window (water ancopt finishes in 0.017 s); `wait`/`show` then report it finished. Documented design, but UX friction.
+- RV17 gate 3 (the person's words): "does not look like the CREST is being picked up." — their fresh session found no CREST section in `.claude/skills/orcamon/SKILL.md`. The installed directory now holds `crest.md` and a `SKILL.md` whose description names CREST and links `(crest.md)` (written 14:06), so this looks like a stale install in that session; worth rechecking in a session started after the install.
