@@ -12,7 +12,7 @@ Plan: `docs/plans/PLAN_ORCAMON_REVIEW_FIXES.md`. Branch `master` from `master` (
 | RF6 Skill references | DONE | 41c82b9 | 1 | test_monitor 515/0, test_orcamon 838/0; no deviations |
 | RF7 Job knows its shown file | DONE | 69b3adc | 1 | test_monitor 520/0, test_orcamon 838/0; no deviations (harmless unreachable `log_path() is not None` guard noted) |
 | RF8 Job list of folders and files | DONE | 030f88c | 1 | test_monitor 520/0, test_orcamon 842/0; 4 deviations accepted (see Deviations); extra tests updated: `test_the_side_column_resizes`, `test_the_geometry_pane_names_its_job`, `test_the_tui_selects_atoms_by_number` |
-| RF9 README and skill name files | TODO | | | |
+| RF9 README and skill name files | DONE | 67da8db | 1 | test_monitor 520/0, test_orcamon 842/0; no deviations |
 
 Statuses: TODO | DONE | BLOCKED
 
@@ -29,6 +29,7 @@ Statuses: TODO | DONE | BLOCKED
 | after RF6 | 515 pass, 0 failure(s) | 838 pass, 0 failure(s) |
 | after RF7 | 520 pass, 0 failure(s) | 838 pass, 0 failure(s) |
 | after RF8 | 520 pass, 0 failure(s) | 842 pass, 0 failure(s) |
+| after RF9 | 520 pass, 0 failure(s) | 842 pass, 0 failure(s) |
 
 ## Gates
 
@@ -66,6 +67,7 @@ Additional tests updated under step 7's last bullet (each check and name kept): 
 - 2026-10-06T15:45Z RF6: DONE in 41c82b9. test_monitor 515 pass/0 fail, test_orcamon 838 pass/0 fail. Reviewer PASS (round 1). No deviations.
 - 2026-10-06T15:55Z RF7: DONE in 69b3adc. test_monitor 520 pass/0 fail, test_orcamon 838 pass/0 fail. Reviewer PASS (round 1). No deviations (a harmless unreachable `log_path() is not None` guard added).
 - 2026-10-06T16:11Z RF8: DONE in 030f88c. test_monitor 520 pass/0 fail, test_orcamon 842 pass/0 fail. Reviewer PASS (round 1), all 4 deviations accepted. Extra tests updated: `test_the_side_column_resizes`, `test_the_geometry_pane_names_its_job`, `test_the_tui_selects_atoms_by_number`.
+- 2026-10-06T16:20Z RF9: DONE in 67da8db. test_monitor 520 pass/0 fail, test_orcamon 842 pass/0 fail. Reviewer PASS (round 1). No deviations.
 
 ## Backlog
 
@@ -76,3 +78,5 @@ Additional tests updated under step 7's last bullet (each check and name kept): 
 - `src/orcamon/skill/editing.md:53` now runs past 80 columns after RF6's fixed edit text; cosmetic, no test limits line width (reviewer noted).
 - RF7's new test inlines the RV8 TOML; test_monitor.py has no module-level copy to reuse (reviewer noted).
 - The plan's RF8 check 8 input and its `test_a_fold_keeps_the_last_job_selected` key list are infeasible as written and should be corrected in the plan text (reviewer noted).
+- `src/orcamon/tui/app.py:2190` docstring still says "a tree of folders and jobs"; it could say "folders and files" (implementer and RF9 reviewer noted).
+- README lines 179-183 wrap unevenly after RF9's verbatim replacement; cosmetic, could be reflowed (RF9 reviewer noted).
