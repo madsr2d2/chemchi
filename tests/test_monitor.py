@@ -4706,6 +4706,40 @@ def test_a_crest_toml_is_read():
           cresttoml.toml_input({"input": "job.xyz"}).run_types == ["Conformers"])
 
 
+def test_a_crest_input_is_parsed_once():
+    print("\na CREST job.toml is parsed once until it changes (D2)")
+    import tempfile
+
+    from orcamon.core import cresttoml
+
+    toml = (
+        "# t\n"
+        'input = "job.xyz"\n'
+        'runtype = "ancopt"\n'
+        "threads = 2\n"
+        "\n"
+        "[calculation]\n"
+        "\n"
+        "[[calculation.level]]\n"
+        'method = "gfnff"\n'
+        "chrg = 0\n"
+        "uhf = 0\n"
+    )
+    with tempfile.TemporaryDirectory() as td:
+        path = Path(td) / "job.toml"
+        path.write_text(toml)
+        first = cresttoml.read(path)
+        again = cresttoml.read(path)
+        check("two reads of an unchanged file are the same object",
+              first is not None and first is again, f"{first!r} {again!r}")
+
+        path.write_text(toml.replace("threads = 2", "threads = 12"))
+        changed = cresttoml.read(path)
+        check("a rewritten file is read again",
+              isinstance(changed, dict) and changed["threads"] == 12,
+              f"{changed!r}")
+
+
 def test_a_toml_crest_run_is_read():
     print("\na TOML-driven CREST run's echo, cycles and result files are read")
     import tempfile
@@ -5257,6 +5291,7 @@ if __name__ == "__main__":
     test_an_xtb_log_is_read()
     test_a_crest_log_is_read()
     test_a_crest_toml_is_read()
+    test_a_crest_input_is_parsed_once()
     test_a_toml_crest_run_is_read()
     test_a_screen_keeps_its_asked_charge()
     test_a_screen_counts_its_structures()
