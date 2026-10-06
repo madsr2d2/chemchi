@@ -317,6 +317,14 @@ print(" Command line input:", flush=True)
 print(f" $ crest {' '.join(sys.argv[1:])}", flush=True)
 print(f"ENV OMP_NUM_THREADS={os.environ.get('OMP_NUM_THREADS')}", flush=True)
 print(f"ENV OMP_STACKSIZE={os.environ.get('OMP_STACKSIZE')}", flush=True)
+for arg in sys.argv[1:]:
+    if arg.endswith(".toml") and os.path.isfile(arg):
+        text = open(arg).read()
+        if "FAKE_DONE" in text:
+            print(" CREST terminated normally.", flush=True)
+            sys.exit(0)
+        if "FAKE_QUIET" in text:
+            sys.exit(0)
 if "FAKE_FAIL" in sys.argv[1:]:
     print(" CREST terminated abnormally.", flush=True)
     sys.exit(1)
@@ -10415,6 +10423,49 @@ def test_run_and_stop_an_xtb_or_crest_job():
                 runner.stop_tree(still, 1.0)
 
 
+def test_run_reports_a_quick_finish():
+    print("\nrun: a program that exits 0 inside --settle and reads finished exits 0")
+    import tempfile
+    from pathlib import Path
+
+    from test_monitor import WATER_XYZ
+
+    with tempfile.TemporaryDirectory(prefix="orcamon_cli_quick_") as tmp:
+        root = Path(tmp)
+        fake = _fake_program(root / "crest_bin", "crest")
+        (root / "water.xyz").write_text(WATER_XYZ)
+        base = ["--root", str(root), "--liveness", "process", "--no-cache"]
+        _orcamon([*base, "new", str(root / "water.xyz"), "--charge", "0", "--mult", "1",
+                  "--draft", str(root / "src"), "--no-focus"])
+        for name in ("done", "quiet", "done_json"):
+            _orcamon([*base, "derive", "src", "--crest", "ancopt", "--method", "gfnff",
+                      "--threads", "2", "--draft", str(root / name), "--no-focus"])
+        for name, marker in (("done", "FAKE_DONE"), ("quiet", "FAKE_QUIET"),
+                             ("done_json", "FAKE_DONE")):
+            toml = root / name / "job.toml"
+            toml.write_text(toml.read_text() + f"# {marker}\n")
+
+        def run(name):
+            return _orcamon([*base, "run", name, "--crest", str(fake),
+                             "--settle", "2", "--no-focus"])
+
+        code, out, err = run("done")
+        check("a CREST run that finishes inside --settle exits 0 and says so",
+              code == 0 and "crest finished within 2 s: orcamon show " in out,
+              f"{code} {out!r} {err!r}")
+
+        code, out, err = run("quiet")
+        check("an exit 0 without the termination line still exits 1 and says so",
+              code == 1 and "crest exited with status 0 within 2 s" in err,
+              f"{code} {out!r} {err!r}")
+
+        code, doc, err = _json([*base, "run", "done_json", "--crest", str(fake),
+                                "--settle", "2", "--no-focus"])
+        check("--json keeps its document and reports the exit status",
+              code == 0 and (doc or {}).get("exited") == 0,
+              f"{code} {doc} {err!r}")
+
+
 def test_a_crest_toml_job_is_found():
     print("\na CREST TOML input file is a job: found, named, run and stopped")
     import tempfile
@@ -10674,6 +10725,7 @@ if __name__ == "__main__":
     test_input_describes_a_crest_toml()
     test_the_runner_starts_and_stops_xtb_and_crest()
     test_run_and_stop_an_xtb_or_crest_job()
+    test_run_reports_a_quick_finish()
     test_a_crest_toml_job_is_found()
     test_the_docs_describe_running_xtb_and_crest()
     print(f"\n{len(FAILURES)} failure(s)"
