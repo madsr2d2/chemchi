@@ -317,6 +317,34 @@ H     -0.247465    0.936220   -1.796496
 H     -0.178835    1.401834   -0.103509
 '''
 
+# The dimer an input-only QM/XTB job names: six atoms, a `%qmmm` block with
+# QMAtoms {0:2} and ActiveAtoms {0:5}, and two frozen-atom constraint groups
+# (RV2, RV3).
+DIMER_QMXTB_INP = '''! QM/XTB B97-3c Opt
+%pal nprocs 4 end
+%maxcore 2000
+%qmmm
+  QMAtoms {0:2} end
+  ActiveAtoms {0:5} end
+  Charge_Total 0
+  Mult_Total 1
+end
+%geom
+  Constraints
+    { C 3 C }
+    { C 4:5 C }
+  end
+end
+* xyz 0 1
+O 0.000 0.000 0.000
+H 0.757 0.586 0.000
+H -0.757 0.586 0.000
+O 0.000 0.000 3.000
+H 0.757 0.586 3.000
+H -0.757 0.586 3.000
+*
+'''
+
 # The bridge fragment BD3's build test fits onto two picked atoms (D4).
 BRIDGE = "[*:1]C(=O)OCC(=O)COC(=O)[*:2]"
 
@@ -3045,6 +3073,34 @@ def test_the_summary_counts_the_whole_system():
               build_report(job2).n_atoms == 3, f"{build_report(job2).n_atoms}")
 
 
+def test_an_input_names_its_qm_region():
+    print("\nan input names the QM region the pane draws before the output does (D2)")
+    import tempfile
+
+    gone = Liveness(None, "mtime")
+    with tempfile.TemporaryDirectory() as tmp:
+        d = Path(tmp)
+        (d / "job.inp").write_text(DIMER_QMXTB_INP)
+        job = Job(d, "job", d.parent)
+        job.refresh(gone)
+        check("the input's last QMAtoms group is the region",
+              job.qm_region() == {0, 1, 2}, f"{job.qm_region()}")
+        first = job.qm_region()
+        job.refresh(gone)
+        check("an unchanged input keeps the same set object, so the pane does not redraw",
+              job.qm_region() is first)
+
+        check("and the QM count reaches the report",
+              build_report(job).n_qm_atoms == 3, f"{build_report(job).n_qm_atoms}")
+
+        (d / "job.inp").write_text(DIMER_QMXTB_INP.replace(
+            "%qmmm\n  QMAtoms {0:2} end\n  ActiveAtoms {0:5} end\n"
+            "  Charge_Total 0\n  Mult_Total 1\nend\n", ""))
+        job.refresh(gone)
+        check("an input without a %qmmm block names no QM region",
+              job.qm_region() is None, f"{job.qm_region()}")
+
+
 def test_the_steer_files_name_one_live_tui():
     print("\nthe steer files name the one live TUI on this host")
     import subprocess
@@ -4757,6 +4813,7 @@ if __name__ == "__main__":
     test_report_keys_are_stable()
     test_a_job_that_prints_no_geometry_shows_the_one_it_wrote()
     test_the_summary_counts_the_whole_system()
+    test_an_input_names_its_qm_region()
     test_the_steer_files_name_one_live_tui()
     test_a_followed_path_point_is_addressed()
     test_the_edit_bond_rule()

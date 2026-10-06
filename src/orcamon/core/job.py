@@ -13,7 +13,7 @@ from .crestlog import crest_input
 from .discovery import JobRef, program_files, relative_label
 from .geometry import FileGeometry, read_xyz, xyz_atom_count
 from .liveness import Liveness, recorded_alive
-from .orca_input import JobInput, read_input
+from .orca_input import JobInput, input_qm_atoms, read_input
 from .parser import JobState, new_state, update_job
 from .paths import frames
 from .status import (
@@ -32,6 +32,9 @@ class Job:
         self.liveness: Liveness | None = None
         self.wall_time_s: float | None = None
         self.input: JobInput | None = None
+        # The QM region the input names (D2), kept as the same object while
+        # the input is unchanged so the panes can compare by identity.
+        self.input_qm: set | None = None
         self._input_mtime: tuple | None = None
         # ((path, mtime_ns, size), count) of the input's *xyzfile, so a
         # re-scan does not reopen an unchanged file.
@@ -277,6 +280,11 @@ class Job:
         largest = max(counts)
         return largest or None
 
+    def qm_region(self) -> set | None:
+        """The QM region to draw: the output's QM atoms once it has printed
+        them, else the QMAtoms the input names (D2)."""
+        return self.state.qm_atom_indices if self.state.qm_atom_indices else self.input_qm
+
     def pending_bytes(self) -> int:
         """How much of this job's log it has still to read -- the order key
         for a scan. 0 when there is no log yet."""
@@ -303,6 +311,8 @@ class Job:
             mtime = (st.st_mtime_ns, st.st_size)
         except OSError:
             self.input, self._input_mtime = None, None
+            self.input_qm = input_qm_atoms(self.input)
             return
         if mtime != self._input_mtime:
             self.input, self._input_mtime = read_input(path), mtime
+            self.input_qm = input_qm_atoms(self.input)
