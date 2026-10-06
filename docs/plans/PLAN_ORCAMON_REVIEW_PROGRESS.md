@@ -14,7 +14,7 @@ Plan: `docs/plans/PLAN_ORCAMON_REVIEW.md`. Branch `master` from `master` (`52d5b
 | RV8 A CREST TOML file is a job | DONE | 938388b | 1 | test_monitor 505, test_orcamon 808; reviewer PASS, no findings; `test_monitor.py` in the Files list was not needed |
 | RV9 Read a TOML-driven CREST run | DONE | 0eb993f | 1 | test_monitor 509, test_orcamon 808; reviewer PASS, no findings |
 | RV10 check reads a CREST TOML | DONE | 6a754d6 | 1 | test_monitor 509, test_orcamon 815; reviewer PASS, no findings |
-| RV11 derive --crest RUNTYPE | TODO | | | |
+| RV11 derive --crest RUNTYPE | DONE | 4ecaa55 | 1 | test_monitor 509, test_orcamon 817 (815-6+8); reviewer PASS. Deviations accepted: no `metavar` so `--help` shows choices; `x1/job.xtb` hand-written with `--chrg 0 --uhf 0` |
 | RV12 input describes a CREST TOML | TODO | | | |
 | RV13 README for CREST and the header | TODO | | | |
 | RV14 Skill directory, print, install, check | TODO | | | |
@@ -39,6 +39,7 @@ Statuses: TODO | DONE | BLOCKED
 | RV8 | 505 pass, 0 failure(s) | 808 pass, 0 failure(s) |
 | RV9 | 509 pass, 0 failure(s) | 808 pass, 0 failure(s) |
 | RV10 | 509 pass, 0 failure(s) | 815 pass, 0 failure(s) |
+| RV11 | 509 pass, 0 failure(s) | 817 pass, 0 failure(s) |
 
 ## Gates
 
@@ -46,6 +47,8 @@ Statuses: TODO | DONE | BLOCKED
 
 - RV4: plan step 3 said the summary cache key is `(plain text, sorted palette items)` stored in `self._rendered_text["summary"]` → `test_statuses_take_the_theme_colours` reads that entry as a string → the themed markup is stored instead; the reviewer accepted it (the key still changes with rows and palette).
 - RV4: "Named test changes: none" → the summary is now a Rich `Group`, so `str(render())` returned its repr → `test_the_tui_runs_headless` reads `app.query_one("#summary").content` rendered through a `Console`; the assertion `job.status.value in summary` is unchanged; reviewer accepted.
+- RV11: plan step 2 wrote `--crest RUNTYPE` → `metavar="RUNTYPE"` hides the choices that the acceptance requires in `--help` → the option has no metavar, so argparse prints the choices list; no behaviour change; reviewer accepted.
+- RV11: the run test's `x1` assertion `"job.xyz --opt --chrg 0 --uhf 0, output "` needed arguments only the old `derive --xtb` wrote → the hand-written `x1/job.xtb` carries `--chrg 0 --uhf 0`; the plan's "If unsure" branch covers this; reviewer accepted.
 
 ## Log
 
@@ -59,6 +62,7 @@ Statuses: TODO | DONE | BLOCKED
 - 2026-10-06T12:05Z RV8 DONE at 938388b, 1 round, reviewer PASS. test_monitor 505, test_orcamon 808.
 - 2026-10-06T12:16Z RV9 DONE at 0eb993f, 1 round, reviewer PASS. test_monitor 509, test_orcamon 808.
 - 2026-10-06T12:26Z RV10 DONE at 6a754d6, 1 round, reviewer PASS. test_monitor 509, test_orcamon 815.
+- 2026-10-06T12:40Z RV11 DONE at 4ecaa55, 1 round, reviewer PASS. test_monitor 509, test_orcamon 817 (derive test 6 -> 8 checks).
 
 ## Backlog
 
@@ -73,3 +77,5 @@ Statuses: TODO | DONE | BLOCKED
 - RV9: `_ensemble_path`'s `("Protonate", "Deprotonate", "Tautomerize")` tuple duplicates knowledge next to `cresttoml.ENSEMBLE_FILES`; it could be a `cresttoml` constant.
 - RV10: the `doc is None` → `job_file` error branch in `check_crest_job` cannot be reached through the dispatch (harmless; the task asked for it).
 - RV10: `freeze` parsing scans every digit run in the string, so unusual syntaxes like `"atoms: 1,2"` would also be scanned (within the spec).
+- RV11: the new derive test no longer checks the exact first text line, the check-summary last line, or the JSON `draft` key set (the plan's 8 checks do not list them).
+- RV11: no test coverage for `--charge`/`--mult` overrides, the `--threads < 1` refusal, the `--md-length <= 0` refusal, or `--solvent` (the plan did not list them).
