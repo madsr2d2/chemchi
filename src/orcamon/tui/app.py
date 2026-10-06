@@ -2187,7 +2187,7 @@ def _folder_status(jobs, palette: dict[str, str]) -> Text:
 
 
 class JobTree(DataTable):
-    """The job list, as a tree of folders and jobs that folds (D7, D8).
+    """The job list, as a tree of folders and files that folds (D7, D8).
 
     The rows are `jobtree`'s pure output; the widget holds no tree state, it
     asks the app to change `open_folders` and rebuild. `enter`/`space` fold,

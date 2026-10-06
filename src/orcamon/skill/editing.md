@@ -50,8 +50,8 @@ of `--draft` rewrites the source job's own geometry instead: an inline
 `* xyz` block is rewritten in the input, a `* xyzfile` input keeps its file
 line and overwrites the file that line names, the input's own `!` lines stay,
 and the old input and geometry are kept as `.bak` (the first backup is never
-overwritten). It needs an explicit `--yes`: ask the person before replacing the seed,
-and never pass `--yes` without their explicit yes.
+overwritten). It needs an explicit `--yes`: ask the person before replacing
+the seed, and never pass `--yes` without their explicit yes.
 
 `orcamon connectivity JOB` lists the bonds a run formed and broke, from the
 first geometry the output printed to the latest (or `--cycle`, `--step`); on

@@ -178,9 +178,9 @@ a job restarted some other way, where liveness cannot see it, can read
 
   A folder row shows only its most severe kind and its count: `{n} fail`
   (failed or stopped) before `{n} run` (running, stalled? or quiet) before
-  `{n} queue` before `{n} flag`; empty when no job under it needs a look, and
-  empty while a job's own folder
-  is open, since the file row below it carries the status.
+  `{n} queue` before `{n} flag`; empty when no job under it needs a look,
+  and empty while a job's own folder is open, since the file row below it
+  carries the status.
 
 - **Geometry**: `--graphics auto|herdr|kitty|text`. `auto` uses herdr's
   graphics API if it answers, and text inside tmux or screen. Otherwise it
@@ -266,9 +266,9 @@ a job restarted some other way, where liveness cannot see it, can read
   The job list is a tree of folders and files: each job is the file it is
   read from — its log once it has one (`job.out`), else its input or job file
   (`job.inp`, `job.toml`) — under its directory's folder. A job's own folder
-  starts open, folders holding a job that needs a look start open and the rest
-  closed, `j`/`k` move, `l`/`h` open and close (or step in and
-  out), `⏎`/space folds, `E` opens and `W` closes everything.
+  starts open, folders holding a job that needs a look start open and the
+  rest closed, `j`/`k` move, `l`/`h` open and close (or step in and out),
+  `⏎`/space folds, `E` opens and `W` closes everything.
 
 ## Jobs on another machine
 
