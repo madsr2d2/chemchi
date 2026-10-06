@@ -17,7 +17,7 @@ Plan: `docs/plans/PLAN_ORCAMON_REVIEW.md`. Branch `master` from `master` (`52d5b
 | RV11 derive --crest RUNTYPE | DONE | 4ecaa55 | 1 | test_monitor 509, test_orcamon 817 (815-6+8); reviewer PASS. Deviations accepted: no `metavar` so `--help` shows choices; `x1/job.xtb` hand-written with `--chrg 0 --uhf 0` |
 | RV12 input describes a CREST TOML | DONE | e7b7b0b | 1 | test_monitor 509, test_orcamon 819; reviewer PASS. Deviation accepted: `_crest_input` takes `source` and optional `name` so the header/JSON can say file vs log |
 | RV13 README for CREST and the header | DONE | 8bf9f22 | 1 | test_monitor 509, test_orcamon 819; reviewer PASS. Deviations accepted: reworded a second stale sentence in `## xtb and CREST`; run/input help blocks were already current |
-| RV14 Skill directory, print, install, check | TODO | | | |
+| RV14 Skill directory, print, install, check | DONE | e0a196b | 1 | test_monitor 509, test_orcamon 822 (+3); reviewer PASS, no findings |
 | RV15 Split the skill | TODO | | | |
 | RV16 Skill evaluations | TODO | | | |
 | RV17 The person tries it | TODO | | | |
@@ -42,6 +42,7 @@ Statuses: TODO | DONE | BLOCKED
 | RV11 | 509 pass, 0 failure(s) | 817 pass, 0 failure(s) |
 | RV12 | 509 pass, 0 failure(s) | 819 pass, 0 failure(s) |
 | RV13 | 509 pass, 0 failure(s) | 819 pass, 0 failure(s) |
+| RV14 | 509 pass, 0 failure(s) | 822 pass, 0 failure(s) |
 
 ## Gates
 
@@ -69,6 +70,7 @@ Statuses: TODO | DONE | BLOCKED
 - 2026-10-06T12:40Z RV11 DONE at 4ecaa55, 1 round, reviewer PASS. test_monitor 509, test_orcamon 817 (derive test 6 -> 8 checks).
 - 2026-10-06T12:49Z RV12 DONE at e7b7b0b, 1 round, reviewer PASS. test_monitor 509, test_orcamon 819.
 - 2026-10-06T13:02Z RV13 DONE at 8bf9f22, 1 round, reviewer PASS. test_monitor 509, test_orcamon 819. Phase 2 complete.
+- 2026-10-06T13:15Z RV14 DONE at e0a196b, 1 round, reviewer PASS. test_monitor 509, test_orcamon 822.
 
 ## Backlog
 
@@ -87,3 +89,5 @@ Statuses: TODO | DONE | BLOCKED
 - RV11: no test coverage for `--charge`/`--mult` overrides, the `--threads < 1` refusal, the `--md-length <= 0` refusal, or `--solvent` (the plan did not list them).
 - RV12: `_crest_input` also reads `ensemble_input` as a fallback for `input_ensemble` (undocumented extra, harmless).
 - RV12: the log-echo path (`source: "log"`) and the dynamics/freeze lines have no test; checked by hand only.
+- RV14: `orcamon skill --file SKILL.md` is accepted because `--file` reads `all_files`, though the help says "other files".
+- RV14: a directory at a skill file's path hits `--check`'s generic `OSError` branch ("cannot read", exit 1); reasonable but undocumented.
