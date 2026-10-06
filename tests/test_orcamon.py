@@ -2310,6 +2310,40 @@ def test_the_geometry_pane_names_its_job():
         asyncio.run(drive(root))
 
 
+def test_the_pane_draws_an_input_qm_region():
+    print("\nthe pane draws the QM region an input-only job names (D2)")
+    import asyncio
+    import tempfile
+    import time as _time
+    from pathlib import Path
+
+    from test_monitor import DIMER_QMXTB_INP
+
+    from orcamon.tui.app import MonitorApp
+
+    async def drive(root):
+        app = MonitorApp(root, liveness="mtime", graphics="text", notify_mode="off")
+        async with app.run_test(size=(180, 50)) as pilot:
+            pane = app.query_one("#geometry")
+            deadline = _time.monotonic() + 5
+            while not (app.jobs and all(j.parsed for j in app.jobs)) and _time.monotonic() < deadline:
+                await pilot.pause(0.05)
+            job = next(j for j in app.jobs if j.label == "dimer")
+            app._select_label(job.label)
+            deadline = _time.monotonic() + 3
+            while pane._job is not job and _time.monotonic() < deadline:
+                await pilot.pause(0.05)
+            check("the input's QMAtoms are what the pane draws",
+                  pane._layer_qm(job) == {0, 1, 2}, f"{pane._layer_qm(job)}")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        d = root / "dimer"
+        d.mkdir()
+        (d / "job.inp").write_text(DIMER_QMXTB_INP)
+        asyncio.run(drive(root))
+
+
 def test_the_geometry_title_names_the_view_only():
     print("\nthe geometry title names the view, not the graphics backend (D3)")
     import asyncio
@@ -10144,6 +10178,7 @@ if __name__ == "__main__":
     test_the_header_names_orcamon_and_the_root()
     test_the_header_bar_is_gone()
     test_the_geometry_pane_names_its_job()
+    test_the_pane_draws_an_input_qm_region()
     test_the_geometry_title_names_the_view_only()
     test_each_job_opens_in_its_defaults()
     test_the_chart_marks_the_point_it_selected()

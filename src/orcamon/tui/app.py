@@ -794,7 +794,7 @@ class RotatableGeometryImage(Widget):
         change = self.layer_change
         if change is not None and job is self._job:
             return set(change[1])
-        return job.state.qm_atom_indices if job is not None else None
+        return job.qm_region() if job is not None else None
 
     def action_rotate_left(self) -> None:
         self.azim = (self.azim - ROTATE_STEP_DEG) % 360
@@ -1856,7 +1856,7 @@ class TextGeometry(RotatableGeometryImage):
             self._apply_display_defaults(job)
         self._job, self._point = job, point
         atoms = self._atoms_for(job, point)
-        qm = job.state.qm_atom_indices if job is not None else None
+        qm = job.qm_region() if job is not None else None
         if atoms is not self._atoms or qm is not self._qm:
             self._atoms, self._qm = atoms, qm
             self.refresh()

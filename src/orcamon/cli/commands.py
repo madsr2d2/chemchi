@@ -2331,7 +2331,7 @@ def cmd_snapshot(args, job: Job) -> int:
     if not all(1 <= side <= SNAPSHOT_MAX_SIDE for side in size):
         raise UsageError(f"bad --size {args.size!r}: each side must be 1 to {SNAPSHOT_MAX_SIDE} pixels")
     atoms = point.atoms
-    qm_atom_indices = state.qm_atom_indices
+    qm_atom_indices = job.qm_region()
     if args.mode is not None:
         from ..core import vibrations
 
