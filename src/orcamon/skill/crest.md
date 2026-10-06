@@ -1,0 +1,66 @@
+# CREST jobs
+
+## Contents
+- What orcamon writes and reads
+- Runtypes
+- Writing a CREST job
+- Holding atoms
+- Running it and reading the result
+- What is not supported
+
+## What orcamon writes and reads
+
+orcamon writes a CREST job as CREST's own input file: `DIR/job.toml`, with the structure in `DIR/job.xyz` and, with `--hold`, `DIR/job.xcontrol`. CREST computes energies with its built-in GFN methods; no xtb program is involved. The TOML file is the job: `orcamon run` starts `crest job.toml`, and CREST copies the whole file into its log, so the log alone says what ran.
+
+An xtb or CREST run beside the ORCA jobs is a job too, found and listed the
+same way; `show` says which program wrote the log. A finished CREST run's
+ensemble is a path like an IRC or an NEB: `energies` is one row per
+conformer with its dE from the lowest, and `geom --point N` is conformer N
+(1 is the lowest). A run found without a log carries the `no_log` flag: its
+status comes from its process and the age of its newest program file, not
+from a termination line, so do not report a result from its files alone.
+
+A standalone xtb run is read like any other job, but orcamon no longer writes xtb jobs: an xtb optimization is a CREST `ancopt` job.
+
+## Runtypes
+
+| runtype | what CREST does | result |
+|---|---|---|
+| `imtd-gc` | conformer search (iMTD-GC metadynamics) | the conformers, lowest first |
+| `nci-mtd` | conformers of a non-covalent complex, kept together by a wall potential | the conformers |
+| `entropy` | conformer search plus conformational entropy; start from the lowest conformer | the conformers; `show` gives S(total) |
+| `protonate` | protonation sites | one structure per site |
+| `deprotonate` | deprotonation sites | one structure per site |
+| `tautomerize` | tautomers | one structure per tautomer |
+| `ancopt` | geometry optimization | energy per cycle, the optimized geometry |
+| `dynamics` | molecular dynamics for `--md-length` ps at `--md-temp` K | a trajectory orcamon does not read |
+
+## Writing a CREST job
+
+`orcamon derive SRC --crest RUNTYPE --method M --draft DIR` writes a CREST job instead of an ORCA one: `DIR/job.toml`, CREST's own input file, beside SRC's geometry. The person chooses the runtype, the method and the solvent (`--solvent`); ask for any they have not named, and never pick one yourself. `--hold SPEC` takes the person's group — the `as select` ranges of `orcamon view` — and holds its shape. Run such a job only when the person asks for it, with `orcamon run DIR`, then `orcamon wait`.
+
+The geometry is SRC's latest, or the one `--cycle`, `--step` or `--point` names; the charge and multiplicity are SRC's unless `--charge` and `--mult` say otherwise, and they are required when SRC does not know them. `--threads` defaults to every CPU of this machine. The method is `gfn2`, `gfn1`, `gfn0` or `gfnff`; `--solvent NAME` adds ALPB implicit solvent. `dynamics` needs `--md-length PS` and takes `--md-temp K` (default 298.15). Every other setting is CREST's own default. The person may edit `DIR/job.toml` for more; run `orcamon check DIR` again after any edit. Never add a level that calls ORCA: `check` refuses it, because orcamon runs ORCA jobs itself.
+
+Copy this checklist and keep it up to date:
+
+    CREST job:
+    - [ ] the person named the runtype, the method, the solvent (or none) and any group to hold
+    - [ ] derive SRC --crest RUNTYPE --method M --draft DIR; report the check's findings
+    - [ ] after any edit of job.toml: check DIR again
+    - [ ] run DIR only when the person says so, then wait DIR --until done
+    - [ ] read the result: energies DIR and geom DIR --point N; connectivity DIR after ancopt
+
+## Holding atoms
+
+`--hold SPEC` writes `job.xcontrol`: a `$constrain` block that holds the group's shape against `job.xyz` (force constant `--hold-force`, default 0.5 Eh/bohr²), and, for `imtd-gc`, `nci-mtd` and `entropy`, a `$metadyn` block over every other atom, so the search moves only them. `protonate`, `deprotonate` and `tautomerize` refuse `--hold`: they change the atoms. SPEC is ORCA's 0-based ranges; take it from the `as select` line of `orcamon view`.
+
+## Running it and reading the result
+
+`orcamon run DIR` starts `crest job.toml` (the binary from `--crest PATH`, `ORCAMON_CREST` or PATH), detached; `orcamon wait DIR --until done` waits for it and `orcamon stop DIR` ends it. A finished search's ensemble is a path: `orcamon energies DIR` is one row per structure with its dE from the lowest, and `orcamon geom DIR --point N` is structure N. An `ancopt` run reads like an optimization: `orcamon energies DIR` per cycle, then `orcamon connectivity DIR` before trusting it. `orcamon input DIR` says what the job file asks for.
+
+## What is not supported
+
+- a CREST level that calls ORCA or another program;
+- QCG explicit solvation: CREST takes it on the command line only, not in an input file;
+- the ensemble runtypes (`screen_ensemble`, `ancopt_ensemble`), `sp` and `numhess`: CREST accepts them in a hand-written `job.toml`, but orcamon does not write them or read their results;
+- an MD trajectory: `dynamics` writes `crest_dynamics.trj`, which orcamon does not show.

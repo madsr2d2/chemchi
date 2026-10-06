@@ -1,0 +1,78 @@
+# New jobs: derive, new, check, run
+
+## Deriving a job
+
+`orcamon derive SRC --draft DIR` makes a new job from an existing one without
+editing its geometry: it takes SRC's input text, replaces the geometry with the
+one `--cycle`/`--step`/`--point` names (the latest printed otherwise), replaces
+every `!` line with `--keywords "! ..."` when given and keeps SRC's run types
+otherwise, checks the new input and shows it in the person's TUI unless
+`--no-focus`. Do not `mkdir`/`cp` a job or write the new input by hand: a copy
+keeps the old run type and names a geometry nothing wrote, and a hand-written
+header is where a wrong charge, multiplicity or method comes from. A check
+error exits 1 and keeps the files.
+
+To start from a structure file rather than an existing job, `orcamon new FILE
+--charge C --mult M --draft DIR` writes `DIR/<stem>.inp` and
+`DIR/<stem>.xyz` from an `.xyz`, `.mol` or `.sdf` (V2000, its first record),
+with `--keywords` (default `! XTB Opt`) and `--stem` (default `job`), checks
+it and shows it in the person's TUI unless `--no-focus`. Charge and
+multiplicity are required: orcamon does not guess them.
+
+Put atoms in the QM region of a multilayer job with `--add-qm SPEC`, or move
+them to the xtb layer of a QM/XTB job with `--remove-qm SPEC`
+(`--qm-atoms SPEC` sets the whole list): the input's existing `QMAtoms { }`
+list is rewritten, and an input without one is refused — making a job
+multilayer is more than an atom list. Write a draft and show it; a changed
+list makes `derive` warn that the `*` line's charge and multiplicity are the
+QM region's, so check them. `orcamon check` then reports the `qm_parity`
+finding when the region's electrons and multiplicity disagree, and
+`qm_boundary_cut` for a boundary cut that is not a plain C-C bond. Report both
+and ask the person about the charge and multiplicity before running the job.
+
+To start an OptTS from a finished frequency job's Hessian, add
+`--inhess HJOB` to `orcamon derive`: the written input's `%geom` block gets
+`inhess Read` and an `InHessName` path relative to the written input, and its
+`Calc_Hess` and old `inhess` lines go, so `check` then confirms the file
+exists. It refuses HJOB without a `<stem>.hess`. Never edit `%geom` Hessian
+lines by hand.
+
+`--replace` overwrites SRC's own seed in place instead, with `--keywords` and
+the geometry flags working the same; it cannot be combined with `--draft` and
+needs an explicit `--yes`. It refuses a job that may still be running and keeps
+the old input and the geometry file as `<stem>.inp.bak` and `<name>.bak`: the
+first backup is never overwritten, so it holds the seed as it was before the
+first replace. The old output still describes the previous run, so start the
+new one with `orcamon run SRC --rerun`, which keeps it as `<stem>.out.N`.
+
+Before making a new calculation from an existing job, ALWAYS ask the person
+whether to make a new directory (the default, `--draft`) or replace the seed
+in place (`--replace`), and never pass `--replace` or `--yes` without their
+explicit yes.
+
+## Checking an input
+
+`orcamon check JOB` reads a job's input before it runs: the geometry (inline
+or the `*xyzfile`), the whole system's electron count against the
+multiplicity, every atom number the input uses (QM atoms, active atoms,
+constraints, scans, TS modes) against the geometry, the machine's CPUs and
+memory, and an output that a run would overwrite. It also validates that the
+file a quoted `InHessName` reads exists, and, where ORCA must build a Hessian
+numerically, estimates the seed (`Calc_Hess`) and final (frequency) Hessians'
+displaced gradients separately, so an `OptTS Freq` job's two Hessians can be
+named before it runs. Exit 1 means an error: fix it before running. On a
+multilayer input it also warns about the QM region: `qm_parity` when the
+region's electrons and multiplicity disagree, and `qm_boundary_cut` for a
+boundary cut that is not a plain C-C bond. Both are warnings, not errors: the
+link atoms are orcamon's reading of the geometry's bonds, not ORCA's count.
+
+## Running a job
+
+`orcamon run JOB` starts ORCA on this machine, by its full path, in the job's
+directory, with the output beside the input and detached from your shell. It
+checks the input first and refuses a job that is already running, has errors,
+needs `mpirun` that is missing, or already has an output — `--rerun` keeps the
+old output as `job.out.1` and runs again. `--dry-run` says what it would do.
+An ORCA that dies in its first seconds is reported at once (exit 1) with the
+output's last lines. On a cluster's login node it refuses: `run` does not
+submit to a queue.

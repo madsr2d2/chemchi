@@ -8492,6 +8492,44 @@ def test_the_skill_is_general():
     check("none of this repository's names or paths", not found, f"{found}")
 
 
+def test_the_skill_follows_the_authoring_guide():
+    print("\nthe skill is split into a short SKILL.md and topic files")
+    import re
+    from orcamon.cli import build_parser, skill
+
+    files = skill.files()
+    all_files = skill.all_files(build_parser())
+    skill_md = files["SKILL.md"]
+    counts = {name: len(text.splitlines()) for name, text in files.items()}
+    check("SKILL.md is at most 300 lines", counts["SKILL.md"] <= 300, f"{counts['SKILL.md']}")
+    longest = max(counts, key=counts.get)
+    check("every file is at most 500 lines", counts[longest] <= 500,
+          f"{longest}: {counts[longest]}")
+    missing = [name for name, text in files.items()
+               if counts[name] > 100 and "## Contents" not in text.splitlines()[:20]]
+    check("every file over 100 lines opens with `## Contents`", not missing, f"{missing}")
+    unlinked = [name for name in all_files
+                if name != "SKILL.md" and f"({name})" not in skill_md]
+    check("SKILL.md links every other file", not unlinked, f"{unlinked}")
+    linked = [name for name, text in files.items()
+              if name != "SKILL.md" and re.search(r"\]\([^)]*\.md\)", text)]
+    check("no topic file links another markdown file", not linked, f"{linked}")
+    front = skill_md.split("---")[1]
+    name = re.search(r"^name:\s*(\S+)\s*$", front, re.M)
+    check("the frontmatter name is lowercase, digits and hyphens",
+          name is not None and re.fullmatch(r"[a-z0-9-]{1,64}", name.group(1)) is not None,
+          f"{name.group(1) if name else None}")
+    description = re.search(r"^description:\s*(.+)$", front, re.M)
+    text = description.group(1) if description else ""
+    check("the description is at most 1024 characters, in the third person",
+          bool(text) and len(text) <= 1024 and text.split()[0].endswith("s"),
+          f"{len(text)} characters")
+    expected = {"SKILL.md", "monitoring.md", "new-jobs.md", "editing.md",
+                "building.md", "crest.md"}
+    check("the hand-written files are exactly the six the split names",
+          set(files) == expected, f"{sorted(files)}")
+
+
 def test_a_job_knows_its_program_and_log():
     print("\na job carries its program and the file that stands for it")
     import tempfile
@@ -9147,7 +9185,7 @@ def test_the_docs_name_the_job_workflow():
           "missing: " + ", ".join(term for term in terms if term not in readme))
     body = skill.body()
     check("the shipped skill has the derivation section and the pidfile note",
-          "## A new job from an existing one" in body and "liveness: pidfile" in body,
+          "## Deriving a job" in body and "liveness: pidfile" in body,
           "the section or the pidfile note is missing")
 
 
@@ -10602,6 +10640,7 @@ if __name__ == "__main__":
     test_the_skill_reference_matches_the_parser()
     test_skill_install_and_check()
     test_the_skill_is_general()
+    test_the_skill_follows_the_authoring_guide()
     test_a_job_knows_its_program_and_log()
     test_a_directory_names_its_runs()
     test_xtb_and_crest_runs_are_jobs()
