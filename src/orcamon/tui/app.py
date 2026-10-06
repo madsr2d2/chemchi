@@ -2544,6 +2544,10 @@ class MonitorApp(App):
         self._folds_decided = False
         self._rows: list[jobtree.Row] = []
         self._shown_keys: set[str] = set()
+        # Each job's tree path and the file its row names (D8, D9), recorded
+        # by `_tree_entries` each time the tree is built.
+        self._tree_paths: dict[str, str] = {}
+        self._tree_files: dict[str, str] = {}
         self.maximized = False
         self.side_width = SIDE_WIDTH_DEFAULT
         # How many overlays are open (D6): the geometry image is hidden while
@@ -2620,9 +2624,12 @@ class MonitorApp(App):
         if self.jobs:
             self.selected_label = self.jobs[0].label
             # Before the first complete scan every folder is closed except
-            # the ones above the selected job (D2).
-            self.open_folders = set(jobtree.ancestors(
-                self.jobs[0].label, [job.label for job in self.jobs]))
+            # the ones above the selected job and its own folder (D2, D10).
+            entries = self._tree_entries()
+            self.open_folders = set(jobtree.ancestors(self.jobs[0].label, entries))
+            own = jobtree.own_folder(self.jobs[0].label, entries)
+            if own is not None:
+                self.open_folders.add(own)
         self._rebuild_rows()
 
         self.query_one("#geometry").border_title = self._geometry_title()
@@ -2787,7 +2794,7 @@ class MonitorApp(App):
         gone is ignored -- the pane still shows the job while it is in the
         list."""
         table = self.query_one("#job_table", JobTree)
-        needed = set(jobtree.ancestors(label, [job.label for job in self.jobs]))
+        needed = set(jobtree.ancestors(label, self._tree_entries()))
         if not needed <= self.open_folders:
             self.open_folders |= needed
             self._rebuild_rows()
@@ -3090,16 +3097,47 @@ class MonitorApp(App):
         if new or gone != self._gone:
             self.call_from_thread(self._apply_discovery, new, gone)
 
+    def _tree_entries(self) -> list[tuple[str, str]]:
+        """Every job as `(label, tree_path)` for `jobtree` (D8): the file it
+        is read from under its directory's folder. Two jobs that share a
+        directory are labelled `<dir>/<stem>` and their files hang under the
+        one folder; two entries that would share a tree path get the stem in
+        brackets. Also records each job's path and shown file, for
+        `_jobs_under` and `_apply_scan`."""
+        entries: list[tuple[str, str]] = []
+        seen: set[str] = set()
+        for job in self.jobs:
+            shared = any(other is not job and other.state.path == job.state.path
+                         for other in self.jobs)
+            if not shared:
+                dir_label = job.label
+            elif "/" in job.label:
+                dir_label = job.label.rsplit("/", 1)[0]
+            else:
+                dir_label = "."
+            tree_path = (job.shown_file if dir_label == "."
+                         else f"{dir_label}/{job.shown_file}")
+            if tree_path in seen:
+                tree_path = f"{tree_path} [{job.state.stem}]"
+            seen.add(tree_path)
+            entries.append((job.label, tree_path))
+        self._tree_paths = {label: path for label, path in entries}
+        self._tree_files = {job.label: job.shown_file for job in self.jobs}
+        return entries
+
     def _jobs_under(self, folder: str) -> list[Job]:
         """The jobs a folder row counts (D9): parsed ones still on disk."""
         return [job for job in self.jobs
                 if job.parsed and job.label not in self._gone
-                and job.label.startswith(folder + "/")]
+                and self._tree_paths.get(job.label, "").startswith(folder + "/")]
 
     def _row_cells(self, row: jobtree.Row, jobs: dict[str, Job]) -> tuple:
         """The status cell of one tree row (D5): a job's cached short status,
         or the folder's count of its most severe kind."""
         if row.job is None:
+            if row.is_open and row.holds_file:
+                # D10: the file row below carries the status.
+                return (Text(""),)
             return (_folder_status(self._jobs_under(row.folder), theme_palette(self)),)
         job = jobs[row.job]
         if job.label in self._gone:
@@ -3123,11 +3161,13 @@ class MonitorApp(App):
         folder row a fold still shows it under (D8)."""
         if remembered is None:
             return
-        path = remembered[4:] if remembered.startswith("dir:") else remembered
+        entries = self._tree_entries()
+        if remembered.startswith("dir:"):
+            above = jobtree.folder_ancestors(remembered[4:], entries)
+        else:
+            above = jobtree.ancestors(remembered, entries)
         targets = [remembered]
-        targets += ["dir:" + ancestor
-                    for ancestor in reversed(jobtree.ancestors(
-                        path, [job.label for job in self.jobs]))]
+        targets += ["dir:" + ancestor for ancestor in reversed(above)]
         for key in targets:
             try:
                 table.move_cursor(row=table.get_row_index(key))
@@ -3146,7 +3186,7 @@ class MonitorApp(App):
         remembered = self._cursor_key()
         table.clear()
         self._rows = jobtree.build_rows(
-            [job.label for job in self.jobs], self.open_folders, self._job_col_width())
+            self._tree_entries(), self.open_folders, self._job_col_width())
         self._shown_keys = {row.key for row in self._rows}
         self._rendered_folders = {}
         jobs = {job.label: job for job in self.jobs}
@@ -3172,22 +3212,26 @@ class MonitorApp(App):
         self._set_folds(self.open_folders ^ {folder})
 
     def open_all_folders(self) -> None:
-        self._set_folds(set(jobtree.folders([job.label for job in self.jobs])))
+        self._set_folds(set(jobtree.folders(self._tree_entries())))
 
     def close_all_folders(self) -> None:
         self._set_folds(set())
 
     def _decide_folds(self) -> None:
-        """D2: the first scan after which every job is parsed opens the
-        folders that hold a job to look at, and those above the selected
-        job. After this, only the person, a focus and `E`/`W` change folds."""
+        """D2, D10: the first scan after which every job is parsed opens every
+        job's own folder, the folders that hold a job to look at, and those
+        above the selected job. After this, only the person, a focus and
+        `E`/`W` change folds."""
         open_folders: set[str] = set()
-        labels = [job.label for job in self.jobs]
+        entries = self._tree_entries()
         for job in self.jobs:
+            own = jobtree.own_folder(job.label, entries)
+            if own is not None:
+                open_folders.add(own)
             if job.label not in self._gone and _job_needs_a_look(job):
-                open_folders.update(jobtree.ancestors(job.label, labels))
+                open_folders.update(jobtree.ancestors(job.label, entries))
         if self.selected_label is not None:
-            open_folders.update(jobtree.ancestors(self.selected_label, labels))
+            open_folders.update(jobtree.ancestors(self.selected_label, entries))
         self._folds_decided = True
         self._set_folds(open_folders)
 
@@ -3197,7 +3241,10 @@ class MonitorApp(App):
         for row in self._rows:
             if row.job is not None:
                 continue
-            status = _folder_status(self._jobs_under(row.folder), theme_palette(self))
+            if row.is_open and row.holds_file:
+                status = Text("")  # D10: the file row below carries the status
+            else:
+                status = _folder_status(self._jobs_under(row.folder), theme_palette(self))
             if self._rendered_folders.get(row.key) == status.plain:
                 continue
             self._rendered_folders[row.key] = status.plain
@@ -3212,6 +3259,13 @@ class MonitorApp(App):
         for label in {job.label for job in self.jobs} - gone:
             if label in self._rendered_rows and self._rendered_rows[label][0] == "gone":
                 self._rendered_rows.pop(label)
+        if new:
+            # D10: a job discovered later opens its own folder at once.
+            entries = self._tree_entries()
+            for job in new:
+                own = jobtree.own_folder(job.label, entries)
+                if own is not None:
+                    self.open_folders.add(own)
         self._rebuild_rows()
 
     def _announce(self, raised: list) -> None:
@@ -3266,6 +3320,10 @@ class MonitorApp(App):
                 Text(cells[0], style=_status_style(job, theme_palette(self))),
                 update_width=False,
             )
+        # A job that started and gained its log now names a different file
+        # (D9): its row shows a stale tree path until the tree is rebuilt.
+        if any(job.shown_file != self._tree_files.get(job.label) for job in self.jobs):
+            self._rebuild_rows()
         self._refresh_folder_rows(table)
         # D2's one decision: the first scan after which every job is parsed
         # sets the starting folds; a later job needing a look does not open
