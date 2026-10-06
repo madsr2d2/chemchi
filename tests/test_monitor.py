@@ -4549,6 +4549,52 @@ def test_a_crest_log_is_read():
           f"{[k for k, v in _state_fields(copied).items() if v != _state_fields(done)[k]]}")
 
 
+def test_a_crest_toml_is_read():
+    print("\na CREST job's TOML input file gives the identity its log would")
+    from orcamon.core import cresttoml
+
+    text = (
+        'input = "job.xyz"\n'
+        'runtype = "dynamics"\n'
+        "threads = 4\n"
+        "\n"
+        "[calculation]\n"
+        "\n"
+        "[[calculation.level]]\n"
+        'method = "gfnff"\n'
+        "chrg = 0\n"
+        "uhf = 0\n"
+        'alpb = "water"\n'
+        "\n"
+        "[dynamics]\n"
+        "length_ps = 1.0\n"
+        "tstep = 2.0\n"
+        "dump = 100.0\n"
+        "temp = 298.15\n"
+        "shake = 2\n"
+    )
+    doc = cresttoml.parse(text)
+    fields = cresttoml.toml_input(doc) if isinstance(doc, dict) else None
+    check("a CREST TOML and its dynamics level give the run's identity",
+          isinstance(doc, dict) and fields is not None
+          and fields.run_types == ["MD"]
+          and fields.keywords == ["GFN-FF", "ALPB(water)"]
+          and fields.charge == 0 and fields.mult == 1
+          and fields.nprocs == 4 and fields.coords_file == "job.xyz",
+          f"{doc!r} {fields!r}")
+
+    check("a TOML with no string input key is not a job",
+          cresttoml.parse('[project]\nname = "x"\n') is None)
+
+    check("a TOML with neither a runtype nor a calculation is not a job",
+          cresttoml.parse('input = "a.xyz"\nthreads = 2\n') is None)
+
+    check("invalid TOML is not a job", cresttoml.parse("not = [toml") is None)
+
+    check("a document with no runtype runs CREST's default",
+          cresttoml.toml_input({"input": "job.xyz"}).run_types == ["Conformers"])
+
+
 def test_a_command_line_says_what_a_run_is():
     print("\nan xtb or CREST run's command line says what the run is")
     import tempfile
@@ -4891,6 +4937,7 @@ if __name__ == "__main__":
     test_the_log_is_named_by_the_state()
     test_an_xtb_log_is_read()
     test_a_crest_log_is_read()
+    test_a_crest_toml_is_read()
     test_a_command_line_says_what_a_run_is()
     test_an_xtb_and_a_crest_report()
     test_atom_ranges_read_and_write()
