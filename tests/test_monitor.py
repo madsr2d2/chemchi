@@ -4886,6 +4886,33 @@ def test_a_screen_counts_its_structures():
           f"{path_summary(deprotonate)}")
 
 
+def test_a_count_of_one_is_singular():
+    print("\na count of one reads singular (D1)")
+    from orcamon.core.crestlog import CrestState
+    from orcamon.core.paths import path_summary
+
+    P = Path("/nonexistent")
+
+    conformer = CrestState(path=P, stem="crest")
+    conformer.conformer_count = 1
+    check("one conformer is named in the singular, in both strings",
+          path_summary(conformer) == ("ensemble   1 conformer", "1 conformer"),
+          f"{path_summary(conformer)}")
+
+    screen = CrestState(path=P, stem="crest")
+    screen.screen_count = 1
+    screen.screen_file = "tautomers.xyz"
+    check("one structure is named in the singular, and the file is unchanged",
+          path_summary(screen) == ("structures 1 in tautomers.xyz",
+                                   "1 structure"),
+          f"{path_summary(screen)}")
+
+    screen.screen_count = 2
+    check("two structures stay plural",
+          path_summary(screen)[1] == "2 structures",
+          f"{path_summary(screen)}")
+
+
 def test_a_command_line_says_what_a_run_is():
     print("\nan xtb or CREST run's command line says what the run is")
     import tempfile
@@ -5233,6 +5260,7 @@ if __name__ == "__main__":
     test_a_toml_crest_run_is_read()
     test_a_screen_keeps_its_asked_charge()
     test_a_screen_counts_its_structures()
+    test_a_count_of_one_is_singular()
     test_a_command_line_says_what_a_run_is()
     test_an_xtb_and_a_crest_report()
     test_atom_ranges_read_and_write()
