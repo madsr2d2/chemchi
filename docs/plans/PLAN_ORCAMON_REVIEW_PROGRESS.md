@@ -6,7 +6,7 @@ Plan: `docs/plans/PLAN_ORCAMON_REVIEW.md`. Branch `master` from `master` (`52d5b
 |---|---|---|---|---|
 | RV1 Drop the header bar | DONE | fe42320 | 1 | test_monitor 493, test_orcamon 795; reviewer PASS, no findings; two in-scope docstring edits accepted |
 | RV2 Input QM region | DONE | 9b28a1b | 1 | test_monitor 497, test_orcamon 796; reviewer PASS, no findings |
-| RV3 Summary shows the input | TODO | | | |
+| RV3 Summary shows the input | DONE | 04652d8 | 1 | test_monitor 499, test_orcamon 796; reviewer PASS, no findings; second check read status `running` |
 | RV4 Summary wrapping, CREST progress once | TODO | | | |
 | RV5 One boundary-hydrogen warning | TODO | | | |
 | RV6 conv and files for xtb/CREST | TODO | | | |
@@ -31,6 +31,7 @@ Statuses: TODO | DONE | BLOCKED
 | baseline | 493 pass, 0 failure(s) | 793 pass, 0 failure(s) |
 | RV1 | 493 pass, 0 failure(s) | 795 pass, 0 failure(s) |
 | RV2 | 497 pass, 0 failure(s) | 796 pass, 0 failure(s) |
+| RV3 | 499 pass, 0 failure(s) | 796 pass, 0 failure(s) |
 
 ## Gates
 
@@ -40,8 +41,10 @@ Statuses: TODO | DONE | BLOCKED
 
 - 2026-10-06T10:42Z RV1 DONE at fe42320, 1 round, reviewer PASS. test_monitor 493, test_orcamon 795.
 - 2026-10-06T10:50Z RV2 DONE at 9b28a1b, 1 round, reviewer PASS. test_monitor 497, test_orcamon 796.
+- 2026-10-06T10:59Z RV3 DONE at 04652d8, 1 round, reviewer PASS. test_monitor 499, test_orcamon 796.
 
 ## Backlog
 
 - RV1: the README line about the jobs pane's bottom border is ~90 chars wide while the surrounding paragraph wraps at ~75; it could be re-wrapped.
 - RV2: `build_report` calls `job.qm_region()` twice; a local variable would be cleaner (harmless).
+- RV3: the `threads` (non-ORCA resources) row is not covered by a test, since the fixture is an ORCA job.
