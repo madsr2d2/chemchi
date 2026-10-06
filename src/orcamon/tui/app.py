@@ -20,7 +20,7 @@ from textual.css.query import NoMatches
 from textual.events import Click, Key
 from textual.screen import ModalScreen
 from textual.widget import Widget
-from textual.widgets import DataTable, Header, Input, OptionList, Static
+from textual.widgets import DataTable, Input, OptionList, Static
 from textual.widgets.data_table import CellDoesNotExist, ColumnKey, RowDoesNotExist
 from textual.widgets.option_list import Option
 from textual_plotext import PlotextPlot
@@ -2423,7 +2423,6 @@ class MonitorApp(App):
     Screen.no-summary #summary { display: none; }
     Screen.no-chart #chart { display: none; }
     Screen.maximized #side { display: none; }
-    Screen.maximized Header { display: none; }
 
     #summary {
         height: auto;
@@ -2562,7 +2561,6 @@ class MonitorApp(App):
         self._back: tuple | None = None
 
     def compose(self) -> ComposeResult:
-        yield Header()
         with Horizontal():
             with Vertical(id="side"):
                 yield JobTree(id="job_table")
@@ -2571,6 +2569,17 @@ class MonitorApp(App):
             widget = {"herdr": HerdrGeometryImage, "kitty": KittyGeometryImage}.get(
                 self.graphics, TextGeometry)
             yield widget(id="geometry")
+
+    def _set_status_line(self, text: str) -> None:
+        """Show the root or the mirror's sync state on the jobs pane's bottom
+        border (D1), where the header's subtitle used to be. Before the pane
+        is composed there is nothing to write it on; `sub_title` still holds
+        it for anything that reads the app."""
+        self.sub_title = text
+        try:
+            self.query_one("#job_table", JobTree).border_subtitle = text
+        except NoMatches:
+            pass
 
     def on_mount(self) -> None:
         # A TUI that died without cleaning up leaves view and focus files
@@ -2611,12 +2620,12 @@ class MonitorApp(App):
         if self.mirror is not None:
             # The first sync fills the empty mirror the scan above ran on;
             # `_synced` asks for a rediscovery when it brought anything.
-            self.sub_title = f"{self.mirror.spec} · connecting"
+            self._set_status_line(f"{self.mirror.spec} · connecting")
             self._sync()
             self.set_interval(REMOTE_SYNC_S, self._sync)
         else:
             # No mirror: the subtitle names the tree this TUI watches (D9).
-            self.sub_title = str(self.root)
+            self._set_status_line(str(self.root))
         # D7: a theme change re-themes what this app wrote from the palette.
         self.theme_changed_signal.subscribe(self, self._on_theme_changed)
         # D10: a pane the multiplexer closes gets SIGHUP before Textual can
@@ -2941,7 +2950,7 @@ class MonitorApp(App):
         """Bring a remote root's mirror up to date, off the main thread (D7).
 
         The progress callback and the outcome come back to the main thread.
-        A failed sync changes only the header and is announced once: the
+        A failed sync changes only the status line and is announced once: the
         mirror keeps working with what the last complete sync left, so the
         screen stays usable while the connection is down."""
         try:
@@ -2959,14 +2968,14 @@ class MonitorApp(App):
         self.refresh_all()
 
     def _synced(self, error: str | None, changed: bool) -> None:
-        """Show the last sync's outcome in the header, and bring the table in
-        line when the sync moved anything."""
+        """Show the last sync's outcome on the status line, and bring the
+        table in line when the sync moved anything."""
         if error is not None:
-            self.sub_title = f"{self.mirror.spec} · sync failed: {error}"
+            self._set_status_line(f"{self.mirror.spec} · sync failed: {error}")
             if self._sync_error is None:
                 self.notify(error, title="remote sync failed", severity="error")
         else:
-            self.sub_title = f"{self.mirror.spec} · synced {time.strftime('%H:%M:%S')}"
+            self._set_status_line(f"{self.mirror.spec} · synced {time.strftime('%H:%M:%S')}")
             if changed:
                 self._force_discover = True
                 self.refresh_all()
