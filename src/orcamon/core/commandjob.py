@@ -186,7 +186,11 @@ def check_command_job(job) -> InputCheck:
     `--hold` block that went missing would silently unsuppress the geometry
     -- and an existing output is what a re-run would keep. The messages and
     the electron arithmetic are `inputcheck`'s, so `check` reads both job
-    kinds the same way."""
+    kinds the same way. A CREST job that is its own TOML input file is read
+    by `cresttoml.check_crest_job` (D6, D12)."""
+    if job.state.program == "crest" \
+            and job_file(job.state.path, job.state.stem, job.state.program).suffix == ".toml":
+        return cresttoml.check_crest_job(job)
     program = job.state.program
     stem = job.state.stem
     errors: list[Finding] = []
