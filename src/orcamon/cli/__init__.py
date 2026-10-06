@@ -19,7 +19,7 @@ import argparse
 import os
 import sys
 
-from ..core import liveness
+from ..core import cresttoml, liveness
 from ..core.geometry import REPRESENTATIONS
 from ..core.status import QUIET_AFTER_S
 from . import commands, skill
@@ -50,32 +50,6 @@ _Formatter = argparse.RawDescriptionHelpFormatter
 # Options (on the main parser and every subcommand) that take a value, so
 # that value is not mistaken for the first positional word.
 _VALUED_OPTIONS = {"--root", "--liveness", "--quiet-after"}
-
-# `--xtb ARGS` and `--crest ARGS` take the program's whole argument list as
-# one shell word. That word may itself start with a dash (`"--opt"`,
-# `"--gfnff"`) and hold no space, which argparse would read as the next
-# option and then refuse the pair for missing its value; joining the two with
-# `=` hands it over as the value the person wrote.
-_PROGRAM_ARGS = ("--xtb", "--crest")
-
-
-def _join_program_args(argv: list[str]) -> list[str]:
-    """`--xtb ARGS` and `--crest ARGS` as `--xtb=ARGS` pairs, so an ARGS that
-    starts with a dash is still the option's value. Everything from `--` on
-    is left alone."""
-    joined: list[str] = []
-    i = 0
-    while i < len(argv):
-        if argv[i] == "--":
-            joined += argv[i:]
-            break
-        if argv[i] in _PROGRAM_ARGS and i + 1 < len(argv):
-            joined.append(f"{argv[i]}={argv[i + 1]}")
-            i += 2
-        else:
-            joined.append(argv[i])
-            i += 1
-    return joined
 
 
 class _Step(argparse.Action):
@@ -285,18 +259,28 @@ def build_parser() -> argparse.ArgumentParser:
                           "new directory; needs --yes")
     p.add_argument("--yes", action="store_true",
                    help="with --replace: confirm the overwrite")
-    program = p.add_mutually_exclusive_group()
-    program.add_argument("--xtb", metavar="ARGS",
-                         help="write an xtb job instead of an ORCA one: the program's arguments, "
-                              "without the coordinate file")
-    program.add_argument("--crest", metavar="ARGS",
-                         help="write a CREST job instead of an ORCA one: the program's arguments, "
-                              "without the coordinate file")
+    p.add_argument("--crest", choices=cresttoml.RUNTYPES_WRITTEN,
+                   help="write a CREST input file (job.toml) instead of an ORCA job: "
+                        "the CREST runtype")
     p.add_argument("--hold", metavar="SPEC",
-                   help="with --xtb/--crest: hold these atoms' shape with a $constrain block "
+                   help="with --crest: hold these atoms' shape with a $constrain block "
                         "(ORCA 0-based ranges)")
     p.add_argument("--hold-force", type=float, metavar="K",
                    help="the $constrain force constant, Eh/bohr² (default: 0.5)")
+    p.add_argument("--method", choices=("gfn2", "gfn1", "gfn0", "gfnff"),
+                   help="with --crest: the GFN method, as the person chooses (required)")
+    p.add_argument("--solvent", metavar="NAME",
+                   help="with --crest: ALPB implicit solvent, e.g. water; omit for none")
+    p.add_argument("--threads", type=int, metavar="N",
+                   help="with --crest: CREST's threads (default: this machine's CPUs)")
+    p.add_argument("--charge", type=int, metavar="C",
+                   help="with --crest: override the source's charge")
+    p.add_argument("--mult", type=int, metavar="M",
+                   help="with --crest: override the source's multiplicity")
+    p.add_argument("--md-length", type=float, metavar="PS",
+                   help="with --crest dynamics: the simulation length in ps (required)")
+    p.add_argument("--md-temp", type=float, metavar="K",
+                   help="with --crest dynamics: the temperature in K (default: 298.15)")
     p.add_argument("--keywords", metavar="LINE",
                    help="replace the source's ! lines with this one (e.g. \"! B97-3c Freq\"); "
                         "omit to keep the source's")
@@ -527,7 +511,7 @@ def _first_positional(argv: list[str]) -> int | None:
 
 
 def main(argv: list[str] | None = None) -> int:
-    argv = _join_program_args(list(sys.argv[1:] if argv is None else argv))
+    argv = list(sys.argv[1:] if argv is None else argv)
     parser = build_parser()
     known = set(subcommands(parser))
     # `orcamon [ROOT]` is the TUI: a first positional word that is not a

@@ -8991,8 +8991,8 @@ def test_ordinary_commands_answer_for_every_program():
                   all(code == 2 and "is a xtb job" in err
                       for code, _out, err in refused.values())
                   and run[0] == 2
-                  and "has no slurm-7.xtb job file: write one with orcamon derive --xtb"
-                  in run[2]
+                  and "has no slurm-7.xtb job file: orcamon writes no xtb jobs; "
+                      "orcamon derive --crest ancopt writes a CREST optimization" in run[2]
                   and stop[0] == 2 and "is not running: no xtb in" in stop[2],
                   f"{ {c: (r[0], r[2][:120]) for c, r in refused.items()} } "
                   f"run={run} stop={stop}")
@@ -9983,12 +9983,11 @@ def test_check_reads_a_crest_toml():
               f"{code} {doc} {err}")
 
 
-def test_derive_writes_an_xtb_or_crest_job():
-    print("\nderive --xtb/--crest: a program job, with the source's charge, spin and hold")
+def test_derive_writes_a_crest_job():
+    print("\nderive --crest: a CREST TOML job, with the chosen method, solvent and hold")
     import tempfile
     from pathlib import Path
 
-    from orcamon.core.geometry import read_xyz
     from test_monitor import DIOL_XYZ
 
     with tempfile.TemporaryDirectory() as tmp:
@@ -10003,51 +10002,76 @@ def test_derive_writes_an_xtb_or_crest_job():
             return path.read_text() if path.is_file() else None
 
         code, out, err = _orcamon([
-            *argv, "derive", "diol", "--xtb", "--opt --gfnff --alpb water -P 4",
-            "--draft", str(root / "x1"), "--no-focus"])
-        text = contents(root / "x1" / "job.xtb")
-        atoms = read_xyz(root / "x1" / "job.xyz")
-        lines = out.splitlines()
-        check("an --xtb derive writes the arguments with the source's charge and spin",
-              code == 0
-              and text == "# orcamon xtb job: diol · input geometry, job.xyz\n"
-                          "xtb job.xyz --opt --gfnff --alpb water -P 4 --chrg 0 --uhf 0\n"
-              and atoms is not None and len(atoms) == 26
-              and lines[:1] == [f"wrote xtb job {root}/x1: job.xtb, job.xyz (26 atoms)"]
-              and lines[-1:] == ["0 error(s), 0 warning(s) · 26 atoms, 80 electrons, "
-                                 "charge 0, multiplicity 1"],
-              f"{code} {(out + err)!r} {text!r} {atoms!r}")
+            *argv, "derive", "diol", "--crest", "imtd-gc", "--method", "gfnff",
+            "--solvent", "water", "--threads", "8", "--draft", str(root / "x1"),
+            "--no-focus"])
+        toml = contents(root / "x1" / "job.toml")
+        check("derive --crest writes the runtype, method, solvent and threads into job.toml",
+              code == 0 and toml == (
+                  "# orcamon crest job: diol · input geometry, job.xyz\n"
+                  'input = "job.xyz"\n'
+                  'runtype = "imtd-gc"\n'
+                  "threads = 8\n"
+                  "\n"
+                  "[calculation]\n"
+                  "\n"
+                  "[[calculation.level]]\n"
+                  'method = "gfnff"\n'
+                  "chrg = 0\n"
+                  "uhf = 0\n"
+                  'alpb = "water"\n'),
+              f"{code} {(out + err)!r} {toml!r}")
 
         code, out, err = _orcamon([
-            *argv, "derive", "diol", "--crest", "--gfnff --alpb water -T 8 -mquick",
-            "--hold", "0:15", "--draft", str(root / "c1"), "--no-focus"])
-        crest = contents(root / "c1" / "job.crest") or ""
-        command = next((line for line in crest.splitlines() if line.startswith("crest ")), None)
-        xcontrol = contents(root / "c1" / "job.xcontrol")
-        check("a --crest --hold derive writes the constraint file and passes it with -cinp",
+            *argv, "derive", "diol", "--crest", "imtd-gc", "--method", "gfn2",
+            "--threads", "2", "--hold", "0:3", "--draft", str(root / "x1h"),
+            "--no-focus"])
+        toml = contents(root / "x1h" / "job.toml") or ""
+        xcontrol = contents(root / "x1h" / "job.xcontrol")
+        check("--hold names job.xcontrol and writes the $constrain and $metadyn blocks",
               code == 0
-              and command == "crest job.xyz --gfnff --alpb water -T 8 -mquick "
-                             "--chrg 0 --uhf 0 -cinp job.xcontrol"
-              and xcontrol == "$constrain\n   atoms: 1-16\n   force constant=0.5\n"
-                             "   reference=job.xyz\n$metadyn\n   atoms: 17-26\n$end\n"
-              and "holding atoms {0:15} (16 atoms) with force constant 0.5: job.xcontrol" in out,
-              f"{code} {(out + err)!r} {command!r} {xcontrol!r}")
+              and toml.splitlines()[:5] == [
+                  "# orcamon crest job: diol · input geometry, job.xyz",
+                  'input = "job.xyz"', 'runtype = "imtd-gc"', "threads = 2",
+                  'constraints = "job.xcontrol"']
+              and xcontrol == "$constrain\n   atoms: 1-4\n   force constant=0.5\n"
+                             "   reference=job.xyz\n$metadyn\n   atoms: 5-26\n$end\n",
+              f"{code} {(out + err)!r} {toml!r} {xcontrol!r}")
 
         code, out, err = _orcamon([
-            *argv, "derive", "diol", "--xtb", "--opt --chrg 1 --uhf 1",
-            "--draft", str(root / "x2"), "--no-focus"])
-        xtb = contents(root / "x2" / "job.xtb") or ""
-        command = next((line for line in xtb.splitlines() if line.startswith("xtb ")), None)
-        check("charge and spin the arguments name themselves are not added again",
-              code == 0 and command == "xtb job.xyz --opt --chrg 1 --uhf 1",
-              f"{code} {(out + err)!r} {command!r}")
+            *argv, "derive", "diol", "--crest", "ancopt", "--method", "gfn2",
+            "--threads", "2", "--hold", "0:3", "--draft", str(root / "a1"),
+            "--no-focus"])
+        xcontrol = contents(root / "a1" / "job.xcontrol")
+        check("ancopt holds the atoms without a $metadyn block",
+              code == 0 and xcontrol == "$constrain\n   atoms: 1-4\n"
+                            "   force constant=0.5\n   reference=job.xyz\n$end\n",
+              f"{code} {(out + err)!r} {xcontrol!r}")
+
+        code, out, err = _orcamon([
+            *argv, "derive", "diol", "--crest", "dynamics", "--method", "gfnff",
+            "--threads", "2", "--md-length", "2", "--draft", str(root / "d1"),
+            "--no-focus"])
+        toml = contents(root / "d1" / "job.toml") or ""
+        check("dynamics writes the [dynamics] block with the default temperature",
+              code == 0 and toml.endswith(
+                  "[dynamics]\nlength_ps = 2.0\ntstep = 2.0\ndump = 100.0\n"
+                  "temp = 298.15\nshake = 2\n"),
+              f"{code} {(out + err)!r} {toml!r}")
 
         refusals = [
-            (["--xtb", "--namespace n --opt"], "leave out --namespace"),
-            (["--xtb", "--opt --input c.x", "--hold", "0:3"], "leave out --input"),
-            (["--crest", "--gfnff", "--hold", "0:25"], "--hold covers every atom"),
-            (["--xtb", "job.xyz --opt"], "the arguments start with a flag"),
-            (["--xtb", "--opt", "--keywords", "! XTB"], "are for ORCA inputs"),
+            (["--crest", "imtd-gc"], "--crest needs --method"),
+            (["--crest", "dynamics", "--method", "gfnff"],
+             "--crest dynamics needs --md-length PS"),
+            (["--crest", "ancopt", "--method", "gfn2", "--md-length", "1"],
+             "--md-length and --md-temp work with --crest dynamics"),
+            (["--crest", "protonate", "--method", "gfn2", "--hold", "0:3"],
+             "--hold cannot be used with --crest protonate"),
+            (["--crest", "imtd-gc", "--method", "gfn2", "--hold", "0:25"],
+             "--hold covers every atom"),
+            (["--crest", "imtd-gc", "--method", "gfn2", "--keywords", "! XTB"],
+             "are for ORCA inputs"),
+            (["--method", "gfn2"], "work with --crest"),
         ]
         messages = []
         for i, (flags, message) in enumerate(refusals):
@@ -10055,25 +10079,30 @@ def test_derive_writes_an_xtb_or_crest_job():
             code, out, err = _orcamon([*argv, "derive", "diol", *flags,
                                        "--draft", str(target), "--no-focus"])
             messages.append((code, target.exists(), message in err, err.strip()))
-        check("every bad --xtb/--crest derive exits 2 with its message and creates nothing",
+        check("every bad --crest derive exits 2 with its message and creates nothing",
               all(code == 2 and not exists and said for code, exists, said, _ in messages),
               f"{messages}")
 
-        code, doc, err = _json([*argv, "ls"])
-        by_label = {j["label"]: j for j in doc["jobs"]} if doc else {}
-        check("ls lists the derived xtb job with its program and not-run status",
-              code == 0 and by_label.get("x1", {}).get("program") == "xtb"
-              and by_label.get("x1", {}).get("status") == "not run",
+        code, out, err = _orcamon([*argv, "derive", "diol", "--xtb", "--opt",
+                                   "--draft", str(root / "xt"), "--no-focus"])
+        check("derive --xtb is gone: argparse refuses the argument",
+              code == 2 and not (root / "xt").exists(),
+              f"{code} {(out + err)!r}")
+
+        code, doc, err = _json([*argv, "derive", "diol", "--crest", "ancopt",
+                                "--method", "gfn2", "--draft", str(root / "j1"),
+                                "--no-focus"])
+        draft = doc["draft"] if doc else {}
+        check("--json reports the CREST program and `crest job.toml` command",
+              code == 0 and draft.get("program") == "crest"
+              and draft.get("command") == ["crest", "job.toml"],
               f"{code} {doc} {err}")
 
-        code, doc, err = _json([*argv, "derive", "diol", "--xtb", "--opt --gfnff",
-                                "--draft", str(root / "x3"), "--no-focus"])
-        draft = doc["draft"] if doc else {}
-        check("--json reports the directory, program, command, hold and check",
-              code == 0 and set(draft) == {"directory", "program", "command", "hold",
-                                           "check", "focus_queued"}
-              and draft["command"][:2] == ["xtb", "job.xyz"]
-              and draft["hold"] is None,
+        code, doc, err = _json([*argv, "ls"])
+        by_label = {j["label"]: j for j in doc["jobs"]} if doc else {}
+        check("ls lists the derived CREST job with its program and not-run status",
+              code == 0 and by_label.get("x1", {}).get("program") == "crest"
+              and by_label.get("x1", {}).get("status") == "not run",
               f"{code} {doc} {err}")
 
 
@@ -10214,12 +10243,16 @@ def test_run_and_stop_an_xtb_or_crest_job():
         try:
             _orcamon([*base, "new", str(root / "water.xyz"), "--charge", "0",
                       "--mult", "1", "--draft", str(root / "src"), "--no-focus"])
-            for target, program, args in (("x1", "xtb", "--opt"),
-                                          ("c1", "crest", "--gfnff -T 2"),
-                                          ("f1", "xtb", "--opt FAKE_FAIL"),
-                                          ("d1", "xtb", "--opt")):
-                _orcamon([*base, "derive", "src", f"--{program}", args,
-                          "--draft", str(root / target), "--no-focus"])
+            xtb_jobs = {"x1": "# test\nxtb job.xyz --opt --chrg 0 --uhf 0\n",
+                        "f1": "# test\nxtb job.xyz --opt FAKE_FAIL\n",
+                        "d1": "# test\nxtb job.xyz --opt\n"}
+            for target, text in xtb_jobs.items():
+                d = root / target
+                d.mkdir()
+                (d / "job.xyz").write_text(WATER_XYZ)
+                (d / "job.xtb").write_text(text)
+            _orcamon([*base, "derive", "src", "--crest", "ancopt", "--method", "gfnff",
+                      "--threads", "2", "--draft", str(root / "c1"), "--no-focus"])
 
             def run(name, program, *extra):
                 return _orcamon([*base, "run", name, f"--{program}", str(fake[program]),
@@ -10272,10 +10305,10 @@ def test_run_and_stop_an_xtb_or_crest_job():
             code, out, err = run("c1", "crest")
             started.append(pid_of(out))
             code2, out2, err2 = _orcamon([*base, "stop", "c1"])
-            check("run c1 starts CREST with its thread flag, and stop c1 ends it",
-                  code == 0 and "-T 2" in (out.splitlines() or [""])[0]
+            check("run c1 starts CREST on its TOML, and stop c1 ends it",
+                  code == 0 and "crest job.toml" in (out.splitlines() or [""])[0]
                   and code2 == 0
-                  and runner.program_pids(root / "c1", "crest", "job.xyz") == [],
+                  and runner.program_pids(root / "c1", "crest", "job.toml") == [],
                   f"{code} {out!r} {err!r} | {code2} {out2!r} {err2!r}")
 
             logjob = root / "logjob"
@@ -10285,7 +10318,8 @@ def test_run_and_stop_an_xtb_or_crest_job():
             code2, out2, err2 = run("d1", "xtb", "--dry-run")
             check("a log-only run has no job file to start, and --dry-run starts nothing",
                   code == 2
-                  and "has no xtb.xtb job file: write one with orcamon derive --xtb" in err
+                  and "has no xtb.xtb job file: orcamon writes no xtb jobs; "
+                      "orcamon derive --crest ancopt writes a CREST optimization" in err
                   and code2 == 0 and "would start: " in out2
                   and not (root / "d1" / "job.out").exists()
                   and runner.program_pids(root / "d1", "xtb", "job.xyz") == [],
@@ -10395,8 +10429,8 @@ def test_the_docs_describe_running_xtb_and_crest():
           and "$constrain" in readme,
           "the section, the environment variable or the block is missing")
     text = skill.full_text(build_parser())
-    check("the shipped skill names the xtb, CREST and hold flags",
-          "--xtb" in text and "--crest" in text and "--hold" in text,
+    check("the shipped skill names the CREST, hold and method flags",
+          "--crest" in text and "--hold" in text and "--method" in text,
           "one of the flags is missing")
 
 
@@ -10550,7 +10584,7 @@ if __name__ == "__main__":
     test_a_job_file_is_a_job()
     test_check_reads_an_xtb_or_crest_job()
     test_check_reads_a_crest_toml()
-    test_derive_writes_an_xtb_or_crest_job()
+    test_derive_writes_a_crest_job()
     test_the_runner_starts_and_stops_xtb_and_crest()
     test_run_and_stop_an_xtb_or_crest_job()
     test_a_crest_toml_job_is_found()
