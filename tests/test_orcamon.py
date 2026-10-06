@@ -253,6 +253,9 @@ import ctypes, signal, subprocess, sys, time
 ctypes.CDLL(None).prctl(15, b"orca", 0, 0, 0)
 text = open(sys.argv[1]).read()
 print("fake ORCA running", sys.argv[1], flush=True)
+if "FAKE_DONE" in text:
+    print("                             ****ORCA TERMINATED NORMALLY****", flush=True)
+    sys.exit(0)
 if "FAKE_FAIL" in text:
     print("ORCA finished by error termination in SCF", flush=True)
     sys.exit(1)
@@ -10579,6 +10582,18 @@ def test_run_reports_a_quick_finish():
         check("--json keeps its document and reports the exit status",
               code == 0 and (doc or {}).get("exited") == 0,
               f"{code} {doc} {err!r}")
+
+        fake_orca = _fake_orca(root / "orca_bin")
+        (root / "orca_done").mkdir()
+        water = "\n".join(WATER_XYZ.splitlines()[2:])
+        (root / "orca_done" / "job.inp").write_text(
+            "! B97-3c SP\n# FAKE_DONE\n* xyz 0 1\n" + water + "\n*\n")
+
+        code, out, err = _orcamon([*base, "run", "orca_done", "--orca", str(fake_orca),
+                                   "--settle", "2", "--no-focus"])
+        check("an ORCA run that finishes inside --settle exits 0 and says so",
+              code == 0 and "ORCA finished within 2 s: orcamon show " in out,
+              f"{code} {out!r} {err!r}")
 
 
 def test_a_crest_toml_job_is_found():
