@@ -10186,6 +10186,13 @@ def test_derive_writes_a_crest_job():
                   'alpb = "water"\n'),
               f"{code} {(out + err)!r} {toml!r}")
 
+        check("the text's first line names the draft, its files, the runtype "
+              "and the method",
+              code == 0 and out.splitlines()[0] == (
+                  f"wrote CREST job {root / 'x1'}: job.toml, job.xyz "
+                  f"(26 atoms) · imtd-gc · gfnff"),
+              f"{code} {out!r} {err!r}")
+
         solvent = 'a"b\\c'
         code, out, err = _orcamon([
             *argv, "derive", "diol", "--crest", "imtd-gc", "--method", "gfnff",
@@ -10236,10 +10243,32 @@ def test_derive_writes_a_crest_job():
                   "temp = 298.15\nshake = 2\n"),
               f"{code} {(out + err)!r} {toml!r}")
 
+        code, out, err = _orcamon([
+            *argv, "derive", "diol", "--crest", "ancopt", "--method", "gfn2",
+            "--threads", "2", "--charge", "1", "--mult", "2",
+            "--draft", str(root / "x10"), "--no-focus"])
+        toml = contents(root / "x10" / "job.toml") or ""
+        check("--charge and --mult override the source's charge and multiplicity",
+              code == 0 and "chrg = 1" in toml.splitlines()
+              and "uhf = 1" in toml.splitlines(),
+              f"{code} {(out + err)!r} {toml!r}")
+
+        code, out, err = _orcamon([
+            *argv, "derive", "diol", "--crest", "ancopt", "--method", "gfn2",
+            "--draft", str(root / "x11"), "--no-focus"])
+        toml = contents(root / "x11" / "job.toml") or ""
+        check("without --threads the job.toml gets every core the machine has",
+              code == 0 and f"threads = {os.cpu_count()}" in toml.splitlines(),
+              f"{code} {(out + err)!r} {toml!r}")
+
         refusals = [
             (["--crest", "imtd-gc"], "--crest needs --method"),
             (["--crest", "dynamics", "--method", "gfnff"],
              "--crest dynamics needs --md-length PS"),
+            (["--crest", "dynamics", "--method", "gfnff", "--md-length", "0"],
+             "--md-length must be positive"),
+            (["--crest", "ancopt", "--method", "gfnff", "--threads", "0"],
+             "--threads must be at least 1"),
             (["--crest", "ancopt", "--method", "gfn2", "--md-length", "1"],
              "--md-length and --md-temp work with --crest dynamics"),
             (["--crest", "protonate", "--method", "gfn2", "--hold", "0:3"],
@@ -10274,6 +10303,12 @@ def test_derive_writes_a_crest_job():
               code == 0 and draft.get("program") == "crest"
               and draft.get("command") == ["crest", "job.toml"],
               f"{code} {doc} {err}")
+
+        check("--json's draft holds exactly the directory, program, command, "
+              "hold, check and focus_queued keys",
+              code == 0 and set(draft) == {"directory", "program", "command", "hold",
+                                           "check", "focus_queued"},
+              f"{code} {sorted(draft)} {err}")
 
         code, doc, err = _json([*argv, "ls"])
         by_label = {j["label"]: j for j in doc["jobs"]} if doc else {}
