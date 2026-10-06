@@ -21,7 +21,7 @@ from collections import deque
 from pathlib import Path
 
 from .. import __version__  # noqa: F401 -- `orcamon --version` reads it here
-from ..core import bondorders, cache, commandjob, draft, edit, inputcheck, inventory, named, paths, remote, rings, runner, selection, steer
+from ..core import bondorders, cache, commandjob, cresttoml, draft, edit, inputcheck, inventory, named, paths, remote, rings, runner, selection, steer
 from ..core.discovery import JobRef, discover
 from ..core.geometry import (
     View, _check_in_range, bonds, measure, measurement_text, parse_atom_list, read_molfile, read_xyz,
@@ -1262,27 +1262,38 @@ def cmd_edit(args, job: Job) -> int:
 
 
 def _derive_command_job(args, job: Job) -> int:
-    """`derive --xtb/--crest` (D2, D3): write a new xtb or CREST job from one
-    of the source's geometries, with the source's charge and multiplicity and,
-    with `--hold`, the `$constrain` file the person's atoms make. Any
-    program's job is a source; the ORCA-only options are refused."""
-    program = "xtb" if args.xtb is not None else "crest"
-    spec = args.xtb if args.xtb is not None else args.crest
+    """`derive --crest RUNTYPE` (D7-D10): write a new CREST job from one of
+    the source's geometries. The job is CREST's own input file: `job.toml`,
+    `job.xyz` with the source's geometry, and, with `--hold`, the
+    `$constrain` file the person's atoms make. The charge, multiplicity,
+    method and solvent come from the person's flags, or from the source for
+    the first two. Every refusal comes before anything is written."""
+    rt = args.crest
     if args.replace or args.keywords is not None or args.inhess is not None \
             or args.qm_atoms is not None or args.add_qm is not None or args.remove_qm is not None:
-        raise UsageError("--xtb and --crest write a new xtb or CREST job: --replace, "
-                         "--keywords, --inhess and the QM options are for ORCA inputs")
-    try:
-        tokens = shlex.split(spec)
-    except ValueError as exc:
-        raise UsageError(str(exc)) from None
+        raise UsageError("--crest writes a new CREST job: --replace, --keywords, "
+                         "--inhess and the QM options are for ORCA inputs")
+    if args.method is None:
+        raise UsageError("--crest needs --method: gfn2, gfn1, gfn0 or gfnff, "
+                         "as the person chooses")
+    if (args.md_length is not None or args.md_temp is not None) and rt != "dynamics":
+        raise UsageError("--md-length and --md-temp work with --crest dynamics")
+    if rt == "dynamics" and args.md_length is None:
+        raise UsageError("--crest dynamics needs --md-length PS")
+    if args.md_length is not None and args.md_length <= 0:
+        raise UsageError("--md-length must be positive")
+    if args.threads is not None and args.threads < 1:
+        raise UsageError("--threads must be at least 1")
+    if args.hold is not None and rt in ("protonate", "deprotonate", "tautomerize"):
+        raise UsageError(f"--hold cannot be used with --crest {rt}: it changes the atoms")
     point = _requested_point(args, job)
-    charge = job.input.charge if job.input is not None else None
-    mult = job.input.mult if job.input is not None else None
-    if (charge is None or mult is None) and not (
-            commandjob.names_charge(program, tokens) and commandjob.names_spin(program, tokens)):
+    charge = args.charge if args.charge is not None else (
+        job.input.charge if job.input is not None else None)
+    mult = args.mult if args.mult is not None else (
+        job.input.mult if job.input is not None else None)
+    if charge is None or mult is None:
         raise UsageError("the source's charge and multiplicity are not known: "
-                         "give --chrg and --uhf in the arguments")
+                         "give --charge and --mult")
     hold = None
     if args.hold is not None:
         try:
@@ -1290,11 +1301,14 @@ def _derive_command_job(args, job: Job) -> int:
         except ValueError as exc:
             raise UsageError(str(exc)) from None
     force = 0.5 if args.hold_force is None else args.hold_force
+    threads = args.threads or os.cpu_count() or 1
+    md_temp = args.md_temp if args.md_temp is not None else 298.15
     note = f"{job.label} · {describe_point(point) or 'latest'}"
     try:
-        written = commandjob.write_command_job(
-            point.atoms, Path(args.draft), program, tokens, note, charge, mult,
-            hold=hold, force=force)
+        written = cresttoml.write_crest_job(
+            point.atoms, Path(args.draft), rt, args.method, note, charge, mult,
+            threads, solvent=args.solvent, hold=hold, force=force,
+            md_length_ps=args.md_length, md_temp_k=md_temp)
     except draft.DraftError as exc:
         raise UsageError(str(exc)) from None
     draft_job = _load(args, str(written.input))
@@ -1307,14 +1321,14 @@ def _derive_command_job(args, job: Job) -> int:
             if file.is_relative_to(Path(view["root"])):
                 _queue_focus(view, file)
                 queued = True
-    command_tokens = commandjob.read_job_file(written.input, program) or []
+    command_tokens = commandjob.read_job_file(written.input, "crest") or []
     if args.json:
         _emit_json({
             "job": job.label,
             "point": _point_doc(point),
             "draft": {
                 "directory": str(written.directory),
-                "program": program,
+                "program": "crest",
                 "command": command_tokens,
                 "hold": None if hold is None else {"atoms": sorted(hold), "force": force},
                 "check": {
@@ -1325,8 +1339,8 @@ def _derive_command_job(args, job: Job) -> int:
             },
         })
     else:
-        text = [f"wrote {program} job {args.draft}: job.{program}, job.xyz "
-                f"({len(point.atoms)} atoms)"]
+        text = [f"wrote CREST job {args.draft}: job.toml, job.xyz "
+                f"({len(point.atoms)} atoms) · {rt} · {args.method}"]
         if hold is not None:
             text.append(f"holding atoms {selection.orca_ranges(hold)} ({len(hold)} atoms) "
                         f"with force constant {force:g}: job.xcontrol")
@@ -1361,14 +1375,21 @@ def cmd_derive(args, job: Job) -> int:
     changed list warns that the `*` line's charge and multiplicity are the QM
     region's and must be checked again.
 
-    With `--xtb ARGS` or `--crest ARGS` (D2) the new job is that program's
-    instead: the source's geometry, a one-line job file holding the person's
-    arguments with the source's charge and spin filled in, and, with `--hold`
-    (D3), a `$constrain` file holding the chosen atoms' shape."""
-    if args.xtb is not None or args.crest is not None:
+    With `--crest RUNTYPE` (D7-D10) the new job is CREST's own input file
+    instead: `job.toml` and `job.xyz`, with the person's method, solvent and
+    runtype, and, with `--hold`, a `$constrain` file holding the chosen
+    atoms' shape."""
+    if args.crest is not None:
         return _derive_command_job(args, job)
+    crest_only = (args.method is not None or args.solvent is not None
+                  or args.threads is not None or args.charge is not None
+                  or args.mult is not None or args.md_length is not None
+                  or args.md_temp is not None)
     if args.hold is not None or args.hold_force is not None:
-        raise UsageError("--hold works with --xtb or --crest")
+        raise UsageError("--hold works with --crest")
+    if crest_only:
+        raise UsageError("--method, --solvent, --threads, --charge, --mult, "
+                         "--md-length and --md-temp work with --crest")
     _orca_only(job, "derive")
     inhess = None
     inhess_doc = None
@@ -1879,8 +1900,12 @@ def cmd_run(args, job: Job) -> int:
         tokens = commandjob.read_job_file(
             commandjob.job_file(job.state.path, stem, program), program)
         if tokens is None:
-            raise UsageError(f"{job.label} has no {stem}.{program} job file: "
-                             f"write one with orcamon derive --{program}")
+            if program == "crest":
+                raise UsageError(f"{job.label} has no {stem}.toml job file: "
+                                 f"write one with orcamon derive --crest RUNTYPE")
+            raise UsageError(f"{job.label} has no {stem}.xtb job file: orcamon writes "
+                             f"no xtb jobs; orcamon derive --crest ancopt writes a "
+                             f"CREST optimization")
     if not args.local:
         login = runner.slurm_login_node()
         if login is not None:

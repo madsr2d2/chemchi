@@ -15,8 +15,12 @@ import os
 import re
 import tomllib
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from .orca_input import JobInput
+
+if TYPE_CHECKING:
+    from .draft import Draft
 
 # Every runtype name CREST's own parser accepts, mapped to the label orcamon
 # shows. Aliases share a label; an unmapped name is shown as written.
@@ -170,6 +174,65 @@ def toml_input(doc: dict, log_charge: int | None = None) -> JobInput:
         nprocs=threads if isinstance(threads, int) else None,
         coords_file=doc["input"],
     )
+
+
+def write_crest_job(atoms, directory, runtype: str, method: str, note: str,
+                    charge: int, mult: int, threads: int, solvent: str | None = None,
+                    hold=None, force: float = 0.5, md_length_ps: float | None = None,
+                    md_temp_k: float | None = None) -> Draft:
+    """Write a NEW CREST job from `atoms` (D7-D10).
+
+    The job is CREST's own TOML input file: `job.toml` names the coordinate
+    file, the runtype, the threads, the method, charge, multiplicity and
+    solvent, and, for `dynamics`, its length and temperature. `hold` (ORCA's
+    0-based atoms, parsed by the caller) writes `job.xcontrol`: a `$constrain`
+    block holding the group's shape with `force`, plus, for the runtypes that
+    search conformers, `$metadyn` over every other atom. Every refusal comes
+    before anything is created, as in `write_draft`."""
+    from .commandjob import xtb_ranges
+    from .draft import Draft, DraftError, xyz_text
+
+    directory = Path(directory)
+    if directory.exists():
+        raise DraftError(f"{directory} exists: a draft never goes into an existing directory")
+    if not directory.parent.is_dir():
+        raise DraftError(f"{directory.parent} does not exist: a draft directory is made in an existing one")
+    if hold is not None and runtype in MTD_RUNTYPES and len(hold) == len(atoms):
+        raise DraftError("--hold covers every atom: nothing is left for CREST to search")
+
+    lines = [
+        f"# orcamon crest job: {note}",
+        'input = "job.xyz"',
+        f'runtype = "{runtype}"',
+        f"threads = {threads}",
+    ]
+    if hold is not None:
+        lines.append('constraints = "job.xcontrol"')
+    lines += ["", "[calculation]", "", "[[calculation.level]]",
+              f'method = "{method}"', f"chrg = {charge}", f"uhf = {mult - 1}"]
+    if solvent is not None:
+        lines.append(f'alpb = "{solvent}"')
+    if runtype == "dynamics":
+        lines += ["", "[dynamics]",
+                  f"length_ps = {repr(float(md_length_ps))}",
+                  "tstep = 2.0", "dump = 100.0",
+                  f"temp = {repr(float(md_temp_k))}", "shake = 2"]
+
+    directory.mkdir()
+    geometry = directory / "job.xyz"
+    geometry.write_text(xyz_text(atoms, note))
+    job_path = directory / "job.toml"
+    job_path.write_text("\n".join(lines) + "\n")
+    if hold is not None:
+        held = xtb_ranges(i + 1 for i in hold)
+        free = xtb_ranges(i + 1 for i in range(len(atoms)) if i not in hold)
+        block = ["$constrain", f"   atoms: {held}",
+                 f"   force constant={force:g}", "   reference=job.xyz"]
+        if runtype in MTD_RUNTYPES:
+            block += ["$metadyn", f"   atoms: {free}"]
+        block.append("$end")
+        (directory / "job.xcontrol").write_text("\n".join(block) + "\n")
+    return Draft(directory, job_path, geometry, [])
 
 
 def check_crest_job(job) -> InputCheck:
