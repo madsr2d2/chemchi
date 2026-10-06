@@ -15,14 +15,17 @@ import shlex
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from . import cresttoml
 from .geometry import ATOMIC_NUMBERS, read_xyz
 from .inputcheck import Finding, InputCheck
 
 if TYPE_CHECKING:
     from .draft import Draft
 
-# Each program's job-file suffix, and the program the file commands (D1).
-JOB_FILE_SUFFIXES = {".xtb": "xtb", ".crest": "crest"}
+# Each program's job-file suffix, and the program the file commands (D1, D6):
+# a CREST run is its TOML input when it has one, and its one-line `.crest`
+# command otherwise.
+JOB_FILE_SUFFIXES = {".xtb": "xtb", ".crest": "crest", ".toml": "crest"}
 
 # The flags that name a constraint file, per program: what `--hold` writes
 # for `derive` later (D3), and so what `check` must find before the run.
@@ -41,7 +44,12 @@ JOB_FILE_PROBE_BYTES = 64 * 1024
 
 
 def job_file(directory: Path, stem: str, program: str) -> Path:
-    """The job file that defines a run: `<stem>.<program>` (D1)."""
+    """The job file that defines a run: `<stem>.<program>` (D1), or a CREST
+    run's own TOML input `<stem>.toml` when that file reads as one (D6)."""
+    if program == "crest":
+        toml = directory / f"{stem}.toml"
+        if toml.is_file() and cresttoml.read(toml) is not None:
+            return toml
     return directory / f"{stem}.{program}"
 
 
@@ -49,9 +57,15 @@ def read_job_file(path: Path, program: str) -> list[str] | None:
     """The command line a job file holds, as argv, or None when it does not
     read as one (D1, D7).
 
-    None when the file is unreadable or over 64 KB, when the lines that are
-    neither blank nor a `#` comment are not exactly one, when that line does
-    not shlex-split, or when it is not `<program> <non-flag token> ...`."""
+    A CREST TOML is CREST's own input file, run as `crest <stem>.toml` (D6);
+    every other suffix holds one command line. None when the file is
+    unreadable or over 64 KB, when the lines that are neither blank nor a `#`
+    comment are not exactly one, when that line does not shlex-split, or when
+    it is not `<program> <non-flag token> ...`."""
+    if path.suffix == ".toml":
+        if program == "crest" and cresttoml.read(path) is not None:
+            return ["crest", path.name]
+        return None
     try:
         if path.stat().st_size > JOB_FILE_PROBE_BYTES:
             return None
