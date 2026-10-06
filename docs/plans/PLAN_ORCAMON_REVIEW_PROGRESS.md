@@ -61,7 +61,7 @@ Each answer, verbatim.
    - `orcamon energies opt` printed one row per cycle 1–4: -0.327261300, -0.327630600, -0.327654400, -0.327656000 Eh.
    - `opt/job.out` contains the echo block `* INPUT FILE job.toml content (without comments):` with every TOML line, so the log alone says what ran.
    Result: **yes** — `show` names `CREST · Opt` with `GFN-FF`, and `energies` lists cycles.
-3. *Run `orcamon skill install` and start a fresh Claude session. Does it find the CREST section when you ask for a conformer search?* — **"does not look like the CREST is being picked up."** (the person's fresh session reported no CREST section in `.claude/skills/orcamon/SKILL.md` and mentioned a separate `run-crest-xtb` skill). Orchestrator evidence read-only after that install: `/home/madsr2d2/.claude/skills/orcamon/` holds `SKILL.md`, `crest.md`, `reference.md`, `monitoring.md`, `new-jobs.md`, `editing.md`, `building.md` (all written 14:06); `SKILL.md`'s description names CREST and its `## Read next` table links `(crest.md)`. So the installed skill now carries the CREST section; the session appears to have read an older install. Recorded as a "no" per the plan → Backlog.
+3. *Run `orcamon skill install` and start a fresh Claude session. Does it find the CREST section when you ask for a conformer search?* — **"does not look like the CREST is being picked up."** (the person's fresh session reported no CREST section in `.claude/skills/orcamon/SKILL.md` and mentioned a separate `run-crest-xtb` skill). The RV17 reviewer found the cause: a stale **project-level** skill at `/home/madsr2d2/masterThesis/.claude/skills/orcamon/SKILL.md` (Oct 2, 522 lines, no "crest") shadows the user-level install. **Resolved 2026-10-06 by the person: "I reinstalled teh skill and now see it when I open a agtent in mkasteThesis".** Recorded as a "no" per the plan → Backlog (now closed).
 
 ## Deviations (plan said → evidence → what was done)
 
@@ -93,6 +93,7 @@ Each answer, verbatim.
 - 2026-10-06T13:35Z RV15 DONE at 67830e8, c02dd48, 2 rounds (round 1 REVISE: editing checklist misplaced; moved), reviewer PASS. test_monitor 509, test_orcamon 830.
 - 2026-10-06T13:44Z RV16 DONE at 4b69789, 1 round, reviewer PASS. test_monitor 509, test_orcamon 830.
 - 2026-10-06T14:16Z RV17 DONE at b639bf4 (gate record), 1 round, reviewer PASS. Suites unchanged: test_monitor 509, test_orcamon 830. All 17 tasks DONE.
+- 2026-10-06: RV17 gate 3 closed by the person — after reinstalling the skill in masterThesis they now see the CREST section there.
 
 ## Backlog
 
@@ -117,5 +118,5 @@ Each answer, verbatim.
 - RV15: three moved paragraphs name a section now in another file (see Deviations); the planner should reword them.
 - RV16: the implementer's commit trailer reads `Co-Authored-By: DeepSeek V4.1 Flash`; the reviewer noted this as a plan-loop matter, not a rubric failure.
 - RV17 gate 2: `orcamon run` exits 1 (and prints no pid) when a CREST job genuinely finishes inside the default 3 s `--settle` window (water ancopt finishes in 0.017 s); `wait`/`show` then report it finished. Documented design, but UX friction.
-- RV17 gate 3 (the person's words): "does not look like the CREST is being picked up." — their fresh session found no CREST section. Cause found by the RV17 reviewer: `/home/madsr2d2/masterThesis/.claude/skills/orcamon/SKILL.md` is a project-level skill (last written Oct 2 22:01, 522 lines, zero "crest" mentions, shown as modified in git) that Claude Code prefers over the user-level `~/.claude/skills/orcamon/`. Run `orcamon skill install` against the masterThesis project (or remove its stale copy), and inspect the separate `run-crest-xtb` project skill it pointed at. The user-level install is current (`crest.md` present, `SKILL.md` links `(crest.md)`).
+- RV17 gate 3 (the person's words): "does not look like the CREST is being picked up." — their fresh session found no CREST section. Cause found by the RV17 reviewer: `/home/madsr2d2/masterThesis/.claude/skills/orcamon/SKILL.md` is a project-level skill (last written Oct 2 22:01, 522 lines, zero "crest" mentions, shown as modified in git) that Claude Code prefers over the user-level `~/.claude/skills/orcamon/`. **CLOSED 2026-10-06: the person reinstalled the skill and now sees it in a masterThesis agent ("I reinstalled teh skill and now see it when I open a agtent in mkasteThesis").** The user-level install was already current (`crest.md` present, `SKILL.md` links `(crest.md)`).
 - RV17: a future gate wording for question 3 should say which directory to start the fresh session in, and warn that project-level skill copies shadow the installed one.
