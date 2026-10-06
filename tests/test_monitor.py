@@ -2239,57 +2239,63 @@ def test_a_click_picks_what_is_drawn_there():
 
 
 def test_the_job_tree_rows():
-    print("\nthe job list's rows are a pure function of labels and open folders (D7)")
+    print("\nthe job list's rows are a pure function of entries and open folders (D7, D8)")
     from orcamon.tui import jobtree
 
-    L = ["a/bad", "a/ok", "b/c/deep", "top"]
-    L2 = ["p/q/r/s", "p/t"]
+    E = [("a/bad", "a/bad/job.out"), ("a/ok", "a/ok/job.out"),
+         ("b/c/deep", "b/c/deep/job.inp"), ("top", "top/job.out")]
 
-    def rows(labels, open_folders, width=40):
-        return [(r.key, r.text) for r in jobtree.build_rows(labels, open_folders, width)]
+    def rows(entries, open_folders, width=40):
+        return [(r.key, r.text) for r in jobtree.build_rows(entries, open_folders, width)]
 
-    got = rows(L, {"a"})
+    got = rows(E, {"a"})
     check("an open folder shows its children and a closed one hides them",
-          got == [("dir:a", "▾ a/"), ("a/bad", "    bad"), ("a/ok", "    ok"),
-                  ("dir:b/c", "▸ b/c/"), ("top", "  top")], f"{got}")
+          got == [("dir:a", "▾ a/"), ("dir:a/bad", "  ▸ bad/"),
+                  ("dir:a/ok", "  ▸ ok/"), ("dir:b/c/deep", "▸ b/c/deep/"),
+                  ("dir:top", "▸ top/")], f"{got}")
 
-    got = rows(L, {"a", "b/c"})
-    check("opening the merged folder shows the job two levels down",
-          got == [("dir:a", "▾ a/"), ("a/bad", "    bad"), ("a/ok", "    ok"),
-                  ("dir:b/c", "▾ b/c/"), ("b/c/deep", "    deep"),
-                  ("top", "  top")], f"{got}")
+    opened = jobtree.build_rows(E, {"a", "a/bad", "b/c/deep"})
+    got = [(row.key, row.text) for row in opened]
+    check("opening a job's own folder shows the file it is read from",
+          got == [("dir:a", "▾ a/"), ("dir:a/bad", "  ▾ bad/"),
+                  ("a/bad", "      job.out"), ("dir:a/ok", "  ▸ ok/"),
+                  ("dir:b/c/deep", "▾ b/c/deep/"), ("b/c/deep", "    job.inp"),
+                  ("dir:top", "▸ top/")], f"{got}")
 
-    got = rows(L, set())
+    got = rows(E, set())
     check("folders start closed and their jobs are not rows",
-          got == [("dir:a", "▸ a/"), ("dir:b/c", "▸ b/c/"), ("top", "  top")], f"{got}")
+          got == [("dir:a", "▸ a/"), ("dir:b/c/deep", "▸ b/c/deep/"),
+                  ("dir:top", "▸ top/")], f"{got}")
 
-    got = rows(["water", "water2"], set())
-    check("a tree with no folders lists the jobs in order, indented two spaces",
-          got == [("water", "  water"), ("water2", "  water2")], f"{got}")
+    got = rows([(".", "job.out"), ("w", "w/job.inp")], {"w"})
+    check("a job in the root itself is a file row at the top level",
+          got == [(".", "  job.out"), ("dir:w", "▾ w/"),
+                  ("w", "    job.inp")], f"{got}")
 
-    opened = rows(["x", "x/y"], {"x"})
-    closed = rows(["x", "x/y"], set())
-    check("a job that folds carries the marker and no slash",
-          opened == [("x", "▾ x"), ("x/y", "    y")]
-          and closed == [("x", "▸ x")], f"{opened} {closed}")
+    got = rows([("x", "x/job.out"), ("x/y", "x/y/job.out")], {"x", "x/y"})
+    check("a job directory holding another job's directory nests",
+          got == [("dir:x", "▾ x/"), ("x", "    job.out"),
+                  ("dir:x/y", "  ▾ y/"), ("x/y", "      job.out")], f"{got}")
 
-    got = rows(["b/1", "a/1", "b/2"], {"a", "b"})
-    check("children keep the order of first appearance of their labels",
-          got == [("dir:b", "▾ b/"), ("b/1", "    1"), ("b/2", "    2"),
-                  ("dir:a", "▾ a/"), ("a/1", "    1")], f"{got}")
+    got = rows([("d/job", "d/job.out"), ("d/echo", "d/echo.toml")], {"d"})
+    check("two jobs in one directory are two file rows",
+          got == [("dir:d", "▾ d/"), ("d/job", "    job.out"),
+                  ("d/echo", "    echo.toml")], f"{got}")
 
-    merged = rows(L2, {"p", "p/q/r"})
-    check("a chain of single folder children merges into one row",
-          merged == [("dir:p", "▾ p/"), ("dir:p/q/r", "  ▾ q/r/"),
-                     ("p/q/r/s", "      s"), ("p/t", "    t")]
-          and jobtree.ancestors("p/q/r/s", L2) == ["p", "p/q/r"]
-          and jobtree.ancestors("b/c/deep", L) == ["b/c"]
-          and jobtree.ancestors("top", L) == []
-          and jobtree.folders(L) == ["a", "b/c"], f"{merged}")
+    holds = {row.key: row.holds_file for row in opened}
+    check("the ancestors of a file row, the merged folders and own_folder (D10)",
+          jobtree.ancestors("a/bad", E) == ["a", "a/bad"]
+          and jobtree.ancestors("b/c/deep", E) == ["b/c/deep"]
+          and jobtree.folders(E) == ["a", "a/bad", "a/ok", "b/c/deep", "top"]
+          and jobtree.own_folder("top", E) == "top"
+          and jobtree.folder_ancestors("a/bad", E) == ["a"]
+          and holds["dir:a/bad"] is True and holds["dir:a"] is False, f"{holds}")
 
-    got = jobtree.build_rows(["a/" + "n" * 50], {"a"}, width=20)[1].text
+    got = jobtree.build_rows(
+        [("a/b", "a/b/job.out"), ("a/" + "n" * 50, "a/" + "n" * 50 + "/job.out")],
+        {"a"}, width=20)[2].text
     check("a name too long for the column is cut and ends in an ellipsis",
-          got == "    " + "n" * 15 + "…", f"{got!r}")
+          got == "  ▸ " + "n" * 15 + "…", f"{got!r}")
 
 
 def test_a_status_reads_in_five_letters():

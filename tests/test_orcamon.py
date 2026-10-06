@@ -1922,7 +1922,9 @@ def test_the_tui_selects_atoms_by_number():
                   "distance 0-1: 0.960 Å" in title(), f"{title()!r}")
 
             app.query_one("#job_table").focus()
-            await pilot.press("down")
+            # Rows: dir:water, water, dir:water2, water2.
+            for _ in range(3):
+                await pilot.press("down")
             await pilot.pause(0.4)
             check("moving to another job clears the selection",
                   app.selected_label == "water2" and geometry.selection == (),
@@ -1936,14 +1938,18 @@ def test_the_tui_selects_atoms_by_number():
 
 
 def test_the_job_tree_folds():
-    print("\nthe job list is a tree that folds and its folders count what needs a look "
-          "(D2, D7, D8, D9)")
+    print("\nthe job list is a tree of folders and files that folds and its folders count "
+          "what needs a look (D2, D8, D9, D10)")
     import asyncio
     import tempfile
     import time as _time
     from pathlib import Path
 
     from orcamon.tui.app import MonitorApp
+
+    opened_all = ["dir:a", "dir:a/bad", "a/bad", "dir:a/ok", "a/ok",
+                  "dir:b/c/deep", "b/c/deep", "dir:top", "top"]
+    closed_all = ["dir:a", "dir:b/c/deep", "dir:top"]
 
     async def drive(root):
         app = MonitorApp(root, liveness="mtime", graphics="text", notify_mode="off")
@@ -1961,23 +1967,33 @@ def test_the_job_tree_folds():
             keys = lambda: [row.key.value for row in table.ordered_rows]
             cursor_key = lambda: keys()[table.cursor_coordinate.row]
 
-            check("the failed job's folder starts open and counts it (D2, D9)",
-                  keys() == ["dir:a", "a/bad", "a/ok", "dir:b/c", "top"]
+            check("every job's own folder starts open and the failed job's counts it "
+                  "(D2, D9, D10)",
+                  keys() == opened_all
                   and str(table.get_cell("dir:a", "job")) == "▾ a/"
                   and table.get_cell("dir:a", "status").plain == "1 fail"
-                  and table.get_cell("dir:b/c", "status").plain == "",
+                  and table.get_cell("dir:a/bad", "status").plain == ""
+                  and table.get_cell("dir:b/c/deep", "status").plain == ""
+                  and str(table.get_cell("a/bad", "job")) == "      job.out",
                   f"{keys()} {table.get_cell('dir:a', 'status')!r} "
-                  f"{table.get_cell('dir:b/c', 'status')!r}")
+                  f"{table.get_cell('dir:a/bad', 'status')!r} "
+                  f"{table.get_cell('dir:b/c/deep', 'status')!r} "
+                  f"{table.get_cell('a/bad', 'job')!r}")
 
-            table.move_cursor(row=3)
+            await pilot.press("W")
+            await pilot.pause(0.2)
+            check("W closes every folder: only the folder rows remain (D8)",
+                  keys() == closed_all, f"{keys()}")
+
+            table.move_cursor(row=1)  # dir:b/c/deep
             await pilot.press("l")
             await pilot.pause(0.2)
             rows = keys()
             check("l opens the closed folder under the cursor (D8)",
-                  "dir:b/c" in rows and "b/c/deep" in rows
-                  and rows[rows.index("dir:b/c") + 1] == "b/c/deep"
-                  and str(table.get_cell("dir:b/c", "job")) == "▾ b/c/",
-                  f"{rows} {table.get_cell('dir:b/c', 'job')!r}")
+                  "dir:b/c/deep" in rows and "b/c/deep" in rows
+                  and rows[rows.index("dir:b/c/deep") + 1] == "b/c/deep"
+                  and str(table.get_cell("dir:b/c/deep", "job")) == "▾ b/c/deep/",
+                  f"{rows} {table.get_cell('dir:b/c/deep', 'job')!r}")
 
             await pilot.press("l")
             await pilot.pause(0.2)
@@ -1988,21 +2004,19 @@ def test_the_job_tree_folds():
             await pilot.press("h")
             await pilot.pause(0.2)
             check("h steps out to the parent folder and the panes stay on the job (D8)",
-                  cursor_key() == "dir:b/c" and app.selected_label == "b/c/deep",
+                  cursor_key() == "dir:b/c/deep" and app.selected_label == "b/c/deep",
                   f"{cursor_key()} {app.selected_label!r}")
 
             await pilot.press("h")
             await pilot.pause(0.2)
             check("h on the open folder closes it (D8)",
-                  keys() == ["dir:a", "a/bad", "a/ok", "dir:b/c", "top"], f"{keys()}")
+                  keys() == closed_all, f"{keys()}")
 
-            for _ in range(3):
-                await pilot.press("k")
-            await pilot.pause(0.2)
             await pilot.press("enter")
             await pilot.pause(0.2)
-            check("enter folds the folder under the cursor (D8)",
-                  keys() == ["dir:a", "dir:b/c", "top"], f"{keys()}")
+            check("enter folds the folder under the cursor open (D8)",
+                  keys() == ["dir:a", "dir:b/c/deep", "b/c/deep", "dir:top"],
+                  f"{keys()}")
 
             await pilot.press("E")
             await pilot.pause(0.2)
@@ -2010,8 +2024,8 @@ def test_the_job_tree_folds():
             await pilot.press("W")
             await pilot.pause(0.2)
             check("E opens every folder and W closes every folder (D8)",
-                  opened == ["dir:a", "a/bad", "a/ok", "dir:b/c", "b/c/deep", "top"]
-                  and keys() == ["dir:a", "dir:b/c", "top"], f"{opened} {keys()}")
+                  opened == opened_all and keys() == closed_all,
+                  f"{opened} {keys()}")
 
             app._select_label("a/ok")
             await pilot.pause(0.2)
@@ -2031,11 +2045,13 @@ def test_the_job_tree_folds():
             await pilot.press("E")
             await pilot.pause(0.2)
             rows = keys()
-            check("a job discovered later joins its folder in discovery order (D7)",
+            check("a job discovered later joins its folder in discovery order (D7, D10)",
                   any(j.label == "b/c/later" for j in app.jobs)
-                  and closed == ["dir:a", "dir:b/c", "top"]
-                  and "b/c/deep" in rows and "b/c/later" in rows
-                  and rows[rows.index("b/c/deep") + 1] == "b/c/later", f"{closed} {rows}")
+                  and closed == ["dir:a", "dir:b/c", "dir:top"]
+                  and rows == ["dir:a", "dir:a/bad", "a/bad", "dir:a/ok", "a/ok",
+                               "dir:b/c", "dir:b/c/deep", "b/c/deep",
+                               "dir:b/c/later", "b/c/later", "dir:top", "top"],
+                  f"{closed} {rows}")
 
     saved = os.environ.get("XDG_STATE_HOME")
     with tempfile.TemporaryDirectory() as tmp:
@@ -2102,6 +2118,80 @@ def test_the_job_list_is_name_and_status():
             bad.mkdir(parents=True)
             (bad / "job.inp").write_text(_OPT_FREQ)
             (bad / "job.out").write_text(_ERROR_OUT)
+            asyncio.run(drive(root))
+        finally:
+            if saved is None:
+                os.environ.pop("XDG_STATE_HOME", None)
+            else:
+                os.environ["XDG_STATE_HOME"] = saved
+
+
+def test_the_job_list_names_files():
+    print("\nthe job list's file rows name the file each job is read from (D8, D9)")
+    import asyncio
+    import tempfile
+    import time as _time
+    from pathlib import Path
+
+    from test_monitor import WATER_XYZ
+
+    from orcamon.tui.app import MonitorApp
+
+    toml = (
+        "# orcamon crest job: test\n"
+        'input = "job.xyz"\n'
+        'runtype = "ancopt"\n'
+        "threads = 2\n"
+        "\n"
+        "[calculation]\n"
+        "\n"
+        "[[calculation.level]]\n"
+        'method = "gfnff"\n'
+        "chrg = 0\n"
+        "uhf = 0\n"
+    )
+
+    async def drive(root):
+        app = MonitorApp(root, liveness="mtime", graphics="text", notify_mode="off")
+        async with app.run_test(size=(160, 48)) as pilot:
+            table = app.query_one("#job_table")
+            deadline = _time.monotonic() + 5
+            while (not (app.jobs and all(j.parsed for j in app.jobs))
+                   and _time.monotonic() < deadline):
+                await pilot.pause(0.05)
+            await pilot.pause(0.3)
+
+            check("an ORCA job with no log names its input",
+                  str(table.get_cell("orca1", "job")).strip() == "job.inp",
+                  f"{table.get_cell('orca1', 'job')!r}")
+            check("a CREST TOML job names its job file",
+                  str(table.get_cell("crest1", "job")).strip() == "job.toml",
+                  f"{table.get_cell('crest1', 'job')!r}")
+
+            (root / "orca1" / "job.out").write_text(
+                _opt(2, [-80.00, -80.10]) + _CONVERGED + "\n" + _DONE + "\n")
+            await pilot.press("r")
+            deadline = _time.monotonic() + 5
+            while (str(table.get_cell("orca1", "job")).strip() != "job.out"
+                   and _time.monotonic() < deadline):
+                await pilot.pause(0.05)
+            check("once the log is read, the row names the log",
+                  str(table.get_cell("orca1", "job")).strip() == "job.out",
+                  f"{table.get_cell('orca1', 'job')!r}")
+
+    saved = os.environ.get("XDG_STATE_HOME")
+    with tempfile.TemporaryDirectory() as tmp:
+        os.environ["XDG_STATE_HOME"] = tmp
+        try:
+            root = Path(tmp) / "tree"
+            root.mkdir()
+            orca = root / "orca1"
+            orca.mkdir()
+            (orca / "job.inp").write_text(_OPT_FREQ)
+            crest = root / "crest1"
+            crest.mkdir()
+            (crest / "job.xyz").write_text(WATER_XYZ)
+            (crest / "job.toml").write_text(toml)
             asyncio.run(drive(root))
         finally:
             if saved is None:
@@ -2241,7 +2331,9 @@ def test_the_side_column_resizes():
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
-        _water_job(root, "long_label_directory/task")
+        # One directory whose folder name is too long for the 22-cell column.
+        # (`dir/task` would merge into `dir/task` and stay too long after `>`.)
+        _water_job(root, "long_label_directory")
         asyncio.run(drive(root))
 
 
@@ -2312,7 +2404,9 @@ def test_the_geometry_pane_names_its_job():
                 await pilot.pause(0.05)
             first = geometry.border_subtitle == "water"
             table.focus()
-            await pilot.press("down")
+            # Rows: dir:water, water, dir:water2, water2.
+            for _ in range(3):
+                await pilot.press("down")
             deadline = _time.monotonic() + 2
             while geometry.border_subtitle != "water2" and _time.monotonic() < deadline:
                 await pilot.pause(0.05)
@@ -3134,17 +3228,20 @@ def test_a_fold_keeps_the_last_job_selected():
             keys = lambda: [row.key.value for row in table.ordered_rows]
             cursor_key = lambda: keys()[table.cursor_coordinate.row]
 
-            # Flat `aa` comes first, so row 0 is a job: rebuilding the table
-            # after a fold posts a transient highlight for that row before
-            # the cursor is put back on the folder that was folded.
+            # The root job `.` comes first, so row 0 is a job's file row:
+            # rebuilding the table after a fold posts a transient highlight
+            # for that row before the cursor is put back on the folder that
+            # was folded.
             app._select_label("b/x")
             await pilot.pause(0.2)
-            await pilot.press("k")  # onto the parent folder
+            await pilot.press("k")  # onto its own folder, dir:b/x
             await pilot.pause(0.2)
             await pilot.press("enter")
             await pilot.pause(0.2)
             check("folding the folder under the cursor keeps the panes on the last job",
-                  keys() == ["aa", "dir:b"] and cursor_key() == "dir:b"
+                  keys() == [".", "dir:aa", "aa", "dir:b", "dir:b/x",
+                             "dir:b/y", "b/y"]
+                  and cursor_key() == "dir:b/x"
                   and app.selected_label == "b/x",
                   f"{keys()} {cursor_key()} {app.selected_label!r}")
 
@@ -3154,6 +3251,10 @@ def test_a_fold_keeps_the_last_job_selected():
         try:
             root = Path(tmp) / "tree"
             root.mkdir()
+            # A job in the root itself: row 0 is a job's file row.
+            (root / "job.inp").write_text(_OPT_FREQ)
+            (root / "job.out").write_text(
+                _opt(2, [-80.00, -80.10]) + _CONVERGED + "\n" + _DONE + "\n")
             _water_job(root, "aa")
             _water_job(root, "b/x")
             _water_job(root, "b/y")
@@ -10737,6 +10838,7 @@ if __name__ == "__main__":
     test_the_tui_selects_atoms_by_number()
     test_the_job_tree_folds()
     test_the_job_list_is_name_and_status()
+    test_the_job_list_names_files()
     test_the_geometry_gets_the_screen()
     test_the_side_column_resizes()
     test_the_header_names_orcamon_and_the_root()
