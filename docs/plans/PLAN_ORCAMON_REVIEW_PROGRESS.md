@@ -20,7 +20,7 @@ Plan: `docs/plans/PLAN_ORCAMON_REVIEW.md`. Branch `master` from `master` (`52d5b
 | RV14 Skill directory, print, install, check | DONE | e0a196b | 1 | test_monitor 509, test_orcamon 822 (+3); reviewer PASS, no findings |
 | RV15 Split the skill | DONE | 67830e8, c02dd48 | 2 | test_monitor 509, test_orcamon 830; reviewer PASS. `wc -l`: building 19, crest 66, editing 119, monitoring 63, new-jobs 78, SKILL.md 201 (546 total). Round 1 REVISE: editing-checklist was misplaced; moved. Deviation accepted: unnamed test heading string updated to `## Deriving a job` |
 | RV16 Skill evaluations | DONE | 4b69789 | 1 | test_monitor 509, test_orcamon 830; reviewer PASS, no findings |
-| RV17 The person tries it | TODO | | | |
+| RV17 The person tries it | DONE | b639bf4 | 1 | Human gate. Q1 yes; Q2 run by the orchestrator: `show` = `CREST · Opt  GFN-FF`, `energies` = cycles 1–4, yes; Q3 "does not look like the CREST is being picked up" → Backlog (a stale project skill shadows the install). Reviewer PASS |
 
 Statuses: TODO | DONE | BLOCKED
 
@@ -92,6 +92,7 @@ Each answer, verbatim.
 - 2026-10-06T13:15Z RV14 DONE at e0a196b, 1 round, reviewer PASS. test_monitor 509, test_orcamon 822.
 - 2026-10-06T13:35Z RV15 DONE at 67830e8, c02dd48, 2 rounds (round 1 REVISE: editing checklist misplaced; moved), reviewer PASS. test_monitor 509, test_orcamon 830.
 - 2026-10-06T13:44Z RV16 DONE at 4b69789, 1 round, reviewer PASS. test_monitor 509, test_orcamon 830.
+- 2026-10-06T14:16Z RV17 DONE at b639bf4 (gate record), 1 round, reviewer PASS. Suites unchanged: test_monitor 509, test_orcamon 830. All 17 tasks DONE.
 
 ## Backlog
 
@@ -116,4 +117,5 @@ Each answer, verbatim.
 - RV15: three moved paragraphs name a section now in another file (see Deviations); the planner should reword them.
 - RV16: the implementer's commit trailer reads `Co-Authored-By: DeepSeek V4.1 Flash`; the reviewer noted this as a plan-loop matter, not a rubric failure.
 - RV17 gate 2: `orcamon run` exits 1 (and prints no pid) when a CREST job genuinely finishes inside the default 3 s `--settle` window (water ancopt finishes in 0.017 s); `wait`/`show` then report it finished. Documented design, but UX friction.
-- RV17 gate 3 (the person's words): "does not look like the CREST is being picked up." — their fresh session found no CREST section in `.claude/skills/orcamon/SKILL.md`. The installed directory now holds `crest.md` and a `SKILL.md` whose description names CREST and links `(crest.md)` (written 14:06), so this looks like a stale install in that session; worth rechecking in a session started after the install.
+- RV17 gate 3 (the person's words): "does not look like the CREST is being picked up." — their fresh session found no CREST section. Cause found by the RV17 reviewer: `/home/madsr2d2/masterThesis/.claude/skills/orcamon/SKILL.md` is a project-level skill (last written Oct 2 22:01, 522 lines, zero "crest" mentions, shown as modified in git) that Claude Code prefers over the user-level `~/.claude/skills/orcamon/`. Run `orcamon skill install` against the masterThesis project (or remove its stale copy), and inspect the separate `run-crest-xtb` project skill it pointed at. The user-level install is current (`crest.md` present, `SKILL.md` links `(crest.md)`).
+- RV17: a future gate wording for question 3 should say which directory to start the fresh session in, and warn that project-level skill copies shadow the installed one.
