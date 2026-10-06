@@ -16,6 +16,7 @@ import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from . import cresttoml
 from .crestlog import crest_progress
 from .geometry import read_xyz, read_xyz_frames
 from .units import EH_TO_KJ_PER_MOL, KCAL_TO_KJ
@@ -248,15 +249,22 @@ def _neb_view(state, frames: list, name: str) -> PathView | None:
 
 def _ensemble_path(job) -> PathView | None:
     """A finished CREST run's ensemble as a path (D10): one point per frame of
-    `crest_conformers.xyz`, numbered from 1 in file order, each energy the
-    first float in its comment and its dE from the lowest conformer. The run
-    must have ended normally (D6) -- CREST leaves the file from an earlier
-    stage behind when it is killed -- and a frame whose comment carries no
-    energy ends the path."""
+    the file its runtype writes -- `crest_conformers.xyz` for an ensemble run,
+    `protonated.xyz`, `deprotonated.xyz` or `tautomers.xyz` for a screen (D8)
+    -- numbered from 1 in file order, each energy the first float in its
+    comment and its dE from the lowest conformer. The run must have ended
+    normally (D6) -- CREST leaves the file from an earlier stage behind when
+    it is killed -- and a frame whose comment carries no energy ends the
+    path."""
     state = job.state
     if not state.normal_completion:
         return None
-    file = state.path / "crest_conformers.xyz"
+    label = None
+    if job.input is not None:
+        label = next((run for run in job.input.run_types
+                      if run in cresttoml.ENSEMBLE_FILES), None)
+    name = cresttoml.ENSEMBLE_FILES.get(label, "crest_conformers.xyz")
+    file = state.path / name
     frames = _frames(file)
     if not frames:
         return None
@@ -273,13 +281,16 @@ def _ensemble_path(job) -> PathView | None:
     if not energies:
         return None
     lowest = min(energies)
+    # A screen's structures are their own file's frames; a conformer run's are
+    # its conformers (D8).
+    kind = "structure" if label in ("Protonate", "Deprotonate", "Tautomerize") else "conformer"
     points = []
     for k, (_comment, atoms) in enumerate(frames[: len(energies)]):
         points.append(PathPoint(
-            kind="ensemble", index=k + 1, label=f"conformer {k + 1}",
+            kind="ensemble", index=k + 1, label=f"{kind} {k + 1}",
             energy=energies[k],
             de_kj_mol=(energies[k] - lowest) * EH_TO_KJ_PER_MOL, atoms=atoms,
-            source="crest_conformers.xyz",
+            source=name,
         ))
     view = PathView("ensemble", points, 0)
     job.path_view = (signature, view)
@@ -293,10 +304,15 @@ def path_summary(state) -> tuple[str, str] | None:
     job has no path rows."""
     if state.program == "crest":
         # A CREST run's result is its ensemble: the conformer count once the
-        # run has one, otherwise the stage it is in (D9, D10).
+        # run has one, otherwise the stage it is in (D9, D10). An entropy
+        # run's S(total) joins the count it was computed from (RV9).
         if state.conformer_count is not None:
-            return (f"ensemble   {state.conformer_count} conformers",
-                    f"{state.conformer_count} conformers")
+            entropy = ""
+            if state.entropy_total is not None:
+                entropy = (f" · S(total) {state.entropy_total:.2f} cal/(mol K) "
+                           f"at {state.entropy_temperature:g} K")
+            return (f"ensemble   {state.conformer_count} conformers{entropy}",
+                    f"{state.conformer_count} conformers{entropy}")
         progress = crest_progress(state)
         if progress is not None:
             return (f"CREST      {progress}", progress)
