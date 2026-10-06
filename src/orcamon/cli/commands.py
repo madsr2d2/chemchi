@@ -2492,8 +2492,72 @@ def cmd_freqs(args, job: Job) -> int:
 # --- input ------------------------------------------------------------------
 
 
+def _crest_input(args, job: Job, doc: dict, source: str, name: str | None = None) -> int:
+    """`input` for a CREST TOML job (D11).
+
+    The runtype, the `[[calculation.level]]` methods and solvent, the spin,
+    the threads and the coordinate file come from CREST's own file, or from
+    the copy CREST echoed into its log when the run has one (D11). `source`
+    says which of the two this is, and `name` the file's own name."""
+    rt = cresttoml.runtype(doc)
+    label = cresttoml.RUNTYPE_LABELS.get(rt, rt)
+    tables = cresttoml.levels(doc)
+    methods = [str(level["method"]) for level in tables if level.get("method") is not None]
+    inp = cresttoml.toml_input(doc, getattr(job.state, "log_charge", None))
+    solvent = next((f"{key} {level[key]}" for level in tables
+                    for key in ("alpb", "gbsa") if key in level), None)
+    ensemble = doc.get("input_ensemble", doc.get("ensemble_input"))
+    constraints = doc.get("constraints")
+    freeze = doc.get("freeze")
+    threads = doc.get("threads")
+    threads = threads if isinstance(threads, int) else None
+    dynamics = doc.get("dynamics")
+    dynamics = dynamics if isinstance(dynamics, dict) else {}
+
+    if args.json:
+        _emit_json({"job": job.label, "crest": {
+            "runtype": rt, "label": label, "methods": methods,
+            "charge": inp.charge, "uhf": inp.mult - 1, "solvent": solvent,
+            "threads": threads, "input": doc["input"],
+            "input_ensemble": ensemble, "constraints": constraints,
+            "freeze": freeze, "source": source,
+        }})
+        return _job_exit(job)
+
+    from ..core.orca_input import describe_spin
+    out = Out(args.max_lines)
+    origin = name if name is not None else "the run's log"
+    out(f"{job.label}  ({origin})")
+    out(f"runtype    {rt}  ({label})")
+    out(f"method     {' · '.join(inp.keywords)}")
+    out(f"spin       {describe_spin(inp.charge, inp.mult)}")
+    if threads is not None:
+        out(f"threads    {threads}")
+    out(f"input      {doc['input']}")
+    if ensemble is not None:
+        out(f"ensemble   {ensemble}")
+    if constraints is not None:
+        out(f"held       {constraints}")
+    if freeze is not None:
+        out(f"frozen     {freeze}")
+    if "length_ps" in dynamics and "temp" in dynamics:
+        out(f"dynamics   {dynamics['length_ps']} ps at {dynamics['temp']} K")
+    out.flush()
+    return _job_exit(job)
+
+
 @_with_job
 def cmd_input(args, job: Job) -> int:
+    if job.state.program == "crest":
+        doc = (cresttoml.parse(job.state.toml_text)
+               if job.state.toml_text is not None else None)
+        if doc is not None:
+            return _crest_input(args, job, doc, "log")
+        path = commandjob.job_file(job.state.path, job.state.stem, job.state.program)
+        if path.suffix == ".toml":
+            doc = cresttoml.read(path)
+            if doc is not None:
+                return _crest_input(args, job, doc, "file", path.name)
     _orca_only(job, "input")
     inp = job.input
     if inp is None:

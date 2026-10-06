@@ -10106,6 +10106,40 @@ def test_derive_writes_a_crest_job():
               f"{code} {doc} {err}")
 
 
+def test_input_describes_a_crest_toml():
+    print("\ninput: a CREST TOML job says what it asks CREST to do")
+    import tempfile
+    from pathlib import Path
+
+    from test_monitor import DIOL_XYZ
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        (root / "diol.xyz").write_text(DIOL_XYZ)
+        argv = ["--root", str(root), "--liveness", "mtime", "--no-cache"]
+        _orcamon([*argv, "new", str(root / "diol.xyz"), "--charge", "0", "--mult", "1",
+                  "--draft", str(root / "diol"), "--no-focus"])
+        _orcamon([*argv, "derive", "diol", "--crest", "imtd-gc", "--method", "gfnff",
+                  "--solvent", "water", "--threads", "8", "--draft", str(root / "x1"),
+                  "--no-focus"])
+
+        code, out, err = _orcamon([*argv, "input", "x1"])
+        check("input reads the runtype, the method, the solvent and the threads "
+              "off the derived job.toml",
+              code == 0 and "runtype    imtd-gc  (Conformers)" in out
+              and "method     GFN-FF · ALPB(water)" in out and "threads    8" in out,
+              f"{code} {out!r} {err!r}")
+
+        code, doc, err = _json([*argv, "input", "x1", "--json"])
+        crest = (doc or {}).get("crest", {})
+        check("--json reports the runtype, the level methods as written, the "
+              "threads and that the file is the source",
+              code == 0 and crest.get("runtype") == "imtd-gc"
+              and crest.get("methods") == ["gfnff"] and crest.get("threads") == 8
+              and crest.get("source") == "file",
+              f"{code} {doc} {err!r}")
+
+
 def test_the_runner_starts_and_stops_xtb_and_crest():
     print("\nthe runner: finding, starting and stopping xtb and CREST")
     import tempfile
@@ -10585,6 +10619,7 @@ if __name__ == "__main__":
     test_check_reads_an_xtb_or_crest_job()
     test_check_reads_a_crest_toml()
     test_derive_writes_a_crest_job()
+    test_input_describes_a_crest_toml()
     test_the_runner_starts_and_stops_xtb_and_crest()
     test_run_and_stop_an_xtb_or_crest_job()
     test_a_crest_toml_job_is_found()
