@@ -12,7 +12,7 @@ Plan: `docs/plans/PLAN_ORCAMON_REVIEW.md`. Branch `master` from `master` (`52d5b
 | RV6 conv and files for xtb/CREST | DONE | 44a5afd | 1 | test_monitor 500, test_orcamon 802; reviewer PASS, no findings |
 | RV7 Python 3.11, CREST TOML reader | DONE | 66ea120 | 1 | test_monitor 505, test_orcamon 802; reviewer PASS, no findings |
 | RV8 A CREST TOML file is a job | DONE | 938388b | 1 | test_monitor 505, test_orcamon 808; reviewer PASS, no findings; `test_monitor.py` in the Files list was not needed |
-| RV9 Read a TOML-driven CREST run | TODO | | | |
+| RV9 Read a TOML-driven CREST run | DONE | 0eb993f | 1 | test_monitor 509, test_orcamon 808; reviewer PASS, no findings |
 | RV10 check reads a CREST TOML | TODO | | | |
 | RV11 derive --crest RUNTYPE | TODO | | | |
 | RV12 input describes a CREST TOML | TODO | | | |
@@ -37,6 +37,7 @@ Statuses: TODO | DONE | BLOCKED
 | RV6 | 500 pass, 0 failure(s) | 802 pass, 0 failure(s) |
 | RV7 | 505 pass, 0 failure(s) | 802 pass, 0 failure(s) |
 | RV8 | 505 pass, 0 failure(s) | 808 pass, 0 failure(s) |
+| RV9 | 509 pass, 0 failure(s) | 808 pass, 0 failure(s) |
 
 ## Gates
 
@@ -55,6 +56,7 @@ Statuses: TODO | DONE | BLOCKED
 - 2026-10-06T11:41Z RV6 DONE at 44a5afd, 1 round, reviewer PASS. test_monitor 500, test_orcamon 802. Phase 1 complete.
 - 2026-10-06T11:52Z RV7 DONE at 66ea120, 1 round, reviewer PASS. test_monitor 505, test_orcamon 802.
 - 2026-10-06T12:05Z RV8 DONE at 938388b, 1 round, reviewer PASS. test_monitor 505, test_orcamon 808.
+- 2026-10-06T12:16Z RV9 DONE at 0eb993f, 1 round, reviewer PASS. test_monitor 509, test_orcamon 808.
 
 ## Backlog
 
@@ -65,3 +67,5 @@ Statuses: TODO | DONE | BLOCKED
 - RV4: `summary_lines` skips `progress` by setting `progress = ""` rather than an explicit early skip (behaves the same).
 - RV5: the `k > 6` ("and N more") branch has no automated test; it was checked by hand only.
 - RV7: `toml_input` accepts `True` for `chrg`, `uhf` or `threads`, since `bool` subclasses `int` (unlikely edge case).
+- RV9: the CREST frame attach (`crestopt.log`, frame c-1 = cycle c) has no test; checked by hand only.
+- RV9: `_ensemble_path`'s `("Protonate", "Deprotonate", "Tautomerize")` tuple duplicates knowledge next to `cresttoml.ENSEMBLE_FILES`; it could be a `cresttoml` constant.
