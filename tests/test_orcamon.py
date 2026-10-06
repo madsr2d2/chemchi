@@ -6737,7 +6737,7 @@ def test_boundary_hydrogens_are_one_warning():
     import tempfile
     from pathlib import Path
 
-    from test_monitor import DIMER_QMXTB_INP
+    from test_monitor import DIMER_QMXTB_INP, PROPANE_QMXTB_INP
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
@@ -6755,6 +6755,20 @@ def test_boundary_hydrogens_are_one_warning():
               "2 bonds to hydrogen cross the QM boundary: "
               "0 O-1 H (0.96 Å), 0 O-2 H (0.96 Å)",
               f"{boundary}")
+
+        p = root / "propane"
+        p.mkdir()
+        (p / "job.inp").write_text(PROPANE_QMXTB_INP)
+        code, doc, err = _json(["--root", str(root), "--liveness", "mtime", "--no-cache",
+                                "check", "propane"])
+        boundary = [] if doc is None else [w for w in doc["warnings"]
+                                           if w["code"] == "qm_boundary_h"]
+        check("a longer boundary is still one finding, and the message counts the rest",
+              code == 0 and len(boundary) == 1 and boundary[0]["message"] ==
+              "8 bonds to hydrogen cross the QM boundary: "
+              "0 C-3 H (1.09 Å), 0 C-4 H (1.09 Å), 0 C-5 H (1.09 Å), "
+              "1 C-6 H (1.09 Å), 1 C-7 H (1.09 Å), 2 C-8 H (1.09 Å) and 2 more",
+              f"{code} {boundary} {err}")
 
 
 def test_connectivity_names_bonds_made_and_broken():
