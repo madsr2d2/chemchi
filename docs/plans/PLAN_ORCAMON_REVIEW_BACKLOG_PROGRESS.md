@@ -9,7 +9,7 @@ Plan: `docs/plans/PLAN_ORCAMON_REVIEW_BACKLOG.md`. Branch `master` from `master`
 | BL3 Reflow and docstring | DONE | df291f2 | 1 | reviewer PASS round 1; test_monitor 525 pass/0 fail, test_orcamon 842 pass/0 fail; deviations: none |
 | BL4 ORCA quick finish test | DONE | eae51eb | 1 | reviewer PASS round 1; test_monitor 525 pass/0 fail, test_orcamon 843 pass/0 fail; deviations: none |
 | BL5 derive --crest tests | DONE | 3090888 | 1 | reviewer PASS round 1; test_monitor 525 pass/0 fail, test_orcamon 847 pass/0 fail; deviations: none |
-| BL6 Frames and input tests | TODO | | | |
+| BL6 Frames and input tests | DONE | efa3faa | 1 | reviewer PASS round 1; test_monitor 526 pass/0 fail, test_orcamon 850 pass/0 fail; deviations: none |
 | BL7 Boundary and threads tests | TODO | | | |
 
 Statuses: TODO | DONE | BLOCKED
@@ -24,6 +24,7 @@ Statuses: TODO | DONE | BLOCKED
 | BL3 | 525 pass, 0 failure(s) | 842 pass, 0 failure(s) |
 | BL4 | 525 pass, 0 failure(s) | 843 pass, 0 failure(s) |
 | BL5 | 525 pass, 0 failure(s) | 847 pass, 0 failure(s) |
+| BL6 | 526 pass, 0 failure(s) | 850 pass, 0 failure(s) |
 
 ## Gates
 
@@ -36,6 +37,7 @@ Statuses: TODO | DONE | BLOCKED
 - 2026-10-06T17:04Z — BL3 DONE at df291f2 (reviewer PASS, round 1). Suite: test_monitor 525 pass/0 fail, test_orcamon 842 pass/0 fail. Deviations: none.
 - 2026-10-06T17:23Z — BL4 DONE at eae51eb (reviewer PASS, round 1). Suite: test_monitor 525 pass/0 fail, test_orcamon 843 pass/0 fail. Deviations: none.
 - 2026-10-06T17:31Z — BL5 DONE at 3090888 (reviewer PASS, round 1). Suite: test_monitor 525 pass/0 fail, test_orcamon 847 pass/0 fail. Deviations: none.
+- 2026-10-06T17:40Z — BL6 DONE at efa3faa (reviewer PASS, round 1). Suite: test_monitor 526 pass/0 fail, test_orcamon 850 pass/0 fail. Deviations: none.
 
 ## Backlog
 
