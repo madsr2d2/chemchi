@@ -119,6 +119,13 @@ class JobReport:
     _converged_reason: str | None = field(default=None, repr=False)
     _path_summary: str | None = field(default=None, repr=False)
     _path_progress: str | None = field(default=None, repr=False)
+    # What the input sets up, for the summary pane before the output exists
+    # (D3): every QM/layer region as (name, count), the frozen-atom count,
+    # where the coordinates come from, and the resources asked for.
+    _regions: list = field(default_factory=list, repr=False)
+    _frozen_atoms: int | None = field(default=None, repr=False)
+    _coords: str | None = field(default=None, repr=False)
+    _resources: str | None = field(default=None, repr=False)
 
     def to_dict(self) -> dict:
         return {k: v for k, v in asdict(self).items() if not k.startswith("_")}
@@ -159,8 +166,23 @@ def build_report(job: Job, now: float | None = None) -> JobReport:
             delta = (energies[-1] - energies[0]) * EH_TO_KJ_PER_MOL
 
     layers = {}
+    regions: list = []
+    frozen_atoms: int | None = None
+    coords: str | None = None
+    resources: str | None = None
     if inp is not None:
         layers = {name: {"charge": c, "mult": m} for name, (c, m) in inp.layers.items()}
+        if inp.multilayer:
+            regions = [(name, len(atoms)) for name, atoms in (inp.region_groups or [])]
+        frozen_atoms = len({a for group in (inp.constraints or []) for a in group}) or None
+        coords = ((inp.coords_kind or "") + (f" {inp.coords_file}" if inp.coords_file else "")).strip() or None
+        if state.program == "orca":
+            if inp.maxcore_mb:
+                resources = f"{inp.nprocs or 1} · {inp.maxcore_mb} MB/core"
+            elif inp.nprocs:
+                resources = f"{inp.nprocs}"
+        elif inp.nprocs:
+            resources = f"{inp.nprocs}"
 
     # An IRC path's one-line description and progress, from the parsed rows
     # alone: `ls` builds a report for every job and may not read a trajectory.
@@ -216,6 +238,10 @@ def build_report(job: Job, now: float | None = None) -> JobReport:
         _converged_reason=state.opt_converged_reason,
         _path_summary=summary[0] if summary else None,
         _path_progress=summary[1] if summary else None,
+        _regions=regions,
+        _frozen_atoms=frozen_atoms,
+        _coords=coords,
+        _resources=resources,
     )
 
 
@@ -507,6 +533,19 @@ def summary_lines(report: JobReport) -> list[Line]:
             for name, cm in report.layers.items():
                 if name != "total":
                     lines.append(row(name, [(describe_spin(cm["charge"], cm["mult"]), None)]))
+
+        if report._regions:
+            lines.append(row("regions", [(" · ".join(f"{name} {count}"
+                                                      for name, count in report._regions), None)]))
+        if status is Status.NOT_RUN:
+            if report._frozen_atoms is not None:
+                n = report._frozen_atoms
+                lines.append(row("frozen", [(f"{n} atom{'s' if n != 1 else ''}", None)]))
+            if report._coords:
+                lines.append(row("coords", [(report._coords, None)]))
+            if report._resources:
+                label = "procs" if report.program == "orca" else "threads"
+                lines.append(row(label, [(report._resources, None)]))
 
     if report._path_summary is not None:
         lines.append(row("path", [(report._path_summary, None)]))
