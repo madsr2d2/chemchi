@@ -127,7 +127,8 @@ simply the job their TUI shows. The person can also move atoms between the QM
 region and the environment of a multilayer job with `G` in the TUI; a change
 they have not written shows in `view` as `QM region`, with an `as derive`
 line that writes it (fill in a DIR, as `as edit`); `escape` drops it. Their
-job list is a tree whose closed folders still count what needs a look,
+job list is a tree whose rows name the file each job is read from (`job.out`,
+`job.inp`, `job.toml`) and whose closed folders still count what needs a look,
 and `?` shows them every key; neither changes what `orcamon view` reports.
 Never delete, move or rename job files yourself. An atom number means
 something only in the geometry it was picked in: a QM/MM job's printed
