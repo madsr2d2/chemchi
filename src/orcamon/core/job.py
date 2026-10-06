@@ -95,6 +95,26 @@ class Job:
                 return path
         return self.out_path if self.out_path is not None else self.state.path
 
+    @property
+    def shown_file(self) -> str:
+        """The file the job list names for this job (D9): its log once there
+        is one, else its input or job file, else the file a log-less run is
+        drawn from, else `-`."""
+        if self.state.program == "orca":
+            if self.state.has_out:
+                path = self.state.log_path()
+                if path is not None:
+                    return path.name
+            return self.inp_path.name
+        if self.state.log_name is not None:
+            return self.state.log_name
+        path = job_file(self.state.path, self.state.stem, self.state.program)
+        if path.is_file():
+            return path.name
+        if self.file_geometry is not None and " " not in self.file_geometry.source:
+            return self.file_geometry.source
+        return "-"
+
     def refresh(
         self, liveness: Liveness, now: float | None = None, quiet_after: float = QUIET_AFTER_S,
     ) -> None:

@@ -4420,6 +4420,70 @@ def test_the_log_is_named_by_the_state():
               f"{refused}")
 
 
+def test_a_job_names_the_file_it_is_read_from():
+    print("\nthe job list names the file each job is read from (D9)")
+    import tempfile
+
+    from orcamon.core.discovery import JobRef, discover
+
+    gone = Liveness(None, "mtime")
+    toml = (
+        "# orcamon crest job: test\n"
+        'input = "job.xyz"\n'
+        'runtype = "ancopt"\n'
+        "threads = 2\n"
+        "\n"
+        "[calculation]\n"
+        "\n"
+        "[[calculation.level]]\n"
+        'method = "gfnff"\n'
+        "chrg = 0\n"
+        "uhf = 0\n"
+    )
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        inp_only = root / "inp_only"
+        inp_only.mkdir()
+        (inp_only / "job.inp").write_text(DIMER_QMXTB_INP)
+        job = Job.from_ref(JobRef(inp_only, "job", "inp_only"), root)
+        job.refresh(gone)
+        check("an ORCA job with no log names its input",
+              job.shown_file == "job.inp", f"{job.shown_file!r}")
+
+        (inp_only / "job.out").write_text(SYNTHETIC_OUTPUT)
+        job.refresh(gone)
+        check("once its log exists, the ORCA job names the log",
+              job.shown_file == "job.out", f"{job.shown_file!r}")
+
+        crest_job = root / "crest_job"
+        crest_job.mkdir()
+        (crest_job / "job.xyz").write_text(WATER_XYZ)
+        (crest_job / "job.toml").write_text(toml)
+        job = Job.from_ref(JobRef(crest_job, "job", "crest_job", "crest"), root)
+        job.refresh(gone)
+        check("a CREST job with no log names its TOML input",
+              job.shown_file == "job.toml", f"{job.shown_file!r}")
+
+        xtb_run = root / "xtb_run"
+        xtb_run.mkdir()
+        (xtb_run / "slurm-7.out").write_text(XTB_OPT_LOG)
+        ref = next(r for r in discover(root) if r.label == "xtb_run")
+        job = Job.from_ref(ref, root)
+        job.refresh(gone)
+        check("an xtb run names the log it was found by",
+              job.shown_file == "slurm-7.out", f"{job.shown_file!r}")
+
+        crest_files = root / "crest_files"
+        crest_files.mkdir()
+        (crest_files / "crest_best.xyz").write_text(WATER_XYZ)
+        ref = next(r for r in discover(root) if r.label == "crest_files")
+        job = Job.from_ref(ref, root)
+        job.refresh(gone)
+        check("a log-less CREST run names the file its geometry is drawn from",
+              job.shown_file == "crest_best.xyz", f"{job.shown_file!r}")
+
+
 def test_an_xtb_log_is_read():
     print("\nan xtb log's own markers fill the same state fields")
     import pickle
@@ -5156,6 +5220,7 @@ if __name__ == "__main__":
     test_the_input_names_every_atom_it_uses()
     test_the_first_geometry_is_kept()
     test_the_log_is_named_by_the_state()
+    test_a_job_names_the_file_it_is_read_from()
     test_an_xtb_log_is_read()
     test_a_crest_log_is_read()
     test_a_crest_toml_is_read()
