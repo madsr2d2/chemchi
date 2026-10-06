@@ -32,7 +32,7 @@ from orcamon.core.parser import IrcRow, JobState, NebRow  # noqa: E402
 from orcamon.core.report import (  # noqa: E402
     REPORT_SCHEMA, STEP_ROWS, JobReport, build_report, geometry_shown, render_markup,
     render_plain, render_steps_markup, render_steps_plain, render_summary_markup,
-    render_summary_plain, status_style, steps_rows,
+    render_summary_plain, status_style, steps_rows, summary_lines,
 )
 from orcamon.core.job import Job  # noqa: E402
 from orcamon.core.liveness import Liveness  # noqa: E402
@@ -3101,6 +3101,37 @@ def test_an_input_names_its_qm_region():
               job.qm_region() is None, f"{job.qm_region()}")
 
 
+def test_the_summary_shows_the_input():
+    print("\nthe summary shows the regions, frozen atoms, coordinates and resources the input sets up (D3)")
+    import tempfile
+
+    gone = Liveness(None, "mtime")
+    with tempfile.TemporaryDirectory() as tmp:
+        d = Path(tmp)
+        (d / "job.inp").write_text(DIMER_QMXTB_INP)
+        job = Job(d, "job", d.parent)
+        job.refresh(gone)
+        expected = ("status   not run · -\n"
+                    "run      Opt\n"
+                    "level    QM/XTB · B97-3c\n"
+                    "system   6 atoms · charge 0 · singlet\n"
+                    "QM       3 atoms · charge 0 · singlet\n"
+                    "regions  QMAtoms 3 · ActiveAtoms 6\n"
+                    "frozen   3 atoms\n"
+                    "coords   xyz\n"
+                    "procs    4 · 2000 MB/core")
+        shown = render_summary_plain(build_report(job))
+        check("an input-only job's summary is the input's own setup",
+              shown == expected, f"{shown!r}")
+
+        (d / "job.out").write_text("")
+        job.refresh(gone)
+        keys = [key for key, _ in summary_lines(build_report(job))]
+        check("once a log exists, only the regions row stays",
+              "regions" in keys and not {"frozen", "coords", "procs"} & set(keys),
+              f"{keys} (status {job.status.value})")
+
+
 def test_the_steer_files_name_one_live_tui():
     print("\nthe steer files name the one live TUI on this host")
     import subprocess
@@ -4814,6 +4845,7 @@ if __name__ == "__main__":
     test_a_job_that_prints_no_geometry_shows_the_one_it_wrote()
     test_the_summary_counts_the_whole_system()
     test_an_input_names_its_qm_region()
+    test_the_summary_shows_the_input()
     test_the_steer_files_name_one_live_tui()
     test_a_followed_path_point_is_addressed()
     test_the_edit_bond_rule()
