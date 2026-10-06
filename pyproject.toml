@@ -7,7 +7,7 @@ name = "orcamon"
 dynamic = ["version"]
 description = "Watch and query ORCA quantum-chemistry jobs from the terminal: a TUI for people, short commands for agents."
 readme = "README.md"
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 license = { text = "MIT" }
 # The core and the command-line tier are standard library only, so an
 # agents-only server needs nothing but Python. Everything else is an extra.

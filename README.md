@@ -35,7 +35,7 @@ pip install .                      # an agents-only server: standard library onl
 | `procs` | psutil | liveness on a platform without `/proc` |
 | `build` | rdkit | `orcamon build` (replace picked atoms with a fragment) |
 
-Python 3.10 or later.
+Python 3.11 or later.
 
 ## For agents: the shipped skill
 
