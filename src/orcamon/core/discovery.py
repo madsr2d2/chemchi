@@ -316,6 +316,12 @@ def other_runs(directory: Path, names: list[str],
         stem = Path(name).stem
         if stem in orca_stems:
             continue
+        # A CREST run is the TOML beside it when that reads as one (D6): the
+        # one-line `<stem>.crest` is the same stem's other spelling, never a
+        # second run.
+        if (suffix == ".crest" and f"{stem}.toml" in names
+                and read_job_file(directory / f"{stem}.toml", "crest") is not None):
+            continue
         tokens = read_job_file(directory / name, program)
         if tokens is None or tokens[1] not in names:
             continue

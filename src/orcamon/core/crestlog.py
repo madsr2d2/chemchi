@@ -23,6 +23,7 @@ import shlex
 from dataclasses import dataclass
 from pathlib import Path
 
+from . import cresttoml
 from .orca_input import JobInput
 from .parser import JobState
 
@@ -298,6 +299,15 @@ def crest_input(state: CrestState) -> JobInput | None:
     tokens = _tokens(state.command_line)
     if not tokens:
         return None
+
+    # A TOML-driven run says what it is in its input file (D6, D11); a token
+    # that names a TOML but has no readable document is no identity at all,
+    # which is better than a wrong one.
+    if len(tokens) > 1 and tokens[1].endswith(".toml"):
+        doc = cresttoml.read(state.path / Path(tokens[1]).name)
+        if doc is None:
+            return None
+        return cresttoml.toml_input(doc, state.log_charge)
 
     charge = state.log_charge
     if charge is None:

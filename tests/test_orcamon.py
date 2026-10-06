@@ -10216,6 +10216,92 @@ def test_run_and_stop_an_xtb_or_crest_job():
                 runner.stop_tree(still, 1.0)
 
 
+def test_a_crest_toml_job_is_found():
+    print("\na CREST TOML input file is a job: found, named, run and stopped")
+    import tempfile
+    from pathlib import Path
+
+    from orcamon.core import runner
+    from test_monitor import WATER_XYZ
+
+    toml = (
+        "# orcamon crest job: test\n"
+        'input = "job.xyz"\n'
+        'runtype = "ancopt"\n'
+        "threads = 2\n"
+        "\n"
+        "[calculation]\n"
+        "\n"
+        "[[calculation.level]]\n"
+        'method = "gfnff"\n'
+        "chrg = 0\n"
+        "uhf = 0\n"
+    )
+
+    started = []
+    with tempfile.TemporaryDirectory(prefix="orcamon_cli_toml_") as tmp:
+        root = Path(tmp)
+        for name in ("jobdir", "notoml", "both"):
+            (root / name).mkdir()
+        (root / "jobdir" / "job.xyz").write_text(WATER_XYZ)
+        (root / "jobdir" / "job.toml").write_text(toml)
+        (root / "notoml" / "a.xyz").write_text(WATER_XYZ)
+        (root / "notoml" / "pyproject.toml").write_text('[project]\nname = "x"\n')
+        (root / "both" / "job.xyz").write_text(WATER_XYZ)
+        (root / "both" / "job.toml").write_text(toml)
+        (root / "both" / "job.crest").write_text("crest job.xyz --gfnff\n")
+
+        base = ["--root", str(root), "--liveness", "process", "--no-cache"]
+        try:
+            ls_code, doc, err_ls = _json([*base, "ls"])
+            jobs = doc["jobs"] if doc else []
+            here = [j for j in jobs if j["label"] == "jobdir"]
+            check("ls lists the TOML directory as one crest job that has not run",
+                  ls_code == 0 and len(here) == 1
+                  and here[0]["program"] == "crest"
+                  and here[0]["status"] == "not run",
+                  f"{ls_code} {jobs} {err_ls}")
+
+            code, out, err = _orcamon([*base, "show", "jobdir"])
+            check("show names the runtype and method the TOML sets",
+                  code == 0 and out.splitlines()[1:2] == ["CREST · Opt  GFN-FF"],
+                  f"{code} {out!r} {err!r}")
+
+            check("a pyproject.toml beside a geometry makes no job",
+                  ls_code == 0 and not any(j["label"] == "notoml" for j in jobs),
+                  f"{ls_code} {jobs} {err_ls}")
+
+            code2, out2, err2 = _orcamon([*base, "show", "both"])
+            check("a job.crest beside its job.toml is one job, and the TOML is the run",
+                  ls_code == 0 and [j["label"] for j in jobs].count("both") == 1
+                  and not any(j["label"].startswith("both/") for j in jobs)
+                  and code2 == 0 and "CREST · Opt" in out2,
+                  f"{ls_code} {jobs} {code2} {out2!r} {err2!r}")
+
+            fake = _fake_program(root / "crest_bin", "crest")
+            code, out, err = _orcamon([*base, "run", str(root / "jobdir"),
+                                       "--crest", str(fake), "--settle", "0.5",
+                                       "--no-focus"])
+            started_line = next((l for l in out.splitlines() if l.startswith("started ")), "")
+            pid = (int(started_line.split("pid ", 1)[1].split(",", 1)[0])
+                   if "pid " in started_line else 0)
+            started.append(pid)
+            output = root / "jobdir" / "job.out"
+            check("run starts the fake CREST on the TOML and its output says so",
+                  code == 0 and pid and output.is_file()
+                  and " $ crest job.toml" in output.read_text(errors="replace"),
+                  f"{code} {out!r} {err!r}")
+
+            code, out, err = _orcamon([*base, "stop", str(root / "jobdir"), "--grace", "1"])
+            left = runner.program_pids(root / "jobdir", "crest", "job.toml")
+            check("stop ends the fake CREST the TOML started",
+                  code == 0 and left == [], f"{code} {out!r} {err!r} left={left}")
+        finally:
+            still = [p for p in started if p and runner.alive(p)]
+            if still:
+                runner.stop_tree(still, 1.0)
+
+
 def test_the_docs_describe_running_xtb_and_crest():
     print("\nthe README and the shipped skill say how to write, hold, run and stop a job")
     from pathlib import Path
@@ -10386,6 +10472,7 @@ if __name__ == "__main__":
     test_derive_writes_an_xtb_or_crest_job()
     test_the_runner_starts_and_stops_xtb_and_crest()
     test_run_and_stop_an_xtb_or_crest_job()
+    test_a_crest_toml_job_is_found()
     test_the_docs_describe_running_xtb_and_crest()
     print(f"\n{len(FAILURES)} failure(s)"
           + (": " + ", ".join(FAILURES) if FAILURES else ""))
