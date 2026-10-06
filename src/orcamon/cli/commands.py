@@ -1890,7 +1890,8 @@ def cmd_run(args, job: Job) -> int:
     command its job file holds (D1). `--rerun` keeps the old output as
     `<stem>.out.N`; `--dry-run` makes every check and starts nothing. The
     process is detached from this shell, and a program that dies within
-    `--settle` seconds is reported with its output's tail and exit 1."""
+    `--settle` seconds is reported with its output's tail: exit 1, or exit 0
+    when it exited 0 and the job then reads `finished` (D3)."""
     program = job.state.program
     stem = job.state.stem
     tokens = None
@@ -1998,12 +1999,32 @@ def cmd_run(args, job: Job) -> int:
     doc["tail"] = tail
     if code is not None:
         doc["exited"] = code
+        name = "ORCA" if program == "orca" else program
+        if code == 0:
+            # A program that finished well inside the watch window left a job
+            # that reads FINISHED: that is a success, not an early exit (D3).
+            # A reload that cannot resolve the job falls through to today's
+            # refusal; a different job (a directory holding two) is not this
+            # run's result either.
+            try:
+                done = _load(args, str(out))
+            except (UsageError, ResolveError):
+                done = None
+            if (done is not None and done.label == job.label
+                    and done.status is Status.FINISHED):
+                if args.json:
+                    _emit_json(doc)
+                else:
+                    for line in tail:
+                        print(line)
+                    print(f"{name} finished within {args.settle:g} s: "
+                          f"orcamon show {job.label} has the result")
+                return EXIT_OK
         if args.json:
             _emit_json(doc)
         else:
             for line in tail:
                 print(line)
-        name = "ORCA" if program == "orca" else program
         print(f"orcamon: {name} exited with status {code} within {args.settle:g} s; "
               "the output's last lines are above", file=sys.stderr)
         return EXIT_JOB_BAD
