@@ -377,8 +377,10 @@ def crest_input(state: CrestState) -> JobInput | None:
 
     The log's molecular-charge line is what CREST actually ran with and comes
     first; the command line fills what it does not say, and CREST's
-    `.CHRG`/`.UHF` files are the last resort. None means the log names no
-    command, so the run has no identity to read."""
+    `.CHRG`/`.UHF` files are the last resort. A `--protonate` or
+    `--deprotonate` run is the exception: its charge is `--chrg`, else 0, and
+    neither its log's charge lines nor `.CHRG` are used (D2). None means the
+    log names no command, so the run has no identity to read."""
     if state.command_line is None:
         return None
     tokens = _tokens(state.command_line)
@@ -395,15 +397,24 @@ def crest_input(state: CrestState) -> JobInput | None:
             doc = cresttoml.read(state.path / Path(tokens[1]).name)
         if doc is None:
             return None
-        return cresttoml.toml_input(doc, state.log_charge)
+        return cresttoml.toml_input(doc)
 
-    charge = state.log_charge
-    if charge is None:
+    run_types = _run_types(tokens)
+
+    if "Protonate" in run_types or "Deprotonate" in run_types:
+        # A screen prints only its products' charge, so its log's charge lines
+        # are not the run's (D2).
         charge = _int_value_after(tokens, "chrg")
-    if charge is None:
-        charge = _file_int(state.path / ".CHRG")
-    if charge is None:
-        charge = 0
+        if charge is None:
+            charge = 0
+    else:
+        charge = state.log_charge
+        if charge is None:
+            charge = _int_value_after(tokens, "chrg")
+        if charge is None:
+            charge = _file_int(state.path / ".CHRG")
+        if charge is None:
+            charge = 0
 
     unpaired = _int_value_after(tokens, "uhf")
     if unpaired is None:
@@ -420,7 +431,7 @@ def crest_input(state: CrestState) -> JobInput | None:
     solvent = _solvent(tokens)
     return JobInput(
         keywords=[method] + ([solvent] if solvent else []),
-        run_types=_run_types(tokens),
+        run_types=run_types,
         charge=charge,
         mult=unpaired + 1,
         nprocs=nprocs,

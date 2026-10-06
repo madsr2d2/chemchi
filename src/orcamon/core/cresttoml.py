@@ -137,12 +137,14 @@ def runtype(doc: dict) -> str:
     return str(doc.get("runtype", DEFAULT_RUNTYPE)).lower()
 
 
-def toml_input(doc: dict, log_charge: int | None = None) -> JobInput:
+def toml_input(doc: dict) -> JobInput:
     """The `JobInput` a CREST TOML describes (D6).
 
     The method, solvent, charge and multiplicity come from the first
     `[[calculation.level]]`; a level-less file runs CREST's default, GFN2-xTB.
-    `log_charge` fills in the charge only when the TOML does not name one."""
+    A missing charge is CREST's default, 0; the log's `Molecular charge` lines
+    are never used, because a protonation or deprotonation run prints only its
+    products' (D1)."""
     tables = levels(doc)
 
     names = []
@@ -162,7 +164,7 @@ def toml_input(doc: dict, log_charge: int | None = None) -> JobInput:
     first = tables[0] if tables else {}
     charge = first.get("chrg", first.get("charge"))
     if not isinstance(charge, int):
-        charge = log_charge if isinstance(log_charge, int) else 0
+        charge = 0
 
     uhf = first.get("uhf")
     threads = doc.get("threads")

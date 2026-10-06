@@ -4719,6 +4719,57 @@ def test_a_toml_crest_run_is_read():
               f"{view and (view.kind, [p.label for p in view.points], [p.de_kj_mol for p in view.points])}")
 
 
+def test_a_screen_keeps_its_asked_charge():
+    print("\na protonation or deprotonation screen keeps the charge it was asked for (D1, D2)")
+    from orcamon.core.crestlog import CrestState, crest_input
+
+    P = Path("/nonexistent")
+
+    def state_of(text):
+        state = CrestState(path=P, stem="crest")
+        state.feed_text(text)
+        return state
+
+    toml = state_of(
+        " Command line input:\n"
+        " $ /opt/crest/crest job.toml\n"
+        "********************************************************************************\n"
+        "* INPUT FILE job.toml content (without comments):\n"
+        "********************************************************************************\n"
+        '* input = "job.xyz"\n'
+        '* runtype = "protonate"\n'
+        "* threads = 4\n"
+        "*\n"
+        "* [calculation]\n"
+        "*\n"
+        "* [[calculation.level]]\n"
+        '* method = "gfnff"\n'
+        "********************************************************************************\n"
+        " :   Molecular charge    : 1\n")
+    fields = crest_input(toml)
+    check("a TOML protonation with no chrg keeps CREST's default 0, not its products' +1",
+          fields is not None and fields.charge == 0 and fields.mult == 1,
+          f"{fields and (fields.charge, fields.mult)}")
+
+    deprot = state_of(
+        " Command line input:\n"
+        " $ crest mol.xyz --deprotonate --gfnff\n"
+        " :   Molecular charge    : -1\n")
+    fields = crest_input(deprot)
+    check("a command-line deprotonation takes its charge from --chrg, else 0",
+          fields is not None and fields.charge == 0,
+          f"{fields and fields.charge}")
+
+    search = state_of(
+        " Command line input:\n"
+        " $ crest mol.xyz --gfn2\n"
+        " :   Molecular charge    : -1\n")
+    fields = crest_input(search)
+    check("every other command-line run keeps its log's charge",
+          fields is not None and fields.charge == -1,
+          f"{fields and fields.charge}")
+
+
 def test_a_command_line_says_what_a_run_is():
     print("\nan xtb or CREST run's command line says what the run is")
     import tempfile
@@ -5063,6 +5114,7 @@ if __name__ == "__main__":
     test_a_crest_log_is_read()
     test_a_crest_toml_is_read()
     test_a_toml_crest_run_is_read()
+    test_a_screen_keeps_its_asked_charge()
     test_a_command_line_says_what_a_run_is()
     test_an_xtb_and_a_crest_report()
     test_atom_ranges_read_and_write()

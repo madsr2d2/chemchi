@@ -2503,7 +2503,7 @@ def _crest_input(args, job: Job, doc: dict, source: str, name: str | None = None
     label = cresttoml.RUNTYPE_LABELS.get(rt, rt)
     tables = cresttoml.levels(doc)
     methods = [str(level["method"]) for level in tables if level.get("method") is not None]
-    inp = cresttoml.toml_input(doc, getattr(job.state, "log_charge", None))
+    inp = cresttoml.toml_input(doc)
     solvent = next((f"{key} {level[key]}" for level in tables
                     for key in ("alpb", "gbsa") if key in level), None)
     ensemble = doc.get("input_ensemble", doc.get("ensemble_input"))
