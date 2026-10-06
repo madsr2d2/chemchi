@@ -127,12 +127,12 @@ def read(path: Path) -> dict | None:
         st = path.stat()
         if st.st_size > PROBE_BYTES:
             return None
+        key = (str(path), st.st_mtime_ns, st.st_size)
+        if key in _READ_CACHE:
+            return _READ_CACHE[key]
         text = path.read_text(errors="replace")
     except OSError:
         return None
-    key = (str(path), st.st_mtime_ns, st.st_size)
-    if key in _READ_CACHE:
-        return _READ_CACHE[key]
     doc = parse(text)
     if len(_READ_CACHE) >= READ_CACHE_SIZE:
         _READ_CACHE.clear()
