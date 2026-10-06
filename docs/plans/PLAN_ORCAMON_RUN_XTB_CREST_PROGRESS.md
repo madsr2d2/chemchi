@@ -10,7 +10,7 @@ Plan: `docs/plans/PLAN_ORCAMON_RUN_XTB_CREST.md`. Branch `master` from `master` 
 | RX4 finding, starting, stopping | DONE | 1d972a5 | 1 | reviewer PASS; 493/784, 0 failure(s); 1 deviation accepted (program_pids matches coordinate in any arg) |
 | RX5 run and stop | DONE | 152c488 | 1 | reviewer PASS; 493/791, 0 failure(s); 2 deviations accepted (in-place test edit; --help wording) |
 | RX6 README and skill | DONE | 8019010 | 1 | reviewer PASS; 493/793, 0 failure(s); no deviations |
-| RX7 the person runs it | TODO | | | |
+| RX7 the person runs it | DONE | e6d286a | 1 | gate answers in `## Gates`; reviewer PASS; builds nothing, sole change the progress file |
 
 Statuses: TODO | DONE | BLOCKED
 
@@ -25,6 +25,7 @@ Statuses: TODO | DONE | BLOCKED
 | RX4 | 493 pass, 0 failure(s) | 784 pass, 0 failure(s) |
 | RX5 | 493 pass, 0 failure(s) | 791 pass, 0 failure(s) |
 | RX6 | 493 pass, 0 failure(s) | 793 pass, 0 failure(s) |
+| RX7 | 493 pass, 0 failure(s) | 793 pass, 0 failure(s) |
 
 ## Gates
 
@@ -52,6 +53,7 @@ Context: the user asked for the complete end-to-end build try-out (new → pick 
 - 2026-10-05T20:13Z RX4 DONE: 1d972a5 `feat: find, start and stop xtb and CREST`; reviewer PASS round 1; suites 493 and 784 pass, 0 failure(s); `program_pids` deviation accepted (see Deviations).
 - 2026-10-05T20:24Z RX5 DONE: 152c488 `feat: run and stop an xtb or CREST job`; reviewer PASS round 1; suites 493 and 791 pass, 0 failure(s); two deviations accepted (see Deviations, including the plan's missing Named test change).
 - 2026-10-05T20:32Z RX6 DONE: 8019010 `docs: describe running xtb and CREST jobs`; reviewer PASS round 1; suites 493 and 793 pass, 0 failure(s); no deviations. Reviewer confirmed both README `--help` blocks match `COLUMNS=90` output and the skill has no fenced `orcamon` line.
+- 2026-10-06T10:36Z RX7 DONE at e6d286a (gate answers in `## Gates`; builds nothing). Reviewer PASS round 1. Suite unchanged at test_monitor 493/0, test_orcamon 793/0. Note: an unrelated user commit `52d5b9a` (`docs/plans/PLAN_ORCAMON_REVIEW.md`) sits between RX6 and RX7 and is the review base, not part of this plan.
 
 ## Backlog
 
@@ -64,3 +66,4 @@ Context: the user asked for the complete end-to-end build try-out (new → pick 
 - RX4 review: `command_threads` takes only the first `-P`/`-T` occurrence and returns None on a non-integer value; a reasonable reading of the plan.
 - RX5 review: the plan's RX5 text should name `test_ordinary_commands_answer_for_every_program` under "Named test changes" so the stop condition and the 791 count agree (PLAN immutable; recorded as a deviation).
 - RX6 review: the new docs test only checks substrings, so it would not catch the README and the parsers drifting apart; `CLAUDE.md` has a separate rule that the `--help` blocks match the real output.
+- RX7 review: the user's reply ("I did the checks") is a general statement, not item-by-item; recording the defaults is reasonable under the task's "Default:" rules and the progress file says so openly, so nothing needs to change. The relaxation and (optional) CREST run were exercised by the person only, not by a test.
