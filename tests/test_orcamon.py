@@ -10352,6 +10352,64 @@ def test_input_describes_a_crest_toml():
               f"{code} {doc} {err!r}")
 
 
+def test_input_reads_the_log_and_every_line():
+    print("\ninput: the log's own TOML copy, and the frozen and dynamics lines")
+    import tempfile
+    from pathlib import Path
+
+    from test_monitor import CREST_TOML_OPT_LOG, WATER_XYZ
+
+    toml = (
+        'input = "job.xyz"\n'
+        'runtype = "dynamics"\n'
+        "threads = 2\n"
+        'freeze = "1,2"\n'
+        "\n"
+        "[calculation]\n"
+        "\n"
+        "[[calculation.level]]\n"
+        'method = "gfnff"\n'
+        "chrg = 0\n"
+        "uhf = 0\n"
+        "\n"
+        "[dynamics]\n"
+        "length_ps = 1.0\n"
+        "temp = 298.15\n"
+    )
+
+    with tempfile.TemporaryDirectory(prefix="orcamon_cli_input_") as tmp:
+        root = Path(tmp)
+        echoed = root / "echoed"
+        echoed.mkdir()
+        (echoed / "job.out").write_text(CREST_TOML_OPT_LOG)
+        md1 = root / "md1"
+        md1.mkdir()
+        (md1 / "job.xyz").write_text(WATER_XYZ)
+        (md1 / "job.toml").write_text(toml)
+
+        base = ["--root", str(root), "--liveness", "mtime", "--no-cache"]
+        code, doc, err = _json([*base, "input", "echoed"])
+        crest = (doc or {}).get("crest", {})
+        check("--json reads the log's copy: the source, the runtype, the threads "
+              "and the constraint file",
+              code == 0 and crest.get("source") == "log"
+              and crest.get("runtype") == "ancopt" and crest.get("threads") == 4
+              and crest.get("constraints") == "job.xcontrol",
+              f"{code} {doc} {err!r}")
+
+        code, out, err = _orcamon([*base, "input", "echoed"])
+        check("the plain text names the log as the source and prints the held file",
+              code == 0 and "echoed  (the run's log)" in out
+              and "held       job.xcontrol" in out,
+              f"{code} {out!r} {err!r}")
+
+        code, out, err = _orcamon([*base, "input", "md1"])
+        check("the file's own freeze and dynamics lines are printed",
+              code == 0 and "frozen     1,2" in out
+              and "dynamics   1.0 ps at 298.15 K" in out,
+              f"{code} {out!r} {err!r}")
+
+
 def test_the_runner_starts_and_stops_xtb_and_crest():
     print("\nthe runner: finding, starting and stopping xtb and CREST")
     import tempfile
@@ -11005,6 +11063,7 @@ if __name__ == "__main__":
     test_check_reads_a_crest_toml()
     test_derive_writes_a_crest_job()
     test_input_describes_a_crest_toml()
+    test_input_reads_the_log_and_every_line()
     test_the_runner_starts_and_stops_xtb_and_crest()
     test_run_and_stop_an_xtb_or_crest_job()
     test_run_reports_a_quick_finish()

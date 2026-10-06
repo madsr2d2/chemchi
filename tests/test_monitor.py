@@ -4823,6 +4823,33 @@ def test_a_toml_crest_run_is_read():
               f"{view and (view.kind, [p.label for p in view.points], [p.de_kj_mol for p in view.points])}")
 
 
+def test_a_crest_optimization_has_its_frames():
+    print("\na CREST ancopt's cycles get the frames of its crestopt.log (D10)")
+    import tempfile
+
+    from orcamon.core.discovery import discover
+
+    water_h = WATER_XYZ.splitlines()[3:]
+    frames = "".join(
+        f"3\n Etot=   -13.6548632\nO  {x}  0.000  0.000\n" + "\n".join(water_h) + "\n"
+        for x in (0.1, 0.2, 0.3))
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        (root / "job.out").write_text(CREST_TOML_OPT_LOG)
+        (root / "crestopt.log").write_text(frames)
+
+        ref = next(r for r in discover(root) if r.program == "crest")
+        job = Job.from_ref(ref, root)
+        job.refresh(Liveness(None, "mtime"))
+        points = job.state.points
+        check("frame c - 1 is cycle c's geometry, by number",
+              [p.cycle for p in points] == [1, 2, 3]
+              and all(p.atoms and abs(p.atoms[0][1] - x) < 1e-9
+                      for p, x in zip(points, (0.1, 0.2, 0.3))),
+              f"{[(p.cycle, p.atoms[0] if p.atoms else None) for p in points]}")
+
+
 def test_a_screen_keeps_its_asked_charge():
     print("\na protonation or deprotonation screen keeps the charge it was asked for (D1, D2)")
     from orcamon.core.crestlog import CrestState, crest_input
@@ -5293,6 +5320,7 @@ if __name__ == "__main__":
     test_a_crest_toml_is_read()
     test_a_crest_input_is_parsed_once()
     test_a_toml_crest_run_is_read()
+    test_a_crest_optimization_has_its_frames()
     test_a_screen_keeps_its_asked_charge()
     test_a_screen_counts_its_structures()
     test_a_count_of_one_is_singular()
