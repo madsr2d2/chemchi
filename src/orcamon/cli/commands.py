@@ -473,9 +473,13 @@ def cmd_conv(args, job: Job) -> int:
         _emit_json({"job": job.label, "cycles": rows})
     else:
         out = Out(args.max_lines)
-        out(render_steps_plain(rows))
-        if rows:
-            out("(* = criterion met)")
+        if not rows and job.state.program != "orca":
+            out(f"{PROGRAM_NAMES[job.state.program]} prints no ORCA convergence "
+                f"criteria: orcamon energies {job.label} gives the energy of every cycle")
+        else:
+            out(render_steps_plain(rows))
+            if rows:
+                out("(* = criterion met)")
         out.flush()
     return _job_exit(job)
 
