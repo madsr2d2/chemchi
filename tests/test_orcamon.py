@@ -9903,6 +9903,86 @@ def test_check_reads_an_xtb_or_crest_job():
               f"{code} {(out_text + err)!r}")
 
 
+def test_check_reads_a_crest_toml():
+    print("\ncheck: a CREST TOML job is read before CREST runs")
+    import tempfile
+    from pathlib import Path
+
+    from test_monitor import WATER_XYZ
+
+    toml = (
+        "# orcamon crest job: test\n"
+        'input = "job.xyz"\n'
+        'runtype = "ancopt"\n'
+        "threads = 2\n"
+        "\n"
+        "[calculation]\n"
+        "\n"
+        "[[calculation.level]]\n"
+        'method = "gfnff"\n'
+        "chrg = 0\n"
+        "uhf = 0\n"
+    )
+
+    with tempfile.TemporaryDirectory(prefix="orcamon_cli_toml_check_") as tmp:
+        root = Path(tmp)
+        argv = ["--root", str(root), "--liveness", "mtime", "--no-cache"]
+
+        def run(name, text):
+            d = root / name
+            d.mkdir()
+            (d / "job.xyz").write_text(WATER_XYZ)
+            (d / "job.toml").write_text(text)
+            return _json([*argv, "check", name])
+
+        code, doc, err = run("clean", toml)
+        check("a clean CREST TOML exits 0 and counts its atoms and electrons",
+              code == 0 and doc is not None and doc["errors"] == []
+              and doc["atoms"] == 3 and doc["electrons"] == 10
+              and doc["charge"] == 0 and doc["mult"] == 1,
+              f"{code} {doc} {err}")
+
+        code, doc, err = run("qcg", toml.replace('runtype = "ancopt"', 'runtype = "qcg"'))
+        check("a runtype CREST refuses is an error",
+              code == 1 and doc is not None
+              and any(f["code"] == "crest_runtype" for f in doc["errors"]),
+              f"{code} {doc} {err}")
+
+        code, doc, err = run("orca", toml.replace('method = "gfnff"', 'method = "orca"'))
+        check("a CREST level that calls ORCA is an error",
+              code == 1 and doc is not None
+              and any(f["code"] == "crest_orca" for f in doc["errors"]),
+              f"{code} {doc} {err}")
+
+        code, doc, err = run("parity", toml.replace("uhf = 0", "uhf = 1"))
+        check("a multiplicity the electron count cannot have is an error",
+              code == 1 and doc is not None
+              and any(f["code"] == "parity" for f in doc["errors"]),
+              f"{code} {doc} {err}")
+
+        code, doc, err = run("freeze", toml.replace("threads = 2",
+                                                    'threads = 2\nfreeze = "1-4"'))
+        messages = [f["message"] for f in doc["errors"]] if doc else []
+        check("a frozen atom past the structure's end names the atom and the size",
+              code == 1 and doc is not None
+              and any(f["code"] == "index_range" for f in doc["errors"])
+              and "freeze names atom 4, but the structure has 3 atoms (1-3)" in messages,
+              f"{code} {doc} {err}")
+
+        code, doc, err = run("threads", toml.replace("threads = 2\n", ""))
+        check("a TOML without threads warns that CREST runs on one",
+              code == 0 and doc is not None
+              and any(f["code"] == "threads" for f in doc["warnings"]),
+              f"{code} {doc} {err}")
+
+        code, doc, err = run("missing", toml.replace('input = "job.xyz"',
+                                                     'input = "missing.xyz"'))
+        check("a structure that is not there is an error",
+              code == 1 and doc is not None
+              and any(f["code"] == "geometry" for f in doc["errors"]),
+              f"{code} {doc} {err}")
+
+
 def test_derive_writes_an_xtb_or_crest_job():
     print("\nderive --xtb/--crest: a program job, with the source's charge, spin and hold")
     import tempfile
@@ -10469,6 +10549,7 @@ if __name__ == "__main__":
     test_new_and_build_refuse_a_remote_root()
     test_a_job_file_is_a_job()
     test_check_reads_an_xtb_or_crest_job()
+    test_check_reads_a_crest_toml()
     test_derive_writes_an_xtb_or_crest_job()
     test_the_runner_starts_and_stops_xtb_and_crest()
     test_run_and_stop_an_xtb_or_crest_job()

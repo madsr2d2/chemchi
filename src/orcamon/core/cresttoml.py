@@ -5,11 +5,14 @@ the threads and, per `[[calculation.level]]`, the method, charge,
 multiplicity and solvent. CREST copies that file into its own log, so the
 same reader works on the echoed copy there once a run has a log (D6, D11).
 This module turns the document into the `JobInput` the summary, `show` and
-the flags already use; where the file lives and how it is found belong to
-`commandjob` and `discovery`.
+the flags already use, and checks one before CREST starts (`check`, `run`);
+where the file lives and how it is found belong to `commandjob` and
+`discovery`.
 """
 from __future__ import annotations
 
+import os
+import re
 import tomllib
 from pathlib import Path
 
@@ -167,3 +170,128 @@ def toml_input(doc: dict, log_charge: int | None = None) -> JobInput:
         nprocs=threads if isinstance(threads, int) else None,
         coords_file=doc["input"],
     )
+
+
+def check_crest_job(job) -> InputCheck:
+    """What in a CREST TOML would fail or mislead before CREST starts (D12).
+
+    The structure the TOML names must be there and read as atoms to count
+    electrons, the runtype must be one CREST knows, and no level may call
+    ORCA: orcamon runs ORCA jobs itself. The first level's charge and `uhf`
+    are counted exactly as `commandjob.check_command_job` counts a one-line
+    job's; a missing constraint or ensemble file, a method orcamon does not
+    name, absent threads, an unreadable geometry and an existing output are
+    reported too."""
+    from .geometry import ATOMIC_NUMBERS, read_xyz
+    from .inputcheck import Finding, InputCheck
+
+    stem = job.state.stem
+    doc = read(job.state.path / f"{stem}.toml")
+    if doc is None:
+        return InputCheck(atoms=None, electrons=None, charge=None, mult=None,
+                          errors=[Finding("job_file", f"{stem}.toml: not a CREST input file")],
+                          warnings=[])
+
+    errors: list[Finding] = []
+    warnings: list[Finding] = []
+
+    coordinate = doc["input"]
+    structure = job.state.path / coordinate
+    atoms = None
+    if not structure.is_file():
+        errors.append(Finding("geometry", f"{coordinate}: the input structure does not exist"))
+    elif structure.suffix == ".xyz":
+        atoms = read_xyz(structure)
+        if atoms is None:
+            errors.append(Finding("geometry", f"{coordinate}: no atoms read"))
+    else:
+        warnings.append(Finding(
+            "geometry_unread",
+            f"{coordinate}: only .xyz is read here; atoms and electrons are not checked"))
+
+    numbers = None
+    if atoms:
+        numbers = []
+        for i, atom in enumerate(atoms):
+            z = ATOMIC_NUMBERS.get(atom[0])
+            if z is None:
+                errors.append(Finding("unknown_element", f"atom {i}: unknown element {atom[0]!r}"))
+            else:
+                numbers.append(z)
+        if len(numbers) != len(atoms):
+            numbers = None  # a partial sum would be a wrong electron count
+
+    rt = runtype(doc)
+    if rt not in RUNTYPE_LABELS:
+        errors.append(Finding("crest_runtype", f"runtype {rt!r}: CREST does not know it"))
+
+    tables = levels(doc)
+    if any(str(level.get("method", "")).lower() == "orca"
+           or any(key in level for key in ("orca_cmd", "orca_input", "orca_template"))
+           for level in tables):
+        errors.append(Finding("crest_orca",
+                              "a CREST level calls ORCA: orcamon runs ORCA jobs itself"))
+
+    for level in tables:
+        method = level.get("method")
+        if method is None:
+            continue
+        method = str(method)
+        if method.lower() == "orca" or method.lower() in METHOD_NAMES:
+            continue
+        warnings.append(Finding(
+            "crest_method",
+            f"method {method!r}: orcamon names gfn2, gfn1, gfn0 and gfnff"))
+
+    charge = mult = electrons = None
+    if numbers is not None:
+        first = tables[0] if tables else {}
+        value = first.get("chrg", first.get("charge"))
+        charge = value if isinstance(value, int) else 0
+        uhf = first.get("uhf")
+        mult = uhf + 1 if isinstance(uhf, int) else 1
+        electrons = sum(numbers) - charge
+        if mult < 1 or mult - 1 > electrons:
+            errors.append(Finding("parity", f"multiplicity {mult} is impossible "
+                                            f"with {electrons} electrons"))
+        elif (electrons - (mult - 1)) % 2 != 0:
+            errors.append(Finding(
+                "parity", f"{electrons} electrons cannot have multiplicity {mult}: "
+                          f"it needs an {'odd' if mult % 2 == 0 else 'even'} number"))
+
+    constraints = doc.get("constraints")
+    if isinstance(constraints, str) and not (job.state.path / constraints).is_file():
+        errors.append(Finding("constraint_file",
+                              f"{constraints}: the file the input names does not exist"))
+
+    ensemble = doc.get("input_ensemble", doc.get("ensemble_input"))
+    if isinstance(ensemble, str) and not (job.state.path / ensemble).is_file():
+        errors.append(Finding("ensemble_file",
+                              f"{ensemble}: the file the input names does not exist"))
+
+    if atoms:
+        k = len(atoms)
+        freeze = doc.get("freeze")
+        if freeze is not None:
+            for number in re.findall(r"\d+", str(freeze)):
+                if int(number) > k:
+                    errors.append(Finding(
+                        "index_range",
+                        f"freeze names atom {int(number)}, but the structure has "
+                        f"{k} atoms (1-{k})"))
+                    break
+
+    cpus = os.cpu_count()
+    threads = doc.get("threads")
+    if not isinstance(threads, int):
+        warnings.append(Finding("threads", "no threads: CREST runs on 1 thread"))
+    elif cpus is not None and threads > cpus:
+        warnings.append(Finding("threads", f"threads {threads} is more than "
+                                           f"this machine's {cpus} CPUs"))
+
+    if (job.state.path / f"{stem}.out").exists():
+        warnings.append(Finding(
+            "output_exists", f"{stem}.out exists: run --rerun keeps it as {stem}.out.N"))
+
+    return InputCheck(atoms=len(atoms) if atoms else None, electrons=electrons,
+                      charge=charge, mult=mult, errors=errors, warnings=warnings)
