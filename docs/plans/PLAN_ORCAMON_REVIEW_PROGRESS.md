@@ -18,7 +18,7 @@ Plan: `docs/plans/PLAN_ORCAMON_REVIEW.md`. Branch `master` from `master` (`52d5b
 | RV12 input describes a CREST TOML | DONE | e7b7b0b | 1 | test_monitor 509, test_orcamon 819; reviewer PASS. Deviation accepted: `_crest_input` takes `source` and optional `name` so the header/JSON can say file vs log |
 | RV13 README for CREST and the header | DONE | 8bf9f22 | 1 | test_monitor 509, test_orcamon 819; reviewer PASS. Deviations accepted: reworded a second stale sentence in `## xtb and CREST`; run/input help blocks were already current |
 | RV14 Skill directory, print, install, check | DONE | e0a196b | 1 | test_monitor 509, test_orcamon 822 (+3); reviewer PASS, no findings |
-| RV15 Split the skill | TODO | | | |
+| RV15 Split the skill | DONE | 67830e8, c02dd48 | 2 | test_monitor 509, test_orcamon 830; reviewer PASS. `wc -l`: building 19, crest 66, editing 119, monitoring 63, new-jobs 78, SKILL.md 201 (546 total). Round 1 REVISE: editing-checklist was misplaced; moved. Deviation accepted: unnamed test heading string updated to `## Deriving a job` |
 | RV16 Skill evaluations | TODO | | | |
 | RV17 The person tries it | TODO | | | |
 
@@ -43,6 +43,7 @@ Statuses: TODO | DONE | BLOCKED
 | RV12 | 509 pass, 0 failure(s) | 819 pass, 0 failure(s) |
 | RV13 | 509 pass, 0 failure(s) | 819 pass, 0 failure(s) |
 | RV14 | 509 pass, 0 failure(s) | 822 pass, 0 failure(s) |
+| RV15 | 509 pass, 0 failure(s) | 830 pass, 0 failure(s) |
 
 ## Gates
 
@@ -54,6 +55,8 @@ Statuses: TODO | DONE | BLOCKED
 - RV11: the run test's `x1` assertion `"job.xyz --opt --chrg 0 --uhf 0, output "` needed arguments only the old `derive --xtb` wrote → the hand-written `x1/job.xtb` carries `--chrg 0 --uhf 0`; the plan's "If unsure" branch covers this; reviewer accepted.
 - RV12: plan step 1's `_crest_input(args, job, doc)` cannot carry the file-vs-log source steps 2 and 3 need → it takes `source` and an optional `name`; behaviour unchanged; reviewer accepted.
 - RV13: the plan named only the first stale sentence in `## xtb and CREST` → the next sentence still claimed `--xtb`/`input` need ORCA, false after RV11/RV12 → reworded to `Plain derive, errors, clean and edit --draft`; reviewer accepted.
+- RV15: "Named test changes: none" → the plan's own rename of `## A new job from an existing one` to `## Deriving a job` broke `test_the_docs_name_the_job_workflow`'s heading assertion → that string was updated, the `liveness: pidfile` half kept; reviewer accepted.
+- RV15: "If unsure" asked for cross-file references to be listed in the progress file (the implementer cannot edit it) → three moved paragraphs now name a section in another file: `editing.md` "the ask rule above" → `new-jobs.md ## Deriving a job`; `SKILL.md` "The conditions are listed in the reference below" and "See `--liveness` in the reference." → `reference.md`; all left verbatim.
 
 ## Log
 
@@ -71,6 +74,7 @@ Statuses: TODO | DONE | BLOCKED
 - 2026-10-06T12:49Z RV12 DONE at e7b7b0b, 1 round, reviewer PASS. test_monitor 509, test_orcamon 819.
 - 2026-10-06T13:02Z RV13 DONE at 8bf9f22, 1 round, reviewer PASS. test_monitor 509, test_orcamon 819. Phase 2 complete.
 - 2026-10-06T13:15Z RV14 DONE at e0a196b, 1 round, reviewer PASS. test_monitor 509, test_orcamon 822.
+- 2026-10-06T13:35Z RV15 DONE at 67830e8, c02dd48, 2 rounds (round 1 REVISE: editing checklist misplaced; moved), reviewer PASS. test_monitor 509, test_orcamon 830.
 
 ## Backlog
 
@@ -91,3 +95,5 @@ Statuses: TODO | DONE | BLOCKED
 - RV12: the log-echo path (`source: "log"`) and the dynamics/freeze lines have no test; checked by hand only.
 - RV14: `orcamon skill --file SKILL.md` is accepted because `--file` reads `all_files`, though the help says "other files".
 - RV14: a directory at a skill file's path hits `--check`'s generic `OSError` branch ("cannot read", exit 1); reasonable but undocumented.
+- RV15: the plan's RV15 "Named test changes: none" should have listed `test_the_docs_name_the_job_workflow`.
+- RV15: three moved paragraphs name a section now in another file (see Deviations); the planner should reword them.
