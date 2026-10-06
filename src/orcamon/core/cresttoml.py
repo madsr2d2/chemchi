@@ -11,6 +11,7 @@ where the file lives and how it is found belong to `commandjob` and
 """
 from __future__ import annotations
 
+import json
 import os
 import re
 import tomllib
@@ -213,7 +214,7 @@ def write_crest_job(atoms, directory, runtype: str, method: str, note: str,
     lines += ["", "[calculation]", "", "[[calculation.level]]",
               f'method = "{method}"', f"chrg = {charge}", f"uhf = {mult - 1}"]
     if solvent is not None:
-        lines.append(f'alpb = "{solvent}"')
+        lines.append(f"alpb = {json.dumps(solvent)}")
     if runtype == "dynamics":
         lines += ["", "[dynamics]",
                   f"length_ps = {repr(float(md_length_ps))}",

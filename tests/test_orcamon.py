@@ -10045,6 +10045,7 @@ def test_check_reads_a_crest_toml():
 def test_derive_writes_a_crest_job():
     print("\nderive --crest: a CREST TOML job, with the chosen method, solvent and hold")
     import tempfile
+    import tomllib
     from pathlib import Path
 
     from test_monitor import DIOL_XYZ
@@ -10080,6 +10081,19 @@ def test_derive_writes_a_crest_job():
                   "uhf = 0\n"
                   'alpb = "water"\n'),
               f"{code} {(out + err)!r} {toml!r}")
+
+        solvent = 'a"b\\c'
+        code, out, err = _orcamon([
+            *argv, "derive", "diol", "--crest", "imtd-gc", "--method", "gfnff",
+            "--threads", "2", "--solvent", solvent, "--draft", str(root / "x9"),
+            "--no-focus"])
+        job_toml = root / "x9" / "job.toml"
+        alpb = None
+        if job_toml.is_file():
+            alpb = tomllib.loads(job_toml.read_text())["calculation"]["level"][0]["alpb"]
+        check("a solvent holding a quote and a backslash is written as one TOML string",
+              code in (0, 1) and alpb == 'a"b\\c',
+              f"{code} {(out + err)!r} {alpb!r}")
 
         code, out, err = _orcamon([
             *argv, "derive", "diol", "--crest", "imtd-gc", "--method", "gfn2",
