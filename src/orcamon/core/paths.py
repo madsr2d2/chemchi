@@ -312,12 +312,14 @@ def path_summary(state) -> tuple[str, str] | None:
             if state.entropy_total is not None:
                 entropy = (f" · S(total) {state.entropy_total:.2f} cal/(mol K) "
                            f"at {state.entropy_temperature:g} K")
-            return (f"ensemble   {state.conformer_count} conformers{entropy}",
-                    f"{state.conformer_count} conformers{entropy}")
+            word = "conformer" if state.conformer_count == 1 else "conformers"
+            return (f"ensemble   {state.conformer_count} {word}{entropy}",
+                    f"{state.conformer_count} {word}{entropy}")
         if state.screen_count is not None:
             # A finished screen found structures, not an ensemble (D5).
             n = state.screen_count
-            return (f"structures {n} in {state.screen_file}", f"{n} structures")
+            word = "structure" if n == 1 else "structures"
+            return (f"structures {n} in {state.screen_file}", f"{n} {word}")
         progress = crest_progress(state)
         if progress is not None:
             return (f"CREST      {progress}", progress)
