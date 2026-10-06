@@ -94,6 +94,11 @@ ENSEMBLE_FILES = {
 # A CREST TOML is small; anything larger is not probed.
 PROBE_BYTES = 64 * 1024
 
+# `read`'s results, keyed by (path, mtime_ns, size), so the TUI does not
+# re-read and re-parse every `job.toml` on each refresh (D2).
+READ_CACHE_SIZE = 256
+_READ_CACHE: dict[tuple, dict | None] = {}
+
 
 def parse(text: str) -> dict | None:
     """The TOML document a CREST job file holds, or None when it is not one.
@@ -114,14 +119,25 @@ def parse(text: str) -> dict | None:
 
 def read(path: Path) -> dict | None:
     """`parse` of a file's text, or None when it is missing, unreadable or
-    larger than `PROBE_BYTES`."""
+    larger than `PROBE_BYTES`.
+
+    The result is cached by path, modification time and size, and the dict is
+    shared: a caller must not change it (D2)."""
     try:
-        if path.stat().st_size > PROBE_BYTES:
+        st = path.stat()
+        if st.st_size > PROBE_BYTES:
             return None
         text = path.read_text(errors="replace")
     except OSError:
         return None
-    return parse(text)
+    key = (str(path), st.st_mtime_ns, st.st_size)
+    if key in _READ_CACHE:
+        return _READ_CACHE[key]
+    doc = parse(text)
+    if len(_READ_CACHE) >= READ_CACHE_SIZE:
+        _READ_CACHE.clear()
+    _READ_CACHE[key] = doc
+    return doc
 
 
 def levels(doc: dict) -> list[dict]:
