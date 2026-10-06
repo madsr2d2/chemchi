@@ -186,12 +186,24 @@ class Job:
 
     def _newest_program_age(self, now: float) -> float | None:
         """How long ago a run with no log last left a file, or None when it
-        left none (D8)."""
+        left none (D8).
+
+        Files no newer than the job's own job file belong to an earlier run: a
+        job file written after them has not run (D4)."""
+        job_mtime = None
+        if self.state.log_name is None:
+            try:
+                job_mtime = job_file(
+                    self.state.path, self.state.stem, self.state.program).stat().st_mtime
+            except OSError:
+                pass
         newest = None
         for path in program_files(self.state.path, self.state.program, self._namespace()):
             try:
                 mtime = path.stat().st_mtime
             except OSError:
+                continue
+            if job_mtime is not None and mtime <= job_mtime:
                 continue
             if newest is None or mtime > newest:
                 newest = mtime

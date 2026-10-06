@@ -10552,6 +10552,59 @@ def test_a_crest_toml_job_is_found():
                 runner.stop_tree(still, 1.0)
 
 
+def test_a_newer_job_file_has_not_run():
+    print("\na job file written after a run's files has not run")
+    import tempfile
+    import time
+    from pathlib import Path
+
+    from test_monitor import WATER_XYZ
+
+    toml = (
+        "# orcamon crest job: test\n"
+        'input = "job.xyz"\n'
+        'runtype = "ancopt"\n'
+        "threads = 2\n"
+        "\n"
+        "[calculation]\n"
+        "\n"
+        "[[calculation.level]]\n"
+        'method = "gfnff"\n'
+        "chrg = 0\n"
+        "uhf = 0\n"
+    )
+
+    with tempfile.TemporaryDirectory(prefix="orcamon_cli_jobfile_age_") as tmp:
+        root = Path(tmp) / "root"
+        d = root / "d"
+        d.mkdir(parents=True)
+        (d / "job.xyz").write_text(WATER_XYZ)
+        (d / "crest_best.xyz").write_text(WATER_XYZ)
+        (d / "crest_conformers.xyz").write_text(WATER_XYZ)
+        (d / "job.toml").write_text(toml)
+        now = time.time()
+        for name in ("crest_best.xyz", "crest_conformers.xyz"):
+            os.utime(d / name, (now - 600, now - 600))
+        os.utime(d / "job.toml", (now - 60, now - 60))
+
+        base = ["--root", str(root), "--liveness", "process", "--no-cache"]
+        code, doc, err = _json([*base, "ls"])
+        job = next((j for j in (doc or {}).get("jobs", []) if j["label"] == "d"), {})
+        check("a job file newer than the run's files means the job has not run",
+              code == 0 and job.get("status") == "not run"
+              and "no_log" not in [f["code"] for f in job.get("attention", [])],
+              f"{code} {doc} {err!r}")
+
+        for name in ("crest_best.xyz", "crest_conformers.xyz"):
+            os.utime(d / name, (now - 10, now - 10))
+        code, doc, err = _json([*base, "ls"])
+        job = next((j for j in (doc or {}).get("jobs", []) if j["label"] == "d"), {})
+        check("files newer than the job file are the run's: it reads stopped",
+              job.get("status") == "stopped"
+              and "no_log" in [f["code"] for f in job.get("attention", [])],
+              f"{code} {doc} {err!r}")
+
+
 def test_the_docs_describe_running_xtb_and_crest():
     print("\nthe README and the shipped skill say how to write, hold, run and stop a job")
     from pathlib import Path
@@ -10727,6 +10780,7 @@ if __name__ == "__main__":
     test_run_and_stop_an_xtb_or_crest_job()
     test_run_reports_a_quick_finish()
     test_a_crest_toml_job_is_found()
+    test_a_newer_job_file_has_not_run()
     test_the_docs_describe_running_xtb_and_crest()
     print(f"\n{len(FAILURES)} failure(s)"
           + (": " + ", ".join(FAILURES) if FAILURES else ""))
