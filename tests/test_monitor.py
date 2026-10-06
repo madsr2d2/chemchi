@@ -386,6 +386,30 @@ H -0.757 0.586 3.000
 *
 '''
 
+# The propane QM/XTB input BL7 checks: the QM region is all three carbons, so
+# all eight C-H bonds cross the boundary and the one warning lists the first
+# six, cut short with "and 2 more".
+PROPANE_QMXTB_INP = '''! QM/XTB B97-3c Opt
+%qmmm
+  QMAtoms {0:2} end
+  Charge_Total 0
+  Mult_Total 1
+end
+* xyz 0 1
+C   0.000  0.000  0.000
+C   1.520  0.000  0.000
+C   3.040  0.000  0.000
+H  -0.363  1.028  0.000
+H  -0.363 -0.514  0.890
+H  -0.363 -0.514 -0.890
+H   1.520  0.629  0.890
+H   1.520  0.629 -0.890
+H   3.403  1.028  0.000
+H   3.403 -0.514  0.890
+H   3.403 -0.514 -0.890
+*
+'''
+
 # The bridge fragment BD3's build test fits onto two picked atoms (D4).
 BRIDGE = "[*:1]C(=O)OCC(=O)COC(=O)[*:2]"
 
@@ -4850,6 +4874,45 @@ def test_a_crest_optimization_has_its_frames():
               f"{[(p.cycle, p.atoms[0] if p.atoms else None) for p in points]}")
 
 
+def test_a_crest_job_shows_its_threads():
+    print("\na not-run CREST job's summary shows the threads its job.toml asked for")
+    import tempfile
+
+    from orcamon.core.discovery import discover
+
+    xyz = WATER_XYZ.splitlines()
+    xyz[1] = "src · input geometry, job.xyz"
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        (root / "job.xyz").write_text("\n".join(xyz) + "\n")
+        (root / "job.toml").write_text(
+            "# t\n"
+            'input = "job.xyz"\n'
+            'runtype = "ancopt"\n'
+            "threads = 2\n"
+            "\n"
+            "[calculation]\n"
+            "\n"
+            "[[calculation.level]]\n"
+            'method = "gfnff"\n'
+            "chrg = 0\n"
+            "uhf = 0\n")
+
+        ref = next(r for r in discover(root) if r.program == "crest")
+        job = Job.from_ref(ref, root)
+        job.refresh(Liveness(None, "mtime"))
+        shown = render_summary_plain(build_report(job))
+        check("the job.toml's threads reach the summary's threads row",
+              shown == ("status   not run · -\n"
+                        "run      CREST · Opt\n"
+                        "level    GFN-FF\n"
+                        "system   3 atoms · charge 0 · singlet\n"
+                        "coords   job.xyz\n"
+                        "threads  2"),
+              f"{shown!r}")
+
+
 def test_a_screen_keeps_its_asked_charge():
     print("\na protonation or deprotonation screen keeps the charge it was asked for (D1, D2)")
     from orcamon.core.crestlog import CrestState, crest_input
@@ -5321,6 +5384,7 @@ if __name__ == "__main__":
     test_a_crest_input_is_parsed_once()
     test_a_toml_crest_run_is_read()
     test_a_crest_optimization_has_its_frames()
+    test_a_crest_job_shows_its_threads()
     test_a_screen_keeps_its_asked_charge()
     test_a_screen_counts_its_structures()
     test_a_count_of_one_is_singular()
