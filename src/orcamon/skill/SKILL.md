@@ -24,8 +24,8 @@ yourself. Commands look under `--root` (default: the current directory).
 - Attention flags
 - Waiting
 - Working beside a person
-- Other rules
 - Read next
+- Other rules
 
 ## Start here
 
@@ -105,7 +105,7 @@ Waiting blocks and polls. Its default timeout sits below a 10-minute
 tool-call ceiling. On timeout it exits 4 and prints where each job stands.
 To wait longer, run the command in the background and let its exit wake you.
 Never loop `sleep` and `tail` against the output. The conditions are listed
-in the reference below. `--until change` returns on a new status or a new
+in reference.md. `--until change` returns on a new status or a new
 flag.
 
 ## Working beside a person
@@ -180,7 +180,7 @@ Before changing anything:
 - Where `squeue` is installed, liveness comes from SLURM, with this machine's
   own process table for anything SLURM does not list. `show` prints a
   `liveness:` line whenever the answer did not come from a local process,
-  and says so when it could not decide. See `--liveness` in the reference.
+  and says so when it could not decide. See `--liveness` in reference.md.
 - `orcamon tui` is the interactive view for a person. An agent should not
   start it.
 - Only `orcamon tui` needs a terminal; every other command runs as it is from
