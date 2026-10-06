@@ -2250,6 +2250,30 @@ def test_the_header_names_orcamon_and_the_root():
         asyncio.run(drive(root))
 
 
+def test_the_header_bar_is_gone():
+    print("\nthe header bar is gone; the jobs pane's bottom border carries the root (D1)")
+    import asyncio
+    import tempfile
+    from pathlib import Path
+
+    from orcamon.tui.app import MonitorApp
+
+    async def drive(root):
+        app = MonitorApp(root, liveness="mtime", graphics="text", notify_mode="off")
+        async with app.run_test(size=(180, 50)) as pilot:
+            await pilot.pause(0.1)
+            table = app.query_one("#job_table")
+            check("no Header widget is mounted",
+                  len(app.query("Header")) == 0, f"{len(app.query('Header'))}")
+            check("the jobs pane's bottom border carries the root",
+                  table.border_subtitle == str(app.root), repr(table.border_subtitle))
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        _water_job(root, "water")
+        asyncio.run(drive(root))
+
+
 def test_the_geometry_pane_names_its_job():
     print("\nthe geometry pane's bottom border names the job it draws (D3)")
     import asyncio
@@ -10118,6 +10142,7 @@ if __name__ == "__main__":
     test_the_geometry_gets_the_screen()
     test_the_side_column_resizes()
     test_the_header_names_orcamon_and_the_root()
+    test_the_header_bar_is_gone()
     test_the_geometry_pane_names_its_job()
     test_the_geometry_title_names_the_view_only()
     test_each_job_opens_in_its_defaults()

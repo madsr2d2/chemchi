@@ -286,7 +286,7 @@ on a directory of another machine.
 HOST:PATH`) opens the ssh connection in the foreground first, so a password
 or a second factor is typed in the terminal before the screen opens. Jobs
 appear as the first sync arrives, and the TUI re-syncs every 15 seconds and
-on `r`; the header says when it last synced, or why it could not.
+on `r`; the jobs pane's bottom border says when it last synced, or why it could not.
 
 **The mirror.** orcamon keeps a local copy under
 `$XDG_CACHE_HOME/orcamon/remote/<host>/<name>-<sha8>/` of only the files it
