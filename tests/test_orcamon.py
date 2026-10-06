@@ -10457,11 +10457,11 @@ def test_the_docs_describe_running_xtb_and_crest():
     from orcamon.cli import build_parser, skill
 
     readme = (Path(__file__).resolve().parents[1] / "README.md").read_text(encoding="utf-8")
-    check("the README has a Running xtb and CREST section naming ORCAMON_XTB "
+    check("the README has a Running CREST section naming job.toml "
           "and the $constrain block",
-          "## Running xtb and CREST" in readme and "ORCAMON_XTB" in readme
+          "## Running CREST" in readme and "job.toml" in readme
           and "$constrain" in readme,
-          "the section, the environment variable or the block is missing")
+          "the section, the job file or the block is missing")
     text = skill.full_text(build_parser())
     check("the shipped skill names the CREST, hold and method flags",
           "--crest" in text and "--hold" in text and "--method" in text,
