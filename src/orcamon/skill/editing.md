@@ -53,15 +53,6 @@ and the old input and geometry are kept as `.bak` (the first backup is never
 overwritten). It needs an explicit `--yes`, and the ask rule above applies:
 ask the person before replacing the seed.
 
-Copy this checklist and keep it up to date:
-
-    Geometry change:
-    - [ ] view: read its note, if any, and ask about it
-    - [ ] run the as edit line with VALUE and a new DIR
-    - [ ] report the check's findings and any file the draft lacks
-    - [ ] run DIR only when the person says so, then wait
-    - [ ] connectivity on the result before trusting it
-
 `orcamon connectivity JOB` lists the bonds a run formed and broke, from the
 first geometry the output printed to the latest (or `--cycle`, `--step`); on
 an IRC or NEB, `--point N` compares the TS (image 0) with point N. Run it
@@ -90,6 +81,15 @@ only when they say so, and follow it with `orcamon wait`; after the run,
 make the change, say so and ask. Never compute coordinates or write geometry
 code yourself: a hand-made rotation is where sign errors and wrong atom
 numbers come from.
+
+Copy this checklist and keep it up to date:
+
+    Geometry change:
+    - [ ] view: read its note, if any, and ask about it
+    - [ ] run the as edit line with VALUE and a new DIR
+    - [ ] report the check's findings and any file the draft lacks
+    - [ ] run DIR only when the person says so, then wait
+    - [ ] connectivity on the result before trusting it
 
 ## Selecting atoms
 
