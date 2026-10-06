@@ -7,7 +7,7 @@ Plan: `docs/plans/PLAN_ORCAMON_REVIEW.md`. Branch `master` from `master` (`52d5b
 | RV1 Drop the header bar | DONE | fe42320 | 1 | test_monitor 493, test_orcamon 795; reviewer PASS, no findings; two in-scope docstring edits accepted |
 | RV2 Input QM region | DONE | 9b28a1b | 1 | test_monitor 497, test_orcamon 796; reviewer PASS, no findings |
 | RV3 Summary shows the input | DONE | 04652d8 | 1 | test_monitor 499, test_orcamon 796; reviewer PASS, no findings; second check read status `running` |
-| RV4 Summary wrapping, CREST progress once | TODO | | | |
+| RV4 Summary wrapping, CREST progress once | DONE | f519ec8, 4dee48a | 2 | test_monitor 500, test_orcamon 798; reviewer PASS. Accepted deviations: cache key is themed markup (not the plan's tuple), and `test_the_tui_runs_headless` reads the widget's `.content` |
 | RV5 One boundary-hydrogen warning | TODO | | | |
 | RV6 conv and files for xtb/CREST | TODO | | | |
 | RV7 Python 3.11, CREST TOML reader | TODO | | | |
@@ -32,19 +32,26 @@ Statuses: TODO | DONE | BLOCKED
 | RV1 | 493 pass, 0 failure(s) | 795 pass, 0 failure(s) |
 | RV2 | 497 pass, 0 failure(s) | 796 pass, 0 failure(s) |
 | RV3 | 499 pass, 0 failure(s) | 796 pass, 0 failure(s) |
+| RV4 | 500 pass, 0 failure(s) | 798 pass, 0 failure(s) |
 
 ## Gates
 
 ## Deviations (plan said → evidence → what was done)
+
+- RV4: plan step 3 said the summary cache key is `(plain text, sorted palette items)` stored in `self._rendered_text["summary"]` → `test_statuses_take_the_theme_colours` reads that entry as a string → the themed markup is stored instead; the reviewer accepted it (the key still changes with rows and palette).
+- RV4: "Named test changes: none" → the summary is now a Rich `Group`, so `str(render())` returned its repr → `test_the_tui_runs_headless` reads `app.query_one("#summary").content` rendered through a `Console`; the assertion `job.status.value in summary` is unchanged; reviewer accepted.
 
 ## Log
 
 - 2026-10-06T10:42Z RV1 DONE at fe42320, 1 round, reviewer PASS. test_monitor 493, test_orcamon 795.
 - 2026-10-06T10:50Z RV2 DONE at 9b28a1b, 1 round, reviewer PASS. test_monitor 497, test_orcamon 796.
 - 2026-10-06T10:59Z RV3 DONE at 04652d8, 1 round, reviewer PASS. test_monitor 499, test_orcamon 796.
+- 2026-10-06T11:25Z RV4 DONE at f519ec8, 4dee48a, 2 rounds (round 1 REVISE: test read the app cache instead of the widget; fixed), reviewer PASS. test_monitor 500, test_orcamon 798.
 
 ## Backlog
 
 - RV1: the README line about the jobs pane's bottom border is ~90 chars wide while the surrounding paragraph wraps at ~75; it could be re-wrapped.
 - RV2: `build_report` calls `job.qm_region()` twice; a local variable would be cleaner (harmless).
 - RV3: the `threads` (non-ORCA resources) row is not covered by a test, since the fixture is an ORCA job.
+- RV4: the plan's step 3 wording (a tuple in `_rendered_text["summary"]`) conflicts with `test_statuses_take_the_theme_colours`; the plan text should be corrected.
+- RV4: `summary_lines` skips `progress` by setting `progress = ""` rather than an explicit early skip (behaves the same).
