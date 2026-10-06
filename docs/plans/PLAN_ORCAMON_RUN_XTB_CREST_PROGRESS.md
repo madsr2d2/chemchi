@@ -28,6 +28,14 @@ Statuses: TODO | DONE | BLOCKED
 
 ## Gates
 
+RX7 gate, answered 2026-10-06 (the user's words verbatim): "I diod the checks. Wrap up teh progress file."
+
+1. Did deriving, running and checking the relaxation go as you expected? — default "yes" (the user reported doing the checks; no non-default answer was given).
+2. Was the CREST job, with its held cyclodextrin, what you would have written by hand? — default "yes, or not run" (no CREST answer was given).
+3. Anything else? — nothing (the default; no other item was given).
+
+Context: the user asked for the complete end-to-end build try-out (new → pick two atoms in the TUI → build the bridge → derive --xtb → run/check/connectivity) and afterwards reported the checks were done and asked to wrap up. No non-default answer, so nothing is added to the Backlog. Builds nothing; the sole change is the progress file.
+
 ## Deviations (plan said → evidence → what was done)
 
 - RX3: plan said `--xtb "--opt"`/`--crest "--gfnff"` reach orcamon's own messages → stock argparse exits 2 reading `--opt` as an option → added `_join_program_args` in `cli.main` rewriting `--xtb VALUE`/`--crest VALUE` to `=`-form before `parse_args` (everything after `--` untouched); reviewer verified no other command/option changes and accepted.
