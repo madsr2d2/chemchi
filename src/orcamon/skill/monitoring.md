@@ -1,0 +1,63 @@
+# Monitoring and reading results
+
+## Looking closer
+
+```
+orcamon conv JOB --last 20     # convergence per cycle; * marks a criterion met
+orcamon energies JOB           # energy per cycle, or the scan profile per step
+orcamon freqs JOB              # imaginary modes, then the lowest real ones
+orcamon input JOB              # run types, method, spin per layer, solvation model, QM/active groups, constraints, Hessian source
+orcamon errors JOB             # error lines with context (--context N widens it), QM2 error count
+orcamon geom JOB > latest.xyz  # the latest geometry as XYZ
+```
+
+On a multilayer (QM/MM, QM/XTB, ONIOM) job the energy is the combined total,
+labelled `QM/QM2`, never the high-level region alone.
+
+`orcamon snapshot JOB -o view.png` renders the geometry to a PNG for a person
+to look at (needs the `images` extra). It is for showing someone a structure,
+not for answering a question about it.
+
+`orcamon freqs JOB --mode N` names the atoms that move most in mode N — ORCA's
+mode number, imaginary or real — each with its displacement relative to the
+largest (`--top K`, default 8). Use it to say in words what a mode does.
+`orcamon snapshot JOB --mode N -o file.png` draws any of those modes for a
+person.
+
+`orcamon measure JOB I J [K [L]]` gives the distance (2 atoms, Å), angle (3)
+or dihedral (4, degrees, IUPAC sign) between atoms by ORCA's 0-based numbers
+— the ones the TUI labels — on the latest geometry or on the one `--cycle`,
+`--step` or `--point` names. Use it rather than computing from `orcamon geom`
+output yourself.
+
+`orcamon geom` takes a cycle, or a scan step and its cycle. ORCA does not
+print coordinates for every cycle. When the one asked for was not printed,
+the command exits 2 and names the nearest earlier cycle that was. Report
+that; do not quietly use the other geometry in its place. A job that prints
+no coordinates at all (ORCA's SOLVATOR writes its cluster to a file) gives the
+geometry file the log names, or else its input geometry. The XYZ comment line
+and the pane title say which, so report it as that file, not as a cycle.
+
+On an IRC or NEB job, `orcamon energies JOB` is the path, one row per point:
+the dE is from the TS (IRC) or from image 0 (NEB), and an IRC row carries its
+monitored internals. `orcamon geom JOB --point N` gives one point's geometry:
+N is the signed IRC point (0 is the TS, negative is backward) or the NEB
+image. An NEB path is the CURRENT one: ORCA rewrites it every iteration.
+
+## The log is for monitoring
+
+Energies and frequencies here are read off the live log: they are for
+watching and triage. A number a project will quote, compare or publish
+should come from the project's own reader of finished jobs, if it has one
+(for example ORCA's property JSON), not from this tool.
+
+## When the commands do not answer
+
+When `orcamon errors` shows only ORCA's error line and nothing before it
+explains it, the log records no cause. Report that line as the failure and
+say the log gives no more; do not go looking for a cause the output does
+not contain.
+
+`orcamon tail JOB --grep REGEX` searches the whole output and is the
+sanctioned way to look at raw lines. Read the `.out` directly only after that
+and only a bounded slice of it, never the whole file.
