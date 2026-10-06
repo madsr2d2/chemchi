@@ -40,17 +40,19 @@ Python 3.11 or later.
 ## For agents: the shipped skill
 
 ```
-orcamon skill                        # print the agent skill (instructions + generated command reference)
-orcamon skill install                # write it to ~/.claude/skills/orcamon/SKILL.md
-orcamon skill install --project .    # or to ./.claude/skills/orcamon/SKILL.md
+orcamon skill                        # print SKILL.md (the skill's instructions)
+orcamon skill --file NAME            # print another of the skill's files (reference.md, …)
+orcamon skill install                # write every file to ~/.claude/skills/orcamon/
+orcamon skill install --project .    # or to ./.claude/skills/orcamon/
 orcamon skill --check --project .    # 0 current, 1 stale or edited, 2 absent
 ```
 
 The skill ships inside the package and is released with the commands it
-describes. Its command reference is generated from the argparse parsers
-each time, so it cannot list a flag that does not exist. The installed copy
-carries `orcamon_version` in its frontmatter, and `--check` catches an
-upgrade that was not followed by a reinstall.
+describes: SKILL.md, its topic files and a generated `reference.md`. The
+command reference is generated from the argparse parsers each time, so it
+cannot list a flag that does not exist. The installed SKILL.md carries
+`orcamon_version` in its frontmatter, and `--check` catches an upgrade that
+was not followed by a reinstall, or a missing file.
 
 ## Status and attention flags
 
@@ -1888,8 +1890,8 @@ options:
 
 ```
 usage: orcamon skill [-h] [--root DIR] [--liveness {auto,process,slurm,mtime}]
-                     [--quiet-after S] [--no-cache] [--check] [--user | --project DIR]
-                     [--force]
+                     [--quiet-after S] [--no-cache] [--check] [--file NAME]
+                     [--user | --project DIR] [--force]
                      [install]
 
 print the agent skill, or install it for Claude Code
@@ -1910,6 +1912,7 @@ options:
                         state cache
   --check               exit 0 if the installed skill is current, 1 if stale or edited,
                         2 if absent
+  --file NAME           print one of the skill's other files (reference.md, …)
   --user                under ~/.claude (the default)
   --project DIR         under DIR/.claude instead
   --force               replace a SKILL.md orcamon did not write
