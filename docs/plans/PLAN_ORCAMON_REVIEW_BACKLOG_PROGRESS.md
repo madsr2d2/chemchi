@@ -7,7 +7,7 @@ Plan: `docs/plans/PLAN_ORCAMON_REVIEW_BACKLOG.md`. Branch `master` from `master`
 | BL1 Singular counts | DONE | e391359 | 1 | reviewer PASS round 1; test_monitor 523 pass/0 fail, test_orcamon 842 pass/0 fail; deviations: none |
 | BL2 TOML read cache | DONE | b2937ee a6afb93 | 2 | reviewer PASS round 2 (round 1 REVISE: cache lookup ran after read_text); test_monitor 525 pass/0 fail, test_orcamon 842 pass/0 fail; deviations: none |
 | BL3 Reflow and docstring | DONE | df291f2 | 1 | reviewer PASS round 1; test_monitor 525 pass/0 fail, test_orcamon 842 pass/0 fail; deviations: none |
-| BL4 ORCA quick finish test | TODO | | | |
+| BL4 ORCA quick finish test | DONE | eae51eb | 1 | reviewer PASS round 1; test_monitor 525 pass/0 fail, test_orcamon 843 pass/0 fail; deviations: none |
 | BL5 derive --crest tests | TODO | | | |
 | BL6 Frames and input tests | TODO | | | |
 | BL7 Boundary and threads tests | TODO | | | |
@@ -21,6 +21,8 @@ Statuses: TODO | DONE | BLOCKED
 | baseline | 520 pass, 0 failure(s) | 842 pass, 0 failure(s) |
 | BL1 | 523 pass, 0 failure(s) | 842 pass, 0 failure(s) |
 | BL2 | 525 pass, 0 failure(s) | 842 pass, 0 failure(s) |
+| BL3 | 525 pass, 0 failure(s) | 842 pass, 0 failure(s) |
+| BL4 | 525 pass, 0 failure(s) | 843 pass, 0 failure(s) |
 
 ## Gates
 
@@ -31,6 +33,7 @@ Statuses: TODO | DONE | BLOCKED
 - 2026-10-06T16:38Z — BL1 DONE at e391359 (reviewer PASS, round 1). Suite: test_monitor 523 pass/0 fail, test_orcamon 842 pass/0 fail. Deviations: none.
 - 2026-10-06T16:53Z — BL2 DONE at b2937ee a6afb93 (reviewer PASS, round 2; round 1 REVISE for a cache lookup placed after `read_text`). Suite: test_monitor 525 pass/0 fail, test_orcamon 842 pass/0 fail. Deviations: none.
 - 2026-10-06T17:04Z — BL3 DONE at df291f2 (reviewer PASS, round 1). Suite: test_monitor 525 pass/0 fail, test_orcamon 842 pass/0 fail. Deviations: none.
+- 2026-10-06T17:23Z — BL4 DONE at eae51eb (reviewer PASS, round 1). Suite: test_monitor 525 pass/0 fail, test_orcamon 843 pass/0 fail. Deviations: none.
 
 ## Backlog
 
