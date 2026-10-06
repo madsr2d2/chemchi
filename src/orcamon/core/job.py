@@ -106,9 +106,14 @@ class Job:
             self._read_input()
             update_job(self.state)
             # An xtb optimisation's per-cycle geometries live in its
-            # `xtbopt.log`, not in the log (D10).
+            # `xtbopt.log`, a CREST `ancopt`'s in its `crestopt.log`; neither
+            # is in the log itself (D10, RV9).
             if self.state.program == "xtb" and self.state.log_name is not None:
-                self._attach_xtb_frames()
+                namespace = self.state.namespace
+                name = f"{namespace}.xtbopt.log" if namespace else "xtbopt.log"
+                self._attach_xtb_frames(name)
+            elif self.state.program == "crest" and self.state.points:
+                self._attach_xtb_frames("crestopt.log")
             # An xtb or CREST run with no command line in its log has never
             # run: its identity is the job file that would start it (D1, D7).
             if self.state.program in ("xtb", "crest"):
@@ -152,18 +157,17 @@ class Job:
             self._update_file_geometry()
             self.parsed = True
 
-    def _attach_xtb_frames(self) -> None:
+    def _attach_xtb_frames(self, name: str) -> None:
         """Give an xtb optimisation's cycles the frames of its own
-        `xtbopt.log` (D10).
+        `xtbopt.log`, or a CREST `ancopt`'s the frames of its `crestopt.log`
+        (D10).
 
         Frame c - 1 is cycle c, by number, so a later refresh or a state
         restored from the cache gives each cycle its own frame (D1), never
         the next unclaimed one. Measured on xtb 6.7.1: frame 0 is the input
-        geometry, carrying cycle 1's energy, and the file is named for the
+        geometry, carrying cycle 1's energy, and xtb's file is named for the
         namespace the run used (`fast.xtbopt.log`), or `xtbopt.log` without
         one. No file, no change."""
-        namespace = self.state.namespace
-        name = f"{namespace}.xtbopt.log" if namespace else "xtbopt.log"
         geo_frames = frames(self.state.path / name)
         if not geo_frames:
             return

@@ -250,6 +250,47 @@ CREST_INTERRUPTED_LOG = CREST_HEAD + ''' recieved SIGINT, trying to terminate CR
  CREST terminated abnormally.
 '''
 
+# A TOML-driven CREST `ancopt` run (D11, RV9): the TOML CREST copied into its
+# log, then the per-cycle boxes, the convergence line and the file it wrote.
+CREST_TOML_OPT_LOG = '''       ║    Conformer-Rotamer Ensemble Sampling Tool    ║
+ Command line input:
+ $ /opt/crest/crest job.toml
+********************************************************************************
+* INPUT FILE job.toml content (without comments):
+********************************************************************************
+* input = "job.xyz"
+* runtype = "ancopt"
+* threads = 4
+* constraints = "job.xcontrol"
+*
+* [calculation]
+*
+* [[calculation.level]]
+* method = "gfnff"
+* chrg = 0
+* uhf = 0
+* alpb = "water"
+********************************************************************************
+ :   Molecular charge    : 0
+          │   max. optcycles                   200          │
+          │                                 CYCLE    0                                 │
+ * total energy  :   -13.6548632 Eh     change        0.0000000E+00 Eh
+          │                                 CYCLE    1                                 │
+ * total energy  :   -13.6548632 Eh     change        0.0000000E+00 Eh
+          │                                 CYCLE    2                                 │
+ * total energy  :   -13.6623109 Eh     change       -0.7447700E-02 Eh
+          │                                 CYCLE    3                                 │
+ * total energy  :   -13.6632798 Eh     change       -0.9689000E-03 Eh
+
+   *** GEOMETRY OPTIMIZATION CONVERGED AFTER 3 ITERATIONS ***
+
+> Optimized geometry written to crestopt.xyz
+
+ CREST runtime (total)               0 d,  0 h,  0 min,  0.118 sec
+
+ CREST terminated normally.
+'''
+
 CREST_CONFORMERS_XYZ = '''3
        -12.51234000
 O     0.000000     0.000000     0.000000
@@ -4595,6 +4636,89 @@ def test_a_crest_toml_is_read():
           cresttoml.toml_input({"input": "job.xyz"}).run_types == ["Conformers"])
 
 
+def test_a_toml_crest_run_is_read():
+    print("\na TOML-driven CREST run's echo, cycles and result files are read")
+    import tempfile
+
+    from orcamon.core.crestlog import CrestState, crest_input
+    from orcamon.core.paths import reaction_path
+
+    P = Path("/nonexistent")
+    state = CrestState(path=P, stem="crest")
+    state.feed_text(CREST_TOML_OPT_LOG)
+
+    fields = crest_input(state)
+    check("the TOML CREST echoed into its log names the run, with no file on disk",
+          fields is not None and fields.run_types == ["Opt"]
+          and fields.keywords == ["GFN-FF", "ALPB(water)"]
+          and fields.nprocs == 4 and fields.coords_file == "job.xyz",
+          f"{fields!r}")
+
+    check("the ancopt cycles, the convergence line and the file it wrote",
+          state.cycle == 3 and state.max_cycles == 200
+          and state.opt_converged is True and state.opt_maxiter_reached is False
+          and state.normal_completion is True
+          and state.result_geometry_file == "crestopt.xyz"
+          and state.final_energy == -13.6632798
+          and [p.energy for p in state.points]
+          == [-13.6548632, -13.6623109, -13.6632798],
+          f"{state.cycle} {state.max_cycles} {state.opt_converged} "
+          f"{state.normal_completion} {state.result_geometry_file} "
+          f"{state.final_energy} {[p.energy for p in state.points]}")
+
+    entropy = CrestState(path=P, stem="crest")
+    entropy.feed_text(
+        " |      FINAL MOLECULAR ENTROPY AT T= 298.15 K      |\n"
+        "   Sconf   =          0.000000\n"
+        " + δSrrho  =          0.000000\n"
+        "= S(total)  =          2.485897  (cal mol⁻¹ K⁻¹)\n")
+    check("an entropy run's S(total) and the temperature it was measured at",
+          entropy.entropy_total == 2.485897
+          and entropy.entropy_temperature == 298.15,
+          f"{entropy.entropy_total} {entropy.entropy_temperature}")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        d = Path(tmp)
+        (d / "job.xyz").write_text(WATER_XYZ)
+        (d / "job.toml").write_text(
+            'input = "job.xyz"\n'
+            'runtype = "protonate"\n'
+            "threads = 4\n"
+            "\n"
+            "[calculation]\n"
+            "\n"
+            "[[calculation.level]]\n"
+            'method = "gfnff"\n'
+            "chrg = 0\n"
+            "uhf = 0\n")
+        (d / "job.out").write_text(
+            "       ║    Conformer-Rotamer Ensemble Sampling Tool    ║\n"
+            " Command line input:\n"
+            " $ crest job.toml\n"
+            " CREST terminated normally.\n")
+        (d / "protonated.xyz").write_text(
+            "4\n"
+            "  -8.25  1.0\n"
+            "O     0.000000     0.000000     0.000000\n"
+            "H     0.957000     0.000000     0.000000\n"
+            "H    -0.240000     0.927000     0.000000\n"
+            "H     0.000000     0.000000     1.000000\n"
+            "4\n"
+            "  -8.20  1.0\n"
+            "O     0.000000     0.000000     0.100000\n"
+            "H     0.957000     0.000000     0.100000\n"
+            "H    -0.240000     0.927000     0.100000\n"
+            "H     0.000000     0.000000     1.100000\n")
+        job = Job(d, "job", d.parent, label="job", program="crest", log="job.out")
+        job.refresh(Liveness(False, "process"))
+        view = reaction_path(job)
+        check("a finished protonation run is a path of its own structures",
+              view is not None and view.kind == "ensemble"
+              and [p.label for p in view.points] == ["structure 1", "structure 2"]
+              and [round(p.de_kj_mol, 1) for p in view.points] == [0.0, 131.3],
+              f"{view and (view.kind, [p.label for p in view.points], [p.de_kj_mol for p in view.points])}")
+
+
 def test_a_command_line_says_what_a_run_is():
     print("\nan xtb or CREST run's command line says what the run is")
     import tempfile
@@ -4938,6 +5062,7 @@ if __name__ == "__main__":
     test_an_xtb_log_is_read()
     test_a_crest_log_is_read()
     test_a_crest_toml_is_read()
+    test_a_toml_crest_run_is_read()
     test_a_command_line_says_what_a_run_is()
     test_an_xtb_and_a_crest_report()
     test_atom_ranges_read_and_write()

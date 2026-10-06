@@ -44,6 +44,23 @@ _STAGES = (
 )
 _LOWEST_ENERGY_RE = re.compile(r"^\s*(?:CREGEN>\s*)?E lowest\s*:\s*(-?\d+\.\d+)\s*$")
 _CONFORMERS_RE = re.compile(r"number of unique conformers for further calc\s+(\d+)")
+# The echoed input block (D11): CREST copies the TOML it was given into its
+# log, between two rules of `*`, each file line prefixed by `* `.
+_ECHO_HEADER_RE = re.compile(r"^\* INPUT FILE \S+ content \(without comments\):\s*$")
+_ECHO_RULE_RE = re.compile(r"^\*{10,}\s*$")
+# An `ancopt` run's own lines: the boxed cycle banner and its energy, the
+# convergence line and the geometry CREST wrote (D8).
+_MAX_CYCLES_RE = re.compile(r"^\s*│\s*max\. optcycles\s+(\d+)\s*│\s*$")
+_CYCLE_BOX_RE = re.compile(r"^\s*│\s+CYCLE\s+(\d+)\s+│\s*$")
+_CYCLE_ENERGY_RE = re.compile(r"^\s*\*\s+total energy\s*:\s*(-?\d+\.\d+)\s+Eh\b")
+_OPT_CONVERGED_RE = re.compile(r"GEOMETRY OPTIMIZATION CONVERGED AFTER\s+\d+\s+ITERATIONS")
+_OPT_MAXITER_RE = re.compile(r"FAILED TO CONVERGE GEOMETRY OPTIMIZATION")
+_OPT_GEOMETRY_RE = re.compile(r"^> Optimized geometry written to (\S+)\s*$")
+# An entropy run's result: the temperature its S(total) was measured at, and
+# S(total) itself in cal/(mol K) (D9).
+_ENTROPY_TEMPERATURE_RE = re.compile(
+    r"^\s*\|\s*FINAL MOLECULAR ENTROPY AT T=\s*(\d+(?:\.\d+)?)\s*K\s*\|\s*$")
+_ENTROPY_TOTAL_RE = re.compile(r"^\s*=\s*S\(total\)\s*=\s*(-?\d+\.\d+)")
 _RUNTIME_RE = re.compile(
     r"CREST runtime \(total\)\s+(\d+)\s+d,\s+(\d+)\s+h,"
     r"\s+(\d+)\s+min,\s+(\d+(?:\.\d+)?)\s+sec"
@@ -80,7 +97,17 @@ class CrestState(JobState):
     mtd_done: int = 0
     conformer_count: int | None = None
     interrupted: bool = False
+    # The TOML CREST copied into its log (D11): a run says what it is even
+    # when its job file is gone.
+    toml_text: str | None = None
+    # An entropy run's S(total) in cal/(mol K) and the temperature it was
+    # measured at (D9).
+    entropy_total: float | None = None
+    entropy_temperature: float | None = None
     _expect_command: bool = False
+    # 0 outside the echoed TOML, 1 after its header rule (the next rule opens
+    # the block) and 2 inside it.
+    _echo: int = 0
 
     def feed_text(self, text: str) -> None:
         """Every complete line of `text`, in order.
@@ -95,6 +122,26 @@ class CrestState(JobState):
         return False
 
     def _process(self, line: str) -> None:
+        # The echoed TOML CREST copied into its log (D11): two rules of `*`
+        # bracket the file's lines, each prefixed by `* `. Nothing inside the
+        # block is read as any other line of the log.
+        if self._echo == 1:
+            if _ECHO_RULE_RE.match(line):
+                self._echo = 2
+            return
+        if self._echo == 2:
+            if _ECHO_RULE_RE.match(line):
+                self._echo = 0
+            elif line.startswith("* "):
+                self.toml_text += line[2:] + "\n"
+            elif line == "*":
+                self.toml_text += "\n"
+            return
+        if _ECHO_HEADER_RE.match(line):
+            self._echo = 1
+            self.toml_text = ""
+            return
+
         # The line after "Command line input:" is the command that was run.
         # Blank lines in between are stepped over; the first non-blank line
         # either matches or is not the command, and clears the flag either way.
@@ -112,6 +159,41 @@ class CrestState(JobState):
         m = _CHARGE_RE.match(line)
         if m:
             self.log_charge = int(m.group(1))
+
+        m = _MAX_CYCLES_RE.match(line)
+        if m:
+            self.max_cycles = int(m.group(1))
+
+        m = _CYCLE_BOX_RE.match(line)
+        if m:
+            self.cycle = int(m.group(1))
+
+        m = _CYCLE_ENERGY_RE.match(line)
+        if m and self.cycle > 0:
+            # CYCLE 0 is the starting point and repeats cycle 1's energy, so
+            # only a numbered cycle's energy is a point (D8, § Facts).
+            energy = float(m.group(1))
+            self.current_point().energy = energy
+            self.final_energy = energy
+            self.final_energy_label = None
+
+        if _OPT_CONVERGED_RE.search(line):
+            self.opt_converged = True
+
+        if _OPT_MAXITER_RE.search(line):
+            self.opt_maxiter_reached = True
+
+        m = _OPT_GEOMETRY_RE.match(line)
+        if m:
+            self.result_geometry_file = m.group(1)
+
+        m = _ENTROPY_TEMPERATURE_RE.match(line)
+        if m:
+            self.entropy_temperature = float(m.group(1))
+
+        m = _ENTROPY_TOTAL_RE.match(line)
+        if m:
+            self.entropy_total = float(m.group(1))
 
         m = _MTD_TOTAL_RE.search(line)
         if m:
@@ -149,7 +231,10 @@ class CrestState(JobState):
 
         if _SUCCESS_RE.match(line):
             self.normal_completion = True
-            self.result_geometry_file = "crest_best.xyz"
+            # An `ancopt` run announced its own geometry above; only a run
+            # that named none falls back to the fixed-name ensemble (D6, D8).
+            if self.result_geometry_file is None:
+                self.result_geometry_file = "crest_best.xyz"
 
         # The interrupt is tested before the failure on the same line: a
         # SIGSEGV prints its crash line first and the SIGTERM it caused
@@ -300,11 +385,14 @@ def crest_input(state: CrestState) -> JobInput | None:
     if not tokens:
         return None
 
-    # A TOML-driven run says what it is in its input file (D6, D11); a token
-    # that names a TOML but has no readable document is no identity at all,
-    # which is better than a wrong one.
+    # A TOML-driven run says what it is in its input file (D6, D11); the copy
+    # CREST echoed into the log comes first, because it is there even when the
+    # file on disk is not. A TOML that parses to no document is no identity at
+    # all, which is better than a wrong one.
     if len(tokens) > 1 and tokens[1].endswith(".toml"):
-        doc = cresttoml.read(state.path / Path(tokens[1]).name)
+        doc = cresttoml.parse(state.toml_text) if state.toml_text is not None else None
+        if doc is None:
+            doc = cresttoml.read(state.path / Path(tokens[1]).name)
         if doc is None:
             return None
         return cresttoml.toml_input(doc, state.log_charge)
