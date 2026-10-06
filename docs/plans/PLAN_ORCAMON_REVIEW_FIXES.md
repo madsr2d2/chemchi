@@ -1,4 +1,4 @@
-# orcamon — fixes from the review run's review (RF1–RF6)
+# orcamon — fixes from the review run's review, and file rows in the job list (RF1–RF9)
 
 **Written:** 2026-10-06. **Verified against:** `master` at `245c9ed`. Both suites were run there: 509 and 830 passes, 0 failures. These were read at that commit: `core/cresttoml.py` (`toml_input`, `write_crest_job`), `core/crestlog.py` (`CrestState._process`, `crest_input`), `core/paths.py` (`path_summary`), `core/job.py` (`refresh`, `_newest_program_age`), `core/status.py` (`no_log_status`), `cli/commands.py` (`cmd_run`'s early-exit branch, `_energies_path`'s footer, `cmd_input`), `tests/test_orcamon.py` (`_FAKE_CREST`, `_fake_program`), and `src/orcamon/skill/SKILL.md` and `editing.md`. The faults were reproduced by reading real CREST 3.0.2 runs (methanol and water, scratch directory, 2026-10-06) with orcamon at `245c9ed`.
 **Branch:** `master` (the agents commit straight to `master`, per `CLAUDE.md`).
@@ -12,7 +12,7 @@ Reading real CREST runs after the RV plan showed six faults:
 - `--solvent` is written into the TOML unquoted;
 - three skill sentences point at sections that moved to another file, and SKILL.md's contents list is out of order.
 
-This plan fixes them.
+This plan fixes them, and then makes the TUI's job list name the file each job is read from (`job.out`, `job.inp`, `job.toml`, …) instead of only its directory, which the person asked for after the review.
 
 **The goal a deviation must still meet:** orcamon says the charge the person asked for, a run that ended well is never reported as a failure, and a job file nobody ran never reads `stopped`. No existing JSON key set changes, and no test or agent starts the real CREST, xtb or ORCA.
 
@@ -49,7 +49,7 @@ A different name or path for the same thing is not a stop: adapt, and report it 
 
 ## Scope
 
-**In scope:** RF1–RF6 below.
+**In scope:** RF1–RF9 below.
 **Out of scope:** see § Out of scope.
 
 ## Decisions
@@ -63,6 +63,10 @@ A different name or path for the same thing is not a stop: adapt, and report it 
 | D5 | A finished protonation, deprotonation or tautomer screen reports the structure count and file of the last `structure ΔE(kcal/mol) Etot(Eh)` table CREST printed before renaming the result to `protonated.xyz`, `deprotonated.xyz` or `tautomers.xyz`; its energy is that table's first `Etot` (the lowest), labelled `lowest structure`. | planner, 2026-10-06 |
 | D6 | `--solvent` is written as a TOML basic string with `json.dumps` (TOML accepts JSON's string escapes), so any name is a valid file. | planner, 2026-10-06 |
 | D7 | The skill's three stale references are reworded word for word as RF6 gives; the person reinstalls the skill afterwards (`orcamon skill install`). | planner, 2026-10-06 |
+| D8 | The job list names the file each job is read from: every job is a leaf row whose text is that file's name, under a folder row for its directory (`▾ acd_crest/` then `job.out`). The person chose this layout over a suffix or a column. | user, 2026-10-06 |
+| D9 | The file named is the one being read: the log once there is one (`job.out`, `crest.out`, `slurm-7.out`), else the input or job file (`job.inp`, `job.toml`, `job.crest`, `job.xtb`), else the file a log-less run's geometry is drawn from (`crest_best.xyz`), else `-`. It changes from `job.inp` to `job.out` when the run starts. | user, 2026-10-06 |
+| D10 | A job's own folder (the folder row directly above its file row) starts open and opens when the job is first discovered; every other fold rule (D2: folders above a job that needs a look start open, the rest closed; `E`/`W`; the person's folds) is unchanged. While a folder that directly holds a file row is open, its status cell is empty (the file row says the status); closed, it counts as every folder does. | planner, 2026-10-06 |
+| D11 | Row keys do not change: a job row's key is still its label, a folder row's still `dir:<path>`. Folder paths are now prefixes of a job's tree path `<directory label>/<file>` (D7's merging still applies, and a file row never merges). | planner, 2026-10-06 |
 
 ## Facts (verified 2026-10-06)
 
@@ -93,6 +97,13 @@ A different name or path for the same thing is not a stop: adapt, and report it 
   - `SKILL.md` line 183: `  and says so when it could not decide. See \`--liveness\` in the reference.`
   - `editing.md` lines 53-54: `overwritten). It needs an explicit \`--yes\`, and the ask rule above applies:` / `ask the person before replacing the seed.`
   - `test_the_skill_follows_the_authoring_guide` checks, among others, that no file other than SKILL.md contains a markdown link to a `.md` file.
+
+- **The job list today** (`src/orcamon/tui/jobtree.py`, pure, no Textual): `Row(key, text, depth, job, folder, is_open)` (frozen dataclass); `_tree(labels)` builds a trie of the labels' `/`-parts, then `_merge` joins a chain of pure folders with a single pure-folder child into one node (`b/c`); `folders(labels)`, `build_rows(labels, open_folders, width=40)`, `ancestors(label, labels)`, `_cut(text, width)` (cut to `width - 1` and `…`). A job whose label is a prefix of another job's label is "a job that folds" (marker, no slash). Row text: a job leaf `"  " * depth + "  " + name`; a folder `"  " * depth + marker + name + "/"` (marker `▾ ` open, `▸ ` closed); a folding job the same without the slash.
+- **Labels** (`core/discovery.py`): a job's label is its directory relative to the root (`"."` for the root itself); when the directory holds more than one job it is `<dir>/<stem>` (or `<stem>` at the root) — `label_for`, `_join`. A directory outside the root keeps its path as label.
+- **The app's uses of `jobtree`** (`tui/app.py`): `on_mount` (initial folds: `jobtree.ancestors(self.jobs[0].label, labels)`), `_select_label` (`ancestors`), `_restore_cursor` (`ancestors(path, labels)` where `path` is a job label or a folder path with `dir:` stripped), `_rebuild_rows` (`build_rows([job.label …], self.open_folders, self._job_col_width())`), `open_all_folders` (`folders(labels)`), `_decide_folds` (`ancestors` of every job that needs a look and of the selected job), `_jobs_under(folder)` (`job.label.startswith(folder + "/")`), `_row_cells` (a folder row's cell is `_folder_status(self._jobs_under(row.folder), palette)`), `_apply_discovery` (appends new jobs, then `_rebuild_rows()`), `_apply_scan` (writes each shown job's status cell; never rebuilds rows).
+- **Job files and logs** (`core/job.py`, `core/parser.py`): `JobState.log_path()` is `<stem>.out` for ORCA and `path / log_name` (or None) for another program; `JobState.has_out` is True once the log was read; `Job.inp_path` is `<stem>.inp`; `commandjob.job_file(dir, stem, program)` names `<stem>.toml`/`.crest`/`.xtb`; `Job.file_geometry.source` is a bare file name (`crest_best.xyz`) for a log-less run's drawn file.
+- **Tests that assert the job table's keys, texts or positions** (they change in RF8): `test_the_job_tree_rows` (`test_monitor.py:2241`), `test_the_job_tree_folds` (`test_orcamon.py:1930`; its tree is jobs `top`, `b/c/deep`, `a/ok` made by `_water_job` — `job.inp` + `job.out` — and a failed `a/bad` with `job.inp` + `job.out`; discovery order `a/bad`, `a/ok`, `b/c/deep`, `top`; its first check today expects keys `["dir:a", "a/bad", "a/ok", "dir:b/c", "top"]`), `test_a_fold_keeps_the_last_job_selected` (`test_orcamon.py:3107`; jobs `aa` and `b/x`; it needs a job row at row 0). `test_the_job_list_is_name_and_status` reads cells by key (`top`, `a/bad`, `dir:a`) and is expected to pass unchanged.
+- **README** lines 179-181 (folder rows' counts) and 264-266 (`The job list is a tree: folders holding a job that needs a look start open …`); **SKILL.md** line 130 (`job list is a tree whose closed folders still count what needs a look,`).
 
 ## Conventions
 
@@ -233,6 +244,96 @@ A different name or path for the same thing is not a stop: adapt, and report it 
 
 ---
 
+# Phase 3 — The job list names its files
+
+### RF7 — Every job knows the file it is read from
+
+**Why:** the job list is to name the file each job is read from (D8, D9); the job must be able to say which file that is.
+**Depends on:** RF3.
+**Files:** `src/orcamon/core/job.py`, `tests/test_monitor.py`.
+
+**Do:**
+1. Add a property `Job.shown_file -> str` with the docstring "The file the job list names for this job (D9): its log once there is one, else its input or job file, else the file a log-less run is drawn from, else `-`." Rules, in order:
+   - ORCA: `self.state.log_path().name` when `self.state.has_out`, else `self.inp_path.name`;
+   - another program: `self.state.log_name` when it is set; else `job_file(self.state.path, self.state.stem, self.state.program).name` when that path is a file; else `self.file_geometry.source` when `self.file_geometry` is not None and its source contains no space; else `"-"`.
+2. Add `test_a_job_names_the_file_it_is_read_from` to `test_monitor.py` and its run list. Build and refresh Jobs (`Job.from_ref(JobRef(path, stem, label), root)`, `refresh(Liveness(None, "mtime"))`, using `discover` where a ref with a log is needed) and check `shown_file`:
+   1. an ORCA directory with only `job.inp` (`DIMER_QMXTB_INP`) → `"job.inp"`;
+   2. the same with a `job.out` holding a few lines of any ORCA output fixture → `"job.out"`;
+   3. a directory with `job.xyz` (`WATER_XYZ`) and a CREST `job.toml` (the RV8 TOML) and no log → `"job.toml"`;
+   4. a directory with `slurm-7.out` holding `XTB_OPT_LOG` (an xtb run found by its log, through `discover`) → `"slurm-7.out"`;
+   5. a directory with only a one-frame `crest_best.xyz` (a log-less CREST run, through `discover`) → `"crest_best.xyz"`.
+
+**If unsure:** if case 4 or 5 needs other files for `discover` to find the run, copy what `test_xtb_and_crest_runs_are_jobs` writes for the same case and report it.
+
+**Named test changes:** none.
+
+**Acceptance:**
+- `test_a_job_names_the_file_it_is_read_from`: 5 checks pass.
+- Both suites: `0 failure(s)`, test_monitor 520, test_orcamon 838.
+
+### RF8 — The job list is a tree of folders and files
+
+**Why:** the list names a job by its directory only; the person cannot see whether a row is an input, a log, a CREST job file or a run found by its `.xyz` (D8-D11).
+**Depends on:** RF7.
+**Files:** `src/orcamon/tui/jobtree.py`, `src/orcamon/tui/app.py`, `tests/test_monitor.py`, `tests/test_orcamon.py`.
+
+**Do:**
+1. In `tui/jobtree.py`, change every public function to take `entries: list[tuple[str, str]]` — `(label, tree_path)` — instead of `labels`. The trie is built from the tree paths; the node a tree path ends at is a leaf carrying `job = label` (a leaf never has children and never merges; `_merge` is otherwise unchanged). Give `Row` a new last field `holds_file: bool = False`.
+   - `build_rows(entries, open_folders, width=40)`: a leaf row is `Row(label, _cut("  " * depth + "  " + leaf_name, width), depth, label, None, False)`; a folder row is `Row("dir:" + path, _cut("  " * depth + marker + name + "/", width), depth, None, path, is_open, holds_file)` with `holds_file` True when at least one direct child is a leaf. Remove the "job that folds" branch: a job is always a leaf.
+   - `folders(entries)`: every folder path after merging, in tree order.
+   - `ancestors(label, entries)`: the folder paths, outermost first, that are prefixes (`path + "/"`) of that label's tree path.
+   - `folder_ancestors(path, entries)`: the folder paths strictly above the folder `path`, outermost first.
+   - `own_folder(label, entries) -> str | None`: the last of `ancestors(label, entries)`, or None at the top level.
+   Update the module docstring and `build_rows`' docstring to say that a job is the file it is read from, under its directory's folder.
+2. In `tui/app.py`, add `MonitorApp._tree_entries(self) -> list[tuple[str, str]]`: for each job, `dir_label` is `job.label` when no other job in `self.jobs` has the same `state.path`, else `job.label.rsplit("/", 1)[0]` when the label holds a `/`, else `"."`; the tree path is `job.shown_file` when `dir_label == "."`, else `f"{dir_label}/{job.shown_file}"`. When two entries would have the same tree path, the second gets `f"{tree_path} [{job.state.stem}]"`. Store the result as `self._tree_paths = {label: tree_path}` and the shown files as `self._tree_files = {label: job.shown_file}` each time it is built.
+3. Replace every `jobtree` call listed in § Facts ("The app's uses of jobtree") with the entry form, built once per call site with `self._tree_entries()`; `_restore_cursor` uses `folder_ancestors` for a `dir:` key and `ancestors` for a job key. `_jobs_under(folder)` counts a job when `self._tree_paths.get(job.label, "").startswith(folder + "/")`.
+4. Folds (D10): `on_mount`'s initial set also holds `own_folder` of the first job; `_decide_folds` also opens `own_folder` of every job; `_apply_discovery` opens `own_folder` of each new job before it rebuilds. `_row_cells` returns `(Text(""),)` for a folder row that `is_open` and `holds_file`; otherwise unchanged.
+5. In `_apply_scan`, after the loop: when any job's `shown_file` differs from `self._tree_files.get(job.label)` (a job started and gained its log), call `self._rebuild_rows()` once.
+6. Rewrite `test_the_job_tree_rows` (`test_monitor.py`) for entries, keeping its intents, with exactly these checks (`E = [("a/bad", "a/bad/job.out"), ("a/ok", "a/ok/job.out"), ("b/c/deep", "b/c/deep/job.inp"), ("top", "top/job.out")]`, `rows(...)` as today returning `(key, text)`):
+   1. `rows(E, {"a"}) == [("dir:a", "▾ a/"), ("dir:a/bad", "  ▸ bad/"), ("dir:a/ok", "  ▸ ok/"), ("dir:b/c/deep", "▸ b/c/deep/"), ("dir:top", "▸ top/")]`;
+   2. `rows(E, {"a", "a/bad", "b/c/deep"}) == [("dir:a", "▾ a/"), ("dir:a/bad", "  ▾ bad/"), ("a/bad", "      job.out"), ("dir:a/ok", "  ▸ ok/"), ("dir:b/c/deep", "▾ b/c/deep/"), ("b/c/deep", "    job.inp"), ("dir:top", "▸ top/")]`;
+   3. `rows(E, set()) == [("dir:a", "▸ a/"), ("dir:b/c/deep", "▸ b/c/deep/"), ("dir:top", "▸ top/")]`;
+   4. a job in the root itself: `rows([(".", "job.out"), ("w", "w/job.inp")], {"w"}) == [(".", "  job.out"), ("dir:w", "▾ w/"), ("w", "    job.inp")]`;
+   5. a job directory that holds another job's directory: `rows([("x", "x/job.out"), ("x/y", "x/y/job.out")], {"x", "x/y"}) == [("dir:x", "▾ x/"), ("x", "    job.out"), ("dir:x/y", "  ▾ y/"), ("x/y", "      job.out")]`;
+   6. two jobs in one directory: `rows([("d/job", "d/job.out"), ("d/echo", "d/echo.toml")], {"d"}) == [("dir:d", "▾ d/"), ("d/job", "    job.out"), ("d/echo", "    echo.toml")]`;
+   7. `jobtree.ancestors("a/bad", E) == ["a", "a/bad"]`, `jobtree.ancestors("b/c/deep", E) == ["b/c/deep"]`, `jobtree.folders(E) == ["a", "a/bad", "a/ok", "b/c/deep", "top"]`, `jobtree.own_folder("top", E) == "top"`, `jobtree.folder_ancestors("a/bad", E) == ["a"]`, and the `holds_file` of the `dir:a/bad` row in check 2 is True and of `dir:a` False;
+   8. `jobtree.build_rows([("a/" + "n" * 50, "a/" + "n" * 50 + "/job.out")], {"a"}, width=20)[1].text == "  ▸ " + "n" * 15 + "…"`.
+7. Update the TUI tests that assert the old keys (§ Facts) to the new layout, keeping each check's intent and its name:
+   - `test_the_job_tree_folds`: after the first full scan the keys are `["dir:a", "dir:a/bad", "a/bad", "dir:a/ok", "a/ok", "dir:b/c/deep", "b/c/deep", "dir:top", "top"]`, `dir:a`'s status is `1 fail`, `dir:a/bad`'s and `dir:b/c/deep`'s are empty (open folders holding a file), and `str(table.get_cell("a/bad", "job"))` is `"      job.out"`; after `W` the keys are `["dir:a", "dir:b/c/deep", "dir:top"]`; after `E` they are the first list again. Rework the `l`/`h`/`enter` steps to act on `dir:b/c/deep` and `b/c/deep` with the same meanings (open a closed folder, step into its first row, step out, close it, fold with enter). In the discovery step, a new `b/c/later` splits the merged folder: after `E`, `"dir:b/c"`, `"dir:b/c/deep"`, `"b/c/deep"`, `"dir:b/c/later"`, `"b/c/later"` appear in that order.
+   - `test_a_fold_keeps_the_last_job_selected`: add a job in the root directory itself (`job.inp` + `job.out` written directly into `root`, label `.`) so that row 0 is a job's file row; select `b/x`, press `k` (onto `dir:b/x`), press `enter`; then the keys are `[".", "dir:aa", "dir:b", "dir:b/x"]` or, if `.` sorts after `aa` in discovery, the same set in discovery order — report the order — with the cursor on `dir:b/x` and `selected_label == "b/x"`.
+   - Any other test that fails ONLY because it names an old job-table key, row text or row index: update that expected value to the new layout, keep the check, and list the test in the progress file.
+8. Add `test_the_job_list_names_files` to `test_orcamon.py` and its run list: a root with an ORCA job `orca1` (`job.inp` only) and a CREST job `crest1` (`job.xyz` + the RV8 `job.toml`), the app started as the other TUI tests do; after the first full scan, `str(table.get_cell("orca1", "job")).strip() == "job.inp"` and `str(table.get_cell("crest1", "job")).strip() == "job.toml"`; then write a `job.out` into `orca1` holding `_opt(2, [-80.00, -80.10]) + _CONVERGED + "\n" + _DONE + "\n"`, press `r`, wait up to 5 s, and check the cell reads `job.out`.
+
+**If unsure:** if the `[stem]` suffix of step 2 or the `holds_file` empty-cell rule makes an unnamed test fail, stop and report it rather than change the rule.
+
+**Named test changes:** `test_the_job_tree_rows` (rewritten, 8 checks as today), `test_the_job_tree_folds`, `test_a_fold_keeps_the_last_job_selected`, and any test step 7's last bullet lets through (each listed in the progress file).
+
+**Acceptance:**
+- `grep -n "def build_rows(labels\|def ancestors(label: str, labels" src/orcamon/tui/jobtree.py` prints nothing.
+- `test_the_job_tree_rows`: 8 checks pass; `test_the_job_list_names_files`: 3 checks pass; `test_the_job_list_is_name_and_status` passes unchanged.
+- A headless render (`MonitorApp.run_test(size=(160, 48))`) of a tree with one ORCA input-only job and one CREST `job.toml` job shows each job's folder row followed by its file row; paste the job pane's lines into the progress file.
+- Both suites: `0 failure(s)`; report both counts.
+
+### RF9 — The README and the skill say the list names files
+
+**Why:** the README and the skill describe the job list as folders and job names (D8-D10).
+**Depends on:** RF8.
+**Files:** `README.md`, `src/orcamon/skill/SKILL.md`.
+
+**Do:**
+1. README lines 264-266: replace `The job list is a tree: folders holding a job that needs a look start open\n  and the rest closed,` with `The job list is a tree of folders and files: each job is the file it is\n  read from — its log once it has one (\`job.out\`), else its input or job file\n  (\`job.inp\`, \`job.toml\`) — under its directory's folder. A job's own folder\n  starts open, folders holding a job that needs a look start open and the rest\n  closed,` (the rest of the sentence unchanged).
+2. README line 181: replace `empty when no job under it needs a look.` with `empty when no job under it needs a look, and empty while a job's own folder\n  is open, since the file row below it carries the status.`
+3. SKILL.md line 130: replace `job list is a tree whose closed folders still count what needs a look,` with `job list is a tree whose rows name the file each job is read from (\`job.out\`,\n\`job.inp\`, \`job.toml\`) and whose closed folders still count what needs a look,` keeping the line breaks of the rest of the paragraph valid.
+
+**Named test changes:** none.
+
+**Acceptance:**
+- `grep -n "tree of folders and files" README.md` and `grep -n "name the file each job is read from" src/orcamon/skill/SKILL.md` each print one line.
+- `test_the_skill_follows_the_authoring_guide` passes (SKILL.md stays within 300 lines).
+- Both suites: `0 failure(s)`, counts as after RF8.
+
+---
+
 ## Out of scope
 
 1. Tests the RV run left out (`--charge`/`--mult` overrides, the `--threads`/`--md-length` refusals, the CREST frame attach, the "and N more" boundary warning, identity from the log's echo, a `threads` summary row).
@@ -243,7 +344,7 @@ A different name or path for the same thing is not a stop: adapt, and report it 
 ## Progress template
 
 ```markdown
-# orcamon — fixes from the review run's review — Progress
+# orcamon — fixes from the review run's review, and file rows in the job list — Progress
 
 Plan: `docs/plans/PLAN_ORCAMON_REVIEW_FIXES.md`. Branch `master` from `master` (`<sha of the plan commit>`).
 
@@ -255,6 +356,9 @@ Plan: `docs/plans/PLAN_ORCAMON_REVIEW_FIXES.md`. Branch `master` from `master` (
 | RF4 Screens say what they found | TODO | | | |
 | RF5 Solvent as TOML string | TODO | | | |
 | RF6 Skill references | TODO | | | |
+| RF7 Job knows its shown file | TODO | | | |
+| RF8 Job list of folders and files | TODO | | | |
+| RF9 README and skill name files | TODO | | | |
 
 Statuses: TODO | DONE | BLOCKED
 
