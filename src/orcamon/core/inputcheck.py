@@ -151,16 +151,29 @@ def check_input(job) -> InputCheck:
 
     qm = qm_atoms(text) if inp.multilayer and atoms else None
     if qm:
+        boundary_h: list[tuple[int, int, float]] = []
         for a, b in bonded_pairs(atoms):
             if (a in qm) == (b in qm):
                 continue
             q, e = (a, b) if a in qm else (b, a)
             if atoms[q][0] == "H" or atoms[e][0] == "H":
                 d = math.dist(atoms[q][1:], atoms[e][1:])
-                warnings.append(Finding(
-                    "qm_boundary_h", f"QM atom {q} {atoms[q][0]} is {d:.2f} Å from "
-                                     f"environment atom {e} {atoms[e][0]}: "
-                                     "a bond to hydrogen crosses the QM boundary"))
+                boundary_h.append((q, e, d))
+        # D4: one bond keeps the exact finding; several become one warning,
+        # so a QM region around the heavy atoms is not 19 near-identical lines.
+        if len(boundary_h) == 1:
+            q, e, d = boundary_h[0]
+            warnings.append(Finding(
+                "qm_boundary_h", f"QM atom {q} {atoms[q][0]} is {d:.2f} Å from "
+                                 f"environment atom {e} {atoms[e][0]}: "
+                                 "a bond to hydrogen crosses the QM boundary"))
+        elif boundary_h:
+            listed = ", ".join(f"{q} {atoms[q][0]}-{e} {atoms[e][0]} ({d:.2f} Å)"
+                               for q, e, d in boundary_h[:6])
+            more = f" and {len(boundary_h) - 6} more" if len(boundary_h) > 6 else ""
+            warnings.append(Finding(
+                "qm_boundary_h", f"{len(boundary_h)} bonds to hydrogen cross the "
+                                 f"QM boundary: {listed}{more}"))
         # D7: a cut bond that is not a plain C-C one gets a link atom where
         # it fits least. An out-of-range QM index is already an `index_range`
         # error; `cuts` cannot walk past the geometry's end.

@@ -6620,6 +6620,31 @@ def test_check_reads_the_qm_boundary():
               f"{parity}")
 
 
+def test_boundary_hydrogens_are_one_warning():
+    print("\ncheck: every bond to hydrogen the QM boundary cuts is one warning (D4)")
+    import tempfile
+    from pathlib import Path
+
+    from test_monitor import DIMER_QMXTB_INP
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        d = root / "dimer"
+        d.mkdir()
+        (d / "job.inp").write_text(DIMER_QMXTB_INP.replace("QMAtoms {0:2}", "QMAtoms {0}"))
+        code, doc, err = _json(["--root", str(root), "--liveness", "mtime", "--no-cache",
+                                "check", "dimer"])
+        boundary = [] if doc is None else [w for w in doc["warnings"]
+                                           if w["code"] == "qm_boundary_h"]
+        check("the two O-H bonds crossing the boundary make one finding, not two",
+              code == 0 and len(boundary) == 1, f"{code} {doc} {err}")
+        check("and it lists both pairs with their distances",
+              len(boundary) == 1 and boundary[0]["message"] ==
+              "2 bonds to hydrogen cross the QM boundary: "
+              "0 O-1 H (0.96 Å), 0 O-2 H (0.96 Å)",
+              f"{boundary}")
+
+
 def test_connectivity_names_bonds_made_and_broken():
     print("\nconnectivity: the bonds a run formed and broke, from what it started with")
     import tempfile
@@ -10274,6 +10299,7 @@ if __name__ == "__main__":
     test_check_finds_what_would_fail()
     test_check_names_a_missing_hessian_and_the_freq_cost()
     test_check_reads_the_qm_boundary()
+    test_boundary_hydrogens_are_one_warning()
     test_connectivity_names_bonds_made_and_broken()
     test_select_builds_a_group_step_by_step()
     test_bond_orders_reach_connectivity_and_select()
