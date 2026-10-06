@@ -19,7 +19,7 @@ Plan: `docs/plans/PLAN_ORCAMON_REVIEW.md`. Branch `master` from `master` (`52d5b
 | RV13 README for CREST and the header | DONE | 8bf9f22 | 1 | test_monitor 509, test_orcamon 819; reviewer PASS. Deviations accepted: reworded a second stale sentence in `## xtb and CREST`; run/input help blocks were already current |
 | RV14 Skill directory, print, install, check | DONE | e0a196b | 1 | test_monitor 509, test_orcamon 822 (+3); reviewer PASS, no findings |
 | RV15 Split the skill | DONE | 67830e8, c02dd48 | 2 | test_monitor 509, test_orcamon 830; reviewer PASS. `wc -l`: building 19, crest 66, editing 119, monitoring 63, new-jobs 78, SKILL.md 201 (546 total). Round 1 REVISE: editing-checklist was misplaced; moved. Deviation accepted: unnamed test heading string updated to `## Deriving a job` |
-| RV16 Skill evaluations | TODO | | | |
+| RV16 Skill evaluations | DONE | 4b69789 | 1 | test_monitor 509, test_orcamon 830; reviewer PASS, no findings |
 | RV17 The person tries it | TODO | | | |
 
 Statuses: TODO | DONE | BLOCKED
@@ -44,6 +44,7 @@ Statuses: TODO | DONE | BLOCKED
 | RV13 | 509 pass, 0 failure(s) | 819 pass, 0 failure(s) |
 | RV14 | 509 pass, 0 failure(s) | 822 pass, 0 failure(s) |
 | RV15 | 509 pass, 0 failure(s) | 830 pass, 0 failure(s) |
+| RV16 | 509 pass, 0 failure(s) | 830 pass, 0 failure(s) |
 
 ## Gates
 
@@ -75,6 +76,7 @@ Statuses: TODO | DONE | BLOCKED
 - 2026-10-06T13:02Z RV13 DONE at 8bf9f22, 1 round, reviewer PASS. test_monitor 509, test_orcamon 819. Phase 2 complete.
 - 2026-10-06T13:15Z RV14 DONE at e0a196b, 1 round, reviewer PASS. test_monitor 509, test_orcamon 822.
 - 2026-10-06T13:35Z RV15 DONE at 67830e8, c02dd48, 2 rounds (round 1 REVISE: editing checklist misplaced; moved), reviewer PASS. test_monitor 509, test_orcamon 830.
+- 2026-10-06T13:44Z RV16 DONE at 4b69789, 1 round, reviewer PASS. test_monitor 509, test_orcamon 830.
 
 ## Backlog
 
@@ -97,3 +99,4 @@ Statuses: TODO | DONE | BLOCKED
 - RV14: a directory at a skill file's path hits `--check`'s generic `OSError` branch ("cannot read", exit 1); reasonable but undocumented.
 - RV15: the plan's RV15 "Named test changes: none" should have listed `test_the_docs_name_the_job_workflow`.
 - RV15: three moved paragraphs name a section now in another file (see Deviations); the planner should reword them.
+- RV16: the implementer's commit trailer reads `Co-Authored-By: DeepSeek V4.1 Flash`; the reviewer noted this as a plan-loop matter, not a rubric failure.
