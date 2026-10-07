@@ -10196,6 +10196,53 @@ def test_check_reads_a_crest_toml():
               == ["orca_input", "orca_memory", "threads"],
               f"{code} {doc} {err}")
 
+        ok = toml.replace('method = "gfnff"',
+                          'method = "orca"\norca_cmd = "/x/orca"\n'
+                          'orca_template = "job.orcatemplate"')
+        traps = [
+            "! r2scan-3c Opt\n",
+            "! r2scan-3c Freq\n",
+            "! r2scan-3c SMD(water)\n",
+            "! r2scan-3c\n%coords\nend\n",
+            "! r2scan-3c\n$new_job\n! r2scan-3c\n",
+            "%maxcore 3000\n",
+        ]
+        trapped = []
+        for i, template in enumerate(traps):
+            code_i, doc_i, err_i = run(f"trap{i}", ok, {"job.orcatemplate": template})
+            trapped.append(code_i == 1 and doc_i is not None
+                           and any(f["code"] == "crest_orca_template"
+                                   for f in doc_i["errors"]))
+        code, doc, err = run(
+            "trap_ok", ok,
+            {"job.orcatemplate": "# a comment\n! r2scan-3c def2/J\n%maxcore 3000\n"
+                                 "%pal nprocs 4 end\n* xyz 0 1\nO 0 0 0\n*\n"})
+        check("each template CREST would refuse is an error, a plain one passes",
+              all(trapped) and code == 0 and doc is not None and doc["errors"] == [],
+              f"{trapped} {code} {doc} {err}")
+
+        code, doc, err = run("cost_opt", ok, {"job.orcatemplate": "! r2scan-3c\n"})
+        costs = [f["message"] for f in doc["warnings"]
+                 if f["code"] == "crest_orca_cost"] if doc else []
+        check("an ORCA level on a runtype plain ORCA runs warns a plain job is faster",
+              code == 0 and costs == [
+                  "an ORCA level on runtype ancopt: a plain ORCA job does this faster, "
+                  "because CREST starts ORCA again for every energy and gradient"],
+              f"{code} {doc} {err}")
+
+        code, doc, err = run("cost_search",
+                             ok.replace('runtype = "ancopt"', 'runtype = "imtd-gc"'),
+                             {"job.orcatemplate": "! r2scan-3c\n"})
+        costs = [f["message"] for f in doc["warnings"]
+                 if f["code"] == "crest_orca_cost"] if doc else []
+        code_gfn, doc_gfn, err_gfn = run("cost_gfn", toml)
+        gfn_costs = [f["code"] for f in doc_gfn["warnings"]
+                     if f["code"] == "crest_orca_cost"] if doc_gfn else []
+        check("an ORCA level on a search warns of thousands of calls, a GFN level does not",
+              code == 0 and len(costs) == 1
+              and costs[0].endswith("often thousands of times") and not gfn_costs,
+              f"{code} {doc} {err} {code_gfn} {doc_gfn} {err_gfn}")
+
         code, doc, err = run("parity", toml.replace("uhf = 0", "uhf = 1"))
         check("a multiplicity the electron count cannot have is an error",
               code == 1 and doc is not None

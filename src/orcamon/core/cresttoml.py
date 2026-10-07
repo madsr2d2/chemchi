@@ -101,6 +101,8 @@ ORCA_TEMPLATE = "job.orcatemplate"
 ORCA_KEYS = ("orca_cmd", "orca_template", "orca_input", "orca_memory", "orca_maxcore")
 # Keys only CREST 3.1 reads on an ORCA level; CREST 3.0 stops on them.
 CREST_31_ORCA_KEYS = ("orca_input", "orca_memory", "orca_maxcore", "ncores", "threads")
+# The runtypes a plain ORCA job runs itself, by the label orcamon shows (D5).
+ORCA_RUNS_ITSELF = ("SP", "Gradient", "Opt", "Freq", "Scan")
 
 # `read`'s results, keyed by (path, mtime_ns, size), so the TUI does not
 # re-read and re-parse every `job.toml` on each refresh (D2).
@@ -146,6 +148,50 @@ def read(path: Path) -> dict | None:
         _READ_CACHE.clear()
     _READ_CACHE[key] = doc
     return doc
+
+
+def read_template(path: Path) -> str | None:
+    """The first `PROBE_BYTES` bytes of an ORCA template, decoded with
+    `errors="replace"`, or None when it is missing or unreadable."""
+    try:
+        with path.open("rb") as handle:
+            return handle.read(PROBE_BYTES).decode(errors="replace")
+    except OSError:
+        return None
+
+
+def template_problems(text: str, name: str) -> list[str]:
+    """What CREST refuses in an ORCA template, matched as crudely as CREST
+    does (D10).
+
+    CREST reads the template line by line, left-trimmed and lower-cased: it
+    error-stops on a line starting `$new_job`, on a `!` line containing the
+    substring `md`, `opt` or `freq` anywhere (so `SMD` trips `md`), and on a
+    `%` line containing `coords`, because it writes the coordinates itself.
+    With no `!` line at all, it appends `EnGrad` to the first one, which is
+    none of them."""
+    problems = []
+    found_bang = False
+    for line in text.splitlines():
+        s = line.lstrip().lower()
+        if s.startswith("$new_job"):
+            problems.append(
+                f"{name}: CREST refuses $new_job: one ORCA calculation per template")
+        if s.startswith("!"):
+            found_bang = True
+            for word in ("opt", "freq", "md"):
+                if word in s:
+                    problems.append(
+                        f"{name}: CREST refuses a ! line containing {word!r}, even "
+                        "inside a word (SMD holds md): it runs energy and gradient "
+                        "only")
+                    break
+        if s.startswith("%") and "coords" in s:
+            problems.append(
+                f"{name}: CREST refuses a %coords block: it writes the coordinates itself")
+    if not found_bang:
+        problems.append(f"{name}: no ! line: CREST adds EnGrad to the first one")
+    return problems
 
 
 def levels(doc: dict) -> list[dict]:
@@ -279,11 +325,12 @@ def check_crest_job(job) -> InputCheck:
     The structure the TOML names must be there and read as atoms to count
     electrons, the runtype must be one CREST knows, and a level that calls
     ORCA is validated: its `orca_cmd`, its `orca_template` or `orca_input`,
-    and the CREST 3.1 keys a CREST 3.0 build stops on. The first level's
-    charge and `uhf` are counted exactly as `commandjob.check_command_job`
-    counts a one-line job's; a missing constraint or ensemble file, a method
-    orcamon does not name, absent threads, an unreadable geometry and an
-    existing output are reported too."""
+    what CREST would refuse in the template, and the CREST 3.1 keys a CREST
+    3.0 build stops on, with a warning of what every ORCA level costs. The
+    first level's charge and `uhf` are counted exactly as
+    `commandjob.check_command_job` counts a one-line job's; a missing
+    constraint or ensemble file, a method orcamon does not name, absent
+    threads, an unreadable geometry and an existing output are reported too."""
     from .geometry import ATOMIC_NUMBERS, read_xyz
     from .inputcheck import Finding, InputCheck
 
@@ -354,12 +401,28 @@ def check_crest_job(job) -> InputCheck:
             errors.append(Finding(
                 "crest_orca_template",
                 f"{template}: the ORCA template this level names does not exist"))
+        if isinstance(template, str) and (job.state.path / template).is_file():
+            text = read_template(job.state.path / template)
+            if text is not None:
+                for message in template_problems(text, template):
+                    errors.append(Finding("crest_orca_template", message))
         for key in CREST_31_ORCA_KEYS:
             if key in level:
                 warnings.append(Finding(
                     "crest_orca_key",
                     f"{key}: only CREST 3.1 reads it on an ORCA level; "
                     "CREST 3.0 stops on a key it does not know"))
+
+    if any(is_orca_level(level) for level in tables):
+        label = RUNTYPE_LABELS.get(rt)
+        if label in ORCA_RUNS_ITSELF:
+            message = (f"an ORCA level on runtype {rt}: a plain ORCA job does this "
+                       "faster, because CREST starts ORCA again for every energy "
+                       "and gradient")
+        else:
+            message = (f"an ORCA level on runtype {rt}: CREST runs ORCA for every "
+                       "energy and gradient, often thousands of times")
+        warnings.append(Finding("crest_orca_cost", message))
 
     for level in tables:
         method = level.get("method")
