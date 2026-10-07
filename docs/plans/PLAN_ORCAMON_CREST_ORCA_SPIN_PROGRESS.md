@@ -4,7 +4,7 @@ Plan: `docs/plans/PLAN_ORCAMON_CREST_ORCA_SPIN.md`. Branch `master` from `master
 
 | Task | Status | Commits | Rounds | Note |
 |---|---|---|---|---|
-| CS1 refuse open-shell ORCA levels; missing orca_cmd is an error | TODO | | | |
+| CS1 refuse open-shell ORCA levels; missing orca_cmd is an error | DONE | 9b61629 | 1 | reviewer PASS: test_monitor 527/0, test_orcamon 872/0; no deviations |
 | CS2 README and skill: closed-shell only | TODO | | | |
 
 Statuses: TODO | DONE | BLOCKED
@@ -25,4 +25,8 @@ Statuses: TODO | DONE | BLOCKED
 
 ## Log
 
+- 2026-10-07T12:38Z CS1 DONE (9b61629), reviewer PASS at round 1: test_monitor 527 pass / 0 failure(s), test_orcamon 872 pass / 0 failure(s), smoke check `*xyz 0 1  # charge and multiplicity (2S+1)` / `open-shell derive exit 2` / `guard not called`.
+
 ## Backlog
+
+- The older `docs/plans/PLAN_ORCAMON_CREST_ORCA.md` D10 still says a missing `orca_cmd` is a warning; it is superseded by D2 of this plan.
