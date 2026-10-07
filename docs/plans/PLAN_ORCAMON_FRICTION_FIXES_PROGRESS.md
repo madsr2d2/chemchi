@@ -8,7 +8,7 @@ Plan: `docs/plans/PLAN_ORCAMON_FRICTION_FIXES.md`. Branch `master` from `master`
 | FF2 a DOCKER pose set is a path | DONE | 6ebd4f4 | 1 | test_orcamon 886 pass / 0 failure; test_monitor 537 pass / 0 failure; `test_a_docker_job_shows_the_docked_complex` unchanged; no new --json key |
 | FF3 --point help, refusal and README | DONE | 282c5f9 | 1 | test_orcamon 887 pass / 0 failure; test_monitor 537 pass / 0 failure; README `--point N` check `stale: none`; grep for old phrase 0 |
 | FF4 TUI charts DOCKER poses | DONE | 3cfc2ab | 1 | test_orcamon 889 pass / 0 failure; test_monitor 537 pass / 0 failure; titles end `· structure 2` then `· structure 3` |
-| FF5 wait timeout says what moved | TODO | | | |
+| FF5 wait timeout says what moved | DONE | 83130a4 | 1 | test_orcamon 894 pass / 0 failure; test_monitor 537 pass / 0 failure; `"timed_out": True` JSON document untouched |
 | FF6 scan energies names the largest step change | TODO | | | |
 | FF7 skill waiting advice and method names | TODO | | | |
 | FF8 skill: ORCA modules, DOCKER poses, scan jumps | TODO | | | |
@@ -44,6 +44,8 @@ Statuses: TODO | DONE | BLOCKED
 - FF3: The README check script covers only the `--point N` blocks; the new Reaction paths paragraph's claims about `energies` and `geom` output come from FF1 and FF2 and were not re-checked in FF3.
 - FF4: `orcamon focus JOB --point N` selecting a docker pose is not tested end to end; it is covered only through `select_point`'s `PATH_MODES` check.
 - FF4: The full chart title strings were not read; only the endings `· structure 2` and `· structure 3` were confirmed, which is what the test asserts.
+- FF5: A `wait` over several jobs printing one "during the wait" line per job in `reports` order is not covered; the tests cover only a single job and `_wait_moved` directly.
+- FF5: A job whose path progress (an IRC's `_path_progress`) moves shown by `_progress` has no test.
 
 ## Log
 
@@ -51,6 +53,7 @@ Statuses: TODO | DONE | BLOCKED
 - 2026-10-07T19:18:25+00:00 FF2 DONE (6ebd4f4), round 1, reviewer PASS: test_orcamon.py 886 pass / 0 failure(s), test_monitor.py 537 pass / 0 failure(s); deviation accepted.
 - 2026-10-07T19:25:47+00:00 FF3 DONE (282c5f9), round 1, reviewer PASS: test_orcamon.py 887 pass / 0 failure(s), test_monitor.py 537 pass / 0 failure(s); README `--point N` check `stale: none`.
 - 2026-10-07T19:32:33+00:00 FF4 DONE (3cfc2ab), round 1, reviewer PASS: test_orcamon.py 889 pass / 0 failure(s), test_monitor.py 537 pass / 0 failure(s).
+- 2026-10-07T19:38:59+00:00 FF5 DONE (83130a4), round 1, reviewer PASS: test_orcamon.py 894 pass / 0 failure(s), test_monitor.py 537 pass / 0 failure(s).
 
 ## Backlog
 
