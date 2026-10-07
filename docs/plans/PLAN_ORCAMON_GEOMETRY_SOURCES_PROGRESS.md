@@ -4,7 +4,7 @@ Plan: `docs/plans/PLAN_ORCAMON_GEOMETRY_SOURCES.md`. Branch `master` from `maste
 
 | Task | Status | Commits | Rounds | Note |
 |---|---|---|---|---|
-| GS1 parser reads ORCA-DOCKER's saved-to lines | TODO | | | |
+| GS1 parser reads ORCA-DOCKER's saved-to lines | DONE | fe856f4 | 1 | reviewer PASS; monitor 530/0, orcamon 872/0; no deviations accepted |
 | GS2 docker pair drawn and counted | TODO | | | |
 | GS3 Job knows a subsystem geometry, geometry_shown uses the whole | TODO | | | |
 | GS4 CLI commands resolve the whole system, connectivity keeps printed | TODO | | | |
@@ -32,5 +32,7 @@ Statuses: TODO | DONE | BLOCKED
 ## Untested assumptions
 
 ## Log
+
+- 2026-10-07T165637Z GS1 DONE (fe856f4): widened `_RESULT_FILE_RE` to ORCA-DOCKER's preoptimized/optimized/Docked `saved to` forms (colon optional, last line wins), added two `MARKER_CASES` (43 total), added `test_the_last_result_file_orca_names_wins`. Reviewer PASS, round 1; monitor 530 pass/0 fail, orcamon 872 pass/0 fail.
 
 ## Backlog
