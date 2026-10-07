@@ -1246,7 +1246,9 @@ def test_the_other_commands_answer_boundedly():
         code, out, err = t.run("energies", "scan_profile")
         lines = out.strip().split("\n")
         check("energies of a scan: a row per step with its coordinate, the maximum marked",
-              code == 0 and len(lines) == 4 and "<- max" in lines[2] and "1.5" in lines[2], out)
+              code == 0 and len(lines) == 5 and "<- max" in lines[2] and "1.5" in lines[2], out)
+        check("and a footer names the largest step-to-step change",
+              lines[4] == "largest change between neighbouring steps: 1 -> 2, +26.25 kJ/mol")
         code, doc, err = t.json("energies", "scan_profile")
         top = max(doc["rows"], key=lambda r: r["energy_eh"]) if doc else {}
         check("and --json agrees with show's scan maximum",

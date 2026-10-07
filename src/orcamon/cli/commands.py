@@ -593,6 +593,12 @@ def cmd_energies(args, job: Job) -> int:
             mark = "  <- max" if row["max"] else ""
             out(f"{row['step']:>5}  {c}{row['energy_eh']:>18.9f}  {row['dE_first_kj_mol']:>+10.2f}"
                 f"  {row['dE_lowest_kj_mol']:>+10.2f}{mark}")
+        if len(rows) >= 3:
+            a, b = max(zip(rows, rows[1:]),
+                       key=lambda pair: abs(pair[1]["energy_eh"] - pair[0]["energy_eh"]))
+            change = (b["energy_eh"] - a["energy_eh"]) * EH_TO_KJ_PER_MOL
+            out(f"largest change between neighbouring steps: {a['step']} -> {b['step']}, "
+                f"{change:+.2f} kJ/mol")
     else:
         if truncated:
             out(f"earliest points not kept (the last {HISTORY_LEN} geometries are); "
