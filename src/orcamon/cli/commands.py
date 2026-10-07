@@ -636,13 +636,14 @@ def _range(values) -> str:
 
 
 def _path_point(job: Job, n: int):
-    """The path point the signed IRC point, NEB image or ensemble conformer
-    `n` names. Refused with the path's range when there is no path or no such
-    point, and by label when its geometry has not been written yet."""
+    """The path point the signed IRC point, NEB image, ensemble conformer or
+    DOCKER structure `n` names. Refused with the path's range when there is no
+    path or no such point, and by label when its geometry has not been written
+    yet."""
     view = paths.reaction_path(job)
     if view is None:
-        raise UsageError("--point needs an IRC, an NEB or a finished CREST ensemble; "
-                         "this job has none")
+        raise UsageError("--point needs an IRC, an NEB or a finished CREST ensemble, or an "
+                         "ORCA-DOCKER pose set; this job has none")
     point = next((p for p in view.points if p.index == n), None)
     if point is None:
         first, last = view.points[0], view.points[-1]

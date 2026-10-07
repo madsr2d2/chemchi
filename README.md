@@ -390,6 +390,14 @@ image. An NEB path is the CURRENT one: ORCA rewrites it every iteration. In
 the TUI, the chart's dots are the path's points and left/right scrub the
 geometry pane along it.
 
+An ORCA-DOCKER job's optimized poses are a path too. `orcamon energies JOB` lists every pose
+in the order ORCA's pose file holds them (lowest energy first). Each pose is named by ORCA's
+own structure number, with its dE from the lowest pose and ORCA's interaction energy
+(`Einter_kcal_mol`, kcal/mol), and the output says which structure `<basename>.docker.xyz`
+holds. `orcamon geom JOB --point N` gives structure N: the number ORCA's `LOWEST INTERACTION
+ENERGY … (structure N)` line uses, which is not the pose's position in the file. Without
+`--point`, `geom` gives the docked complex.
+
 ## xtb and CREST
 
 A standalone [xtb](https://xtb-docs.readthedocs.io/) or
@@ -1174,9 +1182,10 @@ options:
                         state cache
   --cycle C             optimization cycle (within --step for a scan)
   --step S              scan step (its last cycle unless --cycle)
-  --point N             a point on an IRC or NEB path, or a CREST ensemble: the signed
-                        IRC point (0 is the TS, negative is backward), the NEB image, or
-                        the conformer (1 is the lowest)
+  --point N             a point on an IRC or NEB path, a CREST ensemble or an ORCA-
+                        DOCKER pose set: the signed IRC point (0 is the TS, negative is
+                        backward), the NEB image, the conformer (1 is the lowest), or
+                        the DOCKER structure number
   --region {all,qm}     qm: only a multilayer job's high-level (QM1) atoms (default:
                         all)
   --json                print one JSON document instead of text
@@ -1210,9 +1219,10 @@ options:
                         state cache
   --cycle C             optimization cycle (within --step for a scan)
   --step S              scan step (its last cycle unless --cycle)
-  --point N             a point on an IRC or NEB path, or a CREST ensemble: the signed
-                        IRC point (0 is the TS, negative is backward), the NEB image, or
-                        the conformer (1 is the lowest)
+  --point N             a point on an IRC or NEB path, a CREST ensemble or an ORCA-
+                        DOCKER pose set: the signed IRC point (0 is the TS, negative is
+                        backward), the NEB image, the conformer (1 is the lowest), or
+                        the DOCKER structure number
   --json                print one JSON document instead of text
 ```
 
@@ -1264,9 +1274,10 @@ options:
   --cut I J             never cross the bond I-J (repeatable)
   --cycle C             optimization cycle (within --step for a scan)
   --step S              scan step (its last cycle unless --cycle)
-  --point N             a point on an IRC or NEB path, or a CREST ensemble: the signed
-                        IRC point (0 is the TS, negative is backward), the NEB image, or
-                        the conformer (1 is the lowest)
+  --point N             a point on an IRC or NEB path, a CREST ensemble or an ORCA-
+                        DOCKER pose set: the signed IRC point (0 is the TS, negative is
+                        backward), the NEB image, the conformer (1 is the lowest), or
+                        the DOCKER structure number
   --save NAME           save the result under NAME for this job
   --list                list this job's saved selections
   --delete NAME         delete the saved selection NAME
@@ -1332,9 +1343,10 @@ options:
   --allow-new-bonds     write the file even when the edit makes a new bond
   --cycle C             optimization cycle (within --step for a scan)
   --step S              scan step (its last cycle unless --cycle)
-  --point N             a point on an IRC or NEB path, or a CREST ensemble: the signed
-                        IRC point (0 is the TS, negative is backward), the NEB image, or
-                        the conformer (1 is the lowest)
+  --point N             a point on an IRC or NEB path, a CREST ensemble or an ORCA-
+                        DOCKER pose set: the signed IRC point (0 is the TS, negative is
+                        backward), the NEB image, the conformer (1 is the lowest), or
+                        the DOCKER structure number
   --json                print one JSON document instead of text
 ```
 
@@ -1403,9 +1415,10 @@ options:
   --no-focus            do not show the new job in the person's TUI
   --cycle C             optimization cycle (within --step for a scan)
   --step S              scan step (its last cycle unless --cycle)
-  --point N             a point on an IRC or NEB path, or a CREST ensemble: the signed
-                        IRC point (0 is the TS, negative is backward), the NEB image, or
-                        the conformer (1 is the lowest)
+  --point N             a point on an IRC or NEB path, a CREST ensemble or an ORCA-
+                        DOCKER pose set: the signed IRC point (0 is the TS, negative is
+                        backward), the NEB image, the conformer (1 is the lowest), or
+                        the DOCKER structure number
   --json                print one JSON document instead of text
 ```
 
@@ -1478,9 +1491,10 @@ options:
   --no-focus            with --draft: do not show the draft in the person's TUI
   --cycle C             optimization cycle (within --step for a scan)
   --step S              scan step (its last cycle unless --cycle)
-  --point N             a point on an IRC or NEB path, or a CREST ensemble: the signed
-                        IRC point (0 is the TS, negative is backward), the NEB image, or
-                        the conformer (1 is the lowest)
+  --point N             a point on an IRC or NEB path, a CREST ensemble or an ORCA-
+                        DOCKER pose set: the signed IRC point (0 is the TS, negative is
+                        backward), the NEB image, the conformer (1 is the lowest), or
+                        the DOCKER structure number
   --json                print one JSON document instead of text
 ```
 
@@ -1537,9 +1551,10 @@ options:
                         state cache
   --cycle C             optimization cycle (within --step for a scan)
   --step S              scan step (its last cycle unless --cycle)
-  --point N             a point on an IRC or NEB path, or a CREST ensemble: the signed
-                        IRC point (0 is the TS, negative is backward), the NEB image, or
-                        the conformer (1 is the lowest)
+  --point N             a point on an IRC or NEB path, a CREST ensemble or an ORCA-
+                        DOCKER pose set: the signed IRC point (0 is the TS, negative is
+                        backward), the NEB image, the conformer (1 is the lowest), or
+                        the DOCKER structure number
   --json                print one JSON document instead of text
   --max-lines N         cap on text output lines (default: 60)
 ```
@@ -1717,9 +1732,10 @@ options:
                         separated, up to 4
   --group SPEC          a group to highlight: ORCA's 0-based numbers and inclusive
                         ranges, e.g. 0:12,15
-  --point N             a point on an IRC or NEB path, or a CREST ensemble: the signed
-                        IRC point (0 is the TS, negative is backward), the NEB image, or
-                        the conformer (1 is the lowest)
+  --point N             a point on an IRC or NEB path, a CREST ensemble or an ORCA-
+                        DOCKER pose set: the signed IRC point (0 is the TS, negative is
+                        backward), the NEB image, the conformer (1 is the lowest), or
+                        the DOCKER structure number
   --step S              scan step (its last cycle unless --cycle)
   --cycle C             optimization cycle (within --step for a scan)
   --mode N              animate this normal mode (ORCA's mode number)
@@ -1765,9 +1781,10 @@ options:
   --no-fog              do not fade distant atoms
   --see-through         show the QM region through the environment where the environment
                         covers it
-  --point N             a point on an IRC or NEB path, or a CREST ensemble: the signed
-                        IRC point (0 is the TS, negative is backward), the NEB image, or
-                        the conformer (1 is the lowest)
+  --point N             a point on an IRC or NEB path, a CREST ensemble or an ORCA-
+                        DOCKER pose set: the signed IRC point (0 is the TS, negative is
+                        backward), the NEB image, the conformer (1 is the lowest), or
+                        the DOCKER structure number
   --mode N              animate a normal mode, imaginary or real: ORCA's mode number
                         (the one `orcamon freqs` prints)
   --phase DEG           where in the oscillation to draw, 0-360 degrees (default: 90.0)
