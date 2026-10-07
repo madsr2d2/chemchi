@@ -10390,7 +10390,6 @@ def test_derive_writes_a_crest_job():
         import json
         fake = _fake_orca(root / "orca_bin")
         orca = os.path.realpath(fake)
-        (root / "mine.template").write_text("! r2scan-3c\n%pal nprocs 2 end\n")
         orca_toml = (
             "# orcamon crest job: diol · input geometry, job.xyz\n"
             'input = "job.xyz"\n'
@@ -10405,16 +10404,11 @@ def test_derive_writes_a_crest_job():
             "uhf = 0\n"
             f"orca_cmd = {json.dumps(orca)}\n"
             'orca_template = "job.orcatemplate"\n')
-        orca_template = (
-            "# orcamon: CREST adds EnGrad and the coordinates to this ORCA input\n"
-            "! r2scan-3c def2/J\n"
-            "%maxcore 3000\n"
-            "%pal nprocs 4 end\n")
+        orca_template = "! r2scan-3c def2/J PAL4\n"
         code, out, err = _orcamon([
             *argv, "derive", "diol", "--crest", "ancopt", "--method", "orca",
-            "--orca-cmd", str(fake), "--orca-input", "! r2scan-3c def2/J",
-            "--orca-memory", "3000", "--orca-threads", "4", "--threads", "8",
-            "--draft", str(root / "o1"), "--no-focus"])
+            "--orca-cmd", str(fake), "--orca-input", "! r2scan-3c def2/J PAL4",
+            "--threads", "8", "--draft", str(root / "o1"), "--no-focus"])
         check("derive --method orca writes the level, its template and the cost warning",
               code == 0 and contents(root / "o1" / "job.toml") == orca_toml
               and contents(root / "o1" / "job.orcatemplate") == orca_template
@@ -10422,19 +10416,6 @@ def test_derive_writes_a_crest_job():
                   "this faster" in out,
               f"{code} {(out + err)!r} {contents(root / 'o1' / 'job.toml')!r} "
               f"{contents(root / 'o1' / 'job.orcatemplate')!r}")
-
-        code, out, err = _orcamon([
-            *argv, "derive", "diol", "--crest", "ancopt", "--method", "orca",
-            "--orca-cmd", str(fake), "--orca-template", str(root / "mine.template"),
-            "--draft", str(root / "o2"), "--no-focus"])
-        toml = contents(root / "o2" / "job.toml") or ""
-        check("--orca-template copies the person's ORCA input",
-              code == 0
-              and contents(root / "o2" / "job.orcatemplate")
-              == (root / "mine.template").read_text()
-              and 'orca_template = "job.orcatemplate"' in toml.splitlines(),
-              f"{code} {(out + err)!r} {toml!r} "
-              f"{contents(root / 'o2' / 'job.orcatemplate')!r}")
 
         saved_orca = os.environ.get("ORCAMON_ORCA")
         try:
@@ -10452,6 +10433,19 @@ def test_derive_writes_a_crest_job():
         check("without --orca-cmd the ORCA binary comes from ORCAMON_ORCA",
               code == 0 and f"orca_cmd = {json.dumps(orca)}" in toml.splitlines(),
               f"{code} {(out + err)!r} {toml!r}")
+
+        code, out, err = _orcamon([
+            *argv, "derive", "diol", "--crest", "imtd-gc", "--method", "orca",
+            "--orca-cmd", str(fake), "--orca-input", "! r2scan-3c", "--hold", "0:3",
+            "--draft", str(root / "h1"), "--no-focus"])
+        toml = contents(root / "h1" / "job.toml") or ""
+        xcontrol = contents(root / "h1" / "job.xcontrol") or ""
+        check("--hold works with --method orca and the template stays one line",
+              code == 0 and 'constraints = "job.xcontrol"' in toml.splitlines()
+              and 'method = "orca"' in toml.splitlines()
+              and "$constrain" in xcontrol and "$metadyn" in xcontrol
+              and contents(root / "h1" / "job.orcatemplate") == "! r2scan-3c\n",
+              f"{code} {(out + err)!r} {toml!r} {xcontrol!r}")
 
         refusals = [
             (["--crest", "imtd-gc"], "--crest needs --method"),
@@ -10471,31 +10465,26 @@ def test_derive_writes_a_crest_job():
              "are for ORCA inputs"),
             (["--method", "gfn2"], "work with --crest"),
             (["--crest", "ancopt", "--method", "orca", "--orca-cmd", str(fake)],
-             "--method orca needs --orca-input or --orca-template"),
+             "--method orca needs --orca-input"),
             (["--crest", "ancopt", "--method", "gfn2", "--orca-input", "! x"],
              "work with --method orca"),
             (["--crest", "ancopt", "--method", "orca", "--orca-cmd", str(fake),
               "--orca-input", "! x", "--solvent", "water"],
              "--method orca takes no --solvent"),
-            (["--crest", "imtd-gc", "--method", "orca", "--orca-cmd", str(fake),
-              "--orca-input", "! x", "--hold", "0:3"],
-             "--hold cannot be used with --method orca"),
             (["--crest", "ancopt", "--method", "orca", "--orca-cmd", str(fake),
               "--orca-input", "r2scan-3c"],
              "--orca-input must be an ORCA ! line"),
             (["--crest", "ancopt", "--method", "orca", "--orca-cmd", str(fake),
-              "--orca-template", str(root / "mine.template"), "--orca-memory", "100"],
-             "go with --orca-input"),
+              "--orca-input", "! r2scan-3c\n%maxcore 3000"],
+             "--orca-input must be one line"),
             (["--crest", "ancopt", "--method", "orca", "--orca-cmd", str(fake),
-              "--orca-input", "! x", "--orca-threads", "0"],
-             "--orca-threads must be at least 1"),
-            (["--crest", "ancopt", "--method", "orca", "--orca-cmd", str(fake),
-              "--orca-template", str(root / "none.template")], "no such file"),
+              "--orca-input", "! x", "--orca-memory", "100"],
+             "unrecognized arguments"),
             (["--crest", "ancopt", "--method", "orca", "--orca-cmd", str(root / "nothing"),
               "--orca-input", "! x"], "is not an executable file"),
             (["--crest", "ancopt", "--method", "orca", "--orca-cmd", str(fake),
-              "--orca-input", "! x", "--orca-template", str(root / "mine.template")],
-             "not allowed with argument"),
+              "--orca-template", "t.inp"],
+             "unrecognized arguments"),
             (["--orca-input", "! x"], "work with --crest"),
         ]
         messages = []
@@ -10579,14 +10568,13 @@ def test_input_describes_a_crest_toml():
         orca = os.path.realpath(fake)
         _orcamon([
             *argv, "derive", "diol", "--crest", "ancopt", "--method", "orca",
-            "--orca-cmd", str(fake), "--orca-input", "! r2scan-3c def2/J",
-            "--orca-memory", "3000", "--orca-threads", "4",
+            "--orca-cmd", str(fake), "--orca-input", "! r2scan-3c def2/J PAL4",
             "--draft", str(root / "x2"), "--no-focus"])
         code, out, err = _orcamon([*argv, "input", "x2"])
         check("input shows an ORCA level's binary, ! line and template",
               code == 0 and "method     ORCA" in out
               and f"orca cmd   {orca}" in out
-              and "orca line  ! r2scan-3c def2/J" in out
+              and "orca line  ! r2scan-3c def2/J PAL4" in out
               and "template   job.orcatemplate" in out,
               f"{code} {out!r} {err!r}")
 

@@ -1291,43 +1291,26 @@ def _derive_command_job(args, job: Job) -> int:
         raise UsageError("--threads must be at least 1")
     if args.hold is not None and rt in ("protonate", "deprotonate", "tautomerize"):
         raise UsageError(f"--hold cannot be used with --crest {rt}: it changes the atoms")
-    orca_flags = (args.orca_cmd, args.orca_input, args.orca_template,
-                  args.orca_memory, args.orca_threads)
+    orca_flags = (args.orca_cmd, args.orca_input)
     if args.method != "orca" and any(flag is not None for flag in orca_flags):
-        raise UsageError("--orca-cmd, --orca-input, --orca-template, --orca-memory "
-                         "and --orca-threads work with --method orca")
+        raise UsageError("--orca-cmd and --orca-input work with --method orca")
     orca_cmd = orca_template = None
     if args.method == "orca":
-        if args.orca_input is None and args.orca_template is None:
-            raise UsageError("--method orca needs --orca-input or --orca-template")
+        if args.orca_input is None:
+            raise UsageError("--method orca needs --orca-input: the ORCA ! line")
         if args.solvent is not None:
-            raise UsageError("--method orca takes no --solvent: put solvation in the "
-                             "ORCA input (CPCM on the ! line, or a %cpcm block in a "
-                             "template)")
-        if args.hold is not None:
-            raise UsageError("--hold cannot be used with --method orca: whether CREST "
-                             "holds atoms under an ORCA level is not measured")
-        if args.orca_input is not None and not args.orca_input.strip().startswith("!"):
+            raise UsageError("--method orca takes no --solvent: put solvation on the "
+                             "--orca-input line, e.g. CPCM(water)")
+        if not args.orca_input.strip().startswith("!"):
             raise UsageError('--orca-input must be an ORCA ! line, e.g. "! r2scan-3c"')
-        if args.orca_template is not None and (args.orca_memory is not None
-                                               or args.orca_threads is not None):
-            raise UsageError("--orca-memory and --orca-threads go with --orca-input: "
-                             "set %maxcore and %pal in the template")
-        if args.orca_memory is not None and args.orca_memory < 1:
-            raise UsageError("--orca-memory must be at least 1")
-        if args.orca_threads is not None and args.orca_threads < 1:
-            raise UsageError("--orca-threads must be at least 1")
-        if args.orca_template is not None and not Path(args.orca_template).is_file():
-            raise UsageError(f"--orca-template {args.orca_template}: no such file")
+        if "\n" in args.orca_input or "\r" in args.orca_input:
+            raise UsageError("--orca-input must be one line: CREST passes only a "
+                             "template's first line to ORCA")
         try:
             orca_cmd = str(runner.find_orca(args.orca_cmd))
         except runner.RunError as exc:
             raise UsageError(str(exc).replace("--orca PATH", "--orca-cmd PATH")) from None
-        if args.orca_template is not None:
-            orca_template = Path(args.orca_template).read_text()
-        else:
-            orca_template = cresttoml.orca_template_text(
-                args.orca_input, args.orca_memory, args.orca_threads)
+        orca_template = cresttoml.orca_template_text(args.orca_input)
     point = _requested_point(args, job)
     charge = args.charge if args.charge is not None else (
         job.input.charge if job.input is not None else None)
@@ -1428,8 +1411,7 @@ def cmd_derive(args, job: Job) -> int:
                   or args.threads is not None or args.charge is not None
                   or args.mult is not None or args.md_length is not None
                   or args.md_temp is not None or args.orca_cmd is not None
-                  or args.orca_input is not None or args.orca_template is not None
-                  or args.orca_memory is not None or args.orca_threads is not None)
+                  or args.orca_input is not None)
     if args.hold is not None or args.hold_force is not None:
         raise UsageError("--hold works with --crest")
     if crest_only:

@@ -285,17 +285,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--orca-cmd", metavar="PATH",
                    help="with --method orca: the ORCA binary "
                         "(default: $ORCAMON_ORCA, else orca on PATH)")
-    orca_input = p.add_mutually_exclusive_group()
-    orca_input.add_argument("--orca-input", metavar="LINE",
-                            help="with --method orca: the ORCA ! line, written to "
-                                 "job.orcatemplate")
-    orca_input.add_argument("--orca-template", metavar="FILE",
-                            help="with --method orca: an ORCA input, copied to "
-                                 "job.orcatemplate")
-    p.add_argument("--orca-memory", type=int, metavar="MB",
-                   help="with --orca-input: %%maxcore, MB per core")
-    p.add_argument("--orca-threads", type=int, metavar="N",
-                   help="with --orca-input: %%pal nprocs, cores per ORCA call")
+    p.add_argument("--orca-input", metavar="LINE",
+                   help="with --method orca: the ORCA ! line, written to "
+                        "job.orcatemplate; put PALn and CPCM(...) on it")
     p.add_argument("--keywords", metavar="LINE",
                    help="replace the source's ! lines with this one (e.g. \"! B97-3c Freq\"); "
                         "omit to keep the source's")
