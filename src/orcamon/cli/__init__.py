@@ -267,8 +267,9 @@ def build_parser() -> argparse.ArgumentParser:
                         "(ORCA 0-based ranges)")
     p.add_argument("--hold-force", type=float, metavar="K",
                    help="the $constrain force constant, Eh/bohr² (default: 0.5)")
-    p.add_argument("--method", choices=("gfn2", "gfn1", "gfn0", "gfnff"),
-                   help="with --crest: the GFN method, as the person chooses (required)")
+    p.add_argument("--method", choices=("gfn2", "gfn1", "gfn0", "gfnff", "orca"),
+                   help="with --crest: the GFN method, or orca for a level that calls ORCA, "
+                        "as the person chooses (required)")
     p.add_argument("--solvent", metavar="NAME",
                    help="with --crest: ALPB implicit solvent, e.g. water; omit for none")
     p.add_argument("--threads", type=int, metavar="N",
@@ -281,6 +282,20 @@ def build_parser() -> argparse.ArgumentParser:
                    help="with --crest dynamics: the simulation length in ps (required)")
     p.add_argument("--md-temp", type=float, metavar="K",
                    help="with --crest dynamics: the temperature in K (default: 298.15)")
+    p.add_argument("--orca-cmd", metavar="PATH",
+                   help="with --method orca: the ORCA binary "
+                        "(default: $ORCAMON_ORCA, else orca on PATH)")
+    orca_input = p.add_mutually_exclusive_group()
+    orca_input.add_argument("--orca-input", metavar="LINE",
+                            help="with --method orca: the ORCA ! line, written to "
+                                 "job.orcatemplate")
+    orca_input.add_argument("--orca-template", metavar="FILE",
+                            help="with --method orca: an ORCA input, copied to "
+                                 "job.orcatemplate")
+    p.add_argument("--orca-memory", type=int, metavar="MB",
+                   help="with --orca-input: %%maxcore, MB per core")
+    p.add_argument("--orca-threads", type=int, metavar="N",
+                   help="with --orca-input: %%pal nprocs, cores per ORCA call")
     p.add_argument("--keywords", metavar="LINE",
                    help="replace the source's ! lines with this one (e.g. \"! B97-3c Freq\"); "
                         "omit to keep the source's")

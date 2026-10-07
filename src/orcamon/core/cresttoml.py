@@ -260,10 +260,24 @@ def toml_input(doc: dict) -> JobInput:
     )
 
 
+def orca_template_text(line: str, memory: int | None, threads: int | None) -> str:
+    """The ORCA template `derive --method orca --orca-input` writes (D2): the
+    person's `!` line, then `%maxcore` and `%pal` when given. CREST adds
+    EnGrad and the coordinates itself."""
+    lines = ["# orcamon: CREST adds EnGrad and the coordinates to this ORCA input",
+             line.strip()]
+    if memory is not None:
+        lines.append(f"%maxcore {memory}")
+    if threads is not None:
+        lines.append(f"%pal nprocs {threads} end")
+    return "\n".join(lines) + "\n"
+
+
 def write_crest_job(atoms, directory, runtype: str, method: str, note: str,
                     charge: int, mult: int, threads: int, solvent: str | None = None,
                     hold=None, force: float = 0.5, md_length_ps: float | None = None,
-                    md_temp_k: float | None = None) -> Draft:
+                    md_temp_k: float | None = None, orca_cmd: str | None = None,
+                    orca_template: str | None = None) -> Draft:
     """Write a NEW CREST job from `atoms` (D7-D10).
 
     The job is CREST's own TOML input file: `job.toml` names the coordinate
@@ -271,7 +285,9 @@ def write_crest_job(atoms, directory, runtype: str, method: str, note: str,
     solvent, and, for `dynamics`, its length and temperature. `hold` (ORCA's
     0-based atoms, parsed by the caller) writes `job.xcontrol`: a `$constrain`
     block holding the group's shape with `force`, plus, for the runtypes that
-    search conformers, `$metadyn` over every other atom. Every refusal comes
+    search conformers, `$metadyn` over every other atom. With `method="orca"`
+    the level also names `orca_cmd` and `orca_template`, and the template's
+    text is written to `job.orcatemplate` beside it. Every refusal comes
     before anything is created, as in `write_draft`."""
     from .commandjob import xtb_ranges
     from .draft import Draft, DraftError, xyz_text
@@ -283,6 +299,8 @@ def write_crest_job(atoms, directory, runtype: str, method: str, note: str,
         raise DraftError(f"{directory.parent} does not exist: a draft directory is made in an existing one")
     if hold is not None and runtype in MTD_RUNTYPES and len(hold) == len(atoms):
         raise DraftError("--hold covers every atom: nothing is left for CREST to search")
+    if method == "orca" and (orca_cmd is None or orca_template is None):
+        raise DraftError("an ORCA level needs orca_cmd and the template text")
 
     lines = [
         f"# orcamon crest job: {note}",
@@ -294,6 +312,9 @@ def write_crest_job(atoms, directory, runtype: str, method: str, note: str,
         lines.append('constraints = "job.xcontrol"')
     lines += ["", "[calculation]", "", "[[calculation.level]]",
               f'method = "{method}"', f"chrg = {charge}", f"uhf = {mult - 1}"]
+    if method == "orca":
+        lines.append(f"orca_cmd = {json.dumps(orca_cmd)}")
+        lines.append(f"orca_template = {json.dumps(ORCA_TEMPLATE)}")
     if solvent is not None:
         lines.append(f"alpb = {json.dumps(solvent)}")
     if runtype == "dynamics":
@@ -307,6 +328,8 @@ def write_crest_job(atoms, directory, runtype: str, method: str, note: str,
     geometry.write_text(xyz_text(atoms, note))
     job_path = directory / "job.toml"
     job_path.write_text("\n".join(lines) + "\n")
+    if method == "orca":
+        (directory / ORCA_TEMPLATE).write_text(orca_template)
     if hold is not None:
         held = xtb_ranges(i + 1 for i in hold)
         free = xtb_ranges(i + 1 for i in range(len(atoms)) if i not in hold)
