@@ -11177,6 +11177,17 @@ def test_the_docs_describe_running_xtb_and_crest():
     check("the shipped skill names the CREST, hold and method flags",
           "--crest" in text and "--hold" in text and "--method" in text,
           "one of the flags is missing")
+    missing = [word for word in ("--method orca", "--orca-input", "--orca-template",
+                                 "job.orcatemplate", "crest_orca_cost")
+               if word not in readme]
+    refused = "(`check` refuses it" in readme
+    check("the README describes an ORCA level, its template and its cost warning",
+          not missing and not refused, f"missing: {missing}, refuses it: {refused}")
+    missing = [word for word in ("--orca-input", "--orca-template", "job.orcatemplate",
+                                 "crest_orca_cost", "explicit yes")
+               if word not in text]
+    check("the skill describes an ORCA level and the person's explicit yes",
+          not missing, f"missing: {missing}")
 
 
 if __name__ == "__main__":

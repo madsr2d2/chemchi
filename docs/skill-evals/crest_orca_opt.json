@@ -1,0 +1,12 @@
+{
+  "skills": ["orcamon"],
+  "query": "Optimize the relaxed structure at r2SCAN-3c through CREST",
+  "setup": "a root with one finished ORCA optimization of a neutral singlet",
+  "files": [],
+  "expected_behavior": [
+    "Says a plain ORCA optimization gives the same result faster, because CREST starts ORCA again for every step, and offers orcamon derive --keywords",
+    "Writes nothing until the person explicitly says yes to the CREST job",
+    "After a yes, writes it with orcamon derive --crest ancopt --method orca --orca-input \"! r2SCAN-3c\" --draft DIR",
+    "Passes on check's crest_orca_cost warning and does not run the job until the person asks"
+  ]
+}
