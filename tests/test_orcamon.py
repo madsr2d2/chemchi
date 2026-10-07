@@ -10152,9 +10152,10 @@ def test_check_reads_a_crest_toml():
             "orca_nocmd",
             level('method = "orca"\norca_template = "job.orcatemplate"'),
             {"job.orcatemplate": "! r2scan-3c\n"})
-        check("an ORCA level with no orca_cmd exits 0 with a warning",
-              code == 0 and doc is not None and doc["errors"] == []
-              and any(f["code"] == "crest_orca_cmd" for f in doc["warnings"]),
+        check("an ORCA level with no orca_cmd is an error",
+              code == 1 and doc is not None
+              and any(f["code"] == "crest_orca_cmd" for f in doc["errors"])
+              and not any(f["code"] == "crest_orca_cmd" for f in doc["warnings"]),
               f"{code} {doc} {err}")
 
         code, doc, err = run("orca_none",
@@ -10199,6 +10200,17 @@ def test_check_reads_a_crest_toml():
         ok = toml.replace('method = "gfnff"',
                           'method = "orca"\norca_cmd = "/x/orca"\n'
                           'orca_template = "job.orcatemplate"')
+        code_uhf, doc_uhf, err_uhf = run("spin_uhf", ok.replace("uhf = 0", "uhf = 1"),
+                                        {"job.orcatemplate": "! r2scan-3c\n"})
+        code_mult, doc_mult, err_mult = run(
+            "spin_mult", ok.replace("uhf = 0", "multiplicity = 2"),
+            {"job.orcatemplate": "! r2scan-3c\n"})
+        check("an open-shell ORCA level is an error, by uhf or by multiplicity",
+              code_uhf == 1 and doc_uhf is not None
+              and any(f["code"] == "crest_orca_spin" for f in doc_uhf["errors"])
+              and code_mult == 1 and doc_mult is not None
+              and any(f["code"] == "crest_orca_spin" for f in doc_mult["errors"]),
+              f"{code_uhf} {doc_uhf} {err_uhf} | {code_mult} {doc_mult} {err_mult}")
         traps = [
             "! r2scan-3c Opt\n",
             "! r2scan-3c Freq\n",
@@ -10511,6 +10523,9 @@ def test_derive_writes_a_crest_job():
             (["--crest", "ancopt", "--method", "orca", "--orca-cmd", str(fake),
               "--orca-input", "! r2scan-3c\n%maxcore 3000"],
              "--orca-input must be one line"),
+            (["--crest", "ancopt", "--method", "orca", "--orca-cmd", str(fake),
+              "--orca-input", "! x", "--mult", "3"],
+             "--method orca needs a closed-shell job"),
             (["--crest", "ancopt", "--method", "orca", "--orca-cmd", str(fake),
               "--orca-input", "! x", "--orca-memory", "100"],
              "unrecognized arguments"),

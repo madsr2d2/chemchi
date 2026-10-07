@@ -1319,6 +1319,10 @@ def _derive_command_job(args, job: Job) -> int:
     if charge is None or mult is None:
         raise UsageError("the source's charge and multiplicity are not known: "
                          "give --charge and --mult")
+    if args.method == "orca" and mult != 1:
+        raise UsageError(
+            "--method orca needs a closed-shell job, multiplicity 1 (this one is "
+            f"{mult}): CREST 3.0.2 gives ORCA the uhf value as the multiplicity")
     hold = None
     if args.hold is not None:
         try:

@@ -386,7 +386,11 @@ def check_crest_job(job) -> InputCheck:
     electrons, the runtype must be one CREST knows, and a level that calls
     ORCA is validated: its `orca_cmd`, its `orca_template` or `orca_input`,
     what CREST would refuse in the template, and the CREST 3.1 keys a CREST
-    3.0 build stops on, with a warning of what every ORCA level costs. The
+    3.0 build stops on, with a warning of what every ORCA level costs. An
+    ORCA level must be closed-shell -- a `uhf` other than 0, or a
+    `multiplicity` key, is an error, because CREST 3.0.2 gives ORCA the `uhf`
+    value as the multiplicity -- and it needs `orca_cmd`, because a level
+    without one makes CREST call `orc` and never start ORCA. The
     first level's charge and `uhf` are counted exactly as
     `commandjob.check_command_job` counts a one-line job's; a missing
     constraint or ensemble file, a method orcamon does not name, absent
@@ -440,13 +444,26 @@ def check_crest_job(job) -> InputCheck:
             continue
         cmd = level.get("orca_cmd")
         if cmd is None:
-            warnings.append(Finding(
+            errors.append(Finding(
                 "crest_orca_cmd",
-                "no orca_cmd: CREST runs `orca` from PATH, and ORCA needs its "
-                "full path to run in parallel"))
+                "no orca_cmd: CREST 3.0.2 then calls `orc` and never starts ORCA; "
+                "give orca_cmd, the ORCA binary's path"))
         elif not isinstance(cmd, str) or not cmd:
             errors.append(Finding("crest_orca_cmd",
                                   "orca_cmd must be the ORCA executable's path"))
+        uhf = level.get("uhf")
+        if isinstance(uhf, int) and not isinstance(uhf, bool) and uhf != 0:
+            errors.append(Finding(
+                "crest_orca_spin",
+                f"uhf {uhf} on an ORCA level: CREST 3.0.2 gives ORCA the uhf "
+                "value as the multiplicity, so ORCA would not run the spin you "
+                "asked for; orcamon supports closed-shell ORCA levels only "
+                "(uhf = 0)"))
+        if "multiplicity" in level:
+            errors.append(Finding(
+                "crest_orca_spin",
+                "multiplicity on an ORCA level: CREST 3.0.2 reads it as uhf; "
+                "orcamon supports closed-shell ORCA levels only (uhf = 0)"))
         template = level.get("orca_template")
         line = level.get("orca_input")
         if template is not None and line is not None:
