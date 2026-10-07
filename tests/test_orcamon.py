@@ -10206,6 +10206,8 @@ def test_check_reads_a_crest_toml():
             "! r2scan-3c\n%coords\nend\n",
             "! r2scan-3c\n$new_job\n! r2scan-3c\n",
             "%maxcore 3000\n",
+            "! r2scan-3c\n%maxcore 3000\n",
+            "! r2scan-3c\n\n",
         ]
         trapped = []
         for i, template in enumerate(traps):
@@ -10215,11 +10217,43 @@ def test_check_reads_a_crest_toml():
                                    for f in doc_i["errors"]))
         code, doc, err = run(
             "trap_ok", ok,
-            {"job.orcatemplate": "# a comment\n! r2scan-3c def2/J\n%maxcore 3000\n"
-                                 "%pal nprocs 4 end\n* xyz 0 1\nO 0 0 0\n*\n"})
+            {"job.orcatemplate": "! r2scan-3c def2/J PAL4\n"})
         check("each template CREST would refuse is an error, a plain one passes",
               all(trapped) and code == 0 and doc is not None and doc["errors"] == [],
               f"{trapped} {code} {doc} {err}")
+
+        nopath = root / "nopath"
+        nopath.mkdir()
+        mpi = root / "mpi"
+        mpi.mkdir()
+        (mpi / "mpirun").write_text("#!/bin/sh\n")
+        (mpi / "mpirun").chmod(0o755)
+        saved_path = os.environ.get("PATH")
+        try:
+            os.environ["PATH"] = str(nopath)
+            code_nompi, doc_nompi, err_nompi = run(
+                "pal_nompi", ok, {"job.orcatemplate": "! r2scan-3c PAL4\n"})
+            code_serial, doc_serial, err_serial = run(
+                "serial", ok, {"job.orcatemplate": "! r2scan-3c\n"})
+            os.environ["PATH"] = str(mpi)
+            code_mpi, doc_mpi, err_mpi = run(
+                "pal_mpi", ok, {"job.orcatemplate": "! r2scan-3c PAL4\n"})
+        finally:
+            if saved_path is None:
+                os.environ.pop("PATH", None)
+            else:
+                os.environ["PATH"] = saved_path
+        check("a PAL template warns when mpirun is not on PATH, and not when it is",
+              code_nompi == 0 and doc_nompi is not None
+              and any(f["code"] == "crest_orca_mpirun" for f in doc_nompi["warnings"])
+              and code_serial == 0 and doc_serial is not None
+              and not any(f["code"] == "crest_orca_mpirun"
+                          for f in doc_serial["warnings"])
+              and code_mpi == 0 and doc_mpi is not None
+              and not any(f["code"] == "crest_orca_mpirun"
+                          for f in doc_mpi["warnings"]),
+              f"{code_nompi} {doc_nompi} {err_nompi} | {code_serial} {doc_serial} "
+              f"{err_serial} | {code_mpi} {doc_mpi} {err_mpi}")
 
         code, doc, err = run("cost_opt", ok, {"job.orcatemplate": "! r2scan-3c\n"})
         costs = [f["message"] for f in doc["warnings"]
