@@ -3086,6 +3086,33 @@ def test_a_job_that_prints_no_geometry_shows_the_one_it_wrote():
         check("a printed geometry always wins", len(atoms) == 1 and job.file_geometry is None
               and not describe_point(shown).startswith("input"), f"{len(atoms)} {describe_point(shown)!r}")
 
+    # ORCA-DOCKER prints no coordinate block either: the docked pair (host +
+    # guest) exists only in the file the log names, and a docker log names
+    # three -- preoptimized, optimized, docked. The docked file is announced
+    # LAST and must win over the host-only input, which for a docker job names
+    # the host alone (the guest comes from the %DOCKER block, not the xyz).
+    with tempfile.TemporaryDirectory() as tmp:
+        d = Path(tmp)
+        (d / "job.inp").write_text('! XTB ALPB(water)\n%DOCKER\n  GUEST "guest.xyz"\nEND\n'
+                                   "* xyzfile 0 1 host.xyz\n")
+        xyz(d / "host.xyz", [("C", 0.0), ("C", 1.5)])
+        pair = [("C", 0.0), ("C", 1.5), ("O", 3.0), ("O", 3.6), ("H", 4.2)]
+        xyz(d / "job.docker.struc1.all.preoptimized.xyz", pair)
+        xyz(d / "job.docker.struc1.all.optimized.xyz", pair)
+        xyz(d / "job.docker.xyz", pair)
+        (d / "job.out").write_text(
+            "All preoptimized structures saved to:      job.docker.struc1.all.preoptimized.xyz\n"
+            "All optimized structures saved to  :      job.docker.struc1.all.optimized.xyz\n"
+            "Docked structures saved to    job.docker.xyz\n"
+            f"{_TERMINATED}\n")
+        docker = Job(d, "job", d.parent)
+        docker.refresh(gone)
+        atoms, shown = geometry_shown(docker, None)
+        check("a docker job draws the docked pair, not the host-only input",
+              len(atoms) == 5 and describe_point(shown) == "job.docker.xyz",
+              f"{len(atoms)} {describe_point(shown)!r}")
+        check("and the summary counts the pair too", build_report(docker).n_atoms == 5)
+
 
 def test_the_summary_counts_the_whole_system():
     print("\nthe summary counts the whole system, not only the block the log printed")

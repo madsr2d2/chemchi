@@ -679,6 +679,24 @@ def test_geom_never_substitutes_a_geometry():
         code, out, err = t.run("geom", "solvated", "--cycle", "1")
         check("but a cycle that was never printed is still refused", code == 2, out + err)
 
+        # ORCA-DOCKER: no coordinate block either, and the log names the
+        # preoptimized and optimized sets before the docked pair. The docked
+        # file is announced last and must be the geometry, not host.xyz.
+        dock = t.root / "docked"
+        dock.mkdir()
+        (dock / "job.inp").write_text('! XTB ALPB(water)\n%DOCKER\n  GUEST "guest.xyz"\nEND\n'
+                                      "* xyzfile 0 1 host.xyz\n")
+        (dock / "host.xyz").write_text("2\nhost\nC 0.0 0.0 0.0\nC 1.5 0.0 0.0\n")
+        (dock / "job.docker.xyz").write_text(
+            "5\npair\nC 0.0 0.0 0.0\nC 1.5 0.0 0.0\nO 3.0 0.0 0.0\nO 3.6 0.0 0.0\nH 4.2 0.0 0.0\n")
+        (dock / "job.out").write_text(
+            "All optimized structures saved to  :      job.docker.struc1.all.optimized.xyz\n"
+            "Docked structures saved to    job.docker.xyz\n" + _DONE + "\n")
+        code, out, err = t.run("geom", "docked")
+        lines = out.split("\n")
+        check("a docker job draws the docked pair the log names, not the host-only input",
+              code == 0 and lines[0] == "5" and lines[1] == "docked · job.docker.xyz", out + err)
+
 
 def test_snapshot_writes_a_png():
     print("\nsnapshot: renders a job's geometry to a PNG, or exits 2 with no geometry")
