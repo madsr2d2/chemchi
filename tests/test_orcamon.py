@@ -10575,6 +10575,36 @@ def test_input_describes_a_crest_toml():
               and crest.get("source") == "file",
               f"{code} {doc} {err!r}")
 
+        fake = _fake_orca(root / "orca_bin")
+        orca = os.path.realpath(fake)
+        _orcamon([
+            *argv, "derive", "diol", "--crest", "ancopt", "--method", "orca",
+            "--orca-cmd", str(fake), "--orca-input", "! r2scan-3c def2/J",
+            "--orca-memory", "3000", "--orca-threads", "4",
+            "--draft", str(root / "x2"), "--no-focus"])
+        code, out, err = _orcamon([*argv, "input", "x2"])
+        check("input shows an ORCA level's binary, ! line and template",
+              code == 0 and "method     ORCA" in out
+              and f"orca cmd   {orca}" in out
+              and "orca line  ! r2scan-3c def2/J" in out
+              and "template   job.orcatemplate" in out,
+              f"{code} {out!r} {err!r}")
+
+        code, out, err = _orcamon([*argv, "show", "x2"])
+        check("show names the ORCA level on the run line",
+              code == 0 and "CREST · Opt  ORCA" in out,
+              f"{code} {out!r} {err!r}")
+
+        code, doc, err = _json([*argv, "input", "x2", "--json"])
+        crest = (doc or {}).get("crest", {})
+        check("--json keeps its twelve crest keys and reports the method as orca",
+              code == 0
+              and set(crest) == {"runtype", "label", "methods", "charge", "uhf",
+                                 "solvent", "threads", "input", "input_ensemble",
+                                 "constraints", "freeze", "source"}
+              and crest.get("methods") == ["orca"],
+              f"{code} {doc} {err!r}")
+
 
 def test_input_reads_the_log_and_every_line():
     print("\ninput: the log's own TOML copy, and the frozen and dynamics lines")
