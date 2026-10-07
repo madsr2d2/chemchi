@@ -39,10 +39,11 @@ EXIT_CODES = (
 DEFAULT_MAX_LINES = 60
 
 # The `--point` help every command that names a path point shares: an IRC or
-# NEB path point, or a position in a finished CREST ensemble (D10).
-POINT_HELP = ("a point on an IRC or NEB path, or a CREST ensemble: the signed IRC point "
-              "(0 is the TS, negative is backward), the NEB image, or the conformer "
-              "(1 is the lowest)")
+# NEB path point, a position in a finished CREST ensemble, or an ORCA-DOCKER
+# pose (D10).
+POINT_HELP = ("a point on an IRC or NEB path, a CREST ensemble or an ORCA-DOCKER pose set: "
+              "the signed IRC point (0 is the TS, negative is backward), the NEB image, the "
+              "conformer (1 is the lowest), or the DOCKER structure number")
 
 
 _Formatter = argparse.RawDescriptionHelpFormatter

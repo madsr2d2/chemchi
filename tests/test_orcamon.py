@@ -772,6 +772,10 @@ def test_a_docker_job_is_a_path_of_poses():
               and "DOCKER     lowest interaction energy -5.00 kcal/mol (structure 2)" in out,
               out + err)
 
+        code, out, err = t.run("geom", "opt_done", "--point", "1")
+        check("--point on a job with no path names the DOCKER pose set",
+              code == 2 and "or an ORCA-DOCKER pose set" in err, out + err)
+
 
 def test_a_multilayer_job_uses_the_whole_system():
     print("\na multilayer job whose log printed only a QM block is resolved whole by the CLI")
