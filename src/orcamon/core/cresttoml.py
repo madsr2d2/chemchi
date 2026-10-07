@@ -14,6 +14,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import shutil
 import tomllib
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -169,7 +170,9 @@ def template_problems(text: str, name: str) -> list[str]:
     substring `md`, `opt` or `freq` anywhere (so `SMD` trips `md`), and on a
     `%` line containing `coords`, because it writes the coordinates itself.
     With no `!` line at all, it appends `EnGrad` to the first one, which is
-    none of them."""
+    none of them. Measured with CREST 3.0.2: it passes only a template's
+    first line to ORCA and the rest arrives garbled, so a template of more
+    than one line is a problem too."""
     problems = []
     found_bang = False
     for line in text.splitlines():
@@ -189,9 +192,24 @@ def template_problems(text: str, name: str) -> list[str]:
         if s.startswith("%") and "coords" in s:
             problems.append(
                 f"{name}: CREST refuses a %coords block: it writes the coordinates itself")
+    if len(text.splitlines()) > 1:
+        problems.append(
+            f"{name}: CREST passes only a template's first line to ORCA (the rest "
+            "arrives garbled): put the whole ORCA input on one ! line")
     if not found_bang:
         problems.append(f"{name}: no ! line: CREST adds EnGrad to the first one")
     return problems
+
+
+def template_is_parallel(text: str) -> bool:
+    """True when a template line makes CREST run ORCA in parallel: a `!` or
+    `%` line whose left-trimmed, lower-cased text contains `pal` (CREST's own
+    test)."""
+    for line in text.splitlines():
+        s = line.lstrip().lower()
+        if s.startswith(("!", "%")) and "pal" in s:
+            return True
+    return False
 
 
 def levels(doc: dict) -> list[dict]:
@@ -448,6 +466,11 @@ def check_crest_job(job) -> InputCheck:
             if text is not None:
                 for message in template_problems(text, template):
                     errors.append(Finding("crest_orca_template", message))
+                if template_is_parallel(text) and shutil.which("mpirun") is None:
+                    warnings.append(Finding(
+                        "crest_orca_mpirun",
+                        f"{template}: PAL makes CREST run ORCA in parallel, which "
+                        "needs mpirun, and mpirun is not on PATH"))
         for key in CREST_31_ORCA_KEYS:
             if key in level:
                 warnings.append(Finding(
