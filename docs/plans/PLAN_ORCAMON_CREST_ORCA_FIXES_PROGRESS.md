@@ -4,7 +4,7 @@ Plan: `docs/plans/PLAN_ORCAMON_CREST_ORCA_FIXES.md`. Branch `master` from `maste
 
 | Task | Status | Commits | Rounds | Note |
 |---|---|---|---|---|
-| CF1 derive writes one line, drops three flags, allows --hold | TODO | | | |
+| CF1 derive writes one line, drops three flags, allows --hold | DONE | 6cd0f55 | 1 | PASS. test_monitor 527 pass / 0 failure(s); test_orcamon 870 pass / 0 failure(s). |
 | CF2 one-line templates and the mpirun warning in check | TODO | | | |
 | CF3 README and skill | TODO | | | |
 
@@ -25,4 +25,8 @@ Statuses: TODO | DONE | BLOCKED
 
 ## Log
 
+- 2026-10-07T07:19Z CF1 DONE (commit 6cd0f55, reviewer PASS round 1). Suite: test_monitor 527 pass / 0 failure(s), test_orcamon 870 pass / 0 failure(s).
+
 ## Backlog
+
+- README.md and src/orcamon/skill/crest.md still mention `--orca-memory`, `--orca-threads` and `--orca-template` — assigned to CF3.
