@@ -154,10 +154,11 @@ class Coalescer:
 # One braille sub-dot per point: a whole-cell marker quantises a 16-row chart
 # to about a tenth of its range per row, and near-equal energies merge.
 POINT_MARKER = "braille"
-# The modes whose points are a reaction path -- an IRC, an NEB or a finished
-# CREST ensemble -- rather than the job's own cycle history. Module-level so
-# every method of `ConvergencePlot` can branch on it by name.
-PATH_MODES = ("irc", "neb", "ensemble")
+# The modes whose points are a path -- an IRC, an NEB, a finished CREST
+# ensemble or an ORCA-DOCKER pose set -- rather than the job's own cycle
+# history. Module-level so every method of `ConvergencePlot` can branch on it
+# by name.
+PATH_MODES = ("irc", "neb", "ensemble", "docker")
 
 
 class ConvergencePlot(PlotextPlot):
@@ -286,6 +287,9 @@ class ConvergencePlot(PlotextPlot):
                 elif mode == "neb":
                     self.plt.title(f"NEB: {len(points)} images, dE from image 0")
                     self.plt.xlabel("image")
+                elif mode == "docker":
+                    self.plt.title(f"ORCA-DOCKER: {len(points)} poses, dE from the lowest")
+                    self.plt.xlabel("structure (ORCA's number)")
                 else:
                     self.plt.title(f"CREST ensemble: {len(points)} conformers, "
                                    "dE from the lowest")
