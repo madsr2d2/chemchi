@@ -11199,17 +11199,21 @@ def test_the_docs_describe_running_xtb_and_crest():
     check("the shipped skill names the CREST, hold and method flags",
           "--crest" in text and "--hold" in text and "--method" in text,
           "one of the flags is missing")
-    missing = [word for word in ("--method orca", "--orca-input", "--orca-template",
-                                 "job.orcatemplate", "crest_orca_cost")
+    missing = [word for word in ("--method orca", "--orca-input", "job.orcatemplate",
+                                 "crest_orca_cost", "first line")
                if word not in readme]
-    refused = "(`check` refuses it" in readme
+    stale = [word for word in ("(`check` refuses it", "--orca-memory", "--orca-threads",
+                               "--orca-template", "%cpcm")
+             if word in readme]
     check("the README describes an ORCA level, its template and its cost warning",
-          not missing and not refused, f"missing: {missing}, refuses it: {refused}")
-    missing = [word for word in ("--orca-input", "--orca-template", "job.orcatemplate",
-                                 "crest_orca_cost", "explicit yes")
+          not missing and not stale, f"missing: {missing}, stale: {stale}")
+    missing = [word for word in ("--orca-input", "job.orcatemplate", "crest_orca_cost",
+                                 "explicit yes", "first line")
                if word not in text]
+    stale = [word for word in ("--orca-memory", "--orca-threads", "--orca-template", "%cpcm")
+             if word in text]
     check("the skill describes an ORCA level and the person's explicit yes",
-          not missing, f"missing: {missing}")
+          not missing and not stale, f"missing: {missing}, stale: {stale}")
 
 
 if __name__ == "__main__":

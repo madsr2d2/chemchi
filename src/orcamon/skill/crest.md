@@ -59,13 +59,13 @@ Copy this checklist and keep it up to date:
 ## An ORCA level
 
 `--method orca` writes a level that calls ORCA: CREST runs one ORCA calculation for every
-energy and gradient. `--orca-input "! …"` is the `!` line (`--orca-memory MB` and
-`--orca-threads N` add `%maxcore` and `%pal`), or `--orca-template FILE` is the person's own
-ORCA input; either becomes `DIR/job.orcatemplate`. `--orca-cmd PATH` is the ORCA binary
-(default `ORCAMON_ORCA`, else `orca` on PATH). The charge and multiplicity come from the job,
-never the template. `--solvent` and `--hold` are refused with it: solvation goes in the ORCA
-input, and because CREST refuses a `!` line containing `opt`, `freq` or `md` anywhere, `SMD`
-belongs in a `%cpcm` block.
+energy and gradient. `--orca-input "! …"` is the whole ORCA input, written to
+`DIR/job.orcatemplate`: CREST passes only a template's first line to ORCA, so put
+parallelism (`PAL4`) and solvation (`CPCM(water)`) on that line; ORCA's memory stays at its
+default. `--orca-cmd PATH` is the ORCA binary (default `ORCAMON_ORCA`, else `orca` on PATH).
+The charge and multiplicity come from the job. `--solvent` is refused with it, and because
+CREST refuses a `!` line containing `opt`, `freq` or `md` anywhere, `SMD` cannot be used.
+`--hold` works as for a GFN level.
 
 What it costs is the person's call. Before writing one, tell them, and wait for an explicit yes:
 
@@ -77,8 +77,9 @@ What it costs is the person's call. Before writing one, tell them, and wait for 
   (`orcamon geom DIR --point N` into a file, then `orcamon new` on it).
 
 `check` warns about the cost on every ORCA level (`crest_orca_cost`), whoever wrote the file:
-pass that warning on. It also reports what CREST would refuse in the template, and warns about
-CREST 3.1 keys (`orca_input`, `orca_memory`, a level's `threads`), which earlier builds stop on.
+pass that warning on. It also reports a template of more than one line and what else CREST would
+refuse, warns when `PAL` needs a missing `mpirun`, and warns about CREST 3.1 keys
+(`orca_input`, `orca_memory`, a level's `threads`), which earlier builds stop on.
 
 ## Running it and reading the result
 
