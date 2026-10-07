@@ -51,6 +51,22 @@ monitored internals. `orcamon geom JOB --point N` gives one point's geometry:
 N is the signed IRC point (0 is the TS, negative is backward) or the NEB
 image. An NEB path is the CURRENT one: ORCA rewrites it every iteration.
 
+On an ORCA-DOCKER job, `orcamon energies JOB` lists the optimized poses in
+the order ORCA's pose file holds them (lowest energy first), each by
+ORCA's own structure number, with its dE from the lowest pose and ORCA's
+interaction energy in kcal/mol, and names the structure the docked-complex
+file holds. `--point N` is structure N for `geom`, `measure`,
+`connectivity`, `derive` and `focus`: the number in ORCA's `LOWEST
+INTERACTION ENERGY … (structure N)` line, which is not the pose's
+position in the file. Use these rather than reading the pose files
+yourself.
+
+On a relaxed scan, `orcamon energies JOB` ends with the largest energy
+change between neighbouring steps. A jump much larger than the others
+often means the structure changed abruptly between those steps: look at
+both geometries (`orcamon geom JOB --step N`) and report the jump before
+quoting a barrier from the profile.
+
 ## The log is for monitoring
 
 Energies and frequencies here are read off the live log: they are for

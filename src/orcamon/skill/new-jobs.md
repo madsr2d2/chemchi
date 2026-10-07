@@ -1,5 +1,15 @@
 # New jobs: derive, new, check, run
 
+## Choosing the ORCA module
+
+ORCA 6 has its own modules for several tasks that are otherwise built by
+hand around it: `%DOCKER` docks a guest onto a host, `SOLVATOR` adds
+explicit solvent, `GOAT` searches conformers, and NEB-TS and IRC follow a
+reaction path. Before building such a workflow from CREST runs, scripts or
+hand-placed geometries, check whether the installed ORCA has a module for
+the task (search its manual for the keyword), and tell the person which
+you chose and why.
+
 ## Deriving a job
 
 `orcamon derive SRC --draft DIR` makes a new job from an existing one without
