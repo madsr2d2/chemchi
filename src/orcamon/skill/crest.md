@@ -63,7 +63,9 @@ energy and gradient. `--orca-input "! …"` is the whole ORCA input, written to
 `DIR/job.orcatemplate`: CREST passes only a template's first line to ORCA, so put
 parallelism (`PAL4`) and solvation (`CPCM(water)`) on that line; ORCA's memory stays at its
 default. `--orca-cmd PATH` is the ORCA binary (default `ORCAMON_ORCA`, else `orca` on PATH).
-The charge and multiplicity come from the job. `--solvent` is refused with it, and because
+The charge comes from the job, and the job must be closed-shell: CREST 3.0.2 gives ORCA the
+`uhf` value as the multiplicity, so `derive` refuses any other multiplicity than 1; for an
+open-shell job, offer a plain ORCA job instead. `--solvent` is refused with it, and because
 CREST refuses a `!` line containing `opt`, `freq` or `md` anywhere, `SMD` cannot be used.
 `--hold` works as for a GFN level.
 
