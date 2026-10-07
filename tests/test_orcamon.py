@@ -9313,6 +9313,50 @@ def test_the_tui_scrubs_an_ensemble():
                 os.environ["XDG_CACHE_HOME"] = saved
 
 
+def test_the_tui_scrubs_docker_poses():
+    print("\nthe TUI charts an ORCA-DOCKER pose set and scrubs its poses")
+    import asyncio
+    import tempfile
+    import time as _time
+    from pathlib import Path
+
+    from orcamon.tui.app import MonitorApp
+
+    async def drive(root):
+        app = MonitorApp(root, liveness="mtime", graphics="text", notify_mode="off")
+        async with app.run_test(size=(180, 50)) as pilot:
+            chart = app.query_one("#chart")
+            deadline = _time.monotonic() + 5
+            while not (app.jobs and all(j.parsed for j in app.jobs)
+                       and chart._points) and _time.monotonic() < deadline:
+                await pilot.pause(0.05)
+
+            title = lambda: app.query_one("#geometry").border_title
+            check("the chart is the pose set, on the docked structure",
+                  chart._mode == "docker" and len(chart._points) == 3
+                  and title().endswith("· structure 2"),
+                  f"{chart._mode} {len(chart._points)} {title()!r}")
+            chart.focus()
+            await pilot.press("right")
+            await pilot.pause(0.2)
+            check("right walks the pane to the next pose in file order",
+                  title().endswith("· structure 3"), title())
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp) / "runs"
+        _docker_job(root / "docker")
+
+        saved = os.environ.get("XDG_CACHE_HOME")
+        os.environ["XDG_CACHE_HOME"] = str(Path(tmp) / "cache")
+        try:
+            asyncio.run(drive(root))
+        finally:
+            if saved is None:
+                os.environ.pop("XDG_CACHE_HOME", None)
+            else:
+                os.environ["XDG_CACHE_HOME"] = saved
+
+
 def test_ordinary_commands_answer_for_every_program():
     print("\nORCA-only commands refuse another program's run; the rest answer for it")
     import tempfile
@@ -11535,6 +11579,7 @@ if __name__ == "__main__":
     test_xtb_and_crest_processes_are_seen()
     test_a_crest_ensemble_is_a_path()
     test_the_tui_scrubs_an_ensemble()
+    test_the_tui_scrubs_docker_poses()
     test_ordinary_commands_answer_for_every_program()
     test_conv_and_files_speak_for_crest_and_xtb()
     test_the_docs_name_xtb_and_crest()
