@@ -101,12 +101,19 @@ orcamon wait JOB --until done
 `done` means finished, failed or stopped; `finished` means ORCA terminated
 normally. The exit code follows the status only, so a job can finish, exit
 0 and still carry a flag: read the flags in the summary `wait` prints.
-Waiting blocks and polls. Its default timeout sits below a 10-minute
-tool-call ceiling. On timeout it exits 4 and prints where each job stands.
-To wait longer, run the command in the background and let its exit wake you.
-Never loop `sleep` and `tail` against the output. The conditions are listed
-in reference.md. `--until change` returns on a new status or a new
-flag.
+`wait` blocks and polls. Its default timeout sits below a 10-minute
+tool-call ceiling. On timeout it exits 4 and prints where each job stands
+and what moved during the wait. The conditions are listed in
+reference.md. `--until change` returns on a new status or a new flag.
+
+Never loop `sleep` with `show`, `conv` or `tail` against a running job:
+each loop holds your turn, and the person has to interrupt you to speak.
+- If your shell can run a command in the background and wake you when it
+  exits, run `wait` that way, with a timeout longer than the job needs.
+- If it cannot, do not block on a long job. After starting or checking
+  it, tell the person in a few lines what is running, how far it has got,
+  your estimate of the time left and what you will do when it ends; then
+  end your turn, and check again when the person next writes.
 
 ## Working beside a person
 
@@ -207,3 +214,7 @@ Before changing anything:
   list. When the person is unsure, offer to move rather than delete.
 - `orcamon skill --check` says whether this copy of the skill matches the
   installed orcamon; if it is stale, `orcamon skill install` refreshes it.
+- Name a method in full when you report it: GFN2-xTB, not "GFN2", "XTB2"
+  or "xtb". xtb is the program that runs the GFN-xTB methods, so a person
+  asking for "xtb" may already have it; `orcamon input JOB` says which
+  method each layer of a job uses.
