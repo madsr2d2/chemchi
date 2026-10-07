@@ -85,6 +85,13 @@ _NEB_TRAJECTORY_RE = re.compile(r"Current trajectory will be written to\s+\.+\s+
 _RESULT_FILE_RE = re.compile(
     r"(?:Final structured?|(?:preoptimized|optimized|Docked) structures?)"
     r"\s+saved to\s*:?\s*(\S+)")
+# ORCA-DOCKER's optimized pose set, and the lowest interaction energy it
+# found with ORCA's own number for that structure:
+#     All optimized structures saved to  :      job.docker.struc1.all.optimized.xyz
+#     LOWEST INTERACTION ENERGY: -14.621521 kcal/mol (structure 1)
+_DOCKER_POSES_RE = re.compile(r"All optimized structures saved to\s*:?\s*(\S+)")
+_DOCKER_LOWEST_RE = re.compile(
+    r"LOWEST INTERACTION ENERGY:\s*(-?\d+\.\d+)\s*kcal/mol\s*\(structure\s+(\d+)\)")
 # TODO: SCF non-convergence. No output in hand shows ORCA's exact wording for
 # an SCF that fails to converge (none exists in the tree this was written
 # against), and a marker guessed from memory would silently never fire. Add
@@ -187,7 +194,7 @@ _RARE_MARKERS_RE = re.compile(
     r"|convergence is overachieved|Everything but the energy has converged"
     r"|FORWARD IRC|BACKWARD IRC|STOPPING IRC RUN|trajectory in|dE\(kcal/mol\)"
     r"|E\(0\)|Current trajectory will be written|Numerical calculation"
-    r"|Number of link atoms"
+    r"|Number of link atoms|LOWEST INTERACTION ENERGY"
 )
 _CONV_HINT_RE = re.compile(r"gradient|step|Energy change")
 
@@ -377,6 +384,12 @@ class JobState:
     # A geometry file the job announced it wrote (relative to the job's
     # directory), for jobs that print no coordinates -- see _RESULT_FILE_RE.
     result_geometry_file: str | None = None
+    # An ORCA-DOCKER job's optimized pose set (the last `All optimized
+    # structures saved to` line) and its `LOWEST INTERACTION ENERGY` line:
+    # the energy in kcal/mol and ORCA's structure number.
+    docker_poses_file: str | None = None
+    docker_lowest_ie_kcal: float | None = None
+    docker_lowest_structure: int | None = None
     final_energy: float | None = None
     final_energy_label: str | None = None
     # Every imaginary frequency (cm**-1, negative) of the LAST frequency block
@@ -661,6 +674,15 @@ class JobState:
         m = _RESULT_FILE_RE.search(line)
         if m:
             self.result_geometry_file = m.group(1)
+
+        m = _DOCKER_POSES_RE.search(line)
+        if m:
+            self.docker_poses_file = m.group(1)
+
+        m = _DOCKER_LOWEST_RE.search(line)
+        if m:
+            self.docker_lowest_ie_kcal = float(m.group(1))
+            self.docker_lowest_structure = int(m.group(2))
 
         m = _LINK_ATOMS_RE.match(line.strip())
         if m:

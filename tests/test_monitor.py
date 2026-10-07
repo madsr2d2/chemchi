@@ -3054,6 +3054,21 @@ Docked structures saved to    job.docker.xyz
           f"{state.result_geometry_file}")
 
     state = JobState(path=Path("/nonexistent"))
+    _feed(state, """
+All preoptimized structures saved to:      job.docker.struc1.all.preoptimized.xyz
+All optimized structures saved to  :      job.docker.struc1.all.optimized.xyz
+LOWEST INTERACTION ENERGY: -14.621521 kcal/mol (structure 1)
+Docked structures saved to    job.docker.xyz
+""")
+    check("the optimized pose set is kept beside the docked complex",
+          state.docker_poses_file == "job.docker.struc1.all.optimized.xyz"
+          and state.result_geometry_file == "job.docker.xyz",
+          f"{state.docker_poses_file} {state.result_geometry_file}")
+    check("the lowest interaction energy and ORCA's structure number are read",
+          state.docker_lowest_ie_kcal == -14.621521 and state.docker_lowest_structure == 1,
+          f"{state.docker_lowest_ie_kcal} {state.docker_lowest_structure}")
+
+    state = JobState(path=Path("/nonexistent"))
     _feed(state, "Final structured saved to        :             job.solvator.xyz")
     check("SOLVATOR's line is unchanged",
           state.result_geometry_file == "job.solvator.xyz",
