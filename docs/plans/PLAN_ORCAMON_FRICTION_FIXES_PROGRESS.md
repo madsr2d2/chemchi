@@ -10,7 +10,7 @@ Plan: `docs/plans/PLAN_ORCAMON_FRICTION_FIXES.md`. Branch `master` from `master`
 | FF4 TUI charts DOCKER poses | DONE | 3cfc2ab | 1 | test_orcamon 889 pass / 0 failure; test_monitor 537 pass / 0 failure; titles end `· structure 2` then `· structure 3` |
 | FF5 wait timeout says what moved | DONE | 83130a4 | 1 | test_orcamon 894 pass / 0 failure; test_monitor 537 pass / 0 failure; `"timed_out": True` JSON document untouched |
 | FF6 scan energies names the largest step change | DONE | 2f152a3 | 1 | test_orcamon 895 pass / 0 failure; test_monitor 537 pass / 0 failure; `--json` untouched; footer `1 -> 2, +26.25 kJ/mol` |
-| FF7 skill waiting advice and method names | TODO | | | |
+| FF7 skill waiting advice and method names | DONE | 0ce2a3a | 1 | test_orcamon 895 pass / 0 failure; test_monitor 537 pass / 0 failure; greps 0 and 1; waiting.json parses; only fenced `orcamon wait JOB --until done` |
 | FF8 skill: ORCA modules, DOCKER poses, scan jumps | TODO | | | |
 
 Statuses: TODO | DONE | BLOCKED
@@ -48,6 +48,8 @@ Statuses: TODO | DONE | BLOCKED
 - FF5: A job whose path progress (an IRC's `_path_progress`) moves shown by `_progress` has no test.
 - FF6: With `--last` showing fewer than three steps the footer is omitted, as the plan specifies; no test exercises it.
 - FF6: A tie between equal-magnitude changes picks the first pair (Python `max`); no test covers it.
+- FF7: That the `wait` timeout output really prints "what moved during the wait" was not confirmed by running `wait`; the new text states it and FF5 is done.
+- FF7: The `docs/skill-evals/waiting.json` scenario is not run by any test, so whether an agent follows the new advice is unexercised.
 
 ## Log
 
@@ -57,6 +59,7 @@ Statuses: TODO | DONE | BLOCKED
 - 2026-10-07T19:32:33+00:00 FF4 DONE (3cfc2ab), round 1, reviewer PASS: test_orcamon.py 889 pass / 0 failure(s), test_monitor.py 537 pass / 0 failure(s).
 - 2026-10-07T19:38:59+00:00 FF5 DONE (83130a4), round 1, reviewer PASS: test_orcamon.py 894 pass / 0 failure(s), test_monitor.py 537 pass / 0 failure(s).
 - 2026-10-07T19:45:14+00:00 FF6 DONE (2f152a3), round 1, reviewer PASS: test_orcamon.py 895 pass / 0 failure(s), test_monitor.py 537 pass / 0 failure(s).
+- 2026-10-07T19:51:26+00:00 FF7 DONE (0ce2a3a), round 1, reviewer PASS: test_orcamon.py 895 pass / 0 failure(s), test_monitor.py 537 pass / 0 failure(s); skill greps and JSON check pass.
 
 ## Backlog
 
