@@ -35,8 +35,15 @@ print coordinates for every cycle. When the one asked for was not printed,
 the command exits 2 and names the nearest earlier cycle that was. Report
 that; do not quietly use the other geometry in its place. A job that prints
 no coordinates at all (ORCA's SOLVATOR writes its cluster to a file) gives the
-geometry file the log names, or else its input geometry. The XYZ comment line
-and the pane title say which, so report it as that file, not as a cycle.
+geometry file the log names, or else its input geometry. A multilayer job
+(QM/MM, QM/XTB, ONIOM) whose log printed only its QM subsystem is given as the
+whole system in the same way: the input geometry, for every cycle, so atom
+numbers are ORCA's own whole-system numbers in `geom`, `measure`, `select`,
+`edit`, `derive`, `build`, `focus` and the TUI alike; `connectivity` alone
+compares the printed QM blocks. For an optimisation, that whole-system
+geometry is the starting one, so say so and do not report it as the optimised
+structure. The XYZ comment line and the pane title say which, so report it as
+that file, not as a cycle.
 
 On an IRC or NEB job, `orcamon energies JOB` is the path, one row per point:
 the dE is from the TS (IRC) or from image 0 (NEB), and an IRC row carries its

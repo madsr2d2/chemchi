@@ -368,7 +368,8 @@ and stays queued, exit 2 that it could not be shown.
 ## Saving a picture
 
 `orcamon snapshot JOB -o view.png` renders a job's latest geometry (or the
-file it wrote, when the log prints none) to a PNG -- the same renderer the
+file it wrote, or its input geometry, when the log prints none or only a
+multilayer job's QM subsystem) to a PNG -- the same renderer the
 pixel panes use, with the same `--representation`, `--no-fog`,
 `--see-through`, `--no-labels` and `--distances` options, the
 `--elev`/`--azim` view, and `--mode N`/`--phase DEG` to draw one phase of
