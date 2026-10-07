@@ -817,23 +817,25 @@ orcamon writes no QCG explicit solvation (`--qcg` is CREST's command line
 only) and none of the ensemble runtypes (`screen_ensemble`,
 `ancopt_ensemble`), `sp` or `numhess`.
 
-**A level that calls ORCA.** `--method orca` writes a level that runs ORCA
-for every energy and gradient, with only the two keys every CREST 3 build
-reads: `orca_cmd` (`--orca-cmd PATH`; default `$ORCAMON_ORCA`, else `orca` on
-PATH, written as an absolute path) and `orca_template = "job.orcatemplate"`.
-`--orca-input "! …"` writes that template from the `!` line, with `%maxcore`
-from `--orca-memory MB` and `%pal` from `--orca-threads N`;
-`--orca-template FILE` copies the person's own ORCA input instead. CREST adds
-`EnGrad` and the coordinates and takes the charge and multiplicity from the
-level. `--solvent` and `--hold` are refused with it. `check` reports what
-CREST would refuse in the template (a `!` line containing `opt`, `freq` or
-`md` anywhere, so `SMD` belongs in a `%cpcm` block; a `%coords` block;
-`$new_job`), and warns on every ORCA level (`crest_orca_cost`): an
-optimization is faster as a plain ORCA job, and a search or dynamics makes
-thousands of ORCA calculations. A hand-written level's CREST 3.1 keys
-(`orca_input`, `orca_memory`, `orca_maxcore`, `ncores`, a level's `threads`)
-get a warning: CREST 3.0 stops on a key it does not know. `orcamon run` starts
-ORCA under `crest`, and `orcamon stop` ends the whole tree.
+**A level that calls ORCA.** `--method orca` writes a level that runs ORCA for
+every energy and gradient, with only the two keys every CREST 3 build reads:
+`orca_cmd` (`--orca-cmd PATH`; default `$ORCAMON_ORCA`, else `orca` on PATH,
+written as an absolute path) and `orca_template = "job.orcatemplate"`.
+`--orca-input "! …"` is written there as the whole template: CREST passes only
+a template's first line to ORCA (the rest arrives garbled), so parallelism
+(`PAL4`) and solvation (`CPCM(water)`) go on that line, and ORCA's memory stays
+at its own default. CREST adds `EnGrad` and the coordinates, takes the charge
+and multiplicity from the level, and runs ORCA in `calculation.level.1/`, which
+it removes afterwards. `--solvent` is refused with it; `--hold` works as for a
+GFN level. `check` reports a template of more than one line, and what else
+CREST would refuse (a `!` line containing `opt`, `freq` or `md` anywhere, so
+`SMD` cannot be used; `$new_job`), warns when `PAL` needs an `mpirun` that is
+not on PATH, and warns on every ORCA level (`crest_orca_cost`): an optimization
+is faster as a plain ORCA job, and a search or dynamics makes thousands of ORCA
+calculations. A hand-written level's CREST 3.1 keys (`orca_input`,
+`orca_memory`, `orca_maxcore`, `ncores`, a level's `threads`) get a warning:
+CREST 3.0 stops on a key it does not know. `orcamon run` starts ORCA under
+`crest`, and `orcamon stop` ends the whole tree.
 
 ## State cache
 
@@ -1340,9 +1342,8 @@ usage: orcamon derive [-h] [--root DIR] [--liveness {auto,process,slurm,mtime}]
                       [--hold SPEC] [--hold-force K]
                       [--method {gfn2,gfn1,gfn0,gfnff,orca}] [--solvent NAME]
                       [--threads N] [--charge C] [--mult M] [--md-length PS]
-                      [--md-temp K] [--orca-cmd PATH]
-                      [--orca-input LINE | --orca-template FILE] [--orca-memory MB]
-                      [--orca-threads N] [--keywords LINE] [--inhess JOB]
+                      [--md-temp K] [--orca-cmd PATH] [--orca-input LINE]
+                      [--keywords LINE] [--inhess JOB]
                       [--qm-atoms SPEC | --add-qm SPEC | --remove-qm SPEC] [--no-focus]
                       [--cycle C] [--step S] [--point N] [--json]
                       JOB
@@ -1384,10 +1385,8 @@ options:
   --md-temp K           with --crest dynamics: the temperature in K (default: 298.15)
   --orca-cmd PATH       with --method orca: the ORCA binary (default: $ORCAMON_ORCA,
                         else orca on PATH)
-  --orca-input LINE     with --method orca: the ORCA ! line, written to job.orcatemplate
-  --orca-template FILE  with --method orca: an ORCA input, copied to job.orcatemplate
-  --orca-memory MB      with --orca-input: %maxcore, MB per core
-  --orca-threads N      with --orca-input: %pal nprocs, cores per ORCA call
+  --orca-input LINE     with --method orca: the ORCA ! line, written to
+                        job.orcatemplate; put PALn and CPCM(...) on it
   --keywords LINE       replace the source's ! lines with this one (e.g. "! B97-3c
                         Freq"); omit to keep the source's
   --inhess JOB          read JOB's <stem>.hess as the initial Hessian (inhess Read);
