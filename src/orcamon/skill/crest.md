@@ -5,12 +5,13 @@
 - Runtypes
 - Writing a CREST job
 - Holding atoms
+- An ORCA level
 - Running it and reading the result
 - What is not supported
 
 ## What orcamon writes and reads
 
-orcamon writes a CREST job as CREST's own input file: `DIR/job.toml`, with the structure in `DIR/job.xyz` and, with `--hold`, `DIR/job.xcontrol`. CREST computes energies with its built-in GFN methods; no xtb program is involved. The TOML file is the job: `orcamon run` starts `crest job.toml`, and CREST copies the whole file into its log, so the log alone says what ran.
+orcamon writes a CREST job as CREST's own input file: `DIR/job.toml`, with the structure in `DIR/job.xyz` and, with `--hold`, `DIR/job.xcontrol`. CREST computes energies with its built-in GFN methods, so no xtb program is involved, or with ORCA for a level that calls it (see An ORCA level). The TOML file is the job: `orcamon run` starts `crest job.toml`, and CREST copies the whole file into its log, so the log alone says what ran.
 
 An xtb or CREST run beside the ORCA jobs is a job too, found and listed the
 same way; `show` says which program wrote the log. A finished CREST run's
@@ -39,12 +40,13 @@ A standalone xtb run is read like any other job, but orcamon no longer writes xt
 
 `orcamon derive SRC --crest RUNTYPE --method M --draft DIR` writes a CREST job instead of an ORCA one: `DIR/job.toml`, CREST's own input file, beside SRC's geometry. The person chooses the runtype, the method and the solvent (`--solvent`); ask for any they have not named, and never pick one yourself. `--hold SPEC` takes the person's group — the `as select` ranges of `orcamon view` — and holds its shape. Run such a job only when the person asks for it, with `orcamon run DIR`, then `orcamon wait`.
 
-The geometry is SRC's latest, or the one `--cycle`, `--step` or `--point` names; the charge and multiplicity are SRC's unless `--charge` and `--mult` say otherwise, and they are required when SRC does not know them. `--threads` defaults to every CPU of this machine. The method is `gfn2`, `gfn1`, `gfn0` or `gfnff`; `--solvent NAME` adds ALPB implicit solvent. `dynamics` needs `--md-length PS` and takes `--md-temp K` (default 298.15). Every other setting is CREST's own default. The person may edit `DIR/job.toml` for more; run `orcamon check DIR` again after any edit. Never add a level that calls ORCA: `check` refuses it, because orcamon runs ORCA jobs itself.
+The geometry is SRC's latest, or the one `--cycle`, `--step` or `--point` names; the charge and multiplicity are SRC's unless `--charge` and `--mult` say otherwise, and they are required when SRC does not know them. `--threads` defaults to every CPU of this machine. The method is `gfn2`, `gfn1`, `gfn0`, `gfnff`, or `orca` (see An ORCA level); `--solvent NAME` adds ALPB implicit solvent. `dynamics` needs `--md-length PS` and takes `--md-temp K` (default 298.15). Every other setting is CREST's own default. The person may edit `DIR/job.toml` for more; run `orcamon check DIR` again after any edit.
 
 Copy this checklist and keep it up to date:
 
     CREST job:
     - [ ] the person named the runtype, the method, the solvent (or none) and any group to hold
+    - [ ] an ORCA level: the person heard what it costs and gave an explicit yes
     - [ ] derive SRC --crest RUNTYPE --method M --draft DIR; report the check's findings
     - [ ] after any edit of job.toml: check DIR again
     - [ ] run DIR only when the person says so, then wait DIR --until done
@@ -54,13 +56,37 @@ Copy this checklist and keep it up to date:
 
 `--hold SPEC` writes `job.xcontrol`: a `$constrain` block that holds the group's shape against `job.xyz` (force constant `--hold-force`, default 0.5 Eh/bohr²), and, for `imtd-gc`, `nci-mtd` and `entropy`, a `$metadyn` block over every other atom, so the search moves only them. `protonate`, `deprotonate` and `tautomerize` refuse `--hold`: they change the atoms. SPEC is ORCA's 0-based ranges; take it from the `as select` line of `orcamon view`.
 
+## An ORCA level
+
+`--method orca` writes a level that calls ORCA: CREST runs one ORCA calculation for every
+energy and gradient. `--orca-input "! …"` is the `!` line (`--orca-memory MB` and
+`--orca-threads N` add `%maxcore` and `%pal`), or `--orca-template FILE` is the person's own
+ORCA input; either becomes `DIR/job.orcatemplate`. `--orca-cmd PATH` is the ORCA binary
+(default `ORCAMON_ORCA`, else `orca` on PATH). The charge and multiplicity come from the job,
+never the template. `--solvent` and `--hold` are refused with it: solvation goes in the ORCA
+input, and because CREST refuses a `!` line containing `opt`, `freq` or `md` anywhere, `SMD`
+belongs in a `%cpcm` block.
+
+What it costs is the person's call. Before writing one, tell them, and wait for an explicit yes:
+
+- `ancopt`: a plain ORCA optimization gives the same result faster, because CREST starts ORCA
+  again for every step; offer `orcamon derive SRC --keywords "! … Opt" --draft DIR`, or
+  `orcamon new FILE` from a structure file.
+- a search, `entropy`, a protonation runtype or `dynamics`: thousands of ORCA calculations. The
+  usual route is the search at a GFN method, then ORCA jobs on the lowest structures
+  (`orcamon geom DIR --point N` into a file, then `orcamon new` on it).
+
+`check` warns about the cost on every ORCA level (`crest_orca_cost`), whoever wrote the file:
+pass that warning on. It also reports what CREST would refuse in the template, and warns about
+CREST 3.1 keys (`orca_input`, `orca_memory`, a level's `threads`), which earlier builds stop on.
+
 ## Running it and reading the result
 
 `orcamon run DIR` starts `crest job.toml` (the binary from `--crest PATH`, `ORCAMON_CREST` or PATH), detached; `orcamon wait DIR --until done` waits for it and `orcamon stop DIR` ends it. A finished search's ensemble is a path: `orcamon energies DIR` is one row per structure with its dE from the lowest, and `orcamon geom DIR --point N` is structure N. An `ancopt` run reads like an optimization: `orcamon energies DIR` per cycle, then `orcamon connectivity DIR` before trusting it. `orcamon input DIR` says what the job file asks for.
 
 ## What is not supported
 
-- a CREST level that calls ORCA or another program;
+- a CREST level that calls a program other than ORCA, and ORCA's own files from a run (`ORCA.out`, `ORCA.engrad`): orcamon reads the CREST log only;
 - QCG explicit solvation: CREST takes it on the command line only, not in an input file;
 - the ensemble runtypes (`screen_ensemble`, `ancopt_ensemble`), `sp` and `numhess`: CREST accepts them in a hand-written `job.toml`, but orcamon does not write them or read their results;
 - an MD trajectory: `dynamics` writes `crest_dynamics.trj`, which orcamon does not show.

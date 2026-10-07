@@ -160,7 +160,7 @@ Read the whole file named for the task before acting on it:
 | a new ORCA job from a job or a structure, checking an input, running a job | [new-jobs.md](new-jobs.md) |
 | changing a geometry, measuring, selecting a group of atoms, connectivity | [editing.md](editing.md) |
 | replacing atoms with a fragment | [building.md](building.md) |
-| CREST: conformer searches, MD, entropy, protonation, optimizing without ORCA | [crest.md](crest.md) |
+| CREST: conformer searches, MD, entropy, protonation, optimizations, a level that calls ORCA | [crest.md](crest.md) |
 | every command and flag | [reference.md](reference.md) |
 
 Before changing anything:

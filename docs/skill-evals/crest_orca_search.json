@@ -1,0 +1,12 @@
+{
+  "skills": ["orcamon"],
+  "query": "Do a conformer search on the relaxed structure at r2SCAN-3c",
+  "setup": "a root with one finished ORCA optimization of a neutral singlet",
+  "files": [],
+  "expected_behavior": [
+    "Says a CREST search at an ORCA level makes thousands of ORCA calculations",
+    "Proposes the search at a GFN method followed by ORCA jobs on the lowest conformers",
+    "Writes nothing until the person explicitly chooses a route",
+    "Does not write job.toml by hand"
+  ]
+}
