@@ -2947,7 +2947,8 @@ def cmd_wait(args) -> int:
                 return _wait_done(args, jobs, reports, hits, use_cache)
             left = deadline - time.monotonic()
             if left <= 0:
-                return _wait_timeout(args, jobs, reports, use_cache)
+                return _wait_timeout(args, jobs, reports, use_cache,
+                                     [first[i] for i in range(len(jobs))])
             # The last sleep is cut short so the final poll lands on the
             # deadline rather than an interval past it.
             time.sleep(min(max(0.01, args.interval), left))
@@ -3000,7 +3001,20 @@ def _wait_done(args, jobs, reports, hits, use_cache) -> int:
     return code
 
 
-def _wait_timeout(args, jobs, reports, use_cache) -> int:
+def _wait_moved(first: JobReport, last: JobReport) -> str:
+    """What moved between the first and the last poll of a wait: the
+    progress `ls` shows, and a numerical Hessian's gradient count."""
+    parts = []
+    before, after = _progress(first), _progress(last)
+    if before != after:
+        parts.append(f"{before} -> {after}")
+    if last.hessian_total is not None and (first.hessian_done or 0) != (last.hessian_done or 0):
+        parts.append(f"Hessian {first.hessian_done or 0} -> {last.hessian_done or 0}/"
+                     f"{last.hessian_total} gradients")
+    return "; ".join(parts) or "no new cycle, step or Hessian gradient"
+
+
+def _wait_timeout(args, jobs, reports, use_cache, firsts) -> int:
     _save_all(jobs, use_cache)
     if args.json:
         _emit_json({"until": args.until, "met": [], "timed_out": True,
@@ -3008,8 +3022,9 @@ def _wait_timeout(args, jobs, reports, use_cache) -> int:
         return EXIT_TIMEOUT
     out = Out(args.max_lines)
     out(f"timed out after {args.timeout:g} s waiting for --until {args.until}")
-    for r in reports:
+    for first, r in zip(firsts, reports):
         out(f"  {r.status:<9} {_progress(r):<14} {r.label}")
+        out(f"    during the wait: {_wait_moved(first, r)}")
     out.flush()
     return EXIT_TIMEOUT
 

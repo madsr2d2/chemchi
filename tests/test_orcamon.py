@@ -1187,8 +1187,41 @@ def test_wait_returns_when_the_job_is_done():
         check("with several jobs, any one done returns at once", code == 0 and "scan_done" in out, out + err)
         code, out, err = t.run("wait", "opt_done", "--until", "change", "--interval", "0.2", "--timeout", "1")
         check("nothing changing times out with 4", code == 4 and "timed out" in out, f"{code} {out}")
+        check("and says nothing moved during the wait",
+              "during the wait: no new cycle, step or Hessian gradient" in out, out)
         code, out, err = t.run("wait", "opt_done", "--until", "sometime")
         check("a bad condition is a usage error", code == 2, err)
+
+
+def test_wait_says_what_moved():
+    print("\nwait: a timeout says what moved during the wait")
+    from dataclasses import replace
+
+    from orcamon.cli.commands import _wait_moved
+    from orcamon.core.report import JobReport
+
+    base = JobReport(
+        schema=1, label="rxn/ts_anion", path="/x", stem="job", run_types=["OptTS"], method="", basis=None,
+        charge=0, mult=1, layers={}, multilayer=False, n_atoms=None, n_qm_atoms=None, nprocs=None,
+        maxcore_mb=None, status="running", liveness_source="process", sched_id=None, cycle=3,
+        max_cycles=None, scan_step=None, scan_total=None, scan_coordinate=None, wall_time_s=None,
+        last_output_age_s=None, opt_converged=False, opt_maxiter_reached=False,
+        hessian_done=None, hessian_total=None, criteria=None,
+        negative_eigenvalues=None, imaginary_freqs=None, freq_cycle=None, energy_eh=None,
+        energy_label=None, delta_kj_mol=None, scan_max_kj_mol=None, scan_max_at=None, qm2_errors=0,
+        crash_lines=[], attention=[],
+    )
+    check("a cycle count that moved is shown from and to",
+          _wait_moved(replace(base, cycle=98, max_cycles=400),
+                      replace(base, cycle=151, max_cycles=400)) == "cyc 98/400 -> cyc 151/400")
+    h = replace(base, cycle=1, max_cycles=400, hessian_done=40, hessian_total=397)
+    check("a Hessian's gradients that moved are shown",
+          _wait_moved(h, replace(h, hessian_done=188)) == "Hessian 40 -> 188/397 gradients")
+    check("a scan's step and cycle are shown",
+          _wait_moved(replace(base, cycle=7, scan_step=3, scan_total=16),
+                      replace(base, cycle=2, scan_step=5, scan_total=16)) == "step 3/16·7 -> step 5/16·2")
+    check("nothing moving says so",
+          _wait_moved(base, base) == "no new cycle, step or Hessian gradient")
 
 
 def test_the_other_commands_answer_boundedly():
@@ -11466,6 +11499,7 @@ if __name__ == "__main__":
     test_measure_names_the_geometry_it_measured()
     test_the_bond_cache_holds_the_geometry_it_answers_for()
     test_wait_returns_when_the_job_is_done()
+    test_wait_says_what_moved()
     test_the_other_commands_answer_boundedly()
     test_files_summarises_a_job_directory()
     test_tail_grep_searches_the_whole_log()
