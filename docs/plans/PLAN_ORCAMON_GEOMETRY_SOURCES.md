@@ -181,7 +181,7 @@ Header sha `1c1077b`. Suites run on this checkout with the commands in § Verifi
   with `from test_monitor import …` (e.g. `_neb_tree`). `test_monitor.py`'s `_Job` stub
   (line 475) has only `state`, so `getattr(job, "file_geometry", None)` is `None` for it.
   `test_orcamon.py` has `_DONE` (line 129), `_Tree` (line 434, `t.root`, `t.run`, `t.json`) and
-  `_orcamon` (line 414). The TUI idiom is in `test_the_neb_path_is_drawn` (around line 853): build
+  `_orcamon` (line 414). The TUI idiom is in `test_an_neb_is_listed_and_drawn` (around line 853): build
   `MonitorApp(root, liveness="mtime", graphics="text", notify_mode="off")`, drive
   `app.run_test(size=(180, 50))`, wait on a deadline, read `app.query_one("#geometry").border_title`.
 - **Text to update, read:** `src/orcamon/skill/monitoring.md` lines 33–39 (the paragraph beginning
@@ -488,7 +488,7 @@ two printed blocks and must not (D9). `snapshot` resolves its own point.
    The `if point is None or not point.atoms:` line after it stays.
 4. In `tests/test_orcamon.py`, add `test_a_multilayer_job_uses_the_whole_system()`: import
    `_multilayer_job` inside it with `from test_monitor import _multilayer_job` (as
-   `test_the_neb_path_is_drawn` imports `_neb_tree`); in a `tempfile.TemporaryDirectory()` `tmp`,
+   `test_an_neb_is_listed_and_drawn` imports `_neb_tree`); in a `tempfile.TemporaryDirectory()` `tmp`,
    `root = Path(tmp) / "tree"`, `_multilayer_job(root)`, and
    `argv = ["--root", str(root), "--liveness", "mtime", "--no-cache"]`; then, with `_orcamon`,
    EXACTLY these six checks (each also requiring exit code 0):
@@ -547,7 +547,7 @@ and `_title_geometry` would call that cycle "not printed" although it printed a 
 2. In `tests/test_orcamon.py`, add `test_the_pane_draws_a_multilayer_job_whole()`: import
    `_multilayer_job` from `test_monitor` inside it; in a `tempfile.TemporaryDirectory()` `tmp`,
    `root = Path(tmp) / "tree"`, `_multilayer_job(root)`; then, following the TUI idiom of
-   `test_the_neb_path_is_drawn` (§ Facts), drive
+   `test_an_neb_is_listed_and_drawn` (§ Facts), drive
    `MonitorApp(root, liveness="mtime", graphics="text", notify_mode="off")` with
    `run_test(size=(180, 50))`, wait (deadline 5 s, `await pilot.pause(0.05)` per round) until
    `app.jobs and all(j.parsed for j in app.jobs)`, then `await pilot.pause(0.2)`, and make EXACTLY
