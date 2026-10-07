@@ -826,7 +826,11 @@ a template's first line to ORCA (the rest arrives garbled), so parallelism
 (`PAL4`) and solvation (`CPCM(water)`) go on that line, and ORCA's memory stays
 at its own default. CREST adds `EnGrad` and the coordinates, takes the charge
 and multiplicity from the level, and runs ORCA in `calculation.level.1/`, which
-it removes afterwards. `--solvent` is refused with it; `--hold` works as for a
+it removes afterwards. An ORCA level is closed-shell only: CREST 3.0.2 gives
+ORCA the level's `uhf` as the multiplicity, so `derive --method orca` refuses a
+multiplicity other than 1 and `check` reports an ORCA level whose `uhf` is not
+0 (`crest_orca_spin`). A level with no `orca_cmd` is an error too: that CREST
+then cannot start ORCA. `--solvent` is refused with it; `--hold` works as for a
 GFN level. `check` reports a template of more than one line, and what else
 CREST would refuse (a `!` line containing `opt`, `freq` or `md` anywhere, so
 `SMD` cannot be used; `$new_job`), warns when `PAL` needs an `mpirun` that is

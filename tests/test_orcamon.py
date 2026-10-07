@@ -11215,7 +11215,8 @@ def test_the_docs_describe_running_xtb_and_crest():
           "--crest" in text and "--hold" in text and "--method" in text,
           "one of the flags is missing")
     missing = [word for word in ("--method orca", "--orca-input", "job.orcatemplate",
-                                 "crest_orca_cost", "first line")
+                                 "crest_orca_cost", "first line", "closed-shell",
+                                 "crest_orca_spin")
                if word not in readme]
     stale = [word for word in ("(`check` refuses it", "--orca-memory", "--orca-threads",
                                "--orca-template", "%cpcm")
@@ -11223,7 +11224,7 @@ def test_the_docs_describe_running_xtb_and_crest():
     check("the README describes an ORCA level, its template and its cost warning",
           not missing and not stale, f"missing: {missing}, stale: {stale}")
     missing = [word for word in ("--orca-input", "job.orcatemplate", "crest_orca_cost",
-                                 "explicit yes", "first line")
+                                 "explicit yes", "first line", "closed-shell")
                if word not in text]
     stale = [word for word in ("--orca-memory", "--orca-threads", "--orca-template", "%cpcm")
              if word in text]
