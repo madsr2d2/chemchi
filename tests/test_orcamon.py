@@ -680,6 +680,43 @@ def test_geom_never_substitutes_a_geometry():
         check("but a cycle that was never printed is still refused", code == 2, out + err)
 
 
+def _docker_job(root):
+    """An ORCA-DOCKER job whose log prints no coordinates: the docked complex
+    exists only in `job.docker.xyz`, the last file its saved-to lines name."""
+    root.mkdir(parents=True)
+    (root / "job.inp").write_text(
+        "! XTB ALPB(water)\n%DOCKER\n  GUEST \"guest.xyz\"\n  FIXHOST TRUE\n"
+        "  DOCKLEVEL COMPLETE\nEND\n* xyzfile 0 1 host.xyz\n")
+    (root / "host.xyz").write_text("4\nhost\nC 0.0 0.0 0.0\nC 1.5 0.0 0.0\n"
+                                   "C 3.0 0.0 0.0\nC 4.5 0.0 0.0\n")
+    (root / "guest.xyz").write_text("2\nguest\nO 0.0 0.0 5.0\nO 0.0 0.0 6.4\n")
+    (root / "job.docker.xyz").write_text(
+        "6\ndocked\nC 0.0 0.0 0.0\nC 1.5 0.0 0.0\nC 3.0 0.0 0.0\nC 4.5 0.0 0.0\n"
+        "O 0.0 0.0 5.0\nO 0.0 0.0 6.4\n")
+    (root / "job.out").write_text(
+        "All preoptimized structures saved to:      job.docker.struc1.all.preoptimized.xyz\n"
+        "All optimized structures saved to  :      job.docker.struc1.all.optimized.xyz\n"
+        "Docked structures saved to    job.docker.xyz\n"
+        + _DONE + "\n")
+    return root
+
+
+def test_a_docker_job_shows_the_docked_complex():
+    print("\nORCA-DOCKER: the docked pair the log wrote is drawn and counted, not the host alone")
+    with _Tree() as t:
+        _docker_job(t.root / "docker")
+        code, out, err = t.run("geom", "docker")
+        lines = out.split("\n")
+        check("geom gives the docked complex, named by the file the log wrote",
+              code == 0 and lines[0] == "6" and "job.docker.xyz" in lines[1], out + err)
+        code, out, err = t.run("show", "docker")
+        check("show counts the whole docked complex", code == 0 and "6 atoms" in out, out + err)
+        code, doc, err = t.json("geom", "docker")
+        check("--json names job.docker.xyz as the source of all 6 atoms",
+              doc is not None and doc["point"]["source"] == "job.docker.xyz"
+              and len(doc["atoms"]) == 6, f"{doc} {err}")
+
+
 def test_snapshot_writes_a_png():
     print("\nsnapshot: renders a job's geometry to a PNG, or exits 2 with no geometry")
     from PIL import Image
@@ -11242,6 +11279,7 @@ if __name__ == "__main__":
     test_ls_says_where_an_irc_is()
     test_show_and_ls_agree()
     test_geom_never_substitutes_a_geometry()
+    test_a_docker_job_shows_the_docked_complex()
     test_snapshot_writes_a_png()
     test_a_path_is_listed_and_drawn()
     test_an_neb_is_listed_and_drawn()
