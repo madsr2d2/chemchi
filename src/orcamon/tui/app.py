@@ -3549,9 +3549,10 @@ class MonitorApp(App):
 
     def _title_geometry(self, geometry, job: Job | None, point) -> None:
         """Say WHICH geometry the pane is drawing -- and, when the requested
-        one had no coordinates printed, that it is drawing another -- and what
-        the atoms the person picked measure on it, plus the preview's action
-        while one is live (D7). The bottom border names the job the pane
+        one had no coordinates printed or printed only a multilayer job's QM
+        subsystem, that it is drawing another -- and what the atoms the
+        person picked measure on it, plus the preview's action while one is
+        live (D7). The bottom border names the job the pane
         draws, so a maximized pane still names its file (D3)."""
         _, shown = geometry_shown(job, point)
         atoms = geometry._atoms_for(job, point)
