@@ -727,6 +727,9 @@ def geometry_shown(job: Job | None, point) -> tuple[list, object]:
         # A path point's geometry comes with it or not at all -- there is no
         # earlier point on the path to borrow one from.
         return (point.atoms, point) if point.atoms else ([], None)
+    fallback = getattr(job, "file_geometry", None)
+    if fallback is not None and job.geometry_is_partial():
+        return fallback.atoms, fallback
     state = job.state
     if point is None:
         for p in reversed(state.points):

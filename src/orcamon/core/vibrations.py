@@ -66,8 +66,8 @@ def alternate_geometries(job) -> list:
 
     A multilayer `.out` can print only the QM block while the Hessian covers
     the whole model, so the mode's own structure is read from the file the
-    input names. `job.file_geometry` is only ever set when the log printed
-    nothing, so it is tried first but is usually None here."""
+    input names. `job.file_geometry` is set when the log printed nothing or
+    only a subsystem, so it is tried first but may be None here."""
     candidates = []
     if getattr(job, "file_geometry", None) is not None:
         candidates.append(job.file_geometry.atoms)

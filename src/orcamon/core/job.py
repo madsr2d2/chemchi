@@ -236,10 +236,12 @@ class Job:
         order: the file the log announced it wrote, then the input's own
         geometry (its `*xyzfile`, or an inline `* xyz` block); a run with no
         log, which announced nothing, falls back to the fixed names its
-        program writes (D8). Only asked while nothing has been printed -- a
-        printed geometry always wins -- and re-read only when the file
+        program writes (D8). Read when nothing was printed OR the printed
+        block is only a subsystem (`geometry_is_partial`) -- a printed
+        whole-system geometry always wins -- and re-read only when the file
         changes. `source` says which it is."""
-        if self.state.atoms or any(p.atoms for p in self.state.points):
+        if (self.state.atoms or any(p.atoms for p in self.state.points)) \
+                and not self.geometry_is_partial():
             self.file_geometry, self._file_stamp = None, None
             return
         candidates = []
@@ -280,6 +282,23 @@ class Job:
             return
         self.file_geometry, self._file_stamp = None, None
 
+    def _input_xyz_count(self) -> int | None:
+        """The count the input's `*xyzfile` announces, cached by the file's
+        stamp; None with no such file or one that names no atoms."""
+        if self.input is None or not self.input.coords_file:
+            return None
+        path = self.state.path / self.input.coords_file
+        try:
+            st = path.stat()
+        except OSError:
+            return None
+        stamp = (str(path), st.st_mtime_ns, st.st_size)
+        if self._xyz_count is not None and self._xyz_count[0] == stamp:
+            return self._xyz_count[1]
+        count = xyz_atom_count(path)
+        self._xyz_count = (stamp, count)
+        return count
+
     def system_atoms(self) -> int | None:
         """The size of the WHOLE system, not only the block the log printed.
 
@@ -298,23 +317,39 @@ class Job:
             counts.append(len(self.file_geometry.atoms))
         if self.input is not None:
             counts.append(len(self.input.coords_atoms))
-            if self.input.coords_file:
-                path = self.state.path / self.input.coords_file
-                try:
-                    st = path.stat()
-                except OSError:
-                    pass
-                else:
-                    stamp = (str(path), st.st_mtime_ns, st.st_size)
-                    if self._xyz_count is not None and self._xyz_count[0] == stamp:
-                        count = self._xyz_count[1]
-                    else:
-                        count = xyz_atom_count(path)
-                        self._xyz_count = (stamp, count)
-                    if count is not None:
-                        counts.append(count)
+            count = self._input_xyz_count()
+            if count is not None:
+                counts.append(count)
         largest = max(counts)
         return largest or None
+
+    def _whole_system_size(self) -> int | None:
+        """The whole system's size from the input and the QM region alone --
+        never the log's printed coordinate block, which may be a subsystem.
+        None when neither says."""
+        counts = []
+        qm = self.qm_region()
+        if qm:
+            counts.append(max(qm) + 1)
+        if self.input is not None:
+            counts.append(len(self.input.coords_atoms))
+            count = self._input_xyz_count()
+            if count is not None:
+                counts.append(count)
+        return max(counts) if counts else None
+
+    def geometry_is_partial(self) -> bool:
+        """True when the geometry the log printed is only a SUBSYSTEM of the
+        whole system: a multilayer job (one naming a QM region) whose largest
+        printed coordinate block is smaller than the whole system the input
+        and the QM region describe."""
+        if not self.qm_region():
+            return False
+        printed = len(self.state.atoms)
+        if not printed:
+            return False
+        whole = self._whole_system_size()
+        return whole is not None and printed < whole
 
     def qm_region(self) -> set | None:
         """The QM region to draw: the output's QM atoms once it has printed

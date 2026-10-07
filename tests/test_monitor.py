@@ -3112,6 +3112,71 @@ def test_a_job_that_prints_no_geometry_shows_the_one_it_wrote():
               and not describe_point(shown).startswith("input"), f"{len(atoms)} {describe_point(shown)!r}")
 
 
+def _multilayer_job(root):
+    """A synthetic QM/XTB job whose log printed only its QM subsystem: the
+    QMAtoms region sits at the END of an 8-atom input, so a printed-block
+    atom number and a whole-system one differ (D4). Returns the job
+    directory."""
+    d = root / "multi"
+    d.mkdir(parents=True)
+    (d / "job.inp").write_text(
+        "! QM/XTB r2SCAN-3c Opt PAL8\n%maxcore 4000\n%qmmm\n"
+        "  QMAtoms {5:7} end\n  Charge_Total 0\n  Mult_Total 1\nend\n"
+        "* xyzfile 0 1 start.xyz\n")
+    (d / "start.xyz").write_text(
+        "8\nstart\n" + "".join(f"C {i * 1.5:.1f} 0.0 0.0\n" for i in range(8)))
+    (d / "job.out").write_text(
+        "QM1 Subsystem                    ...  5 6 7\n"
+        "CARTESIAN COORDINATES (ANGSTROEM)\n---------------------------------\n"
+        "  O      0.000000    0.000000    0.000000\n"
+        "  H      0.960000    0.000000    0.000000\n"
+        "  H     -0.240000    0.930000    0.000000\n"
+        "\n"
+        "                             ****ORCA TERMINATED NORMALLY****\n")
+    return d
+
+
+def test_a_subsystem_geometry_is_shown_as_the_whole_system():
+    print("\na multilayer log's subsystem geometry is shown as the whole system")
+    import tempfile
+    from orcamon.core.report import describe_point
+
+    gone = Liveness(False, "process")
+    with tempfile.TemporaryDirectory() as tmp:
+        d = _multilayer_job(Path(tmp))
+        job = Job(d, "job", d.parent)
+        job.refresh(gone)
+        check("a multilayer job whose log printed only its QM block is partial",
+              job.geometry_is_partial() is True, f"{job.geometry_is_partial()}")
+        check("its whole system is read from the input *xyzfile, named as the input",
+              len(job.file_geometry.atoms) == 8
+              and job.file_geometry.source == "input geometry, start.xyz",
+              f"{len(job.file_geometry.atoms)} {job.file_geometry.source!r}")
+
+        atoms, shown = geometry_shown(job, None)
+        check("following the job shows the whole system too",
+              len(atoms) == 8 and describe_point(shown) == "input geometry, start.xyz",
+              f"{len(atoms)} {describe_point(shown)!r}")
+        check("so does an explicitly selected printed point",
+              len(geometry_shown(job, job.state.points[0])[0]) == 8,
+              f"{len(geometry_shown(job, job.state.points[0])[0])}")
+
+        plain = Path(tmp) / "plain"
+        plain.mkdir()
+        (plain / "job.inp").write_text("! B97-3c Opt\n* xyz 0 1\nO 0.0 0.0 0.0\n*\n")
+        (plain / "job.out").write_text(
+            "CARTESIAN COORDINATES (ANGSTROEM)\n---------------------------------\n"
+            "  O      0.000000    0.000000    0.000000\n"
+            "\n"
+            "                             ****ORCA TERMINATED NORMALLY****\n")
+        job2 = Job(plain, "job", plain.parent)
+        job2.refresh(gone)
+        check("a job with no QM region is not partial, and its printed block wins",
+              job2.geometry_is_partial() is False
+              and len(geometry_shown(job2, None)[0]) == 1,
+              f"{job2.geometry_is_partial()} {len(geometry_shown(job2, None)[0])}")
+
+
 def test_the_summary_counts_the_whole_system():
     print("\nthe summary counts the whole system, not only the block the log printed")
     import tempfile
@@ -5382,6 +5447,7 @@ if __name__ == "__main__":
     test_report_keys_are_stable()
     test_the_last_result_file_orca_names_wins()
     test_a_job_that_prints_no_geometry_shows_the_one_it_wrote()
+    test_a_subsystem_geometry_is_shown_as_the_whole_system()
     test_the_summary_counts_the_whole_system()
     test_an_input_names_its_qm_region()
     test_the_summary_shows_the_input()
