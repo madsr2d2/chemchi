@@ -46,6 +46,11 @@ class PathView:
     kind: str
     points: list              # PathPoint, in path order
     focus: int                # index into `points` the chart rings while following (D6)
+    # An ORCA-DOCKER pose set only: ORCA's structure number of the pose the
+    # docked-complex file holds, and that file's name; None when no pose
+    # matched it.
+    docked: int | None = None
+    docked_file: str | None = None
 
 
 # Trajectory file name -> its frames, keyed on (path, mtime_ns, size). The
@@ -100,6 +105,10 @@ def reaction_path(job) -> PathView | None:
         # A CREST run's result is its conformer ensemble, and only its own
         # termination line makes that ensemble a result (D6, D10).
         return _ensemble_path(job)
+    if state.docker_poses_file:
+        view = _docker_path(job)
+        if view is not None:
+            return view
     backward = state.irc_rows.get("backward", [])
     forward = state.irc_rows.get("forward", [])
     if not backward and not forward:
@@ -297,6 +306,70 @@ def _ensemble_path(job) -> PathView | None:
     return view
 
 
+# One ORCA-DOCKER pose frame's comment, with ORCA's own structure number and
+# its two energies -- the number is not the frame's position in the file,
+# which ORCA writes lowest energy first:
+#     4 Eopt=-256.3816024831 (Eh) Einter=-11.991592 (kcal/mol)
+_DOCKER_POSE_RE = re.compile(r"^\s*(\d+)\s+Eopt=(-?\d+\.\d+)\s*\(Eh\)\s+Einter=(-?\d+\.\d+)")
+
+
+def _docker_path(job) -> PathView | None:
+    """An ORCA-DOCKER job's optimized pose set as a path (D3): one point per
+    frame of the file the job's `All optimized structures saved to` line
+    names, each named by ORCA's own structure number from the frame's comment
+    -- never by its position in the file -- with its dE from the lowest Eopt
+    and ORCA's interaction energy in kcal/mol as a monitor (D5). The docked
+    complex's pose is the focus and carries ORCA's number in `docked` (D6);
+    focus 0 and `docked` None when no pose matched it."""
+    state = job.state
+    name = state.docker_poses_file
+    frames = _frames(state.path / name)
+    if not frames:
+        return None
+    docked_name = state.result_geometry_file
+    if docked_name is None or docked_name == name:
+        docked_name = None
+    signature = (_stamp(state.path / name),
+                 _stamp(state.path / docked_name) if docked_name else None)
+    cached = getattr(job, "path_view", None)
+    if cached is not None and cached[0] == signature:
+        return cached[1]
+    poses = []
+    seen: set[int] = set()
+    for comment, atoms in frames:
+        m = _DOCKER_POSE_RE.match(comment)
+        if m is None:
+            break
+        n = int(m.group(1))
+        if n in seen:
+            break
+        seen.add(n)
+        poses.append((n, float(m.group(2)), float(m.group(3)), atoms))
+    if not poses:
+        return None
+    lowest = min(eopt for _n, eopt, _einter, _atoms in poses)
+    points = [PathPoint(
+        kind="docker", index=n, label=f"structure {n}", energy=eopt,
+        de_kj_mol=(eopt - lowest) * EH_TO_KJ_PER_MOL, atoms=atoms,
+        monitors={"Einter_kcal_mol": einter}, source=name,
+    ) for n, eopt, einter, atoms in poses]
+    focus, docked = 0, None
+    docked_frames = _frames(state.path / docked_name) if docked_name else []
+    if docked_frames:
+        m = re.search(r"-?\d+\.\d+", docked_frames[0][0])
+        if m is not None:
+            energy = float(m.group(0))
+            for k, point in enumerate(points):
+                if (abs(point.energy - energy) < 1e-8
+                        and len(point.atoms) == len(docked_frames[0][1])):
+                    focus, docked = k, point.index
+                    break
+    view = PathView("docker", points, focus, docked,
+                    docked_name if docked is not None else None)
+    job.path_view = (signature, view)
+    return view
+
+
 def path_summary(state) -> tuple[str, str] | None:
     """The one-line `show`/`ls` description of an IRC, NEB or finished CREST
     ensemble and its progress fraction, read from the parsed state alone --
@@ -324,6 +397,10 @@ def path_summary(state) -> tuple[str, str] | None:
         if progress is not None:
             return (f"CREST      {progress}", progress)
         return None
+    if state.docker_lowest_structure is not None:
+        n = state.docker_lowest_structure
+        return (f"DOCKER     lowest interaction energy {state.docker_lowest_ie_kcal:.2f} "
+                f"kcal/mol (structure {n})", f"best pose {n}")
     backward = state.irc_rows.get("backward", [])
     forward = state.irc_rows.get("forward", [])
     if not backward and not forward:

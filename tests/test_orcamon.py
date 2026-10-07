@@ -682,7 +682,9 @@ def test_geom_never_substitutes_a_geometry():
 
 def _docker_job(root):
     """An ORCA-DOCKER job whose log prints no coordinates: the docked complex
-    exists only in `job.docker.xyz`, the last file its saved-to lines name."""
+    exists only in `job.docker.xyz`, the last file its saved-to lines name.
+    Its optimized pose file `job.docker.struc1.all.optimized.xyz` holds three
+    poses in energy order, numbered 2, 3 and 1 in their comments."""
     root.mkdir(parents=True)
     (root / "job.inp").write_text(
         "! XTB ALPB(water)\n%DOCKER\n  GUEST \"guest.xyz\"\n  FIXHOST TRUE\n"
@@ -691,11 +693,22 @@ def _docker_job(root):
                                    "C 3.0 0.0 0.0\nC 4.5 0.0 0.0\n")
     (root / "guest.xyz").write_text("2\nguest\nO 0.0 0.0 5.0\nO 0.0 0.0 6.4\n")
     (root / "job.docker.xyz").write_text(
-        "6\ndocked\nC 0.0 0.0 0.0\nC 1.5 0.0 0.0\nC 3.0 0.0 0.0\nC 4.5 0.0 0.0\n"
+        "6\n-10.0100000000\nC 0.0 0.0 0.0\nC 1.5 0.0 0.0\nC 3.0 0.0 0.0\nC 4.5 0.0 0.0\n"
         "O 0.0 0.0 5.0\nO 0.0 0.0 6.4\n")
+    (root / "job.docker.struc1.all.optimized.xyz").write_text(
+        "6\n2 Eopt=-10.0100000000 (Eh) Einter=-5.000000 (kcal/mol)\n"
+        "C 0.0 0.0 0.0\nC 1.5 0.0 0.0\nC 3.0 0.0 0.0\nC 4.5 0.0 0.0\n"
+        "O 0.0 0.0 5.0\nO 0.0 0.0 6.4\n"
+        "6\n3 Eopt=-10.0050000000 (Eh) Einter=-3.000000 (kcal/mol)\n"
+        "C 0.0 0.0 0.0\nC 1.5 0.0 0.0\nC 3.0 0.0 0.0\nC 4.5 0.0 0.0\n"
+        "O 0.0 0.0 7.0\nO 0.0 0.0 8.4\n"
+        "6\n1 Eopt=-10.0000000000 (Eh) Einter=-1.000000 (kcal/mol)\n"
+        "C 0.0 0.0 0.0\nC 1.5 0.0 0.0\nC 3.0 0.0 0.0\nC 4.5 0.0 0.0\n"
+        "O 0.0 0.0 9.0\nO 0.0 0.0 10.4\n")
     (root / "job.out").write_text(
         "All preoptimized structures saved to:      job.docker.struc1.all.preoptimized.xyz\n"
         "All optimized structures saved to  :      job.docker.struc1.all.optimized.xyz\n"
+        "LOWEST INTERACTION ENERGY: -5.000000 kcal/mol (structure 2)\n"
         "Docked structures saved to    job.docker.xyz\n"
         + _DONE + "\n")
     return root
@@ -715,6 +728,49 @@ def test_a_docker_job_shows_the_docked_complex():
         check("--json names job.docker.xyz as the source of all 6 atoms",
               doc is not None and doc["point"]["source"] == "job.docker.xyz"
               and len(doc["atoms"]) == 6, f"{doc} {err}")
+
+
+def test_a_docker_job_is_a_path_of_poses():
+    print("\nORCA-DOCKER: the poses are a path, numbered as ORCA numbers them")
+    with _Tree() as t:
+        _docker_job(t.root / "docker")
+        code, doc, err = t.json("energies", "docker")
+        rows = doc["rows"] if doc else []
+        check("energies --json lists the poses in file order by ORCA's numbers, dE from the lowest",
+              code == 0 and doc is not None and doc["mode"] == "docker"
+              and [r["point"] for r in rows] == [2, 3, 1]
+              and all(abs(r["dE_kj_mol"] - want) < 1e-3 for r, want in
+                      zip(rows, [0.0, 13.1275, 26.255]))
+              and [r["monitors"]["Einter_kcal_mol"] for r in rows] == [-5.0, -3.0, -1.0],
+              f"{code} {doc} {err}")
+
+        code, out, err = t.run("energies", "docker")
+        lines = out.strip().split("\n")
+        check("the text names the docked structure and the unit of Einter",
+              code == 0
+              and lines[-2:] == [
+                  "dE from the lowest pose; Einter is ORCA's interaction energy in kcal/mol",
+                  "job.docker.xyz is structure 2"]
+              and any("+13.13" in line and "-3.00" in line for line in lines),
+              out + err)
+
+        code, doc, err = t.json("geom", "docker", "--point", "3")
+        point = doc["point"] if doc else {}
+        code_text, out, err_text = t.run("geom", "docker", "--point", "3")
+        text_lines = out.split("\n")
+        check("geom --point 3 is ORCA's structure 3, not the third frame",
+              code == 0 and doc is not None
+              and point.get("source") == "job.docker.struc1.all.optimized.xyz"
+              and point.get("energy_eh") == -10.005
+              and doc["atoms"][4] == ["O", 0.0, 0.0, 7.0]
+              and code_text == 0 and "structure 3" in text_lines[1],
+              f"{code} {doc} {err} / {code_text} {out} {err_text}")
+
+        code, out, err = t.run("show", "docker")
+        check("show summarises the lowest interaction energy",
+              code == 0
+              and "DOCKER     lowest interaction energy -5.00 kcal/mol (structure 2)" in out,
+              out + err)
 
 
 def test_a_multilayer_job_uses_the_whole_system():
@@ -11352,6 +11408,7 @@ if __name__ == "__main__":
     test_show_and_ls_agree()
     test_geom_never_substitutes_a_geometry()
     test_a_docker_job_shows_the_docked_complex()
+    test_a_docker_job_is_a_path_of_poses()
     test_a_multilayer_job_uses_the_whole_system()
     test_the_pane_draws_a_multilayer_job_whole()
     test_snapshot_writes_a_png()

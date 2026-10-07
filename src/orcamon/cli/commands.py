@@ -488,12 +488,14 @@ def cmd_conv(args, job: Job) -> int:
 
 
 def _energies_path(args, job: Job, state, view, label: str | None) -> int:
-    """The energies of an IRC or NEB path, or a finished CREST ensemble: one
-    row per point, with ORCA's own dE from the TS (IRC) or from image 0 (NEB)
-    and, for an IRC, the monitored internals the header names. A CREST
-    ensemble's dE is from its lowest conformer -- a screen's from its lowest
-    structure -- and its label line is not printed: `label` names the run's
-    final energy, which only one row is."""
+    """The energies of an IRC or NEB path, a finished CREST ensemble or an
+    ORCA-DOCKER pose set: one row per point, with ORCA's own dE from the TS
+    (IRC) or from image 0 (NEB) and, for an IRC, the monitored internals the
+    header names. A CREST ensemble's dE is from its lowest conformer -- a
+    screen's from its lowest structure -- and a DOCKER pose set's from its
+    lowest pose, with ORCA's interaction energy in the `Einter_kcal_mol`
+    monitor. A DOCKER pose set's label line is not printed either: `label`
+    names the run's final energy, which only one row is."""
     rows = view.points[-args.last:] if args.last else view.points
     if args.json:
         _emit_json({"job": job.label, "mode": view.kind, "truncated": False,
@@ -502,7 +504,8 @@ def _energies_path(args, job: Job, state, view, label: str | None) -> int:
                              for p in rows]})
         return _job_exit(job)
     out = Out(args.max_lines)
-    monitors = state.irc_monitors if view.kind == "irc" else []
+    monitors = (state.irc_monitors if view.kind == "irc"
+                else ["Einter_kcal_mol"] if view.kind == "docker" else [])
     head = f"{'point':>6}  {'label':<20}  {'energy/Eh':>18}  {'dE (kJ/mol)':>12}"
     out(head + "".join(f"  {name:>16}" for name in monitors))
     for p in rows:
@@ -513,13 +516,17 @@ def _energies_path(args, job: Job, state, view, label: str | None) -> int:
             line += f"  {value:>16.2f}" if value is not None else f"  {'-':>16}"
         out(line)
     footer = {"irc": "dE from the TS", "neb": "dE from image 0",
-              "ensemble": "dE from the lowest conformer"}[view.kind]
+              "ensemble": "dE from the lowest conformer",
+              "docker": "dE from the lowest pose; Einter is ORCA's interaction "
+                        "energy in kcal/mol"}[view.kind]
     if (view.kind == "ensemble" and view.points
             and view.points[0].label.startswith("structure")):
         # A screen's rows are structures, not conformers (D5).
         footer = "dE from the lowest structure"
     out(footer)
-    if label and view.kind != "ensemble":
+    if view.kind == "docker" and view.docked is not None:
+        out(f"{view.docked_file} is structure {view.docked}")
+    if label and view.kind not in ("ensemble", "docker"):
         out(f"energies are the {label} total")
     out.flush()
     return _job_exit(job)
