@@ -717,6 +717,50 @@ def test_a_docker_job_shows_the_docked_complex():
               and len(doc["atoms"]) == 6, f"{doc} {err}")
 
 
+def test_a_multilayer_job_uses_the_whole_system():
+    print("\na multilayer job whose log printed only a QM block is resolved whole by the CLI")
+    import tempfile
+    from pathlib import Path
+    from test_monitor import _multilayer_job
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp) / "tree"
+        _multilayer_job(root)
+        argv = ["--root", str(root), "--liveness", "mtime", "--no-cache"]
+
+        code, out, err = _orcamon([*argv, "geom", "multi"])
+        lines = out.split("\n")
+        check("geom gives the whole system, named by its source",
+              code == 0 and lines[0] == "8" and "input geometry, start.xyz" in lines[1],
+              f"{code} {(out + err)!r}")
+
+        code, out, err = _orcamon([*argv, "geom", "multi", "--region", "qm"])
+        lines = out.split("\n")
+        check("--region qm gives the QM subsystem of the whole system",
+              code == 0 and lines[0] == "3", f"{code} {(out + err)!r}")
+
+        code, out, err = _orcamon([*argv, "geom", "multi", "--cycle", "0"])
+        lines = out.split("\n")
+        check("an explicit cycle is the whole system too (D2)",
+              code == 0 and lines[0] == "8", f"{code} {(out + err)!r}")
+
+        code, out, err = _orcamon([*argv, "measure", "multi", "0", "7"])
+        check("measure numbers atoms in the whole system, and names the geometry",
+              code == 0 and "10.500 Å" in out and "input geometry, start.xyz" in out,
+              f"{code} {(out + err)!r}")
+
+        code, out, err = _orcamon([*argv, "connectivity", "multi"])
+        check("connectivity compares the printed blocks (D9)",
+              code == 0 and "no bond formed or broken" in out, f"{code} {(out + err)!r}")
+
+        target = Path(tmp) / "x.png"
+        code, out, err = _orcamon([*argv, "snapshot", "multi", "-o", str(target), "--size",
+                                   "120x100"])
+        check("snapshot draws the whole system too",
+              code == 0 and "8 atoms, input geometry, start.xyz" in out,
+              f"{code} {(out + err)!r}")
+
+
 def test_snapshot_writes_a_png():
     print("\nsnapshot: renders a job's geometry to a PNG, or exits 2 with no geometry")
     from PIL import Image
@@ -11280,6 +11324,7 @@ if __name__ == "__main__":
     test_show_and_ls_agree()
     test_geom_never_substitutes_a_geometry()
     test_a_docker_job_shows_the_docked_complex()
+    test_a_multilayer_job_uses_the_whole_system()
     test_snapshot_writes_a_png()
     test_a_path_is_listed_and_drawn()
     test_an_neb_is_listed_and_drawn()

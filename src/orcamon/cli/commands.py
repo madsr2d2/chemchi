@@ -674,11 +674,13 @@ def cmd_geom(args, job: Job) -> int:
     return _job_exit(job)
 
 
-def _requested_point(args, job: Job):
+def _requested_point(args, job: Job, whole_system: bool = True):
     """The point `geom`'s and `measure`'s flags name: `--point`, the
     `--step`/`--cycle` pair, or the latest the log printed -- falling back to
     the geometry file the job wrote or its input, never to another cycle's
-    coordinates. Raises UsageError when there is none."""
+    coordinates. On a multilayer job whose log printed only a subsystem the
+    point is the whole-system geometry unless `whole_system=False`. Raises
+    UsageError when there is none."""
     state = job.state
     if args.point is not None:
         if args.cycle is not None or args.step is not None:
@@ -687,6 +689,11 @@ def _requested_point(args, job: Job):
         asked = describe_point(point)
     else:
         point, asked = _find_point(state, args.step, args.cycle)
+        if whole_system and job.file_geometry is not None and job.geometry_is_partial():
+            # The log printed only a QM subsystem: every point is the whole
+            # system orcamon has, numbered as ORCA numbers it, and named by its
+            # source -- the same geometry the TUI draws (D1-D3).
+            point = job.file_geometry
         if point is None and job.file_geometry is not None:
             # Nothing printed, but the job wrote a geometry file (SOLVATOR) or
             # has an input geometry. It is named as such, never as a cycle.
@@ -1805,7 +1812,7 @@ def cmd_connectivity(args, job: Job) -> int:
     `--point N` compares the TS (image 0) with point N instead."""
     if args.point is not None:
         first_point = _path_point(job, 0)
-        last_point = _requested_point(args, job)
+        last_point = _requested_point(args, job, whole_system=False)
         before_atoms, after_atoms = first_point.atoms, last_point.atoms
         first_name, last_name = first_point.label, last_point.label
         first_error = first_name
@@ -1813,7 +1820,7 @@ def cmd_connectivity(args, job: Job) -> int:
         if not job.state.start_atoms:
             raise UsageError("this output has printed no geometry yet: nothing to compare")
         before_atoms = job.state.start_atoms
-        last_point = _requested_point(args, job)
+        last_point = _requested_point(args, job, whole_system=False)
         after_atoms = last_point.atoms
         first_name = "first printed geometry"
         last_name = describe_point(last_point) or "latest"
@@ -2401,7 +2408,7 @@ def cmd_snapshot(args, job: Job) -> int:
         point = _path_point(job, args.point)
     else:
         point, _asked = _find_point(state, None, None)
-        if point is None and job.file_geometry is not None:
+        if job.file_geometry is not None and (point is None or job.geometry_is_partial()):
             point = job.file_geometry
         if point is None or not point.atoms:
             raise UsageError("no geometry to draw")
