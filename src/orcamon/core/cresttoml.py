@@ -285,17 +285,11 @@ def toml_input(doc: dict) -> JobInput:
     )
 
 
-def orca_template_text(line: str, memory: int | None, threads: int | None) -> str:
-    """The ORCA template `derive --method orca --orca-input` writes (D2): the
-    person's `!` line, then `%maxcore` and `%pal` when given. CREST adds
-    EnGrad and the coordinates itself."""
-    lines = ["# orcamon: CREST adds EnGrad and the coordinates to this ORCA input",
-             line.strip()]
-    if memory is not None:
-        lines.append(f"%maxcore {memory}")
-    if threads is not None:
-        lines.append(f"%pal nprocs {threads} end")
-    return "\n".join(lines) + "\n"
+def orca_template_text(line: str) -> str:
+    """The ORCA template `derive --method orca --orca-input` writes (D1): the
+    one `!` line CREST passes to ORCA, to which CREST adds EnGrad and the
+    coordinates itself."""
+    return line.strip() + "\n"
 
 
 def write_crest_job(atoms, directory, runtype: str, method: str, note: str,
