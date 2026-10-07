@@ -3035,6 +3035,31 @@ def test_report_keys_are_stable():
     check("and the schema is in the document", REPORT_SCHEMA == 4)
 
 
+def test_the_last_result_file_orca_names_wins():
+    print("\nthe last file an ORCA job says it saved wins")
+    state = JobState(path=Path("/nonexistent"))
+    _feed(state, "All optimized structures saved to  :      job.docker.struc1.all.optimized.xyz")
+    check("an ORCA-DOCKER pose set is read from its saved-to line",
+          state.result_geometry_file == "job.docker.struc1.all.optimized.xyz",
+          f"{state.result_geometry_file}")
+
+    state = JobState(path=Path("/nonexistent"))
+    _feed(state, """
+All preoptimized structures saved to:      job.docker.struc1.all.preoptimized.xyz
+All optimized structures saved to  :      job.docker.struc1.all.optimized.xyz
+Docked structures saved to    job.docker.xyz
+""")
+    check("the last saved-to line wins, so the docked complex is read",
+          state.result_geometry_file == "job.docker.xyz",
+          f"{state.result_geometry_file}")
+
+    state = JobState(path=Path("/nonexistent"))
+    _feed(state, "Final structured saved to        :             job.solvator.xyz")
+    check("SOLVATOR's line is unchanged",
+          state.result_geometry_file == "job.solvator.xyz",
+          f"{state.result_geometry_file}")
+
+
 def test_a_job_that_prints_no_geometry_shows_the_one_it_wrote():
     print("\na job that prints no coordinates shows the file it wrote, or its input, and says which")
     import os
@@ -5355,6 +5380,7 @@ if __name__ == "__main__":
     test_the_summary_and_show_report_hessian_progress()
     test_a_scan_summary_names_the_step_not_the_cycle()
     test_report_keys_are_stable()
+    test_the_last_result_file_orca_names_wins()
     test_a_job_that_prints_no_geometry_shows_the_one_it_wrote()
     test_the_summary_counts_the_whole_system()
     test_an_input_names_its_qm_region()

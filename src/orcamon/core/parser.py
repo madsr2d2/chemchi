@@ -74,9 +74,17 @@ _NEB_TRAJECTORY_RE = re.compile(r"Current trajectory will be written to\s+\.+\s+
 # prints no coordinate block at all -- the solvated cluster exists only as
 # `job.solvator.xyz` -- and names the file on this line, typo included:
 #     Final structured saved to        :             job.solvator.xyz
-# Reading the name ORCA announces, rather than guessing file names, keeps the
-# fallback to what the job itself says it produced.
-_RESULT_FILE_RE = re.compile(r"Final structured? saved to\s*:\s*(\S+)")
+# An ORCA-DOCKER job writes the pose sets and then the docked complex:
+#     All preoptimized structures saved to:      job.docker.struc1.all.preoptimized.xyz
+#     All optimized structures saved to  :      job.docker.struc1.all.optimized.xyz
+#     Docked structures saved to    job.docker.xyz
+# The colon may be absent and any run of spaces may stand before the path. The
+# LAST such line names the file to read, so the docked complex wins over the
+# pose sets. Reading the name ORCA announces, rather than guessing file names,
+# keeps the fallback to what the job itself says it produced.
+_RESULT_FILE_RE = re.compile(
+    r"(?:Final structured?|(?:preoptimized|optimized|Docked) structures?)"
+    r"\s+saved to\s*:?\s*(\S+)")
 # TODO: SCF non-convergence. No output in hand shows ORCA's exact wording for
 # an SCF that fails to converge (none exists in the tree this was written
 # against), and a marker guessed from memory would silently never fire. Add
