@@ -1279,7 +1279,7 @@ def _derive_command_job(args, job: Job) -> int:
         raise UsageError("--crest writes a new CREST job: --replace, --keywords, "
                          "--inhess and the QM options are for ORCA inputs")
     if args.method is None:
-        raise UsageError("--crest needs --method: gfn2, gfn1, gfn0 or gfnff, "
+        raise UsageError("--crest needs --method: gfn2, gfn1, gfn0, gfnff or orca, "
                          "as the person chooses")
     if (args.md_length is not None or args.md_temp is not None) and rt != "dynamics":
         raise UsageError("--md-length and --md-temp work with --crest dynamics")
@@ -1291,6 +1291,43 @@ def _derive_command_job(args, job: Job) -> int:
         raise UsageError("--threads must be at least 1")
     if args.hold is not None and rt in ("protonate", "deprotonate", "tautomerize"):
         raise UsageError(f"--hold cannot be used with --crest {rt}: it changes the atoms")
+    orca_flags = (args.orca_cmd, args.orca_input, args.orca_template,
+                  args.orca_memory, args.orca_threads)
+    if args.method != "orca" and any(flag is not None for flag in orca_flags):
+        raise UsageError("--orca-cmd, --orca-input, --orca-template, --orca-memory "
+                         "and --orca-threads work with --method orca")
+    orca_cmd = orca_template = None
+    if args.method == "orca":
+        if args.orca_input is None and args.orca_template is None:
+            raise UsageError("--method orca needs --orca-input or --orca-template")
+        if args.solvent is not None:
+            raise UsageError("--method orca takes no --solvent: put solvation in the "
+                             "ORCA input (CPCM on the ! line, or a %cpcm block in a "
+                             "template)")
+        if args.hold is not None:
+            raise UsageError("--hold cannot be used with --method orca: whether CREST "
+                             "holds atoms under an ORCA level is not measured")
+        if args.orca_input is not None and not args.orca_input.strip().startswith("!"):
+            raise UsageError('--orca-input must be an ORCA ! line, e.g. "! r2scan-3c"')
+        if args.orca_template is not None and (args.orca_memory is not None
+                                               or args.orca_threads is not None):
+            raise UsageError("--orca-memory and --orca-threads go with --orca-input: "
+                             "set %maxcore and %pal in the template")
+        if args.orca_memory is not None and args.orca_memory < 1:
+            raise UsageError("--orca-memory must be at least 1")
+        if args.orca_threads is not None and args.orca_threads < 1:
+            raise UsageError("--orca-threads must be at least 1")
+        if args.orca_template is not None and not Path(args.orca_template).is_file():
+            raise UsageError(f"--orca-template {args.orca_template}: no such file")
+        try:
+            orca_cmd = str(runner.find_orca(args.orca_cmd))
+        except runner.RunError as exc:
+            raise UsageError(str(exc).replace("--orca PATH", "--orca-cmd PATH")) from None
+        if args.orca_template is not None:
+            orca_template = Path(args.orca_template).read_text()
+        else:
+            orca_template = cresttoml.orca_template_text(
+                args.orca_input, args.orca_memory, args.orca_threads)
     point = _requested_point(args, job)
     charge = args.charge if args.charge is not None else (
         job.input.charge if job.input is not None else None)
@@ -1313,7 +1350,8 @@ def _derive_command_job(args, job: Job) -> int:
         written = cresttoml.write_crest_job(
             point.atoms, Path(args.draft), rt, args.method, note, charge, mult,
             threads, solvent=args.solvent, hold=hold, force=force,
-            md_length_ps=args.md_length, md_temp_k=md_temp)
+            md_length_ps=args.md_length, md_temp_k=md_temp,
+            orca_cmd=orca_cmd, orca_template=orca_template)
     except draft.DraftError as exc:
         raise UsageError(str(exc)) from None
     draft_job = _load(args, str(written.input))
@@ -1389,12 +1427,14 @@ def cmd_derive(args, job: Job) -> int:
     crest_only = (args.method is not None or args.solvent is not None
                   or args.threads is not None or args.charge is not None
                   or args.mult is not None or args.md_length is not None
-                  or args.md_temp is not None)
+                  or args.md_temp is not None or args.orca_cmd is not None
+                  or args.orca_input is not None or args.orca_template is not None
+                  or args.orca_memory is not None or args.orca_threads is not None)
     if args.hold is not None or args.hold_force is not None:
         raise UsageError("--hold works with --crest")
     if crest_only:
         raise UsageError("--method, --solvent, --threads, --charge, --mult, "
-                         "--md-length and --md-temp work with --crest")
+                         "--md-length, --md-temp and the --orca options work with --crest")
     _orca_only(job, "derive")
     inhess = None
     inhess_doc = None

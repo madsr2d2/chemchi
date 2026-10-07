@@ -10387,6 +10387,72 @@ def test_derive_writes_a_crest_job():
               code == 0 and f"threads = {os.cpu_count()}" in toml.splitlines(),
               f"{code} {(out + err)!r} {toml!r}")
 
+        import json
+        fake = _fake_orca(root / "orca_bin")
+        orca = os.path.realpath(fake)
+        (root / "mine.template").write_text("! r2scan-3c\n%pal nprocs 2 end\n")
+        orca_toml = (
+            "# orcamon crest job: diol · input geometry, job.xyz\n"
+            'input = "job.xyz"\n'
+            'runtype = "ancopt"\n'
+            "threads = 8\n"
+            "\n"
+            "[calculation]\n"
+            "\n"
+            "[[calculation.level]]\n"
+            'method = "orca"\n'
+            "chrg = 0\n"
+            "uhf = 0\n"
+            f"orca_cmd = {json.dumps(orca)}\n"
+            'orca_template = "job.orcatemplate"\n')
+        orca_template = (
+            "# orcamon: CREST adds EnGrad and the coordinates to this ORCA input\n"
+            "! r2scan-3c def2/J\n"
+            "%maxcore 3000\n"
+            "%pal nprocs 4 end\n")
+        code, out, err = _orcamon([
+            *argv, "derive", "diol", "--crest", "ancopt", "--method", "orca",
+            "--orca-cmd", str(fake), "--orca-input", "! r2scan-3c def2/J",
+            "--orca-memory", "3000", "--orca-threads", "4", "--threads", "8",
+            "--draft", str(root / "o1"), "--no-focus"])
+        check("derive --method orca writes the level, its template and the cost warning",
+              code == 0 and contents(root / "o1" / "job.toml") == orca_toml
+              and contents(root / "o1" / "job.orcatemplate") == orca_template
+              and "warning: an ORCA level on runtype ancopt: a plain ORCA job does "
+                  "this faster" in out,
+              f"{code} {(out + err)!r} {contents(root / 'o1' / 'job.toml')!r} "
+              f"{contents(root / 'o1' / 'job.orcatemplate')!r}")
+
+        code, out, err = _orcamon([
+            *argv, "derive", "diol", "--crest", "ancopt", "--method", "orca",
+            "--orca-cmd", str(fake), "--orca-template", str(root / "mine.template"),
+            "--draft", str(root / "o2"), "--no-focus"])
+        toml = contents(root / "o2" / "job.toml") or ""
+        check("--orca-template copies the person's ORCA input",
+              code == 0
+              and contents(root / "o2" / "job.orcatemplate")
+              == (root / "mine.template").read_text()
+              and 'orca_template = "job.orcatemplate"' in toml.splitlines(),
+              f"{code} {(out + err)!r} {toml!r} "
+              f"{contents(root / 'o2' / 'job.orcatemplate')!r}")
+
+        saved_orca = os.environ.get("ORCAMON_ORCA")
+        try:
+            os.environ["ORCAMON_ORCA"] = str(fake)
+            code, out, err = _orcamon([
+                *argv, "derive", "diol", "--crest", "ancopt", "--method", "orca",
+                "--orca-input", "! r2scan-3c", "--draft", str(root / "o3"),
+                "--no-focus"])
+        finally:
+            if saved_orca is None:
+                os.environ.pop("ORCAMON_ORCA", None)
+            else:
+                os.environ["ORCAMON_ORCA"] = saved_orca
+        toml = contents(root / "o3" / "job.toml") or ""
+        check("without --orca-cmd the ORCA binary comes from ORCAMON_ORCA",
+              code == 0 and f"orca_cmd = {json.dumps(orca)}" in toml.splitlines(),
+              f"{code} {(out + err)!r} {toml!r}")
+
         refusals = [
             (["--crest", "imtd-gc"], "--crest needs --method"),
             (["--crest", "dynamics", "--method", "gfnff"],
@@ -10404,6 +10470,33 @@ def test_derive_writes_a_crest_job():
             (["--crest", "imtd-gc", "--method", "gfn2", "--keywords", "! XTB"],
              "are for ORCA inputs"),
             (["--method", "gfn2"], "work with --crest"),
+            (["--crest", "ancopt", "--method", "orca", "--orca-cmd", str(fake)],
+             "--method orca needs --orca-input or --orca-template"),
+            (["--crest", "ancopt", "--method", "gfn2", "--orca-input", "! x"],
+             "work with --method orca"),
+            (["--crest", "ancopt", "--method", "orca", "--orca-cmd", str(fake),
+              "--orca-input", "! x", "--solvent", "water"],
+             "--method orca takes no --solvent"),
+            (["--crest", "imtd-gc", "--method", "orca", "--orca-cmd", str(fake),
+              "--orca-input", "! x", "--hold", "0:3"],
+             "--hold cannot be used with --method orca"),
+            (["--crest", "ancopt", "--method", "orca", "--orca-cmd", str(fake),
+              "--orca-input", "r2scan-3c"],
+             "--orca-input must be an ORCA ! line"),
+            (["--crest", "ancopt", "--method", "orca", "--orca-cmd", str(fake),
+              "--orca-template", str(root / "mine.template"), "--orca-memory", "100"],
+             "go with --orca-input"),
+            (["--crest", "ancopt", "--method", "orca", "--orca-cmd", str(fake),
+              "--orca-input", "! x", "--orca-threads", "0"],
+             "--orca-threads must be at least 1"),
+            (["--crest", "ancopt", "--method", "orca", "--orca-cmd", str(fake),
+              "--orca-template", str(root / "none.template")], "no such file"),
+            (["--crest", "ancopt", "--method", "orca", "--orca-cmd", str(root / "nothing"),
+              "--orca-input", "! x"], "is not an executable file"),
+            (["--crest", "ancopt", "--method", "orca", "--orca-cmd", str(fake),
+              "--orca-input", "! x", "--orca-template", str(root / "mine.template")],
+             "not allowed with argument"),
+            (["--orca-input", "! x"], "work with --crest"),
         ]
         messages = []
         for i, (flags, message) in enumerate(refusals):
@@ -10441,6 +10534,11 @@ def test_derive_writes_a_crest_job():
         check("ls lists the derived CREST job with its program and not-run status",
               code == 0 and by_label.get("x1", {}).get("program") == "crest"
               and by_label.get("x1", {}).get("status") == "not run",
+              f"{code} {doc} {err}")
+
+        check("ls sees the ORCA-level job and not its template as a job",
+              code == 0 and by_label.get("o1", {}).get("program") == "crest"
+              and not any(label.startswith("o1/") for label in by_label),
               f"{code} {doc} {err}")
 
 
@@ -10683,6 +10781,10 @@ def test_run_and_stop_an_xtb_or_crest_job():
                 (d / "job.xtb").write_text(text)
             _orcamon([*base, "derive", "src", "--crest", "ancopt", "--method", "gfnff",
                       "--threads", "2", "--draft", str(root / "c1"), "--no-focus"])
+            _orca_bin = _fake_orca(root / "orca_bin")
+            _orcamon([*base, "derive", "src", "--crest", "ancopt", "--method", "orca",
+                      "--orca-cmd", str(_orca_bin), "--orca-input", "! r2scan-3c",
+                      "--threads", "2", "--draft", str(root / "c2"), "--no-focus"])
 
             def run(name, program, *extra):
                 return _orcamon([*base, "run", name, f"--{program}", str(fake[program]),
@@ -10739,6 +10841,18 @@ def test_run_and_stop_an_xtb_or_crest_job():
                   code == 0 and "crest job.toml" in (out.splitlines() or [""])[0]
                   and code2 == 0
                   and runner.program_pids(root / "c1", "crest", "job.toml") == [],
+                  f"{code} {out!r} {err!r} | {code2} {out2!r} {err2!r}")
+
+            code, out, err = run("c2", "crest")
+            started_line = next((line for line in out.splitlines()
+                                 if line.startswith("started ")), "")
+            started.append(pid_of(started_line))
+            code2, out2, err2 = _orcamon([*base, "stop", "c2"])
+            check("run c2 starts CREST on an ORCA level and stop c2 ends it",
+                  code == 0 and "crest job.toml" in out
+                  and "warning: an ORCA level on runtype ancopt" in out
+                  and code2 == 0
+                  and runner.program_pids(root / "c2", "crest", "job.toml") == [],
                   f"{code} {out!r} {err!r} | {code2} {out2!r} {err2!r}")
 
             logjob = root / "logjob"
