@@ -761,6 +761,34 @@ def test_a_multilayer_job_uses_the_whole_system():
               f"{code} {(out + err)!r}")
 
 
+def test_the_pane_draws_a_multilayer_job_whole():
+    print("\nthe TUI's geometry pane draws a partial multilayer job as the whole system")
+    import asyncio
+    import tempfile
+    import time as _time
+    from pathlib import Path
+    from test_monitor import _multilayer_job
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp) / "tree"
+        _multilayer_job(root)
+
+        async def drive():
+            from orcamon.tui.app import MonitorApp
+            app = MonitorApp(root, liveness="mtime", graphics="text", notify_mode="off")
+            async with app.run_test(size=(180, 50)) as pilot:
+                deadline = _time.monotonic() + 5
+                while not (app.jobs and all(j.parsed for j in app.jobs)) \
+                        and _time.monotonic() < deadline:
+                    await pilot.pause(0.05)
+                await pilot.pause(0.2)
+                title = app.query_one("#geometry").border_title
+                check("the pane draws and names the whole system the log did not print",
+                      title.endswith("input geometry, start.xyz"), f"{title!r}")
+
+        asyncio.run(drive())
+
+
 def test_snapshot_writes_a_png():
     print("\nsnapshot: renders a job's geometry to a PNG, or exits 2 with no geometry")
     from PIL import Image
@@ -11325,6 +11353,7 @@ if __name__ == "__main__":
     test_geom_never_substitutes_a_geometry()
     test_a_docker_job_shows_the_docked_complex()
     test_a_multilayer_job_uses_the_whole_system()
+    test_the_pane_draws_a_multilayer_job_whole()
     test_snapshot_writes_a_png()
     test_a_path_is_listed_and_drawn()
     test_an_neb_is_listed_and_drawn()

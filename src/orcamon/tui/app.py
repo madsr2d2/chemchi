@@ -3559,7 +3559,10 @@ class MonitorApp(App):
         where = describe_point(shown)
         if point is not None and shown is not point:
             asked = describe_point(point)
-            where = f"{asked}: not printed, showing {where or 'none'}"
+            if getattr(point, "atoms", None):
+                where = f"{asked}: subsystem only, showing {where or 'none'}"
+            else:
+                where = f"{asked}: not printed, showing {where or 'none'}"
         if where:
             title += f" · {where}"
         picked = describe_measurement(atoms, geometry.selection)
