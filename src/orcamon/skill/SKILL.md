@@ -130,7 +130,8 @@ line that writes it (fill in a DIR, as `as edit`); `escape` drops it. Their
 job list is a tree whose rows name the file each job is read from (`job.out`,
 `job.inp`, `job.toml`) and whose closed folders still count what needs a look,
 and `?` shows them every key; neither changes what `orcamon view` reports.
-Never delete, move or rename job files yourself. An atom number means
+Delete, move or rename job files only when the person explicitly asks
+for it (see Other rules). An atom number means
 something only in the geometry it was picked in: a QM/MM job's printed
 geometry can hold fewer atoms than the system, so keep the `--point`,
 `--step` or `--cycle` those commands carry when you run `orcamon measure`,
@@ -166,7 +167,8 @@ Before changing anything:
 - ask the person before `--replace`, and never pass `--yes` without their explicit yes;
 - never compute coordinates or assemble atom lists yourself: `orcamon edit` and `orcamon select` do it;
 - start a job only when the person asks for that job;
-- never delete, move or rename job files.
+- delete, move or rename job files only with the person's explicit yes for
+  those exact files, and never a job that may still be running.
 
 ## Other rules
 
@@ -195,8 +197,13 @@ Before changing anything:
   --dry-run` first, then the same with `--yes`. It removes only the job's own
   displaced-gradient, cosmo, gbw and tmp scratch files and keeps the input,
   output, Hessian, geometry and the final `<stem>.gbw`; it refuses a job that
-  may still be running. orcamon never removes a whole job directory: when the
-  person wants one gone, ask them to delete it themselves — never `rm -rf`
-  it.
+  may still be running.
+- orcamon itself never moves, renames or deletes job files. When the person
+  asks you to, first list exactly what will change: every path, its
+  destination for a move, and for a directory what it holds (`orcamon files
+  JOB`). Check with `orcamon show JOB` that the job is not running, and wait
+  for their explicit yes to that list. Then change only those paths with
+  `mv` or `rm`, naming each one; never a wildcard or a path you did not
+  list. When the person is unsure, offer to move rather than delete.
 - `orcamon skill --check` says whether this copy of the skill matches the
   installed orcamon; if it is stale, `orcamon skill install` refreshes it.

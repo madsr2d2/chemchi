@@ -720,8 +720,9 @@ to use instead, since its processes are not on this node for `stop` to find.
 `--dry-run` first, then the same with `--yes`. It removes only the job's own
 displaced-gradient, cosmo, gbw and tmp scratch files, and keeps the input,
 output, Hessian, geometry and the final `<stem>.gbw`; it refuses a job that
-may still be running. A whole directory is never removed: when the person
-wants one gone, ask them to delete it themselves.
+may still be running. orcamon itself never moves, renames or deletes job
+files; the shipped skill lets an agent do it only after listing exactly what
+will change and getting the person's explicit yes.
 
 `orcamon files JOB` counts and sums a directory's files by kind, in place of
 `ls -l` or `du`: a numerical Hessian's thousands of displacement scratch
