@@ -11,7 +11,7 @@ Plan: `docs/plans/PLAN_ORCAMON_FRICTION_FIXES.md`. Branch `master` from `master`
 | FF5 wait timeout says what moved | DONE | 83130a4 | 1 | test_orcamon 894 pass / 0 failure; test_monitor 537 pass / 0 failure; `"timed_out": True` JSON document untouched |
 | FF6 scan energies names the largest step change | DONE | 2f152a3 | 1 | test_orcamon 895 pass / 0 failure; test_monitor 537 pass / 0 failure; `--json` untouched; footer `1 -> 2, +26.25 kJ/mol` |
 | FF7 skill waiting advice and method names | DONE | 0ce2a3a | 1 | test_orcamon 895 pass / 0 failure; test_monitor 537 pass / 0 failure; greps 0 and 1; waiting.json parses; only fenced `orcamon wait JOB --until done` |
-| FF8 skill: ORCA modules, DOCKER poses, scan jumps | TODO | | | |
+| FF8 skill: ORCA modules, DOCKER poses, scan jumps | DONE | 26cd6a8 | 1 | test_orcamon 895 pass / 0 failure; test_monitor 537 pass / 0 failure; greps 1; no new fenced block; docker_poses.json parses |
 
 Statuses: TODO | DONE | BLOCKED
 
@@ -50,6 +50,8 @@ Statuses: TODO | DONE | BLOCKED
 - FF6: A tie between equal-magnitude changes picks the first pair (Python `max`); no test covers it.
 - FF7: That the `wait` timeout output really prints "what moved during the wait" was not confirmed by running `wait`; the new text states it and FF5 is done.
 - FF7: The `docs/skill-evals/waiting.json` scenario is not run by any test, so whether an agent follows the new advice is unexercised.
+- FF8: The skill text saying `energies` lists DOCKER poses "lowest energy first" rests on FF2 and the plan's Facts; it was not run against a real DOCKER job (the planner's post-run check covers it).
+- FF8: Whether the new eval scenario actually steers an agent was not run.
 
 ## Log
 
@@ -60,8 +62,10 @@ Statuses: TODO | DONE | BLOCKED
 - 2026-10-07T19:38:59+00:00 FF5 DONE (83130a4), round 1, reviewer PASS: test_orcamon.py 894 pass / 0 failure(s), test_monitor.py 537 pass / 0 failure(s).
 - 2026-10-07T19:45:14+00:00 FF6 DONE (2f152a3), round 1, reviewer PASS: test_orcamon.py 895 pass / 0 failure(s), test_monitor.py 537 pass / 0 failure(s).
 - 2026-10-07T19:51:26+00:00 FF7 DONE (0ce2a3a), round 1, reviewer PASS: test_orcamon.py 895 pass / 0 failure(s), test_monitor.py 537 pass / 0 failure(s); skill greps and JSON check pass.
+- 2026-10-07T20:05:51+00:00 FF8 DONE (26cd6a8), round 1, reviewer PASS: test_orcamon.py 895 pass / 0 failure(s), test_monitor.py 537 pass / 0 failure(s); skill greps and JSON check pass.
 
 ## Backlog
 
 - FF2: The commit was recreated via `git reset --soft` + `git commit -F` after a shell-mangled message (amend is denied). Final history is a single clean commit carrying `Task: FF2`.
 - FF4: The comment at `src/orcamon/tui/app.py:192` ("when the job is an IRC, NEB or CREST ensemble") does not mention docker.
+- FF8: The CLI footer says "largest change between neighbouring steps" while the skill says "largest energy change". The skill's `largest energy` string is a required acceptance phrase, so there is no need to align them.
