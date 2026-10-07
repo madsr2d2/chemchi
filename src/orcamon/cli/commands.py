@@ -2596,6 +2596,18 @@ def _crest_input(args, job: Job, doc: dict, source: str, name: str | None = None
     out(f"{job.label}  ({origin})")
     out(f"runtype    {rt}  ({label})")
     out(f"method     {' · '.join(inp.keywords)}")
+    level = cresttoml.orca_level(doc)
+    if level is not None:
+        cmd = level.get("orca_cmd")
+        if isinstance(cmd, str) and cmd:
+            out(f"orca cmd   {cmd}")
+        else:
+            out("orca cmd   orca, from PATH (no orca_cmd)")
+        line = cresttoml.orca_line(job.state.path, level)
+        out(f"orca line  {line}" if line is not None else "orca line  not read")
+        template = level.get("orca_template")
+        if isinstance(template, str):
+            out(f"template   {template}")
     out(f"spin       {describe_spin(inp.charge, inp.mult)}")
     if threads is not None:
         out(f"threads    {threads}")

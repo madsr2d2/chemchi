@@ -211,6 +211,31 @@ def is_orca_level(level: dict) -> bool:
     return any(key in level for key in ORCA_KEYS)
 
 
+def orca_level(doc: dict) -> dict | None:
+    """The first `[[calculation.level]]` that calls ORCA, or None."""
+    return next((level for level in levels(doc) if is_orca_level(level)), None)
+
+
+def orca_line(job_dir: Path, level: dict) -> str | None:
+    """The ORCA `!` line a level runs, or None when it gives none (D4).
+
+    The level's own `orca_input`, or the first `!` line of the template it
+    names, for `input` to show the person."""
+    line = level.get("orca_input")
+    if isinstance(line, str):
+        return line.strip()
+    template = level.get("orca_template")
+    if not isinstance(template, str):
+        return None
+    text = read_template(job_dir / template)
+    if text is None:
+        return None
+    for candidate in text.splitlines():
+        if candidate.lstrip().startswith("!"):
+            return candidate.strip()
+    return None
+
+
 def runtype(doc: dict) -> str:
     """The document's runtype, lower-cased, defaulting to iMTD-GC."""
     return str(doc.get("runtype", DEFAULT_RUNTYPE)).lower()
