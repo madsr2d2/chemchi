@@ -10105,12 +10105,17 @@ def test_check_reads_a_crest_toml():
         root = Path(tmp)
         argv = ["--root", str(root), "--liveness", "mtime", "--no-cache"]
 
-        def run(name, text):
+        def run(name, text, extra=None):
             d = root / name
             d.mkdir()
             (d / "job.xyz").write_text(WATER_XYZ)
             (d / "job.toml").write_text(text)
+            for file_name, file_text in (extra or {}).items():
+                (d / file_name).write_text(file_text)
             return _json([*argv, "check", name])
+
+        def level(text):
+            return toml.replace('method = "gfnff"', text)
 
         code, doc, err = run("clean", toml)
         check("a clean CREST TOML exits 0 and counts its atoms and electrons",
@@ -10125,10 +10130,70 @@ def test_check_reads_a_crest_toml():
               and any(f["code"] == "crest_runtype" for f in doc["errors"]),
               f"{code} {doc} {err}")
 
-        code, doc, err = run("orca", toml.replace('method = "gfnff"', 'method = "orca"'))
-        check("a CREST level that calls ORCA is an error",
+        code, doc, err = run(
+            "orca_ok",
+            level('method = "orca"\norca_cmd = "/x/orca"\norca_template = "job.orcatemplate"'),
+            {"job.orcatemplate": "! r2scan-3c\n"})
+        check("a well-formed ORCA level exits 0",
+              code == 0 and doc is not None and doc["errors"] == [],
+              f"{code} {doc} {err}")
+
+        code, doc, err = run(
+            "orca_bare",
+            level('orca_cmd = "/x/orca"\norca_template = "job.orcatemplate"'),
+            {"job.orcatemplate": "! r2scan-3c\n"})
+        _, show_out, _ = _orcamon([*argv, "show", "orca_bare"])
+        check("a level with no method but ORCA keys is named ORCA",
+              code == 0 and doc is not None and doc["errors"] == []
+              and "CREST · Opt  ORCA" in show_out,
+              f"{code} {doc} {err} {show_out!r}")
+
+        code, doc, err = run(
+            "orca_nocmd",
+            level('method = "orca"\norca_template = "job.orcatemplate"'),
+            {"job.orcatemplate": "! r2scan-3c\n"})
+        check("an ORCA level with no orca_cmd exits 0 with a warning",
+              code == 0 and doc is not None and doc["errors"] == []
+              and any(f["code"] == "crest_orca_cmd" for f in doc["warnings"]),
+              f"{code} {doc} {err}")
+
+        code, doc, err = run("orca_none",
+                             level('method = "orca"\norca_cmd = "/x/orca"'))
+        check("an ORCA level with neither template nor input is an error",
               code == 1 and doc is not None
-              and any(f["code"] == "crest_orca" for f in doc["errors"]),
+              and any(f["code"] == "crest_orca_level" for f in doc["errors"]),
+              f"{code} {doc} {err}")
+
+        code, doc, err = run(
+            "orca_both",
+            level('method = "orca"\norca_cmd = "/x/orca"\norca_input = "! r2scan-3c"\n'
+                  'orca_template = "job.orcatemplate"'),
+            {"job.orcatemplate": "! r2scan-3c\n"})
+        check("an ORCA level with both orca_input and orca_template is an error",
+              code == 1 and doc is not None
+              and any(f["code"] == "crest_orca_level" for f in doc["errors"]),
+              f"{code} {doc} {err}")
+
+        code, doc, err = run(
+            "orca_missing",
+            level('method = "orca"\norca_cmd = "/x/orca"\norca_template = "gone.orcatemplate"'))
+        messages = [f["message"] for f in doc["errors"]] if doc else []
+        check("an ORCA template that is not there is an error naming the file",
+              code == 1 and doc is not None
+              and any(f["code"] == "crest_orca_template" for f in doc["errors"])
+              and any(message.startswith("gone.orcatemplate:") for message in messages),
+              f"{code} {doc} {err}")
+
+        code, doc, err = run(
+            "orca_v31",
+            level('method = "orca"\norca_cmd = "/x/orca"\norca_input = "! r2scan-3c"\n'
+                  "orca_memory = 3000\nthreads = 4"))
+        keys = [f["message"] for f in doc["warnings"]
+                if f["code"] == "crest_orca_key"] if doc else []
+        check("CREST 3.1 keys on an ORCA level warn, one each",
+              code == 0 and doc is not None and doc["errors"] == []
+              and [message.split(":")[0] for message in keys]
+              == ["orca_input", "orca_memory", "threads"],
               f"{code} {doc} {err}")
 
         code, doc, err = run("parity", toml.replace("uhf = 0", "uhf = 1"))

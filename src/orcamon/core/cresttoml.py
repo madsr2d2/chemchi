@@ -78,6 +78,7 @@ MTD_RUNTYPES = ("imtd-gc", "nci-mtd", "entropy")
 
 METHOD_NAMES = {
     "gfn2": "GFN2-xTB", "gfn1": "GFN1-xTB", "gfn0": "GFN0-xTB", "gfnff": "GFN-FF",
+    "orca": "ORCA",
 }
 SOLVENT_NAMES = {"alpb": "ALPB", "gbsa": "GBSA"}
 
@@ -93,6 +94,13 @@ ENSEMBLE_FILES = {
 
 # A CREST TOML is small; anything larger is not probed.
 PROBE_BYTES = 64 * 1024
+
+# The file `derive --method orca` writes the ORCA input into (D9).
+ORCA_TEMPLATE = "job.orcatemplate"
+# A level's keys that make it call ORCA; CREST lets `method` be omitted then.
+ORCA_KEYS = ("orca_cmd", "orca_template", "orca_input", "orca_memory", "orca_maxcore")
+# Keys only CREST 3.1 reads on an ORCA level; CREST 3.0 stops on them.
+CREST_31_ORCA_KEYS = ("orca_input", "orca_memory", "orca_maxcore", "ncores", "threads")
 
 # `read`'s results, keyed by (path, mtime_ns, size), so the TUI does not
 # re-read and re-parse every `job.toml` on each refresh (D2).
@@ -149,6 +157,14 @@ def levels(doc: dict) -> list[dict]:
     return []
 
 
+def is_orca_level(level: dict) -> bool:
+    """A `[[calculation.level]]` that calls ORCA: its `method` is `orca`
+    (any case), or it carries one of `ORCA_KEYS`."""
+    if str(level.get("method", "")).lower() == "orca":
+        return True
+    return any(key in level for key in ORCA_KEYS)
+
+
 def runtype(doc: dict) -> str:
     """The document's runtype, lower-cased, defaulting to iMTD-GC."""
     return str(doc.get("runtype", DEFAULT_RUNTYPE)).lower()
@@ -166,6 +182,9 @@ def toml_input(doc: dict) -> JobInput:
 
     names = []
     for level in tables:
+        if is_orca_level(level):
+            names.append("ORCA")
+            continue
         method = level.get("method")
         if method is None:
             continue
@@ -258,12 +277,13 @@ def check_crest_job(job) -> InputCheck:
     """What in a CREST TOML would fail or mislead before CREST starts (D12).
 
     The structure the TOML names must be there and read as atoms to count
-    electrons, the runtype must be one CREST knows, and no level may call
-    ORCA: orcamon runs ORCA jobs itself. The first level's charge and `uhf`
-    are counted exactly as `commandjob.check_command_job` counts a one-line
-    job's; a missing constraint or ensemble file, a method orcamon does not
-    name, absent threads, an unreadable geometry and an existing output are
-    reported too."""
+    electrons, the runtype must be one CREST knows, and a level that calls
+    ORCA is validated: its `orca_cmd`, its `orca_template` or `orca_input`,
+    and the CREST 3.1 keys a CREST 3.0 build stops on. The first level's
+    charge and `uhf` are counted exactly as `commandjob.check_command_job`
+    counts a one-line job's; a missing constraint or ensemble file, a method
+    orcamon does not name, absent threads, an unreadable geometry and an
+    existing output are reported too."""
     from .geometry import ATOMIC_NUMBERS, read_xyz
     from .inputcheck import Finding, InputCheck
 
@@ -308,11 +328,38 @@ def check_crest_job(job) -> InputCheck:
         errors.append(Finding("crest_runtype", f"runtype {rt!r}: CREST does not know it"))
 
     tables = levels(doc)
-    if any(str(level.get("method", "")).lower() == "orca"
-           or any(key in level for key in ("orca_cmd", "orca_input", "orca_template"))
-           for level in tables):
-        errors.append(Finding("crest_orca",
-                              "a CREST level calls ORCA: orcamon runs ORCA jobs itself"))
+    for level in tables:
+        if not is_orca_level(level):
+            continue
+        cmd = level.get("orca_cmd")
+        if cmd is None:
+            warnings.append(Finding(
+                "crest_orca_cmd",
+                "no orca_cmd: CREST runs `orca` from PATH, and ORCA needs its "
+                "full path to run in parallel"))
+        elif not isinstance(cmd, str) or not cmd:
+            errors.append(Finding("crest_orca_cmd",
+                                  "orca_cmd must be the ORCA executable's path"))
+        template = level.get("orca_template")
+        line = level.get("orca_input")
+        if template is not None and line is not None:
+            errors.append(Finding(
+                "crest_orca_level",
+                "an ORCA level takes orca_template or orca_input, not both"))
+        if template is None and line is None:
+            errors.append(Finding(
+                "crest_orca_level",
+                "an ORCA level needs orca_template: the ORCA input CREST runs"))
+        if isinstance(template, str) and not (job.state.path / template).is_file():
+            errors.append(Finding(
+                "crest_orca_template",
+                f"{template}: the ORCA template this level names does not exist"))
+        for key in CREST_31_ORCA_KEYS:
+            if key in level:
+                warnings.append(Finding(
+                    "crest_orca_key",
+                    f"{key}: only CREST 3.1 reads it on an ORCA level; "
+                    "CREST 3.0 stops on a key it does not know"))
 
     for level in tables:
         method = level.get("method")
