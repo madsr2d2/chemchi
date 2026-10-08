@@ -175,7 +175,7 @@ Read the whole file named for the task before acting on it:
 | changing a geometry, measuring, selecting a group of atoms, connectivity | [editing.md](editing.md) |
 | replacing atoms with a fragment | [building.md](building.md) |
 | CREST: conformer searches, MD, entropy, protonation, optimizations, a level that calls ORCA | [crest.md](crest.md) |
-| one command's flags | `orcamon CMD --help`; [reference.md](reference.md) holds every command, so read only the section you need |
+| one command's flags | `orcamon CMD --help` first; [reference.md](reference.md) only when you need several commands at once |
 
 `orcamon notes JOB` prints the input's own leading comments: read it before
 reasoning about a job's mechanism, atom roles or where its geometry came
