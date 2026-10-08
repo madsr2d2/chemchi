@@ -1467,6 +1467,45 @@ def test_input_names_one_frozen_atom():
               f"{code} {out!r} {err}")
 
 
+def test_notes_prints_the_leading_comments():
+    print("\nnotes: the input's own comments before its first keyword")
+    import tempfile
+    from pathlib import Path
+    with tempfile.TemporaryDirectory() as root:
+        base = Path(root)
+        B = "! B97-3c Opt\n* xyz 0 1\nO 0 0 0\nO 1.4 0 0\n*\n"
+        for name, text in (("n", "# Ring-closure TS search\n# QM region: atoms 0:5\n" + B),
+                           ("gap", "\n# Ring-closure TS search\n\n#   seed: scan step 7\n" + B),
+                           ("bare", B)):
+            (base / name).mkdir()
+            (base / name / "job.inp").write_text(text)
+        (base / "noinp").mkdir()
+        (base / "noinp" / "job.out").write_text("x\n")
+        argv = ["--root", root, "--liveness", "mtime", "--no-cache"]
+
+        code, out, err = _orcamon([*argv, "notes", "n"])
+        check("the comments come back without their #, in order",
+              code == 0 and out == "Ring-closure TS search\nQM region: atoms 0:5\n",
+              f"{code} {out!r} {err}")
+        code, doc, err = _json([*argv, "notes", "n"])
+        check("the JSON names the input file and carries the same notes",
+              doc is not None and doc["input"] == "job.inp"
+              and doc["notes"] == "Ring-closure TS search\nQM region: atoms 0:5",
+              f"{doc} {err}")
+        code, doc, err = _json([*argv, "notes", "gap"])
+        check("a blank line between comments is kept",
+              doc is not None and doc["notes"] == "Ring-closure TS search\n\nseed: scan step 7",
+              f"{doc} {err}")
+        code, out, err = _orcamon([*argv, "notes", "bare"])
+        check("an input with no leading comments says so",
+              code == 0 and out == "job.inp: no leading notes\n",
+              f"{code} {out!r} {err}")
+        code, out, err = _orcamon([*argv, "notes", "noinp"])
+        check("a job with no readable input is refused with exit 2",
+              code == 2 and "no readable input" in err,
+              f"{code} {out!r} {err}")
+
+
 def test_a_cached_state_equals_a_fresh_parse():
     print("\nthe state cache: a resumed parse equals a fresh one, and a stale entry is refused")
     import tempfile
@@ -11975,6 +12014,7 @@ if __name__ == "__main__":
     test_tail_grep_searches_the_whole_log()
     test_input_reports_the_setup()
     test_input_names_one_frozen_atom()
+    test_notes_prints_the_leading_comments()
     test_a_cached_state_equals_a_fresh_parse()
     test_the_cli_uses_the_cache_and_can_refuse_it()
     test_the_tui_saves_its_cache_early()

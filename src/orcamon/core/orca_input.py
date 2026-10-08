@@ -379,3 +379,26 @@ def describe_spin(charge: int | None, mult: int | None) -> str:
     if mult is None:
         return f"{c} · mult ?"
     return f"{c} · {MULTIPLICITY_NAMES.get(mult, f'mult {mult}')}"
+
+
+def leading_notes(text: str) -> str:
+    """The input's leading comment block: the lines from the top that are
+    blank or whose `lstrip()` starts with `#`, up to the first line that is
+    neither, each with its `#` and the whitespace after it stripped. Blank
+    lines at either end are dropped; one between comments is kept. What the
+    author wrote about the job (mechanism, atom roles, seed) before its first
+    keyword."""
+    out: list[str] = []
+    for line in text.splitlines():
+        s = line.lstrip()
+        if not s:
+            out.append("")
+            continue
+        if not s.startswith("#"):
+            break
+        out.append(s[1:].strip())
+    while out and not out[0]:
+        out.pop(0)
+    while out and not out[-1]:
+        out.pop()
+    return "\n".join(out)

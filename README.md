@@ -371,6 +371,10 @@ before there is any output — and a request it cannot match yet is kept for
 5; `0` queues it and returns at once). Exit 4 means it was not taken in time
 and stays queued, exit 2 that it could not be shown.
 
+`orcamon notes JOB` prints the comment lines at the top of a job's input —
+what its author wrote about the job — so an agent reads them without
+opening the raw input.
+
 ## Saving a picture
 
 `orcamon snapshot JOB -o view.png` renders a job's latest geometry (or the
@@ -975,6 +979,8 @@ positional arguments:
                         one mode moves
     input               what the input asks for: run types, method, charge and
                         multiplicity
+    notes               the input's own leading comments: what its author wrote about
+                        the job
     errors              ORCA error and QM2-error lines with context
     tail                the last lines of the output, optionally filtered
     wait                block until a job meets a condition, then show it
@@ -1872,6 +1878,33 @@ usage: orcamon input [-h] [--root DIR] [--liveness {auto,process,slurm,mtime}]
 what the input asks for: run types, method, charge and multiplicity
 
 example: orcamon input opt/ts
+
+positional arguments:
+  JOB                   a job directory, a .inp/.out file, or (part of) a job's label
+
+options:
+  -h, --help            show this help message and exit
+  --root DIR            where jobs are looked for (default: $ORCAMON_ROOT or .)
+  --liveness {auto,process,slurm,mtime}
+                        how a job is known to be running (default: auto)
+  --quiet-after S       seconds without output before a job of unknown liveness is
+                        called quiet (default: 1800)
+  --no-cache            parse every output from scratch; neither read nor write the
+                        state cache
+  --json                print one JSON document instead of text
+  --max-lines N         cap on text output lines (default: 60)
+```
+
+### `orcamon notes`
+
+```
+usage: orcamon notes [-h] [--root DIR] [--liveness {auto,process,slurm,mtime}]
+                     [--quiet-after S] [--no-cache] [--json] [--max-lines N]
+                     JOB
+
+the input's own leading comments: what its author wrote about the job
+
+example: orcamon notes opt/ts
 
 positional arguments:
   JOB                   a job directory, a .inp/.out file, or (part of) a job's label
