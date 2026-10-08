@@ -6639,7 +6639,8 @@ def test_derive_rewrites_qm_atoms():
         code, out, err = _orcamon([*argv, "derive", "plain", "--add-qm", "1",
                                    "--draft", str(root / "d4")])
         check("an input without a QMAtoms list is refused before a draft exists",
-              code == 2 and "the input has no QMAtoms { } list to change" in err
+              code == 2 and "the input has no QMAtoms { } list to change: "
+                            "take a multilayer job's input with derive --like JOB" in err
               and not (root / "d4").exists(),
               f"{code} {(out + err)!r}")
 
@@ -6662,6 +6663,107 @@ def test_derive_rewrites_qm_atoms():
         check("--replace rewrites the seed's QMAtoms and keeps the old input as .bak",
               code == 0 and "QMAtoms {0:2}" in (qmx / "job.inp").read_text()
               and "QMAtoms {0:3}" in (qmx / "job.inp.bak").read_text(),
+              f"{code} {(out + err)!r}")
+
+
+def test_derive_takes_the_input_of_a_like_job():
+    print("\nderive --like takes the input of a job of the same system, or refuses it")
+    import json
+    import tempfile
+    from pathlib import Path
+
+    from test_monitor import SELECT_ATOMS
+
+    geometry = "".join(f"{el} {x} {y} {z}\n" for el, x, y, z in SELECT_ATOMS)
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp) / "tree"
+        qmx = root / "qmx"
+        qmx.mkdir(parents=True)
+        (qmx / "job.inp").write_text(
+            "# the template's own note\n#\n! QM/XTB B97-3c Opt\n%qmmm\n"
+            "  QMAtoms {0:3} end\n  Charge_Total 0\n  Mult_Total 1\nend\n"
+            "* xyz 0 1\n" + geometry + "*\n")
+        plain = root / "plain"
+        plain.mkdir()
+        plain_input = "! XTB Opt\n* xyz 0 1\n" + geometry + "*\n"
+        (plain / "job.inp").write_text(plain_input)
+        small = root / "small"
+        small.mkdir()
+        (small / "job.inp").write_text(
+            "! XTB Opt\n* xyz 0 1\n"
+            + "".join(f"{el} {x} {y} {z}\n" for el, x, y, z in SELECT_ATOMS[:9]) + "*\n")
+        nitro = root / "nitro"
+        nitro.mkdir()
+        (nitro / "job.inp").write_text("! XTB Opt\n* xyz 0 1\nN" + geometry[1:] + "*\n")
+        anion = root / "anion"
+        anion.mkdir()
+        (anion / "job.inp").write_text("! XTB Opt\n* xyz -1 2\n" + geometry + "*\n")
+        argv = ["--root", str(root), "--liveness", "mtime", "--no-cache"]
+
+        code, out, err = _orcamon([
+            *argv, "derive", "plain", "--like", "qmx", "--qm-atoms", "0:2",
+            "--keywords", "! QM/XTB B97-3c Freq", "--draft", str(root / "d1"), "--no-focus"])
+        check("--like writes the template's input with the source's geometry",
+              code == 0
+              and "input of qmx, geometry of plain · input geometry" in out
+              and "QMAtoms 4 -> 3 atoms: {0:2}" in out,
+              f"{code} {(out + err)!r}")
+
+        check("the draft is the template's input, its header dropped and charge kept",
+              (root / "d1" / "job.inp").read_text()
+              == "# orcamon draft: plain · input geometry · input of qmx\n"
+                 "! QM/XTB B97-3c Freq\n%qmmm\n  QMAtoms {0:2} end\n"
+                 "  Charge_Total 0\n  Mult_Total 1\nend\n* xyzfile 0 1 job.xyz\n",
+              repr((root / "d1" / "job.inp").read_text()))
+
+        code, doc, err = _json([
+            *argv, "derive", "plain", "--like", "qmx", "--draft", str(root / "d2"),
+            "--no-focus"])
+        check("--like's JSON is the same draft document",
+              code == 0 and doc is not None
+              and sorted(doc["draft"]) == ["check", "directory", "focus_queued", "inhess",
+                                           "input", "qm_atoms", "warnings"],
+              f"{code} {doc} {err}")
+
+        code, out, err = _orcamon([
+            *argv, "derive", "small", "--like", "qmx", "--draft", str(root / "x1"),
+            "--no-focus"])
+        check("a template of another size is refused before a draft exists",
+              code == 2 and "--like qmx: its system has 10 atoms and the geometry 9: "
+                            "--like takes the input of a job of the same system" in err
+              and not (root / "x1").exists(),
+              f"{code} {(out + err)!r}")
+
+        code, out, err = _orcamon([
+            *argv, "derive", "nitro", "--like", "qmx", "--draft", str(root / "x2"),
+            "--no-focus"])
+        check("a template whose element order differs is refused",
+              code == 2 and "--like qmx: atom 0 is C there and N here" in err
+              and not (root / "x2").exists(),
+              f"{code} {(out + err)!r}")
+
+        code, out, err = _orcamon([
+            *argv, "derive", "anion", "--like", "qmx", "--draft", str(root / "x3"),
+            "--no-focus"])
+        check("a template with another charge or multiplicity is refused",
+              code == 2 and "--like qmx: its total charge and multiplicity are 0 1 "
+                            "and the source's -1 2" in err
+              and not (root / "x3").exists(),
+              f"{code} {(out + err)!r}")
+
+        code, out, err = _orcamon([
+            *argv, "derive", "plain", "--like", "qmx", "--replace", "--yes", "--no-focus"])
+        check("--like with --replace is refused and changes nothing",
+              code == 2 and "--like writes a new job: use it with --draft, not --replace" in err
+              and (plain / "job.inp").read_text() == plain_input,
+              f"{code} {(out + err)!r}")
+
+        code, out, err = _orcamon([
+            *argv, "derive", "plain", "--like", "qmx", "--crest", "imtd-gc",
+            "--method", "gfn2", "--draft", str(root / "x4"), "--no-focus"])
+        check("--like with --crest is refused as an ORCA flag",
+              code == 2 and "--inhess, --like and the QM options are for ORCA inputs" in err
+              and not (root / "x4").exists(),
               f"{code} {(out + err)!r}")
 
 
@@ -11576,6 +11678,7 @@ if __name__ == "__main__":
     test_derive_replaces_the_seed_in_place()
     test_derive_reads_a_hessian_from_another_job()
     test_derive_rewrites_qm_atoms()
+    test_derive_takes_the_input_of_a_like_job()
     test_edit_replaces_the_seed_in_place()
     test_the_rerun_hint_names_the_job()
     test_check_finds_what_would_fail()

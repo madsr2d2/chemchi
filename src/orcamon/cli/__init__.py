@@ -292,6 +292,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--keywords", metavar="LINE",
                    help="replace the source's ! lines with this one (e.g. \"! B97-3c Freq\"); "
                         "omit to keep the source's")
+    p.add_argument("--like", metavar="JOB",
+                   help="take the new job's input from JOB, a job of the same system "
+                        "(e.g. a multilayer one), and its geometry from the source")
     p.add_argument("--inhess", metavar="JOB",
                    help="read JOB's <stem>.hess as the initial Hessian (inhess Read); "
                         "replaces the input's Calc_Hess and inhess lines")
