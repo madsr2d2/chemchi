@@ -114,11 +114,11 @@ absent value is `null`. `show --json` carries the full report under
 `conformers`.
 
 `ls --json` gives `{"schema", "root", "jobs": [...]}`, the same keys
-without `crash_lines` and `criteria`.
-The report has its own `schema`, currently 4, and changing the report's
-key set bumps it; schema 2 added `program` (`"orca"`, `"xtb"` or `"crest"`)
-and `conformers` (a CREST run's final unique conformer count, else `null`).
-schema 3 added `hessian_done` and `hessian_total`: a numerical Hessian's
+without `crash_lines` and `criteria`. The report has its own `schema`,
+currently 4, and changing the report's key set bumps it; schema 2 added
+`program` (`"orca"`, `"xtb"` or `"crest"`) and `conformers` (a CREST run's
+final unique conformer count, else `null`). schema 3 added
+`hessian_done` and `hessian_total`: a numerical Hessian's
 displaced-geometry gradients started and its total, both `null` when no
 such Hessian is running. schema 4 added `hessian_incomplete`, true when
 ORCA printed that the numerical frequency calculation is not complete.
