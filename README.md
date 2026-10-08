@@ -95,10 +95,11 @@ An IRC direction that stopped at MaxIter before reaching a minimum raises
 
 ## The JSON contract
 
-Every command's `--json` prints one document, `{"schema": 2, ...}`, and
-nothing else on stdout. Units are in the key names (`_eh`, `_kj_mol`,
-`_s`); an absent value is `null`. `show --json` carries the full report
-under `"job"`, with these keys:
+Every command's `--json` prints one document, `{"schema": 1, ...}`, and
+nothing else on stdout. That outer `schema` is the same for every
+command. Units are in the key names (`_eh`, `_kj_mol`, `_s`); an
+absent value is `null`. `show --json` carries the full report under
+`"job"`, with these keys:
 
 `schema`, `label`, `path`, `stem`, `run_types`, `method`, `basis`,
 `charge`, `mult`, `layers`, `multilayer`, `n_atoms`, `n_qm_atoms`,
@@ -113,9 +114,10 @@ under `"job"`, with these keys:
 `conformers`.
 
 `ls --json` gives `{"schema", "root", "jobs": [...]}`, the same keys
-without `crash_lines` and `criteria`. Changing the key set bumps
-`schema`; schema 2 added `program` (`"orca"`, `"xtb"` or `"crest"`) and
-`conformers` (a CREST run's final unique conformer count, else `null`).
+without `crash_lines` and `criteria`.
+The report has its own `schema`, currently 4, and changing the report's
+key set bumps it; schema 2 added `program` (`"orca"`, `"xtb"` or `"crest"`)
+and `conformers` (a CREST run's final unique conformer count, else `null`).
 schema 3 added `hessian_done` and `hessian_total`: a numerical Hessian's
 displaced-geometry gradients started and its total, both `null` when no
 such Hessian is running. schema 4 added `hessian_incomplete`, true when
