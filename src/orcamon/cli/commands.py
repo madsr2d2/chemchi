@@ -29,7 +29,7 @@ from ..core.geometry import (
 )
 from ..core.job import Job
 from ..core.liveness import LivenessProbe, lookup, make_probe
-from ..core.orca_input import OPTIMIZER_RUN_TYPES, parse_input, qm_atoms
+from ..core.orca_input import OPTIMIZER_RUN_TYPES, leading_notes, parse_input, qm_atoms
 from ..core.parser import _CRASH_RE, _QM2_ERROR_RE, HISTORY_LEN, READ_CHUNK_BYTES
 from ..core.report import (
     JobReport, build_report, describe_point, render_plain, render_steps_plain, scan_profile,
@@ -2890,6 +2890,26 @@ def cmd_input(args, job: Job) -> int:
         out(f"resources  {inp.nprocs or '?'} procs, {inp.maxcore_mb or '?'} MB/core")
     if job.state.basis:
         out(f"basis      {job.state.basis}   (as ORCA reported it)")
+    out.flush()
+    return _job_exit(job)
+
+
+@_with_job
+def cmd_notes(args, job: Job) -> int:
+    """The input's own leading comment block (D3): what its author wrote
+    about the job (mechanism, atom roles, seed lineage) before its first
+    keyword."""
+    _orca_only(job, "notes")
+    try:
+        text = job.inp_path.read_text(errors="replace")
+    except OSError:
+        raise UsageError(f"no readable input: {job.inp_path}") from None
+    notes = leading_notes(text)
+    if args.json:
+        _emit_json({"job": job.label, "input": job.inp_path.name, "notes": notes})
+        return _job_exit(job)
+    out = Out(args.max_lines)
+    out(notes if notes else f"{job.inp_path.name}: no leading notes")
     out.flush()
     return _job_exit(job)
 

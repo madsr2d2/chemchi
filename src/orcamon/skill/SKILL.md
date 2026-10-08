@@ -177,6 +177,10 @@ Read the whole file named for the task before acting on it:
 | CREST: conformer searches, MD, entropy, protonation, optimizations, a level that calls ORCA | [crest.md](crest.md) |
 | one command's flags | `orcamon CMD --help`; [reference.md](reference.md) holds every command, so read only the section you need |
 
+`orcamon notes JOB` prints the input's own leading comments: read it before
+reasoning about a job's mechanism, atom roles or where its geometry came
+from, instead of opening the raw `.inp` yourself.
+
 Before changing anything:
 - ask the person before `--replace`, and never pass `--yes` without their explicit yes;
 - never compute coordinates or assemble atom lists yourself: `orcamon edit` and `orcamon select` do it;

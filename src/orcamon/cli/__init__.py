@@ -485,6 +485,11 @@ def build_parser() -> argparse.ArgumentParser:
     _job(p)
     _output(p)
 
+    p = add("notes", "the input's own leading comments: what its author wrote about the job",
+            "orcamon notes opt/ts", commands.cmd_notes)
+    _job(p)
+    _output(p)
+
     p = add("errors", "ORCA error and QM2-error lines with context", "orcamon errors opt/ts --context 5", commands.cmd_errors)
     _job(p)
     p.add_argument("--context", type=int, default=3, metavar="N", help="lines around each match (default: %(default)s)")
