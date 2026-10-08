@@ -10,7 +10,7 @@ Plan: `docs/plans/PLAN_ORCAMON_AGENT_FRICTION.md`. Branch `master` from `ae3b8ef
 | AF4 skill and README describe scanning | DONE | bcaf283 | 1 | monitor 554 pass, orcamon 941 pass, both `0 failure(s)`; skill guide/names/examples tests pass; scan.json parses; smoke checks: none |
 | AF5 orcamon notes | DONE | 63173e2 | 1 | monitor 554 pass, orcamon 946 pass, both `0 failure(s)`; README check `all match`; skill names/reference tests pass; smoke checks: none |
 | AF6 connectivity --list | DONE | ff2683d | 1 | monitor 554 pass (incl. `test_report_keys_are_stable`), orcamon 950 pass, both `0 failure(s)`; README check `all match`; smoke checks: none |
-| AF7 geom --atoms | TODO | | | |
+| AF7 geom --atoms | DONE | 2119cc4 | 1 | monitor 554 pass, orcamon 957 pass, both `0 failure(s)`; README check `all match`; smoke checks: none |
 | AF8 measure --group | TODO | | | |
 | AF9 skill checks prior runs, notes and bonds | TODO | | | |
 | AF10 skill-eval scenario for notes and bonds | TODO | | | |
@@ -41,6 +41,7 @@ Statuses: TODO | DONE | BLOCKED
 - AF4: `scan.json` has no runner (per the plan), so its expected behaviours are not exercised.
 - AF5: a CREST job would be refused by `_orca_only(job, "notes")`; no test exercises it and the plan did not ask for one.
 - AF6: `--list` on IRC, NEB or CREST ensemble points uses `last_point.atoms`, the same geometry the bond count uses; only the fixture job `c` is exercised.
+- AF7: `selection.parse_ranges`/`format_ranges` signatures and the `atom 5 is out of range` text come from existing code; the new tests exercise them only for the cases listed.
 
 ## Log
 
@@ -50,6 +51,7 @@ Statuses: TODO | DONE | BLOCKED
 - 2026-10-08T15:43:19Z AF4 DONE (commit bcaf283, 1 round); reviewer PASS. monitor 554 pass / orcamon 941 pass, both `0 failure(s)`; skill guide/names/examples tests pass; scan.json parses; no test files touched; no deviations.
 - 2026-10-08T15:51:07Z AF5 DONE (commit 63173e2, 1 round); reviewer PASS. monitor 554 pass / orcamon 946 pass, both `0 failure(s)`; README check `all match`; test diff only additions; no deviations.
 - 2026-10-08T16:03:16Z AF6 DONE (commit ff2683d, 1 round); reviewer PASS. monitor 554 pass / orcamon 950 pass, both `0 failure(s)`; README check `all match`; test diff only additions to the named test; no deviations.
+- 2026-10-08T16:10:43Z AF7 DONE (commit 2119cc4, 1 round); reviewer PASS. monitor 554 pass / orcamon 957 pass, both `0 failure(s)`; README check `all match`; test diff only additions; no deviations.
 
 ## Backlog
 
@@ -58,3 +60,4 @@ Statuses: TODO | DONE | BLOCKED
 - AF2: add a test for `--replace` combined with `--scan-distance`.
 - AF2: add tests for `--inhess` combined with `--scan-*` and for duplicate atoms; both refusals are implemented but neither is tested.
 - AF3: `inputcheck.py:27` is now over 100 characters long; it is the exact line the plan gave, so it was left as written.
+- AF7: the error `none of the atoms … is in the QM region` names the QM region but is reachable only with `--region qm`; the plan specifies this text, so it stays.
