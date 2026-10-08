@@ -174,8 +174,10 @@ class ConvergencePlot(PlotextPlot):
 
     For a multi-geometry job, left/right when this widget is focused scrubs a
     ring through the plotted points and the geometry pane follows it via
-    `MonitorApp.update_detail`, which reads `selected_point()`. `end` resumes
-    following the newest point."""
+    `MonitorApp.update_detail`, which reads `selected_point()`. The ring moves
+    to the point immediately left or right on the chart, ordered by the plotted
+    x, so the arrows follow the graph even when the scanned coordinate falls;
+    `end` resumes following the newest point."""
 
     can_focus = True
     BINDINGS = [
@@ -189,6 +191,8 @@ class ConvergencePlot(PlotextPlot):
         super().__init__(*args, **kwargs)
         self._job: Job | None = None
         self._points: list = []
+        # The plotted x of each point, aligned with `_points`, for the arrow order.
+        self._xs: list = []
         # The path view when the job is an IRC, NEB or CREST ensemble,
         # otherwise None, and the mode `_series` chose -- the selection rules
         # below branch on both.
@@ -257,6 +261,7 @@ class ConvergencePlot(PlotextPlot):
             self._selected = None
         if job is None:
             self._points = []
+            self._xs = []
             self.selected_index = None
             self._signature = self._signature_of(job)
             self.refresh()
@@ -266,6 +271,7 @@ class ConvergencePlot(PlotextPlot):
         mode, points = self._series(job)
         self._mode = mode
         self._points = points
+        self._xs = []
         if mode == "scf":
             self.selected_index = None
             if state.scf_iterations:
@@ -314,6 +320,7 @@ class ConvergencePlot(PlotextPlot):
                     xs = [p.cycle for p in points]
                     self.plt.xlabel("cycle")
                     self.plt.title("optimization: energy per cycle")
+            self._xs = xs
             self.plt.ylabel("dE (kJ/mol)")
             if points:
                 self.plt.scatter(xs, ys, marker=POINT_MARKER)
@@ -405,16 +412,25 @@ class ConvergencePlot(PlotextPlot):
                 return True
         return False
 
-    def action_select_prev(self) -> None:
+    def _visual_order(self) -> list:
+        """The points left to right on the chart, by the x each is plotted at
+        (series order breaks a tie), so the arrows follow the picture."""
+        return sorted(range(len(self._points)), key=lambda i: (self._xs[i], i))
+
+    def _step_visually(self, delta: int) -> None:
         if self.selected_index is None or len(self._points) <= 1:
             return
-        self._following_latest = False
-        self._select(max(0, self.selected_index - 1))
+        order = self._visual_order()
+        position = order.index(self.selected_index)
+        target = position + delta
+        if 0 <= target < len(order):
+            self._select(order[target])
+
+    def action_select_prev(self) -> None:
+        self._step_visually(-1)
 
     def action_select_next(self) -> None:
-        if self.selected_index is None or len(self._points) <= 1:
-            return
-        self._select(min(len(self._points) - 1, self.selected_index + 1))
+        self._step_visually(1)
 
     def action_select_latest(self) -> None:
         if self._mode in PATH_MODES:
