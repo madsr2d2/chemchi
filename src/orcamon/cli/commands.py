@@ -29,7 +29,7 @@ from ..core.geometry import (
 )
 from ..core.job import Job
 from ..core.liveness import LivenessProbe, lookup, make_probe
-from ..core.orca_input import qm_atoms
+from ..core.orca_input import OPTIMIZER_RUN_TYPES, parse_input, qm_atoms
 from ..core.parser import _CRASH_RE, _QM2_ERROR_RE, HISTORY_LEN, READ_CHUNK_BYTES
 from ..core.report import (
     JobReport, build_report, describe_point, render_plain, render_steps_plain, scan_profile,
@@ -1348,6 +1348,10 @@ def _derive_command_job(args, job: Job) -> int:
             or args.remove_qm is not None or args.like is not None:
         raise UsageError("--crest writes a new CREST job: --replace, --keywords, "
                          "--inhess, --like and the QM options are for ORCA inputs")
+    if args.scan_distance is not None or args.scan_angle is not None \
+            or args.scan_dihedral is not None or args.scan_from is not None:
+        raise UsageError("--crest writes a new CREST job: --scan-distance, --scan-angle, "
+                         "--scan-dihedral and --scan-from are for ORCA inputs")
     if args.method is None:
         raise UsageError("--crest needs --method: gfn2, gfn1, gfn0, gfnff or orca, "
                          "as the person chooses")
@@ -1490,6 +1494,57 @@ def _same_system(template: Job, job: Job, atoms) -> None:
                          f"and the source's {sc} {sm}")
 
 
+# The three scan flags `derive` writes: (dest, ORCA's letter, atoms it takes).
+SCAN_KINDS = (("scan_distance", "B", 2), ("scan_angle", "A", 3), ("scan_dihedral", "D", 4))
+
+
+def _scan_spec(args, point):
+    """The scan `derive` writes (D1) as {"kind", "letter", "atoms", "start",
+    "end", "steps"}, or None. The start is --scan-from, else the coordinate's
+    value in the chosen geometry (measured). Every refusal is before anything
+    is written."""
+    found = next((k for k in SCAN_KINDS if getattr(args, k[0]) is not None), None)
+    if found is None:
+        if args.scan_from is not None:
+            raise UsageError("--scan-from works with --scan-distance, --scan-angle or "
+                             "--scan-dihedral")
+        return None
+    dest, letter, natoms = found
+    flag = "--" + dest.replace("_", "-")
+    values = list(getattr(args, dest))
+    try:
+        atoms = [int(v) for v in values[:natoms]]
+        end, steps = float(values[natoms]), int(values[natoms + 1])
+    except ValueError:
+        raise UsageError(f"{flag}: the atoms and N are whole numbers, END a number") from None
+    n = len(point.atoms)
+    for a in atoms:
+        if not 0 <= a < n:
+            raise UsageError(f"atom {a} is out of range: the geometry has {n} atoms (0-{n - 1})")
+    if len(set(atoms)) != len(atoms):
+        raise UsageError(f"{flag}: an atom is named twice")
+    if steps < 2:
+        raise UsageError("a scan needs N of at least 2: N counts the points, both ends included")
+    start = float(args.scan_from) if args.scan_from is not None else measure(point.atoms, atoms)[1]
+    kind = {2: "distance", 3: "angle", 4: "dihedral"}[natoms]
+    return {"kind": kind, "letter": letter, "atoms": atoms, "start": start,
+            "end": end, "steps": steps}
+
+
+def _scan_needs_an_optimizer(args, template) -> None:
+    """Refuse a scan whose written `!` line runs no optimizer (D2): ORCA reads
+    `%geom Scan` only in an optimization, so a scan derived from a frequency
+    job without --keywords would not scan."""
+    if args.keywords is not None:
+        line = args.keywords.strip()
+        run_types = parse_input(line if line.startswith("!") else f"! {line}").run_types
+    else:
+        run_types = template.input.run_types if template.input is not None else []
+    if not {r.lower() for r in run_types} & OPTIMIZER_RUN_TYPES:
+        raise UsageError("a relaxed scan needs an optimization on the ! line (Opt, TightOpt, "
+                         "OptTS, ...): pass --keywords with one")
+
+
 @_with_job
 def cmd_derive(args, job: Job) -> int:
     """Write a NEW job from one of the job's geometries (D6): the source
@@ -1562,6 +1617,23 @@ def cmd_derive(args, job: Job) -> int:
             raise UsageError(str(exc)) from None
         _orca_only(template, "derive --like")
         _same_system(template, job, point.atoms)
+    scan = _scan_spec(args, point)
+    removed: list[str] = []
+    if scan is not None:
+        if inhess is not None:
+            raise UsageError("--inhess and a --scan-* do not combine: a relaxed scan is "
+                             "driven by the model Hessian")
+        _scan_needs_an_optimizer(args, template)
+        removed = draft.opt_hessian_lines(template.inp_path.read_text(errors="replace"))
+        scan["removed"] = removed
+    scan_tuple = None if scan is None else (scan["letter"], scan["atoms"], scan["start"],
+                                            scan["end"], scan["steps"])
+    scan_lines = [] if scan is None else [
+        f"scan       {scan['kind']} {scan['atoms']} = {scan['start']:.4f} -> {scan['end']:g}, "
+        f"{scan['steps']} steps"]
+    if removed:
+        scan_lines.append(f"removed    {', '.join(removed)}: a relaxed scan is driven by "
+                          "the model Hessian")
     after = None
     qm_doc = None
     qm_lines: list[str] = []
@@ -1600,7 +1672,7 @@ def cmd_derive(args, job: Job) -> int:
         note = f"{job.label} · {describe_point(point) or 'latest'}"
         try:
             written = draft.write_replace(job, point.atoms, note, keywords=args.keywords,
-                                          inhess=inhess, qm_atoms=after)
+                                          inhess=inhess, qm_atoms=after, scan=scan_tuple)
         except draft.DraftError as exc:
             raise UsageError(str(exc)) from None
         replaced_job = _load(args, str(written.input))
@@ -1610,6 +1682,7 @@ def cmd_derive(args, job: Job) -> int:
             _emit_json({
                 "job": job.label,
                 "point": _point_doc(point),
+                "scan": scan,
                 "replace": {
                     "input": str(written.input),
                     "geometry": None if written.geometry is None else str(written.geometry),
@@ -1629,6 +1702,7 @@ def cmd_derive(args, job: Job) -> int:
             text = [f"replaced {job.inp_path.name} "
                     f"(backup {written.backups[0].name}); {len(point.atoms)} atoms"]
             text += qm_lines
+            text += scan_lines
             text += [f"warning: {w}" for w in written.warnings]
             text += _check_lines(found)
             if has_out:
@@ -1646,7 +1720,7 @@ def cmd_derive(args, job: Job) -> int:
     try:
         written = draft.write_draft(template, point.atoms, Path(args.draft), note,
                                     keywords=args.keywords, inhess=inhess, qm_atoms=after,
-                                    keep_header=template is job)
+                                    keep_header=template is job, scan=scan_tuple)
     except draft.DraftError as exc:
         raise UsageError(str(exc)) from None
     draft_job = _load(args, str(written.input))
@@ -1663,6 +1737,7 @@ def cmd_derive(args, job: Job) -> int:
         _emit_json({
             "job": job.label,
             "point": _point_doc(point),
+            "scan": scan,
             "draft": {
                 "directory": str(written.directory),
                 "input": str(written.input),
@@ -1683,6 +1758,7 @@ def cmd_derive(args, job: Job) -> int:
             text.append(f"input of {template.label}, geometry of {job.label} · "
                         f"{describe_point(point) or 'latest'}")
         text += qm_lines
+        text += scan_lines
         text += [f"warning: {w}" for w in written.warnings]
         text += _check_lines(found)
         if queued:

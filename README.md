@@ -1380,6 +1380,8 @@ usage: orcamon derive [-h] [--root DIR] [--liveness {auto,process,slurm,mtime}]
                       [--threads N] [--charge C] [--mult M] [--md-length PS]
                       [--md-temp K] [--orca-cmd PATH] [--orca-input LINE]
                       [--keywords LINE] [--like JOB] [--inhess JOB]
+                      [--scan-distance I J END N | --scan-angle A B C END N | --scan-dihedral A B C D END N]
+                      [--scan-from VALUE]
                       [--qm-atoms SPEC | --add-qm SPEC | --remove-qm SPEC] [--no-focus]
                       [--cycle C] [--step S] [--point N] [--json]
                       JOB
@@ -1429,6 +1431,16 @@ options:
                         (e.g. a multilayer one), and its geometry from the source
   --inhess JOB          read JOB's <stem>.hess as the initial Hessian (inhess Read);
                         replaces the input's Calc_Hess and inhess lines
+  --scan-distance I J END N
+                        write a relaxed scan of the distance I-J from the geometry's
+                        value (or --scan-from) to END angstrom, N points with both ends;
+                        removes Calc_Hess and Recalc_Hess
+  --scan-angle A B C END N
+                        the same for the angle A-B-C, END in degrees
+  --scan-dihedral A B C D END N
+                        the same for the dihedral A-B-C-D, END in degrees
+  --scan-from VALUE     with a --scan-*: the start value (default: the value in the
+                        chosen geometry)
   --qm-atoms SPEC       set the input's QMAtoms to these atoms
   --add-qm SPEC         add these atoms to QMAtoms
   --remove-qm SPEC      remove these atoms from QMAtoms (in QM/XTB: put them in the xtb
