@@ -4477,6 +4477,93 @@ def test_a_draft_can_drop_its_header():
           _without_header("! XTB\n") == "! XTB\n")
 
 
+def test_with_scan_writes_the_block():
+    print("\na %geom Scan block is written and the optimisation Hessian lines go (D2)")
+    from orcamon.core.draft import (DraftError, _scan_number, opt_hessian_lines,
+                                    with_scan)
+    from orcamon.core.orca_input import OPTIMIZER_RUN_TYPES
+
+    def message(call):
+        try:
+            call()
+        except DraftError as error:
+            return str(error)
+        return None
+
+    written = with_scan("! B97-3c Opt\n%geom\n  MaxIter 400\n  Calc_Hess true\nend\n"
+                        "* xyzfile 0 1 job.xyz\n", "B", [0, 1], 0.96, 2.0, 5)
+    check("a Scan goes into the input's %geom; its own lines stay, in order",
+          written == "! B97-3c Opt\n%geom\n  Scan\n    B 0 1 = 0.96, 2, 5\n  end\n"
+                     "  MaxIter 400\nend\n* xyzfile 0 1 job.xyz\n",
+          repr(written))
+    check("the written input keeps no Calc_Hess", "Calc_Hess" not in written, repr(written))
+
+    angle = with_scan("# x\n%geom\n  Recalc_Hess 50\nend\n* xyz 0 1\n*\n",
+                      "A", [0, 1, 2], 104.4703, 62.0, 13)
+    check("Recalc_Hess goes and the angle is written without trailing zeros",
+          "Recalc_Hess" not in angle and "    A 0 1 2 = 104.4703, 62, 13" in angle,
+          repr(angle))
+
+    check("an existing Scan block is replaced, not duplicated",
+          with_scan("! x\n%geom\n  Scan\n    B 0 1 = 1.0, 2.0, 3\n  end\nend\n"
+                    "* xyz 0 1\n*\n", "B", [0, 1], 0.96, 2, 5)
+          == "! x\n%geom\n  Scan\n    B 0 1 = 0.96, 2, 5\n  end\nend\n* xyz 0 1\n*\n")
+    check("the manual's `%geom Scan` opener is replaced too",
+          with_scan("! Opt\n%geom Scan\n  B 0 1 = 1.0, 2.0, 3\n  end\nend\n"
+                    "* xyz 0 1\n*\n", "B", [0, 1], 0.96, 2, 5)
+          == "! Opt\n%geom\n  Scan\n    B 0 1 = 0.96, 2, 5\n  end\nend\n* xyz 0 1\n*\n")
+    check("an input without a %geom gets one before the geometry line",
+          with_scan("! x\n* xyzfile 0 1 job.xyz\n", "B", [0, 1], 0.96, 2, 5)
+          == "! x\n%geom\n  Scan\n    B 0 1 = 0.96, 2, 5\n  end\nend\n"
+             "* xyzfile 0 1 job.xyz\n")
+    check("a one-line %geom is refused rather than guessed at",
+          message(lambda: with_scan("! x\n%geom MaxIter 10 end\n* xyz 0 1\n*\n",
+                                    "B", [0, 1], 1, 2, 3))
+          == "the input's %geom block is on one line: derive cannot place a Scan in it")
+    check("a value's four decimals are kept", _scan_number(3.0473) == "3.0473")
+    check("a value's two decimals are kept", _scan_number(1.45) == "1.45")
+    check("a whole number drops its decimal point", _scan_number(62.0) == "62")
+    check("the removed Hessian lines are reported in file order, comments dropped",
+          opt_hessian_lines("%geom\n  Calc_Hess true\n  Recalc_Hess 50\n"
+                            "# Calc_Hess false\nend\n")
+          == ["Calc_Hess true", "Recalc_Hess 50"])
+    check("the optimizer run types are the ones a %geom Scan acts on",
+          "tightopt" in OPTIMIZER_RUN_TYPES and "scants" in OPTIMIZER_RUN_TYPES
+          and "freq" not in OPTIMIZER_RUN_TYPES)
+
+
+def test_a_draft_carries_a_scan():
+    print("\na draft writes the Scan block it was given (D2)")
+    import tempfile
+
+    from orcamon.core.draft import write_draft, xyz_text
+
+    A = [("O", 0.0, 0.0, 0.0), ("H", 0.96, 0.0, 0.0), ("H", -0.24, 0.93, 0.0),
+         ("O", 1.2, 0.0, 0.0)]
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        (root / "src").mkdir()
+        (root / "src" / "job.inp").write_text(
+            "! B97-3c Opt\n%geom\n  MaxIter 400\n  Calc_Hess true\nend\n"
+            "* xyzfile 0 1 job.xyz\n")
+        (root / "src" / "job.xyz").write_text(xyz_text(A, "seed"))
+        job = Job(root / "src", "job", root)
+        job.refresh(Liveness(None, "mtime"))
+
+        d = write_draft(job, A, root / "scan", "n", keywords="! B97-3c Opt",
+                        scan=("B", [0, 1], 0.96, 2.0, 5))
+        check("write_draft writes the scan and drops the source's Calc_Hess",
+              d.input.read_text()
+              == "# orcamon draft: n\n! B97-3c Opt\n%geom\n  Scan\n"
+                 "    B 0 1 = 0.96, 2, 5\n  end\n  MaxIter 400\nend\n"
+                 "* xyzfile 0 1 job.xyz\n",
+              repr(d.input.read_text()))
+        check("the draft XYZ is the geometry it was given",
+              d.geometry.read_text().startswith("4\n"), repr(d.geometry.read_text()))
+        check("the draft is the directory it was asked for",
+              d.directory == root / "scan", f"{d.directory}")
+
+
 def test_the_input_names_every_atom_it_uses():
     print("\nthe atom numbers an input uses are read from every syntax")
     from orcamon.core.orca_input import atom_references, qm_atoms
@@ -5494,6 +5581,8 @@ if __name__ == "__main__":
     test_a_replace_with_inhess_does_not_warn_about_the_old_hessian()
     test_qm_atoms_are_rewritten()
     test_a_draft_can_drop_its_header()
+    test_with_scan_writes_the_block()
+    test_a_draft_carries_a_scan()
     test_the_input_names_every_atom_it_uses()
     test_the_first_geometry_is_kept()
     test_the_log_is_named_by_the_state()

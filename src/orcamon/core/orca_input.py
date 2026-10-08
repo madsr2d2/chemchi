@@ -28,6 +28,14 @@ RUN_TYPE_KEYWORDS = {
     )
 }
 
+# The run types that drive ORCA's geometry optimizer: the ones a `%geom` block
+# (a Scan, Calc_Hess, Recalc_Hess) acts on. A frequency, a single point or a
+# gradient alone never reads `%geom`.
+OPTIMIZER_RUN_TYPES = frozenset({
+    "opt", "copt", "zopt", "gdiis-opt", "looseopt", "normalopt", "tightopt",
+    "verytightopt", "optts", "scants",
+})
+
 MULTIPLICITY_NAMES = {
     1: "singlet", 2: "doublet", 3: "triplet", 4: "quartet", 5: "quintet",
     6: "sextet", 7: "septet",
