@@ -9660,12 +9660,28 @@ def test_the_docs_name_xtb_and_crest():
     from orcamon.cli import build_parser, skill
 
     readme = (Path(__file__).resolve().parents[1] / "README.md").read_text(encoding="utf-8")
-    check("the README has an xtb and CREST section, the no_log flag and schema 2",
-          "## xtb and CREST" in readme and "no_log" in readme and '"schema": 2' in readme,
-          "the section, the flag or the schema number is missing")
+    check("the README has an xtb and CREST section and the no_log flag",
+          "## xtb and CREST" in readme and "no_log" in readme,
+          "the section or the flag is missing")
     text = skill.full_text(build_parser())
     check("the shipped skill names CREST and the no_log flag",
           "CREST" in text and "no_log" in text, "CREST or no_log is missing")
+
+
+def test_the_readme_states_both_schemas():
+    print("\nthe README gives the outer document's and the report's schemas")
+    from pathlib import Path
+
+    from orcamon.cli.commands import SCHEMA
+    from orcamon.core.report import REPORT_SCHEMA
+
+    readme = (Path(__file__).resolve().parents[1] / "README.md").read_text(encoding="utf-8")
+    check("the README gives the outer document's schema",
+          f'{{"schema": {SCHEMA}, ...}}' in readme,
+          "the outer document's schema is missing or stale")
+    check("the README gives the report's own schema",
+          f"The report has its own `schema`, currently {REPORT_SCHEMA}" in readme,
+          "the report's schema is missing or stale")
 
 
 def test_the_docs_name_group_selection():
@@ -11785,6 +11801,7 @@ if __name__ == "__main__":
     test_ordinary_commands_answer_for_every_program()
     test_conv_and_files_speak_for_crest_and_xtb()
     test_the_docs_name_xtb_and_crest()
+    test_the_readme_states_both_schemas()
     test_the_docs_name_group_selection()
     test_the_docs_name_group_moves()
     test_the_docs_name_the_job_workflow()
