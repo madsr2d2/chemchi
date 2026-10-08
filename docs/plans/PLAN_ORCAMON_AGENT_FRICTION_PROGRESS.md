@@ -13,7 +13,7 @@ Plan: `docs/plans/PLAN_ORCAMON_AGENT_FRICTION.md`. Branch `master` from `ae3b8ef
 | AF7 geom --atoms | DONE | 2119cc4 | 1 | monitor 554 pass, orcamon 957 pass, both `0 failure(s)`; README check `all match`; smoke checks: none |
 | AF8 measure --group | DONE | 50cfdfd | 1 | monitor 554 pass, orcamon 962 pass, both `0 failure(s)`; README check `all match`; existing measure assertions unchanged; smoke checks: none |
 | AF9 skill checks prior runs, notes and bonds | DONE | 8e8a5d2 | 1 | monitor 554 pass, orcamon 962 pass, both `0 failure(s)`; the four named skill tests pass; monitoring.md 95 lines, no Contents needed; smoke checks: none |
-| AF10 skill-eval scenario for notes and bonds | TODO | | | |
+| AF10 skill-eval scenario for notes and bonds | DONE | 64529f9 | 1 | monitor 554 pass, orcamon 962 pass, both `0 failure(s)`; notes.json parses; only the one file added; smoke checks: none |
 
 Statuses: TODO | DONE | BLOCKED
 
@@ -44,6 +44,7 @@ Statuses: TODO | DONE | BLOCKED
 - AF7: `selection.parse_ranges`/`format_ranges` signatures and the `atom 5 is out of range` text come from existing code; the new tests exercise them only for the cases listed.
 - AF8: a `--group` spec with negative or out-of-range atom numbers behaves as `measure()` already did for positional atoms; that code is unchanged and the tests do not exercise it with `--group`.
 - AF9: the prose rules (check for a prior run, ignore the view note for a relaxed scan) change how an agent behaves; no test exercises that.
+- AF10: the scenario's expected behaviours are not run against a real agent; the JSON is only checked for validity and for matching the task text.
 
 ## Log
 
@@ -56,6 +57,7 @@ Statuses: TODO | DONE | BLOCKED
 - 2026-10-08T16:10:43Z AF7 DONE (commit 2119cc4, 1 round); reviewer PASS. monitor 554 pass / orcamon 957 pass, both `0 failure(s)`; README check `all match`; test diff only additions; no deviations.
 - 2026-10-08T16:17:30Z AF8 DONE (commit 50cfdfd, 1 round); reviewer PASS. monitor 554 pass / orcamon 962 pass, both `0 failure(s)`; README check `all match`; test diff only additions to the named test; no deviations.
 - 2026-10-08T16:28:41Z AF9 DONE (commit 8e8a5d2, 1 round); reviewer PASS. monitor 554 pass / orcamon 962 pass, both `0 failure(s)`; the four named skill tests pass; no test files touched; no deviations.
+- 2026-10-08T16:34:56Z AF10 DONE (commit 64529f9, 1 round); reviewer PASS. monitor 554 pass / orcamon 962 pass, both `0 failure(s)`; notes.json parses; only the one file added; no deviations.
 
 ## Backlog
 
