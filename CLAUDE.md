@@ -44,3 +44,17 @@ fixture both need lives in `test_monitor.py` and `test_orcamon.py` imports it.
   `REPORT_SCHEMA` without meaning to (`test_report_keys_are_stable`).
 - README `--help` blocks are pasted at `COLUMNS=90`.
 - Commit straight to `master`.
+
+## Agent skills
+
+### Issue tracker
+
+Issues and specs live as GitHub issues (via `gh`). See `docs/agents/issue-tracker.md`.
+
+### Triage labels
+
+The five canonical triage roles, label strings equal to their names. See `docs/agents/triage-labels.md`.
+
+### Domain docs
+
+Single-context: one `GLOSSARY.md` and `docs/adr/` at the repo root. See `docs/agents/domain.md`.
