@@ -119,7 +119,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--since", metavar="DUR", help="only jobs whose output changed within DUR (30m, 2h, 1d)")
     p.add_argument("--sort", choices=("path", "age", "status"), default="path", help="row order (default: path)")
     p.add_argument("--method", metavar="TEXT", help="only jobs whose method contains TEXT, case ignored (e.g. QM/XTB)")
-    p.add_argument("--levels", action="store_true", help="one line per method instead of per job: its job count and newest job")
+    p.add_argument("--levels", action="store_true", help="one line per method instead of per job, newest first: its job count and newest job (--sort does not apply)")
     p.add_argument("--exclude", action="append", default=[], metavar="GLOB",
                    help="skip jobs and directories matching GLOB (repeatable)")
     _output(p)
