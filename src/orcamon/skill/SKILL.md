@@ -45,6 +45,9 @@ imaginary modes of the job's final frequencies: `0` means none, `-` means
 there are no final frequencies. `ls` exits 1 when any listed job is failed or
 stopped. That is information about the jobs, not an error in the command.
 
+`orcamon ls --levels` lists the methods a tree uses, newest first, and
+`--method TEXT` keeps the jobs at one.
+
 Read the plain text yourself. Add `--json` when a program parses the output.
 Each command then prints one JSON document with a `schema` key; units are in
 the key names (`_eh`, `_kj_mol`, `_s`), and `attention` is a list of
@@ -123,8 +126,12 @@ beside yours. When they say "this", "these atoms", "the bond I picked" or
 geometry their TUI shows and how many atoms that geometry has, the atoms they
 picked — ORCA's 0-based numbers, as the TUI labels them — with their elements
 and the distance, angle or dihedral between them, and two ready commands:
-`as measure` for the picked atoms and `as XYZ` for the geometry. When the
-picked atoms can be edited, `view` also gives an `as edit` line; when they
+`as measure` for the picked atoms and `as XYZ` for the geometry. `view`'s
+`group` line is the set the person gathered with `g`, and `as select` names
+it. When they say they "selected the atoms for the QM region" of a job that
+is not multilayer, that group is the region they mean, and `selection none`
+beside it is normal. When the picked atoms can be edited, `view` also gives
+an `as edit` line; when they
 cannot (an angle whose middle atom is not bonded to both others, two atoms of
 one fragment that are not bonded), a `note` says why. The person can make the
 same edit themselves in the TUI (`e` types a value, `+`/`-` nudge it, `w`
@@ -168,7 +175,7 @@ Read the whole file named for the task before acting on it:
 | changing a geometry, measuring, selecting a group of atoms, connectivity | [editing.md](editing.md) |
 | replacing atoms with a fragment | [building.md](building.md) |
 | CREST: conformer searches, MD, entropy, protonation, optimizations, a level that calls ORCA | [crest.md](crest.md) |
-| every command and flag | [reference.md](reference.md) |
+| one command's flags | `orcamon CMD --help`; [reference.md](reference.md) holds every command, so read only the section you need |
 
 Before changing anything:
 - ask the person before `--replace`, and never pass `--yes` without their explicit yes;
