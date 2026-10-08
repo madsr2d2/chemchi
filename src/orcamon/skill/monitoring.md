@@ -71,6 +71,11 @@ often means the structure changed abruptly between those steps: look at
 both geometries (`orcamon geom JOB --step N`) and report the jump before
 quoting a barrier from the profile.
 
+Before reasoning about what a job is for, run `orcamon notes JOB` (its
+author's leading comments: mechanism, atom roles, where the geometry came
+from) and `orcamon connectivity JOB --list` (every bond of its geometry)
+rather than reading the raw input or measuring pairs one by one.
+
 ## The log is for monitoring
 
 Energies and frequencies here are read off the live log: they are for

@@ -94,6 +94,11 @@ frequency job, pass `--keywords` with `Opt` and the job's level. When the
 person scans atoms their TUI shows, seed from that job's geometry and take
 the start from the `orcamon view` or `orcamon measure` value.
 
+Before offering or starting an expensive scan, look for a prior run of the
+same system and coordinate (`orcamon ls`, `orcamon ls --method TEXT`) and
+report its status and wall time: an earlier scan may have been stopped
+partway. State the expected cost once, then do what the person chose.
+
 ## Checking an input
 
 `orcamon check JOB` reads a job's input before it runs: the geometry (inline

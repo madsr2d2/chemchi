@@ -74,8 +74,10 @@ When the person asks for a change ("rotate this bond 60 degrees", "set this
 distance to 2.1", "open this angle to 100"): run `orcamon view`. If it prints
 a `note`, the atoms they picked do not make the edit they seem to: tell them
 what the note says, including the bond angle it names, and ask; do not work
-around it. Otherwise run its `as edit` line with VALUE and DIR filled in, DIR
-a new directory beside the job named for the change. `orcamon edit --draft`
+around it. The note is about a rigid `edit`; it does not block a relaxed scan
+of the same coordinate, so do not refuse a scan because of it. Otherwise run
+its `as edit` line with VALUE and DIR filled in, DIR a new directory beside
+the job named for the change. `orcamon edit --draft`
 writes the job, checks it and shows it in their TUI: report the check's
 findings and any file it says the draft lacks. Start it with `orcamon run DIR`
 only when they say so, and follow it with `orcamon wait`; after the run,
