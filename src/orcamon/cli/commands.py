@@ -368,6 +368,7 @@ def cmd_ls(args) -> int:
     refs = discover(root, args.exclude)
     snapshot = probe.snapshot([ref.path for ref in refs])
     now = time.time()
+    method = args.method.casefold() if args.method else None
     reports = []
     for ref in refs:
         job = _load_ref(ref, root, probe, snapshot, args, now=now)
@@ -378,6 +379,8 @@ def cmd_ls(args) -> int:
             continue
         if since is not None and (r.last_output_age_s is None or r.last_output_age_s > since):
             continue
+        if method is not None and method not in r.method.casefold():
+            continue
         reports.append(r)
 
     if args.sort == "age":
@@ -386,6 +389,8 @@ def cmd_ls(args) -> int:
         reports.sort(key=lambda r: (_STATUS_ORDER[r.status], r.label))
 
     code = EXIT_JOB_BAD if any(r.status in BAD for r in reports) else EXIT_OK
+    if args.levels:
+        return _ls_levels(args, root, reports, code)
     if args.json:
         jobs = []
         for r in reports:
@@ -397,7 +402,7 @@ def cmd_ls(args) -> int:
 
     out = Out(args.max_lines)
     if not reports:
-        out("no jobs" + (" match" if (statuses or args.attention or since) else f" under {root}"))
+        out("no jobs" + (" match" if (statuses or args.attention or since or method) else f" under {root}"))
         out.flush()
         return code
     # IMAG counts a job's FINAL frequencies only; an intermediate Hessian's
@@ -416,6 +421,48 @@ def cmd_ls(args) -> int:
         if r.attention:
             line += "  ! " + " ".join(r.flag_codes)
         out(line)
+    out.flush()
+    return code
+
+
+def _levels(reports) -> list[dict]:
+    """One row per method: its job count, its newest output's age and that
+    job's label. Methods that differ only in case or spacing are one row."""
+    groups: dict[str, list[JobReport]] = {}
+    for r in reports:
+        groups.setdefault(" ".join(r.method.casefold().split()), []).append(r)
+    levels = []
+    for group in groups.values():
+        dated = [r for r in group if r.last_output_age_s is not None]
+        newest = min(dated, key=lambda r: r.last_output_age_s) if dated else group[0]
+        levels.append({"method": newest.method, "jobs": len(group),
+                       "newest_age_s": newest.last_output_age_s, "newest_job": newest.label})
+    # Most recent method first; a method with no output at all comes last.
+    levels.sort(key=lambda d: (d["newest_age_s"] is None, d["newest_age_s"] or 0, -d["jobs"]))
+    return levels
+
+
+def _ls_levels(args, root: Path, reports, code: int) -> int:
+    """`ls --levels`: the rows `_levels` builds, as text or as JSON."""
+    levels = _levels(reports)
+    if args.json:
+        _emit_json({"root": str(root.resolve()), "levels": levels})
+        return code
+    out = Out(args.max_lines)
+    if not levels:
+        out("no jobs match" if (args.status or args.attention or args.since or args.method)
+            else f"no jobs under {root}")
+        out.flush()
+        return code
+    rows = [(str(level["jobs"]),
+             "-" if level["newest_age_s"] is None else format_age(level["newest_age_s"]),
+             level["method"] or "-", level["newest_job"]) for level in levels]
+    widths = [max(len(h), *(len(row[i]) for row in rows))
+              for i, h in enumerate(("JOBS", "NEWEST", "METHOD"))]
+    head = "  ".join(h.ljust(w) for h, w in zip(("JOBS", "NEWEST", "METHOD"), widths))
+    out(f"{head}  NEWEST JOB")
+    for *cells, label in rows:
+        out("  ".join(c.ljust(w) for c, w in zip(cells, widths)) + "  " + label)
     out.flush()
     return code
 

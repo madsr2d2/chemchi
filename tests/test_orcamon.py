@@ -583,6 +583,45 @@ def test_ls_lists_every_job_boundedly():
         check("an unknown status is a usage error", code == 2, err)
 
 
+def test_ls_filters_and_groups_by_method():
+    print("\nls --method filters jobs by method text; --levels groups them by method")
+    with _Tree() as t:
+        code, doc, err = t.json("ls", "--method", "qm/xtb")
+        check("--method keeps the jobs whose method contains it, case ignored",
+              [j["label"] for j in doc["jobs"]] == ["scan_done"], f"{code} {doc} {err}")
+        code, doc, err = t.json("ls", "--method", "B97-3C")
+        check("a wider method keeps every job that contains it",
+              len(doc["jobs"]) == 10, f"{code} {doc and len(doc['jobs'])} {err}")
+        code, out, err = t.run("ls", "--method", "nothing")
+        check("a method no job uses reads as no match",
+              code == 0 and out == "no jobs match\n", f"{code} {out!r} {err}")
+        lower = t.root / "lower"
+        lower.mkdir()
+        (lower / "job.inp").write_text("! b97-3C  Opt\n* xyz 0 1\nO 0 0 0\n*\n")
+        import time
+        old = time.time() - 7200
+        for p in t.dirs["scan_done"].iterdir():
+            os.utime(p, (old, old))
+        code, doc, err = t.json("ls", "--levels")
+        check("--levels groups by casefolded method, newest group first",
+              code == 1 and sorted(doc) == ["levels", "root", "schema"]
+              and [(l["method"], l["jobs"]) for l in doc["levels"]]
+              == [("B97-3c", 10), ("QM/XTB B97-3c", 1)]
+              and doc["levels"][1]["newest_job"] == "scan_done"
+              and doc["levels"][1]["newest_age_s"] >= 7000,
+              f"{code} {doc} {err}")
+        code, out, err = t.run("ls", "--levels")
+        lines = out.split("\n")
+        check("the table carries one row per method and names the newest job",
+              lines[0] == "JOBS  NEWEST  METHOD         NEWEST JOB"
+              and lines[2].startswith("1     2.0 h   QM/XTB B97-3c  scan_done"),
+              f"{code} {out} {err}")
+        code, doc, err = t.json("ls", "--levels", "--method", "qm/xtb")
+        check("--levels keeps ls's own filters",
+              [(l["method"], l["jobs"]) for l in doc["levels"]] == [("QM/XTB B97-3c", 1)],
+              f"{code} {doc} {err}")
+
+
 def test_ls_prints_labels_an_agent_can_pass_back():
     print("\nls prints labels whole: the label is the handle the other commands take")
     import tempfile
@@ -11588,6 +11627,7 @@ if __name__ == "__main__":
     test_a_numerical_hessian_job_reports_progress()
     test_only_orca_inputs_are_jobs()
     test_ls_lists_every_job_boundedly()
+    test_ls_filters_and_groups_by_method()
     test_ls_prints_labels_an_agent_can_pass_back()
     test_ls_says_where_an_irc_is()
     test_show_and_ls_agree()
