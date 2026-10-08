@@ -4,7 +4,7 @@ Plan: `docs/plans/PLAN_ORCAMON_CHART_ARROWS.md`. Branch `master` from `master` (
 
 | Task | Status | Commits | Rounds | Note |
 |---|---|---|---|---|
-| CA1 arrows pick the dot by plotted x | TODO | | | |
+| CA1 arrows pick the dot by plotted x | DONE | e46d135 | 1 | reviewer PASS (PASS, 1 round); monitor 539 pass / orcamon 922 pass, both last line `0 failure(s)`; no smoke checks |
 
 Statuses: TODO | DONE | BLOCKED
 
@@ -21,6 +21,11 @@ Statuses: TODO | DONE | BLOCKED
 
 ## Untested assumptions
 
+- CA1: `_step_visually` calls `order.index(self.selected_index)`. If `selected_index` were stale after the series shrank, this would raise `ValueError`. No test covers that, and `show_job` appears to reset the selection on a signature change.
+- CA1: Ties in x fall back to series index. This is untested, since the new test uses distinct x values.
+
 ## Log
+
+- 2026-10-08T12:48:17Z CA1 DONE (e46d135), reviewer PASS round 1; monitor 539 pass, orcamon 922 pass, both `0 failure(s)`.
 
 ## Backlog
