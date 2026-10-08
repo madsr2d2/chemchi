@@ -8,7 +8,7 @@ Plan: `docs/plans/PLAN_ORCAMON_AGENT_FRICTION.md`. Branch `master` from `ae3b8ef
 | AF2 derive --scan-distance/angle/dihedral | DONE | cc97bb2 | 1 | monitor 554 pass, orcamon 935 pass, both `0 failure(s)`; README check `all match`; smoke checks: none for this task |
 | AF3 check: seed Hessian only when optimizing; scan_hessian | DONE | 4bcaf84 | 1 | monitor 554 pass (reviewer did not re-count), orcamon 941 pass, both `0 failure(s)`; skill-authoring test passes; smoke checks: none for this task |
 | AF4 skill and README describe scanning | DONE | bcaf283 | 1 | monitor 554 pass, orcamon 941 pass, both `0 failure(s)`; skill guide/names/examples tests pass; scan.json parses; smoke checks: none |
-| AF5 orcamon notes | TODO | | | |
+| AF5 orcamon notes | DONE | 63173e2 | 1 | monitor 554 pass, orcamon 946 pass, both `0 failure(s)`; README check `all match`; skill names/reference tests pass; smoke checks: none |
 | AF6 connectivity --list | TODO | | | |
 | AF7 geom --atoms | TODO | | | |
 | AF8 measure --group | TODO | | | |
@@ -39,6 +39,7 @@ Statuses: TODO | DONE | BLOCKED
 - AF3: the `scan_hessian` warning depends on `parse_input` listing `scan` in `run_types` for a `%geom ... Scan` block; the new test exercises this only with `Opt`, not with `OptTS`/`ScanTS`.
 - AF4: the new prose claims `derive` checks atom numbers, removes `Calc_Hess`/`Recalc_Hess` and refuses a `!` line with no optimization; those behaviours come from AF1–AF3 and were not exercised in this task.
 - AF4: `scan.json` has no runner (per the plan), so its expected behaviours are not exercised.
+- AF5: a CREST job would be refused by `_orca_only(job, "notes")`; no test exercises it and the plan did not ask for one.
 
 ## Log
 
@@ -46,6 +47,7 @@ Statuses: TODO | DONE | BLOCKED
 - 2026-10-08T15:29:14Z AF2 DONE (commit cc97bb2, 1 round); reviewer PASS. monitor 554 pass / orcamon 935 pass, both `0 failure(s)`; README check `all match`; test diff only additions; no deviations.
 - 2026-10-08T15:36:25Z AF3 DONE (commit 4bcaf84, 1 round); reviewer PASS. monitor 554 pass (not re-counted by reviewer) / orcamon 941 pass, both `0 failure(s)`; test diff only additions; no deviations.
 - 2026-10-08T15:43:19Z AF4 DONE (commit bcaf283, 1 round); reviewer PASS. monitor 554 pass / orcamon 941 pass, both `0 failure(s)`; skill guide/names/examples tests pass; scan.json parses; no test files touched; no deviations.
+- 2026-10-08T15:51:07Z AF5 DONE (commit 63173e2, 1 round); reviewer PASS. monitor 554 pass / orcamon 946 pass, both `0 failure(s)`; README check `all match`; test diff only additions; no deviations.
 
 ## Backlog
 
