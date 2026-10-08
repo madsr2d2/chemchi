@@ -9676,11 +9676,12 @@ def test_the_readme_states_both_schemas():
     from orcamon.core.report import REPORT_SCHEMA
 
     readme = (Path(__file__).resolve().parents[1] / "README.md").read_text(encoding="utf-8")
+    flat = " ".join(readme.split())
     check("the README gives the outer document's schema",
-          f'{{"schema": {SCHEMA}, ...}}' in readme,
+          f'{{"schema": {SCHEMA}, ...}}' in flat,
           "the outer document's schema is missing or stale")
     check("the README gives the report's own schema",
-          f"The report has its own `schema`, currently {REPORT_SCHEMA}" in readme,
+          f"The report has its own `schema`, currently {REPORT_SCHEMA}" in flat,
           "the report's schema is missing or stale")
 
 
