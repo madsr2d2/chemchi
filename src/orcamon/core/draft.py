@@ -45,6 +45,16 @@ _INHESS_LINES_RE = re.compile(r"^[ \t]*(?:inhess|InHessName|Calc_Hess)\b.*\n?",
                               re.IGNORECASE | re.MULTILINE)
 _GEOM_LINE_RE = re.compile(r"^[ \t]*%geom\b.*$", re.IGNORECASE | re.MULTILINE)
 
+# A `%geom` Scan block: the `Scan` line through its `end`; the `%geom Scan`
+# opener ORCA's manual writes, through its `end`; and the two
+# optimisation-only Hessian lines a relaxed scan must not keep.
+_SCAN_BLOCK_RE = re.compile(r"^[ \t]*Scan\b.*?^[ \t]*end\b[^\n]*\n",
+                            re.IGNORECASE | re.MULTILINE | re.DOTALL)
+_GEOM_SCAN_OPENER_RE = re.compile(r"^([ \t]*%geom)[ \t]+Scan\b[^\n]*\n.*?^[ \t]*end\b[^\n]*\n",
+                                  re.IGNORECASE | re.MULTILINE | re.DOTALL)
+_OPT_HESS_RE = re.compile(r"^[ \t]*(?:Calc_Hess|Recalc_Hess)\b[^\n]*\n?",
+                          re.IGNORECASE | re.MULTILINE)
+
 # A block a draft can leave behind while its keywords no longer run it (D7).
 _NEB_RE = re.compile(r"^\s*%neb\b", re.IGNORECASE | re.MULTILINE)
 _IRC_RE = re.compile(r"^\s*%irc\b", re.IGNORECASE | re.MULTILINE)
@@ -134,6 +144,49 @@ def with_inhess(text: str, hess: str) -> str:
         return text
     line_start = text.rfind("\n", 0, m.start()) + 1
     return text[:line_start] + "%geom\n" + lines + "end\n" + text[line_start:]
+
+
+def _scan_number(value: float) -> str:
+    """A scan value as ORCA's inputs write it: at most four decimals, no
+    trailing zeros (`3.047`, `1.45`, `62`)."""
+    return f"{value:.4f}".rstrip("0").rstrip(".")
+
+
+def opt_hessian_lines(text: str) -> list[str]:
+    """The `Calc_Hess`/`Recalc_Hess` lines `with_scan` removes, stripped, in
+    file order -- what `derive` says it removed (D2)."""
+    return [m.group(0).strip() for m in _OPT_HESS_RE.finditer(text)]
+
+
+def with_scan(text: str, letter: str, atoms: list[int],
+              start: float, end: float, steps: int) -> str:
+    """`text` with a `%geom` Scan block (D2): any existing Scan block is
+    replaced -- an own-line `Scan ... end` or a `%geom Scan ... end` opener --
+    `Calc_Hess` and `Recalc_Hess` go (a relaxed scan is driven by the model
+    Hessian), and the block is written inside the input's `%geom`, made just
+    before the `*` geometry line when there is none. A one-line
+    `%geom ... end` is refused rather than guessed at."""
+    text = _GEOM_SCAN_OPENER_RE.sub(lambda m: m.group(1) + "\n", text)
+    text = _SCAN_BLOCK_RE.sub("", text)
+    text = _OPT_HESS_RE.sub("", text)
+    block = (f"  Scan\n"
+             f"    {letter} {' '.join(str(i) for i in atoms)}"
+             f" = {_scan_number(start)}, {_scan_number(end)}, {steps}\n"
+             f"  end\n")
+    m = _GEOM_LINE_RE.search(text)
+    if m is not None:
+        if re.search(r"\bend\b", m.group(0), re.IGNORECASE):
+            raise DraftError("the input's %geom block is on one line: "
+                             "derive cannot place a Scan in it")
+        line_end = text.find("\n", m.end())
+        if line_end < 0:
+            return f"{text}\n{block}"
+        return text[:line_end + 1] + block + text[line_end + 1:]
+    m = _COORDS_RE.search(text)
+    if m is None:
+        return text
+    line_start = text.rfind("\n", 0, m.start()) + 1
+    return f"{text[:line_start]}%geom\n{block}end\n{text[line_start:]}"
 
 
 def with_qm_atoms(text: str, atoms) -> str:
@@ -234,7 +287,8 @@ def _copy_backup(path: Path, bak: Path) -> None:
 def write_draft(job: Job, atoms: list, directory, note: str,
                 keywords: str | None = None, inhess: Path | None = None,
                 qm_atoms=None, whole_system: bool = True,
-                charge: int | None = None, keep_header: bool = True) -> Draft:
+                charge: int | None = None, keep_header: bool = True,
+                scan=None) -> Draft:
     """Make the draft job `directory` from `job` with the geometry `atoms`.
 
     Every refusal comes before anything is created; the directory is made
@@ -252,7 +306,9 @@ def write_draft(job: Job, atoms: list, directory, note: str,
     this charge on the `* xyzfile` line instead of the source's -- a build's
     product can have another charge; None keeps the source's.
     `keep_header=False` (D5) drops the input's leading comments and blank
-    lines: they describe the source's job, not the new one."""
+    lines: they describe the source's job, not the new one. `scan` (D2), a
+    `(letter, atoms, start, end, n)` tuple, writes a `%geom` Scan block and
+    removes `Calc_Hess`/`Recalc_Hess`; None leaves `%geom` alone."""
     directory = Path(directory)
     if keywords is not None:
         keywords = keywords.strip()
@@ -275,6 +331,8 @@ def write_draft(job: Job, atoms: list, directory, note: str,
         written_text = with_inhess(written_text, os.path.relpath(inhess, directory.resolve()))
     if qm_atoms is not None:
         written_text = with_qm_atoms(written_text, qm_atoms)
+    if scan is not None:
+        written_text = with_scan(written_text, *scan)
     m = _COORDS_RE.search(written_text)
     if m is None:
         if job.input is not None and job.input.coords_kind == "%coords":
@@ -353,7 +411,7 @@ def write_new(atoms, directory, source: str, keywords: str, charge: int, mult: i
 
 def write_replace(job: Job, atoms: list, note: str,
                   keywords: str | None = None, inhess: Path | None = None,
-                  qm_atoms=None) -> Replace:
+                  qm_atoms=None, scan=None) -> Replace:
     """Overwrite the job's own seed in place (D15) with the geometry `atoms`.
 
     The input keeps its name and its `* xyzfile` line, and the file that line
@@ -366,7 +424,9 @@ def write_replace(job: Job, atoms: list, note: str,
     writes the seed's `inhess Read` line and a path relative to the input's
     directory; None leaves the source's Hessian lines alone. `qm_atoms` (D5)
     replaces the atoms of the input's first uncommented `QMAtoms { }` list;
-    None leaves the list alone."""
+    None leaves the list alone. `scan` (D2), a
+    `(letter, atoms, start, end, n)` tuple, writes a `%geom` Scan block and
+    removes `Calc_Hess`/`Recalc_Hess`; None leaves `%geom` alone."""
     if keywords is not None:
         keywords = keywords.strip()
         if not keywords:
@@ -382,6 +442,8 @@ def write_replace(job: Job, atoms: list, note: str,
         written_text = with_inhess(written_text, os.path.relpath(inhess, job.state.path.resolve()))
     if qm_atoms is not None:
         written_text = with_qm_atoms(written_text, qm_atoms)
+    if scan is not None:
+        written_text = with_scan(written_text, *scan)
     m = _COORDS_RE.search(written_text)
     if m is None:
         if job.input is not None and job.input.coords_kind == "%coords":
