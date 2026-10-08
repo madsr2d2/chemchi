@@ -495,6 +495,12 @@ whether to make a new directory (the default, `--draft`) or replace the seed
 in place (`--replace`); an agent must never pass `--replace` or `--yes`
 without their explicit yes.
 
+A scan is a `derive` too: `--scan-distance I J END N` (also `--scan-angle` and
+`--scan-dihedral`) writes a `%geom Scan` block from the geometry's current value
+(or `--scan-from VALUE`) to END in N points, removes `Calc_Hess`/`Recalc_Hess`,
+which a relaxed scan must not carry, and names what it removed. It refuses a
+`!` line with no optimization; give one with `--keywords`.
+
 ## Changing a geometry
 
 `orcamon edit JOB --rotate-bond I J DEG -o new.xyz` writes a copy of the job's
