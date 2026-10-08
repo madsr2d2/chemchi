@@ -6739,6 +6739,130 @@ def test_derive_reads_a_hessian_from_another_job():
               f"{code} {(out + err)!r}")
 
 
+def test_derive_writes_a_scan():
+    print("\nderive --scan-*: a relaxed scan from the measured value, with refusals")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        _water_job(root)
+        hess = root / "hess"
+        hess.mkdir()
+        (hess / "job.inp").write_text(
+            "! B97-3c Opt\n%geom\n  Calc_Hess true\n  Recalc_Hess 5\nend\n"
+            "* xyz 0 1\nO 0.0 0.0 0.0\nH 0.96 0.0 0.0\nH -0.24 0.93 0.0\n*\n")
+        freq = root / "freq"
+        freq.mkdir()
+        (freq / "job.inp").write_text(
+            "! B97-3c Freq\n%geom\n  Calc_Hess true\nend\n"
+            "* xyz 0 1\nO 0.0 0.0 0.0\nH 0.96 0.0 0.0\nH -0.24 0.93 0.0\n*\n")
+        argv = ["--root", str(root), "--liveness", "mtime", "--no-cache"]
+
+        code, out, err = _orcamon([
+            *argv, "derive", "water", "--scan-distance", "0", "1", "2.0", "5",
+            "--no-focus", "--draft", str(root / "s1")])
+        check("--scan-distance writes the %geom Scan block from the geometry's distance",
+              code == 0
+              and "%geom\n  Scan\n    B 0 1 = 0.96, 2, 5\n  end\nend\n"
+                  in (root / "s1" / "job.inp").read_text(),
+              f"{code} {(out + err)!r}")
+
+        check("the text names the scan and its start",
+              "scan       distance [0, 1] = 0.9600 -> 2, 5 steps" in out,
+              f"{code} {out!r} {err!r}")
+
+        code, doc, err = _json([
+            *argv, "derive", "water", "--scan-distance", "0", "1", "2.0", "5",
+            "--no-focus", "--draft", str(root / "s2")])
+        scan_doc = None if doc is None else {k: v for k, v in doc["scan"].items()
+                                             if k != "start"}
+        check("the JSON carries the scan with the measured start",
+              code == 0 and scan_doc == {"kind": "distance", "letter": "B",
+                                         "atoms": [0, 1], "end": 2.0, "steps": 5,
+                                         "removed": []}
+              and abs(doc["scan"]["start"] - 0.96) < 1e-9,
+              f"{code} {doc} {err}")
+
+        code, out, err = _orcamon([
+            *argv, "derive", "water", "--scan-distance", "0", "1", "2.0", "5",
+            "--scan-from", "1.2", "--no-focus", "--draft", str(root / "s4")])
+        check("--scan-from sets the start",
+              code == 0 and "    B 0 1 = 1.2, 2, 5" in (root / "s4" / "job.inp").read_text(),
+              f"{code} {(out + err)!r}")
+
+        code, out, err = _orcamon([
+            *argv, "derive", "hess", "--scan-distance", "0", "1", "2.0", "5",
+            "--no-focus", "--draft", str(root / "s5")])
+        hess_input = (root / "s5" / "job.inp").read_text()
+        check("a scan removes Calc_Hess and Recalc_Hess and says which",
+              code == 0
+              and "removed    Calc_Hess true, Recalc_Hess 5: a relaxed scan is driven by "
+                  "the model Hessian" in out
+              and "Calc_Hess" not in hess_input and "Recalc_Hess" not in hess_input,
+              f"{code} {out!r} {err!r} {hess_input!r}")
+
+        code, out, err = _orcamon([
+            *argv, "derive", "water", "--scan-distance", "0", "9", "2", "5",
+            "--no-focus", "--draft", str(root / "s6")])
+        check("an atom past the geometry is refused before anything is written",
+              code == 2 and "atom 9 is out of range: the geometry has 3 atoms (0-2)" in err
+              and not (root / "s6").exists(),
+              f"{code} {(out + err)!r}")
+
+        code, out, err = _orcamon([
+            *argv, "derive", "water", "--scan-from", "1.2",
+            "--no-focus", "--draft", str(root / "s7")])
+        check("--scan-from without a --scan-* is refused",
+              code == 2 and "--scan-from works with" in err,
+              f"{code} {(out + err)!r}")
+
+        code, out, err = _orcamon([
+            *argv, "derive", "water", "--crest", "ancopt", "--method", "gfn2",
+            "--scan-distance", "0", "1", "2", "5", "--no-focus",
+            "--draft", str(root / "s8")])
+        check("a scan with --crest is refused",
+              code == 2 and "--scan-distance" in err,
+              f"{code} {(out + err)!r}")
+
+        code, out, err = _orcamon([
+            *argv, "derive", "freq", "--scan-distance", "0", "1", "2.0", "5",
+            "--no-focus", "--draft", str(root / "s9")])
+        check("a ! line with no optimizer is refused and nothing is written",
+              code == 2 and "a relaxed scan needs an optimization on the ! line" in err
+              and not (root / "s9").exists(),
+              f"{code} {(out + err)!r}")
+
+        code, out, err = _orcamon([
+            *argv, "derive", "freq", "--scan-distance", "0", "1", "2.0", "5",
+            "--keywords", "! B97-3c Opt", "--no-focus", "--draft", str(root / "s10")])
+        check("--keywords with an optimizer lets the frequency job be scanned",
+              code == 0 and "removed    Calc_Hess true:" in out,
+              f"{code} {(out + err)!r}")
+
+        code, out, err = _orcamon([
+            *argv, "derive", "water", "--scan-distance", "0", "1", "2.0", "1",
+            "--no-focus", "--draft", str(root / "s11")])
+        check("N of 1 (one point) is refused",
+              code == 2 and "a scan needs N of at least 2" in err,
+              f"{code} {(out + err)!r}")
+
+        code, out, err = _orcamon([
+            *argv, "derive", "water", "--scan-distance", "0", "x", "2.0", "5",
+            "--no-focus", "--draft", str(root / "s12")])
+        check("a non-numeric atom is refused with the flag named",
+              code == 2 and "--scan-distance: the atoms and N are whole numbers" in err,
+              f"{code} {(out + err)!r}")
+
+        code, out, err = _orcamon([
+            *argv, "derive", "water", "--scan-angle", "1", "0", "2", "62", "13",
+            "--no-focus", "--draft", str(root / "s13")])
+        check("--scan-angle writes the measured angle",
+              code == 0 and "    A 1 0 2 = 104.4703, 62, 13"
+                  in (root / "s13" / "job.inp").read_text(),
+              f"{code} {(out + err)!r}")
+
+
 def test_derive_rewrites_qm_atoms():
     print("\nderive --qm-atoms/--add-qm/--remove-qm rewrite an existing QMAtoms list")
     import tempfile
@@ -11867,6 +11991,7 @@ if __name__ == "__main__":
     test_derive_writes_a_child_job()
     test_derive_replaces_the_seed_in_place()
     test_derive_reads_a_hessian_from_another_job()
+    test_derive_writes_a_scan()
     test_derive_rewrites_qm_atoms()
     test_derive_takes_the_input_of_a_like_job()
     test_edit_replaces_the_seed_in_place()

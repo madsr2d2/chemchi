@@ -300,6 +300,18 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--inhess", metavar="JOB",
                    help="read JOB's <stem>.hess as the initial Hessian (inhess Read); "
                         "replaces the input's Calc_Hess and inhess lines")
+    scan = p.add_mutually_exclusive_group()
+    scan.add_argument("--scan-distance", nargs=4, metavar=("I", "J", "END", "N"),
+                      help="write a relaxed scan of the distance I-J from the geometry's value "
+                           "(or --scan-from) to END angstrom, N points with both ends; removes "
+                           "Calc_Hess and Recalc_Hess")
+    scan.add_argument("--scan-angle", nargs=5, metavar=("A", "B", "C", "END", "N"),
+                      help="the same for the angle A-B-C, END in degrees")
+    scan.add_argument("--scan-dihedral", nargs=6, metavar=("A", "B", "C", "D", "END", "N"),
+                      help="the same for the dihedral A-B-C-D, END in degrees")
+    p.add_argument("--scan-from", type=float, metavar="VALUE",
+                   help="with a --scan-*: the start value (default: the value in the chosen "
+                        "geometry)")
     qm = p.add_mutually_exclusive_group()
     qm.add_argument("--qm-atoms", metavar="SPEC",
                     help="set the input's QMAtoms to these atoms")
