@@ -2583,6 +2583,51 @@ def test_the_side_column_resizes():
         asyncio.run(drive(root))
 
 
+def test_the_jobs_panel_scrollbars():
+    print("\nthe jobs panel scrolls only down and its track takes the pane's surface (D3, D4)")
+    import asyncio
+    import tempfile
+    import time as _time
+    from pathlib import Path
+
+    from textual.color import Color
+
+    from orcamon.tui.app import MonitorApp
+
+    async def drive(root):
+        app = MonitorApp(root, liveness="mtime", graphics="text", notify_mode="off")
+        async with app.run_test(size=(120, 40)) as pilot:
+            table = app.query_one("#job_table")
+            deadline = _time.monotonic() + 5
+            while not (app.jobs and all(job.parsed for job in app.jobs)) \
+                    and _time.monotonic() < deadline:
+                await pilot.pause(0.05)
+            await pilot.pause(0.2)
+
+            styles = table.styles
+            backgrounds = [getattr(styles, name).rgb for name in
+                           ("scrollbar_background", "scrollbar_background_hover",
+                            "scrollbar_background_active")]
+            surface = Color.parse(app.theme_variables["surface"]).rgb
+            geometry = app.query_one("#geometry").background_colors[0].rgb
+            check("the panel hides its horizontal bar and takes the pane's surface (D3, D4)",
+                  styles.overflow_x == "hidden"
+                  and styles.overflow_y == "auto"
+                  and table.show_horizontal_scrollbar is False
+                  and table.show_vertical_scrollbar is True
+                  and backgrounds == [surface, surface, surface]
+                  and backgrounds[0] == geometry,
+                  f"overflow={styles.overflow_x}/{styles.overflow_y} "
+                  f"bars={table.show_horizontal_scrollbar}/{table.show_vertical_scrollbar} "
+                  f"backgrounds={backgrounds} surface={surface} geometry={geometry}")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        for i in range(40):
+            _water_job(root, f"j{i:02d}")
+        asyncio.run(drive(root))
+
+
 def test_the_header_names_orcamon_and_the_root():
     print("\nthe header reads orcamon and shows the root as its subtitle (D9)")
     import asyncio
@@ -11706,6 +11751,7 @@ if __name__ == "__main__":
     test_the_job_list_names_files()
     test_the_geometry_gets_the_screen()
     test_the_side_column_resizes()
+    test_the_jobs_panel_scrollbars()
     test_the_header_names_orcamon_and_the_root()
     test_the_header_bar_is_gone()
     test_the_geometry_pane_names_its_job()
