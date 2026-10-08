@@ -11,7 +11,7 @@ Plan: `docs/plans/PLAN_ORCAMON_AGENT_FRICTION.md`. Branch `master` from `ae3b8ef
 | AF5 orcamon notes | DONE | 63173e2 | 1 | monitor 554 pass, orcamon 946 pass, both `0 failure(s)`; README check `all match`; skill names/reference tests pass; smoke checks: none |
 | AF6 connectivity --list | DONE | ff2683d | 1 | monitor 554 pass (incl. `test_report_keys_are_stable`), orcamon 950 pass, both `0 failure(s)`; README check `all match`; smoke checks: none |
 | AF7 geom --atoms | DONE | 2119cc4 | 1 | monitor 554 pass, orcamon 957 pass, both `0 failure(s)`; README check `all match`; smoke checks: none |
-| AF8 measure --group | TODO | | | |
+| AF8 measure --group | DONE | 50cfdfd | 1 | monitor 554 pass, orcamon 962 pass, both `0 failure(s)`; README check `all match`; existing measure assertions unchanged; smoke checks: none |
 | AF9 skill checks prior runs, notes and bonds | TODO | | | |
 | AF10 skill-eval scenario for notes and bonds | TODO | | | |
 
@@ -42,6 +42,7 @@ Statuses: TODO | DONE | BLOCKED
 - AF5: a CREST job would be refused by `_orca_only(job, "notes")`; no test exercises it and the plan did not ask for one.
 - AF6: `--list` on IRC, NEB or CREST ensemble points uses `last_point.atoms`, the same geometry the bond count uses; only the fixture job `c` is exercised.
 - AF7: `selection.parse_ranges`/`format_ranges` signatures and the `atom 5 is out of range` text come from existing code; the new tests exercise them only for the cases listed.
+- AF8: a `--group` spec with negative or out-of-range atom numbers behaves as `measure()` already did for positional atoms; that code is unchanged and the tests do not exercise it with `--group`.
 
 ## Log
 
@@ -52,6 +53,7 @@ Statuses: TODO | DONE | BLOCKED
 - 2026-10-08T15:51:07Z AF5 DONE (commit 63173e2, 1 round); reviewer PASS. monitor 554 pass / orcamon 946 pass, both `0 failure(s)`; README check `all match`; test diff only additions; no deviations.
 - 2026-10-08T16:03:16Z AF6 DONE (commit ff2683d, 1 round); reviewer PASS. monitor 554 pass / orcamon 950 pass, both `0 failure(s)`; README check `all match`; test diff only additions to the named test; no deviations.
 - 2026-10-08T16:10:43Z AF7 DONE (commit 2119cc4, 1 round); reviewer PASS. monitor 554 pass / orcamon 957 pass, both `0 failure(s)`; README check `all match`; test diff only additions; no deviations.
+- 2026-10-08T16:17:30Z AF8 DONE (commit 50cfdfd, 1 round); reviewer PASS. monitor 554 pass / orcamon 962 pass, both `0 failure(s)`; README check `all match`; test diff only additions to the named test; no deviations.
 
 ## Backlog
 
