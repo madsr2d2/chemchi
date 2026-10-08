@@ -59,6 +59,8 @@ an IRC or NEB, `--point N` compares the TS (image 0) with point N. Run it
 after an optimization or a scan and before trusting the result: a bond nobody
 asked for is the costliest mistake a run can hide. Distances are given before
 and after, so a bond that only crossed the threshold is visible as one.
+`--list` also prints every bond of the geometry it compared, with its distance:
+use it to see a geometry's chemistry instead of measuring pairs one by one.
 
 `connectivity` also reads the bond orders the run printed, where they belong
 to the geometry it compared: ORCA's Mayer block (some geometries only, often

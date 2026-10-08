@@ -2067,15 +2067,21 @@ def cmd_connectivity(args, job: Job) -> int:
                      "distance": round(d, 3), "order": round(o, 4)}
                     for i, j, d, o, kind in items]
 
-        _emit_json({"job": job.label, "from": first_name, "to": last_name, "bonds": n,
-                    "formed": changes(formed), "broken": changes(broken),
-                    "bond_orders": None if bo is None else {
-                        "source": bo.source, "point": where,
-                        "weak": orders([row for row in found if row[4] == "weak"]),
-                        "partial": orders([row for row in found if row[4] == "partial"]),
-                    },
-                    "rings": [{"atoms": list(ring), "before": chair(was), "after": chair(now)}
-                              for ring, was, now in shape]})
+        doc = {"job": job.label, "from": first_name, "to": last_name, "bonds": n,
+               "formed": changes(formed), "broken": changes(broken),
+               "bond_orders": None if bo is None else {
+                   "source": bo.source, "point": where,
+                   "weak": orders([row for row in found if row[4] == "weak"]),
+                   "partial": orders([row for row in found if row[4] == "partial"]),
+               },
+               "rings": [{"atoms": list(ring), "before": chair(was), "after": chair(now)}
+                         for ring, was, now in shape]}
+        if args.list:
+            doc["current"] = [
+                {"atoms": [i, j], "elements": [after_atoms[i][0], after_atoms[j][0]],
+                 "distance": round(math.dist(after_atoms[i][1:], after_atoms[j][1:]), 3)}
+                for i, j in edit.bonded_pairs(after_atoms)]
+        _emit_json(doc)
         return _job_exit(job)
     lines = []
     if formed or broken:
@@ -2104,6 +2110,11 @@ def cmd_connectivity(args, job: Job) -> int:
     for ring, was, now in shape:
         lines.append(f"ring {'-'.join(map(str, ring))} "
                      f"({selection.formula(before_atoms, ring)}): {chair(was)} -> {chair(now)}")
+    if args.list:
+        lines.append(f"current bonds ({n}):")
+        lines += [f"bond  {i} {after_atoms[i][0]}-{j} {after_atoms[j][0]}  "
+                  f"{math.dist(after_atoms[i][1:], after_atoms[j][1:]):.3f} Å"
+                  for i, j in edit.bonded_pairs(after_atoms)]
     lines.append("bonds: under 1.2 × the sum of the two covalent radii (Cordero 2008), "
                  "1.0 Å between hydrogens")
     sys.stdout.write("\n".join(lines) + "\n")

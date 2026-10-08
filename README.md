@@ -558,6 +558,9 @@ an IRC or NEB, `--point N` compares the TS (image 0) with point N. Run it
 after an optimization or a scan and before trusting the result: a bond nobody
 asked for is the costliest mistake a run can hide. Distances are given before
 and after, so a bond that only crossed the threshold is visible as one.
+`--list` also prints every bond of the geometry it compared, with its
+distance: use it to see a geometry's chemistry instead of measuring pairs
+one by one.
 
 Some geometries also carry bond orders: ORCA's Mayer block (printed for only
 some geometries, often just the first optimization cycle, and for a multilayer
@@ -1574,8 +1577,8 @@ options:
 
 ```
 usage: orcamon connectivity [-h] [--root DIR] [--liveness {auto,process,slurm,mtime}]
-                            [--quiet-after S] [--no-cache] [--cycle C] [--step S]
-                            [--point N] [--json] [--max-lines N]
+                            [--quiet-after S] [--no-cache] [--list] [--cycle C]
+                            [--step S] [--point N] [--json] [--max-lines N]
                             JOB
 
 the bonds a run formed and broke
@@ -1594,6 +1597,7 @@ options:
                         called quiet (default: 1800)
   --no-cache            parse every output from scratch; neither read nor write the
                         state cache
+  --list                also list every bond of the geometry compared, with its distance
   --cycle C             optimization cycle (within --step for a scan)
   --step S              scan step (its last cycle unless --cycle)
   --point N             a point on an IRC or NEB path, a CREST ensemble or an ORCA-
