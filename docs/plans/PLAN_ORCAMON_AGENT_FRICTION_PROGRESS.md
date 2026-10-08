@@ -12,7 +12,7 @@ Plan: `docs/plans/PLAN_ORCAMON_AGENT_FRICTION.md`. Branch `master` from `ae3b8ef
 | AF6 connectivity --list | DONE | ff2683d | 1 | monitor 554 pass (incl. `test_report_keys_are_stable`), orcamon 950 pass, both `0 failure(s)`; README check `all match`; smoke checks: none |
 | AF7 geom --atoms | DONE | 2119cc4 | 1 | monitor 554 pass, orcamon 957 pass, both `0 failure(s)`; README check `all match`; smoke checks: none |
 | AF8 measure --group | DONE | 50cfdfd | 1 | monitor 554 pass, orcamon 962 pass, both `0 failure(s)`; README check `all match`; existing measure assertions unchanged; smoke checks: none |
-| AF9 skill checks prior runs, notes and bonds | TODO | | | |
+| AF9 skill checks prior runs, notes and bonds | DONE | 8e8a5d2 | 1 | monitor 554 pass, orcamon 962 pass, both `0 failure(s)`; the four named skill tests pass; monitoring.md 95 lines, no Contents needed; smoke checks: none |
 | AF10 skill-eval scenario for notes and bonds | TODO | | | |
 
 Statuses: TODO | DONE | BLOCKED
@@ -43,6 +43,7 @@ Statuses: TODO | DONE | BLOCKED
 - AF6: `--list` on IRC, NEB or CREST ensemble points uses `last_point.atoms`, the same geometry the bond count uses; only the fixture job `c` is exercised.
 - AF7: `selection.parse_ranges`/`format_ranges` signatures and the `atom 5 is out of range` text come from existing code; the new tests exercise them only for the cases listed.
 - AF8: a `--group` spec with negative or out-of-range atom numbers behaves as `measure()` already did for positional atoms; that code is unchanged and the tests do not exercise it with `--group`.
+- AF9: the prose rules (check for a prior run, ignore the view note for a relaxed scan) change how an agent behaves; no test exercises that.
 
 ## Log
 
@@ -54,6 +55,7 @@ Statuses: TODO | DONE | BLOCKED
 - 2026-10-08T16:03:16Z AF6 DONE (commit ff2683d, 1 round); reviewer PASS. monitor 554 pass / orcamon 950 pass, both `0 failure(s)`; README check `all match`; test diff only additions to the named test; no deviations.
 - 2026-10-08T16:10:43Z AF7 DONE (commit 2119cc4, 1 round); reviewer PASS. monitor 554 pass / orcamon 957 pass, both `0 failure(s)`; README check `all match`; test diff only additions; no deviations.
 - 2026-10-08T16:17:30Z AF8 DONE (commit 50cfdfd, 1 round); reviewer PASS. monitor 554 pass / orcamon 962 pass, both `0 failure(s)`; README check `all match`; test diff only additions to the named test; no deviations.
+- 2026-10-08T16:28:41Z AF9 DONE (commit 8e8a5d2, 1 round); reviewer PASS. monitor 554 pass / orcamon 962 pass, both `0 failure(s)`; the four named skill tests pass; no test files touched; no deviations.
 
 ## Backlog
 
@@ -63,3 +65,4 @@ Statuses: TODO | DONE | BLOCKED
 - AF2: add tests for `--inhess` combined with `--scan-*` and for duplicate atoms; both refusals are implemented but neither is tested.
 - AF3: `inputcheck.py:27` is now over 100 characters long; it is the exact line the plan gave, so it was left as written.
 - AF7: the error `none of the atoms … is in the QM region` names the QM region but is reachable only with `--region qm`; the plan specifies this text, so it stays.
+- AF9: the `editing.md` rewrap touched three lines beyond the inserted sentence; harmless, matches the file's column width.
