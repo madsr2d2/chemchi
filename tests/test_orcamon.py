@@ -2508,6 +2508,118 @@ def test_the_job_tree_folds():
                 os.environ["XDG_STATE_HOME"] = saved
 
 
+def test_the_tui_searches_the_job_list():
+    print("\n/ focuses a search field that filters the job list live to a flat "
+          "list, and esc clears it (search)")
+    import asyncio
+    import tempfile
+    import time as _time
+    from pathlib import Path
+
+    from orcamon.tui.app import MonitorApp
+
+    async def drive(root):
+        from orcamon.core import steer
+
+        app = MonitorApp(root, liveness="mtime", graphics="text", notify_mode="off")
+        async with app.run_test(size=(180, 50)) as pilot:
+            table = app.query_one("#job_table")
+            field = app.query_one("#search")
+            geometry = app.query_one("#geometry")
+
+            async def until(cond, seconds=5.0):
+                deadline = _time.monotonic() + seconds
+                while not cond() and _time.monotonic() < deadline:
+                    await pilot.pause(0.05)
+                return cond()
+
+            await until(lambda: app.jobs and all(j.parsed for j in app.jobs)
+                        and app._rows)
+            await pilot.pause(0.3)
+            table.focus()
+            await pilot.pause(0.1)
+
+            keys = lambda: [row.key.value for row in table.ordered_rows]
+            published = lambda: (steer.read_json(steer.view_path()) or {}).get("job") or {}
+
+            check("a one-line search field with a placeholder sits above the table",
+                  field is not None and app.focused is table
+                  and field.placeholder == "search label or file"
+                  and field.region.height == 1 and field.region.y < table.region.y,
+                  f"{field.placeholder!r} {field.region} {table.region} {app.focused}")
+
+            app._select_label("gamma/scan")
+            await pilot.pause(0.2)
+            tree = keys()
+            check("before searching the pane is the folder tree with the job selected",
+                  any(k.startswith("dir:") for k in tree)
+                  and app.selected_label == "gamma/scan",
+                  f"{tree} {app.selected_label!r}")
+
+            await pilot.press("slash")
+            await pilot.pause(0.2)
+            check("/ focuses the search field", app.focused is field, f"{app.focused}")
+
+            await pilot.press(*"mopt")
+            await pilot.pause(0.3)
+            check("typing filters live, without enter, to a flat list of full labels",
+                  keys() == ["beta/mol_opt"]
+                  and str(table.get_cell("beta/mol_opt", "job")) == "beta/mol_opt",
+                  f"{keys()}")
+
+            check("the selected job was filtered out, so the first row is selected "
+                  "and the summary and geometry panes follow it",
+                  app.selected_label == "beta/mol_opt"
+                  and geometry.border_subtitle == "beta/mol_opt"
+                  and published().get("label") == "beta/mol_opt",
+                  f"{app.selected_label!r} {geometry.border_subtitle!r} {published()}")
+
+            await pilot.press("escape")
+            await pilot.pause(0.3)
+            check("escape clears the query, returns focus to the table and restores the tree",
+                  app.focused is table and field.value == ""
+                  and keys() == tree and app.selected_label == "beta/mol_opt",
+                  f"{app.focused} {field.value!r} {keys()} {app.selected_label!r}")
+
+            app._select_label("beta/mol_opt")
+            await pilot.pause(0.2)
+            await pilot.press("slash")
+            await pilot.press(*"opt")
+            await pilot.pause(0.3)
+            rows = keys()
+            check("a selected job that matches the query stays selected, not the first match",
+                  "alpha/opt" in rows and "beta/mol_opt" in rows
+                  and app.selected_label == "beta/mol_opt",
+                  f"{rows} {app.selected_label!r}")
+
+            code, out, err = _orcamon(
+                ["--root", str(root), "--liveness", "mtime", "--no-cache",
+                 "focus", "gamma/scan", "--timeout", "0"])
+            check("an agent's focus still finds and shows its job while a query is active",
+                  code == 0 and await until(
+                      lambda: app.selected_label == "gamma/scan"
+                      and field.value == "" and "gamma/scan" in keys()
+                      and geometry.border_subtitle == "gamma/scan", 3),
+                  f"{code} {app.selected_label!r} {field.value!r} {keys()} "
+                  f"{geometry.border_subtitle!r} {out!r} {err!r}")
+
+    saved = os.environ.get("XDG_STATE_HOME")
+    with tempfile.TemporaryDirectory() as tmp:
+        os.environ["XDG_STATE_HOME"] = tmp
+        try:
+            root = Path(tmp) / "tree"
+            root.mkdir()
+            _water_job(root, "alpha/opt")
+            _water_job(root, "beta/mol_opt")
+            _water_job(root, "gamma/scan")
+            asyncio.run(drive(root))
+        finally:
+            if saved is None:
+                os.environ.pop("XDG_STATE_HOME", None)
+            else:
+                os.environ["XDG_STATE_HOME"] = saved
+
+
 def test_the_job_list_is_name_and_status():
     print("\nthe job list is a name and a short status, and a folder counts its worst (D5)")
     import asyncio
@@ -12145,6 +12257,7 @@ if __name__ == "__main__":
     test_the_tui_cycles_real_modes()
     test_the_tui_selects_atoms_by_number()
     test_the_job_tree_folds()
+    test_the_tui_searches_the_job_list()
     test_the_job_list_is_name_and_status()
     test_the_job_list_names_files()
     test_the_geometry_gets_the_screen()

@@ -2206,13 +2206,23 @@ def _folder_status(jobs, palette: dict[str, str]) -> Text:
     return Text("")
 
 
+class SearchField(Input):
+    """The jobs pane's search box (search): `/` focuses it, typing filters the
+    list live, and `esc` clears the query and returns focus to the table."""
+
+    BINDINGS = [("escape", "clear_search", "Clear search")]
+
+    def action_clear_search(self) -> None:
+        self.app.clear_search()
+
+
 class JobTree(DataTable):
     """The job list, as a tree of folders and files that folds (D7, D8).
 
     The rows are `jobtree`'s pure output; the widget holds no tree state, it
     asks the app to change `open_folders` and rebuild. `enter`/`space` fold,
     `l`/`h` and the arrows open and close or step in and out, and `E`/`W`
-    open and close everything."""
+    open and close everything. `/` opens the search box; `esc` clears it."""
 
     BINDINGS = [
         ("j", "cursor_down", "Down"),
@@ -2225,7 +2235,15 @@ class JobTree(DataTable):
         ("space", "toggle_folder", "Fold"),
         ("E", "open_all", "Open all"),
         ("W", "close_all", "Close all"),
+        ("slash", "focus_search", "Search"),
+        ("escape", "clear_search", "Clear search"),
     ]
+
+    def action_focus_search(self) -> None:
+        self.app.focus_search()
+
+    def action_clear_search(self) -> None:
+        self.app.clear_search()
 
     def _current(self) -> jobtree.Row | None:
         rows = self.app._rows
@@ -2279,6 +2297,8 @@ KEY_PANEL = {
         ("h l", ("close_or_leave", "open_or_enter"), "close / open"),
         ("⏎/␣", ("toggle_folder",), "fold"),
         ("E W", ("open_all", "close_all"), "open / close"),
+        ("/", ("focus_search",), "search"),
+        ("esc", ("clear_search",), "clear search"),
     ),
     "chart": (
         ("← →", ("select_prev", "select_next"), "prev / next"),
@@ -2434,6 +2454,15 @@ class MonitorApp(App):
     }
 
     #side { width: 36; }
+    #search {
+        height: 1;
+        border: none;
+        padding: 0 1;
+        background: $panel;
+    }
+    #search:focus {
+        background: $boost;
+    }
     #job_table {
         height: 1fr;
         border: round $panel-darken-2;
@@ -2559,6 +2588,9 @@ class MonitorApp(App):
         self.quiet_after = quiet_after
         self.jobs: list[Job] = []
         self.selected_label: str | None = None
+        # The search box's live query (search): while non-empty the pane shows
+        # the flat list of matching jobs instead of the tree.
+        self.search_query = ""
         # The tree's folds (D7, D8): which folder rows are open, the row list
         # the widget was last built from, and the set of keys it shows. D2
         # decides the starting folds once, at the first scan after which
@@ -2611,6 +2643,7 @@ class MonitorApp(App):
     def compose(self) -> ComposeResult:
         with Horizontal():
             with Vertical(id="side"):
+                yield SearchField(placeholder="search label or file", id="search")
                 yield JobTree(id="job_table")
                 yield Static(id="summary")
                 yield ConvergencePlot(id="chart")
@@ -2811,14 +2844,45 @@ class MonitorApp(App):
         self._pending_focus = request
         self._check_focus()
 
+    def focus_search(self) -> None:
+        """`/`: put the cursor in the jobs pane's search box (search)."""
+        self.query_one("#search", SearchField).focus()
+
+    def clear_search(self) -> None:
+        """`esc` in the search box: clear the query, return the pane to the
+        tree and give the table back the focus (search)."""
+        field = self.query_one("#search", SearchField)
+        if field.value:
+            field.value = ""
+        self.search_query = ""
+        self._rebuild_rows()
+        self.query_one("#job_table", JobTree).focus()
+
+    def on_input_changed(self, event: Input.Changed) -> None:
+        """Filter the jobs list as the person types in the search box; the
+        geometry prompts' inputs are not the search box. The box's live value
+        is read, so a change queued before `clear_search` does not put the
+        cleared query back."""
+        if event.input.id != "search":
+            return
+        if event.input.value == self.search_query:
+            return
+        self.search_query = event.input.value
+        self._rebuild_rows()
+
     def _select_label(self, label: str) -> None:
         """Show `label`'s job, opening the folders above it first (D8), then
         moving the table cursor to its row: the agent names the job, and its
         row can have moved since the agent read the view file. A row that has
         gone is ignored -- the pane still shows the job while it is in the
-        list."""
+        list. A search that hides the job is cleared first, so the job a
+        focus names is shown rather than filtered away (search)."""
         table = self.query_one("#job_table", JobTree)
-        needed = set(jobtree.ancestors(label, self._tree_entries()))
+        entries = self._tree_entries()
+        if self.search_query and not jobtree.matches(
+                label, self._tree_files.get(label, ""), self.search_query):
+            self.clear_search()
+        needed = set(jobtree.ancestors(label, entries))
         if not needed <= self.open_folders:
             self.open_folders |= needed
             self._rebuild_rows()
@@ -2962,8 +3026,15 @@ class MonitorApp(App):
         self._set_side_width(self.side_width - SIDE_WIDTH_STEP)
 
     def action_toggle_maximize(self) -> None:
+        """`m`: give the geometry the whole screen, or put the side back
+        (D6). Focus follows the pane that survives: hiding the side would
+        otherwise leave the hidden search box holding the keyboard."""
         self.maximized = not self.maximized
         self.screen.set_class(self.maximized, "maximized")
+        if self.maximized:
+            self.query_one("#geometry").focus()
+        else:
+            self.query_one("#job_table", JobTree).focus()
 
     def action_toggle_summary(self) -> None:
         """`S`: hide the summary so the job list grows into its rows (D6)."""
@@ -3199,18 +3270,37 @@ class MonitorApp(App):
             except RowDoesNotExist:
                 continue
 
+    def _restore_selection(self, table: JobTree) -> None:
+        """In the flat list, keep the selected job's row under the cursor, or
+        the first row when the query filtered it out (search)."""
+        if self.selected_label is not None:
+            try:
+                table.move_cursor(row=table.get_row_index(self.selected_label))
+                return
+            except RowDoesNotExist:
+                pass
+        if self._rows and self._rows[0].job is not None:
+            self.selected_label = self._rows[0].job
+            table.move_cursor(row=0)
+            self.update_detail()
+
     def _rebuild_rows(self) -> None:
-        """Rebuild the visible tree after a fold or a discovery (D7, D8).
+        """Rebuild the visible list after a fold, a search or a discovery
+        (D7, D8).
 
         `clear()` keeps the two columns (`columns=False` is its default).
         A job a fold hides keeps its cells in `_rendered_rows`, so opening
         the folder shows current data without a rescan; the cursor returns
-        to the row it was on, or to the folder that now hides it."""
+        to the row it was on, or to the folder that now hides it. With a
+        search active the rows are the flat list and the cursor follows the
+        selected job, or the first row when the query filtered it out."""
         table = self.query_one("#job_table", JobTree)
         remembered = self._cursor_key()
         table.clear()
-        self._rows = jobtree.build_rows(
-            self._tree_entries(), self.open_folders, self._job_col_width())
+        entries = self._tree_entries()
+        self._rows = jobtree.build_view(
+            entries, self.open_folders, self.search_query, self._tree_files,
+            self._job_col_width())
         self._shown_keys = {row.key for row in self._rows}
         self._rendered_folders = {}
         jobs = {job.label: job for job in self.jobs}
@@ -3219,7 +3309,10 @@ class MonitorApp(App):
             if row.job is None:
                 self._rendered_folders[row.key] = cells[0].plain
             table.add_row(row.text, *cells, key=row.key)
-        self._restore_cursor(table, remembered)
+        if self.search_query:
+            self._restore_selection(table)
+        else:
+            self._restore_cursor(table, remembered)
 
     def _set_folds(self, open_folders: set[str]) -> None:
         if open_folders != self.open_folders:

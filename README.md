@@ -274,7 +274,11 @@ a job restarted some other way, where liveness cannot see it, can read
   (`job.inp`, `job.toml`) — under its directory's folder. A job's own folder
   starts open, folders holding a job that needs a look start open and the
   rest closed, `j`/`k` move, `l`/`h` open and close (or step in and out),
-  `⏎`/space folds, `E` opens and `W` closes everything.
+  `⏎`/space folds, `E` opens and `W` closes everything. A search field sits
+  above the list: `/` focuses it, and typing filters live to a flat list of the
+  jobs whose label or shown file matches as a case-insensitive subsequence
+  (`mopt` finds `mol_opt`), each row its full label in the order it had;
+  `escape` clears the query and returns focus to the tree.
 
 ## Jobs on another machine
 

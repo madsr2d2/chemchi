@@ -2322,6 +2322,45 @@ def test_the_job_tree_rows():
           got == "  ▸ " + "n" * 15 + "…", f"{got!r}")
 
 
+def test_the_job_list_searches():
+    print("\nthe jobs list searches label and shown file by case-insensitive "
+          "subsequence, as a flat list in order (search)")
+    from orcamon.tui import jobtree
+
+    E = [("calc/mol_opt", "calc/mol_opt/opt.out"),
+         ("calc/scan", "calc/scan/scan.log"),
+         ("mol_opt", "mol_opt/job.inp")]
+    files = {"calc/mol_opt": "opt.out", "calc/scan": "scan.log", "mol_opt": "job.inp"}
+
+    check("a query matches a label as a case-insensitive subsequence",
+          jobtree.matches("calc/mol_opt", "opt.out", "MOPT")
+          and jobtree.matches("calc/mol_opt", "opt.out", "mopt")
+          and not jobtree.matches("calc/scan", "scan.log", "mopt"),
+          "")
+
+    check("a query matches the shown file as well as the label",
+          jobtree.matches("calc/mol_opt", "opt.out", "opt.out")
+          and not jobtree.matches("calc/scan", "scan.log", "opt.out"),
+          "")
+
+    got = [(r.key, r.text, r.depth, r.job, r.folder) for r in
+           jobtree.build_flat_rows(E, "o", files)]
+    check("every match is a flat row naming the job's full label, in order",
+          got == [(label, label, 0, label, None) for label, _ in E], f"{got}")
+
+    check("a query that matches nothing gives no rows",
+          jobtree.build_flat_rows(E, "zzz", files) == [], "")
+
+    folds = {"calc", "calc/mol_opt"}
+    check("with no query the view is the tree, unchanged",
+          jobtree.build_view(E, folds, "", files) == jobtree.build_rows(E, folds),
+          "")
+
+    check("with a query the view is the flat list",
+          jobtree.build_view(E, folds, "scan", files)
+          == jobtree.build_flat_rows(E, "scan", files), "")
+
+
 def test_a_status_reads_in_five_letters():
     print("\nthe job list's status is short enough for its column (D5)")
     from orcamon.tui import jobtree
@@ -5545,6 +5584,7 @@ if __name__ == "__main__":
     test_a_click_picks_the_atom_under_it()
     test_a_click_picks_what_is_drawn_there()
     test_the_job_tree_rows()
+    test_the_job_list_searches()
     test_a_status_reads_in_five_letters()
     test_every_marker_reaches_its_parser()
     test_irc_rows_are_parsed()
