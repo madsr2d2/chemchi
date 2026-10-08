@@ -4,6 +4,7 @@
 
 - Choosing the ORCA module
 - Deriving a job
+- Scanning a coordinate
 - Checking an input
 - Running a job
 
@@ -78,6 +79,20 @@ Before making a new calculation from an existing job, ALWAYS ask the person
 whether to make a new directory (the default, `--draft`) or replace the seed
 in place (`--replace`), and never pass `--replace` or `--yes` without their
 explicit yes.
+
+## Scanning a coordinate
+
+`orcamon derive SRC --scan-distance I J END N --draft DIR` writes a relaxed
+scan of a bond length, `--scan-angle A B C END N` of an angle and
+`--scan-dihedral A B C D END N` of a dihedral, from the value the chosen
+geometry already has (or `--scan-from VALUE`) to END, N points with both
+ends. Never add a `%geom Scan` block by hand: `derive` writes it, removes
+`Calc_Hess` and `Recalc_Hess` and says so (a relaxed scan is driven by the
+model Hessian), checks the atom numbers against the geometry, checks the
+input and shows it. It refuses a `!` line with no optimization: from a
+frequency job, pass `--keywords` with `Opt` and the job's level. When the
+person scans atoms their TUI shows, seed from that job's geometry and take
+the start from the `orcamon view` or `orcamon measure` value.
 
 ## Checking an input
 
