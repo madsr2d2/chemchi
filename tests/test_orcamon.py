@@ -2726,8 +2726,8 @@ def test_summary_rows_wrap_under_their_value():
         console.print(summary_renderable(summary_lines(build_report(job)), {}))
         shown = stream.getvalue().splitlines()
 
-    labels = ("status", "run", "level", "system", "QM", "regions",
-              "frozen", "coords", "procs")
+    labels = ("status", "run", "level", "system", "QM", "frozen",
+              "coords", "procs")
     check("a labelled row starts on its label's line",
           any(line.startswith("system   6 atoms") for line in shown), f"{shown}")
     check("and a wrapped value continues under the value, not the label",

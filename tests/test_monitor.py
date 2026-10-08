@@ -3278,7 +3278,7 @@ def test_an_input_names_its_qm_region():
 
 
 def test_the_summary_shows_the_input():
-    print("\nthe summary shows the regions, frozen atoms, coordinates and resources the input sets up (D3)")
+    print("\nthe summary shows the frozen atoms, coordinates and resources the input sets up (D3)")
     import tempfile
 
     gone = Liveness(None, "mtime")
@@ -3292,7 +3292,6 @@ def test_the_summary_shows_the_input():
                     "level    QM/XTB · B97-3c\n"
                     "system   6 atoms · charge 0 · singlet\n"
                     "QM       3 atoms · charge 0 · singlet\n"
-                    "regions  QMAtoms 3 · ActiveAtoms 6\n"
                     "frozen   3 atoms\n"
                     "coords   xyz\n"
                     "procs    4 · 2000 MB/core")
@@ -3303,8 +3302,8 @@ def test_the_summary_shows_the_input():
         (d / "job.out").write_text("")
         job.refresh(gone)
         keys = [key for key, _ in summary_lines(build_report(job))]
-        check("once a log exists, only the regions row stays",
-              "regions" in keys and not {"frozen", "coords", "procs"} & set(keys),
+        check("once a log exists, the resources row stays and the regions row is gone",
+              "procs" in keys and "regions" not in keys and not {"frozen", "coords"} & set(keys),
               f"{keys} (status {job.status.value})")
 
 
@@ -5285,6 +5284,7 @@ def test_an_xtb_and_a_crest_report():
               "level    GFN2-xTB",
               "solvent  ALPB(water)",
               "system   charge -1 · doublet",
+              "threads  4",
               "result   converged at cycle 3/200",
               "imag     1 imaginary: -183.3 cm⁻¹",
               "energy   -5.085021 Eh",
@@ -5316,6 +5316,7 @@ def test_an_xtb_and_a_crest_report():
               "level    GFN2-xTB",
               "solvent  ALPB(water)",
               "system   charge +1 · singlet",
+              "threads  8",
               "path     ensemble   3 conformers",
               "energy   -12.512340 Eh (lowest conformer)",
           ],

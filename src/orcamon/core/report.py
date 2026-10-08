@@ -474,7 +474,8 @@ def summary_lines(report: JobReport) -> list[Line]:
     TUI-only: `orcamon show` keeps `report_lines`, whose identity block and
     criteria lists are for a reader with the whole screen. Here the run, the
     level, the solvent and the system each get a row of their own; criteria,
-    the Hessian line, liveness and resources are left out.
+    the Hessian line and liveness are left out. The resources row (`procs`,
+    or `threads` for xtb/CREST) is shown whenever the input set them.
 
     The label is not a row: the geometry pane's bottom border and the job
     list carry it (D3)."""
@@ -534,18 +535,15 @@ def summary_lines(report: JobReport) -> list[Line]:
                 if name != "total":
                     lines.append(row(name, [(describe_spin(cm["charge"], cm["mult"]), None)]))
 
-        if report._regions:
-            lines.append(row("regions", [(" · ".join(f"{name} {count}"
-                                                      for name, count in report._regions), None)]))
         if status is Status.NOT_RUN:
             if report._frozen_atoms is not None:
                 n = report._frozen_atoms
                 lines.append(row("frozen", [(f"{n} atom{'s' if n != 1 else ''}", None)]))
             if report._coords:
                 lines.append(row("coords", [(report._coords, None)]))
-            if report._resources:
-                label = "procs" if report.program == "orca" else "threads"
-                lines.append(row(label, [(report._resources, None)]))
+        if report._resources:
+            label = "procs" if report.program == "orca" else "threads"
+            lines.append(row(label, [(report._resources, None)]))
 
     if report._path_summary is not None:
         lines.append(row("path", [(report._path_summary, None)]))
