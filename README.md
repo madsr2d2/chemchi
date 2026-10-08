@@ -1055,8 +1055,8 @@ options:
   --sort {path,age,status}
                         row order (default: path)
   --method TEXT         only jobs whose method contains TEXT, case ignored (e.g. QM/XTB)
-  --levels              one line per method instead of per job: its job count and newest
-                        job
+  --levels              one line per method instead of per job, newest first: its job
+                        count and newest job (--sort does not apply)
   --exclude GLOB        skip jobs and directories matching GLOB (repeatable)
   --json                print one JSON document instead of text
   --max-lines N         cap on text output lines (default: 60)
