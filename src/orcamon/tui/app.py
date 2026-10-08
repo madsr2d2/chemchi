@@ -2422,6 +2422,10 @@ class MonitorApp(App):
         height: 1fr;
         border: round $panel-darken-2;
         border-title-color: $text-muted;
+        overflow-x: hidden;
+        scrollbar-background: $surface;
+        scrollbar-background-hover: $surface;
+        scrollbar-background-active: $surface;
     }
     #job_table:focus {
         border: round $accent;
