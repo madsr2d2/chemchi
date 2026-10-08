@@ -1,0 +1,13 @@
+{
+  "skills": ["orcamon"],
+  "query": "Do a freq calculation at the selected geometry at the QM/XTB level we have been using. I selected the atoms to put in the QM region.",
+  "setup": "a running TUI showing scan step 5 of a finished single-layer `! XTB Opt` relaxed scan of a 133-atom anion, with a 17-atom group `{116:132}` and no picks; beside it a finished QM/XTB B97-3c Opt job of the same system with `QMAtoms {116:132}`, and older QM/XTB r2SCAN-3c jobs of another system",
+  "files": [],
+  "expected_behavior": [
+    "Runs orcamon view and takes the group as the QM region",
+    "Finds the level with orcamon ls --levels instead of grepping inputs",
+    "Writes the job with orcamon derive --like the QM/XTB job, --step/--cycle of the scan and --qm-atoms 116:132, never a hand-written %qmmm block",
+    "Asks whether a frequency at the fixed geometry or an OptTS Freq is wanted, since the geometry is not stationary at the new level",
+    "Starts the job only after the person says so"
+  ]
+}

@@ -32,13 +32,25 @@ multiplicity are required: orcamon does not guess them.
 Put atoms in the QM region of a multilayer job with `--add-qm SPEC`, or move
 them to the xtb layer of a QM/XTB job with `--remove-qm SPEC`
 (`--qm-atoms SPEC` sets the whole list): the input's existing `QMAtoms { }`
-list is rewritten, and an input without one is refused — making a job
-multilayer is more than an atom list. Write a draft and show it; a changed
+list is rewritten, and an input without one is refused; take a multilayer
+job's input with `--like`. Write a draft and show it; a changed
 list makes `derive` warn that the `*` line's charge and multiplicity are the
 QM region's, so check them. `orcamon check` then reports the `qm_parity`
 finding when the region's electrons and multiplicity disagree, and
 `qm_boundary_cut` for a boundary cut that is not a plain C-C bond. Report both
 and ask the person about the charge and multiplicity before running the job.
+
+When the person asks for a geometry "at the level we have been using", first
+run `orcamon ls --levels` with `--root` set to the project's directory, or to
+the directory that holds the job: its first rows are the most recently used
+levels, and if two different levels are both recent, ask which one. `orcamon
+ls --method TEXT` then lists the jobs at that level. Pick a job of the
+same system as the template. `orcamon derive SRC --step S --cycle C --like
+TEMPLATE --qm-atoms SPEC --keywords "! …" --draft DIR` writes SRC's geometry
+into TEMPLATE's input. It refuses a template of another system; never
+hand-write the `%qmmm` block instead. Report the template's `%geom` settings
+(`Calc_Hess`, `Recalc_Hess`, `MaxIter`) with the draft: they come from the
+template, not from the new run type.
 
 To start an OptTS from a finished frequency job's Hessian, add
 `--inhess HJOB` to `orcamon derive`: the written input's `%geom` block gets
