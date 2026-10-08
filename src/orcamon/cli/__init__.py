@@ -151,6 +151,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--point", type=int, metavar="N", help=POINT_HELP)
     p.add_argument("--region", choices=("all", "qm"), default="all",
                    help="qm: only a multilayer job's high-level (QM1) atoms (default: all)")
+    p.add_argument("--atoms", metavar="SPEC",
+                   help="only these atoms, by ORCA's 0-based numbers and inclusive ranges "
+                        "(e.g. 0:12,15); with --region qm, those of them in the QM region")
     _output(p, lines=False)
 
     p = add("measure", "the distance, angle or dihedral between 2 to 4 atoms of a geometry",

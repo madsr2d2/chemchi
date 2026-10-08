@@ -712,25 +712,38 @@ def cmd_geom(args, job: Job) -> int:
     state = job.state
     point = _requested_point(args, job)
 
-    atoms = point.atoms
+    indices = list(range(len(point.atoms)))
     region = "all"
     if args.region == "qm" and state.qm_atom_indices:
-        atoms = [a for i, a in enumerate(atoms) if i in state.qm_atom_indices]
+        indices = [i for i in indices if i in state.qm_atom_indices]
         region = "qm"
+    if args.atoms is not None:
+        try:
+            keep = selection.parse_ranges(args.atoms, len(point.atoms))
+        except ValueError as exc:
+            raise UsageError(str(exc)) from None
+        indices = [i for i in indices if i in keep]
+        if not indices:
+            raise UsageError(f"none of the atoms {args.atoms} is in the QM region")
+    atoms = [point.atoms[i] for i in indices]
     energy = ""
     if point.energy is not None:
         label = f" ({point.energy_label})" if point.energy_label else ""
         energy = f" · E = {point.energy:.9f} Eh{label}"
     where = describe_point(point)
     if args.json:
-        _emit_json({
+        doc = {
             "job": job.label, "region": region,
             "point": _point_doc(point),
             "atoms": [[el, x, y, z] for el, x, y, z in atoms],
-        })
+        }
+        if args.atoms is not None:
+            doc["indices"] = indices
+        _emit_json(doc)
         return _job_exit(job)
     lines = [str(len(atoms)), f"{job.label}{' · ' + where if where else ''}{energy}"
-             + (" · QM1 region" if region == "qm" else "")]
+             + (" · QM1 region" if region == "qm" else "")
+             + (f" · atoms {selection.format_ranges(indices, ',')}" if args.atoms is not None else "")]
     lines += [f"{el:<2} {x:15.8f} {y:15.8f} {z:15.8f}" for el, x, y, z in atoms]
     sys.stdout.write("\n".join(lines) + "\n")
     return _job_exit(job)
