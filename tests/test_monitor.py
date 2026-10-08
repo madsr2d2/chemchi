@@ -4435,10 +4435,10 @@ def test_qm_atoms_are_rewritten():
     check("an input without an uncommented QMAtoms list is refused",
           message(lambda: with_qm_atoms("! B97-3c\n* xyz 0 1\n*\n", {0}))
           == "the input has no QMAtoms { } list to change: "
-             "make the job multilayer by hand first"
+             "take a multilayer job's input with derive --like JOB"
           and message(lambda: with_qm_atoms("# QMAtoms {9}\n", {0}))
           == "the input has no QMAtoms { } list to change: "
-             "make the job multilayer by hand first")
+             "take a multilayer job's input with derive --like JOB")
 
     check("an empty QM region is refused",
           message(lambda: with_qm_atoms("%qmmm QMAtoms {1 2} end end\n", frozenset()))
@@ -4465,6 +4465,17 @@ def test_qm_atoms_are_rewritten():
               and "QMAtoms {0:2}" in (root / "q" / "job.inp.bak").read_text(),
               f"{job.inp_path.read_text()!r} "
               f"{sorted(p.name for p in (root / 'q').iterdir())}")
+
+
+def test_a_draft_can_drop_its_header():
+    print("\na draft can drop the source input's leading comments (D5)")
+    from orcamon.core.draft import _without_header
+
+    check("leading comments and blank lines go, later comments stay",
+          _without_header("# a\n\n  # b\n! B97-3c\n# kept\n* xyz 0 1\n*\n")
+          == "! B97-3c\n# kept\n* xyz 0 1\n*\n")
+    check("an input with no header is unchanged",
+          _without_header("! XTB\n") == "! XTB\n")
 
 
 def test_the_input_names_every_atom_it_uses():
@@ -5481,6 +5492,7 @@ if __name__ == "__main__":
     test_a_replace_refuses_a_partial_geometry()
     test_a_replace_with_inhess_does_not_warn_about_the_old_hessian()
     test_qm_atoms_are_rewritten()
+    test_a_draft_can_drop_its_header()
     test_the_input_names_every_atom_it_uses()
     test_the_first_geometry_is_kept()
     test_the_log_is_named_by_the_state()

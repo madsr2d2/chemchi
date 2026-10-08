@@ -13,8 +13,8 @@ replaces every `!` line with the one given, and a `%neb`/`%irc` block the new
 keywords no longer run is warned about rather than copied silently.
 
 `qm_atoms` (D5) rewrites the atoms of the input's first uncommented
-`QMAtoms { }` list. An input without one is refused, because making a job
-multilayer is more than an atom list.
+`QMAtoms { }` list. An input without one is refused: take a multilayer job's
+input with `derive --like JOB`.
 
 Nothing a draft makes is ever written over: the draft directory must not exist
 and its parent must, and the source job's files are read, never written.
@@ -141,19 +141,32 @@ def with_qm_atoms(text: str, atoms) -> str:
     replaced by `atoms` (D5), written back as ORCA ranges.
 
     A commented-out list is not the input's list and is skipped. An input
-    without one is refused -- making a job multilayer is more than an atom
-    list -- and an empty `atoms` would leave the QM region empty. Everything
-    else, including the `QMAtoms` spelling, whitespace and `end`, is kept."""
+    without one is refused -- take a multilayer job's input with
+    `derive --like JOB` -- and an empty `atoms` would leave the QM region
+    empty. Everything else, including the `QMAtoms` spelling, whitespace and
+    `end`, is kept."""
     for m in _QMATOMS_RE.finditer(text):
         line_start = text.rfind("\n", 0, m.start()) + 1
         if "#" not in text[line_start:m.start()]:
             break
     else:
         raise DraftError("the input has no QMAtoms { } list to change: "
-                         "make the job multilayer by hand first")
+                         "take a multilayer job's input with derive --like JOB")
     if not atoms:
         raise DraftError("the QM region would be empty")
     return text[:m.start(1)] + format_ranges(atoms) + text[m.end(1):]
+
+
+def _without_header(text: str) -> str:
+    """`text` without its leading lines: every line, from the top, that is
+    blank or whose `lstrip()` starts with `#`, up to the first line that is
+    neither (D5). What is left is the input without the comments that
+    describe the source's job."""
+    lines = text.splitlines(keepends=True)
+    i = 0
+    while i < len(lines) and (not lines[i].strip() or lines[i].lstrip().startswith("#")):
+        i += 1
+    return "".join(lines[i:])
 
 
 def _asks_for(line: str, keyword: str) -> bool:
@@ -221,7 +234,7 @@ def _copy_backup(path: Path, bak: Path) -> None:
 def write_draft(job: Job, atoms: list, directory, note: str,
                 keywords: str | None = None, inhess: Path | None = None,
                 qm_atoms=None, whole_system: bool = True,
-                charge: int | None = None) -> Draft:
+                charge: int | None = None, keep_header: bool = True) -> Draft:
     """Make the draft job `directory` from `job` with the geometry `atoms`.
 
     Every refusal comes before anything is created; the directory is made
@@ -237,7 +250,9 @@ def write_draft(job: Job, atoms: list, directory, note: str,
     build's product replaces atoms and is the whole system of the new job
     even when it is smaller than the source's (D7). `charge` (D7) writes
     this charge on the `* xyzfile` line instead of the source's -- a build's
-    product can have another charge; None keeps the source's."""
+    product can have another charge; None keeps the source's.
+    `keep_header=False` (D5) drops the input's leading comments and blank
+    lines: they describe the source's job, not the new one."""
     directory = Path(directory)
     if keywords is not None:
         keywords = keywords.strip()
@@ -252,6 +267,8 @@ def write_draft(job: Job, atoms: list, directory, note: str,
         text = job.inp_path.read_text(errors="replace")
     except OSError:
         raise DraftError(f"no readable input: {job.inp_path}") from None
+    if not keep_header:
+        text = _without_header(text)
 
     written_text = text if keywords is None else _with_keywords(text, keywords)
     if inhess is not None:

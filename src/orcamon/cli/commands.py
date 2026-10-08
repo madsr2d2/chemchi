@@ -8,6 +8,7 @@ second computation of the same number.
 """
 from __future__ import annotations
 
+import argparse
 import json
 import math
 import os
@@ -1296,9 +1297,10 @@ def _derive_command_job(args, job: Job) -> int:
     the first two. Every refusal comes before anything is written."""
     rt = args.crest
     if args.replace or args.keywords is not None or args.inhess is not None \
-            or args.qm_atoms is not None or args.add_qm is not None or args.remove_qm is not None:
+            or args.qm_atoms is not None or args.add_qm is not None \
+            or args.remove_qm is not None or args.like is not None:
         raise UsageError("--crest writes a new CREST job: --replace, --keywords, "
-                         "--inhess and the QM options are for ORCA inputs")
+                         "--inhess, --like and the QM options are for ORCA inputs")
     if args.method is None:
         raise UsageError("--crest needs --method: gfn2, gfn1, gfn0, gfnff or orca, "
                          "as the person chooses")
@@ -1402,6 +1404,45 @@ def _derive_command_job(args, job: Job) -> int:
     return EXIT_JOB_BAD if found.errors else EXIT_OK
 
 
+def _total_charge(job: Job) -> tuple:
+    """The job's whole-system total charge and multiplicity (D3): the
+    `Charge_Total`/`Mult_Total` of a multilayer input's `total` layer, the
+    `*` line's otherwise, and `(None, None)` when there is no input."""
+    if job.input is None:
+        return None, None
+    if job.input.multilayer:
+        return job.input.layers.get("total", (None, None))
+    return job.input.charge, job.input.mult
+
+
+def _same_system(template: Job, job: Job, atoms) -> None:
+    """Refuse a `--like` template that is not the same system as the source
+    (D3): the template's size, element order and total charge and
+    multiplicity must match the source geometry's."""
+    head = f"--like {template.label}"
+    n = template.system_atoms()
+    if n is None:
+        raise UsageError(f"{head}: its system's size is not known")
+    if n != len(atoms):
+        raise UsageError(f"{head}: its system has {n} atoms and the geometry {len(atoms)}: "
+                         "--like takes the input of a job of the same system")
+    try:
+        own = _requested_point(argparse.Namespace(point=None, step=None, cycle=None),
+                               template).atoms
+    except UsageError:
+        own = None
+    if own is not None and len(own) == len(atoms):
+        for i, (there, here) in enumerate(zip(own, atoms)):
+            if there[0] != here[0]:
+                raise UsageError(f"{head}: atom {i} is {there[0]} there and {here[0]} here: "
+                                 "--like takes the input of a job of the same system")
+    tc, tm = _total_charge(template)
+    sc, sm = _total_charge(job)
+    if None not in (tc, tm, sc, sm) and (tc, tm) != (sc, sm):
+        raise UsageError(f"{head}: its total charge and multiplicity are {tc} {tm} "
+                         f"and the source's {sc} {sm}")
+
+
 @_with_job
 def cmd_derive(args, job: Job) -> int:
     """Write a NEW job from one of the job's geometries (D6): the source
@@ -1425,6 +1466,14 @@ def cmd_derive(args, job: Job) -> int:
     input's existing `QMAtoms { }` list; an input without one is refused. A
     changed list warns that the `*` line's charge and multiplicity are the QM
     region's and must be checked again.
+
+    `--like JOB` (D2, D3) takes the new job's input from JOB, a job of the
+    same system -- e.g. a multilayer job's `%qmmm` block for a single-layer
+    job's geometry: its `!` lines (unless `--keywords`), its blocks and its
+    `*` line's charge and multiplicity, with the source's geometry. JOB's
+    leading comments are not copied, and a JOB of another system (size,
+    element order, total charge or multiplicity) is refused before a
+    directory exists. It works with `--draft` only.
 
     With `--crest RUNTYPE` (D7-D10) the new job is CREST's own input file
     instead: `job.toml` and `job.xyz`, with the person's method, solvent and
@@ -1456,14 +1505,24 @@ def cmd_derive(args, job: Job) -> int:
         inhess = hess.resolve()
         inhess_doc = str(hess)
     point = _requested_point(args, job)
+    template = job
+    if args.like is not None:
+        if args.replace:
+            raise UsageError("--like writes a new job: use it with --draft, not --replace")
+        try:
+            template = _load(args, args.like)
+        except ResolveError as exc:
+            raise UsageError(str(exc)) from None
+        _orca_only(template, "derive --like")
+        _same_system(template, job, point.atoms)
     after = None
     qm_doc = None
     qm_lines: list[str] = []
     if args.qm_atoms is not None or args.add_qm is not None or args.remove_qm is not None:
-        before = qm_atoms(job.inp_path.read_text(errors="replace"))
+        before = qm_atoms(template.inp_path.read_text(errors="replace"))
         if before is None:
             raise UsageError("the input has no QMAtoms { } list to change: "
-                             "make the job multilayer by hand first")
+                             "take a multilayer job's input with derive --like JOB")
         spec = next(value for value in (args.qm_atoms, args.add_qm, args.remove_qm)
                     if value is not None)
         try:
@@ -1480,8 +1539,10 @@ def cmd_derive(args, job: Job) -> int:
         qm_lines = [f"QMAtoms {len(before)} -> {len(after)} atoms: "
                     f"{selection.orca_ranges(after)}"]
         if after != before:
-            charge = "?" if job.input is None or job.input.charge is None else job.input.charge
-            mult = "?" if job.input is None or job.input.mult is None else job.input.mult
+            charge = "?" if template.input is None or template.input.charge is None \
+                else template.input.charge
+            mult = "?" if template.input is None or template.input.mult is None \
+                else template.input.mult
             qm_lines.append(f"warning: the * line's charge {charge} and multiplicity {mult} "
                             "are the QM region's; QMAtoms changed, so check them")
     if args.replace:
@@ -1533,9 +1594,12 @@ def cmd_derive(args, job: Job) -> int:
     if os.path.exists(args.draft):
         raise UsageError(f"{args.draft} exists: a draft never goes into an existing directory")
     note = f"{job.label} · {describe_point(point) or 'latest'}"
+    if template is not job:
+        note += f" · input of {template.label}"
     try:
-        written = draft.write_draft(job, point.atoms, Path(args.draft), note,
-                                    keywords=args.keywords, inhess=inhess, qm_atoms=after)
+        written = draft.write_draft(template, point.atoms, Path(args.draft), note,
+                                    keywords=args.keywords, inhess=inhess, qm_atoms=after,
+                                    keep_header=template is job)
     except draft.DraftError as exc:
         raise UsageError(str(exc)) from None
     draft_job = _load(args, str(written.input))
@@ -1568,6 +1632,9 @@ def cmd_derive(args, job: Job) -> int:
     else:
         text = [f"wrote draft {args.draft}: {written.input.name}, "
                 f"{written.geometry.name} ({len(point.atoms)} atoms)"]
+        if template is not job:
+            text.append(f"input of {template.label}, geometry of {job.label} · "
+                        f"{describe_point(point) or 'latest'}")
         text += qm_lines
         text += [f"warning: {w}" for w in written.warnings]
         text += _check_lines(found)
