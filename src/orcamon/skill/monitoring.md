@@ -43,7 +43,9 @@ numbers are ORCA's own whole-system numbers in `geom`, `measure`, `select`,
 compares the printed QM blocks. For an optimisation, that whole-system
 geometry is the starting one, so say so and do not report it as the optimised
 structure. The XYZ comment line and the pane title say which, so report it as
-that file, not as a cycle.
+that file, not as a cycle. `--atoms 0:12,15` prints only those atoms, by ORCA's
+numbers, still as an XYZ (the JSON adds their `indices`): read a large system's
+reacting region without the whole geometry.
 
 On an IRC or NEB job, `orcamon energies JOB` is the path, one row per point:
 the dE is from the TS (IRC) or from image 0 (NEB), and an IRC row carries its

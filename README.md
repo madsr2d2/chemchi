@@ -588,6 +588,10 @@ make the change, say so and ask. Never compute coordinates or write geometry
 code yourself: a hand-made rotation is where sign errors and wrong atom
 numbers come from.
 
+`orcamon geom JOB --atoms 0:12,15` prints only those atoms, by ORCA's 0-based
+numbers, as a valid XYZ; with `--region qm` it keeps those of them in the QM
+region, and `--json` adds their `indices`.
+
 ## Selecting groups of atoms
 
 The geometry pane holds two selections. The **picks** are the 1-4 ordered
@@ -1195,7 +1199,7 @@ options:
 ```
 usage: orcamon geom [-h] [--root DIR] [--liveness {auto,process,slurm,mtime}]
                     [--quiet-after S] [--no-cache] [--cycle C] [--step S] [--point N]
-                    [--region {all,qm}] [--json]
+                    [--region {all,qm}] [--atoms SPEC] [--json]
                     JOB
 
 a geometry as XYZ: the latest, or a given cycle or scan step
@@ -1222,6 +1226,8 @@ options:
                         the DOCKER structure number
   --region {all,qm}     qm: only a multilayer job's high-level (QM1) atoms (default:
                         all)
+  --atoms SPEC          only these atoms, by ORCA's 0-based numbers and inclusive ranges
+                        (e.g. 0:12,15); with --region qm, those of them in the QM region
   --json                print one JSON document instead of text
 ```
 

@@ -1175,6 +1175,60 @@ def test_measure_names_the_geometry_it_measured():
               code == 2 and "cycle 9: not in the kept history" in err, err)
 
 
+def test_geom_atoms_prints_a_subset():
+    print("\ngeom --atoms prints only the atoms named, by ORCA's numbers")
+    import tempfile
+    from pathlib import Path
+    from test_monitor import _multilayer_job
+
+    with tempfile.TemporaryDirectory() as tmp:
+        _water_job(Path(tmp))
+        argv = ["--root", tmp, "--liveness", "mtime", "--no-cache"]
+        _multilayer_job(Path(tmp) / "tree")
+        margv = ["--root", str(Path(tmp) / "tree"), "--liveness", "mtime", "--no-cache"]
+
+        code, out, err = _orcamon([*argv, "geom", "water", "--atoms", "0,2"])
+        lines = out.strip().split("\n")
+        check("--atoms keeps only the atoms named, still as XYZ",
+              code == 0 and len(lines) == 4 and lines[0] == "2"
+              and lines[1].endswith(" · atoms 0,2"),
+              f"{code} {(out + err)!r}")
+
+        check("the rows are the atoms selected, in geometry order",
+              len(lines) > 3 and lines[2].startswith("O ") and lines[3].startswith("H "),
+              f"{lines!r}")
+
+        code, doc, err = _json([*argv, "geom", "water", "--atoms", "0:1"])
+        check("--json adds their ORCA indices",
+              doc is not None and doc["indices"] == [0, 1] and doc["region"] == "all"
+              and len(doc["atoms"]) == 2,
+              f"{code} {doc} {err}")
+
+        code, doc, err = _json([*argv, "geom", "water", "--atoms", "5"])
+        check("an atom outside the geometry is refused with its size",
+              code == 2 and "atom 5 is out of range: the geometry has 3 atoms (0-2)" in err,
+              f"{code} {doc} {err}")
+
+        code, out, err = _orcamon([*argv, "geom", "water"])
+        lines = out.strip().split("\n")
+        code_j, doc, err_j = _json([*argv, "geom", "water"])
+        check("without --atoms the whole geometry and no indices key",
+              code == 0 and len(lines) == 5 and lines[0] == "3"
+              and code_j == 0 and doc is not None and "indices" not in doc,
+              f"{code}/{code_j} {len(lines)} {doc} {err} {err_j}")
+
+        code, doc, err = _json([*margv, "geom", "multi", "--region", "qm", "--atoms", "0,6:7"])
+        check("with --region qm, --atoms keeps those of them in the QM region",
+              doc is not None and doc["indices"] == [6, 7] and doc["region"] == "qm"
+              and len(doc["atoms"]) == 2,
+              f"{code} {doc} {err}")
+
+        code, out, err = _orcamon([*margv, "geom", "multi", "--region", "qm", "--atoms", "0"])
+        check("--atoms that names no QM atom is refused",
+              code == 2 and "none of the atoms 0 is in the QM region" in err,
+              f"{code} {(out + err)!r}")
+
+
 def test_the_bond_cache_holds_the_geometry_it_answers_for():
     print("\nthe geometry pane's bond cache is keyed by the atom list itself, not its id")
     from types import SimpleNamespace
@@ -12035,6 +12089,7 @@ if __name__ == "__main__":
     test_an_neb_is_listed_and_drawn()
     test_any_mode_is_drawn_and_described()
     test_measure_names_the_geometry_it_measured()
+    test_geom_atoms_prints_a_subset()
     test_the_bond_cache_holds_the_geometry_it_answers_for()
     test_wait_returns_when_the_job_is_done()
     test_wait_says_what_moved()
