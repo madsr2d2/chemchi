@@ -7519,6 +7519,35 @@ def test_connectivity_names_bonds_made_and_broken():
               code == 2 and "the first printed geometry has 6 atoms and cycle 2 has 2" in err,
               f"{code} {text!r} {err!r}")
 
+        code, text, err = _orcamon([*argv, "connectivity", "c", "--list"])
+        lines = text.splitlines()
+        current = ["current bonds (4):", "bond  0 C-1 C  1.500 Å", "bond  0 C-4 H  1.030 Å",
+                   "bond  0 C-5 H  1.030 Å", "bond  2 O-3 O  1.000 Å"]
+        at = next((k for k, line in enumerate(lines) if line == "current bonds (4):"), None)
+        check("--list names every current bond in order, and the footer stays last",
+              code == 0 and at is not None and lines[at:at + len(current)] == current
+              and lines[-1] == "bonds: under 1.2 × the sum of the two covalent radii (Cordero 2008), "
+                               "1.0 Å between hydrogens",
+              f"{code} {text!r}")
+
+        code, text, err = _orcamon([*argv, "connectivity", "c"])
+        check("without --list the current bonds stay out of the text",
+              code == 0 and "current bonds" not in text, f"{code} {text!r}")
+
+        code, doc, err = _json([*argv, "connectivity", "c"])
+        check("--json without --list has no current key",
+              doc is not None and "current" not in doc, f"{code} {doc} {err!r}")
+
+        code, doc, err = _json([*argv, "connectivity", "c", "--list"])
+        check("--json --list gives every current bond as atoms, elements and distance",
+              doc is not None
+              and doc["current"] == [{"atoms": [0, 1], "elements": ["C", "C"], "distance": 1.5},
+                                     {"atoms": [0, 4], "elements": ["C", "H"], "distance": 1.03},
+                                     {"atoms": [0, 5], "elements": ["C", "H"], "distance": 1.03},
+                                     {"atoms": [2, 3], "elements": ["O", "O"], "distance": 1.0}]
+              and len(doc["current"]) == doc["bonds"],
+              f"{code} {doc} {err!r}")
+
 
 def test_select_builds_a_group_step_by_step():
     print("\nselect: atoms, walks and saved groups applied in command-line order")

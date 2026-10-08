@@ -376,6 +376,8 @@ def build_parser() -> argparse.ArgumentParser:
     p = add("connectivity", "the bonds a run formed and broke",
             "orcamon connectivity opt/ts", commands.cmd_connectivity)
     _job(p)
+    p.add_argument("--list", action="store_true",
+                   help="also list every bond of the geometry compared, with its distance")
     p.add_argument("--cycle", type=int, metavar="C", help="optimization cycle (within --step for a scan)")
     p.add_argument("--step", type=int, metavar="S", help="scan step (its last cycle unless --cycle)")
     p.add_argument("--point", type=int, metavar="N", help=POINT_HELP)
