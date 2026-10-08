@@ -4,7 +4,7 @@ Plan: `docs/plans/PLAN_ORCAMON_AGENT_FRICTION.md`. Branch `master` from `ae3b8ef
 
 | Task | Status | Commits | Rounds | Note |
 |---|---|---|---|---|
-| AF1 with_scan and the writers | TODO | | | |
+| AF1 with_scan and the writers | DONE | e9edf1a | 1 | monitor 554 pass, orcamon 922 pass, both `0 failure(s)`; smoke checks: none for this task |
 | AF2 derive --scan-distance/angle/dihedral | TODO | | | |
 | AF3 check: seed Hessian only when optimizing; scan_hessian | TODO | | | |
 | AF4 skill and README describe scanning | TODO | | | |
@@ -30,6 +30,13 @@ Statuses: TODO | DONE | BLOCKED
 
 ## Untested assumptions
 
+- AF1: `_SCAN_BLOCK_RE` is non-greedy up to the first `end` line; an input with a `Scan` line but no closing `end` could remove more than the Scan block, and no test covers it (the plan fixes this regex).
+- AF1: `_OPT_HESS_RE` has no comment guard, so a line that starts with `Calc_Hess` is removed; commented lines start with `#` and are untouched, which check (11) covers.
+
 ## Log
 
+- 2026-10-08T14:02:46Z AF1 DONE (commit e9edf1a, 1 round); reviewer PASS. monitor 554 pass / orcamon 922 pass, both `0 failure(s)`; test diff only additions; no deviations.
+
 ## Backlog
+
+- AF1: `_INHESS_LINES_RE` and `_OPT_HESS_RE` both match `Calc_Hess` lines; combining a scan with `inhess` in the same draft would remove the Hessian lines twice, harmlessly.
