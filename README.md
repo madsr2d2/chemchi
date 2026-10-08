@@ -592,6 +592,10 @@ numbers come from.
 numbers, as a valid XYZ; with `--region qm` it keeps those of them in the QM
 region, and `--json` adds their `indices`.
 
+`orcamon measure JOB --group 0,1 --group 1,0,2` takes several measurements in
+one call: one line each, and a JSON `measurements` list. One measurement keeps
+the usual output.
+
 ## Selecting groups of atoms
 
 The geometry pane holds two selections. The **picks** are the 1-4 ordered
@@ -1235,9 +1239,9 @@ options:
 
 ```
 usage: orcamon measure [-h] [--root DIR] [--liveness {auto,process,slurm,mtime}]
-                       [--quiet-after S] [--no-cache] [--cycle C] [--step S] [--point N]
-                       [--json]
-                       JOB ATOM [ATOM ...]
+                       [--quiet-after S] [--no-cache] [--group SPEC] [--cycle C]
+                       [--step S] [--point N] [--json]
+                       JOB [ATOM ...]
 
 the distance, angle or dihedral between 2 to 4 atoms of a geometry
 
@@ -1257,6 +1261,8 @@ options:
                         called quiet (default: 1800)
   --no-cache            parse every output from scratch; neither read nor write the
                         state cache
+  --group SPEC          one measurement of 2 to 4 comma-separated atoms instead of ATOM;
+                        repeat it to measure several at once
   --cycle C             optimization cycle (within --step for a scan)
   --step S              scan step (its last cycle unless --cycle)
   --point N             a point on an IRC or NEB path, a CREST ensemble or an ORCA-

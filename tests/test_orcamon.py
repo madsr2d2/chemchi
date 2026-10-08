@@ -1174,6 +1174,37 @@ def test_measure_names_the_geometry_it_measured():
         check("a cycle the kept history does not hold is refused",
               code == 2 and "cycle 9: not in the kept history" in err, err)
 
+        code, out, err = _orcamon([*argv, "measure", "water", "--group", "0,1", "--group", "1,0,2"])
+        check("several --group measurements print one line each",
+              code == 0 and out == (
+                  "distance 0-1: 0.960 Å (O-H) · water · cycle 2\n"
+                  "angle 1-0-2: 104.5° (H-O-H) · water · cycle 2\n"),
+              f"{code} {(out + err)!r}")
+
+        code, doc, err = _json([*argv, "measure", "water", "--group", "0,1", "--group", "1,0,2"])
+        check("--json puts several measurements in a measurements list",
+              doc is not None and len(doc["measurements"]) == 2
+              and doc["measurements"][0]["kind"] == "distance"
+              and doc["measurements"][1]["value"] == 104.4703
+              and "atoms" not in doc,
+              f"{code} {doc} {err}")
+
+        code, out, err = _orcamon([*argv, "measure", "water", "0", "1", "--group", "1,0,2"])
+        check("atoms as arguments and --group together are refused",
+              code == 2 and "not both" in err, err)
+
+        code, out, err = _orcamon([*argv, "measure", "water", "--group", "0,1,2,3,4"])
+        check("a --group of more than four atoms is refused with its size",
+              code == 2 and "measure takes 2 to 4 atoms, got 5" in err, err)
+
+        code, out, err = _orcamon([*argv, "measure", "water", "--group", "0,1"])
+        code_j, doc, err_j = _json([*argv, "measure", "water", "--group", "0 1"])
+        check("one --group keeps the old text and JSON shape",
+              code == 0 and out == "distance 0-1: 0.960 Å (O-H) · water · cycle 2\n"
+              and code_j == 0 and doc is not None and doc["kind"] == "distance"
+              and doc["value"] == 0.96 and "measurements" not in doc,
+              f"{code}/{code_j} {(out + err)!r} {doc} {err_j}")
+
 
 def test_geom_atoms_prints_a_subset():
     print("\ngeom --atoms prints only the atoms named, by ORCA's numbers")

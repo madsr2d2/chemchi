@@ -797,28 +797,42 @@ def _point_doc(point) -> dict:
 @_with_job
 def cmd_measure(args, job: Job) -> int:
     """The distance, angle or dihedral between 2 to 4 atoms of a geometry,
-    by ORCA's 0-based atom numbers."""
+    by ORCA's 0-based atom numbers; with --group, several at once (D6)."""
+    if args.group:
+        if args.atoms:
+            raise UsageError("give the atoms either as arguments or with --group, not both")
+        groups = []
+        for spec in args.group:
+            try:
+                groups.append([int(t) for t in re.split(r"[,\s]+", spec.strip()) if t])
+            except ValueError:
+                raise UsageError(f"--group {spec!r}: atoms are whole numbers") from None
+    else:
+        groups = [args.atoms]
     point = _requested_point(args, job)
-    try:
-        kind, value = measure(point.atoms, args.atoms)
-    except ValueError as exc:
-        raise UsageError(str(exc)) from None
-    elements = [point.atoms[i][0] for i in args.atoms]
+    results = []
+    for idx in groups:
+        try:
+            kind, value = measure(point.atoms, idx)
+        except ValueError as exc:
+            raise UsageError(str(exc)) from None
+        results.append((idx, kind, value, [point.atoms[i][0] for i in idx]))
     if args.json:
-        _emit_json({
-            "job": job.label,
-            "point": _point_doc(point),
-            "atoms": [{"atom": i, "element": element} for i, element in zip(args.atoms, elements)],
-            "kind": kind,
-            "value": round(value, 4),
-            "unit": "angstrom" if kind == "distance" else "degree",
-        })
+        docs = [{"atoms": [{"atom": i, "element": e} for i, e in zip(idx, elements)],
+                 "kind": kind, "value": round(value, 4),
+                 "unit": "angstrom" if kind == "distance" else "degree"}
+                for idx, kind, value, elements in results]
+        if len(docs) == 1:
+            _emit_json({"job": job.label, "point": _point_doc(point), **docs[0]})
+        else:
+            _emit_json({"job": job.label, "point": _point_doc(point), "measurements": docs})
         return _job_exit(job)
     where = describe_point(point)
-    line = f"{measurement_text(kind, args.atoms, value)} ({'-'.join(elements)}) · {job.label}"
-    if where:
-        line += f" · {where}"
-    print(line)
+    for idx, kind, value, elements in results:
+        line = f"{measurement_text(kind, idx, value)} ({'-'.join(elements)}) · {job.label}"
+        if where:
+            line += f" · {where}"
+        print(line)
     return _job_exit(job)
 
 

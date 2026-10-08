@@ -159,9 +159,12 @@ def build_parser() -> argparse.ArgumentParser:
     p = add("measure", "the distance, angle or dihedral between 2 to 4 atoms of a geometry",
             "orcamon measure opt/ts 12 15", commands.cmd_measure)
     _job(p)
-    p.add_argument("atoms", nargs="+", type=int, metavar="ATOM",
+    p.add_argument("atoms", nargs="*", type=int, metavar="ATOM",
                    help="ORCA's atom numbers, 0-based as the TUI labels them: 2 give a distance, "
                         "3 an angle, 4 a dihedral")
+    p.add_argument("--group", action="append", default=[], metavar="SPEC",
+                   help="one measurement of 2 to 4 comma-separated atoms instead of ATOM; "
+                        "repeat it to measure several at once")
     p.add_argument("--cycle", type=int, metavar="C", help="optimization cycle (within --step for a scan)")
     p.add_argument("--step", type=int, metavar="S", help="scan step (its last cycle unless --cycle)")
     p.add_argument("--point", type=int, metavar="N", help=POINT_HELP)
