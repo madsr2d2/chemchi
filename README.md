@@ -121,6 +121,9 @@ displaced-geometry gradients started and its total, both `null` when no
 such Hessian is running. schema 4 added `hessian_incomplete`, true when
 ORCA printed that the numerical frequency calculation is not complete.
 
+`ls --levels --json` gives `{"schema", "root", "levels": [...]}`, each level
+with `method`, `jobs`, `newest_age_s` and `newest_job`.
+
 ## Liveness: is the job running?
 
 `--liveness auto|process|slurm|mtime` (default `auto`: `slurm` where
@@ -460,6 +463,15 @@ hand: a copy keeps the old run type and names a geometry nothing wrote, and a
 hand-written header is where a wrong charge, multiplicity or method comes
 from. A check error exits 1 and keeps the files.
 
+`--like TEMPLATE` takes the new job's input from TEMPLATE and its geometry
+from SRC (with `--step`/`--cycle`/`--point`), with `--qm-atoms` and
+`--keywords` as usual: a single-layer xtb scan's step at a QM/XTB job's
+level, without a hand-written `%qmmm` block. TEMPLATE must be the same
+system — the atom count, the element order, and the total charge and
+multiplicity — and anything else is refused before a directory exists. Its
+leading comment lines are not copied, because they describe its own job, not
+the new one. It works with `--draft` only.
+
 To start an OptTS from a finished frequency job's Hessian, add
 `--inhess HJOB`: the written input's `%geom` block gets `inhess Read` and an
 `InHessName` path relative to the written input, and its `Calc_Hess` and old
@@ -633,10 +645,11 @@ discards it.
 sets a multilayer input's existing `QMAtoms { }` list, `--add-qm SPEC` adds to
 it and `--remove-qm SPEC` removes from it — in a QM/XTB job that is how a
 group goes back into the xtb layer. An input without a `QMAtoms { }` list is
-refused: making a job multilayer is more than an atom list, so do it by hand
-first. The `*` line's charge and multiplicity are the QM region's on a
-multilayer job, so whenever the list changes `derive` warns to check them
-again. `orcamon check` then reads the region itself: `qm_parity` warns when
+refused: `--like JOB` takes a multilayer job's input for a single-layer
+job's geometry. The `*` line's charge and multiplicity are the QM
+region's on a multilayer job, so whenever the list changes `derive`
+warns to check them again. `orcamon check` then reads the region itself:
+`qm_parity` warns when
 the QM atoms' nuclear charge plus one link hydrogen per cut bond, less the `*`
 charge, does not have the parity the multiplicity needs, and `qm_boundary_cut`
 warns for every boundary cut that is not a plain C-C bond, where a link atom
@@ -1018,8 +1031,8 @@ options:
 ```
 usage: orcamon ls [-h] [--root DIR] [--liveness {auto,process,slurm,mtime}]
                   [--quiet-after S] [--no-cache] [--status S[,S]] [--attention]
-                  [--since DUR] [--sort {path,age,status}] [--exclude GLOB] [--json]
-                  [--max-lines N]
+                  [--since DUR] [--sort {path,age,status}] [--method TEXT] [--levels]
+                  [--exclude GLOB] [--json] [--max-lines N]
 
 list every job under the root with its status and flags
 
@@ -1039,6 +1052,9 @@ options:
   --since DUR           only jobs whose output changed within DUR (30m, 2h, 1d)
   --sort {path,age,status}
                         row order (default: path)
+  --method TEXT         only jobs whose method contains TEXT, case ignored (e.g. QM/XTB)
+  --levels              one line per method instead of per job: its job count and newest
+                        job
   --exclude GLOB        skip jobs and directories matching GLOB (repeatable)
   --json                print one JSON document instead of text
   --max-lines N         cap on text output lines (default: 60)
@@ -1360,7 +1376,7 @@ usage: orcamon derive [-h] [--root DIR] [--liveness {auto,process,slurm,mtime}]
                       [--method {gfn2,gfn1,gfn0,gfnff,orca}] [--solvent NAME]
                       [--threads N] [--charge C] [--mult M] [--md-length PS]
                       [--md-temp K] [--orca-cmd PATH] [--orca-input LINE]
-                      [--keywords LINE] [--inhess JOB]
+                      [--keywords LINE] [--like JOB] [--inhess JOB]
                       [--qm-atoms SPEC | --add-qm SPEC | --remove-qm SPEC] [--no-focus]
                       [--cycle C] [--step S] [--point N] [--json]
                       JOB
@@ -1406,6 +1422,8 @@ options:
                         job.orcatemplate; put PALn and CPCM(...) on it
   --keywords LINE       replace the source's ! lines with this one (e.g. "! B97-3c
                         Freq"); omit to keep the source's
+  --like JOB            take the new job's input from JOB, a job of the same system
+                        (e.g. a multilayer one), and its geometry from the source
   --inhess JOB          read JOB's <stem>.hess as the initial Hessian (inhess Read);
                         replaces the input's Calc_Hess and inhess lines
   --qm-atoms SPEC       set the input's QMAtoms to these atoms
