@@ -24,7 +24,7 @@ from pathlib import Path
 from . import selection
 from .edit import bonded_pairs
 from .geometry import ATOMIC_NUMBERS, bonds, read_xyz
-from .orca_input import _COMMENT_RE, atom_references, initial_hessian, qm_atoms
+from .orca_input import OPTIMIZER_RUN_TYPES, _COMMENT_RE, atom_references, initial_hessian, qm_atoms
 
 
 @dataclass
@@ -137,9 +137,12 @@ def check_input(job) -> InputCheck:
         # (6 × atoms). The estimate is "about": ORCA prints 3N − 2 / 6N − 6.
         numhess = re.search(r"^\s*NumHess\s+true\b",
                             _COMMENT_RE.sub("", text), re.I | re.M) is not None
-        if hess == {"kind": "Calc_Hess", "value": True} and (inp.multilayer or numhess):
-            seed_hessian_displacements = 3 * n
         runs = {r.lower() for r in inp.run_types}
+        # D7: `Calc_Hess` is read by the optimizer only; a frequency-only job
+        # computes its one Hessian whatever `%geom` says.
+        if hess == {"kind": "Calc_Hess", "value": True} and (inp.multilayer or numhess) \
+                and runs & OPTIMIZER_RUN_TYPES:
+            seed_hessian_displacements = 3 * n
         if "numfreq" in runs or ("freq" in runs and inp.multilayer):
             final_hessian_displacements = 6 * n
         for name, indices in atom_references(text):
@@ -203,6 +206,13 @@ def check_input(job) -> InputCheck:
                             f"{inp.mult} needs an "
                             f"{'odd' if inp.mult % 2 == 0 else 'even'} number"))
 
+    run_set = {r.lower() for r in inp.run_types}
+    calc_hess = hess == {"kind": "Calc_Hess", "value": True}
+    recalc = re.search(r"^\s*Recalc_Hess\b", _COMMENT_RE.sub("", text), re.I | re.M) is not None
+    if "scan" in run_set and (calc_hess or recalc):
+        warnings.append(Finding("scan_hessian",
+                                "a relaxed scan keeps Calc_Hess or Recalc_Hess: a scan is "
+                                "driven by the model Hessian, so remove them"))
     cpus = os.cpu_count()
     if inp.nprocs is not None and cpus is not None and inp.nprocs > cpus:
         warnings.append(Finding("nprocs", f"nprocs {inp.nprocs} is more than "

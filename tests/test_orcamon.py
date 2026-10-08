@@ -7241,6 +7241,60 @@ def test_check_names_a_missing_hessian_and_the_freq_cost():
               f"{code} {doc} {code_text} {(out_text + err_text)!r}")
 
 
+def test_check_counts_the_seed_hessian_of_an_optimization():
+    print("\ncheck: the seed Hessian is counted only when the job optimizes (D7)")
+    import tempfile
+    from pathlib import Path
+
+    G = "* xyz 0 1\nO 0 0 0\nO 1.4 0 0\n*\n"
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        for name, body in (
+                ("scan", "! B97-3c Opt\n%geom\n  Scan\n    B 0 1 = 1.0, 2.0, 3\n  end\n"
+                         "  Calc_Hess true\nend\n" + G),
+                ("recalc", "! B97-3c Opt\n%geom\n  Scan\n    B 0 1 = 1.0, 2.0, 3\n  end\n"
+                           "  Recalc_Hess 5\nend\n" + G),
+                ("freq", "! B97-3c NumFreq\n%geom\n  Calc_Hess true\n  NumHess true\nend\n" + G),
+                ("tight", "! B97-3c TightOpt NumFreq\n%geom\n  Calc_Hess true\n"
+                          "  NumHess true\nend\n" + G)):
+            d = root / name
+            d.mkdir()
+            (d / "job.inp").write_text(body)
+        argv = ["--root", str(root), "--liveness", "mtime", "--no-cache"]
+
+        code, out, err = _orcamon([*argv, "check", "scan"])
+        check("a scan that keeps Calc_Hess warns and still exits 0",
+              code == 0 and "warning: a relaxed scan keeps Calc_Hess or Recalc_Hess" in out,
+              f"{code} {(out + err)!r}")
+
+        code, out, err = _orcamon([*argv, "check", "recalc"])
+        check("a scan that keeps Recalc_Hess warns too",
+              code == 0 and "warning: a relaxed scan keeps Calc_Hess or Recalc_Hess" in out,
+              f"{code} {(out + err)!r}")
+
+        code, doc, err = _json([*argv, "check", "scan"])
+        check("the scan warning has its own code",
+              doc is not None and any(w["code"] == "scan_hessian" for w in doc["warnings"]),
+              f"{code} {doc} {err}")
+
+        code, doc, err = _json([*argv, "check", "freq"])
+        check("a frequency-only job counts no seed Hessian",
+              doc is not None and doc["seed_hessian_displacements"] is None
+              and doc["final_hessian_displacements"] == 12 and doc["warnings"] == [],
+              f"{code} {doc} {err}")
+
+        code, out, err = _orcamon([*argv, "check", "freq"])
+        check("and its text names no seed",
+              code == 0 and "seed about" not in out, f"{code} {(out + err)!r}")
+
+        code, doc, err = _json([*argv, "check", "tight"])
+        check("an optimization with the same %geom counts the seed and the final",
+              doc is not None and doc["seed_hessian_displacements"] == 6
+              and doc["final_hessian_displacements"] == 12,
+              f"{code} {doc} {err}")
+
+
 def test_check_reads_the_qm_boundary():
     print("\ncheck: the QM boundary's cuts and the QM region's electron parity")
     import tempfile
@@ -11998,6 +12052,7 @@ if __name__ == "__main__":
     test_the_rerun_hint_names_the_job()
     test_check_finds_what_would_fail()
     test_check_names_a_missing_hessian_and_the_freq_cost()
+    test_check_counts_the_seed_hessian_of_an_optimization()
     test_check_reads_the_qm_boundary()
     test_boundary_hydrogens_are_one_warning()
     test_connectivity_names_bonds_made_and_broken()

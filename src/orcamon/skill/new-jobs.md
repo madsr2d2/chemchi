@@ -1,5 +1,12 @@
 # New jobs: derive, new, check, run
 
+## Contents
+
+- Choosing the ORCA module
+- Deriving a job
+- Checking an input
+- Running a job
+
 ## Choosing the ORCA module
 
 ORCA 6 has its own modules for several tasks that are otherwise built by
@@ -87,6 +94,12 @@ multilayer input it also warns about the QM region: `qm_parity` when the
 region's electrons and multiplicity disagree, and `qm_boundary_cut` for a
 boundary cut that is not a plain C-C bond. Both are warnings, not errors: the
 link atoms are orcamon's reading of the geometry's bonds, not ORCA's count.
+
+The seed Hessian is counted only when the job optimizes: ORCA reads
+`Calc_Hess` in the optimizer, so a frequency-only job computes one Hessian
+whether or not its `%geom` sets it. `check` warns `scan_hessian` when a
+relaxed scan keeps `Calc_Hess` or `Recalc_Hess` (a scan uses the model
+Hessian, so remove them); a warning does not stop the job from starting.
 
 ## Running a job
 
