@@ -161,9 +161,10 @@ a job restarted some other way, where liveness cannot see it, can read
   bottom border. `S` and `C` switch the summary and the chart off and on
   (the job list grows into the space), and `m` hides the column. `<` and `>`
   change the side column's width (24 to 72 cells, reset each launch). The
-  summary is one labelled row per fact -- status, run types,
-  level of theory, solvent, system and QM region, the reaction path (IRC,
-  NEB), progress or result, imaginary modes, energy, then the flags. While
+  summary is one labelled row per fact -- status, run types, level of
+  theory, solvent, system and QM region, the resources the input asks for
+  (procs, or threads for xtb/CREST), the reaction path (IRC, NEB),
+  progress or result, imaginary modes, energy, then the flags. While
   a numerical Hessian is being built, a `hessian` row shows `x/N gradients`
   and disappears when the frequency block prints the result.
 
