@@ -28,7 +28,9 @@ person.
 or dihedral (4, degrees, IUPAC sign) between atoms by ORCA's 0-based numbers
 — the ones the TUI labels — on the latest geometry or on the one `--cycle`,
 `--step` or `--point` names. Use it rather than computing from `orcamon geom`
-output yourself.
+output yourself. Measure several at once with `--group 0,1 --group 1,0,2`
+rather than one call per pair: one line each, and a JSON `measurements`
+list.
 
 `orcamon geom` takes a cycle, or a scan step and its cycle. ORCA does not
 print coordinates for every cycle. When the one asked for was not printed,
