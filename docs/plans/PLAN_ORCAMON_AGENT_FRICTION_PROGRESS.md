@@ -6,7 +6,7 @@ Plan: `docs/plans/PLAN_ORCAMON_AGENT_FRICTION.md`. Branch `master` from `ae3b8ef
 |---|---|---|---|---|
 | AF1 with_scan and the writers | DONE | e9edf1a | 1 | monitor 554 pass, orcamon 922 pass, both `0 failure(s)`; smoke checks: none for this task |
 | AF2 derive --scan-distance/angle/dihedral | DONE | cc97bb2 | 1 | monitor 554 pass, orcamon 935 pass, both `0 failure(s)`; README check `all match`; smoke checks: none for this task |
-| AF3 check: seed Hessian only when optimizing; scan_hessian | TODO | | | |
+| AF3 check: seed Hessian only when optimizing; scan_hessian | DONE | 4bcaf84 | 1 | monitor 554 pass (reviewer did not re-count), orcamon 941 pass, both `0 failure(s)`; skill-authoring test passes; smoke checks: none for this task |
 | AF4 skill and README describe scanning | TODO | | | |
 | AF5 orcamon notes | TODO | | | |
 | AF6 connectivity --list | TODO | | | |
@@ -35,11 +35,14 @@ Statuses: TODO | DONE | BLOCKED
 - AF2: a non-finite END such as `nan` or `inf` passes `float()` and would be written into the `Scan` line; no test or check covers it.
 - AF2: the `--replace` path with `--scan-*` is only exercised by the implementer's manual run, not repeated by the reviewer; no test covers it.
 - AF2: ORCA's actual handling of the written `Scan` block was not run; it relies on AF1's `with_scan`, out of scope here.
+- AF3: the reviewer did not re-count the monitor suite's 554 pass lines; the unchanged count rests on the implementer's number and the diff touching no monitor code.
+- AF3: the `scan_hessian` warning depends on `parse_input` listing `scan` in `run_types` for a `%geom ... Scan` block; the new test exercises this only with `Opt`, not with `OptTS`/`ScanTS`.
 
 ## Log
 
 - 2026-10-08T14:02:46Z AF1 DONE (commit e9edf1a, 1 round); reviewer PASS. monitor 554 pass / orcamon 922 pass, both `0 failure(s)`; test diff only additions; no deviations.
 - 2026-10-08T15:29:14Z AF2 DONE (commit cc97bb2, 1 round); reviewer PASS. monitor 554 pass / orcamon 935 pass, both `0 failure(s)`; README check `all match`; test diff only additions; no deviations.
+- 2026-10-08T15:36:25Z AF3 DONE (commit 4bcaf84, 1 round); reviewer PASS. monitor 554 pass (not re-counted by reviewer) / orcamon 941 pass, both `0 failure(s)`; test diff only additions; no deviations.
 
 ## Backlog
 
@@ -47,3 +50,4 @@ Statuses: TODO | DONE | BLOCKED
 - AF2: reject non-finite END values in `_scan_spec`.
 - AF2: add a test for `--replace` combined with `--scan-distance`.
 - AF2: add tests for `--inhess` combined with `--scan-*` and for duplicate atoms; both refusals are implemented but neither is tested.
+- AF3: `inputcheck.py:27` is now over 100 characters long; it is the exact line the plan gave, so it was left as written.
