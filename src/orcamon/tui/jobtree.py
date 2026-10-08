@@ -6,7 +6,9 @@ The trie and the row layout live here, free of Textual and numpy, so
 `build_rows` turns `(label, tree_path)` entries and the set of open folders
 into them, `folders` lists what can be folded, and `ancestors` says which
 folds a job needs to be shown. A job is the file it is read from, under its
-directory's folder.
+directory's folder. A search flattens the tree: `matches` is the label-or-file
+predicate and `build_flat_rows` the matching rows, with `build_view` choosing
+between the flat list and the tree.
 """
 from __future__ import annotations
 
@@ -140,6 +142,45 @@ def build_rows(entries: list[tuple[str, str]], open_folders: set[str],
     for child in _tree(entries).children.values():
         emit(child, 0)
     return rows
+
+
+def _subsequence(needle: str, haystack: str) -> bool:
+    """True when every character of `needle` appears in `haystack` in order."""
+    position = 0
+    for char in haystack:
+        if position < len(needle) and needle[position] == char:
+            position += 1
+    return position == len(needle)
+
+
+def matches(label: str, shown_file: str, query: str) -> bool:
+    """A job's search match: a case-insensitive subsequence of its label or
+    its shown file."""
+    query = query.lower()
+    return (_subsequence(query, label.lower())
+            or _subsequence(query, shown_file.lower()))
+
+
+def build_flat_rows(entries: list[tuple[str, str]], query: str,
+                    shown_files: dict[str, str], width: int = 40) -> list[Row]:
+    """The flat list while a search is active: one row per job whose label or
+    shown file matches `query`, in the entries' order, each row showing the
+    job's full label."""
+    rows: list[Row] = []
+    for label, _tree_path in entries:
+        if matches(label, shown_files.get(label, ""), query):
+            rows.append(Row(label, _cut(label, width), 0, label, None, False))
+    return rows
+
+
+def build_view(entries: list[tuple[str, str]], open_folders: set[str],
+               query: str, shown_files: dict[str, str],
+               width: int = 40) -> list[Row]:
+    """The rows the jobs pane shows: the flat list when a search is active,
+    else the tree, unchanged."""
+    if query:
+        return build_flat_rows(entries, query, shown_files, width)
+    return build_rows(entries, open_folders, width)
 
 
 def _path_of(label: str, entries: list[tuple[str, str]]) -> str | None:
