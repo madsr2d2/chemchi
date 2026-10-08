@@ -2028,6 +2028,70 @@ def test_the_tui_scrubs_a_path():
         asyncio.run(drive(root))
 
 
+def test_the_chart_arrows_follow_the_plotted_x():
+    print("\nthe chart's arrows move the ring to the dot left or right on screen, not by step")
+    import asyncio
+    import tempfile
+    import time as _time
+    from pathlib import Path
+
+    from orcamon.tui.app import MonitorApp
+
+    async def drive(root):
+        app = MonitorApp(root, liveness="mtime", graphics="text", notify_mode="off")
+        async with app.run_test(size=(180, 50)) as pilot:
+            chart = app.query_one("#chart")
+            deadline = _time.monotonic() + 5
+            while not (app.jobs and all(j.parsed for j in app.jobs)
+                       and chart._points) and _time.monotonic() < deadline:
+                await pilot.pause(0.05)
+
+            def step():
+                point = chart.selected_point()
+                return None if point is None else point.scan_step
+
+            check("the chart is the scan profile, one dot per step",
+                  chart._mode == "scan" and len(chart._points) == 3,
+                  f"{chart._mode} {len(chart._points)}")
+            check("following starts on the newest step (step 3)",
+                  chart.following and chart.selected_index == 2,
+                  f"{chart.following} {chart.selected_index}")
+
+            chart.focus()
+            await pilot.press("right")
+            await pilot.pause(0.2)
+            check("right moves to the dot to its right, step 2 (the coordinate falls)",
+                  step() == 2, f"{step()}")
+            await pilot.press("right")
+            await pilot.pause(0.2)
+            check("right again moves to step 1, the rightmost dot",
+                  step() == 1, f"{step()}")
+            await pilot.press("right")
+            await pilot.pause(0.2)
+            check("right at the rightmost dot stays on step 1",
+                  step() == 1, f"{step()}")
+            await pilot.press("left")
+            await pilot.pause(0.2)
+            check("left moves back to step 2", step() == 2, f"{step()}")
+
+            await pilot.press("end")
+            await pilot.pause(0.2)
+            await pilot.press("left")
+            await pilot.pause(0.2)
+            check("end follows the newest step again and left there does not move",
+                  chart.following and chart.selected_index == 2,
+                  f"{chart.following} {chart.selected_index}")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        d = root / "scan"
+        d.mkdir(parents=True)
+        (d / "job.inp").write_text("! B97-3c Scan\n%maxcore 1000\n* xyz 0 1\n"
+                                   "O 0 0 0\nH 0.9 0 0\n*\n")
+        (d / "job.out").write_text(_scan([(2.0, -80.0), (1.5, -80.1), (1.0, -80.2)]))
+        asyncio.run(drive(root))
+
+
 def test_the_tui_cycles_real_modes():
     print("\nthe TUI's I cycles the real modes, lowest frequency first; i keeps the imaginary ones")
     import asyncio
@@ -9582,7 +9646,7 @@ def test_the_tui_scrubs_docker_poses():
             chart.focus()
             await pilot.press("right")
             await pilot.pause(0.2)
-            check("right walks the pane to the next pose in file order",
+            check("right walks the pane to the next pose to the right",
                   title().endswith("· structure 3"), title())
 
     with tempfile.TemporaryDirectory() as tmp:
@@ -11744,6 +11808,7 @@ if __name__ == "__main__":
     test_text_fog_holds_still_under_rotation()
     test_the_tui_runs_headless()
     test_the_tui_scrubs_a_path()
+    test_the_chart_arrows_follow_the_plotted_x()
     test_the_tui_cycles_real_modes()
     test_the_tui_selects_atoms_by_number()
     test_the_job_tree_folds()
