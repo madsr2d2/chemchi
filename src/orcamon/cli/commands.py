@@ -52,7 +52,7 @@ ENERGIES_DEFAULT_LAST = 50
 # signal a job there. The mirror holds only inputs, outputs and `.xyz` files,
 # so a command that writes a job or reads its other files cannot answer from it.
 REMOTE_REFUSED = frozenset({"edit", "check", "run", "stop", "derive", "clean", "files",
-                            "new", "build"})
+                            "new", "build", "displace"})
 
 
 class UsageError(Exception):
@@ -2790,8 +2790,60 @@ def cmd_freqs(args, job: Job) -> int:
     return _job_exit(job)
 
 
-# --- input ------------------------------------------------------------------
+# --- displace ---------------------------------------------------------------
 
+
+@_with_job
+def cmd_displace(args, job: Job) -> int:
+    """Write the geometry moved along one normal mode of the job's final
+    Hessian to stdout as XYZ. The printed vector is un-weighted (`D/sqrt(m)`),
+    scaled so the largest-moving atom travels `--amplitude`, and signed by
+    `--direction`; a mode that fits no structure is refused."""
+    if args.amplitude <= 0.0:
+        raise UsageError(f"--amplitude must be positive, got {args.amplitude:g}")
+    from ..core import vibrations
+
+    state = job.state
+    if state.frequencies is None:
+        raise UsageError("this job has no frequency block (no Freq or NumFreq step)")
+    mode = vibrations.find_mode(state, args.mode)
+    if mode is None:
+        raise UsageError(f"no mode {args.mode} in this job; {vibrations.available_text(state)}")
+    point = _requested_point(args, job)
+    # The pane's geometry may not be the Hessian's -- a multilayer `.out`
+    # prints only its QM block -- so the mode is displaced on the structure
+    # that holds it, or refused rather than applied to the wrong atoms.
+    candidates = [point.atoms] + vibrations.alternate_geometries(job)
+    chosen = vibrations.mode_geometry(candidates, state.qm_atom_indices, mode)
+    if chosen is None:
+        raise UsageError(f"no geometry in this job holds mode {args.mode} "
+                         f"({len(mode.vector) // 3} atoms)")
+    atoms, qm_atom_indices = chosen
+    sign = 1.0 if args.direction == "+" else -1.0
+    offs = vibrations.displacement(atoms, qm_atom_indices, mode, args.amplitude, sign)
+    if offs is None:
+        raise UsageError(f"no geometry in this job holds mode {args.mode} "
+                         f"({len(mode.vector) // 3} atoms)")
+    moved = vibrations.displaced(atoms, offs, 1.0)
+    comment = (f"{job.label} · {describe_point(point) or 'latest'} · "
+               f"mode {mode.index} ({mode.cm1:.2f} cm-1) · "
+               f"direction {args.direction} · amplitude {args.amplitude:g} Å")
+    if args.json:
+        _emit_json({
+            "job": job.label,
+            "point": _point_doc(point),
+            "mode": {"index": mode.index, "cm1": mode.cm1},
+            "direction": args.direction,
+            "amplitude": args.amplitude,
+            "atoms": [[el, x, y, z] for el, x, y, z in moved],
+            "written": None,
+        })
+    else:
+        sys.stdout.write(draft.xyz_text(moved, comment))
+    return _job_exit(job)
+
+
+# --- input ------------------------------------------------------------------
 
 def _crest_input(args, job: Job, doc: dict, source: str, name: str | None = None) -> int:
     """`input` for a CREST TOML job (D11).
