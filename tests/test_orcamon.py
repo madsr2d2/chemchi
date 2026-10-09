@@ -11232,6 +11232,27 @@ def test_the_docs_describe_building():
           "missing: " + ", ".join(term for term in terms if term not in text))
 
 
+def test_the_docs_name_displace():
+    print("\nthe README and the shipped skill describe displacing along a mode")
+    from pathlib import Path
+
+    from orcamon.cli import build_parser, skill
+
+    readme = (Path(__file__).resolve().parents[1] / "README.md").read_text(encoding="utf-8")
+    terms = ["orcamon displace", "displacement", "amplitude", "direction",
+             "### `orcamon displace`",
+             "displace            displace a geometry along one of a job's normal modes"]
+    check("the README names the displacement, amplitude and direction, pastes the "
+          "--help and lists it in the global command list",
+          all(term in readme for term in terms),
+          "missing: " + ", ".join(term for term in terms if term not in readme))
+    text = skill.full_text(build_parser())
+    terms = ["orcamon displace", "--direction", "--amplitude"]
+    check("the shipped skill names displace, the direction and the amplitude",
+          all(term in text for term in terms),
+          "missing: " + ", ".join(term for term in terms if term not in text))
+
+
 def test_the_build_extra_is_its_own_package():
     print("\nthe build extra is its own package")
     import orcamon.build
@@ -13279,6 +13300,7 @@ if __name__ == "__main__":
     test_an_xtb_optimisation_has_geometries()
     test_connectivity_names_a_ring_that_left_its_chair()
     test_the_docs_describe_building()
+    test_the_docs_name_displace()
     test_an_xtb_optimisation_keeps_its_frames_as_it_grows()
     test_build_replaces_only_across_a_single_bond()
     test_new_and_build_refuse_a_remote_root()

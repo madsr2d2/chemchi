@@ -601,6 +601,18 @@ make the change, say so and ask. Never compute coordinates or write geometry
 code yourself: a hand-made rotation is where sign errors and wrong atom
 numbers come from.
 
+`orcamon displace JOB --mode N` writes the geometry pushed along a normal mode
+as XYZ, to stdout or to `-o FILE` (an existing file is refused). It takes the
+mode's printed displacement, undoes the mass weighting, and scales it so the
+largest-moving atom travels `--amplitude` angstroms (default 0.5) in the
+direction `--direction +` or `-` names. The mode is imaginary or real, by
+ORCA's own mode number. A transition state's imaginary mode is its reaction
+coordinate: `--draft DIR` writes a new checked job from the displaced geometry
+(`DIR/<stem>.inp` and `DIR/<stem>.xyz`, ready for `orcamon run`), with
+`--keywords` to set its `!` line (the written line must run an optimizer). The
+draft is shown in the TUI unless `--no-focus`. Or displace to a file and
+`orcamon derive` a job from the result yourself.
+
 `orcamon geom JOB --atoms 0:12,15` prints only those atoms, by ORCA's 0-based
 numbers, as a valid XYZ; with `--region qm` it keeps those of them in the QM
 region, and `--json` adds their `indices`.
@@ -986,6 +998,8 @@ positional arguments:
                         checked and not run
     build               replace picked atoms (and what lies beyond them) with a
                         fragment: a substituent or a bridge
+    displace            displace a geometry along one of a job's normal modes and write
+                        it as XYZ
     check               what in a job's input would fail or mislead before it runs
     connectivity        the bonds a run formed and broke
     run                 start ORCA on a job on this machine, after checking it
@@ -1568,6 +1582,53 @@ options:
                         DOCKER pose set: the signed IRC point (0 is the TS, negative is
                         backward), the NEB image, the conformer (1 is the lowest), or
                         the DOCKER structure number
+  --json                print one JSON document instead of text
+```
+
+### `orcamon displace`
+
+```
+usage: orcamon displace [-h] [--root DIR] [--liveness {auto,process,slurm,mtime}]
+                        [--quiet-after S] [--no-cache] --mode N [--direction {+,-}]
+                        [--amplitude ANGSTROM] [--cycle C] [--step S] [--point N]
+                        [--keywords LINE] [-o FILE | --draft DIR] [--no-focus] [--json]
+                        JOB
+
+displace a geometry along one of a job's normal modes and write it as XYZ
+
+example: orcamon displace opt/ts --mode 6 --direction - --amplitude 0.5 > react.xyz
+
+positional arguments:
+  JOB                   a job directory, a .inp/.out file, or (part of) a job's label
+
+options:
+  -h, --help            show this help message and exit
+  --root DIR            where jobs are looked for (default: $ORCAMON_ROOT or .)
+  --liveness {auto,process,slurm,mtime}
+                        how a job is known to be running (default: auto)
+  --quiet-after S       seconds without output before a job of unknown liveness is
+                        called quiet (default: 1800)
+  --no-cache            parse every output from scratch; neither read nor write the
+                        state cache
+  --mode N              the normal mode to displace along, imaginary or real: ORCA's
+                        mode number (the one `orcamon freqs` prints)
+  --direction {+,-}     which way along the mode to move (default: +)
+  --amplitude ANGSTROM  how far the largest-moving atom travels (default: 0.5)
+  --cycle C             optimization cycle (within --step for a scan)
+  --step S              scan step (its last cycle unless --cycle)
+  --point N             a point on an IRC or NEB path, a CREST ensemble or an ORCA-
+                        DOCKER pose set: the signed IRC point (0 is the TS, negative is
+                        backward), the NEB image, the conformer (1 is the lowest), or
+                        the DOCKER structure number
+  --keywords LINE       replace the draft's ! lines with this one (e.g. "! B97-3c Opt");
+                        omit to keep the source's. The written line must run an
+                        optimizer
+  -o FILE, --output FILE
+                        write the displaced XYZ to FILE instead of stdout; an existing
+                        file is refused
+  --draft DIR           write a new job instead: DIR/<stem>.inp and DIR/<stem>.xyz from
+                        the displaced geometry; check it and show it in the TUI
+  --no-focus            with --draft: do not show the draft in the person's TUI
   --json                print one JSON document instead of text
 ```
 
