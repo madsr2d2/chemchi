@@ -2686,26 +2686,29 @@ def test_the_tui_sorts_the_job_list():
                   and "job▲" not in header() and "job▼" not in header(),
                   f"{keys()} {header()!r}")
 
-            check("the selected job survives the sort, and the panes follow it",
-                  app.selected_label == "opt"
-                  and str(table.get_cell("opt", "job")) == "opt"
-                  and app.query_one("#geometry").border_subtitle == "opt",
-                  f"{app.selected_label!r} "
+            check("starting the sort selects the first row, and the panes follow it",
+                  app.selected_label == "run_b"
+                  and table.cursor_coordinate.row == 0
+                  and str(table.get_cell("run_b", "job")) == "run_b"
+                  and app.query_one("#geometry").border_subtitle == "run_b",
+                  f"{app.selected_label!r} {table.cursor_coordinate.row} "
                   f"{app.query_one('#geometry').border_subtitle!r}")
 
             await click_header(1)
-            check("a second click reverses the order and the marker",
+            check("a second click reverses the order, the marker, and selects "
+                  "the new first row",
                   keys() == list(reversed(status_order))
                   and "status▼" in header()
-                  and app.selected_label == "opt",
+                  and table.cursor_coordinate.row == 0
+                  and app.selected_label == "todo",
                   f"{keys()} {header()!r} "
-                  f"{app.selected_label!r}")
+                  f"{table.cursor_coordinate.row} {app.selected_label!r}")
 
             await click_header(1)
-            check("a third click returns to the tree and clears the marker",
+            check("a third click returns to the tree and keeps the current selection",
                   keys() == tree
                   and "▲" not in header() and "▼" not in header()
-                  and app.selected_label == "opt",
+                  and app.selected_label == "todo",
                   f"{keys()} {header()!r} "
                   f"{app.selected_label!r}")
 
@@ -2958,6 +2961,138 @@ def test_the_sort_keys_cycle_the_job_list():
             todo = root / "todo"
             todo.mkdir(parents=True)
             (todo / "job.inp").write_text(_OPT_FREQ)  # no output: not run
+            asyncio.run(drive(root))
+        finally:
+            if saved is None:
+                os.environ.pop("XDG_STATE_HOME", None)
+            else:
+                os.environ["XDG_STATE_HOME"] = saved
+
+
+def test_the_tui_sort_starts_at_the_top():
+    print("\nstarting a sort moves the cursor to row 0, scrolls the view to the "
+          "top and follows that row's job; search and leaving the sort keep "
+          "the job selected (sort)")
+    import asyncio
+    import tempfile
+    import time as _time
+    from pathlib import Path
+
+    from orcamon.tui.app import MonitorApp
+
+    def _partial(root, name, text):
+        d = root / name
+        d.mkdir(parents=True)
+        (d / "job.inp").write_text(_OPT_FREQ)
+        out = d / "job.out"
+        out.write_text(text)
+        return out
+
+    async def drive(root):
+        from orcamon.core import steer
+
+        app = MonitorApp(root, liveness="mtime", graphics="text", notify_mode="off")
+        async with app.run_test(size=(120, 40)) as pilot:
+            table = app.query_one("#job_table")
+            field = app.query_one("#search")
+            geometry = app.query_one("#geometry")
+
+            async def until(cond, seconds=5.0):
+                deadline = _time.monotonic() + seconds
+                while not cond() and _time.monotonic() < deadline:
+                    await pilot.pause(0.05)
+                return cond()
+
+            await until(lambda: app.jobs and all(j.parsed for j in app.jobs)
+                        and app._rows)
+            await pilot.pause(0.3)
+            table.focus()
+            await pilot.pause(0.1)
+
+            keys = lambda: [row.key.value for row in table.ordered_rows]
+            published = lambda: (steer.read_json(steer.view_path()) or {}).get("job") or {}
+
+            # Scroll the open tree away from its top, so the sort's jump back
+            # to the top is observable.
+            for _ in range(30):
+                await pilot.press("down")
+            await pilot.pause(0.2)
+            check("the tree is scrolled away from the top before the sort",
+                  table.cursor_coordinate.row > 0 and table.scroll_offset.y > 0,
+                  f"row={table.cursor_coordinate.row} scroll={table.scroll_offset.y}")
+
+            await pilot.press("s")
+            await pilot.pause(0.3)
+            check("starting a status sort puts the cursor on row 0, scrolls the "
+                  "view to the top, and selects the running job the sort ranks first",
+                  app.sort_column == "status" and not app.sort_reverse
+                  and keys()[0] == "zz_run"
+                  and table.cursor_coordinate.row == 0
+                  and table.scroll_offset.y == 0
+                  and app.selected_label == "zz_run",
+                  f"{app.sort_column!r} {app.sort_reverse} {keys()[:3]} "
+                  f"row={table.cursor_coordinate.row} scroll={table.scroll_offset.y} "
+                  f"{app.selected_label!r}")
+
+            check("the summary and geometry follow the job at the top",
+                  app.selected_job() is not None
+                  and app.selected_job().label == "zz_run"
+                  and geometry.border_subtitle == "zz_run"
+                  and published().get("label") == "zz_run",
+                  f"{app.selected_job()} {geometry.border_subtitle!r} {published()}")
+
+            # A person moving down the sorted list, then searching: the job
+            # they picked stays selected through the search and its clearing.
+            for _ in range(6):
+                await pilot.press("down")
+            await pilot.pause(0.2)
+            check("moving down the sorted list selects a later job",
+                  table.cursor_coordinate.row == 6 and app.selected_label == "j05",
+                  f"{table.cursor_coordinate.row} {app.selected_label!r}")
+
+            await pilot.press("slash")
+            await pilot.press("j", "0")
+            await pilot.pause(0.3)
+            check("a search over the sorted list keeps the job, not the matched top row",
+                  keys() == ([f"j{i:02d}" for i in range(10)]
+                             + ["j10", "j20", "j30"])
+                  and app.search_query == "j0"
+                  and table.cursor_coordinate.row == 5
+                  and app.selected_label == "j05",
+                  f"{keys()} {app.search_query!r} "
+                  f"{table.cursor_coordinate.row} {app.selected_label!r}")
+
+            await pilot.press("escape")
+            await pilot.pause(0.3)
+            check("clearing the search keeps the sort and the selected job",
+                  field.value == "" and app.search_query == ""
+                  and app.sort_column == "status" and app.sort_reverse is False
+                  and table.cursor_coordinate.row == 6
+                  and app.selected_label == "j05",
+                  f"{field.value!r} {app.sort_column!r} {table.cursor_coordinate.row} "
+                  f"{app.selected_label!r}")
+
+            await pilot.press("escape")
+            await pilot.pause(0.3)
+            check("leaving the sort returns to the tree and keeps the selected job",
+                  app.sort_column is None
+                  and any(k.startswith("dir:") for k in keys())
+                  and app.selected_label == "j05"
+                  and table.coordinate_to_cell_key(
+                      table.cursor_coordinate).row_key.value == "j05"
+                  and geometry.border_subtitle == "j05",
+                  f"{app.sort_column!r} {keys()[:3]} {app.selected_label!r} "
+                  f"{geometry.border_subtitle!r}")
+
+    saved = os.environ.get("XDG_STATE_HOME")
+    with tempfile.TemporaryDirectory() as tmp:
+        os.environ["XDG_STATE_HOME"] = tmp
+        try:
+            root = Path(tmp) / "tree"
+            root.mkdir()
+            for i in range(39):
+                _water_job(root, f"j{i:02d}")  # finished, tie-broken by label
+            _partial(root, "zz_run", _opt(2, [-80.0, -80.1]))  # fresh: running
             asyncio.run(drive(root))
         finally:
             if saved is None:
@@ -12685,6 +12820,7 @@ if __name__ == "__main__":
     test_the_tui_searches_the_job_list()
     test_the_tui_sorts_the_job_list()
     test_the_sort_keys_cycle_the_job_list()
+    test_the_tui_sort_starts_at_the_top()
     test_the_job_list_is_name_and_status()
     test_the_job_list_names_files()
     test_the_geometry_gets_the_screen()
