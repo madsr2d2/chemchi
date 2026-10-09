@@ -3184,10 +3184,10 @@ def test_the_side_column_resizes():
             table.focus()
             folder = lambda: [r for r in app._rows if r.folder == "long_label_directory"][0]
 
-            check("the side column starts at 36 with a 22-cell job column, so the "
+            check("the side column starts at 36 with a 21-cell job column, so the "
                   "long folder name is cut",
                   side.region.width == 36
-                  and table.columns[ColumnKey("job")].width == 22
+                  and table.columns[ColumnKey("job")].width == 21
                   and folder().text.endswith("…"),
                   f"{side.region.width} {table.columns[ColumnKey('job')].width} "
                   f"{folder().text!r}")
@@ -3197,7 +3197,7 @@ def test_the_side_column_resizes():
             check("> widens the side column and the job column together, "
                   "and the name is whole",
                   side.region.width == 40
-                  and table.columns[ColumnKey("job")].width == 26
+                  and table.columns[ColumnKey("job")].width == 25
                   and folder().text == "▾ long_label_directory/",
                   f"{side.region.width} {table.columns[ColumnKey('job')].width} "
                   f"{folder().text!r}")
@@ -3218,12 +3218,12 @@ def test_the_side_column_resizes():
             await pilot.pause(0.1)
             check("thirty > stop at 72, the geometry keeping its 40",
                   side.region.width == 72
-                  and table.columns[ColumnKey("job")].width == 58,
+                  and table.columns[ColumnKey("job")].width == 57,
                   f"{side.region.width} {table.columns[ColumnKey('job')].width}")
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
-        # One directory whose folder name is too long for the 22-cell column.
+        # One directory whose folder name is too long for the 21-cell column.
         # (`dir/task` would merge into `dir/task` and stay too long after `>`.)
         _water_job(root, "long_label_directory")
         asyncio.run(drive(root))
@@ -3266,6 +3266,85 @@ def test_the_jobs_panel_scrollbars():
                   f"overflow={styles.overflow_x}/{styles.overflow_y} "
                   f"bars={table.show_horizontal_scrollbar}/{table.show_vertical_scrollbar} "
                   f"backgrounds={backgrounds} surface={surface} geometry={geometry}")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        for i in range(40):
+            _water_job(root, f"j{i:02d}")
+        asyncio.run(drive(root))
+
+
+def test_the_job_table_fits_its_pane():
+    print("\nthe job table fits its pane and the status ▲/▼ stays whole as it scrolls (D5, sort)")
+    import asyncio
+    import tempfile
+    import time as _time
+    from pathlib import Path
+
+    from textual.widgets.data_table import ColumnKey
+
+    from orcamon.tui.app import SIDE_WIDTH_DEFAULT, SIDE_WIDTH_MAX, MonitorApp
+
+    async def drive(root):
+        app = MonitorApp(root, liveness="mtime", graphics="text", notify_mode="off")
+        async with app.run_test(size=(120, 40)) as pilot:
+            table = app.query_one("#job_table")
+            deadline = _time.monotonic() + 5
+            while not (app.jobs and all(job.parsed for job in app.jobs)) \
+                    and _time.monotonic() < deadline:
+                await pilot.pause(0.05)
+            await pilot.pause(0.3)
+            table.focus()
+
+            def status_right() -> int:
+                return (table.content_region.x
+                        + table.columns[ColumnKey("job")].get_render_width(table)
+                        + table.columns[ColumnKey("status")].get_render_width(table))
+
+            def fits(side: int) -> tuple[bool, str]:
+                region = table.scrollable_content_region
+                return (app.side_width == side
+                        and table.show_vertical_scrollbar
+                        and table.virtual_size.width <= region.width
+                        and status_right() <= region.right,
+                        f"side={app.side_width} virtual={table.virtual_size.width} "
+                        f"scrollable={region} status_right={status_right()}")
+
+            ok, detail = fits(SIDE_WIDTH_DEFAULT)
+            check("at the default side width, with the scrollbar up, the table "
+                  "and the status column's right edge fit the scrollable region",
+                  ok, detail)
+
+            def marker_whole() -> bool:
+                marker = app._sort_marker("status")
+                header = table.render_line(0).crop(
+                    0, table.scrollable_content_region.width).text
+                return marker in ("▲", "▼") and f"status{marker}" in header
+
+            app.cycle_sort("status")
+            await pilot.pause(0.2)
+            for _ in range(20):
+                await pilot.press("down")
+            await pilot.pause(0.3)
+            check("the ▲ marker of the status sort renders whole as the list "
+                  "scrolls down",
+                  table.scroll_offset.y > 0 and marker_whole(),
+                  f"scroll={table.scroll_offset.y} {table.render_line(0).text!r}")
+
+            app.cycle_sort("status")
+            await pilot.pause(0.2)
+            check("the reversed ▼ marker renders whole too",
+                  marker_whole(), f"{table.render_line(0).text!r}")
+
+            for _ in range(30):
+                await pilot.press("greater_than_sign")
+            await pilot.pause(0.3)
+            ok, detail = fits(SIDE_WIDTH_MAX)
+            check("at the widest side width, the table and the status column "
+                  "fit the scrollable region too",
+                  ok, detail)
+            check("and the ▼ marker is whole there as well",
+                  marker_whole(), f"{table.render_line(0).text!r}")
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
@@ -12611,6 +12690,7 @@ if __name__ == "__main__":
     test_the_geometry_gets_the_screen()
     test_the_side_column_resizes()
     test_the_jobs_panel_scrollbars()
+    test_the_job_table_fits_its_pane()
     test_the_header_names_orcamon_and_the_root()
     test_the_header_bar_is_gone()
     test_the_geometry_pane_names_its_job()
