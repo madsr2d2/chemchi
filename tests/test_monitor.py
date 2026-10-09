@@ -2700,6 +2700,24 @@ def test_the_jobs_list_owns_the_list():
           and looking.open_folders == {"a", "a/bad", "a/ok", "b/c/deep", "top"},
           f"{looking.open_folders}")
 
+    listing.entries()
+    check("a record carries each job's shown file, tree path and status fact",
+          listing.status_fact("a/bad") == ("failed", False)
+          and listing.shown_files().get("a/bad") == "job.inp"
+          and listing.tree_paths().get("a/bad") == "a/bad/job.inp",
+          f"{listing.status_fact('a/bad')} {listing.tree_paths()}")
+    check("removing a job deletes its one record, and add() takes a new one",
+          listing.remove("a/bad") is True
+          and "a/bad" not in listing.records
+          and [one.label for one in listing.jobs] == ["a/ok", "b/c/deep", "top"]
+          and listing.remove("a/bad") is False
+          and listing.status_fact("a/bad") is None,
+          f"{list(listing.records)}")
+    listing.add(job("z/new"))
+    check("an added job is recorded on the next build",
+          "z/new" in [label for label, _ in listing.entries()]
+          and "z/new" in listing.records, f"{list(listing.records)}")
+
 
 def test_a_status_reads_in_five_letters():
     print("\nthe job list's status is short enough for its column (D5)")

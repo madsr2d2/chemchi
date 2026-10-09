@@ -9,9 +9,23 @@ takes the job-column width rather than storing pane geometry.
 """
 from __future__ import annotations
 
+from dataclasses import dataclass
+
 from . import jobtree
 from ..core.job import Job
 from ..core.status import Status
+
+
+@dataclass
+class JobRecord:
+    """One Job's place in the list (D8, D9): the identity its rows are drawn
+    from and the short status facts the list shows. One record per Job, so
+    removing a Job is deleting its one record."""
+    label: str
+    shown_file: str
+    tree_path: str | None = None
+    status: str = ""
+    flagged: bool = False
 
 
 def job_needs_a_look(job: Job) -> bool:
@@ -47,13 +61,27 @@ class JobsList:
         self.selected: str | None = None
         self._rows: list[jobtree.Row] = []
         self._shown_keys: set[str] = set()
-        # Each job's tree path and the file its row names (D8, D9), recorded
-        # by `entries` each time the tree is built.
-        self._tree_paths: dict[str, str] = {}
-        self._tree_files: dict[str, str] = {}
+        # Each Job's place in the list is one record (D8, D9): its tree path,
+        # shown file and short status facts. `entries` rebuilds them, so
+        # removing a Job deletes one record rather than popping several maps.
+        self.records: dict[str, JobRecord] = {}
 
     def set_jobs(self, jobs: list[Job]) -> None:
         self.jobs = list(jobs)
+
+    def add(self, job: Job) -> None:
+        """Take in a newly discovered Job; `entries` records it next build."""
+        self.jobs.append(job)
+
+    def remove(self, label: str) -> bool:
+        """Drop one Job and its one record (ADR-0002). Deleting the record
+        takes its tree path, shown file and status with it, so no parallel
+        per-Job maps are popped in step. Returns whether the Job was there."""
+        self.records.pop(label, None)
+        kept = [job for job in self.jobs if job.label != label]
+        changed = len(kept) != len(self.jobs)
+        self.jobs = kept
+        return changed
 
     def set_query(self, query: str) -> None:
         self.query = query
@@ -120,10 +148,11 @@ class JobsList:
         is read from under its directory's folder. Two jobs that share a
         directory are labelled `<dir>/<stem>` and their files hang under the
         one folder; two entries that would share a tree path get the stem in
-        brackets. Also records each job's path and shown file, for
-        `jobs_under` and the Scans."""
+        brackets. Also rebuilds one record per Job, holding its path, shown
+        file and short status facts."""
         entries: list[tuple[str, str]] = []
         seen: set[str] = set()
+        records: dict[str, JobRecord] = {}
         for job in self.jobs:
             shared = any(other is not job and other.state.path == job.state.path
                          for other in self.jobs)
@@ -139,9 +168,26 @@ class JobsList:
                 tree_path = f"{tree_path} [{job.state.stem}]"
             seen.add(tree_path)
             entries.append((job.label, tree_path))
-        self._tree_paths = {label: path for label, path in entries}
-        self._tree_files = {job.label: job.shown_file for job in self.jobs}
+            records[job.label] = JobRecord(
+                label=job.label, shown_file=job.shown_file, tree_path=tree_path,
+                status=job.status.value, flagged=bool(job.flags))
+        self.records = records
         return entries
+
+    def shown_files(self) -> dict[str, str]:
+        """Each Job's Shown file, keyed by Label (D9)."""
+        return {label: record.shown_file for label, record in self.records.items()}
+
+    def tree_paths(self) -> dict[str, str]:
+        """Each Job's tree path, keyed by Label (D8), absent when it has none."""
+        return {label: record.tree_path for label, record in self.records.items()
+                if record.tree_path is not None}
+
+    def status_fact(self, label: str) -> tuple[str, bool] | None:
+        """A Job's status value and whether it carries an attention flag,
+        unthemed; None when the Label is not in the list (D5)."""
+        record = self.records.get(label)
+        return None if record is None else (record.status, record.flagged)
 
     def rows(self, width: int) -> list[jobtree.Row]:
         """The visible list's rows (search, sort): the tree only when neither
@@ -149,11 +195,11 @@ class JobsList:
         and the set of keys they show, and returns them for the caller to
         paint. `width` is the job-column width."""
         entries = self.entries()
-        statuses = {job.label: (job.status.value, bool(job.flags))
-                    for job in self.jobs}
+        statuses = {label: (record.status, record.flagged)
+                    for label, record in self.records.items()}
         sort = None if self.sort_column is None else (self.sort_column, self.sort_reverse)
         self._rows = jobtree.build_view(
-            entries, self.open_folders, self.query, self._tree_files,
+            entries, self.open_folders, self.query, self.shown_files(),
             width, sort, statuses)
         self._shown_keys = {row.key for row in self._rows}
         return self._rows
@@ -166,9 +212,15 @@ class JobsList:
         """The jobs a folder row counts (D9): parsed ones still on disk. With
         `parsed_only` False, every job under the folder, which is what the
         folder row's Delete names and removes (delete)."""
-        return [job for job in self.jobs
-                if (job.parsed or not parsed_only)
-                and self._tree_paths.get(job.label, "").startswith(folder + "/")]
+        under = []
+        for job in self.jobs:
+            if not (job.parsed or not parsed_only):
+                continue
+            record = self.records.get(job.label)
+            if record is not None and record.tree_path is not None \
+                    and record.tree_path.startswith(folder + "/"):
+                under.append(job)
+        return under
 
     def successor(self, removed: set) -> str | None:
         """The job row the cursor moves to when the selected job is removed

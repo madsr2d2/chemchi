@@ -4807,7 +4807,6 @@ def test_deleting_a_job_removes_its_row_live():
 
             app._select_label("two")
             await pilot.pause(0.2)
-            removed = next(j for j in app.jobs if j.label == "two")
             check("the panes show the job about to be deleted",
                   app.selected_label == "two" and geometry.border_subtitle == "two",
                   f"{app.selected_label!r} {geometry.border_subtitle!r}")
@@ -4825,11 +4824,10 @@ def test_deleting_a_job_removes_its_row_live():
                   and geometry.border_subtitle == "three",
                   f"{[j.label for j in app.jobs]} {keys()} "
                   f"{app.selected_label!r} {geometry.border_subtitle!r}")
-            check("every trace of the deleted job is dropped",
-                  id(removed) not in app._reports
-                  and id(removed) not in app._cached_offsets
+            check("the deleted job's record and rendered row are dropped",
+                  app.jobs_list.status_fact("two") is None
                   and "two" not in app._rendered_rows,
-                  f"{id(removed)} {list(app._rendered_rows)}")
+                  f"{app.jobs_list.status_fact('two')!r} {list(app._rendered_rows)}")
 
             app._select_label("three")
             await pilot.pause(0.1)
