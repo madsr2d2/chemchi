@@ -12,10 +12,12 @@ subsequence-only ones, and `build_flat_rows` the matching rows, with
 `build_view` choosing between the flat list and the tree. A sort also
 flattens it: `status_rank` orders the statuses, `sort_entries` orders the
 matching jobs, and `build_view` carries the `(column, reverse)` choice.
+`row_path` names the filesystem path one row stands for, for a Delete.
 """
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from pathlib import Path
 
 # D5: a job's status in the list, short enough for its 7-cell column; ` !`
 # marks one carrying attention flags. The styles stay `_status_style`'s.
@@ -285,3 +287,27 @@ def own_folder(label: str, entries: list[tuple[str, str]]) -> str | None:
     level (D10)."""
     above = ancestors(label, entries)
     return above[-1] if above else None
+
+
+def row_path(row: Row, root: Path, tree_paths: dict[str, str],
+             shown_files: dict[str, str]) -> Path | None:
+    """The filesystem path a selected row names: the Shown file for a file
+    row, the directory for a folder row, or None when the row names nothing.
+
+    The path is rebuilt from the row's own label or folder, never from typed
+    text, so it always sits inside `root`. A tree path that collides with
+    another carries a display-only `` [stem]`` suffix; the shown file map
+    rebuilds the real path without it, and a folder row's merged path is
+    already its real directory."""
+    if row.job is not None:
+        tree_path = tree_paths.get(row.job)
+        shown = shown_files.get(row.job)
+        if tree_path is None or shown in (None, "-"):
+            return None
+        directory, _, _ = tree_path.rpartition("/")
+        relative = f"{directory}/{shown}" if directory else shown
+    elif row.folder is not None:
+        relative = row.folder
+    else:
+        return None
+    return root / relative

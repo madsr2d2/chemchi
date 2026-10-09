@@ -2395,6 +2395,43 @@ def test_the_job_tree_rows():
           got == "  ▸ " + "n" * 15 + "…", f"{got!r}")
 
 
+def test_a_row_names_its_path():
+    print("\na selected row names the exact path it stands for, inside the "
+          "root, ignoring a colliding tree path's [stem] suffix")
+    from orcamon.tui import jobtree
+
+    root = Path("/tmp/opencode/rowpath")
+    tree_paths = {
+        "calc/opt1": "calc/opt1.out",
+        "collide": "out.log [collide]",
+        "top": "top.out [top]",
+    }
+    shown_files = {"calc/opt1": "opt1.out", "collide": "out.log", "top": "top.out"}
+    row = lambda label: jobtree.Row(label, "  " + label, 0, label, None, False)
+    folder = jobtree.Row("dir:a/b/c", "▾ a/b/c/", 0, None, "a/b/c", True)
+    nameless = jobtree.Row("", "  ", 0, None, None, False)
+    path = lambda label: jobtree.row_path(row(label), root, tree_paths, shown_files)
+
+    check("a file row names its Shown file's real path under the root",
+          path("calc/opt1") == root / "calc/opt1.out", f"{path('calc/opt1')}")
+
+    check("a colliding file row ignores the [stem] display suffix",
+          path("collide") == root / "out.log" and path("top") == root / "top.out",
+          f"{path('collide')} {path('top')}")
+
+    check("a folder row names that directory, including a merged path",
+          jobtree.row_path(folder, root, tree_paths, shown_files) == root / "a/b/c",
+          f"{jobtree.row_path(folder, root, tree_paths, shown_files)}")
+
+    check("a row that names nothing returns None",
+          jobtree.row_path(nameless, root, tree_paths, shown_files) is None, "")
+
+    named = [path("calc/opt1"), path("collide"), path("top"),
+             jobtree.row_path(folder, root, tree_paths, shown_files)]
+    check("every returned path is inside the root",
+          all(one == root or root in one.parents for one in named), f"{named}")
+
+
 def test_the_job_list_searches():
     print("\nthe jobs list searches label and shown file by case-insensitive "
           "subsequence, as a flat list in order (search)")
@@ -5941,6 +5978,7 @@ TESTS = [
     "test_a_click_picks_the_atom_under_it",
     "test_a_click_picks_what_is_drawn_there",
     "test_the_job_tree_rows",
+    "test_a_row_names_its_path",
     "test_the_job_list_searches",
     "test_the_job_list_sorts",
     "test_the_job_list_ranks_substring_matches",
