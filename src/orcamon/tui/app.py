@@ -2917,10 +2917,19 @@ class MonitorApp(App):
     def drafts_refused(self) -> str | None:
         """Why this pane refuses to preview or write an edit, or None (D11):
         a mirror cannot write on the machine that holds the jobs."""
-        if self.mirror is not None:
-            return (f"this TUI mirrors {self.mirror.spec}: drafts are written "
-                    "on the machine that holds the jobs")
-        return None
+        return self._mirror_refusal(
+            "drafts are written on the machine that holds the jobs")
+
+    def delete_refused(self) -> str | None:
+        """Why this pane refuses to Delete, or None (delete): a mirror holds
+        only a local copy, so deleting there would be undone by the next sync."""
+        return self._mirror_refusal(
+            "deleting would only change the local mirror, which the next sync restores")
+
+    def _mirror_refusal(self, why: str) -> str | None:
+        if self.mirror is None:
+            return None
+        return f"this TUI mirrors {self.mirror.spec}: {why}"
 
     def show_draft(self, inp_path, atoms, group=None) -> None:
         """Show a draft this TUI itself wrote, through the focus path and with
@@ -2987,18 +2996,24 @@ class MonitorApp(App):
         everything under it -- then remove it, drop its rows at once and rescan
         (delete). The folder's popup names the directory and how many files and
         Jobs it holds. A Job that may still be running is never deleted: its
-        row, or a folder holding one, opens the warning-only popup instead.
-        Nothing selected, an empty list or a row that names no path does
-        nothing; the remote refusal is a later slice."""
+        row, or a folder holding one, opens the warning-only popup instead. A
+        remote root refuses outright, and a row whose path is no longer on disk
+        says so and rescans. Nothing selected, an empty list or a row that
+        names neither a Job nor a folder does nothing."""
         if row is None:
+            return
+        reason = self.delete_refused()
+        if reason is not None:
+            self.notify(reason)
             return
         path = jobtree.row_path(row, self.root, self._tree_paths, self._tree_files)
         if path is None:
             return
         if row.job is not None:
             job = next((one for one in self.jobs if one.label == row.job), None)
-            if job is None:
-                return  # a row whose job is gone names nothing safe to delete
+            if job is None or not path.exists() or not _job_on_disk(job):
+                self._nothing_to_delete()
+                return
             if may_still_run(job):
                 self.push_screen(DeletePrompt(
                     f"{job.label} may still be running ({job.status.value}): "
@@ -3006,6 +3021,9 @@ class MonitorApp(App):
                 return
             message = f"delete {path}?"
         elif row.folder is not None:
+            if not path.is_dir():
+                self._nothing_to_delete()
+                return
             under = self._jobs_under(row.folder, parsed_only=False)
             running = [one for one in under if may_still_run(one)]
             if running:
@@ -3051,6 +3069,13 @@ class MonitorApp(App):
             self.notify(f"could not delete {path}: {exc}", severity="error")
             return
         self._apply_discovery([], removed)
+        self.action_refresh_now()
+
+    def _nothing_to_delete(self) -> None:
+        """A row whose target is no longer on disk, before the scan drops it:
+        say there is nothing to Delete and rescan, rather than ask the person
+        to confirm a path that does not exist (delete)."""
+        self.notify("nothing to delete: it is already gone")
         self.action_refresh_now()
 
     def on_input_changed(self, event: Input.Changed) -> None:

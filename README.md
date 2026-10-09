@@ -293,7 +293,9 @@ a job restarted some other way, where liveness cannot see it, can read
   `⏎` removes it permanently and `esc` cancels, and the row leaves the list at
   once before a rescan runs. A job that may still be running — running,
   stalled?, quiet or queued, or with a live driver — is never deleted: its row,
-  or a folder holding one, opens a warning with no confirm.
+  or a folder holding one, opens a warning with no confirm. A row whose file is
+  already gone says so and rescans. On a remote root `d` refuses, since deleting
+  would only change the local mirror until the next sync restores it.
 
 ## Jobs on another machine
 
