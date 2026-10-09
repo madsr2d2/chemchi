@@ -133,6 +133,13 @@ def _cut(text: str, width: int) -> str:
     return text[: width - 1] + "…" if len(text) > width else text
 
 
+def _cut_tail(text: str, width: int) -> str:
+    """The flat list's cut: a label too long for the job column keeps its
+    own last characters behind a leading `…`, so jobs sharing a deep
+    directory prefix stay distinguishable by the end of their labels."""
+    return "…" + text[len(text) - width + 1:] if len(text) > width else text
+
+
 def build_rows(entries: list[tuple[str, str]], open_folders: set[str],
                width: int = 40) -> list[Row]:
     """The tree's rows depth-first; children appear only below an open node
@@ -180,8 +187,9 @@ def matches(label: str, shown_file: str, query: str) -> bool:
 
 
 def _flat_rows(labels: list[str], width: int) -> list[Row]:
-    """The flat list's rows: one per label, showing the job's full label."""
-    return [Row(label, _cut(label, width), 0, label, None, False)
+    """The flat list's rows: one per label, showing the end of a label too
+    long for the job column and the whole of one that fits."""
+    return [Row(label, _cut_tail(label, width), 0, label, None, False)
             for label in labels]
 
 
@@ -213,7 +221,8 @@ def build_flat_rows(entries: list[tuple[str, str]], query: str,
                     shown_files: dict[str, str], width: int = 40) -> list[Row]:
     """The flat list while only a search is active: one row per job whose
     label or shown file matches `query`, in the entries' order, each row
-    showing the job's full label."""
+    showing the job's full label, or its end when the column is too narrow
+    for it."""
     chosen = sort_entries(entries, query, shown_files, {}, None)
     return _flat_rows([label for label, _ in chosen], width)
 
