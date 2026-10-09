@@ -1,15 +1,19 @@
 """How a normal mode's printed vector becomes a displacement of the geometry
 a pane is showing -- every mode of a final Hessian, imaginary or real.
 
-`orca_pltvib` writes 2.0 * the printed vector, for carbon and hydrogen alike
-(measured against its own trajectory), so the printed vector is the Cartesian
-pattern and no mass factor is applied. It is indexed against the Hessian's
-atoms, which may be the whole structure (the direct map) or just the QM layer
-the Hessian was computed for (the map through `qm_atom_indices`), while the
-pane may be showing either -- and a multilayer `.out` can print only its QM
-block (a measured 22 atoms for a 140-atom Hessian). A mode that fits neither
-the pane nor its QM subset is drawn on the job's own structure, and one that
-fits none of them is refused rather than drawn against the wrong atoms.
+The animation (`offsets`/`snapshot`) draws the raw printed pattern unchanged,
+and no mass factor is applied: `orca_pltvib` writes 2.0 * the printed vector,
+for carbon and hydrogen alike (measured against its own trajectory), so the
+picture matches `orca_pltvib`. ORCA's printed vector carries the mass weighting
+`1/sqrt(m_i)`, so `displacement()`, which writes a geometry, un-weights each row
+(`D/sqrt(m)`) first; the written structure is the physical Cartesian
+displacement, and the two are expected to differ. A mode is indexed against the
+Hessian's atoms, which may be the whole structure (the direct map) or just the
+QM layer the Hessian was computed for (the map through `qm_atom_indices`),
+while the pane may be showing either -- and a multilayer `.out` can print only
+its QM block (a measured 22 atoms for a 140-atom Hessian). A mode that fits
+neither the pane nor its QM subset is drawn on the job's own structure, and one
+that fits none of them is refused rather than drawn against the wrong atoms.
 """
 from __future__ import annotations
 
@@ -89,15 +93,34 @@ def mode_geometry(candidates: list, qm_atom_indices, mode) -> tuple | None:
     return None
 
 
-def offsets(atoms: list, qm_atom_indices, mode, amplitude=MODE_AMPLITUDE_ANGSTROM) -> list | None:
-    """Per-atom (dx, dy, dz): `mode` scaled so its largest atom moves `amplitude`."""
+def _mode_rows(n_atoms: int, qm_atom_indices, mode) -> tuple | None:
+    """`(indices, rows)` for `mode` mapped onto `n_atoms`, or None.
+
+    `indices[j]` is the displayed atom row `j` belongs to; `rows[j]` is that
+    row's raw printed `(x, y, z)`. None when the mode fits neither the
+    structure nor its QM subset -- the gate `offsets`, `participation` and
+    `displacement` all share."""
     n_mode_atoms = len(mode.vector) // 3
-    indices = target_indices(len(atoms), n_mode_atoms, qm_atom_indices)
+    indices = target_indices(n_atoms, n_mode_atoms, qm_atom_indices)
     if indices is None:
         return None
-    raw = [(mode.vector[3 * j], mode.vector[3 * j + 1], mode.vector[3 * j + 2])
-           for j in range(n_mode_atoms)]
-    biggest = max((math.sqrt(x * x + y * y + z * z) for x, y, z in raw), default=0.0)
+    rows = [(mode.vector[3 * j], mode.vector[3 * j + 1], mode.vector[3 * j + 2])
+            for j in range(n_mode_atoms)]
+    return indices, rows
+
+
+def _largest_norm(rows: list) -> float:
+    """The length of the longest `(x, y, z)` row, 0.0 when there are none."""
+    return max((math.sqrt(x * x + y * y + z * z) for x, y, z in rows), default=0.0)
+
+
+def offsets(atoms: list, qm_atom_indices, mode, amplitude=MODE_AMPLITUDE_ANGSTROM) -> list | None:
+    """Per-atom (dx, dy, dz): `mode` scaled so its largest atom moves `amplitude`."""
+    mapped = _mode_rows(len(atoms), qm_atom_indices, mode)
+    if mapped is None:
+        return None
+    indices, raw = mapped
+    biggest = _largest_norm(raw)
     if biggest == 0.0:
         return None
     scale = amplitude / biggest
@@ -116,14 +139,11 @@ def participation(atoms: list, qm_atom_indices, mode, top=None) -> list | None:
     the largest one's, and the atom number is ORCA's index in the drawn
     structure. `None` when the mode fits neither `atoms` nor its QM subset,
     or when it moves nothing; `top`, when given, keeps the largest few."""
-    n_mode_atoms = len(mode.vector) // 3
-    indices = target_indices(len(atoms), n_mode_atoms, qm_atom_indices)
-    if indices is None:
+    mapped = _mode_rows(len(atoms), qm_atom_indices, mode)
+    if mapped is None:
         return None
-    norms = []
-    for j in range(n_mode_atoms):
-        x, y, z = mode.vector[3 * j], mode.vector[3 * j + 1], mode.vector[3 * j + 2]
-        norms.append(math.sqrt(x * x + y * y + z * z))
+    indices, raw = mapped
+    norms = [math.sqrt(x * x + y * y + z * z) for x, y, z in raw]
     biggest = max(norms, default=0.0)
     if biggest == 0.0:
         return None
@@ -153,18 +173,16 @@ def displacement(atoms: list, qm_atom_indices, mode, amplitude: float,
     `direction` (`+1` or `-1`). Atoms the mode does not cover stay fixed.
     `None` when the mode fits neither `atoms` nor its QM subset, or moves
     nothing -- the same gate as `mode_geometry`."""
-    n_mode_atoms = len(mode.vector) // 3
-    indices = target_indices(len(atoms), n_mode_atoms, qm_atom_indices)
-    if indices is None:
+    mapped = _mode_rows(len(atoms), qm_atom_indices, mode)
+    if mapped is None:
         return None
+    indices, printed = mapped
     raw = []
-    for j in range(n_mode_atoms):
+    for j, (x, y, z) in enumerate(printed):
         mass = ATOMIC_MASSES.get(atoms[indices[j]][0], 1.0)
         factor = math.sqrt(mass) if mass > 0.0 else 1.0
-        raw.append((mode.vector[3 * j] / factor,
-                    mode.vector[3 * j + 1] / factor,
-                    mode.vector[3 * j + 2] / factor))
-    biggest = max((math.sqrt(x * x + y * y + z * z) for x, y, z in raw), default=0.0)
+        raw.append((x / factor, y / factor, z / factor))
+    biggest = _largest_norm(raw)
     if biggest == 0.0:
         return None
     scale = direction * amplitude / biggest

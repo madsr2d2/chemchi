@@ -9,3 +9,6 @@ needs no `.hess` file and runs no ORCA, and hands the person a geometry they can
 carry into any job; an IRC would add a curvature-relaxed path that this workflow
 did not ask for. The printed vector's overall sign is arbitrary, so the
 direction (`+` or `-`) is never inferred and is always given by the caller.
+The TUI animation and `snapshot` draw the raw printed pattern (the picture
+`orca_pltvib` draws), while the geometry `displace` writes is the un-weighted
+physical displacement; the two are therefore expected to differ.
