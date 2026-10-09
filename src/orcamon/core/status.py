@@ -21,11 +21,16 @@ from __future__ import annotations
 import time
 from dataclasses import dataclass
 from enum import Enum
+from typing import TYPE_CHECKING
 
+from . import runner  # runner imports only liveness, so this is cycle-free
 from .liveness import Liveness
 from .orca_input import JobInput
 from .parser import STALL_WINDOW, JobState
 from .units import format_age
+
+if TYPE_CHECKING:
+    from .job import Job
 
 # How long a job whose liveness is unknown may go without writing before it is
 # called QUIET rather than RUNNING. Deliberately generous: a DLPNO-CCSD(T)
@@ -211,3 +216,14 @@ def attention(
 
 def _imag(n: int) -> str:
     return f"{n} imaginary frequenc{'y' if n == 1 else 'ies'}"
+
+
+def may_still_run(job: "Job") -> bool:
+    """Whether a job may still be running, so its files must not be deleted or
+    rewritten (D18): a live-looking status -- running, stalled?, quiet or
+    queued -- or a live driver pid even when the status looks terminal, because
+    a finished job's process tree can linger. `quiet` counts: liveness could
+    not tell, and touching the files a live ORCA is reading is worse than
+    waiting."""
+    return (job.status in (Status.RUNNING, Status.STALLED, Status.QUIET, Status.QUEUED)
+            or bool(runner.driver_pids(job.state.path, job.state.stem)))

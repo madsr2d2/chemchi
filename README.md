@@ -291,7 +291,9 @@ a job restarted some other way, where liveness cannot see it, can read
   delete the selected row: one job's file, or a folder and everything under it
   (the popup names the exact path and, for a folder, its file and job counts).
   `⏎` removes it permanently and `esc` cancels, and the row leaves the list at
-  once before a rescan runs.
+  once before a rescan runs. A job that may still be running — running,
+  stalled?, quiet or queued, or with a live driver — is never deleted: its row,
+  or a folder holding one, opens a warning with no confirm.
 
 ## Jobs on another machine
 

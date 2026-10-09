@@ -45,7 +45,7 @@ from ..core.report import (
     FINISHED_WITH_FLAGS_STYLE, STATUS_STYLE, Line, build_report, describe_point,
     geometry_shown, render_summary_markup, summary_lines,
 )
-from ..core.status import QUIET_AFTER_S, TERMINAL, Status
+from ..core.status import QUIET_AFTER_S, TERMINAL, Status, may_still_run
 from ..core.units import EH_TO_KJ_PER_MOL
 from . import geometry_text, graphics_probe, herdr_graphics, jobtree, kitty, notify, settings
 
@@ -621,22 +621,28 @@ class ValuePrompt(OverlayScreen):
 
 class DeletePrompt(OverlayScreen):
     """`d`: confirm removing one row's target -- a file, or a folder with
-    everything under it (delete). Enter deletes it; Escape cancels and changes
-    nothing. The message names the exact path, so the person sees what the
-    confirmation is about."""
+    everything under it (delete).
+
+    A normal target offers confirm: `⏎` deletes, `esc` cancels. A job that may
+    still be running offers no confirm (`confirm` False): the popup only warns,
+    its border reads `esc close`, and `⏎` does nothing. Either way the message
+    names what the confirmation is about."""
 
     BINDINGS = [("enter", "confirm", "Delete"), ("escape", "cancel", "Cancel")]
 
-    def __init__(self, message: str) -> None:
+    def __init__(self, message: str, confirm: bool = True) -> None:
         super().__init__()
         self._message = message
+        self._confirm = confirm
 
     def compose(self) -> ComposeResult:
-        with popup("delete", "⏎ delete · esc cancel"):
+        keys = "⏎ delete · esc cancel" if self._confirm else "esc close"
+        with popup("delete", keys):
             yield Static(self._message)
 
     def action_confirm(self) -> None:
-        self.dismiss(True)
+        if self._confirm:
+            self.dismiss(True)
 
     def action_cancel(self) -> None:
         self.dismiss(False)
@@ -2980,20 +2986,35 @@ class MonitorApp(App):
         """`d`: confirm removing the selected row -- one file, or a folder with
         everything under it -- then remove it, drop its rows at once and rescan
         (delete). The folder's popup names the directory and how many files and
-        Jobs it holds. Nothing selected, an empty list or a row that names no
-        path does nothing; the running and remote refusals are later slices."""
+        Jobs it holds. A Job that may still be running is never deleted: its
+        row, or a folder holding one, opens the warning-only popup instead.
+        Nothing selected, an empty list or a row that names no path does
+        nothing; the remote refusal is a later slice."""
         if row is None:
             return
         path = jobtree.row_path(row, self.root, self._tree_paths, self._tree_files)
         if path is None:
             return
         if row.job is not None:
+            job = next((one for one in self.jobs if one.label == row.job), None)
+            if job is None:
+                return  # a row whose job is gone names nothing safe to delete
+            if may_still_run(job):
+                self.push_screen(DeletePrompt(
+                    f"{job.label} may still be running ({job.status.value}): "
+                    "not deleted", confirm=False))
+                return
             message = f"delete {path}?"
         elif row.folder is not None:
-            files = _files_under(path)
-            jobs = len(self._jobs_under(row.folder, parsed_only=False))
+            under = self._jobs_under(row.folder, parsed_only=False)
+            running = [one for one in under if may_still_run(one)]
+            if running:
+                self.push_screen(DeletePrompt(
+                    f"{path}/: {len(running)} of its jobs may still be running: "
+                    "not deleted", confirm=False))
+                return
             message = (f"delete {path}/ and everything in it "
-                       f"({files} files, {jobs} jobs)?")
+                       f"({_files_under(path)} files, {len(under)} jobs)?")
         else:
             return
 

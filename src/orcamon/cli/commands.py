@@ -36,7 +36,7 @@ from ..core.report import (
     steps_rows,
 )
 from ..core.resolve import ResolveError, resolve
-from ..core.status import PROGRAM_NAMES, TERMINAL, Status
+from ..core.status import PROGRAM_NAMES, TERMINAL, Status, may_still_run
 from ..core.units import EH_TO_KJ_PER_MOL, format_age
 
 SCHEMA = 1
@@ -221,13 +221,9 @@ def _orca_only(job: Job, command: str) -> None:
 
 
 def _refuse_if_running(job: Job, what: str) -> None:
-    """Refuse a write or a delete when the job may still be running (D18).
-
-    `quiet` is refused too: liveness could not tell, and touching the files a
-    live ORCA is reading is worse than waiting. A driver pid is checked even
-    when the status looks terminal: a finished job's process tree can linger."""
-    if job.status in (Status.RUNNING, Status.STALLED, Status.QUIET, Status.QUEUED) \
-            or runner.driver_pids(job.state.path, job.state.stem):
+    """Refuse a write or a delete when the job may still be running; the rule
+    is `status.may_still_run` (D18)."""
+    if may_still_run(job):
         raise UsageError(
             f"{job.label} is {job.status.value}: {what} only a job that is not running; "
             f"orcamon stop it first if the person asks (a quiet job's liveness is unknown: "
