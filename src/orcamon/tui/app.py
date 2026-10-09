@@ -2222,7 +2222,8 @@ class JobTree(DataTable):
     The rows are `jobtree`'s pure output; the widget holds no tree state, it
     asks the app to change `open_folders` and rebuild. `enter`/`space` fold,
     `l`/`h` and the arrows open and close or step in and out, and `E`/`W`
-    open and close everything. `/` opens the search box; `esc` clears it."""
+    open and close everything. `/` opens the search box; clicking a column
+    header sorts by it (sort); `esc` leaves sort mode, keeping the search."""
 
     BINDINGS = [
         ("j", "cursor_down", "Down"),
@@ -2236,14 +2237,32 @@ class JobTree(DataTable):
         ("E", "open_all", "Open all"),
         ("W", "close_all", "Close all"),
         ("slash", "focus_search", "Search"),
-        ("escape", "clear_search", "Clear search"),
+        ("job", "sort_job", "Sort by job"),
+        ("status", "sort_status", "Sort by status"),
+        ("escape", "clear_sort", "Leave sort"),
     ]
 
     def action_focus_search(self) -> None:
         self.app.focus_search()
 
-    def action_clear_search(self) -> None:
-        self.app.clear_search()
+    def action_clear_sort(self) -> None:
+        self.app.clear_sort()
+
+    def action_sort_job(self) -> None:
+        """The `job` header was clicked (sort)."""
+        self.app.cycle_sort("job")
+
+    def action_sort_status(self) -> None:
+        """The `status` header was clicked (sort)."""
+        self.app.cycle_sort("status")
+
+    def on_data_table_header_selected(self, event: DataTable.HeaderSelected) -> None:
+        """A column header was clicked: sort by it (sort)."""
+        key = event.column_key.value
+        if key == "job":
+            self.action_sort_job()
+        elif key == "status":
+            self.action_sort_status()
 
     def _current(self) -> jobtree.Row | None:
         rows = self.app._rows
@@ -2286,11 +2305,12 @@ class JobTree(DataTable):
         self.app.close_all_folders()
 
 
-# What `?` shows (D5): one entry per action group, as (the keys as the person
-# types them, the actions they fire, what they do). The geometry keys split
-# into viewing and picking so the column stays inside the panel's box. A test
-# holds the actions equal to the widgets' own BINDINGS, so the panel cannot
-# drift from them.
+# What `?` shows (D5): one entry per action group, as (what triggers it -- a
+# key or, for the sort, the header a person clicks -- the actions it fires,
+# what it does). The geometry keys split into viewing and picking so the column
+# stays inside the panel's box. A test holds the actions equal to the widgets'
+# own BINDINGS, so the panel cannot drift from them; the sort's `job`/`status`
+# bindings are the clicked headers, so those actions are listed too.
 KEY_PANEL = {
     "jobs": (
         ("j k", ("cursor_down", "cursor_up"), "move"),
@@ -2298,7 +2318,8 @@ KEY_PANEL = {
         ("⏎/␣", ("toggle_folder",), "fold"),
         ("E W", ("open_all", "close_all"), "open / close"),
         ("/", ("focus_search",), "search"),
-        ("esc", ("clear_search",), "clear search"),
+        ("job status", ("sort_job", "sort_status"), "sort"),
+        ("esc", ("clear_sort",), "leave sort"),
     ),
     "chart": (
         ("← →", ("select_prev", "select_next"), "prev / next"),
@@ -2343,9 +2364,9 @@ KEY_PANEL = {
     ),
 }
 
-# The panel's three columns: jobs, chart and app; geometry · view; geometry ·
-# picks (D5). Each name is a group from `KEY_PANEL`.
-KEY_PANEL_COLUMNS = (("jobs", "chart", "app"), ("geometry · view",),
+# The panel's three columns: jobs and app; chart and geometry · view; geometry
+# · picks (D5). Each name is a group from `KEY_PANEL`.
+KEY_PANEL_COLUMNS = (("jobs", "app"), ("chart", "geometry · view"),
                      ("geometry · picks",))
 
 
@@ -2591,6 +2612,11 @@ class MonitorApp(App):
         # The search box's live query (search): while non-empty the pane shows
         # the flat list of matching jobs instead of the tree.
         self.search_query = ""
+        # The column header the person last clicked and which way it sorts
+        # (sort): the pane is flat while a search OR a sort is active, and the
+        # active header carries a ▲/▼ marker.
+        self.sort_column: str | None = None
+        self.sort_reverse = False
         # The tree's folds (D7, D8): which folder rows are open, the row list
         # the widget was last built from, and the set of keys it shows. D2
         # decides the starting folds once, at the first scan after which
@@ -2849,14 +2875,36 @@ class MonitorApp(App):
         self.query_one("#search", SearchField).focus()
 
     def clear_search(self) -> None:
-        """`esc` in the search box: clear the query, return the pane to the
-        tree and give the table back the focus (search)."""
+        """`esc` in the search box: clear the query, keep any active sort,
+        rebuild and give the table back the focus (search)."""
         field = self.query_one("#search", SearchField)
         if field.value:
             field.value = ""
         self.search_query = ""
         self._rebuild_rows()
         self.query_one("#job_table", JobTree).focus()
+
+    def clear_sort(self) -> None:
+        """`esc` on the table: leave sort mode, keeping any active search, and
+        give the table the focus (sort)."""
+        self.sort_column = None
+        self.sort_reverse = False
+        self._rebuild_rows()
+        self.query_one("#job_table", JobTree).focus()
+
+    def cycle_sort(self, column: str) -> None:
+        """A header click: sort by `column` A→Z / needs-a-look-first, a
+        second click reverses it, a third returns to the tree (sort)."""
+        if self.sort_column == column:
+            if self.sort_reverse:
+                self.sort_column = None
+                self.sort_reverse = False
+            else:
+                self.sort_reverse = True
+        else:
+            self.sort_column = column
+            self.sort_reverse = False
+        self._rebuild_rows()
 
     def on_input_changed(self, event: Input.Changed) -> None:
         """Filter the jobs list as the person types in the search box; the
@@ -3244,8 +3292,12 @@ class MonitorApp(App):
 
     def _cursor_key(self) -> str | None:
         """The key of the row under the cursor, for keeping it across a
-        rebuild (D8)."""
-        table = self.query_one("#job_table", JobTree)
+        rebuild (D8). A highlight delivered while the pane is unmounting
+        finds no table, and has no row to name."""
+        try:
+            table = self.query_one("#job_table", JobTree)
+        except NoMatches:
+            return None
         try:
             return table.coordinate_to_cell_key(table.cursor_coordinate).row_key.value
         except CellDoesNotExist:
@@ -3284,23 +3336,40 @@ class MonitorApp(App):
             table.move_cursor(row=0)
             self.update_detail()
 
+    def _sort_marker(self, column: str) -> str:
+        """The ▲/▼ marker an active sort column's header carries (sort)."""
+        if self.sort_column != column:
+            return ""
+        return "▼" if self.sort_reverse else "▲"
+
+    def _update_headers(self, table: JobTree) -> None:
+        """Write the ▲/▼ marker into the active column's header (sort).
+
+        `clear()` above dropped the header caches, so the next render reads
+        the new label."""
+        for key in ("job", "status"):
+            table.columns[ColumnKey(key)].label = Text(key + self._sort_marker(key))
+
     def _rebuild_rows(self) -> None:
-        """Rebuild the visible list after a fold, a search or a discovery
-        (D7, D8).
+        """Rebuild the visible list after a fold, a search or a sort
+        (D7, D8, search, sort).
 
         `clear()` keeps the two columns (`columns=False` is its default).
         A job a fold hides keeps its cells in `_rendered_rows`, so opening
         the folder shows current data without a rescan; the cursor returns
-        to the row it was on, or to the folder that now hides it. With a
-        search active the rows are the flat list and the cursor follows the
-        selected job, or the first row when the query filtered it out."""
+        to the row it was on, or to the folder that now hides it. While a
+        search or a sort is active the rows are the flat list and the cursor
+        follows the selected job, or the first row when it is absent."""
         table = self.query_one("#job_table", JobTree)
         remembered = self._cursor_key()
         table.clear()
+        self._update_headers(table)
         entries = self._tree_entries()
+        statuses = {job.label: (job.status.value, bool(job.flags)) for job in self.jobs}
+        sort = None if self.sort_column is None else (self.sort_column, self.sort_reverse)
         self._rows = jobtree.build_view(
             entries, self.open_folders, self.search_query, self._tree_files,
-            self._job_col_width())
+            self._job_col_width(), sort, statuses)
         self._shown_keys = {row.key for row in self._rows}
         self._rendered_folders = {}
         jobs = {job.label: job for job in self.jobs}
@@ -3309,7 +3378,7 @@ class MonitorApp(App):
             if row.job is None:
                 self._rendered_folders[row.key] = cells[0].plain
             table.add_row(row.text, *cells, key=row.key)
-        if self.search_query:
+        if self.search_query or self.sort_column:
             self._restore_selection(table)
         else:
             self._restore_cursor(table, remembered)

@@ -278,7 +278,13 @@ a job restarted some other way, where liveness cannot see it, can read
   above the list: `/` focuses it, and typing filters live to a flat list of the
   jobs whose label or shown file matches as a case-insensitive subsequence
   (`mopt` finds `mol_opt`), each row its full label in the order it had;
-  `escape` clears the query and returns focus to the tree.
+  `escape` clears the query and returns focus to the tree. Clicking the `job`
+  or `status` column header instead orders the flat list by that column —
+  `status` puts the jobs that need a look first with running on top, `job` is
+  A→Z — a second click reverses it, and a third returns to the tree, with a
+  ▲/▼ on the active header. Search and sort are independent: a query's matches
+  come back in the sorted order, clearing the query keeps the sort, and leaving
+  sort mode keeps the query.
 
 ## Jobs on another machine
 

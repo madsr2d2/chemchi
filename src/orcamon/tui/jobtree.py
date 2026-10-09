@@ -8,7 +8,9 @@ into them, `folders` lists what can be folded, and `ancestors` says which
 folds a job needs to be shown. A job is the file it is read from, under its
 directory's folder. A search flattens the tree: `matches` is the label-or-file
 predicate and `build_flat_rows` the matching rows, with `build_view` choosing
-between the flat list and the tree.
+between the flat list and the tree. A sort also flattens it: `status_rank`
+orders the statuses, `sort_entries` orders the matching jobs, and `build_view`
+carries the `(column, reverse)` choice.
 """
 from __future__ import annotations
 
@@ -31,6 +33,22 @@ STATUS_SHORT = {
 def status_short(status_value: str, flagged: bool) -> str:
     """The list's status cell for a job (D5)."""
     return STATUS_SHORT[status_value] + (" !" if flagged else "")
+
+
+# The order the `status` header sorts by (sort): running at the very top, then
+# the statuses that need a look, then the rest. Equal ranks fall back to the
+# label, so the order is stable.
+STATUS_ORDER = ("running", "stalled?", "quiet", "failed", "stopped", "queued",
+                "finished", "not run")
+_STATUS_RANK = {name: 2 * i for i, name in enumerate(STATUS_ORDER)}
+
+
+def status_rank(status_value: str, flagged: bool = False) -> int:
+    """A job's place under the `status` sort (sort): running first, then what
+    needs a look, then the rest; a finished job carrying a flag sits just
+    above a clean one. The doubled scale leaves that gap."""
+    rank = _STATUS_RANK[status_value]
+    return rank - 1 if flagged and status_value == "finished" else rank
 
 
 @dataclass(frozen=True)
@@ -161,26 +179,56 @@ def matches(label: str, shown_file: str, query: str) -> bool:
             or _subsequence(query, shown_file.lower()))
 
 
+def _flat_rows(labels: list[str], width: int) -> list[Row]:
+    """The flat list's rows: one per label, showing the job's full label."""
+    return [Row(label, _cut(label, width), 0, label, None, False)
+            for label in labels]
+
+
+def sort_entries(
+    entries: list[tuple[str, str]],
+    query: str,
+    shown_files: dict[str, str],
+    statuses: dict[str, tuple[str, bool]],
+    sort: tuple[str, bool] | None,
+) -> list[tuple[str, str]]:
+    """The flat list's entries in order: the search's matches, ordered by the
+    active `(column, reverse)` sort, or in the entries' own order when the
+    sort is None. `statuses` maps a label to `(its status, flagged)`; an
+    unknown label sorts as `not run`."""
+    chosen = [entry for entry in entries
+              if not query or matches(entry[0], shown_files.get(entry[0], ""), query)]
+    if sort is None:
+        return chosen
+    column, reverse = sort
+    if column == "job":
+        key = lambda entry: entry[0]
+    else:
+        key = lambda entry: (
+            status_rank(*statuses.get(entry[0], ("not run", False))), entry[0])
+    return sorted(chosen, key=key, reverse=reverse)
+
+
 def build_flat_rows(entries: list[tuple[str, str]], query: str,
                     shown_files: dict[str, str], width: int = 40) -> list[Row]:
-    """The flat list while a search is active: one row per job whose label or
-    shown file matches `query`, in the entries' order, each row showing the
-    job's full label."""
-    rows: list[Row] = []
-    for label, _tree_path in entries:
-        if matches(label, shown_files.get(label, ""), query):
-            rows.append(Row(label, _cut(label, width), 0, label, None, False))
-    return rows
+    """The flat list while only a search is active: one row per job whose
+    label or shown file matches `query`, in the entries' order, each row
+    showing the job's full label."""
+    chosen = sort_entries(entries, query, shown_files, {}, None)
+    return _flat_rows([label for label, _ in chosen], width)
 
 
 def build_view(entries: list[tuple[str, str]], open_folders: set[str],
-               query: str, shown_files: dict[str, str],
-               width: int = 40) -> list[Row]:
-    """The rows the jobs pane shows: the flat list when a search is active,
-    else the tree, unchanged."""
-    if query:
-        return build_flat_rows(entries, query, shown_files, width)
-    return build_rows(entries, open_folders, width)
+               query: str, shown_files: dict[str, str], width: int = 40,
+               sort: tuple[str, bool] | None = None,
+               statuses: dict[str, tuple[str, bool]] | None = None) -> list[Row]:
+    """The rows the jobs pane shows (search, sort): the tree only when neither
+    a search nor a sort is active; the flat list otherwise, ordered by `sort`
+    when one is."""
+    if not query and sort is None:
+        return build_rows(entries, open_folders, width)
+    chosen = sort_entries(entries, query, shown_files, statuses or {}, sort)
+    return _flat_rows([label for label, _ in chosen], width)
 
 
 def _path_of(label: str, entries: list[tuple[str, str]]) -> str | None:
