@@ -11,16 +11,15 @@ from __future__ import annotations
 
 from . import jobtree
 from ..core.job import Job
-
-# The statuses D2 opens a job's folders for (a job not at rest); the rest are
-# read from the Job's own value, so no `Status` import is needed here.
-_LOOK_STATUSES = ("running", "stalled?", "quiet", "queued", "failed", "stopped")
+from ..core.status import Status
 
 
 def job_needs_a_look(job: Job) -> bool:
     """D2: whether the folders above `job` start open -- a job that is not at
     rest, or one carrying any attention flag."""
-    return job.status.value in _LOOK_STATUSES or bool(job.flags)
+    return (job.status in (Status.RUNNING, Status.STALLED, Status.QUIET,
+                           Status.QUEUED, Status.FAILED, Status.STOPPED)
+            or bool(job.flags))
 
 
 class JobsList:
