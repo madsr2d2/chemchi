@@ -388,6 +388,10 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--cycle", type=int, metavar="C", help="optimization cycle (within --step for a scan)")
     p.add_argument("--step", type=int, metavar="S", help="scan step (its last cycle unless --cycle)")
     p.add_argument("--point", type=int, metavar="N", help=POINT_HELP)
+    out = p.add_mutually_exclusive_group()
+    out.add_argument("-o", "--output", metavar="FILE",
+                     help="write the displaced XYZ to FILE instead of stdout; "
+                          "an existing file is refused")
     _output(p, lines=False)
 
     p = add("check", "what in a job's input would fail or mislead before it runs",

@@ -54,12 +54,13 @@ overwritten). It needs an explicit `--yes`: ask the person before replacing
 the seed, and never pass `--yes` without their explicit yes.
 
 `orcamon displace JOB --mode N` writes the geometry pushed along normal mode N
-to stdout as XYZ: the mode's own printed vector with the mass weighting undone
-(`D/sqrt(m)`), scaled so the largest-moving atom travels `--amplitude` angstroms
-(default 0.5), in the direction `--direction +` or `-` names. The mode is
-imaginary or real, by ORCA's own mode number. A transition state's imaginary
-mode is its reaction coordinate: displace the geometry, then `orcamon derive` a
-job from the result and optimize to land on one side of the saddle.
+as XYZ, to stdout or to `-o FILE` (an existing file is refused): the mode's own
+printed vector with the mass weighting undone (`D/sqrt(m)`), scaled so the
+largest-moving atom travels `--amplitude` angstroms (default 0.5), in the
+direction `--direction +` or `-` names. The mode is imaginary or real, by
+ORCA's own mode number. A transition state's imaginary mode is its reaction
+coordinate: displace the geometry to a file, then `orcamon derive` a job from
+the result and optimize to land on one side of the saddle.
 
 `orcamon connectivity JOB` lists the bonds a run formed and broke, from the
 first geometry the output printed to the latest (or `--cycle`, `--step`); on
