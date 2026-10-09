@@ -55,7 +55,10 @@ fixture both need lives in `test_monitor.py` and `test_orcamon.py` imports it.
 
 ### Issue tracker
 
-Issues and specs live as GitHub issues (via `gh`). See `docs/agents/issue-tracker.md`.
+Issues and specs live as GitHub issues (via `gh`). Read one with
+`gh issue view <n> --json number,title,body,labels,comments`: the plain
+`gh issue view <n>` form errors on the deprecated Projects-classic field, so
+always pass `--json`. See `docs/agents/issue-tracker.md`.
 
 ### Triage labels
 
