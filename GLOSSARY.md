@@ -41,8 +41,9 @@ The default jobs list, each job folded under the folder of its directory.
 _Avoid_: hierarchy, structure
 
 **Flat list**:
-The jobs list with its Tree folded away, each row showing a job's full Label;
-shown while a Search or a Sort is active.
+The jobs list with its Tree folded away, each row showing a job's Label, cut
+from the front with a leading `…` when too long for its column; shown while a
+Search or a Sort is active.
 _Avoid_: sorted view, filtered list
 
 **Search**:
