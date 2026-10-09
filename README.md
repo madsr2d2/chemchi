@@ -295,7 +295,9 @@ a job restarted some other way, where liveness cannot see it, can read
   stalled?, quiet or queued, or with a live driver — is never deleted: its row,
   or a folder holding one, opens a warning with no confirm. A row whose file is
   already gone says so and rescans. On a remote root `d` refuses, since deleting
-  would only change the local mirror until the next sync restores it.
+  would only change the local mirror until the next sync restores it. A symlink
+  row — file or folder — is unlinked: the link goes and nothing it points at is
+  touched, and a linked directory is never walked into.
 
 ## Jobs on another machine
 

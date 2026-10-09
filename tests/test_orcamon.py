@@ -5365,6 +5365,94 @@ def test_the_tui_refuses_to_delete_on_a_remote_root():
         asyncio.run(drive(t))
 
 
+def test_the_tui_deletes_through_a_link_only_the_link():
+    print("\nd removes a symlink row and nothing it points at: a Shown-file "
+          "link, a linked directory inside a folder, and a folder row that is "
+          "itself a link (delete)")
+    import asyncio
+    import shutil
+    import tempfile
+    import time as _time
+    from pathlib import Path
+
+    from orcamon.tui.app import DeletePrompt, MonitorApp
+
+    async def drive(root, outside, kind):
+        app = MonitorApp(root, liveness="mtime", graphics="text", notify_mode="off")
+        async with app.run_test(size=(180, 50)) as pilot:
+            table = app.query_one("#job_table")
+
+            async def until(cond, seconds=6.0):
+                deadline = _time.monotonic() + seconds
+                while not cond() and _time.monotonic() < deadline:
+                    await pilot.pause(0.05)
+                return cond()
+
+            await until(lambda: app.jobs and all(j.parsed for j in app.jobs))
+            await pilot.pause(0.2)
+            table.focus()
+            if kind == "file":
+                app._select_label("link")
+                await pilot.pause(0.1)
+                link = root / "link" / "job.out"
+            else:
+                await pilot.press("E")
+                await pilot.pause(0.1)
+                link = root / "grp" / "linkdir" if kind == "inside" else root / "grp"
+                if kind == "folder":
+                    shutil.rmtree(root / "grp")
+                    link.symlink_to(outside, target_is_directory=True)
+                table.move_cursor(row=table.get_row_index("dir:grp"))
+                await pilot.pause(0.1)
+            await pilot.press("d")
+            await until(lambda: isinstance(app.screen, DeletePrompt))
+            await pilot.press("enter")
+            await until(lambda: not os.path.lexists(link))
+            check(f"a {kind} symlink is removed and its target untouched",
+                  not os.path.lexists(link) and (outside / "sentinel.txt").is_file(),
+                  f"link={os.path.lexists(link)} sentinel={(outside / 'sentinel.txt').is_file()}")
+
+    saved = os.environ.get("XDG_STATE_HOME")
+    with tempfile.TemporaryDirectory() as tmp:
+        os.environ["XDG_STATE_HOME"] = tmp
+        try:
+            base = Path(tmp)
+            # a Shown-file symlink to a file outside the root
+            root, outside = base / "file", base / "file_out"
+            _water_job(root, "link")
+            outside.mkdir()
+            (outside / "sentinel.txt").write_text("TARGET\n" + _DONE + "\n")
+            (root / "link" / "job.out").unlink()
+            (root / "link" / "job.out").symlink_to(outside / "sentinel.txt")
+            asyncio.run(drive(root, outside, "file"))
+
+            # a symlinked directory inside a folder the person deletes
+            root, outside = base / "inside", base / "inside_out"
+            for name in ("grp/a", "grp/b"):
+                _water_job(root, name)
+            outside.mkdir()
+            (outside / "sentinel.txt").write_text("keep\n")
+            (root / "grp" / "linkdir").symlink_to(outside, target_is_directory=True)
+            asyncio.run(drive(root, outside, "inside"))
+
+            # a folder row whose own path is a symlink to a directory
+            root, outside = base / "folder", base / "folder_out"
+            for name in ("grp/a", "grp/b"):
+                job_dir = root / name
+                job_dir.mkdir(parents=True)
+                (job_dir / "calc.inp").write_text(_OPT_FREQ)
+            for name in ("a", "b"):
+                (outside / name).mkdir(parents=True)
+                (outside / name / "calc.inp").write_text(_OPT_FREQ)
+            (outside / "sentinel.txt").write_text("keep\n")
+            asyncio.run(drive(root, outside, "folder"))
+        finally:
+            if saved is None:
+                os.environ.pop("XDG_STATE_HOME", None)
+            else:
+                os.environ["XDG_STATE_HOME"] = saved
+
+
 def test_the_tui_previews_an_edit():
     print("\nthe TUI previews an edit with e, + and -, and escape drops it")
     import asyncio
@@ -13826,6 +13914,7 @@ TESTS = [
     "test_the_tui_refuses_to_delete_a_running_job",
     "test_the_tui_refuses_to_delete_a_gone_row",
     "test_the_tui_refuses_to_delete_on_a_remote_root",
+    "test_the_tui_deletes_through_a_link_only_the_link",
     "test_the_tui_previews_an_edit",
     "test_a_typed_value_lands_on_the_geometry_shown",
     "test_a_nudge_computes_the_bonds_once",

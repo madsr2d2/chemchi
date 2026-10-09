@@ -3011,7 +3011,7 @@ class MonitorApp(App):
             return
         if row.job is not None:
             job = next((one for one in self.jobs if one.label == row.job), None)
-            if job is None or not path.exists() or not _job_on_disk(job):
+            if job is None or not os.path.lexists(path) or not _job_on_disk(job):
                 self._nothing_to_delete()
                 return
             if may_still_run(job):
@@ -3021,18 +3021,23 @@ class MonitorApp(App):
                 return
             message = f"delete {path}?"
         elif row.folder is not None:
-            if not path.is_dir():
+            if path.is_symlink():
+                # A link row: the link goes and nothing it points at is named,
+                # walked or removed (delete).
+                message = f"delete {path}?"
+            elif path.is_dir():
+                under = self._jobs_under(row.folder, parsed_only=False)
+                running = [one for one in under if may_still_run(one)]
+                if running:
+                    self.push_screen(DeletePrompt(
+                        f"{path}/: {len(running)} of its jobs may still be running: "
+                        "not deleted", confirm=False))
+                    return
+                message = (f"delete {path}/ and everything in it "
+                           f"({_files_under(path)} files, {len(under)} jobs)?")
+            else:
                 self._nothing_to_delete()
                 return
-            under = self._jobs_under(row.folder, parsed_only=False)
-            running = [one for one in under if may_still_run(one)]
-            if running:
-                self.push_screen(DeletePrompt(
-                    f"{path}/: {len(running)} of its jobs may still be running: "
-                    "not deleted", confirm=False))
-                return
-            message = (f"delete {path}/ and everything in it "
-                       f"({_files_under(path)} files, {len(under)} jobs)?")
         else:
             return
 
@@ -3061,10 +3066,15 @@ class MonitorApp(App):
         """Remove a folder row's directory and everything under it, then take
         its rows and the rows of the Jobs it held off the list at once and
         rescan (delete). Only `path` goes: an ancestor left empty by the
-        removal stays, because `rmtree` never touches it."""
+        removal stays, because `rmtree` never touches it. A `path` that is
+        itself a symlink is unlinked -- the link goes and nothing it points at
+        is walked or removed."""
         removed = {job.label for job in self._jobs_under(folder, parsed_only=False)}
         try:
-            shutil.rmtree(path)
+            if path.is_symlink():
+                path.unlink()
+            else:
+                shutil.rmtree(path)
         except OSError as exc:
             self.notify(f"could not delete {path}: {exc}", severity="error")
             return
