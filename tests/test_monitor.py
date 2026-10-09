@@ -2361,6 +2361,71 @@ def test_the_job_list_searches():
           == jobtree.build_flat_rows(E, "scan", files), "")
 
 
+def test_the_job_list_sorts():
+    print("\nthe jobs list sorts by status (needs a look first) or label, and "
+          "reverses, as a flat list (sort)")
+    from orcamon.tui import jobtree
+
+    E = [
+        ("run_b", "run_b/job.out"), ("quiet", "quiet/job.out"),
+        ("stalled", "stalled/job.out"), ("failed", "failed/job.out"),
+        ("stopped", "stopped/job.out"), ("queued", "queued/job.out"),
+        ("fin_flag", "fin_flag/job.out"), ("finished", "finished/job.out"),
+        ("not_run", "not_run/job.out"), ("run_a", "run_a/job.out"),
+    ]
+    files = {label: "job.out" for label, _ in E}
+    statuses = {
+        "run_b": ("running", False), "run_a": ("running", False),
+        "stalled": ("stalled?", False), "quiet": ("quiet", False),
+        "failed": ("failed", False), "stopped": ("stopped", False),
+        "queued": ("queued", False), "fin_flag": ("finished", True),
+        "finished": ("finished", False), "not_run": ("not run", False),
+    }
+    order = lambda sort: [r.key for r in
+                          jobtree.build_view(E, set(), "", files, sort=sort,
+                                             statuses=statuses)]
+    expected = ["run_a", "run_b", "stalled", "quiet", "failed", "stopped",
+                "queued", "fin_flag", "finished", "not_run"]
+    check("a status sort runs running first, ties by label, and ends at not run",
+          order(("status", False)) == expected, f"{order(('status', False))}")
+
+    check("a reversed status sort flips the whole order",
+          order(("status", True)) == list(reversed(expected)),
+          f"{order(('status', True))}")
+
+    check("a job sort is A to Z, reversed Z to A",
+          order(("job", False)) == sorted(files)
+          and order(("job", True)) == sorted(files, reverse=True),
+          f"{order(('job', False))} {order(('job', True))}")
+
+    check("the status rank puts a flagged finish above a clean one and "
+          "running at the top",
+          jobtree.status_rank("running") == 0
+          and jobtree.status_rank("finished", True)
+          < jobtree.status_rank("finished", False)
+          and jobtree.status_rank("not run")
+          == max(jobtree.status_rank(value, flag)
+                 for value, flag in statuses.values()),
+          f"{jobtree.status_rank('finished', True)} "
+          f"{jobtree.status_rank('finished', False)}")
+
+    query = lambda sort: [r.key for r in
+                          jobtree.build_view(E, set(), "e", files, sort=sort,
+                                             statuses=statuses)]
+    check("a search and a sort compose: the matches come back ordered",
+          query(None) == ["quiet", "stalled", "failed", "stopped", "queued",
+                          "finished"]
+          and query(("job", False))
+          == ["failed", "finished", "queued", "quiet", "stalled", "stopped"]
+          and query(("status", False))
+          == ["stalled", "quiet", "failed", "stopped", "queued", "finished"],
+          f"{query(None)} {query(('job', False))} {query(('status', False))}")
+
+    check("with no query and no sort the view is the tree, unchanged",
+          jobtree.build_view(E, {"run_a"}, "", files, statuses=statuses)
+          == jobtree.build_rows(E, {"run_a"}), "")
+
+
 def test_a_status_reads_in_five_letters():
     print("\nthe job list's status is short enough for its column (D5)")
     from orcamon.tui import jobtree
@@ -5585,6 +5650,7 @@ if __name__ == "__main__":
     test_a_click_picks_what_is_drawn_there()
     test_the_job_tree_rows()
     test_the_job_list_searches()
+    test_the_job_list_sorts()
     test_a_status_reads_in_five_letters()
     test_every_marker_reaches_its_parser()
     test_irc_rows_are_parsed()

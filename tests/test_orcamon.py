@@ -2620,6 +2620,178 @@ def test_the_tui_searches_the_job_list():
                 os.environ["XDG_STATE_HOME"] = saved
 
 
+def test_the_tui_sorts_the_job_list():
+    print("\nclicking a column header sorts the flat list by status or label, "
+          "reverses, returns to the tree, and esc leaves sort mode (sort)")
+    import asyncio
+    import tempfile
+    import time as _time
+    from pathlib import Path
+
+    from orcamon.tui.app import KeysPanel, MonitorApp
+
+    def _partial(root, name, text):
+        d = root / name
+        d.mkdir(parents=True)
+        (d / "job.inp").write_text(_OPT_FREQ)
+        out = d / "job.out"
+        out.write_text(text)
+        return out
+
+    async def drive(root):
+        app = MonitorApp(root, liveness="mtime", graphics="text", notify_mode="off")
+        async with app.run_test(size=(180, 50)) as pilot:
+            table = app.query_one("#job_table")
+            field = app.query_one("#search")
+
+            async def until(cond, seconds=5.0):
+                deadline = _time.monotonic() + seconds
+                while not cond() and _time.monotonic() < deadline:
+                    await pilot.pause(0.05)
+                return cond()
+
+            await until(lambda: app.jobs and all(j.parsed for j in app.jobs)
+                        and app._rows)
+            await pilot.pause(0.3)
+            table.focus()
+            await pilot.pause(0.1)
+
+            keys = lambda: [row.key.value for row in table.ordered_rows]
+            column = lambda name: next(c for c in table.ordered_columns
+                                       if c.key.value == name)
+
+            async def click_header(index):
+                region = table._get_column_region(index)
+                dx = table.content_region.x - table.region.x
+                dy = table.content_region.y - table.region.y
+                await pilot.click("#job_table",
+                                  offset=(region.x + region.width // 2 + dx, dy))
+                await pilot.pause(0.3)
+
+            app._select_label("opt")
+            await pilot.pause(0.2)
+            tree = keys()
+            check("the pane starts as the folder tree",
+                  any(k.startswith("dir:") for k in tree), f"{tree}")
+
+            await click_header(1)  # the status column
+            status_order = ["run_b", "quiet", "failed", "opt", "todo"]
+            check("clicking the status header sorts needs-a-look first as a flat "
+                  "list, ties by label, and marks the header",
+                  keys() == status_order
+                  and not any(k.startswith("dir:") for k in keys())
+                  and column("status").label.plain == "status▲"
+                  and column("job").label.plain == "job",
+                  f"{keys()} {column('status').label.plain!r} "
+                  f"{column('job').label.plain!r}")
+
+            check("the selected job survives the sort, and the panes follow it",
+                  app.selected_label == "opt"
+                  and str(table.get_cell("opt", "job")) == "opt"
+                  and app.query_one("#geometry").border_subtitle == "opt",
+                  f"{app.selected_label!r} "
+                  f"{app.query_one('#geometry').border_subtitle!r}")
+
+            await click_header(1)
+            check("a second click reverses the order and the marker",
+                  keys() == list(reversed(status_order))
+                  and column("status").label.plain == "status▼"
+                  and app.selected_label == "opt",
+                  f"{keys()} {column('status').label.plain!r} "
+                  f"{app.selected_label!r}")
+
+            await click_header(1)
+            check("a third click returns to the tree and clears the marker",
+                  keys() == tree
+                  and column("status").label.plain == "status"
+                  and column("job").label.plain == "job"
+                  and app.selected_label == "opt",
+                  f"{keys()} {column('status').label.plain!r} "
+                  f"{app.selected_label!r}")
+
+            await click_header(0)  # the job column
+            check("clicking the job header sorts the flat list A to Z by label",
+                  keys() == sorted(status_order)
+                  and not any(k.startswith("dir:") for k in keys())
+                  and column("job").label.plain == "job▲",
+                  f"{keys()} {column('job').label.plain!r}")
+
+            # Search and sort are independent in both directions. A status
+            # sort puts quiet before failed, while the entries' own order puts
+            # failed first.
+            await click_header(1)
+            await pilot.press("slash")
+            await pilot.press(*"e")
+            await pilot.pause(0.3)
+            check("a query filters the sorted list, reordered by the sort",
+                  keys() == ["quiet", "failed"] and app.sort_column == "status"
+                  and column("status").label.plain == "status▲",
+                  f"{keys()} {app.sort_column!r} {field.value!r} "
+                  f"{app.search_query!r} {app.focused}")
+
+            await pilot.press("escape")
+            await pilot.pause(0.3)
+            check("escape in the search field clears the query but keeps the sort",
+                  field.value == "" and app.sort_column == "status"
+                  and keys() == status_order and app.focused is table,
+                  f"{field.value!r} {app.sort_column!r} {keys()} {app.focused}")
+
+            await pilot.press("slash")
+            await pilot.press(*"e")
+            await pilot.pause(0.3)
+            table.focus()
+            await pilot.pause(0.1)
+            await pilot.press("escape")
+            await pilot.pause(0.3)
+            check("escape on the table leaves the sort but keeps the query",
+                  app.sort_column is None and app.search_query == "e"
+                  and column("status").label.plain == "status"
+                  and keys() == ["failed", "quiet"],
+                  f"{app.sort_column!r} {app.search_query!r} {keys()}")
+
+            await pilot.press("slash")
+            await pilot.press("escape")
+            await pilot.pause(0.3)
+            check("clearing the query returns to the tree",
+                  field.value == "" and app.search_query == ""
+                  and keys() == tree,
+                  f"{field.value!r} {app.search_query!r} {keys()}")
+
+            await pilot.press("question_mark")
+            deadline = _time.monotonic() + 2
+            while not isinstance(app.screen, KeysPanel) and _time.monotonic() < deadline:
+                await pilot.pause(0.05)
+            text = "\n".join(str(widget.content) for widget in app.screen.query("Static"))
+            check("the ? panel's jobs group lists the sort and table-esc keys",
+                  "job status" in text and "sort" in text
+                  and "leave sort" in text,
+                  f"{text!r}")
+            await pilot.press("escape")
+            await pilot.pause(0.2)
+
+    saved = os.environ.get("XDG_STATE_HOME")
+    with tempfile.TemporaryDirectory() as tmp:
+        os.environ["XDG_STATE_HOME"] = tmp
+        try:
+            root = Path(tmp) / "tree"
+            root.mkdir()
+            _water_job(root, "opt")  # finished
+            _partial(root, "run_b", _opt(2, [-80.0, -80.1]))  # fresh: running
+            quiet = _partial(root, "quiet", _opt(2, [-80.0, -80.1]))
+            old = _time.time() - 4000  # past the default 1800 s quiet window
+            os.utime(quiet, (old, old))
+            _partial(root, "failed", _ERROR_OUT)
+            todo = root / "todo"
+            todo.mkdir(parents=True)
+            (todo / "job.inp").write_text(_OPT_FREQ)  # no output: not run
+            asyncio.run(drive(root))
+        finally:
+            if saved is None:
+                os.environ.pop("XDG_STATE_HOME", None)
+            else:
+                os.environ["XDG_STATE_HOME"] = saved
+
+
 def test_the_job_list_is_name_and_status():
     print("\nthe job list is a name and a short status, and a folder counts its worst (D5)")
     import asyncio
@@ -12258,6 +12430,7 @@ if __name__ == "__main__":
     test_the_tui_selects_atoms_by_number()
     test_the_job_tree_folds()
     test_the_tui_searches_the_job_list()
+    test_the_tui_sorts_the_job_list()
     test_the_job_list_is_name_and_status()
     test_the_job_list_names_files()
     test_the_geometry_gets_the_screen()
