@@ -4774,6 +4774,99 @@ def test_a_fold_keeps_the_last_job_selected():
                 os.environ["XDG_STATE_HOME"] = saved
 
 
+def test_deleting_a_job_removes_its_row_live():
+    print("\ndeleting a job's directory drops its row and bookkeeping on the "
+          "next scan, moves the selection to its neighbour and clears the "
+          "panes (ADR-0002)")
+    import asyncio
+    import shutil
+    import tempfile
+    import time as _time
+    from pathlib import Path
+
+    from orcamon.tui.app import MonitorApp
+
+    async def drive(root):
+        app = MonitorApp(root, liveness="mtime", graphics="text", notify_mode="off")
+        async with app.run_test(size=(180, 50)) as pilot:
+            table = app.query_one("#job_table")
+            geometry = app.query_one("#geometry")
+
+            async def until(cond, seconds=6.0):
+                deadline = _time.monotonic() + seconds
+                while not cond() and _time.monotonic() < deadline:
+                    await pilot.pause(0.05)
+                return cond()
+
+            await until(lambda: app.jobs and all(j.parsed for j in app.jobs))
+            await pilot.pause(0.3)
+            keys = lambda: [row.key.value for row in table.ordered_rows]
+
+            app._select_label("two")
+            await pilot.pause(0.2)
+            removed = next(j for j in app.jobs if j.label == "two")
+            check("the panes show the job about to be deleted",
+                  app.selected_label == "two" and geometry.border_subtitle == "two",
+                  f"{app.selected_label!r} {geometry.border_subtitle!r}")
+
+            shutil.rmtree(root / "two")
+            app.refresh_all()
+            await until(lambda: "two" not in [j.label for j in app.jobs])
+            await pilot.pause(0.2)
+
+            check("the deleted job leaves the list and its row, and the panes "
+                  "move to its neighbour rather than keep drawing it",
+                  [j.label for j in app.jobs] == ["one", "three"]
+                  and "two" not in keys()
+                  and app.selected_label == "three"
+                  and geometry.border_subtitle == "three",
+                  f"{[j.label for j in app.jobs]} {keys()} "
+                  f"{app.selected_label!r} {geometry.border_subtitle!r}")
+            check("every trace of the deleted job is dropped",
+                  id(removed) not in app._reports
+                  and id(removed) not in app._cached_offsets
+                  and "two" not in app._rendered_rows,
+                  f"{id(removed)} {list(app._rendered_rows)}")
+
+            app._select_label("three")
+            await pilot.pause(0.1)
+            (root / "one" / "job.inp").unlink()  # the directory survives
+            app.refresh_all()
+            await until(lambda: "one" not in [j.label for j in app.jobs])
+            await pilot.pause(0.2)
+            check("deleting another job's input removes it while its "
+                  "directory may stay, and leaves the selection where it was",
+                  app.selected_label == "three" and geometry.border_subtitle == "three",
+                  f"{app.selected_label!r} {geometry.border_subtitle!r}")
+
+            shutil.rmtree(root / "three")
+            app.refresh_all()
+            await until(lambda: not app.jobs)
+            await pilot.pause(0.2)
+            check("deleting the last job leaves the placeholder, not stale geometry",
+                  app.jobs == [] and app.selected_label is None
+                  and geometry.border_subtitle == ""
+                  and app._rendered_text.get("summary") == "No job selected",
+                  f"{app.jobs} {app.selected_label!r} "
+                  f"{geometry.border_subtitle!r} "
+                  f"{app._rendered_text.get('summary')!r}")
+
+    saved = os.environ.get("XDG_STATE_HOME")
+    with tempfile.TemporaryDirectory() as tmp:
+        os.environ["XDG_STATE_HOME"] = tmp
+        try:
+            root = Path(tmp) / "tree"
+            root.mkdir()
+            for name in ("one", "two", "three"):
+                _water_job(root, name)
+            asyncio.run(drive(root))
+        finally:
+            if saved is None:
+                os.environ.pop("XDG_STATE_HOME", None)
+            else:
+                os.environ["XDG_STATE_HOME"] = saved
+
+
 def test_the_tui_previews_an_edit():
     print("\nthe TUI previews an edit with e, + and -, and escape drops it")
     import asyncio
@@ -13227,6 +13320,7 @@ if __name__ == "__main__":
     test_the_command_palette_is_off()
     test_the_tui_survives_a_missing_geometry_pane()
     test_a_fold_keeps_the_last_job_selected()
+    test_deleting_a_job_removes_its_row_live()
     test_the_tui_previews_an_edit()
     test_a_typed_value_lands_on_the_geometry_shown()
     test_a_nudge_computes_the_bonds_once()

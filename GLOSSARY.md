@@ -57,6 +57,19 @@ column (by Label), chosen by clicking that column's header or pressing its
 key.
 _Avoid_: order, group
 
+**Delete**:
+Removing a jobs-list row from the machine that holds it: one file, or a folder
+with everything under it, permanently and only once the person confirms it. A
+job that may still be running is never deleted.
+_Avoid_: remove, clean, trash
+
+**Removed job**:
+A job discovery no longer finds under the root because its directory or input
+was deleted; the jobs list drops its row on the next scan and moves the
+selection past it. The act is deleting the job; the state is that it has been
+removed.
+_Avoid_: gone, missing
+
 ## Modes and geometry
 
 **Normal mode**:
