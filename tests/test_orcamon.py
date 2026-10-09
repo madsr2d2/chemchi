@@ -2657,8 +2657,10 @@ def test_the_tui_sorts_the_job_list():
             await pilot.pause(0.1)
 
             keys = lambda: [row.key.value for row in table.ordered_rows]
-            column = lambda name: next(c for c in table.ordered_columns
-                                       if c.key.value == name)
+            # The DRAWN header line, not the columns' label objects: a marker
+            # written into a label but never redrawn must fail these checks
+            # (sort).
+            header = lambda: table.render_line(0).text
 
             async def click_header(index):
                 region = table._get_column_region(index)
@@ -2680,10 +2682,9 @@ def test_the_tui_sorts_the_job_list():
                   "list, ties by label, and marks the header",
                   keys() == status_order
                   and not any(k.startswith("dir:") for k in keys())
-                  and column("status").label.plain == "status▲"
-                  and column("job").label.plain == "job",
-                  f"{keys()} {column('status').label.plain!r} "
-                  f"{column('job').label.plain!r}")
+                  and "status▲" in header()
+                  and "job▲" not in header() and "job▼" not in header(),
+                  f"{keys()} {header()!r}")
 
             check("the selected job survives the sort, and the panes follow it",
                   app.selected_label == "opt"
@@ -2695,26 +2696,25 @@ def test_the_tui_sorts_the_job_list():
             await click_header(1)
             check("a second click reverses the order and the marker",
                   keys() == list(reversed(status_order))
-                  and column("status").label.plain == "status▼"
+                  and "status▼" in header()
                   and app.selected_label == "opt",
-                  f"{keys()} {column('status').label.plain!r} "
+                  f"{keys()} {header()!r} "
                   f"{app.selected_label!r}")
 
             await click_header(1)
             check("a third click returns to the tree and clears the marker",
                   keys() == tree
-                  and column("status").label.plain == "status"
-                  and column("job").label.plain == "job"
+                  and "▲" not in header() and "▼" not in header()
                   and app.selected_label == "opt",
-                  f"{keys()} {column('status').label.plain!r} "
+                  f"{keys()} {header()!r} "
                   f"{app.selected_label!r}")
 
             await click_header(0)  # the job column
             check("clicking the job header sorts the flat list A to Z by label",
                   keys() == sorted(status_order)
                   and not any(k.startswith("dir:") for k in keys())
-                  and column("job").label.plain == "job▲",
-                  f"{keys()} {column('job').label.plain!r}")
+                  and "job▲" in header() and "status▲" not in header(),
+                  f"{keys()} {header()!r}")
 
             # Search and sort are independent in both directions. A status
             # sort puts quiet before failed, while the entries' own order puts
@@ -2725,7 +2725,7 @@ def test_the_tui_sorts_the_job_list():
             await pilot.pause(0.3)
             check("a query filters the sorted list, reordered by the sort",
                   keys() == ["quiet", "failed"] and app.sort_column == "status"
-                  and column("status").label.plain == "status▲",
+                  and "status▲" in header(),
                   f"{keys()} {app.sort_column!r} {field.value!r} "
                   f"{app.search_query!r} {app.focused}")
 
@@ -2745,9 +2745,9 @@ def test_the_tui_sorts_the_job_list():
             await pilot.pause(0.3)
             check("escape on the table leaves the sort but keeps the query",
                   app.sort_column is None and app.search_query == "e"
-                  and column("status").label.plain == "status"
+                  and "▲" not in header() and "▼" not in header()
                   and keys() == ["failed", "quiet"],
-                  f"{app.sort_column!r} {app.search_query!r} {keys()}")
+                  f"{app.sort_column!r} {app.search_query!r} {keys()} {header()!r}")
 
             await pilot.press("slash")
             await pilot.press("escape")
@@ -2763,8 +2763,182 @@ def test_the_tui_sorts_the_job_list():
                 await pilot.pause(0.05)
             text = "\n".join(str(widget.content) for widget in app.screen.query("Static"))
             check("the ? panel's jobs group lists the sort and table-esc keys",
-                  "job status" in text and "sort" in text
-                  and "leave sort" in text,
+                  "s a" in text and "job status" not in text
+                  and "sort" in text and "leave sort" in text,
+                  f"{text!r}")
+            await pilot.press("escape")
+            await pilot.pause(0.2)
+
+    saved = os.environ.get("XDG_STATE_HOME")
+    with tempfile.TemporaryDirectory() as tmp:
+        os.environ["XDG_STATE_HOME"] = tmp
+        try:
+            root = Path(tmp) / "tree"
+            root.mkdir()
+            _water_job(root, "opt")  # finished
+            _partial(root, "run_b", _opt(2, [-80.0, -80.1]))  # fresh: running
+            quiet = _partial(root, "quiet", _opt(2, [-80.0, -80.1]))
+            old = _time.time() - 4000  # past the default 1800 s quiet window
+            os.utime(quiet, (old, old))
+            _partial(root, "failed", _ERROR_OUT)
+            todo = root / "todo"
+            todo.mkdir(parents=True)
+            (todo / "job.inp").write_text(_OPT_FREQ)  # no output: not run
+            asyncio.run(drive(root))
+        finally:
+            if saved is None:
+                os.environ.pop("XDG_STATE_HOME", None)
+            else:
+                os.environ["XDG_STATE_HOME"] = saved
+
+
+def test_the_sort_keys_cycle_the_job_list():
+    print("\ns and a cycle the status/job sort from the table, the drawn header "
+          "follows, and esc with no sort active does nothing (sort)")
+    import asyncio
+    import tempfile
+    import time as _time
+    from pathlib import Path
+
+    from orcamon.tui.app import KeysPanel, MonitorApp
+
+    def _partial(root, name, text):
+        d = root / name
+        d.mkdir(parents=True)
+        (d / "job.inp").write_text(_OPT_FREQ)
+        out = d / "job.out"
+        out.write_text(text)
+        return out
+
+    async def drive(root):
+        app = MonitorApp(root, liveness="mtime", graphics="text", notify_mode="off")
+        async with app.run_test(size=(180, 50)) as pilot:
+            table = app.query_one("#job_table")
+
+            async def until(cond, seconds=5.0):
+                deadline = _time.monotonic() + seconds
+                while not cond() and _time.monotonic() < deadline:
+                    await pilot.pause(0.05)
+                return cond()
+
+            await until(lambda: app.jobs and all(j.parsed for j in app.jobs)
+                        and app._rows)
+            await pilot.pause(0.3)
+            table.focus()
+            await pilot.pause(0.1)
+
+            keys = lambda: [row.key.value for row in table.ordered_rows]
+            # The DRAWN header line, not the columns' label objects: a marker
+            # written into a label but never redrawn must fail these checks (sort).
+            header = lambda: table.render_line(0).text
+
+            async def click_header(index):
+                region = table._get_column_region(index)
+                dx = table.content_region.x - table.region.x
+                dy = table.content_region.y - table.region.y
+                await pilot.click("#job_table",
+                                  offset=(region.x + region.width // 2 + dx, dy))
+                await pilot.pause(0.3)
+
+            app._select_label("opt")
+            await pilot.pause(0.2)
+            tree = keys()
+            status_order = ["run_b", "quiet", "failed", "opt", "todo"]
+
+            await pilot.press("s")
+            await pilot.pause(0.3)
+            check("s sorts the status cycle's first step: the flat list needs-a-look "
+                  "first, and the drawn header carries the marker",
+                  keys() == status_order
+                  and not any(k.startswith("dir:") for k in keys())
+                  and app.sort_column == "status" and not app.sort_reverse
+                  and "status▲" in header() and "job▲" not in header(),
+                  f"{keys()} {app.sort_column!r} {app.sort_reverse} {header()!r}")
+
+            await pilot.press("s")
+            await pilot.pause(0.3)
+            check("a second s reverses the sort and the drawn header marker",
+                  keys() == list(reversed(status_order))
+                  and app.sort_column == "status" and app.sort_reverse
+                  and "status▼" in header(),
+                  f"{keys()} {app.sort_column!r} {app.sort_reverse} {header()!r}")
+
+            await pilot.press("s")
+            await pilot.pause(0.3)
+            check("a third s returns to the tree and clears the drawn marker",
+                  keys() == tree and app.sort_column is None
+                  and "▲" not in header() and "▼" not in header(),
+                  f"{keys()} {app.sort_column!r} {header()!r}")
+
+            await pilot.press("a")
+            await pilot.pause(0.3)
+            check("a sorts by Label A to Z and marks the drawn job header",
+                  keys() == sorted(status_order)
+                  and not any(k.startswith("dir:") for k in keys())
+                  and app.sort_column == "job" and not app.sort_reverse
+                  and "job▲" in header() and "status▲" not in header(),
+                  f"{keys()} {app.sort_column!r} {app.sort_reverse} {header()!r}")
+
+            await pilot.press("a")
+            await pilot.pause(0.3)
+            check("a second a reverses by Label",
+                  keys() == sorted(status_order, reverse=True)
+                  and app.sort_column == "job" and app.sort_reverse
+                  and "job▼" in header(),
+                  f"{keys()} {app.sort_column!r} {app.sort_reverse} {header()!r}")
+
+            await pilot.press("a")
+            await pilot.pause(0.3)
+            check("a third a returns to the tree",
+                  keys() == tree and app.sort_column is None,
+                  f"{keys()} {app.sort_column!r} {header()!r}")
+
+            await click_header(0)  # the job header
+            await pilot.press("a")
+            await pilot.pause(0.3)
+            check("a key after a header click continues the same cycle: the click "
+                  "sorted A to Z, the key reverses it",
+                  app.sort_column == "job" and app.sort_reverse
+                  and keys() == sorted(status_order, reverse=True)
+                  and "job▼" in header(),
+                  f"{app.sort_column!r} {app.sort_reverse} {keys()} {header()!r}")
+
+            await click_header(1)  # the status header, a fresh cycle
+            await pilot.press("s")
+            await pilot.pause(0.3)
+            check("a key after a click on the other header continues that cycle too",
+                  app.sort_column == "status" and app.sort_reverse
+                  and keys() == list(reversed(status_order))
+                  and "status▼" in header(),
+                  f"{app.sort_column!r} {app.sort_reverse} {keys()} {header()!r}")
+
+            await pilot.press("escape")
+            await pilot.pause(0.3)
+            check("escape on the table leaves the sort",
+                  app.sort_column is None and keys() == tree
+                  and "▲" not in header() and "▼" not in header(),
+                  f"{app.sort_column!r} {keys()} {header()!r}")
+
+            app._select_label("opt")
+            await pilot.pause(0.2)
+            cursor = table.cursor_coordinate.row
+            await pilot.press("escape")
+            await pilot.pause(0.3)
+            check("escape with no sort active does nothing: the rows and the cursor "
+                  "stay where they were",
+                  app.sort_column is None and keys() == tree
+                  and table.cursor_coordinate.row == cursor
+                  and app.selected_label == "opt",
+                  f"{app.sort_column!r} {keys()} {table.cursor_coordinate.row} "
+                  f"{cursor} {app.selected_label!r}")
+
+            await pilot.press("question_mark")
+            deadline = _time.monotonic() + 2
+            while not isinstance(app.screen, KeysPanel) and _time.monotonic() < deadline:
+                await pilot.pause(0.05)
+            text = "\n".join(str(widget.content) for widget in app.screen.query("Static"))
+            check("the ? panel lists s a as sort, not the old job/status pseudo-keys",
+                  "s a" in text and "sort" in text and "job status" not in text,
                   f"{text!r}")
             await pilot.press("escape")
             await pilot.pause(0.2)
@@ -12431,6 +12605,7 @@ if __name__ == "__main__":
     test_the_job_tree_folds()
     test_the_tui_searches_the_job_list()
     test_the_tui_sorts_the_job_list()
+    test_the_sort_keys_cycle_the_job_list()
     test_the_job_list_is_name_and_status()
     test_the_job_list_names_files()
     test_the_geometry_gets_the_screen()
