@@ -2222,8 +2222,9 @@ class JobTree(DataTable):
     The rows are `jobtree`'s pure output; the widget holds no tree state, it
     asks the app to change `open_folders` and rebuild. `enter`/`space` fold,
     `l`/`h` and the arrows open and close or step in and out, and `E`/`W`
-    open and close everything. `/` opens the search box; clicking a column
-    header sorts by it (sort); `esc` leaves sort mode, keeping the search."""
+    open and close everything. `/` opens the search box; `s`/`a` cycle the
+    status/job sort, clicking a column header sorts by it (sort); `esc`
+    leaves sort mode, keeping the search."""
 
     BINDINGS = [
         ("j", "cursor_down", "Down"),
@@ -2237,8 +2238,8 @@ class JobTree(DataTable):
         ("E", "open_all", "Open all"),
         ("W", "close_all", "Close all"),
         ("slash", "focus_search", "Search"),
-        ("job", "sort_job", "Sort by job"),
-        ("status", "sort_status", "Sort by status"),
+        ("a", "cycle_job_sort", "Sort by job"),
+        ("s", "cycle_status_sort", "Sort by status"),
         ("escape", "clear_sort", "Leave sort"),
     ]
 
@@ -2248,21 +2249,19 @@ class JobTree(DataTable):
     def action_clear_sort(self) -> None:
         self.app.clear_sort()
 
-    def action_sort_job(self) -> None:
-        """The `job` header was clicked (sort)."""
+    def action_cycle_job_sort(self) -> None:
+        """`a`: cycle the job (label) sort (sort)."""
         self.app.cycle_sort("job")
 
-    def action_sort_status(self) -> None:
-        """The `status` header was clicked (sort)."""
+    def action_cycle_status_sort(self) -> None:
+        """`s`: cycle the status sort (sort)."""
         self.app.cycle_sort("status")
 
     def on_data_table_header_selected(self, event: DataTable.HeaderSelected) -> None:
         """A column header was clicked: sort by it (sort)."""
         key = event.column_key.value
-        if key == "job":
-            self.action_sort_job()
-        elif key == "status":
-            self.action_sort_status()
+        if key in ("job", "status"):
+            self.app.cycle_sort(key)
 
     def _current(self) -> jobtree.Row | None:
         rows = self.app._rows
@@ -2309,8 +2308,7 @@ class JobTree(DataTable):
 # key or, for the sort, the header a person clicks -- the actions it fires,
 # what it does). The geometry keys split into viewing and picking so the column
 # stays inside the panel's box. A test holds the actions equal to the widgets'
-# own BINDINGS, so the panel cannot drift from them; the sort's `job`/`status`
-# bindings are the clicked headers, so those actions are listed too.
+# own BINDINGS, so the panel cannot drift from them.
 KEY_PANEL = {
     "jobs": (
         ("j k", ("cursor_down", "cursor_up"), "move"),
@@ -2318,7 +2316,7 @@ KEY_PANEL = {
         ("⏎/␣", ("toggle_folder",), "fold"),
         ("E W", ("open_all", "close_all"), "open / close"),
         ("/", ("focus_search",), "search"),
-        ("job status", ("sort_job", "sort_status"), "sort"),
+        ("s a", ("cycle_status_sort", "cycle_job_sort"), "sort"),
         ("esc", ("clear_sort",), "leave sort"),
     ),
     "chart": (
@@ -2885,16 +2883,19 @@ class MonitorApp(App):
         self.query_one("#job_table", JobTree).focus()
 
     def clear_sort(self) -> None:
-        """`esc` on the table: leave sort mode, keeping any active search, and
-        give the table the focus (sort)."""
+        """`esc` on the table: with a sort active, leave it, keeping any active
+        search, and give the table the focus; with none, do nothing (sort)."""
+        if self.sort_column is None:
+            return
         self.sort_column = None
         self.sort_reverse = False
         self._rebuild_rows()
         self.query_one("#job_table", JobTree).focus()
 
     def cycle_sort(self, column: str) -> None:
-        """A header click: sort by `column` A→Z / needs-a-look-first, a
-        second click reverses it, a third returns to the tree (sort)."""
+        """The `s`/`a` keys and a header click: sort by `column` A→Z /
+        needs-a-look-first, a second application reverses it, a third returns
+        to the tree (sort)."""
         if self.sort_column == column:
             if self.sort_reverse:
                 self.sort_column = None
