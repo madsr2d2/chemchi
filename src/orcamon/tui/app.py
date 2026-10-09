@@ -80,8 +80,15 @@ READING = "reading…"
 READING_STYLE = "dim italic"
 
 # D5: the list has a name and a short status; the summary carries the rest.
-JOB_COL_WIDTH = 22
 STATUS_COL_WIDTH = 7
+
+# What the jobs table spends on its own chrome: its round border, the cell
+# padding DataTable draws on each side of every column, and the vertical
+# scrollbar (Textual's default 2 cells). `_job_col_width` leaves the job
+# column what remains of the side pane after them and the status column.
+TABLE_BORDER_WIDTH = 2
+TABLE_CELL_PADDING = 1
+TABLE_SCROLLBAR_WIDTH = 2
 
 SIDE_WIDTH_DEFAULT = 36
 SIDE_WIDTH_MIN = 24
@@ -2222,8 +2229,9 @@ class JobTree(DataTable):
     The rows are `jobtree`'s pure output; the widget holds no tree state, it
     asks the app to change `open_folders` and rebuild. `enter`/`space` fold,
     `l`/`h` and the arrows open and close or step in and out, and `E`/`W`
-    open and close everything. `/` opens the search box; clicking a column
-    header sorts by it (sort); `esc` leaves sort mode, keeping the search."""
+    open and close everything. `/` opens the search box; `s`/`a` cycle the
+    status/job sort, clicking a column header sorts by it (sort); `esc`
+    leaves sort mode, keeping the search."""
 
     BINDINGS = [
         ("j", "cursor_down", "Down"),
@@ -2237,8 +2245,8 @@ class JobTree(DataTable):
         ("E", "open_all", "Open all"),
         ("W", "close_all", "Close all"),
         ("slash", "focus_search", "Search"),
-        ("job", "sort_job", "Sort by job"),
-        ("status", "sort_status", "Sort by status"),
+        ("a", "cycle_job_sort", "Sort by job"),
+        ("s", "cycle_status_sort", "Sort by status"),
         ("escape", "clear_sort", "Leave sort"),
     ]
 
@@ -2248,21 +2256,19 @@ class JobTree(DataTable):
     def action_clear_sort(self) -> None:
         self.app.clear_sort()
 
-    def action_sort_job(self) -> None:
-        """The `job` header was clicked (sort)."""
+    def action_cycle_job_sort(self) -> None:
+        """`a`: cycle the job (label) sort (sort)."""
         self.app.cycle_sort("job")
 
-    def action_sort_status(self) -> None:
-        """The `status` header was clicked (sort)."""
+    def action_cycle_status_sort(self) -> None:
+        """`s`: cycle the status sort (sort)."""
         self.app.cycle_sort("status")
 
     def on_data_table_header_selected(self, event: DataTable.HeaderSelected) -> None:
         """A column header was clicked: sort by it (sort)."""
         key = event.column_key.value
-        if key == "job":
-            self.action_sort_job()
-        elif key == "status":
-            self.action_sort_status()
+        if key in ("job", "status"):
+            self.app.cycle_sort(key)
 
     def _current(self) -> jobtree.Row | None:
         rows = self.app._rows
@@ -2309,8 +2315,7 @@ class JobTree(DataTable):
 # key or, for the sort, the header a person clicks -- the actions it fires,
 # what it does). The geometry keys split into viewing and picking so the column
 # stays inside the panel's box. A test holds the actions equal to the widgets'
-# own BINDINGS, so the panel cannot drift from them; the sort's `job`/`status`
-# bindings are the clicked headers, so those actions are listed too.
+# own BINDINGS, so the panel cannot drift from them.
 KEY_PANEL = {
     "jobs": (
         ("j k", ("cursor_down", "cursor_up"), "move"),
@@ -2318,7 +2323,7 @@ KEY_PANEL = {
         ("⏎/␣", ("toggle_folder",), "fold"),
         ("E W", ("open_all", "close_all"), "open / close"),
         ("/", ("focus_search",), "search"),
-        ("job status", ("sort_job", "sort_status"), "sort"),
+        ("s a", ("cycle_status_sort", "cycle_job_sort"), "sort"),
         ("esc", ("clear_sort",), "leave sort"),
     ),
     "chart": (
@@ -2702,7 +2707,7 @@ class MonitorApp(App):
         table.border_title = "jobs"
         table.cursor_type = "row"
         table.zebra_stripes = True
-        table.add_column("job", width=JOB_COL_WIDTH, key="job")
+        table.add_column("job", width=self._job_col_width(), key="job")
         table.add_column("status", width=STATUS_COL_WIDTH, key="status")
         if self.jobs:
             self.selected_label = self.jobs[0].label
@@ -2885,16 +2890,21 @@ class MonitorApp(App):
         self.query_one("#job_table", JobTree).focus()
 
     def clear_sort(self) -> None:
-        """`esc` on the table: leave sort mode, keeping any active search, and
-        give the table the focus (sort)."""
+        """`esc` on the table: with a sort active, leave it, keeping any active
+        search, and give the table the focus; with none, do nothing (sort)."""
+        if self.sort_column is None:
+            return
         self.sort_column = None
         self.sort_reverse = False
         self._rebuild_rows()
         self.query_one("#job_table", JobTree).focus()
 
     def cycle_sort(self, column: str) -> None:
-        """A header click: sort by `column` A→Z / needs-a-look-first, a
-        second click reverses it, a third returns to the tree (sort)."""
+        """The `s`/`a` keys and a header click: sort by `column` A→Z /
+        needs-a-look-first, a second application reverses it, a third returns
+        to the tree (sort). A sort that starts or reverses shows the top of
+        the list -- the cursor, the scroll and the selected job move to the
+        first row; leaving the sort keeps the selected job."""
         if self.sort_column == column:
             if self.sort_reverse:
                 self.sort_column = None
@@ -2904,7 +2914,7 @@ class MonitorApp(App):
         else:
             self.sort_column = column
             self.sort_reverse = False
-        self._rebuild_rows()
+        self._rebuild_rows(to_top=self.sort_column is not None)
 
     def on_input_changed(self, event: Input.Changed) -> None:
         """Filter the jobs list as the person types in the search box; the
@@ -3052,7 +3062,17 @@ class MonitorApp(App):
         return f"geometry ({' · '.join(parts)})"
 
     def _job_col_width(self) -> int:
-        return JOB_COL_WIDTH + (self.side_width - SIDE_WIDTH_DEFAULT)
+        """The job column's cell width: the side pane less the table's border
+        and vertical scrollbar, the status column with its cell padding, and
+        this column's own padding. The scrollbar's cells are reserved even
+        while it is hidden, so a longer list cannot grow the table past its
+        pane and push the status column's right edge under the bar (D5)."""
+        padding = 2 * TABLE_CELL_PADDING
+        return (self.side_width
+                - TABLE_BORDER_WIDTH
+                - TABLE_SCROLLBAR_WIDTH
+                - (STATUS_COL_WIDTH + padding)
+                - padding)
 
     def _set_side_width(self, width: int) -> None:
         limit = max(SIDE_WIDTH_MIN, min(SIDE_WIDTH_MAX, self.size.width - GEOMETRY_MIN_WIDTH))
@@ -3350,7 +3370,7 @@ class MonitorApp(App):
         for key in ("job", "status"):
             table.columns[ColumnKey(key)].label = Text(key + self._sort_marker(key))
 
-    def _rebuild_rows(self) -> None:
+    def _rebuild_rows(self, to_top: bool = False) -> None:
         """Rebuild the visible list after a fold, a search or a sort
         (D7, D8, search, sort).
 
@@ -3359,7 +3379,10 @@ class MonitorApp(App):
         the folder shows current data without a rescan; the cursor returns
         to the row it was on, or to the folder that now hides it. While a
         search or a sort is active the rows are the flat list and the cursor
-        follows the selected job, or the first row when it is absent."""
+        follows the selected job, or the first row when it is absent. A sort
+        that starts or reverses (`to_top`) instead shows row 0 at the top and
+        follows its job (sort); a search and a sort's leaving keep the
+        selection-preserving path."""
         table = self.query_one("#job_table", JobTree)
         remembered = self._cursor_key()
         table.clear()
@@ -3378,7 +3401,13 @@ class MonitorApp(App):
             if row.job is None:
                 self._rendered_folders[row.key] = cells[0].plain
             table.add_row(row.text, *cells, key=row.key)
-        if self.search_query or self.sort_column:
+        if to_top and self._rows:
+            table.move_cursor(row=0)
+            table.scroll_y = 0
+            if self._rows[0].job is not None:
+                self.selected_label = self._rows[0].job
+                self.update_detail()
+        elif self.search_query or self.sort_column:
             self._restore_selection(table)
         else:
             self._restore_cursor(table, remembered)

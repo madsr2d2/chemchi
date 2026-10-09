@@ -41,16 +41,18 @@ The default jobs list, each job folded under the folder of its directory.
 _Avoid_: hierarchy, structure
 
 **Flat list**:
-The jobs list with its Tree folded away, each row showing a job's full Label;
-shown while a Search or a Sort is active.
+The jobs list with its Tree folded away, each row showing a job's Label, cut
+from the front with a leading `…` when too long for its column; shown while a
+Search or a Sort is active.
 _Avoid_: sorted view, filtered list
 
 **Search**:
 Filtering the jobs list to the jobs whose Label or Shown file matches a typed
-query, by case-insensitive subsequence.
+query, by case-insensitive subsequence, with substring matches listed first.
 _Avoid_: find, filter
 
 **Sort**:
 Ordering the Flat list by the status column (needs a look first) or the job
-column (by Label), chosen by clicking that column's header.
+column (by Label), chosen by clicking that column's header or pressing its
+key.
 _Avoid_: order, group
