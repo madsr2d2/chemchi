@@ -5216,6 +5216,155 @@ def test_the_tui_refuses_to_delete_a_running_job():
                 os.environ["XDG_STATE_HOME"] = saved
 
 
+def test_the_tui_refuses_to_delete_a_gone_row():
+    print("\nd on a row whose path is already gone says so and rescans, with "
+          "no popup, from the tree, the flat list or a folder row (delete)")
+    import asyncio
+    import shutil
+    import tempfile
+    import time as _time
+    from pathlib import Path
+
+    from orcamon.tui.app import DeletePrompt, MonitorApp
+
+    async def drive(root, kind):
+        seen = []
+        app = MonitorApp(root, liveness="mtime", graphics="text", notify_mode="off")
+        real = app.notify
+        app.notify = lambda message, **kw: (seen.append(str(message)), real(message, **kw))[1]
+        async with app.run_test(size=(180, 50)) as pilot:
+            table = app.query_one("#job_table")
+
+            async def until(cond, seconds=6.0):
+                deadline = _time.monotonic() + seconds
+                while not cond() and _time.monotonic() < deadline:
+                    await pilot.pause(0.05)
+                return cond()
+
+            await until(lambda: app.jobs and all(j.parsed for j in app.jobs))
+            await pilot.pause(0.2)
+            if kind == "folder":
+                table.move_cursor(row=table.get_row_index("dir:grp"))
+                await pilot.pause(0.1)
+                shutil.rmtree(root / "grp")
+            elif kind == "tree":
+                app._select_label("target")
+                await pilot.pause(0.1)
+                (root / "target" / "job.out").unlink()
+            else:
+                await pilot.press("slash")
+                await pilot.press(*"target")
+                await until(lambda: [row.key.value for row in table.ordered_rows]
+                            == ["target"])
+                await pilot.press("tab")
+                await until(lambda: app.focused is table)
+                (root / "target" / "job.out").unlink()
+            await pilot.press("d")
+            await pilot.pause(0.2)
+            check(f"d on a gone {kind} row says nothing to delete, no popup",
+                  not isinstance(app.screen, DeletePrompt)
+                  and any("nothing to delete" in message for message in seen),
+                  f"{type(app.screen).__name__} {seen!r}")
+            if kind == "folder":
+                check("the gone folder row's Delete rescans it away",
+                      await until(lambda: not any(
+                          job.label.startswith("grp/") for job in app.jobs)),
+                      f"{[job.label for job in app.jobs]}")
+            else:
+                check(f"the gone row's Delete rescans, so the row re-points ({kind})",
+                      await until(lambda: app._tree_files.get("target") == "job.inp"),
+                      f"{app._tree_files.get('target')!r}")
+
+    saved = os.environ.get("XDG_STATE_HOME")
+    with tempfile.TemporaryDirectory() as tmp:
+        os.environ["XDG_STATE_HOME"] = tmp
+        try:
+            for kind in ("tree", "flat", "folder"):
+                root = Path(tmp) / kind
+                root.mkdir()
+                if kind == "folder":
+                    for name in ("grp/a", "grp/b"):
+                        _water_job(root, name)
+                else:
+                    _water_job(root, "target")
+                asyncio.run(drive(root, kind))
+        finally:
+            if saved is None:
+                os.environ.pop("XDG_STATE_HOME", None)
+            else:
+                os.environ["XDG_STATE_HOME"] = saved
+
+
+def test_the_tui_refuses_to_delete_on_a_remote_root():
+    print("\nd on a remote root notifies why and removes nothing, from the "
+          "tree, the flat list or a folder row (delete)")
+    import asyncio
+    import time as _time
+
+    from orcamon.tui.app import DeletePrompt, MonitorApp
+
+    async def drive(t):
+        seen = []
+        t.mirror.root.mkdir(parents=True, exist_ok=True)
+        app = MonitorApp(t.mirror.root, liveness="mtime", graphics="text",
+                         notify_mode="off", mirror=t.mirror)
+        real = app.notify
+        app.notify = lambda message, **kw: (seen.append(str(message)), real(message, **kw))[1]
+        async with app.run_test(size=(180, 50)) as pilot:
+            table = app.query_one("#job_table")
+
+            async def until(cond, seconds=15.0):
+                deadline = _time.monotonic() + seconds
+                while not cond() and _time.monotonic() < deadline:
+                    await pilot.pause(0.05)
+                return cond()
+
+            await until(lambda: app.jobs and all(j.parsed for j in app.jobs))
+            await pilot.pause(0.2)
+            table.focus()
+            await pilot.pause(0.1)
+            kept = t.mirror.root / "opt_done" / "job.out"
+            stamp = (kept.stat().st_ino, kept.stat().st_mtime)
+
+            app._select_label("opt_done")
+            await pilot.pause(0.1)
+            await pilot.press("d")
+            await pilot.pause(0.2)
+            check("d on a remote root's tree notifies and opens no popup",
+                  not isinstance(app.screen, DeletePrompt)
+                  and any("mirrors" in message for message in seen),
+                  f"{type(app.screen).__name__} {seen!r}")
+
+            folder_key = next(row.key.value for row in table.ordered_rows
+                              if row.key.value.startswith("dir:"))
+            table.move_cursor(row=table.get_row_index(folder_key))
+            await pilot.pause(0.1)
+            await pilot.press("d")
+            await pilot.pause(0.2)
+            check("d on a remote root's folder row notifies and opens no popup",
+                  not isinstance(app.screen, DeletePrompt)
+                  and any("mirrors" in message for message in seen),
+                  f"{folder_key!r} {type(app.screen).__name__} {seen!r}")
+
+            await pilot.press("slash")
+            await pilot.press(*"opt_done")
+            await until(lambda: [row.key.value for row in table.ordered_rows]
+                        == ["opt_done"])
+            await pilot.press("tab")
+            await until(lambda: app.focused is table)
+            await pilot.press("d")
+            await pilot.pause(0.2)
+            check("d on a remote root's flat list notifies and opens no popup",
+                  not isinstance(app.screen, DeletePrompt), f"{type(app.screen).__name__}")
+            check("no path is removed on the remote mirror",
+                  kept.is_file()
+                  and (kept.stat().st_ino, kept.stat().st_mtime) == stamp,
+                  f"{kept.is_file()} {kept.stat() if kept.exists() else None}")
+
+    with _Remote() as t:
+        asyncio.run(drive(t))
+
+
 def test_the_tui_previews_an_edit():
     print("\nthe TUI previews an edit with e, + and -, and escape drops it")
     import asyncio
@@ -13675,6 +13824,8 @@ TESTS = [
     "test_the_tui_deletes_a_file_row",
     "test_the_tui_deletes_a_folder_row",
     "test_the_tui_refuses_to_delete_a_running_job",
+    "test_the_tui_refuses_to_delete_a_gone_row",
+    "test_the_tui_refuses_to_delete_on_a_remote_root",
     "test_the_tui_previews_an_edit",
     "test_a_typed_value_lands_on_the_geometry_shown",
     "test_a_nudge_computes_the_bonds_once",
