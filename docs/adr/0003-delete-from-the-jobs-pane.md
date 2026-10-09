@@ -12,10 +12,15 @@ deletes only the selected file or folder after a confirmation popup, and no
 
 The deletion is permanent rather than a move to a trash: the rescan and the
 remote mirror understand only the tree they walk, and a hidden trash would
-raise its own questions, so `unlink`/`rmtree` is the honest operation. A job
-that may still be running, or a folder holding one, is never deleted -- the
-popup warns and offers no confirm -- and a remote root is refused, since
-deleting there would only touch the local mirror while the next sync restores
-the file. A file row deletes just its shown file, leaving the job to re-point
-at its input or vanish on the next rescan; a folder row deletes that directory
-and everything under it.
+raise its own questions, so `unlink` and a recursive removal are the honest
+operations. A folder's removal walks every entry so it can remove each one and
+report a count and the first reason for any it cannot, rather than abort on the
+first refusal and leave the rest silent; it then rescans regardless, so a
+directory only partly removed is visible. A job that may still be running, or a
+folder holding one, is never deleted -- the popup warns and offers no confirm --
+and a remote root is refused, since deleting there would only touch the local
+mirror while the next sync restores the file. A file row deletes just its shown
+file, leaving the job to re-point at its input or vanish on the next rescan; a
+folder row deletes that directory and everything under it. A symlink row is
+unlinked, never followed, so a link out of the tree removes only the link and a
+linked directory is never walked into.
