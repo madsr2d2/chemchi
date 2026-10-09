@@ -2760,7 +2760,7 @@ class MonitorApp(App):
 
     @jobs.setter
     def jobs(self, jobs: list[Job]) -> None:
-        self.jobs_list.jobs = jobs
+        self.jobs_list.set_jobs(jobs)
 
     @property
     def selected_label(self) -> str | None:
@@ -3623,10 +3623,6 @@ class MonitorApp(App):
             self._restore_selection(table)
         else:
             self._restore_cursor(table, remembered)
-
-    def _set_folds(self, open_folders: set[str]) -> None:
-        if self.jobs_list.set_folds(open_folders):
-            self._rebuild_rows()
 
     def open_folder(self, folder: str) -> None:
         if self.jobs_list.open_folder(folder):

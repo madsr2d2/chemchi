@@ -2605,14 +2605,12 @@ def test_the_jobs_list_owns_the_list():
     listing = JobsList()
     listing.set_jobs(jobs)
 
-    check("entries() names each job's tree path and records its shown file",
+    check("entries() names each job's tree path",
           listing.entries() == [("a/bad", "a/bad/job.inp"),
                                 ("a/ok", "a/ok/job.inp"),
                                 ("b/c/deep", "b/c/deep/job.inp"),
-                                ("top", "top/job.inp")]
-          and listing._tree_files == {"a/bad": "job.inp", "a/ok": "job.inp",
-                                      "b/c/deep": "job.inp", "top": "job.inp"},
-          f"{listing.entries()} {listing._tree_files}")
+                                ("top", "top/job.inp")],
+          f"{listing.entries()}")
 
     rows = listing.rows(40)
     check("with no query or sort, rows(width) is the tree, folders closed",
