@@ -2816,11 +2816,11 @@ class MonitorApp(App):
 
     @property
     def _tree_paths(self) -> dict[str, str]:
-        return self.jobs_list._tree_paths
+        return self.jobs_list.tree_paths()
 
     @property
     def _tree_files(self) -> dict[str, str]:
-        return self.jobs_list._tree_files
+        return self.jobs_list.shown_files()
 
     def compose(self) -> ComposeResult:
         with Horizontal():
@@ -3680,22 +3680,19 @@ class MonitorApp(App):
         to its neighbour so the panes never keep drawing a job that is not
         there."""
         successor = self._successor_label(removed) if self.selected_label in removed else None
-        if removed:
-            kept = []
-            for job in self.jobs:
-                if job.label in removed:
-                    self._reports.pop(id(job), None)
-                    self._cached_offsets.pop(id(job), None)
-                    self._rendered_rows.pop(job.label, None)
-                    self._tree_files.pop(job.label, None)
-                    self._tree_paths.pop(job.label, None)
-                else:
-                    kept.append(job)
-            self.jobs = kept
-            if self.selected_label in removed:
-                self.selected_label = successor
+        for job in self.jobs:
+            if job.label in removed:
+                # The JobsList drops the Job's one record (ADR-0002); these
+                # are the application's own caches, keyed by id or repaint.
+                self._reports.pop(id(job), None)
+                self._cached_offsets.pop(id(job), None)
+                self._rendered_rows.pop(job.label, None)
+        for label in removed:
+            self.jobs_list.remove(label)
+        if self.selected_label in removed:
+            self.selected_label = successor
         for job in new:
-            self.jobs.append(job)
+            self.jobs_list.add(job)
         if new:
             # D10: a job discovered later opens its own folder at once.
             entries = self._tree_entries()
@@ -3764,7 +3761,8 @@ class MonitorApp(App):
             )
         # A job that started and gained its log now names a different file
         # (D9): its row shows a stale tree path until the tree is rebuilt.
-        if any(job.shown_file != self._tree_files.get(job.label) for job in self.jobs):
+        recorded = self._tree_files
+        if any(job.shown_file != recorded.get(job.label) for job in self.jobs):
             self._rebuild_rows()
         self._refresh_folder_rows(table)
         # D2's one decision: the first scan after which every job is parsed
