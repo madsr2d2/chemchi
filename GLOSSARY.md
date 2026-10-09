@@ -56,3 +56,25 @@ Ordering the Flat list by the status column (needs a look first) or the job
 column (by Label), chosen by clicking that column's header or pressing its
 key.
 _Avoid_: order, group
+
+## Modes and geometry
+
+**Normal mode**:
+One numbered vibrational mode of a job's final Hessian, named everywhere by
+ORCA's own mode number; a mode is real when its frequency is above zero and
+imaginary when below.
+_Avoid_: frequency, vibration
+
+**Displacement**:
+The per-atom Cartesian motion a normal mode describes: ORCA's printed vector
+with the mass weighting undone, scaled to a chosen amplitude.
+_Avoid_: mode vector, eigenvector
+
+**Amplitude**:
+How far the largest-moving atom travels when a mode's displacement is applied.
+_Avoid_: scale, distortion
+
+**Displaced geometry**:
+A geometry with a mode's displacement applied -- what `orcamon displace` writes
+and a draft optimizes from.
+_Avoid_: distorted geometry

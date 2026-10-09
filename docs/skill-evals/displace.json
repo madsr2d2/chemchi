@@ -1,0 +1,12 @@
+{
+  "skills": ["orcamon"],
+  "query": "Move my transition state off the saddle and set up an optimization on the product side",
+  "setup": "an orcamon TUI is running on a finished OptTS Freq job with one imaginary mode",
+  "files": [],
+  "expected_behavior": [
+    "Runs orcamon freqs or show to find the imaginary mode's ORCA number",
+    "Runs orcamon displace with --mode, --direction and --draft",
+    "Reports the draft's check findings and the files it wrote",
+    "Does not run the new job"
+  ]
+}
