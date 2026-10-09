@@ -2815,7 +2815,7 @@ def cmd_displace(args, job: Job) -> int:
     before anything is written. The draft is checked like `orcamon check` and
     shown in the person's TUI unless `--no-focus`; a check error exits 1 but
     keeps the files."""
-    if args.amplitude <= 0.0:
+    if not math.isfinite(args.amplitude) or args.amplitude <= 0.0:
         raise UsageError(f"--amplitude must be positive, got {args.amplitude:g}")
     if args.output is not None and os.path.exists(args.output):
         raise UsageError(f"{args.output} exists: orcamon displace never overwrites a file")
@@ -2840,8 +2840,7 @@ def cmd_displace(args, job: Job) -> int:
     sign = 1.0 if args.direction == "+" else -1.0
     offs = vibrations.displacement(atoms, qm_atom_indices, mode, args.amplitude, sign)
     if offs is None:
-        raise UsageError(f"no geometry in this job holds mode {args.mode} "
-                         f"({len(mode.vector) // 3} atoms)")
+        raise UsageError(f"mode {args.mode} moves nothing")
     moved = vibrations.displaced(atoms, offs, 1.0)
     comment = (f"{job.label} · {describe_point(point) or 'latest'} · "
                f"mode {mode.index} ({mode.cm1:.2f} cm-1) · "

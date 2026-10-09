@@ -1256,6 +1256,27 @@ def test_displace_writes_a_displaced_geometry():
         check("a non-positive amplitude is a usage error",
               code == 2 and "--amplitude must be positive" in err, err)
 
+        for bad in ("nan", "inf"):
+            code, out, err = _orcamon([*argv, "displace", "modes_all", "--mode", "3",
+                                       "--amplitude", bad])
+            check(f"a non-finite amplitude ({bad}) is refused rather than writing bad coordinates",
+                  code == 2 and "--amplitude must be positive" in err and out == "",
+                  f"{code} {out!r} {err!r}")
+
+        zero = dict(_MODE_VECTORS)
+        zero[3] = [0.0] * 9
+        no_motion = root / "modes_no_motion"
+        no_motion.mkdir()
+        (no_motion / "job.inp").write_text(_OPT_FREQ)
+        (no_motion / "job.out").write_text(
+            _opt(2, [-80.00, -80.10]) + _CONVERGED + "\n"
+            + _freqs(_MODE_FREQS) + _normal_modes(zero) + _DONE + "\n")
+        code, out, err = _orcamon([*argv, "displace", "modes_no_motion", "--mode", "3"])
+        check("a mode a geometry holds but that moves nothing gets its own refusal",
+              code == 2 and "mode 3 moves nothing" in err
+              and "no geometry in this job holds" not in err and out == "",
+              f"{code} {out!r} {err!r}")
+
         mismatch = root / "modes_mismatch"
         mismatch.mkdir()
         (mismatch / "job.inp").write_text(_OPT_FREQ)
