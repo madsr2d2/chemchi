@@ -2902,7 +2902,9 @@ class MonitorApp(App):
     def cycle_sort(self, column: str) -> None:
         """The `s`/`a` keys and a header click: sort by `column` A→Z /
         needs-a-look-first, a second application reverses it, a third returns
-        to the tree (sort)."""
+        to the tree (sort). A sort that starts or reverses shows the top of
+        the list -- the cursor, the scroll and the selected job move to the
+        first row; leaving the sort keeps the selected job."""
         if self.sort_column == column:
             if self.sort_reverse:
                 self.sort_column = None
@@ -2912,7 +2914,7 @@ class MonitorApp(App):
         else:
             self.sort_column = column
             self.sort_reverse = False
-        self._rebuild_rows()
+        self._rebuild_rows(to_top=self.sort_column is not None)
 
     def on_input_changed(self, event: Input.Changed) -> None:
         """Filter the jobs list as the person types in the search box; the
@@ -3368,7 +3370,7 @@ class MonitorApp(App):
         for key in ("job", "status"):
             table.columns[ColumnKey(key)].label = Text(key + self._sort_marker(key))
 
-    def _rebuild_rows(self) -> None:
+    def _rebuild_rows(self, to_top: bool = False) -> None:
         """Rebuild the visible list after a fold, a search or a sort
         (D7, D8, search, sort).
 
@@ -3377,7 +3379,10 @@ class MonitorApp(App):
         the folder shows current data without a rescan; the cursor returns
         to the row it was on, or to the folder that now hides it. While a
         search or a sort is active the rows are the flat list and the cursor
-        follows the selected job, or the first row when it is absent."""
+        follows the selected job, or the first row when it is absent. A sort
+        that starts or reverses (`to_top`) instead shows row 0 at the top and
+        follows its job (sort); a search and a sort's leaving keep the
+        selection-preserving path."""
         table = self.query_one("#job_table", JobTree)
         remembered = self._cursor_key()
         table.clear()
@@ -3396,7 +3401,13 @@ class MonitorApp(App):
             if row.job is None:
                 self._rendered_folders[row.key] = cells[0].plain
             table.add_row(row.text, *cells, key=row.key)
-        if self.search_query or self.sort_column:
+        if to_top and self._rows:
+            table.move_cursor(row=0)
+            table.scroll_y = 0
+            if self._rows[0].job is not None:
+                self.selected_label = self._rows[0].job
+                self.update_detail()
+        elif self.search_query or self.sort_column:
             self._restore_selection(table)
         else:
             self._restore_cursor(table, remembered)
