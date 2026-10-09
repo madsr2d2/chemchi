@@ -36,6 +36,13 @@ _Avoid_: warning, error
 
 ## The jobs list
 
+**Jobs list**:
+The state that fixes a Job's place in the list apart from the terminal
+drawing it: its Label and Shown file, the folder that holds it, the folders
+folded open, and the active Search, Sort and selection. The Tree and the Flat
+list are its two shapes.
+_Avoid_: view model, table, widget
+
 **Tree**:
 The default jobs list, each job folded under the folder of its directory.
 _Avoid_: hierarchy, structure

@@ -47,6 +47,7 @@ from ..core.report import (
 from ..core.status import QUIET_AFTER_S, TERMINAL, Status, may_still_run
 from ..core.units import EH_TO_KJ_PER_MOL
 from . import geometry_text, graphics_probe, herdr_graphics, jobtree, kitty, notify, settings
+from .jobslist import JobsList
 
 # `geometry_render` (numpy, PIL -- the `images` extra) is imported
 # inside the two pixel widgets' render paths, never here, so the TUI starts
@@ -2208,14 +2209,6 @@ def _status_style(job: Job, palette: dict[str, str]) -> str:
     return themed(STATUS_STYLE[job.status], palette)
 
 
-def _job_needs_a_look(job: Job) -> bool:
-    """Whether D2 says the folders above `job` start open: a job that is not
-    at rest, or one carrying any attention flag."""
-    return (job.status in (Status.RUNNING, Status.STALLED, Status.QUIET,
-                           Status.QUEUED, Status.FAILED, Status.STOPPED)
-            or bool(job.flags))
-
-
 def _job_on_disk(job: Job) -> bool:
     """The cheap test that a job has been deleted (ADR-0002).
 
@@ -2718,29 +2711,10 @@ class MonitorApp(App):
         else:
             self.probe = make_probe(liveness, quiet_after=quiet_after)
         self.quiet_after = quiet_after
-        self.jobs: list[Job] = []
-        self.selected_label: str | None = None
-        # The search box's live query (search): while non-empty the pane shows
-        # the flat list of matching jobs instead of the tree.
-        self.search_query = ""
-        # The column header the person last clicked and which way it sorts
-        # (sort): the pane is flat while a search OR a sort is active, and the
-        # active header carries a ▲/▼ marker.
-        self.sort_column: str | None = None
-        self.sort_reverse = False
-        # The tree's folds (D7, D8): which folder rows are open, the row list
-        # the widget was last built from, and the set of keys it shows. D2
-        # decides the starting folds once, at the first scan after which
-        # every job is parsed (`_folds_decided`); after that only the person,
-        # a focus and `E`/`W` change them.
-        self.open_folders: set[str] = set()
-        self._folds_decided = False
-        self._rows: list[jobtree.Row] = []
-        self._shown_keys: set[str] = set()
-        # Each job's tree path and the file its row names (D8, D9), recorded
-        # by `_tree_entries` each time the tree is built.
-        self._tree_paths: dict[str, str] = {}
-        self._tree_files: dict[str, str] = {}
+        # The jobs list owns the Job list, Search, Sort, the folds, the
+        # selection and the derived rows (search, sort, D7, D8, D10); the
+        # application is a thin adapter that paints its rows and themes them.
+        self.jobs_list = JobsList()
         self.maximized = False
         self.side_width = SIDE_WIDTH_DEFAULT
         # How many overlays are open (D6): the geometry image is hidden while
@@ -2776,6 +2750,77 @@ class MonitorApp(App):
         # Where `b` returns to: (label, selection, mode index) as they were
         # before the agent's last focus (D1). One level only, by decision.
         self._back: tuple | None = None
+
+    # Thin forwards to the JobsList, so existing call sites (and the headless
+    # TUI tests that read them) keep working unchanged while the list gains
+    # one owner (D8, search, sort).
+    @property
+    def jobs(self) -> list[Job]:
+        return self.jobs_list.jobs
+
+    @jobs.setter
+    def jobs(self, jobs: list[Job]) -> None:
+        self.jobs_list.jobs = jobs
+
+    @property
+    def selected_label(self) -> str | None:
+        return self.jobs_list.selected
+
+    @selected_label.setter
+    def selected_label(self, label: str | None) -> None:
+        self.jobs_list.selected = label
+
+    @property
+    def search_query(self) -> str:
+        return self.jobs_list.query
+
+    @search_query.setter
+    def search_query(self, query: str) -> None:
+        self.jobs_list.query = query
+
+    @property
+    def sort_column(self) -> str | None:
+        return self.jobs_list.sort_column
+
+    @sort_column.setter
+    def sort_column(self, column: str | None) -> None:
+        self.jobs_list.sort_column = column
+
+    @property
+    def sort_reverse(self) -> bool:
+        return self.jobs_list.sort_reverse
+
+    @sort_reverse.setter
+    def sort_reverse(self, reverse: bool) -> None:
+        self.jobs_list.sort_reverse = reverse
+
+    @property
+    def open_folders(self) -> set[str]:
+        return self.jobs_list.open_folders
+
+    @open_folders.setter
+    def open_folders(self, folders: set[str]) -> None:
+        self.jobs_list.open_folders = folders
+
+    @property
+    def _folds_decided(self) -> bool:
+        return self.jobs_list.folds_decided
+
+    @property
+    def _rows(self) -> list[jobtree.Row]:
+        return self.jobs_list._rows
+
+    @property
+    def _shown_keys(self) -> set[str]:
+        return self.jobs_list._shown_keys
+
+    @property
+    def _tree_paths(self) -> dict[str, str]:
+        return self.jobs_list._tree_paths
+
+    @property
+    def _tree_files(self) -> dict[str, str]:
+        return self.jobs_list._tree_files
 
     def compose(self) -> ComposeResult:
         with Horizontal():
@@ -3000,7 +3045,7 @@ class MonitorApp(App):
         field = self.query_one("#search", SearchField)
         if field.value:
             field.value = ""
-        self.search_query = ""
+        self.jobs_list.set_query("")
         self._rebuild_rows()
         self.query_one("#job_table", JobTree).focus()
 
@@ -3009,8 +3054,7 @@ class MonitorApp(App):
         search, and give the table the focus; with none, do nothing (sort)."""
         if self.sort_column is None:
             return
-        self.sort_column = None
-        self.sort_reverse = False
+        self.jobs_list.clear_sort()
         self._rebuild_rows()
         self.query_one("#job_table", JobTree).focus()
 
@@ -3020,16 +3064,7 @@ class MonitorApp(App):
         to the tree (sort). A sort that starts or reverses shows the top of
         the list -- the cursor, the scroll and the selected job move to the
         first row; leaving the sort keeps the selected job."""
-        if self.sort_column == column:
-            if self.sort_reverse:
-                self.sort_column = None
-                self.sort_reverse = False
-            else:
-                self.sort_reverse = True
-        else:
-            self.sort_column = column
-            self.sort_reverse = False
-        self._rebuild_rows(to_top=self.sort_column is not None)
+        self._rebuild_rows(to_top=self.jobs_list.cycle_sort(column))
 
     def delete_selected(self, row: jobtree.Row | None) -> None:
         """`d`: confirm removing the selected row -- one file, or a folder with
@@ -3148,13 +3183,11 @@ class MonitorApp(App):
         showing (ADR-0002). A search that hides the job is cleared first, so
         the job a focus names is shown rather than filtered away (search)."""
         table = self.query_one("#job_table", JobTree)
-        entries = self._tree_entries()
+        self.jobs_list.entries()
         if self.search_query and not jobtree.matches(
                 label, self._tree_files.get(label, ""), self.search_query):
             self.clear_search()
-        needed = set(jobtree.ancestors(label, entries))
-        if not needed <= self.open_folders:
-            self.open_folders |= needed
+        if self.jobs_list.select(label):
             self._rebuild_rows()
         try:
             table.move_cursor(row=table.get_row_index(label))
@@ -3471,40 +3504,15 @@ class MonitorApp(App):
             self.call_from_thread(self._apply_discovery, new, removed)
 
     def _tree_entries(self) -> list[tuple[str, str]]:
-        """Every job as `(label, tree_path)` for `jobtree` (D8): the file it
-        is read from under its directory's folder. Two jobs that share a
-        directory are labelled `<dir>/<stem>` and their files hang under the
-        one folder; two entries that would share a tree path get the stem in
-        brackets. Also records each job's path and shown file, for
-        `_jobs_under` and `_apply_scan`."""
-        entries: list[tuple[str, str]] = []
-        seen: set[str] = set()
-        for job in self.jobs:
-            shared = any(other is not job and other.state.path == job.state.path
-                         for other in self.jobs)
-            if not shared:
-                dir_label = job.label
-            elif "/" in job.label:
-                dir_label = job.label.rsplit("/", 1)[0]
-            else:
-                dir_label = "."
-            tree_path = (job.shown_file if dir_label == "."
-                         else f"{dir_label}/{job.shown_file}")
-            if tree_path in seen:
-                tree_path = f"{tree_path} [{job.state.stem}]"
-            seen.add(tree_path)
-            entries.append((job.label, tree_path))
-        self._tree_paths = {label: path for label, path in entries}
-        self._tree_files = {job.label: job.shown_file for job in self.jobs}
-        return entries
+        """Every job's `(label, tree_path)`, for `jobtree` (D8). Delegates to
+        the JobsList, which also records each job's path and shown file."""
+        return self.jobs_list.entries()
 
     def _jobs_under(self, folder: str, parsed_only: bool = True) -> list[Job]:
         """The jobs a folder row counts (D9): parsed ones still on disk. With
         `parsed_only` False, every job under the folder, which is what the
         folder row's Delete names and removes (delete)."""
-        return [job for job in self.jobs
-                if (job.parsed or not parsed_only)
-                and self._tree_paths.get(job.label, "").startswith(folder + "/")]
+        return self.jobs_list.jobs_under(folder, parsed_only)
 
     def _row_cells(self, row: jobtree.Row, jobs: dict[str, Job]) -> tuple:
         """The status cell of one tree row (D5): a job's cached short status,
@@ -3597,13 +3605,7 @@ class MonitorApp(App):
         remembered = self._cursor_key()
         table.clear()
         self._update_headers(table)
-        entries = self._tree_entries()
-        statuses = {job.label: (job.status.value, bool(job.flags)) for job in self.jobs}
-        sort = None if self.sort_column is None else (self.sort_column, self.sort_reverse)
-        self._rows = jobtree.build_view(
-            entries, self.open_folders, self.search_query, self._tree_files,
-            self._job_col_width(), sort, statuses)
-        self._shown_keys = {row.key for row in self._rows}
+        self.jobs_list.rows(self._job_col_width())
         self._rendered_folders = {}
         jobs = {job.label: job for job in self.jobs}
         for row in self._rows:
@@ -3623,42 +3625,36 @@ class MonitorApp(App):
             self._restore_cursor(table, remembered)
 
     def _set_folds(self, open_folders: set[str]) -> None:
-        if open_folders != self.open_folders:
-            self.open_folders = open_folders
+        if self.jobs_list.set_folds(open_folders):
             self._rebuild_rows()
 
     def open_folder(self, folder: str) -> None:
-        self._set_folds(self.open_folders | {folder})
+        if self.jobs_list.open_folder(folder):
+            self._rebuild_rows()
 
     def close_folder(self, folder: str) -> None:
-        self._set_folds(self.open_folders - {folder})
+        if self.jobs_list.close_folder(folder):
+            self._rebuild_rows()
 
     def toggle_folder(self, folder: str) -> None:
-        self._set_folds(self.open_folders ^ {folder})
+        if self.jobs_list.toggle_folder(folder):
+            self._rebuild_rows()
 
     def open_all_folders(self) -> None:
-        self._set_folds(set(jobtree.folders(self._tree_entries())))
+        if self.jobs_list.open_all_folders():
+            self._rebuild_rows()
 
     def close_all_folders(self) -> None:
-        self._set_folds(set())
+        if self.jobs_list.close_all_folders():
+            self._rebuild_rows()
 
     def _decide_folds(self) -> None:
         """D2, D10: the first scan after which every job is parsed opens every
         job's own folder, the folders that hold a job to look at, and those
         above the selected job. After this, only the person, a focus and
         `E`/`W` change folds."""
-        open_folders: set[str] = set()
-        entries = self._tree_entries()
-        for job in self.jobs:
-            own = jobtree.own_folder(job.label, entries)
-            if own is not None:
-                open_folders.add(own)
-            if _job_needs_a_look(job):
-                open_folders.update(jobtree.ancestors(job.label, entries))
-        if self.selected_label is not None:
-            open_folders.update(jobtree.ancestors(self.selected_label, entries))
-        self._folds_decided = True
-        self._set_folds(open_folders)
+        if self.jobs_list.decide_folds():
+            self._rebuild_rows()
 
     def _refresh_folder_rows(self, table: JobTree) -> None:
         """Keep each shown folder row's count of what needs a look below it
@@ -3679,14 +3675,7 @@ class MonitorApp(App):
         """The job row the cursor moves to when the selected job is removed
         (ADR-0002): the next job row still in the pane, else the previous,
         else None for the placeholder."""
-        order = [row.job for row in self._rows if row.job is not None]
-        if self.selected_label not in order:
-            return None
-        i = order.index(self.selected_label)
-        after = next((label for label in order[i + 1:] if label not in removed), None)
-        if after is not None:
-            return after
-        return next((label for label in reversed(order[:i]) if label not in removed), None)
+        return self.jobs_list.successor(removed)
 
     def _apply_discovery(self, new: list, removed: set) -> None:
         """Add jobs that appeared and remove those that were removed
