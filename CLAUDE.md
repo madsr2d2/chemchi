@@ -43,7 +43,13 @@ fixture both need lives in `test_monitor.py` and `test_orcamon.py` imports it.
 - **JSON documents are a contract**: never change an existing key set or
   `REPORT_SCHEMA` without meaning to (`test_report_keys_are_stable`).
 - README `--help` blocks are pasted at `COLUMNS=90`.
-- Commit straight to `master`.
+- **Work lands on `master` when green**: feature work, including a
+  multi-ticket spec, merges to `master` when its tests pass; a pull request is
+  opened only when the person asks for one.
+- **A behaviour change that changes what a `GLOSSARY.md` term means updates
+  that entry**, so term drift is caught in review.
+- **The TUI tests are self-contained by design**: each builds its own app and
+  driver, so their shared scaffolding is the convention, not duplication.
 
 ## Agent skills
 
