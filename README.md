@@ -275,16 +275,19 @@ a job restarted some other way, where liveness cannot see it, can read
   starts open, folders holding a job that needs a look start open and the
   rest closed, `j`/`k` move, `l`/`h` open and close (or step in and out),
   `⏎`/space folds, `E` opens and `W` closes everything. A search field sits
-  above the list: `/` focuses it, and typing filters live to a flat list of the
-  jobs whose label or shown file matches as a case-insensitive subsequence
-  (`mopt` finds `mol_opt`), each row its full label in the order it had;
-  `escape` clears the query and returns focus to the tree. Clicking the `job`
-  or `status` column header instead orders the flat list by that column —
-  `status` puts the jobs that need a look first with running on top, `job` is
-  A→Z — a second click reverses it, and a third returns to the tree, with a
-  ▲/▼ on the active header. Search and sort are independent: a query's matches
-  come back in the sorted order, clearing the query keeps the sort, and leaving
-  sort mode keeps the query.
+  above the list: `/` focuses it, and typing filters live to a flat list of
+  the jobs whose label or shown file matches as a case-insensitive
+  subsequence (`mopt` finds `mol_opt`), substring matches before
+  subsequence-only ones, each group in the jobs' order; a flat label too long
+  for its column keeps the end, prefixed with `…`, so deep siblings stay
+  apart; `escape` clears the query and returns focus to the tree. Pressing
+  `s` sorts by the `status` column and `a` by `job`, just as a click on that
+  column's header does — `status` puts the jobs that need a look first with
+  running on top, `job` is A→Z — the first press sorts, a second reverses it
+  and a third returns to the tree, with a ▲/▼ on the active header. An active
+  sort overrides the search's ranking. Search and sort are independent: a
+  query's matches come back in the sorted order, clearing the query keeps the
+  sort, and leaving sort mode keeps the query.
 
 ## Jobs on another machine
 
