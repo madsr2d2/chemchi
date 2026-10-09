@@ -2584,6 +2584,125 @@ def test_the_flat_list_shows_the_tail_of_a_long_label():
           got[2].text == "short", f"{got[2].text!r}")
 
 
+def test_the_jobs_list_owns_the_list():
+    print("\nthe JobsList owns the Job list, Search, Sort, folds and selection, "
+          "and derives the rows from a job-column width (search, sort, D7, "
+          "D8, D10)")
+    from orcamon.tui.jobslist import JobsList
+    from orcamon.tui import jobtree
+
+    root = Path("/tmp/opencode/jobslist-owns")
+
+    def job(label, status=Status.FINISHED):
+        one = Job(root / label, "job", root, label=label)
+        one.parsed = True
+        one.status = status
+        one.flags = []
+        return one
+
+    jobs = [job("a/bad", status=Status.FAILED), job("a/ok"),
+            job("b/c/deep"), job("top")]
+    listing = JobsList()
+    listing.set_jobs(jobs)
+
+    check("entries() names each job's tree path and records its shown file",
+          listing.entries() == [("a/bad", "a/bad/job.inp"),
+                                ("a/ok", "a/ok/job.inp"),
+                                ("b/c/deep", "b/c/deep/job.inp"),
+                                ("top", "top/job.inp")]
+          and listing._tree_files == {"a/bad": "job.inp", "a/ok": "job.inp",
+                                      "b/c/deep": "job.inp", "top": "job.inp"},
+          f"{listing.entries()} {listing._tree_files}")
+
+    rows = listing.rows(40)
+    check("with no query or sort, rows(width) is the tree, folders closed",
+          [row.key for row in rows] == ["dir:a", "dir:b/c/deep", "dir:top"]
+          and listing.shown_keys == {"dir:a", "dir:b/c/deep", "dir:top"},
+          f"{[row.key for row in rows]} {listing.shown_keys}")
+
+    listing.set_query("deep")
+    rows = listing.rows(40)
+    check("a query shows the flat list of matches and fills shown_keys",
+          [row.key for row in rows] == ["b/c/deep"]
+          and listing.shown_keys == {"b/c/deep"}, f"{[row.key for row in rows]}")
+    listing.set_query("")
+
+    check("cycle_sort activates, then reverses, then clears, saying if a sort "
+          "is active",
+          listing.cycle_sort("status") is True
+          and listing.sort_column == "status" and not listing.sort_reverse
+          and listing.cycle_sort("status") is True and listing.sort_reverse
+          and listing.cycle_sort("status") is False
+          and listing.sort_column is None and not listing.sort_reverse,
+          f"{listing.sort_column!r} {listing.sort_reverse}")
+
+    listing.cycle_sort("status")
+    rows = listing.rows(40)
+    check("a status sort runs the failed job first, ties by label",
+          [row.key for row in rows] == ["a/bad", "a/ok", "b/c/deep", "top"],
+          f"{[row.key for row in rows]}")
+    listing.cycle_sort("status")
+    rows = listing.rows(40)
+    check("a second cycle_sort reverses the order",
+          [row.key for row in rows] == ["top", "b/c/deep", "a/ok", "a/bad"],
+          f"{[row.key for row in rows]}")
+    listing.clear_sort()
+
+    check("open_folder, close_folder and toggle_folder report each change",
+          listing.open_folder("a") is True and "a" in listing.open_folders
+          and listing.close_folder("a") is True and "a" not in listing.open_folders
+          and listing.toggle_folder("a") is True and "a" in listing.open_folders,
+          f"{listing.open_folders}")
+    check("open_all_folders opens every folder; close_all_folders closes them",
+          listing.open_all_folders() is True
+          and listing.open_folders == set(jobtree.folders(listing.entries()))
+          and listing.close_all_folders() is True and listing.open_folders == set(),
+          f"{listing.open_folders}")
+
+    check("select opens the folders above a job and sets the selection",
+          listing.select("b/c/deep") is True
+          and listing.selected == "b/c/deep"
+          and "b/c/deep" in listing.open_folders,
+          f"{listing.selected!r} {listing.open_folders}")
+
+    listing.open_all_folders()
+    listing.rows(40)
+    listing.select("a/ok")
+    check("the successor is the next shown job when one remains",
+          listing.successor({"a/ok"}) == "b/c/deep", "")
+    listing.select("top")
+    check("selecting the last job and removing it falls back to the previous",
+          listing.successor({"top"}) == "b/c/deep", "")
+
+    check("jobs_under counts the parsed jobs under a folder path",
+          [one.label for one in listing.jobs_under("a")] == ["a/bad", "a/ok"],
+          f"{[one.label for one in listing.jobs_under('a')]}")
+    listing.jobs[0].parsed = False
+    check("jobs_under can include unparsed jobs when asked",
+          [one.label for one in listing.jobs_under("a")] == ["a/ok"]
+          and [one.label for one in listing.jobs_under("a", parsed_only=False)]
+          == ["a/bad", "a/ok"], "")
+
+    fresh = JobsList()
+    fresh.set_jobs([job("a/bad"), job("a/ok"), job("b/c/deep"), job("top")])
+    fresh.select("a/bad")
+    check("decide_folds opens every own folder and the selected job's "
+          "ancestors, once",
+          fresh.folds_decided is False and fresh.decide_folds() is True
+          and fresh.folds_decided is True
+          and fresh.open_folders == {"a", "a/bad", "a/ok", "b/c/deep", "top"},
+          f"{fresh.open_folders}")
+
+    looking = JobsList()
+    looking.set_jobs([job("a/bad", status=Status.FAILED), job("a/ok"),
+                      job("b/c/deep"), job("top")])
+    looking.select("top")
+    check("decide_folds opens the folders above a job that needs a look",
+          looking.decide_folds() is True
+          and looking.open_folders == {"a", "a/bad", "a/ok", "b/c/deep", "top"},
+          f"{looking.open_folders}")
+
+
 def test_a_status_reads_in_five_letters():
     print("\nthe job list's status is short enough for its column (D5)")
     from orcamon.tui import jobtree
@@ -5983,6 +6102,7 @@ TESTS = [
     "test_the_job_list_sorts",
     "test_the_job_list_ranks_substring_matches",
     "test_the_flat_list_shows_the_tail_of_a_long_label",
+    "test_the_jobs_list_owns_the_list",
     "test_a_status_reads_in_five_letters",
     "test_every_marker_reaches_its_parser",
     "test_irc_rows_are_parsed",
