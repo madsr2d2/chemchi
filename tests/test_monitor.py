@@ -462,6 +462,54 @@ def check(label, ok, detail=""):
         FAILURES.append(label)
 
 
+# A test that runs a whole test script as a program sets this in the child's
+# environment; tests that would themselves start another whole run skip when
+# they see it, so a suite run cannot recurse into itself.
+_NESTED_SUITE = "ORCAMON_NESTED_SUITE"
+
+
+def select_tests(tests, patterns):
+    """The tests to run, from their ordered names and the name substrings
+    given on the command line. A test runs when one pattern is part of its
+    name; with no patterns, every listed test runs. Returns (selected,
+    unmatched), where unmatched lists the patterns that matched no test, so a
+    typo is named rather than mistaken for a pass."""
+    if not patterns:
+        return list(tests), []
+    selected = [name for name in tests if any(p in name for p in patterns)]
+    unmatched = [p for p in patterns
+                 if not any(p in name for name in tests)]
+    return selected, unmatched
+
+
+def run_tests(tests, patterns, namespace, failures):
+    """Run the tests named by `patterns` from the ordered `tests` list, calling
+    each test in `namespace` (a module's globals). With no patterns every
+    listed test runs. A pattern matching no test is printed and recorded in
+    `failures`, so a typo fails the run. Prints the `N failure(s)` summary and
+    returns the exit status. Both scripts share this, so their contract cannot
+    drift."""
+    selected, unmatched = select_tests(tests, patterns)
+    for pattern in unmatched:
+        print(f"no test matches {pattern!r}")
+        failures.append(f"no test matches {pattern!r}")
+    for name in selected:
+        namespace[name]()
+    print(f"\n{len(failures)} failure(s)"
+          + (": " + ", ".join(failures) if failures else ""))
+    return 1 if failures else 0
+
+
+def _run_script(script, *patterns):
+    """Run a test script as a program from the checkout root and return
+    (exit code, output). The child is told not to recurse into this test."""
+    done = subprocess.run(
+        [sys.executable, str(Path(HERE) / script), *patterns],
+        capture_output=True, text=True, cwd=Path(HERE).parent,
+        env={**os.environ, "HERDR_ENV": "0", _NESTED_SUITE: "1"})
+    return done.returncode, done.stdout + done.stderr
+
+
 def _feed(state, text):
     for line in text.strip("\n").split("\n"):
         state.feed_line(line)
@@ -5653,7 +5701,7 @@ def test_the_test_scripts_import_their_own_checkout():
           "editable install's (a git worktree stays isolated)")
     # The full run below executes this test again in a copy; the guard stops
     # that inner run from copying itself forever.
-    if os.environ.get("ORCAMON_CHECKOUT_PROBE") == "1":
+    if os.environ.get(_NESTED_SUITE) == "1":
         return
     scripts = ("test_monitor.py", "test_orcamon.py")
     checkout = Path(HERE).resolve().parent
@@ -5692,7 +5740,7 @@ def test_the_test_scripts_import_their_own_checkout():
         done = subprocess.run([sys.executable, "tests/test_monitor.py"],
                               capture_output=True, text=True, cwd=sandbox,
                               env={**os.environ, "HERDR_ENV": "0",
-                                   "ORCAMON_CHECKOUT_PROBE": "1"})
+                                   _NESTED_SUITE: "1"})
         out = done.stdout
         check("a full run from a copy is green on the copy's code",
               done.returncode == 0
@@ -5701,127 +5749,215 @@ def test_the_test_scripts_import_their_own_checkout():
               (out[-600:] + done.stderr[-300:]))
 
 
+def test_named_tests_are_selected():
+    print("\nthe runner picks tests by name substring, from one shared helper")
+    names = ["test_a_multilayer_energy_is_the_total",
+             "test_a_status_reads_in_five_letters",
+             "test_the_job_tree_rows",
+             "test_the_job_list_sorts"]
+    check("no argument selects every listed test in order",
+          select_tests(names, []) == (names, []),
+          f"{select_tests(names, [])}")
+    check("a word selects the tests whose name contains it",
+          select_tests(names, ["job"]) == ([names[2], names[3]], []),
+          f"{select_tests(names, ['job'])}")
+    check("several words select their match, in listed order",
+          select_tests(names, ["status", "tree"]) == ([names[1], names[2]], []),
+          f"{select_tests(names, ['status', 'tree'])}")
+    check("a word matching no test is reported, not ignored",
+          select_tests(names, ["no_such_test"]) == ([], ["no_such_test"]),
+          f"{select_tests(names, ['no_such_test'])}")
+    check("a match and a typo select the match and report the typo",
+          select_tests(names, ["tree", "typo"]) == ([names[2]], ["typo"]),
+          f"{select_tests(names, ['tree', 'typo'])}")
+
+
+def test_a_named_test_runs_alone():
+    print("\na named test runs by itself")
+    if os.environ.get(_NESTED_SUITE) == "1":
+        return
+    code, out = _run_script("test_monitor.py", "test_the_job_tree_rows")
+    check("the named test runs and the run is green",
+          code == 0
+          and "the job list's rows are a pure function" in out
+          and out.rstrip().splitlines()[-1] == "0 failure(s)",
+          out[-400:])
+    check("a test whose name was not given does not run",
+          "a multilayer energy is the total" not in out
+          and "ring shapes:" not in out,
+          out[-400:])
+
+
+def test_a_name_that_matches_no_test_fails():
+    print("\na name that matches no test says so and fails")
+    if os.environ.get(_NESTED_SUITE) == "1":
+        return
+    code, out = _run_script("test_monitor.py", "no_such_test_xyz")
+    check("the run names the unmatched word and exits non-zero",
+          code != 0 and "no test matches" in out and "no_such_test_xyz" in out,
+          out[-400:])
+
+
+def test_the_whole_suite_runs_with_no_arguments():
+    print("\nthe documented no-argument command runs the whole suite")
+    if os.environ.get(_NESTED_SUITE) == "1":
+        return
+    code, out = _run_script("test_monitor.py")
+    check("the first and last registered tests both run, and the run is green",
+          code == 0
+          and "a multilayer energy is the total" in out
+          and "ring shapes: the six-rings" in out
+          and out.rstrip().splitlines()[-1] == "0 failure(s)",
+          out[-400:])
+
+
+def test_the_cli_script_selects_by_name_too():
+    print("\nthe CLI script shares the same selection")
+    if os.environ.get(_NESTED_SUITE) == "1":
+        return
+    code, out = _run_script("test_orcamon.py", "test_squeue_lines_parse")
+    check("a named CLI test runs alone and green",
+          code == 0
+          and "squeue's lines parse" in out
+          and "a JOB argument resolves to one job" not in out
+          and out.rstrip().splitlines()[-1] == "0 failure(s)",
+          out[-400:])
+    code, out = _run_script("test_orcamon.py", "no_such_test_xyz")
+    check("an unmatched word fails the CLI run too",
+          code != 0 and "no test matches" in out and "no_such_test_xyz" in out,
+          out[-400:])
+
+
+# Every test this script runs, in order. The entry point runs only this list,
+# so a test left out of it never runs.
+TESTS = [
+    "test_a_multilayer_energy_is_the_total",
+    "test_a_scan_is_keyed_by_step_and_cycle",
+    "test_a_missing_geometry_is_labelled_not_borrowed_silently",
+    "test_every_imaginary_frequency_is_kept",
+    "test_a_numerical_hessian_reports_its_progress",
+    "test_an_incomplete_numerical_hessian_is_flagged",
+    "test_the_steps_pane_shows_the_latest_cycle",
+    "test_the_input_names_charge_and_multiplicity",
+    "test_the_basis_is_the_one_orca_reports",
+    "test_the_fast_path_reads_what_the_line_path_reads",
+    "test_mayer_bond_orders_are_read",
+    "test_bond_orders_map_and_classify",
+    "test_xtb_bond_orders_follow_the_namespace",
+    "test_normal_modes_are_parsed",
+    "test_normal_modes_keep_only_imaginary",
+    "test_normal_modes_take_the_last_block",
+    "test_every_mode_of_a_final_block_is_kept",
+    "test_modes_are_found_and_described",
+    "test_measurements_follow_the_iupac_convention",
+    "test_mode_offsets_fill_the_whole_structure",
+    "test_mode_offsets_map_onto_the_qm_subset",
+    "test_mode_offsets_refuse_a_mismatched_mode",
+    "test_the_sine_phase_displaces_atoms",
+    "test_the_mode_geometry_falls_back_to_an_alternate",
+    "test_the_qm_map_needs_indices_that_fit",
+    "test_a_frame_is_a_small_faithful_palette_png",
+    "test_near_atoms_hide_far_ones",
+    "test_spheres_are_shaded",
+    "test_fog_dims_the_far_side",
+    "test_outlines_separate_overlapping_atoms",
+    "test_representations_change_what_is_drawn",
+    "test_space_filling_is_framed",
+    "test_the_representations_are_cpk_vdw_and_wireframe",
+    "test_principal_axes_face_a_plane_on",
+    "test_labels_follow_occlusion",
+    "test_wireframe_keeps_labels_and_distances",
+    "test_wireframe_draws_the_qm_layer_thicker",
+    "test_fog_holds_still_under_rotation",
+    "test_host_fog_keeps_near_host_bright",
+    "test_halos_widen_with_the_depth_gap",
+    "test_a_connection_atom_is_drawn_at_the_low_level",
+    "test_see_through_shows_the_guest_behind_the_host",
+    "test_see_through_ghosts_the_environment",
+    "test_the_camera_tumbles_over_the_pole",
+    "test_the_renderer_is_fast_enough",
+    "test_human_bytes_rounds_into_the_next_unit",
+    "test_the_view_is_not_mirrored",
+    "test_text_mode_draws_the_right_enantiomer",
+    "test_the_selection_is_ringed_and_labelled",
+    "test_a_group_is_drawn_tinted",
+    "test_a_light_background_redraws_the_molecule",
+    "test_a_click_picks_the_atom_under_it",
+    "test_a_click_picks_what_is_drawn_there",
+    "test_the_job_tree_rows",
+    "test_the_job_list_searches",
+    "test_the_job_list_sorts",
+    "test_the_job_list_ranks_substring_matches",
+    "test_the_flat_list_shows_the_tail_of_a_long_label",
+    "test_a_status_reads_in_five_letters",
+    "test_every_marker_reaches_its_parser",
+    "test_irc_rows_are_parsed",
+    "test_the_irc_path_is_built",
+    "test_the_irc_is_summarised_and_flagged",
+    "test_the_neb_is_parsed_and_built",
+    "test_status_names_the_outcome",
+    "test_attention_flags",
+    "test_orca_says_why_it_converged",
+    "test_plain_and_markup_say_the_same_thing",
+    "test_the_summary_rows",
+    "test_the_summary_and_show_report_hessian_progress",
+    "test_a_scan_summary_names_the_step_not_the_cycle",
+    "test_report_keys_are_stable",
+    "test_the_last_result_file_orca_names_wins",
+    "test_a_job_that_prints_no_geometry_shows_the_one_it_wrote",
+    "test_a_subsystem_geometry_is_shown_as_the_whole_system",
+    "test_the_summary_counts_the_whole_system",
+    "test_an_input_names_its_qm_region",
+    "test_the_summary_shows_the_input",
+    "test_a_crest_run_says_its_progress_once",
+    "test_the_steer_files_name_one_live_tui",
+    "test_a_followed_path_point_is_addressed",
+    "test_the_edit_bond_rule",
+    "test_the_covalent_bond_rule",
+    "test_edits_move_one_side_and_report_contacts",
+    "test_set_angle_turns_one_arm",
+    "test_an_angle_edit_reports_near_misses",
+    "test_an_edit_reuses_the_bonds_it_starts_from",
+    "test_a_group_moves_rigidly",
+    "test_a_draft_is_a_new_job_beside_the_old",
+    "test_a_draft_takes_new_keywords",
+    "test_a_replace_refuses_a_partial_geometry",
+    "test_a_replace_with_inhess_does_not_warn_about_the_old_hessian",
+    "test_qm_atoms_are_rewritten",
+    "test_a_draft_can_drop_its_header",
+    "test_with_scan_writes_the_block",
+    "test_a_draft_carries_a_scan",
+    "test_the_input_names_every_atom_it_uses",
+    "test_the_first_geometry_is_kept",
+    "test_the_log_is_named_by_the_state",
+    "test_a_job_names_the_file_it_is_read_from",
+    "test_an_xtb_log_is_read",
+    "test_a_crest_log_is_read",
+    "test_a_crest_toml_is_read",
+    "test_a_crest_input_is_parsed_once",
+    "test_a_toml_crest_run_is_read",
+    "test_a_crest_optimization_has_its_frames",
+    "test_a_crest_job_shows_its_threads",
+    "test_a_screen_keeps_its_asked_charge",
+    "test_a_screen_counts_its_structures",
+    "test_a_count_of_one_is_singular",
+    "test_a_command_line_says_what_a_run_is",
+    "test_an_xtb_and_a_crest_report",
+    "test_atom_ranges_read_and_write",
+    "test_selection_walks_the_bond_graph",
+    "test_selection_rings_and_cuts",
+    "test_a_macrocycle_bond_is_not_a_ring_cut",
+    "test_named_selections_are_kept_per_job",
+    "test_scans_read_less",
+    "test_a_ring_shape_is_read",
+    "test_the_test_scripts_import_their_own_checkout",
+    "test_named_tests_are_selected",
+    "test_a_named_test_runs_alone",
+    "test_a_name_that_matches_no_test_fails",
+    "test_the_whole_suite_runs_with_no_arguments",
+    "test_the_cli_script_selects_by_name_too",
+]
+
+
 if __name__ == "__main__":
-    test_a_multilayer_energy_is_the_total()
-    test_a_scan_is_keyed_by_step_and_cycle()
-    test_a_missing_geometry_is_labelled_not_borrowed_silently()
-    test_every_imaginary_frequency_is_kept()
-    test_a_numerical_hessian_reports_its_progress()
-    test_an_incomplete_numerical_hessian_is_flagged()
-    test_the_steps_pane_shows_the_latest_cycle()
-    test_the_input_names_charge_and_multiplicity()
-    test_the_basis_is_the_one_orca_reports()
-    test_the_fast_path_reads_what_the_line_path_reads()
-    test_mayer_bond_orders_are_read()
-    test_bond_orders_map_and_classify()
-    test_xtb_bond_orders_follow_the_namespace()
-    test_normal_modes_are_parsed()
-    test_normal_modes_keep_only_imaginary()
-    test_normal_modes_take_the_last_block()
-    test_every_mode_of_a_final_block_is_kept()
-    test_modes_are_found_and_described()
-    test_measurements_follow_the_iupac_convention()
-    test_mode_offsets_fill_the_whole_structure()
-    test_mode_offsets_map_onto_the_qm_subset()
-    test_mode_offsets_refuse_a_mismatched_mode()
-    test_the_sine_phase_displaces_atoms()
-    test_the_mode_geometry_falls_back_to_an_alternate()
-    test_the_qm_map_needs_indices_that_fit()
-    test_a_frame_is_a_small_faithful_palette_png()
-    test_near_atoms_hide_far_ones()
-    test_spheres_are_shaded()
-    test_fog_dims_the_far_side()
-    test_outlines_separate_overlapping_atoms()
-    test_representations_change_what_is_drawn()
-    test_space_filling_is_framed()
-    test_the_representations_are_cpk_vdw_and_wireframe()
-    test_principal_axes_face_a_plane_on()
-    test_labels_follow_occlusion()
-    test_wireframe_keeps_labels_and_distances()
-    test_wireframe_draws_the_qm_layer_thicker()
-    test_fog_holds_still_under_rotation()
-    test_host_fog_keeps_near_host_bright()
-    test_halos_widen_with_the_depth_gap()
-    test_a_connection_atom_is_drawn_at_the_low_level()
-    test_see_through_shows_the_guest_behind_the_host()
-    test_see_through_ghosts_the_environment()
-    test_the_camera_tumbles_over_the_pole()
-    test_the_renderer_is_fast_enough()
-    test_human_bytes_rounds_into_the_next_unit()
-    test_the_view_is_not_mirrored()
-    test_text_mode_draws_the_right_enantiomer()
-    test_the_selection_is_ringed_and_labelled()
-    test_a_group_is_drawn_tinted()
-    test_a_light_background_redraws_the_molecule()
-    test_a_click_picks_the_atom_under_it()
-    test_a_click_picks_what_is_drawn_there()
-    test_the_job_tree_rows()
-    test_the_job_list_searches()
-    test_the_job_list_sorts()
-    test_the_job_list_ranks_substring_matches()
-    test_the_flat_list_shows_the_tail_of_a_long_label()
-    test_a_status_reads_in_five_letters()
-    test_every_marker_reaches_its_parser()
-    test_irc_rows_are_parsed()
-    test_the_irc_path_is_built()
-    test_the_irc_is_summarised_and_flagged()
-    test_the_neb_is_parsed_and_built()
-    test_status_names_the_outcome()
-    test_attention_flags()
-    test_orca_says_why_it_converged()
-    test_plain_and_markup_say_the_same_thing()
-    test_the_summary_rows()
-    test_the_summary_and_show_report_hessian_progress()
-    test_a_scan_summary_names_the_step_not_the_cycle()
-    test_report_keys_are_stable()
-    test_the_last_result_file_orca_names_wins()
-    test_a_job_that_prints_no_geometry_shows_the_one_it_wrote()
-    test_a_subsystem_geometry_is_shown_as_the_whole_system()
-    test_the_summary_counts_the_whole_system()
-    test_an_input_names_its_qm_region()
-    test_the_summary_shows_the_input()
-    test_a_crest_run_says_its_progress_once()
-    test_the_steer_files_name_one_live_tui()
-    test_a_followed_path_point_is_addressed()
-    test_the_edit_bond_rule()
-    test_the_covalent_bond_rule()
-    test_edits_move_one_side_and_report_contacts()
-    test_set_angle_turns_one_arm()
-    test_an_angle_edit_reports_near_misses()
-    test_an_edit_reuses_the_bonds_it_starts_from()
-    test_a_group_moves_rigidly()
-    test_a_draft_is_a_new_job_beside_the_old()
-    test_a_draft_takes_new_keywords()
-    test_a_replace_refuses_a_partial_geometry()
-    test_a_replace_with_inhess_does_not_warn_about_the_old_hessian()
-    test_qm_atoms_are_rewritten()
-    test_a_draft_can_drop_its_header()
-    test_with_scan_writes_the_block()
-    test_a_draft_carries_a_scan()
-    test_the_input_names_every_atom_it_uses()
-    test_the_first_geometry_is_kept()
-    test_the_log_is_named_by_the_state()
-    test_a_job_names_the_file_it_is_read_from()
-    test_an_xtb_log_is_read()
-    test_a_crest_log_is_read()
-    test_a_crest_toml_is_read()
-    test_a_crest_input_is_parsed_once()
-    test_a_toml_crest_run_is_read()
-    test_a_crest_optimization_has_its_frames()
-    test_a_crest_job_shows_its_threads()
-    test_a_screen_keeps_its_asked_charge()
-    test_a_screen_counts_its_structures()
-    test_a_count_of_one_is_singular()
-    test_a_command_line_says_what_a_run_is()
-    test_an_xtb_and_a_crest_report()
-    test_atom_ranges_read_and_write()
-    test_selection_walks_the_bond_graph()
-    test_selection_rings_and_cuts()
-    test_a_macrocycle_bond_is_not_a_ring_cut()
-    test_named_selections_are_kept_per_job()
-    test_scans_read_less()
-    test_a_ring_shape_is_read()
-    test_the_test_scripts_import_their_own_checkout()
-    print(f"\n{len(FAILURES)} failure(s)"
-          + (": " + ", ".join(FAILURES) if FAILURES else ""))
-    raise SystemExit(1 if FAILURES else 0)
+    raise SystemExit(run_tests(TESTS, sys.argv[1:], globals(), FAILURES))
