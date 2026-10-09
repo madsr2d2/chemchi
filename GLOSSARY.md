@@ -47,10 +47,11 @@ _Avoid_: sorted view, filtered list
 
 **Search**:
 Filtering the jobs list to the jobs whose Label or Shown file matches a typed
-query, by case-insensitive subsequence.
+query, by case-insensitive subsequence, with substring matches listed first.
 _Avoid_: find, filter
 
 **Sort**:
 Ordering the Flat list by the status column (needs a look first) or the job
-column (by Label), chosen by clicking that column's header.
+column (by Label), chosen by clicking that column's header or pressing its
+key.
 _Avoid_: order, group
