@@ -19,7 +19,10 @@ import tempfile
 import textwrap
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+# Test this checkout, not whichever one the editable install points at: a run
+# from a git worktree must import the worktree's own `src`.
 sys.path.insert(0, HERE)
+sys.path.insert(0, os.path.join(os.path.dirname(HERE), "src"))
 # The TUI tests run headless. Inheriting a herdr pane would draw the
 # molecule over the pane this runs in.
 os.environ["HERDR_ENV"] = "0"

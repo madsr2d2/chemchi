@@ -19,12 +19,18 @@ not a job in the tree. Each is a way the viewer showed the wrong thing:
   geometry.
 """
 import os
+import shutil
+import subprocess
 import sys
+import tempfile
 from array import array
 from pathlib import Path
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+# Test this checkout, not whichever one the editable install points at: a run
+# from a git worktree must import the worktree's own `src`.
 sys.path.insert(0, HERE)
+sys.path.insert(0, os.path.join(os.path.dirname(HERE), "src"))
 
 from orcamon import validate  # noqa: E402
 from orcamon.core.orca_input import describe_spin, parse_input  # noqa: E402
@@ -5642,6 +5648,59 @@ def test_a_ring_shape_is_read():
           f"{shape_changes(RING_CHAIR, RING_BOAT)} {shape_changes(RING_CHAIR, RING_CHAIR)}")
 
 
+def test_the_test_scripts_import_their_own_checkout():
+    print("\nthe two test scripts import the checkout they live in, not the "
+          "editable install's (a git worktree stays isolated)")
+    # The full run below executes this test again in a copy; the guard stops
+    # that inner run from copying itself forever.
+    if os.environ.get("ORCAMON_CHECKOUT_PROBE") == "1":
+        return
+    scripts = ("test_monitor.py", "test_orcamon.py")
+    checkout = Path(HERE).resolve().parent
+    with tempfile.TemporaryDirectory(prefix="orcamon_checkout_") as tmp:
+        sandbox = Path(tmp)
+        shutil.copytree(checkout / "src", sandbox / "src",
+                        ignore=shutil.ignore_patterns("__pycache__"))
+        (sandbox / "tests").mkdir()
+        for name in scripts:
+            shutil.copy2(Path(HERE) / name, sandbox / "tests" / name)
+        # Make the copy's orcamon say which checkout it is, so a run that
+        # imported the installed checkout instead is visible in its output.
+        init = sandbox / "src" / "orcamon" / "__init__.py"
+        init.write_text(init.read_text()
+                        + '\nprint("ORCAMON_CHECKOUT:", __file__)\n')
+        own = f"{sandbox}/src/orcamon/__init__.py"
+
+        # Executing a script's body (its sys.path setup, not its tests) then
+        # importing orcamon names the checkout that script chose. This proves
+        # the CLI script too, whose full suite would take minutes to run.
+        probe = ("import runpy, sys\n"
+                 "runpy.run_path(sys.argv[1], run_name='probe')\n"
+                 "import orcamon\n"
+                 "print('PROBE_IMPORTED:', orcamon.__file__)\n")
+        for name in scripts:
+            done = subprocess.run(
+                [sys.executable, "-c", probe, str(sandbox / "tests" / name)],
+                capture_output=True, text=True, cwd=sandbox)
+            check(f"{name} puts its own checkout's src before the install",
+                  done.returncode == 0
+                  and f"PROBE_IMPORTED: {own}" in done.stdout,
+                  (done.stdout + done.stderr)[-500:])
+
+        # The fast script's documented command, run whole from the copy, is
+        # green and names the copy's own checkout as the code it ran.
+        done = subprocess.run([sys.executable, "tests/test_monitor.py"],
+                              capture_output=True, text=True, cwd=sandbox,
+                              env={**os.environ, "HERDR_ENV": "0",
+                                   "ORCAMON_CHECKOUT_PROBE": "1"})
+        out = done.stdout
+        check("a full run from a copy is green on the copy's code",
+              done.returncode == 0
+              and out.rstrip().splitlines()[-1] == "0 failure(s)"
+              and f"ORCAMON_CHECKOUT: {own}" in out,
+              (out[-600:] + done.stderr[-300:]))
+
+
 if __name__ == "__main__":
     test_a_multilayer_energy_is_the_total()
     test_a_scan_is_keyed_by_step_and_cycle()
@@ -5762,6 +5821,7 @@ if __name__ == "__main__":
     test_named_selections_are_kept_per_job()
     test_scans_read_less()
     test_a_ring_shape_is_read()
+    test_the_test_scripts_import_their_own_checkout()
     print(f"\n{len(FAILURES)} failure(s)"
           + (": " + ", ".join(FAILURES) if FAILURES else ""))
     raise SystemExit(1 if FAILURES else 0)
