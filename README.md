@@ -925,7 +925,7 @@ terminal or multiplexer pane can go away without a clean exit).
 
 ```
 python3 -m venv .venv
-.venv/bin/pip install -e '.[tui,images]'
+.venv/bin/pip install -e '.[tui,images,procs,build]'
 HERDR_ENV=0 .venv/bin/python tests/test_monitor.py    # ~3 s, last line "0 failure(s)"
 HERDR_ENV=0 .venv/bin/python tests/test_orcamon.py    # ~40 s, last line "0 failure(s)"
 ```
