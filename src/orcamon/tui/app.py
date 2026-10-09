@@ -2187,11 +2187,34 @@ def _job_needs_a_look(job: Job) -> bool:
             or bool(job.flags))
 
 
+def _job_on_disk(job: Job) -> bool:
+    """The cheap test that a job has been deleted (ADR-0002).
+
+    Checked every tick; a miss makes the scan run the full discovery at once
+    rather than waiting for REDISCOVER_SECONDS, so the row leaves the pane
+    within a tick. The directory catches a whole job removed, for every
+    program. ORCA's input is checked too, because discovery keys an ORCA job
+    on its `<stem>.inp` exactly, so an absent input means the job has been
+    removed -- caught even while its directory survives. An xtb or CREST run
+    is keyed on a set of possible files (job file, log, fixed files, a
+    launcher), so no single absent file implies removal; only the directory is
+    authoritative there, and a deleted run whose directory survives waits for
+    the regular rediscovery."""
+    try:
+        if not job.state.path.is_dir():
+            return False
+        if job.state.program == "orca":
+            return job.inp_path.is_file()
+        return True
+    except OSError:
+        return False
+
+
 def _folder_status(jobs, palette: dict[str, str]) -> Text:
     """A folder row's status cell (D5): only its most severe kind and its
     count -- failed or stopped before running, stalled? or quiet, before
     queue, before flag -- and empty when nothing needs a look. `jobs` are the
-    parsed, not-gone jobs under the folder; the caller filters them."""
+    parsed jobs under the folder; the caller filters them."""
     failed = sum(job.status in (Status.FAILED, Status.STOPPED) for job in jobs)
     running = sum(job.status in (Status.RUNNING, Status.STALLED, Status.QUIET)
                   for job in jobs)
@@ -2594,7 +2617,6 @@ class MonitorApp(App):
         # The last report per job, to diff for events. A job's first report
         # has nothing to diff against, so the first scan announces nothing.
         self._reports: dict[int, object] = {}
-        self._gone: set[str] = set()
         self._last_discover = time.monotonic()
         self._force_discover = False
         # The offset each job's cache entry was written at, so a save writes
@@ -2931,10 +2953,10 @@ class MonitorApp(App):
     def _select_label(self, label: str) -> None:
         """Show `label`'s job, opening the folders above it first (D8), then
         moving the table cursor to its row: the agent names the job, and its
-        row can have moved since the agent read the view file. A row that has
-        gone is ignored -- the pane still shows the job while it is in the
-        list. A search that hides the job is cleared first, so the job a
-        focus names is shown rather than filtered away (search)."""
+        row can have moved since the agent read the view file. A label that
+        names no job in the list is ignored -- the pane keeps whatever it was
+        showing (ADR-0002). A search that hides the job is cleared first, so
+        the job a focus names is shown rather than filtered away (search)."""
         table = self.query_one("#job_table", JobTree)
         entries = self._tree_entries()
         if self.search_query and not jobtree.matches(
@@ -2969,8 +2991,7 @@ class MonitorApp(App):
         if not path.is_relative_to(self.root):
             self._finish_focus(doc, False, f"{path} is outside the TUI's root {self.root}")
             return
-        job = next((j for j in self.jobs
-                    if j.label not in self._gone and j.file.resolve() == path), None)
+        job = next((j for j in self.jobs if j.file.resolve() == path), None)
         if job is None or not job.parsed:
             if time.monotonic() - doc["_since"] >= FOCUS_WAIT_S:
                 self._finish_focus(doc, False, f"{path} not found under {self.root} within 10 s")
@@ -3198,7 +3219,9 @@ class MonitorApp(App):
                     if not job.parsed and id(job) not in self._cached_offsets:
                         restored = cache.restore(job.state)
                         self._cached_offsets[id(job)] = job.state.offset if restored else -1
-            full = self._force_discover or time.monotonic() - self._last_discover >= REDISCOVER_SECONDS
+            removed = any(not _job_on_disk(job) for job in self.jobs)
+            full = (self._force_discover or removed
+                    or time.monotonic() - self._last_discover >= REDISCOVER_SECONDS)
             if full:
                 self._force_discover = False
                 self._rediscover()
@@ -3208,8 +3231,6 @@ class MonitorApp(App):
             last_apply = time.monotonic()
             raised = []
             for job in order:
-                if job.label in self._gone:
-                    continue
                 # A finished, failed or stopped job only changes if it is
                 # re-run, and `update_job` notices a replaced file whenever it
                 # is next read -- so between rediscoveries it is not stat'ed.
@@ -3240,10 +3261,9 @@ class MonitorApp(App):
             self.call_from_thread(self._announce, raised)
 
     def _rediscover(self) -> None:
-        """Add jobs that appeared since launch; mark those whose directory
-        went as gone rather than pulling a row out from under the cursor.
-        Runs in the scan thread; the job list and the table change on the
-        main thread."""
+        """Add jobs that appeared since launch; remove those whose directory
+        or input is no longer on disk (ADR-0002). Runs in the scan thread; the
+        job list and the table change on the main thread."""
         self._last_discover = time.monotonic()
         refs = discover(self.root, self.exclude)
         known = {job.label for job in self.jobs}
@@ -3256,9 +3276,9 @@ class MonitorApp(App):
                 # the file discovered now, not the one it had (D2).
                 job.set_log(ref.log)
         new = [Job.from_ref(ref, self.root) for ref in refs if ref.label not in known]
-        gone = known - current
-        if new or gone != self._gone:
-            self.call_from_thread(self._apply_discovery, new, gone)
+        removed = known - current
+        if new or removed:
+            self.call_from_thread(self._apply_discovery, new, removed)
 
     def _tree_entries(self) -> list[tuple[str, str]]:
         """Every job as `(label, tree_path)` for `jobtree` (D8): the file it
@@ -3291,7 +3311,7 @@ class MonitorApp(App):
     def _jobs_under(self, folder: str) -> list[Job]:
         """The jobs a folder row counts (D9): parsed ones still on disk."""
         return [job for job in self.jobs
-                if job.parsed and job.label not in self._gone
+                if job.parsed
                 and self._tree_paths.get(job.label, "").startswith(folder + "/")]
 
     def _row_cells(self, row: jobtree.Row, jobs: dict[str, Job]) -> tuple:
@@ -3303,8 +3323,6 @@ class MonitorApp(App):
                 return (Text(""),)
             return (_folder_status(self._jobs_under(row.folder), theme_palette(self)),)
         job = jobs[row.job]
-        if job.label in self._gone:
-            return (Text("gone", style="dim"),)
         if job.parsed and job.label in self._rendered_rows:
             status = self._rendered_rows[job.label][0]
             return (Text(status, style=_status_style(job, theme_palette(self))),)
@@ -3443,7 +3461,7 @@ class MonitorApp(App):
             own = jobtree.own_folder(job.label, entries)
             if own is not None:
                 open_folders.add(own)
-            if job.label not in self._gone and _job_needs_a_look(job):
+            if _job_needs_a_look(job):
                 open_folders.update(jobtree.ancestors(job.label, entries))
         if self.selected_label is not None:
             open_folders.update(jobtree.ancestors(self.selected_label, entries))
@@ -3465,15 +3483,42 @@ class MonitorApp(App):
             self._rendered_folders[row.key] = status.plain
             table.update_cell(row.key, "status", status, update_width=False)
 
-    def _apply_discovery(self, new: list, gone: set) -> None:
+    def _successor_label(self, removed: set) -> str | None:
+        """The job row the cursor moves to when the selected job is removed
+        (ADR-0002): the next job row still in the pane, else the previous,
+        else None for the placeholder."""
+        order = [row.job for row in self._rows if row.job is not None]
+        if self.selected_label not in order:
+            return None
+        i = order.index(self.selected_label)
+        after = next((label for label in order[i + 1:] if label not in removed), None)
+        if after is not None:
+            return after
+        return next((label for label in reversed(order[:i]) if label not in removed), None)
+
+    def _apply_discovery(self, new: list, removed: set) -> None:
+        """Add jobs that appeared and remove those that were removed
+        (ADR-0002). A removed job takes its row and every bit of per-job
+        bookkeeping with it; when it was the selected job, the selection moves
+        to its neighbour so the panes never keep drawing a job that is not
+        there."""
+        successor = self._successor_label(removed) if self.selected_label in removed else None
+        if removed:
+            kept = []
+            for job in self.jobs:
+                if job.label in removed:
+                    self._reports.pop(id(job), None)
+                    self._cached_offsets.pop(id(job), None)
+                    self._rendered_rows.pop(job.label, None)
+                    self._tree_files.pop(job.label, None)
+                    self._tree_paths.pop(job.label, None)
+                else:
+                    kept.append(job)
+            self.jobs = kept
+            if self.selected_label in removed:
+                self.selected_label = successor
         for job in new:
             self.jobs.append(job)
-        for label in gone - self._gone:
-            self._rendered_rows.pop(label, None)
-        self._gone = set(gone)
-        for label in {job.label for job in self.jobs} - gone:
-            if label in self._rendered_rows and self._rendered_rows[label][0] == "gone":
-                self._rendered_rows.pop(label)
         if new:
             # D10: a job discovered later opens its own folder at once.
             entries = self._tree_entries()
@@ -3482,6 +3527,11 @@ class MonitorApp(App):
                 if own is not None:
                     self.open_folders.add(own)
         self._rebuild_rows()
+        if removed:
+            if successor is not None:
+                self._select_label(successor)
+            else:
+                self.update_detail()
 
     def _announce(self, raised: list) -> None:
         """Tell the person: the terminal's own notification (bell, OSC 9/777
@@ -3514,8 +3564,8 @@ class MonitorApp(App):
     def _apply_scan(self) -> None:
         table = self.query_one("#job_table", JobTree)
         for job in self.jobs:
-            if not job.parsed or job.label in self._gone:
-                continue  # still showing READING from add_row, or gone
+            if not job.parsed:
+                continue  # still showing READING from add_row
             # D5: the list carries the short status; the summary has the
             # cycles, the negative eigenvalues and the wall time.
             cells = (jobtree.status_short(job.status.value, bool(job.flags)),)
