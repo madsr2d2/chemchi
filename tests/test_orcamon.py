@@ -5453,6 +5453,99 @@ def test_the_tui_deletes_through_a_link_only_the_link():
                 os.environ["XDG_STATE_HOME"] = saved
 
 
+def test_the_tui_reports_a_partial_delete_failure():
+    print("\nDelete removes what it can, reports a count and the first reason "
+          "for what it cannot, and rescans (delete)")
+    import asyncio
+    import tempfile
+    import time as _time
+    from pathlib import Path
+
+    from orcamon.tui.app import DeletePrompt, MonitorApp
+
+    async def drive(root):
+        seen = []
+        app = MonitorApp(root, liveness="mtime", graphics="text", notify_mode="off")
+        real = app.notify
+        app.notify = lambda message, **kw: (seen.append(str(message)), real(message, **kw))[1]
+        async with app.run_test(size=(180, 50)) as pilot:
+            table = app.query_one("#job_table")
+
+            async def until(cond, seconds=6.0):
+                deadline = _time.monotonic() + seconds
+                while not cond() and _time.monotonic() < deadline:
+                    await pilot.pause(0.05)
+                return cond()
+
+            await until(lambda: app.jobs and all(j.parsed for j in app.jobs))
+            await pilot.pause(0.2)
+            table.focus()
+
+            app._select_label("solo")
+            await pilot.pause(0.1)
+            solo = root / "solo" / "job.out"
+            await pilot.press("d")
+            await until(lambda: isinstance(app.screen, DeletePrompt))
+            await pilot.press("enter")
+            await until(lambda: not solo.exists())
+            check("a fully successful Delete reports no failure",
+                  not any("could not be deleted" in message for message in seen),
+                  f"{seen!r}")
+
+            app._select_label("ro2")
+            await pilot.pause(0.1)
+            locked = root / "ro2" / "job.out"
+            await pilot.press("d")
+            await until(lambda: isinstance(app.screen, DeletePrompt))
+            await pilot.press("enter")
+            await until(lambda: any("could not be deleted" in m for m in seen))
+            check("a failed file Delete reports a count and reason, keeping the row",
+                  locked.is_file() and "ro2" in [job.label for job in app.jobs]
+                  and any("could not be deleted" in message and "Permission denied" in message
+                          for message in seen),
+                  f"{locked.is_file()} {[job.label for job in app.jobs]} {seen!r}")
+
+            await pilot.press("E")
+            await pilot.pause(0.1)
+            table.move_cursor(row=table.get_row_index("dir:grp"))
+            await pilot.pause(0.1)
+            await pilot.press("d")
+            await until(lambda: isinstance(app.screen, DeletePrompt))
+            await pilot.press("enter")
+            await until(lambda: any("could not be deleted" in m for m in seen))
+            check("a partial failure reports a count and the first reason",
+                  any("could not be deleted" in message and "Permission denied" in message
+                      for message in seen), f"{seen!r}")
+            check("the already-removed path is gone and the rest stays",
+                  not (root / "grp" / "a").exists()
+                  and (root / "grp" / "keep" / "job.inp").is_file(),
+                  f"{sorted(p.name for p in (root / 'grp').iterdir())}")
+            check("the list rescans after the partial failure",
+                  await until(lambda: "grp/keep" in [job.label for job in app.jobs]),
+                  f"{[job.label for job in app.jobs]}")
+
+    saved = os.environ.get("XDG_STATE_HOME")
+    with tempfile.TemporaryDirectory() as tmp:
+        os.environ["XDG_STATE_HOME"] = tmp
+        root = Path(tmp) / "tree"
+        try:
+            _water_job(root, "solo")
+            _water_job(root, "ro2")
+            _water_job(root, "grp/a")
+            _water_job(root, "grp/keep")
+            os.chmod(root / "ro2", 0o500)
+            os.chmod(root / "grp" / "keep", 0o500)
+            asyncio.run(drive(root))
+        finally:
+            for locked in (root / "ro2", root / "grp" / "keep"):
+                if locked.exists():
+                    os.chmod(locked, 0o700)
+            if saved is None:
+                os.environ.pop("XDG_STATE_HOME", None)
+            else:
+                os.environ["XDG_STATE_HOME"] = saved
+
+
 def test_the_tui_previews_an_edit():
     print("\nthe TUI previews an edit with e, + and -, and escape drops it")
     import asyncio
@@ -13915,6 +14008,7 @@ TESTS = [
     "test_the_tui_refuses_to_delete_a_gone_row",
     "test_the_tui_refuses_to_delete_on_a_remote_root",
     "test_the_tui_deletes_through_a_link_only_the_link",
+    "test_the_tui_reports_a_partial_delete_failure",
     "test_the_tui_previews_an_edit",
     "test_a_typed_value_lands_on_the_geometry_shown",
     "test_a_nudge_computes_the_bonds_once",

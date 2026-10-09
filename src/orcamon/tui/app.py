@@ -5,7 +5,6 @@ import math
 import os
 import re
 import shlex
-import shutil
 import signal
 import threading
 import time
@@ -2272,6 +2271,47 @@ def _files_under(directory: Path) -> int:
     return sum(len(names) for _root, _dirs, names in os.walk(directory))
 
 
+def _remove_path(path: Path) -> list[tuple[Path, str]]:
+    """Remove `path` and everything under it, attempting every entry and
+    collecting what failed (delete).
+
+    A symlink is unlinked, never followed. A directory is only removed once
+    its children are gone, so a failure does not cascade into a misleading
+    "directory not empty" for every ancestor. Returns `(path, reason)` for each
+    entry that could not be removed -- empty on full success -- so the caller
+    can report how many failed and the first reason instead of staying
+    silent."""
+    failures: list[tuple[Path, str]] = []
+
+    def remove(entry: Path) -> bool:
+        if not entry.is_dir() or entry.is_symlink():
+            try:
+                entry.unlink()
+                return True
+            except OSError as exc:
+                failures.append((entry, str(exc)))
+                return False
+        try:
+            children = list(entry.iterdir())
+        except OSError as exc:
+            failures.append((entry, str(exc)))
+            return False
+        complete = True
+        for child in children:
+            complete = remove(child) and complete
+        if not complete:
+            return False
+        try:
+            entry.rmdir()
+        except OSError as exc:
+            failures.append((entry, str(exc)))
+            return False
+        return True
+
+    remove(path)
+    return failures
+
+
 class SearchField(Input):
     """The jobs pane's search box (search): `/` focuses it, typing filters the
     list live, and `esc` clears the query and returns focus to the table."""
@@ -3052,34 +3092,34 @@ class MonitorApp(App):
         self.push_screen(DeletePrompt(message), done)
 
     def _delete_file(self, path: Path, label: str) -> None:
-        """Unlink one file, then take its row off the list at once and rescan,
-        so a Job that re-pointed at its input or vanished is shown (delete)."""
-        try:
-            path.unlink()
-        except OSError as exc:
-            self.notify(f"could not delete {path}: {exc}", severity="error")
-            return
-        self._apply_discovery([], {label})
+        """Remove one file, then take its row off the list at once and rescan,
+        so a Job that re-pointed at its input or vanished is shown; a file that
+        could not be removed keeps its row (delete)."""
+        failures = _remove_path(path)
+        if not failures:
+            self._apply_discovery([], {label})
         self.action_refresh_now()
+        self._report_failures(failures)
 
     def _delete_folder(self, path: Path, folder: str) -> None:
         """Remove a folder row's directory and everything under it, then take
         its rows and the rows of the Jobs it held off the list at once and
         rescan (delete). Only `path` goes: an ancestor left empty by the
-        removal stays, because `rmtree` never touches it. A `path` that is
-        itself a symlink is unlinked -- the link goes and nothing it points at
-        is walked or removed."""
+        removal stays. A `path` that is itself a symlink is unlinked -- the link
+        goes and nothing it points at is walked or removed."""
         removed = {job.label for job in self._jobs_under(folder, parsed_only=False)}
-        try:
-            if path.is_symlink():
-                path.unlink()
-            else:
-                shutil.rmtree(path)
-        except OSError as exc:
-            self.notify(f"could not delete {path}: {exc}", severity="error")
-            return
+        failures = _remove_path(path)
         self._apply_discovery([], removed)
         self.action_refresh_now()
+        self._report_failures(failures)
+
+    def _report_failures(self, failures: list[tuple[Path, str]]) -> None:
+        """Say how many paths a Delete could not remove and the first reason,
+        so a directory only partly removed is not silent (delete)."""
+        if failures:
+            self.notify(
+                f"{len(failures)} path(s) could not be deleted: {failures[0][1]}",
+                severity="error")
 
     def _nothing_to_delete(self) -> None:
         """A row whose target is no longer on disk, before the scan drops it:
