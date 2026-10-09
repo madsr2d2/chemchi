@@ -11265,6 +11265,110 @@ def test_the_skill_follows_the_authoring_guide():
           set(files) == expected, f"{sorted(files)}")
 
 
+def _adr_cite(number):
+    """An `ADR-NNNN` citation, assembled so this file's own examples are never
+    read as citations: the check scans the test tier, and a literal example
+    here would be flagged as dangling."""
+    return "ADR-%04d" % int(number)
+
+
+def adr_problems(root):
+    """The ADR hygiene problems under `root`, each a string naming what is
+    wrong: a `docs/adr/` numeric prefix shared by more than one file, or an
+    `ADR-NNNN` citation in the source tier (`src/`) or the test tier (`tests/`)
+    that does not resolve to exactly one ADR file, named by its path. `root` is
+    a checkout, so the check runs as well on a synthetic tree. The docs tier is
+    skipped on purpose: `docs/agents/domain.md` teaches ADR usage with a
+    made-up citation, and scanning it would flag a teaching example."""
+    import re
+    from pathlib import Path
+
+    root = Path(root)
+    adr_dir = root / "docs" / "adr"
+    by_number = {}
+    for path in sorted(adr_dir.glob("*.md")) if adr_dir.is_dir() else []:
+        match = re.match(r"(\d+)", path.name)
+        if match:
+            by_number.setdefault(int(match.group(1)), []).append(path.name)
+
+    problems = []
+    for number, names in sorted(by_number.items()):
+        if len(names) > 1:
+            problems.append(
+                f"ADR number {_adr_cite(number)} is shared by {', '.join(names)}")
+
+    citation = re.compile(r"ADR-(\d{4})(?!\d)")
+    for tier in ("src", "tests"):
+        base = root / tier
+        if not base.is_dir():
+            continue
+        for path in sorted(base.rglob("*")):
+            if not path.is_file() or path.suffix in {".pyc", ".pyo"}:
+                continue
+            if any(part == "__pycache__" or part.endswith(".egg-info")
+                   for part in path.parts):
+                continue
+            rel = path.relative_to(root)
+            text = path.read_text(encoding="utf-8", errors="ignore")
+            for number in citation.findall(text):
+                names = by_number.get(int(number), [])
+                if len(names) == 0:
+                    problems.append(f"{rel}: {_adr_cite(number)} matches no ADR")
+                elif len(names) > 1:
+                    problems.append(
+                        f"{rel}: {_adr_cite(number)} matches {len(names)} ADRs")
+    return problems
+
+
+def test_adr_citations_and_numbers_are_sound():
+    print("\nADR numbers are unique and every ADR citation resolves")
+    import tempfile
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1]
+    problems = adr_problems(root)
+    check("the real checkout has no ADR collision or dangling citation",
+          not problems, "; ".join(problems))
+
+    with tempfile.TemporaryDirectory() as tmp:
+        tree = Path(tmp)
+        (tree / "docs" / "adr").mkdir(parents=True)
+        (tree / "docs" / "adr" / "0001-first.md").write_text("# first\n")
+        (tree / "docs" / "adr" / "0002-second.md").write_text("# second\n")
+        (tree / "docs" / "adr" / "0002-collision.md").write_text("# collision\n")
+        (tree / "docs" / "agents").mkdir(parents=True)
+        (tree / "docs" / "agents" / "domain.md").write_text(
+            f"a teaching example, {_adr_cite(7)}\n")
+        (tree / "src").mkdir()
+        (tree / "src" / "mod.py").write_text(
+            f"see {_adr_cite(1)}, {_adr_cite(2)} and {_adr_cite(9)}\n")
+        (tree / "tests").mkdir()
+        (tree / "tests" / "test_mod.py").write_text(f"checks {_adr_cite(8)}\n")
+
+        problems = adr_problems(tree)
+        check("a shared numeric prefix is named, with its files",
+              any("0002" in p and "collision" in p and "second" in p for p in problems),
+              f"{problems}")
+        check("a citation to a shared prefix is ambiguous, named by path",
+              any("mod.py" in p and _adr_cite(2) in p for p in problems), f"{problems}")
+        check("a dangling citation in the source tier is named by path",
+              any("mod.py" in p and _adr_cite(9) in p for p in problems), f"{problems}")
+        check("a dangling citation in the test tier is named by path",
+              any("test_mod.py" in p and _adr_cite(8) in p for p in problems),
+              f"{problems}")
+        check("a resolvable citation is not flagged",
+              not any(_adr_cite(1) in p for p in problems), f"{problems}")
+        check("a docs-tier teaching example is not scanned",
+              not any(_adr_cite(7) in p for p in problems), f"{problems}")
+
+        (tree / "docs" / "adr" / "0002-collision.md").unlink()
+        (tree / "docs" / "adr" / "0004-gap.md").write_text("# fourth\n")
+        (tree / "src" / "mod.py").write_text(f"see {_adr_cite(1)} and {_adr_cite(2)}\n")
+        (tree / "tests" / "test_mod.py").unlink()
+        check("a corrected tree with a numbering gap is green",
+              not adr_problems(tree), f"{adr_problems(tree)}")
+
+
 def test_a_job_knows_its_program_and_log():
     print("\na job carries its program and the file that stands for it")
     import tempfile
@@ -14078,6 +14182,7 @@ TESTS = [
     "test_skill_install_and_check",
     "test_the_skill_is_general",
     "test_the_skill_follows_the_authoring_guide",
+    "test_adr_citations_and_numbers_are_sound",
     "test_a_job_knows_its_program_and_log",
     "test_a_directory_names_its_runs",
     "test_xtb_and_crest_runs_are_jobs",
