@@ -2801,6 +2801,8 @@ def cmd_displace(args, job: Job) -> int:
     `--direction`; a mode that fits no structure is refused."""
     if args.amplitude <= 0.0:
         raise UsageError(f"--amplitude must be positive, got {args.amplitude:g}")
+    if args.output is not None and os.path.exists(args.output):
+        raise UsageError(f"{args.output} exists: orcamon displace never overwrites a file")
     from ..core import vibrations
 
     state = job.state
@@ -2828,6 +2830,12 @@ def cmd_displace(args, job: Job) -> int:
     comment = (f"{job.label} · {describe_point(point) or 'latest'} · "
                f"mode {mode.index} ({mode.cm1:.2f} cm-1) · "
                f"direction {args.direction} · amplitude {args.amplitude:g} Å")
+    if args.output is not None:
+        try:
+            with open(args.output, "w") as f:
+                f.write(draft.xyz_text(moved, comment))
+        except OSError as exc:
+            raise UsageError(f"cannot write {args.output}: {exc}") from None
     if args.json:
         _emit_json({
             "job": job.label,
@@ -2836,8 +2844,10 @@ def cmd_displace(args, job: Job) -> int:
             "direction": args.direction,
             "amplitude": args.amplitude,
             "atoms": [[el, x, y, z] for el, x, y, z in moved],
-            "written": None,
+            "written": args.output,
         })
+    elif args.output is not None:
+        sys.stdout.write(f"wrote {args.output} ({len(moved)} atoms)\n")
     else:
         sys.stdout.write(draft.xyz_text(moved, comment))
     return _job_exit(job)

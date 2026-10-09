@@ -1276,6 +1276,60 @@ def test_displace_writes_a_displaced_geometry():
         check("--mode is required", code == 2, f"{code} {err!r}")
 
 
+def test_displace_writes_the_file_with_o():
+    print("\ndisplace -o writes the geometry to a file, and refuses an existing one")
+    import tempfile
+    from pathlib import Path
+
+    from orcamon.core.geometry import read_xyz
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        _displace_job(root)
+        argv = ["--root", str(root), "--liveness", "mtime", "--no-cache"]
+        target = root / "react.xyz"
+
+        code, out, err = _orcamon([*argv, "displace", "modes_all", "--mode", "3",
+                                   "-o", str(target)])
+        text = target.read_text() if target.exists() else ""
+        atoms = read_xyz(target) if target.exists() else None
+        atoms_ok = atoms is not None and len(atoms) == 3 and all(
+            a[0] == e[0] and all(abs(x - y) < 1e-6 for x, y in zip(a[1:], e[1:]))
+            for a, e in zip(atoms, [("O", 0.2418343, 0.0, 0.0),
+                                    ("H", 1.16, -0.3333333, 0.0),
+                                    ("H", -0.04, 0.93, 0.5)]))
+        check("-o writes the count, provenance and atoms to the file and reports it",
+              code == 0 and out == f"wrote {target} (3 atoms)\n"
+              and text.splitlines()[0] == "3"
+              and text.splitlines()[1]
+              == "modes_all · cycle 2 · mode 3 (-150.00 cm-1) · "
+                 "direction + · amplitude 0.5 Å"
+              and atoms_ok,
+              f"{code} {out!r} {err!r} {text!r} {atoms!r}")
+
+        code, doc, err = _json([*argv, "displace", "modes_all", "--mode", "3",
+                                "--direction", "-", "-o", str(root / "react2.xyz")])
+        check("--json records the written file",
+              code == 0 and doc is not None
+              and doc.get("written") == str(root / "react2.xyz"),
+              f"{code} {doc} {err}")
+
+        before = target.read_text() if target.exists() else ""
+        code, out, err = _orcamon([*argv, "displace", "modes_all", "--mode", "3",
+                                   "-o", str(target)])
+        after = target.read_text() if target.exists() else ""
+        check("an existing file is refused, nothing is written, and stdout stays empty",
+              code == 2 and "exists: orcamon displace never overwrites a file" in err
+              and after == before and out == "",
+              f"{code} {out!r} {err!r}")
+
+        code, out, err = _orcamon([*argv, "displace", "modes_all", "--mode", "3"])
+        check("with no output form the geometry still goes to stdout",
+              code == 0 and out.splitlines()[0] == "3"
+              and "direction + · amplitude 0.5 Å" in out,
+              f"{code} {out!r} {err!r}")
+
+
 def test_measure_names_the_geometry_it_measured():
     print("\nmeasure: the distance, angle or dihedral on the geometry a flag names")
     import tempfile
@@ -12936,6 +12990,7 @@ if __name__ == "__main__":
     test_an_neb_is_listed_and_drawn()
     test_any_mode_is_drawn_and_described()
     test_displace_writes_a_displaced_geometry()
+    test_displace_writes_the_file_with_o()
     test_measure_names_the_geometry_it_measured()
     test_geom_atoms_prints_a_subset()
     test_the_bond_cache_holds_the_geometry_it_answers_for()
