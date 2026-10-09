@@ -2426,6 +2426,31 @@ def test_the_job_list_sorts():
           == jobtree.build_rows(E, {"run_a"}), "")
 
 
+def test_the_job_list_ranks_substring_matches():
+    print("\na search puts jobs whose label or shown file holds the query as "
+          "one piece before subsequence-only matches, stably; a sort drops "
+          "that ranking (search, sort)")
+    from orcamon.tui import jobtree
+
+    E = [("a_b", "a_b/job.out"), ("abinitio", "abinitio/job.out"),
+         ("axb", "axb/job.out"), ("scan", "run_ab.log"),
+         ("a__b", "a__b/job.out")]
+    files = {label: shown for label, shown in E}
+
+    order = [r.key for r in jobtree.build_flat_rows(E, "ab", files)]
+    check("jobs holding the query as one piece come first, each group in the "
+          "entries' order",
+          order == ["abinitio", "scan", "a_b", "axb", "a__b"], f"{order}")
+
+    check("the ranking ignores case, as the predicate does",
+          [r.key for r in jobtree.build_flat_rows(E, "AB", files)] == order, "")
+
+    got = [r.key for r in
+           jobtree.build_view(E, set(), "ab", files, sort=("job", False))]
+    check("an active sort orders every match by its column and drops the "
+          "ranking", got == sorted(files), f"{got}")
+
+
 def test_the_flat_list_shows_the_tail_of_a_long_label():
     print("\na flat row too long for the job column ends in the job's own "
           "label tail, so deep siblings stay distinguishable (search, sort)")
@@ -5674,6 +5699,7 @@ if __name__ == "__main__":
     test_the_job_tree_rows()
     test_the_job_list_searches()
     test_the_job_list_sorts()
+    test_the_job_list_ranks_substring_matches()
     test_the_flat_list_shows_the_tail_of_a_long_label()
     test_a_status_reads_in_five_letters()
     test_every_marker_reaches_its_parser()
