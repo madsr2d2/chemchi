@@ -18,6 +18,8 @@ not a job in the tree. Each is a way the viewer showed the wrong thing:
 - a point whose coordinates ORCA never printed silently borrowed another
   geometry.
 """
+import contextlib
+import io
 import os
 import shutil
 import subprocess
@@ -482,6 +484,18 @@ def select_tests(tests, patterns):
     return selected, unmatched
 
 
+def registration_failures(defined, listed):
+    """What would silently never run: a top-level `test_*` function absent from
+    the ordered list, or a listed name with no function. Returns a failure
+    label naming each."""
+    listed_names = set(listed)
+    defined_names = set(defined)
+    return ([f"unregistered test {name}" for name in defined
+             if name not in listed_names]
+            + [f"no test named {name}" for name in listed
+               if name not in defined_names])
+
+
 def run_tests(tests, patterns, namespace, failures):
     """Run the tests named by `patterns` from the ordered `tests` list, calling
     each test in `namespace` (a module's globals). With no patterns every
@@ -489,12 +503,17 @@ def run_tests(tests, patterns, namespace, failures):
     `failures`, so a typo fails the run. Prints the `N failure(s)` summary and
     returns the exit status. Both scripts share this, so their contract cannot
     drift."""
+    defined = [name for name, value in namespace.items()
+               if name.startswith("test_") and callable(value)]
+    failures.extend(registration_failures(defined, tests))
+    defined_names = set(defined)
     selected, unmatched = select_tests(tests, patterns)
     for pattern in unmatched:
         print(f"no test matches {pattern!r}")
         failures.append(f"no test matches {pattern!r}")
     for name in selected:
-        namespace[name]()
+        if name in defined_names:
+            namespace[name]()
     print(f"\n{len(failures)} failure(s)"
           + (": " + ", ".join(failures) if failures else ""))
     return 1 if failures else 0
@@ -5828,6 +5847,43 @@ def test_the_cli_script_selects_by_name_too():
           out[-400:])
 
 
+def test_registration_failures_name_the_unlisted_and_the_undefined():
+    print("\nregistration names a test missing from the list, and a dangling name")
+    check("a defined test absent from the list is a failure",
+          registration_failures(["test_a", "test_orphan"], ["test_a"])
+          == ["unregistered test test_orphan"],
+          f"{registration_failures(['test_a', 'test_orphan'], ['test_a'])}")
+    check("a listed name with no function is a failure",
+          registration_failures(["test_a"], ["test_a", "test_ghost"])
+          == ["no test named test_ghost"],
+          f"{registration_failures(['test_a'], ['test_a', 'test_ghost'])}")
+    check("everything registered is no failure",
+          registration_failures(["test_a", "test_b"], ["test_a", "test_b"]) == [],
+          f"{registration_failures(['test_a', 'test_b'], ['test_a', 'test_b'])}")
+
+
+def test_the_run_fails_tests_that_are_not_registered():
+    print("\na missing or dangling registration fails the run by name")
+    namespace = {"test_kept": lambda: None, "test_orphan": lambda: None,
+                 "test_not_a_function": 5}
+    failures = []
+    with contextlib.redirect_stdout(io.StringIO()) as out:
+        code = run_tests(["test_kept", "test_ghost", "test_not_a_function"],
+                         [], namespace, failures)
+    text = out.getvalue()
+    check("a defined test not in the list is named as a failure",
+          "unregistered test test_orphan" in failures, f"{failures}")
+    check("a listed name with no function is named as a failure",
+          "no test named test_ghost" in failures, f"{failures}")
+    check("a listed name bound to a non-callable is named, not called",
+          "no test named test_not_a_function" in failures, f"{failures}")
+    check("the run fails and the summary names each",
+          code == 1
+          and "unregistered test test_orphan" in text
+          and "no test named test_ghost" in text
+          and "no test named test_not_a_function" in text, text)
+
+
 # Every test this script runs, in order. The entry point runs only this list,
 # so a test left out of it never runs.
 TESTS = [
@@ -5956,6 +6012,8 @@ TESTS = [
     "test_a_name_that_matches_no_test_fails",
     "test_the_whole_suite_runs_with_no_arguments",
     "test_the_cli_script_selects_by_name_too",
+    "test_registration_failures_name_the_unlisted_and_the_undefined",
+    "test_the_run_fails_tests_that_are_not_registered",
 ]
 
 
