@@ -287,7 +287,10 @@ a job restarted some other way, where liveness cannot see it, can read
   and a third returns to the tree, with a ▲/▼ on the active header. An active
   sort overrides the search's ranking. Search and sort are independent: a
   query's matches come back in the sorted order, clearing the query keeps the
-  sort, and leaving sort mode keeps the query.
+  sort, and leaving sort mode keeps the query. `d` (or the Delete key) asks to
+  delete the selected job's file: a popup names that file's exact path, `⏎`
+  removes it permanently and `esc` cancels, and the row leaves the list at once
+  before a rescan runs.
 
 ## Jobs on another machine
 
@@ -791,9 +794,10 @@ to use instead, since its processes are not on this node for `stop` to find.
 `--dry-run` first, then the same with `--yes`. It removes only the job's own
 displaced-gradient, cosmo, gbw and tmp scratch files, and keeps the input,
 output, Hessian, geometry and the final `<stem>.gbw`; it refuses a job that
-may still be running. orcamon itself never moves, renames or deletes job
+may still be running. orcamon's commands never move, rename or delete job
 files; the shipped skill lets an agent do it only after listing exactly what
-will change and getting the person's explicit yes.
+will change and getting the person's explicit yes. The TUI deletes only what a
+person selects and confirms, naming the exact path in the popup.
 
 `orcamon files JOB` counts and sums a directory's files by kind, in place of
 `ls -l` or `du`: a numerical Hessian's thousands of displacement scratch
