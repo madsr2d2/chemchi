@@ -7,10 +7,11 @@ The trie and the row layout live here, free of Textual and numpy, so
 into them, `folders` lists what can be folded, and `ancestors` says which
 folds a job needs to be shown. A job is the file it is read from, under its
 directory's folder. A search flattens the tree: `matches` is the label-or-file
-predicate and `build_flat_rows` the matching rows, with `build_view` choosing
-between the flat list and the tree. A sort also flattens it: `status_rank`
-orders the statuses, `sort_entries` orders the matching jobs, and `build_view`
-carries the `(column, reverse)` choice.
+predicate, `match_rank` puts the query's contiguous matches above its
+subsequence-only ones, and `build_flat_rows` the matching rows, with
+`build_view` choosing between the flat list and the tree. A sort also
+flattens it: `status_rank` orders the statuses, `sort_entries` orders the
+matching jobs, and `build_view` carries the `(column, reverse)` choice.
 """
 from __future__ import annotations
 
@@ -186,6 +187,15 @@ def matches(label: str, shown_file: str, query: str) -> bool:
             or _subsequence(query, shown_file.lower()))
 
 
+def match_rank(label: str, shown_file: str, query: str) -> int:
+    """A job's place among the search's matches (search): 0 when the query
+    sits in the label or the shown file as one contiguous piece, 1 when it
+    only appears as a subsequence. The stable sort by this rank keeps each
+    group in the entries' own order."""
+    query = query.lower()
+    return 0 if query in label.lower() or query in shown_file.lower() else 1
+
+
 def _flat_rows(labels: list[str], width: int) -> list[Row]:
     """The flat list's rows: one per label, showing the end of a label too
     long for the job column and the whole of one that fits."""
@@ -200,14 +210,15 @@ def sort_entries(
     statuses: dict[str, tuple[str, bool]],
     sort: tuple[str, bool] | None,
 ) -> list[tuple[str, str]]:
-    """The flat list's entries in order: the search's matches, ordered by the
-    active `(column, reverse)` sort, or in the entries' own order when the
-    sort is None. `statuses` maps a label to `(its status, flagged)`; an
-    unknown label sorts as `not run`."""
+    """The flat list's entries in order: the search's matches, substring
+    matches before subsequence-only ones when no sort is active, and ordered
+    by the active `(column, reverse)` sort when one is. `statuses` maps a
+    label to `(its status, flagged)`; an unknown label sorts as `not run`."""
     chosen = [entry for entry in entries
               if not query or matches(entry[0], shown_files.get(entry[0], ""), query)]
     if sort is None:
-        return chosen
+        return sorted(chosen, key=lambda entry: match_rank(
+            entry[0], shown_files.get(entry[0], ""), query))
     column, reverse = sort
     if column == "job":
         key = lambda entry: entry[0]
