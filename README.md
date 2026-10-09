@@ -288,9 +288,10 @@ a job restarted some other way, where liveness cannot see it, can read
   sort overrides the search's ranking. Search and sort are independent: a
   query's matches come back in the sorted order, clearing the query keeps the
   sort, and leaving sort mode keeps the query. `d` (or the Delete key) asks to
-  delete the selected job's file: a popup names that file's exact path, `⏎`
-  removes it permanently and `esc` cancels, and the row leaves the list at once
-  before a rescan runs.
+  delete the selected row: one job's file, or a folder and everything under it
+  (the popup names the exact path and, for a folder, its file and job counts).
+  `⏎` removes it permanently and `esc` cancels, and the row leaves the list at
+  once before a rescan runs.
 
 ## Jobs on another machine
 

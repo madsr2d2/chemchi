@@ -5,6 +5,7 @@ import math
 import os
 import re
 import shlex
+import shutil
 import signal
 import threading
 import time
@@ -619,9 +620,10 @@ class ValuePrompt(OverlayScreen):
 
 
 class DeletePrompt(OverlayScreen):
-    """`d`: confirm removing one row's file (delete). Enter deletes it; Escape
-    cancels and changes nothing. The message names the exact path, so the
-    person sees what the confirmation is about."""
+    """`d`: confirm removing one row's target -- a file, or a folder with
+    everything under it (delete). Enter deletes it; Escape cancels and changes
+    nothing. The message names the exact path, so the person sees what the
+    confirmation is about."""
 
     BINDINGS = [("enter", "confirm", "Delete"), ("escape", "cancel", "Cancel")]
 
@@ -2258,6 +2260,12 @@ def _folder_status(jobs, palette: dict[str, str]) -> Text:
     return Text("")
 
 
+def _files_under(directory: Path) -> int:
+    """How many files a folder row's Delete would remove: every file under
+    `directory`, counted without entering a symlinked directory (delete)."""
+    return sum(len(names) for _root, _dirs, names in os.walk(directory))
+
+
 class SearchField(Input):
     """The jobs pane's search box (search): `/` focuses it, typing filters the
     list live, and `esc` clears the query and returns focus to the table."""
@@ -2969,22 +2977,35 @@ class MonitorApp(App):
         self._rebuild_rows(to_top=self.sort_column is not None)
 
     def delete_selected(self, row: jobtree.Row | None) -> None:
-        """`d`: confirm removing the selected row's file, then unlink it, drop
-        its row at once and rescan (delete). Nothing selected, an empty list, a
-        folder row or a row that names no file does nothing; a folder row's own
-        Delete and the running and remote refusals are later slices."""
-        if row is None or row.job is None:
+        """`d`: confirm removing the selected row -- one file, or a folder with
+        everything under it -- then remove it, drop its rows at once and rescan
+        (delete). The folder's popup names the directory and how many files and
+        Jobs it holds. Nothing selected, an empty list or a row that names no
+        path does nothing; the running and remote refusals are later slices."""
+        if row is None:
             return
         path = jobtree.row_path(row, self.root, self._tree_paths, self._tree_files)
         if path is None:
             return
-        label = row.job
+        if row.job is not None:
+            message = f"delete {path}?"
+        elif row.folder is not None:
+            files = _files_under(path)
+            jobs = len(self._jobs_under(row.folder, parsed_only=False))
+            message = (f"delete {path}/ and everything in it "
+                       f"({files} files, {jobs} jobs)?")
+        else:
+            return
 
         def done(answer: bool | None) -> None:
-            if answer:
-                self._delete_file(path, label)
+            if not answer:
+                return
+            if row.folder is not None:
+                self._delete_folder(path, row.folder)
+            else:
+                self._delete_file(path, row.job)
 
-        self.push_screen(DeletePrompt(f"delete {path}?"), done)
+        self.push_screen(DeletePrompt(message), done)
 
     def _delete_file(self, path: Path, label: str) -> None:
         """Unlink one file, then take its row off the list at once and rescan,
@@ -2995,6 +3016,20 @@ class MonitorApp(App):
             self.notify(f"could not delete {path}: {exc}", severity="error")
             return
         self._apply_discovery([], {label})
+        self.action_refresh_now()
+
+    def _delete_folder(self, path: Path, folder: str) -> None:
+        """Remove a folder row's directory and everything under it, then take
+        its rows and the rows of the Jobs it held off the list at once and
+        rescan (delete). Only `path` goes: an ancestor left empty by the
+        removal stays, because `rmtree` never touches it."""
+        removed = {job.label for job in self._jobs_under(folder, parsed_only=False)}
+        try:
+            shutil.rmtree(path)
+        except OSError as exc:
+            self.notify(f"could not delete {path}: {exc}", severity="error")
+            return
+        self._apply_discovery([], removed)
         self.action_refresh_now()
 
     def on_input_changed(self, event: Input.Changed) -> None:
@@ -3367,10 +3402,12 @@ class MonitorApp(App):
         self._tree_files = {job.label: job.shown_file for job in self.jobs}
         return entries
 
-    def _jobs_under(self, folder: str) -> list[Job]:
-        """The jobs a folder row counts (D9): parsed ones still on disk."""
+    def _jobs_under(self, folder: str, parsed_only: bool = True) -> list[Job]:
+        """The jobs a folder row counts (D9): parsed ones still on disk. With
+        `parsed_only` False, every job under the folder, which is what the
+        folder row's Delete names and removes (delete)."""
         return [job for job in self.jobs
-                if job.parsed
+                if (job.parsed or not parsed_only)
                 and self._tree_paths.get(job.label, "").startswith(folder + "/")]
 
     def _row_cells(self, row: jobtree.Row, jobs: dict[str, Job]) -> tuple:

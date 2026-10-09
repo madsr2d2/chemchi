@@ -5004,6 +5004,105 @@ def test_the_tui_deletes_a_file_row():
                 os.environ["XDG_STATE_HOME"] = saved
 
 
+def test_the_tui_deletes_a_folder_row():
+    print("\nd on a folder row asks to delete that directory and everything "
+          "under it, naming its file and Job counts; enter removes it, escape "
+          "changes nothing, and an emptied ancestor stays (delete)")
+    import asyncio
+    import tempfile
+    import time as _time
+    from pathlib import Path
+
+    from textual.widgets import Static
+
+    from orcamon.tui.app import DeletePrompt, MonitorApp
+
+    def job(root, name):
+        directory = root / name
+        directory.mkdir(parents=True)
+        (directory / "calc.inp").write_text(_OPT_FREQ)
+        return directory
+
+    async def drive(root):
+        app = MonitorApp(root, liveness="mtime", graphics="text", notify_mode="off")
+        async with app.run_test(size=(180, 50)) as pilot:
+            table = app.query_one("#job_table")
+
+            async def until(cond, seconds=6.0):
+                deadline = _time.monotonic() + seconds
+                while not cond() and _time.monotonic() < deadline:
+                    await pilot.pause(0.05)
+                return cond()
+
+            await until(lambda: app.jobs and all(j.parsed for j in app.jobs))
+            await pilot.pause(0.3)
+            keys = lambda: [row.key.value for row in table.ordered_rows]
+            labels = lambda: [job.label for job in app.jobs]
+            popup_text = lambda: "\n".join(
+                str(widget.content) for widget in app.screen.query(Static))
+            table.focus()
+            await pilot.press("E")
+            await pilot.pause(0.2)
+
+            outer = root / "outer"
+            table.move_cursor(row=table.get_row_index("dir:outer"))
+            await pilot.pause(0.1)
+            await pilot.press("d")
+            await until(lambda: isinstance(app.screen, DeletePrompt))
+            text = popup_text()
+            check("d on a folder row names the directory and its file/job counts",
+                  isinstance(app.screen, DeletePrompt) and str(outer) in text
+                  and "3 files" in text and "2 jobs" in text, f"{text!r}")
+
+            await pilot.press("escape")
+            await until(lambda: not isinstance(app.screen, DeletePrompt))
+            check("escape cancels and leaves the whole folder",
+                  outer.is_dir() and (outer / "keep.txt").is_file()
+                  and "dir:outer" in keys(), f"{outer.is_dir()} {keys()}")
+
+            table.move_cursor(row=table.get_row_index("dir:outer"))
+            await pilot.press("d")
+            await until(lambda: isinstance(app.screen, DeletePrompt))
+            await pilot.press("enter")
+            await until(lambda: not outer.exists())
+            await pilot.pause(0.2)
+            check("enter removes that directory and everything under it",
+                  not outer.exists() and (root / "other" / "calc.inp").is_file(),
+                  f"{outer.exists()} {(root / 'other').is_dir()}")
+            check("the folder's row and every row under it disappear at once",
+                  not any(k == "dir:outer" or k.startswith("dir:outer/")
+                          or k in ("outer/a", "outer/b") for k in keys())
+                  and not any(name.startswith("outer/") for name in labels()),
+                  f"{keys()} {labels()}")
+
+            solo = root / "solo"
+            table.move_cursor(row=table.get_row_index("dir:solo/deep"))
+            await pilot.press("d")
+            await until(lambda: isinstance(app.screen, DeletePrompt))
+            await pilot.press("enter")
+            await until(lambda: not (solo / "deep").exists())
+            await pilot.pause(0.2)
+            check("an emptied ancestor directory is left in place",
+                  solo.is_dir() and not any(solo.iterdir()),
+                  f"{solo.is_dir()} {list(solo.iterdir())}")
+
+    saved = os.environ.get("XDG_STATE_HOME")
+    with tempfile.TemporaryDirectory() as tmp:
+        os.environ["XDG_STATE_HOME"] = tmp
+        try:
+            root = Path(tmp) / "tree"
+            root.mkdir()
+            for name in ("outer/a", "outer/b", "other", "solo/deep"):
+                job(root, name)
+            (root / "outer" / "keep.txt").write_text("do not touch\n")
+            asyncio.run(drive(root))
+        finally:
+            if saved is None:
+                os.environ.pop("XDG_STATE_HOME", None)
+            else:
+                os.environ["XDG_STATE_HOME"] = saved
+
+
 def test_the_tui_previews_an_edit():
     print("\nthe TUI previews an edit with e, + and -, and escape drops it")
     import asyncio
@@ -13461,6 +13560,7 @@ TESTS = [
     "test_a_fold_keeps_the_last_job_selected",
     "test_deleting_a_job_removes_its_row_live",
     "test_the_tui_deletes_a_file_row",
+    "test_the_tui_deletes_a_folder_row",
     "test_the_tui_previews_an_edit",
     "test_a_typed_value_lands_on_the_geometry_shown",
     "test_a_nudge_computes_the_bonds_once",
