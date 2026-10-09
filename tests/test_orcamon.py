@@ -5103,6 +5103,119 @@ def test_the_tui_deletes_a_folder_row():
                 os.environ["XDG_STATE_HOME"] = saved
 
 
+def test_the_tui_refuses_to_delete_a_running_job():
+    print("\nd on a job that may still be running warns and offers no confirm, "
+          "for its file row or a folder holding one (delete)")
+    import asyncio
+    import tempfile
+    import time as _time
+    from pathlib import Path
+
+    from textual.widgets import Static
+
+    from orcamon.core import liveness
+    from orcamon.tui.app import DeletePrompt, MonitorApp
+
+    def job(root, name):
+        directory = root / name
+        directory.mkdir(parents=True)
+        (directory / "calc.inp").write_text(_OPT_FREQ)
+        return directory
+
+    async def drive(root):
+        app = MonitorApp(root, liveness="test", graphics="text", notify_mode="off")
+        async with app.run_test(size=(180, 50)) as pilot:
+            table = app.query_one("#job_table")
+
+            async def until(cond, seconds=6.0):
+                deadline = _time.monotonic() + seconds
+                while not cond() and _time.monotonic() < deadline:
+                    await pilot.pause(0.05)
+                return cond()
+
+            await until(lambda: app.jobs and all(j.parsed for j in app.jobs))
+            await pilot.pause(0.3)
+            payload = lambda: "\n".join(
+                str(widget.content) for widget in app.screen.query(Static))
+            subtitle = lambda: app.screen.query_one("#popup").border_subtitle
+            table.focus()
+            await pilot.pause(0.1)
+
+            app._select_label("busy")
+            await pilot.pause(0.2)
+            busy = root / "busy" / "calc.inp"
+            await pilot.press("d")
+            await until(lambda: isinstance(app.screen, DeletePrompt))
+            check("d on a running job warns, naming it, its status and no confirm",
+                  isinstance(app.screen, DeletePrompt)
+                  and subtitle() == "esc close"
+                  and "busy" in payload() and "running" in payload(),
+                  f"{subtitle()!r} {payload()!r}")
+
+            await pilot.press("enter")
+            await pilot.pause(0.2)
+            check("enter cannot confirm the warning and removes nothing",
+                  busy.is_file() and isinstance(app.screen, DeletePrompt),
+                  f"{busy.is_file()} {type(app.screen).__name__}")
+            await pilot.press("escape")
+            await until(lambda: not isinstance(app.screen, DeletePrompt))
+            check("escape closes the warning, still removing nothing",
+                  busy.is_file(), f"{busy.is_file()}")
+
+            table.move_cursor(row=table.get_row_index("dir:grp"))
+            await pilot.press("d")
+            await until(lambda: isinstance(app.screen, DeletePrompt))
+            check("d on a folder holding a running job warns with the count",
+                  isinstance(app.screen, DeletePrompt) and subtitle() == "esc close"
+                  and "1 of its jobs" in payload(), f"{subtitle()!r} {payload()!r}")
+
+            await pilot.press("enter")
+            await pilot.pause(0.2)
+            check("the folder warning removes nothing",
+                  (root / "grp" / "a" / "calc.inp").is_file()
+                  and (root / "grp" / "keep.txt").is_file()
+                  and isinstance(app.screen, DeletePrompt),
+                  f"{sorted(p.name for p in (root / 'grp').iterdir())}")
+            await pilot.press("escape")
+            await until(lambda: not isinstance(app.screen, DeletePrompt))
+
+            app._select_label("idle")
+            await pilot.pause(0.2)
+            idle = root / "idle" / "calc.inp"
+            await pilot.press("d")
+            await until(lambda: isinstance(app.screen, DeletePrompt))
+            check("a job that is not running still offers the confirm",
+                  subtitle() == "⏎ delete · esc cancel", f"{subtitle()!r}")
+            await pilot.press("enter")
+            await until(lambda: not idle.exists())
+            check("confirming a resting job removes its file",
+                  not idle.exists(), f"{idle.exists()}")
+
+    saved = os.environ.get("XDG_STATE_HOME")
+    previous = liveness.PROBES.get("test")
+    with tempfile.TemporaryDirectory() as tmp:
+        os.environ["XDG_STATE_HOME"] = tmp
+        try:
+            root = Path(tmp) / "tree"
+            root.mkdir()
+            for name in ("busy", "idle", "grp/a", "grp/b"):
+                job(root, name)
+            (root / "grp" / "keep.txt").write_text("do not touch\n")
+            liveness.PROBES["test"] = _AliveProbe
+            _AliveProbe.ALIVE = {(root / "busy").resolve(), (root / "grp" / "a").resolve()}
+            asyncio.run(drive(root))
+        finally:
+            if previous is None:
+                liveness.PROBES.pop("test", None)
+            else:
+                liveness.PROBES["test"] = previous
+            _AliveProbe.ALIVE = set()
+            if saved is None:
+                os.environ.pop("XDG_STATE_HOME", None)
+            else:
+                os.environ["XDG_STATE_HOME"] = saved
+
+
 def test_the_tui_previews_an_edit():
     print("\nthe TUI previews an edit with e, + and -, and escape drops it")
     import asyncio
@@ -13561,6 +13674,7 @@ TESTS = [
     "test_deleting_a_job_removes_its_row_live",
     "test_the_tui_deletes_a_file_row",
     "test_the_tui_deletes_a_folder_row",
+    "test_the_tui_refuses_to_delete_a_running_job",
     "test_the_tui_previews_an_edit",
     "test_a_typed_value_lands_on_the_geometry_shown",
     "test_a_nudge_computes_the_bonds_once",
