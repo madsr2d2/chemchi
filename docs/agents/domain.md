@@ -44,6 +44,10 @@ When your output names a domain concept (in an issue title, a refactor proposal,
 
 If the concept you need isn't in the glossary yet, that's a signal: either you're inventing language the project doesn't use (reconsider) or there's a real gap (note it for `/domain-modeling`).
 
+## Number ADRs
+
+Give a new decision record the next unused number: a zero-padded four-digit prefix on the filename, before the slug (`0007-some-decision.md`), so numbering stays ordered by acceptance. Numbers are unique but need not be consecutive — retiring an ADR never forces a renumbering cascade — so `docs/adr/` may carry gaps. The repository's hygiene check (`test_adr_citations_and_numbers_are_sound`) keeps numbers unique and fails on a duplicate prefix, or on an `ADR-NNNN` citation in the source or test tier that does not resolve to exactly one record.
+
 ## Flag ADR conflicts
 
 If your output contradicts an existing ADR, surface it explicitly rather than silently overriding:
