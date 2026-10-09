@@ -4870,6 +4870,140 @@ def test_deleting_a_job_removes_its_row_live():
                 os.environ["XDG_STATE_HOME"] = saved
 
 
+def test_the_tui_deletes_a_file_row():
+    print("\nd on a file row asks to delete that Shown file: enter removes it "
+          "and its row at once, escape changes nothing, from the tree or the "
+          "flat list, and an empty list does nothing (delete)")
+    import asyncio
+    import tempfile
+    import time as _time
+    from pathlib import Path
+
+    from textual.widgets import Static
+
+    from orcamon.tui.app import DeletePrompt, KeysPanel, MonitorApp
+
+    def make(root, name):
+        directory = root / name
+        directory.mkdir(parents=True)
+        (directory / "calc.inp").write_text(_OPT_FREQ)
+        (directory / "keep.txt").write_text("do not touch\n")
+        return directory
+
+    async def drive(root):
+        app = MonitorApp(root, liveness="mtime", graphics="text", notify_mode="off")
+        async with app.run_test(size=(180, 50)) as pilot:
+            table = app.query_one("#job_table")
+            search = app.query_one("#search")
+
+            async def until(cond, seconds=6.0):
+                deadline = _time.monotonic() + seconds
+                while not cond() and _time.monotonic() < deadline:
+                    await pilot.pause(0.05)
+                return cond()
+
+            await until(lambda: app.jobs and all(j.parsed for j in app.jobs))
+            await pilot.pause(0.3)
+            keys = lambda: [row.key.value for row in table.ordered_rows]
+            labels = lambda: [job.label for job in app.jobs]
+            popup_text = lambda: "\n".join(
+                str(widget.content) for widget in app.screen.query(Static))
+            table.focus()
+            await pilot.pause(0.1)
+
+            app._select_label("alpha")
+            await pilot.pause(0.2)
+            target = root / "alpha" / "calc.inp"
+            await pilot.press("d")
+            await until(lambda: isinstance(app.screen, DeletePrompt))
+            check("d on a file row opens a popup naming that Shown file's path",
+                  isinstance(app.screen, DeletePrompt) and str(target) in popup_text(),
+                  f"{type(app.screen).__name__} {popup_text()!r}")
+
+            await pilot.press("escape")
+            await until(lambda: not isinstance(app.screen, DeletePrompt))
+            check("escape cancels and removes nothing",
+                  target.is_file() and "alpha" in keys()
+                  and (root / "alpha" / "keep.txt").is_file(),
+                  f"{target.is_file()} {keys()}")
+
+            await pilot.press("delete")
+            await until(lambda: isinstance(app.screen, DeletePrompt))
+            await pilot.press("enter")
+            await until(lambda: not target.exists())
+            await pilot.pause(0.2)
+            check("enter removes exactly the selected file, nothing else",
+                  not target.exists()
+                  and (root / "alpha" / "keep.txt").is_file()
+                  and (root / "beta").is_dir(),
+                  f"{target.exists()} {sorted(p.name for p in (root / 'alpha').iterdir())}")
+            check("the deleted row disappears at once, without a manual rescan",
+                  "alpha" not in labels() and "alpha" not in keys(),
+                  f"{labels()} {keys()}")
+
+            await pilot.press("slash")
+            await until(lambda: app.focused is search)
+            await pilot.press(*"beta")
+            await until(lambda: keys() == ["beta"])
+            await pilot.press("tab")
+            await until(lambda: app.focused is table)
+            await pilot.press("d")
+            await until(lambda: isinstance(app.screen, DeletePrompt))
+            await pilot.press("enter")
+            await until(lambda: not (root / "beta" / "calc.inp").exists())
+            await pilot.pause(0.2)
+            check("delete removes a row in the flat list under a search",
+                  "beta" not in labels() and "beta" not in keys(),
+                  f"{labels()} {keys()} {app.search_query!r}")
+
+            await pilot.press("slash")
+            await until(lambda: app.focused is search)
+            await pilot.press("escape")
+            await until(lambda: not app.search_query and app.focused is table)
+            await pilot.press("a")
+            await pilot.pause(0.2)
+            check("a sort shows the flat list of the remaining job",
+                  app.sort_column == "job" and keys() == ["gamma"],
+                  f"{app.sort_column!r} {keys()}")
+            target = root / "gamma" / "calc.inp"
+            await pilot.press("d")
+            await until(lambda: isinstance(app.screen, DeletePrompt))
+            await pilot.press("enter")
+            await until(lambda: not target.exists())
+            await pilot.pause(0.2)
+            check("delete removes a row in the flat list under a sort",
+                  labels() == [] and app.selected_label is None,
+                  f"{labels()} {keys()} {app.selected_label!r}")
+
+            await pilot.press("d")
+            await pilot.pause(0.2)
+            check("d on an empty list does nothing",
+                  not isinstance(app.screen, DeletePrompt),
+                  f"{type(app.screen).__name__}")
+
+            await pilot.press("question_mark")
+            await until(lambda: isinstance(app.screen, KeysPanel))
+            text = "\n".join(str(widget.content) for widget in app.screen.query(Static))
+            check("the ? panel lists d as delete", "delete" in text, f"{text!r}")
+            await pilot.press("escape")
+            await until(lambda: not isinstance(app.screen, KeysPanel))
+
+    saved = os.environ.get("XDG_STATE_HOME")
+    with tempfile.TemporaryDirectory() as tmp:
+        os.environ["XDG_STATE_HOME"] = tmp
+        try:
+            root = Path(tmp) / "tree"
+            root.mkdir()
+            for name in ("alpha", "beta", "gamma"):
+                make(root, name)
+            asyncio.run(drive(root))
+        finally:
+            if saved is None:
+                os.environ.pop("XDG_STATE_HOME", None)
+            else:
+                os.environ["XDG_STATE_HOME"] = saved
+
+
 def test_the_tui_previews_an_edit():
     print("\nthe TUI previews an edit with e, + and -, and escape drops it")
     import asyncio
@@ -13326,6 +13460,7 @@ TESTS = [
     "test_the_tui_survives_a_missing_geometry_pane",
     "test_a_fold_keeps_the_last_job_selected",
     "test_deleting_a_job_removes_its_row_live",
+    "test_the_tui_deletes_a_file_row",
     "test_the_tui_previews_an_edit",
     "test_a_typed_value_lands_on_the_geometry_shown",
     "test_a_nudge_computes_the_bonds_once",

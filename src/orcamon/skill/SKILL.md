@@ -216,8 +216,9 @@ Before changing anything:
   displaced-gradient, cosmo, gbw and tmp scratch files and keeps the input,
   output, Hessian, geometry and the final `<stem>.gbw`; it refuses a job that
   may still be running.
-- orcamon itself never moves, renames or deletes job files. When the person
-  asks you to, first list exactly what will change: every path, its
+- orcamon's commands never delete results; the TUI deletes only what a person
+  selects and confirms. When the person asks you to move or delete job files,
+  first list exactly what will change: every path, its
   destination for a move, and for a directory what it holds (`orcamon files
   JOB`). Check with `orcamon show JOB` that the job is not running, and wait
   for their explicit yes to that list. Then change only those paths with

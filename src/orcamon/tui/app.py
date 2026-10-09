@@ -618,6 +618,28 @@ class ValuePrompt(OverlayScreen):
         self.dismiss(None)
 
 
+class DeletePrompt(OverlayScreen):
+    """`d`: confirm removing one row's file (delete). Enter deletes it; Escape
+    cancels and changes nothing. The message names the exact path, so the
+    person sees what the confirmation is about."""
+
+    BINDINGS = [("enter", "confirm", "Delete"), ("escape", "cancel", "Cancel")]
+
+    def __init__(self, message: str) -> None:
+        super().__init__()
+        self._message = message
+
+    def compose(self) -> ComposeResult:
+        with popup("delete", "⏎ delete · esc cancel"):
+            yield Static(self._message)
+
+    def action_confirm(self) -> None:
+        self.dismiss(True)
+
+    def action_cancel(self) -> None:
+        self.dismiss(False)
+
+
 def is_multilayer(job: Job | None) -> bool:
     """D5: a job is multilayer when its parsed output named QM atoms or its
     input carries a `%qmmm` block -- ORCA's QM/MM, QM/XTB, QM/QM2 and ONIOM
@@ -2254,7 +2276,8 @@ class JobTree(DataTable):
     `l`/`h` and the arrows open and close or step in and out, and `E`/`W`
     open and close everything. `/` opens the search box; `s`/`a` cycle the
     status/job sort, clicking a column header sorts by it (sort); `esc`
-    leaves sort mode, keeping the search."""
+    leaves sort mode, keeping the search. `d` (or Delete) asks to delete the
+    selected row's file (delete)."""
 
     BINDINGS = [
         ("j", "cursor_down", "Down"),
@@ -2270,6 +2293,8 @@ class JobTree(DataTable):
         ("slash", "focus_search", "Search"),
         ("a", "cycle_job_sort", "Sort by job"),
         ("s", "cycle_status_sort", "Sort by status"),
+        ("d", "delete_selected", "Delete"),
+        ("delete", "delete_selected", "Delete"),
         ("escape", "clear_sort", "Leave sort"),
     ]
 
@@ -2286,6 +2311,10 @@ class JobTree(DataTable):
     def action_cycle_status_sort(self) -> None:
         """`s`: cycle the status sort (sort)."""
         self.app.cycle_sort("status")
+
+    def action_delete_selected(self) -> None:
+        """`d` (or Delete): ask to delete the selected row's file (delete)."""
+        self.app.delete_selected(self._current())
 
     def on_data_table_header_selected(self, event: DataTable.HeaderSelected) -> None:
         """A column header was clicked: sort by it (sort)."""
@@ -2347,6 +2376,7 @@ KEY_PANEL = {
         ("E W", ("open_all", "close_all"), "open / close"),
         ("/", ("focus_search",), "search"),
         ("s a", ("cycle_status_sort", "cycle_job_sort"), "sort"),
+        ("d", ("delete_selected",), "delete"),
         ("esc", ("clear_sort",), "leave sort"),
     ),
     "chart": (
@@ -2937,6 +2967,35 @@ class MonitorApp(App):
             self.sort_column = column
             self.sort_reverse = False
         self._rebuild_rows(to_top=self.sort_column is not None)
+
+    def delete_selected(self, row: jobtree.Row | None) -> None:
+        """`d`: confirm removing the selected row's file, then unlink it, drop
+        its row at once and rescan (delete). Nothing selected, an empty list, a
+        folder row or a row that names no file does nothing; a folder row's own
+        Delete and the running and remote refusals are later slices."""
+        if row is None or row.job is None:
+            return
+        path = jobtree.row_path(row, self.root, self._tree_paths, self._tree_files)
+        if path is None:
+            return
+        label = row.job
+
+        def done(answer: bool | None) -> None:
+            if answer:
+                self._delete_file(path, label)
+
+        self.push_screen(DeletePrompt(f"delete {path}?"), done)
+
+    def _delete_file(self, path: Path, label: str) -> None:
+        """Unlink one file, then take its row off the list at once and rescan,
+        so a Job that re-pointed at its input or vanished is shown (delete)."""
+        try:
+            path.unlink()
+        except OSError as exc:
+            self.notify(f"could not delete {path}: {exc}", severity="error")
+            return
+        self._apply_discovery([], {label})
+        self.action_refresh_now()
 
     def on_input_changed(self, event: Input.Changed) -> None:
         """Filter the jobs list as the person types in the search box; the
