@@ -59,8 +59,13 @@ printed vector with the mass weighting undone (`D/sqrt(m)`), scaled so the
 largest-moving atom travels `--amplitude` angstroms (default 0.5), in the
 direction `--direction +` or `-` names. The mode is imaginary or real, by
 ORCA's own mode number. A transition state's imaginary mode is its reaction
-coordinate: displace the geometry to a file, then `orcamon derive` a job from
-the result and optimize to land on one side of the saddle.
+coordinate: `--draft DIR` writes a new checked job from the displaced geometry
+— `DIR/<stem>.inp` and `DIR/<stem>.xyz`, ready for `orcamon run` — with
+`--keywords` to set its `!` line (the written line must run an optimizer, so a
+draft that only recomputes a frequency is refused; without `--keywords` the
+source's own `!` line is kept). The draft is shown in the TUI unless
+`--no-focus`. Or displace to a file and `orcamon derive` a job from the result
+yourself.
 
 `orcamon connectivity JOB` lists the bonds a run formed and broke, from the
 first geometry the output printed to the latest (or `--cycle`, `--step`); on
