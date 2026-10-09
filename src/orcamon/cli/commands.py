@@ -1558,16 +1558,23 @@ def _scan_spec(args, point):
             "end": end, "steps": steps}
 
 
-def _scan_needs_an_optimizer(args, template) -> None:
-    """Refuse a scan whose written `!` line runs no optimizer (D2): ORCA reads
-    `%geom Scan` only in an optimization, so a scan derived from a frequency
-    job without --keywords would not scan."""
+def _written_run_types(args, template) -> set:
+    """The run types of the `!` line a draft will carry: `--keywords` when
+    given, the source input's own otherwise. Shared by the relaxed-scan and
+    `displace --draft` optimizer checks."""
     if args.keywords is not None:
         line = args.keywords.strip()
         run_types = parse_input(line if line.startswith("!") else f"! {line}").run_types
     else:
         run_types = template.input.run_types if template.input is not None else []
-    if not {r.lower() for r in run_types} & OPTIMIZER_RUN_TYPES:
+    return {r.lower() for r in run_types}
+
+
+def _scan_needs_an_optimizer(args, template) -> None:
+    """Refuse a scan whose written `!` line runs no optimizer (D2): ORCA reads
+    `%geom Scan` only in an optimization, so a scan derived from a frequency
+    job without --keywords would not scan."""
+    if not _written_run_types(args, template) & OPTIMIZER_RUN_TYPES:
         raise UsageError("a relaxed scan needs an optimization on the ! line (Opt, TightOpt, "
                          "OptTS, ...): pass --keywords with one")
 
@@ -2798,7 +2805,16 @@ def cmd_displace(args, job: Job) -> int:
     """Write the geometry moved along one normal mode of the job's final
     Hessian to stdout as XYZ. The printed vector is un-weighted (`D/sqrt(m)`),
     scaled so the largest-moving atom travels `--amplitude`, and signed by
-    `--direction`; a mode that fits no structure is refused."""
+    `--direction`; a mode that fits no structure is refused.
+
+    With `--draft DIR` a new checked job is written instead: `DIR/<stem>.inp`
+    (the source's input, its geometry line pointing at the displaced
+    `DIR/<stem>.xyz`) and the displaced `DIR/<stem>.xyz`, ready for
+    `orcamon run`. `--keywords` replaces the `!` lines; the written line must
+    run an optimizer, so a draft that only recomputes a frequency is refused
+    before anything is written. The draft is checked like `orcamon check` and
+    shown in the person's TUI unless `--no-focus`; a check error exits 1 but
+    keeps the files."""
     if args.amplitude <= 0.0:
         raise UsageError(f"--amplitude must be positive, got {args.amplitude:g}")
     if args.output is not None and os.path.exists(args.output):
@@ -2830,6 +2846,56 @@ def cmd_displace(args, job: Job) -> int:
     comment = (f"{job.label} · {describe_point(point) or 'latest'} · "
                f"mode {mode.index} ({mode.cm1:.2f} cm-1) · "
                f"direction {args.direction} · amplitude {args.amplitude:g} Å")
+    if args.draft is not None:
+        if not _written_run_types(args, job) & OPTIMIZER_RUN_TYPES:
+            raise UsageError("a displaced job needs an optimization on the ! line "
+                             "(Opt, TightOpt, OptTS, ...): pass --keywords with one")
+        try:
+            written = draft.write_draft(job, moved, Path(args.draft), comment,
+                                        keywords=args.keywords)
+        except draft.DraftError as exc:
+            raise UsageError(str(exc)) from None
+        draft_job = _load(args, str(written.input))
+        found = inputcheck.check_input(draft_job)
+        queued = False
+        if not args.no_focus:
+            view = steer.current_view()
+            if view is not None:
+                file = written.input.resolve()
+                if file.is_relative_to(Path(view["root"])):
+                    _queue_focus(view, file)
+                    queued = True
+        if args.json:
+            _emit_json({
+                "job": job.label,
+                "point": _point_doc(point),
+                "mode": {"index": mode.index, "cm1": mode.cm1},
+                "direction": args.direction,
+                "amplitude": args.amplitude,
+                "atoms": [[el, x, y, z] for el, x, y, z in moved],
+                "written": str(written.geometry),
+                "draft": {
+                    "directory": str(written.directory),
+                    "input": str(written.input),
+                    "warnings": written.warnings,
+                    "check": {
+                        "errors": [{"code": f.code, "message": f.message}
+                                   for f in found.errors],
+                        "warnings": [{"code": f.code, "message": f.message}
+                                     for f in found.warnings],
+                    },
+                    "focus_queued": queued,
+                },
+            })
+        else:
+            text = [f"wrote draft {args.draft}: {written.input.name}, "
+                    f"{written.geometry.name} ({len(moved)} atoms)"]
+            text += [f"warning: {w}" for w in written.warnings]
+            text += _check_lines(found)
+            if queued:
+                text.append(f"queued for the TUI (pid {view['pid']})")
+            sys.stdout.write("\n".join(text) + "\n")
+        return EXIT_JOB_BAD if found.errors else EXIT_OK
     if args.output is not None:
         try:
             with open(args.output, "w") as f:

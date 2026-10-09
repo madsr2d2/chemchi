@@ -1330,6 +1330,145 @@ def test_displace_writes_the_file_with_o():
               f"{code} {out!r} {err!r}")
 
 
+def test_displace_drafts_a_checked_job():
+    print("\ndisplace --draft: a new checked job from the displaced geometry, shown in the TUI")
+    import tempfile
+    import time as _time
+    from pathlib import Path
+
+    from orcamon.core import steer
+    from orcamon.core.geometry import read_xyz
+    from test_monitor import _MODE_FREQS, _MODE_VECTORS
+
+    saved = os.environ.get("XDG_STATE_HOME")
+    with tempfile.TemporaryDirectory() as tmp:
+        os.environ["XDG_STATE_HOME"] = tmp
+        try:
+            root = Path(tmp) / "tree"
+            root.mkdir()
+            _displace_job(root)
+            argv = ["--root", str(root), "--liveness", "mtime", "--no-cache"]
+
+            product = root / "product"
+            code, out, err = _orcamon([*argv, "displace", "modes_all", "--mode", "3",
+                                       "--draft", str(product)])
+            draft_input = ((product / "job.inp").read_text()
+                           if (product / "job.inp").exists() else "")
+            atoms = read_xyz(product / "job.xyz") if (product / "job.xyz").exists() else None
+            atoms_ok = atoms is not None and len(atoms) == 3 and all(
+                a[0] == e[0] and all(abs(x - y) < 1e-6 for x, y in zip(a[1:], e[1:]))
+                for a, e in zip(atoms, [("O", 0.2418343, 0.0, 0.0),
+                                        ("H", 1.16, -0.3333333, 0.0),
+                                        ("H", -0.04, 0.93, 0.5)]))
+            check("--draft writes job.inp and the displaced job.xyz and reports the check",
+                  code == 0 and out.splitlines() == [
+                      f"wrote draft {product}: job.inp, job.xyz (3 atoms)",
+                      "0 error(s), 0 warning(s) · 3 atoms, 10 electrons, "
+                      "charge 0, multiplicity 1"] and atoms_ok,
+                  f"{code} {out!r} {err!r} {atoms!r}")
+
+            lines = draft_input.splitlines()
+            check("the draft keeps the source's ! line and names the displaced xyz",
+                  lines[:1] == ["# orcamon draft: modes_all · cycle 2 · mode 3 "
+                                "(-150.00 cm-1) · direction + · amplitude 0.5 Å"]
+                  and any(line == "! B97-3c Opt Freq PAL4" for line in lines)
+                  and any(line.startswith("* xyzfile 0 1 job.xyz") for line in lines),
+                  repr(draft_input))
+
+            kw = root / "product_kw"
+            code, out, err = _orcamon([*argv, "displace", "modes_all", "--mode", "3",
+                                       "--keywords", "! B97-3c TightOpt",
+                                       "--draft", str(kw)])
+            kw_lines = (kw / "job.inp").read_text().splitlines() if kw.exists() else []
+            check("--keywords replaces the draft's ! line",
+                  code == 0 and "! B97-3c TightOpt" in kw_lines
+                  and not any(line.startswith("! B97-3c Opt Freq") for line in kw_lines),
+                  f"{code} {out!r} {err!r} {kw_lines!r}")
+
+            noopt = root / "product_noopt"
+            code, out, err = _orcamon([*argv, "displace", "modes_all", "--mode", "3",
+                                       "--keywords", "! B97-3c Freq",
+                                       "--draft", str(noopt)])
+            check("a keyword line with no optimizer is refused before writing",
+                  code == 2 and "needs an optimization on the ! line" in err
+                  and not noopt.exists(),
+                  f"{code} {out!r} {err!r}")
+
+            before = (product / "job.inp").read_text()
+            code, out, err = _orcamon([*argv, "displace", "modes_all", "--mode", "3",
+                                       "--draft", str(product)])
+            check("an existing draft directory is refused and left untouched",
+                  code == 2 and "a draft never goes into an existing directory" in err
+                  and (product / "job.inp").read_text() == before,
+                  f"{code} {out!r} {err!r}")
+
+            code, out, err = _orcamon([*argv, "displace", "modes_all", "--mode", "3",
+                                       "-o", str(root / "x.xyz"), "--draft", str(root / "y")])
+            check("-o and --draft are a mutually exclusive pair",
+                  code == 2 and not (root / "x.xyz").exists() and not (root / "y").exists(),
+                  f"{code} {out!r} {err!r}")
+
+            code, doc, err = _json([*argv, "displace", "modes_all", "--mode", "3",
+                                    "--no-focus", "--draft", str(root / "product_json")])
+            check("--json reports the mode, atoms and the draft block",
+                  code == 0 and doc is not None and doc.get("schema") == 1
+                  and doc.get("mode") == {"index": 3, "cm1": -150.0}
+                  and doc.get("direction") == "+" and doc.get("amplitude") == 0.5
+                  and len(doc.get("atoms", [])) == 3
+                  and doc.get("written") == str(root / "product_json" / "job.xyz")
+                  and doc.get("draft") == {
+                      "directory": str(root / "product_json"),
+                      "input": str(root / "product_json" / "job.inp"),
+                      "warnings": [],
+                      "check": {"errors": [], "warnings": []},
+                      "focus_queued": False},
+                  f"{code} {doc} {err}")
+
+            bad = root / "modes_bad"
+            bad.mkdir()
+            (bad / "job.inp").write_text("! B97-3c Opt Freq\n* xyz 0 2\nO 0 0 0\n*\n")
+            (bad / "job.out").write_text(
+                _opt(2, [-80.00, -80.10]) + _CONVERGED + "\n"
+                + _freqs(_MODE_FREQS) + _normal_modes(_MODE_VECTORS) + _DONE + "\n")
+            bad_product = root / "bad_product"
+            code, out, err = _orcamon([*argv, "displace", "modes_bad", "--mode", "3",
+                                       "--draft", str(bad_product)])
+            check("a draft whose input fails the check is kept and exits 1",
+                  code == 1 and (bad_product / "job.inp").is_file()
+                  and (bad_product / "job.xyz").is_file()
+                  and "error: 10 electrons cannot have multiplicity 2: "
+                      "it needs an odd number" in out,
+                  f"{code} {out!r} {err!r}")
+
+            steer.write_json(steer.view_path(), {
+                "schema": 1, "pid": os.getpid(), "host": steer.host_name(),
+                "root": str(root.resolve()), "updated_unix_s": _time.time(),
+                "job": None, "geometry": None, "mode": None, "focus": None,
+            })
+            focus_path = steer.focus_path(os.getpid())
+            focus_path.unlink(missing_ok=True)
+            code, out, err = _orcamon([*argv, "displace", "modes_all", "--mode", "3",
+                                       "--no-focus", "--draft", str(root / "product_nofocus")])
+            check("--no-focus writes no focus request",
+                  code == 0 and not focus_path.exists(),
+                  f"{code} {out!r} {err!r}")
+
+            code, out, err = _orcamon([*argv, "displace", "modes_all", "--mode", "3",
+                                       "--draft", str(root / "product_focus")])
+            focus = steer.read_json(focus_path)
+            check("a live TUI whose root holds the draft is asked to show it",
+                  code == 0
+                  and out.splitlines()[-1] == f"queued for the TUI (pid {os.getpid()})"
+                  and focus is not None
+                  and focus["file"] == str((root / "product_focus" / "job.inp").resolve()),
+                  f"{code} {out!r} {err!r} {focus}")
+        finally:
+            if saved is None:
+                os.environ.pop("XDG_STATE_HOME", None)
+            else:
+                os.environ["XDG_STATE_HOME"] = saved
+
+
 def test_measure_names_the_geometry_it_measured():
     print("\nmeasure: the distance, angle or dihedral on the geometry a flag names")
     import tempfile
@@ -12991,6 +13130,7 @@ if __name__ == "__main__":
     test_any_mode_is_drawn_and_described()
     test_displace_writes_a_displaced_geometry()
     test_displace_writes_the_file_with_o()
+    test_displace_drafts_a_checked_job()
     test_measure_names_the_geometry_it_measured()
     test_geom_atoms_prints_a_subset()
     test_the_bond_cache_holds_the_geometry_it_answers_for()
