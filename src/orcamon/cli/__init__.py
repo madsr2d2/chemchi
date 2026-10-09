@@ -374,6 +374,22 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--point", type=int, metavar="N", help=POINT_HELP)
     _output(p, lines=False)
 
+    p = add("displace", "displace a geometry along one of a job's normal modes and write it as XYZ",
+            "orcamon displace opt/ts --mode 6 --direction - --amplitude 0.5 > react.xyz",
+            commands.cmd_displace)
+    _job(p)
+    p.add_argument("--mode", type=int, required=True, metavar="N",
+                   help="the normal mode to displace along, imaginary or real: ORCA's mode "
+                        "number (the one `orcamon freqs` prints)")
+    p.add_argument("--direction", choices=("+", "-"), default="+",
+                   help="which way along the mode to move (default: %(default)s)")
+    p.add_argument("--amplitude", type=float, default=0.5, metavar="ANGSTROM",
+                   help="how far the largest-moving atom travels (default: %(default)s)")
+    p.add_argument("--cycle", type=int, metavar="C", help="optimization cycle (within --step for a scan)")
+    p.add_argument("--step", type=int, metavar="S", help="scan step (its last cycle unless --cycle)")
+    p.add_argument("--point", type=int, metavar="N", help=POINT_HELP)
+    _output(p, lines=False)
+
     p = add("check", "what in a job's input would fail or mislead before it runs",
             "orcamon check opt/ts", commands.cmd_check)
     _job(p)

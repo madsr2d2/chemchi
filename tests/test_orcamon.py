@@ -1133,6 +1133,149 @@ def test_any_mode_is_drawn_and_described():
               code == 0 and "9 modes (3 zero, 1 imaginary)" in out and "lowest 5 real:" in out, out)
 
 
+def _displace_job(root):
+    """The `modes_all` fixture: three atoms, one imaginary and five real
+    modes, from the shared `_MODE_FREQS` / `_MODE_VECTORS`. The latest (cycle
+    2) geometry is O (0.2,0,0), H (1.16,0,0), H (-0.04,0.93,0)."""
+    from test_monitor import _MODE_FREQS, _MODE_VECTORS
+
+    job_dir = root / "modes_all"
+    job_dir.mkdir()
+    (job_dir / "job.inp").write_text(_OPT_FREQ)
+    (job_dir / "job.out").write_text(
+        _opt(2, [-80.00, -80.10]) + _CONVERGED + "\n"
+        + _freqs(_MODE_FREQS) + _normal_modes(_MODE_VECTORS) + _DONE + "\n")
+    return job_dir
+
+
+def test_displace_writes_a_displaced_geometry():
+    print("\ndisplace writes the geometry moved along a normal mode to stdout")
+    import tempfile
+    from pathlib import Path
+    from test_monitor import _MODE_FREQS, _MODE_VECTORS
+
+    def read_moved(out):
+        return [(p[0], float(p[1]), float(p[2]), float(p[3]))
+                for p in (line.split() for line in out.splitlines()[2:5])]
+
+    def close(moved, expected):
+        return (len(moved) == len(expected) and all(
+            m[0] == e[0] and all(abs(a - b) < 1e-6 for a, b in zip(m[1:], e[1:]))
+            for m, e in zip(moved, expected)))
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        _displace_job(root)
+        argv = ["--root", str(root), "--liveness", "mtime", "--no-cache"]
+
+        code, out, err = _orcamon([*argv, "displace", "modes_all", "--mode", "3"])
+        lines = out.splitlines()
+        check("the default amplitude is 0.5 A and direction +, un-weighted (D/sqrt(m))",
+              code == 0 and lines[0] == "3" and close(read_moved(out), [
+                  ("O", 0.2418343, 0.0, 0.0),
+                  ("H", 1.16, -0.3333333, 0.0),
+                  ("H", -0.04, 0.93, 0.5)]),
+              f"{code} {out!r} {err!r}")
+        check("the comment names the job, mode, direction and amplitude",
+              lines[1] == "modes_all · cycle 2 · mode 3 (-150.00 cm-1) · "
+                          "direction + · amplitude 0.5 Å",
+              f"{lines[1]!r}")
+
+        code, out, err = _orcamon([*argv, "displace", "modes_all", "--mode", "3",
+                                   "--direction", "-"])
+        check("--direction - gives the opposite coordinates to +",
+              code == 0 and close(read_moved(out), [
+                  ("O", 0.1581657, 0.0, 0.0),
+                  ("H", 1.16, 0.3333333, 0.0),
+                  ("H", -0.04, 0.93, -0.5)]),
+              f"{code} {out!r} {err!r}")
+
+        code, out, err = _orcamon([*argv, "displace", "modes_all", "--mode", "3",
+                                   "--amplitude", "1"])
+        check("--amplitude scales the largest-moving atom's travel",
+              code == 0 and close(read_moved(out), [
+                  ("O", 0.2836686, 0.0, 0.0),
+                  ("H", 1.16, -0.6666667, 0.0),
+                  ("H", -0.04, 0.93, 1.0)]),
+              f"{code} {out!r} {err!r}")
+
+        code, out, err = _orcamon([*argv, "displace", "modes_all", "--mode", "3",
+                                   "--cycle", "1"])
+        check("--cycle displaces the geometry that cycle printed",
+              code == 0 and close(read_moved(out), [
+                  ("O", 0.1418343, 0.0, 0.0),
+                  ("H", 1.06, -0.3333333, 0.0),
+                  ("H", -0.14, 0.93, 0.5)]),
+              f"{code} {out!r} {err!r}")
+
+        code, out, err = _orcamon([*argv, "displace", "modes_all", "--mode", "4"])
+        check("a real mode is displaced by ORCA's own mode number, like an imaginary one",
+              code == 0 and close(read_moved(out), [
+                  ("O", 0.2, 0.0, 0.0),
+                  ("H", 1.66, 0.0, 0.0),
+                  ("H", -0.04, 0.93, 0.0)]),
+              f"{code} {out!r} {err!r}")
+
+        code, doc, err = _json([*argv, "displace", "modes_all", "--mode", "3"])
+        atoms_ok = (doc is not None and len(doc.get("atoms", [])) == 3 and all(
+            row[0] == e[0] and all(abs(a - b) < 1e-6 for a, b in zip(row[1:], e[1:]))
+            for row, e in zip(doc["atoms"], [("O", 0.2418343, 0.0, 0.0),
+                                             ("H", 1.16, -0.3333333, 0.0),
+                                             ("H", -0.04, 0.93, 0.5)])))
+        check("--json returns schema 1, the point, mode, direction, amplitude and atoms",
+              code == 0 and doc is not None and doc.get("schema") == 1
+              and doc.get("job") == "modes_all" and doc.get("point", {}).get("cycle") == 2
+              and doc.get("mode") == {"index": 3, "cm1": -150.0}
+              and doc.get("direction") == "+" and doc.get("amplitude") == 0.5
+              and doc.get("written") is None and atoms_ok,
+              f"{code} {doc} {err}")
+
+        failed = root / "modes_failed"
+        failed.mkdir()
+        (failed / "job.inp").write_text(_OPT_FREQ)
+        (failed / "job.out").write_text(
+            _opt(2, [-80.00, -80.10]) + _CONVERGED + "\n"
+            + _freqs(_MODE_FREQS) + _normal_modes(_MODE_VECTORS)
+            + "ORCA finished by error termination in SCF\n")
+        code, out, err = _orcamon([*argv, "displace", "modes_failed", "--mode", "3"])
+        check("a failed job's geometry is still written, and the exit code is 1",
+              code == 1 and out.splitlines()[0] == "3", f"{code} {out!r} {err!r}")
+
+        _water_job(root)
+        code, out, err = _orcamon([*argv, "displace", "water", "--mode", "0"])
+        check("a job with no frequency block is refused with the existing wording",
+              code == 2 and "no frequency block (no Freq or NumFreq step)" in err, err)
+
+        code, out, err = _orcamon([*argv, "displace", "modes_all", "--mode", "0"])
+        check("an unknown mode is refused with the modes the job does have",
+              code == 2 and "no mode 0 in this job; available: [3] imaginary; "
+                            "real: 5 modes, 4-8" in err, err)
+
+        code, out, err = _orcamon([*argv, "displace", "modes_all", "--mode", "3",
+                                   "--amplitude", "0"])
+        check("a non-positive amplitude is a usage error",
+              code == 2 and "--amplitude must be positive" in err, err)
+
+        mismatch = root / "modes_mismatch"
+        mismatch.mkdir()
+        (mismatch / "job.inp").write_text(_OPT_FREQ)
+        (mismatch / "job.out").write_text(
+            _CYCLE.format(n=1) + "\n"
+            + "CARTESIAN COORDINATES (ANGSTROEM)\n---------------------------------\n"
+            + "  O      0.000000    0.000000    0.000000\n"
+            + "  H      0.960000    0.000000    0.000000\n"
+            + "FINAL SINGLE POINT ENERGY     -80.000000000\n"
+            + _TABLE.format(g=1e-2, c="YES") + "\n"
+            + _CONVERGED + "\n\n"
+            + _freqs(_MODE_FREQS) + _normal_modes(_MODE_VECTORS) + _DONE + "\n")
+        code, out, err = _orcamon([*argv, "displace", "modes_mismatch", "--mode", "3"])
+        check("a mode no geometry holds is refused with the existing wording",
+              code == 2 and "no geometry in this job holds mode 3 (3 atoms)" in err, err)
+
+        code, out, err = _orcamon([*argv, "displace", "modes_all"])
+        check("--mode is required", code == 2, f"{code} {err!r}")
+
+
 def test_measure_names_the_geometry_it_measured():
     print("\nmeasure: the distance, angle or dihedral on the geometry a flag names")
     import tempfile
@@ -9803,12 +9946,13 @@ def test_commands_answer_on_a_remote_root():
             [*R, "check", "opt_done"],
             [*R, "run", "opt_done", "--dry-run"],
             [*R, "stop", "opt_done"],
+            [*R, "displace", "opt_done", "--mode", "6"],
         ]
         results = []
         for argv in refused:
             code, out, err = _orcamon(argv)
             results.append((code, err))
-        check("edit, check, run and stop refuse a remote root, and write nothing",
+        check("edit, check, run, stop and displace refuse a remote root, and write nothing",
               all(code == 2 and "works only on a local root" in err for code, err in results)
               and not (tmp / "x.xyz").exists(),
               f"{results}")
@@ -12791,6 +12935,7 @@ if __name__ == "__main__":
     test_a_path_is_listed_and_drawn()
     test_an_neb_is_listed_and_drawn()
     test_any_mode_is_drawn_and_described()
+    test_displace_writes_a_displaced_geometry()
     test_measure_names_the_geometry_it_measured()
     test_geom_atoms_prints_a_subset()
     test_the_bond_cache_holds_the_geometry_it_answers_for()

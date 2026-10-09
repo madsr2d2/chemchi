@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import math
 
-from .geometry import read_xyz
+from .geometry import ATOMIC_MASSES, read_xyz
 
 MODE_AMPLITUDE_ANGSTROM = 0.20   # how far the largest-moving atom travels
 MODE_PERIOD_S = 2.5              # one full oscillation, seconds
@@ -141,6 +141,38 @@ def displaced(atoms: list, mode_offsets: list, sine: float) -> list:
     """`atoms` moved `sine` of the way along the offsets."""
     return [(el, x + sine * dx, y + sine * dy, z + sine * dz)
             for (el, x, y, z), (dx, dy, dz) in zip(atoms, mode_offsets)]
+
+
+def displacement(atoms: list, qm_atom_indices, mode, amplitude: float,
+                 direction: float = 1.0) -> list | None:
+    """Per-atom (dx, dy, dz) of the physical displacement along `mode`.
+
+    ORCA's printed vector carries the mass weighting `1/sqrt(m_i)`, so each
+    row is un-weighted (`dx_i = D_i / sqrt(m_i)`) before it is scaled so the
+    largest-moving atom travels `amplitude` angstroms and signed by
+    `direction` (`+1` or `-1`). Atoms the mode does not cover stay fixed.
+    `None` when the mode fits neither `atoms` nor its QM subset, or moves
+    nothing -- the same gate as `mode_geometry`."""
+    n_mode_atoms = len(mode.vector) // 3
+    indices = target_indices(len(atoms), n_mode_atoms, qm_atom_indices)
+    if indices is None:
+        return None
+    raw = []
+    for j in range(n_mode_atoms):
+        mass = ATOMIC_MASSES.get(atoms[indices[j]][0], 1.0)
+        factor = math.sqrt(mass) if mass > 0.0 else 1.0
+        raw.append((mode.vector[3 * j] / factor,
+                    mode.vector[3 * j + 1] / factor,
+                    mode.vector[3 * j + 2] / factor))
+    biggest = max((math.sqrt(x * x + y * y + z * z) for x, y, z in raw), default=0.0)
+    if biggest == 0.0:
+        return None
+    scale = direction * amplitude / biggest
+    result = [(0.0, 0.0, 0.0)] * len(atoms)
+    for j, atom_index in enumerate(indices):
+        x, y, z = raw[j]
+        result[atom_index] = (x * scale, y * scale, z * scale)
+    return result
 
 
 def phase_sine(elapsed_s: float, period_s: float = MODE_PERIOD_S) -> float:
