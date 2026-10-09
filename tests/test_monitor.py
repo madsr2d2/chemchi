@@ -2426,6 +2426,54 @@ def test_the_job_list_sorts():
           == jobtree.build_rows(E, {"run_a"}), "")
 
 
+def test_the_job_list_ranks_substring_matches():
+    print("\na search puts jobs whose label or shown file holds the query as "
+          "one piece before subsequence-only matches, stably; a sort drops "
+          "that ranking (search, sort)")
+    from orcamon.tui import jobtree
+
+    E = [("a_b", "a_b/job.out"), ("abinitio", "abinitio/job.out"),
+         ("axb", "axb/job.out"), ("scan", "run_ab.log"),
+         ("a__b", "a__b/job.out")]
+    files = {label: shown for label, shown in E}
+
+    order = [r.key for r in jobtree.build_flat_rows(E, "ab", files)]
+    check("jobs holding the query as one piece come first, each group in the "
+          "entries' order",
+          order == ["abinitio", "scan", "a_b", "axb", "a__b"], f"{order}")
+
+    check("the ranking ignores case, as the predicate does",
+          [r.key for r in jobtree.build_flat_rows(E, "AB", files)] == order, "")
+
+    got = [r.key for r in
+           jobtree.build_view(E, set(), "ab", files, sort=("job", False))]
+    check("an active sort orders every match by its column and drops the "
+          "ranking", got == sorted(files), f"{got}")
+
+
+def test_the_flat_list_shows_the_tail_of_a_long_label():
+    print("\na flat row too long for the job column ends in the job's own "
+          "label tail, so deep siblings stay distinguishable (search, sort)")
+    from orcamon.tui import jobtree
+
+    E = [("a/deep/very_long_directory/calc_a",
+          "a/deep/very_long_directory/calc_a/job.out"),
+         ("a/deep/very_long_directory/calc_b",
+          "a/deep/very_long_directory/calc_b/job.out"),
+         ("short", "short/job.out")]
+    files = {label: "job.out" for label, _ in E}
+
+    got = jobtree.build_flat_rows(E, "", files, width=20)
+    check("a flat label too long for the column starts with an ellipsis and "
+          "ends with its tail",
+          got[0].text == "…ng_directory/calc_a", f"{got[0].text!r}")
+    check("two jobs under one long prefix differ in the tail their rows show",
+          got[1].text == "…ng_directory/calc_b"
+          and got[0].text != got[1].text, f"{got[0].text!r} {got[1].text!r}")
+    check("a flat label that fits is shown whole, with no ellipsis",
+          got[2].text == "short", f"{got[2].text!r}")
+
+
 def test_a_status_reads_in_five_letters():
     print("\nthe job list's status is short enough for its column (D5)")
     from orcamon.tui import jobtree
@@ -5651,6 +5699,8 @@ if __name__ == "__main__":
     test_the_job_tree_rows()
     test_the_job_list_searches()
     test_the_job_list_sorts()
+    test_the_job_list_ranks_substring_matches()
+    test_the_flat_list_shows_the_tail_of_a_long_label()
     test_a_status_reads_in_five_letters()
     test_every_marker_reaches_its_parser()
     test_irc_rows_are_parsed()
