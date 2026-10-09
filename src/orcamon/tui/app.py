@@ -80,8 +80,15 @@ READING = "reading…"
 READING_STYLE = "dim italic"
 
 # D5: the list has a name and a short status; the summary carries the rest.
-JOB_COL_WIDTH = 22
 STATUS_COL_WIDTH = 7
+
+# What the jobs table spends on its own chrome: its round border, the cell
+# padding DataTable draws on each side of every column, and the vertical
+# scrollbar (Textual's default 2 cells). `_job_col_width` leaves the job
+# column what remains of the side pane after them and the status column.
+TABLE_BORDER_WIDTH = 2
+TABLE_CELL_PADDING = 1
+TABLE_SCROLLBAR_WIDTH = 2
 
 SIDE_WIDTH_DEFAULT = 36
 SIDE_WIDTH_MIN = 24
@@ -2702,7 +2709,7 @@ class MonitorApp(App):
         table.border_title = "jobs"
         table.cursor_type = "row"
         table.zebra_stripes = True
-        table.add_column("job", width=JOB_COL_WIDTH, key="job")
+        table.add_column("job", width=self._job_col_width(), key="job")
         table.add_column("status", width=STATUS_COL_WIDTH, key="status")
         if self.jobs:
             self.selected_label = self.jobs[0].label
@@ -3052,7 +3059,17 @@ class MonitorApp(App):
         return f"geometry ({' · '.join(parts)})"
 
     def _job_col_width(self) -> int:
-        return JOB_COL_WIDTH + (self.side_width - SIDE_WIDTH_DEFAULT)
+        """The job column's cell width: the side pane less the table's border
+        and vertical scrollbar, the status column with its cell padding, and
+        this column's own padding. The scrollbar's cells are reserved even
+        while it is hidden, so a longer list cannot grow the table past its
+        pane and push the status column's right edge under the bar (D5)."""
+        padding = 2 * TABLE_CELL_PADDING
+        return (self.side_width
+                - TABLE_BORDER_WIDTH
+                - TABLE_SCROLLBAR_WIDTH
+                - (STATUS_COL_WIDTH + padding)
+                - padding)
 
     def _set_side_width(self, width: int) -> None:
         limit = max(SIDE_WIDTH_MIN, min(SIDE_WIDTH_MAX, self.size.width - GEOMETRY_MIN_WIDTH))
