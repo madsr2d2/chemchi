@@ -14,8 +14,11 @@ HERDR_ENV=0 .venv/bin/python tests/test_orcamon.py   # CLI, TUI, skill: last lin
 ```
 
 Each file runs its tests from the explicit list at its bottom; a test not in
-that list never runs. Never define the same top-level name in both files: a
-fixture both need lives in `test_monitor.py` and `test_orcamon.py` imports it.
+that list never runs. The only top-level names the two files may share are
+the runner scaffolding each standalone script needs — `check`, `FAILURES`,
+`TESTS` and `HERE`
+(`test_the_suites_share_only_the_runner_scaffolding`): a fixture both need
+lives in `test_monitor.py` and `test_orcamon.py` imports it.
 
 ## Rules
 
@@ -41,7 +44,8 @@ fixture both need lives in `test_monitor.py` and `test_orcamon.py` imports it.
   (`test_the_skill_names_every_command`). Scenario evaluations live in
   `docs/skill-evals/`; update them when the skill's workflow changes.
 - **JSON documents are a contract**: never change an existing key set or
-  `REPORT_SCHEMA` without meaning to (`test_report_keys_are_stable`).
+  `REPORT_SCHEMA` without meaning to (`test_report_keys_are_stable`); adding
+  a report key bumps `REPORT_SCHEMA`, as the README's schema history says.
 - README `--help` blocks are pasted at `COLUMNS=90`.
 - **Work lands on `master` when green**: feature work, including a
   multi-ticket spec, merges to `master` when its tests pass; a pull request is
