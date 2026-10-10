@@ -4828,6 +4828,9 @@ def test_deleting_a_job_removes_its_row_live():
                   app.jobs_list.status_fact("two") is None
                   and "two" not in app._rendered_rows,
                   f"{app.jobs_list.status_fact('two')!r} {list(app._rendered_rows)}")
+            check("the old id-keyed report and cache-offset maps are gone",
+                  not hasattr(app, "_reports") and not hasattr(app, "_cached_offsets"),
+                  f"{hasattr(app, '_reports')} {hasattr(app, '_cached_offsets')}")
 
             app._select_label("three")
             await pilot.pause(0.1)

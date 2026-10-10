@@ -2691,14 +2691,13 @@ class MonitorApp(App):
         self.graphics_note = graphics_note
         self.notify_mode = notify_mode
         self._hook = notify.Hook(on_event)
-        # The last report per job, to diff for events. A job's first report
-        # has nothing to diff against, so the first scan announces nothing.
-        self._reports: dict[int, object] = {}
         self._last_discover = time.monotonic()
         self._force_discover = False
-        # The offset each job's cache entry was written at, so a save writes
-        # only the jobs that read something since.
-        self._cached_offsets: dict[int, int] = {}
+        # The events the JobsList raised during a scan, announced once when the
+        # scan finishes rather than at each progress apply. The list's own
+        # records hold each Job's last report and cache offset now, so the
+        # worker hands them over as data and never writes them.
+        self._pending_events: list = []
         self._last_cache_save = time.monotonic()
         # D10: the first scan in which every job is parsed writes the cache
         # once, without waiting for the 60 s timer -- that cold scan is the
@@ -3377,7 +3376,7 @@ class MonitorApp(App):
         self.push_screen(ThemePicker(), chosen)
 
     def refresh_all(self) -> None:
-        self._scan()
+        self._scan(self.jobs_list.offsets())
 
     @work(thread=True, exclusive=True, group="sync")
     def _sync(self) -> None:
@@ -3416,7 +3415,7 @@ class MonitorApp(App):
         self._sync_error = error
 
     @work(thread=True, exclusive=True)
-    def _scan(self) -> None:
+    def _scan(self, offsets: dict) -> None:
         """Read every job's new output, off the main thread.
 
         The first pass reads each job.out end to end -- 667 MB across this
@@ -3430,29 +3429,36 @@ class MonitorApp(App):
         before the rest, then the others by how much each has left to read --
         the tree's outputs run from 1 KB to 85 MB, so most rows fill almost at
         once and the few big ones last. Results are pushed to the table every
-        PROGRESS_APPLY_S rather than only at the end."""
+        PROGRESS_APPLY_S rather than only at the end.
+
+        Nothing here writes the list: `offsets` is a snapshot the main thread
+        handed in, and the parsed `(Label, JobReport)` results and the
+        discovery pair cross back as plain data for the main thread to apply."""
         if not self._scan_lock.acquire(blocking=False):
             return  # a previous scan is still going; this tick can be skipped
         try:
+            jobs = list(self.jobs)
             if self.use_cache:
                 # Before the first read of each job, resume from its cache
                 # entry: a finished job then costs a stat, not a parse. Done
                 # before ordering, so the order sees what is really left.
-                for job in self.jobs:
-                    if not job.parsed and id(job) not in self._cached_offsets:
+                for job in jobs:
+                    if not job.parsed and job.label not in offsets:
                         restored = cache.restore(job.state)
-                        self._cached_offsets[id(job)] = job.state.offset if restored else -1
-            removed = any(not _job_on_disk(job) for job in self.jobs)
+                        offsets[job.label] = job.state.offset if restored else -1
+            removed = any(not _job_on_disk(job) for job in jobs)
             full = (self._force_discover or removed
                     or time.monotonic() - self._last_discover >= REDISCOVER_SECONDS)
             if full:
                 self._force_discover = False
-                self._rediscover()
-            snapshot = self.probe.snapshot([job.state.path for job in self.jobs])
+                new, gone = self._rediscover()
+                if new or gone:
+                    self.call_from_thread(self._apply_discovery, new, gone)
+            snapshot = self.probe.snapshot([job.state.path for job in jobs])
             selected = self.selected_job()
-            order = sorted(self.jobs, key=lambda j: (j is not selected, j.pending_bytes()))
+            order = sorted(jobs, key=lambda j: (j is not selected, j.pending_bytes()))
             last_apply = time.monotonic()
-            raised = []
+            batch = []
             for job in order:
                 # A finished, failed or stopped job only changes if it is
                 # re-run, and `update_job` notices a replaced file whenever it
@@ -3463,30 +3469,30 @@ class MonitorApp(App):
                                    program=job.state.program),
                             quiet_after=self.quiet_after)
                 report = build_report(job)
-                raised += events(self._reports.get(id(job)), report)
-                self._reports[id(job)] = report
+                batch.append((job.label, report))
                 if time.monotonic() - last_apply >= PROGRESS_APPLY_S:
-                    self.call_from_thread(self._apply_scan)
+                    self.call_from_thread(self._apply_scan, list(batch))
+                    batch = []
                     last_apply = time.monotonic()
             if self.use_cache and time.monotonic() - self._last_cache_save >= CACHE_SAVE_S:
-                self.save_cache()
+                self.save_cache(offsets)
             if (self.use_cache and not self._first_save_done
-                    and self.jobs and all(job.parsed for job in self.jobs)):
+                    and jobs and all(job.parsed for job in jobs)):
                 # D10: the first scan that read every job is the expensive
                 # one; write it now rather than risk a pane closing in the
                 # 60 s before the timer's first save.
-                self.save_cache()
+                self.save_cache(offsets)
                 self._first_save_done = True
         finally:
             self._scan_lock.release()
-        self.call_from_thread(self._apply_scan)
-        if raised:
-            self.call_from_thread(self._announce, raised)
+        self.call_from_thread(self._apply_scan, batch, True)
+        self.call_from_thread(self._apply_offsets, dict(offsets))
 
-    def _rediscover(self) -> None:
-        """Add jobs that appeared since launch; remove those whose directory
-        or input is no longer on disk (ADR-0002). Runs in the scan thread; the
-        job list and the table change on the main thread."""
+    def _rediscover(self) -> tuple[list, set]:
+        """Find jobs that appeared since launch and those whose directory or
+        input is no longer on disk (ADR-0002). Runs in the scan thread and
+        returns the new Jobs and the removed Labels as plain data; the main
+        thread applies them to the list, which is mutated only there."""
         self._last_discover = time.monotonic()
         refs = discover(self.root, self.exclude)
         known = {job.label for job in self.jobs}
@@ -3500,8 +3506,7 @@ class MonitorApp(App):
                 job.set_log(ref.log)
         new = [Job.from_ref(ref, self.root) for ref in refs if ref.label not in known]
         removed = known - current
-        if new or removed:
-            self.call_from_thread(self._apply_discovery, new, removed)
+        return new, removed
 
     def _tree_entries(self) -> list[tuple[str, str]]:
         """Every job's `(label, tree_path)`, for `jobtree` (D8). Delegates to
@@ -3674,25 +3679,19 @@ class MonitorApp(App):
         return self.jobs_list.successor(removed)
 
     def _apply_discovery(self, new: list, removed: set) -> None:
-        """Add jobs that appeared and remove those that were removed
-        (ADR-0002). A removed job takes its row and every bit of per-job
-        bookkeeping with it; when it was the selected job, the selection moves
-        to its neighbour so the panes never keep drawing a job that is not
-        there."""
-        successor = self._successor_label(removed) if self.selected_label in removed else None
-        for job in self.jobs:
-            if job.label in removed:
-                # The JobsList drops the Job's one record (ADR-0002); these
-                # are the application's own caches, keyed by id or repaint.
-                self._reports.pop(id(job), None)
-                self._cached_offsets.pop(id(job), None)
-                self._rendered_rows.pop(job.label, None)
+        """Apply a discovery pair on the main thread (ADR-0002). A removed job
+        takes its row and its one list record with it; when it was the selected
+        job, the selection moves to its neighbour so the panes never keep
+        drawing a job that is not there."""
+        selected_removed = self.selected_label in removed
+        successor = self._successor_label(removed) if selected_removed else None
         for label in removed:
-            self.jobs_list.remove(label)
-        if self.selected_label in removed:
+            # The repaint cache is the widget's own; the list drops the Job's
+            # one record (and its report and offset) itself.
+            self._rendered_rows.pop(label, None)
+        self.jobs_list.apply_discovery(new, removed)
+        if selected_removed:
             self.selected_label = successor
-        for job in new:
-            self.jobs_list.add(job)
         if new:
             # D10: a job discovered later opens its own folder at once.
             entries = self._tree_entries()
@@ -3719,23 +3718,34 @@ class MonitorApp(App):
             self._hook(event)
             severity = "error" if event.status in ("failed", "stopped") else "warning" if event.kind == "flag" else "information"
             self.notify(event.text, severity=severity, timeout=8)
-    def save_cache(self, lock_timeout: float | None = None) -> None:
+    def save_cache(self, offsets: dict | None = None,
+                   lock_timeout: float | None = None) -> None:
         """Write every job whose output was read since its last save. From
         the scan thread (which holds no job lock between jobs), or at exit
-        with `lock_timeout` so a scan still unwinding cannot hang the quit."""
+        with `lock_timeout` so a scan still unwinding cannot hang the quit.
+        `offsets` is the scan's own snapshot of what each Job's cache was last
+        written at; at exit it comes fresh from the JobsList's records."""
+        if offsets is None:
+            offsets = self.jobs_list.offsets()
         for job in self.jobs:
-            if not job.parsed or job.state.offset == self._cached_offsets.get(id(job)):
+            if not job.parsed or job.state.offset == offsets.get(job.label):
                 continue
             if not job.lock.acquire(timeout=-1 if lock_timeout is None else lock_timeout):
                 continue
             try:
                 if cache.save(job.state):
-                    self._cached_offsets[id(job)] = job.state.offset
+                    offsets[job.label] = job.state.offset
             finally:
                 job.lock.release()
         self._last_cache_save = time.monotonic()
 
-    def _apply_scan(self) -> None:
+    def _apply_scan(self, batch=(), final: bool = False) -> None:
+        """Apply a batch of scan results on the main thread and repaint the
+        status cells. The JobsList returns the events the batch raised; they
+        are announced once, when `final` says the scan is done."""
+        raised = self.jobs_list.apply_scan(batch)
+        if raised:
+            self._pending_events.extend(raised)
         table = self.query_one("#job_table", JobTree)
         for job in self.jobs:
             if not job.parsed:
@@ -3771,6 +3781,14 @@ class MonitorApp(App):
         if not self._folds_decided and self.jobs and all(job.parsed for job in self.jobs):
             self._decide_folds()
         self.update_detail()
+        if final and self._pending_events:
+            announced, self._pending_events = self._pending_events, []
+            self._announce(announced)
+
+    def _apply_offsets(self, offsets: dict) -> None:
+        """Record the cache offset each Job was last written at or restored
+        from, so a later scan's snapshot knows what a save may skip."""
+        self.jobs_list.set_offsets(offsets)
 
     def _show_text(self, widget: Static, text: str) -> None:
         """Update a Static only when its content actually differs."""
