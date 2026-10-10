@@ -244,6 +244,19 @@ CREST_KILLED_LOG = CREST_HEAD + '''
   ::::::::::::: starting MTD    2 :::::::::::::
 '''
 
+# A search still running: the parser cannot tell it from a killed one without
+# liveness -- the stage and iteration lines are the same -- so the tests make
+# it live with a liveness that sees the run, or a file that is still fresh.
+CREST_RUNNING_LOG = CREST_HEAD + '''
+ ------------------------------
+ Meta-Dynamics Iteration 2
+ ------------------------------
+  ::::::::::::: starting MTD    1 :::::::::::::
+*MTD   1 completed successfully ...        1 min,  1.000 sec
+  ::::::::::::: starting MTD    2 :::::::::::::
+*MTD   2 completed successfully ...        1 min,  2.000 sec
+'''
+
 CREST_SEGV_LOG = CREST_HEAD + '''
  ======================================
  |  Multilevel Ensemble Optimization  |
@@ -5402,6 +5415,75 @@ def test_a_crest_log_is_read():
           f"{[k for k, v in _state_fields(copied).items() if v != _state_fields(done)[k]]}")
 
 
+def test_only_a_live_crest_search_is_provisional():
+    print("\nthe provisional view is offered only for a running CREST search (ADR 0008)")
+    import tempfile
+
+    from orcamon.core.paths import live_path, reaction_path
+
+    live = Liveness(True, "process")
+    gone = Liveness(False, "process")
+
+    def job_in(d, text=CREST_RUNNING_LOG, liveness=live):
+        d.mkdir(parents=True, exist_ok=True)
+        (d / "crest.out").write_text(text)
+        (d / "mol.xyz").write_text(WATER_XYZ)
+        job = Job(d, "crest", d.parent, label="crest", program="crest", log="crest.out")
+        job.refresh(liveness)
+        return job
+
+    with tempfile.TemporaryDirectory() as tmp:
+        base = Path(tmp)
+        # The three search runtypes (D7) name themselves on the command line.
+        for i, command in enumerate(("crest mol.xyz --gfnff", "crest mol.xyz -nci",
+                                     "crest mol.xyz --entropy")):
+            text = CREST_RUNNING_LOG.replace(
+                "crest mol.xyz --gfn2 --alpb water -T 8 --chrg 1 -nci", command)
+            view = live_path(job_in(base / f"search{i}", text))
+            check(f"a running search {command!r} is live, with no conformer yet",
+                  view is not None and view.kind == "ensemble" and view.points == [],
+                  f"{command!r} {view}")
+
+        finished = job_in(base / "finished", CREST_DONE_LOG)
+        (base / "finished" / "crest_conformers.xyz").write_text(CREST_CONFORMERS_XYZ)
+        finished.refresh(live)
+        check("a finished run is not live: its ensemble is a result",
+              live_path(finished) is None and reaction_path(finished) is not None,
+              f"{live_path(finished)} {reaction_path(finished)}")
+
+        killed = job_in(base / "killed", CREST_KILLED_LOG, gone)
+        check("a killed run is not live, however its log reads",
+              live_path(killed) is None and killed.status is Status.STOPPED,
+              f"{live_path(killed)} {killed.status}")
+
+        stopped = job_in(base / "stopped", CREST_RUNNING_LOG, gone)
+        check("a running log whose process is gone is not live either",
+              live_path(stopped) is None and stopped.status is Status.STOPPED,
+              f"{live_path(stopped)} {stopped.status}")
+
+        interrupted = job_in(base / "interrupted", CREST_INTERRUPTED_LOG)
+        check("an interrupted run is not live even while its process is",
+              live_path(interrupted) is None, f"{live_path(interrupted)}")
+
+        # An ancopt run is a CREST run, but not a search: its optimization
+        # cycles are its own chart, not a provisional ensemble.
+        opt = job_in(base / "opt", CREST_TOML_OPT_LOG.replace(" CREST terminated normally.\n", ""))
+        check("a running CREST optimization is not a search, so not provisional",
+              live_path(opt) is None and opt.input is not None
+              and opt.input.run_types == ["Opt"],
+              f"{live_path(opt)} {opt.input}")
+
+        orca = base / "orca"
+        orca.mkdir()
+        (orca / "job.inp").write_text("! B97-3c SP\n* xyz 0 1\nO 0.0 0.0 0.0\n*\n")
+        (orca / "job.out").write_text("SCF SETTINGS\n")
+        other = Job(orca, "job", orca.parent, label="orca")
+        other.refresh(live)
+        check("another program's running job has no provisional CREST view",
+              live_path(other) is None and other.status is Status.RUNNING,
+              f"{live_path(other)} {other.status}")
+
+
 def test_a_crest_toml_is_read():
     print("\na CREST job's TOML input file gives the identity its log would")
     from orcamon.core import cresttoml
@@ -6376,6 +6458,7 @@ TESTS = [
     "test_a_job_names_the_file_it_is_read_from",
     "test_an_xtb_log_is_read",
     "test_a_crest_log_is_read",
+    "test_only_a_live_crest_search_is_provisional",
     "test_a_crest_toml_is_read",
     "test_a_crest_input_is_parsed_once",
     "test_a_toml_crest_run_is_read",
