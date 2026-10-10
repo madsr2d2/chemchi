@@ -122,3 +122,41 @@ _Avoid_: drift, deviation
 An atom, by ORCA's number, whose per-atom displacement between two geometries
 is among the largest; `orcamon compare` lists the top movers.
 _Avoid_: change, delta
+
+## Reactions and barriers
+
+**Reactant complex (RC)**:
+The minimum an IRC reaches in one direction from a transition state: the
+species the forward reaction starts from. It is the person who says which
+endpoint is the reactant, not the IRC's forward or backward sign.
+_Avoid_: reagent, reactant
+
+**Product complex (PC)**:
+The minimum an IRC reaches in the other direction: the species the forward
+reaction ends at.
+_Avoid_: adduct, product
+
+**Barrier height**:
+The energy a reaction climbs from an endpoint complex to its transition state:
+forward `E(TS)-E(RC)`, reverse `E(TS)-E(PC)`. The electronic barrier is the
+difference of the single-point energies; the free-energy barrier is the
+difference of the two species' composite free energies, plus a fixed
+1 atm→1 M term.
+_Avoid_: activation energy, Ea
+
+**One-step IRC**:
+An IRC run for a single step in each direction from a transition state, used
+only to yield the two endpoint geometries. It is not a result and, on the
+quick path, its directory is deleted once the barrier is quoted.
+_Avoid_: quick IRC
+
+**Wigner correction**:
+A tunnelling correction to a TST rate, `κ = 1 + (1/24)(h·ν‡/k_B·T)²`, from the
+transition state's imaginary frequency `ν‡`; the corrected rate is the
+uncorrected one times `κ`.
+_Avoid_: tunnelling factor
+
+**Standard-state correction**:
+The fixed 1 atm→1 M term `RT ln(RT/p)` orcamon adds once to a reported
+free-energy barrier; no solvent-concentration term.
+_Avoid_: concentration correction

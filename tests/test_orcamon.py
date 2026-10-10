@@ -12346,8 +12346,8 @@ def test_the_skill_follows_the_authoring_guide():
           bool(text) and len(text) <= 1024 and text.split()[0].endswith("s"),
           f"{len(text)} characters")
     expected = {"SKILL.md", "monitoring.md", "new-jobs.md", "editing.md",
-                "building.md", "crest.md"}
-    check("the hand-written files are exactly the six the split names",
+                "building.md", "crest.md", "barrier.md"}
+    check("the hand-written files are exactly the seven the split names",
           set(files) == expected, f"{sorted(files)}")
 
 
@@ -13195,6 +13195,30 @@ def test_the_docs_name_g():
     check("the README names `G`, the view's `as derive` line and the ANSI themes",
           all(term in readme for term in terms),
           "missing: " + ", ".join(term for term in terms if term not in readme))
+
+
+def test_the_docs_describe_the_barrier():
+    print("\nthe shipped skill describes the barrier workflow")
+    from pathlib import Path
+
+    from orcamon.cli import skill
+
+    files = skill.files()
+    text = files.get("barrier.md", "")
+    check("the skill has a barrier.md", bool(text), f"{sorted(files)}")
+    terms = ["orcamon barrier", "RC", "PC", "single point", "IRC", "Wigner"]
+    check("it names the command, the endpoints, the IRC, the level and the Wigner rate",
+          all(term in text for term in terms),
+          "missing: " + ", ".join(t for t in terms if t not in text))
+    check("it says the temporary one-step IRC is deleted",
+          "temporary" in text.lower() and "delet" in text.lower(),
+          "no deletion of the temporary IRC")
+    check("it gates an endpoint on being a minimum and its connectivity",
+          "minimum" in text.lower() and "connectivity" in text.lower(),
+          "no endpoint gate")
+    readme = (Path(__file__).resolve().parents[1] / "README.md").read_text(encoding="utf-8")
+    check("the README names the barrier command",
+          "### `orcamon barrier`" in readme, "no README help block")
 
 
 def test_the_docs_describe_building():
@@ -15309,6 +15333,7 @@ TESTS = [
     "test_view_hands_over_a_build",
     "test_an_xtb_optimisation_has_geometries",
     "test_connectivity_names_a_ring_that_left_its_chair",
+    "test_the_docs_describe_the_barrier",
     "test_the_docs_describe_building",
     "test_the_docs_name_displace",
     "test_an_xtb_optimisation_keeps_its_frames_as_it_grows",
