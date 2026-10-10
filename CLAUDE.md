@@ -50,6 +50,12 @@ fixture both need lives in `test_monitor.py` and `test_orcamon.py` imports it.
   that entry**, so term drift is caught in review.
 - **The TUI tests are self-contained by design**: each builds its own app and
   driver, so their shared scaffolding is the convention, not duplication.
+- **Tests assert at the seam.** A test asserts the highest observable that can
+  see the behaviour — a command's output, an event, the cache file, the
+  widget's public API. Where only a private can see a real invariant
+  (thread-safety, repaint economy, import purity), the test pins that
+  invariant, not a shape, and says why no observable would do. The tell to
+  reject: a test that breaks on a refactor that preserved behaviour.
 
 ## Agent skills
 
