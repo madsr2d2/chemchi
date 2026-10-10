@@ -730,6 +730,58 @@ def cmd_energies(args, job: Job) -> int:
     return _job_exit(job)
 
 
+# --- barrier ----------------------------------------------------------------
+
+
+def _barrier_refusal(job: Job) -> str | None:
+    """Why `barrier` cannot read a job, or None: it must have terminated
+    normally and carry a final energy."""
+    if not job.state.normal_completion:
+        return f"{job.label} did not terminate normally ({job.status.value})"
+    if job.state.final_energy is None:
+        return f"{job.label} has no final energy"
+    return None
+
+
+def cmd_barrier(args) -> int:
+    """The reaction's electronic barrier between a transition state and its
+    two endpoint complexes: forward as `E(TS)-E(RC)` and reverse as
+    `E(TS)-E(PC)`, from three finished single-point jobs. A job that did not
+    terminate normally, or has no final energy, is refused with the reason
+    rather than quoted; nothing is computed from a partial output."""
+    try:
+        jobs = {"ts": _load(args, args.ts), "rc": _load(args, args.rc),
+                "pc": _load(args, args.pc)}
+    except (UsageError, ResolveError) as exc:
+        return _error(str(exc))
+    for role, job in jobs.items():
+        reason = _barrier_refusal(job)
+        if reason is not None:
+            return _error(f"{role}: {reason}")
+    e_ts = jobs["ts"].state.final_energy
+    forward_eh = e_ts - jobs["rc"].state.final_energy
+    reverse_eh = e_ts - jobs["pc"].state.final_energy
+    if args.json:
+        _emit_json({
+            "single_points": {role: {"label": job.label, "energy_eh": job.state.final_energy}
+                              for role, job in jobs.items()},
+            "barrier": {
+                "forward_eh": forward_eh,
+                "forward_kj_mol": forward_eh * EH_TO_KJ_PER_MOL,
+                "reverse_eh": reverse_eh,
+                "reverse_kj_mol": reverse_eh * EH_TO_KJ_PER_MOL,
+            },
+        })
+        return EXIT_OK
+    out = Out(args.max_lines)
+    out(f"forward  E(TS)-E(RC)  {forward_eh * EH_TO_KJ_PER_MOL:+.2f} kJ/mol")
+    out(f"reverse  E(TS)-E(PC)  {reverse_eh * EH_TO_KJ_PER_MOL:+.2f} kJ/mol")
+    for role in ("ts", "rc", "pc"):
+        out(f"{role}  {jobs[role].state.final_energy:.6f} Eh  {jobs[role].label}")
+    out.flush()
+    return EXIT_OK
+
+
 # --- geom -------------------------------------------------------------------
 
 

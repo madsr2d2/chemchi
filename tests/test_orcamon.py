@@ -224,6 +224,20 @@ def _select_jobs(root):
     return sel, qm
 
 
+_SP_INPUT = "! B97-3c\n* xyz 0 1\nO 0 0 0\n*\n"
+
+
+def _barrier_jobs(root, ts=-76.10, rc=-76.12, pc=-76.09):
+    """Write three finished single-point jobs with known final energies, for
+    `barrier`: `sp_ts`, `sp_rc` and `sp_pc`."""
+    for name, energy in (("sp_ts", ts), ("sp_rc", rc), ("sp_pc", pc)):
+        d = root / name
+        d.mkdir()
+        (d / "job.inp").write_text(_SP_INPUT)
+        (d / "job.out").write_text(
+            f"FINAL SINGLE POINT ENERGY    {energy:.9f}\n" + _DONE + "\n")
+
+
 _OPT_FREQ = "! B97-3c Opt Freq PAL4\n%maxcore 2000\n* xyz 0 1\nO 0 0 0\n*\n"
 _OPTTS_FREQ = "! B97-3c OptTS Freq\n* xyzfile -1 2 start.xyz\n"
 _SCAN_INPUT = "! B97-3c Opt\n%geom\n  Scan\n    B 0 1 = 1.0, 2.0, 3\n  end\nend\n* xyz 0 1\n*\n"
@@ -472,6 +486,62 @@ class _Tree:
             else:
                 os.environ[k] = v
         self._tmp.cleanup()
+
+
+def test_barrier_reports_the_electronic_barrier():
+    print("\nbarrier prints the forward and reverse electronic barriers of three jobs")
+    from orcamon.core.units import EH_TO_KJ_PER_MOL
+
+    ts, rc, pc = -76.100, -76.120, -76.090
+    with _Tree() as t:
+        _barrier_jobs(t.root, ts=ts, rc=rc, pc=pc)
+        forward = (ts - rc) * EH_TO_KJ_PER_MOL
+        reverse = (ts - pc) * EH_TO_KJ_PER_MOL
+        code, out, err = t.run("barrier", "sp_ts", "sp_rc", "sp_pc")
+        check("it exits 0", code == 0, out + err)
+        check("the text names the forward barrier and its value",
+              "forward" in out and f"{forward:+.2f}" in out, out)
+        check("the text names the reverse barrier and its value",
+              "reverse" in out and f"{reverse:+.2f}" in out, out)
+
+        code, doc, err = t.json("barrier", "sp_ts", "sp_rc", "sp_pc")
+        check("the JSON carries both barriers",
+              code == 0 and doc is not None
+              and abs(doc["barrier"]["forward_kj_mol"] - forward) < 0.01
+              and abs(doc["barrier"]["reverse_kj_mol"] - reverse) < 0.01,
+              f"{code} {doc} {err}")
+        check("the JSON names the three jobs and their energies",
+              doc is not None
+              and abs(doc["single_points"]["ts"]["energy_eh"] - ts) < 1e-9
+              and abs(doc["single_points"]["rc"]["energy_eh"] - rc) < 1e-9
+              and abs(doc["single_points"]["pc"]["energy_eh"] - pc) < 1e-9,
+              f"{doc}")
+
+
+def test_barrier_refuses_a_job_that_did_not_finish():
+    print("\nbarrier refuses a job that did not terminate normally or has no energy")
+    with _Tree() as t:
+        _barrier_jobs(t.root)
+        # A job that ended normally but printed no energy at all.
+        no_energy = t.root / "sp_noenergy"
+        no_energy.mkdir()
+        (no_energy / "job.inp").write_text(_SP_INPUT)
+        (no_energy / "job.out").write_text(_DONE + "\n")
+
+        code, out, err = t.run("barrier", "sp_ts", "sp_rc", "broken")
+        check("a failed job is refused, saying why",
+              code == 2 and "broken" in err and "did not terminate normally" in err,
+              f"{code} {out} {err}")
+        code, out, err = t.run("barrier", "sp_ts", "not_yet", "sp_pc")
+        check("a job that has not run is refused, saying why",
+              code == 2 and "not_yet" in err and "did not terminate normally" in err,
+              f"{code} {out} {err}")
+        code, out, err = t.run("barrier", "sp_ts", "sp_rc", "sp_noenergy")
+        check("a finished job with no energy is refused, saying why",
+              code == 2 and "sp_noenergy" in err and "no final energy" in err,
+              f"{code} {out} {err}")
+        check("no barrier is printed when a job is refused",
+              "forward" not in out and "forward" not in err, out + err)
 
 
 def test_a_job_argument_names_one_job():
@@ -14873,6 +14943,8 @@ TESTS = [
     "test_check_counts_the_seed_hessian_of_an_optimization",
     "test_check_reads_the_qm_boundary",
     "test_boundary_hydrogens_are_one_warning",
+    "test_barrier_reports_the_electronic_barrier",
+    "test_barrier_refuses_a_job_that_did_not_finish",
     "test_connectivity_names_bonds_made_and_broken",
     "test_select_builds_a_group_step_by_step",
     "test_bond_orders_reach_connectivity_and_select",
