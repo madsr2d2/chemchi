@@ -12895,6 +12895,46 @@ def test_a_crest_ensemble_is_a_path():
                 os.environ["XDG_CACHE_HOME"] = saved
 
 
+def test_the_cli_refuses_a_running_crest_ensemble():
+    print("\nthe CLI reports nothing for a running CREST search's conformers")
+    import tempfile
+    from pathlib import Path
+
+    from test_monitor import CREST_CONFORMERS_XYZ, CREST_RUNNING_LOG, WATER_XYZ
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp) / "runs"
+        d = root / "crest_running"
+        d.mkdir(parents=True)
+        (d / "crest.out").write_text(CREST_RUNNING_LOG)
+        (d / "mol.xyz").write_text(WATER_XYZ)
+        (d / "crest_conformers.xyz").write_text(CREST_CONFORMERS_XYZ)
+        argv = ["--root", str(root), "--liveness", "mtime", "--no-cache"]
+
+        saved = os.environ.get("XDG_CACHE_HOME")
+        os.environ["XDG_CACHE_HOME"] = str(Path(tmp) / "cache")
+        try:
+            code, doc, err = _json([*argv, "energies", "crest_running"])
+            rows = doc["rows"] if doc else None
+            code2, out, err2 = _orcamon([*argv, "geom", "crest_running", "--point", "2"])
+            code3, out3, err3 = _orcamon([*argv, "show", "crest_running"])
+            check("energies keeps telling a running run's story, with no rows",
+                  code == 0 and doc is not None and doc["mode"] == "opt" and rows == [],
+                  f"{code} {doc} {err}")
+            check("geom --point refuses the running ensemble",
+                  code2 == 2
+                  and "--point needs an IRC, an NEB or a finished CREST ensemble" in err2,
+                  f"{code2} {out!r} {err2!r}")
+            check("show reports the search's progress, not a result",
+                  code3 == 0 and "CREST      MTD iteration 2 · 2/6 MTDs" in out3,
+                  f"{code3} {out3!r} {err3!r}")
+        finally:
+            if saved is None:
+                os.environ.pop("XDG_CACHE_HOME", None)
+            else:
+                os.environ["XDG_CACHE_HOME"] = saved
+
+
 def test_the_tui_shows_a_running_crest_search_provisional():
     print("\nthe TUI charts a running CREST search's progress, marked provisional")
     import asyncio
@@ -12946,6 +12986,79 @@ def test_the_tui_shows_a_running_crest_search_provisional():
             check("a killed run is not shown as running or provisional",
                   mode != "live" and "provisional" not in pane,
                   f"{mode} {points} {title!r} {pane!r}")
+        finally:
+            if saved is None:
+                os.environ.pop("XDG_CACHE_HOME", None)
+            else:
+                os.environ["XDG_CACHE_HOME"] = saved
+
+
+def test_the_tui_follows_a_running_crest_searchs_conformers():
+    print("\nthe TUI follows the conformers a running CREST search has found so far")
+    import asyncio
+    import tempfile
+    import time as _time
+    from pathlib import Path
+
+    from orcamon.tui.app import MonitorApp
+    from test_monitor import CREST_CONFORMERS_XYZ, CREST_RUNNING_LOG, WATER_XYZ
+
+    # One more conformer than the fixture: CREST's next checkpoint.
+    fourth = ("3\n       -12.50000000\n"
+              "O     0.000000     0.000000     0.300000\n"
+              "H     0.957000     0.000000     0.300000\n"
+              "H    -0.240000     0.927000     0.300000\n")
+
+    async def drive(root):
+        app = MonitorApp(root, liveness="mtime", graphics="text", notify_mode="off")
+        async with app.run_test(size=(180, 50)) as pilot:
+            chart = app.query_one("#chart")
+            deadline = _time.monotonic() + 5
+            while not (app.jobs and all(j.parsed for j in app.jobs)
+                       and chart._mode == "live" and len(chart._points) == 3) \
+                    and _time.monotonic() < deadline:
+                await pilot.pause(0.05)
+            pane = lambda: app.query_one("#geometry").border_title
+            check("the chart plots the conformers found so far, marked not a result",
+                  chart._mode == "live" and len(chart._points) == 3
+                  and chart.plt.monitor.title
+                  == "CREST ensemble so far: 3 conformers (running — not a result)",
+                  f"{chart._mode} {len(chart._points)} {chart.plt.monitor.title!r}")
+            check("the pane follows the newest conformer, still provisional",
+                  pane().endswith("· conformer 3 · running · provisional (not a result)"),
+                  f"{pane()!r}")
+
+            # CREST rewrites the file at its next checkpoint: the list grows,
+            # and the pane follows the newest again.
+            (root / "crest_running" / "crest_conformers.xyz").write_text(
+                CREST_CONFORMERS_XYZ + fourth)
+            deadline = _time.monotonic() + 8
+            while len(chart._points) < 4 and _time.monotonic() < deadline:
+                await pilot.pause(0.05)
+            check("a rewritten file grows the chart and the pane follows the newest",
+                  len(chart._points) == 4
+                  and pane().endswith("· conformer 4 · running · provisional (not a result)"),
+                  f"{len(chart._points)} {pane()!r}")
+
+            chart.focus()
+            await pilot.press("left")
+            await pilot.pause(0.2)
+            check("left scrubs back through the conformers found so far",
+                  pane().endswith("· conformer 3 · running · provisional (not a result)"),
+                  f"{pane()!r}")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp) / "runs"
+        job = root / "crest_running"
+        job.mkdir(parents=True)
+        (job / "crest.out").write_text(CREST_RUNNING_LOG)
+        (job / "mol.xyz").write_text(WATER_XYZ)
+        (job / "crest_conformers.xyz").write_text(CREST_CONFORMERS_XYZ)
+
+        saved = os.environ.get("XDG_CACHE_HOME")
+        os.environ["XDG_CACHE_HOME"] = str(Path(tmp) / "cache")
+        try:
+            asyncio.run(drive(root))
         finally:
             if saved is None:
                 os.environ.pop("XDG_CACHE_HOME", None)
@@ -15434,7 +15547,9 @@ TESTS = [
     "test_a_run_says_how_it_stands",
     "test_xtb_and_crest_processes_are_seen",
     "test_a_crest_ensemble_is_a_path",
+    "test_the_cli_refuses_a_running_crest_ensemble",
     "test_the_tui_shows_a_running_crest_search_provisional",
+    "test_the_tui_follows_a_running_crest_searchs_conformers",
     "test_the_tui_scrubs_an_ensemble",
     "test_the_tui_scrubs_docker_poses",
     "test_ordinary_commands_answer_for_every_program",

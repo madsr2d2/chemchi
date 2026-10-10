@@ -264,8 +264,11 @@ class ConvergencePlot(PlotextPlot):
             getattr(state, "iteration", None),
             getattr(state, "mtd_done", None),
             # The path view is rebuilt when the path grows; its identity moves
-            # with it, so a new point replots the chart and its ring.
+            # with it, so a new point replots the chart and its ring. A running
+            # CREST search's live view is rebuilt when CREST rewrites its
+            # conformer file, which is exactly when the list grew.
             id(paths.reaction_path(job)),
+            id(paths.live_path(job)),
         )
 
     def show_job(self, job: Job | None) -> None:
@@ -320,12 +323,22 @@ class ConvergencePlot(PlotextPlot):
                     self.plt.title(f"ORCA-DOCKER: {len(points)} poses, dE from the lowest")
                     self.plt.xlabel("structure (ORCA's number)")
                 elif mode == "live":
-                    # The search has written no conformer yet: the chart has
-                    # nothing to plot, so the title carries its progress, and
-                    # says it is provisional (ADR 0008).
-                    progress = crest_progress(state)
-                    self.plt.title(f"CREST search (running): {progress} · provisional"
-                                   if progress else "CREST search (running) · provisional")
+                    if points:
+                        # CREST has written conformers: the chart plots them
+                        # like any finished ensemble, but the title says they
+                        # are only what the running search has found (ADR
+                        # 0008).
+                        word = "conformer" if len(points) == 1 else "conformers"
+                        self.plt.title(f"CREST ensemble so far: {len(points)} {word} "
+                                       "(running — not a result)")
+                        self.plt.xlabel("conformer")
+                    else:
+                        # Nothing written yet: the chart has nothing to plot,
+                        # so the title carries the search's progress, and says
+                        # it is provisional.
+                        progress = crest_progress(state)
+                        self.plt.title(f"CREST search (running): {progress} · provisional"
+                                       if progress else "CREST search (running) · provisional")
                 else:
                     self.plt.title(f"CREST ensemble: {len(points)} conformers, "
                                    "dE from the lowest")

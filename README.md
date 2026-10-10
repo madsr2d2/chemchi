@@ -478,7 +478,10 @@ number that disagreed with CREST's would mislead.
 
 A CREST search still running is drawn live: the TUI's chart carries its
 stage, iteration and metadynamics count, and the geometry pane keeps showing
-the input geometry, both marked `provisional (not a result)`. Only `CREST
+the input geometry, both marked `provisional (not a result)`. Once CREST
+writes conformers at its checkpoints, the chart plots the ones found so far
+(`CREST ensemble so far: N conformers (running — not a result)`) and the pane
+follows the newest; the chart's arrows scrub along them. Only `CREST
 terminated normally.` makes the ensemble a result, so the CLI still reports
 nothing for a running or killed run.
 
