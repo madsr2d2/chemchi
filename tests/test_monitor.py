@@ -6175,6 +6175,50 @@ def test_the_run_fails_tests_that_are_not_registered():
           and "no test named test_not_a_function" in text, text)
 
 
+def _top_level_names(path):
+    """The names a script defines at its top level: functions, classes and
+    assignment targets. A name bound inside a function is not a definition of
+    the module, and neither is an import, so neither counts."""
+    import ast
+
+    def assigned(target):
+        if isinstance(target, ast.Name):
+            return {target.id}
+        if isinstance(target, (ast.Tuple, ast.List)):
+            return {name for element in target.elts for name in assigned(element)}
+        return set()
+
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    names = set()
+    for node in tree.body:
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            names.add(node.name)
+        elif isinstance(node, ast.Assign):
+            for target in node.targets:
+                names |= assigned(target)
+        elif isinstance(node, ast.AnnAssign):
+            names |= assigned(node.target)
+    return names
+
+
+def test_the_suites_share_only_the_runner_scaffolding():
+    print("\nthe two suites define the same top-level name only for the runner "
+          "scaffolding each standalone script must carry")
+    from pathlib import Path
+
+    scripts = ("test_monitor.py", "test_orcamon.py")
+    scaffolding = {"check", "FAILURES", "TESTS", "HERE"}
+    shared = set.intersection(*(_top_level_names(Path(HERE) / name)
+                                for name in scripts))
+    extra = sorted(shared - scaffolding)
+    missing = sorted(scaffolding - shared)
+    detail = f"extra shared name(s): {', '.join(extra)}" if extra else ""
+    if missing:
+        detail = f"scaffolding missing from the intersection: {', '.join(missing)}"
+    check("the only names defined in both suites are check, FAILURES, TESTS and HERE",
+          shared == scaffolding, detail)
+
+
 def test_an_environment_file_parses_and_refuses_a_bad_line():
     print("\n.orcamon.env parses KEY=VALUE lines and refuses a malformed one by line")
     import tempfile
@@ -6352,6 +6396,7 @@ TESTS = [
     "test_the_cli_script_selects_by_name_too",
     "test_registration_failures_name_the_unlisted_and_the_undefined",
     "test_the_run_fails_tests_that_are_not_registered",
+    "test_the_suites_share_only_the_runner_scaffolding",
     "test_an_environment_file_parses_and_refuses_a_bad_line",
 ]
 
