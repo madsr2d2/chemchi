@@ -19,6 +19,7 @@ from pathlib import Path
 from . import cresttoml
 from .crestlog import crest_progress
 from .geometry import read_xyz, read_xyz_frames
+from .status import Status
 from .units import EH_TO_KJ_PER_MOL, KCAL_TO_KJ
 
 
@@ -129,6 +130,51 @@ def reaction_path(job) -> PathView | None:
     view = PathView("irc", points, _irc_focus(state, backward, len(points)))
     job.path_view = (signature, view)
     return view
+
+
+# CREST's conformer searches: the runtypes whose progress and ensemble the
+# live view follows -- the iMTD-GC search, the NCI search and the entropy
+# search (D7). An optimization, a screen or a dynamics run is not a search.
+_SEARCH_RUN_TYPES = ("Conformers", "NCI", "Entropy")
+
+# The statuses a provisional view may be shown for: a run that may still be
+# running. A finished, failed or stopped run is not live, and neither is a
+# queued one, whose output is an earlier run's (ADR 0008).
+_LIVE_STATUSES = frozenset({Status.RUNNING, Status.STALLED, Status.QUIET})
+
+
+def _crest_search_is_live(job) -> bool:
+    """Whether the job may be a CREST conformer search still running: the
+    condition under which the TUI may draw it provisionally (ADR 0008).
+
+    A killed run leaves its log's last stage behind and looks just like a
+    running one to the parser; liveness is what tells them apart, so a
+    stopped run is not live even when its log reads like one. A run that
+    received a signal (`interrupted`), crashed, or terminated normally is
+    not live whatever its process says."""
+    state = job.state
+    if state.program != "crest" or state.normal_completion \
+            or state.crashed_marker or state.interrupted:
+        return False
+    if job.status not in _LIVE_STATUSES:
+        return False
+    return (job.input is not None
+            and any(run in _SEARCH_RUN_TYPES for run in job.input.run_types))
+
+
+def live_path(job) -> PathView | None:
+    """The conformers a running CREST search has found so far, or None.
+
+    The provisional view (ADR 0008): the same path shape a finished ensemble
+    is, for a live search only -- None for a finished job, a killed run, a
+    job that is not CREST and a CREST run that is not a search. An empty
+    `PathView` is the search before CREST has written any conformer, so the
+    TUI can show the search's progress instead of a blank chart. Only the TUI
+    calls this; `reaction_path` stays the result-only builder every
+    agent-facing command shares."""
+    if not _crest_search_is_live(job):
+        return None
+    return PathView("ensemble", [], 0)
 
 
 def _irc_focus(state, backward: list, n_points: int) -> int:

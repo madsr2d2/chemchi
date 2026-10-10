@@ -31,6 +31,7 @@ from textual_plotext import PlotextPlot
 
 from ..core import cache, paths, remote, selection, steer, vibrations
 from ..core import edit as geometry_edit
+from ..core.crestlog import crest_progress
 from ..core.discovery import discover
 from ..core.draft import DraftError, check_draft, default_draft_dir, keyword_line, write_draft
 from ..core.events import events
@@ -165,10 +166,10 @@ class Coalescer:
 # to about a tenth of its range per row, and near-equal energies merge.
 POINT_MARKER = "braille"
 # The modes whose points are a path -- an IRC, an NEB, a finished CREST
-# ensemble or an ORCA-DOCKER pose set -- rather than the job's own cycle
-# history. Module-level so every method of `ConvergencePlot` can branch on it
-# by name.
-PATH_MODES = ("irc", "neb", "ensemble", "docker")
+# ensemble, a running CREST search or an ORCA-DOCKER pose set -- rather than
+# the job's own cycle history. Module-level so every method of
+# `ConvergencePlot` can branch on it by name.
+PATH_MODES = ("irc", "neb", "ensemble", "docker", "live")
 
 
 class ConvergencePlot(PlotextPlot):
@@ -224,7 +225,13 @@ class ConvergencePlot(PlotextPlot):
     def _series(self, job) -> tuple[str, list]:
         """Which points to plot, and in what mode. A reaction path -- an IRC
         or an NEB -- is drawn as its own points: its dots are the path, not
-        the job's SCF iterations or optimization cycles."""
+        the job's SCF iterations or optimization cycles. A running CREST
+        search is drawn live: its conformers so far once it has any, its
+        progress while it has none (ADR 0008)."""
+        live = paths.live_path(job)
+        if live is not None:
+            self._view = live
+            return "live", live.points
         view = paths.reaction_path(job)
         self._view = view
         if view is not None:
@@ -250,6 +257,12 @@ class ConvergencePlot(PlotextPlot):
             None if last is None else last.energy,
             len(state.scf_iterations),
             self.selected_index,
+            # A running CREST search's progress sits in the title before it
+            # has any point to plot, so a new stage, iteration or MTD count
+            # must move the signature (ADR 0008).
+            getattr(state, "stage", None),
+            getattr(state, "iteration", None),
+            getattr(state, "mtd_done", None),
             # The path view is rebuilt when the path grows; its identity moves
             # with it, so a new point replots the chart and its ring.
             id(paths.reaction_path(job)),
@@ -306,6 +319,13 @@ class ConvergencePlot(PlotextPlot):
                 elif mode == "docker":
                     self.plt.title(f"ORCA-DOCKER: {len(points)} poses, dE from the lowest")
                     self.plt.xlabel("structure (ORCA's number)")
+                elif mode == "live":
+                    # The search has written no conformer yet: the chart has
+                    # nothing to plot, so the title carries its progress, and
+                    # says it is provisional (ADR 0008).
+                    progress = crest_progress(state)
+                    self.plt.title(f"CREST search (running): {progress} · provisional"
+                                   if progress else "CREST search (running) · provisional")
                 else:
                     self.plt.title(f"CREST ensemble: {len(points)} conformers, "
                                    "dE from the lowest")
@@ -4054,6 +4074,11 @@ class MonitorApp(App):
         if change is not None:
             title += (f" · QM {len(change[0])} → {len(change[1])} · "
                       "w writes · esc drops")
+        if job is not None and paths.live_path(job) is not None:
+            # ADR 0008: what the pane draws for a running CREST search is not
+            # a result, and the border always says so -- at the end, so no
+            # measurement or group can come after it.
+            title += " · running · provisional (not a result)"
         if geometry.border_title != title:
             geometry.border_title = title
         label = job.label if job is not None else ""

@@ -12895,6 +12895,64 @@ def test_a_crest_ensemble_is_a_path():
                 os.environ["XDG_CACHE_HOME"] = saved
 
 
+def test_the_tui_shows_a_running_crest_search_provisional():
+    print("\nthe TUI charts a running CREST search's progress, marked provisional")
+    import asyncio
+    import tempfile
+    import time as _time
+    from pathlib import Path
+
+    from orcamon.tui.app import MonitorApp
+    from test_monitor import CREST_KILLED_LOG, CREST_RUNNING_LOG, WATER_XYZ
+
+    async def drive(root, liveness):
+        app = MonitorApp(root, liveness=liveness, graphics="text", notify_mode="off")
+        async with app.run_test(size=(180, 50)) as pilot:
+            chart = app.query_one("#chart")
+            deadline = _time.monotonic() + 5
+            while not (app.jobs and all(j.parsed for j in app.jobs)
+                       and chart._mode == "live") and _time.monotonic() < deadline:
+                await pilot.pause(0.05)
+            await pilot.pause(0.2)
+            return (chart._mode, len(chart._points), chart.plt.monitor.title,
+                    app.query_one("#geometry").border_title)
+
+    with tempfile.TemporaryDirectory() as tmp:
+        running = Path(tmp) / "running" / "crest_running"
+        running.mkdir(parents=True)
+        (running / "crest.out").write_text(CREST_RUNNING_LOG)
+        (running / "mol.xyz").write_text(WATER_XYZ)
+        killed = Path(tmp) / "killed" / "crest_killed"
+        killed.mkdir(parents=True)
+        (killed / "crest.out").write_text(CREST_KILLED_LOG)
+        (killed / "mol.xyz").write_text(WATER_XYZ)
+
+        saved = os.environ.get("XDG_CACHE_HOME")
+        os.environ["XDG_CACHE_HOME"] = str(Path(tmp) / "cache")
+        try:
+            # mtime liveness: a fresh log is a run that may still be going.
+            mode, points, title, pane = asyncio.run(drive(running.parent, "mtime"))
+            check("the chart stops saying `no energies yet` and names the progress",
+                  mode == "live" and points == 0
+                  and title == "CREST search (running): MTD iteration 2 · 2/6 MTDs · provisional",
+                  f"{mode} {points} {title!r}")
+            check("the pane keeps the input geometry, and its border says provisional",
+                  pane.endswith("· running · provisional (not a result)")
+                  and "input geometry, mol.xyz" in pane,
+                  f"{pane!r}")
+
+            # A killed run is not running: no process holds it.
+            mode, points, title, pane = asyncio.run(drive(killed.parent, "process"))
+            check("a killed run is not shown as running or provisional",
+                  mode != "live" and "provisional" not in pane,
+                  f"{mode} {points} {title!r} {pane!r}")
+        finally:
+            if saved is None:
+                os.environ.pop("XDG_CACHE_HOME", None)
+            else:
+                os.environ["XDG_CACHE_HOME"] = saved
+
+
 def test_the_tui_scrubs_an_ensemble():
     print("\nthe TUI charts a finished CREST ensemble and scrubs its conformers")
     import asyncio
@@ -15376,6 +15434,7 @@ TESTS = [
     "test_a_run_says_how_it_stands",
     "test_xtb_and_crest_processes_are_seen",
     "test_a_crest_ensemble_is_a_path",
+    "test_the_tui_shows_a_running_crest_search_provisional",
     "test_the_tui_scrubs_an_ensemble",
     "test_the_tui_scrubs_docker_poses",
     "test_ordinary_commands_answer_for_every_program",

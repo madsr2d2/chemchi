@@ -476,6 +476,12 @@ TUI's chart draws the conformers and scrubs along them. There are no
 Boltzmann populations: CREST weights rotamer degeneracy, and a second
 number that disagreed with CREST's would mislead.
 
+A CREST search still running is drawn live: the TUI's chart carries its
+stage, iteration and metadynamics count, and the geometry pane keeps showing
+the input geometry, both marked `provisional (not a result)`. Only `CREST
+terminated normally.` makes the ensemble a result, so the CLI still reports
+nothing for a running or killed run.
+
 `show`, `ls`, `files`, `tail` (when the run has a log), `wait`, `energies`,
 `geom`, `measure`, `select`, `freqs`, `snapshot`, `focus`, `view` and `edit`
 without `--draft` answer for every program; `check` and `input` read a CREST
