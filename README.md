@@ -621,9 +621,12 @@ direction `--direction +` or `-` names. The mode is imaginary or real, by
 ORCA's own mode number. A transition state's imaginary mode is its reaction
 coordinate: `--draft DIR` writes a new checked job from the displaced geometry
 (`DIR/<stem>.inp` and `DIR/<stem>.xyz`, ready for `orcamon run`), with
-`--keywords` to set its `!` line (the written line must run an optimizer). The
-draft is shown in the TUI unless `--no-focus`. Or displace to a file and
-`orcamon derive` a job from the result yourself.
+`--keywords` to set its `!` line (the written line must run an optimizer) and
+`--inhess HJOB` to seed its optimisation from another job's finished Hessian
+(`inhess Read` and an `InHessName` path relative to the draft; the source's own
+`Calc_Hess`/`inhess` lines go). The draft is shown in the TUI unless
+`--no-focus`. Or displace to a file and `orcamon derive` a job from the result
+yourself.
 
 `orcamon geom JOB --atoms 0:12,15` prints only those atoms, by ORCA's 0-based
 numbers, as a valid XYZ; with `--region qm` it keeps those of them in the QM
@@ -1604,7 +1607,8 @@ options:
 usage: orcamon displace [-h] [--root DIR] [--liveness {auto,process,slurm,mtime}]
                         [--quiet-after S] [--no-cache] --mode N [--direction {+,-}]
                         [--amplitude ANGSTROM] [--cycle C] [--step S] [--point N]
-                        [--keywords LINE] [-o FILE | --draft DIR] [--no-focus] [--json]
+                        [--keywords LINE] [--inhess JOB] [-o FILE | --draft DIR]
+                        [--no-focus] [--json]
                         JOB
 
 displace a geometry along one of a job's normal modes and write it as XYZ
@@ -1636,6 +1640,9 @@ options:
   --keywords LINE       replace the draft's ! lines with this one (e.g. "! B97-3c Opt");
                         omit to keep the source's. The written line must run an
                         optimizer
+  --inhess JOB          with --draft: seed the draft's optimisation from JOB's
+                        <stem>.hess (inhess Read); replaces the input's Calc_Hess and
+                        inhess lines
   -o FILE, --output FILE
                         write the displaced XYZ to FILE instead of stdout; an existing
                         file is refused

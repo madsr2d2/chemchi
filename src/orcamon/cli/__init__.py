@@ -391,6 +391,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--keywords", metavar="LINE",
                    help="replace the draft's ! lines with this one (e.g. \"! B97-3c Opt\"); "
                         "omit to keep the source's. The written line must run an optimizer")
+    p.add_argument("--inhess", metavar="JOB",
+                   help="with --draft: seed the draft's optimisation from JOB's <stem>.hess "
+                        "(inhess Read); replaces the input's Calc_Hess and inhess lines")
     out = p.add_mutually_exclusive_group()
     out.add_argument("-o", "--output", metavar="FILE",
                      help="write the displaced XYZ to FILE instead of stdout; "

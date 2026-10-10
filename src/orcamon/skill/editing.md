@@ -3,6 +3,7 @@
 ## Contents
 
 - Changing a geometry
+- Escaping a saddle
 - Selecting atoms
 
 ## Changing a geometry
@@ -108,6 +109,30 @@ Copy this checklist and keep it up to date:
     - [ ] report the check's findings and any file the draft lacks
     - [ ] run DIR only when the person says so, then wait
     - [ ] connectivity on the result before trusting it
+
+## Escaping a saddle
+
+A finished `OptTS Freq` job with one imaginary mode is a transition state. When
+the person wants to leave the saddle and reoptimise, do not build an IRC and do
+not write the displacement by hand: displace along the imaginary mode and
+reoptimise from the job's own Hessian, in one command.
+
+`orcamon freqs JOB` lists the imaginary modes, most negative first; take the
+one that matters (usually the only one) and its ORCA mode number N.
+
+```
+orcamon freqs JOB --mode N              # the atoms the imaginary mode moves most
+orcamon displace JOB --mode N --direction + --amplitude 0.5 --keywords "! B97-3c Opt Freq TightOpt" --draft DIR --inhess JOB
+```
+
+`--direction +` moves one way along the reaction coordinate and `--direction -`
+the other; try `+` first. `--inhess JOB` reads the finished job's own
+`<stem>.hess` as the seed Hessian, so the reoptimisation starts from the
+saddle's curvature, and the source's `Calc_Hess` and `inhess` lines are removed.
+`--keywords` sets the reoptimisation's `!` line and must run an optimizer. The
+draft is checked and shown in the person's TUI unless `--no-focus`. Report the
+check's findings and the files it wrote, and start it with `orcamon run DIR`
+only when the person says so, then `orcamon wait`.
 
 ## Selecting atoms
 

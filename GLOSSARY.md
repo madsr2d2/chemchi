@@ -86,13 +86,20 @@ imaginary when below.
 _Avoid_: frequency, vibration
 
 **Displacement**:
-The per-atom Cartesian motion a normal mode describes: ORCA's printed vector
-with the mass weighting undone, scaled to a chosen amplitude.
+The per-atom Cartesian motion a normal mode describes and `orcamon displace`
+applies: ORCA's printed vector with the mass weighting undone (`D/sqrt(m)`),
+scaled to a chosen amplitude, in a chosen direction.
 _Avoid_: mode vector, eigenvector
 
 **Amplitude**:
-How far the largest-moving atom travels when a mode's displacement is applied.
+How far the largest-moving atom travels when a mode's displacement is applied,
+in angstroms; `--amplitude`, default 0.5.
 _Avoid_: scale, distortion
+
+**Direction**:
+Which way along a mode a displacement moves -- the `+` or `-` sense of ORCA's
+printed vector, chosen by `--direction`.
+_Avoid_: sign, orientation
 
 **Displaced geometry**:
 A geometry with a mode's displacement applied -- what `orcamon displace` writes

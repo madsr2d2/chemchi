@@ -199,6 +199,21 @@ def _load(args, arg: str) -> Job:
     return _load_ref(ref, root, probe, probe.snapshot([ref.path]), args)
 
 
+def _seed_hessian(args, ref: str) -> tuple[Path, str]:
+    """The finished `<stem>.hess` a `--inhess` JOB names (D17), and its path as
+    text: what `derive` and `displace` write into a draft's `%geom` block. A
+    job with no `<stem>.hess`, or no such job, is a `UsageError`."""
+    try:
+        hjob = _load(args, ref)
+    except ResolveError as exc:
+        raise UsageError(str(exc)) from None
+    hess = hjob.state.path / f"{hjob.state.stem}.hess"
+    if not hess.is_file():
+        raise UsageError(f"{hjob.label} has no {hess.name}: "
+                         "--inhess reads a finished Hessian")
+    return hess.resolve(), str(hess)
+
+
 def _job_exit(job: Job) -> int:
     return EXIT_JOB_BAD if job.status.value in BAD else EXIT_OK
 
@@ -1627,15 +1642,7 @@ def cmd_derive(args, job: Job) -> int:
     inhess = None
     inhess_doc = None
     if args.inhess:
-        try:
-            hjob = _load(args, args.inhess)
-        except ResolveError as exc:
-            raise UsageError(str(exc)) from None
-        hess = hjob.state.path / f"{hjob.state.stem}.hess"
-        if not hess.is_file():
-            raise UsageError(f"{hjob.label} has no {hess.name}: --inhess reads a finished Hessian")
-        inhess = hess.resolve()
-        inhess_doc = str(hess)
+        inhess, inhess_doc = _seed_hessian(args, args.inhess)
     point = _requested_point(args, job)
     template = job
     if args.like is not None:
@@ -2808,13 +2815,18 @@ def cmd_displace(args, job: Job) -> int:
     `DIR/<stem>.xyz`) and the displaced `DIR/<stem>.xyz`, ready for
     `orcamon run`. `--keywords` replaces the `!` lines; the written line must
     run an optimizer, so a draft that only recomputes a frequency is refused
-    before anything is written. The draft is checked like `orcamon check` and
-    shown in the person's TUI unless `--no-focus`; a check error exits 1 but
-    keeps the files."""
+    before anything is written. `--inhess HJOB` seeds the draft's optimisation
+    from HJOB's finished `<stem>.hess`: its `inhess Read`/`InHessName` lines go
+    into the input's `%geom` block and its own `Calc_Hess`/`inhess` lines go;
+    HJOB must have a `<stem>.hess`, and nothing is written without it. The
+    draft is checked like `orcamon check` and shown in the person's TUI unless
+    `--no-focus`; a check error exits 1 but keeps the files."""
     if not math.isfinite(args.amplitude) or args.amplitude <= 0.0:
         raise UsageError(f"--amplitude must be positive, got {args.amplitude:g}")
     if args.output is not None and os.path.exists(args.output):
         raise UsageError(f"{args.output} exists: orcamon displace never overwrites a file")
+    if args.inhess is not None and args.draft is None:
+        raise UsageError("--inhess needs --draft: it seeds the drafted job's optimisation")
     from ..core import vibrations
 
     state = job.state
@@ -2845,9 +2857,13 @@ def cmd_displace(args, job: Job) -> int:
         if not _written_run_types(args, job) & OPTIMIZER_RUN_TYPES:
             raise UsageError("a displaced job needs an optimization on the ! line "
                              "(Opt, TightOpt, OptTS, ...): pass --keywords with one")
+        inhess = None
+        inhess_doc = None
+        if args.inhess is not None:
+            inhess, inhess_doc = _seed_hessian(args, args.inhess)
         try:
             written = draft.write_draft(job, moved, Path(args.draft), comment,
-                                        keywords=args.keywords)
+                                        keywords=args.keywords, inhess=inhess)
         except draft.DraftError as exc:
             raise UsageError(str(exc)) from None
         draft_job = _load(args, str(written.input))
@@ -2873,6 +2889,7 @@ def cmd_displace(args, job: Job) -> int:
                     "directory": str(written.directory),
                     "input": str(written.input),
                     "warnings": written.warnings,
+                    "inhess": inhess_doc,
                     "check": {
                         "errors": [{"code": f.code, "message": f.message}
                                    for f in found.errors],
