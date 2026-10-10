@@ -10,10 +10,17 @@ from __future__ import annotations
 
 import math
 
-# The gas constant in both unit sets this needs: kJ/(mol K) for the energy, and
-# L atm/(mol K) so that RT/p is a molar volume in L.
-_R_KJ_PER_MOL_K = 8.314462618 / 1000.0
+# The gas constant in J/(mol K), and the same value in kJ/(mol K) for the
+# energies; L atm/(mol K) so that RT/p is a molar volume in L.
+_R_J_PER_MOL_K = 8.314462618
+_R_KJ_PER_MOL_K = _R_J_PER_MOL_K / 1000.0
 _R_L_ATM_PER_MOL_K = 0.082057366080960
+
+# CODATA 2018 constants, SI: Planck's constant, the speed of light in cm/s (a
+# wavenumber in cm-1 times it is a frequency in Hz), and Boltzmann's constant.
+_H_J_S = 6.62607015e-34
+_C_CM_PER_S = 2.99792458e10
+_K_B_J_PER_K = 1.380649e-23
 
 
 def standard_state_kj_mol(temperature_k: float, pressure_atm: float = 1.0) -> float:
@@ -32,3 +39,21 @@ def composite_free_energy_eh(geometry_free_energy_eh: float, geometry_energy_eh:
     """One species' composite free energy in Eh: the geometry tier's `G` plus
     the single-point electronic change `E(single point) - E(geometry)`."""
     return geometry_free_energy_eh + (single_point_eh - geometry_energy_eh)
+
+
+def wigner_kappa(frequency_cm1: float, temperature_k: float) -> float:
+    """The Wigner tunnelling coefficient for the transition state's imaginary
+    frequency (`frequency_cm1`, negative) at `temperature_k`:
+    `1 + (1/24)(h c nu / k_B T)^2`, with `nu` the magnitude of the mode. The
+    symmetric-parabolic-barrier approximation, so it is never below 1 and grows
+    as the mode is more imaginary and the temperature lower."""
+    ratio = _H_J_S * _C_CM_PER_S * abs(frequency_cm1) / (_K_B_J_PER_K * temperature_k)
+    return 1.0 + ratio * ratio / 24.0
+
+
+def tst_rate_s(delta_g_kj_mol: float, temperature_k: float) -> float:
+    """The classical TST (Eyring) rate constant in s^-1 for a barrier
+    `delta_g_kj_mol`: `(k_B T / h) exp(-dG / R T)`. The tunnelling-corrected
+    rate is this times the Wigner coefficient."""
+    exponent = -delta_g_kj_mol * 1000.0 / (_R_J_PER_MOL_K * temperature_k)
+    return (_K_B_J_PER_K * temperature_k / _H_J_S) * math.exp(exponent)
