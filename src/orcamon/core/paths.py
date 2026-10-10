@@ -167,14 +167,29 @@ def live_path(job) -> PathView | None:
 
     The provisional view (ADR 0008): the same path shape a finished ensemble
     is, for a live search only -- None for a finished job, a killed run, a
-    job that is not CREST and a CREST run that is not a search. An empty
-    `PathView` is the search before CREST has written any conformer, so the
-    TUI can show the search's progress instead of a blank chart. Only the TUI
-    calls this; `reaction_path` stays the result-only builder every
-    agent-facing command shares."""
+    job that is not CREST and a CREST run that is not a search. Read from the
+    conformer ensemble file at CREST's checkpoints, and rebuilt only when
+    that file's stamp changes, as the frame reader is (D10): CREST rewrites
+    the file while it runs, so the points grow with it. Before CREST has
+    written one, an empty `PathView` says "live, nothing yet", so the TUI can
+    show the search's progress instead of a blank chart. Only the TUI calls
+    this; `reaction_path` stays the result-only builder every agent-facing
+    command shares."""
     if not _crest_search_is_live(job):
         return None
-    return PathView("ensemble", [], 0)
+    label = _ensemble_label(job)
+    name = cresttoml.ENSEMBLE_FILES.get(label, "crest_conformers.xyz")
+    file = job.state.path / name
+    stamp = _stamp(file)
+    cached = getattr(job, "live_view", None)
+    if cached is not None and cached[0] == stamp:
+        return cached[1]
+    points = _ensemble_points(name, file, label)
+    # The focus is the NEWEST conformer, not the lowest: a running search has
+    # no result yet, and the pane follows what it has just found.
+    view = PathView("ensemble", points, max(0, len(points) - 1))
+    job.live_view = (stamp, view)
+    return view
 
 
 def _irc_focus(state, backward: list, n_points: int) -> int:
@@ -314,19 +329,39 @@ def _ensemble_path(job) -> PathView | None:
     state = job.state
     if not state.normal_completion:
         return None
-    label = None
-    if job.input is not None:
-        label = next((run for run in job.input.run_types
-                      if run in cresttoml.ENSEMBLE_FILES), None)
+    label = _ensemble_label(job)
     name = cresttoml.ENSEMBLE_FILES.get(label, "crest_conformers.xyz")
     file = state.path / name
-    frames = _frames(file)
-    if not frames:
+    if not _frames(file):
         return None
     signature = (state.normal_completion, _stamp(file))
     cached = getattr(job, "path_view", None)
     if cached is not None and cached[0] == signature:
         return cached[1]
+    points = _ensemble_points(name, file, label)
+    if not points:
+        return None
+    view = PathView("ensemble", points, 0)
+    job.path_view = (signature, view)
+    return view
+
+
+def _ensemble_label(job) -> str | None:
+    """The runtype whose fixed-name file the job's structures land in (D8),
+    or None when the input does not name one."""
+    if job.input is None:
+        return None
+    return next((run for run in job.input.run_types
+                 if run in cresttoml.ENSEMBLE_FILES), None)
+
+
+def _ensemble_points(name: str, file: Path, label: str | None) -> list:
+    """One point per frame of an ensemble file, in file order: `name` is the
+    file the atoms came from, each point's energy the first float in its
+    frame's comment and its dE from the lowest. A frame whose comment carries
+    no energy ends the list, and a file with no such frame gives none -- the
+    shape a finished ensemble (D10) and a running one share."""
+    frames = _frames(file)
     energies = []
     for comment, _atoms in frames:
         m = re.search(r"-?\d+\.\d+", comment)
@@ -334,22 +369,17 @@ def _ensemble_path(job) -> PathView | None:
             break
         energies.append(float(m.group(0)))
     if not energies:
-        return None
+        return []
     lowest = min(energies)
     # A screen's structures are their own file's frames; a conformer run's are
     # its conformers (D8).
     kind = "structure" if label in ("Protonate", "Deprotonate", "Tautomerize") else "conformer"
-    points = []
-    for k, (_comment, atoms) in enumerate(frames[: len(energies)]):
-        points.append(PathPoint(
-            kind="ensemble", index=k + 1, label=f"{kind} {k + 1}",
-            energy=energies[k],
-            de_kj_mol=(energies[k] - lowest) * EH_TO_KJ_PER_MOL, atoms=atoms,
-            source=name,
-        ))
-    view = PathView("ensemble", points, 0)
-    job.path_view = (signature, view)
-    return view
+    return [PathPoint(
+        kind="ensemble", index=k + 1, label=f"{kind} {k + 1}",
+        energy=energies[k],
+        de_kj_mol=(energies[k] - lowest) * EH_TO_KJ_PER_MOL, atoms=atoms,
+        source=name,
+    ) for k, (_comment, atoms) in enumerate(frames[: len(energies)])]
 
 
 # One ORCA-DOCKER pose frame's comment, with ORCA's own structure number and

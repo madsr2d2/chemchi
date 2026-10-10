@@ -5484,6 +5484,102 @@ def test_only_a_live_crest_search_is_provisional():
               f"{live_path(other)} {other.status}")
 
 
+def test_a_running_crest_search_grows_its_ensemble_so_far():
+    print("\na running CREST search's conformers so far are read at its checkpoints")
+    import tempfile
+
+    from orcamon.core.paths import live_path, reaction_path
+
+    live = Liveness(True, "process")
+    gone = Liveness(False, "process")
+    with tempfile.TemporaryDirectory() as tmp:
+        d = Path(tmp) / "crest"
+        d.mkdir()
+        (d / "crest.out").write_text(CREST_RUNNING_LOG)
+        (d / "mol.xyz").write_text(WATER_XYZ)
+        job = Job(d, "crest", d.parent, label="crest", program="crest", log="crest.out")
+        job.refresh(live)
+
+        check("before CREST writes it, the live path is empty and has no result",
+              live_path(job).points == [] and reaction_path(job) is None,
+              f"{live_path(job)} {reaction_path(job)}")
+
+        file = d / "crest_conformers.xyz"
+        file.write_text(CREST_CONFORMERS_XYZ)
+        job.refresh(live)
+        grown = live_path(job)
+        check("CREST's conformers are the points, each with its dE from the lowest",
+              grown is not None
+              and [p.index for p in grown.points] == [1, 2, 3]
+              and [round(p.de_kj_mol, 3) for p in grown.points] == [0.0, 6.144, 19.271]
+              and [p.label for p in grown.points]
+              == ["conformer 1", "conformer 2", "conformer 3"]
+              and all(p.source == "crest_conformers.xyz" and len(p.atoms) == 3
+                      for p in grown.points),
+              f"{grown}")
+        check("the focus is the newest conformer, not the lowest",
+              grown.focus == 2, f"{grown.focus}")
+        check("the finished path still refuses the running ensemble",
+              reaction_path(job) is None, f"{reaction_path(job)}")
+
+        check("while the file's stamp is unchanged the same view is returned",
+              live_path(job) is grown)
+
+        # A new stamp with the same contents is still a rebuild: the file was
+        # rewritten, so the view must not be served stale.
+        st = file.stat()
+        os.utime(file, ns=(st.st_atime_ns, st.st_mtime_ns + 1_000_000))
+        job.refresh(live)
+        restamped = live_path(job)
+        check("a rewritten stamp rebuilds the view, points unchanged",
+              restamped is not grown and [p.index for p in restamped.points] == [1, 2, 3],
+              f"{restamped is grown} {[p.index for p in restamped.points]}")
+
+        fourth = ("3\n       -12.50000000\n"
+                  "O     0.000000     0.000000     0.300000\n"
+                  "H     0.957000     0.000000     0.300000\n"
+                  "H    -0.240000     0.927000     0.300000\n")
+        file.write_text(CREST_CONFORMERS_XYZ + fourth)
+        job.refresh(live)
+        more = live_path(job)
+        check("a later checkpoint grows the list and follows the newest",
+              more is not restamped and len(more.points) == 4 and more.focus == 3,
+              f"{more is restamped} {len(more.points) if more else None} "
+              f"{more.focus if more else None}")
+
+        second = CREST_CONFORMERS_XYZ.index("3\n", 1)
+        file.write_text(CREST_CONFORMERS_XYZ[: CREST_CONFORMERS_XYZ.index("3\n", second + 1)])
+        job.refresh(live)
+        cut = live_path(job)
+        check("a rewrite with fewer conformers leaves the list as the file is",
+              len(cut.points) == 2 and cut.focus == 1, f"{len(cut.points)} {cut.focus}")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        # The same tree once the run has ended: its ensemble belongs to the
+        # result-only path, and a killed tree's belongs to neither.
+        done = Path(tmp) / "done"
+        done.mkdir()
+        (done / "crest.out").write_text(CREST_DONE_LOG)
+        (done / "mol.xyz").write_text(WATER_XYZ)
+        (done / "crest_conformers.xyz").write_text(CREST_CONFORMERS_XYZ)
+        job = Job(done, "crest", done.parent, label="crest", program="crest", log="crest.out")
+        job.refresh(gone)
+        check("a finished tree gives the live path nothing, only the result path",
+              live_path(job) is None and reaction_path(job) is not None,
+              f"{live_path(job)} {reaction_path(job)}")
+
+        killed = Path(tmp) / "killed"
+        killed.mkdir()
+        (killed / "crest.out").write_text(CREST_KILLED_LOG)
+        (killed / "mol.xyz").write_text(WATER_XYZ)
+        (killed / "crest_conformers.xyz").write_text(CREST_CONFORMERS_XYZ)
+        job = Job(killed, "crest", killed.parent, label="crest", program="crest", log="crest.out")
+        job.refresh(gone)
+        check("a killed tree gives the live path nothing either",
+              live_path(job) is None and reaction_path(job) is None,
+              f"{live_path(job)} {reaction_path(job)}")
+
+
 def test_a_crest_toml_is_read():
     print("\na CREST job's TOML input file gives the identity its log would")
     from orcamon.core import cresttoml
@@ -6459,6 +6555,7 @@ TESTS = [
     "test_an_xtb_log_is_read",
     "test_a_crest_log_is_read",
     "test_only_a_live_crest_search_is_provisional",
+    "test_a_running_crest_search_grows_its_ensemble_so_far",
     "test_a_crest_toml_is_read",
     "test_a_crest_input_is_parsed_once",
     "test_a_toml_crest_run_is_read",
