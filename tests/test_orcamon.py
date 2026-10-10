@@ -9383,6 +9383,69 @@ def test_derive_reads_a_hessian_from_another_job():
               f"{code} {(out + err)!r}")
 
 
+def test_derive_writes_an_irc_job():
+    print("\nderive --irc: a checked IRC draft that reads the source's Hessian")
+    with _Tree() as t:
+        (t.root / "opt_done" / "job.hess").write_text("hessian\n")
+        draft = t.root / "irc_from_ts"
+        code, out, err = t.run("derive", "opt_done", "--keywords", "! B97-3c IRC",
+                               "--irc", "--no-focus", "--draft", str(draft))
+        inp = (draft / "job.inp").read_text()
+        check("exit 0 writes job.inp and job.xyz",
+              code == 0 and (draft / "job.inp").is_file() and (draft / "job.xyz").is_file(),
+              f"{code} {(out + err)!r}")
+        check("the %irc block runs one step each direction, reads the Hessian, "
+              "and sets the displacement",
+              "%irc" in inp
+              and any(line.strip() == "MaxIter 1" for line in inp.splitlines())
+              and any(line.strip() == "Direction Both" for line in inp.splitlines())
+              and any(line.strip() == "InitHess Read" for line in inp.splitlines())
+              and any(line.strip() == 'Hess_Filename "../opt_done/job.hess"'
+                      for line in inp.splitlines())
+              and any(line.strip() == "DE_Init_Displ 0.1" for line in inp.splitlines()),
+              inp)
+        check("the IRC ! line and the source geometry are written",
+              any(line.startswith("! B97-3c IRC") for line in inp.splitlines())
+              and any(line.startswith("* xyzfile") and "job.xyz" in line
+                      for line in inp.splitlines()),
+              inp)
+
+        code, doc, err = t.json("derive", "opt_done", "--keywords", "! B97-3c IRC",
+                                "--irc", "--irc-steps", "5", "--irc-step-size", "0.2",
+                                "--no-focus", "--draft", str(t.root / "irc_steps"))
+        inp = (t.root / "irc_steps" / "job.inp").read_text()
+        check("--irc-steps and --irc-step-size override the defaults",
+              code == 0
+              and any(line.strip() == "MaxIter 5" for line in inp.splitlines())
+              and any(line.strip() == "DE_Init_Displ 0.2" for line in inp.splitlines())
+              and doc is not None and doc["draft"]["irc"]["steps"] == 5
+              and doc["draft"]["irc"]["step_size"] == 0.2,
+              f"{code} {doc} {inp}")
+
+
+def test_derive_irc_refuses_without_irc_keywords_or_hessian():
+    print("\nderive --irc: refused without IRC on the ! line, or without a Hessian")
+    with _Tree() as t:
+        (t.root / "opt_done" / "job.hess").write_text("hessian\n")
+        draft = t.root / "irc_bad"
+        code, out, err = t.run("derive", "opt_done", "--keywords", "! B97-3c Opt",
+                               "--irc", "--no-focus", "--draft", str(draft))
+        check("a ! line that runs no IRC is refused before anything is written",
+              code == 2 and "IRC" in err and not draft.exists(), f"{code} {out} {err}")
+
+        # `opt_maxiter` has no <stem>.hess beside its input.
+        code, out, err = t.run("derive", "opt_maxiter", "--keywords", "! B97-3c IRC",
+                               "--irc", "--no-focus", "--draft", str(t.root / "irc_nohess"))
+        check("a source with no Hessian is refused",
+              code == 2 and "hess" in err.lower(), f"{code} {out} {err}")
+
+        code, out, err = t.run("derive", "opt_done", "--keywords", "! B97-3c IRC",
+                               "--irc-steps", "3", "--no-focus",
+                               "--draft", str(t.root / "irc_nosteps"))
+        check("--irc-steps without --irc is refused",
+              code == 2 and "--irc-steps" in err, f"{code} {out} {err}")
+
+
 def test_derive_writes_a_scan():
     print("\nderive --scan-*: a relaxed scan from the measured value, with refusals")
     import tempfile
@@ -15121,6 +15184,8 @@ TESTS = [
     "test_derive_writes_a_child_job",
     "test_derive_replaces_the_seed_in_place",
     "test_derive_reads_a_hessian_from_another_job",
+    "test_derive_writes_an_irc_job",
+    "test_derive_irc_refuses_without_irc_keywords_or_hessian",
     "test_derive_writes_a_scan",
     "test_derive_rewrites_qm_atoms",
     "test_derive_takes_the_input_of_a_like_job",

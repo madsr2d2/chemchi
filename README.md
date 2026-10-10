@@ -1562,7 +1562,7 @@ usage: orcamon derive [-h] [--root DIR] [--liveness {auto,process,slurm,mtime}]
                       [--md-temp K] [--orca-cmd PATH] [--orca-input LINE]
                       [--keywords LINE] [--like JOB] [--inhess JOB]
                       [--scan-distance I J END N | --scan-angle A B C END N | --scan-dihedral A B C D END N]
-                      [--scan-from VALUE]
+                      [--scan-from VALUE] [--irc] [--irc-steps N] [--irc-step-size X]
                       [--qm-atoms SPEC | --add-qm SPEC | --remove-qm SPEC] [--no-focus]
                       [--cycle C] [--step S] [--point N] [--json]
                       JOB
@@ -1622,6 +1622,11 @@ options:
                         the same for the dihedral A-B-C-D, END in degrees
   --scan-from VALUE     with a --scan-*: the start value (default: the value in the
                         chosen geometry)
+  --irc                 write an %irc block: an IRC that runs --irc-steps steps each
+                        direction from the source's Hessian
+  --irc-steps N         with --irc: the steps each direction (default: 1)
+  --irc-step-size X     with --irc: the initial displacement, ORCA's DE_Init_Displ
+                        (default: 0.1)
   --qm-atoms SPEC       set the input's QMAtoms to these atoms
   --add-qm SPEC         add these atoms to QMAtoms
   --remove-qm SPEC      remove these atoms from QMAtoms (in QM/XTB: put them in the xtb

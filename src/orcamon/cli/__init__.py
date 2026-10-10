@@ -347,6 +347,14 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--scan-from", type=float, metavar="VALUE",
                    help="with a --scan-*: the start value (default: the value in the chosen "
                         "geometry)")
+    p.add_argument("--irc", action="store_true",
+                   help="write an %%irc block: an IRC that runs --irc-steps steps each "
+                        "direction from the source's Hessian")
+    p.add_argument("--irc-steps", type=int, metavar="N",
+                   help="with --irc: the steps each direction (default: 1)")
+    p.add_argument("--irc-step-size", type=float, metavar="X",
+                   help="with --irc: the initial displacement, ORCA's DE_Init_Displ "
+                        "(default: 0.1)")
     qm = p.add_mutually_exclusive_group()
     qm.add_argument("--qm-atoms", metavar="SPEC",
                     help="set the input's QMAtoms to these atoms")

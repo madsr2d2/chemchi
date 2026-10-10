@@ -67,6 +67,14 @@ To start an OptTS from a finished frequency job's Hessian, add
 exists. It refuses HJOB without a `<stem>.hess`. Never edit `%geom` Hessian
 lines by hand.
 
+To follow a reaction path from a TS, add `--irc` to `orcamon derive` with
+`--keywords` naming IRC: the written input gets an `%irc` block that runs
+`--irc-steps` steps each direction (default 1 — a single large step off the
+saddle), reads the source job's own `<stem>.hess`, and starts from
+`--irc-step-size` (default 0.1). The source must have a Hessian and the written
+`!` line must run IRC, or the draft is refused; never write the `%irc` block by
+hand.
+
 `--replace` overwrites SRC's own seed in place instead, with `--keywords` and
 the geometry flags working the same; it cannot be combined with `--draft` and
 needs an explicit `--yes`. It refuses a job that may still be running and keeps

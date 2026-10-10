@@ -1717,9 +1717,11 @@ def _derive_command_job(args, job: Job) -> int:
     rt = args.crest
     if args.replace or args.keywords is not None or args.inhess is not None \
             or args.qm_atoms is not None or args.add_qm is not None \
-            or args.remove_qm is not None or args.like is not None:
+            or args.remove_qm is not None or args.like is not None \
+            or args.irc or args.irc_steps is not None or args.irc_step_size is not None:
         raise UsageError("--crest writes a new CREST job: --replace, --keywords, "
-                         "--inhess, --like and the QM options are for ORCA inputs")
+                         "--inhess, --like and the QM options are for ORCA inputs, "
+                         "and so is --irc")
     if args.scan_distance is not None or args.scan_angle is not None \
             or args.scan_dihedral is not None or args.scan_from is not None:
         raise UsageError("--crest writes a new CREST job: --scan-distance, --scan-angle, "
@@ -1972,6 +1974,8 @@ def cmd_derive(args, job: Job) -> int:
     if crest_only:
         raise UsageError("--method, --solvent, --threads, --charge, --mult, "
                          "--md-length, --md-temp and the --orca options work with --crest")
+    if (args.irc_steps is not None or args.irc_step_size is not None) and not args.irc:
+        raise UsageError("--irc-steps and --irc-step-size work with --irc")
     _orca_only(job, "derive")
     inhess = None
     inhess_doc = None
@@ -2005,6 +2009,31 @@ def cmd_derive(args, job: Job) -> int:
     if removed:
         scan_lines.append(f"removed    {', '.join(removed)}: a relaxed scan is driven by "
                           "the model Hessian")
+    irc = None
+    irc_doc = None
+    irc_lines: list[str] = []
+    if args.irc:
+        if args.replace:
+            raise UsageError("--irc writes a new draft: use it with --draft, not --replace")
+        if inhess is not None:
+            raise UsageError("--irc and --inhess both set a starting Hessian: use one")
+        if scan is not None:
+            raise UsageError("--irc and a --scan-* do not combine")
+        if "irc" not in _written_run_types(args, template):
+            raise UsageError("an IRC job needs IRC on the ! line: pass --keywords with IRC")
+        hess = job.state.path / f"{job.state.stem}.hess"
+        if not hess.is_file():
+            raise UsageError(f"{job.label} has no {hess.name}: an IRC reads a finished Hessian")
+        steps = 1 if args.irc_steps is None else args.irc_steps
+        step_size = 0.1 if args.irc_step_size is None else args.irc_step_size
+        if steps < 1:
+            raise UsageError(f"--irc-steps must be at least 1, got {steps}")
+        if not math.isfinite(step_size) or step_size <= 0:
+            raise UsageError(f"--irc-step-size must be positive, got {step_size:g}")
+        irc = (hess, steps, step_size)
+        irc_doc = {"steps": steps, "step_size": step_size, "hessian": hess.name}
+        irc_lines = [f"IRC        {steps} step(s) each direction, reads {hess.name}, "
+                     f"initial displacement {step_size:g}"]
     after = None
     qm_doc = None
     qm_lines: list[str] = []
@@ -2091,7 +2120,7 @@ def cmd_derive(args, job: Job) -> int:
     try:
         written = draft.write_draft(template, point.atoms, Path(args.draft), note,
                                     keywords=args.keywords, inhess=inhess, qm_atoms=after,
-                                    keep_header=template is job, scan=scan_tuple)
+                                    keep_header=template is job, scan=scan_tuple, irc=irc)
     except draft.DraftError as exc:
         raise UsageError(str(exc)) from None
     draft_job = _load(args, str(written.input))
@@ -2115,6 +2144,7 @@ def cmd_derive(args, job: Job) -> int:
                 "warnings": written.warnings,
                 "inhess": inhess_doc,
                 "qm_atoms": qm_doc,
+                **({"irc": irc_doc} if irc_doc is not None else {}),
                 "check": {
                     "errors": [{"code": f.code, "message": f.message} for f in found.errors],
                     "warnings": [{"code": f.code, "message": f.message} for f in found.warnings],
@@ -2130,6 +2160,7 @@ def cmd_derive(args, job: Job) -> int:
                         f"{describe_point(point) or 'latest'}")
         text += qm_lines
         text += scan_lines
+        text += irc_lines
         text += [f"warning: {w}" for w in written.warnings]
         text += _check_lines(found)
         if queued:

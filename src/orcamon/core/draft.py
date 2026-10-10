@@ -58,6 +58,11 @@ _OPT_HESS_RE = re.compile(r"^[ \t]*(?:Calc_Hess|Recalc_Hess)\b[^\n]*\n?",
 # A block a draft can leave behind while its keywords no longer run it (D7).
 _NEB_RE = re.compile(r"^\s*%neb\b", re.IGNORECASE | re.MULTILINE)
 _IRC_RE = re.compile(r"^\s*%irc\b", re.IGNORECASE | re.MULTILINE)
+# A whole `%irc ... end` block, for the draft that writes an IRC to replace:
+# a one-line `%irc ... end`, or a `%irc` opener through the line that is `end`.
+_IRC_BLOCK_RE = re.compile(
+    r"^[ \t]*%irc\b(?:[^\n]*\bend\b[^\n]*\n|.*?^[ \t]*end\b[^\n]*\n)",
+    re.IGNORECASE | re.MULTILINE | re.DOTALL)
 
 
 class DraftError(ValueError):
@@ -121,6 +126,17 @@ def _with_keywords(text: str, keywords: str) -> str:
     return "".join(lines)
 
 
+def _before_geometry(text: str, block: str) -> str:
+    """`text` with `block` (a string ending in a newline) inserted on its own
+    lines just before its `*` geometry line; `text` unchanged when it has
+    none, so the caller raises its own no-geometry error on the final text."""
+    m = _COORDS_RE.search(text)
+    if m is None:
+        return text
+    line_start = text.rfind("\n", 0, m.start()) + 1
+    return text[:line_start] + block + text[line_start:]
+
+
 def with_inhess(text: str, hess: str) -> str:
     """`text` with its initial Hessian switched to `inhess Read` of `hess`
     (D17): every `inhess`, `InHessName` and `Calc_Hess` line is removed, and
@@ -137,13 +153,9 @@ def with_inhess(text: str, hess: str) -> str:
         if line_end < 0:
             return f"{text}\n{lines}"
         return text[:line_end + 1] + lines + text[line_end + 1:]
-    m = _COORDS_RE.search(text)
-    if m is None:
-        # Let the caller raise its own `%coords`/no-geometry error on the
-        # final text; this only writes the Hessian lines.
-        return text
-    line_start = text.rfind("\n", 0, m.start()) + 1
-    return text[:line_start] + "%geom\n" + lines + "end\n" + text[line_start:]
+    # Let the caller raise its own `%coords`/no-geometry error on the final
+    # text; this only writes the Hessian lines.
+    return _before_geometry(text, "%geom\n" + lines + "end\n")
 
 
 def _scan_number(value: float) -> str:
@@ -182,11 +194,27 @@ def with_scan(text: str, letter: str, atoms: list[int],
         if line_end < 0:
             return f"{text}\n{block}"
         return text[:line_end + 1] + block + text[line_end + 1:]
-    m = _COORDS_RE.search(text)
-    if m is None:
-        return text
-    line_start = text.rfind("\n", 0, m.start()) + 1
-    return f"{text[:line_start]}%geom\n{block}end\n{text[line_start:]}"
+    return _before_geometry(text, f"%geom\n{block}end\n")
+
+
+def with_irc(text: str, hess: str, steps: int, step_size: float) -> str:
+    """`text` with an `%irc` block (D18): `MaxIter steps`, `Direction Both`,
+    an `InitHess Read` of `hess`, and the initial displacement
+    `DE_Init_Displ step_size`. The optimizer's own `Calc_Hess`/`Recalc_Hess`
+    and `inhess`/`InHessName` lines go -- the IRC reads its Hessian itself --
+    an existing `%irc` block is replaced, and the block is written just before
+    the `*` geometry line."""
+    text = _OPT_HESS_RE.sub("", text)
+    text = _INHESS_LINES_RE.sub("", text)
+    text = _IRC_BLOCK_RE.sub("", text)
+    block = (f"%irc\n"
+             f"  MaxIter {steps}\n"
+             f"  Direction Both\n"
+             f"  InitHess Read\n"
+             f'  Hess_Filename "{hess}"\n'
+             f"  DE_Init_Displ {step_size:g}\n"
+             f"end\n")
+    return _before_geometry(text, block)
 
 
 def with_qm_atoms(text: str, atoms) -> str:
@@ -288,7 +316,7 @@ def write_draft(job: Job, atoms: list, directory, note: str,
                 keywords: str | None = None, inhess: Path | None = None,
                 qm_atoms=None, whole_system: bool = True,
                 charge: int | None = None, keep_header: bool = True,
-                scan=None) -> Draft:
+                scan=None, irc=None) -> Draft:
     """Make the draft job `directory` from `job` with the geometry `atoms`.
 
     Every refusal comes before anything is created; the directory is made
@@ -308,7 +336,9 @@ def write_draft(job: Job, atoms: list, directory, note: str,
     `keep_header=False` (D5) drops the input's leading comments and blank
     lines: they describe the source's job, not the new one. `scan` (D2), a
     `(letter, atoms, start, end, n)` tuple, writes a `%geom` Scan block and
-    removes `Calc_Hess`/`Recalc_Hess`; None leaves `%geom` alone."""
+    removes `Calc_Hess`/`Recalc_Hess`; None leaves `%geom` alone. `irc` (D18),
+    a `(hess_path, steps, step_size)` tuple, writes an `%irc` block that reads
+    `hess_path`'s Hessian; None leaves the input's `%irc` alone."""
     directory = Path(directory)
     if keywords is not None:
         keywords = keywords.strip()
@@ -333,6 +363,10 @@ def write_draft(job: Job, atoms: list, directory, note: str,
         written_text = with_qm_atoms(written_text, qm_atoms)
     if scan is not None:
         written_text = with_scan(written_text, *scan)
+    if irc is not None:
+        hess, steps, step_size = irc
+        written_text = with_irc(written_text, os.path.relpath(hess, directory.resolve()),
+                                steps, step_size)
     m = _COORDS_RE.search(written_text)
     if m is None:
         if job.input is not None and job.input.coords_kind == "%coords":
