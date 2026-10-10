@@ -211,6 +211,12 @@ Before changing anything:
   running job any other way. `orcamon stop JOB` ends the job's whole ORCA
   process tree on this machine — SIGTERM, then SIGKILL after `--grace`
   seconds — and nothing else; a job SLURM runs is stopped with `scancel`.
+- `orcamon run` gives the job the environment in `<root>/.orcamon.env`
+  (`--env-file FILE` for another file): plain `KEY=VALUE` lines, `#` comments,
+  no shell, the process environment winning on a clash, and a missing file is
+  fine. A project whose QM/XTB jobs need ORCA's `XTBEXE` wrapper puts it
+  there, so the job starts with it without the caller exporting anything.
+  `orcamon run JOB --dry-run` names the file and the keys it sets.
 - To free space in a job's directory, run `orcamon clean JOB --scratch
   --dry-run` first, then the same with `--yes`. It removes only the job's own
   displaced-gradient, cosmo, gbw and tmp scratch files and keeps the input,

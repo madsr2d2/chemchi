@@ -22,7 +22,7 @@ from collections import deque
 from pathlib import Path
 
 from .. import __version__  # noqa: F401 -- `orcamon --version` reads it here
-from ..core import bondorders, cache, commandjob, cresttoml, draft, edit, inputcheck, inventory, named, paths, remote, rings, runner, selection, steer
+from ..core import bondorders, cache, commandjob, cresttoml, draft, edit, envfile, inputcheck, inventory, named, paths, remote, rings, runner, selection, steer
 from ..core.discovery import JobRef, discover
 from ..core.geometry import (
     View, _check_in_range, bonds, measure, measurement_text, parse_atom_list, read_molfile, read_xyz,
@@ -104,6 +104,24 @@ def _probe(args) -> LivenessProbe:
 
 def _root(args) -> Path:
     return Path(args.root).expanduser()
+
+
+def _run_environment(args) -> tuple[Path, list[str] | None, dict]:
+    """The environment `run` starts a job with (ADR-0005): the `--env-file`,
+    or `<root>/.orcamon.env`, merged UNDER the process environment, so a
+    one-off `XTBEXE=… orcamon run` wins on a clash. Returns `(the file looked
+    for, its keys in order, the child's environment)`; the keys are None when
+    the file does not exist, so the caller can say none was used. A malformed
+    file is a `UsageError`; a file that does not exist is not an error."""
+    source = (Path(args.env_file).expanduser() if args.env_file
+              else _root(args) / envfile.ENV_FILE_NAME)
+    try:
+        values = envfile.read(source)
+    except envfile.EnvFileError as exc:
+        raise UsageError(str(exc)) from None
+    if values is None:
+        return source, None, dict(os.environ)
+    return source, list(values), {**values, **os.environ}
 
 
 def _first_job(args):
@@ -2197,6 +2215,7 @@ def cmd_run(args, job: Job) -> int:
             raise UsageError(f"{job.label} has no {stem}.xtb job file: orcamon writes "
                              f"no xtb jobs; orcamon derive --crest ancopt writes a "
                              f"CREST optimization")
+    env_source, env_keys, env = _run_environment(args)
     if not args.local:
         login = runner.slurm_login_node()
         if login is not None:
@@ -2256,6 +2275,8 @@ def cmd_run(args, job: Job) -> int:
         "orca": str(binary) if program == "orca" else None,
         "program": program, "binary": str(binary),
         "output": str(out), "previous_output": previous,
+        "env_file": str(env_source) if env_keys is not None else None,
+        "env_keys": env_keys or [],
         "pid": None, "exited": None, "tail": [],
         "warnings": [{"code": f.code, "message": f.message} for f in warnings],
         "focus_queued": False,
@@ -2268,6 +2289,11 @@ def cmd_run(args, job: Job) -> int:
         if args.json:
             _emit_json(doc)
         else:
+            if env_keys is not None:
+                keys = ", ".join(env_keys) if env_keys else "no keys"
+                print(f"env file: {env_source} (keys: {keys})")
+            else:
+                print(f"env file: none (looked for {env_source})")
             if previous is not None:
                 print(f"would move {stem}.out to {stem}.out.{free}")
             if program == "orca":
@@ -2282,10 +2308,10 @@ def cmd_run(args, job: Job) -> int:
 
     if program == "orca":
         pid, code, tail = runner.start_orca(binary, job.state.path, stem,
-                                            args.settle)
+                                            args.settle, env=env)
     else:
         pid, code, tail = runner.start_program(binary, job.state.path, stem,
-                                               tokens, args.settle)
+                                               tokens, args.settle, env=env)
     doc["tail"] = tail
     if code is not None:
         doc["exited"] = code
