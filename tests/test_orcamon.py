@@ -13117,6 +13117,63 @@ def test_the_readme_states_both_schemas():
           "the report's schema is missing or stale")
 
 
+def _pasted_help_blocks(readme):
+    """The README's pasted `--help` blocks: `{"global": text}` for the one
+    under `Pasted from --help.` plus one per `### `orcamon NAME`` command.
+    Each text carries the block's final newline, so it compares to the
+    parser's rendering byte for byte."""
+    import re
+    m = re.search(r"Pasted from `--help`\.\n\n```\n(.*?)\n```", readme, re.S)
+    blocks = {} if m is None else {"global": m.group(1) + "\n"}
+    for m in re.finditer(r"### `orcamon ([^`]+)`\n\n```\n(.*?)\n```", readme, re.S):
+        blocks[m.group(1)] = m.group(2) + "\n"
+    return blocks
+
+
+def _first_help_difference(pasted, rendered):
+    """A message naming the first line where a pasted block and the parser's
+    rendering differ, so a failure can be fixed at once."""
+    mine, theirs = pasted.split("\n"), rendered.split("\n")
+    for number, (readme_line, parser_line) in enumerate(zip(mine, theirs), 1):
+        if readme_line != parser_line:
+            return f"line {number}: README {readme_line!r}, parser {parser_line!r}"
+    return (f"the README's block has {len(mine)} lines, the parser's help "
+            f"{len(theirs)}")
+
+
+def test_the_readme_help_matches_the_parser():
+    print("\nthe README's pasted --help blocks equal the parser's, byte for byte, "
+          "at COLUMNS=90")
+    from pathlib import Path
+
+    from orcamon.cli import build_parser, subcommands
+
+    readme = (Path(__file__).resolve().parents[1] / "README.md").read_text(encoding="utf-8")
+    pasted = _pasted_help_blocks(readme)
+    parser = build_parser()
+    commands = subcommands(parser)
+    saved = os.environ.get("COLUMNS")
+    os.environ["COLUMNS"] = "90"
+    try:
+        rendered = {"global": parser.format_help(),
+                    **{name: sub.format_help() for name, sub in commands.items()}}
+    finally:
+        if saved is None:
+            os.environ.pop("COLUMNS", None)
+        else:
+            os.environ["COLUMNS"] = saved
+
+    missing = [name for name in ("global", *commands) if name not in pasted]
+    check("the README pastes a block for the global help and every registered command",
+          not missing, f"no pasted block for: {', '.join(missing)}")
+    for name in ("global", *commands):
+        if name in pasted:
+            label = "global" if name == "global" else f"orcamon {name}"
+            check(f"the README's {label} block matches the parser",
+                  pasted[name] == rendered[name],
+                  _first_help_difference(pasted[name], rendered[name]))
+
+
 def test_the_docs_name_group_selection():
     print("\nthe README and the shipped skill say how to select groups of atoms")
     from pathlib import Path
@@ -15321,6 +15378,7 @@ TESTS = [
     "test_conv_and_files_speak_for_crest_and_xtb",
     "test_the_docs_name_xtb_and_crest",
     "test_the_readme_states_both_schemas",
+    "test_the_readme_help_matches_the_parser",
     "test_the_docs_name_group_selection",
     "test_the_docs_name_group_moves",
     "test_the_docs_name_the_job_workflow",
