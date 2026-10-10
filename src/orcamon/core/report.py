@@ -25,7 +25,7 @@ from .units import EH_TO_KJ_PER_MOL, format_age, format_wall_time
 
 # The JSON contract's version. `test_report_keys_are_stable` pins the key set;
 # changing it means bumping this and editing that test, deliberately.
-REPORT_SCHEMA = 4
+REPORT_SCHEMA = 5
 
 # Rich markup style per status. Strings, not Rich objects: the core imports
 # nothing outside the standard library, and the TUI hands these to Rich.
@@ -104,6 +104,9 @@ class JobReport:
     qm2_errors: int
     crash_lines: list[str]
     attention: list[dict]
+    # The stage the job is in, from its output; None when it has ended or no
+    # phase banner was read.
+    phase: str | None = None
     # Which program wrote the log, and -- for a CREST run -- the number of
     # unique conformers its ensemble ended with (D9).
     program: str = "orca"
@@ -144,6 +147,10 @@ def build_report(job: Job, now: float | None = None) -> JobReport:
     now = time.time() if now is None else now
     state, inp = job.state, job.input
     liveness = job.liveness
+
+    # A job that has ended has no current stage: the last banner it printed is
+    # not a phase it is still in.
+    ended = job.status in (Status.FINISHED, Status.FAILED, Status.STOPPED, Status.NOT_RUN)
 
     criteria = None
     if state.convergence_history:
@@ -231,6 +238,7 @@ def build_report(job: Job, now: float | None = None) -> JobReport:
         qm2_errors=state.qm2_error_count,
         crash_lines=list(state.crash_lines),
         attention=[f.to_dict() for f in job.flags],
+        phase=None if ended else state.phase,
         conformers=getattr(state, "conformer_count", None),
         _input_read=inp is not None,
         _log=state.log_name,
@@ -338,6 +346,11 @@ def report_lines(report: JobReport) -> list[Line]:
         if report._converged_reason is not None:
             segs.append((f" (on ORCA's relaxed rule: {report._converged_reason})", "dim"))
     lines.append(("status", segs))
+
+    # Where a running job is, from the last banner it printed: a long single
+    # point -- an SCF, a DLPNO triples pass -- writes nothing else for minutes.
+    if report.phase is not None:
+        lines.append(("phase", [(f"phase      {report.phase}", None)]))
 
     if report.hessian_total is not None:
         done = report.hessian_done or 0

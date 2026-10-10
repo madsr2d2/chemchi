@@ -3443,7 +3443,8 @@ def _wait_timeout(args, jobs, reports, use_cache, firsts) -> int:
     out = Out(args.max_lines)
     out(f"timed out after {args.timeout:g} s waiting for --until {args.until}")
     for first, r in zip(firsts, reports):
-        out(f"  {r.status:<9} {_progress(r):<14} {r.label}")
+        out(f"  {r.status:<9} {_progress(r):<14} {r.label}"
+            + (f" · phase {r.phase}" if r.phase else ""))
         out(f"    during the wait: {_wait_moved(first, r)}")
     out.flush()
     return EXIT_TIMEOUT

@@ -198,6 +198,20 @@ _RARE_MARKERS_RE = re.compile(
 )
 _CONV_HINT_RE = re.compile(r"gradient|step|Energy change")
 
+# The stage a running job is in, read from the LAST of these banners it has
+# printed: a long SCF, a DLPNO triples pass or a Hessian writes nothing else
+# for minutes, and a job then looks stalled between its sparse progress lines.
+# Each literal is one ORCA 6.1.1 actually prints (verified against the
+# project's own outputs); the label is what `show`/`wait` report.
+_PHASE_MARKERS = (
+    (re.compile(r"GEOMETRY OPTIMIZATION CYCLE"), "Optimization"),
+    (re.compile(r"\b(?:FORWARD|BACKWARD) IRC\b"), "IRC"),
+    (re.compile(r"ORCA NUMERICAL FREQUENCIES"), "Hessian"),
+    (re.compile(r"Number of Triples that are to be computed"), "DLPNO triples"),
+    (re.compile(r"S-O-S-C-F|D-I-I-S|SCF SETTINGS"), "SCF"),
+)
+_PHASE_HINT_RE = re.compile("|".join(rx.pattern for rx, _ in _PHASE_MARKERS))
+
 _NUM = r"(-?[\d.]+(?:[eE][-+]?\d+)?)"
 
 # Every line that can change parser state OUTSIDE a block, as ONE pattern run
@@ -213,6 +227,7 @@ _NUM = r"(-?[\d.]+(?:[eE][-+]?\d+)?)"
 # drives each marker through `feed_text`, not only `feed_line`.
 _LINE_OF_INTEREST_PARTS = (
     _RARE_MARKERS_RE.pattern,
+    _PHASE_HINT_RE.pattern,
     "QM1 Subsystem",
     "Mayer bond orders larger than",
     "Energy change|RMS gradient|MAX gradient|RMS step|MAX step",
@@ -454,6 +469,10 @@ class JobState:
     # How many link atoms ORCA put on the QM boundary of a multilayer job
     # ("Number of link atoms ... 2"); 0 when it printed no such line.
     link_atoms: int = 0
+    # The stage the job is in, from the last recognized phase banner in its
+    # output ("SCF", "Optimization", "Hessian", "IRC", "DLPNO triples"); None
+    # when none was read.
+    phase: str | None = None
 
     _pending_step: dict = field(default_factory=dict)
     _in_freq_block: bool = False
@@ -597,6 +616,9 @@ class JobState:
         # below decide in one pass each whether the group is worth trying.
         if _RARE_MARKERS_RE.search(line):
             self._feed_marker(line)
+
+        if _PHASE_HINT_RE.search(line):
+            self._feed_phase(line)
 
         # After `_feed_marker`, so the header line opens the block and is then
         # skipped as "no row yet" rather than closing it again.
@@ -761,6 +783,16 @@ class JobState:
         m = _NEB_TRAJECTORY_RE.search(line)
         if m:
             self.neb_file = m.group(1)
+
+    def _feed_phase(self, line: str) -> None:
+        """The stage a running job is in: the label of the banner on `line`,
+        replacing whatever the previous banner set. The LAST banner wins, so a
+        job that has moved from an SCF to its optimization reports the
+        optimization -- and one banner per line, the first that matches."""
+        for rx, label in _PHASE_MARKERS:
+            if rx.search(line):
+                self.phase = label
+                return
 
     def _feed_irc_row(self, line: str) -> None:
         """An open IRC row block: one row per iteration until a line that is
