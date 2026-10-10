@@ -138,8 +138,11 @@ def reaction_path(job) -> PathView | None:
 # live view follows -- the iMTD-GC search, the NCI search and the entropy
 # search (D7). The parser always names Conformers first, so the runtypes must
 # be a SUBSET of these: a screen (`--protonate`), an optimization or a
-# dynamics run adds another label and is not a search.
+# dynamics run adds another label and is not a search. A speed flag
+# (`--quick`, `--squick`, `--mquick`) adds a label too, but it is the same
+# search with cheaper settings, so its labels are allowed beside a search's.
 _SEARCH_RUN_TYPES = frozenset({"Conformers", "NCI", "Entropy"})
+_SEARCH_SPEEDS = frozenset({"Quick", "SQuick", "MQuick"})
 
 # The statuses a provisional view may be shown for: a run that may still be
 # running. A finished, failed or stopped run is not live, and neither is a
@@ -165,7 +168,8 @@ def _crest_search_is_live(job) -> bool:
     if job.input is None:
         return False
     run_types = set(job.input.run_types)
-    return bool(run_types & _SEARCH_RUN_TYPES) and run_types <= _SEARCH_RUN_TYPES
+    return bool(run_types & _SEARCH_RUN_TYPES) \
+        and run_types <= _SEARCH_RUN_TYPES | _SEARCH_SPEEDS
 
 
 def live_path(job) -> PathView | None:

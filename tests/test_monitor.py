@@ -5443,9 +5443,12 @@ def test_only_a_live_crest_search_is_provisional():
 
     with tempfile.TemporaryDirectory() as tmp:
         base = Path(tmp)
-        # The three search runtypes (D7) name themselves on the command line.
+        # The three search runtypes (D7) name themselves on the command line,
+        # and a speed flag is still the same search with cheaper settings.
         for i, command in enumerate(("crest mol.xyz --gfnff", "crest mol.xyz -nci",
-                                     "crest mol.xyz --entropy")):
+                                     "crest mol.xyz --entropy", "crest mol.xyz --quick",
+                                     "crest mol.xyz -nci --squick",
+                                     "crest mol.xyz --mquick")):
             text = CREST_RUNNING_LOG.replace(
                 "crest mol.xyz --gfn2 --alpb water -T 8 --chrg 1 -nci", command)
             view = live_path(job_in(base / f"search{i}", text))
