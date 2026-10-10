@@ -1563,6 +1563,7 @@ usage: orcamon derive [-h] [--root DIR] [--liveness {auto,process,slurm,mtime}]
                       [--keywords LINE] [--like JOB] [--inhess JOB]
                       [--scan-distance I J END N | --scan-angle A B C END N | --scan-dihedral A B C D END N]
                       [--scan-from VALUE] [--irc] [--irc-steps N] [--irc-step-size X]
+                      [--single-point]
                       [--qm-atoms SPEC | --add-qm SPEC | --remove-qm SPEC] [--no-focus]
                       [--cycle C] [--step S] [--point N] [--json]
                       JOB
@@ -1627,6 +1628,8 @@ options:
   --irc-steps N         with --irc: the steps each direction (default: 1)
   --irc-step-size X     with --irc: the initial displacement, ORCA's DE_Init_Displ
                         (default: 0.1)
+  --single-point        write a single point: drop the source's %geom, %irc and %neb
+                        blocks, keeping the multilayer layer and the charge/multiplicity
   --qm-atoms SPEC       set the input's QMAtoms to these atoms
   --add-qm SPEC         add these atoms to QMAtoms
   --remove-qm SPEC      remove these atoms from QMAtoms (in QM/XTB: put them in the xtb

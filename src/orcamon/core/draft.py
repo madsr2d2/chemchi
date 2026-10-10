@@ -58,11 +58,19 @@ _OPT_HESS_RE = re.compile(r"^[ \t]*(?:Calc_Hess|Recalc_Hess)\b[^\n]*\n?",
 # A block a draft can leave behind while its keywords no longer run it (D7).
 _NEB_RE = re.compile(r"^\s*%neb\b", re.IGNORECASE | re.MULTILINE)
 _IRC_RE = re.compile(r"^\s*%irc\b", re.IGNORECASE | re.MULTILINE)
-# A whole `%irc ... end` block, for the draft that writes an IRC to replace:
-# a one-line `%irc ... end`, or a `%irc` opener through the line that is `end`.
-_IRC_BLOCK_RE = re.compile(
-    r"^[ \t]*%irc\b(?:[^\n]*\bend\b[^\n]*\n|.*?^[ \t]*end\b[^\n]*\n)",
-    re.IGNORECASE | re.MULTILINE | re.DOTALL)
+# A whole `%block ... end` block: a one-line `%block ... end`, or the opener
+# through the line that is `end`. Used to replace an `%irc` a draft rewrites,
+# and to drop the `%geom`, `%irc` and `%neb` blocks a single point must not
+# keep.
+def _block_re(name: str):
+    return re.compile(
+        rf"^[ \t]*%{name}\b(?:[^\n]*\bend\b[^\n]*\n|.*?^[ \t]*end\b[^\n]*\n)",
+        re.IGNORECASE | re.MULTILINE | re.DOTALL)
+
+
+_IRC_BLOCK_RE = _block_re("irc")
+_GEOM_BLOCK_RE = _block_re("geom")
+_NEB_BLOCK_RE = _block_re("neb")
 
 
 class DraftError(ValueError):
@@ -198,7 +206,7 @@ def with_scan(text: str, letter: str, atoms: list[int],
 
 
 def with_irc(text: str, hess: str, steps: int, step_size: float) -> str:
-    """`text` with an `%irc` block (D18): `MaxIter steps`, `Direction Both`,
+    """`text` with an `%irc` block: `MaxIter steps`, `Direction Both`,
     an `InitHess Read` of `hess`, and the initial displacement
     `DE_Init_Displ step_size`. The optimizer's own `Calc_Hess`/`Recalc_Hess`
     and `inhess`/`InHessName` lines go -- the IRC reads its Hessian itself --
@@ -215,6 +223,16 @@ def with_irc(text: str, hess: str, steps: int, step_size: float) -> str:
              f"  DE_Init_Displ {step_size:g}\n"
              f"end\n")
     return _before_geometry(text, block)
+
+
+def with_single_point(text: str) -> str:
+    """`text` with the run-type blocks removed: the `%geom`, `%irc` and
+    `%neb` blocks a run type reads, so what is left is a single point on the
+    input's geometry. The multilayer layer (`%qmmm`), the charge and the
+    multiplicity are the input's own and stay."""
+    for rx in (_GEOM_BLOCK_RE, _IRC_BLOCK_RE, _NEB_BLOCK_RE):
+        text = rx.sub("", text)
+    return text
 
 
 def with_qm_atoms(text: str, atoms) -> str:
@@ -316,7 +334,7 @@ def write_draft(job: Job, atoms: list, directory, note: str,
                 keywords: str | None = None, inhess: Path | None = None,
                 qm_atoms=None, whole_system: bool = True,
                 charge: int | None = None, keep_header: bool = True,
-                scan=None, irc=None) -> Draft:
+                scan=None, irc=None, single_point: bool = False) -> Draft:
     """Make the draft job `directory` from `job` with the geometry `atoms`.
 
     Every refusal comes before anything is created; the directory is made
@@ -336,9 +354,11 @@ def write_draft(job: Job, atoms: list, directory, note: str,
     `keep_header=False` (D5) drops the input's leading comments and blank
     lines: they describe the source's job, not the new one. `scan` (D2), a
     `(letter, atoms, start, end, n)` tuple, writes a `%geom` Scan block and
-    removes `Calc_Hess`/`Recalc_Hess`; None leaves `%geom` alone. `irc` (D18),
-    a `(hess_path, steps, step_size)` tuple, writes an `%irc` block that reads
-    `hess_path`'s Hessian; None leaves the input's `%irc` alone."""
+    removes `Calc_Hess`/`Recalc_Hess`; None leaves `%geom` alone. `irc`, a
+    `(hess_path, steps, step_size)` tuple, writes an `%irc` block that reads
+    `hess_path`'s Hessian; None leaves the input's `%irc` alone. `single_point`
+    drops the `%geom`, `%irc` and `%neb` blocks, leaving a single point on the
+    input's geometry; the layer, charge and multiplicity stay."""
     directory = Path(directory)
     if keywords is not None:
         keywords = keywords.strip()
@@ -357,6 +377,8 @@ def write_draft(job: Job, atoms: list, directory, note: str,
         text = _without_header(text)
 
     written_text = text if keywords is None else _with_keywords(text, keywords)
+    if single_point:
+        written_text = with_single_point(written_text)
     if inhess is not None:
         written_text = with_inhess(written_text, os.path.relpath(inhess, directory.resolve()))
     if qm_atoms is not None:
@@ -401,8 +423,10 @@ def write_draft(job: Job, atoms: list, directory, note: str,
                         "and not in the draft")
 
     # D7: a block the written `!` line no longer runs is kept, but said aloud.
+    # Read off the WRITTEN text: a `--single-point` draft has already dropped
+    # the run-type blocks, and warning about one it does not keep would mislead.
     written_keywords = keywords if keywords is not None else keyword_line(text)
-    warnings += _keyword_warnings(text, written_keywords)
+    warnings += _keyword_warnings(written_text, written_keywords)
 
     stem = job.inp_path.stem
     line_charge = m.group(2) if charge is None else charge

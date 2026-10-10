@@ -75,6 +75,11 @@ saddle), reads the source job's own `<stem>.hess`, and starts from
 `!` line must run IRC, or the draft is refused; never write the `%irc` block by
 hand.
 
+To make a single point at another level from a finished job's geometry, add
+`--single-point` with `--keywords` naming only the level: the written input
+drops the source's `%geom`, `%irc` and `%neb` blocks and keeps its multilayer
+layer and its charge and multiplicity.
+
 `--replace` overwrites SRC's own seed in place instead, with `--keywords` and
 the geometry flags working the same; it cannot be combined with `--draft` and
 needs an explicit `--yes`. It refuses a job that may still be running and keeps

@@ -9446,6 +9446,57 @@ def test_derive_irc_refuses_without_irc_keywords_or_hessian():
               code == 2 and "--irc-steps" in err, f"{code} {out} {err}")
 
 
+def test_derive_writes_a_single_point():
+    print("\nderive --single-point: the level only, its run-type blocks dropped")
+    with _Tree() as t:
+        src = t.root / "layer_ts"
+        src.mkdir()
+        (src / "job.xyz").write_text(
+            "3\nseed\nO 0.0 0.0 0.0\nH 0.96 0.0 0.0\nH -0.24 0.93 0.0\n")
+        (src / "job.inp").write_text(
+            "! QM/XTB B97-3c OptTS Freq\n"
+            "%geom\n  MaxIter 50\n  Calc_Hess true\nend\n"
+            "%irc\n  MaxIter 50\n  Direction Both\nend\n"
+            "%neb\n  NImages 8\nend\n"
+            "%qmmm\n  QMAtoms {0:2}\n  Charge_Total 0\n  Mult_Total 1\nend\n"
+            "* xyzfile 0 1 job.xyz\n")
+        (src / "job.out").write_text(_opt(2, [-76.10, -76.12]) + _CONVERGED + "\n" + _DONE + "\n")
+        draft = t.root / "sp"
+        code, doc, err = t.json("derive", "layer_ts", "--single-point",
+                                "--keywords", "! QM/XTB B97-3c", "--no-focus",
+                                "--draft", str(draft))
+        inp = (draft / "job.inp").read_text()
+        check("exit 0 writes the single-point draft",
+              code == 0 and (draft / "job.inp").is_file() and (draft / "job.xyz").is_file(),
+              f"{code} {(doc, err)!r}")
+        check("no run-type block survives",
+              "%geom" not in inp and "%irc" not in inp and "%neb" not in inp, inp)
+        check("the multilayer layer and its charge and multiplicity are kept",
+              "%qmmm" in inp and "QMAtoms {0:2}" in inp and "Charge_Total 0" in inp
+              and "Mult_Total 1" in inp and "* xyzfile 0 1" in inp, inp)
+        check("the level-only ! line is written",
+              any(line.startswith("! QM/XTB B97-3c") for line in inp.splitlines()), inp)
+        check("the JSON marks it a single point",
+              doc is not None and doc["draft"]["single_point"] is True, f"{doc}")
+
+        nodraft = t.root / "no_star"
+        nodraft.mkdir()
+        (nodraft / "job.inp").write_text("! B97-3c Opt\n")
+        (nodraft / "job.out").write_text(_opt(1, [-76.0]) + _CONVERGED + "\n" + _DONE + "\n")
+        code, out, err = t.run("derive", "no_star", "--single-point",
+                               "--keywords", "! B97-3c", "--no-focus",
+                               "--draft", str(t.root / "sp_bad"))
+        check("a source whose geometry cannot be drafted is refused with the reason",
+              code == 2 and not (t.root / "sp_bad").exists() and "geometry" in err,
+              f"{code} {out} {err}")
+
+        code, out, err = t.run("derive", "layer_ts", "--single-point", "--irc",
+                               "--keywords", "! QM/XTB IRC", "--no-focus",
+                               "--draft", str(t.root / "sp_irc"))
+        check("--single-point with --irc is refused",
+              code == 2 and not (t.root / "sp_irc").exists(), f"{code} {out} {err}")
+
+
 def test_derive_writes_a_scan():
     print("\nderive --scan-*: a relaxed scan from the measured value, with refusals")
     import tempfile
@@ -15186,6 +15237,7 @@ TESTS = [
     "test_derive_reads_a_hessian_from_another_job",
     "test_derive_writes_an_irc_job",
     "test_derive_irc_refuses_without_irc_keywords_or_hessian",
+    "test_derive_writes_a_single_point",
     "test_derive_writes_a_scan",
     "test_derive_rewrites_qm_atoms",
     "test_derive_takes_the_input_of_a_like_job",

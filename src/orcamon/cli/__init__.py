@@ -355,6 +355,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--irc-step-size", type=float, metavar="X",
                    help="with --irc: the initial displacement, ORCA's DE_Init_Displ "
                         "(default: 0.1)")
+    p.add_argument("--single-point", action="store_true",
+                   help="write a single point: drop the source's %%geom, %%irc and %%neb "
+                        "blocks, keeping the multilayer layer and the charge/multiplicity")
     qm = p.add_mutually_exclusive_group()
     qm.add_argument("--qm-atoms", metavar="SPEC",
                     help="set the input's QMAtoms to these atoms")
