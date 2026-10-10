@@ -12,6 +12,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from . import jobtree
+from ..core.events import events
 from ..core.job import Job
 from ..core.status import Status
 
@@ -19,13 +20,16 @@ from ..core.status import Status
 @dataclass
 class JobRecord:
     """One Job's place in the list (D8, D9): the identity its rows are drawn
-    from and the short status facts the list shows. One record per Job, so
-    removing a Job is deleting its one record."""
+    from, the short status facts the list shows, and the last JobReport and
+    cache offset the Scans hand over as data. One record per Job, so removing a
+    Job is deleting its one record."""
     label: str
     shown_file: str
     tree_path: str | None = None
     status: str = ""
     flagged: bool = False
+    report: object | None = None
+    offset: int | None = None
 
 
 def job_needs_a_look(job: Job) -> bool:
@@ -75,13 +79,51 @@ class JobsList:
 
     def remove(self, label: str) -> bool:
         """Drop one Job and its one record (ADR-0002). Deleting the record
-        takes its tree path, shown file and status with it, so no parallel
-        per-Job maps are popped in step. Returns whether the Job was there."""
+        takes its tree path, shown file, status, report and offset with it, so
+        no parallel per-Job maps are popped in step. Returns whether the Job
+        was there."""
         self.records.pop(label, None)
         kept = [job for job in self.jobs if job.label != label]
         changed = len(kept) != len(self.jobs)
         self.jobs = kept
         return changed
+
+    def offsets(self) -> dict[str, int | None]:
+        """The cache offset the list last recorded for each Job, keyed by
+        Label. The scan thread takes this snapshot, so it never reads the
+        records the main thread owns."""
+        return {label: record.offset for label, record in self.records.items()}
+
+    def apply_discovery(self, new: list, removed: set) -> None:
+        """Apply a discovery pair on the main thread (ADR-0002): each removed
+        Label loses its one record, and the new Jobs join the list."""
+        for label in removed:
+            self.remove(label)
+        for job in new:
+            self.add(job)
+
+    def apply_scan(self, batch) -> list:
+        """Apply a batch of `(Label, JobReport)` scan results on the main
+        thread, diffing each Job's previous report against the new one to
+        return the events to announce. The cache offset crosses separately in
+        `set_offsets`; the module never writes disk."""
+        raised = []
+        for label, report in batch:
+            record = self.records.get(label)
+            if record is None:
+                continue
+            raised += events(record.report, report)
+            record.report = report
+        return raised
+
+    def set_offsets(self, offsets: dict) -> None:
+        """Record the cache offset each Job was last written at or restored
+        from, keyed by Label. The scan sends this after it saves, so a later
+        scan skips a job whose cache is already current."""
+        for label, offset in offsets.items():
+            record = self.records.get(label)
+            if record is not None:
+                record.offset = offset
 
     def set_query(self, query: str) -> None:
         self.query = query
@@ -168,9 +210,12 @@ class JobsList:
                 tree_path = f"{tree_path} [{job.state.stem}]"
             seen.add(tree_path)
             entries.append((job.label, tree_path))
+            old = self.records.get(job.label)
             records[job.label] = JobRecord(
                 label=job.label, shown_file=job.shown_file, tree_path=tree_path,
-                status=job.status.value, flagged=bool(job.flags))
+                status=job.status.value, flagged=bool(job.flags),
+                report=None if old is None else old.report,
+                offset=None if old is None else old.offset)
         self.records = records
         return entries
 

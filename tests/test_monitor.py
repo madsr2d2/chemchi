@@ -2718,6 +2718,18 @@ def test_the_jobs_list_owns_the_list():
           "z/new" in [label for label, _ in listing.entries()]
           and "z/new" in listing.records, f"{list(listing.records)}")
 
+    listing.set_offsets({"a/ok": 42, "gone": 7})
+    check("set_offsets records the cache offset of a Job it holds, ignoring others",
+          listing.offsets().get("a/ok") == 42 and "gone" not in listing.offsets(),
+          f"{listing.offsets()}")
+    listing.apply_discovery([job("w/extra")], {"a/ok"})
+    check("apply_discovery drops a removed Job's record and takes in a new one",
+          "a/ok" not in listing.records
+          and "w/extra" in [one.label for one in listing.jobs],
+          f"{list(listing.records)} {[one.label for one in listing.jobs]}")
+    check("apply_scan ignores a result for a Label not in the list",
+          listing.apply_scan([("ghost", object())]) == [], "")
+
 
 def test_a_status_reads_in_five_letters():
     print("\nthe job list's status is short enough for its column (D5)")
