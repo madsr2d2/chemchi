@@ -1030,8 +1030,8 @@ positional arguments:
     files               a job directory's files grouped by kind: counts and bytes
     conv                the geometry convergence table, one row per cycle
     energies            the energy of every geometry, or of every scan step
-    barrier             the reaction's electronic barrier between two endpoints and
-                        their transition state
+    barrier             the reaction's barrier between two endpoints and their
+                        transition state
     geom                a geometry as XYZ: the latest, or a given cycle or scan step
     measure             the distance, angle or dihedral between 2 to 4 atoms of a
                         geometry
@@ -1277,10 +1277,11 @@ options:
 
 ```
 usage: orcamon barrier [-h] [--root DIR] [--liveness {auto,process,slurm,mtime}]
-                       [--quiet-after S] [--no-cache] [--json] [--max-lines N]
+                       [--quiet-after S] [--no-cache] [--ts-freq JOB] [--rc-freq JOB]
+                       [--pc-freq JOB] [--temperature K] [--json] [--max-lines N]
                        TS RC PC
 
-the reaction's electronic barrier between two endpoints and their transition state
+the reaction's barrier between two endpoints and their transition state
 
 example: orcamon barrier ts rc pc
 
@@ -1298,6 +1299,12 @@ options:
                         called quiet (default: 1800)
   --no-cache            parse every output from scratch; neither read nor write the
                         state cache
+  --ts-freq JOB         the transition state's geometry-tier Freq job; give all three
+                        --*-freq for the free-energy barrier
+  --rc-freq JOB         the reactant complex's geometry-tier Freq job
+  --pc-freq JOB         the product complex's geometry-tier Freq job
+  --temperature K       the temperature for the free-energy barrier when a frequency job
+                        computed several (default: their one common temperature)
   --json                print one JSON document instead of text
   --max-lines N         cap on text output lines (default: 60)
 ```

@@ -110,6 +110,20 @@ _FINAL_ENERGY_RE = re.compile(
     r"FINAL SINGLE POINT ENERGY(?:\s+\(([^)]*)\))?\s+(-?\d+\.\d+)"
 )
 _SUBSYSTEM_LABEL_RE = re.compile(r"^[A-Z]-")
+# ORCA's thermochemistry, printed once per temperature under a header:
+#      THERMOCHEMISTRY AT 298.15K
+#     Zero point energy                ...      0.02310887 Eh      14.50 kcal/mol
+#     Total Enthalpy                    ...    -75.93457827 Eh
+#     Final entropy term                ...      0.02052854 Eh     12.88 kcal/mol
+#     Final Gibbs free energy         ...    -75.95510681 Eh
+# The header opens an entry (whose temperature it names); the four value lines
+# fill it. `Total [Ee]nthalpy` matches both the ENTHALPY block's capitalised
+# line and the GIBBS block's lower-case repeat.
+_THERMO_HEADER_RE = re.compile(r"^\s*THERMOCHEMISTRY AT\s+(-?[\d.]+)\s*K\s*$")
+_THERMO_ZPE_RE = re.compile(r"^\s*Zero point energy\s+\.\.\.\s+(-?\d+\.\d+)\s+Eh")
+_THERMO_ENTHALPY_RE = re.compile(r"^\s*Total [Ee]nthalpy\s+\.\.\.\s+(-?\d+\.\d+)\s+Eh")
+_THERMO_ENTROPY_RE = re.compile(r"^\s*Final entropy term\s+\.\.\.\s+(-?\d+\.\d+)\s+Eh")
+_THERMO_GIBBS_RE = re.compile(r"^\s*Final Gibbs free energy\s+\.\.\.\s+(-?\d+\.\d+)\s+Eh")
 _SCAN_STEP_RE = re.compile(r"RELAXED SURFACE SCAN STEP\s+(\d+)")
 _SCAN_TOTAL_RE = re.compile(r"There will be\s+(\d+)\s+constrained geometry optimizations")
 _SCAN_PARAMS_RE = re.compile(r"There (?:is|are)\s+(\d+)\s+parameters? to be scanned")
@@ -195,6 +209,8 @@ _RARE_MARKERS_RE = re.compile(
     r"|FORWARD IRC|BACKWARD IRC|STOPPING IRC RUN|trajectory in|dE\(kcal/mol\)"
     r"|E\(0\)|Current trajectory will be written|Numerical calculation"
     r"|Number of link atoms|LOWEST INTERACTION ENERGY"
+    r"|THERMOCHEMISTRY AT|Zero point energy|Total Enthalpy|Total enthalpy"
+    r"|Final entropy term|Final Gibbs free energy"
 )
 _CONV_HINT_RE = re.compile(r"gradient|step|Energy change")
 
@@ -341,6 +357,19 @@ class NebRow:
 
 
 @dataclass
+class Thermochemistry:
+    """One temperature's thermochemistry as ORCA prints it, in Eh: the
+    temperature (K), the zero-point energy, the total enthalpy, the Gibbs free
+    energy, and the entropy term `T*S` -- the PRODUCT ORCA prints (H - G),
+    never the entropy `S`, which would be wrong by a factor of T."""
+    temperature: float | None = None
+    zpe: float | None = None
+    enthalpy: float | None = None
+    entropy_term: float | None = None
+    free_energy: float | None = None
+
+
+@dataclass
 class JobState:
     path: Path
     stem: str = "job"
@@ -407,6 +436,10 @@ class JobState:
     docker_lowest_structure: int | None = None
     final_energy: float | None = None
     final_energy_label: str | None = None
+    # ORCA's thermochemistry, one entry per temperature the job computed, in
+    # printed order: G, H, T*S and ZPE for each. Empty when the job computed
+    # none (no Freq, or a Hessian without a thermochemistry block).
+    thermochemistry: list = field(default_factory=list)
     # Every imaginary frequency (cm**-1, negative) of the LAST frequency block
     # printed, in the order printed; None until a block has been read.
     imaginary_freqs: list | None = None
@@ -723,6 +756,8 @@ class JobState:
                 point = self.current_point()
                 point.energy, point.energy_label = energy, label
 
+        self._feed_thermochemistry(line)
+
         m = _SCAN_STEP_RE.search(line)
         if m:
             self.scan_step = int(m.group(1))
@@ -783,6 +818,24 @@ class JobState:
         m = _NEB_TRAJECTORY_RE.search(line)
         if m:
             self.neb_file = m.group(1)
+
+    def _feed_thermochemistry(self, line: str) -> None:
+        """One thermochemistry line: the `THERMOCHEMISTRY AT <T>K` header opens
+        an entry, and each value line fills the entry it belongs to -- the last
+        one opened. A value line with no header before it (never seen in a real
+        output) opens a temperature-less entry rather than being dropped."""
+        m = _THERMO_HEADER_RE.match(line)
+        if m:
+            self.thermochemistry.append(Thermochemistry(temperature=float(m.group(1))))
+            return
+        for rx, attr in ((_THERMO_ZPE_RE, "zpe"), (_THERMO_ENTHALPY_RE, "enthalpy"),
+                         (_THERMO_ENTROPY_RE, "entropy_term"), (_THERMO_GIBBS_RE, "free_energy")):
+            m = rx.match(line)
+            if m:
+                if not self.thermochemistry:
+                    self.thermochemistry.append(Thermochemistry())
+                setattr(self.thermochemistry[-1], attr, float(m.group(1)))
+                return
 
     def _feed_phase(self, line: str) -> None:
         """The stage a running job is in: the label of the banner on `line`,

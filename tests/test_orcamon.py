@@ -238,6 +238,32 @@ def _barrier_jobs(root, ts=-76.10, rc=-76.12, pc=-76.09):
             f"FINAL SINGLE POINT ENERGY    {energy:.9f}\n" + _DONE + "\n")
 
 
+def _thermo_block(temperature, zpe, enthalpy, entropy_term, free_energy):
+    """One ORCA thermochemistry block, in the format a `Freq` job prints."""
+    return (
+        f" THERMOCHEMISTRY AT {temperature}K\n"
+        " --------------------------\n"
+        f" Temperature         ...   {temperature} K\n"
+        f"Zero point energy                ...      {zpe:.8f} Eh      14.50 kcal/mol\n"
+        f" Total Enthalpy                    ...    {enthalpy:.8f} Eh\n"
+        f" Final entropy term                ...      {entropy_term:.8f} Eh     12.88 kcal/mol\n"
+        f" Final Gibbs free energy         ...    {free_energy:.8f} Eh\n"
+        f" G-E(el)                           ...      0.00000000 Eh\n"
+    )
+
+
+def _freq_job(root, name, energy, thermos):
+    """A finished Freq job whose thermochemistry blocks are `thermos`, a list
+    of `(temperature, zpe, enthalpy, T*S, G)` tuples, one per temperature."""
+    d = root / name
+    d.mkdir()
+    (d / "job.inp").write_text("! B97-3c Opt Freq\n* xyz 0 1\nO 0 0 0\n*\n")
+    (d / "job.out").write_text(
+        f"FINAL SINGLE POINT ENERGY    {energy:.9f}\n"
+        + "".join(_thermo_block(*t) for t in thermos) + _DONE + "\n")
+    return d
+
+
 _OPT_FREQ = "! B97-3c Opt Freq PAL4\n%maxcore 2000\n* xyz 0 1\nO 0 0 0\n*\n"
 _OPTTS_FREQ = "! B97-3c OptTS Freq\n* xyzfile -1 2 start.xyz\n"
 _SCAN_INPUT = "! B97-3c Opt\n%geom\n  Scan\n    B 0 1 = 1.0, 2.0, 3\n  end\nend\n* xyz 0 1\n*\n"
@@ -516,6 +542,95 @@ def test_barrier_reports_the_electronic_barrier():
               and abs(doc["single_points"]["rc"]["energy_eh"] - rc) < 1e-9
               and abs(doc["single_points"]["pc"]["energy_eh"] - pc) < 1e-9,
               f"{doc}")
+
+
+def test_barrier_reports_the_free_energy_barrier():
+    print("\nbarrier reports the free-energy barrier, its dH and T*dS")
+    from orcamon.core.units import EH_TO_KJ_PER_MOL
+
+    with _Tree() as t:
+        _barrier_jobs(t.root, ts=-76.112, rc=-76.126, pc=-76.095)
+        _freq_job(t.root, "f_ts", -76.100, [(298.15, 0.020, -76.080, 0.010, -76.090)])
+        _freq_job(t.root, "f_rc", -76.120, [(298.15, 0.020, -76.101, 0.008, -76.109)])
+        _freq_job(t.root, "f_pc", -76.090, [(298.15, 0.020, -76.070, 0.010, -76.080)])
+        args = ["barrier", "sp_ts", "sp_rc", "sp_pc",
+                "--ts-freq", "f_ts", "--rc-freq", "f_rc", "--pc-freq", "f_pc"]
+        code, out, err = t.run(*args)
+        check("it exits 0", code == 0, out + err)
+        check("the text names the free-energy barrier",
+              "G(TS)-G(RC)" in out and "G(TS)-G(PC)" in out, out)
+        check("the text names dH and T*dS separately",
+              "H(TS)-H(RC)" in out and "T*dS" in out, out)
+        check("the text gives the temperature and the standard state",
+              "298.15" in out and "1 atm" in out, out)
+
+        code, doc, err = t.json(*args)
+        std = 7.93  # RT ln(RT/p) at 298.15 K: the known 1 atm -> 1 M term
+        check("the JSON gives the composite forward and reverse free energy",
+              code == 0 and doc is not None
+              and abs(doc["barrier"]["forward_g_kj_mol"] - (0.013 * EH_TO_KJ_PER_MOL + std)) < 0.1
+              and abs(doc["barrier"]["reverse_g_kj_mol"] - (-0.017 * EH_TO_KJ_PER_MOL + std)) < 0.1,
+              f"{code} {doc} {err}")
+        check("the standard-state term is named",
+              doc is not None and abs(doc["barrier"]["standard_state_kj_mol"] - std) < 0.05,
+              f"{doc}")
+        check("dH and T*dS are the geometry tier's own differences",
+              doc is not None
+              and abs(doc["barrier"]["forward_h_kj_mol"] - 0.021 * EH_TO_KJ_PER_MOL) < 0.05
+              and abs(doc["barrier"]["forward_t_s_kj_mol"] - 0.002 * EH_TO_KJ_PER_MOL) < 0.05
+              and abs(doc["barrier"]["reverse_t_s_kj_mol"]) < 0.05,
+              f"{doc}")
+        check("the temperature is the jobs' own",
+              doc is not None and doc["barrier"]["temperature_k"] == 298.15, f"{doc}")
+        check("the geometry jobs' own thermochemistry is reported",
+              doc is not None
+              and abs(doc["geometry"]["ts"]["free_energy_eh"] - (-76.090)) < 1e-9
+              and abs(doc["geometry"]["ts"]["enthalpy_eh"] - (-76.080)) < 1e-9
+              and abs(doc["geometry"]["ts"]["entropy_term_eh"] - 0.010) < 1e-9
+              and abs(doc["geometry"]["ts"]["zpe_eh"] - 0.020) < 1e-9,
+              f"{doc}")
+
+
+def test_barrier_chooses_or_refuses_the_temperature():
+    print("\nbarrier uses the jobs' one temperature, or asks for --temperature")
+    with _Tree() as t:
+        _barrier_jobs(t.root)
+        _freq_job(t.root, "f_ts", -76.100,
+                  [(288.15, 0.020, -76.081, 0.009, -76.090),
+                   (298.15, 0.020, -76.080, 0.010, -76.090)])
+        _freq_job(t.root, "f_rc", -76.120, [(298.15, 0.020, -76.101, 0.008, -76.109)])
+        _freq_job(t.root, "f_pc", -76.090, [(298.15, 0.020, -76.070, 0.010, -76.080)])
+        args = ["barrier", "sp_ts", "sp_rc", "sp_pc",
+                "--ts-freq", "f_ts", "--rc-freq", "f_rc", "--pc-freq", "f_pc"]
+        code, out, err = t.run(*args)
+        check("a job with several temperatures, no --temperature: refused, naming them",
+              code == 2 and "298.15" in err and "288.15" in err and "temperature" in err,
+              f"{code} {out} {err}")
+        code, doc, err = t.json(*args, "--temperature", "298.15")
+        check("--temperature selects the barrier's temperature",
+              code == 0 and doc is not None and doc["barrier"]["temperature_k"] == 298.15,
+              f"{code} {doc} {err}")
+        code, out, err = t.run(*args, "--temperature", "300")
+        check("a temperature no job computed is refused",
+              code == 2 and "300" in err, f"{code} {out} {err}")
+
+
+def test_barrier_refuses_a_freq_job_without_thermochemistry():
+    print("\nbarrier refuses a frequency job with no thermochemistry block")
+    with _Tree() as t:
+        _barrier_jobs(t.root)
+        plain = t.root / "f_plain"
+        plain.mkdir()
+        (plain / "job.inp").write_text("! B97-3c Freq\n* xyz 0 1\nO 0 0 0\n*\n")
+        (plain / "job.out").write_text(
+            "FINAL SINGLE POINT ENERGY    -76.100000000\n" + _DONE + "\n")
+        _freq_job(t.root, "f_rc", -76.120, [(298.15, 0.020, -76.101, 0.008, -76.109)])
+        _freq_job(t.root, "f_pc", -76.090, [(298.15, 0.020, -76.070, 0.010, -76.080)])
+        code, out, err = t.run("barrier", "sp_ts", "sp_rc", "sp_pc",
+                               "--ts-freq", "f_plain", "--rc-freq", "f_rc", "--pc-freq", "f_pc")
+        check("it is refused, naming the job and why",
+              code == 2 and "f_plain" in err and "thermochemistry" in err,
+              f"{code} {out} {err}")
 
 
 def test_barrier_refuses_a_job_that_did_not_finish():
@@ -14944,6 +15059,9 @@ TESTS = [
     "test_check_reads_the_qm_boundary",
     "test_boundary_hydrogens_are_one_warning",
     "test_barrier_reports_the_electronic_barrier",
+    "test_barrier_reports_the_free_energy_barrier",
+    "test_barrier_chooses_or_refuses_the_temperature",
+    "test_barrier_refuses_a_freq_job_without_thermochemistry",
     "test_barrier_refuses_a_job_that_did_not_finish",
     "test_connectivity_names_bonds_made_and_broken",
     "test_select_builds_a_group_step_by_step",

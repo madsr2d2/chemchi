@@ -19,9 +19,14 @@ orcamon geom JOB > latest.xyz  # the latest geometry as XYZ
 
 `orcamon barrier TS RC PC` reads three finished single-point jobs — the
 transition state and its two endpoint complexes — and gives the forward
-(`E(TS)-E(RC)`) and reverse (`E(TS)-E(PC)`) electronic barriers in kJ/mol. A
-job that did not terminate normally, or has no final energy, is refused with
-the reason rather than quoted.
+(`E(TS)-E(RC)`) and reverse (`E(TS)-E(PC)`) electronic barriers in kJ/mol. Add
+the three geometry-tier frequency jobs (`--ts-freq`, `--rc-freq`, `--pc-freq`)
+and it also gives the free-energy barrier, built as the geometry tier's free
+energy plus the single-point change, with `dH` and `T*dS` shown separately and
+the fixed 1 atm→1 M standard-state term. When a frequency job computed several
+temperatures, `--temperature` chooses. A job that did not terminate normally,
+has no final energy, or — as a frequency job — no thermochemistry is refused
+with the reason rather than quoted.
 
 On a multilayer (QM/MM, QM/XTB, ONIOM) job the energy is the combined total,
 labelled `QM/QM2`, never the high-level region alone.
