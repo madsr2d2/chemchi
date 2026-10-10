@@ -329,6 +329,15 @@ H     0.957000     0.000000     0.200000
 H    -0.240000     0.927000     0.200000
 '''
 
+# The same ensemble after CREST's next checkpoint wrote one more conformer:
+# the live view must grow with it, not be served stale.
+CREST_CONFORMERS_MORE_XYZ = CREST_CONFORMERS_XYZ + '''3
+       -12.50000000
+O     0.000000     0.000000     0.300000
+H     0.957000     0.000000     0.300000
+H    -0.240000     0.927000     0.300000
+'''
+
 WATER_XYZ = '''3
 water
 O     0.000000     0.000000     0.000000
@@ -5444,6 +5453,16 @@ def test_only_a_live_crest_search_is_provisional():
                   view is not None and view.kind == "ensemble" and view.points == [],
                   f"{command!r} {view}")
 
+        # Every command-line run names Conformers first, so a screen must be
+        # told from a search by the OTHER label it carries.
+        screen = job_in(base / "screen", CREST_RUNNING_LOG.replace(
+            "crest mol.xyz --gfn2 --alpb water -T 8 --chrg 1 -nci",
+            "crest mol.xyz --protonate"))
+        check("a running screen is not a search, so not provisional",
+              live_path(screen) is None and screen.input.run_types
+              == ["Conformers", "Protonate"],
+              f"{live_path(screen)} {screen.input}")
+
         finished = job_in(base / "finished", CREST_DONE_LOG)
         (base / "finished" / "crest_conformers.xyz").write_text(CREST_CONFORMERS_XYZ)
         finished.refresh(live)
@@ -5535,11 +5554,7 @@ def test_a_running_crest_search_grows_its_ensemble_so_far():
               restamped is not grown and [p.index for p in restamped.points] == [1, 2, 3],
               f"{restamped is grown} {[p.index for p in restamped.points]}")
 
-        fourth = ("3\n       -12.50000000\n"
-                  "O     0.000000     0.000000     0.300000\n"
-                  "H     0.957000     0.000000     0.300000\n"
-                  "H    -0.240000     0.927000     0.300000\n")
-        file.write_text(CREST_CONFORMERS_XYZ + fourth)
+        file.write_text(CREST_CONFORMERS_MORE_XYZ)
         job.refresh(live)
         more = live_path(job)
         check("a later checkpoint grows the list and follows the newest",

@@ -325,11 +325,9 @@ class ConvergencePlot(PlotextPlot):
                 elif mode == "live":
                     if points:
                         # CREST has written conformers: the chart plots them
-                        # like any finished ensemble, but the title says they
-                        # are only what the running search has found (ADR
-                        # 0008).
-                        word = "conformer" if len(points) == 1 else "conformers"
-                        self.plt.title(f"CREST ensemble so far: {len(points)} {word} "
+                        # like any finished ensemble, but the title is the
+                        # spec's fixed provisional wording (ADR 0008).
+                        self.plt.title(f"CREST ensemble so far: {len(points)} conformers "
                                        "(running — not a result)")
                         self.plt.xlabel("conformer")
                     else:

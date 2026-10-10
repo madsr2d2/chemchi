@@ -13001,13 +13001,9 @@ def test_the_tui_follows_a_running_crest_searchs_conformers():
     from pathlib import Path
 
     from orcamon.tui.app import MonitorApp
-    from test_monitor import CREST_CONFORMERS_XYZ, CREST_RUNNING_LOG, WATER_XYZ
-
-    # One more conformer than the fixture: CREST's next checkpoint.
-    fourth = ("3\n       -12.50000000\n"
-              "O     0.000000     0.000000     0.300000\n"
-              "H     0.957000     0.000000     0.300000\n"
-              "H    -0.240000     0.927000     0.300000\n")
+    from test_monitor import (
+        CREST_CONFORMERS_MORE_XYZ, CREST_CONFORMERS_XYZ, CREST_RUNNING_LOG, WATER_XYZ,
+    )
 
     async def drive(root):
         app = MonitorApp(root, liveness="mtime", graphics="text", notify_mode="off")
@@ -13031,7 +13027,7 @@ def test_the_tui_follows_a_running_crest_searchs_conformers():
             # CREST rewrites the file at its next checkpoint: the list grows,
             # and the pane follows the newest again.
             (root / "crest_running" / "crest_conformers.xyz").write_text(
-                CREST_CONFORMERS_XYZ + fourth)
+                CREST_CONFORMERS_MORE_XYZ)
             deadline = _time.monotonic() + 8
             while len(chart._points) < 4 and _time.monotonic() < deadline:
                 await pilot.pause(0.05)
