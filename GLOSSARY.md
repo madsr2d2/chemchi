@@ -123,6 +123,13 @@ An atom, by ORCA's number, whose per-atom displacement between two geometries
 is among the largest; `orcamon compare` lists the top movers.
 _Avoid_: change, delta
 
+## CREST runs
+
+**Provisional geometry**:
+A geometry of a CREST search that is still running, drawn before the run's normal
+termination; it is never a result.
+_Avoid_: live result, partial ensemble
+
 ## Reactions and barriers
 
 **Reactant complex (RC)**:
