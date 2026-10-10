@@ -6208,6 +6208,9 @@ def test_the_suites_share_only_the_runner_scaffolding():
 
     scripts = ("test_monitor.py", "test_orcamon.py")
     scaffolding = {"check", "FAILURES", "TESTS", "HERE"}
+    # The two suites are separate scripts, never imported into one
+    # interpreter, so a cross-file name clash has no runtime observer: their
+    # sources are the only seam that can see it.
     shared = set.intersection(*(_top_level_names(Path(HERE) / name)
                                 for name in scripts))
     extra = sorted(shared - scaffolding)

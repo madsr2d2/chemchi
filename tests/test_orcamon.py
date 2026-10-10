@@ -13163,10 +13163,11 @@ def test_the_readme_help_matches_the_parser():
         else:
             os.environ["COLUMNS"] = saved
 
-    missing = [name for name in ("global", *commands) if name not in pasted]
+    names = ("global", *commands)
+    missing = [name for name in names if name not in pasted]
     check("the README pastes a block for the global help and every registered command",
           not missing, f"no pasted block for: {', '.join(missing)}")
-    for name in ("global", *commands):
+    for name in names:
         if name in pasted:
             label = "global" if name == "global" else f"orcamon {name}"
             check(f"the README's {label} block matches the parser",
