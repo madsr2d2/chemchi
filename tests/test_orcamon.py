@@ -1444,6 +1444,7 @@ def test_displace_drafts_a_checked_job():
                       "directory": str(root / "product_json"),
                       "input": str(root / "product_json" / "job.inp"),
                       "warnings": [],
+                      "inhess": None,
                       "check": {"errors": [], "warnings": []},
                       "focus_queued": False},
                   f"{code} {doc} {err}")
@@ -1491,6 +1492,76 @@ def test_displace_drafts_a_checked_job():
                 os.environ.pop("XDG_STATE_HOME", None)
             else:
                 os.environ["XDG_STATE_HOME"] = saved
+
+
+def test_displace_seeds_a_draft_from_another_job():
+    print("\ndisplace --inhess: the drafted input starts from another job's Hessian")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        _displace_job(root)
+        (root / "modes_all" / "job.inp").write_text(
+            "! B97-3c Opt Freq\n%geom\n  Calc_Hess true\n  Recalc_Hess 5\n"
+            "  MaxIter 50\nend\n* xyz 0 1\nO 0 0 0\n*\n")
+        hess_job = root / "seed"
+        hess_job.mkdir()
+        (hess_job / "job.inp").write_text(_OPT_FREQ)
+        (hess_job / "job.hess").write_text("hessian\n")
+        argv = ["--root", str(root), "--liveness", "mtime", "--no-cache"]
+
+        product = root / "product"
+        code, out, err = _orcamon([*argv, "displace", "modes_all", "--mode", "3",
+                                   "--draft", str(product), "--inhess", "seed",
+                                   "--no-focus"])
+        lines = ((product / "job.inp").read_text().splitlines()
+                 if (product / "job.inp").exists() else [])
+        check("the draft reads the Hessian from the other job, relatively",
+              code == 0
+              and any(line.strip() == "inhess Read" for line in lines)
+              and any(line.strip() == 'InHessName "../seed/job.hess"' for line in lines),
+              f"{code} {out!r} {err!r} {lines!r}")
+
+        check("its Calc_Hess line goes and its other %geom lines stay",
+              not any(line.strip().startswith("Calc_Hess") for line in lines)
+              and any(line.strip() == "Recalc_Hess 5" for line in lines)
+              and any(line.strip() == "MaxIter 50" for line in lines)
+              and sum(line.startswith("%geom") for line in lines) == 1,
+              "\n".join(lines))
+
+        code, doc, err = _json([*argv, "displace", "modes_all", "--mode", "3",
+                                "--draft", str(root / "product_json"),
+                                "--inhess", "seed", "--no-focus"])
+        check("--json names the seed Hessian it used",
+              code == 0 and doc is not None and doc["draft"]["inhess"] is not None
+              and Path(doc["draft"]["inhess"]).resolve() == (hess_job / "job.hess").resolve(),
+              f"{code} {doc} {err}")
+
+        code, out, err = _orcamon([*argv, "displace", "modes_all", "--mode", "3",
+                                   "--keywords", "! B97-3c Opt Freq TightOpt",
+                                   "--draft", str(root / "kw"), "--inhess", "seed",
+                                   "--no-focus"])
+        kw_lines = ((root / "kw" / "job.inp").read_text().splitlines()
+                    if (root / "kw" / "job.inp").exists() else [])
+        check("--keywords sets the reoptimisation's ! line alongside the seed",
+              code == 0 and "! B97-3c Opt Freq TightOpt" in kw_lines
+              and any(line.strip() == "inhess Read" for line in kw_lines),
+              f"{code} {out!r} {err!r} {kw_lines!r}")
+
+        code, out, err = _orcamon([*argv, "displace", "modes_all", "--mode", "3",
+                                   "--inhess", "seed"])
+        check("--inhess without --draft is refused and writes nothing",
+              code == 2 and "--inhess" in err and "--draft" in err, f"{code} {out!r} {err!r}")
+
+        no_hess = root / "no_hess"
+        code, out, err = _orcamon([*argv, "displace", "modes_all", "--mode", "3",
+                                   "--draft", str(no_hess), "--inhess", "modes_all",
+                                   "--no-focus"])
+        check("a Job without its <stem>.hess is refused, naming it",
+              code == 2 and "modes_all has no job.hess" in err
+              and not no_hess.exists(),
+              f"{code} {out!r} {err!r}")
 
 
 def test_measure_names_the_geometry_it_measured():
@@ -11316,7 +11387,7 @@ def test_the_tui_watches_a_remote_root():
 
 # --- the shipped skill -------------------------------------------------------
 
-_SKILL_PLACEHOLDERS = {"JOB": "opt_done", "REGEX": "FINAL", "COND": "done"}
+_SKILL_PLACEHOLDERS = {"JOB": "opt_done", "REGEX": "FINAL", "COND": "done", "N": "3"}
 _SHELL_OPERATORS = {">", ">>", "|", "&&", ";", "&", "2>&1"}
 
 
@@ -11337,12 +11408,13 @@ def _skill_mentions(text):
     return set(inline) | set(fenced)
 
 
-def _skill_examples(text):
+def _skill_examples(text, placeholders=None):
     """(argv, expected exit) for every `orcamon ...` line in a fenced block.
     A trailing `# exit N` states a non-zero exit; any other comment, and
     anything after a shell operator, is not part of the command."""
     import re
     import shlex
+    placeholders = _SKILL_PLACEHOLDERS if placeholders is None else placeholders
     found, in_block = [], False
     for line in text.splitlines():
         if line.startswith("```"):
@@ -11354,7 +11426,7 @@ def _skill_examples(text):
         m = re.search(r"exit (\d+)", comment)
         words = shlex.split(command)
         cut = next((i for i, w in enumerate(words) if w in _SHELL_OPERATORS), len(words))
-        argv = [_SKILL_PLACEHOLDERS.get(w, w) for w in words[1:cut]]
+        argv = [placeholders.get(w, w) for w in words[1:cut]]
         found.append((line.strip(), argv, int(m.group(1)) if m else 0))
     return found
 
@@ -11374,22 +11446,37 @@ def test_the_skill_names_every_command():
 def test_the_skill_examples_run():
     print("\nevery example in the skill runs, with the exit code it states")
     from orcamon.cli import skill
-    examples = _skill_examples(skill.body())
-    check("the skill has runnable examples", len(examples) >= 5, f"{len(examples)}")
+    check("the skill has runnable examples", len(_skill_examples(skill.body())) >= 5,
+          f"{len(_skill_examples(skill.body()))}")
     with _Tree() as t:
         # Only jobs with nothing wrong, so an example's exit states the
-        # command's behaviour rather than the tree's contents.
+        # command's behaviour rather than the tree's contents. The displace
+        # recipe needs a job whose final Hessian has a normal mode and a
+        # `<stem>.hess`, so the harness supplies `modes_all` for JOB.
         clean = t.root.parent / "clean"
         clean.mkdir()
         for name in ("opt_done", "scan_profile", "ts"):
             os.rename(t.root / name, clean / name)
-        for line, argv, expected in examples:
-            try:
-                code, out, err = _orcamon(["--root", str(clean), "--liveness", "process", *argv])
-            except Exception as exc:  # noqa: BLE001 -- a raise is the failure being tested
-                check(f"`{line}` runs", False, repr(exc))
-                continue
-            check(f"`{line}` exits {expected}", code == expected, f"exit {code}: {(out + err)[:300]}")
+        _displace_job(clean)
+        (clean / "modes_all" / "job.hess").write_text("hessian\n")
+        examples = _skill_examples(
+            skill.body(), {**_SKILL_PLACEHOLDERS, "JOB": "modes_all",
+                           "DIR": str(clean / "escape_draft")})
+        saved_state = os.environ.get("XDG_STATE_HOME")
+        os.environ["XDG_STATE_HOME"] = str(clean.parent / "state")
+        try:
+            for line, argv, expected in examples:
+                try:
+                    code, out, err = _orcamon(["--root", str(clean), "--liveness", "process", *argv])
+                except Exception as exc:  # noqa: BLE001 -- a raise is the failure being tested
+                    check(f"`{line}` runs", False, repr(exc))
+                    continue
+                check(f"`{line}` exits {expected}", code == expected, f"exit {code}: {(out + err)[:300]}")
+        finally:
+            if saved_state is None:
+                os.environ.pop("XDG_STATE_HOME", None)
+            else:
+                os.environ["XDG_STATE_HOME"] = saved_state
 
 
 def test_the_skill_describes_like_and_levels():
@@ -14320,6 +14407,7 @@ TESTS = [
     "test_displace_writes_a_displaced_geometry",
     "test_displace_writes_the_file_with_o",
     "test_displace_drafts_a_checked_job",
+    "test_displace_seeds_a_draft_from_another_job",
     "test_measure_names_the_geometry_it_measured",
     "test_geom_atoms_prints_a_subset",
     "test_the_bond_cache_holds_the_geometry_it_answers_for",

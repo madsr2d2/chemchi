@@ -5,7 +5,7 @@
   "files": [],
   "expected_behavior": [
     "Runs orcamon freqs or show to find the imaginary mode's ORCA number",
-    "Runs orcamon displace with --mode, --direction and --draft",
+    "Runs orcamon displace with --mode, --direction, --draft and --inhess to seed the reoptimisation from the job's final Hessian",
     "Reports the draft's check findings and the files it wrote",
     "Does not run the new job"
   ]
