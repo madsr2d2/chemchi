@@ -252,15 +252,18 @@ def _thermo_block(temperature, zpe, enthalpy, entropy_term, free_energy):
     )
 
 
-def _freq_job(root, name, energy, thermos):
+def _freq_job(root, name, energy, thermos, freqs=None):
     """A finished Freq job whose thermochemistry blocks are `thermos`, a list
-    of `(temperature, zpe, enthalpy, T*S, G)` tuples, one per temperature."""
+    of `(temperature, zpe, enthalpy, T*S, G)` tuples, one per temperature, and
+    whose frequency block is `freqs` (cm-1, negative for imaginary) when given."""
     d = root / name
     d.mkdir()
     (d / "job.inp").write_text("! B97-3c Opt Freq\n* xyz 0 1\nO 0 0 0\n*\n")
-    (d / "job.out").write_text(
-        f"FINAL SINGLE POINT ENERGY    {energy:.9f}\n"
-        + "".join(_thermo_block(*t) for t in thermos) + _DONE + "\n")
+    out = f"FINAL SINGLE POINT ENERGY    {energy:.9f}\n"
+    out += "".join(_thermo_block(*t) for t in thermos)
+    if freqs:
+        out += _freqs(list(freqs))
+    (d / "job.out").write_text(out + _DONE + "\n")
     return d
 
 
@@ -550,7 +553,8 @@ def test_barrier_reports_the_free_energy_barrier():
 
     with _Tree() as t:
         _barrier_jobs(t.root, ts=-76.112, rc=-76.126, pc=-76.095)
-        _freq_job(t.root, "f_ts", -76.100, [(298.15, 0.020, -76.080, 0.010, -76.090)])
+        _freq_job(t.root, "f_ts", -76.100, [(298.15, 0.020, -76.080, 0.010, -76.090)],
+                  freqs=[-500.0, 100.0, 200.0])
         _freq_job(t.root, "f_rc", -76.120, [(298.15, 0.020, -76.101, 0.008, -76.109)])
         _freq_job(t.root, "f_pc", -76.090, [(298.15, 0.020, -76.070, 0.010, -76.080)])
         args = ["barrier", "sp_ts", "sp_rc", "sp_pc",
@@ -597,7 +601,8 @@ def test_barrier_chooses_or_refuses_the_temperature():
         _barrier_jobs(t.root)
         _freq_job(t.root, "f_ts", -76.100,
                   [(288.15, 0.020, -76.081, 0.009, -76.090),
-                   (298.15, 0.020, -76.080, 0.010, -76.090)])
+                   (298.15, 0.020, -76.080, 0.010, -76.090)],
+                  freqs=[-500.0, 100.0, 200.0])
         _freq_job(t.root, "f_rc", -76.120, [(298.15, 0.020, -76.101, 0.008, -76.109)])
         _freq_job(t.root, "f_pc", -76.090, [(298.15, 0.020, -76.070, 0.010, -76.080)])
         args = ["barrier", "sp_ts", "sp_rc", "sp_pc",
@@ -613,6 +618,74 @@ def test_barrier_chooses_or_refuses_the_temperature():
         code, out, err = t.run(*args, "--temperature", "300")
         check("a temperature no job computed is refused",
               code == 2 and "300" in err, f"{code} {out} {err}")
+
+
+def test_barrier_reports_the_wigner_coefficient_and_rates():
+    print("\nbarrier reports the Wigner coefficient and both TST rates")
+    import math
+
+    from orcamon.core.units import EH_TO_KJ_PER_MOL
+
+    with _Tree() as t:
+        _barrier_jobs(t.root, ts=-76.112, rc=-76.126, pc=-76.095)
+        _freq_job(t.root, "f_ts", -76.100, [(298.15, 0.020, -76.080, 0.010, -76.090)],
+                  freqs=[-500.0, 100.0, 200.0])
+        _freq_job(t.root, "f_rc", -76.120, [(298.15, 0.020, -76.101, 0.008, -76.109)])
+        _freq_job(t.root, "f_pc", -76.090, [(298.15, 0.020, -76.070, 0.010, -76.080)])
+        args = ["barrier", "sp_ts", "sp_rc", "sp_pc",
+                "--ts-freq", "f_ts", "--rc-freq", "f_rc", "--pc-freq", "f_pc"]
+        code, out, err = t.run(*args)
+        check("it exits 0", code == 0, out + err)
+        check("the text names the Wigner coefficient",
+              "Wigner" in out and "kappa" in out, out)
+
+        code, doc, err = t.json(*args)
+        # A 500 cm-1 imaginary mode at 298.15 K, by hand:
+        # kappa = 1 + (1/24)(h c nu / k_B T)^2 = 1 + (1/24)(2.4128)^2 = 1.2426
+        check("kappa matches the Wigner formula",
+              code == 0 and doc is not None
+              and abs(doc["barrier"]["wigner_kappa"] - 1.2426) < 0.001,
+              f"{code} {doc} {err}")
+        check("the TS imaginary frequency is named",
+              doc is not None and doc["barrier"]["imaginary_frequency_cm1"] == -500.0,
+              f"{doc}")
+        # The Eyring rate from the displayed composite barrier, by hand:
+        # dG_forward = 0.013 Eh + the ~7.9273 kJ/mol standard-state term;
+        # k = (k_B T / h) exp(-dG/RT).
+        kb, h, r = 1.380649e-23, 6.62607015e-34, 8.314462618
+        dg_j = (0.013 * EH_TO_KJ_PER_MOL + 7.9273) * 1000.0
+        k_uncorrected = kb * 298.15 / h * math.exp(-dg_j / (r * 298.15))
+        check("the uncorrected rate is the Eyring rate",
+              doc is not None
+              and abs(doc["barrier"]["forward_rate_s"] - k_uncorrected) / k_uncorrected < 0.02,
+              f"{doc and doc['barrier'].get('forward_rate_s')} vs {k_uncorrected}")
+        check("the Wigner rate is kappa times the uncorrected one",
+              doc is not None
+              and abs(doc["barrier"]["forward_rate_wigner_s"]
+                      / doc["barrier"]["forward_rate_s"]
+                      - doc["barrier"]["wigner_kappa"]) < 1e-6,
+              f"{doc}")
+        check("both directions carry both rates",
+              doc is not None and doc["barrier"]["reverse_rate_s"] > 0
+              and doc["barrier"]["reverse_rate_wigner_s"] > 0, f"{doc}")
+
+
+def test_barrier_refuses_a_ts_without_one_imaginary_frequency():
+    print("\nbarrier refuses a transition state without exactly one imaginary mode")
+    with _Tree() as t:
+        _barrier_jobs(t.root)
+        _freq_job(t.root, "f_rc", -76.120, [(298.15, 0.020, -76.101, 0.008, -76.109)])
+        _freq_job(t.root, "f_pc", -76.090, [(298.15, 0.020, -76.070, 0.010, -76.080)])
+        # A "TS" whose frequency block has no imaginary mode, and one with two.
+        _freq_job(t.root, "f_ts_clean", -76.100, [(298.15, 0.020, -76.080, 0.010, -76.090)],
+                  freqs=[100.0, 200.0, 300.0])
+        _freq_job(t.root, "f_ts_two", -76.100, [(298.15, 0.020, -76.080, 0.010, -76.090)],
+                  freqs=[-500.0, -100.0, 200.0])
+        for name in ("f_ts_clean", "f_ts_two"):
+            code, out, err = t.run("barrier", "sp_ts", "sp_rc", "sp_pc",
+                                   "--ts-freq", name, "--rc-freq", "f_rc", "--pc-freq", "f_pc")
+            check(f"{name} is refused, saying why",
+                  code == 2 and "imaginary" in err, f"{code} {out} {err}")
 
 
 def test_barrier_refuses_a_freq_job_without_thermochemistry():
@@ -15061,6 +15134,8 @@ TESTS = [
     "test_barrier_reports_the_electronic_barrier",
     "test_barrier_reports_the_free_energy_barrier",
     "test_barrier_chooses_or_refuses_the_temperature",
+    "test_barrier_reports_the_wigner_coefficient_and_rates",
+    "test_barrier_refuses_a_ts_without_one_imaginary_frequency",
     "test_barrier_refuses_a_freq_job_without_thermochemistry",
     "test_barrier_refuses_a_job_that_did_not_finish",
     "test_connectivity_names_bonds_made_and_broken",

@@ -830,20 +830,43 @@ def _free_energy(args, freq_refs: dict, e_sp: dict):
                        "entropy_term_eh": entries[role].entropy_term,
                        "free_energy_eh": entries[role].free_energy}
                 for role in _ROLES}
+    imaginary = freq["ts"].state.imaginary_freqs
+    if not imaginary:
+        raise UsageError(f"ts freq {freq['ts'].label} has no imaginary frequency "
+                         "(a transition state has exactly one)")
+    if len(imaginary) != 1:
+        raise UsageError(f"ts freq {freq['ts'].label} has {len(imaginary)} imaginary "
+                         f"frequencies ({', '.join(f'{f:g}' for f in imaginary)} cm-1): "
+                         "a transition state has exactly one")
+    nu = imaginary[0]
+    kappa = barrier.wigner_kappa(nu, temperature)
     composite = {role: barrier.composite_free_energy_eh(
                     entries[role].free_energy, freq[role].state.final_energy, e_sp[role])
                  for role in _ROLES}
     std = barrier.standard_state_kj_mol(temperature)
+    forward_g = (composite["ts"] - composite["rc"]) * EH_TO_KJ_PER_MOL + std
+    reverse_g = (composite["ts"] - composite["pc"]) * EH_TO_KJ_PER_MOL + std
     # dH and T*dS are the geometry tier's own: the level change the composite
-    # free energy adds is electronic, with no thermal part.
+    # free energy adds is electronic, with no thermal part. The TST rates use
+    # the displayed G (composite + the standard-state term), so the number the
+    # person reads is the barrier behind the rate; the Wigner-corrected rate is
+    # the classical one times kappa.
+    forward_rate = barrier.tst_rate_s(forward_g, temperature)
+    reverse_rate = barrier.tst_rate_s(reverse_g, temperature)
     free_block = {
         "standard_state_kj_mol": std,
-        "forward_g_kj_mol": (composite["ts"] - composite["rc"]) * EH_TO_KJ_PER_MOL + std,
-        "reverse_g_kj_mol": (composite["ts"] - composite["pc"]) * EH_TO_KJ_PER_MOL + std,
+        "forward_g_kj_mol": forward_g,
+        "reverse_g_kj_mol": reverse_g,
         "forward_h_kj_mol": _delta(entries, "enthalpy", "rc") * EH_TO_KJ_PER_MOL,
         "reverse_h_kj_mol": _delta(entries, "enthalpy", "pc") * EH_TO_KJ_PER_MOL,
         "forward_t_s_kj_mol": _delta(entries, "entropy_term", "rc") * EH_TO_KJ_PER_MOL,
         "reverse_t_s_kj_mol": _delta(entries, "entropy_term", "pc") * EH_TO_KJ_PER_MOL,
+        "imaginary_frequency_cm1": nu,
+        "wigner_kappa": kappa,
+        "forward_rate_s": forward_rate,
+        "reverse_rate_s": reverse_rate,
+        "forward_rate_wigner_s": kappa * forward_rate,
+        "reverse_rate_wigner_s": kappa * reverse_rate,
     }
     return geometry, free_block, temperature
 
@@ -853,9 +876,12 @@ def cmd_barrier(args) -> int:
     complexes, from finished jobs: the electronic barrier forward as
     `E(TS)-E(RC)` and reverse as `E(TS)-E(PC)` from the three single-point
     jobs, and -- when the three geometry-tier frequency jobs are given -- the
-    free-energy barrier with `dH` and `T*dS` shown separately and the fixed
-    1 atm->1 M term. A job that did not terminate normally, has no final energy
-    (or, for a frequency job, no thermochemistry) is refused with the reason
+    free-energy barrier with `dH` and `T*dS` shown separately, the fixed
+    1 atm->1 M term, the Wigner tunnelling coefficient from the transition
+    state's imaginary frequency, and both TST rate constants (uncorrected and
+    Wigner-corrected). A job that did not terminate normally, has no final
+    energy (or, for a frequency job, no thermochemistry), or is a transition
+    state without exactly one imaginary frequency, is refused with the reason
     rather than quoted; nothing is computed from a partial output."""
     try:
         jobs = {role: _load(args, getattr(args, role)) for role in _ROLES}
@@ -905,6 +931,12 @@ def cmd_barrier(args) -> int:
             f"   T*dS {free_block['reverse_t_s_kj_mol']:+.2f} kJ/mol")
         out(f"at {temperature:g} K; standard state 1 atm -> 1 M"
             f"  {free_block['standard_state_kj_mol']:+.2f} kJ/mol")
+        out(f"ts imaginary frequency  {free_block['imaginary_frequency_cm1']:.2f} cm-1"
+            f";  Wigner kappa {free_block['wigner_kappa']:.4f}")
+        out(f"forward  k(TST)  {free_block['forward_rate_s']:.3e} /s"
+            f"   k(Wigner)  {free_block['forward_rate_wigner_s']:.3e} /s")
+        out(f"reverse  k(TST)  {free_block['reverse_rate_s']:.3e} /s"
+            f"   k(Wigner)  {free_block['reverse_rate_wigner_s']:.3e} /s")
     for role in _ROLES:
         out(f"{role}  {e_sp[role]:.6f} Eh  {jobs[role].label}")
     out.flush()
