@@ -1,0 +1,10 @@
+# The lint gate is configured in pyproject.toml ([tool.ruff]); CI runs the
+# same `ruff check .` from the repository root, so the two cannot diverge.
+repos:
+  - repo: local
+    hooks:
+      - id: ruff
+        name: ruff check .
+        entry: .venv/bin/ruff check .
+        language: system
+        pass_filenames: false

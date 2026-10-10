@@ -34,7 +34,6 @@ from ..core import edit as geometry_edit
 from ..core.crestlog import crest_progress
 from ..core.discovery import discover
 from ..core.draft import DraftError, check_draft, default_draft_dir, keyword_line, write_draft
-from ..core.events import events
 from ..core.geometry import (
     REPRESENTATIONS, REPRESENTATION_NAMES, TEXT_REPRESENTATIONS, View, bonds, camera_basis,
     describe_measurement, measure, parse_atom_list, pick_atom, principal_axes,

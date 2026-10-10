@@ -2491,7 +2491,6 @@ def test_the_tui_saves_its_cache_early():
     print("\nthe TUI saves the cache after its first full scan, at exit and on SIGHUP (D10)")
     import asyncio
     import pickle
-    import signal
     import time as _time
     from pathlib import Path
 
@@ -2831,7 +2830,6 @@ def test_the_tui_runs_headless():
 
             # `i` cycles the imaginary modes: on with the title naming the
             # mode, off again, and nothing at all on a job with no Hessian.
-            table = app.query_one("#job_table")
             mode_job = next(j for j in app.jobs if j.label == "mode_ts")
             app._select_label(mode_job.label)
             deadline = _time.monotonic() + 2
@@ -8079,7 +8077,7 @@ def test_every_popup_shares_one_frame():
     import time as _time
     from pathlib import Path
 
-    from orcamon.tui import kitty, settings
+    from orcamon.tui import settings
     from orcamon.tui.app import (
         AtomPrompt, KeysPanel, MonitorApp, ThemePicker, ValuePrompt,
     )
@@ -8204,10 +8202,11 @@ def test_every_popup_shares_one_frame():
                 deleted = max((i for i, w in enumerate(added) if "a=d" in w), default=-1)
                 transmitted = max((i for i, w in enumerate(added) if "a=T" in w),
                                   default=-1)
+                markers = [('d' if 'a=d' in w else 'T' if 'a=T' in w else 'p')
+                           for w in added]
                 check("after T, down, enter the pane transmits a frame after the delete (D2)",
                       deleted >= 0 and transmitted > deleted,
-                      f"{[('d' if 'a=d' in w else 'T' if 'a=T' in w else 'p')
-                         for w in added]}")
+                      f"{markers}")
 
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -9698,7 +9697,6 @@ def test_derive_rewrites_qm_atoms():
 
 def test_derive_takes_the_input_of_a_like_job():
     print("\nderive --like takes the input of a job of the same system, or refuses it")
-    import json
     import tempfile
     from pathlib import Path
 
@@ -11719,7 +11717,6 @@ def test_a_remote_root_is_mirrored():
     print("\nthe mirror: specs, the first sync, appends, replacements, removals, budget, errors")
     import hashlib
     import shutil
-    from pathlib import Path
 
     from orcamon.core import remote
     from orcamon.core.cache import cache_dir
