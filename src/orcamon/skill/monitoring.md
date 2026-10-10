@@ -26,6 +26,12 @@ the last stage banner ORCA printed, so a long silent step (a big SCF, a DLPNO
 triples pass) does not look stalled. It is omitted when no banner can be read
 or the job has ended.
 
+For a job that calls an external xtb (`QM/XTB` or `! XTB`), `orcamon show` and
+`orcamon check` print an informational `external xtb  XTBEXE=…` line — or
+`XTBEXE unset` — naming the binary ORCA will call and, when it came from the
+file, its `<root>/.orcamon.env` source. It is information, not an attention
+flag: it never marks the job needs-a-look.
+
 `orcamon snapshot JOB -o view.png` renders the geometry to a PNG for a person
 to look at (needs the `images` extra). It is for showing someone a structure,
 not for answering a question about it.
@@ -43,6 +49,14 @@ or dihedral (4, degrees, IUPAC sign) between atoms by ORCA's 0-based numbers
 output yourself. Measure several at once with `--group 0,1 --group 1,0,2`
 rather than one call per pair: one line each, and a JSON `measurements`
 list.
+
+`orcamon compare A B` gives the RMSD between two geometries (Å, no alignment),
+the largest per-atom displacement and the atoms that moved most (`--top K`,
+default 8), by ORCA's atom numbers. Each side is a job with its own geometry
+selection (`--a-cycle`/`--a-step`/`--a-point` and the `b` equivalents, default
+each side's latest). Use it to see how far a product moved from its reactant,
+or one cycle from another, rather than measuring pairs by hand. It refuses two
+geometries of different atom counts (it does not map atoms).
 
 `orcamon geom` takes a cycle, or a scan step and its cycle. ORCA does not
 print coordinates for every cycle. When the one asked for was not printed,

@@ -112,3 +112,13 @@ _Avoid_: sign, orientation
 A geometry with a mode's displacement applied -- what `orcamon displace` writes
 and a draft optimizes from.
 _Avoid_: distorted geometry
+
+**RMSD**:
+The root-mean-square Cartesian displacement (Å) between two geometries of the
+same atoms, with no alignment -- the one number `orcamon compare` reports.
+_Avoid_: drift, deviation
+
+**Mover**:
+An atom, by ORCA's number, whose per-atom displacement between two geometries
+is among the largest; `orcamon compare` lists the top movers.
+_Avoid_: change, delta

@@ -1,0 +1,12 @@
+{
+  "skills": ["orcamon"],
+  "query": "My QM/XTB job failed with a QM2 error. Is the xtb wrapper set for this root?",
+  "setup": "an orcamon TUI is running on a QM/XTB job whose low level calls an external xtb through XTBEXE, and the root has (or lacks) a .orcamon.env",
+  "files": [],
+  "expected_behavior": [
+    "Runs orcamon check or orcamon show on the job",
+    "Reads the informational external xtb line, naming XTBEXE=… or XTBEXE unset and its .orcamon.env source",
+    "Explains that a per-root <root>/.orcamon.env sets XTBEXE for the jobs orcamon run starts",
+    "Does not treat the external-xtb line as an attention flag or a reason the job needs a look"
+  ]
+}

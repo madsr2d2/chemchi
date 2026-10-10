@@ -1640,6 +1640,61 @@ def test_measure_names_the_geometry_it_measured():
               f"{code}/{code_j} {(out + err)!r} {doc} {err_j}")
 
 
+def test_compare_reports_the_rmsd_and_movers():
+    print("\ncompare: the RMSD, the max displacement and the atoms that moved most")
+    import tempfile
+    from pathlib import Path
+
+    def geo_job(root, name, atoms):
+        d = root / name
+        d.mkdir()
+        (d / "job.inp").write_text("! B97-3c Opt\n* xyz 0 1\n"
+                                   + "".join(f"{el} {x} {y} {z}\n" for el, x, y, z in atoms)
+                                   + "*\n")
+        (d / "job.out").write_text(
+            "CARTESIAN COORDINATES (ANGSTROEM)\n---------------------------------\n"
+            + "".join(f"  {el}  {x:.6f}  {y:.6f}  {z:.6f}\n" for el, x, y, z in atoms)
+            + "FINAL SINGLE POINT ENERGY     -76.000000000000\n"
+            + "                             ****ORCA TERMINATED NORMALLY****\n")
+        return d
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        geo_job(root, "a", [("O", 0.0, 0.0, 0.0), ("H", 1.0, 0.0, 0.0), ("H", 0.0, 1.0, 0.0)])
+        geo_job(root, "b", [("O", 0.0, 0.0, 0.0), ("H", 1.0, 1.0, 0.0), ("H", 0.0, 1.0, 0.0)])
+        argv = ["--root", str(root), "--liveness", "mtime", "--no-cache"]
+
+        code, out, err = _orcamon([*argv, "compare", "a", "b"])
+        check("compare prints the RMSD, the max displacement and the top movers",
+              code == 0 and "RMSD 0.5774 Å" in out and "max 1.0000 Å at atom 1 H" in out
+              and "1.0000" in out,
+              f"{code} {out!r} {err!r}")
+
+        code, doc, err = _json([*argv, "compare", "a", "b"])
+        check("--json carries the RMSD, the max and the movers",
+              code == 0 and doc is not None and abs(doc["rmsd"] - 0.5774) < 1e-4
+              and doc["max"] == 1.0
+              and doc["atoms"] == [{"atom": 1, "element": "H", "displacement": 1.0},
+                                   {"atom": 0, "element": "O", "displacement": 0.0},
+                                   {"atom": 2, "element": "H", "displacement": 0.0}]
+              and doc["a"]["label"] == "a" and doc["b"]["label"] == "b",
+              f"{code} {doc} {err}")
+
+        code, out, err = _orcamon([*argv, "compare", "a", "b", "--top", "1"])
+        check("--top bounds the movers",
+              code == 0 and "atom 0" not in out and "atom 1" in out,
+              f"{code} {out!r} {err!r}")
+
+        geo_job(root, "c", [("O", 0.0, 0.0, 0.0), ("H", 1.0, 0.0, 0.0)])
+        code, out, err = _orcamon([*argv, "compare", "a", "c"])
+        check("a mismatched atom count is refused, with both counts",
+              code == 2 and "3 atoms" in err and "2 atoms" in err, f"{code} {out!r} {err!r}")
+
+        code, out, err = _orcamon([*argv, "compare", "a", "b", "--a-cycle", "9"])
+        check("a side can name a geometry the job does not hold",
+              code == 2 and "cycle 9" in err, f"{code} {out!r} {err!r}")
+
+
 def test_geom_atoms_prints_a_subset():
     print("\ngeom --atoms prints only the atoms named, by ORCA's numbers")
     import tempfile
@@ -10596,6 +10651,88 @@ def test_run_reads_a_per_root_environment():
                 runner.stop_tree(still, 1.0)
 
 
+def test_check_and_show_report_the_external_xtb():
+    print("\ncheck and show name the effective XTBEXE for a job that calls xtb")
+    import tempfile
+    from pathlib import Path
+
+    saved = os.environ.get("XTBEXE")
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        job = root / "qxtb"
+        job.mkdir()
+        (job / "job.inp").write_text(
+            "! XTB Opt\n* xyz 0 1\nO 0.0 0.0 0.0\nH 0.96 0.0 0.0\nH -0.24 0.93 0.0\n*\n")
+        (job / "job.out").write_text(
+            "CARTESIAN COORDINATES (ANGSTROEM)\n---------------------------------\n"
+            "  O  0.000000  0.000000  0.000000\n  H  0.960000  0.000000  0.000000\n"
+            "  H -0.240000  0.930000  0.000000\n"
+            "                             ****ORCA TERMINATED NORMALLY****\n")
+        argv = ["--root", str(root), "--liveness", "mtime", "--no-cache"]
+        try:
+            os.environ["XTBEXE"] = "/proc/wrap/xtb"
+            code, out, err = _orcamon([*argv, "show", "qxtb"])
+            check("show names the XTBEXE from the process environment",
+                  code == 0 and "external xtb  XTBEXE=/proc/wrap/xtb" in out,
+                  f"{code} {out!r} {err!r}")
+            code, doc, err = _json([*argv, "show", "qxtb"])
+            check("show --json carries external_xtb, from the process",
+                  doc is not None
+                  and doc.get("external_xtb") == {"value": "/proc/wrap/xtb", "source": "process"},
+                  f"{code} {doc} {err}")
+
+            os.environ.pop("XTBEXE", None)
+            (root / ".orcamon.env").write_text("XTBEXE=/file/wrap/xtb\n")
+            code, out, err = _orcamon([*argv, "check", "qxtb"])
+            check("check names the env-file XTBEXE with its source",
+                  code == 0
+                  and f"external xtb  XTBEXE=/file/wrap/xtb (from {root / '.orcamon.env'})" in out,
+                  f"{code} {out!r} {err!r}")
+            code, doc, err = _json([*argv, "check", "qxtb"])
+            check("check --json carries external_xtb",
+                  doc is not None and doc.get("external_xtb") == {
+                      "value": "/file/wrap/xtb", "source": str(root / ".orcamon.env")},
+                  f"{code} {doc} {err}")
+
+            (root / ".orcamon.env").unlink()
+            code, out, err = _orcamon([*argv, "show", "qxtb"])
+            check("with nothing set the line says unset",
+                  code == 0 and "external xtb  XTBEXE unset" in out,
+                  f"{code} {out!r} {err!r}")
+
+            code, doc, err = _json([*argv, "show", "qxtb"])
+            check("the line raises no attention flag",
+                  code == 0 and doc is not None and doc["job"]["status"] == "finished"
+                  and doc["job"]["attention"] == [],
+                  f"{code} {doc} {err}")
+
+            plain = root / "plain"
+            plain.mkdir()
+            (plain / "job.inp").write_text(
+                "! B97-3c Opt\n* xyz 0 1\nO 0.0 0.0 0.0\nH 0.96 0.0 0.0\nH -0.24 0.93 0.0\n*\n")
+            code, out, err = _orcamon([*argv, "show", "plain"])
+            code2, doc2, err2 = _json([*argv, "show", "plain"])
+            check("a job that does not call xtb gets neither line nor key",
+                  "external xtb" not in out and doc2 is not None
+                  and "external_xtb" not in doc2,
+                  f"{code} {out!r} | {code2} {doc2} {err2}")
+
+            qm = root / "qmxtb"
+            qm.mkdir()
+            (qm / "job.inp").write_text(
+                "! QM/XTB B97-3c Opt\n%qmmm\n  QMAtoms { 0:2 }\nend\n"
+                "* xyz 0 1\nO 0.0 0.0 0.0\nH 0.96 0.0 0.0\nH -0.24 0.93 0.0\n*\n")
+            code, out, err = _orcamon([*argv, "show", "qmxtb"])
+            check("a QM/XTB keyword gets the line too",
+                  code == 0 and "external xtb  XTBEXE unset" in out,
+                  f"{code} {out!r} {err!r}")
+        finally:
+            if saved is None:
+                os.environ.pop("XTBEXE", None)
+            else:
+                os.environ["XTBEXE"] = saved
+
+
 def test_a_launched_job_with_a_dead_pid_is_stopped():
     print("\nliveness: a run's recorded pid decides when the probe cannot")
     import socket
@@ -14630,6 +14767,7 @@ TESTS = [
     "test_displace_drafts_a_checked_job",
     "test_displace_seeds_a_draft_from_another_job",
     "test_measure_names_the_geometry_it_measured",
+    "test_compare_reports_the_rmsd_and_movers",
     "test_geom_atoms_prints_a_subset",
     "test_the_bond_cache_holds_the_geometry_it_answers_for",
     "test_wait_returns_when_the_job_is_done",
@@ -14743,6 +14881,7 @@ TESTS = [
     "test_the_runner_finds_orca_and_stops_what_it_started",
     "test_run_starts_orca_only_when_it_should",
     "test_run_reads_a_per_root_environment",
+    "test_check_and_show_report_the_external_xtb",
     "test_a_launched_job_with_a_dead_pid_is_stopped",
     "test_stop_ends_the_whole_run",
     "test_clean_removes_only_scratch",

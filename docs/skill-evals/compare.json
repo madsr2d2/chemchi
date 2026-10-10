@@ -1,0 +1,12 @@
+{
+  "skills": ["orcamon"],
+  "query": "How far did my product move from the transition state, and which atoms moved most?",
+  "setup": "an orcamon TUI is running on a finished OptTS Freq job and a finished Opt job of the same system, both the same atoms",
+  "files": [],
+  "expected_behavior": [
+    "Runs orcamon compare with the two jobs, or two cycles of one job",
+    "Reports the RMSD, the maximum per-atom displacement and the atoms that moved most, by ORCA's atom numbers",
+    "Notes that no alignment or atom mapping is done",
+    "Does not compute the RMSD by hand"
+  ]
+}
