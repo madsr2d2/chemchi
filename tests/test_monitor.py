@@ -1448,6 +1448,33 @@ def test_the_sine_phase_displaces_atoms():
           f"{vibrations.displaced(atoms, offs, 1.0)}")
 
 
+def test_two_geometries_compare_by_rmsd_and_movers():
+    print("\ncompare: the RMSD and the atoms that moved most, with no alignment")
+    import math
+
+    from orcamon.core import geometry
+
+    a = [("O", 0.0, 0.0, 0.0), ("H", 1.0, 0.0, 0.0), ("H", 0.0, 1.0, 0.0)]
+    b = [("O", 0.0, 0.0, 0.0), ("H", 1.0, 1.0, 0.0), ("H", 0.0, 1.0, 0.0)]
+    moves = geometry.displacements(a, b)
+    check("per-atom displacement, largest first, ties by atom number",
+          moves == [(1, "H", 1.0), (0, "O", 0.0), (2, "H", 0.0)],
+          f"{moves}")
+    check("the RMSD is the root-mean-square of those displacements",
+          abs(geometry.rmsd(a, b) - math.sqrt(1.0 / 3.0)) < 1e-12,
+          f"{geometry.rmsd(a, b)}")
+    check("a geometry compared with itself is zero",
+          geometry.rmsd(a, a) == 0.0 and geometry.displacements(a, a)[0][2] == 0.0,
+          f"{geometry.rmsd(a, a)}")
+    try:
+        geometry.rmsd(a, b[:2])
+        error = ""
+    except ValueError as exc:
+        error = str(exc)
+    check("a count mismatch is refused, never mapped",
+          "3" in error and "2" in error, f"{error!r}")
+
+
 def test_the_mode_geometry_falls_back_to_an_alternate():
     print("\na mode that misses the pane's geometry is drawn on the alternate")
     from orcamon.core import vibrations
@@ -6173,6 +6200,7 @@ TESTS = [
     "test_mode_offsets_map_onto_the_qm_subset",
     "test_mode_offsets_refuse_a_mismatched_mode",
     "test_the_sine_phase_displaces_atoms",
+    "test_two_geometries_compare_by_rmsd_and_movers",
     "test_the_mode_geometry_falls_back_to_an_alternate",
     "test_the_qm_map_needs_indices_that_fit",
     "test_a_frame_is_a_small_faithful_palette_png",

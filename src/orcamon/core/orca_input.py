@@ -296,6 +296,14 @@ def qm_atoms(text: str) -> set | None:
     return None if atoms is None else set(atoms)
 
 
+def uses_external_xtb(inp: JobInput) -> bool:
+    """Whether an ORCA input runs a low level with an external xtb -- a
+    `QM/XTB` keyword or a bare `! XTB` -- so ORCA's `XTBEXE` names the binary
+    it calls. A job with neither keyword is not one."""
+    return any(k.lower() == "xtb" or k.lower().startswith("qm/xtb")
+               for k in inp.keywords)
+
+
 def solvation(keywords: list[str]) -> dict | None:
     """The implicit-solvation model and solvent on the `!` line, or None.
 

@@ -639,6 +639,14 @@ region, and `--json` adds their `indices`.
 one call: one line each, and a JSON `measurements` list. One measurement keeps
 the usual output.
 
+`orcamon compare A B` gives the RMSD (Å, no alignment) between two geometries,
+the largest per-atom displacement and the atoms that moved most, by ORCA's atom
+numbers. Each side is a job with its own geometry selection (`--a-cycle`,
+`--a-step`, `--a-point` and the `b` equivalents; each defaults to that side's
+latest), so two jobs or two geometries of one job can be compared. It refuses
+two geometries of different atom counts rather than mapping atoms. `--top K`
+bounds the movers (default 8); `--json` gives `{a, b, rmsd, max, atoms}`.
+
 ## Selecting groups of atoms
 
 The geometry pane holds two selections. The **picks** are the 1-4 ordered
@@ -808,6 +816,13 @@ winning on a clash, so a one-off `XTBEXE=… orcamon run` still overrides the
 file, and a missing file is not an error. This is where a project puts ORCA's
 `XTBEXE` wrapper for its QM/XTB jobs. The merge applies to ORCA, xtb and CREST
 alike, and `--dry-run` names the file used (or `none`) and the keys it sets.
+
+`check` and `show` print an informational `external xtb  XTBEXE=…` line for a
+job that calls external xtb (`QM/XTB` or `! XTB`), naming the binary ORCA will
+call — the process environment's `XTBEXE`, or the root's `.orcamon.env` one,
+with that file as its source — or `XTBEXE unset`. It is information, not an
+attention flag, so it never marks a job "needs a look", and `--json` carries it
+as the `external_xtb` key.
 
 `orcamon stop JOB` ends that job's ORCA run on this machine: the `orca` driver
 running that job's input and its whole process tree, and nothing else on the
@@ -1018,6 +1033,7 @@ positional arguments:
     geom                a geometry as XYZ: the latest, or a given cycle or scan step
     measure             the distance, angle or dihedral between 2 to 4 atoms of a
                         geometry
+    compare             compare two geometries: the RMSD and the atoms that moved most
     select              a group of atoms found by walking the bonds: a molecule, one
                         side of a bond, a ring, or everything near
     edit                write a changed copy of a geometry: rotate a bond, set a
@@ -1327,6 +1343,49 @@ options:
                         backward), the NEB image, the conformer (1 is the lowest), or
                         the DOCKER structure number
   --json                print one JSON document instead of text
+```
+
+### `orcamon compare`
+
+```
+usage: orcamon compare [-h] [--root DIR] [--liveness {auto,process,slurm,mtime}]
+                       [--quiet-after S] [--no-cache] [--a-cycle C] [--a-step S]
+                       [--a-point N] [--b-cycle C] [--b-step S] [--b-point N] [--top K]
+                       [--json] [--max-lines N]
+                       A B
+
+compare two geometries: the RMSD and the atoms that moved most
+
+example: orcamon compare opt/ts opt/product
+
+positional arguments:
+  A                     the first job
+  B                     the second job
+
+options:
+  -h, --help            show this help message and exit
+  --root DIR            where jobs are looked for (default: $ORCAMON_ROOT or .)
+  --liveness {auto,process,slurm,mtime}
+                        how a job is known to be running (default: auto)
+  --quiet-after S       seconds without output before a job of unknown liveness is
+                        called quiet (default: 1800)
+  --no-cache            parse every output from scratch; neither read nor write the
+                        state cache
+  --a-cycle C           optimization cycle of A
+  --a-step S            scan step of A (its last cycle unless --a-cycle)
+  --a-point N           a path point of A: a point on an IRC or NEB path, a CREST
+                        ensemble or an ORCA-DOCKER pose set: the signed IRC point (0 is
+                        the TS, negative is backward), the NEB image, the conformer (1
+                        is the lowest), or the DOCKER structure number
+  --b-cycle C           optimization cycle of B
+  --b-step S            scan step of B (its last cycle unless --b-cycle)
+  --b-point N           a path point of B: a point on an IRC or NEB path, a CREST
+                        ensemble or an ORCA-DOCKER pose set: the signed IRC point (0 is
+                        the TS, negative is backward), the NEB image, the conformer (1
+                        is the lowest), or the DOCKER structure number
+  --top K               show at most K moved atoms (default: 8)
+  --json                print one JSON document instead of text
+  --max-lines N         cap on text output lines (default: 60)
 ```
 
 ### `orcamon select`

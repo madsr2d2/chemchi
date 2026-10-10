@@ -370,6 +370,33 @@ def describe_measurement(atoms, indices) -> str:
     return measurement_text(kind, indices, value)
 
 
+def displacements(a_atoms, b_atoms) -> list:
+    """Per-atom Cartesian displacement between two equal-length geometries,
+    largest first and ties by atom number: `(atom, element, angstrom)` for
+    each atom, atom the ORCA 0-based number the panes label.
+
+    No alignment is done: the displacement is the plain distance between the
+    two positions. `ValueError` when the counts differ, never a silent atom
+    mapping."""
+    if len(a_atoms) != len(b_atoms):
+        raise ValueError(f"{len(a_atoms)} atoms and {len(b_atoms)} atoms cannot be compared")
+    rows = [(i, b[0], math.dist(a[1:4], b[1:4]))
+            for i, (a, b) in enumerate(zip(a_atoms, b_atoms))]
+    rows.sort(key=lambda row: (-row[2], row[0]))
+    return rows
+
+
+def rmsd(a_atoms, b_atoms) -> float:
+    """Root-mean-square Cartesian displacement (angstrom) between two
+    equal-length geometries, with no alignment: the root-mean-square of the
+    per-atom displacements `displacements` returns. `ValueError` on a count
+    mismatch; 0.0 for two empty geometries."""
+    per_atom = displacements(a_atoms, b_atoms)
+    if not per_atom:
+        return 0.0
+    return math.sqrt(sum(d * d for _, _, d in per_atom) / len(per_atom))
+
+
 def parse_atom_list(text, n) -> tuple[int, ...]:
     """The atom numbers in `text`, split on spaces and commas; `()` for an
     empty entry, which is how a selection is cleared.

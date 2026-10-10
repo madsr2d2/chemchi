@@ -22,14 +22,14 @@ from collections import deque
 from pathlib import Path
 
 from .. import __version__  # noqa: F401 -- `orcamon --version` reads it here
-from ..core import bondorders, cache, commandjob, cresttoml, draft, edit, envfile, inputcheck, inventory, named, paths, remote, rings, runner, selection, steer
+from ..core import bondorders, cache, commandjob, cresttoml, draft, edit, envfile, geometry, inputcheck, inventory, named, paths, remote, rings, runner, selection, steer
 from ..core.discovery import JobRef, discover
 from ..core.geometry import (
     View, _check_in_range, bonds, measure, measurement_text, parse_atom_list, read_molfile, read_xyz,
 )
 from ..core.job import Job
 from ..core.liveness import LivenessProbe, lookup, make_probe
-from ..core.orca_input import OPTIMIZER_RUN_TYPES, leading_notes, parse_input, qm_atoms
+from ..core.orca_input import OPTIMIZER_RUN_TYPES, leading_notes, parse_input, qm_atoms, uses_external_xtb
 from ..core.parser import _CRASH_RE, _QM2_ERROR_RE, HISTORY_LEN, READ_CHUNK_BYTES
 from ..core.report import (
     JobReport, build_report, describe_point, render_plain, render_steps_plain, scan_profile,
@@ -122,6 +122,41 @@ def _run_environment(args) -> tuple[Path, list[str] | None, dict]:
     if values is None:
         return source, None, dict(os.environ)
     return source, list(values), {**values, **os.environ}
+
+
+def _external_xtb(args, job: Job) -> dict | None:
+    """The environment ORCA would give a job's external xtb (D11): `{"value",
+    "source"}` -- the process environment's `XTBEXE`, or the root's
+    `.orcamon.env` one (`source` its path), or `{"value": None, "source":
+    None}` when neither sets it. None when the job has no ORCA input or does
+    not call xtb, so the line is shown only where it means something."""
+    inp = job.input
+    if job.state.program != "orca" or inp is None or not uses_external_xtb(inp):
+        return None
+    process = os.environ.get("XTBEXE")
+    if process:
+        return {"value": process, "source": "process"}
+    path = _root(args) / envfile.ENV_FILE_NAME
+    try:
+        values = envfile.read(path)
+    except envfile.EnvFileError:
+        # `run` refuses a malformed file; `show`/`check` must still answer,
+        # so the line falls back to naming no file value.
+        values = None
+    if values is not None and "XTBEXE" in values:
+        return {"value": values["XTBEXE"], "source": str(path)}
+    return {"value": None, "source": None}
+
+
+def _external_xtb_text(info: dict) -> str:
+    """The one informational line `check` and `show` print for an external
+    xtb job: the effective `XTBEXE`, its env-file source when it has one, or
+    `unset`. Information, never an attention flag."""
+    if info["value"] is None:
+        return "external xtb  XTBEXE unset"
+    origin = (f" (from {info['source']})"
+              if info["source"] and info["source"] != "process" else "")
+    return f"external xtb  XTBEXE={info['value']}{origin}"
 
 
 def _first_job(args):
@@ -502,11 +537,17 @@ def _ls_levels(args, root: Path, reports, code: int) -> int:
 @_with_job
 def cmd_show(args, job: Job) -> int:
     report = build_report(job)
+    xtb = _external_xtb(args, job)
     if args.json:
-        _emit_json({"job": report.to_dict()})
+        doc = {"job": report.to_dict()}
+        if xtb is not None:
+            doc["external_xtb"] = xtb
+        _emit_json(doc)
     else:
         out = Out(args.max_lines)
         out(render_plain(report))
+        if xtb is not None:
+            out(_external_xtb_text(xtb))
         out.flush()
     return _job_exit(job)
 
@@ -818,6 +859,68 @@ def _point_doc(point) -> dict:
     return {"scan_step": point.scan_step, "cycle": point.cycle,
             "energy_eh": point.energy, "energy_label": point.energy_label,
             "source": getattr(point, "source", "output")}
+
+
+# --- compare ----------------------------------------------------------------
+
+
+def _side_point(args, job: Job, side: str):
+    """One side of `compare`: the geometry its `--SIDE-cycle/-step/-point`
+    names, or the latest printed; the whole system on a partial multilayer job
+    (the same choice `geom` makes)."""
+    flags = argparse.Namespace(point=getattr(args, f"{side}_point"),
+                               step=getattr(args, f"{side}_step"),
+                               cycle=getattr(args, f"{side}_cycle"))
+    try:
+        return _requested_point(flags, job)
+    except UsageError as exc:
+        raise UsageError(f"{side}: {exc}") from None
+
+
+def cmd_compare(args) -> int:
+    """The RMSD and the atoms that moved most between two geometries (D8).
+
+    Each side is a Job, optionally with its own geometry selection; the two
+    must have the same atom count, because no atom mapping is attempted -- a
+    mismatch is refused rather than reported as a meaningless number, and no
+    alignment is done. The magnitudes are angstroms."""
+    try:
+        a, b = _load(args, args.a), _load(args, args.b)
+        a_point, b_point = _side_point(args, a, "a"), _side_point(args, b, "b")
+    except (UsageError, ResolveError) as exc:
+        return _error(str(exc))
+    if len(a_point.atoms) != len(b_point.atoms):
+        return _error(f"{a.label} has {len(a_point.atoms)} atoms and {b.label} has "
+                      f"{len(b_point.atoms)} atoms: compare needs the same atoms "
+                      f"(it does not map them)")
+    moves = geometry.displacements(a_point.atoms, b_point.atoms)
+    total = geometry.rmsd(a_point.atoms, b_point.atoms)
+    top = moves[:max(0, args.top)]
+    # Like `geom` and `measure`: a comparison of a failed or stopped job still
+    # prints, but the exit says that job is not at rest.
+    if args.json:
+        _emit_json({
+            "a": {"label": a.label, "point": _point_doc(a_point)},
+            "b": {"label": b.label, "point": _point_doc(b_point)},
+            "rmsd": round(total, 4),
+            "max": round(moves[0][2], 4) if moves else 0.0,
+            "atoms": [{"atom": i, "element": el, "displacement": round(d, 4)}
+                      for i, el, d in top],
+        })
+        return EXIT_JOB_BAD if a.status.value in BAD or b.status.value in BAD else EXIT_OK
+    out = Out(args.max_lines)
+    out(f"{a.label} ({describe_point(a_point) or 'latest'}) "
+        f"vs {b.label} ({describe_point(b_point) or 'latest'})")
+    if moves:
+        i, el, d = moves[0]
+        out(f"RMSD {total:.4f} Å · max {d:.4f} Å at atom {i} {el}")
+    else:
+        out(f"RMSD {total:.4f} Å")
+    out(f"{'atom':>5}  {'el':<2}  {'Å':>7}")
+    for i, el, d in top:
+        out(f"{i:>5}  {el:<2}  {d:>7.4f}")
+    out.flush()
+    return EXIT_JOB_BAD if a.status.value in BAD or b.status.value in BAD else EXIT_OK
 
 
 # --- measure ----------------------------------------------------------------
@@ -2045,18 +2148,24 @@ def cmd_check(args, job: Job) -> int:
         if job.input is None:
             raise UsageError(f"no readable input: {job.inp_path}")
         result = inputcheck.check_input(job)
+    xtb = _external_xtb(args, job)
     if args.json:
-        _emit_json({
+        doc = {
             "job": job.label, "atoms": result.atoms, "electrons": result.electrons,
             "charge": result.charge, "mult": result.mult,
             "seed_hessian_displacements": result.seed_hessian_displacements,
             "final_hessian_displacements": result.final_hessian_displacements,
             "errors": [{"code": f.code, "message": f.message} for f in result.errors],
             "warnings": [{"code": f.code, "message": f.message} for f in result.warnings],
-        })
+        }
+        if xtb is not None:
+            doc["external_xtb"] = xtb
+        _emit_json(doc)
         return EXIT_JOB_BAD if result.errors else EXIT_OK
     for line in _check_lines(result):
         print(line)
+    if xtb is not None:
+        print(_external_xtb_text(xtb))
     return EXIT_JOB_BAD if result.errors else EXIT_OK
 
 

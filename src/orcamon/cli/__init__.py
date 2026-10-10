@@ -170,6 +170,20 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--point", type=int, metavar="N", help=POINT_HELP)
     _output(p, lines=False)
 
+    p = add("compare", "compare two geometries: the RMSD and the atoms that moved most",
+            "orcamon compare opt/ts opt/product", commands.cmd_compare)
+    p.add_argument("a", metavar="A", help="the first job")
+    p.add_argument("b", metavar="B", help="the second job")
+    p.add_argument("--a-cycle", type=int, metavar="C", help="optimization cycle of A")
+    p.add_argument("--a-step", type=int, metavar="S", help="scan step of A (its last cycle unless --a-cycle)")
+    p.add_argument("--a-point", type=int, metavar="N", help=f"a path point of A: {POINT_HELP}")
+    p.add_argument("--b-cycle", type=int, metavar="C", help="optimization cycle of B")
+    p.add_argument("--b-step", type=int, metavar="S", help="scan step of B (its last cycle unless --b-cycle)")
+    p.add_argument("--b-point", type=int, metavar="N", help=f"a path point of B: {POINT_HELP}")
+    p.add_argument("--top", type=int, default=8, metavar="K",
+                   help="show at most K moved atoms (default: %(default)s)")
+    _output(p)
+
     p = add("select", "a group of atoms found by walking the bonds: a molecule, one side of a bond, a ring, or everything near",
             "orcamon select opt/ts --atoms 42 --molecule", commands.cmd_select)
     _job(p)
