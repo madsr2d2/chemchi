@@ -14,11 +14,13 @@ from pathlib import Path
 from rich.console import Group
 from rich.table import Table
 from rich.text import Text
+from textual import constants as textual_constants
 from textual import work
 from textual.app import App, ComposeResult
 from textual.color import Color
 from textual.containers import Horizontal, ScrollableContainer, Vertical
 from textual.css.query import NoMatches
+from textual.driver import Driver
 from textual.events import Click, Key
 from textual.screen import ModalScreen
 from textual.widget import Widget
@@ -2659,6 +2661,18 @@ class MonitorApp(App):
         ("b", "agent_back", "Back"),
         ("question_mark", "show_keys", "Keys"),
     ]
+
+    def get_driver_class(self) -> type[Driver]:
+        """ADR-0004: where Textual would run on its own POSIX driver, run on
+        the one built on it that reads the mouse in cells. Any other choice
+        of Textual's stands: the driver `TEXTUAL_DRIVER` names, and the one
+        for Windows, where ours cannot even be imported."""
+        chosen = super().get_driver_class()
+        if textual_constants.DRIVER is not None or os.name == "nt":
+            return chosen
+        from .cell_driver import CellMouseDriver
+
+        return CellMouseDriver if chosen is CellMouseDriver.__base__ else chosen
 
     def __init__(
         self, root: Path, liveness: str = "auto", quiet_after: float = QUIET_AFTER_S,

@@ -8067,6 +8067,274 @@ def test_a_pixel_pane_picks_the_front_atom():
         asyncio.run(drive(root))
 
 
+class _StandInTerminal:
+    """A stand-in for the terminal in orcamon's tests: the other end of a
+    pseudo-terminal the real `orcamon tui` runs on.
+
+    The headless TUI tests replace Textual's driver and input parser, so none
+    of them can see how a mouse report is decoded. This one keeps both and
+    plays the terminal instead: it answers what the app asks, sends keys and
+    mouse reports, and reads the Job the TUI publishes as shown.
+
+    `in_band_resize`: answers the mode 2048 query "supported, currently off"
+    and reports its size when the app turns the mode on, and at each resize
+    while it is on. Without it the query is never answered, as on a plain
+    terminal.
+    `reports_unasked`: reports its size when the app starts and at each
+    resize, whatever the app asked for.
+    `pixel_mouse_left_on`: honours pixel mouse (mode 1016), reporting the
+    mouse in pixels while it is on, and starts with it on, as a program that
+    died in the same pane leaves it.
+    """
+
+    CELL = (9, 20)  # pixels per cell
+
+    @staticmethod
+    def available():
+        """Whether this platform hands out pseudo-terminals."""
+        try:
+            import pty
+
+            ends = pty.openpty()
+        except (ImportError, OSError):
+            return False
+        for end in ends:
+            os.close(end)
+        return True
+
+    def __init__(self, root, cols, rows, *, in_band_resize=False, reports_unasked=False,
+                 pixel_mouse_left_on=False):
+        import pty
+
+        self._in_band_resize = in_band_resize
+        self._reports_unasked = reports_unasked
+        self._honours_pixel_mouse = pixel_mouse_left_on
+        self._pixel_mouse = pixel_mouse_left_on  # mode 1016, as the terminal holds it
+        self._size_reports = False               # mode 2048, likewise
+        self._unread = b""
+        self._fd, slave = pty.openpty()
+        try:
+            self._set_size(cols, rows)
+            # The child reads this checkout, its own terminal's size, and no
+            # driver or switch a person's environment happens to set.
+            env = {k: v for k, v in os.environ.items()
+                   if not k.startswith("TEXTUAL_") and k not in ("COLUMNS", "LINES")}
+            env.update(HERDR_ENV="0", TERM="xterm-256color",
+                       PYTHONPATH=os.pathsep.join(
+                           [os.path.join(os.path.dirname(HERE), "src"),
+                            *filter(None, [os.environ.get("PYTHONPATH")])]))
+            self._tui = subprocess.Popen(
+                [sys.executable, "-m", "orcamon", "tui", str(root), "--graphics", "text",
+                 "--notify", "off", "--liveness", "mtime", "--no-cache"],
+                stdin=slave, stdout=slave, stderr=slave, env=env, start_new_session=True)
+        except BaseException:
+            os.close(self._fd)
+            raise
+        finally:
+            os.close(slave)
+
+    def _set_size(self, cols, rows):
+        import fcntl
+        import struct
+        import termios
+
+        self.cols, self.rows = cols, rows
+        fcntl.ioctl(self._fd, termios.TIOCSWINSZ,
+                    struct.pack("HHHH", rows, cols, cols * self.CELL[0], rows * self.CELL[1]))
+
+    def _send(self, data):
+        os.write(self._fd, data.encode())
+
+    def _report_size(self):
+        width, height = self.cols * self.CELL[0], self.rows * self.CELL[1]
+        self._send(f"\x1b[48;{self.rows};{self.cols};{height};{width}t")
+
+    def _private_mode(self, mode, request):
+        """The app set (`h`), reset (`l`) or queried (`$p`) a private mode."""
+        if mode == 1016 and self._honours_pixel_mouse and request != b"$p":
+            self._pixel_mouse = request == b"h"
+        if mode != 2048:
+            return
+        if self._reports_unasked and request == b"$p":
+            # The app asks once as it starts, with its input already read.
+            self._report_size()
+        if not self._in_band_resize:
+            return
+        if request == b"$p":
+            self._send(f"\x1b[?2048;{1 if self._size_reports else 2}$y")
+        else:
+            self._size_reports = request == b"h"
+            if self._size_reports:
+                self._report_size()
+
+    def listen(self):
+        """Read what the app has written, answering as the terminal would,
+        until it has been silent for a moment."""
+        import re
+        import select
+        import time
+
+        deadline = time.monotonic() + 0.2
+        while time.monotonic() < deadline:
+            ready, _, _ = select.select([self._fd], [], [], 0.05)
+            if not ready:
+                return
+            try:
+                self._unread += os.read(self._fd, 65536)
+            except OSError:  # the app is gone
+                return
+            end = 0
+            for found in re.finditer(rb"\x1b\[\?(\d+)(h|l|\$p)", self._unread):
+                self._private_mode(int(found.group(1)), found.group(2))
+                end = found.end()
+            # A sequence cut in two by the read is finished by the next one.
+            self._unread = self._unread[end:][-32:]
+
+    def job(self, other_than=None, timeout=5.0):
+        """The Label of the Job the TUI shows, once it is not `other_than`;
+        None when it still is at the deadline."""
+        import time
+
+        from orcamon.core import steer
+
+        deadline = time.monotonic() + timeout
+        while True:
+            self.listen()
+            shown = (steer.read_json(steer.view_path(self._tui.pid)) or {}).get("job")
+            label = shown.get("label") if isinstance(shown, dict) else None
+            if label is not None and label != other_than:
+                return label
+            if time.monotonic() >= deadline:
+                return None
+            time.sleep(0.05)
+
+    def click(self, col, row):
+        """Press and release the left button on a cell, counted from 1."""
+        self.listen()
+        if self._pixel_mouse:
+            # The middle of the cell, in pixels.
+            col = (col - 1) * self.CELL[0] + self.CELL[0] // 2
+            row = (row - 1) * self.CELL[1] + self.CELL[1] // 2
+        self._send(f"\x1b[<0;{col};{row}M\x1b[<0;{col};{row}m")
+
+    def press_down(self):
+        self.listen()
+        self._send("\x1b[B")
+
+    def resize(self, cols, rows):
+        """Change size as a terminal does: the new size is on the device, the
+        app is signalled, and a terminal with mode 2048 on reports it too."""
+        import signal
+
+        self.listen()
+        self._set_size(cols, rows)
+        if self._size_reports or self._reports_unasked:
+            self._report_size()
+        self._tui.send_signal(signal.SIGWINCH)
+
+    def quit(self):
+        """Press `q`; the TUI's exit status, or None while it still runs."""
+        import time
+
+        self.listen()
+        self._send("q")
+        deadline = time.monotonic() + 5
+        while self._tui.poll() is None and time.monotonic() < deadline:
+            self.listen()
+        return self._tui.poll()
+
+    def close(self):
+        from orcamon.core import steer
+
+        self._tui.terminate()
+        try:
+            self._tui.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            self._tui.kill()
+            self._tui.wait()
+        os.close(self._fd)
+        steer.view_path(self._tui.pid).unlink(missing_ok=True)
+
+
+def test_clicks_land_whatever_the_terminal_reports():
+    print("\na click selects the Job under it, whatever the terminal says about "
+          "in-band resize and pixel mouse")
+    import tempfile
+    from pathlib import Path
+
+    if not _StandInTerminal.available():
+        print("  skip  no pseudo-terminals on this platform")
+        return
+
+    # Tall enough for a few rows of the jobs list, and then for rows of it
+    # below where the terminal used to end.
+    COLS, ROWS, TALLER = 120, 34, 64
+
+    def session(root, cells=(None, None), **terminal):
+        """One TUI on one stand-in terminal. Returns what a person would see
+        -- the Job shown at start, after a click on a row, after the down
+        key, and after a click on a row the terminal only has once it has
+        grown, then the exit status `q` ends the TUI with -- and the two
+        cells clicked. Given `cells`, those are clicked; without them they
+        are found by trying rows, which is how the plain terminal sets them
+        for the others, so no row is assumed to hold any particular Job."""
+        term = _StandInTerminal(root, COLS, ROWS, **terminal)
+        try:
+            seen = [term.job(timeout=20)]
+
+            def click(cell, rows):
+                # A click can reach the app before it has laid out the size
+                # it was just given, so a known cell is tried again.
+                for tried in ([cell] * 3 if cell else [(10, row) for row in rows]):
+                    term.click(*tried)
+                    moved = term.job(other_than=seen[-1], timeout=2)
+                    if moved is not None:
+                        seen.append(moved)
+                        return tried
+                seen.append(None)
+                return None
+
+            first = click(cells[0], (8, 7, 9, 6, 10))
+            term.press_down()
+            seen.append(term.job(other_than=seen[-1]))
+            term.resize(COLS, TALLER)
+            second = click(cells[1], (40, 38, 42, 37, 39))
+            seen.append(term.quit())
+            return seen, (first, second)
+        finally:
+            term.close()
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        # Enough Jobs to fill the jobs list of the taller terminal.
+        for n in range(48):
+            (root / f"job_{n:02d}.inp").write_text("! HF def2-SVP\n* xyz 0 1\nH 0 0 0\nH 0 0 0.74\n*\n")
+
+        plain, cells = session(root)
+        start, clicked, keyed, clicked_taller, status = plain
+        check("on a plain terminal a click selects another Job, the down key moves on, "
+              "a click below the old bottom edge lands once the terminal has grown, "
+              "and q ends the TUI",
+              None not in plain and len({start, clicked, keyed}) == 3
+              and clicked_taller != keyed and status == 0, f"{plain} {cells}")
+        if None in plain:
+            return
+
+        herdr_like, _ = session(root, cells, in_band_resize=True)
+        check("a terminal that offers in-band resize but reports the mouse in cells "
+              "does the same",
+              herdr_like == plain, f"{herdr_like} != {plain}")
+
+        unasked, _ = session(root, cells, reports_unasked=True)
+        check("and so does one that reports its size without being asked",
+              unasked == plain, f"{unasked} != {plain}")
+
+        left_on, _ = session(root, cells, in_band_resize=True, pixel_mouse_left_on=True)
+        check("and one left reporting the mouse in pixels is put back in cells "
+              "at start",
+              left_on == plain, f"{left_on} != {plain}")
+
+
 def test_edit_writes_a_checked_geometry():
     print("\nedit: a checked copy of a geometry, with the refusals that matter")
     import tempfile
@@ -14139,6 +14407,7 @@ TESTS = [
     "test_escape_backs_out_one_step",
     "test_escape_stops_an_animation",
     "test_a_pixel_pane_picks_the_front_atom",
+    "test_clicks_land_whatever_the_terminal_reports",
     "test_edit_writes_a_checked_geometry",
     "test_edit_sets_an_angle",
     "test_edit_moves_a_group",
