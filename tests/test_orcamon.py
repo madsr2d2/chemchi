@@ -13167,6 +13167,9 @@ def test_the_readme_help_matches_the_parser():
     missing = [name for name in names if name not in pasted]
     check("the README pastes a block for the global help and every registered command",
           not missing, f"no pasted block for: {', '.join(missing)}")
+    stray = [name for name in pasted if name not in names]
+    check("the README pastes no block for a command the parser does not register",
+          not stray, f"a pasted block for: {', '.join(stray)}")
     for name in names:
         if name in pasted:
             label = "global" if name == "global" else f"orcamon {name}"

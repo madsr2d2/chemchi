@@ -6215,9 +6215,11 @@ def test_the_suites_share_only_the_runner_scaffolding():
                                 for name in scripts))
     extra = sorted(shared - scaffolding)
     missing = sorted(scaffolding - shared)
-    detail = f"extra shared name(s): {', '.join(extra)}" if extra else ""
-    if missing:
-        detail = f"scaffolding missing from the intersection: {', '.join(missing)}"
+    detail = "; ".join(
+        f"{what}: {', '.join(found)}"
+        for what, found in (("extra shared name(s)", extra),
+                            ("scaffolding missing from the intersection", missing))
+        if found)
     check("the only names defined in both suites are check, FAILURES, TESTS and HERE",
           shared == scaffolding, detail)
 
