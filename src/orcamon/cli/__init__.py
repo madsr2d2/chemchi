@@ -437,6 +437,9 @@ def build_parser() -> argparse.ArgumentParser:
                    help="check everything and say what would run; start nothing")
     p.add_argument("--settle", type=float, default=3.0, metavar="S",
                    help="seconds to watch for ORCA exiting at once (default: %(default)s)")
+    p.add_argument("--env-file", metavar="FILE",
+                   help="a KEY=VALUE environment file the job inherits (default: "
+                        "<root>/.orcamon.env); the process environment wins on a clash")
     p.add_argument("--no-focus", action="store_true",
                    help="do not show the started job in the person's TUI")
     _output(p, lines=False)

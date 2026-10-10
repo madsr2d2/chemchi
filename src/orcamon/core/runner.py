@@ -353,10 +353,11 @@ def descendants(pid: int) -> list[int]:
 
 
 def start_orca(orca: Path, job_dir: Path, stem: str,
-               settle: float) -> tuple[int, int | None, list[str]]:
+               settle: float, env: dict | None = None) -> tuple[int, int | None, list[str]]:
     """D4: start ORCA on `<stem>.inp` in `job_dir`, detached, and watch it for
     `settle` seconds. Returns `(pid, returncode, tail)`: the code is None and
-    the tail empty while it is still running."""
+    the tail empty while it is still running. `env` is the child's environment
+    (the merged `.orcamon.env`, ADR-0005); None inherits this process's."""
     job_dir = Path(job_dir)
     out_path = job_dir / f"{stem}.out"
     # Mode "x": a second run must never overwrite the first one's output.
@@ -369,6 +370,7 @@ def start_orca(orca: Path, job_dir: Path, stem: str,
             stderr=subprocess.STDOUT,
             start_new_session=True,
             close_fds=True,
+            env=env,
         )
     deadline = time.monotonic() + settle
     while proc.poll() is None and time.monotonic() < deadline:
@@ -393,18 +395,21 @@ def _raise_stack_limit() -> None:
 
 
 def start_program(binary: Path, job_dir: Path, stem: str, tokens: list[str],
-                  settle: float) -> tuple[int, int | None, list[str]]:
+                  settle: float,
+                  env: dict | None = None) -> tuple[int, int | None, list[str]]:
     """D4-D5: start an xtb or CREST job, detached, and watch it for `settle`
     seconds; returns `(pid, returncode, tail)` as `start_orca` does.
 
     The command is the job file's tokens with its own first element -- the
     program's name -- replaced by the resolved binary, run without a shell.
-    The environment is the parent's, plus the threads the command names and
-    `OMP_STACKSIZE=4G` when the parent sets none; the child's stack limit is
-    raised in `preexec_fn`. Mode `"x"` output, as for ORCA: never overwrite."""
+    `env` is the child's base environment (the merged `.orcamon.env`,
+    ADR-0005), the parent's when None; on top of it the threads the command
+    names are set and `OMP_STACKSIZE=4G` when neither names one. The child's
+    stack limit is raised in `preexec_fn`. Mode `"x"` output, as for ORCA:
+    never overwrite."""
     job_dir = Path(job_dir)
     out_path = job_dir / f"{stem}.out"
-    env = os.environ.copy()
+    env = os.environ.copy() if env is None else dict(env)
     threads = command_threads(tokens[0], tokens)
     if threads is not None:
         env["OMP_NUM_THREADS"] = str(threads)

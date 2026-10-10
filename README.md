@@ -795,6 +795,17 @@ would run, starting nothing. An ORCA that dies within its first seconds is
 reported at once (exit 1) with the output's last lines. On a cluster's login
 node it refuses: `run` does not submit to a queue.
 
+`run` gives the job the environment in `<root>/.orcamon.env`, or in the file
+`--env-file FILE` names. The file holds plain `KEY=VALUE` lines, with
+whole-line `#` comments and no shell: surrounding space is trimmed and the
+value is otherwise verbatim, with no quoting or `$VAR` expansion; a line that
+is not `KEY=VALUE` is refused with its line number.
+The entries merge into the child's environment with the process environment
+winning on a clash, so a one-off `XTBEXE=… orcamon run` still overrides the
+file, and a missing file is not an error. This is where a project puts ORCA's
+`XTBEXE` wrapper for its QM/XTB jobs. The merge applies to ORCA, xtb and CREST
+alike, and `--dry-run` names the file used (or `none`) and the keys it sets.
+
 `orcamon stop JOB` ends that job's ORCA run on this machine: the `orca` driver
 running that job's input and its whole process tree, and nothing else on the
 machine. It sends SIGTERM, waits `--grace` seconds (default 10), then SIGKILLs
@@ -1720,7 +1731,7 @@ options:
 usage: orcamon run [-h] [--root DIR] [--liveness {auto,process,slurm,mtime}]
                    [--quiet-after S] [--no-cache] [--orca PATH] [--xtb PATH]
                    [--crest PATH] [--rerun] [--local] [--dry-run] [--settle S]
-                   [--no-focus] [--json]
+                   [--env-file FILE] [--no-focus] [--json]
                    JOB
 
 start ORCA on a job on this machine, after checking it
@@ -1747,6 +1758,8 @@ options:
   --local               run here even where SLURM says this is not one of its nodes
   --dry-run             check everything and say what would run; start nothing
   --settle S            seconds to watch for ORCA exiting at once (default: 3.0)
+  --env-file FILE       a KEY=VALUE environment file the job inherits (default:
+                        <root>/.orcamon.env); the process environment wins on a clash
   --no-focus            do not show the started job in the person's TUI
   --json                print one JSON document instead of text
 ```

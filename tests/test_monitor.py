@@ -6068,6 +6068,48 @@ def test_the_run_fails_tests_that_are_not_registered():
           and "no test named test_not_a_function" in text, text)
 
 
+def test_an_environment_file_parses_and_refuses_a_bad_line():
+    print("\n.orcamon.env parses KEY=VALUE lines and refuses a malformed one by line")
+    import tempfile
+    from pathlib import Path
+
+    from orcamon.core import envfile
+
+    values = envfile.parse(
+        "# a comment\n"
+        "\n"
+        "XTBEXE=/opt/xtb/bin/xtb\n"
+        "  OMP_STACKSIZE=8G  \n"
+        "BLANK=\n")
+    check("blank lines and # comments are skipped, surrounding space trimmed, "
+          "and a value may be empty",
+          values == {"XTBEXE": "/opt/xtb/bin/xtb", "OMP_STACKSIZE": "8G", "BLANK": ""},
+          f"{values}")
+
+    try:
+        envfile.parse("GOOD=1\nnot a line\n")
+        error = ""
+    except envfile.EnvFileError as exc:
+        error = str(exc)
+    try:
+        envfile.parse("export X=1\n")
+        key_error = ""
+    except envfile.EnvFileError as exc:
+        key_error = str(exc)
+    check("a line that is not KEY=VALUE is refused with its number, as is a "
+          "key that is no shell name",
+          "line 2" in error and "line 1" in key_error,
+          f"{error!r} {key_error!r}")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        missing = Path(tmp) / "nope.env"
+        empty = Path(tmp) / "empty.env"
+        empty.write_text("# nothing set\n")
+        check("a missing file reads as None, a file with no keys as empty",
+              envfile.read(missing) is None and envfile.read(empty) == {},
+              f"{envfile.read(missing)} {envfile.read(empty)}")
+
+
 # Every test this script runs, in order. The entry point runs only this list,
 # so a test left out of it never runs.
 TESTS = [
@@ -6200,6 +6242,7 @@ TESTS = [
     "test_the_cli_script_selects_by_name_too",
     "test_registration_failures_name_the_unlisted_and_the_undefined",
     "test_the_run_fails_tests_that_are_not_registered",
+    "test_an_environment_file_parses_and_refuses_a_bad_line",
 ]
 
 

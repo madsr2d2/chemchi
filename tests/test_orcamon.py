@@ -252,10 +252,11 @@ _ERROR_OUT = "\n".join([
 _FAKE_ORCA = '''#!/usr/bin/env python3
 """A stand-in for ORCA in orcamon's tests: it calls itself `orca`, starts one
 child, and does what words in its input tell it to."""
-import ctypes, signal, subprocess, sys, time
+import ctypes, os, signal, subprocess, sys, time
 ctypes.CDLL(None).prctl(15, b"orca", 0, 0, 0)
 text = open(sys.argv[1]).read()
 print("fake ORCA running", sys.argv[1], flush=True)
+print(f"ENV XTBEXE={os.environ.get('XTBEXE')}", flush=True)
 if "FAKE_DONE" in text:
     print("                             ****ORCA TERMINATED NORMALLY****", flush=True)
     sys.exit(0)
@@ -301,6 +302,7 @@ print("""@@BANNER@@""", end="", flush=True)
 print(f"          program call               : xtb {' '.join(sys.argv[1:])}", flush=True)
 print(f"ENV OMP_NUM_THREADS={os.environ.get('OMP_NUM_THREADS')}", flush=True)
 print(f"ENV OMP_STACKSIZE={os.environ.get('OMP_STACKSIZE')}", flush=True)
+print(f"ENV XTBEXE={os.environ.get('XTBEXE')}", flush=True)
 if "FAKE_FAIL" in sys.argv[1:]:
     print("abnormal termination of xtb", flush=True)
     sys.exit(1)
@@ -323,6 +325,7 @@ print(" Command line input:", flush=True)
 print(f" $ crest {' '.join(sys.argv[1:])}", flush=True)
 print(f"ENV OMP_NUM_THREADS={os.environ.get('OMP_NUM_THREADS')}", flush=True)
 print(f"ENV OMP_STACKSIZE={os.environ.get('OMP_STACKSIZE')}", flush=True)
+print(f"ENV XTBEXE={os.environ.get('XTBEXE')}", flush=True)
 for arg in sys.argv[1:]:
     if arg.endswith(".toml") and os.path.isfile(arg):
         text = open(arg).read()
@@ -10375,6 +10378,161 @@ def test_run_starts_orca_only_when_it_should():
                 runner.stop_tree(still, 1.0)
 
 
+def test_run_reads_a_per_root_environment():
+    print("\nrun: a per-root .orcamon.env reaches the started job, process env wins")
+    import tempfile
+    from pathlib import Path
+
+    from orcamon.core import runner
+    from test_monitor import WATER_XYZ
+
+    started = []
+    saved = {k: os.environ.get(k)
+             for k in ("XTBEXE", "OMP_STACKSIZE", "XDG_STATE_HOME")}
+    with tempfile.TemporaryDirectory(prefix="orcamon_cli_env_") as tmp:
+        root = Path(tmp)
+        try:
+            # A state home of its own: `run` must not queue a focus into any
+            # TUI that happens to be live on this machine.
+            os.environ["XDG_STATE_HOME"] = str(root / "state")
+            os.environ.pop("XTBEXE", None)
+            os.environ.pop("OMP_STACKSIZE", None)
+            fake_orca = _fake_orca(root / "orca_bin")
+            fake_xtb = _fake_program(root / "xtb_bin", "xtb")
+            fake_crest = _fake_program(root / "crest_bin", "crest")
+            (root / "in.xyz").write_text(WATER_XYZ)
+            water = "O 0.0 0.0 0.0\nH 0.96 0.0 0.0\nH -0.24 0.93 0.0\n"
+            base = ["--root", str(root), "--liveness", "process", "--no-cache"]
+
+            def run(name, *extra):
+                return _orcamon([*base, "run", name, "--local", "--settle", "0.5",
+                                 "--no-focus", *extra])
+
+            def pid_of(text):
+                first = text.splitlines()[0] if text else ""
+                return (int(first.split("pid ", 1)[1].split(",", 1)[0])
+                        if "pid " in first else 0)
+
+            def orca_job(name):
+                d = root / name
+                d.mkdir()
+                (d / "job.inp").write_text("# FAKE_DONE\n! B97-3c Opt\n* xyz 0 1\n"
+                                           + water + "*\n")
+
+            env_path = root / ".orcamon.env"
+            env_path.write_text("# the project's xtb wrapper\n"
+                                "XTBEXE=/opt/wrap/xtb\nOMP_STACKSIZE=9G\n")
+
+            orca_job("a")
+            code, out, err = run("a", "--orca", str(fake_orca))
+            a_out = (root / "a" / "job.out").read_text()
+            check("a variable set only in <root>/.orcamon.env reaches the ORCA job",
+                  code == 0 and "ENV XTBEXE=/opt/wrap/xtb" in a_out,
+                  f"{code} {out!r} {err!r} {a_out!r}")
+
+            orca_job("b")
+            os.environ["XTBEXE"] = "/proc/xtb"
+            try:
+                code, out, err = run("b", "--orca", str(fake_orca))
+            finally:
+                os.environ.pop("XTBEXE", None)
+            b_out = (root / "b" / "job.out").read_text()
+            check("the process environment wins over the file on a clash",
+                  code == 0 and "ENV XTBEXE=/proc/xtb" in b_out
+                  and "ENV XTBEXE=/opt/wrap/xtb" not in b_out,
+                  f"{code} {out!r} {err!r} {b_out!r}")
+
+            other = root / "other.env"
+            other.write_text("XTBEXE=/other/xtb\n")
+            orca_job("c")
+            code, out, err = run("c", "--orca", str(fake_orca), "--env-file", str(other))
+            c_out = (root / "c" / "job.out").read_text()
+            check("--env-file selects another file, and the root's is not read",
+                  code == 0 and "ENV XTBEXE=/other/xtb" in c_out
+                  and "/opt/wrap/xtb" not in c_out,
+                  f"{code} {out!r} {err!r} {c_out!r}")
+
+            xd = root / "xjob"
+            xd.mkdir()
+            (xd / "job.xyz").write_text(WATER_XYZ)
+            (xd / "job.xtb").write_text("# test\nxtb job.xyz --opt\n")
+            code, out, err = run("xjob", "--xtb", str(fake_xtb))
+            started.append(pid_of(out))
+            x_out = (xd / "job.out").read_text()
+            check("the same file reaches an xtb job, and OMP_STACKSIZE from it is "
+                  "not overwritten by the 4G default",
+                  code == 0 and "ENV XTBEXE=/opt/wrap/xtb" in x_out
+                  and "ENV OMP_STACKSIZE=9G" in x_out,
+                  f"{code} {out!r} {err!r} {x_out!r}")
+
+            _orcamon([*base, "new", str(root / "in.xyz"), "--charge", "0", "--mult", "1",
+                      "--draft", str(root / "src"), "--no-focus"])
+            _orcamon([*base, "derive", "src", "--crest", "ancopt", "--method", "gfnff",
+                      "--threads", "2", "--draft", str(root / "cjob"), "--no-focus"])
+            code, out, err = run("cjob", "--crest", str(fake_crest))
+            started.append(pid_of(out))
+            cj_out = (root / "cjob" / "job.out").read_text()
+            check("and a CREST job",
+                  code == 0 and "ENV XTBEXE=/opt/wrap/xtb" in cj_out,
+                  f"{code} {out!r} {err!r} {cj_out!r}")
+
+            env_path.unlink()
+            orca_job("d")
+            code, out, err = run("d", "--orca", str(fake_orca))
+            d_out = (root / "d" / "job.out").read_text()
+            check("a missing file is not an error and sets nothing",
+                  code == 0 and "ENV XTBEXE=None" in d_out,
+                  f"{code} {out!r} {err!r} {d_out!r}")
+
+            env_path.write_text("GOOD=1\nthis is not KEY=VALUE\n")
+            orca_job("f")
+            code, out, err = run("f", "--orca", str(fake_orca))
+            check("a malformed line is refused with its number, and nothing runs",
+                  code == 2 and "line 2" in err
+                  and not (root / "f" / "job.out").exists(),
+                  f"{code} {out!r} {err!r}")
+
+            env_path.write_text("# comment\nXTBEXE=/opt/wrap/xtb\nOMP_STACKSIZE=9G\n")
+            orca_job("g")
+            code, out, err = run("g", "--orca", str(fake_orca), "--dry-run")
+            check("--dry-run names the file used and the keys it sets, and starts nothing",
+                  code == 0
+                  and f"env file: {env_path} (keys: XTBEXE, OMP_STACKSIZE)" in out
+                  and "would start: " in out
+                  and not (root / "g" / "job.out").exists(),
+                  f"{code} {out!r} {err!r}")
+
+            code, doc, err = _json([*base, "run", "g", "--local", "--settle", "0.5",
+                                    "--no-focus", "--orca", str(fake_orca), "--dry-run"])
+            check("--json --dry-run carries the file and its keys",
+                  code == 0 and doc is not None
+                  and doc.get("env_file") == str(env_path)
+                  and doc.get("env_keys") == ["XTBEXE", "OMP_STACKSIZE"],
+                  f"{code} {doc} {err}")
+
+            env_path.unlink()
+            orca_job("h")
+            code, out, err = run("h", "--orca", str(fake_orca), "--dry-run")
+            check("with no file, --dry-run names none",
+                  code == 0 and "env file: none" in out,
+                  f"{code} {out!r} {err!r}")
+
+            code, out, err = run("h", "--orca", str(fake_orca), "--dry-run",
+                                 "--env-file", str(root / "nope.env"))
+            check("a missing --env-file is silent, and --dry-run names the file looked for",
+                  code == 0 and f"env file: none (looked for {root / 'nope.env'})" in out,
+                  f"{code} {out!r} {err!r}")
+        finally:
+            for key, value in saved.items():
+                if value is None:
+                    os.environ.pop(key, None)
+                else:
+                    os.environ[key] = value
+            still = [p for p in started if p and runner.alive(p)]
+            if still:
+                runner.stop_tree(still, 1.0)
+
+
 def test_a_launched_job_with_a_dead_pid_is_stopped():
     print("\nliveness: a run's recorded pid decides when the probe cannot")
     import socket
@@ -14520,6 +14678,7 @@ TESTS = [
     "test_focus_and_view_carry_a_group",
     "test_the_runner_finds_orca_and_stops_what_it_started",
     "test_run_starts_orca_only_when_it_should",
+    "test_run_reads_a_per_root_environment",
     "test_a_launched_job_with_a_dead_pid_is_stopped",
     "test_stop_ends_the_whole_run",
     "test_clean_removes_only_scratch",
