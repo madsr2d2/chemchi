@@ -17,6 +17,12 @@ orcamon errors JOB             # error lines with context (--context N widens it
 orcamon geom JOB > latest.xyz  # the latest geometry as XYZ
 ```
 
+`orcamon barrier TS RC PC` reads three finished single-point jobs — the
+transition state and its two endpoint complexes — and gives the forward
+(`E(TS)-E(RC)`) and reverse (`E(TS)-E(PC)`) electronic barriers in kJ/mol. A
+job that did not terminate normally, or has no final energy, is refused with
+the reason rather than quoted.
+
 On a multilayer (QM/MM, QM/XTB, ONIOM) job the energy is the combined total,
 labelled `QM/QM2`, never the high-level region alone.
 

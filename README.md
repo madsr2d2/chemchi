@@ -1030,6 +1030,8 @@ positional arguments:
     files               a job directory's files grouped by kind: counts and bytes
     conv                the geometry convergence table, one row per cycle
     energies            the energy of every geometry, or of every scan step
+    barrier             the reaction's electronic barrier between two endpoints and
+                        their transition state
     geom                a geometry as XYZ: the latest, or a given cycle or scan step
     measure             the distance, angle or dihedral between 2 to 4 atoms of a
                         geometry
@@ -1267,6 +1269,35 @@ options:
                         state cache
   --last N              rows to show (default: 50 for an optimization, every step for a
                         scan)
+  --json                print one JSON document instead of text
+  --max-lines N         cap on text output lines (default: 60)
+```
+
+### `orcamon barrier`
+
+```
+usage: orcamon barrier [-h] [--root DIR] [--liveness {auto,process,slurm,mtime}]
+                       [--quiet-after S] [--no-cache] [--json] [--max-lines N]
+                       TS RC PC
+
+the reaction's electronic barrier between two endpoints and their transition state
+
+example: orcamon barrier ts rc pc
+
+positional arguments:
+  TS                    the transition-state job (a finished single point)
+  RC                    the reactant-complex job (a finished single point)
+  PC                    the product-complex job (a finished single point)
+
+options:
+  -h, --help            show this help message and exit
+  --root DIR            where jobs are looked for (default: $ORCAMON_ROOT or .)
+  --liveness {auto,process,slurm,mtime}
+                        how a job is known to be running (default: auto)
+  --quiet-after S       seconds without output before a job of unknown liveness is
+                        called quiet (default: 1800)
+  --no-cache            parse every output from scratch; neither read nor write the
+                        state cache
   --json                print one JSON document instead of text
   --max-lines N         cap on text output lines (default: 60)
 ```
