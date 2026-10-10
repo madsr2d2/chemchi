@@ -1718,10 +1718,11 @@ def _derive_command_job(args, job: Job) -> int:
     if args.replace or args.keywords is not None or args.inhess is not None \
             or args.qm_atoms is not None or args.add_qm is not None \
             or args.remove_qm is not None or args.like is not None \
-            or args.irc or args.irc_steps is not None or args.irc_step_size is not None:
+            or args.irc or args.irc_steps is not None or args.irc_step_size is not None \
+            or args.single_point:
         raise UsageError("--crest writes a new CREST job: --replace, --keywords, "
                          "--inhess, --like and the QM options are for ORCA inputs, "
-                         "and so is --irc")
+                         "and so are --irc and --single-point")
     if args.scan_distance is not None or args.scan_angle is not None \
             or args.scan_dihedral is not None or args.scan_from is not None:
         raise UsageError("--crest writes a new CREST job: --scan-distance, --scan-angle, "
@@ -1993,6 +1994,16 @@ def cmd_derive(args, job: Job) -> int:
         _orca_only(template, "derive --like")
         _same_system(template, job, point.atoms)
     scan = _scan_spec(args, point)
+    if args.single_point:
+        if args.replace:
+            raise UsageError("--single-point writes a new draft: use it with --draft, "
+                             "not --replace")
+        if args.irc:
+            raise UsageError("--single-point and --irc do not combine")
+        if inhess is not None:
+            raise UsageError("--single-point and --inhess do not combine")
+        if scan is not None:
+            raise UsageError("--single-point and a --scan-* do not combine")
     removed: list[str] = []
     if scan is not None:
         if inhess is not None:
@@ -2120,7 +2131,8 @@ def cmd_derive(args, job: Job) -> int:
     try:
         written = draft.write_draft(template, point.atoms, Path(args.draft), note,
                                     keywords=args.keywords, inhess=inhess, qm_atoms=after,
-                                    keep_header=template is job, scan=scan_tuple, irc=irc)
+                                    keep_header=template is job, scan=scan_tuple, irc=irc,
+                                    single_point=args.single_point)
     except draft.DraftError as exc:
         raise UsageError(str(exc)) from None
     draft_job = _load(args, str(written.input))
@@ -2145,6 +2157,7 @@ def cmd_derive(args, job: Job) -> int:
                 "inhess": inhess_doc,
                 "qm_atoms": qm_doc,
                 **({"irc": irc_doc} if irc_doc is not None else {}),
+                **({"single_point": True} if args.single_point else {}),
                 "check": {
                     "errors": [{"code": f.code, "message": f.message} for f in found.errors],
                     "warnings": [{"code": f.code, "message": f.message} for f in found.warnings],
@@ -2161,6 +2174,8 @@ def cmd_derive(args, job: Job) -> int:
         text += qm_lines
         text += scan_lines
         text += irc_lines
+        if args.single_point:
+            text.append("single point: the %geom, %irc and %neb blocks were dropped")
         text += [f"warning: {w}" for w in written.warnings]
         text += _check_lines(found)
         if queued:
