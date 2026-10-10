@@ -1,5 +1,11 @@
 # Monitoring and reading results
 
+## Contents
+
+- Looking closer
+- The log is for monitoring
+- When the commands do not answer
+
 ## Looking closer
 
 ```
@@ -13,6 +19,12 @@ orcamon geom JOB > latest.xyz  # the latest geometry as XYZ
 
 On a multilayer (QM/MM, QM/XTB, ONIOM) job the energy is the combined total,
 labelled `QM/QM2`, never the high-level region alone.
+
+`orcamon show JOB` and `orcamon wait JOB` print a `phase` line for a running
+job — `SCF`, `Optimization`, `Hessian`, `IRC` or `DLPNO triples` — read from
+the last stage banner ORCA printed, so a long silent step (a big SCF, a DLPNO
+triples pass) does not look stalled. It is omitted when no banner can be read
+or the job has ended.
 
 `orcamon snapshot JOB -o view.png` renders the geometry to a PNG for a person
 to look at (needs the `images` extra). It is for showing someone a structure,

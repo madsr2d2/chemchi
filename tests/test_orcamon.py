@@ -513,8 +513,8 @@ def test_a_numerical_hessian_job_reports_progress():
         (d / "job.out").write_text(_NUMFREQ_OUT)
         code, doc, err = _json(["--root", str(t.root), "--liveness", "mtime", "--no-cache",
                                 "show", "numfreq_running", "--json"])
-        check("the job's report carries the count, the total and report schema 4",
-              code == 0 and doc.get("schema") == 1 and doc["job"]["schema"] == 4
+        check("the job's report carries the count, the total and report schema 5",
+              code == 0 and doc.get("schema") == 1 and doc["job"]["schema"] == 5
               and doc["job"]["hessian_done"] == 3 and doc["job"]["hessian_total"] == 5,
               err or str(doc.get("job", {}).get("hessian_done")))
         code, out, err = _orcamon(["--root", str(t.root), "--liveness", "mtime", "--no-cache",
@@ -1780,6 +1780,69 @@ def test_wait_says_what_moved():
                       replace(base, cycle=2, scan_step=5, scan_total=16)) == "step 3/16·7 -> step 5/16·2")
     check("nothing moving says so",
           _wait_moved(base, base) == "no new cycle, step or Hessian gradient")
+
+
+def test_show_and_wait_report_the_phase():
+    print("\nshow and wait report the phase read from the output's last banner")
+    with _Tree() as t:
+        job = t.root / "phase_job"
+        job.mkdir()
+        (job / "job.inp").write_text("! DLPNO-CCSD(T) def2-TZVPP\n* xyz 0 1\n"
+                                     "O 0.0 0.0 0.0\nH 0.96 0.0 0.0\nH -0.24 0.93 0.0\n*\n")
+        (job / "job.out").write_text(
+            "SCF SETTINGS\n"
+            "Number of Triples that are to be computed   ...      1487\n"
+            "\n  10% done  \n")
+        _AliveProbe.ALIVE = {job}
+
+        code, out, err = t.run("show", "phase_job")
+        check("show prints the phase line",
+              code == 0 and "phase      DLPNO triples" in out, f"{code} {out!r} {err!r}")
+
+        code, doc, err = t.json("show", "phase_job")
+        check("show --json carries the phase as a new key, and the schema bumped",
+              code == 0 and doc is not None and doc["job"]["phase"] == "DLPNO triples"
+              and doc["job"]["schema"] == 5,
+              f"{code} {doc} {err}")
+
+        code, out, err = t.run("wait", "phase_job", "--until", "done",
+                               "--timeout", "0.5", "--interval", "0.2")
+        check("wait reports the phase while the job runs",
+              code == 4 and "phase DLPNO triples" in out,
+              f"{code} {out!r} {err!r}")
+
+        code, doc, err = t.json("wait", "phase_job", "--until", "done",
+                                "--timeout", "0.5", "--interval", "0.2")
+        check("wait --json carries the phase too",
+              code == 4 and doc is not None and doc.get("timed_out") is True
+              and doc["jobs"][0]["phase"] == "DLPNO triples",
+              f"{code} {doc} {err}")
+
+        done = t.root / "done_job"
+        done.mkdir()
+        (done / "job.inp").write_text("! DLPNO-CCSD(T) def2-TZVPP\n* xyz 0 1\n"
+                                      "O 0.0 0.0 0.0\nH 0.96 0.0 0.0\nH -0.24 0.93 0.0\n*\n")
+        (done / "job.out").write_text(
+            "Number of Triples that are to be computed   ...      1487\n"
+            "                             ****ORCA TERMINATED NORMALLY****\n")
+        code, out, err = t.run("show", "done_job")
+        code2, doc2, err2 = t.json("show", "done_job")
+        check("a job that has ended has no current stage: no phase line, null phase",
+              "phase " not in out
+              and doc2 is not None and doc2["job"]["phase"] is None,
+              f"{code} {out!r} {err!r} | {code2} {doc2} {err2}")
+
+        plain = t.root / "plain_job"
+        plain.mkdir()
+        (plain / "job.inp").write_text("! B97-3c Opt\n* xyz 0 1\nO 0.0 0.0 0.0\n"
+                                       "H 0.96 0.0 0.0\nH -0.24 0.93 0.0\n*\n")
+        (plain / "job.out").write_text("FINAL SINGLE POINT ENERGY      -76.000000000000\n\n")
+        code, out, err = t.run("show", "plain_job")
+        code2, doc2, err2 = t.json("show", "plain_job")
+        check("no phase banner means no phase line and a null phase",
+              "phase " not in out
+              and doc2 is not None and doc2["job"]["phase"] is None,
+              f"{code} {out!r} {err!r} | {code2} {doc2} {err2}")
 
 
 def test_the_other_commands_answer_boundedly():
@@ -14571,6 +14634,7 @@ TESTS = [
     "test_the_bond_cache_holds_the_geometry_it_answers_for",
     "test_wait_returns_when_the_job_is_done",
     "test_wait_says_what_moved",
+    "test_show_and_wait_report_the_phase",
     "test_the_other_commands_answer_boundedly",
     "test_files_summarises_a_job_directory",
     "test_tail_grep_searches_the_whole_log",

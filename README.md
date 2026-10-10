@@ -106,7 +106,7 @@ absent value is `null`. `show --json` carries the full report under
 `nprocs`, `maxcore_mb`, `status`, `liveness_source`, `sched_id`, `cycle`,
 `max_cycles`, `scan_step`, `scan_total`, `scan_coordinate`,
 `wall_time_s`, `last_output_age_s`, `opt_converged`,
-`opt_maxiter_reached`, `criteria`, `negative_eigenvalues`,
+`opt_maxiter_reached`, `phase`, `criteria`, `negative_eigenvalues`,
 `imaginary_freqs`, `freq_cycle`, `hessian_done`, `hessian_total`,
 `hessian_incomplete`, `energy_eh`, `energy_label`,
 `delta_kj_mol`, `scan_max_kj_mol`, `scan_max_at`, `qm2_errors`,
@@ -115,13 +115,16 @@ absent value is `null`. `show --json` carries the full report under
 
 `ls --json` gives `{"schema", "root", "jobs": [...]}`, the same keys
 without `crash_lines` and `criteria`. The report has its own `schema`,
-currently 4, and changing the report's key set bumps it; schema 2 added
+currently 5, and changing the report's key set bumps it; schema 2 added
 `program` (`"orca"`, `"xtb"` or `"crest"`) and `conformers` (a CREST run's
 final unique conformer count, else `null`). schema 3 added
 `hessian_done` and `hessian_total`: a numerical Hessian's
 displaced-geometry gradients started and its total, both `null` when no
 such Hessian is running. schema 4 added `hessian_incomplete`, true when
 ORCA printed that the numerical frequency calculation is not complete.
+schema 5 added `phase`, a running job's current stage (`"SCF"`,
+`"Optimization"`, `"Hessian"`, `"IRC"` or `"DLPNO triples"`) read from the
+last recognized banner in its output, else `null`.
 
 `ls --levels --json` gives `{"schema", "root", "levels": [...]}`, each level
 with `method`, `jobs`, `newest_age_s` and `newest_job`.

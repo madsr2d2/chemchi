@@ -2751,6 +2751,42 @@ def test_every_marker_reaches_its_parser():
     check("validate.MARKER_CASES all read", validate.check_markers() == 0)
 
 
+def test_the_phase_is_read_from_the_last_banner():
+    print("\nthe job's phase is the last recognized banner in its output")
+
+    def phase(*lines):
+        state = JobState(path=Path("/nonexistent"), stem="job")
+        _feed(state, "\n".join(lines))
+        return state.phase
+
+    check("SCF, Optimization, Hessian, IRC and the triples each read",
+          phase("------------\nSCF SETTINGS") == "SCF"
+          and phase("------------\n-------S-O-S-C-F-------") == "SCF"
+          and phase("         *                GEOMETRY OPTIMIZATION CYCLE   1            *")
+          == "Optimization"
+          and phase("                           ORCA NUMERICAL FREQUENCIES") == "Hessian"
+          and phase("         *                          FORWARD IRC                      *") == "IRC"
+          and phase("Number of Triples that are to be computed   ...      1487")
+          == "DLPNO triples",
+          f"{phase('SCF SETTINGS')}")
+
+    check("the LAST banner is the phase, however many precede it",
+          phase("SCF SETTINGS",
+                "         *                GEOMETRY OPTIMIZATION CYCLE   1            *",
+                "                           ORCA NUMERICAL FREQUENCIES") == "Hessian",
+          f"{phase('SCF SETTINGS', 'ORCA NUMERICAL FREQUENCIES')}")
+
+    check("a job that prints no phase banner reads as None",
+          phase("FINAL SINGLE POINT ENERGY      -1.0",
+                "CARTESIAN COORDINATES (ANGSTROEM)") is None,
+          f"{phase('FINAL SINGLE POINT ENERGY      -1.0')}")
+
+    state = JobState(path=Path("/nonexistent"), stem="job")
+    state.feed_text("SCF SETTINGS\nNumber of Triples that are to be computed   ...      1487\n")
+    check("the same phase is read past the feed_text prefilter",
+          state.phase == "DLPNO triples", f"{state.phase!r}")
+
+
 _IRC_OUT = """
 Max. no of cycles        MaxIter    .... 3
 Storing full IRC trajectory in      .... job_IRC_Full_trj.xyz
@@ -3437,11 +3473,12 @@ def test_report_keys_are_stable():
         "hessian_done", "hessian_total", "hessian_incomplete",
         "criteria", "negative_eigenvalues", "imaginary_freqs", "freq_cycle", "energy_eh", "energy_label",
         "delta_kj_mol", "scan_max_kj_mol", "scan_max_at", "qm2_errors", "crash_lines", "attention",
+        "phase",
     }
     check(f"the key set of schema {REPORT_SCHEMA} is unchanged (change it deliberately: "
           "bump REPORT_SCHEMA and edit this set)", keys == expected,
           f"added {sorted(keys - expected)}, removed {sorted(expected - keys)}")
-    check("and the schema is in the document", REPORT_SCHEMA == 4)
+    check("and the schema is in the document", REPORT_SCHEMA == 5)
 
 
 def test_the_last_result_file_orca_names_wins():
@@ -6175,6 +6212,7 @@ TESTS = [
     "test_the_jobs_list_owns_the_list",
     "test_a_status_reads_in_five_letters",
     "test_every_marker_reaches_its_parser",
+    "test_the_phase_is_read_from_the_last_banner",
     "test_irc_rows_are_parsed",
     "test_the_irc_path_is_built",
     "test_the_irc_is_summarised_and_flagged",

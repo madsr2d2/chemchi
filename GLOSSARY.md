@@ -34,6 +34,13 @@ One finding about a job a person should look at, independent of its status;
 a finished job may carry any number of them.
 _Avoid_: warning, error
 
+**Phase**:
+The stage a running job is in, read from the last recognized banner in its
+output -- `SCF`, `Optimization`, `Hessian`, `IRC` or the `DLPNO triples`;
+`show` and `wait` report it so a long silent stage does not look stalled, and
+omit it when no banner can be read.
+_Avoid_: stage, step
+
 ## The jobs list
 
 **Jobs list**:

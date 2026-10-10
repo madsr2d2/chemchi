@@ -149,6 +149,13 @@ MARKER_CASES = [
      lambda s: s.link_atoms == 2),
     ("  Mayer bond orders larger than 0.100000",
      lambda s: s._in_mayer_block),
+    ("----------------------------------------D-I-I-S--------------------------------------------",
+     lambda s: s.phase == "SCF"),
+    ("---------------------------------------S-O-S-C-F--------------------------------------",
+     lambda s: s.phase == "SCF"),
+    ("SCF SETTINGS", lambda s: s.phase == "SCF"),
+    ("Number of Triples that are to be computed   ...      1487",
+     lambda s: s.phase == "DLPNO triples"),
 ]
 
 
