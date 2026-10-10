@@ -7,8 +7,10 @@ the iteration ROWS in the log and the geometries from the trajectory files
 the log names; D2-D6 of `PLAN_ORCAMON_PATHS.md` hold. A finished CREST run's
 ensemble is a path of the same shape (D10): the frames of
 `crest_conformers.xyz`, each with the energy in its comment. `reaction_path`
-is the one builder, cached on the job, so the CLI and the TUI cannot be shown
-different lists.
+is the one RESULT builder, cached on the job, so the CLI and the TUI cannot
+be shown different lists. `live_path` is its provisional sibling for a
+running CREST search (ADR 0008): the TUI alone calls it, and the CLI keeps
+reading only results.
 """
 from __future__ import annotations
 
@@ -134,8 +136,10 @@ def reaction_path(job) -> PathView | None:
 
 # CREST's conformer searches: the runtypes whose progress and ensemble the
 # live view follows -- the iMTD-GC search, the NCI search and the entropy
-# search (D7). An optimization, a screen or a dynamics run is not a search.
-_SEARCH_RUN_TYPES = ("Conformers", "NCI", "Entropy")
+# search (D7). The parser always names Conformers first, so the runtypes must
+# be a SUBSET of these: a screen (`--protonate`), an optimization or a
+# dynamics run adds another label and is not a search.
+_SEARCH_RUN_TYPES = frozenset({"Conformers", "NCI", "Entropy"})
 
 # The statuses a provisional view may be shown for: a run that may still be
 # running. A finished, failed or stopped run is not live, and neither is a
@@ -158,8 +162,10 @@ def _crest_search_is_live(job) -> bool:
         return False
     if job.status not in _LIVE_STATUSES:
         return False
-    return (job.input is not None
-            and any(run in _SEARCH_RUN_TYPES for run in job.input.run_types))
+    if job.input is None:
+        return False
+    run_types = set(job.input.run_types)
+    return bool(run_types & _SEARCH_RUN_TYPES) and run_types <= _SEARCH_RUN_TYPES
 
 
 def live_path(job) -> PathView | None:
