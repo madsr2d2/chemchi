@@ -144,11 +144,19 @@ def build_parser() -> argparse.ArgumentParser:
                    help="rows to show (default: 50 for an optimization, every step for a scan)")
     _output(p)
 
-    p = add("barrier", "the reaction's electronic barrier between two endpoints and their transition state",
+    p = add("barrier", "the reaction's barrier between two endpoints and their transition state",
             "orcamon barrier ts rc pc", commands.cmd_barrier)
     p.add_argument("ts", metavar="TS", help="the transition-state job (a finished single point)")
     p.add_argument("rc", metavar="RC", help="the reactant-complex job (a finished single point)")
     p.add_argument("pc", metavar="PC", help="the product-complex job (a finished single point)")
+    p.add_argument("--ts-freq", metavar="JOB",
+                   help="the transition state's geometry-tier Freq job; give all three "
+                        "--*-freq for the free-energy barrier")
+    p.add_argument("--rc-freq", metavar="JOB", help="the reactant complex's geometry-tier Freq job")
+    p.add_argument("--pc-freq", metavar="JOB", help="the product complex's geometry-tier Freq job")
+    p.add_argument("--temperature", type=float, metavar="K",
+                   help="the temperature for the free-energy barrier when a frequency job "
+                        "computed several (default: their one common temperature)")
     _output(p)
 
     p = add("geom", "a geometry as XYZ: the latest, or a given cycle or scan step", "orcamon geom opt/ts --cycle 12 > ts12.xyz", commands.cmd_geom)

@@ -584,6 +584,49 @@ FINAL SINGLE POINT ENERGY (QM/QM2)     -873.756647314441
           plain.final_energy == -75.959340 and plain.final_energy_label is None)
 
 
+def test_the_parser_reads_thermochemistry_per_temperature():
+    # Two temperatures, as a job with a several-temperature %freq block prints
+    # them. The barrier command only ever shows DIFFERENCES between two jobs,
+    # so the per-temperature parse -- and that the entropy term is the product
+    # ORCA prints (T*S) and not the entropy -- is pinned here; no command's
+    # observable would show one job's own G, H, S and ZPE side by side.
+    print("\nthe parser reads each temperature's thermochemistry")
+    state = JobState(path=Path("/nonexistent"))
+    _feed(state, """
+ THERMOCHEMISTRY AT 298.15K
+ --------------------------
+ Temperature         ...   298.15 K
+Zero point energy                ...      0.02310887 Eh      14.50 kcal/mol
+ Total Enthalpy                    ...    -75.93457827 Eh
+ Final entropy term                ...      0.02052854 Eh     12.88 kcal/mol
+ Final Gibbs free energy         ...    -75.95510681 Eh
+ G-E(el)                           ...      0.00623168 Eh      3.91 kcal/mol
+
+ THERMOCHEMISTRY AT 313.15K
+ --------------------------
+ Temperature         ...   313.15 K
+Zero point energy                ...      0.02310887 Eh      14.50 kcal/mol
+ Total Enthalpy                    ...    -75.93426030 Eh
+ Final entropy term                ...      0.02264098 Eh     14.21 kcal/mol
+ Final Gibbs free energy         ...    -75.95690128 Eh
+ G-E(el)                           ...      0.00623168 Eh      3.91 kcal/mol
+""")
+    temps = [t.temperature for t in state.thermochemistry]
+    check("one entry per temperature", temps == [298.15, 313.15], f"{temps}")
+    first = state.thermochemistry[0]
+    check("the first temperature's G, H, T*S and ZPE",
+          (first.free_energy, first.enthalpy, first.entropy_term, first.zpe)
+          == (-75.95510681, -75.93457827, 0.02052854, 0.02310887),
+          f"{first}")
+    check("the second temperature's G is its own",
+          state.thermochemistry[1].free_energy == -75.95690128,
+          f"{state.thermochemistry[1]}")
+    check("the entropy term is the T*S product ORCA prints, not S",
+          first.entropy_term > 0
+          and abs(first.enthalpy - first.entropy_term - first.free_energy) < 1e-8,
+          f"{first}")
+
+
 def test_a_scan_is_keyed_by_step_and_cycle():
     print("\na scan is keyed by (step, cycle), not by the cycle ORCA restarts")
     state = JobState(path=Path("/nonexistent"))
@@ -6178,6 +6221,7 @@ def test_an_environment_file_parses_and_refuses_a_bad_line():
 # so a test left out of it never runs.
 TESTS = [
     "test_a_multilayer_energy_is_the_total",
+    "test_the_parser_reads_thermochemistry_per_temperature",
     "test_a_scan_is_keyed_by_step_and_cycle",
     "test_a_missing_geometry_is_labelled_not_borrowed_silently",
     "test_every_imaginary_frequency_is_kept",
