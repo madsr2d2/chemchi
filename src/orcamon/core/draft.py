@@ -29,6 +29,7 @@ import shutil
 from dataclasses import dataclass
 from pathlib import Path
 
+from . import commandjob, steer
 from .inputcheck import InputCheck, check_input
 from .job import Job
 from .liveness import Liveness
@@ -578,6 +579,71 @@ def write_replace(job: Job, atoms: list, note: str,
         if geometry_bak.exists():
             backups.append(geometry_bak)
     return Replace(job.inp_path, geometry, backups, warnings)
+
+
+@dataclass(frozen=True)
+class FocusIntent:
+    """What to ask the person's TUI to show once a draft is written: the new
+    job, with these picked `atoms` ringed, or this `group` selected. The
+    operation's `focus` is None to queue nothing -- `--no-focus`, a replace,
+    or the TUI, which shows its own draft."""
+    atoms: tuple = ()
+    group: tuple | None = None
+
+
+@dataclass
+class DraftOutcome:
+    """What finishing a written draft gives back: the loaded job, what the
+    check found, and whether a focus request was queued and for which TUI."""
+    job: Job
+    findings: InputCheck
+    queued: bool
+    tui_pid: int | None
+
+
+def load_written(path, root) -> Job:
+    """The plain loader the TUI hands the operation: the written file as the
+    job of its own directory, read with modification-time liveness and no
+    cache. The command tier passes its own loader instead, which honours
+    `--no-cache` and the liveness options."""
+    path = Path(path)
+    job = Job(path.parent, path.stem, Path(root))
+    job.refresh(Liveness(None, "mtime"))
+    return job
+
+
+def _check_written(job: Job) -> InputCheck:
+    """The check `orcamon check` runs for this kind of job (D6): the input
+    check for an ORCA input, the command-job check for an xtb or CREST job
+    file."""
+    path = commandjob.job_file(job.state.path, job.state.stem, job.state.program)
+    if job.state.program in ("xtb", "crest") and path.is_file():
+        return commandjob.check_command_job(job)
+    return check_input(job)
+
+
+def finish_draft(written, load, focus) -> DraftOutcome:
+    """Finish a written draft or replace: load it, check it as `orcamon check`
+    would, and queue it for the person's TUI when asked (D5).
+
+    `written` is what `write_draft`, `write_new` or `write_replace` returned;
+    `load` is a callable from the written file's path to a loaded job; `focus`
+    is a `FocusIntent` or None to queue nothing. A request is written only
+    when `focus` is not None, a TUI is live, and the loaded job's own file,
+    resolved, lies under that TUI's root. The check's own refusals stay in
+    `check`; this makes the same choice `check` does, and keeps the files
+    either way."""
+    job = load(written.input)
+    findings = _check_written(job)
+    queued, pid = False, None
+    if focus is not None:
+        view = steer.current_view()
+        if view is not None:
+            file = job.file.resolve()
+            if file.is_relative_to(Path(view["root"])):
+                steer.write_focus(view, file, atoms=focus.atoms, group=focus.group)
+                queued, pid = True, view["pid"]
+    return DraftOutcome(job, findings, queued, pid)
 
 
 def check_draft(draft: Draft, root) -> tuple[Job, InputCheck]:

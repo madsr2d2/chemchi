@@ -4013,6 +4013,112 @@ def test_a_check_result_renders_itself():
           f"{unread.lines()} {unread.document()}")
 
 
+def test_finishing_a_written_draft():
+    print("\na written draft is loaded, checked and queued for a live TUI in one call")
+    import tempfile
+    from orcamon.core import steer
+    from orcamon.core.draft import (
+        FocusIntent, finish_draft, load_written, write_draft, write_replace,
+    )
+
+    F = [("C", 0.0, 0.0, 0.0), ("C", 1.5, 0.0, 0.0), ("H", -0.5, 1.0, 0.0),
+         ("O", 2.0, 1.0, 0.0), ("H", 2.0, 1.0, 1.0)]
+    source = ("! B97-3c Opt\n* xyz 0 1\n"
+              + "".join(f"{el} {x} {y} {z}\n" for el, x, y, z in F) + "*\n")
+
+    saved = os.environ.get("XDG_STATE_HOME")
+    try:
+        with tempfile.TemporaryDirectory() as tmp, tempfile.TemporaryDirectory() as state:
+            os.environ["XDG_STATE_HOME"] = state
+            root = Path(tmp)
+            (root / "f").mkdir()
+            (root / "f" / "job.inp").write_text(source)
+            job = Job(root / "f", "job", root)
+            job.refresh(Liveness(None, "mtime"))
+            pid = os.getpid()
+
+            def loader(path):
+                return load_written(path, root)
+
+            def tui(watching):
+                steer.write_json(steer.view_path(pid),
+                                 {"pid": pid, "root": str(watching), "updated_unix_s": 1.0})
+
+            draft = write_draft(job, F, root / "f_edit1", "f · latest")
+
+            outcome = finish_draft(draft, loader, FocusIntent())
+            check("with no TUI the draft is loaded and checked, nothing queued",
+                  outcome.job.label == "f_edit1" and outcome.findings.errors == []
+                  and outcome.findings.atoms == 5 and outcome.findings.electrons == 22
+                  and outcome.queued is False and outcome.tui_pid is None
+                  and not steer.focus_path(pid).exists(),
+                  f"{outcome}")
+
+            tui(root)
+            outcome = finish_draft(draft, loader, FocusIntent())
+            taken = steer.take_focus(pid)
+            check("a TUI whose root holds the draft is queued its resolved input",
+                  outcome.queued is True and outcome.tui_pid == pid and taken is not None
+                  and taken["file"] == str((root / "f_edit1" / "job.inp").resolve())
+                  and taken["atoms"] == [] and taken["group"] is None,
+                  f"{outcome} {taken}")
+
+            tui(root / "elsewhere")
+            outcome = finish_draft(draft, loader, FocusIntent())
+            check("a TUI whose root does not hold the draft is not queued",
+                  outcome.queued is False and outcome.tui_pid is None
+                  and not steer.focus_path(pid).exists(),
+                  f"{outcome}")
+
+            tui(root)
+            outcome = finish_draft(draft, loader, None)
+            check("intent none queues nothing even when the TUI watches the draft",
+                  outcome.queued is False and not steer.focus_path(pid).exists(),
+                  f"{outcome}")
+
+            outcome = finish_draft(draft, loader, FocusIntent(atoms=(2, 4)))
+            taken = steer.take_focus(pid)
+            check("the picked atoms are carried into the request",
+                  outcome.queued and taken is not None
+                  and taken["atoms"] == [2, 4] and taken["group"] is None,
+                  f"{outcome} {taken}")
+
+            outcome = finish_draft(draft, loader, FocusIntent(group=(0, 1, 2)))
+            taken = steer.take_focus(pid)
+            check("the group is carried into the request",
+                  outcome.queued and taken is not None
+                  and taken["group"] == [0, 1, 2] and taken["atoms"] == [],
+                  f"{outcome} {taken}")
+
+            (root / "bad").mkdir()
+            (root / "bad" / "job.inp").write_text("! B97-3c Opt\n* xyz 5 1\n"
+                                                  + "".join(f"{el} {x} {y} {z}\n"
+                                                            for el, x, y, z in F) + "*\n")
+            bad_job = Job(root / "bad", "job", root)
+            bad_job.refresh(Liveness(None, "mtime"))
+            bad = write_draft(bad_job, F, root / "bad_edit1", "bad")
+            outcome = finish_draft(bad, loader, FocusIntent())
+            check("a draft with a check error returns its findings and keeps its files",
+                  [f.code for f in outcome.findings.errors] == ["parity"]
+                  and outcome.job.label == "bad_edit1"
+                  and (root / "bad_edit1" / "job.inp").is_file(),
+                  f"{outcome.findings}")
+            steer.take_focus(pid)  # the bad draft queued one too; drain it
+
+            replaced = write_replace(job, F, "f · replace")
+            outcome = finish_draft(replaced, loader, None)
+            check("a replaced seed is loaded and checked, and queues nothing",
+                  outcome.job.label == "f" and outcome.findings.errors == []
+                  and outcome.findings.atoms == 5 and outcome.queued is False
+                  and not steer.focus_path(pid).exists(),
+                  f"{outcome}")
+    finally:
+        if saved is None:
+            os.environ.pop("XDG_STATE_HOME", None)
+        else:
+            os.environ["XDG_STATE_HOME"] = saved
+
+
 def test_a_followed_path_point_is_addressed():
     print("\na path point the pane follows is still addressed by its own flag")
     from orcamon.core import steer
@@ -6684,6 +6790,7 @@ TESTS = [
     "test_the_steer_files_name_one_live_tui",
     "test_steering_writes_a_focus_request",
     "test_a_check_result_renders_itself",
+    "test_finishing_a_written_draft",
     "test_a_followed_path_point_is_addressed",
     "test_the_edit_bond_rule",
     "test_the_covalent_bond_rule",

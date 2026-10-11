@@ -252,6 +252,19 @@ def _load(args, arg: str) -> Job:
     return _load_ref(ref, root, probe, probe.snapshot([ref.path]), args)
 
 
+def _draft_loader(args):
+    """The loader the command tier hands the core draft operation, so
+    `--no-cache` and the liveness options are honoured when a written draft
+    is loaded (D5)."""
+    return lambda path: _load(args, str(path))
+
+
+def _draft_exit(findings) -> int:
+    """The one rule for a written draft or a replaced seed: a check error
+    exits 1 and the files are kept (D5)."""
+    return EXIT_JOB_BAD if findings.errors else EXIT_OK
+
+
 def _seed_hessian(args, ref: str) -> tuple[Path, str]:
     """The finished `<stem>.hess` a `--inhess` JOB names (D17), and its path as
     text: what `derive` and `displace` write into a draft's `%geom` block. A
@@ -1622,8 +1635,9 @@ def cmd_edit(args, job: Job) -> int:
             written = draft.write_replace(job, result.atoms, comment)
         except draft.DraftError as exc:
             raise UsageError(str(exc)) from None
-        replaced_job = _load(args, str(written.input))
-        found = inputcheck.check_input(replaced_job)
+        # A replaced seed queues nothing today, and that stays (D5).
+        outcome = draft.finish_draft(written, _draft_loader(args), None)
+        found = outcome.findings
         doc["replace"] = {
             "input": str(written.input),
             "geometry": None if written.geometry is None else str(written.geometry),
@@ -1645,32 +1659,25 @@ def cmd_edit(args, job: Job) -> int:
                     f"{_rerun_hint(job)} keeps it as {job.state.stem}.out.N "
                     f"and starts this one")
             sys.stdout.write("\n".join(text) + "\n")
-        return EXIT_JOB_BAD if found.errors else EXIT_OK
+        return _draft_exit(found)
     if args.draft is not None:
         try:
             written = draft.write_draft(job, result.atoms, Path(args.draft), comment)
         except draft.DraftError as exc:
             raise UsageError(str(exc)) from None
-        draft_job = _load(args, str(written.input))
-        found = inputcheck.check_input(draft_job)
-        queued = False
+        focus = None
         if not args.no_focus:
-            view = steer.current_view()
-            if view is not None:
-                file = written.input.resolve()
-                if file.is_relative_to(Path(view["root"])):
-                    if kind == "move-group":
-                        steer.write_focus(view, file, group=sorted(group))
-                    else:
-                        steer.write_focus(view, file, atoms=edit_atoms)
-                    queued = True
+            focus = (draft.FocusIntent(group=tuple(sorted(group))) if kind == "move-group"
+                     else draft.FocusIntent(atoms=tuple(edit_atoms)))
+        outcome = draft.finish_draft(written, _draft_loader(args), focus)
+        found = outcome.findings
         doc["written"] = str(written.geometry)
         doc["draft"] = {
             "directory": str(written.directory),
             "input": str(written.input),
             "warnings": written.warnings,
             "check": found.document(),
-            "focus_queued": queued,
+            "focus_queued": outcome.queued,
         }
         if args.json:
             _emit_json(doc)
@@ -1680,10 +1687,10 @@ def cmd_edit(args, job: Job) -> int:
                     f"{written.geometry.name} ({n} atoms)"]
             text += [f"warning: {w}" for w in written.warnings]
             text += found.lines()
-            if queued:
-                text.append(f"queued for the TUI (pid {view['pid']})")
+            if outcome.queued:
+                text.append(f"queued for the TUI (pid {outcome.tui_pid})")
             sys.stdout.write("\n".join(text) + "\n")
-        return EXIT_JOB_BAD if found.errors else EXIT_OK
+        return _draft_exit(found)
 
     try:
         with open(args.output, "w") as f:
