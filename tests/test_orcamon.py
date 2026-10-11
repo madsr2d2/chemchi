@@ -71,9 +71,17 @@ _STDLIB_ONLY_PROBE = textwrap.dedent("""
 
     sys.meta_path.insert(0, Refuse())
     import orcamon.core, orcamon.cli
+
+    def walk(package):
+        # A command module is one module per command inside a package, so every
+        # module of every package is imported, not only its subpackages' names.
+        for info in pkgutil.iter_modules(package.__path__):
+            module = importlib.import_module(f"{package.__name__}.{info.name}")
+            if info.ispkg:
+                walk(module)
+
     for pkg in (orcamon.core, orcamon.cli):
-        for info in pkgutil.iter_modules(pkg.__path__):
-            importlib.import_module(f"{pkg.__name__}.{info.name}")
+        walk(pkg)
     import orcamon.validate
     COMMANDS = %r
     for argv in COMMANDS:
@@ -2068,7 +2076,7 @@ def test_wait_says_what_moved():
     print("\nwait: a timeout says what moved during the wait")
     from dataclasses import replace
 
-    from orcamon.cli.commands import _wait_moved
+    from orcamon.cli.commands._pending import _wait_moved
     from orcamon.core.report import JobReport
 
     base = JobReport(
@@ -12266,6 +12274,36 @@ def test_the_skill_reference_matches_the_parser():
     check("and it ends with the exit codes", "### Exit codes" in reference and "`4`: wait timed out" in reference)
 
 
+def test_every_command_module_is_registered():
+    print("\nevery command module is in the registration list, and every listed command has a parser")
+    import importlib
+    import pkgutil
+
+    from orcamon.cli import build_parser, subcommands
+    from orcamon.cli import commands as package
+    from orcamon.cli.commands._shared import Command
+
+    registered = [cmd.name for cmd in package.COMMANDS]
+    modules = {}
+    for info in pkgutil.iter_modules(package.__path__):
+        module = importlib.import_module(f"{package.__name__}.{info.name}")
+        command = getattr(module, "COMMAND", None)
+        if isinstance(command, Command):
+            modules[info.name] = command.name
+    # A command module is told from the shared and transitional ones by its
+    # `COMMAND`, so no hand-kept list of module names can drift.
+    check("every command module is in the registration list",
+          set(modules.values()) <= set(registered),
+          f"missing {sorted(set(modules.values()) - set(registered))}")
+    check("every registered command has a module of its own",
+          set(registered) <= set(modules.values()),
+          f"no module for {sorted(set(registered) - set(modules.values()))}")
+    parsers = subcommands(build_parser())
+    check("every listed command has a parser",
+          set(registered) <= set(parsers),
+          f"no parser for {sorted(set(registered) - set(parsers))}")
+
+
 def test_skill_install_and_check():
     print("\nskill install writes a stamped copy; --check says current, stale or absent")
     import tempfile
@@ -13313,7 +13351,7 @@ def test_the_readme_states_both_schemas():
     print("\nthe README gives the outer document's and the report's schemas")
     from pathlib import Path
 
-    from orcamon.cli.commands import SCHEMA
+    from orcamon.cli.constants import SCHEMA
     from orcamon.core.report import REPORT_SCHEMA
 
     readme = (Path(__file__).resolve().parents[1] / "README.md").read_text(encoding="utf-8")
@@ -15575,6 +15613,7 @@ TESTS = [
     "test_the_skill_examples_run",
     "test_the_skill_describes_like_and_levels",
     "test_the_skill_reference_matches_the_parser",
+    "test_every_command_module_is_registered",
     "test_skill_install_and_check",
     "test_the_skill_is_general",
     "test_the_skill_follows_the_authoring_guide",

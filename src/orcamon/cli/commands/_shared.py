@@ -1,0 +1,603 @@
+"""What every command module shares: the result and its emitter, the job
+loader, the argument groups and the small helpers more than one command uses.
+
+A command module declares its name, help line and example, the function that
+adds its arguments, its handler and two facts -- whether it takes a JOB and
+whether it is refused on a remote root. Its handler reads its flags into plain
+values, does the work and returns a `Result`; the shared emitter prints it.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import shlex
+import sys
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Callable
+
+from ...core import cache, envfile, remote
+from ...core.discovery import JobRef
+from ...core.job import Job
+from ...core.liveness import LivenessProbe, lookup, make_probe
+from ...core.report import describe_point
+from ...core.resolve import ResolveError, resolve
+from ...core.status import PROGRAM_NAMES, Status, may_still_run
+from ..constants import (
+    DEFAULT_MAX_LINES, EXIT_JOB_BAD, EXIT_OK, EXIT_USAGE, POINT_HELP, SCHEMA,
+)
+
+BAD = frozenset({Status.FAILED.value, Status.STOPPED.value})
+
+Formatter = argparse.RawDescriptionHelpFormatter
+
+# Options (on the main parser and every subcommand) that take a value, so
+# that value is not mistaken for the first positional word.
+VALUED_OPTIONS = {"--root", "--liveness", "--quiet-after"}
+
+
+class UsageError(Exception):
+    """Exit 2 with this message on stderr."""
+
+
+@dataclass
+class Result:
+    """What a handler returns: the JSON document (or None), the text lines (or
+    None), the exit code, an optional error message printed after the lines,
+    and whether the text is subject to `--max-lines`."""
+    doc: dict | None = None
+    lines: list[str] | None = None
+    code: int = EXIT_OK
+    error: str | None = None
+    capped: bool = True
+
+
+@dataclass(frozen=True)
+class Command:
+    """One command module's declaration. The parser builder walks a list of
+    these; the shared runner calls the handler and emits its result."""
+    name: str
+    help: str
+    example: str
+    add_arguments: Callable[[argparse.ArgumentParser], None]
+    handler: Callable
+    takes_job: bool = False
+    remote_refused: bool = False
+
+
+class Step(argparse.Action):
+    """One selection step: record `(dest, value)` in the order the command
+    line gives it, so `select` can apply its steps in that order (D10)."""
+
+    def __call__(self, parser, namespace, values, option_string=None):
+        steps = list(getattr(namespace, "steps", None) or [])
+        steps.append((self.dest, values))
+        setattr(namespace, "steps", steps)
+
+
+# --- the emitter ------------------------------------------------------------
+
+
+class Out:
+    """Collects text lines; the emitter prints at most `max_lines` of them and
+    when it has to cut, the last line says how many were dropped and how to see
+    them."""
+
+    def __init__(self, max_lines: int | None):
+        self.max_lines = max_lines
+        self.lines: list[str] = []
+
+    def __call__(self, text: str = "") -> None:
+        self.lines.extend(text.split("\n"))
+
+    def flush(self) -> None:
+        lines = self.lines
+        if self.max_lines is not None and len(lines) > self.max_lines:
+            dropped = len(lines) - (self.max_lines - 1)
+            lines = lines[: self.max_lines - 1] + [
+                f"... {dropped} more lines (raise --max-lines, or use --json)"
+            ]
+        if lines:
+            sys.stdout.write("\n".join(lines) + "\n")
+        self.lines = []
+
+
+def emit_json(doc: dict) -> None:
+    sys.stdout.write(json.dumps({"schema": SCHEMA, **doc}, indent=None, separators=(",", ":")) + "\n")
+
+
+def error(message: str) -> int:
+    print(f"orcamon: {message}", file=sys.stderr)
+    return EXIT_USAGE
+
+
+def emit(args, result: Result) -> int:
+    """Print a handler's result: the document under `--json` when it has one,
+    otherwise the lines (with the line cap a result asks for); then the error
+    message on standard error. Returns the code.
+
+    A result with no document prints its lines even under `--json`: that is
+    what `run` does when its input has errors, and it must not change."""
+    if getattr(args, "json", False) and result.doc is not None:
+        emit_json(result.doc)
+    elif result.lines is not None:
+        cap = getattr(args, "max_lines", None) if result.capped else None
+        out = Out(cap)
+        for line in result.lines:
+            out(line)
+        out.flush()
+    if result.error is not None:
+        print(f"orcamon: {result.error}", file=sys.stderr)
+    return result.code
+
+
+def runner_for(cmd: Command) -> Callable:
+    """The function the parser stores as `args.func`: load the JOB a command
+    declares (exit 2 when it resolves to none or several), call the handler,
+    turn a usage error into exit 2, and emit the result."""
+    def run(args) -> int:
+        try:
+            if cmd.takes_job:
+                job = _load(args, args.job)
+                result = cmd.handler(args, job)
+            else:
+                result = cmd.handler(args)
+        except (ResolveError, UsageError) as exc:
+            return error(str(exc))
+        return emit(args, result)
+
+    run.remote_refused = cmd.remote_refused
+    run.takes_job = cmd.takes_job
+    run.__name__ = f"run_{cmd.name}"
+    run.__doc__ = cmd.handler.__doc__
+    return run
+
+
+def add_command(sub, cmd: Command) -> argparse.ArgumentParser:
+    """One subcommand parser, built from its module's declaration. Its own
+    copy of the shared options defaults to SUPPRESS."""
+    p = sub.add_parser(cmd.name, help=cmd.help,
+                       description=f"{cmd.help}\n\nexample: {cmd.example}",
+                       formatter_class=Formatter)
+    common(p, suppress=True)
+    cmd.add_arguments(p)
+    p.set_defaults(func=runner_for(cmd), example=cmd.example)
+    return p
+
+
+# --- the shared argument groups ---------------------------------------------
+
+
+def common(parser: argparse.ArgumentParser, suppress: bool) -> None:
+    """Options every command accepts, before or after its name. The copy on
+    each subcommand defaults to SUPPRESS, so an option given before the
+    command is not overwritten by the subcommand's default."""
+    from ...core import liveness
+    from ...core.status import QUIET_AFTER_S
+
+    d = (lambda v: argparse.SUPPRESS) if suppress else (lambda v: v)
+    parser.add_argument("--root", default=d(os.environ.get("ORCAMON_ROOT", ".")), metavar="DIR",
+                        help="where jobs are looked for (default: $ORCAMON_ROOT or .)")
+    parser.add_argument("--liveness", choices=("auto", *liveness.PROBES), default=d("auto"),
+                        help="how a job is known to be running (default: auto)")
+    parser.add_argument("--quiet-after", type=float, default=d(QUIET_AFTER_S), metavar="S",
+                        help=f"seconds without output before a job of unknown liveness "
+                             f"is called quiet (default: {QUIET_AFTER_S:g})")
+    parser.add_argument("--no-cache", action="store_true", default=d(False),
+                        help="parse every output from scratch; neither read nor write the state cache")
+
+
+def output(parser: argparse.ArgumentParser, lines: bool = True) -> None:
+    parser.add_argument("--json", action="store_true", help="print one JSON document instead of text")
+    if lines:
+        parser.add_argument("--max-lines", type=int, default=DEFAULT_MAX_LINES, metavar="N",
+                            help="cap on text output lines (default: %(default)s)")
+
+
+def job_argument(parser: argparse.ArgumentParser, many: bool = False) -> None:
+    parser.add_argument("job", nargs="+" if many else None, metavar="JOB",
+                        help="a job directory, a .inp/.out file, or (part of) a job's label")
+
+
+# The geometry address: `--cycle`, `--step` and `--point`. A command that takes
+# them says which and in what order; a command whose help wording differs
+# passes it, so every `--help` stays byte-identical.
+_GEOMETRY_ARGUMENTS = {
+    "cycle": ("--cycle", "C", "optimization cycle (within --step for a scan)"),
+    "step": ("--step", "S", "scan step (its last cycle unless --cycle)"),
+    "point": ("--point", "N", POINT_HELP),
+}
+
+
+def geometry_address(parser: argparse.ArgumentParser, order=("cycle", "step", "point"),
+                     prefix: str = "", help_map: dict | None = None) -> None:
+    for key in order:
+        flag, metavar, help_ = _GEOMETRY_ARGUMENTS[key]
+        if help_map is not None and key in help_map:
+            help_ = help_map[key]
+        parser.add_argument(prefix + flag, type=int, metavar=metavar, help=help_)
+
+
+# --- the shared wrapper and helpers -----------------------------------------
+
+
+def _probe(args) -> LivenessProbe:
+    mirror = getattr(args, "mirror", None)
+    if mirror is not None:
+        return mirror.probe(args.liveness, args.quiet_after)
+    return make_probe(args.liveness, quiet_after=args.quiet_after)
+
+
+def _root(args) -> Path:
+    return Path(args.root).expanduser()
+
+
+def _run_environment(args) -> tuple[Path, list[str] | None, dict]:
+    """The environment `run` starts a job with (ADR-0005): the `--env-file`,
+    or `<root>/.orcamon.env`, merged UNDER the process environment, so a
+    one-off `XTBEXE=… orcamon run` wins on a clash. Returns `(the file looked
+    for, its keys in order, the child's environment)`; the keys are None when
+    the file does not exist, so the caller can say none was used. A malformed
+    file is a `UsageError`; a file that does not exist is not an error."""
+    source = (Path(args.env_file).expanduser() if args.env_file
+              else _root(args) / envfile.ENV_FILE_NAME)
+    try:
+        values = envfile.read(source)
+    except envfile.EnvFileError as exc:
+        raise UsageError(str(exc)) from None
+    if values is None:
+        return source, None, dict(os.environ)
+    return source, list(values), {**values, **os.environ}
+
+
+def _external_xtb(args, job: Job) -> dict | None:
+    """The environment ORCA would give a job's external xtb (D11): `{"value",
+    "source"}` -- the process environment's `XTBEXE`, or the root's
+    `.orcamon.env` one (`source` its path), or `{"value": None, "source":
+    None}` when neither sets it. None when the job has no ORCA input or does
+    not call xtb, so the line is shown only where it means something."""
+    from ...core.orca_input import uses_external_xtb
+
+    inp = job.input
+    if job.state.program != "orca" or inp is None or not uses_external_xtb(inp):
+        return None
+    process = os.environ.get("XTBEXE")
+    if process:
+        return {"value": process, "source": "process"}
+    path = _root(args) / envfile.ENV_FILE_NAME
+    try:
+        values = envfile.read(path)
+    except envfile.EnvFileError:
+        # `run` refuses a malformed file; `show`/`check` must still answer,
+        # so the line falls back to naming no file value.
+        values = None
+    if values is not None and "XTBEXE" in values:
+        return {"value": values["XTBEXE"], "source": str(path)}
+    return {"value": None, "source": None}
+
+
+def _external_xtb_text(info: dict) -> str:
+    """The one informational line `check` and `show` print for an external
+    xtb job: the effective `XTBEXE`, its env-file source when it has one, or
+    `unset`. Information, never an attention flag."""
+    if info["value"] is None:
+        return "external xtb  XTBEXE unset"
+    origin = (f" (from {info['source']})"
+              if info["source"] and info["source"] != "process" else "")
+    return f"external xtb  XTBEXE={info['value']}{origin}"
+
+
+def _first_job(args):
+    """The first JOB argument of a command, a string or the head of a list."""
+    job = getattr(args, "job", None)
+    if isinstance(job, list):
+        job = job[0] if job else None
+    return job if isinstance(job, str) else None
+
+
+def _mirror_job_args(args, mirror: remote.Mirror) -> None:
+    """Every JOB argument under the remote root as its mirror path (D6), so
+    the remote path a person typed and the mirror path `orcamon view` prints
+    both work."""
+    remote_root = mirror.remote_root
+    if remote_root is None:
+        return
+    prefix = remote_root if remote_root.endswith("/") else remote_root + "/"
+
+    def local(arg: str) -> str:
+        if arg == remote_root or arg.startswith(prefix):
+            found = mirror.local_path(arg)
+            if found is not None:
+                return str(found)
+        return arg
+
+    job = getattr(args, "job", None)
+    if isinstance(job, list):
+        args.job = [local(arg) for arg in job]
+    elif isinstance(job, str):
+        args.job = local(job)
+
+
+def attach_remote(args) -> int | None:
+    """Point a command at the mirror of a remote root, or refuse (D6, D7, D9).
+
+    `--root HOST:PATH` and a JOB argument inside a mirror both name a remote
+    root; anything else takes today's local path unchanged (D15). A read
+    command syncs first unless the mirror is fresh, then its JOB arguments are
+    rewritten to mirror paths, so the rest of the command does not know."""
+    command = getattr(args, "command", None)
+    if command is None or command in ("view", "skill", "connect"):
+        return None
+    spec = remote.parse_spec(getattr(args, "tui_root", None) or args.root)
+    if spec is not None:
+        mirror = remote.Mirror(spec)
+    else:
+        first = _first_job(args)
+        mirror = remote.Mirror.containing(first) if first is not None else None
+    if mirror is None:
+        return None
+    # A moved command declares its own refusal; the transitional set still
+    # names the ones that have not moved yet.
+    refused = getattr(getattr(args, "func", None), "remote_refused", False)
+    if refused or command in _pending_remote_refused():
+        return error(f"`orcamon {command}` works only on a local root for now: "
+                     f"{mirror.spec} is a mirror of another machine")
+    args.mirror = mirror
+    args.root = str(mirror.root)
+    if getattr(args, "tui_root", None):
+        args.tui_root = str(mirror.root)
+    if command == "tui":
+        return None  # the TUI opens the connection itself, where a prompt can be answered
+
+    def progress(done: int, total: int) -> None:
+        if total >= 16_000_000:
+            print(f"orcamon: mirroring {mirror.spec}: {done / 1e6:.0f} of {total / 1e6:.0f} MB",
+                  file=sys.stderr)
+
+    try:
+        mirror.sync(max_age=remote.FRESH_S, progress=progress)
+    except remote.RemoteError as exc:
+        return error(str(exc))
+    _mirror_job_args(args, mirror)
+    return None
+
+
+def _pending_remote_refused() -> frozenset:
+    """The commands not yet moved keep their names here; the transitional
+    module owns the set, so deleting it is deleting this hook."""
+    from . import _pending
+
+    return getattr(_pending, "REMOTE_REFUSED", frozenset())
+
+
+def _load_ref(ref: JobRef, root: Path, probe: LivenessProbe, snapshot, args, now=None) -> Job:
+    job = Job.from_ref(ref, root)
+    use_cache = not args.no_cache
+    restored = use_cache and cache.restore(job.state)
+    offset = job.state.offset
+    job.refresh(lookup(snapshot, probe, ref.path, ref.stem, program=job.state.program),
+                now=now, quiet_after=args.quiet_after)
+    # Saved only when this call read something: an unchanged finished job
+    # costs one stat and one small unpickle, and writes nothing.
+    if use_cache and (not restored or job.state.offset != offset):
+        cache.save(job.state)
+    return job
+
+
+def _load(args, arg: str) -> Job:
+    root = _root(args)
+    ref = resolve(arg, root)
+    probe = _probe(args)
+    return _load_ref(ref, root, probe, probe.snapshot([ref.path]), args)
+
+
+def _draft_loader(args):
+    """The loader the command tier hands the core draft operation, so
+    `--no-cache` and the liveness options are honoured when a written draft
+    is loaded (D5)."""
+    return lambda path: _load(args, str(path))
+
+
+def _draft_exit(findings) -> int:
+    """The one rule for a written draft or a replaced seed: a check error
+    exits 1 and the files are kept (D5)."""
+    return EXIT_JOB_BAD if findings.errors else EXIT_OK
+
+
+def _seed_hessian(args, ref: str) -> tuple[Path, str]:
+    """The finished `<stem>.hess` a `--inhess` JOB names (D17), and its path as
+    text: what `derive` and `displace` write into a draft's `%geom` block. A
+    job with no `<stem>.hess`, or no such job, is a `UsageError`."""
+    try:
+        hjob = _load(args, ref)
+    except ResolveError as exc:
+        raise UsageError(str(exc)) from None
+    hess = hjob.state.path / f"{hjob.state.stem}.hess"
+    if not hess.is_file():
+        raise UsageError(f"{hjob.label} has no {hess.name}: "
+                         "--inhess reads a finished Hessian")
+    return hess.resolve(), str(hess)
+
+
+def _job_exit(job: Job) -> int:
+    return EXIT_JOB_BAD if job.status.value in BAD else EXIT_OK
+
+
+def _orca_only(job: Job, command: str) -> None:
+    """Refuse a command that reads or writes an ORCA input or ORCA's own
+    error markers on another program's run (D11): there is no `<stem>.inp`
+    to check or run, and no ORCA error line to scan. The message names the
+    run's program and, for `input` and `errors`, where to look instead."""
+    if job.state.program == "orca":
+        return
+    message = (f"{command} works on ORCA jobs; {job.label} is a "
+               f"{PROGRAM_NAMES[job.state.program]} job")
+    command_line = getattr(job.state, "command_line", None)
+    if command == "input" and command_line is not None:
+        message += f" (its command: {command_line})"
+    if command == "errors":
+        message += "; show lists its crash lines"
+    raise UsageError(message)
+
+
+def _refuse_if_running(job: Job, what: str) -> None:
+    """Refuse a write or a delete when the job may still be running; the rule
+    is `status.may_still_run` (D18)."""
+    if may_still_run(job):
+        raise UsageError(
+            f"{job.label} is {job.status.value}: {what} only a job that is not running; "
+            f"orcamon stop it first if the person asks (a quiet job's liveness is unknown: "
+            f"--liveness process reads this machine's processes)")
+
+
+def _rerun_hint(job: Job) -> str:
+    """The command that keeps a replaced job's old output as `.out.N`: the
+    label is shell-quoted, a label may hold spaces. `edit` and `derive` both
+    print it, in the text line and as the JSON `next` value, so an agent can
+    run what it reads."""
+    return f"orcamon run {shlex.quote(job.label)} --rerun"
+
+
+def _with_job(func):
+    """Resolve the JOB argument (exit 2 on no match or several) and hand the
+    loaded job to `func`. Kept for the commands not yet moved."""
+    def run(args):
+        try:
+            job = _load(args, args.job)
+        except ResolveError as exc:
+            return error(str(exc))
+        try:
+            return func(args, job)
+        except UsageError as exc:
+            return error(str(exc))
+    run.__name__ = func.__name__
+    run.__doc__ = func.__doc__
+    run.takes_job = True
+    run.remote_refused = False
+    return run
+
+
+def parse_duration(text: str) -> float:
+    m = re.fullmatch(r"\s*(\d+(?:\.\d+)?)\s*([smhd]?)\s*", text)
+    if not m:
+        raise UsageError(f"bad duration {text!r}: use a number with s, m, h or d (e.g. 30m)")
+    return float(m.group(1)) * {"": 1, "s": 1, "m": 60, "h": 3600, "d": 86400}[m.group(2)]
+
+
+# --- helpers more than one command uses -------------------------------------
+
+
+def _progress(r) -> str:
+    # An IRC's progress is its two directions, in points, and lives in the
+    # parsed rows rather than in the job's cycle.
+    if r._path_progress is not None:
+        return r._path_progress
+    if r.scan_step is not None:
+        total = f"/{r.scan_total}" if r.scan_total else ""
+        return f"step {r.scan_step}{total}·{r.cycle or 0}"
+    if r.cycle:
+        return f"cyc {r.cycle}" + (f"/{r.max_cycles}" if r.max_cycles else "")
+    return "-"
+
+
+def _find_point(state, step: int | None, cycle: int | None):
+    """The point asked for, and the name it was asked by. Raises UsageError
+    when the point was never reached or has fallen out of the history."""
+    if step is None and cycle is None:
+        for p in reversed(state.points):
+            if p.atoms:
+                return p, "latest"
+        return None, "latest"
+    if step is not None and cycle is None:
+        p = state.scan_points.get(step)
+        if p is None:
+            raise UsageError(f"scan step {step}: not reached (steps {_range(sorted(state.scan_points))})")
+        return p, f"scan step {step}"
+    key = (step, cycle)
+    for p in state.points:
+        if p.key == key:
+            return p, describe_point(p)
+    name = f"scan step {step} · cycle {cycle}" if step is not None else f"cycle {cycle}"
+    kept = [p.cycle for p in state.points if p.scan_step == step]
+    raise UsageError(f"{name}: not in the kept history (cycles {_range(kept)})")
+
+
+def _range(values) -> str:
+    return f"{values[0]}-{values[-1]}" if values else "none"
+
+
+def _path_point(job: Job, n: int):
+    """The path point the signed IRC point, NEB image, ensemble conformer or
+    DOCKER structure `n` names. Refused with the path's range when there is no
+    path or no such point, and by label when its geometry has not been written
+    yet."""
+    from ...core import paths
+
+    view = paths.reaction_path(job)
+    if view is None:
+        raise UsageError("--point needs an IRC, an NEB or a finished CREST ensemble, or an "
+                         "ORCA-DOCKER pose set; this job has none")
+    point = next((p for p in view.points if p.index == n), None)
+    if point is None:
+        first, last = view.points[0], view.points[-1]
+        raise UsageError(f"point {n} is not on the path (points {first.index} to {last.index})")
+    if not point.atoms:
+        raise UsageError(f"{point.label}: geometry not written yet")
+    return point
+
+
+def _requested_point(args, job: Job, whole_system: bool = True):
+    """The point `geom`'s and `measure`'s flags name: `--point`, the
+    `--step`/`--cycle` pair, or the latest the log printed -- falling back to
+    the geometry file the job wrote or its input, never to another cycle's
+    coordinates. On a multilayer job whose log printed only a subsystem the
+    point is the whole-system geometry unless `whole_system=False`. Raises
+    UsageError when there is none."""
+    state = job.state
+    if args.point is not None:
+        if args.cycle is not None or args.step is not None:
+            raise UsageError("--point cannot be combined with --cycle or --step")
+        point = _path_point(job, args.point)
+        asked = describe_point(point)
+    else:
+        point, asked = _find_point(state, args.step, args.cycle)
+        if whole_system and job.file_geometry is not None and job.geometry_is_partial():
+            # The log printed only a QM subsystem: every point is the whole
+            # system orcamon has, numbered as ORCA numbers it, and named by its
+            # source -- the same geometry the TUI draws (D1-D3).
+            point = job.file_geometry
+        if point is None and job.file_geometry is not None:
+            # Nothing printed, but the job wrote a geometry file (SOLVATOR) or
+            # has an input geometry. It is named as such, never as a cycle.
+            point = job.file_geometry
+        if point is None:
+            raise UsageError("no coordinates printed yet, and no geometry file to read")
+    if not point.atoms:
+        history = list(state.points)
+        i = next((k for k, p in enumerate(history) if p is point), len(history))
+        earlier = next((p for p in reversed(history[:i]) if p.atoms), None)
+        hint = f"; nearest earlier with coordinates: {describe_point(earlier)}" if earlier else ""
+        raise UsageError(f"{describe_point(point) or asked}: coordinates not printed{hint}")
+    return point
+
+
+def _point_doc(point) -> dict:
+    """The JSON `point` block every command that reports a geometry shares."""
+    return {"scan_step": point.scan_step, "cycle": point.cycle,
+            "energy_eh": point.energy, "energy_label": point.energy_label,
+            "source": getattr(point, "source", "output")}
+
+
+def _side_point(args, job: Job, side: str):
+    """One side of `compare`: the geometry its `--SIDE-cycle/-step/-point`
+    names, or the latest printed; the whole system on a partial multilayer job
+    (the same choice `geom` makes)."""
+    flags = argparse.Namespace(point=getattr(args, f"{side}_point"),
+                               step=getattr(args, f"{side}_step"),
+                               cycle=getattr(args, f"{side}_cycle"))
+    try:
+        return _requested_point(flags, job)
+    except UsageError as exc:
+        raise UsageError(f"{side}: {exc}") from None

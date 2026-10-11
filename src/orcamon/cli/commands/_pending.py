@@ -1,15 +1,13 @@
-"""One function per `orcamon` subcommand. Standard library only.
+"""The commands not yet moved to a module of their own.
 
-Every command reads jobs the same way (`_load`): resolve the argument, take
-ONE liveness snapshot, read the output (resuming from the state cache when
-its entry is still valid), and build the `JobReport` the TUI would show. What each prints is
-a rendering of that report or of the parsed state behind it -- never a
-second computation of the same number.
+Transitional: this module ends the work empty of commands, and is deleted by
+the ticket that writes down how a command is added. Until then it holds the
+handlers still in the old shape (returning an exit code) and the old parser
+blocks, so `orcamon --help` and every output stay exactly as they were.
 """
 from __future__ import annotations
 
 import argparse
-import json
 import math
 import os
 import re
@@ -21,598 +19,38 @@ import time
 from collections import deque
 from pathlib import Path
 
-from .. import __version__  # noqa: F401 -- `orcamon --version` reads it here
-from ..core import barrier, bondorders, cache, commandjob, cresttoml, draft, edit, envfile, geometry, inputcheck, inventory, named, paths, remote, rings, runner, selection, steer
-from ..core.discovery import JobRef, discover
-from ..core.geometry import (
-    View, _check_in_range, bonds, measure, measurement_text, parse_atom_list, read_molfile, read_xyz,
+from ...core import (barrier, bondorders, cache, commandjob, cresttoml, draft, edit,
+                     geometry, inputcheck, inventory, named, paths, remote, rings,
+                     runner, selection, steer)
+from ...core.geometry import (REPRESENTATIONS, View, _check_in_range, bonds, measure,
+                              measurement_text, parse_atom_list, read_molfile, read_xyz)
+from ...core.job import Job
+from ...core.liveness import lookup
+from ...core.orca_input import (OPTIMIZER_RUN_TYPES, leading_notes, parse_input, qm_atoms)
+from ...core.parser import _CRASH_RE, _QM2_ERROR_RE, HISTORY_LEN, READ_CHUNK_BYTES
+from ...core.report import (JobReport, build_report, describe_point, render_plain,
+                            scan_profile)
+from ...core.resolve import ResolveError, resolve
+from ...core.status import PROGRAM_NAMES, Status
+from ...core.units import EH_TO_KJ_PER_MOL, format_age
+from .. import skill
+from ..constants import (EXIT_JOB_BAD, EXIT_OK, EXIT_TIMEOUT, EXIT_USAGE, POINT_HELP,
+                         TAIL_CAP)
+from ._shared import (
+    BAD, Formatter, Out, UsageError, _draft_exit, _draft_loader, _external_xtb,
+    _external_xtb_text, _find_point, _job_exit, _load, _orca_only,
+    _path_point, _point_doc, _probe, _progress, _refuse_if_running,
+    _requested_point, _rerun_hint, _root, _run_environment, _seed_hessian,
+    _side_point, _with_job,
 )
-from ..core.job import Job
-from ..core.liveness import LivenessProbe, lookup, make_probe
-from ..core.orca_input import OPTIMIZER_RUN_TYPES, leading_notes, parse_input, qm_atoms, uses_external_xtb
-from ..core.parser import _CRASH_RE, _QM2_ERROR_RE, HISTORY_LEN, READ_CHUNK_BYTES
-from ..core.report import (
-    JobReport, build_report, describe_point, render_plain, render_steps_plain, scan_profile,
-    steps_rows,
-)
-from ..core.resolve import ResolveError, resolve
-from ..core.status import PROGRAM_NAMES, Status, may_still_run
-from ..core.units import EH_TO_KJ_PER_MOL, format_age
+from ._shared import emit_json as _emit_json, error as _error, Step as _Step
+from ._shared import common as _common, job_argument as _job, output as _output
 
-SCHEMA = 1
-EXIT_OK, EXIT_JOB_BAD, EXIT_USAGE, EXIT_TIMEOUT = 0, 1, 2, 4
-BAD = frozenset({Status.FAILED.value, Status.STOPPED.value})
-
-TAIL_CAP = 400
 ERRORS_SHOWN = 20
 ENERGIES_DEFAULT_LAST = 50
 
-# Commands that only mean something on the machine that holds the jobs (D9):
-# `check` measures THIS machine's CPUs and memory, and the others write or
-# signal a job there. The mirror holds only inputs, outputs and `.xyz` files,
-# so a command that writes a job or reads its other files cannot answer from it.
-REMOTE_REFUSED = frozenset({"edit", "check", "run", "stop", "derive", "clean", "files",
+REMOTE_REFUSED = frozenset({"edit", "check", "run", "stop", "derive", "clean",
                             "new", "build", "displace"})
-
-
-class UsageError(Exception):
-    """Exit 2 with this message on stderr."""
-
-
-# --- plumbing ---------------------------------------------------------------
-
-
-class Out:
-    """Collects text lines and prints at most `max_lines` of them; when it
-    has to cut, the last line says how many were dropped and how to see
-    them."""
-
-    def __init__(self, max_lines: int | None):
-        self.max_lines = max_lines
-        self.lines: list[str] = []
-
-    def __call__(self, text: str = "") -> None:
-        self.lines.extend(text.split("\n"))
-
-    def flush(self) -> None:
-        lines = self.lines
-        if self.max_lines is not None and len(lines) > self.max_lines:
-            dropped = len(lines) - (self.max_lines - 1)
-            lines = lines[: self.max_lines - 1] + [
-                f"... {dropped} more lines (raise --max-lines, or use --json)"
-            ]
-        if lines:
-            sys.stdout.write("\n".join(lines) + "\n")
-        self.lines = []
-
-
-def _emit_json(doc: dict) -> None:
-    sys.stdout.write(json.dumps({"schema": SCHEMA, **doc}, indent=None, separators=(",", ":")) + "\n")
-
-
-def _error(message: str) -> int:
-    print(f"orcamon: {message}", file=sys.stderr)
-    return EXIT_USAGE
-
-
-def _probe(args) -> LivenessProbe:
-    mirror = getattr(args, "mirror", None)
-    if mirror is not None:
-        return mirror.probe(args.liveness, args.quiet_after)
-    return make_probe(args.liveness, quiet_after=args.quiet_after)
-
-
-def _root(args) -> Path:
-    return Path(args.root).expanduser()
-
-
-def _run_environment(args) -> tuple[Path, list[str] | None, dict]:
-    """The environment `run` starts a job with (ADR-0005): the `--env-file`,
-    or `<root>/.orcamon.env`, merged UNDER the process environment, so a
-    one-off `XTBEXE=… orcamon run` wins on a clash. Returns `(the file looked
-    for, its keys in order, the child's environment)`; the keys are None when
-    the file does not exist, so the caller can say none was used. A malformed
-    file is a `UsageError`; a file that does not exist is not an error."""
-    source = (Path(args.env_file).expanduser() if args.env_file
-              else _root(args) / envfile.ENV_FILE_NAME)
-    try:
-        values = envfile.read(source)
-    except envfile.EnvFileError as exc:
-        raise UsageError(str(exc)) from None
-    if values is None:
-        return source, None, dict(os.environ)
-    return source, list(values), {**values, **os.environ}
-
-
-def _external_xtb(args, job: Job) -> dict | None:
-    """The environment ORCA would give a job's external xtb (D11): `{"value",
-    "source"}` -- the process environment's `XTBEXE`, or the root's
-    `.orcamon.env` one (`source` its path), or `{"value": None, "source":
-    None}` when neither sets it. None when the job has no ORCA input or does
-    not call xtb, so the line is shown only where it means something."""
-    inp = job.input
-    if job.state.program != "orca" or inp is None or not uses_external_xtb(inp):
-        return None
-    process = os.environ.get("XTBEXE")
-    if process:
-        return {"value": process, "source": "process"}
-    path = _root(args) / envfile.ENV_FILE_NAME
-    try:
-        values = envfile.read(path)
-    except envfile.EnvFileError:
-        # `run` refuses a malformed file; `show`/`check` must still answer,
-        # so the line falls back to naming no file value.
-        values = None
-    if values is not None and "XTBEXE" in values:
-        return {"value": values["XTBEXE"], "source": str(path)}
-    return {"value": None, "source": None}
-
-
-def _external_xtb_text(info: dict) -> str:
-    """The one informational line `check` and `show` print for an external
-    xtb job: the effective `XTBEXE`, its env-file source when it has one, or
-    `unset`. Information, never an attention flag."""
-    if info["value"] is None:
-        return "external xtb  XTBEXE unset"
-    origin = (f" (from {info['source']})"
-              if info["source"] and info["source"] != "process" else "")
-    return f"external xtb  XTBEXE={info['value']}{origin}"
-
-
-def _first_job(args):
-    """The first JOB argument of a command, a string or the head of a list."""
-    job = getattr(args, "job", None)
-    if isinstance(job, list):
-        job = job[0] if job else None
-    return job if isinstance(job, str) else None
-
-
-def _mirror_job_args(args, mirror: remote.Mirror) -> None:
-    """Every JOB argument under the remote root as its mirror path (D6), so
-    the remote path a person typed and the mirror path `orcamon view` prints
-    both work."""
-    root = mirror.remote_root
-    if root is None:
-        return
-    prefix = root if root.endswith("/") else root + "/"
-
-    def local(arg: str) -> str:
-        if arg == root or arg.startswith(prefix):
-            found = mirror.local_path(arg)
-            if found is not None:
-                return str(found)
-        return arg
-
-    job = getattr(args, "job", None)
-    if isinstance(job, list):
-        args.job = [local(arg) for arg in job]
-    elif isinstance(job, str):
-        args.job = local(job)
-
-
-def attach_remote(args) -> int | None:
-    """Point a command at the mirror of a remote root, or refuse (D6, D7, D9).
-
-    `--root HOST:PATH` and a JOB argument inside a mirror both name a remote
-    root; anything else takes today's local path unchanged (D15). A read
-    command syncs first unless the mirror is fresh, then its JOB arguments are
-    rewritten to mirror paths, so the rest of the command does not know."""
-    command = getattr(args, "command", None)
-    if command is None or command in ("view", "skill", "connect"):
-        return None
-    spec = remote.parse_spec(getattr(args, "tui_root", None) or args.root)
-    if spec is not None:
-        mirror = remote.Mirror(spec)
-    else:
-        first = _first_job(args)
-        mirror = remote.Mirror.containing(first) if first is not None else None
-    if mirror is None:
-        return None
-    if command in REMOTE_REFUSED:
-        return _error(f"`orcamon {command}` works only on a local root for now: "
-                      f"{mirror.spec} is a mirror of another machine")
-    args.mirror = mirror
-    args.root = str(mirror.root)
-    if getattr(args, "tui_root", None):
-        args.tui_root = str(mirror.root)
-    if command == "tui":
-        return None  # the TUI opens the connection itself, where a prompt can be answered
-
-    def progress(done: int, total: int) -> None:
-        if total >= 16_000_000:
-            print(f"orcamon: mirroring {mirror.spec}: {done / 1e6:.0f} of {total / 1e6:.0f} MB",
-                  file=sys.stderr)
-
-    try:
-        mirror.sync(max_age=remote.FRESH_S, progress=progress)
-    except remote.RemoteError as exc:
-        return _error(str(exc))
-    _mirror_job_args(args, mirror)
-    return None
-
-
-def _load_ref(ref: JobRef, root: Path, probe: LivenessProbe, snapshot, args, now=None) -> Job:
-    job = Job.from_ref(ref, root)
-    use_cache = not args.no_cache
-    restored = use_cache and cache.restore(job.state)
-    offset = job.state.offset
-    job.refresh(lookup(snapshot, probe, ref.path, ref.stem, program=job.state.program),
-                now=now, quiet_after=args.quiet_after)
-    # Saved only when this call read something: an unchanged finished job
-    # costs one stat and one small unpickle, and writes nothing.
-    if use_cache and (not restored or job.state.offset != offset):
-        cache.save(job.state)
-    return job
-
-
-def _load(args, arg: str) -> Job:
-    root = _root(args)
-    ref = resolve(arg, root)
-    probe = _probe(args)
-    return _load_ref(ref, root, probe, probe.snapshot([ref.path]), args)
-
-
-def _draft_loader(args):
-    """The loader the command tier hands the core draft operation, so
-    `--no-cache` and the liveness options are honoured when a written draft
-    is loaded (D5)."""
-    return lambda path: _load(args, str(path))
-
-
-def _draft_exit(findings) -> int:
-    """The one rule for a written draft or a replaced seed: a check error
-    exits 1 and the files are kept (D5)."""
-    return EXIT_JOB_BAD if findings.errors else EXIT_OK
-
-
-def _seed_hessian(args, ref: str) -> tuple[Path, str]:
-    """The finished `<stem>.hess` a `--inhess` JOB names (D17), and its path as
-    text: what `derive` and `displace` write into a draft's `%geom` block. A
-    job with no `<stem>.hess`, or no such job, is a `UsageError`."""
-    try:
-        hjob = _load(args, ref)
-    except ResolveError as exc:
-        raise UsageError(str(exc)) from None
-    hess = hjob.state.path / f"{hjob.state.stem}.hess"
-    if not hess.is_file():
-        raise UsageError(f"{hjob.label} has no {hess.name}: "
-                         "--inhess reads a finished Hessian")
-    return hess.resolve(), str(hess)
-
-
-def _job_exit(job: Job) -> int:
-    return EXIT_JOB_BAD if job.status.value in BAD else EXIT_OK
-
-
-def _orca_only(job: Job, command: str) -> None:
-    """Refuse a command that reads or writes an ORCA input or ORCA's own
-    error markers on another program's run (D11): there is no `<stem>.inp`
-    to check or run, and no ORCA error line to scan. The message names the
-    run's program and, for `input` and `errors`, where to look instead."""
-    if job.state.program == "orca":
-        return
-    message = (f"{command} works on ORCA jobs; {job.label} is a "
-               f"{PROGRAM_NAMES[job.state.program]} job")
-    command_line = getattr(job.state, "command_line", None)
-    if command == "input" and command_line is not None:
-        message += f" (its command: {command_line})"
-    if command == "errors":
-        message += "; show lists its crash lines"
-    raise UsageError(message)
-
-
-def _refuse_if_running(job: Job, what: str) -> None:
-    """Refuse a write or a delete when the job may still be running; the rule
-    is `status.may_still_run` (D18)."""
-    if may_still_run(job):
-        raise UsageError(
-            f"{job.label} is {job.status.value}: {what} only a job that is not running; "
-            f"orcamon stop it first if the person asks (a quiet job's liveness is unknown: "
-            f"--liveness process reads this machine's processes)")
-
-
-def _rerun_hint(job: Job) -> str:
-    """The command that keeps a replaced job's old output as `.out.N`: the
-    label is shell-quoted, a label may hold spaces. `edit` and `derive` both
-    print it, in the text line and as the JSON `next` value, so an agent can
-    run what it reads."""
-    return f"orcamon run {shlex.quote(job.label)} --rerun"
-
-
-def _with_job(func):
-    """Resolve the JOB argument (exit 2 on no match or several) and hand the
-    loaded job to `func`."""
-    def run(args):
-        try:
-            job = _load(args, args.job)
-        except ResolveError as exc:
-            return _error(str(exc))
-        try:
-            return func(args, job)
-        except UsageError as exc:
-            return _error(str(exc))
-    run.__name__ = func.__name__
-    run.__doc__ = func.__doc__
-    return run
-
-
-def parse_duration(text: str) -> float:
-    m = re.fullmatch(r"\s*(\d+(?:\.\d+)?)\s*([smhd]?)\s*", text)
-    if not m:
-        raise UsageError(f"bad duration {text!r}: use a number with s, m, h or d (e.g. 30m)")
-    return float(m.group(1)) * {"": 1, "s": 1, "m": 60, "h": 3600, "d": 86400}[m.group(2)]
-
-
-# --- tui --------------------------------------------------------------------
-
-TUI_MISSING = "the TUI needs the tui extra: uv tool install 'orcamon[tui]'"
-
-
-def add_tui_options(p) -> None:
-    """The TUI's own options. Declared here so the parser (and so the
-    generated reference) lists them without importing Textual."""
-    p.add_argument("--graphics", choices=("auto", "herdr", "kitty", "text"), default="auto",
-                   help="geometry pane: herdr/kitty pixels or text; auto asks the terminal "
-                        "and picks text inside tmux or screen (default: auto)")
-    p.add_argument("--notify", choices=("off", "bell", "osc", "all"), default="all",
-                   help="how finished/failed/stopped/stalled jobs and new flags are announced: "
-                        "terminal bell, OSC 9/777 desktop notification, or both. Inside tmux "
-                        "the OSC needs `set -g allow-passthrough on` (default: all)")
-    p.add_argument("--on-event", metavar="CMD",
-                   help="run CMD through the shell per event, with ORCAMON_EVENT, ORCAMON_JOB, "
-                        "ORCAMON_STATUS and ORCAMON_MESSAGE set (e.g. to push to a phone)")
-
-
-def cmd_tui(args) -> int:
-    # Bare `orcamon` is the TUI, and an agent or a script that types it has
-    # no terminal: Textual would hang or fail there. Say what to use instead.
-    if not (sys.stdin.isatty() and sys.stdout.isatty()):
-        return _error("the TUI needs a terminal; from a script or an agent use "
-                      "`orcamon ls`, `orcamon show JOB` or `orcamon --help`")
-    mirror = getattr(args, "mirror", None)
-    if mirror is not None:
-        # D5: open the shared connection HERE, before Textual owns the
-        # terminal, so ssh can ask the person for a password or a second
-        # factor; the first sync then runs behind the opening screen.
-        code = remote.connect(mirror.spec.host, interactive=True)
-        if code != 0:
-            return _error(f"could not connect to {mirror.spec.host} (ssh exit {code})")
-    try:
-        from ..tui.app import run
-    except ImportError as exc:
-        if exc.name and exc.name.split(".")[0] in {"textual", "textual_plotext", "plotext", "rich"}:
-            print(TUI_MISSING, file=sys.stderr)
-            return EXIT_USAGE
-        raise
-    root = mirror.root if mirror is not None else Path(
-        args.tui_root if args.tui_root else args.root).expanduser()
-    run(root, args)
-    return EXIT_OK
-
-
-# --- ls ---------------------------------------------------------------------
-
-
-def _progress(r: JobReport) -> str:
-    # An IRC's progress is its two directions, in points, and lives in the
-    # parsed rows rather than in the job's cycle.
-    if r._path_progress is not None:
-        return r._path_progress
-    if r.scan_step is not None:
-        total = f"/{r.scan_total}" if r.scan_total else ""
-        return f"step {r.scan_step}{total}·{r.cycle or 0}"
-    if r.cycle:
-        return f"cyc {r.cycle}" + (f"/{r.max_cycles}" if r.max_cycles else "")
-    return "-"
-
-
-def _energy_cell(r: JobReport) -> str:
-    if r.energy_eh is None:
-        return "-"
-    return f"{r.energy_eh:.6f}" + (f" {r.energy_label}" if r.energy_label else "")
-
-
-_STATUS_ORDER = {s.value: i for i, s in enumerate(
-    (Status.FAILED, Status.STOPPED, Status.STALLED, Status.QUIET, Status.RUNNING,
-     Status.QUEUED, Status.FINISHED, Status.NOT_RUN))}
-
-
-def _status_filter(text: str | None) -> set[str] | None:
-    if not text:
-        return None
-    wanted = set()
-    names = {s.value.rstrip("?"): s.value for s in Status}
-    for part in text.split(","):
-        part = part.strip().rstrip("?")
-        if part not in names:
-            raise UsageError(f"unknown status {part!r}; one of {', '.join(names)}")
-        wanted.add(names[part])
-    return wanted
-
-
-def cmd_ls(args) -> int:
-    """One line per job: status, progress, energy, imaginary count, output
-    age, label, and its attention flags after a `!`."""
-    try:
-        statuses = _status_filter(args.status)
-        since = parse_duration(args.since) if args.since else None
-    except UsageError as exc:
-        return _error(str(exc))
-    root = _root(args)
-    if not root.is_dir():
-        return _error(f"no such directory: {root}")
-    probe = _probe(args)
-    refs = discover(root, args.exclude)
-    snapshot = probe.snapshot([ref.path for ref in refs])
-    now = time.time()
-    method = args.method.casefold() if args.method else None
-    reports = []
-    for ref in refs:
-        job = _load_ref(ref, root, probe, snapshot, args, now=now)
-        r = build_report(job, now=now)
-        if statuses is not None and r.status not in statuses:
-            continue
-        if args.attention and not r.attention:
-            continue
-        if since is not None and (r.last_output_age_s is None or r.last_output_age_s > since):
-            continue
-        if method is not None and method not in r.method.casefold():
-            continue
-        reports.append(r)
-
-    if args.sort == "age":
-        reports.sort(key=lambda r: (r.last_output_age_s is None, r.last_output_age_s or 0))
-    elif args.sort == "status":
-        reports.sort(key=lambda r: (_STATUS_ORDER[r.status], r.label))
-
-    code = EXIT_JOB_BAD if any(r.status in BAD for r in reports) else EXIT_OK
-    if args.levels:
-        return _ls_levels(args, root, reports, code)
-    if args.json:
-        jobs = []
-        for r in reports:
-            d = r.to_dict()
-            del d["crash_lines"], d["criteria"]
-            jobs.append(d)
-        _emit_json({"root": str(root.resolve()), "jobs": jobs})
-        return code
-
-    out = Out(args.max_lines)
-    if not reports:
-        out("no jobs" + (" match" if (statuses or args.attention or since or method) else f" under {root}"))
-        out.flush()
-        return code
-    # IMAG counts a job's FINAL frequencies only; an intermediate Hessian's
-    # modes are explained by `show`, not tallied as the result.
-    rows = [(r.status, _progress(r), _energy_cell(r),
-             "-" if r.imaginary_freqs is None or r.freq_cycle is not None else str(len(r.imaginary_freqs)),
-             "-" if r.last_output_age_s is None else format_age(r.last_output_age_s),
-             r) for r in reports]
-    widths = [max(len(h), *(len(row[i]) for row in rows))
-              for i, h in enumerate(("STATUS", "PROGRESS", "ENERGY/Eh", "IMAG", "LAST"))]
-    head = "  ".join(h.ljust(w) for h, w in zip(("STATUS", "PROGRESS", "ENERGY/Eh", "IMAG", "LAST"), widths))
-    out(f"{head}  JOB")
-    for *cells, r in rows:
-        # The label is printed whole: it is the handle the other commands take.
-        line = "  ".join(c.ljust(w) for c, w in zip(cells, widths)) + "  " + r.label
-        if r.attention:
-            line += "  ! " + " ".join(r.flag_codes)
-        out(line)
-    out.flush()
-    return code
-
-
-def _levels(reports) -> list[dict]:
-    """One row per method: its job count, its newest output's age and that
-    job's label. Methods that differ only in case or spacing are one row."""
-    groups: dict[str, list[JobReport]] = {}
-    for r in reports:
-        groups.setdefault(" ".join(r.method.casefold().split()), []).append(r)
-    levels = []
-    for group in groups.values():
-        dated = [r for r in group if r.last_output_age_s is not None]
-        newest = min(dated, key=lambda r: r.last_output_age_s) if dated else group[0]
-        levels.append({"method": newest.method, "jobs": len(group),
-                       "newest_age_s": newest.last_output_age_s, "newest_job": newest.label})
-    # Most recent method first; a method with no output at all comes last.
-    levels.sort(key=lambda d: (d["newest_age_s"] is None, d["newest_age_s"] or 0, -d["jobs"]))
-    return levels
-
-
-def _ls_levels(args, root: Path, reports, code: int) -> int:
-    """`ls --levels`: the rows `_levels` builds, as text or as JSON."""
-    levels = _levels(reports)
-    if args.json:
-        _emit_json({"root": str(root.resolve()), "levels": levels})
-        return code
-    out = Out(args.max_lines)
-    if not levels:
-        out("no jobs match" if (args.status or args.attention or args.since or args.method)
-            else f"no jobs under {root}")
-        out.flush()
-        return code
-    rows = [(str(level["jobs"]),
-             "-" if level["newest_age_s"] is None else format_age(level["newest_age_s"]),
-             level["method"] or "-", level["newest_job"]) for level in levels]
-    widths = [max(len(h), *(len(row[i]) for row in rows))
-              for i, h in enumerate(("JOBS", "NEWEST", "METHOD"))]
-    head = "  ".join(h.ljust(w) for h, w in zip(("JOBS", "NEWEST", "METHOD"), widths))
-    out(f"{head}  NEWEST JOB")
-    for *cells, label in rows:
-        out("  ".join(c.ljust(w) for c, w in zip(cells, widths)) + "  " + label)
-    out.flush()
-    return code
-
-
-# --- show -------------------------------------------------------------------
-
-
-@_with_job
-def cmd_show(args, job: Job) -> int:
-    report = build_report(job)
-    xtb = _external_xtb(args, job)
-    if args.json:
-        doc = {"job": report.to_dict()}
-        if xtb is not None:
-            doc["external_xtb"] = xtb
-        _emit_json(doc)
-    else:
-        out = Out(args.max_lines)
-        out(render_plain(report))
-        if xtb is not None:
-            out(_external_xtb_text(xtb))
-        out.flush()
-    return _job_exit(job)
-
-
-# --- files ------------------------------------------------------------------
-
-
-@_with_job
-def cmd_files(args, job: Job) -> int:
-    """The job's directory by family: counts and bytes, never a line per
-    file. A numerical Hessian's thousands of `_D` gradients cost one line."""
-    directory = job.state.path
-    inv = inventory.group_files(directory)
-    if args.json:
-        _emit_json({
-            "job": job.label,
-            "dir": str(directory),
-            "total_files": inv.total_files,
-            "total_bytes": inv.total_bytes,
-            "groups": [{"name": g.name, "files": g.files, "bytes": g.bytes} for g in inv.groups],
-        })
-        return _job_exit(job)
-    out = Out(args.max_lines)
-    for g in inv.groups:
-        out(f"{g.name:<10} {g.files:>7} file(s)  {inventory.human_bytes(g.bytes):>10}")
-    out(f"{'total':<10} {inv.total_files:>7} file(s)  {inventory.human_bytes(inv.total_bytes):>10}")
-    for label, path in (("input", job.inp_path), ("log", job.out_path)):
-        if path is not None and path.is_file():
-            out(f"{label:<10} {path.name}  {inventory.human_bytes(path.stat().st_size):>10}")
-    out.flush()
-    return _job_exit(job)
-
-
-# --- conv -------------------------------------------------------------------
-
-
-@_with_job
-def cmd_conv(args, job: Job) -> int:
-    rows = steps_rows(job.state, max(1, args.last))
-    if args.json:
-        _emit_json({"job": job.label, "cycles": rows})
-    else:
-        out = Out(args.max_lines)
-        if not rows and job.state.program != "orca":
-            out(f"{PROGRAM_NAMES[job.state.program]} prints no ORCA convergence "
-                f"criteria: orcamon energies {job.label} gives the energy of every cycle")
-        else:
-            out(render_steps_plain(rows))
-            if rows:
-                out("(* = criterion met)")
-        out.flush()
-    return _job_exit(job)
 
 
 # --- energies ---------------------------------------------------------------
@@ -959,50 +397,6 @@ def cmd_barrier(args) -> int:
 # --- geom -------------------------------------------------------------------
 
 
-def _find_point(state, step: int | None, cycle: int | None):
-    """The point asked for, and the name it was asked by. Raises UsageError
-    when the point was never reached or has fallen out of the history."""
-    if step is None and cycle is None:
-        for p in reversed(state.points):
-            if p.atoms:
-                return p, "latest"
-        return None, "latest"
-    if step is not None and cycle is None:
-        p = state.scan_points.get(step)
-        if p is None:
-            raise UsageError(f"scan step {step}: not reached (steps {_range(sorted(state.scan_points))})")
-        return p, f"scan step {step}"
-    key = (step, cycle)
-    for p in state.points:
-        if p.key == key:
-            return p, describe_point(p)
-    name = f"scan step {step} · cycle {cycle}" if step is not None else f"cycle {cycle}"
-    kept = [p.cycle for p in state.points if p.scan_step == step]
-    raise UsageError(f"{name}: not in the kept history (cycles {_range(kept)})")
-
-
-def _range(values) -> str:
-    return f"{values[0]}-{values[-1]}" if values else "none"
-
-
-def _path_point(job: Job, n: int):
-    """The path point the signed IRC point, NEB image, ensemble conformer or
-    DOCKER structure `n` names. Refused with the path's range when there is no
-    path or no such point, and by label when its geometry has not been written
-    yet."""
-    view = paths.reaction_path(job)
-    if view is None:
-        raise UsageError("--point needs an IRC, an NEB or a finished CREST ensemble, or an "
-                         "ORCA-DOCKER pose set; this job has none")
-    point = next((p for p in view.points if p.index == n), None)
-    if point is None:
-        first, last = view.points[0], view.points[-1]
-        raise UsageError(f"point {n} is not on the path (points {first.index} to {last.index})")
-    if not point.atoms:
-        raise UsageError(f"{point.label}: geometry not written yet")
-    return point
-
-
 @_with_job
 def cmd_geom(args, job: Job) -> int:
     state = job.state
@@ -1045,62 +439,7 @@ def cmd_geom(args, job: Job) -> int:
     return _job_exit(job)
 
 
-def _requested_point(args, job: Job, whole_system: bool = True):
-    """The point `geom`'s and `measure`'s flags name: `--point`, the
-    `--step`/`--cycle` pair, or the latest the log printed -- falling back to
-    the geometry file the job wrote or its input, never to another cycle's
-    coordinates. On a multilayer job whose log printed only a subsystem the
-    point is the whole-system geometry unless `whole_system=False`. Raises
-    UsageError when there is none."""
-    state = job.state
-    if args.point is not None:
-        if args.cycle is not None or args.step is not None:
-            raise UsageError("--point cannot be combined with --cycle or --step")
-        point = _path_point(job, args.point)
-        asked = describe_point(point)
-    else:
-        point, asked = _find_point(state, args.step, args.cycle)
-        if whole_system and job.file_geometry is not None and job.geometry_is_partial():
-            # The log printed only a QM subsystem: every point is the whole
-            # system orcamon has, numbered as ORCA numbers it, and named by its
-            # source -- the same geometry the TUI draws (D1-D3).
-            point = job.file_geometry
-        if point is None and job.file_geometry is not None:
-            # Nothing printed, but the job wrote a geometry file (SOLVATOR) or
-            # has an input geometry. It is named as such, never as a cycle.
-            point = job.file_geometry
-        if point is None:
-            raise UsageError("no coordinates printed yet, and no geometry file to read")
-    if not point.atoms:
-        history = list(state.points)
-        i = next((k for k, p in enumerate(history) if p is point), len(history))
-        earlier = next((p for p in reversed(history[:i]) if p.atoms), None)
-        hint = f"; nearest earlier with coordinates: {describe_point(earlier)}" if earlier else ""
-        raise UsageError(f"{describe_point(point) or asked}: coordinates not printed{hint}")
-    return point
-
-
-def _point_doc(point) -> dict:
-    """The JSON `point` block every command that reports a geometry shares."""
-    return {"scan_step": point.scan_step, "cycle": point.cycle,
-            "energy_eh": point.energy, "energy_label": point.energy_label,
-            "source": getattr(point, "source", "output")}
-
-
 # --- compare ----------------------------------------------------------------
-
-
-def _side_point(args, job: Job, side: str):
-    """One side of `compare`: the geometry its `--SIDE-cycle/-step/-point`
-    names, or the latest printed; the whole system on a partial multilayer job
-    (the same choice `geom` makes)."""
-    flags = argparse.Namespace(point=getattr(args, f"{side}_point"),
-                               step=getattr(args, f"{side}_step"),
-                               cycle=getattr(args, f"{side}_cycle"))
-    try:
-        return _requested_point(flags, job)
-    except UsageError as exc:
-        raise UsageError(f"{side}: {exc}") from None
 
 
 def cmd_compare(args) -> int:
@@ -2226,7 +1565,7 @@ def cmd_build(args, job: Job) -> int:
         raise UsageError("build works on a single-layer job; set QMAtoms afterwards "
                          "with orcamon derive --qm-atoms")
     try:
-        from ..build import core
+        from ...build import core
     except ImportError:
         raise UsageError("orcamon build needs RDKit: pip install 'orcamon[build]'") from None
     if args.output is not None and os.path.exists(args.output):
@@ -2909,7 +2248,7 @@ def cmd_focus(args, job: Job) -> int:
     except ValueError as exc:
         raise UsageError(str(exc)) from None
     if args.mode is not None:
-        from ..core import vibrations
+        from ...core import vibrations
 
         if job.state.frequencies is None:
             raise UsageError("this job has no frequency block (no Freq or NumFreq step)")
@@ -2992,7 +2331,7 @@ def cmd_snapshot(args, job: Job) -> int:
     atoms = point.atoms
     qm_atom_indices = job.qm_region()
     if args.mode is not None:
-        from ..core import vibrations
+        from ...core import vibrations
 
         if state.frequencies is None:
             raise UsageError("this job has no frequency block (no Freq or NumFreq step)")
@@ -3016,7 +2355,7 @@ def cmd_snapshot(args, job: Job) -> int:
     # The renderer is the `images` extra, and the CLI must run without it, so
     # the import is here and not at module level.
     try:
-        from ..tui import geometry_render
+        from ...tui import geometry_render
     except ImportError:
         print("snapshot needs the images extra: pip install 'orcamon[images]'", file=sys.stderr)
         return EXIT_USAGE
@@ -3044,7 +2383,7 @@ def cmd_snapshot(args, job: Job) -> int:
 def cmd_freqs(args, job: Job) -> int:
     freqs = job.state.frequencies
     if args.mode is not None:
-        from ..core import vibrations
+        from ...core import vibrations
 
         if freqs is None:
             raise UsageError("this job has no frequency block (no Freq or NumFreq step)")
@@ -3146,7 +2485,7 @@ def cmd_displace(args, job: Job) -> int:
         raise UsageError(f"{args.output} exists: orcamon displace never overwrites a file")
     if args.inhess is not None and args.draft is None:
         raise UsageError("--inhess needs --draft: it seeds the drafted job's optimisation")
-    from ..core import vibrations
+    from ...core import vibrations
 
     state = job.state
     if state.frequencies is None:
@@ -3272,7 +2611,7 @@ def _crest_input(args, job: Job, doc: dict, source: str, name: str | None = None
         }})
         return _job_exit(job)
 
-    from ..core.orca_input import describe_spin
+    from ...core.orca_input import describe_spin
     out = Out(args.max_lines)
     origin = name if name is not None else "the run's log"
     out(f"{job.label}  ({origin})")
@@ -3337,7 +2676,7 @@ def cmd_input(args, job: Job) -> int:
     if args.json:
         _emit_json({"job": job.label, "input": doc})
         return _job_exit(job)
-    from ..core.orca_input import describe_spin
+    from ...core.orca_input import describe_spin
     out = Out(args.max_lines)
     out(f"{job.label}  ({job.inp_path.name})")
     out(f"run types  {' '.join(inp.run_types) or 'SP (none named)'}")
@@ -3729,4 +3068,474 @@ def _wait_timeout(args, jobs, reports, use_cache, firsts) -> int:
         out(f"    during the wait: {_wait_moved(first, r)}")
     out.flush()
     return EXIT_TIMEOUT
+
+
+
+def add_commands(sub) -> None:
+    """The parser blocks of the commands not yet moved, in today's order."""
+    def add(name, help_, example, func):
+        p = sub.add_parser(name, help=help_, description=f"{help_}\n\nexample: {example}",
+                           formatter_class=Formatter)
+        _common(p, suppress=True)
+        p.set_defaults(func=func, example=example)
+        return p
+
+    p = add("energies", "the energy of every geometry, or of every scan step", "orcamon energies scan", cmd_energies)
+    _job(p)
+    p.add_argument("--last", type=int, metavar="N",
+                   help="rows to show (default: 50 for an optimization, every step for a scan)")
+    _output(p)
+
+    p = add("barrier", "the reaction's barrier between two endpoints and their transition state",
+            "orcamon barrier ts rc pc", cmd_barrier)
+    p.add_argument("ts", metavar="TS", help="the transition-state job (a finished single point)")
+    p.add_argument("rc", metavar="RC", help="the reactant-complex job (a finished single point)")
+    p.add_argument("pc", metavar="PC", help="the product-complex job (a finished single point)")
+    p.add_argument("--ts-freq", metavar="JOB",
+                   help="the transition state's geometry-tier Freq job; give all three "
+                        "--*-freq for the free-energy barrier")
+    p.add_argument("--rc-freq", metavar="JOB", help="the reactant complex's geometry-tier Freq job")
+    p.add_argument("--pc-freq", metavar="JOB", help="the product complex's geometry-tier Freq job")
+    p.add_argument("--temperature", type=float, metavar="K",
+                   help="the temperature for the free-energy barrier when a frequency job "
+                        "computed several (default: their one common temperature)")
+    _output(p)
+
+    p = add("geom", "a geometry as XYZ: the latest, or a given cycle or scan step", "orcamon geom opt/ts --cycle 12 > ts12.xyz", cmd_geom)
+    _job(p)
+    p.add_argument("--cycle", type=int, metavar="C", help="optimization cycle (within --step for a scan)")
+    p.add_argument("--step", type=int, metavar="S", help="scan step (its last cycle unless --cycle)")
+    p.add_argument("--point", type=int, metavar="N", help=POINT_HELP)
+    p.add_argument("--region", choices=("all", "qm"), default="all",
+                   help="qm: only a multilayer job's high-level (QM1) atoms (default: all)")
+    p.add_argument("--atoms", metavar="SPEC",
+                   help="only these atoms, by ORCA's 0-based numbers and inclusive ranges "
+                        "(e.g. 0:12,15); with --region qm, those of them in the QM region")
+    _output(p, lines=False)
+
+    p = add("measure", "the distance, angle or dihedral between 2 to 4 atoms of a geometry",
+            "orcamon measure opt/ts 12 15", cmd_measure)
+    _job(p)
+    p.add_argument("atoms", nargs="*", type=int, metavar="ATOM",
+                   help="ORCA's atom numbers, 0-based as the TUI labels them: 2 give a distance, "
+                        "3 an angle, 4 a dihedral")
+    p.add_argument("--group", action="append", default=[], metavar="SPEC",
+                   help="one measurement of 2 to 4 comma-separated atoms instead of ATOM; "
+                        "repeat it to measure several at once")
+    p.add_argument("--cycle", type=int, metavar="C", help="optimization cycle (within --step for a scan)")
+    p.add_argument("--step", type=int, metavar="S", help="scan step (its last cycle unless --cycle)")
+    p.add_argument("--point", type=int, metavar="N", help=POINT_HELP)
+    _output(p, lines=False)
+
+    p = add("compare", "compare two geometries: the RMSD and the atoms that moved most",
+            "orcamon compare opt/ts opt/product", cmd_compare)
+    p.add_argument("a", metavar="A", help="the first job")
+    p.add_argument("b", metavar="B", help="the second job")
+    p.add_argument("--a-cycle", type=int, metavar="C", help="optimization cycle of A")
+    p.add_argument("--a-step", type=int, metavar="S", help="scan step of A (its last cycle unless --a-cycle)")
+    p.add_argument("--a-point", type=int, metavar="N", help=f"a path point of A: {POINT_HELP}")
+    p.add_argument("--b-cycle", type=int, metavar="C", help="optimization cycle of B")
+    p.add_argument("--b-step", type=int, metavar="S", help="scan step of B (its last cycle unless --b-cycle)")
+    p.add_argument("--b-point", type=int, metavar="N", help=f"a path point of B: {POINT_HELP}")
+    p.add_argument("--top", type=int, default=8, metavar="K",
+                   help="show at most K moved atoms (default: %(default)s)")
+    _output(p)
+
+    p = add("select", "a group of atoms found by walking the bonds: a molecule, one side of a bond, a ring, or everything near",
+            "orcamon select opt/ts --atoms 42 --molecule", cmd_select)
+    _job(p)
+    p.set_defaults(steps=[])
+    p.add_argument("--atoms", action=_Step, metavar="SPEC",
+                   help="add these atoms: ORCA's 0-based numbers and inclusive ranges, e.g. 0:12,15")
+    p.add_argument("--name", action=_Step, metavar="NAME", help="add a saved selection")
+    p.add_argument("--input", action=_Step, nargs=0, help="add the input's QMAtoms")
+    p.add_argument("--subtract", action=_Step, metavar="SPEC", help="remove these atoms")
+    p.add_argument("--molecule", action=_Step, nargs=0,
+                   help="add every atom bonded to a selected one, through any path")
+    p.add_argument("--grow", action=_Step, type=int, metavar="N", help="add the atoms within N bonds")
+    p.add_argument("--shrink", action=_Step, type=int, metavar="N",
+                   help="remove the outer layer N times")
+    p.add_argument("--side", action=_Step, nargs=2, type=int, metavar=("I", "J"),
+                   help="add J's side of the bond I-J")
+    p.add_argument("--ring", action=_Step, type=int, metavar="ATOM",
+                   help="add the smallest ring through ATOM")
+    p.add_argument("--ring-system", action=_Step, type=int, metavar="ATOM",
+                   help="add ATOM's fused ring system")
+    p.add_argument("--within", action=_Step, type=float, metavar="R",
+                   help="add every atom within R Å of a selected one")
+    p.add_argument("--within-molecules", action=_Step, type=float, metavar="R",
+                   help="add every molecule with an atom within R Å of a selected one")
+    p.add_argument("--hydrogens", action=_Step, nargs=0,
+                   help="add the hydrogens bonded to selected atoms")
+    p.add_argument("--clean-cuts", action=_Step, nargs=0,
+                   help="grow until every cut bond is a single C-C bond outside a ring of up "
+                        "to 8 atoms")
+    p.add_argument("--invert", action=_Step, nargs=0, help="select every other atom")
+    p.add_argument("--cut", action="append", nargs=2, type=int, dest="cuts", default=[],
+                   metavar=("I", "J"), help="never cross the bond I-J (repeatable)")
+    p.add_argument("--cycle", type=int, metavar="C", help="optimization cycle (within --step for a scan)")
+    p.add_argument("--step", type=int, metavar="S", help="scan step (its last cycle unless --cycle)")
+    p.add_argument("--point", type=int, metavar="N", help=POINT_HELP)
+    p.add_argument("--save", metavar="NAME", help="save the result under NAME for this job")
+    p.add_argument("--list", action="store_true", help="list this job's saved selections")
+    p.add_argument("--delete", metavar="NAME", help="delete the saved selection NAME")
+    _output(p)
+
+    p = add("edit", "write a changed copy of a geometry: rotate a bond, set a distance, an angle "
+                    "or a dihedral, or move a group",
+            "orcamon edit opt/ts --rotate-bond 12 15 60 -o rotated.xyz", cmd_edit)
+    _job(p)
+    what = p.add_mutually_exclusive_group(required=True)
+    what.add_argument("--rotate-bond", nargs=3, metavar=("I", "J", "DEG"),
+                      help="turn the bond I-J: every dihedral across it grows by DEG degrees")
+    what.add_argument("--set-dihedral", nargs=5, metavar=("A", "B", "C", "D", "DEG"),
+                      help="turn the bond B-C until the dihedral A-B-C-D is DEG degrees")
+    what.add_argument("--set-angle", nargs=4, metavar=("A", "B", "C", "DEG"),
+                      help="turn one arm of the angle A-B-C about the vertex B until the angle is DEG degrees")
+    what.add_argument("--set-distance", nargs=3, metavar=("I", "J", "ANGSTROM"),
+                      help="move one side along I-J until they are ANGSTROM apart")
+    what.add_argument("--move-group", metavar="SPEC",
+                      help="move these atoms as one rigid body: ORCA's 0-based numbers and "
+                           "inclusive ranges, e.g. 12:30")
+    p.add_argument("--away-from", metavar="SPEC",
+                   help="with --move-group: the atoms whose centre the group moves away from "
+                        "(a group, or one atom)")
+    p.add_argument("--by", type=float, metavar="ANGSTROM",
+                   help="with --move-group: how far to move; negative moves toward")
+    p.add_argument("--until-clear", type=float, metavar="ANGSTROM",
+                   help="with --move-group: move until no atom of the group is closer than "
+                        "this to the rest")
+    out = p.add_mutually_exclusive_group(required=True)
+    out.add_argument("-o", "--output", metavar="FILE",
+                     help="the XYZ file to write; an existing file is refused")
+    out.add_argument("--draft", metavar="DIR",
+                     help="write a new job instead: DIR/<stem>.inp (the job's input, its geometry "
+                          "line pointing at the new XYZ) and DIR/<stem>.xyz; check it and show it "
+                          "in the TUI")
+    out.add_argument("--replace", action="store_true",
+                     help="replace the source job's geometry in place (needs --yes)")
+    p.add_argument("--no-focus", action="store_true",
+                   help="with --draft: do not show the draft in the person's TUI")
+    p.add_argument("--yes", action="store_true",
+                   help="with --replace: confirm the overwrite")
+    p.add_argument("--move", type=int, metavar="ATOM",
+                   help="move the side of this atom: one of the edited bond's, "
+                        "or an angle's outer atom (default: the smaller side)")
+    p.add_argument("--allow-new-bonds", action="store_true",
+                   help="write the file even when the edit makes a new bond")
+    p.add_argument("--cycle", type=int, metavar="C", help="optimization cycle (within --step for a scan)")
+    p.add_argument("--step", type=int, metavar="S", help="scan step (its last cycle unless --cycle)")
+    p.add_argument("--point", type=int, metavar="N", help=POINT_HELP)
+    _output(p, lines=False)
+
+    p = add("derive", "write a new job from one of a job's geometries, optionally with new keywords",
+            "orcamon derive opt/ts --keywords '! B97-3c Opt' --draft opt/ts_step2", cmd_derive)
+    _job(p)
+    out = p.add_mutually_exclusive_group(required=True)
+    out.add_argument("--draft", metavar="DIR",
+                     help="the new job directory; it must not exist")
+    out.add_argument("--replace", action="store_true",
+                     help="overwrite the source job's seed in place instead of making a "
+                          "new directory; needs --yes")
+    p.add_argument("--yes", action="store_true",
+                   help="with --replace: confirm the overwrite")
+    p.add_argument("--crest", choices=cresttoml.RUNTYPES_WRITTEN,
+                   help="write a CREST input file (job.toml) instead of an ORCA job: "
+                        "the CREST runtype")
+    p.add_argument("--hold", metavar="SPEC",
+                   help="with --crest: hold these atoms' shape with a $constrain block "
+                        "(ORCA 0-based ranges)")
+    p.add_argument("--hold-force", type=float, metavar="K",
+                   help="the $constrain force constant, Eh/bohr² (default: 0.5)")
+    p.add_argument("--method", choices=("gfn2", "gfn1", "gfn0", "gfnff", "orca"),
+                   help="with --crest: the GFN method, or orca for a level that calls ORCA, "
+                        "as the person chooses (required)")
+    p.add_argument("--solvent", metavar="NAME",
+                   help="with --crest: ALPB implicit solvent, e.g. water; omit for none")
+    p.add_argument("--threads", type=int, metavar="N",
+                   help="with --crest: CREST's threads (default: this machine's CPUs)")
+    p.add_argument("--charge", type=int, metavar="C",
+                   help="with --crest: override the source's charge")
+    p.add_argument("--mult", type=int, metavar="M",
+                   help="with --crest: override the source's multiplicity")
+    p.add_argument("--md-length", type=float, metavar="PS",
+                   help="with --crest dynamics: the simulation length in ps (required)")
+    p.add_argument("--md-temp", type=float, metavar="K",
+                   help="with --crest dynamics: the temperature in K (default: 298.15)")
+    p.add_argument("--orca-cmd", metavar="PATH",
+                   help="with --method orca: the ORCA binary "
+                        "(default: $ORCAMON_ORCA, else orca on PATH)")
+    p.add_argument("--orca-input", metavar="LINE",
+                   help="with --method orca: the ORCA ! line, written to "
+                        "job.orcatemplate; put PALn and CPCM(...) on it")
+    p.add_argument("--keywords", metavar="LINE",
+                   help="replace the source's ! lines with this one (e.g. \"! B97-3c Freq\"); "
+                        "omit to keep the source's")
+    p.add_argument("--like", metavar="JOB",
+                   help="take the new job's input from JOB, a job of the same system "
+                        "(e.g. a multilayer one), and its geometry from the source")
+    p.add_argument("--inhess", metavar="JOB",
+                   help="read JOB's <stem>.hess as the initial Hessian (inhess Read); "
+                        "replaces the input's Calc_Hess and inhess lines")
+    scan = p.add_mutually_exclusive_group()
+    scan.add_argument("--scan-distance", nargs=4, metavar=("I", "J", "END", "N"),
+                      help="write a relaxed scan of the distance I-J from the geometry's value "
+                           "(or --scan-from) to END angstrom, N points with both ends; removes "
+                           "Calc_Hess and Recalc_Hess")
+    scan.add_argument("--scan-angle", nargs=5, metavar=("A", "B", "C", "END", "N"),
+                      help="the same for the angle A-B-C, END in degrees")
+    scan.add_argument("--scan-dihedral", nargs=6, metavar=("A", "B", "C", "D", "END", "N"),
+                      help="the same for the dihedral A-B-C-D, END in degrees")
+    p.add_argument("--scan-from", type=float, metavar="VALUE",
+                   help="with a --scan-*: the start value (default: the value in the chosen "
+                        "geometry)")
+    p.add_argument("--irc", action="store_true",
+                   help="write an %%irc block: an IRC that runs --irc-steps steps each "
+                        "direction from the source's Hessian")
+    p.add_argument("--irc-steps", type=int, metavar="N",
+                   help="with --irc: the steps each direction (default: 1)")
+    p.add_argument("--irc-step-size", type=float, metavar="X",
+                   help="with --irc: the initial displacement, ORCA's DE_Init_Displ "
+                        "(default: 0.1)")
+    p.add_argument("--single-point", action="store_true",
+                   help="write a single point: drop the source's %%geom, %%irc and %%neb "
+                        "blocks, keeping the multilayer layer and the charge/multiplicity")
+    qm = p.add_mutually_exclusive_group()
+    qm.add_argument("--qm-atoms", metavar="SPEC",
+                    help="set the input's QMAtoms to these atoms")
+    qm.add_argument("--add-qm", metavar="SPEC",
+                    help="add these atoms to QMAtoms")
+    qm.add_argument("--remove-qm", metavar="SPEC",
+                    help="remove these atoms from QMAtoms (in QM/XTB: put them in the "
+                         "xtb layer)")
+    p.add_argument("--no-focus", action="store_true",
+                   help="do not show the new job in the person's TUI")
+    p.add_argument("--cycle", type=int, metavar="C", help="optimization cycle (within --step for a scan)")
+    p.add_argument("--step", type=int, metavar="S", help="scan step (its last cycle unless --cycle)")
+    p.add_argument("--point", type=int, metavar="N", help=POINT_HELP)
+    _output(p, lines=False)
+
+    p = add("new", "write a new job from a structure file (.xyz, .mol, .sdf), checked and not run",
+            "orcamon new mol.xyz --charge 0 --mult 1 --draft mol", cmd_new)
+    p.add_argument("file", metavar="FILE",
+                   help="a structure file: an .xyz, or a V2000 .mol/.sdf (its first record)")
+    p.add_argument("--charge", type=int, required=True, metavar="C",
+                   help="the system's total charge (required: orcamon does not guess it)")
+    p.add_argument("--mult", type=int, required=True, metavar="M",
+                   help="the multiplicity (required: orcamon does not guess it)")
+    p.add_argument("--draft", metavar="DIR", required=True,
+                   help="the new job directory; it must not exist")
+    p.add_argument("--keywords", metavar="LINE", default="! XTB Opt",
+                   help='the input\'s keywords line (default: "%(default)s")')
+    p.add_argument("--stem", metavar="STEM", default="job",
+                   help="the files' stem (default: %(default)s)")
+    p.add_argument("--no-focus", action="store_true",
+                   help="do not show the new job in the person's TUI")
+    _output(p, lines=False)
+
+    p = add("build", "replace picked atoms (and what lies beyond them) with a fragment: "
+                     "a substituent or a bridge",
+            "orcamon build opt/ts --at 12 30 --fragment '[*:1]CC[*:2]' --draft opt/ts_bridged",
+            cmd_build)
+    _job(p)
+    p.add_argument("--at", nargs="+", type=int, required=True, metavar="ATOM",
+                   help="one or two atoms to replace, ORCA's 0-based numbers")
+    p.add_argument("--fragment", required=True, metavar="SMILES",
+                   help="the fragment, with [*:1] (and [*:2]) where it bonds")
+    out = p.add_mutually_exclusive_group(required=True)
+    out.add_argument("-o", "--output", metavar="FILE",
+                     help="the XYZ file to write; an existing file is refused")
+    out.add_argument("--draft", metavar="DIR",
+                     help="write a new job instead: DIR/<stem>.inp (the job's input, its geometry "
+                          "line pointing at the new XYZ) and DIR/<stem>.xyz; check it and show it "
+                          "in the TUI")
+    p.add_argument("--no-focus", action="store_true",
+                   help="with --draft: do not show the draft in the person's TUI")
+    p.add_argument("--cycle", type=int, metavar="C", help="optimization cycle (within --step for a scan)")
+    p.add_argument("--step", type=int, metavar="S", help="scan step (its last cycle unless --cycle)")
+    p.add_argument("--point", type=int, metavar="N", help=POINT_HELP)
+    _output(p, lines=False)
+
+    p = add("displace", "displace a geometry along one of a job's normal modes and write it as XYZ",
+            "orcamon displace opt/ts --mode 6 --direction - --amplitude 0.5 > react.xyz",
+            cmd_displace)
+    _job(p)
+    p.add_argument("--mode", type=int, required=True, metavar="N",
+                   help="the normal mode to displace along, imaginary or real: ORCA's mode "
+                        "number (the one `orcamon freqs` prints)")
+    p.add_argument("--direction", choices=("+", "-"), default="+",
+                   help="which way along the mode to move (default: %(default)s)")
+    p.add_argument("--amplitude", type=float, default=0.5, metavar="ANGSTROM",
+                   help="how far the largest-moving atom travels (default: %(default)s)")
+    p.add_argument("--cycle", type=int, metavar="C", help="optimization cycle (within --step for a scan)")
+    p.add_argument("--step", type=int, metavar="S", help="scan step (its last cycle unless --cycle)")
+    p.add_argument("--point", type=int, metavar="N", help=POINT_HELP)
+    p.add_argument("--keywords", metavar="LINE",
+                   help="replace the draft's ! lines with this one (e.g. \"! B97-3c Opt\"); "
+                        "omit to keep the source's. The written line must run an optimizer")
+    p.add_argument("--inhess", metavar="JOB",
+                   help="with --draft: seed the draft's optimisation from JOB's <stem>.hess "
+                        "(inhess Read); replaces the input's Calc_Hess and inhess lines")
+    out = p.add_mutually_exclusive_group()
+    out.add_argument("-o", "--output", metavar="FILE",
+                     help="write the displaced XYZ to FILE instead of stdout; "
+                          "an existing file is refused")
+    out.add_argument("--draft", metavar="DIR",
+                     help="write a new job instead: DIR/<stem>.inp and DIR/<stem>.xyz from "
+                          "the displaced geometry; check it and show it in the TUI")
+    p.add_argument("--no-focus", action="store_true",
+                   help="with --draft: do not show the draft in the person's TUI")
+    _output(p, lines=False)
+
+    p = add("check", "what in a job's input would fail or mislead before it runs",
+            "orcamon check opt/ts", cmd_check)
+    _job(p)
+    _output(p)
+
+    p = add("connectivity", "the bonds a run formed and broke",
+            "orcamon connectivity opt/ts", cmd_connectivity)
+    _job(p)
+    p.add_argument("--list", action="store_true",
+                   help="also list every bond of the geometry compared, with its distance")
+    p.add_argument("--cycle", type=int, metavar="C", help="optimization cycle (within --step for a scan)")
+    p.add_argument("--step", type=int, metavar="S", help="scan step (its last cycle unless --cycle)")
+    p.add_argument("--point", type=int, metavar="N", help=POINT_HELP)
+    _output(p)
+
+    p = add("run", "start ORCA on a job on this machine, after checking it",
+            "orcamon run opt/ts", cmd_run)
+    _job(p)
+    p.add_argument("--orca", metavar="PATH",
+                   help="the ORCA binary (default: $ORCAMON_ORCA, else orca on PATH)")
+    p.add_argument("--xtb", metavar="PATH",
+                   help="the xtb binary (default: $ORCAMON_XTB, else xtb on PATH)")
+    p.add_argument("--crest", metavar="PATH",
+                   help="the CREST binary (default: $ORCAMON_CREST, else crest on PATH)")
+    p.add_argument("--rerun", action="store_true",
+                   help="run a job that has an output: the old one is kept as <stem>.out.N")
+    p.add_argument("--local", action="store_true",
+                   help="run here even where SLURM says this is not one of its nodes")
+    p.add_argument("--dry-run", action="store_true",
+                   help="check everything and say what would run; start nothing")
+    p.add_argument("--settle", type=float, default=3.0, metavar="S",
+                   help="seconds to watch for ORCA exiting at once (default: %(default)s)")
+    p.add_argument("--env-file", metavar="FILE",
+                   help="a KEY=VALUE environment file the job inherits (default: "
+                        "<root>/.orcamon.env); the process environment wins on a clash")
+    p.add_argument("--no-focus", action="store_true",
+                   help="do not show the started job in the person's TUI")
+    _output(p, lines=False)
+
+    p = add("stop", "stop a job's ORCA run on this machine: its whole process tree",
+            "orcamon stop opt/ts", cmd_stop)
+    _job(p)
+    p.add_argument("--grace", type=float, default=10.0, metavar="S",
+                   help="seconds between SIGTERM and SIGKILL (default: %(default)s)")
+    _output(p, lines=False)
+
+    p = add("clean", "delete a job's own scratch files (displaced-gradient, cosmo, gbw, tmp); "
+                     "its input, output, Hessian, geometry and final .gbw stay",
+            "orcamon clean opt/ts --scratch --dry-run", cmd_clean)
+    _job(p)
+    p.add_argument("--scratch", action="store_true",
+                   help="the job's scratch: <stem>_D*, <stem>*.cosmo, <stem>*.gbw* except <stem>.gbw, "
+                        "<stem>*.tmp (required)")
+    p.add_argument("--dry-run", action="store_true", help="say what would be removed; remove nothing")
+    p.add_argument("--yes", action="store_true", help="confirm the deletion")
+    _output(p, lines=False)
+
+    p = add("connect", "open the ssh connection a remote root uses, typing a password or second factor if asked",
+            "orcamon connect cluster", cmd_connect)
+    p.add_argument("host", metavar="HOST")
+    p.add_argument("--check", action="store_true", help="only say whether the connection is open")
+
+    p = add("view", "what the person's orcamon TUI shows: job, geometry, picked atoms",
+            "orcamon view --json", cmd_view)
+    _output(p)
+
+    p = add("focus", "show a job in the person's orcamon TUI: a geometry, picked atoms, a mode",
+            "orcamon focus opt/ts --atoms 12,15", cmd_focus)
+    _job(p)
+    p.add_argument("--atoms", metavar="I,J,…",
+                   help="atoms to ring and measure: ORCA's 0-based numbers, comma-separated, up to 4")
+    p.add_argument("--group", metavar="SPEC",
+                   help="a group to highlight: ORCA's 0-based numbers and inclusive ranges, "
+                        "e.g. 0:12,15")
+    p.add_argument("--point", type=int, metavar="N", help=POINT_HELP)
+    p.add_argument("--step", type=int, metavar="S", help="scan step (its last cycle unless --cycle)")
+    p.add_argument("--cycle", type=int, metavar="C", help="optimization cycle (within --step for a scan)")
+    p.add_argument("--mode", type=int, metavar="N", help="animate this normal mode (ORCA's mode number)")
+    p.add_argument("--timeout", type=float, default=5.0, metavar="S",
+                   help="seconds to wait for the TUI to take it; 0 queues it and returns "
+                        "(default: %(default)s)")
+    _output(p, lines=False)
+
+    p = add("snapshot", "render a job's geometry to a PNG (needs the images extra)",
+            "orcamon snapshot opt/ts -o ts.png", cmd_snapshot)
+    _job(p)
+    p.add_argument("-o", "--output", required=True, metavar="FILE", help="where to write the PNG")
+    p.add_argument("--representation", choices=REPRESENTATIONS, default="cpk",
+                   help="how to draw the high-level region (default: %(default)s)")
+    p.add_argument("--size", default="900x750", metavar="WxH",
+                   help="image size in pixels (default: %(default)s)")
+    p.add_argument("--elev", type=float, default=20, metavar="DEG",
+                   help="elevation angle (default: %(default)s)")
+    p.add_argument("--azim", type=float, default=-60, metavar="DEG",
+                   help="azimuth angle (default: %(default)s)")
+    p.add_argument("--no-labels", action="store_true", help="omit the atom index labels")
+    p.add_argument("--no-fog", action="store_true", help="do not fade distant atoms")
+    p.add_argument("--see-through", action="store_true",
+                   help="show the QM region through the environment where the environment covers it")
+    p.add_argument("--point", type=int, metavar="N", help=POINT_HELP)
+    p.add_argument("--mode", type=int, metavar="N",
+                   help="animate a normal mode, imaginary or real: ORCA's mode number "
+                        "(the one `orcamon freqs` prints)")
+    p.add_argument("--phase", type=float, default=90.0, metavar="DEG",
+                   help="where in the oscillation to draw, 0-360 degrees (default: %(default)s)")
+    p.add_argument("--distances", action="store_true", help="label the QM-QM bond distances")
+
+    p = add("freqs", "imaginary and lowest real vibrational frequencies, or the atoms one mode moves",
+            "orcamon freqs opt/ts", cmd_freqs)
+    _job(p)
+    p.add_argument("--lowest", type=int, default=6, metavar="K", help="real modes to list (default: %(default)s)")
+    p.add_argument("--mode", type=int, metavar="N",
+                   help="describe one mode, imaginary or real: the atoms it moves most, "
+                        "by ORCA's atom number")
+    p.add_argument("--top", type=int, default=None, metavar="K",
+                   help="atoms to list with --mode (default: 8)")
+    _output(p)
+
+    p = add("input", "what the input asks for: run types, method, charge and multiplicity", "orcamon input opt/ts", cmd_input)
+    _job(p)
+    _output(p)
+
+    p = add("notes", "the input's own leading comments: what its author wrote about the job",
+            "orcamon notes opt/ts", cmd_notes)
+    _job(p)
+    _output(p)
+
+    p = add("errors", "ORCA error and QM2-error lines with context", "orcamon errors opt/ts --context 5", cmd_errors)
+    _job(p)
+    p.add_argument("--context", type=int, default=3, metavar="N", help="lines around each match (default: %(default)s)")
+    _output(p)
+
+    p = add("tail", "the last lines of the output, optionally filtered", "orcamon tail opt/ts --grep 'FINAL SINGLE'", cmd_tail)
+    _job(p)
+    p.add_argument("-n", type=int, default=40, metavar="N", dest="n",
+                   help=f"lines (default: %(default)s, at most {TAIL_CAP})")
+    p.add_argument("--grep", metavar="REGEX",
+                   help="only lines matching REGEX; the whole output is searched")
+    _output(p, lines=False)
+
+    p = add("wait", "block until a job meets a condition, then show it", "orcamon wait opt/ts --until done", cmd_wait)
+    _job(p, many=True)
+    p.add_argument("--until", required=True, metavar="COND",
+                   help="done | finished | change | attention | cycle>=N | step>=N")
+    p.add_argument("--all", action="store_true", dest="all_jobs", help="wait for every JOB, not the first")
+    p.add_argument("--interval", type=float, default=15.0, metavar="S", help="seconds between polls (default: %(default)s)")
+    p.add_argument("--timeout", type=float, default=540.0, metavar="S",
+                   help="give up after S seconds, exit 4 (default: %(default)s, under a 10-minute tool ceiling)")
+    _output(p)
+
+    skill.add_parser(add)
 

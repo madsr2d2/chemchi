@@ -66,7 +66,8 @@ def reference(parser: argparse.ArgumentParser) -> str:
     """The command reference, from the parser: every subcommand, its purpose,
     its arguments and flags, then the exit codes. Compact on purpose -- one
     line per flag -- because it is read by a model with a context budget."""
-    from . import EXIT_CODES, subcommands
+    from . import subcommands
+    from .constants import EXIT_CODES
 
     commands = subcommands(parser)
     lines = ["# orcamon command reference", "", "## Contents", ""]
