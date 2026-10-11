@@ -2935,7 +2935,10 @@ def cmd_view(args) -> int:
         out(f"{'as select':<11}{doc['as_select']}")
     if doc.get("as_measure"):
         out(f"{'as measure':<11}{doc['as_measure']}")
-    out(f"{'as XYZ':<11}{doc['as_xyz']}")
+    # A provisional geometry (ADR 0008) has no command: the document's `as_*`
+    # values are all None for it, and the geometry line already says why.
+    if doc.get("as_xyz"):
+        out(f"{'as XYZ':<11}{doc['as_xyz']}")
     out.flush()
     return EXIT_OK
 

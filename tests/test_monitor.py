@@ -5469,15 +5469,29 @@ def test_only_a_live_crest_search_is_provisional():
 
         # A command line can ask for another runtype with a flag the parser
         # does not label (D7), so the run's types read `Conformers` alone.
-        # `--opt` is a standalone optimization (measured on CREST 3.0.2).
-        for i, flags in enumerate(("--opt", "--ancopt", "--ohess", "--sp", "--md",
-                                   "--mdopt traj.xyz", "--screen ens.xyz")):
+        # Each of these switches the runtype on CREST 3.0.2 (measured).
+        for i, flags in enumerate(("--opt", "--opt vtight", "--optimize", "--ancopt",
+                                   "--ohess", "--sp", "--numhess", "--hess", "--dynamics",
+                                   "--mdopt traj.xyz", "--screen ens.xyz", "--mdsp",
+                                   "--ensemblesp", "--thermo mol.xyz", "--msreact")):
             other = job_in(base / f"other{i}", CREST_RUNNING_LOG.replace(
                 "crest mol.xyz --gfn2 --alpb water -T 8 --chrg 1 -nci",
                 f"crest mol.xyz {flags}"))
             check(f"a running `crest mol.xyz {flags}` is not a search, so not provisional",
                   live_path(other) is None and other.input.run_types == ["Conformers"],
                   f"{live_path(other)} {other.input.run_types}")
+
+        # A TOML runtype name is not a command-line flag for that: CREST
+        # 3.0.2 ignores these and runs the ordinary search (measured), and
+        # `--optlev` sets a level on a search.
+        for i, flags in enumerate(("--singlepoint", "--scan", "--test", "--none",
+                                   "--numgrad", "--mecp", "--metadynamics", "--rigidconf",
+                                   "--optimize_ensemble", "--optlev vtight")):
+            still = job_in(base / f"still{i}", CREST_RUNNING_LOG.replace(
+                "crest mol.xyz --gfn2 --alpb water -T 8 --chrg 1 -nci",
+                f"crest mol.xyz {flags}"))
+            check(f"a running `crest mol.xyz {flags}` is still a search, and live",
+                  live_path(still) is not None, f"{still.input.run_types}")
 
         # Liveness that cannot tell: a fresh log is still called running, an
         # old one quiet -- and a quiet run is not claimed to be running, or a

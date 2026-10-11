@@ -3983,7 +3983,8 @@ class MonitorApp(App):
             file = str(job.file)
             doc["job"] = {"label": job.label, "file": file}
             where = describe_point(shown) or "latest"
-            if getattr(shown, "provisional", False):
+            provisional = getattr(shown, "provisional", False)
+            if provisional:
                 # ADR 0008: what is drawn is not a result, and the agent
                 # reading this is told so in the same words the pane uses.
                 where += " · provisional (not a result)"
@@ -4046,6 +4047,15 @@ class MonitorApp(App):
                 doc["as_derive"] = shlex.join(
                     ["orcamon", "derive", file, "--qm-atoms",
                      selection.cli_ranges(after), *args, "--draft", "DIR"])
+            if provisional:
+                # No command may stand for a provisional geometry: `--point`
+                # is refused for it, and a command without an address would
+                # answer for the job's input geometry -- another structure
+                # than the one drawn. The agent is told what is shown, and
+                # nothing addresses it until the run ends (ADR 0008).
+                for key in doc:
+                    if key.startswith("as_"):
+                        doc[key] = None
         if doc != self._published:
             doc["updated_unix_s"] = time.time()
             try:

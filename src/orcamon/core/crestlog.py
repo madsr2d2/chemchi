@@ -325,16 +325,20 @@ _RUN_TYPE_FLAGS = {
 }
 
 
-# The flags that ask CREST for a runtype other than a conformer search. CREST
-# takes its runtype names as flags, so these are the names its TOML parser
-# accepts for another runtype (cresttoml), and `opt`: `crest mol.xyz --opt`
-# runs a standalone optimization (measured on CREST 3.0.2, whose `--help`
-# lists `-opt` as an optimization level only). `_run_types` labels none of
-# them (D7), so such a run's types read `Conformers` alone.
-_OTHER_RUNTYPE_FLAGS = frozenset(
-    name for name, label in cresttoml.RUNTYPE_LABELS.items()
-    if label not in ("Conformers", "NCI", "Entropy") and name not in _RUN_TYPE_FLAGS
-) | {"opt"}
+# The command-line flags that switch CREST from a conformer search to another
+# runtype: an optimization, a singlepoint, a Hessian, a dynamics run, a pass
+# over an ensemble. Each was measured on CREST 3.0.2 (`--opt` runs a
+# standalone optimization there, although `--help` lists `-opt` as an
+# optimization level). The set is not the TOML runtype names (cresttoml): on
+# the command line CREST ignores most of those and runs its search. A flag
+# missing here leaves a short non-search run drawn as a search with no
+# progress; a flag wrongly here would hide a running search, so only measured
+# ones belong. `_run_types` labels none of them (D7), so such a run's types
+# read `Conformers` alone.
+_OTHER_RUNTYPE_FLAGS = frozenset({
+    "opt", "optimize", "ancopt", "ohess", "sp", "numhess", "hess", "dynamics",
+    "mdopt", "screen", "mdsp", "ensemblesp", "thermo", "msreact",
+})
 
 
 def asks_for_another_runtype(state: CrestState) -> bool:
