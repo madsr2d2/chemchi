@@ -10,7 +10,10 @@ from __future__ import annotations
 
 import argparse
 
-from . import _pending, conv, files, ls, show, tui
+from . import (
+    _pending, barrier, compare, conv, energies, files, geom, ls, measure, show,
+    tui,
+)
 from ._shared import Command, add_command, attach_remote, common
 
 # The commands that have moved, in the order they appear in `--help`. Commands
@@ -21,6 +24,11 @@ COMMANDS: list[Command] = [
     show.COMMAND,
     files.COMMAND,
     conv.COMMAND,
+    energies.COMMAND,
+    barrier.COMMAND,
+    geom.COMMAND,
+    measure.COMMAND,
+    compare.COMMAND,
 ]
 
 __all__ = ["COMMANDS", "attach_remote", "build_parser"]
