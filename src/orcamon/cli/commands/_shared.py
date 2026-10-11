@@ -205,19 +205,22 @@ def job_argument(parser: argparse.ArgumentParser, many: bool = False) -> None:
 # them says which and in what order; a command whose help wording differs
 # passes it, so every `--help` stays byte-identical.
 _GEOMETRY_ARGUMENTS = {
-    "cycle": ("--cycle", "C", "optimization cycle (within --step for a scan)"),
-    "step": ("--step", "S", "scan step (its last cycle unless --cycle)"),
-    "point": ("--point", "N", POINT_HELP),
+    "cycle": ("C", "optimization cycle (within --step for a scan)"),
+    "step": ("S", "scan step (its last cycle unless --cycle)"),
+    "point": ("N", POINT_HELP),
 }
 
 
 def geometry_address(parser: argparse.ArgumentParser, order=("cycle", "step", "point"),
                      prefix: str = "", help_map: dict | None = None) -> None:
+    """`--cycle`, `--step` and `--point`, in `order`. `prefix` makes the A and
+    B form `compare` uses (`a-`, `b-`); `help_map` overrides a help line whose
+    wording differs there."""
     for key in order:
-        flag, metavar, help_ = _GEOMETRY_ARGUMENTS[key]
+        metavar, help_ = _GEOMETRY_ARGUMENTS[key]
         if help_map is not None and key in help_map:
             help_ = help_map[key]
-        parser.add_argument(prefix + flag, type=int, metavar=metavar, help=help_)
+        parser.add_argument(f"--{prefix}{key}", type=int, metavar=metavar, help=help_)
 
 
 # --- the shared wrapper and helpers -----------------------------------------
