@@ -54,4 +54,5 @@ def handler(args, job) -> Result:
                   code=EXIT_JOB_BAD if result.errors else EXIT_OK, capped=False)
 
 
-COMMAND = Command(NAME, HELP, EXAMPLE, add_arguments, handler, takes_job=True)
+COMMAND = Command(NAME, HELP, EXAMPLE, add_arguments, handler, takes_job=True,
+                  remote_refused=True)

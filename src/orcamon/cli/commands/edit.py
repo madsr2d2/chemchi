@@ -361,4 +361,5 @@ def handler(args, job) -> Result:
     return _finish(_draft_loader(args), job, req, outcome)
 
 
-COMMAND = Command(NAME, HELP, EXAMPLE, add_arguments, handler, takes_job=True)
+COMMAND = Command(NAME, HELP, EXAMPLE, add_arguments, handler, takes_job=True,
+                  remote_refused=True)

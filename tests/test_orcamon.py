@@ -2076,7 +2076,7 @@ def test_wait_says_what_moved():
     print("\nwait: a timeout says what moved during the wait")
     from dataclasses import replace
 
-    from orcamon.cli.commands._pending import _wait_moved
+    from orcamon.cli.commands.wait import _wait_moved
     from orcamon.core.report import JobReport
 
     base = JobReport(

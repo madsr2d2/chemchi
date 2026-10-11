@@ -49,6 +49,9 @@ class Result:
     and whether the text is subject to `--max-lines`."""
     doc: dict | None = None
     lines: list[str] | None = None
+    # Raw text printed verbatim, for a command whose text is not a list of
+    # lines the emitter may cap (`skill`).
+    text: str | None = None
     code: int = EXIT_OK
     error: str | None = None
     capped: bool = True
@@ -126,6 +129,8 @@ def emit(args, result: Result) -> int:
     showed_doc = getattr(args, "json", False) and result.doc is not None
     if showed_doc:
         emit_json(result.doc)
+    elif result.text is not None:
+        sys.stdout.write(result.text)
     elif result.lines is not None:
         cap = getattr(args, "max_lines", None) if result.capped else None
         out = Out(cap)

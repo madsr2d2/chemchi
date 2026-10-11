@@ -158,4 +158,5 @@ def handler(args, job) -> Result:
     return Result(doc=doc, lines=lines, code=_job_exit(job), capped=False)
 
 
-COMMAND = Command(NAME, HELP, EXAMPLE, add_arguments, handler, takes_job=True)
+COMMAND = Command(NAME, HELP, EXAMPLE, add_arguments, handler, takes_job=True,
+                  remote_refused=True)

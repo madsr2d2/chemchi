@@ -72,4 +72,5 @@ def handler(args) -> Result:
     return Result(doc=doc, lines=text, code=_draft_exit(found), capped=False)
 
 
-COMMAND = Command(NAME, HELP, EXAMPLE, add_arguments, handler)
+COMMAND = Command(NAME, HELP, EXAMPLE, add_arguments, handler,
+                  remote_refused=True)
