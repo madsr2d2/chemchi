@@ -7,8 +7,8 @@ import re
 from ...core.geometry import measure, measurement_text
 from ...core.report import describe_point
 from ._shared import (
-    Command, Result, UsageError, _job_exit, _point_doc, _requested_point,
-    geometry_address, job_argument, output,
+    Command, Result, UsageError, _job_exit, _point_doc, _requested_point, geometry_address,
+    job_argument, output, read_address,
 )
 
 NAME = "measure"
@@ -31,18 +31,20 @@ def add_arguments(p) -> None:
 def handler(args, job) -> Result:
     """The distance, angle or dihedral between 2 to 4 atoms of a geometry,
     by ORCA's 0-based atom numbers; with --group, several at once (D6)."""
-    if args.group:
-        if args.atoms:
+    where, atoms, group_specs = read_address(args), args.atoms, args.group
+
+    if group_specs:
+        if atoms:
             raise UsageError("give the atoms either as arguments or with --group, not both")
         groups = []
-        for spec in args.group:
+        for spec in group_specs:
             try:
                 groups.append([int(t) for t in re.split(r"[,\s]+", spec.strip()) if t])
             except ValueError:
                 raise UsageError(f"--group {spec!r}: atoms are whole numbers") from None
     else:
-        groups = [args.atoms]
-    point = _requested_point(args, job)
+        groups = [atoms]
+    point = _requested_point(job, where)
     results = []
     for idx in groups:
         try:

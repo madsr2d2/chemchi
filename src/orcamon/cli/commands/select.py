@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 import shlex
+from dataclasses import dataclass
 
 from ...core import bondorders, named, selection
 from ...core.geometry import bonds, check_in_range
@@ -12,8 +13,8 @@ from ...core.report import describe_point
 from ...core.status import PROGRAM_NAMES
 from ..constants import EXIT_OK
 from ._shared import (
-    Command, Result, UsageError, _point_doc, _requested_point, geometry_address,
-    job_argument, output,
+    Address, Command, Result, UsageError, _point_doc, _requested_point, geometry_address,
+    job_argument, output, read_address,
 )
 from ._shared import Step as _Step
 
@@ -61,11 +62,11 @@ def add_arguments(p) -> None:
     output(p)
 
 
-def _check_cuts(args, atoms, pairs) -> None:
+def _check_cuts(cuts, atoms, pairs) -> None:
     """Refuse a `--cut I J` that names an atom the geometry does not have or a
     pair the bond rule does not bond, naming the distance so the person can
     see the mistake."""
-    for i, j in args.cuts:
+    for i, j in cuts:
         try:
             check_in_range((i, j), len(atoms))
         except ValueError as exc:
@@ -76,14 +77,14 @@ def _check_cuts(args, atoms, pairs) -> None:
                              f"{distance:.2f} Å apart")
 
 
-def _apply_steps(args, job, atoms: list, adj: list[list[int]], key: str) -> frozenset[int]:
-    """The selection `args.steps` build, applied in command-line order to an
+def _apply_steps(steps, job, atoms: list, adj: list[list[int]], key: str) -> frozenset[int]:
+    """The selection `steps` build, applied in command-line order to an
     empty set (D10): an `atoms` step adds a range, `name` a saved selection,
     `input` the input's QMAtoms, and each other step the walk or operation of
     its name. Every `ValueError` a core call raises is a usage error."""
     n = len(atoms)
     sel = frozenset()
-    for step, value in args.steps:
+    for step, value in steps:
         try:
             if step == "atoms":
                 sel = sel | selection.parse_ranges(value, n)
@@ -166,7 +167,7 @@ def _cuts_doc(atoms: list, found: list, bo=None) -> list[dict]:
     return rows
 
 
-def _select_list(args, job, key: str) -> Result:
+def _select_list(job, key: str, where: Address) -> Result:
     """`select --list`: this job's saved selections by name, with why one
     cannot be used on the geometry this command names. The geometry is read
     only here; a job with none still lists its selections, without
@@ -174,7 +175,7 @@ def _select_list(args, job, key: str) -> Result:
     saved = named.load_all(key)
     geometry = None
     try:
-        geometry = _requested_point(args, job).atoms
+        geometry = _requested_point(job, where).atoms
     except UsageError:
         pass
     rows = [(name, saved[name], named.stale(saved[name], geometry) if geometry is not None else None)
@@ -199,13 +200,35 @@ def _select_list(args, job, key: str) -> Result:
     return Result(doc=doc, lines=lines, code=EXIT_OK)
 
 
-def _select_delete(args, job, key: str) -> Result:
+def _select_delete(job, key: str, name: str) -> Result:
     """`select --delete NAME`: remove one saved selection, or exit 2 when the
     job has no selection under that name."""
-    if not named.delete(key, args.delete):
-        raise UsageError(f"no selection named {args.delete} for {job.label}")
-    return Result(doc={"job": job.label, "deleted": args.delete},
-                  lines=[f"deleted {args.delete}"], code=EXIT_OK)
+    if not named.delete(key, name):
+        raise UsageError(f"no selection named {name} for {job.label}")
+    return Result(doc={"job": job.label, "deleted": name},
+                  lines=[f"deleted {name}"], code=EXIT_OK, capped=False)
+
+
+@dataclass(frozen=True)
+class _Flags:
+    """What `select`'s command line asks for, as plain values."""
+    where: Address
+    steps: tuple
+    cuts: tuple
+    save: str | None
+    list: bool
+    delete: str | None
+
+
+def _read(args) -> _Flags:
+    return _Flags(
+        where=read_address(args),
+        steps=tuple(args.steps),
+        cuts=tuple(args.cuts),
+        save=args.save,
+        list=args.list,
+        delete=args.delete,
+    )
 
 
 def handler(args, job) -> Result:
@@ -215,31 +238,33 @@ def handler(args, job) -> Result:
     are checked and named (D8), with the group's formula, electron count and
     parity (D9), and a ready `orcamon focus --group` command. The exit is 0
     whatever the job's status, like `edit`."""
+    flags = _read(args)
+
     key = named.job_key(job.state.path, job.state.stem)
-    if args.list or args.delete is not None:
-        if args.steps:
+    if flags.list or flags.delete is not None:
+        if flags.steps:
             raise UsageError("--list and --delete take no selection steps")
-        if args.list:
-            return _select_list(args, job, key)
-        return _select_delete(args, job, key)
-    if not args.steps:
+        if flags.list:
+            return _select_list(job, key, flags.where)
+        return _select_delete(job, key, flags.delete)
+    if not flags.steps:
         raise UsageError("say what to select: --atoms, --name or --input, then the steps that change it")
 
-    point = _requested_point(args, job)
+    point = _requested_point(job, flags.where)
     atoms = point.atoms
     pairs = bonds(atoms)
-    _check_cuts(args, atoms, pairs)
-    adj = selection.adjacency(len(atoms), pairs, args.cuts)
-    sel = _apply_steps(args, job, atoms, adj, key)
+    _check_cuts(flags.cuts, atoms, pairs)
+    adj = selection.adjacency(len(atoms), pairs, list(flags.cuts))
+    sel = _apply_steps(flags.steps, job, atoms, adj, key)
 
     found = selection.cuts(atoms, adj, sel)
     bo = bondorders.for_point(job, point)
     caps = len(found)
     electrons = selection.electrons(atoms, sel, caps)
     replaced = False
-    if args.save is not None:
+    if flags.save is not None:
         try:
-            replaced = named.save(key, args.save, sel, atoms)
+            replaced = named.save(key, flags.save, sel, atoms)
         except ValueError as exc:
             raise UsageError(str(exc)) from None
 
@@ -254,7 +279,7 @@ def handler(args, job) -> Result:
         "cuts": _cuts_doc(atoms, found, bo),
         "electrons": electrons,
         "caps": caps,
-        "saved": args.save,
+        "saved": flags.save,
         "replaced": replaced,
     }
 
@@ -291,16 +316,16 @@ def handler(args, job) -> Result:
     else:
         lines.append(f"{'electrons':<11}{electrons} with {caps} H cap{'s' if caps != 1 else ''}: "
                      f"{'even' if electrons % 2 == 0 else 'odd'} at charge 0")
-    if args.save is not None:
-        lines.append(f"{'saved':<11}{args.save}{' (replaced)' if replaced else ''}")
+    if flags.save is not None:
+        lines.append(f"{'saved':<11}{flags.save}{' (replaced)' if replaced else ''}")
     if sel:
         geometry_flags = []
-        if args.point is not None:
-            geometry_flags += ["--point", str(args.point)]
-        if args.step is not None:
-            geometry_flags += ["--step", str(args.step)]
-        if args.cycle is not None:
-            geometry_flags += ["--cycle", str(args.cycle)]
+        if flags.where.point is not None:
+            geometry_flags += ["--point", str(flags.where.point)]
+        if flags.where.step is not None:
+            geometry_flags += ["--step", str(flags.where.step)]
+        if flags.where.cycle is not None:
+            geometry_flags += ["--cycle", str(flags.where.cycle)]
         lines.append(f"{'as focus':<11}" + shlex.join(
             ["orcamon", "focus", str(job.file), "--group", selection.cli_ranges(sel), *geometry_flags]))
     return Result(doc=doc, lines=lines, code=EXIT_OK)

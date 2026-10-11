@@ -4,13 +4,14 @@ its result asks for no line cap."""
 from __future__ import annotations
 
 import math
+from dataclasses import dataclass
 
 from ...core import bondorders, edit, rings, selection
 from ...core.geometry import bonds
 from ...core.report import describe_point
 from ._shared import (
-    Command, Result, UsageError, _job_exit, _path_point, _requested_point,
-    geometry_address, job_argument, output,
+    Address, Command, Result, UsageError, _job_exit, _path_point, _requested_point,
+    geometry_address, job_argument, output, read_address,
 )
 
 NAME = "connectivity"
@@ -26,14 +27,30 @@ def add_arguments(p) -> None:
     output(p)
 
 
+@dataclass(frozen=True)
+class _Flags:
+    """What `connectivity`'s command line asks for, as plain values."""
+    where: Address
+    list: bool
+
+
+def _read(args) -> _Flags:
+    return _Flags(
+        where=read_address(args),
+        list=args.list,
+    )
+
+
 def handler(args, job) -> Result:
     """The bonds a run formed and broke (D3), from the first geometry the
     output printed -- what ORCA started from, not the input file it
     overwrites (D7) -- to the geometry asked for. On an IRC or NEB,
     `--point N` compares the TS (image 0) with point N instead."""
-    if args.point is not None:
+    flags = _read(args)
+
+    if flags.where.point is not None:
         first_point = _path_point(job, 0)
-        last_point = _requested_point(args, job, whole_system=False)
+        last_point = _requested_point(job, flags.where, whole_system=False)
         before_atoms, after_atoms = first_point.atoms, last_point.atoms
         first_name, last_name = first_point.label, last_point.label
         first_error = first_name
@@ -41,7 +58,7 @@ def handler(args, job) -> Result:
         if not job.state.start_atoms:
             raise UsageError("this output has printed no geometry yet: nothing to compare")
         before_atoms = job.state.start_atoms
-        last_point = _requested_point(args, job, whole_system=False)
+        last_point = _requested_point(job, flags.where, whole_system=False)
         after_atoms = last_point.atoms
         first_name = "first printed geometry"
         last_name = describe_point(last_point) or "latest"
@@ -56,7 +73,7 @@ def handler(args, job) -> Result:
     # printed geometry, which is where ORCA often prints its one Mayer block.
     bo_point = last_point
     bo = bondorders.for_point(job, last_point)
-    if bo is None and args.point is None:
+    if bo is None and flags.where.point is None:
         start = next((p for p in job.state.points if p.atoms is job.state.start_atoms), None)
         if start is not None:
             bo = bondorders.for_point(job, start)
@@ -92,7 +109,7 @@ def handler(args, job) -> Result:
            },
            "rings": [{"atoms": list(ring), "before": chair(was), "after": chair(now)}
                      for ring, was, now in shape]}
-    if args.list:
+    if flags.list:
         doc["current"] = [
             {"atoms": [i, j], "elements": [after_atoms[i][0], after_atoms[j][0]],
              "distance": round(math.dist(after_atoms[i][1:], after_atoms[j][1:]), 3)}
@@ -124,7 +141,7 @@ def handler(args, job) -> Result:
     for ring, was, now in shape:
         lines.append(f"ring {'-'.join(map(str, ring))} "
                      f"({selection.formula(before_atoms, ring)}): {chair(was)} -> {chair(now)}")
-    if args.list:
+    if flags.list:
         lines.append(f"current bonds ({n}):")
         lines += [f"bond  {i} {after_atoms[i][0]}-{j} {after_atoms[j][0]}  "
                   f"{math.dist(after_atoms[i][1:], after_atoms[j][1:]):.3f} Å"

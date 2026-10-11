@@ -96,9 +96,13 @@ _STDLIB_ONLY_PROBE = textwrap.dedent("""
 def _stdlib_probe(commands):
     """Import every core and CLI module, and run `commands`, with the TUI's
     dependencies made unimportable. Returns (exit code, output)."""
+    # The probe imports THIS checkout: without the path, a worktree's probe
+    # would import whatever copy is installed and pass whatever the branch does.
+    src = os.path.join(os.path.dirname(HERE), "src")
+    path = os.pathsep.join(filter(None, [src, os.environ.get("PYTHONPATH")]))
     done = subprocess.run(
         [sys.executable, "-c", _STDLIB_ONLY_PROBE % (_FORBIDDEN, commands)],
-        capture_output=True, text=True, cwd=HERE,
+        capture_output=True, text=True, cwd=HERE, env={**os.environ, "PYTHONPATH": path},
     )
     return done.returncode, done.stdout + done.stderr
 
@@ -2207,6 +2211,9 @@ def test_the_other_commands_answer_boundedly():
               and doc["lowest_real"][0]["cm1"] == 45.0, f"{doc}")
         code, out, err = t.run("freqs", "not_yet")
         check("no block yet says so", code == 0 and out.strip() == "no frequency block yet", out)
+        code, out, err = t.run("freqs", "not_yet", "--max-lines", "0")
+        check("and --max-lines does not cut that one line",
+              code == 0 and out.strip() == "no frequency block yet", out)
 
         code, out, err = t.run("input", "ts/final")
         check("input: run types, spin and the coordinate file",
@@ -10527,6 +10534,10 @@ def test_select_saves_and_lists_named_groups():
             code, out, err = _orcamon([*argv, "select", "sel", "--name", "guest"])
             check("a deleted name is refused, naming the job",
                   code == 2 and "no selection named guest for sel" in err, f"{code} {out!r} {err!r}")
+            _orcamon([*argv, "select", "sel", "--atoms", "7:9", "--save", "again"])
+            code, out, err = _orcamon([*argv, "select", "sel", "--delete", "again", "--max-lines", "0"])
+            check("--max-lines does not cut what --delete prints",
+                  code == 0 and out.strip() == "deleted again", f"{code} {out!r} {err!r}")
             code, out, err = _orcamon([*argv, "select", "sel", "--list", "--atoms", "1"])
             check("--list takes no selection steps",
                   code == 2 and "--list and --delete take no selection steps" in err,
@@ -12335,6 +12346,9 @@ def test_skill_install_and_check():
         check("`skill --file NAME` prints one file, and an unknown name exits 2",
               code == 0 and out.startswith("# orcamon command reference") and unknown_code == 2,
               out + err + unknown_out + unknown_err)
+        check("the unknown name is refused in the message's own words, with no prefix",
+              unknown_out == "" and unknown_err.startswith("no skill file 'nope.md': SKILL.md"),
+              unknown_err)
         reference.unlink()
         code, out, err = _orcamon(["skill", "--check", *where])
         check("a missing file: --check exits 1 and says so",

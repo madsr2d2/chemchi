@@ -6,8 +6,8 @@ from __future__ import annotations
 from ...core import selection
 from ...core.report import describe_point
 from ._shared import (
-    Command, Result, UsageError, _job_exit, _point_doc, _requested_point,
-    geometry_address, job_argument, output,
+    Command, Result, UsageError, _job_exit, _point_doc, _requested_point, geometry_address,
+    job_argument, output, read_address,
 )
 
 NAME = "geom"
@@ -27,22 +27,24 @@ def add_arguments(p) -> None:
 
 
 def handler(args, job) -> Result:
+    where, region_asked, atoms_asked = read_address(args), args.region, args.atoms
+
     state = job.state
-    point = _requested_point(args, job)
+    point = _requested_point(job, where)
 
     indices = list(range(len(point.atoms)))
     region = "all"
-    if args.region == "qm" and state.qm_atom_indices:
+    if region_asked == "qm" and state.qm_atom_indices:
         indices = [i for i in indices if i in state.qm_atom_indices]
         region = "qm"
-    if args.atoms is not None:
+    if atoms_asked is not None:
         try:
-            keep = selection.parse_ranges(args.atoms, len(point.atoms))
+            keep = selection.parse_ranges(atoms_asked, len(point.atoms))
         except ValueError as exc:
             raise UsageError(str(exc)) from None
         indices = [i for i in indices if i in keep]
         if not indices:
-            raise UsageError(f"none of the atoms {args.atoms} is in the QM region")
+            raise UsageError(f"none of the atoms {atoms_asked} is in the QM region")
     atoms = [point.atoms[i] for i in indices]
     energy = ""
     if point.energy is not None:
@@ -54,11 +56,11 @@ def handler(args, job) -> Result:
         "point": _point_doc(point),
         "atoms": [[el, x, y, z] for el, x, y, z in atoms],
     }
-    if args.atoms is not None:
+    if atoms_asked is not None:
         doc["indices"] = indices
     lines = [str(len(atoms)), f"{job.label}{' · ' + where if where else ''}{energy}"
              + (" · QM1 region" if region == "qm" else "")
-             + (f" · atoms {selection.format_ranges(indices, ',')}" if args.atoms is not None else "")]
+             + (f" · atoms {selection.format_ranges(indices, ',')}" if atoms_asked is not None else "")]
     lines += [f"{el:<2} {x:15.8f} {y:15.8f} {z:15.8f}" for el, x, y, z in atoms]
     return Result(doc=doc, lines=lines, code=_job_exit(job), capped=False)
 

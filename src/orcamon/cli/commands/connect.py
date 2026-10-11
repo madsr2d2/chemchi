@@ -23,8 +23,9 @@ def handler(args) -> Result:
     """Open the shared ssh connection a remote root uses (D5), so a password
     or a second factor is typed once in a terminal and later calls reuse it.
     `--check` only says whether it is already open, and never opens one."""
-    host = args.host
-    if args.check:
+    host, check = args.host, args.check
+
+    if check:
         if remote.connected(host):
             return Result(lines=[f"connected to {host}"], code=EXIT_OK, capped=False)
         return Result(code=EXIT_USAGE,

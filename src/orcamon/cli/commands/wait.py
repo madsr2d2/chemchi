@@ -7,6 +7,7 @@ import re
 import signal
 import sys
 import time
+from dataclasses import dataclass
 
 from ...core import cache, remote
 from ...core.job import Job
@@ -16,7 +17,7 @@ from ...core.resolve import resolve
 from ...core.status import Status
 from ..constants import EXIT_JOB_BAD, EXIT_OK, EXIT_TIMEOUT
 from ._shared import (
-    BAD, Command, Result, UsageError, _probe, _progress, _root, job_argument, output,
+    BAD, Command, Common, Result, UsageError, _probe, _progress, job_argument, output, read_common,
 )
 
 NAME = "wait"
@@ -87,12 +88,12 @@ def _save_all(jobs, use_cache) -> None:
             cache.save(job.state)
 
 
-def _wait_done(args, jobs, reports, hits, use_cache) -> Result:
+def _wait_done(until: str, jobs, reports, hits, use_cache) -> Result:
     _save_all(jobs, use_cache)
     code = EXIT_JOB_BAD if any(reports[i].status in BAD for i in hits) else EXIT_OK
-    doc = {"until": args.until, "met": [jobs[i].label for i in hits],
+    doc = {"until": until, "met": [jobs[i].label for i in hits],
            "jobs": [reports[i].to_dict() for i in hits]}
-    lines = [f"{jobs[i].label}: met --until {args.until} ({reports[i].status})" for i in hits]
+    lines = [f"{jobs[i].label}: met --until {until} ({reports[i].status})" for i in hits]
     for i in hits:
         lines.append("")
         lines.append(render_plain(reports[i]))
@@ -112,11 +113,11 @@ def _wait_moved(first: JobReport, last: JobReport) -> str:
     return "; ".join(parts) or "no new cycle, step or Hessian gradient"
 
 
-def _wait_timeout(args, jobs, reports, use_cache, firsts) -> Result:
+def _wait_timeout(until: str, timeout: float, jobs, reports, use_cache, firsts) -> Result:
     _save_all(jobs, use_cache)
-    doc = {"until": args.until, "met": [], "timed_out": True,
+    doc = {"until": until, "met": [], "timed_out": True,
            "jobs": [r.to_dict() for r in reports]}
-    lines = [f"timed out after {args.timeout:g} s waiting for --until {args.until}"]
+    lines = [f"timed out after {timeout:g} s waiting for --until {until}"]
     for first, r in zip(firsts, reports):
         lines.append(f"  {r.status:<9} {_progress(r):<14} {r.label}"
                      + (f" · phase {r.phase}" if r.phase else ""))
@@ -124,20 +125,44 @@ def _wait_timeout(args, jobs, reports, use_cache, firsts) -> Result:
     return Result(doc=doc, lines=lines, code=EXIT_TIMEOUT)
 
 
-def handler(args) -> Result:
-    met = _condition(args.until)
-    root = _root(args)
-    refs = [resolve(a, root) for a in args.job]
+@dataclass(frozen=True)
+class _Flags:
+    """What `wait`'s command line asks for, as plain values."""
+    opts: Common
+    job: tuple[str, ...]
+    until: str
+    all_jobs: bool
+    interval: float
+    timeout: float
 
-    probe = _probe(args)
+
+def _read(args) -> _Flags:
+    return _Flags(
+        opts=read_common(args),
+        job=tuple(args.job),
+        until=args.until,
+        all_jobs=args.all_jobs,
+        interval=args.interval,
+        timeout=args.timeout,
+    )
+
+
+def handler(args) -> Result:
+    flags = _read(args)
+
+    met = _condition(flags.until)
+    root = flags.opts.root
+    refs = [resolve(a, root) for a in flags.job]
+
+    probe = _probe(flags.opts)
     jobs = [Job.from_ref(ref, root) for ref in refs]
-    use_cache = not args.no_cache
+    use_cache = not flags.opts.no_cache
     if use_cache:
         for job in jobs:
             cache.restore(job.state)
     first: dict[int, JobReport] = {}
-    deadline = time.monotonic() + max(0.0, args.timeout)
-    mirror = getattr(args, "mirror", None)
+    deadline = time.monotonic() + max(0.0, flags.timeout)
+    mirror = flags.opts.mirror
     sync_failed = False
 
     def poll() -> tuple[list[JobReport], list[int]]:
@@ -158,7 +183,7 @@ def handler(args) -> Result:
         for i, job in enumerate(jobs):
             job.refresh(lookup(snapshot, probe, job.state.path, job.state.stem,
                                program=job.state.program), now=now,
-                        quiet_after=args.quiet_after)
+                        quiet_after=flags.opts.quiet_after)
             r = build_report(job, now=now)
             first.setdefault(i, r)
             reports.append(r)
@@ -168,15 +193,15 @@ def handler(args) -> Result:
     try:
         while True:
             reports, hits = poll()
-            if (args.all_jobs and len(hits) == len(jobs)) or (not args.all_jobs and hits):
-                return _wait_done(args, jobs, reports, hits, use_cache)
+            if (flags.all_jobs and len(hits) == len(jobs)) or (not flags.all_jobs and hits):
+                return _wait_done(flags.until, jobs, reports, hits, use_cache)
             left = deadline - time.monotonic()
             if left <= 0:
-                return _wait_timeout(args, jobs, reports, use_cache,
+                return _wait_timeout(flags.until, flags.timeout, jobs, reports, use_cache,
                                      [first[i] for i in range(len(jobs))])
             # The last sleep is cut short so the final poll lands on the
             # deadline rather than an interval past it.
-            time.sleep(min(max(0.01, args.interval), left))
+            time.sleep(min(max(0.01, flags.interval), left))
     finally:
         _restore_sigterm(previous)
 

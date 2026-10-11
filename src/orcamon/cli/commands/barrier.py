@@ -7,7 +7,7 @@ from ...core.job import Job
 from ...core.resolve import ResolveError
 from ...core.units import EH_TO_KJ_PER_MOL
 from ..constants import EXIT_OK, EXIT_USAGE
-from ._shared import Command, Result, UsageError, _load, output
+from ._shared import Command, Result, UsageError, _load, output, read_common
 
 NAME = "barrier"
 HELP = "the reaction's barrier between two endpoints and their transition state"
@@ -94,7 +94,7 @@ def _delta(entries: dict, attr: str, role: str) -> float:
     return getattr(entries["ts"], attr) - getattr(entries[role], attr)
 
 
-def _free_energy(args, freq_refs: dict, e_sp: dict, loader):
+def _free_energy(freq_refs: dict, e_sp: dict, loader, requested_temperature):
     """The free-energy half of a barrier: `(geometry, free_block, temperature)`
     when the three frequency jobs are given, `(None, None, None)` when none is.
     Raises a `UsageError` when the jobs cannot be used or do not agree."""
@@ -112,7 +112,7 @@ def _free_energy(args, freq_refs: dict, e_sp: dict, loader):
         reason = _barrier_refusal(job, thermochemistry=True)
         if reason is not None:
             raise UsageError(f"{role} freq: {reason}")
-    temperature = _choose_temperature(args.temperature, freq)
+    temperature = _choose_temperature(requested_temperature, freq)
     entries = {}
     for role in _ROLES:
         entry = _thermo_entry(freq[role], temperature)
@@ -178,8 +178,12 @@ def handler(args) -> Result:
     energy (or, for a frequency job, no thermochemistry), or is a transition
     state without exactly one imaginary frequency, is refused with the reason
     rather than quoted; nothing is computed from a partial output."""
-    loader = lambda ref: _load(args, ref)
-    jobs = {role: loader(getattr(args, role)) for role in _ROLES}
+    opts, requested_temperature = read_common(args), args.temperature
+    refs = {role: getattr(args, role) for role in _ROLES}
+    freq_refs = {role: getattr(args, f"{role}_freq") for role in _ROLES}
+
+    loader = lambda ref: _load(opts, ref)
+    jobs = {role: loader(refs[role]) for role in _ROLES}
     for role, job in jobs.items():
         reason = _barrier_refusal(job)
         if reason is not None:
@@ -188,8 +192,8 @@ def handler(args) -> Result:
     forward_eh = e_sp["ts"] - e_sp["rc"]
     reverse_eh = e_sp["ts"] - e_sp["pc"]
 
-    freq_refs = {role: getattr(args, f"{role}_freq") for role in _ROLES}
-    geometry, free_block, temperature = _free_energy(args, freq_refs, e_sp, loader)
+    geometry, free_block, temperature = _free_energy(freq_refs, e_sp, loader,
+                                                     requested_temperature)
 
     doc = {
         "single_points": {role: {"label": job.label, "energy_eh": e_sp[role]}

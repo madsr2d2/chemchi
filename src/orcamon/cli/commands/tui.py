@@ -9,7 +9,7 @@ from pathlib import Path
 
 from ...core import remote
 from ..constants import EXIT_OK, EXIT_USAGE, TUI_MISSING
-from ._shared import Command, Result
+from ._shared import Command, Result, read_common
 
 NAME = "tui"
 HELP = "the terminal UI: every job under ROOT, live"
@@ -37,10 +37,12 @@ def add_arguments(p) -> None:
 def handler(args) -> Result:
     """Bare `orcamon` is the TUI, and an agent or a script that types it has
     no terminal: Textual would hang or fail there. Say what to use instead."""
+    opts, tui_root = read_common(args), args.tui_root
+
     if not (sys.stdin.isatty() and sys.stdout.isatty()):
         return Result(code=EXIT_USAGE, error="the TUI needs a terminal; from a script or an agent "
                                              "use `orcamon ls`, `orcamon show JOB` or `orcamon --help`")
-    mirror = getattr(args, "mirror", None)
+    mirror = opts.mirror
     if mirror is not None:
         # D5: open the shared connection HERE, before Textual owns the
         # terminal, so ssh can ask the person for a password or a second
@@ -53,12 +55,11 @@ def handler(args) -> Result:
         from ...tui.app import run
     except ImportError as exc:
         if exc.name and exc.name.split(".")[0] in {"textual", "textual_plotext", "plotext", "rich"}:
-            # The one message the TUI prints bare, with no `orcamon:` prefix.
-            print(TUI_MISSING, file=sys.stderr)
-            return Result(code=EXIT_USAGE)
+            return Result(code=EXIT_USAGE, error=TUI_MISSING, error_prefixed=False)
         raise
-    root = mirror.root if mirror is not None else Path(
-        args.tui_root if args.tui_root else args.root).expanduser()
+    root = mirror.root if mirror is not None else (
+        Path(tui_root).expanduser() if tui_root else opts.root)
+    # The TUI application reads its own options from the parsed command line.
     run(root, args)
     return Result(code=EXIT_OK)
 

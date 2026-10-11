@@ -12,8 +12,7 @@ from ...core.status import Status
 from ...core.units import format_age
 from ..constants import EXIT_JOB_BAD, EXIT_OK, EXIT_USAGE
 from ._shared import (
-    BAD, Command, Result, UsageError, _load_ref, _probe, _progress, _root,
-    parse_duration,
+    BAD, Command, Result, UsageError, _load_ref, _probe, _progress, parse_duration, read_common,
 )
 
 NAME = "ls"
@@ -76,13 +75,13 @@ def _levels(reports) -> list[dict]:
     return levels
 
 
-def _ls_levels(args, root: Path, reports, code: int) -> Result:
-    """`ls --levels`: the rows `_levels` builds, as text and as JSON."""
+def _ls_levels(root: Path, reports, code: int, filtered: bool) -> Result:
+    """`ls --levels`: the rows `_levels` builds, as text and as JSON.
+    `filtered` says a filter was asked for, so an empty answer names it."""
     levels = _levels(reports)
     doc = {"root": str(root.resolve()), "levels": levels}
     if not levels:
-        lines = ["no jobs match" if (args.status or args.attention or args.since or args.method)
-                 else f"no jobs under {root}"]
+        lines = ["no jobs match" if filtered else f"no jobs under {root}"]
         return Result(doc=doc, lines=lines, code=code)
     rows = [(str(level["jobs"]),
              "-" if level["newest_age_s"] is None else format_age(level["newest_age_s"]),
@@ -99,23 +98,27 @@ def _ls_levels(args, root: Path, reports, code: int) -> Result:
 def handler(args) -> Result:
     """One line per job: status, progress, energy, imaginary count, output
     age, label, and its attention flags after a `!`."""
+    opts = read_common(args)
     statuses = _status_filter(args.status)
     since = parse_duration(args.since) if args.since else None
-    root = _root(args)
+    method = args.method.casefold() if args.method else None
+    attention, exclude, sort, levels = args.attention, args.exclude, args.sort, args.levels
+    filtered = bool(args.status or args.attention or args.since or args.method)
+
+    root = opts.root
     if not root.is_dir():
         return Result(code=EXIT_USAGE, error=f"no such directory: {root}")
-    probe = _probe(args)
-    refs = discover(root, args.exclude)
+    probe = _probe(opts)
+    refs = discover(root, exclude)
     snapshot = probe.snapshot([ref.path for ref in refs])
     now = time.time()
-    method = args.method.casefold() if args.method else None
     reports = []
     for ref in refs:
-        job = _load_ref(ref, root, probe, snapshot, args, now=now)
+        job = _load_ref(ref, probe, snapshot, opts, now=now)
         r = build_report(job, now=now)
         if statuses is not None and r.status not in statuses:
             continue
-        if args.attention and not r.attention:
+        if attention and not r.attention:
             continue
         if since is not None and (r.last_output_age_s is None or r.last_output_age_s > since):
             continue
@@ -123,14 +126,14 @@ def handler(args) -> Result:
             continue
         reports.append(r)
 
-    if args.sort == "age":
+    if sort == "age":
         reports.sort(key=lambda r: (r.last_output_age_s is None, r.last_output_age_s or 0))
-    elif args.sort == "status":
+    elif sort == "status":
         reports.sort(key=lambda r: (_STATUS_ORDER[r.status], r.label))
 
     code = EXIT_JOB_BAD if any(r.status in BAD for r in reports) else EXIT_OK
-    if args.levels:
-        return _ls_levels(args, root, reports, code)
+    if levels:
+        return _ls_levels(root, reports, code, filtered)
     jobs = []
     for r in reports:
         d = r.to_dict()
@@ -138,7 +141,7 @@ def handler(args) -> Result:
         jobs.append(d)
     doc = {"root": str(root.resolve()), "jobs": jobs}
     if not reports:
-        lines = ["no jobs" + (" match" if (statuses or args.attention or since or method)
+        lines = ["no jobs" + (" match" if (statuses or attention or since or method)
                               else f" under {root}")]
         return Result(doc=doc, lines=lines, code=code)
     # IMAG counts a job's FINAL frequencies only; an intermediate Hessian's

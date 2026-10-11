@@ -71,14 +71,16 @@ def grep_lines(path: Path, rx: "re.Pattern[str]", keep: int) -> list[str]:
 
 
 def handler(args, job) -> Result:
+    count, pattern = args.n, args.grep
+
     if job.out_path is None:
         raise UsageError(f"no log found for {job.label}")
     if not job.out_path.exists():
         raise UsageError(f"no output yet: {job.out_path}")
-    n = max(0, min(args.n, TAIL_CAP))
-    if args.grep:
+    n = max(0, min(count, TAIL_CAP))
+    if pattern:
         try:
-            rx = re.compile(args.grep)
+            rx = re.compile(pattern)
         except re.error as exc:
             raise UsageError(f"bad --grep pattern: {exc}") from None
         lines = grep_lines(job.out_path, rx, n) if n else []

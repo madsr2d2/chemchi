@@ -16,19 +16,14 @@ from ...core.report import describe_point
 from ..constants import EXIT_OK, EXIT_USAGE
 from ._shared import (
     Command, Result, UsageError, _draft_exit, _draft_loader, _orca_only, _point_doc,
-    _refuse_if_running, _requested_point, _rerun_hint, confirm, draft_target,
-    geometry_address, job_argument, no_focus, output, replace_target,
+    _refuse_if_running, _requested_point, _rerun_hint, confirm, draft_target, geometry_address,
+    job_argument, no_focus, output, read_address, read_common, replace_target,
 )
 
 NAME = "edit"
 HELP = ("write a changed copy of a geometry: rotate a bond, set a distance, an angle "
         "or a dihedral, or move a group")
 EXAMPLE = "orcamon edit opt/ts --rotate-bond 12 15 60 -o rotated.xyz"
-
-_EDIT_HELP = ("write a new job instead: DIR/<stem>.inp (the job's input, its geometry "
-              "line pointing at the new XYZ) and DIR/<stem>.xyz; check it and show it "
-              "in the TUI")
-
 
 def add_arguments(p) -> None:
     job_argument(p)
@@ -55,7 +50,7 @@ def add_arguments(p) -> None:
     out = p.add_mutually_exclusive_group(required=True)
     out.add_argument("-o", "--output", metavar="FILE",
                      help="the XYZ file to write; an existing file is refused")
-    draft_target(out, help_=_EDIT_HELP)
+    draft_target(out)
     replace_target(out)
     no_focus(p)
     confirm(p)
@@ -104,7 +99,7 @@ def _read(args, job) -> _Request:
         raise UsageError(f"{args.draft} exists: a draft never goes into an existing directory")
     if args.output is not None and os.path.exists(args.output):
         raise UsageError(f"{args.output} exists: orcamon edit never overwrites a file")
-    point = _requested_point(args, job)
+    point = _requested_point(job, read_address(args))
     n = len(point.atoms)
 
     def number(text, cast):
@@ -357,8 +352,9 @@ def handler(args, job) -> Result:
     `--yes`, keeping the old input and geometry as `.bak`. The exit code is 0
     whatever the job's status: the file, not the job, is the result."""
     req = _read(args, job)
+    loader = _draft_loader(read_common(args))
     outcome = _apply(job, req)
-    return _finish(_draft_loader(args), job, req, outcome)
+    return _finish(loader, job, req, outcome)
 
 
 COMMAND = Command(NAME, HELP, EXAMPLE, add_arguments, handler, takes_job=True,

@@ -5,8 +5,8 @@ from __future__ import annotations
 
 from ...core.report import build_report, render_plain
 from ._shared import (
-    Command, Result, _external_xtb, _external_xtb_text, _job_exit, job_argument,
-    output,
+    Command, Result, _external_xtb, _external_xtb_text, _job_exit, job_argument, output,
+    read_common,
 )
 
 NAME = "show"
@@ -20,8 +20,10 @@ def add_arguments(p) -> None:
 
 
 def handler(args, job) -> Result:
+    opts = read_common(args)
+
     report = build_report(job)
-    xtb = _external_xtb(args, job)
+    xtb = _external_xtb(opts, job)
     doc = {"job": report.to_dict()}
     if xtb is not None:
         doc["external_xtb"] = xtb

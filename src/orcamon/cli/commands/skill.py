@@ -3,6 +3,8 @@ this command lives here. The skill's own text module stays `orcamon.cli.skill`
 and is imported, not moved."""
 from __future__ import annotations
 
+from pathlib import Path
+
 from ... import __version__
 from .. import skill
 from ..constants import EXIT_USAGE
@@ -31,9 +33,8 @@ def _front(text: str) -> str:
     return m.group(1) if m else ""
 
 
-def _install(args, parser) -> Result:
-    path = skill.target(args)
-    if path.exists() and not args.force:
+def _install(path: Path, force: bool, parser) -> Result:
+    if path.exists() and not force:
         try:
             current = path.read_text(encoding="utf-8")
         except OSError as exc:
@@ -49,8 +50,7 @@ def _install(args, parser) -> Result:
     return Result(lines=[str(path)])
 
 
-def _check(args, parser) -> Result:
-    path = skill.target(args)
+def _check(path: Path, parser) -> Result:
     try:
         installed = path.read_text(encoding="utf-8")
     except FileNotFoundError:
@@ -82,19 +82,23 @@ def _check(args, parser) -> Result:
 def handler(args) -> Result:
     from .. import build_parser
 
+    file, check, action, force = args.file, args.check, args.action, args.force
+    path = skill.target(args.project)
+
     parser = build_parser()
-    if args.file is not None:
+    if file is not None:
         names = skill.all_files(parser)
-        if args.file not in names:
-            return Result(code=EXIT_USAGE, error=f"no skill file {args.file!r}: {', '.join(names)}")
-        return Result(text=names[args.file])
-    if args.check:
-        return _check(args, parser)
-    if args.action is None:
+        if file not in names:
+            return Result(code=EXIT_USAGE, error_prefixed=False,
+                          error=f"no skill file {file!r}: {', '.join(names)}")
+        return Result(text=names[file])
+    if check:
+        return _check(path, parser)
+    if action is None:
         return Result(text=skill.skill_md())
-    if args.action == "install":
-        return _install(args, parser)
-    return Result(code=EXIT_USAGE, error=f"unknown skill action {args.action!r}")
+    if action == "install":
+        return _install(path, force, parser)
+    return Result(code=EXIT_USAGE, error=f"unknown skill action {action!r}")
 
 
 COMMAND = Command(NAME, HELP, EXAMPLE, add_arguments, handler)

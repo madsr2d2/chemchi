@@ -4,14 +4,15 @@ from __future__ import annotations
 
 import math
 import os
+from dataclasses import dataclass
 from pathlib import Path
 
 from ...core import draft
 from ...core.report import describe_point
 from ._shared import (
-    Command, Result, UsageError, _draft_exit, _draft_loader, _job_exit, _point_doc,
-    _requested_point, _seed_hessian, draft_target, geometry_address, job_argument,
-    no_focus, output, written_run_types,
+    Address, Command, Common, Result, UsageError, _draft_exit, _draft_loader, _job_exit,
+    _point_doc, _requested_point, _seed_hessian, draft_target, geometry_address, job_argument,
+    no_focus, output, read_address, read_common, written_run_types,
 )
 
 NAME = "displace"
@@ -45,6 +46,36 @@ def add_arguments(p) -> None:
     output(p, lines=False)
 
 
+@dataclass(frozen=True)
+class _Flags:
+    """What `displace`'s command line asks for, as plain values."""
+    opts: Common
+    where: Address
+    mode: int
+    direction: str
+    amplitude: float
+    keywords: str | None
+    inhess: str | None
+    output: str | None
+    draft: str | None
+    no_focus: bool
+
+
+def _read(args) -> _Flags:
+    return _Flags(
+        opts=read_common(args),
+        where=read_address(args),
+        mode=args.mode,
+        direction=args.direction,
+        amplitude=args.amplitude,
+        keywords=args.keywords,
+        inhess=args.inhess,
+        output=args.output,
+        draft=args.draft,
+        no_focus=args.no_focus,
+    )
+
+
 def handler(args, job) -> Result:
     """Write the geometry moved along one normal mode of the job's final
     Hessian to stdout as XYZ. The printed vector is un-weighted (`D/sqrt(m)`),
@@ -62,62 +93,64 @@ def handler(args, job) -> Result:
     HJOB must have a `<stem>.hess`, and nothing is written without it. The
     draft is checked like `orcamon check` and shown in the person's TUI unless
     `--no-focus`; a check error exits 1 but keeps the files."""
+    flags = _read(args)
+
     from ...core import vibrations
     from ...core.orca_input import OPTIMIZER_RUN_TYPES
 
-    if not math.isfinite(args.amplitude) or args.amplitude <= 0.0:
-        raise UsageError(f"--amplitude must be positive, got {args.amplitude:g}")
-    if args.output is not None and os.path.exists(args.output):
-        raise UsageError(f"{args.output} exists: orcamon displace never overwrites a file")
-    if args.inhess is not None and args.draft is None:
+    if not math.isfinite(flags.amplitude) or flags.amplitude <= 0.0:
+        raise UsageError(f"--amplitude must be positive, got {flags.amplitude:g}")
+    if flags.output is not None and os.path.exists(flags.output):
+        raise UsageError(f"{flags.output} exists: orcamon displace never overwrites a file")
+    if flags.inhess is not None and flags.draft is None:
         raise UsageError("--inhess needs --draft: it seeds the drafted job's optimisation")
 
     state = job.state
     if state.frequencies is None:
         raise UsageError("this job has no frequency block (no Freq or NumFreq step)")
-    mode = vibrations.find_mode(state, args.mode)
+    mode = vibrations.find_mode(state, flags.mode)
     if mode is None:
-        raise UsageError(f"no mode {args.mode} in this job; {vibrations.available_text(state)}")
-    point = _requested_point(args, job)
+        raise UsageError(f"no mode {flags.mode} in this job; {vibrations.available_text(state)}")
+    point = _requested_point(job, flags.where)
     # The pane's geometry may not be the Hessian's -- a multilayer `.out`
     # prints only its QM block -- so the mode is displaced on the structure
     # that holds it, or refused rather than applied to the wrong atoms.
     candidates = [point.atoms] + vibrations.alternate_geometries(job)
     chosen = vibrations.mode_geometry(candidates, state.qm_atom_indices, mode)
     if chosen is None:
-        raise UsageError(f"no geometry in this job holds mode {args.mode} "
+        raise UsageError(f"no geometry in this job holds mode {flags.mode} "
                          f"({len(mode.vector) // 3} atoms)")
     atoms, qm_atom_indices = chosen
-    sign = 1.0 if args.direction == "+" else -1.0
-    offs = vibrations.displacement(atoms, qm_atom_indices, mode, args.amplitude, sign)
+    sign = 1.0 if flags.direction == "+" else -1.0
+    offs = vibrations.displacement(atoms, qm_atom_indices, mode, flags.amplitude, sign)
     if offs is None:
-        raise UsageError(f"mode {args.mode} moves nothing")
+        raise UsageError(f"mode {flags.mode} moves nothing")
     moved = vibrations.displaced(atoms, offs, 1.0)
     comment = (f"{job.label} · {describe_point(point) or 'latest'} · "
                f"mode {mode.index} ({mode.cm1:.2f} cm-1) · "
-               f"direction {args.direction} · amplitude {args.amplitude:g} Å")
-    if args.draft is not None:
-        if not written_run_types(args, job) & OPTIMIZER_RUN_TYPES:
+               f"direction {flags.direction} · amplitude {flags.amplitude:g} Å")
+    if flags.draft is not None:
+        if not written_run_types(flags.keywords, job) & OPTIMIZER_RUN_TYPES:
             raise UsageError("a displaced job needs an optimization on the ! line "
                              "(Opt, TightOpt, OptTS, ...): pass --keywords with one")
         inhess = None
         inhess_doc = None
-        if args.inhess is not None:
-            inhess, inhess_doc = _seed_hessian(args, args.inhess)
+        if flags.inhess is not None:
+            inhess, inhess_doc = _seed_hessian(flags.opts, flags.inhess)
         try:
-            written = draft.write_draft(job, moved, Path(args.draft), comment,
-                                        keywords=args.keywords, inhess=inhess)
+            written = draft.write_draft(job, moved, Path(flags.draft), comment,
+                                        keywords=flags.keywords, inhess=inhess)
         except draft.DraftError as exc:
             raise UsageError(str(exc)) from None
-        focus = None if args.no_focus else draft.FocusIntent()
-        outcome = draft.finish_draft(written, _draft_loader(args), focus)
+        focus = None if flags.no_focus else draft.FocusIntent()
+        outcome = draft.finish_draft(written, _draft_loader(flags.opts), focus)
         found = outcome.findings
         doc = {
             "job": job.label,
             "point": _point_doc(point),
             "mode": {"index": mode.index, "cm1": mode.cm1},
-            "direction": args.direction,
-            "amplitude": args.amplitude,
+            "direction": flags.direction,
+            "amplitude": flags.amplitude,
             "atoms": [[el, x, y, z] for el, x, y, z in moved],
             "written": str(written.geometry),
             "draft": {
@@ -129,30 +162,30 @@ def handler(args, job) -> Result:
                 "focus_queued": outcome.queued,
             },
         }
-        text = [f"wrote draft {args.draft}: {written.input.name}, "
+        text = [f"wrote draft {flags.draft}: {written.input.name}, "
                 f"{written.geometry.name} ({len(moved)} atoms)"]
         text += [f"warning: {w}" for w in written.warnings]
         text += found.lines()
         if outcome.queued:
             text.append(f"queued for the TUI (pid {outcome.tui_pid})")
         return Result(doc=doc, lines=text, code=_draft_exit(found), capped=False)
-    if args.output is not None:
+    if flags.output is not None:
         try:
-            with open(args.output, "w") as f:
+            with open(flags.output, "w") as f:
                 f.write(draft.xyz_text(moved, comment))
         except OSError as exc:
-            raise UsageError(f"cannot write {args.output}: {exc}") from None
+            raise UsageError(f"cannot write {flags.output}: {exc}") from None
     doc = {
         "job": job.label,
         "point": _point_doc(point),
         "mode": {"index": mode.index, "cm1": mode.cm1},
-        "direction": args.direction,
-        "amplitude": args.amplitude,
+        "direction": flags.direction,
+        "amplitude": flags.amplitude,
         "atoms": [[el, x, y, z] for el, x, y, z in moved],
-        "written": args.output,
+        "written": flags.output,
     }
-    if args.output is not None:
-        lines = [f"wrote {args.output} ({len(moved)} atoms)"]
+    if flags.output is not None:
+        lines = [f"wrote {flags.output} ({len(moved)} atoms)"]
     else:
         lines = draft.xyz_text(moved, comment).splitlines()
     return Result(doc=doc, lines=lines, code=_job_exit(job), capped=False)

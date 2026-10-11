@@ -113,6 +113,7 @@ def stamped(text: str) -> str:
     return f"---\n{front}\n---\n" + text[m.end():]
 
 
-def target(args) -> Path:
-    base = Path(args.project).expanduser() if args.project else Path.home()
+def target(project: str | None) -> Path:
+    """Where `skill install` writes: under `project`, or the home directory."""
+    base = Path(project).expanduser() if project else Path.home()
     return base / ".claude" / "skills" / SKILL_NAME / "SKILL.md"

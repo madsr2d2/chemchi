@@ -54,6 +54,9 @@ class Result:
     # Some refusals print only in text mode: `focus` emits its document under
     # `--json` and says nothing on standard error.
     error_in_json: bool = True
+    # A few messages are printed without the `orcamon:` prefix: a missing
+    # extra (`tui`, `snapshot`) and `skill --file` with an unknown name.
+    error_prefixed: bool = True
 
 
 @dataclass(frozen=True)
@@ -134,7 +137,8 @@ def emit(args, result: Result) -> int:
             out(line)
         out.flush()
     if result.error is not None and (not showed_doc or result.error_in_json):
-        print(f"orcamon: {result.error}", file=sys.stderr)
+        print(f"orcamon: {result.error}" if result.error_prefixed else result.error,
+              file=sys.stderr)
     return result.code
 
 
@@ -145,7 +149,7 @@ def runner_for(cmd: Command) -> Callable:
     def run(args) -> int:
         try:
             if cmd.takes_job:
-                job = _load(args, args.job)
+                job = _load(read_common(args), args.job)
                 result = cmd.handler(args, job)
             else:
                 result = cmd.handler(args)
@@ -235,6 +239,7 @@ def geometry_address(parser: argparse.ArgumentParser, order=("cycle", "step", "p
 DRAFT_HELP = ("write a new job instead: DIR/<stem>.inp (the job's input, its geometry "
               "line pointing at the new XYZ) and DIR/<stem>.xyz; check it and show it "
               "in the TUI")
+NEW_DIR_HELP = "the new job directory; it must not exist"
 NO_FOCUS_HELP = "with --draft: do not show the draft in the person's TUI"
 REPLACE_HELP = ("replace the source job's geometry in place (needs --yes)")
 YES_HELP = "with --replace: confirm the overwrite"
@@ -263,26 +268,39 @@ def confirm(container, *, help_: str | None = None) -> None:
 # --- the shared wrapper and helpers -----------------------------------------
 
 
-def _probe(args) -> LivenessProbe:
-    mirror = getattr(args, "mirror", None)
-    if mirror is not None:
-        return mirror.probe(args.liveness, args.quiet_after)
-    return make_probe(args.liveness, quiet_after=args.quiet_after)
+@dataclass(frozen=True)
+class Common:
+    """The options every command takes, read once from the parsed command
+    line: where jobs are looked for, how a running job is known, and the
+    mirror of a remote root when the command was pointed at one. A handler
+    reads it in its first step and the work below loads jobs through it."""
+    root: Path
+    liveness: str
+    quiet_after: float
+    no_cache: bool
+    mirror: remote.Mirror | None = None
 
 
-def _root(args) -> Path:
-    return Path(args.root).expanduser()
+def read_common(args) -> Common:
+    return Common(Path(args.root).expanduser(), args.liveness, args.quiet_after,
+                  args.no_cache, getattr(args, "mirror", None))
 
 
-def _run_environment(args) -> tuple[Path, list[str] | None, dict]:
+def _probe(opts: Common) -> LivenessProbe:
+    if opts.mirror is not None:
+        return opts.mirror.probe(opts.liveness, opts.quiet_after)
+    return make_probe(opts.liveness, quiet_after=opts.quiet_after)
+
+
+def _run_environment(opts: Common, env_file: str | None) -> tuple[Path, list[str] | None, dict]:
     """The environment `run` starts a job with (ADR-0005): the `--env-file`,
     or `<root>/.orcamon.env`, merged UNDER the process environment, so a
     one-off `XTBEXE=… orcamon run` wins on a clash. Returns `(the file looked
     for, its keys in order, the child's environment)`; the keys are None when
     the file does not exist, so the caller can say none was used. A malformed
     file is a `UsageError`; a file that does not exist is not an error."""
-    source = (Path(args.env_file).expanduser() if args.env_file
-              else _root(args) / envfile.ENV_FILE_NAME)
+    source = (Path(env_file).expanduser() if env_file
+              else opts.root / envfile.ENV_FILE_NAME)
     try:
         values = envfile.read(source)
     except envfile.EnvFileError as exc:
@@ -292,7 +310,7 @@ def _run_environment(args) -> tuple[Path, list[str] | None, dict]:
     return source, list(values), {**values, **os.environ}
 
 
-def _external_xtb(args, job: Job) -> dict | None:
+def _external_xtb(opts: Common, job: Job) -> dict | None:
     """The environment ORCA would give a job's external xtb (D11): `{"value",
     "source"}` -- the process environment's `XTBEXE`, or the root's
     `.orcamon.env` one (`source` its path), or `{"value": None, "source":
@@ -306,7 +324,7 @@ def _external_xtb(args, job: Job) -> dict | None:
     process = os.environ.get("XTBEXE")
     if process:
         return {"value": process, "source": "process"}
-    path = _root(args) / envfile.ENV_FILE_NAME
+    path = opts.root / envfile.ENV_FILE_NAME
     try:
         values = envfile.read(path)
     except envfile.EnvFileError:
@@ -402,13 +420,13 @@ def attach_remote(args) -> int | None:
     return None
 
 
-def _load_ref(ref: JobRef, root: Path, probe: LivenessProbe, snapshot, args, now=None) -> Job:
-    job = Job.from_ref(ref, root)
-    use_cache = not args.no_cache
+def _load_ref(ref: JobRef, probe: LivenessProbe, snapshot, opts: Common, now=None) -> Job:
+    job = Job.from_ref(ref, opts.root)
+    use_cache = not opts.no_cache
     restored = use_cache and cache.restore(job.state)
     offset = job.state.offset
     job.refresh(lookup(snapshot, probe, ref.path, ref.stem, program=job.state.program),
-                now=now, quiet_after=args.quiet_after)
+                now=now, quiet_after=opts.quiet_after)
     # Saved only when this call read something: an unchanged finished job
     # costs one stat and one small unpickle, and writes nothing.
     if use_cache and (not restored or job.state.offset != offset):
@@ -416,18 +434,17 @@ def _load_ref(ref: JobRef, root: Path, probe: LivenessProbe, snapshot, args, now
     return job
 
 
-def _load(args, arg: str) -> Job:
-    root = _root(args)
-    ref = resolve(arg, root)
-    probe = _probe(args)
-    return _load_ref(ref, root, probe, probe.snapshot([ref.path]), args)
+def _load(opts: Common, arg: str) -> Job:
+    ref = resolve(arg, opts.root)
+    probe = _probe(opts)
+    return _load_ref(ref, probe, probe.snapshot([ref.path]), opts)
 
 
-def _draft_loader(args):
+def _draft_loader(opts: Common):
     """The loader the command tier hands the core draft operation, so
     `--no-cache` and the liveness options are honoured when a written draft
     is loaded (D5)."""
-    return lambda path: _load(args, str(path))
+    return lambda path: _load(opts, str(path))
 
 
 def _draft_exit(findings) -> int:
@@ -436,12 +453,12 @@ def _draft_exit(findings) -> int:
     return EXIT_JOB_BAD if findings.errors else EXIT_OK
 
 
-def _seed_hessian(args, ref: str) -> tuple[Path, str]:
+def _seed_hessian(opts: Common, ref: str) -> tuple[Path, str]:
     """The finished `<stem>.hess` a `--inhess` JOB names (D17), and its path as
     text: what `derive` and `displace` write into a draft's `%geom` block. A
     job with no `<stem>.hess`, or no such job, is a `UsageError`."""
     try:
-        hjob = _load(args, ref)
+        hjob = _load(opts, ref)
     except ResolveError as exc:
         raise UsageError(str(exc)) from None
     hess = hjob.state.path / f"{hjob.state.stem}.hess"
@@ -488,25 +505,6 @@ def _rerun_hint(job: Job) -> str:
     print it, in the text line and as the JSON `next` value, so an agent can
     run what it reads."""
     return f"orcamon run {shlex.quote(job.label)} --rerun"
-
-
-def _with_job(func):
-    """Resolve the JOB argument (exit 2 on no match or several) and hand the
-    loaded job to `func`. Kept for the commands not yet moved."""
-    def run(args):
-        try:
-            job = _load(args, args.job)
-        except ResolveError as exc:
-            return error(str(exc))
-        try:
-            return func(args, job)
-        except UsageError as exc:
-            return error(str(exc))
-    run.__name__ = func.__name__
-    run.__doc__ = func.__doc__
-    run.takes_job = True
-    run.remote_refused = False
-    return run
 
 
 def parse_duration(text: str) -> float:
@@ -578,7 +576,23 @@ def _path_point(job: Job, n: int):
     return point
 
 
-def _requested_point(args, job: Job, whole_system: bool = True):
+@dataclass(frozen=True)
+class Address:
+    """The geometry a command's `--cycle`, `--step` and `--point` name, read
+    once from the parsed command line. All unset is the latest geometry."""
+    cycle: int | None = None
+    step: int | None = None
+    point: int | None = None
+
+
+def read_address(args, side: str | None = None) -> Address:
+    """A command's geometry address; `side` picks one of `compare`'s two. A
+    member the command does not take reads as unset."""
+    prefix = f"{side}_" if side else ""
+    return Address(*(getattr(args, prefix + name, None) for name in ("cycle", "step", "point")))
+
+
+def _requested_point(job: Job, where: Address = Address(), whole_system: bool = True):
     """The point `geom`'s and `measure`'s flags name: `--point`, the
     `--step`/`--cycle` pair, or the latest the log printed -- falling back to
     the geometry file the job wrote or its input, never to another cycle's
@@ -586,13 +600,13 @@ def _requested_point(args, job: Job, whole_system: bool = True):
     point is the whole-system geometry unless `whole_system=False`. Raises
     UsageError when there is none."""
     state = job.state
-    if args.point is not None:
-        if args.cycle is not None or args.step is not None:
+    if where.point is not None:
+        if where.cycle is not None or where.step is not None:
             raise UsageError("--point cannot be combined with --cycle or --step")
-        point = _path_point(job, args.point)
+        point = _path_point(job, where.point)
         asked = describe_point(point)
     else:
-        point, asked = _find_point(state, args.step, args.cycle)
+        point, asked = _find_point(state, where.step, where.cycle)
         if whole_system and job.file_geometry is not None and job.geometry_is_partial():
             # The log printed only a QM subsystem: every point is the whole
             # system orcamon has, numbered as ORCA numbers it, and named by its
@@ -629,28 +643,25 @@ def no_tui() -> str:
             "ask the person to start `orcamon tui`")
 
 
-def written_run_types(args, template) -> set:
+def written_run_types(keywords: str | None, template) -> set:
     """The run types of the `!` line a draft will carry: `--keywords` when
     given, the source input's own otherwise. Shared by `derive`'s relaxed-scan
     check and `displace --draft`'s optimizer check."""
     from ...core.orca_input import parse_input
 
-    if args.keywords is not None:
-        line = args.keywords.strip()
+    if keywords is not None:
+        line = keywords.strip()
         run_types = parse_input(line if line.startswith("!") else f"! {line}").run_types
     else:
         run_types = template.input.run_types if template.input is not None else []
     return {r.lower() for r in run_types}
 
 
-def _side_point(args, job: Job, side: str):
+def _side_point(job: Job, side: str, where: Address):
     """One side of `compare`: the geometry its `--SIDE-cycle/-step/-point`
     names, or the latest printed; the whole system on a partial multilayer job
     (the same choice `geom` makes)."""
-    flags = argparse.Namespace(point=getattr(args, f"{side}_point"),
-                               step=getattr(args, f"{side}_step"),
-                               cycle=getattr(args, f"{side}_cycle"))
     try:
-        return _requested_point(flags, job)
+        return _requested_point(job, where)
     except UsageError as exc:
         raise UsageError(f"{side}: {exc}") from None

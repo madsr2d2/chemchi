@@ -19,7 +19,9 @@ def add_arguments(p) -> None:
 
 
 def handler(args, job) -> Result:
-    rows = steps_rows(job.state, max(1, args.last))
+    last = args.last
+
+    rows = steps_rows(job.state, max(1, last))
     doc = {"job": job.label, "cycles": rows}
     if not rows and job.state.program != "orca":
         lines = [f"{PROGRAM_NAMES[job.state.program]} prints no ORCA convergence "
