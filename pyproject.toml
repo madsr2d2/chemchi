@@ -18,6 +18,7 @@ tui = ["textual>=8", "textual-plotext>=1", "plotext>=5"]
 images = ["numpy>=1.26", "pillow>=10.1"]
 procs = ["psutil>=5"]
 build = ["rdkit>=2024.3"]
+dev = ["ruff>=0.6", "pre-commit>=3"]
 
 [project.scripts]
 orcamon = "orcamon.cli:main"
@@ -30,3 +31,12 @@ where = ["src"]
 
 [tool.setuptools.package-data]
 orcamon = ["skill/*.md"]
+
+# The development lint gate: pyflakes (unused and undefined names) plus syntax
+# errors only, deliberately not ruff's full default rule set. CI and the
+# pre-commit hook run the same `ruff check .`, so they cannot diverge.
+[tool.ruff]
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["F", "E9"]

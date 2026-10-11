@@ -36,7 +36,7 @@ from ..core.report import (
     steps_rows,
 )
 from ..core.resolve import ResolveError, resolve
-from ..core.status import PROGRAM_NAMES, TERMINAL, Status, may_still_run
+from ..core.status import PROGRAM_NAMES, Status, may_still_run
 from ..core.units import EH_TO_KJ_PER_MOL, format_age
 
 SCHEMA = 1

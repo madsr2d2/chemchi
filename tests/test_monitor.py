@@ -3239,7 +3239,6 @@ def _codes(state, inp, liveness, now=1_000_000.0):
 
 def test_attention_flags():
     print("\nevery attention flag fires on its case and only on it")
-    now = 1_000_000.0
     alive, gone, unknown = Liveness(True, "process"), Liveness(False, "process"), Liveness(None, "mtime")
     opt, optts = "! B97-3c Opt Freq\n* xyz 0 1\n*\n", "! B97-3c OptTS Freq\n* xyz 0 1\n*\n"
 
