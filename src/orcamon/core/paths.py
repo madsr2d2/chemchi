@@ -19,7 +19,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from . import cresttoml
-from .crestlog import crest_progress
+from .crestlog import asks_for_another_runtype, crest_progress
 from .geometry import read_xyz, read_xyz_frames
 from .status import Status
 from .units import EH_TO_KJ_PER_MOL, KCAL_TO_KJ
@@ -42,6 +42,9 @@ class PathPoint:
     scan_step: None = None
     cycle: int = 0
     key: None = None
+    # A conformer of a CREST search that is still running (ADR 0008): drawn,
+    # never a result, so no command can address it.
+    provisional: bool = False
 
 
 @dataclass
@@ -144,10 +147,13 @@ def reaction_path(job) -> PathView | None:
 _SEARCH_RUN_TYPES = frozenset({"Conformers", "NCI", "Entropy"})
 _SEARCH_SPEEDS = frozenset({"Quick", "SQuick", "MQuick"})
 
-# The statuses a provisional view may be shown for: a run that may still be
-# running. A finished, failed or stopped run is not live, and neither is a
-# queued one, whose output is an earlier run's (ADR 0008).
-_LIVE_STATUSES = frozenset({Status.RUNNING, Status.STALLED, Status.QUIET})
+# The statuses a provisional view may be shown for: a run the status itself
+# calls running. A finished, failed or stopped run is not live, and neither is
+# a queued one, whose output is an earlier run's (ADR 0008). A quiet run is
+# not either: quiet is what a run becomes when nothing can tell whether it
+# still runs, so a killed one stays quiet for ever, and the pane would go on
+# saying "running" beside a status that does not.
+_LIVE_STATUSES = frozenset({Status.RUNNING, Status.STALLED})
 
 
 def _crest_search_is_live(job) -> bool:
@@ -165,7 +171,7 @@ def _crest_search_is_live(job) -> bool:
         return False
     if job.status not in _LIVE_STATUSES:
         return False
-    if job.input is None:
+    if job.input is None or asks_for_another_runtype(state):
         return False
     run_types = set(job.input.run_types)
     return bool(run_types & _SEARCH_RUN_TYPES) \
@@ -180,11 +186,13 @@ def live_path(job) -> PathView | None:
     job that is not CREST and a CREST run that is not a search. Read from the
     conformer ensemble file at CREST's checkpoints, and rebuilt only when
     that file's stamp changes, as the frame reader is (D10): CREST rewrites
-    the file while it runs, so the points grow with it. Before CREST has
-    written one, an empty `PathView` says "live, nothing yet", so the TUI can
-    show the search's progress instead of a blank chart. Only the TUI calls
-    this; `reaction_path` stays the result-only builder every agent-facing
-    command shares."""
+    the file while it runs, so the points grow with it. A file that is there
+    belongs to this run: a search removes an earlier run's as it starts
+    (measured on CREST 3.0.2). Before CREST has written one, an empty
+    `PathView` says "live, nothing yet", so the TUI can show the search's
+    progress instead of a blank chart. Only the TUI calls this;
+    `reaction_path` stays the result-only builder every agent-facing command
+    shares."""
     if not _crest_search_is_live(job):
         return None
     label = _ensemble_label(job)
@@ -194,10 +202,12 @@ def live_path(job) -> PathView | None:
     cached = getattr(job, "live_view", None)
     if cached is not None and cached[0] == stamp:
         return cached[1]
-    points = _ensemble_points(name, file, label)
-    # The focus is the NEWEST conformer, not the lowest: a running search has
-    # no result yet, and the pane follows what it has just found.
-    view = PathView("ensemble", points, max(0, len(points) - 1))
+    points = _ensemble_points(name, file, label, provisional=True)
+    # The focus is the LOWEST conformer so far, as a finished ensemble's is.
+    # CREST writes the file sorted by energy, so its last frame is the highest
+    # conformer and not the newest: the file does not say which was found last.
+    focus = min(range(len(points)), key=lambda k: points[k].energy) if points else 0
+    view = PathView("ensemble", points, focus)
     job.live_view = (stamp, view)
     return view
 
@@ -365,7 +375,8 @@ def _ensemble_label(job) -> str | None:
                  if run in cresttoml.ENSEMBLE_FILES), None)
 
 
-def _ensemble_points(name: str, file: Path, label: str | None) -> list:
+def _ensemble_points(name: str, file: Path, label: str | None,
+                     provisional: bool = False) -> list:
     """One point per frame of an ensemble file, in file order: `name` is the
     file the atoms came from, each point's energy the first float in its
     frame's comment and its dE from the lowest. A frame whose comment carries
@@ -388,7 +399,7 @@ def _ensemble_points(name: str, file: Path, label: str | None) -> list:
         kind="ensemble", index=k + 1, label=f"{kind} {k + 1}",
         energy=energies[k],
         de_kj_mol=(energies[k] - lowest) * EH_TO_KJ_PER_MOL, atoms=atoms,
-        source=name,
+        source=name, provisional=provisional,
     ) for k, (_comment, atoms) in enumerate(frames[: len(energies)])]
 
 

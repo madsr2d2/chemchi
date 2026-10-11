@@ -325,6 +325,29 @@ _RUN_TYPE_FLAGS = {
 }
 
 
+# The flags that ask CREST for a runtype other than a conformer search. CREST
+# takes its runtype names as flags, so these are the names its TOML parser
+# accepts for another runtype (cresttoml), and `opt`: `crest mol.xyz --opt`
+# runs a standalone optimization (measured on CREST 3.0.2, whose `--help`
+# lists `-opt` as an optimization level only). `_run_types` labels none of
+# them (D7), so such a run's types read `Conformers` alone.
+_OTHER_RUNTYPE_FLAGS = frozenset(
+    name for name, label in cresttoml.RUNTYPE_LABELS.items()
+    if label not in ("Conformers", "NCI", "Entropy") and name not in _RUN_TYPE_FLAGS
+) | {"opt"}
+
+
+def asks_for_another_runtype(state: CrestState) -> bool:
+    """Whether a run's command line asks CREST for a runtype that is not a
+    conformer search: an optimization, a singlepoint, a dynamics run. Its run
+    types cannot say so (D7), and a TOML-driven run names its runtype in its
+    input, so this answers for the command line's flags alone."""
+    if state.command_line is None:
+        return False
+    return any(_flag(token) in _OTHER_RUNTYPE_FLAGS
+               for token in _tokens(state.command_line)[1:])
+
+
 def _tokens(command: str) -> list[str]:
     """A command line as argv. Falls back to plain whitespace splitting when
     shlex refuses it -- CREST echoes what it was called with, and a quote the

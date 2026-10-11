@@ -481,7 +481,9 @@ stage, iteration and metadynamics count, and the geometry pane keeps showing
 the input geometry, both marked `provisional (not a result)`. Once CREST
 writes conformers at its checkpoints, the chart plots the ones found so far
 (`CREST ensemble so far: N conformers (running — not a result)`) and the pane
-follows the newest; the chart's arrows scrub along them. Only `CREST
+follows the lowest of them; the chart's arrows scrub along them. `orcamon
+view` names such a conformer `provisional (not a result)` and addresses no
+point. Only `CREST
 terminated normally.` makes the ensemble a result, so the CLI still reports
 nothing for a running or killed run.
 

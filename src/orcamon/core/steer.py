@@ -160,9 +160,11 @@ def geometry_address(shown, following: bool) -> list[str]:
     pane draws the path's focus, not the job's latest printed geometry, so
     `geom`'s default would return a different structure. Empty while it
     follows the newest printed geometry, where that default is already
-    what the pane draws."""
+    what the pane draws. Empty too for a provisional point (ADR 0008): a
+    running CREST search's conformer is not a result, `geom --point` refuses
+    it, and no address may be handed out for it."""
     if isinstance(shown, PathPoint):
-        return ["--point", str(shown.index)]
+        return [] if shown.provisional else ["--point", str(shown.index)]
     if following or shown is None or isinstance(shown, FileGeometry):
         return []
     args = []
