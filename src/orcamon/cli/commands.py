@@ -1629,10 +1629,7 @@ def cmd_edit(args, job: Job) -> int:
             "geometry": None if written.geometry is None else str(written.geometry),
             "backups": [str(b) for b in written.backups],
             "warnings": written.warnings,
-            "check": {
-                "errors": [{"code": f.code, "message": f.message} for f in found.errors],
-                "warnings": [{"code": f.code, "message": f.message} for f in found.warnings],
-            },
+            "check": found.document(),
             "next": _rerun_hint(job) if job.out_path.exists() else None,
         }
         if args.json:
@@ -1641,7 +1638,7 @@ def cmd_edit(args, job: Job) -> int:
             text = [f"replaced {job.inp_path.name} "
                     f"(backup {written.backups[0].name}); {n} atoms"]
             text += [f"warning: {w}" for w in written.warnings]
-            text += _check_lines(found)
+            text += found.lines()
             if job.out_path.exists():
                 text.append(
                     f"the old {job.out_path.name} still describes the previous run: "
@@ -1672,10 +1669,7 @@ def cmd_edit(args, job: Job) -> int:
             "directory": str(written.directory),
             "input": str(written.input),
             "warnings": written.warnings,
-            "check": {
-                "errors": [{"code": f.code, "message": f.message} for f in found.errors],
-                "warnings": [{"code": f.code, "message": f.message} for f in found.warnings],
-            },
+            "check": found.document(),
             "focus_queued": queued,
         }
         if args.json:
@@ -1685,7 +1679,7 @@ def cmd_edit(args, job: Job) -> int:
                     f"wrote draft {args.draft}: {written.input.name}, "
                     f"{written.geometry.name} ({n} atoms)"]
             text += [f"warning: {w}" for w in written.warnings]
-            text += _check_lines(found)
+            text += found.lines()
             if queued:
                 text.append(f"queued for the TUI (pid {view['pid']})")
             sys.stdout.write("\n".join(text) + "\n")
@@ -1810,10 +1804,7 @@ def _derive_command_job(args, job: Job) -> int:
                 "program": "crest",
                 "command": command_tokens,
                 "hold": None if hold is None else {"atoms": sorted(hold), "force": force},
-                "check": {
-                    "errors": [{"code": f.code, "message": f.message} for f in found.errors],
-                    "warnings": [{"code": f.code, "message": f.message} for f in found.warnings],
-                },
+                "check": found.document(),
                 "focus_queued": queued,
             },
         })
@@ -1823,7 +1814,7 @@ def _derive_command_job(args, job: Job) -> int:
         if hold is not None:
             text.append(f"holding atoms {selection.orca_ranges(hold)} ({len(hold)} atoms) "
                         f"with force constant {force:g}: job.xcontrol")
-        text += _check_lines(found)
+        text += found.lines()
         if queued:
             text.append(f"queued for the TUI (pid {view['pid']})")
         sys.stdout.write("\n".join(text) + "\n")
@@ -2101,11 +2092,7 @@ def cmd_derive(args, job: Job) -> int:
                     "warnings": written.warnings,
                     "inhess": inhess_doc,
                     "qm_atoms": qm_doc,
-                    "check": {
-                        "errors": [{"code": f.code, "message": f.message} for f in found.errors],
-                        "warnings": [{"code": f.code, "message": f.message}
-                                     for f in found.warnings],
-                    },
+                    "check": found.document(),
                     "next": _rerun_hint(job) if has_out else None,
                 },
             })
@@ -2115,7 +2102,7 @@ def cmd_derive(args, job: Job) -> int:
             text += qm_lines
             text += scan_lines
             text += [f"warning: {w}" for w in written.warnings]
-            text += _check_lines(found)
+            text += found.lines()
             if has_out:
                 text.append(
                     f"the old {job.out_path.name} still describes the previous run: "
@@ -2158,10 +2145,7 @@ def cmd_derive(args, job: Job) -> int:
                 "qm_atoms": qm_doc,
                 **({"irc": irc_doc} if irc_doc is not None else {}),
                 **({"single_point": True} if args.single_point else {}),
-                "check": {
-                    "errors": [{"code": f.code, "message": f.message} for f in found.errors],
-                    "warnings": [{"code": f.code, "message": f.message} for f in found.warnings],
-                },
+                "check": found.document(),
                 "focus_queued": queued,
             },
         })
@@ -2177,7 +2161,7 @@ def cmd_derive(args, job: Job) -> int:
         if args.single_point:
             text.append("single point: the %geom, %irc and %neb blocks were dropped")
         text += [f"warning: {w}" for w in written.warnings]
-        text += _check_lines(found)
+        text += found.lines()
         if queued:
             text.append(f"queued for the TUI (pid {view['pid']})")
         sys.stdout.write("\n".join(text) + "\n")
@@ -2223,17 +2207,14 @@ def cmd_new(args) -> int:
                 "input": str(written.input),
                 "geometry": str(written.geometry),
                 "atoms": len(atoms),
-                "check": {
-                    "errors": [{"code": f.code, "message": f.message} for f in found.errors],
-                    "warnings": [{"code": f.code, "message": f.message} for f in found.warnings],
-                },
+                "check": found.document(),
                 "focus_queued": queued,
             },
         })
     else:
         text = [f"wrote job {args.draft}: {written.input.name}, "
                 f"{written.geometry.name} ({len(atoms)} atoms)"]
-        text += _check_lines(found)
+        text += found.lines()
         if queued:
             text.append(f"queued for the TUI (pid {view['pid']})")
         sys.stdout.write("\n".join(text) + "\n")
@@ -2347,15 +2328,12 @@ def cmd_build(args, job: Job) -> int:
                 steer.write_focus(view, file)
                 queued = True
     doc["build"]["output"] = str(written.directory)
-    doc["build"]["check"] = {
-        "errors": [{"code": f.code, "message": f.message} for f in found.errors],
-        "warnings": [{"code": f.code, "message": f.message} for f in found.warnings],
-    }
+    doc["build"]["check"] = found.document()
     doc["build"]["focus_queued"] = queued
     text = [f"wrote draft {args.draft}: {written.input.name}, {written.geometry.name} "
             f"({n} atoms: {kept} kept, {n - kept} new)", *lines]
     text += [f"warning: {warning}" for warning in written.warnings]
-    text += _check_lines(found)
+    text += found.lines()
     if queued:
         text.append(f"queued for the TUI (pid {view['pid']})")
     if args.json:
@@ -2366,27 +2344,6 @@ def cmd_build(args, job: Job) -> int:
 
 
 # --- check ------------------------------------------------------------------
-
-
-def _check_lines(result) -> list[str]:
-    """`check`'s text: one line per finding and the summary. Shared with
-    `edit --draft`, which checks the new input the same way (D5)."""
-    lines = [f"error: {finding.message}" for finding in result.errors]
-    lines += [f"warning: {finding.message}" for finding in result.warnings]
-    if result.atoms is not None and result.electrons is not None:
-        detail = (f"{result.atoms} atoms, {result.electrons} electrons, "
-                  f"charge {result.charge}, multiplicity {result.mult}")
-    else:
-        detail = "atoms not read"
-    parts = []
-    if result.seed_hessian_displacements is not None:
-        parts.append(f"seed about {result.seed_hessian_displacements}")
-    if result.final_hessian_displacements is not None:
-        parts.append(f"final about {result.final_hessian_displacements}")
-    if parts:
-        detail += " · numerical Hessian " + ", ".join(parts) + " displaced gradients"
-    lines.append(f"{len(result.errors)} error(s), {len(result.warnings)} warning(s) · {detail}")
-    return lines
 
 
 @_with_job
@@ -2414,14 +2371,13 @@ def cmd_check(args, job: Job) -> int:
             "charge": result.charge, "mult": result.mult,
             "seed_hessian_displacements": result.seed_hessian_displacements,
             "final_hessian_displacements": result.final_hessian_displacements,
-            "errors": [{"code": f.code, "message": f.message} for f in result.errors],
-            "warnings": [{"code": f.code, "message": f.message} for f in result.warnings],
+            **result.document(),
         }
         if xtb is not None:
             doc["external_xtb"] = xtb
         _emit_json(doc)
         return EXIT_JOB_BAD if result.errors else EXIT_OK
-    for line in _check_lines(result):
+    for line in result.lines():
         print(line)
     if xtb is not None:
         print(_external_xtb_text(xtb))
@@ -3273,12 +3229,7 @@ def cmd_displace(args, job: Job) -> int:
                     "input": str(written.input),
                     "warnings": written.warnings,
                     "inhess": inhess_doc,
-                    "check": {
-                        "errors": [{"code": f.code, "message": f.message}
-                                   for f in found.errors],
-                        "warnings": [{"code": f.code, "message": f.message}
-                                     for f in found.warnings],
-                    },
+                    "check": found.document(),
                     "focus_queued": queued,
                 },
             })
@@ -3286,7 +3237,7 @@ def cmd_displace(args, job: Job) -> int:
             text = [f"wrote draft {args.draft}: {written.input.name}, "
                     f"{written.geometry.name} ({len(moved)} atoms)"]
             text += [f"warning: {w}" for w in written.warnings]
-            text += _check_lines(found)
+            text += found.lines()
             if queued:
                 text.append(f"queued for the TUI (pid {view['pid']})")
             sys.stdout.write("\n".join(text) + "\n")

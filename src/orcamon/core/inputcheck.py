@@ -47,6 +47,37 @@ class InputCheck:
     seed_hessian_displacements: int | None = None
     final_hessian_displacements: int | None = None
 
+    def document(self) -> dict:
+        """The check as every command's JSON emits it: `errors` then
+        `warnings`, each a list of `code` and `message`. One producer, so a
+        new finding field reaches `check` and every draft command at once."""
+        return {
+            "errors": [{"code": f.code, "message": f.message} for f in self.errors],
+            "warnings": [{"code": f.code, "message": f.message} for f in self.warnings],
+        }
+
+    def lines(self) -> list[str]:
+        """The check as text: one `error: …`/`warning: …` line per finding,
+        then the `N error(s), M warning(s) · …` summary -- including the
+        `atoms not read` line and the numerical-Hessian displacement counts.
+        One producer, so `check` and the draft commands cannot drift."""
+        lines = [f"error: {finding.message}" for finding in self.errors]
+        lines += [f"warning: {finding.message}" for finding in self.warnings]
+        if self.atoms is not None and self.electrons is not None:
+            detail = (f"{self.atoms} atoms, {self.electrons} electrons, "
+                      f"charge {self.charge}, multiplicity {self.mult}")
+        else:
+            detail = "atoms not read"
+        parts = []
+        if self.seed_hessian_displacements is not None:
+            parts.append(f"seed about {self.seed_hessian_displacements}")
+        if self.final_hessian_displacements is not None:
+            parts.append(f"final about {self.final_hessian_displacements}")
+        if parts:
+            detail += " · numerical Hessian " + ", ".join(parts) + " displaced gradients"
+        lines.append(f"{len(self.errors)} error(s), {len(self.warnings)} warning(s) · {detail}")
+        return lines
+
 
 def _machine_memory_mb() -> int | None:
     """This machine's physical memory in MB, or None where `sysconf` cannot

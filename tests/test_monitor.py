@@ -3969,6 +3969,50 @@ def test_steering_writes_a_focus_request():
             os.environ["XDG_STATE_HOME"] = saved
 
 
+def test_a_check_result_renders_itself():
+    print("\na check result renders its document form and its text lines once")
+    from orcamon.core.inputcheck import Finding, InputCheck
+
+    result = InputCheck(
+        atoms=5, electrons=22, charge=0, mult=1,
+        errors=[Finding("parity", "multiplicity 3 is impossible with 22 electrons")],
+        warnings=[Finding("nprocs", "nprocs 64 is more than this machine's 8 CPUs")],
+        seed_hessian_displacements=15, final_hessian_displacements=30)
+    check("the document form is errors then warnings, each a code and a message",
+          result.document() == {
+              "errors": [{"code": "parity",
+                          "message": "multiplicity 3 is impossible with 22 electrons"}],
+              "warnings": [{"code": "nprocs",
+                            "message": "nprocs 64 is more than this machine's 8 CPUs"}],
+          },
+          f"{result.document()}")
+    check("the lines are one per finding then the summary with both Hessian counts",
+          result.lines() == [
+              "error: multiplicity 3 is impossible with 22 electrons",
+              "warning: nprocs 64 is more than this machine's 8 CPUs",
+              "1 error(s), 1 warning(s) · 5 atoms, 22 electrons, charge 0, multiplicity 1 "
+              "· numerical Hessian seed about 15, final about 30 displaced gradients",
+          ],
+          f"{result.lines()}")
+
+    unread = InputCheck(
+        atoms=None, electrons=None, charge=None, mult=None, errors=[],
+        warnings=[Finding("geometry_not_read",
+                          "a %coords geometry is not read: the atom checks are skipped")])
+    check("a check whose atoms were not read says so, with no Hessian counts",
+          unread.lines() == [
+              "warning: a %coords geometry is not read: the atom checks are skipped",
+              "0 error(s), 1 warning(s) · atoms not read",
+          ]
+          and unread.document() == {
+              "errors": [],
+              "warnings": [{"code": "geometry_not_read",
+                            "message": "a %coords geometry is not read: "
+                                       "the atom checks are skipped"}],
+          },
+          f"{unread.lines()} {unread.document()}")
+
+
 def test_a_followed_path_point_is_addressed():
     print("\na path point the pane follows is still addressed by its own flag")
     from orcamon.core import steer
@@ -6639,6 +6683,7 @@ TESTS = [
     "test_a_crest_run_says_its_progress_once",
     "test_the_steer_files_name_one_live_tui",
     "test_steering_writes_a_focus_request",
+    "test_a_check_result_renders_itself",
     "test_a_followed_path_point_is_addressed",
     "test_the_edit_bond_rule",
     "test_the_covalent_bond_rule",
