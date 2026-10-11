@@ -1002,8 +1002,10 @@ directories, so a run never touches your own TUI.
   is installed (`orcamon skill --check --project DIR` says whether it is
   stale).
 
-`docs/plans/` holds the plans orcamon was built from, with their progress
-files: the reasoning behind most decisions is there, dated.
+`docs/plans/archive/` holds the old plans orcamon was built from, with their
+progress files: the reasoning behind most decisions is there, dated. That
+workflow has moved to GitHub issues (`docs/agents/issue-tracker.md`), so the
+archive is history, not a queue.
 
 `python -m orcamon.validate ROOT` runs the parser over a real tree, for a
 person to read against the outputs, and checks that every marker line
