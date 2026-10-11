@@ -33,7 +33,9 @@ from ..core import cache, paths, remote, selection, steer, vibrations
 from ..core import edit as geometry_edit
 from ..core.crestlog import crest_progress
 from ..core.discovery import discover
-from ..core.draft import DraftError, check_draft, default_draft_dir, keyword_line, write_draft
+from ..core.draft import (
+    DraftError, default_draft_dir, finish_draft, keyword_line, load_written, write_draft,
+)
 from ..core.geometry import (
     REPRESENTATIONS, REPRESENTATION_NAMES, TEXT_REPRESENTATIONS, View, bonds, camera_basis,
     describe_measurement, measure, parse_atom_list, pick_atom, principal_axes,
@@ -1598,8 +1600,13 @@ class RotatableGeometryImage(Widget):
             # nothing, and the person can answer `w` again.
             self.notify(str(error), severity="error")
             return
-        written_job, found = check_draft(written, self.app.root)
-        self.notify(f"draft written: {written_job.label} · {len(found.errors)} error(s), "
+        # The same operation the commands use, with the plain loader and no
+        # focus intent: the TUI shows the draft itself (D5), so it never
+        # writes a focus request.
+        outcome = finish_draft(written,
+                               lambda path: load_written(path, self.app.root), None)
+        found = outcome.findings
+        self.notify(f"draft written: {outcome.job.label} · {len(found.errors)} error(s), "
                     f"{len(found.warnings)} warning(s)",
                     severity="error" if found.errors else "information")
         for warning in written.warnings:

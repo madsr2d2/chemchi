@@ -646,15 +646,6 @@ def finish_draft(written, load, focus) -> DraftOutcome:
     return DraftOutcome(job, findings, queued, pid)
 
 
-def check_draft(draft: Draft, root) -> tuple[Job, InputCheck]:
-    """The draft as a loaded job and what `check` finds in it: the same check
-    a job in the tree gets, so a draft is shown with its findings before
-    anyone runs it (D4)."""
-    job = Job(draft.directory, draft.input.stem, Path(root))
-    job.refresh(Liveness(None, "mtime"))
-    return job, check_input(job)
-
-
 def default_draft_dir(job_dir, root) -> Path:
     """The first free `<job_dir>_edit<N>` beside the job (D10), or
     `<root>/edit<N>` when the job is the root itself."""

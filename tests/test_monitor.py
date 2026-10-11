@@ -4861,8 +4861,8 @@ def test_a_draft_is_a_new_job_beside_the_old():
     print("\na draft is a new job directory beside the source, and never in it")
     import tempfile
 
-    from orcamon.core.draft import (Draft, DraftError, check_draft, default_draft_dir,
-                                    write_draft, xyz_text)
+    from orcamon.core.draft import (Draft, DraftError, default_draft_dir, write_draft,
+                                    xyz_text)
     from orcamon.core.edit import set_angle
     from orcamon.core.geometry import read_xyz
 
@@ -4905,12 +4905,6 @@ def test_a_draft_is_a_new_job_beside_the_old():
               and (xyz[3][0],) + tuple(round(v, 6) for v in xyz[3][1:])
               == ("O", 1.5, 1.118034, 0.0),
               f"{xyz}")
-
-        loaded, found = check_draft(draft, root)
-        check("check_draft loads it as the directory's job and checks it",
-              loaded.label == "f_edit1" and found.errors == [] and found.atoms == 5
-              and found.electrons == 22,
-              f"{loaded.label} {found}")
 
         (root / "s").mkdir()
         (root / "s" / "job.inp").write_text(
