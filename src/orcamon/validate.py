@@ -193,11 +193,11 @@ def feed_synthetic_cycles(plateaued: bool) -> JobState:
     for cycle in range(1, 21):
         rms_grad = 4.5e-4 if plateaued else 1.0e-2 / cycle
         state.feed_line(f"         *                GEOMETRY OPTIMIZATION CYCLE  {cycle}            *")
-        state.feed_line(f"          Energy change      -0.0000038757            0.0000050000      NO")
+        state.feed_line("          Energy change      -0.0000038757            0.0000050000      NO")
         state.feed_line(f"          RMS gradient        {rms_grad:.10f}            0.0001000000      NO")
-        state.feed_line(f"          MAX gradient        0.0025000000            0.0003000000      NO")
-        state.feed_line(f"          RMS step            0.0020825435            0.0020000000      NO")
-        state.feed_line(f"          MAX step            0.0192646101            0.0040000000      NO")
+        state.feed_line("          MAX gradient        0.0025000000            0.0003000000      NO")
+        state.feed_line("          RMS step            0.0020825435            0.0020000000      NO")
+        state.feed_line("          MAX step            0.0192646101            0.0040000000      NO")
     return state
 
 
