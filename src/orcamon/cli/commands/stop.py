@@ -1,0 +1,68 @@
+"""`orcamon stop`: stop a job's run on this machine. Everything about this
+command lives here. It is refused on a remote root: its processes are not on
+the mirror."""
+from __future__ import annotations
+
+from ...core import commandjob, runner
+from ..constants import EXIT_OK
+from ._shared import Command, Result, UsageError, job_argument, output
+
+NAME = "stop"
+HELP = "stop a job's ORCA run on this machine: its whole process tree"
+EXAMPLE = "orcamon stop opt/ts"
+
+
+def add_arguments(p) -> None:
+    job_argument(p)
+    p.add_argument("--grace", type=float, default=10.0, metavar="S",
+                   help="seconds between SIGTERM and SIGKILL (default: %(default)s)")
+    output(p, lines=False)
+
+
+def handler(args, job) -> Result:
+    """End a job's ORCA, xtb or CREST run on this machine (D6, D7): the
+    `orca` driver running that job's input, or the `xtb`/`crest` processes
+    on the coordinate file its command names, and their whole process trees,
+    and nothing else -- SIGTERM to all of them, then SIGKILL to whatever
+    outlives `--grace` seconds. A job SLURM runs is refused with the
+    `scancel` command to use instead: its processes are not on this node for
+    `stop` to find."""
+    program = job.state.program
+    stem = job.state.stem
+    if job.liveness is not None and job.liveness.source == "slurm" and job.liveness.sched_id:
+        raise UsageError(f"{job.label} runs under SLURM as job {job.liveness.sched_id}: "
+                         f"stop it with scancel {job.liveness.sched_id}")
+    if program == "orca":
+        roots = runner.driver_pids(job.state.path, stem)
+        if not roots:
+            raise UsageError(f"{job.label} is not running: no ORCA in {job.state.path} "
+                             f"names {stem}.inp")
+    else:
+        # An xtb or CREST job file names the coordinate file directly; a run
+        # found from its log alone says it in the log, and one whose first
+        # output is not written yet keeps the fixed name `run` writes (D6).
+        tokens = commandjob.read_job_file(
+            commandjob.job_file(job.state.path, stem, program), program)
+        coordinate = tokens[1] if tokens is not None else (
+            getattr(job.state, "coordinate_file", None) or "job.xyz")
+        roots = runner.program_pids(job.state.path, program, coordinate)
+        if not roots:
+            raise UsageError(f"{job.label} is not running: no {program} in "
+                             f"{job.state.path} runs {coordinate}")
+    try:
+        terminated, killed = runner.stop_tree(roots, args.grace)
+    except runner.RunError as exc:
+        raise UsageError(str(exc)) from None
+    doc = {"job": job.label, "terminated": terminated, "killed": killed}
+    n = len(terminated)
+    lines = [f"stopped {job.label}: SIGTERM to {n} process{'es' if n != 1 else ''} "
+             f"({', '.join(map(str, terminated))})"]
+    if killed:
+        m = len(killed)
+        lines.append(f"SIGKILL to {m} that outlived {args.grace:g} s "
+                     f"({', '.join(map(str, killed))})")
+    return Result(doc=doc, lines=lines, code=EXIT_OK, capped=False)
+
+
+COMMAND = Command(NAME, HELP, EXAMPLE, add_arguments, handler, takes_job=True,
+                  remote_refused=True)
