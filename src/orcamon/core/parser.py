@@ -19,8 +19,8 @@ READ_CHUNK_BYTES = 4 * 1024 * 1024
 
 _CYCLE_RE = re.compile(r"GEOMETRY OPTIMIZATION CYCLE\s+(\d+)")
 _EIGEN_RE = re.compile(r"Hessian has\s+(\d+)\s+negative eigenvalue")
-_QM2_ERROR_RE = re.compile(r"error in the QM2 calculation")
-_CRASH_RE = re.compile(
+QM2_ERROR_RE = re.compile(r"error in the QM2 calculation")
+CRASH_RE = re.compile(
     r"Aborting|TERMINATING THE RUN|ORCA finished by error termination"
 )
 _NORMAL_DONE_RE = re.compile(r"ORCA TERMINATED NORMALLY")
@@ -700,13 +700,13 @@ class JobState:
             self.eigen_history.append((self.cycle, int(m.group(1))))
             self._pending_eig = int(m.group(1))
 
-        if _QM2_ERROR_RE.search(line):
+        if QM2_ERROR_RE.search(line):
             self.qm2_error_count += 1
 
         if _NUMERIC_INCOMPLETE_RE.search(line):
             self.numerical_incomplete = True
 
-        if _CRASH_RE.search(line):
+        if CRASH_RE.search(line):
             self.crashed_marker = True
             self.crash_lines.append(line.strip())
 

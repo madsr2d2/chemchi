@@ -17,7 +17,6 @@ from __future__ import annotations
 
 import argparse
 import re
-import sys
 from importlib import resources
 from pathlib import Path
 
@@ -117,101 +116,3 @@ def stamped(text: str) -> str:
 def target(args) -> Path:
     base = Path(args.project).expanduser() if args.project else Path.home()
     return base / ".claude" / "skills" / SKILL_NAME / "SKILL.md"
-
-
-def cmd_skill(args) -> int:
-    from . import build_parser
-
-    parser = build_parser()
-    if args.file is not None:
-        names = all_files(parser)
-        if args.file not in names:
-            print(f"no skill file {args.file!r}: {', '.join(names)}", file=sys.stderr)
-            return 2
-        sys.stdout.write(names[args.file])
-        return 0
-    if args.check:
-        return _check(args, parser)
-    if args.action is None:
-        sys.stdout.write(skill_md())
-        return 0
-    if args.action == "install":
-        return _install(args, parser)
-    print(f"orcamon: unknown skill action {args.action!r}", file=sys.stderr)
-    return 2
-
-
-def _install(args, parser) -> int:
-    path = target(args)
-    if path.exists() and not args.force:
-        try:
-            current = path.read_text(encoding="utf-8")
-        except OSError as exc:
-            print(f"orcamon: cannot read {path}: {exc}", file=sys.stderr)
-            return 2
-        if not _VERSION_RE.search(_front(current)):
-            print(f"orcamon: {path} exists and was not written by orcamon skill install; "
-                  "--force to replace it", file=sys.stderr)
-            return 2
-    path.parent.mkdir(parents=True, exist_ok=True)
-    for name, text in all_files(parser).items():
-        (path.parent / name).write_text(stamped(text) if name == "SKILL.md" else text,
-                                        encoding="utf-8")
-    print(path)
-    return 0
-
-
-def _front(text: str) -> str:
-    m = _FRONTMATTER_RE.match(text)
-    return m.group(1) if m else ""
-
-
-def _check(args, parser) -> int:
-    path = target(args)
-    try:
-        installed = path.read_text(encoding="utf-8")
-    except FileNotFoundError:
-        print(f"no orcamon skill installed at {path}: run `orcamon skill install`")
-        return 2
-    except OSError as exc:
-        print(f"cannot read {path}: {exc}")
-        return 2
-    m = _VERSION_RE.search(_front(installed))
-    if not m:
-        print(f"{path} was not written by orcamon skill install")
-        return 1
-    if m.group(1) != __version__:
-        print(f"installed skill is {m.group(1)}, orcamon is {__version__}: run `orcamon skill install`")
-        return 1
-    for name, text in all_files(parser).items():
-        file_path = path.parent / name
-        expected = stamped(text) if name == "SKILL.md" else text
-        try:
-            current = file_path.read_text(encoding="utf-8")
-        except FileNotFoundError:
-            print(f"{file_path} is missing: run `orcamon skill install`")
-            return 1
-        except OSError as exc:
-            print(f"cannot read {file_path}: {exc}")
-            return 1
-        if current != expected:
-            print(f"{file_path} differs from what orcamon {__version__} prints (edited, or a stale build): "
-                  "run `orcamon skill install`")
-            return 1
-    print(f"{path} is current (orcamon {__version__})")
-    return 0
-
-
-def add_parser(add) -> None:
-    p = add("skill", "print the agent skill, or install it for Claude Code",
-            "orcamon skill install --project .", cmd_skill)
-    p.add_argument("action", nargs="?", choices=("install",), metavar="install",
-                   help="write the skill to .claude/skills/orcamon/SKILL.md")
-    p.add_argument("--check", action="store_true",
-                   help="exit 0 if the installed skill is current, 1 if stale or edited, 2 if absent")
-    p.add_argument("--file", metavar="NAME",
-                   help="print one of the skill's other files (reference.md, …)")
-    where = p.add_mutually_exclusive_group()
-    where.add_argument("--user", action="store_true", help="under ~/.claude (the default)")
-    where.add_argument("--project", metavar="DIR", help="under DIR/.claude instead")
-    p.add_argument("--force", action="store_true", help="replace a SKILL.md orcamon did not write")
