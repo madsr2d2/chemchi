@@ -12996,7 +12996,6 @@ def test_the_tui_shows_a_running_crest_search_provisional():
 def test_the_tui_follows_a_running_crest_searchs_conformers():
     print("\nthe TUI follows the conformers a running CREST search has found so far")
     import asyncio
-    import shlex
     import tempfile
     import time as _time
     from pathlib import Path
@@ -13026,21 +13025,6 @@ def test_the_tui_follows_a_running_crest_searchs_conformers():
                   pane().endswith("· conformer 1 · running · provisional (not a result)"),
                   f"{pane()!r}")
 
-            # An agent reading the view is told the geometry is provisional,
-            # and gets no `--point` the CLI would refuse (ADR 0008).
-            document = steer.read_json(steer.view_path()) or {}
-            file = str(root / "crest_running" / "crest.out")
-            shown = document.get("geometry") or {}
-            check("the published view marks the conformer provisional and addresses no point",
-                  shown.get("shown") == "conformer 1 · provisional (not a result)"
-                  and shown.get("args") == []
-                  and document.get("as_xyz") == shlex.join(["orcamon", "geom", file]),
-                  f"{document.get('geometry')} {document.get('as_xyz')}")
-            code, out, err = _orcamon(shlex.split(document.get("as_xyz") or "orcamon")[1:]
-                                      + ["--liveness", "mtime", "--no-cache"])
-            check("and the command the view hands out is one the CLI answers",
-                  code == 0 and out.splitlines()[0].strip() == "3", f"{code} {out!r} {err!r}")
-
             # CREST rewrites the file at its next checkpoint: the list grows,
             # and the pane follows the newest again.
             (root / "crest_running" / "crest_conformers.xyz").write_text(
@@ -13059,6 +13043,34 @@ def test_the_tui_follows_a_running_crest_searchs_conformers():
             check("right scrubs along the conformers found so far",
                   pane().endswith("· conformer 2 · running · provisional (not a result)"),
                   f"{pane()!r}")
+
+            # An agent reading the view is told the geometry is provisional
+            # and is handed no command for it (ADR 0008): `--point` would be
+            # refused, and a command without it would answer for the input
+            # geometry, a different structure from the one drawn.
+            app.query_one("#geometry").focus()
+            await pilot.press("s")
+            await pilot.press(*"0 1")
+            await pilot.press("enter")
+            await pilot.pause(0.2)
+            document = steer.read_json(steer.view_path()) or {}
+            commands = {key: value for key, value in document.items()
+                        if key.startswith("as_")}
+            check("the published view marks the conformer provisional and gives no command",
+                  document.get("geometry") == {
+                      "shown": "conformer 2 · provisional (not a result)",
+                      "following": False, "args": []}
+                  and document.get("selection") == [0, 1]
+                  and (document.get("measurement") or {}).get("kind") == "distance"
+                  and commands and all(value is None for value in commands.values()),
+                  f"{document.get('geometry')} {document.get('selection')} {commands}")
+            code, out, err = _orcamon(["view"])
+            check("`orcamon view` says so and prints no command line",
+                  code == 0
+                  and any(line.startswith("geometry   conformer 2 · provisional (not a result)")
+                          for line in out.split("\n"))
+                  and not any(line.startswith("as ") for line in out.split("\n")),
+                  f"{code} {out!r} {err!r}")
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp) / "runs"

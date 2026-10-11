@@ -482,8 +482,8 @@ the input geometry, both marked `provisional (not a result)`. Once CREST
 writes conformers at its checkpoints, the chart plots the ones found so far
 (`CREST ensemble so far: N conformers (running — not a result)`) and the pane
 follows the lowest of them; the chart's arrows scrub along them. `orcamon
-view` names such a conformer `provisional (not a result)` and addresses no
-point. Only `CREST
+view` names such a conformer `provisional (not a result)` and gives no
+command for it. Only `CREST
 terminated normally.` makes the ensemble a result, so the CLI still reports
 nothing for a running or killed run.
 

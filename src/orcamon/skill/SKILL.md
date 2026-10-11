@@ -126,7 +126,10 @@ beside yours. When they say "this", "these atoms", "the bond I picked" or
 geometry their TUI shows and how many atoms that geometry has, the atoms they
 picked — ORCA's 0-based numbers, as the TUI labels them — with their elements
 and the distance, angle or dihedral between them, and two ready commands:
-`as measure` for the picked atoms and `as XYZ` for the geometry. `view`'s
+`as measure` for the picked atoms and `as XYZ` for the geometry. A geometry
+`view` calls `provisional (not a result)` is a conformer of a CREST search
+that is still running: it comes with no command, because nothing can address
+it until the run ends, so say that instead of measuring or editing it. `view`'s
 `group` line is the set the person gathered with `g`, and `as select` names
 it. When they say they "selected the atoms for the QM region" of a job that
 is not multilayer, that group is the region they mean, and `selection none`
