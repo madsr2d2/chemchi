@@ -33,10 +33,6 @@ BAD = frozenset({Status.FAILED.value, Status.STOPPED.value})
 
 Formatter = argparse.RawDescriptionHelpFormatter
 
-# Options (on the main parser and every subcommand) that take a value, so
-# that value is not mistaken for the first positional word.
-VALUED_OPTIONS = {"--root", "--liveness", "--quiet-after"}
-
 
 class UsageError(Exception):
     """Exit 2 with this message on stderr."""
