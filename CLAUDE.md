@@ -4,7 +4,9 @@ orcamon watches and queries ORCA jobs, and the standalone xtb and CREST runs
 beside them: a Textual TUI for a person and `orcamon <command>` for agents,
 built on one parser (`core/parser.py`) and one report model
 (`core/report.py`). `README.md` describes it; this file has the rules.
-`docs/plans/` holds the plans it was built from and why.
+`docs/plans/archive/` holds the old plans it was built from and why; the
+workflow that wrote them is retired, and work is tracked as GitHub issues
+(`docs/agents/issue-tracker.md`).
 
 ## Tests
 
