@@ -1791,16 +1791,9 @@ def _derive_command_job(args, job: Job) -> int:
             orca_cmd=orca_cmd, orca_template=orca_template)
     except draft.DraftError as exc:
         raise UsageError(str(exc)) from None
-    draft_job = _load(args, str(written.input))
-    found = commandjob.check_command_job(draft_job)
-    queued = False
-    if not args.no_focus:
-        view = steer.current_view()
-        if view is not None:
-            file = draft_job.file.resolve()
-            if file.is_relative_to(Path(view["root"])):
-                steer.write_focus(view, file)
-                queued = True
+    focus = None if args.no_focus else draft.FocusIntent()
+    outcome = draft.finish_draft(written, _draft_loader(args), focus)
+    found = outcome.findings
     command_tokens = commandjob.read_job_file(written.input, "crest") or []
     if args.json:
         _emit_json({
@@ -1812,7 +1805,7 @@ def _derive_command_job(args, job: Job) -> int:
                 "command": command_tokens,
                 "hold": None if hold is None else {"atoms": sorted(hold), "force": force},
                 "check": found.document(),
-                "focus_queued": queued,
+                "focus_queued": outcome.queued,
             },
         })
     else:
@@ -1822,10 +1815,10 @@ def _derive_command_job(args, job: Job) -> int:
             text.append(f"holding atoms {selection.orca_ranges(hold)} ({len(hold)} atoms) "
                         f"with force constant {force:g}: job.xcontrol")
         text += found.lines()
-        if queued:
-            text.append(f"queued for the TUI (pid {view['pid']})")
+        if outcome.queued:
+            text.append(f"queued for the TUI (pid {outcome.tui_pid})")
         sys.stdout.write("\n".join(text) + "\n")
-    return EXIT_JOB_BAD if found.errors else EXIT_OK
+    return _draft_exit(found)
 
 
 def _total_charge(job: Job) -> tuple:
@@ -2084,8 +2077,9 @@ def cmd_derive(args, job: Job) -> int:
                                           inhess=inhess, qm_atoms=after, scan=scan_tuple)
         except draft.DraftError as exc:
             raise UsageError(str(exc)) from None
-        replaced_job = _load(args, str(written.input))
-        found = inputcheck.check_input(replaced_job)
+        # A replaced seed queues nothing today, and that stays (D5).
+        outcome = draft.finish_draft(written, _draft_loader(args), None)
+        found = outcome.findings
         has_out = job.out_path.exists()
         if args.json:
             _emit_json({
@@ -2116,7 +2110,7 @@ def cmd_derive(args, job: Job) -> int:
                     f"{_rerun_hint(job)} keeps it as {job.state.stem}.out.N "
                     f"and starts this one")
             sys.stdout.write("\n".join(text) + "\n")
-        return EXIT_JOB_BAD if found.errors else EXIT_OK
+        return _draft_exit(found)
     if os.path.exists(args.draft):
         raise UsageError(f"{args.draft} exists: a draft never goes into an existing directory")
     note = f"{job.label} · {describe_point(point) or 'latest'}"
@@ -2129,16 +2123,9 @@ def cmd_derive(args, job: Job) -> int:
                                     single_point=args.single_point)
     except draft.DraftError as exc:
         raise UsageError(str(exc)) from None
-    draft_job = _load(args, str(written.input))
-    found = inputcheck.check_input(draft_job)
-    queued = False
-    if not args.no_focus:
-        view = steer.current_view()
-        if view is not None:
-            file = written.input.resolve()
-            if file.is_relative_to(Path(view["root"])):
-                steer.write_focus(view, file)
-                queued = True
+    focus = None if args.no_focus else draft.FocusIntent()
+    outcome = draft.finish_draft(written, _draft_loader(args), focus)
+    found = outcome.findings
     if args.json:
         _emit_json({
             "job": job.label,
@@ -2153,7 +2140,7 @@ def cmd_derive(args, job: Job) -> int:
                 **({"irc": irc_doc} if irc_doc is not None else {}),
                 **({"single_point": True} if args.single_point else {}),
                 "check": found.document(),
-                "focus_queued": queued,
+                "focus_queued": outcome.queued,
             },
         })
     else:
@@ -2169,10 +2156,10 @@ def cmd_derive(args, job: Job) -> int:
             text.append("single point: the %geom, %irc and %neb blocks were dropped")
         text += [f"warning: {w}" for w in written.warnings]
         text += found.lines()
-        if queued:
-            text.append(f"queued for the TUI (pid {view['pid']})")
+        if outcome.queued:
+            text.append(f"queued for the TUI (pid {outcome.tui_pid})")
         sys.stdout.write("\n".join(text) + "\n")
-    return EXIT_JOB_BAD if found.errors else EXIT_OK
+    return _draft_exit(found)
 
 
 # --- new --------------------------------------------------------------------
@@ -2196,16 +2183,9 @@ def cmd_new(args) -> int:
                                   args.keywords, args.charge, args.mult, args.stem)
     except draft.DraftError as exc:
         return _error(str(exc))
-    draft_job = _load(args, str(written.input))
-    found = inputcheck.check_input(draft_job)
-    queued = False
-    if not args.no_focus:
-        view = steer.current_view()
-        if view is not None:
-            file = written.input.resolve()
-            if file.is_relative_to(Path(view["root"])):
-                steer.write_focus(view, file)
-                queued = True
+    focus = None if args.no_focus else draft.FocusIntent()
+    outcome = draft.finish_draft(written, _draft_loader(args), focus)
+    found = outcome.findings
     if args.json:
         _emit_json({
             "source": str(args.file),
@@ -2215,17 +2195,17 @@ def cmd_new(args) -> int:
                 "geometry": str(written.geometry),
                 "atoms": len(atoms),
                 "check": found.document(),
-                "focus_queued": queued,
+                "focus_queued": outcome.queued,
             },
         })
     else:
         text = [f"wrote job {args.draft}: {written.input.name}, "
                 f"{written.geometry.name} ({len(atoms)} atoms)"]
         text += found.lines()
-        if queued:
-            text.append(f"queued for the TUI (pid {view['pid']})")
+        if outcome.queued:
+            text.append(f"queued for the TUI (pid {outcome.tui_pid})")
         sys.stdout.write("\n".join(text) + "\n")
-    return EXIT_JOB_BAD if found.errors else EXIT_OK
+    return _draft_exit(found)
 
 
 # --- build ------------------------------------------------------------------
@@ -2324,30 +2304,23 @@ def cmd_build(args, job: Job) -> int:
                                     whole_system=False, charge=built.charge[1])
     except draft.DraftError as exc:
         raise UsageError(str(exc)) from None
-    draft_job = _load(args, str(written.input))
-    found = inputcheck.check_input(draft_job)
-    queued = False
-    if not args.no_focus:
-        view = steer.current_view()
-        if view is not None:
-            file = written.input.resolve()
-            if file.is_relative_to(Path(view["root"])):
-                steer.write_focus(view, file)
-                queued = True
+    focus = None if args.no_focus else draft.FocusIntent()
+    outcome = draft.finish_draft(written, _draft_loader(args), focus)
+    found = outcome.findings
     doc["build"]["output"] = str(written.directory)
     doc["build"]["check"] = found.document()
-    doc["build"]["focus_queued"] = queued
+    doc["build"]["focus_queued"] = outcome.queued
     text = [f"wrote draft {args.draft}: {written.input.name}, {written.geometry.name} "
             f"({n} atoms: {kept} kept, {n - kept} new)", *lines]
     text += [f"warning: {warning}" for warning in written.warnings]
     text += found.lines()
-    if queued:
-        text.append(f"queued for the TUI (pid {view['pid']})")
+    if outcome.queued:
+        text.append(f"queued for the TUI (pid {outcome.tui_pid})")
     if args.json:
         _emit_json(doc)
     else:
         sys.stdout.write("\n".join(text) + "\n")
-    return EXIT_JOB_BAD if found.errors else EXIT_OK
+    return _draft_exit(found)
 
 
 # --- check ------------------------------------------------------------------
@@ -3212,16 +3185,9 @@ def cmd_displace(args, job: Job) -> int:
                                         keywords=args.keywords, inhess=inhess)
         except draft.DraftError as exc:
             raise UsageError(str(exc)) from None
-        draft_job = _load(args, str(written.input))
-        found = inputcheck.check_input(draft_job)
-        queued = False
-        if not args.no_focus:
-            view = steer.current_view()
-            if view is not None:
-                file = written.input.resolve()
-                if file.is_relative_to(Path(view["root"])):
-                    steer.write_focus(view, file)
-                    queued = True
+        focus = None if args.no_focus else draft.FocusIntent()
+        outcome = draft.finish_draft(written, _draft_loader(args), focus)
+        found = outcome.findings
         if args.json:
             _emit_json({
                 "job": job.label,
@@ -3237,7 +3203,7 @@ def cmd_displace(args, job: Job) -> int:
                     "warnings": written.warnings,
                     "inhess": inhess_doc,
                     "check": found.document(),
-                    "focus_queued": queued,
+                    "focus_queued": outcome.queued,
                 },
             })
         else:
@@ -3245,10 +3211,10 @@ def cmd_displace(args, job: Job) -> int:
                     f"{written.geometry.name} ({len(moved)} atoms)"]
             text += [f"warning: {w}" for w in written.warnings]
             text += found.lines()
-            if queued:
-                text.append(f"queued for the TUI (pid {view['pid']})")
+            if outcome.queued:
+                text.append(f"queued for the TUI (pid {outcome.tui_pid})")
             sys.stdout.write("\n".join(text) + "\n")
-        return EXIT_JOB_BAD if found.errors else EXIT_OK
+        return _draft_exit(found)
     if args.output is not None:
         try:
             with open(args.output, "w") as f:
