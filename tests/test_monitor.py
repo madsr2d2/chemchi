@@ -3935,6 +3935,40 @@ def test_the_steer_files_name_one_live_tui():
                 os.environ[name] = value
 
 
+def test_steering_writes_a_focus_request():
+    print("\nthe steering module writes a focus request beside the code that takes one")
+    import tempfile
+    from orcamon.core import steer
+
+    saved = os.environ.get("XDG_STATE_HOME")
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            os.environ["XDG_STATE_HOME"] = tmp
+            view = {"pid": os.getpid(), "root": str(Path(tmp) / "root")}
+            file = Path(tmp) / "root" / "water_edit1" / "job.inp"
+            request_id = steer.write_focus(view, file, atoms=(2, 3), point=4, mode=7,
+                                           group=(2, 3, 4))
+            taken = steer.take_focus(os.getpid())
+            check("the written request carries today's keys and values",
+                  taken is not None
+                  and sorted(taken) == sorted(["schema", "id", "file", "point", "step",
+                                               "cycle", "mode", "atoms", "group",
+                                               "requested_unix_s"])
+                  and taken["schema"] == steer.STEER_SCHEMA
+                  and taken["id"] == request_id
+                  and taken["file"] == str(file)
+                  and taken["atoms"] == [2, 3] and taken["group"] == [2, 3, 4]
+                  and taken["point"] == 4 and taken["step"] is None and taken["cycle"] is None
+                  and taken["mode"] == 7
+                  and isinstance(taken["requested_unix_s"], float),
+                  f"{taken}")
+    finally:
+        if saved is None:
+            os.environ.pop("XDG_STATE_HOME", None)
+        else:
+            os.environ["XDG_STATE_HOME"] = saved
+
+
 def test_a_followed_path_point_is_addressed():
     print("\na path point the pane follows is still addressed by its own flag")
     from orcamon.core import steer
@@ -6604,6 +6638,7 @@ TESTS = [
     "test_the_summary_shows_the_input",
     "test_a_crest_run_says_its_progress_once",
     "test_the_steer_files_name_one_live_tui",
+    "test_steering_writes_a_focus_request",
     "test_a_followed_path_point_is_addressed",
     "test_the_edit_bond_rule",
     "test_the_covalent_bond_rule",

@@ -1663,9 +1663,9 @@ def cmd_edit(args, job: Job) -> int:
                 file = written.input.resolve()
                 if file.is_relative_to(Path(view["root"])):
                     if kind == "move-group":
-                        _queue_focus(view, file, group=sorted(group))
+                        steer.write_focus(view, file, group=sorted(group))
                     else:
-                        _queue_focus(view, file, atoms=edit_atoms)
+                        steer.write_focus(view, file, atoms=edit_atoms)
                     queued = True
         doc["written"] = str(written.geometry)
         doc["draft"] = {
@@ -1798,7 +1798,7 @@ def _derive_command_job(args, job: Job) -> int:
         if view is not None:
             file = draft_job.file.resolve()
             if file.is_relative_to(Path(view["root"])):
-                _queue_focus(view, file)
+                steer.write_focus(view, file)
                 queued = True
     command_tokens = commandjob.read_job_file(written.input, "crest") or []
     if args.json:
@@ -2143,7 +2143,7 @@ def cmd_derive(args, job: Job) -> int:
         if view is not None:
             file = written.input.resolve()
             if file.is_relative_to(Path(view["root"])):
-                _queue_focus(view, file)
+                steer.write_focus(view, file)
                 queued = True
     if args.json:
         _emit_json({
@@ -2213,7 +2213,7 @@ def cmd_new(args) -> int:
         if view is not None:
             file = written.input.resolve()
             if file.is_relative_to(Path(view["root"])):
-                _queue_focus(view, file)
+                steer.write_focus(view, file)
                 queued = True
     if args.json:
         _emit_json({
@@ -2344,7 +2344,7 @@ def cmd_build(args, job: Job) -> int:
         if view is not None:
             file = written.input.resolve()
             if file.is_relative_to(Path(view["root"])):
-                _queue_focus(view, file)
+                steer.write_focus(view, file)
                 queued = True
     doc["build"]["output"] = str(written.directory)
     doc["build"]["check"] = {
@@ -2726,7 +2726,7 @@ def cmd_run(args, job: Job) -> int:
         if view is not None:
             file = (job.inp_path if program == "orca" else job.file).resolve()
             if file.is_relative_to(Path(view["root"])):
-                _queue_focus(view, file)
+                steer.write_focus(view, file)
                 doc["focus_queued"] = True
                 if not args.json:
                     print(f"queued for the TUI (pid {view['pid']})")
@@ -2949,20 +2949,6 @@ def cmd_view(args) -> int:
 FOCUS_POLL_S = 0.1
 
 
-def _queue_focus(view, file, atoms=(), point=None, step=None, cycle=None, mode=None,
-                 group=None) -> str:
-    """Write one focus request for `view`'s TUI and return its id. The caller
-    has already checked that `file` is inside the TUI's own root."""
-    request_id = f"{time.time_ns()}-{os.getpid()}"
-    steer.write_json(steer.focus_path(view["pid"]), {
-        "schema": steer.STEER_SCHEMA, "id": request_id, "file": str(file),
-        "point": point, "step": step, "cycle": cycle,
-        "mode": mode, "atoms": list(atoms), "group": group,
-        "requested_unix_s": time.time(),
-    })
-    return request_id
-
-
 @_with_job
 def cmd_focus(args, job: Job) -> int:
     """Put a job in front of the person: their TUI jumps to it with the named
@@ -2999,8 +2985,8 @@ def cmd_focus(args, job: Job) -> int:
     if not file.is_relative_to(tui_root):
         raise UsageError(f"the TUI (pid {pid}) watches {tui_root}; {file} is outside it")
 
-    request_id = _queue_focus(view, file, atoms=atoms, point=args.point, step=args.step,
-                              cycle=args.cycle, mode=args.mode, group=group)
+    request_id = steer.write_focus(view, file, atoms=atoms, point=args.point, step=args.step,
+                                   cycle=args.cycle, mode=args.mode, group=group)
     document = {"tui_pid": pid, "request": request_id, "taken": False, "ok": None, "message": None}
     if args.timeout <= 0:
         if args.json:
@@ -3271,7 +3257,7 @@ def cmd_displace(args, job: Job) -> int:
             if view is not None:
                 file = written.input.resolve()
                 if file.is_relative_to(Path(view["root"])):
-                    _queue_focus(view, file)
+                    steer.write_focus(view, file)
                     queued = True
         if args.json:
             _emit_json({
