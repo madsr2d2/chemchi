@@ -23,6 +23,8 @@ from .orca_input import JobInput
 
 if TYPE_CHECKING:
     from .draft import Draft
+    # Annotation-only. `check_crest_job` still imports Finding and InputCheck
+    # at runtime; this only settles the return annotation without a cycle.
     from .inputcheck import InputCheck
 
 # Every runtype name CREST's own parser accepts, mapped to the label orcamon
