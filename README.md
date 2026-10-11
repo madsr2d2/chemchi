@@ -274,10 +274,10 @@ a job restarted some other way, where liveness cannot see it, can read
   5 frames a second at up to 35 KB each is noticeable over a slow ssh link.
   The job list is a tree of folders and files: each job is the file it is
   read from — its log once it has one (`job.out`), else its input or job file
-  (`job.inp`, `job.toml`) — under its directory's folder. A job's own folder
-  starts open, folders holding a job that needs a look start open and the
-  rest closed, `j`/`k` move, `l`/`h` open and close (or step in and out),
-  `⏎`/space folds, `E` opens and `W` closes everything. A search field sits
+  (`job.inp`, `job.toml`) — under its directory's folder. The tree opens on
+  the first job, its branch open and every other folder closed, `j`/`k` move,
+  `l`/`h` open and close (or step in and out), `⏎`/space folds, `E` opens and
+  `W` closes everything. A search field sits
   above the list: `/` focuses it, and typing filters live to a flat list of
   the jobs whose label or shown file matches as a case-insensitive
   subsequence (`mopt` finds `mol_opt`), substring matches before

@@ -3164,9 +3164,12 @@ def test_the_tui_selects_atoms_by_number():
                   "distance 0-1: 0.960 Å" in title(), f"{title()!r}")
 
             app.query_one("#job_table").focus()
-            # Rows: dir:water, water, dir:water2, water2.
-            for _ in range(3):
-                await pilot.press("down")
+            # The tree opens on the first job (water); water2's folder starts
+            # closed, so open it and step onto its file row.
+            await pilot.press("down", "down")
+            await pilot.press("l")
+            await pilot.pause(0.2)
+            await pilot.press("down")
             await pilot.pause(0.4)
             check("moving to another job clears the selection",
                   app.selected_label == "water2" and geometry.selection == (),
@@ -3191,6 +3194,9 @@ def test_the_job_tree_folds():
 
     opened_all = ["dir:a", "dir:a/bad", "a/bad", "dir:a/ok", "a/ok",
                   "dir:b/c/deep", "b/c/deep", "dir:top", "top"]
+    # The starting folds (D2): the first job's branch open, the rest closed.
+    opened_first = ["dir:a", "dir:a/bad", "a/bad", "dir:a/ok",
+                    "dir:b/c/deep", "dir:top"]
     closed_all = ["dir:a", "dir:b/c/deep", "dir:top"]
 
     async def drive(root):
@@ -3209,17 +3215,16 @@ def test_the_job_tree_folds():
             keys = lambda: [row.key.value for row in table.ordered_rows]
             cursor_key = lambda: keys()[table.cursor_coordinate.row]
 
-            check("every job's own folder starts open and the failed job's counts it "
-                  "(D2, D9, D10)",
-                  keys() == opened_all
+            check("the tree opens on the first job (a/bad): its branch open and "
+                  "every other folder closed, and a closed folder still counts the "
+                  "failed job under it (D2, D9, D10)",
+                  keys() == opened_first
                   and str(table.get_cell("dir:a", "job")) == "▾ a/"
                   and table.get_cell("dir:a", "status").plain == "1 fail"
                   and table.get_cell("dir:a/bad", "status").plain == ""
-                  and table.get_cell("dir:b/c/deep", "status").plain == ""
                   and str(table.get_cell("a/bad", "job")) == "      job.out",
                   f"{keys()} {table.get_cell('dir:a', 'status')!r} "
                   f"{table.get_cell('dir:a/bad', 'status')!r} "
-                  f"{table.get_cell('dir:b/c/deep', 'status')!r} "
                   f"{table.get_cell('a/bad', 'job')!r}")
 
             await pilot.press("W")
@@ -3882,12 +3887,13 @@ def test_the_tui_sort_starts_at_the_top():
 
             await pilot.press("escape")
             await pilot.pause(0.3)
-            check("leaving the sort returns to the tree and keeps the selected job",
+            check("leaving the sort returns to the tree and keeps the selected job: "
+                  "the cursor rests on the folder that hides it (D8)",
                   app.sort_column is None
                   and any(k.startswith("dir:") for k in keys())
                   and app.selected_label == "j05"
                   and table.coordinate_to_cell_key(
-                      table.cursor_coordinate).row_key.value == "j05"
+                      table.cursor_coordinate).row_key.value == "dir:j05"
                   and geometry.border_subtitle == "j05",
                   f"{app.sort_column!r} {keys()[:3]} {app.selected_label!r} "
                   f"{geometry.border_subtitle!r}")
@@ -3927,6 +3933,10 @@ def test_the_job_list_is_name_and_status():
             while (not (app.jobs and all(j.parsed for j in app.jobs))
                    and _time.monotonic() < deadline):
                 await pilot.pause(0.05)
+            await pilot.pause(0.3)
+            # Open every folder: the cells below are read on rows the tree
+            # starts with closed.
+            await pilot.press("E")
             await pilot.pause(0.3)
 
             columns = [column.key.value for column in table.ordered_columns]
@@ -3994,6 +4004,8 @@ def test_the_job_list_names_files():
             while (not (app.jobs and all(j.parsed for j in app.jobs))
                    and _time.monotonic() < deadline):
                 await pilot.pause(0.05)
+            await pilot.pause(0.3)
+            await pilot.press("E")  # open every folder so every file row is present
             await pilot.pause(0.3)
 
             check("an ORCA job with no log names its input",
@@ -4363,9 +4375,12 @@ def test_the_geometry_pane_names_its_job():
                 await pilot.pause(0.05)
             first = geometry.border_subtitle == "water"
             table.focus()
-            # Rows: dir:water, water, dir:water2, water2.
-            for _ in range(3):
-                await pilot.press("down")
+            # The tree opens on the first job (water); water2's folder starts
+            # closed, so open it and step onto its file row.
+            await pilot.press("down", "down")
+            await pilot.press("l")
+            await pilot.pause(0.2)
+            await pilot.press("down")
             deadline = _time.monotonic() + 2
             while geometry.border_subtitle != "water2" and _time.monotonic() < deadline:
                 await pilot.pause(0.05)
@@ -5198,8 +5213,7 @@ def test_a_fold_keeps_the_last_job_selected():
             await pilot.press("enter")
             await pilot.pause(0.2)
             check("folding the folder under the cursor keeps the panes on the last job",
-                  keys() == [".", "dir:aa", "aa", "dir:b", "dir:b/x",
-                             "dir:b/y", "b/y"]
+                  keys() == [".", "dir:aa", "dir:b", "dir:b/x", "dir:b/y"]
                   and cursor_key() == "dir:b/x"
                   and app.selected_label == "b/x",
                   f"{keys()} {cursor_key()} {app.selected_label!r}")
@@ -5268,8 +5282,8 @@ def test_deleting_a_job_removes_its_row_live():
                   "move to its neighbour rather than keep drawing it",
                   [j.label for j in app.jobs] == ["one", "three"]
                   and "two" not in keys()
-                  and app.selected_label == "three"
-                  and geometry.border_subtitle == "three",
+                  and app.selected_label == "one"
+                  and geometry.border_subtitle == "one",
                   f"{[j.label for j in app.jobs]} {keys()} "
                   f"{app.selected_label!r} {geometry.border_subtitle!r}")
             check("the deleted job's record and rendered row are dropped",

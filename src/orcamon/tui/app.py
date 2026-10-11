@@ -2846,10 +2846,6 @@ class MonitorApp(App):
         self.jobs_list.open_folders = folders
 
     @property
-    def _folds_decided(self) -> bool:
-        return self.jobs_list.folds_decided
-
-    @property
     def _rows(self) -> list[jobtree.Row]:
         return self.jobs_list._rows
 
@@ -2905,13 +2901,10 @@ class MonitorApp(App):
         table.add_column("status", width=STATUS_COL_WIDTH, key="status")
         if self.jobs:
             self.selected_label = self.jobs[0].label
-            # Before the first complete scan every folder is closed except
-            # the ones above the selected job and its own folder (D2, D10).
+            # The tree opens on the selected job: its branch open, every
+            # other folder closed (D2, D10).
             entries = self._tree_entries()
             self.open_folders = set(jobtree.ancestors(self.jobs[0].label, entries))
-            own = jobtree.own_folder(self.jobs[0].label, entries)
-            if own is not None:
-                self.open_folders.add(own)
         self._rebuild_rows()
 
         self.query_one("#geometry").border_title = self._geometry_title()
@@ -3693,14 +3686,6 @@ class MonitorApp(App):
         if self.jobs_list.close_all_folders():
             self._rebuild_rows()
 
-    def _decide_folds(self) -> None:
-        """D2, D10: the first scan after which every job is parsed opens every
-        job's own folder, the folders that hold a job to look at, and those
-        above the selected job. After this, only the person, a focus and
-        `E`/`W` change folds."""
-        if self.jobs_list.decide_folds():
-            self._rebuild_rows()
-
     def _refresh_folder_rows(self, table: JobTree) -> None:
         """Keep each shown folder row's count of what needs a look below it
         current, writing only a cell whose text changed (D9)."""
@@ -3819,11 +3804,6 @@ class MonitorApp(App):
         if any(job.shown_file != recorded.get(job.label) for job in self.jobs):
             self._rebuild_rows()
         self._refresh_folder_rows(table)
-        # D2's one decision: the first scan after which every job is parsed
-        # sets the starting folds; a later job needing a look does not open
-        # its folder, its folder row's count says so.
-        if not self._folds_decided and self.jobs and all(job.parsed for job in self.jobs):
-            self._decide_folds()
         self.update_detail()
         if final and self._pending_events:
             announced, self._pending_events = self._pending_events, []

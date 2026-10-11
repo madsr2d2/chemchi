@@ -14,7 +14,6 @@ from dataclasses import dataclass
 from . import jobtree
 from ..core.events import events
 from ..core.job import Job
-from ..core.status import Status
 
 
 @dataclass
@@ -30,14 +29,6 @@ class JobRecord:
     flagged: bool = False
     report: object | None = None
     offset: int | None = None
-
-
-def job_needs_a_look(job: Job) -> bool:
-    """D2: whether the folders above `job` start open -- a job that is not at
-    rest, or one carrying any attention flag."""
-    return (job.status in (Status.RUNNING, Status.STALLED, Status.QUIET,
-                           Status.QUEUED, Status.FAILED, Status.STOPPED)
-            or bool(job.flags))
 
 
 class JobsList:
@@ -56,12 +47,10 @@ class JobsList:
         # (sort): the pane is flat while a search OR a sort is active.
         self.sort_column: str | None = None
         self.sort_reverse = False
-        # The tree's folds (D7, D8): which folder rows are open. D2 decides
-        # the starting folds once, at the first scan after which every job is
-        # parsed (`folds_decided`); after that only the person, a focus and
-        # `E`/`W` change them.
+        # The tree's folds (D7, D8): which folder rows are open. The app sets
+        # the starting folds -- the selected job's branch -- and after that
+        # only the person, a focus and `E`/`W` change them.
         self.open_folders: set[str] = set()
-        self.folds_decided = False
         self.selected: str | None = None
         self._rows: list[jobtree.Row] = []
         self._shown_keys: set[str] = set()
@@ -279,21 +268,3 @@ class JobsList:
         if after is not None:
             return after
         return next((label for label in reversed(order[:i]) if label not in removed), None)
-
-    def decide_folds(self) -> bool:
-        """D2, D10: the first scan after which every job is parsed opens every
-        job's own folder, the folders that hold a job to look at, and those
-        above the selected job. After this, only the person, a focus and
-        `E`/`W` change folds. Returns whether the folds changed."""
-        open_folders: set[str] = set()
-        entries = self.entries()
-        for job in self.jobs:
-            own = jobtree.own_folder(job.label, entries)
-            if own is not None:
-                open_folders.add(own)
-            if job_needs_a_look(job):
-                open_folders.update(jobtree.ancestors(job.label, entries))
-        if self.selected is not None:
-            open_folders.update(jobtree.ancestors(self.selected, entries))
-        self.folds_decided = True
-        return self.set_folds(open_folders)
