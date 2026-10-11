@@ -11,8 +11,8 @@ from __future__ import annotations
 import argparse
 
 from . import (
-    _pending, barrier, compare, conv, energies, files, geom, ls, measure, show,
-    tui,
+    _pending, barrier, compare, conv, edit, energies, files, geom, ls, measure,
+    select, show, tui,
 )
 from ._shared import Command, add_command, attach_remote, common
 
@@ -29,6 +29,8 @@ COMMANDS: list[Command] = [
     geom.COMMAND,
     measure.COMMAND,
     compare.COMMAND,
+    select.COMMAND,
+    edit.COMMAND,
 ]
 
 __all__ = ["COMMANDS", "attach_remote", "build_parser"]

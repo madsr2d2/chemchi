@@ -1,0 +1,364 @@
+"""`orcamon edit`: write a changed copy of a geometry. Everything about this
+command lives here.
+
+Its handler is three steps in order: `_read` turns the flags into a plain
+`_Request`, `_apply` does the edit, `_finish` writes the chosen destination
+(a file, a draft or a replaced seed) and builds the `Result`."""
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass
+from pathlib import Path
+
+from ...core import draft, edit, selection
+from ...core.geometry import check_in_range
+from ...core.report import describe_point
+from ..constants import EXIT_OK, EXIT_USAGE
+from ._shared import (
+    Command, Result, UsageError, _draft_exit, _draft_loader, _orca_only, _point_doc,
+    _refuse_if_running, _requested_point, _rerun_hint, confirm, draft_target,
+    geometry_address, job_argument, no_focus, output, replace_target,
+)
+
+NAME = "edit"
+HELP = ("write a changed copy of a geometry: rotate a bond, set a distance, an angle "
+        "or a dihedral, or move a group")
+EXAMPLE = "orcamon edit opt/ts --rotate-bond 12 15 60 -o rotated.xyz"
+
+_EDIT_HELP = ("write a new job instead: DIR/<stem>.inp (the job's input, its geometry "
+              "line pointing at the new XYZ) and DIR/<stem>.xyz; check it and show it "
+              "in the TUI")
+
+
+def add_arguments(p) -> None:
+    job_argument(p)
+    what = p.add_mutually_exclusive_group(required=True)
+    what.add_argument("--rotate-bond", nargs=3, metavar=("I", "J", "DEG"),
+                      help="turn the bond I-J: every dihedral across it grows by DEG degrees")
+    what.add_argument("--set-dihedral", nargs=5, metavar=("A", "B", "C", "D", "DEG"),
+                      help="turn the bond B-C until the dihedral A-B-C-D is DEG degrees")
+    what.add_argument("--set-angle", nargs=4, metavar=("A", "B", "C", "DEG"),
+                      help="turn one arm of the angle A-B-C about the vertex B until the angle is DEG degrees")
+    what.add_argument("--set-distance", nargs=3, metavar=("I", "J", "ANGSTROM"),
+                      help="move one side along I-J until they are ANGSTROM apart")
+    what.add_argument("--move-group", metavar="SPEC",
+                      help="move these atoms as one rigid body: ORCA's 0-based numbers and "
+                           "inclusive ranges, e.g. 12:30")
+    p.add_argument("--away-from", metavar="SPEC",
+                   help="with --move-group: the atoms whose centre the group moves away from "
+                        "(a group, or one atom)")
+    p.add_argument("--by", type=float, metavar="ANGSTROM",
+                   help="with --move-group: how far to move; negative moves toward")
+    p.add_argument("--until-clear", type=float, metavar="ANGSTROM",
+                   help="with --move-group: move until no atom of the group is closer than "
+                        "this to the rest")
+    out = p.add_mutually_exclusive_group(required=True)
+    out.add_argument("-o", "--output", metavar="FILE",
+                     help="the XYZ file to write; an existing file is refused")
+    draft_target(out, help_=_EDIT_HELP)
+    replace_target(out)
+    no_focus(p)
+    confirm(p)
+    p.add_argument("--move", type=int, metavar="ATOM",
+                   help="move the side of this atom: one of the edited bond's, "
+                        "or an angle's outer atom (default: the smaller side)")
+    p.add_argument("--allow-new-bonds", action="store_true",
+                   help="write the file even when the edit makes a new bond")
+    geometry_address(p)
+    output(p, lines=False)
+
+
+@dataclass
+class _Request:
+    point: object
+    n: int
+    kind: str
+    edit_atoms: list
+    value: float | None
+    group: list
+    reference: list
+    move: int | None
+    by: float | None
+    until_clear: float | None
+    allow_new_bonds: bool
+    draft: str | None
+    replace: bool
+    no_focus: bool
+    yes: bool
+    output: str | None
+
+
+@dataclass
+class _Outcome:
+    result: object
+    lines: list
+    doc: dict
+    action: str
+
+
+def _read(args, job) -> _Request:
+    """Step one: read and validate the flags into plain values."""
+    if args.draft is not None or args.replace:
+        _orca_only(job, "edit")
+    if args.draft is not None and os.path.exists(args.draft):
+        raise UsageError(f"{args.draft} exists: a draft never goes into an existing directory")
+    if args.output is not None and os.path.exists(args.output):
+        raise UsageError(f"{args.output} exists: orcamon edit never overwrites a file")
+    point = _requested_point(args, job)
+    n = len(point.atoms)
+
+    def number(text, cast):
+        try:
+            return cast(text)
+        except ValueError:
+            raise UsageError(f"not a number: {text!r}") from None
+
+    if args.move_group is None and (
+            args.away_from is not None or args.by is not None or args.until_clear is not None):
+        raise UsageError("--away-from, --by and --until-clear go with --move-group")
+
+    group: list = []
+    reference: list = []
+    value: float | None = None
+    if args.move_group is not None:
+        if args.away_from is None:
+            raise UsageError("--move-group needs --away-from")
+        if args.by is not None and args.until_clear is not None:
+            raise UsageError("--by and --until-clear cannot be combined: give one")
+        if (args.by is None) == (args.until_clear is None):
+            raise UsageError("--move-group needs --by or --until-clear")
+        if args.move is not None:
+            raise UsageError("--move does not apply to --move-group")
+        try:
+            group = sorted(selection.parse_ranges(args.move_group, n))
+            reference = sorted(selection.parse_ranges(args.away_from, n))
+        except ValueError as exc:
+            raise UsageError(str(exc)) from None
+        kind, edit_atoms = "move-group", group
+    elif args.rotate_bond is not None:
+        i, j = number(args.rotate_bond[0], int), number(args.rotate_bond[1], int)
+        value = number(args.rotate_bond[2], float)
+        kind, edit_atoms = "rotate-bond", [i, j]
+    elif args.set_dihedral is not None:
+        a, b, c, d = (number(text, int) for text in args.set_dihedral[:4])
+        value = number(args.set_dihedral[4], float)
+        kind, edit_atoms = "set-dihedral", [a, b, c, d]
+    elif args.set_angle is not None:
+        a, b, c = (number(text, int) for text in args.set_angle[:3])
+        value = number(args.set_angle[3], float)
+        kind, edit_atoms = "set-angle", [a, b, c]
+    else:
+        i, j = number(args.set_distance[0], int), number(args.set_distance[1], int)
+        value = number(args.set_distance[2], float)
+        kind, edit_atoms = "set-distance", [i, j]
+
+    try:
+        check_in_range(edit_atoms, n)
+    except ValueError as exc:
+        raise UsageError(str(exc)) from None
+    return _Request(point=point, n=n, kind=kind, edit_atoms=edit_atoms, value=value,
+                    group=group, reference=reference, move=args.move, by=args.by,
+                    until_clear=args.until_clear, allow_new_bonds=args.allow_new_bonds,
+                    draft=args.draft, replace=args.replace, no_focus=args.no_focus,
+                    yes=args.yes, output=args.output)
+
+
+def _apply(job, req: _Request) -> _Outcome:
+    """Step two: make the edit and build its document and its text lines."""
+    point, n, kind = req.point, req.n, req.kind
+    try:
+        if kind == "rotate-bond":
+            result = edit.rotate_bond(point.atoms, *req.edit_atoms, req.value, move=req.move)
+        elif kind == "set-dihedral":
+            result = edit.set_dihedral(point.atoms, *req.edit_atoms, req.value, move=req.move)
+        elif kind == "set-angle":
+            result = edit.set_angle(point.atoms, *req.edit_atoms, req.value, move=req.move)
+        elif kind == "move-group":
+            result = edit.move_group(point.atoms, req.group, req.reference,
+                                     distance=req.by, until_clear=req.until_clear)
+        else:
+            result = edit.set_distance(point.atoms, *req.edit_atoms, req.value, move=req.move)
+    except ValueError as exc:  # edit.EditError is one: the edit cannot be made
+        raise UsageError(str(exc)) from None
+
+    # The QM/environment split is only meaningful when the printed geometry
+    # holds both layers; a QM-only block or no layering at all has no split.
+    qm = job.state.qm_atom_indices
+    if not (qm and 0 < len(qm) < n):
+        qm = None
+    if qm is not None:
+        moved_qm = sum(1 for atom in result.moved if atom in qm)
+        moved_environment = len(result.moved) - moved_qm
+        split = f" ({moved_qm} QM, {moved_environment} environment)"
+    else:
+        moved_qm = moved_environment = None
+        split = ""
+
+    if kind == "rotate-bond":
+        action = f"rotate bond {req.edit_atoms[0]}-{req.edit_atoms[1]} by {req.value:+.1f}°"
+    elif kind == "move-group":
+        action = edit.move_text(req.group, req.reference, result)
+    else:
+        action = edit.set_text(req.edit_atoms, result)
+
+    def contact(a, b, distance):
+        return f"{a} {point.atoms[a][0]}-{b} {point.atoms[b][0]} {distance:.3f} Å"
+
+    closest_line = ("closest new contact: "
+                    + (contact(result.closest[1], result.closest[2], result.closest[0])
+                       if result.closest else "none"))
+    if kind == "move-group":
+        ux, uy, uz = result.direction
+        lines = [
+            action,
+            f"moved {len(result.moved)} of {n} atoms{split}, "
+            f"along ({ux:.3f}, {uy:.3f}, {uz:.3f})",
+            closest_line,
+        ]
+    else:
+        if result.fixed_side is None:  # an angle whose fixed arm is in a ring
+            other = f"the {result.fixed} side is in a ring and cannot move"
+        else:
+            other = f"--move {result.fixed} moves the other {result.fixed_side}"
+        lines = [
+            action,
+            f"moved {len(result.moved)} of {n} atoms, the {result.mover} side{split}; {other}",
+            closest_line,
+        ]
+    lines += [f"new bond: {contact(a, b, distance)}" for a, b, distance in result.new_bonds]
+    if kind == "move-group" and result.passed:
+        lines.append(f"on the way it passes closer than {req.until_clear:.2f} Å to: "
+                     + ", ".join(f"{b} {point.atoms[b][0]}" for b in result.passed))
+
+    if kind == "move-group":
+        edit_doc = {
+            "kind": kind,
+            "atoms": sorted(req.group),
+            "value": round(result.distance, 4),
+            "away_from": sorted(req.reference),
+            "until_clear": req.until_clear or None,
+            "direction": [round(component, 4) for component in result.direction],
+            "passed": result.passed,
+        }
+    else:
+        edit_doc = {"kind": kind, "atoms": req.edit_atoms, "value": req.value}
+
+    doc = {
+        "job": job.label,
+        "point": _point_doc(point),
+        "edit": edit_doc,
+        "before": None if result.before is None else round(result.before, 4),
+        "after": None if result.after is None else round(result.after, 4),
+        "moved": result.moved,
+        "moved_qm": moved_qm or None,
+        "moved_environment": moved_environment or None,
+        "fixed_side": result.fixed_side,
+        "closest": None if result.closest is None else {
+            "atoms": [result.closest[1], result.closest[2]],
+            "elements": [point.atoms[result.closest[1]][0], point.atoms[result.closest[2]][0]],
+            "distance": round(result.closest[0], 4),
+        },
+        "new_bonds": [{"atoms": [a, b], "elements": [point.atoms[a][0], point.atoms[b][0]],
+                       "distance": round(distance, 4)} for a, b, distance in result.new_bonds],
+        "written": None,
+        "draft": None,
+    }
+    return _Outcome(result=result, lines=lines, doc=doc, action=action)
+
+
+def _finish(loader, job, req: _Request, outcome: _Outcome) -> Result:
+    """Step three: write the destination the flags chose and build the result."""
+    result, doc, lines = outcome.result, outcome.doc, outcome.lines
+    n, point, kind, action = req.n, req.point, req.kind, outcome.action
+    new = len(result.new_bonds)
+    if new and not req.allow_new_bonds:
+        return Result(doc=doc, lines=lines, code=EXIT_USAGE,
+                      error=f"refused: the edit makes {new} new bond{'s' if new != 1 else ''}; "
+                            "nothing written (--allow-new-bonds writes it anyway)")
+
+    comment = f"{job.label} · {describe_point(point) or 'latest'} · {action}"
+    if req.replace:
+        if not req.yes:
+            raise UsageError("--replace overwrites the seed; pass --yes only after "
+                             "the person agreed")
+        _refuse_if_running(job, "--replace rewrites")
+        try:
+            written = draft.write_replace(job, result.atoms, comment)
+        except draft.DraftError as exc:
+            raise UsageError(str(exc)) from None
+        # A replaced seed queues nothing today, and that stays (D5).
+        finish = draft.finish_draft(written, loader, None)
+        found = finish.findings
+        doc["replace"] = {
+            "input": str(written.input),
+            "geometry": None if written.geometry is None else str(written.geometry),
+            "backups": [str(b) for b in written.backups],
+            "warnings": written.warnings,
+            "check": found.document(),
+            "next": _rerun_hint(job) if job.out_path.exists() else None,
+        }
+        text = [f"replaced {job.inp_path.name} "
+                f"(backup {written.backups[0].name}); {n} atoms"]
+        text += [f"warning: {w}" for w in written.warnings]
+        text += found.lines()
+        if job.out_path.exists():
+            text.append(
+                f"the old {job.out_path.name} still describes the previous run: "
+                f"{_rerun_hint(job)} keeps it as {job.state.stem}.out.N "
+                f"and starts this one")
+        return Result(doc=doc, lines=text, code=_draft_exit(found), capped=False)
+    if req.draft is not None:
+        try:
+            written = draft.write_draft(job, result.atoms, Path(req.draft), comment)
+        except draft.DraftError as exc:
+            raise UsageError(str(exc)) from None
+        focus = None
+        if not req.no_focus:
+            focus = (draft.FocusIntent(group=tuple(sorted(req.group))) if kind == "move-group"
+                     else draft.FocusIntent(atoms=tuple(req.edit_atoms)))
+        finish = draft.finish_draft(written, loader, focus)
+        found = finish.findings
+        doc["written"] = str(written.geometry)
+        doc["draft"] = {
+            "directory": str(written.directory),
+            "input": str(written.input),
+            "warnings": written.warnings,
+            "check": found.document(),
+            "focus_queued": finish.queued,
+        }
+        text = [*lines,
+                f"wrote draft {req.draft}: {written.input.name}, "
+                f"{written.geometry.name} ({n} atoms)"]
+        text += [f"warning: {w}" for w in written.warnings]
+        text += found.lines()
+        if finish.queued:
+            text.append(f"queued for the TUI (pid {finish.tui_pid})")
+        return Result(doc=doc, lines=text, code=_draft_exit(found), capped=False)
+
+    try:
+        with open(req.output, "w") as f:
+            f.write(draft.xyz_text(result.atoms, comment))
+    except OSError as exc:
+        raise UsageError(f"cannot write {req.output}: {exc}") from None
+    doc["written"] = req.output
+    return Result(doc=doc, lines=[*lines, f"wrote {req.output} ({n} atoms)"],
+                  code=EXIT_OK, capped=False)
+
+
+def handler(args, job) -> Result:
+    """Write a checked copy of a job's geometry with one side of a bond turned
+    or slid, and never in place unless `--replace` asks (D1, D5, D15): the
+    source geometry is chosen as `geom` chooses it, the output is a NEW file,
+    and an edit that is impossible or that would make a new bond is refused
+    rather than written. With `--draft DIR` the new input and geometry go into
+    a NEW job directory instead, checked like `orcamon check` and shown in the
+    person's TUI; a check error exits 1 but keeps the files (D5). With
+    `--replace` (D15) the source job's own seed is overwritten instead, after
+    `--yes`, keeping the old input and geometry as `.bak`. The exit code is 0
+    whatever the job's status: the file, not the job, is the result."""
+    req = _read(args, job)
+    outcome = _apply(job, req)
+    return _finish(_draft_loader(args), job, req, outcome)
+
+
+COMMAND = Command(NAME, HELP, EXAMPLE, add_arguments, handler, takes_job=True)

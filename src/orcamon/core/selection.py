@@ -24,7 +24,7 @@ import re
 from collections import deque
 from dataclasses import dataclass
 
-from .geometry import ATOMIC_NUMBERS, _check_in_range
+from .geometry import ATOMIC_NUMBERS, check_in_range
 from .orca_input import _atom_token, _atoms_of
 
 
@@ -69,7 +69,7 @@ def parse_ranges(text: str, n: int) -> frozenset[int]:
     `text` is ORCA's syntax: 0-based numbers and inclusive `a:b` ranges,
     separated by whitespace or commas, with one optional surrounding pair of
     braces (`{0:3 5}` and `0:3,5` are the same set). An atom outside the
-    geometry propagates `_check_in_range`'s ValueError; a word that is
+    geometry propagates `check_in_range`'s ValueError; a word that is
     neither an atom nor a range, and an empty spec, are `SelectionError`."""
     text = text.strip()
     if text.startswith("{") and text.endswith("}"):
@@ -82,7 +82,7 @@ def parse_ranges(text: str, n: int) -> frozenset[int]:
         # `_atoms_of` says one token is bad; `_atom_token` finds which to name.
         bad = next(token for token in tokens if _atom_token(token) is None)
         raise SelectionError(f"not an atom number or range: {bad!r}")
-    _check_in_range(atoms, n)
+    check_in_range(atoms, n)
     return frozenset(atoms)
 
 

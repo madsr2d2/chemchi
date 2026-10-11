@@ -46,7 +46,7 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass
 
-from .geometry import _check_in_range, bonds, measure
+from .geometry import check_in_range, bonds, measure
 from .selection import cli_ranges
 
 # D3: the renderer's covalent rule can miss two hydrogens between the H-H
@@ -362,8 +362,8 @@ def move_group(atoms: list, group, reference, distance: float | None = None,
         raise EditError("the group is empty")
     if not reference:
         raise EditError("no reference atoms to move away from")
-    _check_in_range(group, len(atoms))
-    _check_in_range(reference, len(atoms))
+    check_in_range(group, len(atoms))
+    check_in_range(reference, len(atoms))
     overlap = sorted(set(group) & set(reference))
     if overlap:
         raise EditError(f"atom {overlap[0]} is in both the group and the reference")
