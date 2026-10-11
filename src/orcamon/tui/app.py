@@ -3982,8 +3982,13 @@ class MonitorApp(App):
             args = steer.geometry_address(shown, following)
             file = str(job.file)
             doc["job"] = {"label": job.label, "file": file}
+            where = describe_point(shown) or "latest"
+            if getattr(shown, "provisional", False):
+                # ADR 0008: what is drawn is not a result, and the agent
+                # reading this is told so in the same words the pane uses.
+                where += " · provisional (not a result)"
             doc["geometry"] = {
-                "shown": describe_point(shown) or "latest",
+                "shown": where,
                 "following": following,
                 "args": args,
             }

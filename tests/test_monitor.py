@@ -5427,6 +5427,7 @@ def test_a_crest_log_is_read():
 def test_only_a_live_crest_search_is_provisional():
     print("\nthe provisional view is offered only for a running CREST search (ADR 0008)")
     import tempfile
+    import time
 
     from orcamon.core.paths import live_path, reaction_path
 
@@ -5465,6 +5466,39 @@ def test_only_a_live_crest_search_is_provisional():
               live_path(screen) is None and screen.input.run_types
               == ["Conformers", "Protonate"],
               f"{live_path(screen)} {screen.input}")
+
+        # A command line can ask for another runtype with a flag the parser
+        # does not label (D7), so the run's types read `Conformers` alone.
+        # `--opt` is a standalone optimization (measured on CREST 3.0.2).
+        for i, flags in enumerate(("--opt", "--ancopt", "--ohess", "--sp", "--md",
+                                   "--mdopt traj.xyz", "--screen ens.xyz")):
+            other = job_in(base / f"other{i}", CREST_RUNNING_LOG.replace(
+                "crest mol.xyz --gfn2 --alpb water -T 8 --chrg 1 -nci",
+                f"crest mol.xyz {flags}"))
+            check(f"a running `crest mol.xyz {flags}` is not a search, so not provisional",
+                  live_path(other) is None and other.input.run_types == ["Conformers"],
+                  f"{live_path(other)} {other.input.run_types}")
+
+        # Liveness that cannot tell: a fresh log is still called running, an
+        # old one quiet -- and a quiet run is not claimed to be running, or a
+        # killed run would be drawn as running for ever.
+        unknown = Liveness(None, "mtime")
+        fresh = job_in(base / "fresh", liveness=unknown)
+        check("with liveness unknown, a fresh log is running and live",
+              live_path(fresh) is not None and fresh.status is Status.RUNNING,
+              f"{live_path(fresh)} {fresh.status}")
+        (base / "quiet").mkdir()
+        (base / "quiet" / "crest.out").write_text(CREST_RUNNING_LOG)
+        (base / "quiet" / "mol.xyz").write_text(WATER_XYZ)
+        (base / "quiet" / "crest_conformers.xyz").write_text(CREST_CONFORMERS_XYZ)
+        long_ago = time.time() - 30 * 86400
+        os.utime(base / "quiet" / "crest.out", (long_ago, long_ago))
+        quiet = Job(base / "quiet", "crest", base, label="crest", program="crest",
+                    log="crest.out")
+        quiet.refresh(unknown)
+        check("a quiet run is not shown as running, whatever it left behind",
+              live_path(quiet) is None and quiet.status is Status.QUIET,
+              f"{live_path(quiet)} {quiet.status}")
 
         finished = job_in(base / "finished", CREST_DONE_LOG)
         (base / "finished" / "crest_conformers.xyz").write_text(CREST_CONFORMERS_XYZ)
@@ -5539,8 +5573,15 @@ def test_a_running_crest_search_grows_its_ensemble_so_far():
               and all(p.source == "crest_conformers.xyz" and len(p.atoms) == 3
                       for p in grown.points),
               f"{grown}")
-        check("the focus is the newest conformer, not the lowest",
-              grown.focus == 2, f"{grown.focus}")
+        # CREST writes the file sorted by energy, so its last frame is the
+        # highest conformer, not the newest: the focus is the lowest so far,
+        # as a finished ensemble's is.
+        check("the focus is the lowest conformer so far",
+              grown.focus == 0 and grown.points[grown.focus].de_kj_mol == 0.0,
+              f"{grown.focus}")
+        check("and every point says it is provisional",
+              all(p.provisional for p in grown.points),
+              f"{[p.provisional for p in grown.points]}")
         check("the finished path still refuses the running ensemble",
               reaction_path(job) is None, f"{reaction_path(job)}")
 
@@ -5560,8 +5601,8 @@ def test_a_running_crest_search_grows_its_ensemble_so_far():
         file.write_text(CREST_CONFORMERS_MORE_XYZ)
         job.refresh(live)
         more = live_path(job)
-        check("a later checkpoint grows the list and follows the newest",
-              more is not restamped and len(more.points) == 4 and more.focus == 3,
+        check("a later checkpoint grows the list, still focused on the lowest",
+              more is not restamped and len(more.points) == 4 and more.focus == 0,
               f"{more is restamped} {len(more.points) if more else None} "
               f"{more.focus if more else None}")
 
@@ -5570,7 +5611,23 @@ def test_a_running_crest_search_grows_its_ensemble_so_far():
         job.refresh(live)
         cut = live_path(job)
         check("a rewrite with fewer conformers leaves the list as the file is",
-              len(cut.points) == 2 and cut.focus == 1, f"{len(cut.points)} {cut.focus}")
+              len(cut.points) == 2 and cut.focus == 0, f"{len(cut.points)} {cut.focus}")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        # A lower conformer found later is not the file's first frame until
+        # CREST sorts it there: the focus follows the energy, not the order.
+        d = Path(tmp) / "unsorted"
+        d.mkdir()
+        (d / "crest.out").write_text(CREST_RUNNING_LOG)
+        (d / "mol.xyz").write_text(WATER_XYZ)
+        frames = CREST_CONFORMERS_XYZ.split("3\n")[1:]
+        (d / "crest_conformers.xyz").write_text("".join("3\n" + f for f in reversed(frames)))
+        job = Job(d, "crest", d.parent, label="crest", program="crest", log="crest.out")
+        job.refresh(live)
+        unsorted = live_path(job)
+        check("the focus is the lowest conformer wherever the file holds it",
+              unsorted.focus == 2 and unsorted.points[2].de_kj_mol == 0.0,
+              f"{unsorted.focus} {[round(p.de_kj_mol, 3) for p in unsorted.points]}")
 
     with tempfile.TemporaryDirectory() as tmp:
         # The same tree once the run has ended: its ensemble belongs to the
@@ -5585,6 +5642,9 @@ def test_a_running_crest_search_grows_its_ensemble_so_far():
         check("a finished tree gives the live path nothing, only the result path",
               live_path(job) is None and reaction_path(job) is not None,
               f"{live_path(job)} {reaction_path(job)}")
+        check("and a result's points are not provisional",
+              not any(p.provisional for p in reaction_path(job).points),
+              f"{[p.provisional for p in reaction_path(job).points]}")
 
         killed = Path(tmp) / "killed"
         killed.mkdir()

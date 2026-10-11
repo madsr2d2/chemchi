@@ -12996,10 +12996,12 @@ def test_the_tui_shows_a_running_crest_search_provisional():
 def test_the_tui_follows_a_running_crest_searchs_conformers():
     print("\nthe TUI follows the conformers a running CREST search has found so far")
     import asyncio
+    import shlex
     import tempfile
     import time as _time
     from pathlib import Path
 
+    from orcamon.core import steer
     from orcamon.tui.app import MonitorApp
     from test_monitor import (
         CREST_CONFORMERS_MORE_XYZ, CREST_CONFORMERS_XYZ, CREST_RUNNING_LOG, WATER_XYZ,
@@ -13020,9 +13022,24 @@ def test_the_tui_follows_a_running_crest_searchs_conformers():
                   and chart.plt.monitor.title
                   == "CREST ensemble so far: 3 conformers (running — not a result)",
                   f"{chart._mode} {len(chart._points)} {chart.plt.monitor.title!r}")
-            check("the pane follows the newest conformer, still provisional",
-                  pane().endswith("· conformer 3 · running · provisional (not a result)"),
+            check("the pane follows the lowest conformer so far, still provisional",
+                  pane().endswith("· conformer 1 · running · provisional (not a result)"),
                   f"{pane()!r}")
+
+            # An agent reading the view is told the geometry is provisional,
+            # and gets no `--point` the CLI would refuse (ADR 0008).
+            document = steer.read_json(steer.view_path()) or {}
+            file = str(root / "crest_running" / "crest.out")
+            shown = document.get("geometry") or {}
+            check("the published view marks the conformer provisional and addresses no point",
+                  shown.get("shown") == "conformer 1 · provisional (not a result)"
+                  and shown.get("args") == []
+                  and document.get("as_xyz") == shlex.join(["orcamon", "geom", file]),
+                  f"{document.get('geometry')} {document.get('as_xyz')}")
+            code, out, err = _orcamon(shlex.split(document.get("as_xyz") or "orcamon")[1:]
+                                      + ["--liveness", "mtime", "--no-cache"])
+            check("and the command the view hands out is one the CLI answers",
+                  code == 0 and out.splitlines()[0].strip() == "3", f"{code} {out!r} {err!r}")
 
             # CREST rewrites the file at its next checkpoint: the list grows,
             # and the pane follows the newest again.
@@ -13031,16 +13048,16 @@ def test_the_tui_follows_a_running_crest_searchs_conformers():
             deadline = _time.monotonic() + 8
             while len(chart._points) < 4 and _time.monotonic() < deadline:
                 await pilot.pause(0.05)
-            check("a rewritten file grows the chart and the pane follows the newest",
+            check("a rewritten file grows the chart and the pane stays on the lowest",
                   len(chart._points) == 4
-                  and pane().endswith("· conformer 4 · running · provisional (not a result)"),
+                  and pane().endswith("· conformer 1 · running · provisional (not a result)"),
                   f"{len(chart._points)} {pane()!r}")
 
             chart.focus()
-            await pilot.press("left")
+            await pilot.press("right")
             await pilot.pause(0.2)
-            check("left scrubs back through the conformers found so far",
-                  pane().endswith("· conformer 3 · running · provisional (not a result)"),
+            check("right scrubs along the conformers found so far",
+                  pane().endswith("· conformer 2 · running · provisional (not a result)"),
                   f"{pane()!r}")
 
     with tempfile.TemporaryDirectory() as tmp:
@@ -13051,15 +13068,17 @@ def test_the_tui_follows_a_running_crest_searchs_conformers():
         (job / "mol.xyz").write_text(WATER_XYZ)
         (job / "crest_conformers.xyz").write_text(CREST_CONFORMERS_XYZ)
 
-        saved = os.environ.get("XDG_CACHE_HOME")
+        saved = {name: os.environ.get(name) for name in ("XDG_CACHE_HOME", "XDG_STATE_HOME")}
         os.environ["XDG_CACHE_HOME"] = str(Path(tmp) / "cache")
+        os.environ["XDG_STATE_HOME"] = str(Path(tmp) / "state")
         try:
             asyncio.run(drive(root))
         finally:
-            if saved is None:
-                os.environ.pop("XDG_CACHE_HOME", None)
-            else:
-                os.environ["XDG_CACHE_HOME"] = saved
+            for name, value in saved.items():
+                if value is None:
+                    os.environ.pop(name, None)
+                else:
+                    os.environ[name] = value
 
 
 def test_the_tui_scrubs_an_ensemble():
