@@ -28,6 +28,7 @@ import json
 import os
 import re
 import socket
+import time
 from pathlib import Path
 
 from .geometry import FileGeometry
@@ -121,6 +122,25 @@ def current_view() -> dict | None:
     when no TUI is running on this host (D4)."""
     views = live_views()
     return views[0] if views else None
+
+
+def write_focus(view, file, atoms=(), point=None, step=None, cycle=None, mode=None,
+                group=None) -> str:
+    """Write one focus request for `view`'s TUI and return its id (D3, D9).
+
+    The request's keys, its id's form and the steering schema number live
+    here, beside `take_focus`, which reads the request back. The caller has
+    already checked that `file` is inside the TUI's root, and the whole
+    request is written atomically, so the TUI's reader never sees half of it.
+    """
+    request_id = f"{time.time_ns()}-{os.getpid()}"
+    write_json(focus_path(view["pid"]), {
+        "schema": STEER_SCHEMA, "id": request_id, "file": str(file),
+        "point": point, "step": step, "cycle": cycle,
+        "mode": mode, "atoms": list(atoms), "group": group,
+        "requested_unix_s": time.time(),
+    })
+    return request_id
 
 
 def take_focus(pid: int) -> dict | None:
