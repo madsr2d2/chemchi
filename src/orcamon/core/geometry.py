@@ -290,7 +290,7 @@ def view_along(axis) -> tuple[float, float]:
     return (math.degrees(math.asin(max(-1.0, min(1.0, z)))), math.degrees(math.atan2(y, x)))
 
 
-def _check_in_range(indices, n: int) -> None:
+def check_in_range(indices, n: int) -> None:
     """Refuse an atom number the geometry does not have, naming the first
     one outside `0 <= i < n`. An empty geometry gets its own message rather
     than the nonsense range `0--1`."""
@@ -337,7 +337,7 @@ def measure(atoms, indices) -> tuple[str, float]:
     one atom are ValueError, never a quietly wrong number."""
     if not 2 <= len(indices) <= 4:
         raise ValueError(f"measure takes 2 to 4 atoms, got {len(indices)}")
-    _check_in_range(indices, len(atoms))
+    check_in_range(indices, len(atoms))
     if len(set(indices)) != len(indices):
         raise ValueError("an atom is named twice")
     points = [atoms[i][1:] for i in indices]
@@ -418,7 +418,7 @@ def parse_atom_list(text, n) -> tuple[int, ...]:
     if len(set(indices)) != len(indices):
         raise ValueError("an atom is named twice")
     if n is not None:
-        _check_in_range(indices, n)
+        check_in_range(indices, n)
     return tuple(indices)
 
 

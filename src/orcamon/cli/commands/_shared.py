@@ -223,6 +223,38 @@ def geometry_address(parser: argparse.ArgumentParser, order=("cycle", "step", "p
         parser.add_argument(f"--{prefix}{key}", type=int, metavar=metavar, help=help_)
 
 
+# The draft target and the replace pair. Each argument is declared once here;
+# a command adds it to the parser or to the mutually-exclusive group its
+# arguments hold today, with the help wording that differs passed in, so every
+# `--help` stays byte-identical.
+DRAFT_HELP = ("write a new job instead: DIR/<stem>.inp (the job's input, its geometry "
+              "line pointing at the new XYZ) and DIR/<stem>.xyz; check it and show it "
+              "in the TUI")
+NO_FOCUS_HELP = "with --draft: do not show the draft in the person's TUI"
+REPLACE_HELP = ("replace the source job's geometry in place (needs --yes)")
+YES_HELP = "with --replace: confirm the overwrite"
+
+
+def draft_target(container, *, required: bool = False, help_: str | None = None) -> None:
+    container.add_argument("--draft", metavar="DIR", required=required,
+                           help=DRAFT_HELP if help_ is None else help_)
+
+
+def no_focus(container, *, help_: str | None = None) -> None:
+    container.add_argument("--no-focus", action="store_true",
+                           help=NO_FOCUS_HELP if help_ is None else help_)
+
+
+def replace_target(container, *, help_: str | None = None) -> None:
+    container.add_argument("--replace", action="store_true",
+                           help=REPLACE_HELP if help_ is None else help_)
+
+
+def confirm(container, *, help_: str | None = None) -> None:
+    container.add_argument("--yes", action="store_true",
+                           help=YES_HELP if help_ is None else help_)
+
+
 # --- the shared wrapper and helpers -----------------------------------------
 
 
