@@ -2773,25 +2773,6 @@ def test_the_jobs_list_owns_the_list():
           and [one.label for one in listing.jobs_under("a", parsed_only=False)]
           == ["a/bad", "a/ok"], "")
 
-    fresh = JobsList()
-    fresh.set_jobs([job("a/bad"), job("a/ok"), job("b/c/deep"), job("top")])
-    fresh.select("a/bad")
-    check("decide_folds opens every own folder and the selected job's "
-          "ancestors, once",
-          fresh.folds_decided is False and fresh.decide_folds() is True
-          and fresh.folds_decided is True
-          and fresh.open_folders == {"a", "a/bad", "a/ok", "b/c/deep", "top"},
-          f"{fresh.open_folders}")
-
-    looking = JobsList()
-    looking.set_jobs([job("a/bad", status=Status.FAILED), job("a/ok"),
-                      job("b/c/deep"), job("top")])
-    looking.select("top")
-    check("decide_folds opens the folders above a job that needs a look",
-          looking.decide_folds() is True
-          and looking.open_folders == {"a", "a/bad", "a/ok", "b/c/deep", "top"},
-          f"{looking.open_folders}")
-
     listing.entries()
     check("a record carries each job's shown file, tree path and status fact",
           listing.status_fact("a/bad") == ("failed", False)

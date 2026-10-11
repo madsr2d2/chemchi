@@ -30,7 +30,7 @@ yourself. Commands look under `--root` (default: the current directory).
 ## Start here
 
 ```
-orcamon ls --attention        # every job that needs a look, and why
+orcamon ls --attention        # every job with attention flags, and why
 orcamon files JOB             # what its directory holds, one line per kind
 orcamon show JOB              # one job: what it is, where it got, what is wrong
 ```
