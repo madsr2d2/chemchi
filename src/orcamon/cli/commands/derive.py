@@ -17,10 +17,10 @@ from ...core.geometry import measure
 from ...core.report import describe_point
 from ...core.resolve import ResolveError
 from ._shared import (
-    Command, Result, UsageError, _draft_exit, _draft_loader, _load, _orca_only,
-    _point_doc, _refuse_if_running, _requested_point, _rerun_hint, _seed_hessian,
-    confirm, draft_target, geometry_address, job_argument, no_focus, output,
-    replace_target, written_run_types,
+    Command, Common, NEW_DIR_HELP, Result, UsageError, _draft_exit, _draft_loader, _load,
+    _orca_only, _point_doc, _refuse_if_running, _requested_point, _rerun_hint, _seed_hessian,
+    confirm, draft_target, geometry_address, job_argument, no_focus, output, read_address,
+    read_common, replace_target, written_run_types,
 )
 
 NAME = "derive"
@@ -31,7 +31,7 @@ EXAMPLE = "orcamon derive opt/ts --keywords '! B97-3c Opt' --draft opt/ts_step2"
 def add_arguments(p) -> None:
     job_argument(p)
     out = p.add_mutually_exclusive_group(required=True)
-    draft_target(out, help_="the new job directory; it must not exist")
+    draft_target(out, help_=NEW_DIR_HELP)
     replace_target(out, help_="overwrite the source job's seed in place instead of making a "
                               "new directory; needs --yes")
     confirm(p)
@@ -195,13 +195,13 @@ def _scan_spec(args, point):
             "end": end, "steps": steps}
 
 
-def _scan_needs_an_optimizer(args, template) -> None:
+def _scan_needs_an_optimizer(keywords: str | None, template) -> None:
     """Refuse a scan whose written `!` line runs no optimizer (D2): ORCA reads
     `%geom Scan` only in an optimization, so a scan derived from a frequency
     job without --keywords would not scan."""
     from ...core.orca_input import OPTIMIZER_RUN_TYPES
 
-    if not written_run_types(args, template) & OPTIMIZER_RUN_TYPES:
+    if not written_run_types(keywords, template) & OPTIMIZER_RUN_TYPES:
         raise UsageError("a relaxed scan needs an optimization on the ! line (Opt, TightOpt, "
                          "OptTS, ...): pass --keywords with one")
 
@@ -221,8 +221,6 @@ def _same_system(template, job, atoms) -> None:
     """Refuse a `--like` template that is not the same system as the source
     (D3): the template's size, element order and total charge and
     multiplicity must match the source geometry's."""
-    import argparse
-
     head = f"--like {template.label}"
     n = template.system_atoms()
     if n is None:
@@ -231,8 +229,7 @@ def _same_system(template, job, atoms) -> None:
         raise UsageError(f"{head}: its system has {n} atoms and the geometry {len(atoms)}: "
                          "--like takes the input of a job of the same system")
     try:
-        own = _requested_point(argparse.Namespace(point=None, step=None, cycle=None),
-                               template).atoms
+        own = _requested_point(template).atoms
     except UsageError:
         own = None
     if own is not None and len(own) == len(atoms):
@@ -247,7 +244,7 @@ def _same_system(template, job, atoms) -> None:
                          f"and the source's {sc} {sm}")
 
 
-def _read_orca(args, job) -> _OrcaRequest:
+def _read_orca(args, opts: Common, job) -> _OrcaRequest:
     """Step one for an ORCA job: read and validate the flags into plain values."""
     crest_only = (args.method is not None or args.solvent is not None
                   or args.threads is not None or args.charge is not None
@@ -265,14 +262,14 @@ def _read_orca(args, job) -> _OrcaRequest:
     inhess = None
     inhess_doc = None
     if args.inhess:
-        inhess, inhess_doc = _seed_hessian(args, args.inhess)
-    point = _requested_point(args, job)
+        inhess, inhess_doc = _seed_hessian(opts, args.inhess)
+    point = _requested_point(job, read_address(args))
     template = job
     if args.like is not None:
         if args.replace:
             raise UsageError("--like writes a new job: use it with --draft, not --replace")
         try:
-            template = _load(args, args.like)
+            template = _load(opts, args.like)
         except ResolveError as exc:
             raise UsageError(str(exc)) from None
         _orca_only(template, "derive --like")
@@ -293,7 +290,7 @@ def _read_orca(args, job) -> _OrcaRequest:
         if inhess is not None:
             raise UsageError("--inhess and a --scan-* do not combine: a relaxed scan is "
                              "driven by the model Hessian")
-        _scan_needs_an_optimizer(args, template)
+        _scan_needs_an_optimizer(args.keywords, template)
         removed = draft.opt_hessian_lines(template.inp_path.read_text(errors="replace"))
         scan["removed"] = removed
     scan_tuple = None if scan is None else (scan["letter"], scan["atoms"], scan["start"],
@@ -314,7 +311,7 @@ def _read_orca(args, job) -> _OrcaRequest:
             raise UsageError("--irc and --inhess both set a starting Hessian: use one")
         if scan is not None:
             raise UsageError("--irc and a --scan-* do not combine")
-        if "irc" not in written_run_types(args, template):
+        if "irc" not in written_run_types(args.keywords, template):
             raise UsageError("an IRC job needs IRC on the ! line: pass --keywords with IRC")
         hess = job.state.path / f"{job.state.stem}.hess"
         if not hess.is_file():
@@ -511,7 +508,7 @@ def _read_crest(args, job) -> _CrestRequest:
         except runner.RunError as exc:
             raise UsageError(str(exc).replace("--orca PATH", "--orca-cmd PATH")) from None
         orca_template = cresttoml.orca_template_text(args.orca_input)
-    point = _requested_point(args, job)
+    point = _requested_point(job, read_address(args))
     charge = args.charge if args.charge is not None else (
         job.input.charge if job.input is not None else None)
     mult = args.mult if args.mult is not None else (
@@ -611,12 +608,13 @@ def handler(args, job) -> Result:
     instead: `job.toml` and `job.xyz`, with the person's method, solvent and
     runtype, and, with `--hold`, a `$constrain` file holding the chosen
     atoms' shape."""
-    loader = _draft_loader(args)
+    opts = read_common(args)
+    loader = _draft_loader(opts)
     if args.crest is not None:
         req = _read_crest(args, job)
         outcome = _work_crest(job, req, loader)
     else:
-        req = _read_orca(args, job)
+        req = _read_orca(args, opts, job)
         outcome = _work_orca(job, req, loader)
     return Result(doc=outcome.doc, lines=outcome.lines,
                   code=_draft_exit(outcome.findings), capped=False)

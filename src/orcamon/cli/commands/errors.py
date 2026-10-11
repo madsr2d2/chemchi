@@ -87,12 +87,14 @@ def scan_errors(path: Path, context: int, keep: int = ERRORS_SHOWN) -> tuple[lis
 
 
 def handler(args, job) -> Result:
+    context = args.context
+
     _orca_only(job, "errors")
     if job.out_path is None:
         raise UsageError(f"no log found for {job.label}")
     if not job.out_path.exists():
         raise UsageError(f"no output yet: {job.out_path}")
-    matches, n_crash, n_qm2 = scan_errors(job.out_path, max(0, args.context))
+    matches, n_crash, n_qm2 = scan_errors(job.out_path, max(0, context))
     doc = {"job": job.label, "crash_count": n_crash, "qm2_error_count": n_qm2, "matches": matches}
     lines = [f"{n_crash} error line{'s' if n_crash != 1 else ''}, "
              f"{n_qm2} QM2 error{'s' if n_qm2 != 1 else ''} in {job.out_path.name}"]

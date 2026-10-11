@@ -21,16 +21,18 @@ def add_arguments(p) -> None:
 
 
 def handler(args, job) -> Result:
+    mode_index, top_asked, lowest = args.mode, args.top, args.lowest
+
     freqs = job.state.frequencies
-    if args.mode is not None:
+    if mode_index is not None:
         from ...core import vibrations
 
         if freqs is None:
             raise UsageError("this job has no frequency block (no Freq or NumFreq step)")
-        mode = vibrations.find_mode(job.state, args.mode)
+        mode = vibrations.find_mode(job.state, mode_index)
         if mode is None:
-            raise UsageError(f"no mode {args.mode} in this job; {vibrations.available_text(job.state)}")
-        top = 8 if args.top is None else args.top
+            raise UsageError(f"no mode {mode_index} in this job; {vibrations.available_text(job.state)}")
+        top = 8 if top_asked is None else top_asked
         # The same geometry choice as `snapshot --mode`: the pane's structure
         # may not be the Hessian's (a multilayer `.out` prints only its QM
         # block), so the mode is described on the one that holds it, or
@@ -41,12 +43,12 @@ def handler(args, job) -> Result:
         candidates = ([point.atoms] if point is not None else []) + vibrations.alternate_geometries(job)
         chosen = vibrations.mode_geometry(candidates, job.state.qm_atom_indices, mode)
         if chosen is None:
-            raise UsageError(f"no geometry in this job holds mode {args.mode} "
+            raise UsageError(f"no geometry in this job holds mode {mode_index} "
                              f"({len(mode.vector) // 3} atoms)")
         atoms, qm_atom_indices = chosen
         rows = vibrations.participation(atoms, qm_atom_indices, mode, top)
         if rows is None:
-            raise UsageError(f"no geometry in this job holds mode {args.mode} "
+            raise UsageError(f"no geometry in this job holds mode {mode_index} "
                              f"({len(mode.vector) // 3} atoms)")
         doc = {"job": job.label, "mode": {
             "index": mode.index, "cm1": mode.cm1,
@@ -60,13 +62,13 @@ def handler(args, job) -> Result:
                   for atom, element, relative in rows]
         lines.append("relative: each atom's displacement in this mode over the largest one's")
         return Result(doc=doc, lines=lines, code=_job_exit(job))
-    if args.top is not None:
+    if top_asked is not None:
         raise UsageError("--top needs --mode")
     if freqs is None:
         return Result(doc={"job": job.label, "n_modes": None, "imaginary": None, "lowest_real": None},
-                      lines=["no frequency block yet"], code=_job_exit(job))
+                      lines=["no frequency block yet"], code=_job_exit(job), capped=False)
     imaginary = [(i, f) for i, f in enumerate(freqs) if f < 0]
-    real = sorted(((i, f) for i, f in enumerate(freqs) if f > 0), key=lambda m: m[1])[: max(0, args.lowest)]
+    real = sorted(((i, f) for i, f in enumerate(freqs) if f > 0), key=lambda m: m[1])[: max(0, lowest)]
     doc = {
         "job": job.label, "n_modes": len(freqs),
         "imaginary": [{"mode": i, "cm1": f} for i, f in imaginary],

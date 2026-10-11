@@ -5,7 +5,10 @@ from __future__ import annotations
 from ...core import geometry
 from ...core.report import describe_point
 from ..constants import EXIT_JOB_BAD, EXIT_OK, EXIT_USAGE, POINT_HELP
-from ._shared import Command, Result, BAD, _load, _point_doc, _side_point, geometry_address, output
+from ._shared import (
+    BAD, Command, Result, _load, _point_doc, _side_point, geometry_address, output, read_address,
+    read_common,
+)
 
 NAME = "compare"
 HELP = "compare two geometries: the RMSD and the atoms that moved most"
@@ -36,8 +39,11 @@ def handler(args) -> Result:
     must have the same atom count, because no atom mapping is attempted -- a
     mismatch is refused rather than reported as a meaningless number, and no
     alignment is done. The magnitudes are angstroms."""
-    a, b = _load(args, args.a), _load(args, args.b)
-    a_point, b_point = _side_point(args, a, "a"), _side_point(args, b, "b")
+    opts, top_n = read_common(args), args.top
+    a_arg, b_arg, a_where, b_where = args.a, args.b, read_address(args, "a"), read_address(args, "b")
+
+    a, b = _load(opts, a_arg), _load(opts, b_arg)
+    a_point, b_point = _side_point(a, "a", a_where), _side_point(b, "b", b_where)
     if len(a_point.atoms) != len(b_point.atoms):
         return Result(code=EXIT_USAGE, error=(
             f"{a.label} has {len(a_point.atoms)} atoms and {b.label} has "
@@ -45,7 +51,7 @@ def handler(args) -> Result:
             f"(it does not map them)"))
     moves = geometry.displacements(a_point.atoms, b_point.atoms)
     total = geometry.rmsd(a_point.atoms, b_point.atoms)
-    top = moves[:max(0, args.top)]
+    top = moves[:max(0, top_n)]
     # Like `geom` and `measure`: a comparison of a failed or stopped job still
     # prints, but the exit says that job is not at rest.
     code = EXIT_JOB_BAD if a.status.value in BAD or b.status.value in BAD else EXIT_OK

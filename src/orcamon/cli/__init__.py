@@ -30,9 +30,9 @@ _VALUED_OPTIONS = {"--root", "--liveness", "--quiet-after"}
 
 
 def build_parser() -> argparse.ArgumentParser:
-    """The parser: the command package walks its registration list, then adds
-    the commands not yet moved. The global help's description is this module's
-    own docstring, so it does not move."""
+    """The parser, built by walking the command package's registration list.
+    The global help's description is this module's own docstring, so it does
+    not move."""
     return _build_parser(__doc__, __version__)
 
 

@@ -3,14 +3,16 @@ this command lives here."""
 from __future__ import annotations
 
 import os
+from dataclasses import dataclass
 from pathlib import Path
 
 from ...core import draft
 from ...core.report import describe_point
 from ..constants import EXIT_OK
 from ._shared import (
-    Command, Result, UsageError, _draft_exit, _draft_loader, _orca_only, _point_doc,
-    _requested_point, draft_target, geometry_address, job_argument, no_focus, output,
+    Address, Command, Common, Result, UsageError, _draft_exit, _draft_loader, _orca_only,
+    _point_doc, _requested_point, draft_target, geometry_address, job_argument, no_focus, output,
+    read_address, read_common,
 )
 
 NAME = "build"
@@ -33,6 +35,30 @@ def add_arguments(p) -> None:
     output(p, lines=False)
 
 
+@dataclass(frozen=True)
+class _Flags:
+    """What `build`'s command line asks for, as plain values."""
+    opts: Common
+    where: Address
+    at: tuple[int, ...]
+    fragment: str
+    output: str | None
+    draft: str | None
+    no_focus: bool
+
+
+def _read(args) -> _Flags:
+    return _Flags(
+        opts=read_common(args),
+        where=read_address(args),
+        at=tuple(args.at),
+        fragment=args.fragment,
+        output=args.output,
+        draft=args.draft,
+        no_focus=args.no_focus,
+    )
+
+
 def handler(args, job) -> Result:
     """Replace picked atoms and what lies beyond them with a fragment (D4):
     one pick substitutes, two bridge, and the product is written as a checked
@@ -41,7 +67,9 @@ def handler(args, job) -> Result:
     unknown charge is refused (D6), as is a multilayer source, whose QMAtoms
     are set afterwards (D8). RDKit is an optional extra (D3): the build
     package is imported here and its absence is a usage error."""
-    if args.draft is not None:
+    flags = _read(args)
+
+    if flags.draft is not None:
         _orca_only(job, "build --draft")
     if job.input is not None and job.input.multilayer:
         raise UsageError("build works on a single-layer job; set QMAtoms afterwards "
@@ -50,26 +78,26 @@ def handler(args, job) -> Result:
         from ...build import core
     except ImportError:
         raise UsageError("orcamon build needs RDKit: pip install 'orcamon[build]'") from None
-    if args.output is not None and os.path.exists(args.output):
-        raise UsageError(f"{args.output} exists: build never writes over a file")
-    if args.draft is not None and os.path.exists(args.draft):
-        raise UsageError(f"{args.draft} exists: a draft never goes into an existing directory")
-    point = _requested_point(args, job)
+    if flags.output is not None and os.path.exists(flags.output):
+        raise UsageError(f"{flags.output} exists: build never writes over a file")
+    if flags.draft is not None and os.path.exists(flags.draft):
+        raise UsageError(f"{flags.draft} exists: a draft never goes into an existing directory")
+    point = _requested_point(job, flags.where)
     if job.input is None or job.input.charge is None:
         raise UsageError("the job's charge is not known: build reads bond orders at the job's charge")
     try:
-        built = core.build(point.atoms, job.input.charge, list(args.at), args.fragment)
+        built = core.build(point.atoms, job.input.charge, list(flags.at), flags.fragment)
     except core.BuildError as exc:
         raise UsageError(str(exc)) from None
 
     n, kept = len(built.atoms), built.kept
     elements = [atom[0] for atom in built.atoms]
-    note = (f"{job.label} · {describe_point(point) or 'latest'} · build {args.fragment} "
-            f"at {' '.join(map(str, args.at))}")
+    note = (f"{job.label} · {describe_point(point) or 'latest'} · build {flags.fragment} "
+            f"at {' '.join(map(str, flags.at))}")
     lines = [
         "replaced " + ", ".join(
             f"atom {picked}" + (f" (and {removed - 1} beyond it)" if removed > 1 else "")
-            for picked, removed in zip(args.at, built.removed)) + f" with {args.fragment}",
+            for picked, removed in zip(flags.at, built.removed)) + f" with {flags.fragment}",
         f"formula {built.formula[0]} -> {built.formula[1]}, "
         f"charge {built.charge[0]} -> {built.charge[1]}",
         "new bonds " + ", ".join(f"{a}-{b} {elements[a]}-{elements[b]} {distance:.2f} Å"
@@ -88,8 +116,8 @@ def handler(args, job) -> Result:
         "job": job.label,
         "point": _point_doc(point),
         "build": {
-            "picks": list(args.at),
-            "fragment": args.fragment,
+            "picks": list(flags.at),
+            "fragment": flags.fragment,
             "atoms": n,
             "kept": kept,
             "new": [kept, n - 1],
@@ -106,28 +134,28 @@ def handler(args, job) -> Result:
         },
     }
 
-    if args.output is not None:
+    if flags.output is not None:
         try:
-            with open(args.output, "w") as f:
+            with open(flags.output, "w") as f:
                 f.write(draft.xyz_text(built.atoms, note))
         except OSError as exc:
-            raise UsageError(f"cannot write {args.output}: {exc}") from None
-        doc["build"]["output"] = str(args.output)
-        head = f"wrote {args.output} ({n} atoms: {kept} kept, {n - kept} new)"
+            raise UsageError(f"cannot write {flags.output}: {exc}") from None
+        doc["build"]["output"] = str(flags.output)
+        head = f"wrote {flags.output} ({n} atoms: {kept} kept, {n - kept} new)"
         return Result(doc=doc, lines=[head, *lines], code=EXIT_OK, capped=False)
 
     try:
-        written = draft.write_draft(job, built.atoms, Path(args.draft), note,
+        written = draft.write_draft(job, built.atoms, Path(flags.draft), note,
                                     whole_system=False, charge=built.charge[1])
     except draft.DraftError as exc:
         raise UsageError(str(exc)) from None
-    focus = None if args.no_focus else draft.FocusIntent()
-    outcome = draft.finish_draft(written, _draft_loader(args), focus)
+    focus = None if flags.no_focus else draft.FocusIntent()
+    outcome = draft.finish_draft(written, _draft_loader(flags.opts), focus)
     found = outcome.findings
     doc["build"]["output"] = str(written.directory)
     doc["build"]["check"] = found.document()
     doc["build"]["focus_queued"] = outcome.queued
-    text = [f"wrote draft {args.draft}: {written.input.name}, {written.geometry.name} "
+    text = [f"wrote draft {flags.draft}: {written.input.name}, {written.geometry.name} "
             f"({n} atoms: {kept} kept, {n - kept} new)", *lines]
     text += [f"warning: {warning}" for warning in written.warnings]
     text += found.lines()

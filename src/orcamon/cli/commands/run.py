@@ -18,8 +18,8 @@ from ...core.resolve import ResolveError
 from ...core.status import Status
 from ..constants import EXIT_JOB_BAD, EXIT_OK, EXIT_USAGE
 from ._shared import (
-    Command, Result, UsageError, _load, _run_environment, job_argument,
-    no_focus, output,
+    Command, Result, UsageError, _load, _run_environment, job_argument, no_focus, output,
+    read_common,
 )
 
 NAME = "run"
@@ -111,7 +111,8 @@ def _read(args, job) -> _Start:
             raise UsageError(f"{job.label} has no {stem}.xtb job file: orcamon writes "
                              f"no xtb jobs; orcamon derive --crest ancopt writes a "
                              f"CREST optimization")
-    env_source, env_keys, env = _run_environment(args)
+    opts = read_common(args)
+    env_source, env_keys, env = _run_environment(opts, args.env_file)
     if not args.local:
         login = runner.slurm_login_node()
         if login is not None:
@@ -142,7 +143,7 @@ def _read(args, job) -> _Start:
         result = inputcheck.check_input(job)
     else:
         result = commandjob.check_command_job(job)
-    loader = lambda path: _load(args, str(path))
+    loader = lambda path: _load(opts, str(path))
     error_lines = [f"error: {finding.message}" for finding in result.errors]
     if result.errors:
         n = len(result.errors)

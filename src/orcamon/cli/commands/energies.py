@@ -22,7 +22,7 @@ def add_arguments(p) -> None:
     output(p)
 
 
-def _energies_path(args, job, state, view, label: str | None) -> Result:
+def _energies_path(job, state, view, label: str | None, last: int | None) -> Result:
     """The energies of an IRC or NEB path, a finished CREST ensemble or an
     ORCA-DOCKER pose set: one row per point, with ORCA's own dE from the TS
     (IRC) or from image 0 (NEB) and, for an IRC, the monitored internals the
@@ -31,7 +31,7 @@ def _energies_path(args, job, state, view, label: str | None) -> Result:
     lowest pose, with ORCA's interaction energy in the `Einter_kcal_mol`
     monitor. A DOCKER pose set's label line is not printed either: `label`
     names the run's final energy, which only one row is."""
-    rows = view.points[-args.last:] if args.last else view.points
+    rows = view.points[-last:] if last else view.points
     doc = {"job": job.label, "mode": view.kind, "truncated": False,
            "rows": [{"point": p.index, "label": p.label, "energy_eh": p.energy,
                      "dE_kj_mol": p.de_kj_mol, "monitors": p.monitors}
@@ -64,11 +64,13 @@ def _energies_path(args, job, state, view, label: str | None) -> Result:
 
 
 def handler(args, job) -> Result:
+    last = args.last
+
     state = job.state
     label = state.final_energy_label
     view = paths.reaction_path(job)
     if view is not None:
-        return _energies_path(args, job, state, view, label)
+        return _energies_path(job, state, view, label, last)
 
     rows: list[dict] = []
     truncated = False
@@ -89,8 +91,8 @@ def handler(args, job) -> Result:
                     "dE_lowest_kj_mol": (p.energy - lowest) * EH_TO_KJ_PER_MOL,
                     "max": p is top and len(profile) > 1,
                 })
-        if args.last:
-            rows = rows[-args.last:]
+        if last:
+            rows = rows[-last:]
     else:
         mode = "opt"
         points = [p for p in state.points if p.energy is not None]
@@ -104,7 +106,7 @@ def handler(args, job) -> Result:
                     "label": p.energy_label,
                     "dE_kj_mol": (p.energy - first) * EH_TO_KJ_PER_MOL,
                 })
-        rows = rows[-(args.last or ENERGIES_DEFAULT_LAST):]
+        rows = rows[-(last or ENERGIES_DEFAULT_LAST):]
 
     doc = {"job": job.label, "mode": mode, "truncated": truncated, "rows": rows}
     lines: list[str] = []

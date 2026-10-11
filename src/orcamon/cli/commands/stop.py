@@ -27,6 +27,8 @@ def handler(args, job) -> Result:
     outlives `--grace` seconds. A job SLURM runs is refused with the
     `scancel` command to use instead: its processes are not on this node for
     `stop` to find."""
+    grace = args.grace
+
     program = job.state.program
     stem = job.state.stem
     if job.liveness is not None and job.liveness.source == "slurm" and job.liveness.sched_id:
@@ -50,7 +52,7 @@ def handler(args, job) -> Result:
             raise UsageError(f"{job.label} is not running: no {program} in "
                              f"{job.state.path} runs {coordinate}")
     try:
-        terminated, killed = runner.stop_tree(roots, args.grace)
+        terminated, killed = runner.stop_tree(roots, grace)
     except runner.RunError as exc:
         raise UsageError(str(exc)) from None
     doc = {"job": job.label, "terminated": terminated, "killed": killed}
@@ -59,7 +61,7 @@ def handler(args, job) -> Result:
              f"({', '.join(map(str, terminated))})"]
     if killed:
         m = len(killed)
-        lines.append(f"SIGKILL to {m} that outlived {args.grace:g} s "
+        lines.append(f"SIGKILL to {m} that outlived {grace:g} s "
                      f"({', '.join(map(str, killed))})")
     return Result(doc=doc, lines=lines, code=EXIT_OK, capped=False)
 
