@@ -1,0 +1,57 @@
+"""`orcamon check`: what in a job's input would fail or mislead before it
+runs. Everything about this command lives here. It prints every line whatever
+`--max-lines` says, so its result asks for no line cap."""
+from __future__ import annotations
+
+from ...core import commandjob, inputcheck
+from ..constants import EXIT_JOB_BAD, EXIT_OK
+from ._shared import (
+    Command, Result, UsageError, _external_xtb, _external_xtb_text, _orca_only,
+    job_argument, output,
+)
+
+NAME = "check"
+HELP = "what in a job's input would fail or mislead before it runs"
+EXAMPLE = "orcamon check opt/ts"
+
+
+def add_arguments(p) -> None:
+    job_argument(p)
+    output(p)
+
+
+def handler(args, job) -> Result:
+    """What in the input would fail or mislead before it runs (D6): the
+    geometry the atom checks need, the whole system's electron count against
+    its multiplicity, every atom number the input names, this machine's CPUs
+    and memory, and an output a re-run would overwrite. An xtb or CREST job
+    is checked from its job file instead (D1): the same geometry and electron
+    checks, plus the constraint file and the geometry format the command
+    names. Exit 1 on an error; a warning is not one, because the program
+    would still start."""
+    path = commandjob.job_file(job.state.path, job.state.stem, job.state.program)
+    if job.state.program in ("xtb", "crest") and path.is_file():
+        result = commandjob.check_command_job(job)
+    else:
+        _orca_only(job, "check")
+        if job.input is None:
+            raise UsageError(f"no readable input: {job.inp_path}")
+        result = inputcheck.check_input(job)
+    xtb = _external_xtb(args, job)
+    doc = {
+        "job": job.label, "atoms": result.atoms, "electrons": result.electrons,
+        "charge": result.charge, "mult": result.mult,
+        "seed_hessian_displacements": result.seed_hessian_displacements,
+        "final_hessian_displacements": result.final_hessian_displacements,
+        **result.document(),
+    }
+    if xtb is not None:
+        doc["external_xtb"] = xtb
+    lines = list(result.lines())
+    if xtb is not None:
+        lines.append(_external_xtb_text(xtb))
+    return Result(doc=doc, lines=lines,
+                  code=EXIT_JOB_BAD if result.errors else EXIT_OK, capped=False)
+
+
+COMMAND = Command(NAME, HELP, EXAMPLE, add_arguments, handler, takes_job=True)
