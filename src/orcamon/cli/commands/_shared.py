@@ -382,10 +382,8 @@ def attach_remote(args) -> int | None:
         mirror = remote.Mirror.containing(first) if first is not None else None
     if mirror is None:
         return None
-    # A moved command declares its own refusal; the transitional set still
-    # names the ones that have not moved yet.
-    refused = getattr(getattr(args, "func", None), "remote_refused", False)
-    if refused or command in _pending_remote_refused():
+    # A command declares for itself whether it is refused on a remote root.
+    if getattr(getattr(args, "func", None), "remote_refused", False):
         return error(f"`orcamon {command}` works only on a local root for now: "
                      f"{mirror.spec} is a mirror of another machine")
     args.mirror = mirror
@@ -406,14 +404,6 @@ def attach_remote(args) -> int | None:
         return error(str(exc))
     _mirror_job_args(args, mirror)
     return None
-
-
-def _pending_remote_refused() -> frozenset:
-    """The commands not yet moved keep their names here; the transitional
-    module owns the set, so deleting it is deleting this hook."""
-    from . import _pending
-
-    return getattr(_pending, "REMOTE_REFUSED", frozenset())
 
 
 def _load_ref(ref: JobRef, root: Path, probe: LivenessProbe, snapshot, args, now=None) -> Job:

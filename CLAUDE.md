@@ -63,6 +63,20 @@ lives in `test_monitor.py` and `test_orcamon.py` imports it.
   invariant, not a shape, and says why no observable would do. The tell to
   reject: a test that breaks on a refactor that preserved behaviour.
 
+## Adding a command
+
+A command is one module in `src/orcamon/cli/commands/`, named after the
+command. It holds its name, help line and example; a function that adds its
+arguments; its handler; and two declared facts — whether it takes a JOB and
+whether it is refused on a remote root. Its handler reads its flags in one
+first step, does the work and returns a `Result` (the JSON document, the text
+lines and the exit code); the shared emitter prints it, so no handler tests
+`--json` or writes to standard output. Register the module's `COMMAND` in
+`COMMANDS` in the package's `__init__.py`, at the place the command's `--help`
+entry belongs. Name the command in the skill's prose
+(`src/orcamon/skill/`), and paste its `--help` block into the README at
+`COLUMNS=90`.
+
 ## Agent skills
 
 ### Issue tracker
