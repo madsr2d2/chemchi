@@ -12,8 +12,8 @@ import argparse
 
 from . import (
     _pending, barrier, build, check, clean, compare, connect, connectivity, conv,
-    derive, displace, edit, energies, files, geom, ls, measure, new, run,
-    select, show, stop, tui,
+    derive, displace, edit, energies, files, focus, freqs, geom, ls, measure, new,
+    run, select, show, snapshot, stop, tui, view,
 )
 from ._shared import Command, add_command, attach_remote, common
 
@@ -42,6 +42,10 @@ COMMANDS: list[Command] = [
     stop.COMMAND,
     clean.COMMAND,
     connect.COMMAND,
+    view.COMMAND,
+    focus.COMMAND,
+    snapshot.COMMAND,
+    freqs.COMMAND,
 ]
 
 __all__ = ["COMMANDS", "attach_remote", "build_parser"]

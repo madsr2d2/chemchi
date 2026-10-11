@@ -52,6 +52,9 @@ class Result:
     code: int = EXIT_OK
     error: str | None = None
     capped: bool = True
+    # Some refusals print only in text mode: `focus` emits its document under
+    # `--json` and says nothing on standard error.
+    error_in_json: bool = True
 
 
 @dataclass(frozen=True)
@@ -120,7 +123,8 @@ def emit(args, result: Result) -> int:
 
     A result with no document prints its lines even under `--json`: that is
     what `run` does when its input has errors, and it must not change."""
-    if getattr(args, "json", False) and result.doc is not None:
+    showed_doc = getattr(args, "json", False) and result.doc is not None
+    if showed_doc:
         emit_json(result.doc)
     elif result.lines is not None:
         cap = getattr(args, "max_lines", None) if result.capped else None
@@ -128,7 +132,7 @@ def emit(args, result: Result) -> int:
         for line in result.lines:
             out(line)
         out.flush()
-    if result.error is not None:
+    if result.error is not None and (not showed_doc or result.error_in_json):
         print(f"orcamon: {result.error}", file=sys.stderr)
     return result.code
 
@@ -623,6 +627,15 @@ def _point_doc(point) -> dict:
     return {"scan_step": point.scan_step, "cycle": point.cycle,
             "energy_eh": point.energy, "energy_label": point.energy_label,
             "source": getattr(point, "source", "output")}
+
+
+def no_tui() -> str:
+    """The refusal `view` and `focus` share when no TUI is live on this host
+    (D4)."""
+    from ...core import steer
+
+    return (f"no orcamon TUI is running for this user on {steer.host_name()}; "
+            "ask the person to start `orcamon tui`")
 
 
 def written_run_types(args, template) -> set:
