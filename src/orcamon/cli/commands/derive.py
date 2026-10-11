@@ -1,0 +1,625 @@
+"""`orcamon derive`: write a new job from one of a job's geometries.
+Everything about this command lives here.
+
+Its handler is three steps in order: `_read_*` turns the flags into a plain
+request, `_work_*` writes the job (the CREST branch has its own pair), and the
+result is built from those plain values."""
+from __future__ import annotations
+
+import math
+import os
+from dataclasses import dataclass
+from pathlib import Path
+
+from ...core import cresttoml, draft, runner, selection
+from ...core import commandjob
+from ...core.geometry import measure
+from ...core.report import describe_point
+from ...core.resolve import ResolveError
+from ._shared import (
+    Command, Result, UsageError, _draft_exit, _draft_loader, _load, _orca_only,
+    _point_doc, _refuse_if_running, _requested_point, _rerun_hint, _seed_hessian,
+    confirm, draft_target, geometry_address, job_argument, no_focus, output,
+    replace_target, written_run_types,
+)
+
+NAME = "derive"
+HELP = "write a new job from one of a job's geometries, optionally with new keywords"
+EXAMPLE = "orcamon derive opt/ts --keywords '! B97-3c Opt' --draft opt/ts_step2"
+
+
+def add_arguments(p) -> None:
+    job_argument(p)
+    out = p.add_mutually_exclusive_group(required=True)
+    draft_target(out, help_="the new job directory; it must not exist")
+    replace_target(out, help_="overwrite the source job's seed in place instead of making a "
+                              "new directory; needs --yes")
+    confirm(p)
+    p.add_argument("--crest", choices=cresttoml.RUNTYPES_WRITTEN,
+                   help="write a CREST input file (job.toml) instead of an ORCA job: "
+                        "the CREST runtype")
+    p.add_argument("--hold", metavar="SPEC",
+                   help="with --crest: hold these atoms' shape with a $constrain block "
+                        "(ORCA 0-based ranges)")
+    p.add_argument("--hold-force", type=float, metavar="K",
+                   help="the $constrain force constant, Eh/bohr² (default: 0.5)")
+    p.add_argument("--method", choices=("gfn2", "gfn1", "gfn0", "gfnff", "orca"),
+                   help="with --crest: the GFN method, or orca for a level that calls ORCA, "
+                        "as the person chooses (required)")
+    p.add_argument("--solvent", metavar="NAME",
+                   help="with --crest: ALPB implicit solvent, e.g. water; omit for none")
+    p.add_argument("--threads", type=int, metavar="N",
+                   help="with --crest: CREST's threads (default: this machine's CPUs)")
+    p.add_argument("--charge", type=int, metavar="C",
+                   help="with --crest: override the source's charge")
+    p.add_argument("--mult", type=int, metavar="M",
+                   help="with --crest: override the source's multiplicity")
+    p.add_argument("--md-length", type=float, metavar="PS",
+                   help="with --crest dynamics: the simulation length in ps (required)")
+    p.add_argument("--md-temp", type=float, metavar="K",
+                   help="with --crest dynamics: the temperature in K (default: 298.15)")
+    p.add_argument("--orca-cmd", metavar="PATH",
+                   help="with --method orca: the ORCA binary "
+                        "(default: $ORCAMON_ORCA, else orca on PATH)")
+    p.add_argument("--orca-input", metavar="LINE",
+                   help="with --method orca: the ORCA ! line, written to "
+                        "job.orcatemplate; put PALn and CPCM(...) on it")
+    p.add_argument("--keywords", metavar="LINE",
+                   help="replace the source's ! lines with this one (e.g. \"! B97-3c Freq\"); "
+                        "omit to keep the source's")
+    p.add_argument("--like", metavar="JOB",
+                   help="take the new job's input from JOB, a job of the same system "
+                        "(e.g. a multilayer one), and its geometry from the source")
+    p.add_argument("--inhess", metavar="JOB",
+                   help="read JOB's <stem>.hess as the initial Hessian (inhess Read); "
+                        "replaces the input's Calc_Hess and inhess lines")
+    scan = p.add_mutually_exclusive_group()
+    scan.add_argument("--scan-distance", nargs=4, metavar=("I", "J", "END", "N"),
+                      help="write a relaxed scan of the distance I-J from the geometry's value "
+                           "(or --scan-from) to END angstrom, N points with both ends; removes "
+                           "Calc_Hess and Recalc_Hess")
+    scan.add_argument("--scan-angle", nargs=5, metavar=("A", "B", "C", "END", "N"),
+                      help="the same for the angle A-B-C, END in degrees")
+    scan.add_argument("--scan-dihedral", nargs=6, metavar=("A", "B", "C", "D", "END", "N"),
+                      help="the same for the dihedral A-B-C-D, END in degrees")
+    p.add_argument("--scan-from", type=float, metavar="VALUE",
+                   help="with a --scan-*: the start value (default: the value in the chosen "
+                        "geometry)")
+    p.add_argument("--irc", action="store_true",
+                   help="write an %%irc block: an IRC that runs --irc-steps steps each "
+                        "direction from the source's Hessian")
+    p.add_argument("--irc-steps", type=int, metavar="N",
+                   help="with --irc: the steps each direction (default: 1)")
+    p.add_argument("--irc-step-size", type=float, metavar="X",
+                   help="with --irc: the initial displacement, ORCA's DE_Init_Displ "
+                        "(default: 0.1)")
+    p.add_argument("--single-point", action="store_true",
+                   help="write a single point: drop the source's %%geom, %%irc and %%neb "
+                        "blocks, keeping the multilayer layer and the charge/multiplicity")
+    qm = p.add_mutually_exclusive_group()
+    qm.add_argument("--qm-atoms", metavar="SPEC",
+                    help="set the input's QMAtoms to these atoms")
+    qm.add_argument("--add-qm", metavar="SPEC",
+                    help="add these atoms to QMAtoms")
+    qm.add_argument("--remove-qm", metavar="SPEC",
+                    help="remove these atoms from QMAtoms (in QM/XTB: put them in the "
+                         "xtb layer)")
+    no_focus(p, help_="do not show the new job in the person's TUI")
+    geometry_address(p)
+    output(p, lines=False)
+
+
+@dataclass
+class _OrcaRequest:
+    point: object
+    template: object
+    inhess: tuple | None
+    inhess_doc: dict | None
+    keywords: str | None
+    single_point: bool
+    irc: tuple | None
+    irc_doc: dict | None
+    irc_lines: list
+    scan: dict | None
+    scan_tuple: tuple | None
+    scan_lines: list
+    after: frozenset | None
+    qm_doc: dict | None
+    qm_lines: list
+    draft: str | None
+    replace: bool
+    no_focus: bool
+    yes: bool
+
+
+@dataclass
+class _CrestRequest:
+    point: object
+    rt: str
+    method: str
+    solvent: str | None
+    charge: int
+    mult: int
+    hold: frozenset | None
+    force: float
+    threads: int
+    md_length: float | None
+    md_temp: float
+    orca_cmd: str | None
+    orca_template: str | None
+    draft: str
+    no_focus: bool
+
+
+@dataclass
+class _Outcome:
+    doc: dict
+    lines: list
+    findings: object
+
+
+# The three scan flags `derive` writes: (dest, ORCA's letter, atoms it takes).
+SCAN_KINDS = (("scan_distance", "B", 2), ("scan_angle", "A", 3), ("scan_dihedral", "D", 4))
+
+
+def _scan_spec(args, point):
+    """The scan `derive` writes (D1) as {"kind", "letter", "atoms", "start",
+    "end", "steps"}, or None. The start is --scan-from, else the coordinate's
+    value in the chosen geometry (measured). Every refusal is before anything
+    is written."""
+    found = next((k for k in SCAN_KINDS if getattr(args, k[0]) is not None), None)
+    if found is None:
+        if args.scan_from is not None:
+            raise UsageError("--scan-from works with --scan-distance, --scan-angle or "
+                             "--scan-dihedral")
+        return None
+    dest, letter, natoms = found
+    flag = "--" + dest.replace("_", "-")
+    values = list(getattr(args, dest))
+    try:
+        atoms = [int(v) for v in values[:natoms]]
+        end, steps = float(values[natoms]), int(values[natoms + 1])
+    except ValueError:
+        raise UsageError(f"{flag}: the atoms and N are whole numbers, END a number") from None
+    n = len(point.atoms)
+    for a in atoms:
+        if not 0 <= a < n:
+            raise UsageError(f"atom {a} is out of range: the geometry has {n} atoms (0-{n - 1})")
+    if len(set(atoms)) != len(atoms):
+        raise UsageError(f"{flag}: an atom is named twice")
+    if steps < 2:
+        raise UsageError("a scan needs N of at least 2: N counts the points, both ends included")
+    start = float(args.scan_from) if args.scan_from is not None else measure(point.atoms, atoms)[1]
+    kind = {2: "distance", 3: "angle", 4: "dihedral"}[natoms]
+    return {"kind": kind, "letter": letter, "atoms": atoms, "start": start,
+            "end": end, "steps": steps}
+
+
+def _scan_needs_an_optimizer(args, template) -> None:
+    """Refuse a scan whose written `!` line runs no optimizer (D2): ORCA reads
+    `%geom Scan` only in an optimization, so a scan derived from a frequency
+    job without --keywords would not scan."""
+    from ...core.orca_input import OPTIMIZER_RUN_TYPES
+
+    if not written_run_types(args, template) & OPTIMIZER_RUN_TYPES:
+        raise UsageError("a relaxed scan needs an optimization on the ! line (Opt, TightOpt, "
+                         "OptTS, ...): pass --keywords with one")
+
+
+def _total_charge(job) -> tuple:
+    """The job's whole-system total charge and multiplicity (D3): the
+    `Charge_Total`/`Mult_Total` of a multilayer input's `total` layer, the
+    `*` line's otherwise, and `(None, None)` when there is no input."""
+    if job.input is None:
+        return None, None
+    if job.input.multilayer:
+        return job.input.layers.get("total", (None, None))
+    return job.input.charge, job.input.mult
+
+
+def _same_system(template, job, atoms) -> None:
+    """Refuse a `--like` template that is not the same system as the source
+    (D3): the template's size, element order and total charge and
+    multiplicity must match the source geometry's."""
+    import argparse
+
+    head = f"--like {template.label}"
+    n = template.system_atoms()
+    if n is None:
+        raise UsageError(f"{head}: its system's size is not known")
+    if n != len(atoms):
+        raise UsageError(f"{head}: its system has {n} atoms and the geometry {len(atoms)}: "
+                         "--like takes the input of a job of the same system")
+    try:
+        own = _requested_point(argparse.Namespace(point=None, step=None, cycle=None),
+                               template).atoms
+    except UsageError:
+        own = None
+    if own is not None and len(own) == len(atoms):
+        for i, (there, here) in enumerate(zip(own, atoms)):
+            if there[0] != here[0]:
+                raise UsageError(f"{head}: atom {i} is {there[0]} there and {here[0]} here: "
+                                 "--like takes the input of a job of the same system")
+    tc, tm = _total_charge(template)
+    sc, sm = _total_charge(job)
+    if None not in (tc, tm, sc, sm) and (tc, tm) != (sc, sm):
+        raise UsageError(f"{head}: its total charge and multiplicity are {tc} {tm} "
+                         f"and the source's {sc} {sm}")
+
+
+def _read_orca(args, job) -> _OrcaRequest:
+    """Step one for an ORCA job: read and validate the flags into plain values."""
+    crest_only = (args.method is not None or args.solvent is not None
+                  or args.threads is not None or args.charge is not None
+                  or args.mult is not None or args.md_length is not None
+                  or args.md_temp is not None or args.orca_cmd is not None
+                  or args.orca_input is not None)
+    if args.hold is not None or args.hold_force is not None:
+        raise UsageError("--hold works with --crest")
+    if crest_only:
+        raise UsageError("--method, --solvent, --threads, --charge, --mult, "
+                         "--md-length, --md-temp and the --orca options work with --crest")
+    if (args.irc_steps is not None or args.irc_step_size is not None) and not args.irc:
+        raise UsageError("--irc-steps and --irc-step-size work with --irc")
+    _orca_only(job, "derive")
+    inhess = None
+    inhess_doc = None
+    if args.inhess:
+        inhess, inhess_doc = _seed_hessian(args, args.inhess)
+    point = _requested_point(args, job)
+    template = job
+    if args.like is not None:
+        if args.replace:
+            raise UsageError("--like writes a new job: use it with --draft, not --replace")
+        try:
+            template = _load(args, args.like)
+        except ResolveError as exc:
+            raise UsageError(str(exc)) from None
+        _orca_only(template, "derive --like")
+        _same_system(template, job, point.atoms)
+    scan = _scan_spec(args, point)
+    if args.single_point:
+        if args.replace:
+            raise UsageError("--single-point writes a new draft: use it with --draft, "
+                             "not --replace")
+        if args.irc:
+            raise UsageError("--single-point and --irc do not combine")
+        if inhess is not None:
+            raise UsageError("--single-point and --inhess do not combine")
+        if scan is not None:
+            raise UsageError("--single-point and a --scan-* do not combine")
+    removed: list[str] = []
+    if scan is not None:
+        if inhess is not None:
+            raise UsageError("--inhess and a --scan-* do not combine: a relaxed scan is "
+                             "driven by the model Hessian")
+        _scan_needs_an_optimizer(args, template)
+        removed = draft.opt_hessian_lines(template.inp_path.read_text(errors="replace"))
+        scan["removed"] = removed
+    scan_tuple = None if scan is None else (scan["letter"], scan["atoms"], scan["start"],
+                                            scan["end"], scan["steps"])
+    scan_lines = [] if scan is None else [
+        f"scan       {scan['kind']} {scan['atoms']} = {scan['start']:.4f} -> {scan['end']:g}, "
+        f"{scan['steps']} steps"]
+    if removed:
+        scan_lines.append(f"removed    {', '.join(removed)}: a relaxed scan is driven by "
+                          "the model Hessian")
+    irc = None
+    irc_doc = None
+    irc_lines: list[str] = []
+    if args.irc:
+        if args.replace:
+            raise UsageError("--irc writes a new draft: use it with --draft, not --replace")
+        if inhess is not None:
+            raise UsageError("--irc and --inhess both set a starting Hessian: use one")
+        if scan is not None:
+            raise UsageError("--irc and a --scan-* do not combine")
+        if "irc" not in written_run_types(args, template):
+            raise UsageError("an IRC job needs IRC on the ! line: pass --keywords with IRC")
+        hess = job.state.path / f"{job.state.stem}.hess"
+        if not hess.is_file():
+            raise UsageError(f"{job.label} has no {hess.name}: an IRC reads a finished Hessian")
+        steps = 1 if args.irc_steps is None else args.irc_steps
+        step_size = 0.1 if args.irc_step_size is None else args.irc_step_size
+        if steps < 1:
+            raise UsageError(f"--irc-steps must be at least 1, got {steps}")
+        if not math.isfinite(step_size) or step_size <= 0:
+            raise UsageError(f"--irc-step-size must be positive, got {step_size:g}")
+        irc = (hess, steps, step_size)
+        irc_doc = {"steps": steps, "step_size": step_size, "hessian": hess.name}
+        irc_lines = [f"IRC        {steps} step(s) each direction, reads {hess.name}, "
+                     f"initial displacement {step_size:g}"]
+    after = None
+    qm_doc = None
+    qm_lines: list[str] = []
+    if args.qm_atoms is not None or args.add_qm is not None or args.remove_qm is not None:
+        from ...core.orca_input import qm_atoms
+
+        before = qm_atoms(template.inp_path.read_text(errors="replace"))
+        if before is None:
+            raise UsageError("the input has no QMAtoms { } list to change: "
+                             "take a multilayer job's input with derive --like JOB")
+        spec = next(value for value in (args.qm_atoms, args.add_qm, args.remove_qm)
+                    if value is not None)
+        try:
+            chosen = selection.parse_ranges(spec, len(point.atoms))
+        except ValueError as exc:
+            raise UsageError(str(exc)) from None
+        if args.qm_atoms is not None:
+            after = chosen
+        elif args.add_qm is not None:
+            after = before | chosen
+        else:
+            after = before - chosen
+        qm_doc = {"before": sorted(before), "after": sorted(after)}
+        qm_lines = [f"QMAtoms {len(before)} -> {len(after)} atoms: "
+                    f"{selection.orca_ranges(after)}"]
+        if after != before:
+            charge = "?" if template.input is None or template.input.charge is None \
+                else template.input.charge
+            mult = "?" if template.input is None or template.input.mult is None \
+                else template.input.mult
+            qm_lines.append(f"warning: the * line's charge {charge} and multiplicity {mult} "
+                            "are the QM region's; QMAtoms changed, so check them")
+    return _OrcaRequest(point=point, template=template, inhess=inhess, inhess_doc=inhess_doc,
+                        keywords=args.keywords, single_point=args.single_point, irc=irc,
+                        irc_doc=irc_doc, irc_lines=irc_lines, scan=scan, scan_tuple=scan_tuple,
+                        scan_lines=scan_lines, after=after, qm_doc=qm_doc, qm_lines=qm_lines,
+                        draft=args.draft, replace=args.replace, no_focus=args.no_focus,
+                        yes=args.yes)
+
+
+def _work_orca(job, req: _OrcaRequest, loader) -> _Outcome:
+    """Step two for an ORCA job: write the draft or replace the seed."""
+    point = req.point
+    template = req.template
+    if req.replace:
+        if not req.yes:
+            raise UsageError("--replace overwrites the seed; pass --yes only after "
+                             "the person agreed")
+        _refuse_if_running(job, "--replace rewrites")
+        note = f"{job.label} · {describe_point(point) or 'latest'}"
+        try:
+            written = draft.write_replace(job, point.atoms, note, keywords=req.keywords,
+                                          inhess=req.inhess, qm_atoms=req.after, scan=req.scan_tuple)
+        except draft.DraftError as exc:
+            raise UsageError(str(exc)) from None
+        # A replaced seed queues nothing today, and that stays (D5).
+        outcome = draft.finish_draft(written, loader, None)
+        found = outcome.findings
+        has_out = job.out_path.exists()
+        doc = {
+            "job": job.label,
+            "point": _point_doc(point),
+            "scan": req.scan,
+            "replace": {
+                "input": str(written.input),
+                "geometry": None if written.geometry is None else str(written.geometry),
+                "backups": [str(b) for b in written.backups],
+                "warnings": written.warnings,
+                "inhess": req.inhess_doc,
+                "qm_atoms": req.qm_doc,
+                "check": found.document(),
+                "next": _rerun_hint(job) if has_out else None,
+            },
+        }
+        text = [f"replaced {job.inp_path.name} "
+                f"(backup {written.backups[0].name}); {len(point.atoms)} atoms"]
+        text += req.qm_lines
+        text += req.scan_lines
+        text += [f"warning: {w}" for w in written.warnings]
+        text += found.lines()
+        if has_out:
+            text.append(
+                f"the old {job.out_path.name} still describes the previous run: "
+                f"{_rerun_hint(job)} keeps it as {job.state.stem}.out.N "
+                f"and starts this one")
+        return _Outcome(doc, text, found)
+    if os.path.exists(req.draft):
+        raise UsageError(f"{req.draft} exists: a draft never goes into an existing directory")
+    note = f"{job.label} · {describe_point(point) or 'latest'}"
+    if template is not job:
+        note += f" · input of {template.label}"
+    try:
+        written = draft.write_draft(template, point.atoms, Path(req.draft), note,
+                                    keywords=req.keywords, inhess=req.inhess, qm_atoms=req.after,
+                                    keep_header=template is job, scan=req.scan_tuple, irc=req.irc,
+                                    single_point=req.single_point)
+    except draft.DraftError as exc:
+        raise UsageError(str(exc)) from None
+    focus = None if req.no_focus else draft.FocusIntent()
+    outcome = draft.finish_draft(written, loader, focus)
+    found = outcome.findings
+    doc = {
+        "job": job.label,
+        "point": _point_doc(point),
+        "scan": req.scan,
+        "draft": {
+            "directory": str(written.directory),
+            "input": str(written.input),
+            "warnings": written.warnings,
+            "inhess": req.inhess_doc,
+            "qm_atoms": req.qm_doc,
+            **({"irc": req.irc_doc} if req.irc_doc is not None else {}),
+            **({"single_point": True} if req.single_point else {}),
+            "check": found.document(),
+            "focus_queued": outcome.queued,
+        },
+    }
+    text = [f"wrote draft {req.draft}: {written.input.name}, "
+            f"{written.geometry.name} ({len(point.atoms)} atoms)"]
+    if template is not job:
+        text.append(f"input of {template.label}, geometry of {job.label} · "
+                    f"{describe_point(point) or 'latest'}")
+    text += req.qm_lines
+    text += req.scan_lines
+    text += req.irc_lines
+    if req.single_point:
+        text.append("single point: the %geom, %irc and %neb blocks were dropped")
+    text += [f"warning: {w}" for w in written.warnings]
+    text += found.lines()
+    if outcome.queued:
+        text.append(f"queued for the TUI (pid {outcome.tui_pid})")
+    return _Outcome(doc, text, found)
+
+
+def _read_crest(args, job) -> _CrestRequest:
+    """Step one for `--crest RUNTYPE` (D7-D10): read and validate the flags."""
+    rt = args.crest
+    if args.replace or args.keywords is not None or args.inhess is not None \
+            or args.qm_atoms is not None or args.add_qm is not None \
+            or args.remove_qm is not None or args.like is not None \
+            or args.irc or args.irc_steps is not None or args.irc_step_size is not None \
+            or args.single_point:
+        raise UsageError("--crest writes a new CREST job: --replace, --keywords, "
+                         "--inhess, --like and the QM options are for ORCA inputs, "
+                         "and so are --irc and --single-point")
+    if args.scan_distance is not None or args.scan_angle is not None \
+            or args.scan_dihedral is not None or args.scan_from is not None:
+        raise UsageError("--crest writes a new CREST job: --scan-distance, --scan-angle, "
+                         "--scan-dihedral and --scan-from are for ORCA inputs")
+    if args.method is None:
+        raise UsageError("--crest needs --method: gfn2, gfn1, gfn0, gfnff or orca, "
+                         "as the person chooses")
+    if (args.md_length is not None or args.md_temp is not None) and rt != "dynamics":
+        raise UsageError("--md-length and --md-temp work with --crest dynamics")
+    if rt == "dynamics" and args.md_length is None:
+        raise UsageError("--crest dynamics needs --md-length PS")
+    if args.md_length is not None and args.md_length <= 0:
+        raise UsageError("--md-length must be positive")
+    if args.threads is not None and args.threads < 1:
+        raise UsageError("--threads must be at least 1")
+    if args.hold is not None and rt in ("protonate", "deprotonate", "tautomerize"):
+        raise UsageError(f"--hold cannot be used with --crest {rt}: it changes the atoms")
+    orca_flags = (args.orca_cmd, args.orca_input)
+    if args.method != "orca" and any(flag is not None for flag in orca_flags):
+        raise UsageError("--orca-cmd and --orca-input work with --method orca")
+    orca_cmd = orca_template = None
+    if args.method == "orca":
+        if args.orca_input is None:
+            raise UsageError("--method orca needs --orca-input: the ORCA ! line")
+        if args.solvent is not None:
+            raise UsageError("--method orca takes no --solvent: put solvation on the "
+                             "--orca-input line, e.g. CPCM(water)")
+        if not args.orca_input.strip().startswith("!"):
+            raise UsageError('--orca-input must be an ORCA ! line, e.g. "! r2scan-3c"')
+        if "\n" in args.orca_input or "\r" in args.orca_input:
+            raise UsageError("--orca-input must be one line: CREST passes only a "
+                             "template's first line to ORCA")
+        try:
+            orca_cmd = str(runner.find_orca(args.orca_cmd))
+        except runner.RunError as exc:
+            raise UsageError(str(exc).replace("--orca PATH", "--orca-cmd PATH")) from None
+        orca_template = cresttoml.orca_template_text(args.orca_input)
+    point = _requested_point(args, job)
+    charge = args.charge if args.charge is not None else (
+        job.input.charge if job.input is not None else None)
+    mult = args.mult if args.mult is not None else (
+        job.input.mult if job.input is not None else None)
+    if charge is None or mult is None:
+        raise UsageError("the source's charge and multiplicity are not known: "
+                         "give --charge and --mult")
+    if args.method == "orca" and mult != 1:
+        raise UsageError(
+            "--method orca needs a closed-shell job, multiplicity 1 (this one is "
+            f"{mult}): CREST 3.0.2 gives ORCA the uhf value as the multiplicity")
+    hold = None
+    if args.hold is not None:
+        try:
+            hold = selection.parse_ranges(args.hold, len(point.atoms))
+        except ValueError as exc:
+            raise UsageError(str(exc)) from None
+    force = 0.5 if args.hold_force is None else args.hold_force
+    threads = args.threads or os.cpu_count() or 1
+    md_temp = args.md_temp if args.md_temp is not None else 298.15
+    return _CrestRequest(point=point, rt=rt, method=args.method, solvent=args.solvent,
+                         charge=charge, mult=mult, hold=hold, force=force, threads=threads,
+                         md_length=args.md_length, md_temp=md_temp, orca_cmd=orca_cmd,
+                         orca_template=orca_template, draft=args.draft, no_focus=args.no_focus)
+
+
+def _work_crest(job, req: _CrestRequest, loader) -> _Outcome:
+    """Step two for `--crest`: write the CREST input file."""
+    note = f"{job.label} · {describe_point(req.point) or 'latest'}"
+    try:
+        written = cresttoml.write_crest_job(
+            req.point.atoms, Path(req.draft), req.rt, req.method, note, req.charge, req.mult,
+            req.threads, solvent=req.solvent, hold=req.hold, force=req.force,
+            md_length_ps=req.md_length, md_temp_k=req.md_temp,
+            orca_cmd=req.orca_cmd, orca_template=req.orca_template)
+    except draft.DraftError as exc:
+        raise UsageError(str(exc)) from None
+    focus = None if req.no_focus else draft.FocusIntent()
+    outcome = draft.finish_draft(written, loader, focus)
+    found = outcome.findings
+    command_tokens = commandjob.read_job_file(written.input, "crest") or []
+    doc = {
+        "job": job.label,
+        "point": _point_doc(req.point),
+        "draft": {
+            "directory": str(written.directory),
+            "program": "crest",
+            "command": command_tokens,
+            "hold": None if req.hold is None else {"atoms": sorted(req.hold), "force": req.force},
+            "check": found.document(),
+            "focus_queued": outcome.queued,
+        },
+    }
+    text = [f"wrote CREST job {req.draft}: job.toml, job.xyz "
+            f"({len(req.point.atoms)} atoms) · {req.rt} · {req.method}"]
+    if req.hold is not None:
+        text.append(f"holding atoms {selection.orca_ranges(req.hold)} ({len(req.hold)} atoms) "
+                    f"with force constant {req.force:g}: job.xcontrol")
+    text += found.lines()
+    if outcome.queued:
+        text.append(f"queued for the TUI (pid {outcome.tui_pid})")
+    return _Outcome(doc, text, found)
+
+
+def handler(args, job) -> Result:
+    """Write a NEW job from one of the job's geometries (D6): the source
+    input's text with its `!` lines optionally replaced by --keywords and its
+    geometry replaced by the requested point's. It is checked like
+    `orcamon check` and shown in the person's TUI; a check error exits 1 but
+    keeps the files. Every refusal (an existing directory, a `%coords`
+    source, an unreadable input) leaves nothing behind.
+
+    With `--replace` (D15) the source job's own seed is overwritten instead:
+    it needs an explicit `--yes`, refuses a job that may still be running,
+    keeps the old input and geometry as `.bak` (the first `.bak` is never
+    replaced) and names the `--rerun` the old output needs.
+
+    `--inhess HJOB` (D17) starts the written job from HJOB's finished Hessian:
+    its `inhess Read`/`InHessName` lines go into the input's `%geom` block and
+    its `Calc_Hess` line goes, both for a draft and for a replace. HJOB must
+    have a `<stem>.hess`; nothing is written without it.
+
+    `--qm-atoms`, `--add-qm` and `--remove-qm` (D5) rewrite the atoms of the
+    input's existing `QMAtoms { }` list; an input without one is refused. A
+    changed list warns that the `*` line's charge and multiplicity are the QM
+    region's and must be checked again.
+
+    `--like JOB` (D2, D3) takes the new job's input from JOB, a job of the
+    same system -- e.g. a multilayer job's `%qmmm` block for a single-layer
+    job's geometry: its `!` lines (unless `--keywords`), its blocks and its
+    `*` line's charge and multiplicity, with the source's geometry. JOB's
+    leading comments are not copied, and a JOB of another system (size,
+    element order, total charge or multiplicity) is refused before a
+    directory exists. It works with `--draft` only.
+
+    With `--crest RUNTYPE` (D7-D10) the new job is CREST's own input file
+    instead: `job.toml` and `job.xyz`, with the person's method, solvent and
+    runtype, and, with `--hold`, a `$constrain` file holding the chosen
+    atoms' shape."""
+    loader = _draft_loader(args)
+    if args.crest is not None:
+        req = _read_crest(args, job)
+        outcome = _work_crest(job, req, loader)
+    else:
+        req = _read_orca(args, job)
+        outcome = _work_orca(job, req, loader)
+    return Result(doc=outcome.doc, lines=outcome.lines,
+                  code=_draft_exit(outcome.findings), capped=False)
+
+
+COMMAND = Command(NAME, HELP, EXAMPLE, add_arguments, handler, takes_job=True)

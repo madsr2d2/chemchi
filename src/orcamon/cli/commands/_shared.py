@@ -625,6 +625,20 @@ def _point_doc(point) -> dict:
             "source": getattr(point, "source", "output")}
 
 
+def written_run_types(args, template) -> set:
+    """The run types of the `!` line a draft will carry: `--keywords` when
+    given, the source input's own otherwise. Shared by `derive`'s relaxed-scan
+    check and `displace --draft`'s optimizer check."""
+    from ...core.orca_input import parse_input
+
+    if args.keywords is not None:
+        line = args.keywords.strip()
+        run_types = parse_input(line if line.startswith("!") else f"! {line}").run_types
+    else:
+        run_types = template.input.run_types if template.input is not None else []
+    return {r.lower() for r in run_types}
+
+
 def _side_point(args, job: Job, side: str):
     """One side of `compare`: the geometry its `--SIDE-cycle/-step/-point`
     names, or the latest printed; the whole system on a partial multilayer job
