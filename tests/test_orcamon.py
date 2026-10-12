@@ -14830,6 +14830,96 @@ def test_check_reads_a_crest_toml():
               f"{code} {doc} {err}")
 
 
+def test_check_warns_about_crest_run_state():
+    print("\ncheck: a CREST job warns about an earlier run's state, naming what it found")
+    import tempfile
+    from pathlib import Path
+
+    from test_monitor import WATER_XYZ
+
+    def crest_toml(extra_top=""):
+        return ("# orcamon crest job: test\n"
+                'input = "job.xyz"\n'
+                'runtype = "ancopt"\n'
+                "threads = 1\n"
+                + extra_top
+                + "\n[calculation]\n\n[[calculation.level]]\n"
+                'method = "gfnff"\nchrg = 0\nuhf = 0\n')
+
+    with tempfile.TemporaryDirectory(prefix="orcamon_cli_crest_state_") as tmp:
+        root = Path(tmp)
+        argv = ["--root", str(root), "--liveness", "mtime", "--no-cache"]
+
+        def plant(name, files=(), text=None):
+            d = root / name
+            d.mkdir()
+            (d / "job.xyz").write_text(WATER_XYZ)
+            (d / "job.toml").write_text(crest_toml() if text is None else text)
+            for item in files:
+                path = d / item
+                if item.endswith("/"):
+                    path.mkdir()
+                else:
+                    path.write_text("x")
+            return d
+
+        def state_warnings(doc):
+            return [f for f in (doc or {}).get("warnings", [])
+                    if f["code"] == "crest_run_state"]
+
+        planted = plant("planted", ["crest.restart", "METADYN1/",
+                                    "calculation.level.1/", "crest_conformers.xyz"])
+        code, doc, err = _json([*argv, "check", "planted"])
+        found = state_warnings(doc)
+        plant("clean")
+        code_clean, doc_clean, err_clean = _json([*argv, "check", "clean"])
+        check("the clean job has no crest_run_state warning",
+              code_clean == 0 and doc_clean is not None
+              and not state_warnings(doc_clean),
+              f"{code_clean} {doc_clean} {err_clean}")
+        check("a job with an earlier run's state gets exactly one, naming all four",
+              code == 0 and len(doc["warnings"]) == 1 and len(found) == 1
+              and all(item in found[0]["message"] for item in
+                      ("crest.restart", "METADYN1", "calculation.level.1",
+                       "crest_conformers.xyz")),
+              f"{code} {doc} {err}")
+        check("the exit code is the clean job's, and `errors` is unchanged",
+              code == code_clean and doc["errors"] == doc_clean["errors"] == [],
+              f"{code} {doc} {err} {code_clean} {doc_clean}")
+        check("and every planted file and directory is still there",
+              all((planted / item).exists() for item in
+                  ("crest.restart", "METADYN1", "calculation.level.1",
+                   "crest_conformers.xyz")))
+
+        plant("md", ["run.mdrestart"])
+        code, doc, err = _json([*argv, "check", "md"])
+        found = state_warnings(doc)
+        message = found[0]["message"] if found else ""
+        check("a lone file ending .mdrestart is named, and nothing else is",
+              len(found) == 1 and "run.mdrestart" in message
+              and all(other not in message for other in
+                      ("crest.restart", "METADYN", "calculation.level", "crest_conformers")),
+              f"{code} {doc} {err}")
+
+        plant("ensemble_in", ["crest_conformers.xyz"],
+              text=crest_toml('input_ensemble = "crest_conformers.xyz"\n'))
+        code, doc, err = _json([*argv, "check", "ensemble_in"])
+        check("an ensemble the job file names as its input is not leftover state",
+              not state_warnings(doc), f"{code} {doc} {err}")
+
+        orca = root / "orca_job"
+        orca.mkdir()
+        (orca / "job.inp").write_text("! B97-3c SP\n* xyz 0 1\nH 0 0 0\n*\n")
+        (orca / "crest.restart").write_text("x")
+        (orca / "crest_conformers.xyz").write_text("x")
+        (orca / "METADYN1").mkdir()
+        code, doc, err = _json([*argv, "check", "orca_job"])
+        check("an ORCA job in a directory with those names gets no such warning",
+              doc is not None and not any(f["code"] == "crest_run_state"
+                                          for f in doc["warnings"]),
+              f"{code} {doc} {err}")
+
+
 def test_derive_writes_a_crest_job():
     print("\nderive --crest: a CREST TOML job, with the chosen method, solvent and hold")
     import tempfile
@@ -15958,6 +16048,7 @@ TESTS = [
     "test_a_job_file_is_a_job",
     "test_check_reads_an_xtb_or_crest_job",
     "test_check_reads_a_crest_toml",
+    "test_check_warns_about_crest_run_state",
     "test_derive_writes_a_crest_job",
     "test_input_describes_a_crest_toml",
     "test_input_reads_the_log_and_every_line",
