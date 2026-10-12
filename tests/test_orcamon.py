@@ -1653,6 +1653,39 @@ def _multilayer_mode_job(root, stem, n_freqs, n_atoms, moving):
     return d
 
 
+def test_an_addressed_cycle_is_never_replaced_by_the_input_geometry():
+    print("\na cycle whose coordinates were never printed is refused, not answered with the input's geometry")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp) / "tree"
+        (root / "nocoords").mkdir(parents=True)
+        (root / "nocoords" / "job.inp").write_text(
+            "! B97-3c Opt\n* xyz 0 1\nO 0.0 0.0 0.0\nH 0.96 0.0 0.0\nH 0.0 0.96 0.0\n*\n")
+        (root / "nocoords" / "job.out").write_text(
+            _opt(2, [-76.10, -76.20], coords_at=set()) + _CONVERGED + "\n" + _DONE + "\n")
+        argv = ["--root", str(root), "--liveness", "mtime", "--no-cache"]
+        code, out, err = _orcamon([*argv, "geom", "nocoords", "--cycle", "2"])
+        check("geom --cycle on a log that printed no coordinates exits 2",
+              code == 2 and "cycle 2: coordinates not printed" in err, f"{code} {out} {err}")
+
+
+def test_displace_names_a_missing_mode_before_a_missing_geometry():
+    print("\ndisplace with an unknown mode and an unreachable cycle reports the mode, offering the modes it has")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp) / "tree"
+        _multilayer_mode_job(root, "multi", n_freqs=24, n_atoms=8, moving=23)
+        argv = ["--root", str(root), "--liveness", "mtime", "--no-cache"]
+        for extra in (["--cycle", "9"], ["--point", "1"]):
+            code, out, err = _orcamon([*argv, "displace", "multi", "--mode", "99", *extra])
+            check(f"displace --mode 99 {' '.join(extra)}: no such mode, with the modes the job has",
+                  code == 2 and "no mode 99 in this job; available:" in err, f"{code} {out} {err}")
+
+
 def test_a_multilayer_mode_is_resolved_whole_by_every_command():
     print("\na mode that fits the whole system is drawn and described whole by every command")
     import tempfile
@@ -16314,6 +16347,8 @@ TESTS = [
     "test_an_neb_is_listed_and_drawn",
     "test_any_mode_is_drawn_and_described",
     "test_a_multilayer_mode_is_resolved_whole_by_every_command",
+    "test_an_addressed_cycle_is_never_replaced_by_the_input_geometry",
+    "test_displace_names_a_missing_mode_before_a_missing_geometry",
     "test_displace_writes_a_displaced_geometry",
     "test_displace_writes_the_file_with_o",
     "test_displace_drafts_a_checked_job",

@@ -108,6 +108,9 @@ def handler(args, job) -> Result:
     state = job.state
     if state.frequencies is None:
         raise UsageError("this job has no frequency block (no Freq or NumFreq step)")
+    # A mode the job does not have is named before an unreachable geometry is.
+    if vibrations.find_mode(state, flags.mode) is None:
+        raise UsageError(vibrations.no_such_mode_message(state, flags.mode))
     point = _requested_point(job, flags.where)
     # The one resolver the four mode callers share (D1): the structure the
     # command holds -- which may not be the Hessian's, since a multilayer
