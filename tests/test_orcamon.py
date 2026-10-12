@@ -107,6 +107,55 @@ def _stdlib_probe(commands):
     return done.returncode, done.stdout + done.stderr
 
 
+# The jobs-list modules must stay free of the terminal and graphics libraries
+# (#61): the list's state and its row layout are what makes the jobs-list
+# refactor testable, and only the TUI's own drawing modules may reach for
+# Textual or numpy. This probe pins that boundary the way `_STDLIB_ONLY_PROBE`
+# pins the command tier's.
+_JOBS_LIST_MODULES = ("orcamon.tui.jobslist", "orcamon.tui.jobtree")
+
+_TERMINAL_FREE_PROBE = textwrap.dedent("""
+    import importlib, sys
+    FORBIDDEN = %r
+    MODULES = %r
+
+    class Refuse:
+        def find_spec(self, name, path=None, target=None):
+            if name.split(".")[0] in FORBIDDEN:
+                raise ImportError(f"forbidden import: {name}")
+            return None
+
+    sys.meta_path.insert(0, Refuse())
+    failed = []
+    for module in MODULES:
+        try:
+            importlib.import_module(module)
+        except Exception as exc:
+            # Name the module that was being imported as well as the refused
+            # import its error names, so one line says which edit fixes it.
+            failed.append(f"{module} -> {exc}")
+    if failed:
+        for line in failed:
+            print("IMPORT " + line)
+        sys.exit(1)
+    print("OK")
+""")
+
+
+def _terminal_free_probe():
+    """Import every jobs-list module with the TUI's dependencies made
+    unimportable. Returns (exit code, output)."""
+    # As in `_stdlib_probe`, the probe imports THIS checkout: without the path,
+    # a worktree's probe would import whatever copy is installed.
+    src = os.path.join(os.path.dirname(HERE), "src")
+    path = os.pathsep.join(filter(None, [src, os.environ.get("PYTHONPATH")]))
+    done = subprocess.run(
+        [sys.executable, "-c", _TERMINAL_FREE_PROBE % (_FORBIDDEN, _JOBS_LIST_MODULES)],
+        capture_output=True, text=True, cwd=HERE, env={**os.environ, "PYTHONPATH": path},
+    )
+    return done.returncode, done.stdout + done.stderr
+
+
 def test_the_core_needs_only_the_standard_library():
     print("\nthe core and the CLI import only the standard library")
     code, output = _stdlib_probe([])
@@ -127,6 +176,14 @@ def test_the_core_needs_only_the_standard_library():
               output.strip()[-400:])
 
 
+def test_the_jobs_list_modules_stay_terminal_free():
+    print("\nthe jobs-list modules import without the terminal or graphics libraries")
+    code, output = _terminal_free_probe()
+    lines = output.strip().splitlines()
+    refused = [line for line in lines if line.startswith("IMPORT ")]
+    check("every jobs-list module imports with the TUI's dependencies refused",
+          code == 0 and output.strip().endswith("OK"),
+          "; ".join(refused) or (lines[-1] if lines else ""))
 
 
 # --- the synthetic tree ------------------------------------------------------
@@ -15960,6 +16017,7 @@ def test_the_docs_describe_running_xtb_and_crest():
 # so a test left out of it never runs.
 TESTS = [
     "test_the_core_needs_only_the_standard_library",
+    "test_the_jobs_list_modules_stay_terminal_free",
     "test_a_job_argument_names_one_job",
     "test_a_numerical_hessian_job_reports_progress",
     "test_only_orca_inputs_are_jobs",
