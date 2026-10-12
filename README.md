@@ -2252,7 +2252,8 @@ options:
                         called quiet (default: 1800)
   --no-cache            parse every output from scratch; neither read nor write the
                         state cache
-  --until COND          done | finished | change | attention | cycle>=N | step>=N
+  --until COND          done | finished | change | attention | cycle>=N | step>=N |
+                        mtd>=N | iteration>=N | stage=NAME
   --all                 wait for every JOB, not the first
   --interval S          seconds between polls (default: 15.0)
   --timeout S           give up after S seconds, exit 4 (default: 540.0, under a
