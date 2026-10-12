@@ -113,9 +113,11 @@ Never loop `sleep` with `show`, `conv` or `tail` against a running job:
 each loop holds your turn, and the person has to interrupt you to speak.
 - If your shell can run a command in the background and wake you when it
   exits, run `wait` that way, with a timeout longer than the job needs.
-- If it cannot, do not block on a long job. After starting or checking
-  it, tell the person in a few lines what is running, how far it has got,
-  your estimate of the time left and what you will do when it ends; then
+- If it cannot, do not block on a long job. Report where it stands with
+  `orcamon wait JOB --report`: it polls once, prints one line per job and
+  exits without blocking, so run it in place of a `sleep` loop before you
+  tell the person what is running. Then, in a few lines, say how far it has
+  got, your estimate of the time left and what you will do when it ends; then
   end your turn, and check again when the person next writes.
 
 ## Working beside a person

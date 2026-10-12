@@ -42,7 +42,7 @@ A standalone xtb run is read like any other job, but orcamon no longer writes xt
 
 ## Writing a CREST job
 
-`orcamon derive SRC --crest RUNTYPE --method M --draft DIR` writes a CREST job instead of an ORCA one: `DIR/job.toml`, CREST's own input file, beside SRC's geometry. The person chooses the runtype, the method and the solvent (`--solvent`); ask for any they have not named, and never pick one yourself. `--hold SPEC` takes the person's group — the `as select` ranges of `orcamon view` — and holds its shape. Run such a job only when the person asks for it, with `orcamon run DIR`, then `orcamon wait`.
+`orcamon derive SRC --crest RUNTYPE --method M --draft DIR` writes a CREST job instead of an ORCA one: `DIR/job.toml`, CREST's own input file, beside SRC's geometry. The person chooses the runtype, the method and the solvent (`--solvent`); ask for any they have not named, and never pick one yourself. `--hold SPEC` takes the person's group — the `as select` ranges of `orcamon view` — and holds its shape. Run such a job only when the person asks for it, with `orcamon run DIR`, then wait for it: a conformer search can run for hours, so run `wait` in the background with a `--timeout` longer than the search needs, or, where the shell cannot background a command, report with `orcamon wait DIR --report` and end your turn — never a bare default-timeout `wait` on a search.
 
 The geometry is SRC's latest, or the one `--cycle`, `--step` or `--point` names; the charge and multiplicity are SRC's unless `--charge` and `--mult` say otherwise, and they are required when SRC does not know them. `--threads` defaults to every CPU of this machine. The method is `gfn2`, `gfn1`, `gfn0`, `gfnff`, or `orca` (see An ORCA level); `--solvent NAME` adds ALPB implicit solvent. `dynamics` needs `--md-length PS` and takes `--md-temp K` (default 298.15). Every other setting is CREST's own default. The person may edit `DIR/job.toml` for more; run `orcamon check DIR` again after any edit.
 
@@ -53,7 +53,7 @@ Copy this checklist and keep it up to date:
     - [ ] an ORCA level: the person heard what it costs and gave an explicit yes
     - [ ] derive SRC --crest RUNTYPE --method M --draft DIR; report the check's findings
     - [ ] after any edit of job.toml: check DIR again
-    - [ ] run DIR only when the person says so, then wait DIR --until done
+    - [ ] run DIR only when the person says so, then wait for it the long-job way: background with a --timeout past the search's own, or, where the shell cannot, wait DIR --report and end the turn; never a bare default-timeout wait on a search
     - [ ] read the result: energies DIR and geom DIR --point N; connectivity DIR after ancopt
 
 ## Holding atoms
@@ -89,7 +89,7 @@ refuse, warns when `PAL` needs a missing `mpirun`, and warns about CREST 3.1 key
 
 ## Running it and reading the result
 
-`orcamon run DIR` starts `crest job.toml` (the binary from `--crest PATH`, `ORCAMON_CREST`, `<root>/.orcamon.env` or PATH), detached; `orcamon wait DIR --until done` waits for it and `orcamon stop DIR` ends it. A conformer search has milestones besides `done`: `orcamon wait DIR --until "mtd>=N"` returns when N MTDs of the iteration it is in now are done, `--until "iteration>=N"` when it reaches metadynamics iteration N, and `--until "stage=NAME"` when it is in one of `initial optimization`, `MTD iteration N`, `ensemble optimization`, `final optimization` or `final ensemble` (the name ignores case, spaces, `-` and `_`, so `stage=final-ensemble` works). A CREST condition is refused for an ORCA job. A finished search's ensemble is a path: `orcamon energies DIR` is one row per structure with its dE from the lowest, and `orcamon geom DIR --point N` is structure N. An `ancopt` run reads like an optimization: `orcamon energies DIR` per cycle, then `orcamon connectivity DIR` before trusting it. `orcamon input DIR` says what the job file asks for.
+`orcamon run DIR` starts `crest job.toml` (the binary from `--crest PATH`, `ORCAMON_CREST`, `<root>/.orcamon.env` or PATH), detached; `orcamon wait DIR --until done` waits for it the long-job way — in the background with a timeout past the search's own, or reported with `orcamon wait DIR --report` — and `orcamon stop DIR` ends it. A conformer search has milestones besides `done`: `orcamon wait DIR --until "mtd>=N"` returns when N MTDs of the iteration it is in now are done, `--until "iteration>=N"` when it reaches metadynamics iteration N, and `--until "stage=NAME"` when it is in one of `initial optimization`, `MTD iteration N`, `ensemble optimization`, `final optimization` or `final ensemble` (the name ignores case, spaces, `-` and `_`, so `stage=final-ensemble` works). A CREST condition is refused for an ORCA job. A finished search's ensemble is a path: `orcamon energies DIR` is one row per structure with its dE from the lowest, and `orcamon geom DIR --point N` is structure N. An `ancopt` run reads like an optimization: `orcamon energies DIR` per cycle, then `orcamon connectivity DIR` before trusting it. `orcamon input DIR` says what the job file asks for.
 
 ## What is not supported
 

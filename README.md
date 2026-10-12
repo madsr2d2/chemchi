@@ -835,6 +835,15 @@ with that file as its source — or `XTBEXE unset`. It is information, not an
 attention flag, so it never marks a job "needs a look", and `--json` carries it
 as the `external_xtb` key.
 
+`orcamon wait JOB --until COND` blocks until the job meets COND (its default
+timeout is under a ten-minute tool ceiling) and then shows it; on timeout it
+exits 4 and says where each job stands and what moved. `orcamon wait JOB
+--report` polls once instead and prints where each job stands without
+blocking — the way to report progress on a long job in place of a `sleep`
+loop — and with `--until` each line says whether that job meets it now.
+`--report` never sleeps and never exits 4; its exit code follows the status,
+1 when a reported job is failed or stopped.
+
 `orcamon stop JOB` ends that job's ORCA run on this machine: the `orca` driver
 running that job's input and its whole process tree, and nothing else on the
 machine. It sends SIGTERM, waits `--grace` seconds (default 10), then SIGKILLs
@@ -2232,8 +2241,8 @@ options:
 
 ```
 usage: orcamon wait [-h] [--root DIR] [--liveness {auto,process,slurm,mtime}]
-                    [--quiet-after S] [--no-cache] --until COND [--all] [--interval S]
-                    [--timeout S] [--json] [--max-lines N]
+                    [--quiet-after S] [--no-cache] [--until COND] [--report] [--all]
+                    [--interval S] [--timeout S] [--json] [--max-lines N]
                     JOB [JOB ...]
 
 block until a job meets a condition, then show it
@@ -2253,7 +2262,8 @@ options:
   --no-cache            parse every output from scratch; neither read nor write the
                         state cache
   --until COND          done | finished | change | attention | cycle>=N | step>=N |
-                        mtd>=N | iteration>=N | stage=NAME
+                        mtd>=N | iteration>=N | stage=NAME (required unless --report)
+  --report              poll once and print where each job stands, without blocking
   --all                 wait for every JOB, not the first
   --interval S          seconds between polls (default: 15.0)
   --timeout S           give up after S seconds, exit 4 (default: 540.0, under a
