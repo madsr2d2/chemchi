@@ -116,7 +116,11 @@ the start from the `orcamon view` or `orcamon measure` value.
 Before offering or starting an expensive scan, look for a prior run of the
 same system and coordinate (`orcamon ls`, `orcamon ls --method TEXT`) and
 report its status and wall time: an earlier scan may have been stopped
-partway. State the expected cost once, then do what the person chose.
+partway. State the expected cost once, then do what the person chose. When a
+prior scan of the same coordinate exists, say so and ask whether to repeat its
+grid or run the other way: a scan starts from the chosen geometry's own value,
+so one seeded from the product runs in the opposite direction from one seeded
+from the reactant.
 
 ## Checking an input
 

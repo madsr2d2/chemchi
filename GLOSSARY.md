@@ -41,6 +41,15 @@ output -- `SCF`, `Optimization`, `Hessian`, `IRC` or the `DLPNO triples`;
 omit it when no banner can be read.
 _Avoid_: stage, step
 
+**Level**:
+The method a job's input runs at -- what `orcamon ls --levels` groups jobs by
+and `show` prints: a functional and basis, a GFN method, or a level that calls
+ORCA, with its solvent. It is not the program: `! XTB` is a level ORCA runs,
+and `xtb` is also a program orcamon can start, so "the xtb level" is the ORCA
+job `! XTB` (GFN2-xTB) and not a standalone run. Report a level in full
+(`GFN2-xTB`, `B97-3c`), whatever a directory happens to be called.
+_Avoid_: method, program, theory
+
 ## The jobs list
 
 **Jobs list**:
