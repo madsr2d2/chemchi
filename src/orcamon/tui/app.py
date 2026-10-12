@@ -8,7 +8,7 @@ import shlex
 import signal
 import threading
 import time
-from dataclasses import dataclass, replace
+from dataclasses import replace
 from pathlib import Path
 
 from rich.console import Group
@@ -51,7 +51,7 @@ from ..core.report import (
 from ..core.status import QUIET_AFTER_S, TERMINAL, Status, may_still_run
 from ..core.units import EH_TO_KJ_PER_MOL
 from . import geometry_text, graphics_probe, herdr_graphics, jobtree, kitty, notify, settings
-from .editsession import EditSession
+from .editsession import EditSession, Preview
 from .jobslist import JobsList
 
 # `geometry_render` (numpy, PIL -- the `images` extra) is imported
@@ -536,27 +536,6 @@ ROCK_AMPLITUDE_DEG = 15.0
 ROCK_PERIOD_S = 6.0
 
 
-@dataclass
-class DraftEdit:
-    """One previewed edit of the pane's own geometry (D7).
-
-    `base` is the atom list the result was computed from, held by identity so
-    the preview is dropped the moment the pane stops showing it. `w` is what
-    writes `result.atoms`; nothing is written before then. `result` is an
-    `EditResult` for a value edit and a `GroupMove` for a group move; `group`
-    names the moved atoms of a group move and is None for a value edit (D4).
-    """
-
-    job: Job
-    base: list
-    picked: tuple
-    target: float
-    result: geometry_edit.EditResult | geometry_edit.GroupMove
-    action: str
-    where: str
-    group: frozenset | None = None
-
-
 def popup(title: str, keys: str) -> Vertical:
     """The one frame every pop-up shares (D2): a centred `#popup` Vertical
     with the shared border, titled `title` and subtitled with the keys that
@@ -751,28 +730,10 @@ class RotatableGeometryImage(Widget):
         # so a new selection restarts the cycle.
         self._axis_step = 0
         self._axis_job: Job | None = None
-        # ORCA's 0-based numbers of the atoms the person picked (D5): kept
-        # while the job stays the same -- a scrub re-measures them on the new
-        # geometry -- and cleared when the pane changes job.
-        self.selection: tuple = ()
-        # The person's group (D1, D5): a second, unordered selection of any
-        # size, separate from the picks. `_group_undo` holds the groups `]`
-        # and `M` replaced, so `[` undoes them exactly.
-        self.group: frozenset = frozenset()
-        self._group_undo: list[frozenset] = []
-        # The previewed edit the pane draws instead of the job's geometry, or
-        # None (D7); never written until `w`.
-        self.draft: DraftEdit | None = None
-        # The pending QM-region change `G` made (D6): (before, after) as the
-        # input's QMAtoms and the region the pane draws, or None. The pane
-        # draws `after` as the QM split, escape drops it, a new job drops it,
-        # and `w` writes it as a checked draft.
-        self.layer_change: tuple[frozenset, frozenset] | None = None
-        # The edit session owns what the pane shows and the edit state built
-        # on it (D7, D12). At this point it owns the shown job and path point;
-        # the picks, the group, the pending QM-region change and the preview
-        # move onto it as later tickets land. The widget asks it what to do
-        # and keeps no private copy of what it owns.
+        # The edit session owns what the pane shows -- the job, the path point
+        # and the atoms drawn -- and the edit state built on it (D7, D12): the
+        # picks, the group and its undo, the pending QM-region change and the
+        # preview. The widget asks the session what to do and keeps no copy.
         self.session = EditSession()
         self._request_seq = 0
         self._write_lock = threading.Lock()
@@ -814,7 +775,7 @@ class RotatableGeometryImage(Widget):
             pan=self.pan, representation=self.representation, fog=self.fog,
             show_labels=self.show_labels, show_distances=self.show_distances,
             show_hydrogens=self._show_hydrogens(), see_through=self.see_through,
-            selected=self.selection, group=self.group, background=background,
+            selected=self.session.picks, group=self.session.group, background=background,
         )
 
     def _show_hydrogens(self) -> bool:
@@ -868,31 +829,13 @@ class RotatableGeometryImage(Widget):
     def _show_image(self) -> None:
         """Nothing to restore: the text pane repaints with the app."""
 
-    def _atoms_for(self, job: Job | None, point) -> list:
-        """The atoms the pane draws: the preview's own while a draft made on
-        exactly this geometry is live (D7), the job's otherwise. Free of side
-        effects -- worker threads call it, so `self.draft` is read once."""
-        draft = self.draft
-        if (draft is not None and draft.job is job
-                and draft.base is geometry_shown(job, point)[0]):
-            return draft.result.atoms
-        return geometry_shown(job, point)[0]
-
     def set_layer_change(self, change: tuple[frozenset, frozenset] | None) -> None:
         """Show `change` as the pane's QM split, or drop it with None (D6):
         `G` builds it, escape and a new job drop it, `w` writes it. The pane
         redraws with the new split and the title that names it is rebuilt."""
-        self.layer_change = change
+        self.session.set_qm_change(change)
         self._input.request()
         self.app.update_detail()
-
-    def _layer_qm(self, job: Job | None) -> set | None:
-        """The QM region the pane draws (D6): the pending change's `after`
-        while one is set for this job, else the job's own split, or None."""
-        change = self.layer_change
-        if change is not None and job is self.session.job:
-            return set(change[1])
-        return job.qm_region() if job is not None else None
 
     def action_rotate_left(self) -> None:
         self.azim = (self.azim - ROTATE_STEP_DEG) % 360
@@ -952,8 +895,8 @@ class RotatableGeometryImage(Widget):
         Read off the atoms CURRENTLY shown -- the QM region when there is one,
         else every atom -- so `p` frames what the pane is actually drawing.
         A new job selection restarts the cycle."""
-        atoms = self._atoms_for(self.session.job, self.session.point)
-        qm = self._layer_qm(self.session.job)
+        atoms = self.session.atoms
+        qm = self.session.qm_region(self.session.job)
         if self.session.job is not self._axis_job:
             self._axis_step = 0
             self._axis_job = self.session.job
@@ -1058,7 +1001,7 @@ class RotatableGeometryImage(Widget):
         the title label naming its place in the cycle. Shared by the `i`/`I`
         cycle and `show_mode`, so a mode the agent names is labelled exactly
         as one reached by hand. A mode animation replaces the preview (D9)."""
-        self.draft = None
+        self.session.set_preview(None)
         indices = [mode.index for mode in modes]
         self.mode_index = indices[position]
         self._start_modes()
@@ -1137,7 +1080,7 @@ class RotatableGeometryImage(Widget):
 
     def action_select_atoms(self) -> None:
         """`s`: type up to four atom numbers to ring and measure (D8)."""
-        self.app.push_screen(AtomPrompt(" ".join(str(i) for i in self.selection)),
+        self.app.push_screen(AtomPrompt(" ".join(str(i) for i in self.session.picks)),
                              self._atoms_entered)
 
     def _atoms_entered(self, value: str | None) -> None:
@@ -1145,7 +1088,7 @@ class RotatableGeometryImage(Widget):
         # selection stays as it was.
         if value is None:
             return
-        n = len(self._atoms_for(self.session.job, self.session.point))
+        n = len(self.session.atoms)
         try:
             chosen = parse_atom_list(value, n)
         except ValueError as exc:
@@ -1156,76 +1099,71 @@ class RotatableGeometryImage(Widget):
 
     def set_selection(self, atoms) -> None:
         """Show `atoms` as picked: ringed and labelled, and measured in the
-        pane title (D5, D7). A preview was made for other atoms, so it goes."""
-        self.selection = tuple(atoms)
-        if self.draft is not None and self.draft.picked != self.selection:
-            self.draft = None
+        pane title (D5, D7). A preview was made for other atoms, so it goes.
+        The session changes; the pane redraws and its detail follows."""
+        self.session.set_picks(atoms)
         self._input.request()
         self.app.update_detail()
 
     def set_group(self, atoms, keep_undo: bool = False) -> None:
         """Show `atoms` as the group (D1): tinted in both renderers, never
-        ringed. Every change empties the undo stack except those `[`/`]`/`M`
-        make, which keep it so `[` undoes them exactly (D5). A group-move
-        preview was made for other atoms, so it goes (D4)."""
-        self.group = frozenset(atoms)
-        if (self.draft is not None and self.draft.group is not None
-                and self.draft.group != self.group):
-            self.draft = None
-        if not keep_undo:
-            self._group_undo.clear()
+        ringed. The session owns the rule -- every change empties the undo
+        stack except those `[`/`]`/`M` make, and a group-move preview made for
+        other atoms goes (D4, D5); the pane redraws."""
+        self.session.set_group(atoms, keep_undo=keep_undo)
         self._input.request()
         self.app.update_detail()
 
     def _group_graph(self) -> tuple[int, list[list[int]]]:
         """The bond graph of the atoms drawn now, for the group's walks (D2)."""
-        atoms = self._atoms_for(self.session.job, self.session.point)
+        atoms = self.session.atoms
         return len(atoms), selection.adjacency(len(atoms), self._bonds_for(atoms))
 
     def action_grow_group(self) -> None:
         """`]`: add one bond shell to the group, starting from the picks when
         it is empty (D5, D6)."""
-        base = self.group or frozenset(self.selection)
+        base = self.session.group or frozenset(self.session.picks)
         if not base:
             self.notify("pick an atom first (click it), or ctrl+click to start a group",
                         severity="error")
             return
         _, adj = self._group_graph()
-        self._group_undo.append(self.group)
+        self.session.remember_group()
         self.set_group(selection.grow(adj, base), keep_undo=True)
 
     def action_group_molecule(self) -> None:
         """`M`: the whole molecule(s) the group -- or the picks, when the
         group is empty -- sit in (D5, D6)."""
-        base = self.group or frozenset(self.selection)
+        base = self.session.group or frozenset(self.session.picks)
         if not base:
             self.notify("pick an atom first (click it), or ctrl+click to start a group",
                         severity="error")
             return
         _, adj = self._group_graph()
-        self._group_undo.append(self.group)
+        self.session.remember_group()
         self.set_group(selection.molecule(adj, base), keep_undo=True)
 
     def action_shrink_group(self) -> None:
         """`[`: undo the last `]`/`M`; with nothing to undo, take the group's
         outer layer off (D5)."""
-        if self._group_undo:
-            self.set_group(self._group_undo.pop(), keep_undo=True)
-        elif self.group:
+        remembered = self.session.recall_group()
+        if remembered is not None:
+            self.set_group(remembered, keep_undo=True)
+        elif self.session.group:
             _, adj = self._group_graph()
-            self.set_group(selection.shrink(adj, self.group), keep_undo=True)
+            self.set_group(selection.shrink(adj, self.session.group), keep_undo=True)
 
     def action_group_picks(self) -> None:
         """`g`: move the picks into the group, or out when every one of them
         is already in it; either way the picks clear (D6)."""
-        picks = frozenset(self.selection)
+        picks = frozenset(self.session.picks)
         if not picks:
             self.notify("pick atoms first (s, or click them)", severity="error")
             return
-        if picks <= self.group:
-            self.set_group(self.group - picks)
+        if picks <= self.session.group:
+            self.set_group(self.session.group - picks)
         else:
-            self.set_group(self.group | picks)
+            self.set_group(self.session.group | picks)
         self.set_selection(())
 
     def action_cycle_layer(self) -> None:
@@ -1256,18 +1194,18 @@ class RotatableGeometryImage(Widget):
                         "region of a multilayer job", severity="error")
             return
         before = frozenset(found)
-        shown = self._atoms_for(job, self.session.point)
+        shown = self.session.atoms_for(job, self.session.point)
         system = job.system_atoms()
         if system is not None and len(shown) < system:
             self.notify(f"the pane shows {len(shown)} of the system's {system} "
                         "atoms: pick a geometry of the whole system", severity="error")
             return
-        target = self.group or frozenset(self.selection)
+        target = self.session.group or frozenset(self.session.picks)
         if not target:
             self.notify("pick atoms (click them) or build a group first",
                         severity="error")
             return
-        current = self.layer_change[1] if self.layer_change is not None else before
+        current = self.session.qm_change[1] if self.session.qm_change is not None else before
         after = current - target if target <= current else current | target
         if not after:
             self.notify("the QM region would be empty", severity="error")
@@ -1281,26 +1219,27 @@ class RotatableGeometryImage(Widget):
         if reason:
             self.notify(reason, severity="error")
             return None
-        selection = self.selection
-        if self.session.job is None or len(selection) not in (2, 3, 4):
+        picks = self.session.picks
+        if self.session.job is None or len(picks) not in (2, 3, 4):
             self.notify(
                 "pick 2, 3 or 4 atoms first (s, or click them): a distance, "
                 "an angle or a dihedral", severity="error")
             return None
         base = geometry_shown(self.session.job, self.session.point)[0]
-        problem = self.app.selection_note(base, selection)
+        problem = self.app.selection_note(base, picks)
         if problem:
             self.notify(problem, severity="error")
             return None
-        return base, selection
+        return base, picks
 
-    def _draft_target(self, selection) -> float | None:
-        """The target of the live value preview for `selection`, when there is
-        one. A group-move draft's `target` is the distance the group travels,
-        not the picked value `e` sets, so it never answers here (D4)."""
-        if (self.draft is not None and self.draft.group is None
-                and self.draft.picked == tuple(selection)):
-            return self.draft.target
+    def _draft_target(self, picks) -> float | None:
+        """The target of the live value preview for `picks`, when there is
+        one. A group-move preview's `target` is the distance the group
+        travels, not the picked value `e` sets, so it never answers here (D4)."""
+        preview = self.session.preview
+        if (preview is not None and preview.group is None
+                and preview.picked == tuple(picks)):
+            return preview.target
         return None
 
     def action_edit_value(self) -> None:
@@ -1309,9 +1248,9 @@ class RotatableGeometryImage(Widget):
         context = self._edit_context()
         if context is None:
             return
-        base, selection = context
-        kind, now = measure(base, selection)
-        target = self._draft_target(selection)
+        base, picks = context
+        kind, now = measure(base, picks)
+        target = self._draft_target(picks)
         if target is None:
             target = now
         if kind == "distance":
@@ -1322,7 +1261,7 @@ class RotatableGeometryImage(Widget):
             unit = "degrees"
             now_text = f"{now:.1f}°"
             start_text = f"{target:.1f}"
-        label = (f"set {kind} {'-'.join(str(i) for i in selection)} "
+        label = (f"set {kind} {'-'.join(str(i) for i in picks)} "
                  f"(now {now_text}) to, in {unit}; enter previews it, escape cancels")
         self.app.push_screen(
             ValuePrompt(label, start_text, title="set value"), self._value_entered)
@@ -1342,8 +1281,8 @@ class RotatableGeometryImage(Widget):
         context = self._edit_context()
         if context is None:
             return
-        base, selection = context
-        self.preview(base, selection, target)
+        base, picks = context
+        self.preview(base, picks, target)
 
     def action_move_group(self) -> None:
         """`t`: type a distance and preview moving the whole group away from
@@ -1352,15 +1291,15 @@ class RotatableGeometryImage(Widget):
         if reason:
             self.notify(reason, severity="error")
             return
-        if not self.group or not self.selection:
+        if not self.session.group or not self.session.picks:
             self.notify("ctrl+click the atoms to move, then click the atoms to move them away from",
                         severity="error")
             return
         start = "1.00"
-        draft = self.draft
-        if draft is not None and draft.group is not None:
-            start = f"{draft.target:.2f}"
-        label = (f"move the group of {len(self.group)} atoms away from the picked atoms by, "
+        preview = self.session.preview
+        if preview is not None and preview.group is not None:
+            start = f"{preview.target:.2f}"
+        label = (f"move the group of {len(self.session.group)} atoms away from the picked atoms by, "
                  f"in Å (negative moves it closer); enter previews it, escape cancels")
         self.app.push_screen(
             ValuePrompt(label, start, title="move group"), self._move_entered)
@@ -1386,7 +1325,7 @@ class RotatableGeometryImage(Widget):
     def _steps_a_preview(self) -> bool:
         """Whether `+`/`-`/`=` have a live preview to step, rather than a
         camera zoom to change; picks alone do not start one (D1)."""
-        return self.draft is not None
+        return self.session.preview is not None
 
     def action_more(self) -> None:
         """`+`/`=`: step a live preview, or zoom the camera in when there is
@@ -1405,8 +1344,9 @@ class RotatableGeometryImage(Widget):
             self.action_zoom_out()
 
     def _nudge(self, sign: float) -> None:
-        if self.draft is not None and self.draft.group is not None:
-            target = self.draft.target + sign * GROUP_MOVE_STEP
+        preview = self.session.preview
+        if preview is not None and preview.group is not None:
+            target = preview.target + sign * GROUP_MOVE_STEP
             if abs(target) < 1e-9:
                 # D4: a 0 Å move is refused, so a step heading through zero
                 # goes one more step and lands on the other side.
@@ -1416,25 +1356,25 @@ class RotatableGeometryImage(Widget):
         context = self._edit_context()
         if context is None:
             return
-        base, selection = context
-        kind, now = measure(base, selection)
-        target = self._draft_target(selection)
+        base, picks = context
+        kind, now = measure(base, picks)
+        target = self._draft_target(picks)
         if target is None:
             target = now
-        target += sign * NUDGE_STEP[len(selection)]
+        target += sign * NUDGE_STEP[len(picks)]
         if kind == "dihedral":
             target = ((target + 180.0) % 360.0) - 180.0
-        self.preview(base, selection, target)
+        self.preview(base, picks, target)
 
-    def preview(self, base: list, selection, target: float) -> None:
+    def preview(self, base: list, picks, target: float) -> None:
         """Preview `target` on the pane without writing anything (D7).
 
-        `base` and `selection` are the ones the caller already checked with
+        `base` and `picks` are the ones the caller already checked with
         `_edit_context` (D12). The result is computed from the job's own
         atoms every time, never from the previous preview, so "was" always
         names the job's value; a refused edit changes nothing."""
         try:
-            result = geometry_edit.set_value(base, selection, target)
+            result = geometry_edit.set_value(base, picks, target)
         except geometry_edit.EditError as error:
             self.notify(str(error), severity="error")
             return
@@ -1443,10 +1383,10 @@ class RotatableGeometryImage(Widget):
         self._stop_modes()
         self._mode_alternates = []
         _, shown = geometry_shown(self.session.job, self.session.point)
-        self.draft = DraftEdit(
-            job=self.session.job, base=base, picked=tuple(selection), target=target,
-            result=result, action=geometry_edit.set_text(selection, result),
-            where=describe_point(shown) or "latest")
+        self.session.set_preview(Preview(
+            job=self.session.job, base=base, picked=tuple(picks), target=target,
+            result=result, action=geometry_edit.set_text(picks, result),
+            where=describe_point(shown) or "latest"))
         if result.new_bonds:
             bonds = ", ".join(f"{a}-{b} {d:.3f} Å" for a, b, d in result.new_bonds)
             self.notify(f"the edit makes {len(result.new_bonds)} new bond(s): "
@@ -1461,7 +1401,7 @@ class RotatableGeometryImage(Widget):
         `preview`; a refused move says why and changes nothing."""
         base, shown = geometry_shown(self.session.job, self.session.point)
         try:
-            result = geometry_edit.move_group(base, self.group, set(self.selection),
+            result = geometry_edit.move_group(base, self.session.group, set(self.session.picks),
                                               distance=distance)
         except ValueError as error:
             self.notify(str(error), severity="error")
@@ -1470,11 +1410,11 @@ class RotatableGeometryImage(Widget):
         # animation would draw over it (D9).
         self._stop_modes()
         self._mode_alternates = []
-        self.draft = DraftEdit(
-            job=self.session.job, base=base, picked=tuple(self.selection), target=distance,
+        self.session.set_preview(Preview(
+            job=self.session.job, base=base, picked=tuple(self.session.picks), target=distance,
             result=result,
-            action=geometry_edit.move_text(self.group, self.selection, result),
-            where=describe_point(shown) or "latest", group=frozenset(self.group))
+            action=geometry_edit.move_text(self.session.group, self.session.picks, result),
+            where=describe_point(shown) or "latest", group=frozenset(self.session.group)))
         if result.new_bonds:
             bonds = ", ".join(f"{a}-{b} {d:.3f} Å" for a, b, d in result.new_bonds)
             self.notify(f"the edit makes {len(result.new_bonds)} new bond(s): "
@@ -1492,23 +1432,23 @@ class RotatableGeometryImage(Widget):
         both together, as `o` stops the rock -- and the picks still stay. With
         nothing animating either, the picks clear, then the group; with none
         of those, there is nothing to do."""
-        if self.draft is not None:
+        if self.session.preview is not None:
             self.action_discard_draft()
-        elif self.layer_change is not None:
+        elif self.session.qm_change is not None:
             self.set_layer_change(None)
         elif self.mode_index is not None or self._rock_timer is not None:
             self._stop_rock()
             self.clear_mode()
-        elif self.selection:
+        elif self.session.picks:
             self.set_selection(())
-        elif self.group:
+        elif self.session.group:
             self.set_group(frozenset())
 
     def action_discard_draft(self) -> None:
         """Drop the preview, writing nothing; `action_back_out`'s first step."""
-        if self.draft is None:
+        if self.session.preview is None:
             return
-        self.draft = None
+        self.session.set_preview(None)
         self.notify("draft discarded")
         self._input.request()
         self.app.update_detail()
@@ -1524,8 +1464,8 @@ class RotatableGeometryImage(Widget):
         if reason:
             self.notify(reason, severity="error")
             return
-        draft = self.draft
-        if draft is None and self.layer_change is None:
+        draft = self.session.preview
+        if draft is None and self.session.qm_change is None:
             self.notify("nothing to write: e, t or G makes a change first")
             return
         job = draft.job if draft is not None else self.session.job
@@ -1542,8 +1482,8 @@ class RotatableGeometryImage(Widget):
         cannot be written (D7)."""
         if value is None:
             return
-        draft = self.draft
-        if draft is None and self.layer_change is None:
+        draft = self.session.preview
+        if draft is None and self.session.qm_change is None:
             # The change was dropped while the prompt was open: nothing to
             # write.
             return
@@ -1577,8 +1517,8 @@ class RotatableGeometryImage(Widget):
         in `path`, the directory the first prompt accepted."""
         if value is None:
             return
-        draft = self.draft
-        change = self.layer_change
+        draft = self.session.preview
+        change = self.session.qm_change
         if draft is None and change is None:
             # The change was dropped while the prompt was open: nothing to
             # write.
@@ -1591,7 +1531,7 @@ class RotatableGeometryImage(Widget):
             job = self.session.job
             atoms, shown = geometry_shown(self.session.job, self.session.point)
             where = describe_point(shown) or "latest"
-            picked, group = tuple(self.selection), self.group or None
+            picked, group = tuple(self.session.picks), self.session.group or None
         actions = [draft.action] if draft is not None else []
         if change is not None:
             actions.append(f"QMAtoms {len(change[0])} -> {len(change[1])}")
@@ -1619,19 +1559,9 @@ class RotatableGeometryImage(Widget):
         for finding in found.warnings:
             if finding.code in ("qm_parity", "qm_boundary_cut", "qm_boundary_h"):
                 self.notify(finding.message, severity="warning")
-        self.draft = None
+        self.session.set_preview(None)
         self.set_layer_change(None)
         self.app.show_draft(written.input, picked, group=group)
-
-    def drop_stale_draft(self, job: Job | None, point) -> bool:
-        """Drop the preview when the pane no longer shows the geometry it was
-        made on (D9); True when one was dropped, so the caller can say so."""
-        draft = self.draft
-        if draft is None or (draft.job is job
-                             and draft.base is geometry_shown(job, point)[0]):
-            return False
-        self.draft = None
-        return True
 
     def _pick_frame(self, width, height):
         """The pixel frame a click is picked in: the text pane draws braille
@@ -1663,7 +1593,7 @@ class RotatableGeometryImage(Widget):
         if offset is None:
             return
         width, height = self.content_size.width, self.content_size.height
-        atoms = self._atoms_for(self.session.job, self.session.point)
+        atoms = self.session.atoms
         atom = None
         pick_map = self._pick_map
         if (pick_map is not None and self.mode_index is None
@@ -1682,9 +1612,9 @@ class RotatableGeometryImage(Widget):
             return
         if event.ctrl:
             # D6: ctrl+click adjusts the group and leaves the picks alone.
-            self.set_group(self.group ^ {atom})
+            self.set_group(self.session.group ^ {atom})
             return
-        self.set_selection(toggle_selection(self.selection, atom))
+        self.set_selection(toggle_selection(self.session.picks, atom))
 
     def action_zoom_in(self) -> None:
         self.zoom = min(ZOOM_MAX, self.zoom * ZOOM_STEP)
@@ -1802,16 +1732,10 @@ class KittyGeometryImage(RotatableGeometryImage):
     def show_job(self, job: Job | None, point=None) -> None:
         shown = self.session.show(job, point)
         if shown.job_changed:
+            # D4: a new job opens in its type's display defaults. The session
+            # has already cleared the picks, the group, its undo and a
+            # pending QM-region change (D5, D14, D6).
             self._stop_modes()
-            # D5: a new job starts with nothing picked; a new geometry of the
-            # same job keeps the selection, re-measured on its atoms. D14:
-            # the group is cleared with the job, its undo together with it,
-            # and so is a pending QM-region change (D6). D4: so is the
-            # person's view -- the job opens in its type's defaults.
-            self.selection = ()
-            self.group = frozenset()
-            self._group_undo = []
-            self.layer_change = None
             self._apply_display_defaults(job)
         if shown.shown_changed:
             self._last_atoms = None
@@ -1821,7 +1745,7 @@ class KittyGeometryImage(RotatableGeometryImage):
         # new list object for each geometry block it accepts, so identity
         # answers "did the picture change?" -- and when it did not, all that
         # is owed is the self-heal placement.
-        atoms = self._atoms_for(job, point)
+        atoms = self.session.atoms_for(job, point)
         if atoms is not self._last_atoms:
             self._last_atoms = atoms
             self._push(self._next_seq(), quality="full")
@@ -1874,7 +1798,7 @@ class KittyGeometryImage(RotatableGeometryImage):
         # another job's QM indices -- or, if the selection cleared in between,
         # dereference None and kill the worker.
         job, point = self.session.job, self.session.point
-        atoms = self._atoms_for(job, point)
+        atoms = self.session.atoms_for(job, point)
         if not atoms:
             with self._write_lock:
                 if not self._is_stale(seq) and not self._covered:
@@ -1896,7 +1820,7 @@ class KittyGeometryImage(RotatableGeometryImage):
         view = self.view()
         owner: list = []
         image = geometry_render.render(
-            atoms, view, qm_atom_indices=self._layer_qm(job),
+            atoms, view, qm_atom_indices=self.session.qm_region(job),
             size_px=size, bond_list=self._bonds_for(atoms), owner_out=owner,
         )
         sequence = kitty.transmit(
@@ -1944,18 +1868,13 @@ class TextGeometry(RotatableGeometryImage):
 
     def show_job(self, job: Job | None, point=None) -> None:
         if self.session.show(job, point).job_changed:
+            # D4: a new job opens in its type's display defaults. The session
+            # has already cleared the picks, the group, its undo and a
+            # pending QM-region change (D5, D14, D6).
             self._hydrogens = None
             self._stop_modes()
-            # D5: a new job starts with nothing picked. D14: the group goes
-            # with it, its undo stack too, and a pending QM-region change
-            # (D6). D4: so does the person's view: the job opens in its
-            # type's defaults.
-            self.selection = ()
-            self.group = frozenset()
-            self._group_undo = []
-            self.layer_change = None
             self._apply_display_defaults(job)
-        atoms = self._atoms_for(job, point)
+        atoms = self.session.atoms_for(job, point)
         qm = job.qm_region() if job is not None else None
         if atoms is not self._atoms or qm is not self._qm:
             self._atoms, self._qm = atoms, qm
@@ -1971,7 +1890,7 @@ class TextGeometry(RotatableGeometryImage):
             return ""
         atoms = self._apply_mode(atoms, self.session.job)
         return geometry_text.render(atoms, size.width, size.height, self.view(),
-                                    self._layer_qm(self.session.job), self._bonds_for(atoms))
+                                    self.session.qm_region(self.session.job), self._bonds_for(atoms))
 
 
 class HerdrGeometryImage(RotatableGeometryImage):
@@ -2051,15 +1970,10 @@ class HerdrGeometryImage(RotatableGeometryImage):
         # "new selection" as a different job, interaction-wise.
         shown = self.session.show(job, point)
         if shown.job_changed:
+            # D4: a new job opens in its type's display defaults. The session
+            # has already cleared the picks, the group, its undo and a
+            # pending QM-region change (D5, D14, D6).
             self._stop_modes()
-            # D5: a new job starts with nothing picked. D14: the group goes
-            # with it, its undo stack too, and a pending QM-region change
-            # (D6). D4: so does the person's view: the job opens in its
-            # type's defaults.
-            self.selection = ()
-            self.group = frozenset()
-            self._group_undo = []
-            self.layer_change = None
             self._apply_display_defaults(job)
         if shown.shown_changed:
             self._last_atoms = None
@@ -2076,7 +1990,7 @@ class HerdrGeometryImage(RotatableGeometryImage):
         # "was the geometry replaced?" -- where the old
         # (len(atoms), cycle) fingerprint was blind to fresh coordinates
         # arriving at an unchanged atom count and cycle number.
-        atoms = self._atoms_for(job, point)
+        atoms = self.session.atoms_for(job, point)
         if atoms is self._last_atoms:
             return
         self._last_atoms = atoms
@@ -2104,7 +2018,7 @@ class HerdrGeometryImage(RotatableGeometryImage):
     def _push(self, seq: int, quality: str = "full") -> None:
         # Bound once, for the reason given on KittyGeometryImage._push.
         job, point = self.session.job, self.session.point
-        atoms = self._atoms_for(job, point)
+        atoms = self.session.atoms_for(job, point)
         if not atoms:
             with self._write_lock:
                 if not self._is_stale(seq) and not self._covered:
@@ -2136,7 +2050,7 @@ class HerdrGeometryImage(RotatableGeometryImage):
         view = self.view()
         owner: list = []
         image = geometry_render.render(
-            atoms, view, qm_atom_indices=self._layer_qm(job),
+            atoms, view, qm_atom_indices=self.session.qm_region(job),
             size_px=target, bond_list=self._bonds_for(atoms), owner_out=owner,
         )
         with self._write_lock:
@@ -3289,8 +3203,8 @@ class MonitorApp(App):
             # stays in `_pending_focus` and the next tick retries.
             return
         if "_back" not in doc:
-            doc["_back"] = (self.selected_label, geometry.selection,
-                            geometry.mode_index, geometry.group)
+            doc["_back"] = (self.selected_label, geometry.session.picks,
+                            geometry.mode_index, geometry.session.group)
         self._select_label(job.label)
         if geometry.session.job is not job:
             # The scan holds the job's lock, so the render was skipped; the
@@ -3950,7 +3864,7 @@ class MonitorApp(App):
 
         chart.show_job(job)
         point = chart.selected_point()
-        if geometry.drop_stale_draft(job, point):
+        if geometry.session.drop_stale_preview(job, point).preview_dropped:
             self.notify("draft discarded: the pane no longer shows the geometry "
                         "it was made on", severity="warning")
         geometry.show_job(job, point)
@@ -4028,8 +3942,8 @@ class MonitorApp(App):
             "as_derive": None,
             "focus": self._last_focus,
         }
-        if geometry.draft is not None:
-            doc["draft"] = {"action": geometry.draft.action}
+        if geometry.session.preview is not None:
+            doc["draft"] = {"action": geometry.session.preview.action}
         if job is not None:
             atoms, shown = geometry_shown(job, point)
             following = chart.following
@@ -4051,42 +3965,42 @@ class MonitorApp(App):
             doc["atoms_shown"] = len(atoms)
             doc["selection_atoms"] = [
                 {"atom": i, "element": atoms[i][0] if 0 <= i < len(atoms) else None}
-                for i in geometry.selection
+                for i in geometry.session.picks
             ]
-            if 2 <= len(geometry.selection) <= 4 and all(
-                    0 <= i < len(atoms) for i in geometry.selection):
+            if 2 <= len(geometry.session.picks) <= 4 and all(
+                    0 <= i < len(atoms) for i in geometry.session.picks):
                 doc["as_measure"] = shlex.join(
-                    ["orcamon", "measure", file, *(str(i) for i in geometry.selection), *args])
+                    ["orcamon", "measure", file, *(str(i) for i in geometry.session.picks), *args])
                 flag = {2: "--set-distance", 3: "--set-angle",
-                        4: "--set-dihedral"}[len(geometry.selection)]
+                        4: "--set-dihedral"}[len(geometry.session.picks)]
                 doc["as_edit"] = shlex.join(
                     ["orcamon", "edit", file, flag,
-                     *(str(i) for i in geometry.selection), "VALUE", *args,
+                     *(str(i) for i in geometry.session.picks), "VALUE", *args,
                      "--draft", "DIR"])
-                picked = tuple(geometry.selection)
+                picked = tuple(geometry.session.picks)
                 doc["selection_note"] = self.selection_note(atoms, picked)
-            if 1 <= len(geometry.selection) <= 2 and all(
-                    0 <= i < len(atoms) for i in geometry.selection):
+            if 1 <= len(geometry.session.picks) <= 2 and all(
+                    0 <= i < len(atoms) for i in geometry.session.picks):
                 # D2: the person's picks are the build's --at; the agent
                 # copies this line and fills in FRAGMENT and DIR.
                 doc["as_build"] = shlex.join(
                     ["orcamon", "build", file, "--at",
-                     *(str(i) for i in geometry.selection), "--fragment", "FRAGMENT",
+                     *(str(i) for i in geometry.session.picks), "--fragment", "FRAGMENT",
                      *args, "--draft", "DIR"])
             if geometry.mode_index is not None:
                 mode = vibrations.find_mode(job.state, geometry.mode_index)
                 if mode is not None:
                     doc["mode"] = {"index": mode.index, "cm1": mode.cm1}
-            doc["selection"] = list(geometry.selection)
-            doc["group"] = sorted(geometry.group)
-            chosen = geometry.group or frozenset(geometry.selection)
+            doc["selection"] = list(geometry.session.picks)
+            doc["group"] = sorted(geometry.session.group)
+            chosen = geometry.session.group or frozenset(geometry.session.picks)
             if chosen:
                 doc["as_select"] = shlex.join(
                     ["orcamon", "select", file, "--atoms",
                      selection.cli_ranges(chosen), *args])
-            if 2 <= len(geometry.selection) <= 4:
+            if 2 <= len(geometry.session.picks) <= 4:
                 try:
-                    kind, value = measure(atoms, geometry.selection)
+                    kind, value = measure(atoms, geometry.session.picks)
                 except ValueError:
                     kind = None
                 if kind is not None:
@@ -4095,8 +4009,8 @@ class MonitorApp(App):
                         "value": round(value, 4),
                         "unit": "angstrom" if kind == "distance" else "degree",
                     }
-            if geometry.layer_change is not None:
-                before, after = geometry.layer_change
+            if geometry.session.qm_change is not None:
+                before, after = geometry.session.qm_change
                 doc["qm_change"] = {"before": sorted(before), "after": sorted(after)}
                 doc["as_derive"] = shlex.join(
                     ["orcamon", "derive", file, "--qm-atoms",
@@ -4127,7 +4041,7 @@ class MonitorApp(App):
         live (D7). The bottom border names the job the pane
         draws, so a maximized pane still names its file (D3)."""
         _, shown = geometry_shown(job, point)
-        atoms = geometry._atoms_for(job, point)
+        atoms = geometry.session.atoms_for(job, point)
         title = self._geometry_title()
         where = describe_point(shown)
         if point is not None and shown is not point:
@@ -4138,19 +4052,19 @@ class MonitorApp(App):
                 where = f"{asked}: not printed, showing {where or 'none'}"
         if where:
             title += f" · {where}"
-        picked = describe_measurement(atoms, geometry.selection)
+        picked = describe_measurement(atoms, geometry.session.picks)
         if picked:
             title += f" · {picked}"
-        if geometry.group:
-            title += f" · group {len(geometry.group)}"
-        draft = geometry.draft
+        if geometry.session.group:
+            title += f" · group {len(geometry.session.group)}"
+        draft = geometry.session.preview
         if draft is not None:
             title += f" · DRAFT {draft.action}"
             new = len(draft.result.new_bonds)
             if new:
                 title += f" · {new} NEW BOND{'S' if new != 1 else ''}"
             title += " · +/- nudge, w write, esc discard"
-        change = geometry.layer_change
+        change = geometry.session.qm_change
         if change is not None:
             title += (f" · QM {len(change[0])} → {len(change[1])} · "
                       "w writes · esc drops")

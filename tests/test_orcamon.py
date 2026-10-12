@@ -3408,8 +3408,8 @@ def test_the_tui_selects_atoms_by_number():
             await pilot.press("enter")
             await pilot.pause(0.2)
             check("s and the numbers pick the three atoms and the title measures them",
-                  geometry.selection == (1, 0, 2) and "angle 1-0-2: 104.5°" in title(),
-                  f"{geometry.selection} {title()!r}")
+                  geometry.session.picks == (1, 0, 2) and "angle 1-0-2: 104.5°" in title(),
+                  f"{geometry.session.picks} {title()!r}")
 
             chart = app.query_one("#chart")
             chart.focus()
@@ -3417,8 +3417,8 @@ def test_the_tui_selects_atoms_by_number():
             await pilot.pause(0.2)
             check("scrubbing the chart keeps the selection and measures it there",
                   "cycle 1" in title() and "angle 1-0-2: 104.5°" in title()
-                  and geometry.selection == (1, 0, 2),
-                  f"{geometry.selection} {title()!r}")
+                  and geometry.session.picks == (1, 0, 2),
+                  f"{geometry.session.picks} {title()!r}")
 
             geometry.focus()
             await pilot.press("s")
@@ -3428,8 +3428,8 @@ def test_the_tui_selects_atoms_by_number():
             await pilot.press("enter")
             await pilot.pause(0.2)
             check("an atom number the geometry does not have is refused, changing nothing",
-                  geometry.selection == (1, 0, 2),
-                  f"{geometry.selection} {title()!r}")
+                  geometry.session.picks == (1, 0, 2),
+                  f"{geometry.session.picks} {title()!r}")
 
             await pilot.press("s")
             for _ in range(5):
@@ -3437,8 +3437,8 @@ def test_the_tui_selects_atoms_by_number():
             await pilot.press("enter")
             await pilot.pause(0.2)
             check("an empty entry clears the selection and the title",
-                  geometry.selection == () and "angle" not in title(),
-                  f"{geometry.selection} {title()!r}")
+                  geometry.session.picks == () and "angle" not in title(),
+                  f"{geometry.session.picks} {title()!r}")
 
             await pilot.press("s")
             await pilot.press(*"0 1")
@@ -3456,8 +3456,8 @@ def test_the_tui_selects_atoms_by_number():
             await pilot.press("down")
             await pilot.pause(0.4)
             check("moving to another job clears the selection",
-                  app.selected_label == "water2" and geometry.selection == (),
-                  f"{app.selected_label} {geometry.selection}")
+                  app.selected_label == "water2" and geometry.session.picks == (),
+                  f"{app.selected_label} {geometry.session.picks}")
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
@@ -4703,7 +4703,7 @@ def test_the_pane_draws_an_input_qm_region():
             while pane.session.job is not job and _time.monotonic() < deadline:
                 await pilot.pause(0.05)
             check("the input's QMAtoms are what the pane draws",
-                  pane._layer_qm(job) == {0, 1, 2}, f"{pane._layer_qm(job)}")
+                  pane.session.qm_region(job) == {0, 1, 2}, f"{pane.session.qm_region(job)}")
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
@@ -5135,7 +5135,7 @@ def test_the_keys_need_no_ctrl_or_alt():
             await pilot.press("plus")
             await pilot.pause(0.2)
             check("+ steps a live preview and leaves the zoom alone (D2)",
-                  geometry.draft is not None
+                  geometry.session.preview is not None
                   and "to 111.0° (was 104.5°)" in title()
                   and abs(geometry.zoom - zoom_before) < 1e-9,
                   f"{title()!r} {geometry.zoom} {zoom_before}")
@@ -5155,8 +5155,8 @@ def test_the_keys_need_no_ctrl_or_alt():
             await pilot.press("plus")
             await pilot.pause(0.2)
             check("with picks but no live preview, + and - zoom the camera (D1)",
-                  geometry.draft is None and abs(geometry.zoom - 1.2) < 1e-9,
-                  f"{geometry.draft} {geometry.zoom}")
+                  geometry.session.preview is None and abs(geometry.zoom - 1.2) < 1e-9,
+                  f"{geometry.session.preview} {geometry.zoom}")
 
             table = app.query_one("#job_table")
             table.focus()
@@ -6342,13 +6342,13 @@ def test_the_tui_previews_an_edit():
             await pilot.press(*"110")
             await pilot.press("enter")
             await pilot.pause(0.2)
-            previewed = geometry._atoms_for(geometry.session.job, geometry.session.point)
+            previewed = geometry.session.atoms_for(geometry.session.job, geometry.session.point)
             check("e types a value and the pane measures and draws the preview",
-                  geometry.draft is not None
+                  geometry.session.preview is not None
                   and "DRAFT set angle 1-0-2 to 110.0° (was 104.5°)" in title()
                   and "angle 1-0-2: 110.0°" in title()
                   and round(measure(previewed, [1, 0, 2])[1], 4) == 110.0,
-                  f"{geometry.draft} {title()!r}")
+                  f"{geometry.session.preview} {title()!r}")
 
             check("the preview leaves the job's own geometry and files alone",
                   round(measure(geometry_shown(geometry.session.job, geometry.session.point)[0],
@@ -6374,18 +6374,18 @@ def test_the_tui_previews_an_edit():
             await pilot.press("escape")
             await pilot.pause(0.2)
             check("escape drops the preview and the pane measures the job again",
-                  geometry.draft is None and "DRAFT" not in title()
+                  geometry.session.preview is None and "DRAFT" not in title()
                   and "angle 1-0-2: 104.5°" in title()
                   and (doc() or {}).get("draft") is None,
-                  f"{geometry.draft} {title()!r} {doc()}")
+                  f"{geometry.session.preview} {title()!r} {doc()}")
 
             await pick("0 1 2")
             await pilot.press("e")
             await pilot.pause(0.2)
             check("a pick that is not a bond angle is refused without a prompt",
-                  geometry.draft is None and note in seen
+                  geometry.session.preview is None and note in seen
                   and not isinstance(app.screen, ValuePrompt),
-                  f"{geometry.draft} {seen!r} {app.screen!r}")
+                  f"{geometry.session.preview} {seen!r} {app.screen!r}")
 
             await pick("0 1")
             await pilot.press("e")
@@ -6393,7 +6393,7 @@ def test_the_tui_previews_an_edit():
             await pilot.pause(0.2)
             await pilot.press("plus")
             await pilot.pause(0.2)
-            previewed = geometry._atoms_for(geometry.session.job, geometry.session.point)
+            previewed = geometry.session.atoms_for(geometry.session.job, geometry.session.point)
             rounded = (previewed[1][0], round(previewed[1][1], 2),
                        round(previewed[1][2], 2), round(previewed[1][3], 2))
             check("plus on a distance previews the step and moves the far atom",
@@ -6406,20 +6406,20 @@ def test_the_tui_previews_an_edit():
             await pilot.press("left")
             await pilot.pause(0.2)
             check("scrubbing the chart drops a preview it was not made on",
-                  geometry.draft is None
+                  geometry.session.preview is None
                   and any(str(message).startswith(
                       "draft discarded: the pane no longer shows the geometry it was made on")
                       for message in seen),
-                  f"{geometry.draft} {seen!r}")
+                  f"{geometry.session.preview} {seen!r}")
 
             app.drafts_refused = lambda: mirror_refusal
             await pick("1 0 2")
             await pilot.press("e")
             await pilot.pause(0.2)
             check("a mirroring TUI refuses an edit and names the machine",
-                  geometry.draft is None and mirror_refusal in seen
+                  geometry.session.preview is None and mirror_refusal in seen
                   and not isinstance(app.screen, ValuePrompt),
-                  f"{geometry.draft} {seen!r} {app.screen!r}")
+                  f"{geometry.session.preview} {seen!r} {app.screen!r}")
             del app.drafts_refused
 
     saved = os.environ.get("XDG_STATE_HOME")
@@ -6482,10 +6482,10 @@ def test_a_typed_value_lands_on_the_geometry_shown():
             await pilot.pause(0.2)
 
             check("the typed value previews on the geometry shown at enter (D11)",
-                  geometry.draft is not None
-                  and geometry.draft.where == "cycle 1"
+                  geometry.session.preview is not None
+                  and geometry.session.preview.where == "cycle 1"
                   and "DRAFT set angle 1-0-2 to 110.0°" in geometry.border_title,
-                  f"{geometry.draft} {geometry.border_title!r}")
+                  f"{geometry.session.preview} {geometry.border_title!r}")
 
     saved = os.environ.get("XDG_STATE_HOME")
     with tempfile.TemporaryDirectory() as tmp:
@@ -6660,16 +6660,16 @@ def test_the_tui_writes_a_draft_job():
 
             check("the TUI shows the draft it wrote, with the same atoms picked",
                   await until(lambda: app.selected_label == "water_edit1"
-                              and geometry.selection == (1, 0, 2)
-                              and geometry.draft is None
+                              and geometry.session.picks == (1, 0, 2)
+                              and geometry.session.preview is None
                               and "angle 1-0-2: 110.0°" in title(), 10),
-                  f"{app.selected_label} {geometry.selection} {geometry.draft} {title()!r}")
+                  f"{app.selected_label} {geometry.session.picks} {geometry.session.preview} {title()!r}")
 
             await pilot.press("b")
             await pilot.pause(0.4)
             check("b returns to the job the draft was made from, atoms kept",
-                  app.selected_label == "water" and geometry.selection == (1, 0, 2),
-                  f"{app.selected_label} {geometry.selection} {title()!r}")
+                  app.selected_label == "water" and geometry.session.picks == (1, 0, 2),
+                  f"{app.selected_label} {geometry.session.picks} {title()!r}")
 
             check("the TUI's own draft never answers as an agent's focus",
                   (doc() or {}).get("focus") is None,
@@ -6694,8 +6694,8 @@ def test_the_tui_writes_a_draft_job():
             await pilot.pause(0.2)
             check("a draft never goes into an existing directory, and the preview stays",
                   any("exists: a draft never goes into an existing directory" in str(message)
-                      for message in seen) and geometry.draft is not None,
-                  f"{seen!r} {geometry.draft!r}")
+                      for message in seen) and geometry.session.preview is not None,
+                  f"{seen!r} {geometry.session.preview!r}")
 
             await pilot.press("w")
             await pilot.pause(0.2)
@@ -6769,9 +6769,9 @@ def test_w_asks_for_the_keywords():
                   and getattr(field, "value", None) == "! B97-3c Opt Freq PAL4"
                   and not isinstance(app.screen, ValuePrompt)
                   and not (root / "water_edit1").exists()
-                  and geometry.draft is not None,
+                  and geometry.session.preview is not None,
                   f"{prompt!r} {getattr(field, 'value', None)!r} {app.screen!r} "
-                  f"{(root / 'water_edit1').exists()} {geometry.draft}")
+                  f"{(root / 'water_edit1').exists()} {geometry.session.preview}")
 
             await pilot.press("w")
             await pilot.pause(0.2)
@@ -7581,11 +7581,11 @@ def test_the_tui_takes_the_agents_focus():
             check("focus shows the job, its atoms and its mode, and the title measures them",
                   code == 0 and await until(
                       lambda: app.selected_label == "modes_all"
-                      and geometry.selection == (1, 0, 2)
+                      and geometry.session.picks == (1, 0, 2)
                       and geometry.mode_index == 5
                       and "mode 5 50.0 cm-1 (real 1/5)" in title()
                       and "angle 1-0-2: 104.5°" in title(), 3),
-                  f"{code} {app.selected_label} {geometry.selection} "
+                  f"{code} {app.selected_label} {geometry.session.picks} "
                   f"{geometry.mode_index} {title()!r} {out!r} {err!r}")
 
             focus = (steer.read_json(steer.view_path()) or {}).get("focus")
@@ -7606,9 +7606,9 @@ def test_the_tui_takes_the_agents_focus():
             await pilot.press("b")
             await pilot.pause(0.4)
             check("b returns to the job, atoms and mode the agent interrupted",
-                  app.selected_label == "modes_all" and geometry.selection == (1, 0, 2)
+                  app.selected_label == "modes_all" and geometry.session.picks == (1, 0, 2)
                   and geometry.mode_index == 5,
-                  f"{app.selected_label} {geometry.selection} {geometry.mode_index} "
+                  f"{app.selected_label} {geometry.session.picks} {geometry.mode_index} "
                   f"{title()!r}")
 
             await pilot.press("b")
@@ -7685,15 +7685,15 @@ def test_b_does_not_leave_the_agents_mode_running():
                                  "--timeout", "0")
             check("focus starts the agent's mode 5 on the picked atoms",
                   code == 0 and await until(
-                      lambda: geometry.mode_index == 5 and geometry.selection == (1, 0), 3),
-                  f"{code} {geometry.mode_index} {geometry.selection} {out!r} {err!r}")
+                      lambda: geometry.mode_index == 5 and geometry.session.picks == (1, 0), 3),
+                  f"{code} {geometry.mode_index} {geometry.session.picks} {out!r} {err!r}")
 
             await pilot.press("b")
             await pilot.pause(0.4)
             check("b stops the agent's mode: no mode, no selection, no cm-1 in the title",
-                  geometry.mode_index is None and geometry.selection == ()
+                  geometry.mode_index is None and geometry.session.picks == ()
                   and "cm-1" not in title(),
-                  f"{geometry.mode_index} {geometry.selection} {title()!r}")
+                  f"{geometry.mode_index} {geometry.session.picks} {title()!r}")
 
             geometry.focus()
             await pilot.press("i")
@@ -7753,7 +7753,7 @@ def test_the_tui_picks_atoms_by_click():
                 await pilot.pause(0.05)
             title = lambda: geometry.border_title
             width, height = geometry.content_size.width, geometry.content_size.height
-            atoms = geometry._atoms_for(geometry.session.job, geometry.session.point)
+            atoms = geometry.session.atoms_for(geometry.session.job, geometry.session.point)
             frame = geometry._pick_frame(width, height)
             positions = screen_positions(atoms, geometry.view(), frame)
 
@@ -7769,24 +7769,24 @@ def test_the_tui_picks_atoms_by_click():
 
             await click(cell(2))
             check("a click on an atom picks it",
-                  geometry.selection == (2,),
-                  f"{geometry.selection} {cell(2)} {width}x{height}")
+                  geometry.session.picks == (2,),
+                  f"{geometry.session.picks} {cell(2)} {width}x{height}")
 
             await click(cell(2))
             check("a second click on the same atom drops it",
-                  geometry.selection == (), f"{geometry.selection}")
+                  geometry.session.picks == (), f"{geometry.session.picks}")
 
             await click(cell(0))
             await click(cell(1))
             check("clicking a second atom adds it, and the title measures the pair",
-                  geometry.selection == (0, 1) and "distance 0-1: 0.960 Å" in title(),
-                  f"{geometry.selection} {title()!r}")
+                  geometry.session.picks == (0, 1) and "distance 0-1: 0.960 Å" in title(),
+                  f"{geometry.session.picks} {title()!r}")
 
             empty = pick_atom(atoms, geometry.view(), frame, (width, height), (0, 0))
             await click((0, 0))
             check("a click on nothing leaves the selection alone",
-                  empty is None and geometry.selection == (0, 1),
-                  f"{empty} {geometry.selection}")
+                  empty is None and geometry.session.picks == (0, 1),
+                  f"{empty} {geometry.session.picks}")
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
@@ -7815,7 +7815,7 @@ def test_the_tui_grows_a_group():
                 await pilot.pause(0.05)
             title = lambda: geometry.border_title
             width, height = geometry.content_size.width, geometry.content_size.height
-            atoms = geometry._atoms_for(geometry.session.job, geometry.session.point)
+            atoms = geometry.session.atoms_for(geometry.session.job, geometry.session.point)
             frame = geometry._pick_frame(width, height)
             positions = screen_positions(atoms, geometry.view(), frame)
 
@@ -7836,81 +7836,81 @@ def test_the_tui_grows_a_group():
 
             await click(cell(2), control=True)
             check("a ctrl+click starts the group and leaves the picks alone",
-                  geometry.group == frozenset({2}) and geometry.selection == (),
-                  f"{geometry.group} {geometry.selection}")
+                  geometry.session.group == frozenset({2}) and geometry.session.picks == (),
+                  f"{geometry.session.group} {geometry.session.picks}")
 
             await press("right_square_bracket")
             check("] grows the group by one bond",
-                  geometry.group == frozenset({0, 2}), f"{geometry.group}")
+                  geometry.session.group == frozenset({0, 2}), f"{geometry.session.group}")
 
             await press("right_square_bracket")
             check("] again reaches the whole molecule and the title names the group",
-                  geometry.group == frozenset({0, 1, 2}) and "group 3" in title(),
-                  f"{geometry.group} {title()!r}")
+                  geometry.session.group == frozenset({0, 1, 2}) and "group 3" in title(),
+                  f"{geometry.session.group} {title()!r}")
 
             await press("left_square_bracket")
-            check("[ undoes the last ]", geometry.group == frozenset({0, 2}),
-                  f"{geometry.group}")
+            check("[ undoes the last ]", geometry.session.group == frozenset({0, 2}),
+                  f"{geometry.session.group}")
 
             await press("left_square_bracket")
-            check("[ undoes the first ] too", geometry.group == frozenset({2}),
-                  f"{geometry.group}")
+            check("[ undoes the first ] too", geometry.session.group == frozenset({2}),
+                  f"{geometry.session.group}")
 
             await press("left_square_bracket")
             check("with nothing to undo [ takes the outer layer off",
-                  geometry.group == frozenset(), f"{geometry.group}")
+                  geometry.session.group == frozenset(), f"{geometry.session.group}")
 
             await click(cell(1), control=True)
             check("a ctrl+click adds an atom to the group",
-                  geometry.group == frozenset({1}), f"{geometry.group}")
+                  geometry.session.group == frozenset({1}), f"{geometry.session.group}")
             await click(cell(1), control=True)
             check("a ctrl+click on an atom already in the group takes it out",
-                  geometry.group == frozenset(), f"{geometry.group}")
+                  geometry.session.group == frozenset(), f"{geometry.session.group}")
 
             await click(cell(1))
             check("a plain click still picks the atom",
-                  geometry.selection == (1,) and geometry.group == frozenset(),
-                  f"{geometry.selection} {geometry.group}")
+                  geometry.session.picks == (1,) and geometry.session.group == frozenset(),
+                  f"{geometry.session.picks} {geometry.session.group}")
 
             await press("M")
             check("M takes the group from the picks' molecule",
-                  geometry.group == frozenset({0, 1, 2}), f"{geometry.group}")
+                  geometry.session.group == frozenset({0, 1, 2}), f"{geometry.session.group}")
 
             await press("left_square_bracket")
-            check("[ undoes M", geometry.group == frozenset(), f"{geometry.group}")
+            check("[ undoes M", geometry.session.group == frozenset(), f"{geometry.session.group}")
 
             await press("M")
             check("M again rebuilds the molecule from the picks",
-                  geometry.group == frozenset({0, 1, 2}), f"{geometry.group}")
+                  geometry.session.group == frozenset({0, 1, 2}), f"{geometry.session.group}")
 
             await press("escape")
             check("escape clears the picks before the group",
-                  geometry.selection == () and geometry.group == frozenset({0, 1, 2}),
-                  f"{geometry.selection} {geometry.group}")
+                  geometry.session.picks == () and geometry.session.group == frozenset({0, 1, 2}),
+                  f"{geometry.session.picks} {geometry.session.group}")
 
             await press("escape")
             check("a second escape clears the group",
-                  geometry.group == frozenset(), f"{geometry.group}")
+                  geometry.session.group == frozenset(), f"{geometry.session.group}")
 
             await click(cell(1))
             await press("g")
             check("g moves the picks into the group and clears them",
-                  geometry.group == frozenset({1}) and geometry.selection == (),
-                  f"{geometry.group} {geometry.selection}")
+                  geometry.session.group == frozenset({1}) and geometry.session.picks == (),
+                  f"{geometry.session.group} {geometry.session.picks}")
 
             await click(cell(1))
             await press("g")
             check("g takes the picks out when they are all in the group",
-                  geometry.group == frozenset() and geometry.selection == (),
-                  f"{geometry.group} {geometry.selection}")
+                  geometry.session.group == frozenset() and geometry.session.picks == (),
+                  f"{geometry.session.group} {geometry.session.picks}")
 
             await press("right_square_bracket")
             check("] with no group and no picks changes nothing",
-                  geometry.group == frozenset(), f"{geometry.group}")
+                  geometry.session.group == frozenset(), f"{geometry.session.group}")
 
             check("the view the renderers take carries the group",
-                  geometry.view().group == geometry.group,
-                  f"{geometry.view().group} {geometry.group}")
+                  geometry.view().group == geometry.session.group,
+                  f"{geometry.view().group} {geometry.session.group}")
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
@@ -7950,7 +7950,7 @@ def test_the_tui_shares_its_group_with_an_agent():
                 await pilot.pause(0.05)
 
             width, height = geometry.content_size.width, geometry.content_size.height
-            atoms = geometry._atoms_for(geometry.session.job, geometry.session.point)
+            atoms = geometry.session.atoms_for(geometry.session.job, geometry.session.point)
             frame = geometry._pick_frame(width, height)
             positions = screen_positions(atoms, geometry.view(), frame)
 
@@ -7992,14 +7992,14 @@ def test_the_tui_shares_its_group_with_an_agent():
             await press("escape")
             code, out, err = cli("focus", "water", "--group", "0:1", "--timeout", "0")
             check("focus --group is taken and shows the group in the pane",
-                  code == 0 and await until(lambda: geometry.group == frozenset({0, 1}), 3),
-                  f"{code} {geometry.group} {out!r} {err!r}")
+                  code == 0 and await until(lambda: geometry.session.group == frozenset({0, 1}), 3),
+                  f"{code} {geometry.session.group} {out!r} {err!r}")
 
             await pilot.press("b")
             await pilot.pause(0.3)
             check("b restores the group the pane held before the focus",
-                  geometry.group == frozenset() and geometry.selection == (),
-                  f"{geometry.group} {geometry.selection} {geometry.border_title!r}")
+                  geometry.session.group == frozenset() and geometry.session.picks == (),
+                  f"{geometry.session.group} {geometry.session.picks} {geometry.border_title!r}")
 
             await click(cell(0), control=True)
             # The CLI refuses `--group 5` before it queues it, so write the
@@ -8014,8 +8014,8 @@ def test_the_tui_shares_its_group_with_an_agent():
                   await until(lambda: (doc().get("focus") or {}).get("message")
                               == "showing water; group not shown: an atom is out of range "
                                  "(the geometry has 3 atoms)", 3)
-                  and geometry.group == frozenset({0}),
-                  f"{doc().get('focus')} {geometry.group}")
+                  and geometry.session.group == frozenset({0}),
+                  f"{doc().get('focus')} {geometry.session.group}")
 
     saved = os.environ.get("XDG_STATE_HOME")
     with tempfile.TemporaryDirectory() as tmp:
@@ -8073,13 +8073,13 @@ def test_the_tui_previews_a_group_move():
             await pilot.press("2")
             await pilot.press("enter")
             await pilot.pause(0.2)
-            moved = geometry.draft.result.atoms if geometry.draft is not None else []
+            moved = geometry.session.preview.result.atoms if geometry.session.preview is not None else []
             check("t asks for a distance and previews moving the group away from the picks",
-                  geometry.draft is not None
-                  and geometry.draft.group == frozenset({2, 3, 4})
+                  geometry.session.preview is not None
+                  and geometry.session.preview.group == frozenset({2, 3, 4})
                   and abs(moved[2][1] - 6.0) < 1e-9
                   and "DRAFT move 3 atoms (2:4) +2.00 Å away from 0:1" in title(),
-                  f"{geometry.draft} {title()!r}")
+                  f"{geometry.session.preview} {title()!r}")
             check("the preview leaves the job directory alone",
                   sorted(os.listdir(root / "mv")) == ["job.inp"],
                   f"{sorted(os.listdir(root / 'mv'))}")
@@ -8096,26 +8096,26 @@ def test_the_tui_previews_a_group_move():
                   isinstance(prompt, ValuePrompt)
                   and getattr(field, "value", None) == "1.500"
                   and not isinstance(app.screen, ValuePrompt)
-                  and geometry.draft is not None,
-                  f"{prompt!r} {getattr(field, 'value', None)!r} {geometry.draft}")
+                  and geometry.session.preview is not None,
+                  f"{prompt!r} {getattr(field, 'value', None)!r} {geometry.session.preview}")
 
             await pilot.press("plus")
             await pilot.pause(0.2)
-            up = abs(geometry.draft.result.atoms[2][1] - 6.25) < 1e-9
+            up = abs(geometry.session.preview.result.atoms[2][1] - 6.25) < 1e-9
             await pilot.press("minus")
             await pilot.press("minus")
             await pilot.pause(0.2)
-            down = abs(geometry.draft.result.atoms[2][1] - 5.75) < 1e-9
+            down = abs(geometry.session.preview.result.atoms[2][1] - 5.75) < 1e-9
             check("+ and - walk the previewed move by GROUP_MOVE_STEP",
-                  up and down, f"{up} {down} {geometry.draft.result.atoms[2]}")
+                  up and down, f"{up} {down} {geometry.session.preview.result.atoms[2]}")
 
             await pilot.press("escape")
             await pilot.pause(0.2)
             check("escape drops the preview and keeps the group and the picks",
-                  geometry.draft is None
-                  and geometry.group == frozenset({2, 3, 4})
-                  and geometry.selection == (0, 1),
-                  f"{geometry.draft} {geometry.group} {geometry.selection}")
+                  geometry.session.preview is None
+                  and geometry.session.group == frozenset({2, 3, 4})
+                  and geometry.session.picks == (0, 1),
+                  f"{geometry.session.preview} {geometry.session.group} {geometry.session.picks}")
 
             await pilot.press("w")
             await pilot.pause(0.2)
@@ -8129,7 +8129,7 @@ def test_the_tui_previews_a_group_move():
             await pilot.press("t")
             await pilot.pause(0.2)
             check("t with no picks leaves no preview",
-                  geometry.draft is None, f"{geometry.draft}")
+                  geometry.session.preview is None, f"{geometry.session.preview}")
 
             geometry.set_selection((0, 1))
             await pilot.press("t")
@@ -8138,11 +8138,11 @@ def test_the_tui_previews_a_group_move():
             await pilot.press("1")
             await pilot.press("enter")
             await pilot.pause(0.2)
-            had = geometry.draft is not None
+            had = geometry.session.preview is not None
             geometry.set_group(frozenset({2, 3}))
             await pilot.pause(0.2)
             check("a new group drops the preview made for the old one",
-                  had and geometry.draft is None, f"{had} {geometry.draft}")
+                  had and geometry.session.preview is None, f"{had} {geometry.session.preview}")
 
             # D4: a step from 0.25 Å by - would land on 0 Å, which a move
             # refuses, so the step goes over zero to -0.25 and back.
@@ -8157,16 +8157,16 @@ def test_the_tui_previews_a_group_move():
             await pilot.pause(0.2)
             await pilot.press("minus")
             await pilot.pause(0.2)
-            over = (geometry.draft is not None
-                    and abs(geometry.draft.target + 0.25) < 1e-9
-                    and abs(geometry.draft.result.atoms[2][1] - 3.75) < 1e-9)
+            over = (geometry.session.preview is not None
+                    and abs(geometry.session.preview.target + 0.25) < 1e-9
+                    and abs(geometry.session.preview.result.atoms[2][1] - 3.75) < 1e-9)
             await pilot.press("plus")
             await pilot.pause(0.2)
-            back = (geometry.draft is not None
-                    and abs(geometry.draft.target - 0.25) < 1e-9
-                    and abs(geometry.draft.result.atoms[2][1] - 4.25) < 1e-9)
+            back = (geometry.session.preview is not None
+                    and abs(geometry.session.preview.target - 0.25) < 1e-9
+                    and abs(geometry.session.preview.result.atoms[2][1] - 4.25) < 1e-9)
             check("- and + step the preview over a zero move: 0.25 to -0.25 and back",
-                  over and back, f"{over} {back} {geometry.draft}")
+                  over and back, f"{over} {back} {geometry.session.preview}")
 
             # D5: writing that move draft shows it with the group that moved.
             await pilot.press("w")
@@ -8177,9 +8177,9 @@ def test_the_tui_previews_a_group_move():
             await pilot.pause(0.2)
             check("a move draft written with w is shown with the group that moved",
                   await until(lambda: app.selected_label == "mv_edit1"
-                              and geometry.group == frozenset({2, 3, 4})
-                              and geometry.draft is None, 10),
-                  f"{app.selected_label} {geometry.group} {geometry.draft} {seen!r}")
+                              and geometry.session.group == frozenset({2, 3, 4})
+                              and geometry.session.preview is None, 10),
+                  f"{app.selected_label} {geometry.session.group} {geometry.session.preview} {seen!r}")
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
@@ -8236,35 +8236,35 @@ def test_g_moves_atoms_between_the_layers():
             pane.set_group(frozenset({7, 8, 9}))
             await press("G")
             check("G puts the group into the QM region and names the change in the title",
-                  pane.layer_change == (frozenset({0, 1, 2, 3}),
+                  pane.session.qm_change == (frozenset({0, 1, 2, 3}),
                                         frozenset({0, 1, 2, 3, 7, 8, 9}))
-                  and pane._layer_qm(pane.session.job) == {0, 1, 2, 3, 7, 8, 9}
+                  and pane.session.qm_region(pane.session.job) == {0, 1, 2, 3, 7, 8, 9}
                   and "QM 4 → 7 · w writes · esc drops" in title(),
-                  f"{pane.layer_change} {pane._layer_qm(pane.session.job)} {title()!r}")
+                  f"{pane.session.qm_change} {pane.session.qm_region(pane.session.job)} {title()!r}")
 
             await press("G")
             check("G again takes the group back out and drops the pending change",
-                  pane.layer_change is None, f"{pane.layer_change} {title()!r}")
+                  pane.session.qm_change is None, f"{pane.session.qm_change} {title()!r}")
 
             pane.set_group(frozenset())
             pane.set_selection((3,))
             await press("G")
             check("G takes the picks out of the region when they are all in it",
-                  pane.layer_change == (frozenset({0, 1, 2, 3}),
+                  pane.session.qm_change == (frozenset({0, 1, 2, 3}),
                                         frozenset({0, 1, 2})),
-                  f"{pane.layer_change}")
+                  f"{pane.session.qm_change}")
 
             await press("escape")
             check("escape drops the pending change and keeps the picks",
-                  pane.layer_change is None and pane.selection == (3,),
-                  f"{pane.layer_change} {pane.selection}")
+                  pane.session.qm_change is None and pane.session.picks == (3,),
+                  f"{pane.session.qm_change} {pane.session.picks}")
 
             pane.set_selection((0, 1, 2, 3))
             await press("G")
             check("G refuses to leave the QM region empty and changes nothing",
                   "the QM region would be empty" in seen
-                  and pane.layer_change is None,
-                  f"{seen!r} {pane.layer_change}")
+                  and pane.session.qm_change is None,
+                  f"{seen!r} {pane.session.qm_change}")
 
             pane.set_selection(())
             pane.set_group(frozenset({7, 8, 9}))
@@ -8272,7 +8272,7 @@ def test_g_moves_atoms_between_the_layers():
             # SP3: with the group and the picks cleared, the picture itself
             # must show the pending layer change -- not only the title.
             width, height = pane.content_size.width, pane.content_size.height
-            atoms = pane._atoms_for(pane.session.job, pane.session.point)
+            atoms = pane.session.atoms_for(pane.session.job, pane.session.point)
             pane.set_group(frozenset())
             pane.set_selection(())
             drawn = pane.render()
@@ -8284,7 +8284,7 @@ def test_g_moves_atoms_between_the_layers():
                                              pane._bonds_for(atoms))
             check("G's pending layer change reaches the text renderer",
                   drawn == changed and drawn != unchanged,
-                  f"{drawn == changed} {drawn != unchanged} {pane.layer_change}")
+                  f"{drawn == changed} {drawn != unchanged} {pane.session.qm_change}")
             await press("w")
             await pilot.pause(0.2)
             prompt = app.screen
@@ -8305,7 +8305,7 @@ def test_g_moves_atoms_between_the_layers():
                   any("the QM boundary cuts 3 C-4 S" in message for message in seen),
                   f"{seen!r}")
             check("w clears the pending QM change",
-                  pane.layer_change is None, f"{pane.layer_change}")
+                  pane.session.qm_change is None, f"{pane.session.qm_change}")
 
             # The written draft is shown; let the focus finish before moving
             # to the water job, so its pending request cannot steal the pane.
@@ -8323,8 +8323,8 @@ def test_g_moves_atoms_between_the_layers():
             check("G on an input without a QMAtoms list refuses and changes nothing",
                   "this input has no QMAtoms list: G changes the QM region of a "
                   "multilayer job" in seen
-                  and pane.layer_change is None,
-                  f"{seen!r} {pane.layer_change}")
+                  and pane.session.qm_change is None,
+                  f"{seen!r} {pane.session.qm_change}")
 
             check("G wrote nothing into qmx",
                   sorted(os.listdir(root / "qmx")) == ["job.inp"],
@@ -8733,8 +8733,8 @@ def test_escape_backs_out_one_step():
             await pilot.press("escape")
             await pilot.pause(0.2)
             check("with no preview escape clears the picks and the title (D1)",
-                  geometry.selection == () and "angle" not in title(),
-                  f"{geometry.selection} {title()!r}")
+                  geometry.session.picks == () and "angle" not in title(),
+                  f"{geometry.session.picks} {title()!r}")
 
             await pick("1 0 2")
             await pilot.press("e")
@@ -8742,15 +8742,15 @@ def test_escape_backs_out_one_step():
             await pilot.pause(0.2)
             await pilot.press("plus")
             await pilot.pause(0.2)
-            previewed = geometry.draft is not None
+            previewed = geometry.session.preview is not None
             await pilot.press("escape")
             await pilot.pause(0.2)
-            kept = geometry.draft is None and geometry.selection == (1, 0, 2)
+            kept = geometry.session.preview is None and geometry.session.picks == (1, 0, 2)
             await pilot.press("escape")
             await pilot.pause(0.2)
             check("escape drops a live preview and keeps the picks, then clears them (D1)",
-                  previewed and kept and geometry.selection == (),
-                  f"{previewed} {kept} {geometry.selection} {title()!r}")
+                  previewed and kept and geometry.session.picks == (),
+                  f"{previewed} {kept} {geometry.session.picks} {title()!r}")
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
@@ -8798,20 +8798,20 @@ def test_escape_stops_an_animation():
             await pilot.pause(0.2)
             check("escape stops a mode animation and keeps the picks (D5)",
                   started == 0 and geometry.mode_index is None
-                  and geometry.selection == (0, 1) and "cm-1" not in title(),
-                  f"{started} {geometry.mode_index} {geometry.selection} {title()!r}")
+                  and geometry.session.picks == (0, 1) and "cm-1" not in title(),
+                  f"{started} {geometry.mode_index} {geometry.session.picks} {title()!r}")
 
             await pilot.press("o")
             await pilot.pause(0.2)
             rocking = geometry._rock_timer is not None
             await pilot.press("escape")
             await pilot.pause(0.2)
-            kept = geometry._rock_timer is None and geometry.selection == (0, 1)
+            kept = geometry._rock_timer is None and geometry.session.picks == (0, 1)
             await pilot.press("escape")
             await pilot.pause(0.2)
             check("escape stops the rocking and keeps the picks, then clears them (D5)",
-                  rocking and kept and geometry.selection == (),
-                  f"{rocking} {kept} {geometry._rock_timer} {geometry.selection}")
+                  rocking and kept and geometry.session.picks == (),
+                  f"{rocking} {kept} {geometry._rock_timer} {geometry.session.picks}")
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
@@ -8859,7 +8859,7 @@ def test_a_pixel_pane_picks_the_front_atom():
             def current():
                 pick_map = geometry._pick_map
                 return (pick_map is not None
-                        and pick_map[0] is geometry._atoms_for(geometry.session.job, geometry.session.point)
+                        and pick_map[0] is geometry.session.atoms_for(geometry.session.job, geometry.session.point)
                         and pick_map[1] == replace(geometry.view(), selected=()))
 
             deadline = _time.monotonic() + 5
@@ -8868,7 +8868,7 @@ def test_a_pixel_pane_picks_the_front_atom():
 
             cols, rows = geometry.content_size
             W, H = geometry._pick_frame(cols, rows)
-            atoms = geometry._atoms_for(geometry.session.job, geometry.session.point)
+            atoms = geometry.session.atoms_for(geometry.session.job, geometry.session.point)
             viewed = replace(geometry.view(), selected=())
             positions = screen_positions(atoms, viewed, (W, H))
             # `pilot.click` offsets are to the pane's OUTER region; adding the
@@ -8886,9 +8886,9 @@ def test_a_pixel_pane_picks_the_front_atom():
             # C sits behind O, whose ball covers C's projected centre.
             back_cell = await click(positions[1][0], positions[1][1])
             check("a click where the back atom hides picks the front atom (D5)",
-                  geometry.selection == (0,)
+                  geometry.session.picks == (0,)
                   and pick_atom(atoms, viewed, (W, H), (cols, rows), back_cell) == 1,
-                  f"{geometry.selection} {back_cell}")
+                  f"{geometry.session.picks} {back_cell}")
 
             await pilot.press("escape")
             await pilot.pause(0.25)
@@ -8898,9 +8898,9 @@ def test_a_pixel_pane_picks_the_front_atom():
             edge_x = float(positions[0][0]) - 0.8 * raster.BALL_SCALE * 1.52 * scale
             edge_cell = await click(edge_x, positions[0][1])
             check("a click on a ball's edge still picks it where pick_atom misses (D5)",
-                  geometry.selection == (0,)
+                  geometry.session.picks == (0,)
                   and pick_atom(atoms, viewed, (W, H), (cols, rows), edge_cell) is None,
-                  f"{geometry.selection} {edge_cell} {edge_x:.1f}")
+                  f"{geometry.session.picks} {edge_cell} {edge_x:.1f}")
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)

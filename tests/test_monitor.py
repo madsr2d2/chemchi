@@ -2856,6 +2856,110 @@ def test_the_edit_session_shows_a_job_and_a_point():
           not outcome.job_changed and not outcome.shown_changed, f"{outcome}")
 
 
+def test_the_edit_session_owns_the_edit_state():
+    print("\nthe EditSession owns the picks, the group, the pending QM-region "
+          "change and the preview, and drops them by its rules (#75)")
+    from orcamon.core import edit as geometry_edit
+    from orcamon.tui.editsession import EditSession, Preview
+
+    job = _session_job(cycles=2)
+    other = _session_job(stem="other")
+    early, late = job.state.points
+    base = early.atoms
+
+    picks = (3, 4)
+
+    def value_preview(target=1.2):
+        result = geometry_edit.set_value(base, picks, target)
+        return Preview(job=job, base=base, picked=picks, target=target,
+                       result=result, action=geometry_edit.set_text(picks, result),
+                       where="latest")
+
+    def move_preview(distance=1.0):
+        result = geometry_edit.move_group(base, {7, 8, 9}, {0, 1}, distance=distance)
+        return Preview(job=job, base=base, picked=picks, target=distance,
+                       result=result, where="latest", group=frozenset({7, 8, 9}),
+                       action=geometry_edit.move_text({7, 8, 9}, {0, 1}, result))
+
+    session = EditSession()
+    session.show(job, early)
+    check("a fresh session has no picks, group, pending change or preview",
+          session.picks == () and session.group == frozenset()
+          and session.qm_change is None and session.preview is None,
+          f"{session.picks} {session.group} {session.qm_change} {session.preview}")
+
+    session.set_picks(picks)
+    session.set_group(frozenset({3, 4}))
+    session.set_qm_change((frozenset({0}), frozenset({0, 1})))
+    session.set_preview(value_preview())
+    check("the picks, group, pending change and preview are public state",
+          session.picks == picks and session.group == frozenset({3, 4})
+          and session.qm_change == (frozenset({0}), frozenset({0, 1}))
+          and session.preview is not None,
+          f"{session.picks} {session.group} {session.qm_change}")
+
+    check("the drawn QM region is the pending change's `after` for the shown job",
+          session.qm_region(job) == {0, 1}, f"{session.qm_region(job)}")
+    check("and the job's own split for another job",
+          session.qm_region(other) is None, f"{session.qm_region(other)}")
+
+    session.show(other, None)
+    check("a new job clears the picks, the group and the pending change",
+          session.picks == () and session.group == frozenset()
+          and session.qm_change is None,
+          f"{session.picks} {session.group} {session.qm_change}")
+
+    session.show(job, late)
+    session.set_picks(picks)
+    session.set_group(frozenset({3, 4}))
+    session.set_qm_change((frozenset({0}), frozenset({0, 1})))
+    session.show(job, early)
+    check("another point of the same job keeps the picks, the group and the "
+          "pending change",
+          session.picks == picks and session.group == frozenset({3, 4})
+          and session.qm_change is not None,
+          f"{session.picks} {session.group} {session.qm_change}")
+
+    session.set_preview(value_preview())
+    dropped = session.drop_stale_preview(job, late)
+    check("a preview is dropped, and reported dropped, when the shown geometry "
+          "is no longer the one it was made on",
+          dropped.preview_dropped and session.preview is None, f"{dropped}")
+
+    session.set_preview(value_preview())
+    kept = session.drop_stale_preview(job, early)
+    check("a preview made on the geometry shown is kept and not reported",
+          not kept.preview_dropped and session.preview is not None, f"{kept}")
+
+    session.set_picks((0, 1))
+    check("setting other picks drops a value preview",
+          session.preview is None, f"{session.preview}")
+
+    session.set_picks(picks)
+    session.set_preview(value_preview())
+    session.set_picks(picks)
+    check("setting the same picks keeps a value preview",
+          session.preview is not None, f"{session.preview}")
+
+    session.set_preview(move_preview())
+    session.set_group(frozenset({2, 3}))
+    check("setting another group drops a group-move preview",
+          session.preview is None, f"{session.preview}")
+
+    session.set_preview(value_preview())
+    session.set_group(frozenset({2, 3}))
+    check("setting another group keeps a value preview",
+          session.preview is not None, f"{session.preview}")
+
+    preview = value_preview()
+    session.set_preview(preview)
+    check("atoms is the preview's own while it is live",
+          session.atoms is preview.result.atoms, f"{session.atoms}")
+    session.set_preview(None)
+    check("atoms is the job's own once the preview is dropped",
+          session.atoms is early.atoms, f"{session.atoms}")
+
+
 def test_a_status_reads_in_five_letters():
     print("\nthe job list's status is short enough for its column (D5)")
     from orcamon.tui import jobtree
@@ -6812,6 +6916,7 @@ TESTS = [
     "test_the_flat_list_shows_the_tail_of_a_long_label",
     "test_the_jobs_list_owns_the_list",
     "test_the_edit_session_shows_a_job_and_a_point",
+    "test_the_edit_session_owns_the_edit_state",
     "test_a_status_reads_in_five_letters",
     "test_every_marker_reaches_its_parser",
     "test_the_phase_is_read_from_the_last_banner",
