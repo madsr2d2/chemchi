@@ -237,7 +237,10 @@ Before changing anything:
   JOB`). Check with `orcamon show JOB` that the job is not running, and wait
   for their explicit yes to that list. Then change only those paths with
   `mv` or `rm`, naming each one; never a wildcard or a path you did not
-  list. When the person is unsure, offer to move rather than delete.
+  list. When the person is unsure, offer to move rather than delete. That
+  yes is for the person's own job files: a draft you have just written and not
+  run is yours and holds no result, so replacing or removing it needs no
+  confirmation.
 - `orcamon skill --check` says whether this copy of the skill matches the
   installed orcamon; if it is stale, `orcamon skill install` refreshes it.
 - Name a method in full when you report it: GFN2-xTB, not "GFN2", "XTB2"

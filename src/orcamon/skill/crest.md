@@ -19,11 +19,13 @@ prints the leading `#` comments of its `job.toml`/`job.xtb` as it does of an
 ORCA input. A finished CREST run's
 ensemble is a path like an IRC or an NEB: `energies` is one row per
 conformer with its dE from the lowest, and `geom --point N` is conformer N
-(1 is the lowest). A run found without a log carries the `no_log` flag: its
+(1 is the lowest), and `crest_best.xyz` is that conformer 1 -- so `orcamon geom
+DIR --point 1` reproduces the file rather than needing a diff. A run found
+without a log carries the `no_log` flag: its
 status comes from its process and the age of its newest program file, not
 from a termination line, so do not report a result from its files alone.
 
-A standalone xtb run is read like any other job, but orcamon no longer writes xtb jobs: an xtb optimization is a CREST `ancopt` job.
+A standalone xtb run is read like any other job, but orcamon no longer writes xtb jobs: an xtb optimization is a CREST `ancopt` job. A scan, an optimisation or a frequency job *at* the xtb level is the other case: that is an ORCA job (`! XTB`, i.e. GFN2-xTB), written by `orcamon derive`, not a CREST or standalone-xtb one.
 
 ## Runtypes
 
