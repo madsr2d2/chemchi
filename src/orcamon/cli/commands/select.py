@@ -2,6 +2,7 @@
 about this command lives here."""
 from __future__ import annotations
 
+import argparse
 import math
 import shlex
 from dataclasses import dataclass
@@ -16,12 +17,21 @@ from ._shared import (
     Address, Command, Result, UsageError, _point_doc, _requested_point, geometry_address,
     job_argument, output, read_address,
 )
-from ._shared import Step as _Step
 
 NAME = "select"
 HELP = ("a group of atoms found by walking the bonds: a molecule, one side of a bond, "
         "a ring, or everything near")
 EXAMPLE = "orcamon select opt/ts --atoms 42 --molecule"
+
+
+class _Step(argparse.Action):
+    """One selection step: record `(dest, value)` in the order the command
+    line gives it, so `select` can apply its steps in that order (D10)."""
+
+    def __call__(self, parser, namespace, values, option_string=None):
+        steps = list(getattr(namespace, "steps", None) or [])
+        steps.append((self.dest, values))
+        setattr(namespace, "steps", steps)
 
 
 def add_arguments(p) -> None:

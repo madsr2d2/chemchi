@@ -29,7 +29,7 @@ def add_arguments(p) -> None:
 
 
 def _front(text: str) -> str:
-    m = skill._FRONTMATTER_RE.match(text)
+    m = skill.FRONTMATTER_RE.match(text)
     return m.group(1) if m else ""
 
 
@@ -39,7 +39,7 @@ def _install(path: Path, force: bool, parser) -> Result:
             current = path.read_text(encoding="utf-8")
         except OSError as exc:
             return Result(code=EXIT_USAGE, error=f"cannot read {path}: {exc}")
-        if not skill._VERSION_RE.search(_front(current)):
+        if not skill.VERSION_RE.search(_front(current)):
             return Result(code=EXIT_USAGE,
                           error=f"{path} exists and was not written by orcamon skill install; "
                                 "--force to replace it")
@@ -58,7 +58,7 @@ def _check(path: Path, parser) -> Result:
                       code=EXIT_USAGE)
     except OSError as exc:
         return Result(lines=[f"cannot read {path}: {exc}"], code=EXIT_USAGE)
-    m = skill._VERSION_RE.search(_front(installed))
+    m = skill.VERSION_RE.search(_front(installed))
     if not m:
         return Result(lines=[f"{path} was not written by orcamon skill install"], code=1)
     if m.group(1) != __version__:

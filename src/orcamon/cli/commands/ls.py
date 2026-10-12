@@ -3,6 +3,7 @@ lives here: its name, help line and example, its arguments, its handler and
 its two declared facts."""
 from __future__ import annotations
 
+import re
 import time
 from pathlib import Path
 
@@ -11,13 +12,18 @@ from ...core.report import JobReport, build_report
 from ...core.status import Status
 from ...core.units import format_age
 from ..constants import EXIT_JOB_BAD, EXIT_OK, EXIT_USAGE
-from ._shared import (
-    BAD, Command, Result, UsageError, _load_ref, _probe, _progress, parse_duration, read_common,
-)
+from ._shared import BAD, Command, Result, UsageError, _load_ref, _probe, _progress, read_common
 
 NAME = "ls"
 HELP = "list every job under the root with its status and flags"
 EXAMPLE = "orcamon ls --attention"
+
+
+def _parse_duration(text: str) -> float:
+    m = re.fullmatch(r"\s*(\d+(?:\.\d+)?)\s*([smhd]?)\s*", text)
+    if not m:
+        raise UsageError(f"bad duration {text!r}: use a number with s, m, h or d (e.g. 30m)")
+    return float(m.group(1)) * {"": 1, "s": 1, "m": 60, "h": 3600, "d": 86400}[m.group(2)]
 
 
 def add_arguments(p) -> None:
@@ -100,7 +106,7 @@ def handler(args) -> Result:
     age, label, and its attention flags after a `!`."""
     opts = read_common(args)
     statuses = _status_filter(args.status)
-    since = parse_duration(args.since) if args.since else None
+    since = _parse_duration(args.since) if args.since else None
     method = args.method.casefold() if args.method else None
     attention, exclude, sort, levels = args.attention, args.exclude, args.sort, args.levels
     filtered = bool(args.status or args.attention or args.since or args.method)

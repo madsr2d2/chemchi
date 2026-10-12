@@ -12296,13 +12296,20 @@ def test_every_command_module_is_registered():
 
     registered = [cmd.name for cmd in package.COMMANDS]
     modules = {}
+    undeclared = []
     for info in pkgutil.iter_modules(package.__path__):
+        # A command module is told from a shared one by its name: a shared
+        # module's starts with an underscore, so no hand-kept list can drift.
+        if info.name.startswith("_"):
+            continue
         module = importlib.import_module(f"{package.__name__}.{info.name}")
         command = getattr(module, "COMMAND", None)
         if isinstance(command, Command):
             modules[info.name] = command.name
-    # A command module is told from the shared and transitional ones by its
-    # `COMMAND`, so no hand-kept list of module names can drift.
+        else:
+            undeclared.append(info.name)
+    check("every command module declares its command", not undeclared,
+          f"no COMMAND in {sorted(undeclared)}")
     check("every command module is in the registration list",
           set(modules.values()) <= set(registered),
           f"missing {sorted(set(modules.values()) - set(registered))}")

@@ -6,8 +6,8 @@ from ...core import geometry
 from ...core.report import describe_point
 from ..constants import EXIT_JOB_BAD, EXIT_OK, EXIT_USAGE, POINT_HELP
 from ._shared import (
-    BAD, Command, Result, _load, _point_doc, _side_point, geometry_address, output, read_address,
-    read_common,
+    Address, BAD, Command, Result, UsageError, _load, _point_doc, _requested_point,
+    geometry_address, output, read_address, read_common,
 )
 
 NAME = "compare"
@@ -20,6 +20,16 @@ _A_HELP = {"cycle": "optimization cycle of A",
 _B_HELP = {"cycle": "optimization cycle of B",
            "step": "scan step of B (its last cycle unless --b-cycle)",
            "point": f"a path point of B: {POINT_HELP}"}
+
+
+def _side_point(job, side: str, where: Address):
+    """One side of `compare`: the geometry its `--SIDE-cycle/-step/-point`
+    names, or the latest printed; the whole system on a partial multilayer job
+    (the same choice `geom` makes)."""
+    try:
+        return _requested_point(job, where)
+    except UsageError as exc:
+        raise UsageError(f"{side}: {exc}") from None
 
 
 def add_arguments(p) -> None:
