@@ -26,6 +26,15 @@ JOB_FILE_SUFFIXES = {".xtb": "xtb", ".crest": "crest", ".toml": "crest"}
 # for `derive` (D10), and so what `check` must find before the run.
 CONSTRAINT_FLAGS = {"xtb": ("--input", "-I"), "crest": ("-cinp", "--cinp")}
 
+# An earlier CREST run's state: a restart file, an MD restart file (any name
+# ending `.mdrestart`), the metadynamics and per-level directories, and a
+# leftover ensemble. `check` warns about these because a new run may resume
+# from or be confused by them; orcamon removes nothing. A file the job file
+# itself names as its input is the job's input, not leftover state.
+CREST_RESTART_FILES = ("crest.restart",)
+CREST_ENSEMBLE_FILES = ("crest_conformers.xyz", "crest_rotamers.xyz", "crest_ensemble.xyz")
+CREST_RUN_STATE_CODE = "crest_run_state"
+
 # A job file is one command line; anything larger is not one, and is not read
 # at all. The same bound log probing uses.
 JOB_FILE_PROBE_BYTES = 64 * 1024
@@ -89,6 +98,60 @@ def xtb_ranges(atoms) -> str:
     return ",".join(parts)
 
 
+def previous_run_state(job) -> Finding | None:
+    """An earlier CREST run's state left in the job's directory, as one
+    warning naming what was found, or None when there is none.
+
+    The state is a restart file, an MD restart file (any name ending
+    `.mdrestart`), the metadynamics (`METADYN*`) and per-level
+    (`calculation.level.*`) directories, and a leftover ensemble
+    (`crest_conformers.xyz`, `crest_rotamers.xyz`, `crest_ensemble.xyz`). A
+    file the job file itself names as its input is the job's input, not
+    leftover state, and is not reported. It is advisory: `check` names them
+    and removes nothing."""
+    directory = job.state.path
+    inputs = _job_inputs(job)
+    found = [name for name in CREST_RESTART_FILES
+             if (directory / name).exists() and name not in inputs]
+    found += [name for name in CREST_ENSEMBLE_FILES
+              if (directory / name).is_file() and name not in inputs]
+    for path in sorted(directory.iterdir()):
+        name = path.name
+        if name in inputs:
+            continue
+        if path.is_dir() and (name.startswith("METADYN")
+                              or name.startswith("calculation.level.")):
+            found.append(name)
+        elif path.is_file() and name.endswith(".mdrestart"):
+            found.append(name)
+    if not found:
+        return None
+    names = ", ".join(sorted(set(found)))
+    return Finding(
+        CREST_RUN_STATE_CODE,
+        f"an earlier run's state is here: {names}; a new run may resume from or be "
+        "confused by them, and orcamon does not remove them")
+
+
+def _job_inputs(job) -> set[str]:
+    """The files the job file itself names as its input -- its structure and
+    any ensemble it reads -- by the name they have on disk."""
+    path = job_file(job.state.path, job.state.stem, job.state.program)
+    names: set[str] = set()
+    if path.suffix == ".toml":
+        doc = cresttoml.read(path)
+        if doc is not None:
+            for key in ("input", "input_ensemble", "ensemble_input"):
+                value = doc.get(key)
+                if isinstance(value, str):
+                    names.add(Path(value).name)
+    else:
+        tokens = read_job_file(path, job.state.program)
+        if tokens and len(tokens) > 1 and not tokens[1].startswith("-"):
+            names.add(Path(tokens[1]).name)
+    return names
+
+
 def check_command_job(job) -> InputCheck:
     """What in an xtb or CREST job file would fail or mislead before the
     program runs (D1).
@@ -103,7 +166,17 @@ def check_command_job(job) -> InputCheck:
     -- and an existing output is what a re-run would keep. The messages and
     the electron arithmetic are `inputcheck`'s, so `check` reads both job
     kinds the same way. A CREST job that is its own TOML input file is read
-    by `cresttoml.check_crest_job` (D6, D12)."""
+    by `cresttoml.check_crest_job` (D6, D12). A CREST job also warns about an
+    earlier run's state in its directory (`previous_run_state`)."""
+    result = _check_job_file(job)
+    if job.state.program == "crest":
+        state = previous_run_state(job)
+        if state is not None:
+            result.warnings.append(state)
+    return result
+
+
+def _check_job_file(job) -> InputCheck:
     if job.state.program == "crest" \
             and job_file(job.state.path, job.state.stem, job.state.program).suffix == ".toml":
         return cresttoml.check_crest_job(job)
