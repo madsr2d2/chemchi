@@ -55,6 +55,11 @@ def available_text(state) -> str:
     return text
 
 
+def no_such_mode_message(state, index: int) -> str:
+    """The refusal for a mode number the job does not have."""
+    return f"no mode {index} in this job; {available_text(state)}"
+
+
 def target_indices(n_atoms: int, n_mode_atoms: int, qm_atom_indices) -> list | None:
     """Which displayed atom each mode row belongs to, or None."""
     if n_mode_atoms == n_atoms:
@@ -138,8 +143,7 @@ def resolve_mode(job, index: int, atoms=None):
     state = job.state
     mode = find_mode(state, index)
     if mode is None:
-        return ModeRefusal("no-such-mode",
-                           f"no mode {index} in this job; {available_text(state)}")
+        return ModeRefusal("no-such-mode", no_such_mode_message(state, index))
     if atoms is None:
         point = whole_system_point(job)
         candidates = [point.atoms] if point is not None else []

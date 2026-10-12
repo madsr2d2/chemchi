@@ -1039,7 +1039,7 @@ class RotatableGeometryImage(Widget):
         self.mode_label = ""
         self._mode_s = 0.0
 
-    def _resolved_mode(self, atoms: list, job: Job):
+    def _resolved_mode(self, atoms: list, job: Job, index: int):
         """The resolver's answer for the mode animating now on the geometry
         shown: the atoms it is drawn on, with the mode and the QM indices to
         draw it with, or a `ModeRefusal`.
@@ -1052,10 +1052,10 @@ class RotatableGeometryImage(Widget):
         `id` cannot pass for the geometry the answer was made for."""
         cached = self._mode_resolved
         if (cached is not None and cached[0] is job
-                and cached[1] == self.mode_index and cached[2] is atoms):
+                and cached[1] == index and cached[2] is atoms):
             return cached[3]
-        answer = vibrations.resolve_mode(job, self.mode_index, atoms)
-        self._mode_resolved = (job, self.mode_index, atoms, answer)
+        answer = vibrations.resolve_mode(job, index, atoms)
+        self._mode_resolved = (job, index, atoms, answer)
         return answer
 
     def _apply_mode(self, atoms: list, job: Job | None) -> list:
@@ -1066,9 +1066,12 @@ class RotatableGeometryImage(Widget):
         A mode drawn on another structure replaces `atoms` whole; the
         renderer keeps `job.state.qm_atom_indices` for the host/guest split,
         which is the same global index set on either structure."""
-        if self.mode_index is None or job is None:
+        # Read once: the worker threads that draw the pixel panes run beside
+        # the keys that change the mode, and the answer is cached under it.
+        index = self.mode_index
+        if index is None or job is None:
             return atoms
-        resolution = self._resolved_mode(atoms, job)
+        resolution = self._resolved_mode(atoms, job, index)
         if isinstance(resolution, vibrations.ModeRefusal):
             return atoms
         offs = vibrations.offsets(resolution.atoms, resolution.qm_atom_indices, resolution.mode)
