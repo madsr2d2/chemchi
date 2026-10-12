@@ -2,7 +2,7 @@
 Everything about this command lives here."""
 from __future__ import annotations
 
-from ._shared import Command, Result, UsageError, _find_point, _job_exit, job_argument, output
+from ._shared import Command, Result, UsageError, _job_exit, job_argument, output
 
 NAME = "freqs"
 HELP = "imaginary and lowest real vibrational frequencies, or the atoms one mode moves"
@@ -29,24 +29,17 @@ def handler(args, job) -> Result:
 
         if freqs is None:
             raise UsageError("this job has no frequency block (no Freq or NumFreq step)")
-        mode = vibrations.find_mode(job.state, mode_index)
-        if mode is None:
-            raise UsageError(f"no mode {mode_index} in this job; {vibrations.available_text(job.state)}")
+        # The same geometry choice as `snapshot --mode` and `displace --mode`,
+        # from the one resolver (D1): the structure that holds the mode -- the
+        # whole system for a multilayer job whose log printed only its QM
+        # block -- or a refusal, rather than atoms ranked against the wrong
+        # structure. A refusal is the usage error with its own wording.
+        resolution = vibrations.resolve_mode(job, mode_index)
+        if isinstance(resolution, vibrations.ModeRefusal):
+            raise UsageError(resolution.message)
+        mode = resolution.mode
         top = 8 if top_asked is None else top_asked
-        # The same geometry choice as `snapshot --mode`: the pane's structure
-        # may not be the Hessian's (a multilayer `.out` prints only its QM
-        # block), so the mode is described on the one that holds it, or
-        # refused rather than ranked against the wrong atoms.
-        point, _asked = _find_point(job.state, None, None)
-        if point is None and job.file_geometry is not None:
-            point = job.file_geometry
-        candidates = ([point.atoms] if point is not None else []) + vibrations.alternate_geometries(job)
-        chosen = vibrations.mode_geometry(candidates, job.state.qm_atom_indices, mode)
-        if chosen is None:
-            raise UsageError(f"no geometry in this job holds mode {mode_index} "
-                             f"({len(mode.vector) // 3} atoms)")
-        atoms, qm_atom_indices = chosen
-        rows = vibrations.participation(atoms, qm_atom_indices, mode, top)
+        rows = vibrations.participation(resolution.atoms, resolution.qm_atom_indices, mode, top)
         if rows is None:
             raise UsageError(f"no geometry in this job holds mode {mode_index} "
                              f"({len(mode.vector) // 3} atoms)")
@@ -56,7 +49,7 @@ def handler(args, job) -> Result:
                       for atom, element, relative in rows],
         }}
         lines = [f"mode {mode.index}  {mode.cm1:.2f} cm-1 "
-                 f"({'imaginary' if mode.cm1 < 0 else 'real'}), drawn on {len(atoms)} atoms",
+                 f"({'imaginary' if mode.cm1 < 0 else 'real'}), drawn on {len(resolution.atoms)} atoms",
                  f"{'atom':>6}  {'el':<2}  {'relative':>8}"]
         lines += [f"{atom:>6}  {element:<2}  {relative:>8.2f}"
                   for atom, element, relative in rows]

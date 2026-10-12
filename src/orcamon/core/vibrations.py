@@ -18,6 +18,7 @@ that fits none of them is refused rather than drawn against the wrong atoms.
 from __future__ import annotations
 
 import math
+from dataclasses import dataclass
 
 from .geometry import ATOMIC_MASSES, read_xyz
 
@@ -91,6 +92,67 @@ def mode_geometry(candidates: list, qm_atom_indices, mode) -> tuple | None:
         if atoms and target_indices(len(atoms), n_mode_atoms, qm_atom_indices) is not None:
             return list(atoms), qm_atom_indices
     return None
+
+
+def whole_system_point(job):
+    """The whole-system geometry of `job`: the latest point the log printed,
+    or the file the input names when the log printed only a subsystem
+    (`geometry_is_partial`) or nothing at all. None when there is neither."""
+    fallback = job.file_geometry
+    if fallback is not None and job.geometry_is_partial():
+        return fallback
+    for point in reversed(job.state.points):
+        if point.atoms:
+            return point
+    return fallback
+
+
+@dataclass(frozen=True)
+class ModeOnGeometry:
+    """Mode `mode`, the atoms it is drawn on, and the QM atom indices that map
+    its rows onto them -- what `resolve_mode` returns when a structure holds
+    it."""
+    mode: object
+    atoms: list
+    qm_atom_indices: object
+
+
+@dataclass(frozen=True)
+class ModeRefusal:
+    """Why `resolve_mode` cannot draw the mode: `kind` is `"no-such-mode"` or
+    `"no-geometry"`, and `message` is the wording every caller prints."""
+    kind: str
+    message: str
+
+
+def resolve_mode(job, index: int, atoms=None):
+    """The geometry ORCA's mode `index` is drawn on, or why it is not.
+
+    The structure the caller has in hand (`atoms` -- the pane's, the point's,
+    or nothing, meaning `whole_system_point(job)`) is tried first, then the
+    job's alternate structures. A structure that holds the mode comes back as
+    a `ModeOnGeometry` carrying the mode, the atoms and the QM indices to draw
+    it with; a number the job does not have, or one no structure holds, comes
+    back as a `ModeRefusal` -- a value, never raised, so the CLI can make it a
+    usage error and the TUI a quiet unchanged draw."""
+    state = job.state
+    mode = find_mode(state, index)
+    if mode is None:
+        return ModeRefusal("no-such-mode",
+                           f"no mode {index} in this job; {available_text(state)}")
+    if atoms is None:
+        point = whole_system_point(job)
+        candidates = [point.atoms] if point is not None else []
+    else:
+        candidates = [atoms]
+    chosen = mode_geometry(candidates + alternate_geometries(job),
+                           state.qm_atom_indices, mode)
+    if chosen is None:
+        return ModeRefusal("no-geometry",
+                           f"no geometry in this job holds mode {index} "
+                           f"({len(mode.vector) // 3} atoms)")
+    drawn, qm_atom_indices = chosen
+    return ModeOnGeometry(mode=mode, atoms=drawn, qm_atom_indices=qm_atom_indices)
 
 
 def _mode_rows(n_atoms: int, qm_atom_indices, mode) -> tuple | None:
