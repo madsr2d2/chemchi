@@ -61,8 +61,8 @@ or dihedral (4, degrees, IUPAC sign) between atoms by ORCA's 0-based numbers
 — the ones the TUI labels — on the latest geometry or on the one `--cycle`,
 `--step` or `--point` names. Use it rather than computing from `orcamon geom`
 output yourself. Measure several at once with `--group 0,1 --group 1,0,2`
-rather than one call per pair: one line each, and a JSON `measurements`
-list.
+(`--atoms` is the same flag under the name `geom` and `select` use) rather
+than one call per pair: one line each, and a JSON `measurements` list.
 
 `orcamon compare A B` gives the RMSD between two geometries (Å, no alignment),
 the largest per-atom displacement and the atoms that moved most (`--top K`,

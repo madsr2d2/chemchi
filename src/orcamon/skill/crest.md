@@ -14,7 +14,9 @@
 orcamon writes a CREST job as CREST's own input file: `DIR/job.toml`, with the structure in `DIR/job.xyz` and, with `--hold`, `DIR/job.xcontrol`. CREST computes energies with its built-in GFN methods, so no xtb program is involved, or with ORCA for a level that calls it (see An ORCA level). The TOML file is the job: `orcamon run` starts `crest job.toml`, and CREST copies the whole file into its log, so the log alone says what ran.
 
 An xtb or CREST run beside the ORCA jobs is a job too, found and listed the
-same way; `show` says which program wrote the log. A finished CREST run's
+same way; `show` says which program wrote the log, and `orcamon notes DIR`
+prints the leading `#` comments of its `job.toml`/`job.xtb` as it does of an
+ORCA input. A finished CREST run's
 ensemble is a path like an IRC or an NEB: `energies` is one row per
 conformer with its dE from the lowest, and `geom --point N` is conformer N
 (1 is the lowest). A run found without a log carries the `no_log` flag: its

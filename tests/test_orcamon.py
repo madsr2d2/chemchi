@@ -1893,8 +1893,20 @@ def test_measure_names_the_geometry_it_measured():
               and "atoms" not in doc,
               f"{code} {doc} {err}")
 
+        code, out, err = _orcamon([*argv, "measure", "water", "--atoms", "0,1",
+                                   "--atoms", "1 0 2"])
+        check("--atoms is --group under another name, comma- or space-separated",
+              code == 0 and out == (
+                  "distance 0-1: 0.960 Å (O-H) · water · cycle 2\n"
+                  "angle 1-0-2: 104.5° (H-O-H) · water · cycle 2\n"),
+              f"{code} {(out + err)!r}")
+
         code, out, err = _orcamon([*argv, "measure", "water", "0", "1", "--group", "1,0,2"])
         check("atoms as arguments and --group together are refused",
+              code == 2 and "not both" in err, err)
+
+        code, out, err = _orcamon([*argv, "measure", "water", "0", "1", "--atoms", "1,0,2"])
+        check("atoms as arguments and --atoms together are refused too",
               code == 2 and "not both" in err, err)
 
         code, out, err = _orcamon([*argv, "measure", "water", "--group", "0,1,2,3,4"])
@@ -2410,6 +2422,28 @@ def test_notes_prints_the_leading_comments():
         check("an input with no leading comments says so",
               code == 0 and out == "job.inp: no leading notes\n",
               f"{code} {out!r} {err}")
+        (base / "cj").mkdir()
+        (base / "cj" / "job.toml").write_text(
+            '# orcamon crest job: src · conformer 1\ninput = "job.xyz"\n'
+            'runtype = "imtd-gc"\n')
+        (base / "cj" / "job.xyz").write_text("2\n\nO 0 0 0\nH 0.96 0 0\n")
+        (base / "xj").mkdir()
+        (base / "xj" / "job.xtb").write_text("# a cheap pre-optimisation\nxtb job.xyz --opt\n")
+        (base / "xj" / "job.xyz").write_text("2\n\nO 0 0 0\nH 0.96 0 0\n")
+        code, out, err = _orcamon([*argv, "notes", "cj"])
+        check("a CREST job.toml's leading comments come back too",
+              code == 0 and out == "orcamon crest job: src · conformer 1\n",
+              f"{code} {out!r} {err}")
+        code, doc, err = _json([*argv, "notes", "cj"])
+        check("and the JSON names job.toml",
+              doc is not None and doc["input"] == "job.toml"
+              and doc["notes"] == "orcamon crest job: src · conformer 1",
+              f"{doc} {err}")
+        code, out, err = _orcamon([*argv, "notes", "xj"])
+        check("an xtb job's leading comments come back too",
+              code == 0 and out == "a cheap pre-optimisation\n",
+              f"{code} {out!r} {err}")
+
         code, out, err = _orcamon([*argv, "notes", "noinp"])
         check("a job with no readable input is refused with exit 2",
               code == 2 and "no readable input" in err,
