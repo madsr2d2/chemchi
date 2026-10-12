@@ -1,0 +1,11 @@
+{
+  "skills": ["orcamon"],
+  "query": "Seed a cheap xtb scan from the lowest conformer of that CREST search.",
+  "setup": "a root with a finished CREST search whose lowest conformer is the geometry wanted, and an ORCA scan of the same system at the level the person uses",
+  "files": [],
+  "expected_behavior": [
+    "Derives from the CREST job itself rather than building a throwaway ORCA job to seed from",
+    "Runs orcamon derive on the CREST job with --keywords for the ! line, and --like an ORCA job of the same system for its blocks",
+    "Reports derive's check findings and does not start the scan unless asked"
+  ]
+}

@@ -9683,6 +9683,54 @@ def test_derive_writes_a_scan():
               f"{code} {(out + err)!r}")
 
 
+def test_derive_takes_a_crest_source():
+    print("\nderive from a CREST job: its geometry and charge, the ! line from --keywords")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        _water_job(root)
+        argv = ["--root", str(root), "--liveness", "mtime", "--no-cache"]
+        (root / "in.xyz").write_text("3\n\nO 0.0 0.0 0.0\nH 0.96 0.0 0.0\nH -0.24 0.93 0.0\n")
+        _orcamon([*argv, "new", str(root / "in.xyz"), "--charge", "0", "--mult", "1",
+                  "--draft", str(root / "src"), "--no-focus"])
+        _orcamon([*argv, "derive", "src", "--crest", "ancopt", "--method", "gfnff",
+                  "--threads", "1", "--draft", str(root / "cj"), "--no-focus"])
+
+        code, out, err = _orcamon([
+            *argv, "derive", "cj", "--keywords", "! XTB Opt",
+            "--scan-distance", "0", "1", "2.0", "5", "--no-focus", "--draft", str(root / "d1")])
+        written = (root / "d1" / "job.inp").read_text()
+        check("a CREST source gives its geometry and --keywords the ! line",
+              code == 0 and written.startswith("# orcamon draft: cj")
+              and "! XTB Opt\n" in written
+              and "%geom\n  Scan\n    B 0 1 = 0.96, 2, 5\n  end\nend\n" in written
+              and "* xyzfile 0 1 job.xyz" in written,
+              f"{code} {out!r} {err!r} {written!r}")
+
+        code, out, err = _orcamon([
+            *argv, "derive", "cj", "--keywords", "! XTB Opt", "--like", "water",
+            "--no-focus", "--draft", str(root / "d2")])
+        check("--like takes an ORCA job's input with the CREST job's geometry",
+              code == 0 and "input of water, geometry of cj" in out
+              and "! XTB Opt" in (root / "d2" / "job.inp").read_text(),
+              f"{code} {out!r} {err!r}")
+
+        code, out, err = _orcamon([
+            *argv, "derive", "cj", "--no-focus", "--draft", str(root / "d3")])
+        check("without --keywords or --like a CREST source is refused, writing nothing",
+              code == 2 and "needs --keywords for the ! line" in err
+              and not (root / "d3").exists(),
+              f"{code} {out!r} {err!r}")
+
+        code, out, err = _orcamon([
+            *argv, "derive", "cj", "--keywords", "! XTB Opt", "--replace", "--yes", "--no-focus"])
+        check("--replace is refused for a source with no ORCA input",
+              code == 2 and "--replace rewrites the source's own ORCA input" in err,
+              f"{code} {out!r} {err!r}")
+
+
 def test_derive_rewrites_qm_atoms():
     print("\nderive --qm-atoms/--add-qm/--remove-qm rewrite an existing QMAtoms list")
     import tempfile
@@ -15692,6 +15740,7 @@ TESTS = [
     "test_derive_irc_refuses_without_irc_keywords_or_hessian",
     "test_derive_writes_a_single_point",
     "test_derive_writes_a_scan",
+    "test_derive_takes_a_crest_source",
     "test_derive_rewrites_qm_atoms",
     "test_derive_takes_the_input_of_a_like_job",
     "test_edit_replaces_the_seed_in_place",
