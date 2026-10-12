@@ -51,6 +51,7 @@ from ..core.report import (
 from ..core.status import QUIET_AFTER_S, TERMINAL, Status, may_still_run
 from ..core.units import EH_TO_KJ_PER_MOL
 from . import geometry_text, graphics_probe, herdr_graphics, jobtree, kitty, notify, settings
+from .editsession import EditSession
 from .jobslist import JobsList
 
 # `geometry_render` (numpy, PIL -- the `images` extra) is imported
@@ -767,8 +768,12 @@ class RotatableGeometryImage(Widget):
         # draws `after` as the QM split, escape drops it, a new job drops it,
         # and `w` writes it as a checked draft.
         self.layer_change: tuple[frozenset, frozenset] | None = None
-        self._job: Job | None = None
-        self._point = None
+        # The edit session owns what the pane shows and the edit state built
+        # on it (D7, D12). At this point it owns the shown job and path point;
+        # the picks, the group, the pending QM-region change and the preview
+        # move onto it as later tickets land. The widget asks it what to do
+        # and keeps no private copy of what it owns.
+        self.session = EditSession()
         self._request_seq = 0
         self._write_lock = threading.Lock()
         # The last pixel frame's owner map, `(atoms, view, owner)`, or None
@@ -885,7 +890,7 @@ class RotatableGeometryImage(Widget):
         """The QM region the pane draws (D6): the pending change's `after`
         while one is set for this job, else the job's own split, or None."""
         change = self.layer_change
-        if change is not None and job is self._job:
+        if change is not None and job is self.session.job:
             return set(change[1])
         return job.qm_region() if job is not None else None
 
@@ -947,11 +952,11 @@ class RotatableGeometryImage(Widget):
         Read off the atoms CURRENTLY shown -- the QM region when there is one,
         else every atom -- so `p` frames what the pane is actually drawing.
         A new job selection restarts the cycle."""
-        atoms = self._atoms_for(self._job, self._point)
-        qm = self._layer_qm(self._job)
-        if self._job is not self._axis_job:
+        atoms = self._atoms_for(self.session.job, self.session.point)
+        qm = self._layer_qm(self.session.job)
+        if self.session.job is not self._axis_job:
             self._axis_step = 0
-            self._axis_job = self._job
+            self._axis_job = self.session.job
         n = len(atoms)
         multilayer = qm is not None and 0 < len(qm) < n
         region = [(x, y, z) for i, (_el, x, y, z) in enumerate(atoms) if not multilayer or i in qm]
@@ -1007,9 +1012,9 @@ class RotatableGeometryImage(Widget):
         The whole set comes from the job's own `NORMAL MODES` block, so a job
         with no Hessian (or one whose only Hessian printed no modes) shows
         nothing and says so rather than animating something else."""
-        modes = vibrations.imaginary_modes(self._job.state) if self._job is not None else []
+        modes = vibrations.imaginary_modes(self.session.job.state) if self.session.job is not None else []
         if not modes:
-            if self._job is not None and self._job.state.frequencies is None:
+            if self.session.job is not None and self.session.job.state.frequencies is None:
                 self.notify("this job computes no frequencies (no Freq or NumFreq step)")
             else:
                 self.notify("no imaginary mode in this job")
@@ -1022,9 +1027,9 @@ class RotatableGeometryImage(Widget):
         Real modes come from the FINAL Hessian only, lowest frequency first;
         a job whose Hessian printed no displacement patterns (or printed
         them mid-optimization) has none to show and says so."""
-        modes = vibrations.real_modes(self._job.state) if self._job is not None else []
+        modes = vibrations.real_modes(self.session.job.state) if self.session.job is not None else []
         if not modes:
-            if self._job is not None and self._job.state.frequencies is None:
+            if self.session.job is not None and self.session.job.state.frequencies is None:
                 self.notify("this job computes no frequencies (no Freq or NumFreq step)")
             else:
                 self.notify("no real mode with a displacement pattern in this job")
@@ -1057,7 +1062,7 @@ class RotatableGeometryImage(Widget):
         indices = [mode.index for mode in modes]
         self.mode_index = indices[position]
         self._start_modes()
-        self._mode_alternates = vibrations.alternate_geometries(self._job)
+        self._mode_alternates = vibrations.alternate_geometries(self.session.job)
         self.mode_label = (f"mode {indices[position]} {modes[position].cm1:.1f} cm-1 "
                            f"({kind}{position + 1}/{len(indices)})")
 
@@ -1065,9 +1070,9 @@ class RotatableGeometryImage(Widget):
         """Animate the job's mode `index` (ORCA's own number), imaginary or
         real, if its frequency block holds one. False when there is no job or
         no such mode, so `orcamon focus --mode` can say which (D1)."""
-        if self._job is None:
+        if self.session.job is None:
             return False
-        state = self._job.state
+        state = self.session.job.state
         for kind, modes in (("", vibrations.imaginary_modes(state)),
                             ("real ", vibrations.real_modes(state))):
             indices = [mode.index for mode in modes]
@@ -1140,7 +1145,7 @@ class RotatableGeometryImage(Widget):
         # selection stays as it was.
         if value is None:
             return
-        n = len(self._atoms_for(self._job, self._point))
+        n = len(self._atoms_for(self.session.job, self.session.point))
         try:
             chosen = parse_atom_list(value, n)
         except ValueError as exc:
@@ -1174,7 +1179,7 @@ class RotatableGeometryImage(Widget):
 
     def _group_graph(self) -> tuple[int, list[list[int]]]:
         """The bond graph of the atoms drawn now, for the group's walks (D2)."""
-        atoms = self._atoms_for(self._job, self._point)
+        atoms = self._atoms_for(self.session.job, self.session.point)
         return len(atoms), selection.adjacency(len(atoms), self._bonds_for(atoms))
 
     def action_grow_group(self) -> None:
@@ -1234,7 +1239,7 @@ class RotatableGeometryImage(Widget):
         if reason:
             self.notify(reason, severity="error")
             return
-        job = self._job
+        job = self.session.job
         if job is None:
             return
         if job.state.program != "orca":
@@ -1251,7 +1256,7 @@ class RotatableGeometryImage(Widget):
                         "region of a multilayer job", severity="error")
             return
         before = frozenset(found)
-        shown = self._atoms_for(job, self._point)
+        shown = self._atoms_for(job, self.session.point)
         system = job.system_atoms()
         if system is not None and len(shown) < system:
             self.notify(f"the pane shows {len(shown)} of the system's {system} "
@@ -1277,12 +1282,12 @@ class RotatableGeometryImage(Widget):
             self.notify(reason, severity="error")
             return None
         selection = self.selection
-        if self._job is None or len(selection) not in (2, 3, 4):
+        if self.session.job is None or len(selection) not in (2, 3, 4):
             self.notify(
                 "pick 2, 3 or 4 atoms first (s, or click them): a distance, "
                 "an angle or a dihedral", severity="error")
             return None
-        base = geometry_shown(self._job, self._point)[0]
+        base = geometry_shown(self.session.job, self.session.point)[0]
         problem = self.app.selection_note(base, selection)
         if problem:
             self.notify(problem, severity="error")
@@ -1437,9 +1442,9 @@ class RotatableGeometryImage(Widget):
         # animation would draw over it (D9).
         self._stop_modes()
         self._mode_alternates = []
-        _, shown = geometry_shown(self._job, self._point)
+        _, shown = geometry_shown(self.session.job, self.session.point)
         self.draft = DraftEdit(
-            job=self._job, base=base, picked=tuple(selection), target=target,
+            job=self.session.job, base=base, picked=tuple(selection), target=target,
             result=result, action=geometry_edit.set_text(selection, result),
             where=describe_point(shown) or "latest")
         if result.new_bonds:
@@ -1454,7 +1459,7 @@ class RotatableGeometryImage(Widget):
 
         The result is computed from the job's own atoms every time, like
         `preview`; a refused move says why and changes nothing."""
-        base, shown = geometry_shown(self._job, self._point)
+        base, shown = geometry_shown(self.session.job, self.session.point)
         try:
             result = geometry_edit.move_group(base, self.group, set(self.selection),
                                               distance=distance)
@@ -1466,7 +1471,7 @@ class RotatableGeometryImage(Widget):
         self._stop_modes()
         self._mode_alternates = []
         self.draft = DraftEdit(
-            job=self._job, base=base, picked=tuple(self.selection), target=distance,
+            job=self.session.job, base=base, picked=tuple(self.selection), target=distance,
             result=result,
             action=geometry_edit.move_text(self.group, self.selection, result),
             where=describe_point(shown) or "latest", group=frozenset(self.group))
@@ -1523,7 +1528,7 @@ class RotatableGeometryImage(Widget):
         if draft is None and self.layer_change is None:
             self.notify("nothing to write: e, t or G makes a change first")
             return
-        job = draft.job if draft is not None else self._job
+        job = draft.job if draft is not None else self.session.job
         start = str(default_draft_dir(job.state.path, self.app.root))
         self.app.push_screen(
             ValuePrompt("write the draft as a new job in this directory "
@@ -1542,7 +1547,7 @@ class RotatableGeometryImage(Widget):
             # The change was dropped while the prompt was open: nothing to
             # write.
             return
-        job = draft.job if draft is not None else self._job
+        job = draft.job if draft is not None else self.session.job
         path = Path(value.strip()).expanduser()
         if not path.is_absolute():
             path = self.app.root / path
@@ -1583,8 +1588,8 @@ class RotatableGeometryImage(Widget):
             atoms, where = draft.result.atoms, draft.where
             picked, group = draft.picked, draft.group
         else:
-            job = self._job
-            atoms, shown = geometry_shown(self._job, self._point)
+            job = self.session.job
+            atoms, shown = geometry_shown(self.session.job, self.session.point)
             where = describe_point(shown) or "latest"
             picked, group = tuple(self.selection), self.group or None
         actions = [draft.action] if draft is not None else []
@@ -1658,7 +1663,7 @@ class RotatableGeometryImage(Widget):
         if offset is None:
             return
         width, height = self.content_size.width, self.content_size.height
-        atoms = self._atoms_for(self._job, self._point)
+        atoms = self._atoms_for(self.session.job, self.session.point)
         atom = None
         pick_map = self._pick_map
         if (pick_map is not None and self.mode_index is None
@@ -1795,8 +1800,8 @@ class KittyGeometryImage(RotatableGeometryImage):
             self._write(kitty.delete(self.IMAGE_ID))
 
     def show_job(self, job: Job | None, point=None) -> None:
-        is_new_selection = job is not self._job or point is not self._point
-        if job is not self._job:
+        shown = self.session.show(job, point)
+        if shown.job_changed:
             self._stop_modes()
             # D5: a new job starts with nothing picked; a new geometry of the
             # same job keeps the selection, re-measured on its atoms. D14:
@@ -1808,9 +1813,7 @@ class KittyGeometryImage(RotatableGeometryImage):
             self._group_undo = []
             self.layer_change = None
             self._apply_display_defaults(job)
-        self._job = job
-        self._point = point
-        if is_new_selection:
+        if shown.shown_changed:
             self._last_atoms = None
             self._input.request()
             return
@@ -1870,7 +1873,7 @@ class KittyGeometryImage(RotatableGeometryImage):
         # so reading them more than once could pair one job's atoms with
         # another job's QM indices -- or, if the selection cleared in between,
         # dereference None and kill the worker.
-        job, point = self._job, self._point
+        job, point = self.session.job, self.session.point
         atoms = self._atoms_for(job, point)
         if not atoms:
             with self._write_lock:
@@ -1940,7 +1943,7 @@ class TextGeometry(RotatableGeometryImage):
         self.refresh()
 
     def show_job(self, job: Job | None, point=None) -> None:
-        if job is not self._job:
+        if self.session.show(job, point).job_changed:
             self._hydrogens = None
             self._stop_modes()
             # D5: a new job starts with nothing picked. D14: the group goes
@@ -1952,7 +1955,6 @@ class TextGeometry(RotatableGeometryImage):
             self._group_undo = []
             self.layer_change = None
             self._apply_display_defaults(job)
-        self._job, self._point = job, point
         atoms = self._atoms_for(job, point)
         qm = job.qm_region() if job is not None else None
         if atoms is not self._atoms or qm is not self._qm:
@@ -1967,9 +1969,9 @@ class TextGeometry(RotatableGeometryImage):
         atoms = self._atoms
         if not atoms:
             return ""
-        atoms = self._apply_mode(atoms, self._job)
+        atoms = self._apply_mode(atoms, self.session.job)
         return geometry_text.render(atoms, size.width, size.height, self.view(),
-                                    self._layer_qm(self._job), self._bonds_for(atoms))
+                                    self._layer_qm(self.session.job), self._bonds_for(atoms))
 
 
 class HerdrGeometryImage(RotatableGeometryImage):
@@ -2047,8 +2049,8 @@ class HerdrGeometryImage(RotatableGeometryImage):
         # periodic refresh re-showing the SAME job -- and a `cycle` change
         # (the chart scrubbing to a different geometry) is exactly as much a
         # "new selection" as a different job, interaction-wise.
-        is_new_selection = job is not self._job or point is not self._point
-        if job is not self._job:
+        shown = self.session.show(job, point)
+        if shown.job_changed:
             self._stop_modes()
             # D5: a new job starts with nothing picked. D14: the group goes
             # with it, its undo stack too, and a pending QM-region change
@@ -2059,9 +2061,7 @@ class HerdrGeometryImage(RotatableGeometryImage):
             self._group_undo = []
             self.layer_change = None
             self._apply_display_defaults(job)
-        self._job = job
-        self._point = point
-        if is_new_selection:
+        if shown.shown_changed:
             self._last_atoms = None
             self._input.request()
             return
@@ -2103,7 +2103,7 @@ class HerdrGeometryImage(RotatableGeometryImage):
     @work(thread=True, exclusive=True)
     def _push(self, seq: int, quality: str = "full") -> None:
         # Bound once, for the reason given on KittyGeometryImage._push.
-        job, point = self._job, self._point
+        job, point = self.session.job, self.session.point
         atoms = self._atoms_for(job, point)
         if not atoms:
             with self._write_lock:
@@ -3042,7 +3042,7 @@ class MonitorApp(App):
             # so a pane that comes back still gets the return.
             return
         job = self.selected_job()
-        if job is None or geometry._job is not job:
+        if job is None or geometry.session.job is not job:
             # The scan held the job's lock, so the pane skipped the render;
             # keep `_back` and let the next press retry.
             self.notify("the job is being read; press b again")
@@ -3292,7 +3292,7 @@ class MonitorApp(App):
             doc["_back"] = (self.selected_label, geometry.selection,
                             geometry.mode_index, geometry.group)
         self._select_label(job.label)
-        if geometry._job is not job:
+        if geometry.session.job is not job:
             # The scan holds the job's lock, so the render was skipped; the
             # next check retries with the request still pending.
             return

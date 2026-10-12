@@ -567,6 +567,22 @@ def _cycle(state, n):
     state.feed_line(f"         *                GEOMETRY OPTIMIZATION CYCLE  {n:>2}            *")
 
 
+def _session_job(atoms=None, cycles=1, stem="job"):
+    """A parsed Job holding `cycles` optimizations of `atoms`, for the
+    edit-session tests: real geometry, no terminal and no disk (D15, #75)."""
+    state = JobState(path=Path("/nonexistent"), stem=stem)
+    for n in range(1, cycles + 1):
+        _cycle(state, n)
+        _feed(state, "CARTESIAN COORDINATES (ANGSTROEM)\n---------------------------------")
+        for el, x, y, z in (SELECT_ATOMS if atoms is None else atoms):
+            state.feed_line(f"  {el:<2} {x:16.9f} {y:16.9f} {z:16.9f}")
+        state.feed_line("")
+        state.feed_line(f"FINAL SINGLE POINT ENERGY     -{100 + n:.6f}")
+    job = Job(state.path, state.stem, Path("/"), label=stem)
+    job.state, job.parsed = state, True
+    return job
+
+
 class _Job:
     def __init__(self, state):
         self.state = state
@@ -2802,6 +2818,42 @@ def test_the_jobs_list_owns_the_list():
           f"{list(listing.records)} {[one.label for one in listing.jobs]}")
     check("apply_scan ignores a result for a Label not in the list",
           listing.apply_scan([("ghost", object())]) == [], "")
+
+
+def test_the_edit_session_shows_a_job_and_a_point():
+    print("\nthe EditSession owns the shown job and path point, with no terminal "
+          "(#75)")
+    from orcamon.tui.editsession import EditSession
+
+    first = _session_job(cycles=2)
+    second = _session_job(stem="other", cycles=2)
+    _, late = first.state.points
+    other_early, _ = second.state.points
+
+    session = EditSession()
+    check("a fresh session shows nothing",
+          session.job is None and session.point is None,
+          f"{session.job!r} {session.point!r}")
+
+    session.show(first, late)
+    check("show records the job and point it is given",
+          session.job is first and session.point is late,
+          f"{session.job!r} {session.point!r}")
+
+    outcome = session.show(second, None)
+    check("another job reports a change of job and of what is shown",
+          outcome.job_changed and outcome.shown_changed, f"{outcome}")
+    check("and the session now shows that job",
+          session.job is second and session.point is None, f"{session.job!r}")
+
+    outcome = session.show(second, other_early)
+    check("another point of the same job reports a change of what is shown, "
+          "not of the job",
+          not outcome.job_changed and outcome.shown_changed, f"{outcome}")
+
+    outcome = session.show(second, other_early)
+    check("the same job and point report no change",
+          not outcome.job_changed and not outcome.shown_changed, f"{outcome}")
 
 
 def test_a_status_reads_in_five_letters():
@@ -6759,6 +6811,7 @@ TESTS = [
     "test_the_job_list_ranks_substring_matches",
     "test_the_flat_list_shows_the_tail_of_a_long_label",
     "test_the_jobs_list_owns_the_list",
+    "test_the_edit_session_shows_a_job_and_a_point",
     "test_a_status_reads_in_five_letters",
     "test_every_marker_reaches_its_parser",
     "test_the_phase_is_read_from_the_last_banner",

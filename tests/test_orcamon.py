@@ -130,7 +130,7 @@ _TERMINAL_FREE_PROBE = textwrap.dedent("""
                 # first: the frames that are a module's own, the ones between
                 # being the import machinery's. It is recorded here, not where
                 # the error surfaces, so the line names the statement to edit
-                # even when a jobs-list module reaches the library through
+                # even when a probed module reaches the library through
                 # another module, and an import a module guards with
                 # `except ImportError` is named as well.
                 chain, frame = [], sys._getframe(1)
@@ -164,18 +164,26 @@ _TERMINAL_FREE_PROBE = textwrap.dedent("""
 """)
 
 
-def _terminal_free_probe():
-    """Import every jobs-list module with the TUI's dependencies made
+def _terminal_free_probe(modules):
+    """Import every module in `modules` with the TUI's dependencies made
     unimportable. Returns (exit code, output)."""
     # As in `_stdlib_probe`, the probe imports THIS checkout: without the path,
     # a worktree's probe would import whatever copy is installed.
     src = os.path.join(os.path.dirname(HERE), "src")
     path = os.pathsep.join(filter(None, [src, os.environ.get("PYTHONPATH")]))
     done = subprocess.run(
-        [sys.executable, "-c", _TERMINAL_FREE_PROBE % (_FORBIDDEN, _JOBS_LIST_MODULES)],
+        [sys.executable, "-c", _TERMINAL_FREE_PROBE % (_FORBIDDEN, modules)],
         capture_output=True, text=True, cwd=HERE, env={**os.environ, "PYTHONPATH": path},
     )
     return done.returncode, done.stdout + done.stderr
+
+
+# The edit session owns the geometry pane's edit rules and must stay free of
+# the terminal and graphics libraries too (#75), the way the jobs-list modules
+# do. A `import textual` or `import numpy` creeping into it would break that
+# silently -- import purity is invisible in every pane the session drives -- so
+# this probe pins the boundary mechanically.
+_EDIT_SESSION_MODULES = ("orcamon.tui.editsession",)
 
 
 def test_the_core_needs_only_the_standard_library():
@@ -200,10 +208,20 @@ def test_the_core_needs_only_the_standard_library():
 
 def test_the_jobs_list_modules_stay_terminal_free():
     print("\nthe jobs-list modules import without the terminal or graphics libraries")
-    code, output = _terminal_free_probe()
+    code, output = _terminal_free_probe(_JOBS_LIST_MODULES)
     lines = output.strip().splitlines()
     refused = [line for line in lines if line.startswith("IMPORT ")]
     check("every jobs-list module imports with the TUI's dependencies refused",
+          code == 0 and output.strip().endswith("OK"),
+          "; ".join(refused) or (lines[-1] if lines else ""))
+
+
+def test_the_edit_session_stays_terminal_free():
+    print("\nthe edit session imports without the terminal or graphics libraries")
+    code, output = _terminal_free_probe(_EDIT_SESSION_MODULES)
+    lines = output.strip().splitlines()
+    refused = [line for line in lines if line.startswith("IMPORT ")]
+    check("the edit session imports with the TUI's dependencies refused",
           code == 0 and output.strip().endswith("OK"),
           "; ".join(refused) or (lines[-1] if lines else ""))
 
@@ -3099,7 +3117,7 @@ def test_the_tui_runs_headless():
             mode_job = next(j for j in app.jobs if j.label == "mode_ts")
             app._select_label(mode_job.label)
             deadline = _time.monotonic() + 2
-            while geometry._job is not mode_job and _time.monotonic() < deadline:
+            while geometry.session.job is not mode_job and _time.monotonic() < deadline:
                 await pilot.pause(0.05)
             await pilot.press("i")
             await pilot.pause(0.2)
@@ -3114,7 +3132,7 @@ def test_the_tui_runs_headless():
             no_freq = next(j for j in app.jobs if j.label == "opt_maxiter")
             app._select_label(no_freq.label)
             deadline = _time.monotonic() + 2
-            while geometry._job is not no_freq and _time.monotonic() < deadline:
+            while geometry.session.job is not no_freq and _time.monotonic() < deadline:
                 await pilot.pause(0.05)
             await pilot.press("i")
             await pilot.pause(0.2)
@@ -3306,7 +3324,7 @@ def test_the_tui_cycles_real_modes():
             geometry = app.query_one("#geometry")
             deadline = _time.monotonic() + 5
             while not (app.jobs and all(j.parsed for j in app.jobs)
-                       and geometry._job is app.jobs[0]) and _time.monotonic() < deadline:
+                       and geometry.session.job is app.jobs[0]) and _time.monotonic() < deadline:
                 await pilot.pause(0.05)
             geometry.focus()
             title = lambda: geometry.border_title
@@ -3379,8 +3397,8 @@ def test_the_tui_selects_atoms_by_number():
             geometry = app.query_one("#geometry")
             deadline = _time.monotonic() + 5
             while not (app.jobs and all(j.parsed for j in app.jobs)
-                       and geometry._job is not None
-                       and geometry._job.label == "water") and _time.monotonic() < deadline:
+                       and geometry.session.job is not None
+                       and geometry.session.job.label == "water") and _time.monotonic() < deadline:
                 await pilot.pause(0.05)
             geometry.focus()
             title = lambda: geometry.border_title
@@ -4636,8 +4654,8 @@ def test_the_geometry_pane_names_its_job():
             geometry = app.query_one("#geometry")
             deadline = _time.monotonic() + 5
             while (not (app.jobs and all(j.parsed for j in app.jobs))
-                   or geometry._job is None
-                   or geometry._job.label != "water") and _time.monotonic() < deadline:
+                   or geometry.session.job is None
+                   or geometry.session.job.label != "water") and _time.monotonic() < deadline:
                 await pilot.pause(0.05)
             first = geometry.border_subtitle == "water"
             table.focus()
@@ -4682,7 +4700,7 @@ def test_the_pane_draws_an_input_qm_region():
             job = next(j for j in app.jobs if j.label == "dimer")
             app._select_label(job.label)
             deadline = _time.monotonic() + 3
-            while pane._job is not job and _time.monotonic() < deadline:
+            while pane.session.job is not job and _time.monotonic() < deadline:
                 await pilot.pause(0.05)
             check("the input's QMAtoms are what the pane draws",
                   pane._layer_qm(job) == {0, 1, 2}, f"{pane._layer_qm(job)}")
@@ -4749,7 +4767,7 @@ def test_the_geometry_title_names_the_view_only():
             geometry = app.query_one("#geometry")
             deadline = _time.monotonic() + 5
             while (not (app.jobs and all(j.parsed for j in app.jobs))
-                   or geometry._job is None) and _time.monotonic() < deadline:
+                   or geometry.session.job is None) and _time.monotonic() < deadline:
                 await pilot.pause(0.05)
             title = geometry.border_title
             inside = title[title.index("(") + 1:title.index(")")] if "(" in title else title
@@ -4793,7 +4811,7 @@ def test_each_job_opens_in_its_defaults():
             async def show(job):
                 app._select_label(job.label)
                 deadline = _time.monotonic() + 3
-                while pane._job is not job and _time.monotonic() < deadline:
+                while pane.session.job is not job and _time.monotonic() < deadline:
                     await pilot.pause(0.05)
                 await pilot.pause(0.2)
 
@@ -4921,8 +4939,8 @@ def test_question_mark_lists_every_key():
             geometry = app.query_one("#geometry")
             deadline = _time.monotonic() + 5
             while not (app.jobs and all(j.parsed for j in app.jobs)
-                       and geometry._job is not None
-                       and geometry._job.label == "water") and _time.monotonic() < deadline:
+                       and geometry.session.job is not None
+                       and geometry.session.job.label == "water") and _time.monotonic() < deadline:
                 await pilot.pause(0.05)
             groups = (
                 ("jobs", JobTree.BINDINGS),
@@ -5024,8 +5042,8 @@ def test_the_keys_fit_a_narrow_pane():
             geometry = app.query_one("#geometry")
             deadline = _time.monotonic() + 5
             while not (app.jobs and all(j.parsed for j in app.jobs)
-                       and geometry._job is not None
-                       and geometry._job.label == "water") and _time.monotonic() < deadline:
+                       and geometry.session.job is not None
+                       and geometry.session.job.label == "water") and _time.monotonic() < deadline:
                 await pilot.pause(0.05)
             await pilot.press("question_mark")
             deadline = _time.monotonic() + 2
@@ -5067,8 +5085,8 @@ def test_the_keys_need_no_ctrl_or_alt():
             geometry = app.query_one("#geometry")
             deadline = _time.monotonic() + 5
             while not (app.jobs and all(j.parsed for j in app.jobs)
-                       and geometry._job is not None
-                       and geometry._job.label == "water") and _time.monotonic() < deadline:
+                       and geometry.session.job is not None
+                       and geometry.session.job.label == "water") and _time.monotonic() < deadline:
                 await pilot.pause(0.05)
             title = lambda: geometry.border_title
 
@@ -6298,8 +6316,8 @@ def test_the_tui_previews_an_edit():
             geometry = app.query_one("#geometry")
             deadline = _time.monotonic() + 5
             while not (app.jobs and all(j.parsed for j in app.jobs)
-                       and geometry._job is not None
-                       and geometry._job.label == "water") and _time.monotonic() < deadline:
+                       and geometry.session.job is not None
+                       and geometry.session.job.label == "water") and _time.monotonic() < deadline:
                 await pilot.pause(0.05)
 
             seen = []
@@ -6324,7 +6342,7 @@ def test_the_tui_previews_an_edit():
             await pilot.press(*"110")
             await pilot.press("enter")
             await pilot.pause(0.2)
-            previewed = geometry._atoms_for(geometry._job, geometry._point)
+            previewed = geometry._atoms_for(geometry.session.job, geometry.session.point)
             check("e types a value and the pane measures and draws the preview",
                   geometry.draft is not None
                   and "DRAFT set angle 1-0-2 to 110.0° (was 104.5°)" in title()
@@ -6333,10 +6351,10 @@ def test_the_tui_previews_an_edit():
                   f"{geometry.draft} {title()!r}")
 
             check("the preview leaves the job's own geometry and files alone",
-                  round(measure(geometry_shown(geometry._job, geometry._point)[0],
+                  round(measure(geometry_shown(geometry.session.job, geometry.session.point)[0],
                                 [1, 0, 2])[1], 4) == 104.4703
                   and sorted(os.listdir(root / "water")) == ["job.inp", "job.out"],
-                  f"{geometry_shown(geometry._job, geometry._point)[0]}")
+                  f"{geometry_shown(geometry.session.job, geometry.session.point)[0]}")
 
             await pilot.press("plus")
             await pilot.pause(0.2)
@@ -6375,7 +6393,7 @@ def test_the_tui_previews_an_edit():
             await pilot.pause(0.2)
             await pilot.press("plus")
             await pilot.pause(0.2)
-            previewed = geometry._atoms_for(geometry._job, geometry._point)
+            previewed = geometry._atoms_for(geometry.session.job, geometry.session.point)
             rounded = (previewed[1][0], round(previewed[1][1], 2),
                        round(previewed[1][2], 2), round(previewed[1][3], 2))
             check("plus on a distance previews the step and moves the far atom",
@@ -6434,8 +6452,8 @@ def test_a_typed_value_lands_on_the_geometry_shown():
             geometry = app.query_one("#geometry")
             deadline = _time.monotonic() + 5
             while not (app.jobs and all(j.parsed for j in app.jobs)
-                       and geometry._job is not None
-                       and geometry._job.label == "water") and _time.monotonic() < deadline:
+                       and geometry.session.job is not None
+                       and geometry.session.job.label == "water") and _time.monotonic() < deadline:
                 await pilot.pause(0.05)
 
             geometry.focus()
@@ -6500,8 +6518,8 @@ def test_a_nudge_computes_the_bonds_once():
             geometry = app.query_one("#geometry")
             deadline = _time.monotonic() + 5
             while not (app.jobs and all(j.parsed for j in app.jobs)
-                       and geometry._job is not None
-                       and geometry._job.label == "water") and _time.monotonic() < deadline:
+                       and geometry.session.job is not None
+                       and geometry.session.job.label == "water") and _time.monotonic() < deadline:
                 await pilot.pause(0.05)
 
             geometry.focus()
@@ -6571,8 +6589,8 @@ def test_the_tui_writes_a_draft_job():
             geometry = app.query_one("#geometry")
             deadline = _time.monotonic() + 5
             while not (app.jobs and all(j.parsed for j in app.jobs)
-                       and geometry._job is not None
-                       and geometry._job.label == "water") and _time.monotonic() < deadline:
+                       and geometry.session.job is not None
+                       and geometry.session.job.label == "water") and _time.monotonic() < deadline:
                 await pilot.pause(0.05)
 
             seen = []
@@ -6719,8 +6737,8 @@ def test_w_asks_for_the_keywords():
             geometry = app.query_one("#geometry")
             deadline = _time.monotonic() + 5
             while not (app.jobs and all(j.parsed for j in app.jobs)
-                       and geometry._job is not None
-                       and geometry._job.label == "water") and _time.monotonic() < deadline:
+                       and geometry.session.job is not None
+                       and geometry.session.job.label == "water") and _time.monotonic() < deadline:
                 await pilot.pause(0.05)
 
             geometry.focus()
@@ -6804,8 +6822,8 @@ def test_the_tui_tells_the_agent_what_it_shows():
             geometry = app.query_one("#geometry")
             deadline = _time.monotonic() + 5
             while not (app.jobs and all(j.parsed for j in app.jobs)
-                       and geometry._job is not None
-                       and geometry._job.label == "water") and _time.monotonic() < deadline:
+                       and geometry.session.job is not None
+                       and geometry.session.job.label == "water") and _time.monotonic() < deadline:
                 await pilot.pause(0.05)
 
             check("the TUI clears a dead pid's files when it starts",
@@ -7170,7 +7188,7 @@ def test_view_shows_a_pending_qm_change():
             qmx_job = next(j for j in app.jobs if j.label == "qmx")
             app._select_label(qmx_job.label)
             deadline = _time.monotonic() + 3
-            while pane._job is not qmx_job and _time.monotonic() < deadline:
+            while pane.session.job is not qmx_job and _time.monotonic() < deadline:
                 await pilot.pause(0.05)
             pane.set_group(frozenset({7, 8, 9}))
             pane.focus()
@@ -7267,8 +7285,8 @@ def test_the_tui_publishes_the_numbering_it_shows():
             geometry = app.query_one("#geometry")
             deadline = _time.monotonic() + 5
             while not (app.jobs and all(j.parsed for j in app.jobs)
-                       and geometry._job is not None
-                       and geometry._job.label == "water") and _time.monotonic() < deadline:
+                       and geometry.session.job is not None
+                       and geometry.session.job.label == "water") and _time.monotonic() < deadline:
                 await pilot.pause(0.05)
 
             doc = lambda: steer.read_json(steer.view_path())
@@ -7348,8 +7366,8 @@ def test_the_tui_publishes_an_edit_command():
             geometry = app.query_one("#geometry")
             deadline = _time.monotonic() + 5
             while not (app.jobs and all(j.parsed for j in app.jobs)
-                       and geometry._job is not None
-                       and geometry._job.label == "water") and _time.monotonic() < deadline:
+                       and geometry.session.job is not None
+                       and geometry.session.job.label == "water") and _time.monotonic() < deadline:
                 await pilot.pause(0.05)
 
             doc = lambda: steer.read_json(steer.view_path())
@@ -7554,8 +7572,8 @@ def test_the_tui_takes_the_agents_focus():
 
             deadline = _time.monotonic() + 5
             while not (app.jobs and all(j.parsed for j in app.jobs)
-                       and geometry._job is not None
-                       and geometry._job.label == "irc") and _time.monotonic() < deadline:
+                       and geometry.session.job is not None
+                       and geometry.session.job.label == "irc") and _time.monotonic() < deadline:
                 await pilot.pause(0.05)
 
             code, out, err = cli("focus", "modes_all", "--atoms", "1,0,2",
@@ -7659,8 +7677,8 @@ def test_b_does_not_leave_the_agents_mode_running():
 
             deadline = _time.monotonic() + 5
             while not (app.jobs and all(j.parsed for j in app.jobs)
-                       and geometry._job is not None
-                       and geometry._job.label == "modes_all") and _time.monotonic() < deadline:
+                       and geometry.session.job is not None
+                       and geometry.session.job.label == "modes_all") and _time.monotonic() < deadline:
                 await pilot.pause(0.05)
 
             code, out, err = cli("focus", "modes_all", "--atoms", "1,0", "--mode", "5",
@@ -7730,12 +7748,12 @@ def test_the_tui_picks_atoms_by_click():
             geometry = app.query_one("#geometry")
             deadline = _time.monotonic() + 5
             while not (app.jobs and all(j.parsed for j in app.jobs)
-                       and geometry._job is not None
-                       and geometry._job.label == "water") and _time.monotonic() < deadline:
+                       and geometry.session.job is not None
+                       and geometry.session.job.label == "water") and _time.monotonic() < deadline:
                 await pilot.pause(0.05)
             title = lambda: geometry.border_title
             width, height = geometry.content_size.width, geometry.content_size.height
-            atoms = geometry._atoms_for(geometry._job, geometry._point)
+            atoms = geometry._atoms_for(geometry.session.job, geometry.session.point)
             frame = geometry._pick_frame(width, height)
             positions = screen_positions(atoms, geometry.view(), frame)
 
@@ -7792,12 +7810,12 @@ def test_the_tui_grows_a_group():
             geometry = app.query_one("#geometry")
             deadline = _time.monotonic() + 5
             while not (app.jobs and all(j.parsed for j in app.jobs)
-                       and geometry._job is not None
-                       and geometry._job.label == "water") and _time.monotonic() < deadline:
+                       and geometry.session.job is not None
+                       and geometry.session.job.label == "water") and _time.monotonic() < deadline:
                 await pilot.pause(0.05)
             title = lambda: geometry.border_title
             width, height = geometry.content_size.width, geometry.content_size.height
-            atoms = geometry._atoms_for(geometry._job, geometry._point)
+            atoms = geometry._atoms_for(geometry.session.job, geometry.session.point)
             frame = geometry._pick_frame(width, height)
             positions = screen_positions(atoms, geometry.view(), frame)
 
@@ -7927,12 +7945,12 @@ def test_the_tui_shares_its_group_with_an_agent():
 
             deadline = _time.monotonic() + 5
             while not (app.jobs and all(j.parsed for j in app.jobs)
-                       and geometry._job is not None
-                       and geometry._job.label == "water") and _time.monotonic() < deadline:
+                       and geometry.session.job is not None
+                       and geometry.session.job.label == "water") and _time.monotonic() < deadline:
                 await pilot.pause(0.05)
 
             width, height = geometry.content_size.width, geometry.content_size.height
-            atoms = geometry._atoms_for(geometry._job, geometry._point)
+            atoms = geometry._atoms_for(geometry.session.job, geometry.session.point)
             frame = geometry._pick_frame(width, height)
             positions = screen_positions(atoms, geometry.view(), frame)
 
@@ -7988,7 +8006,7 @@ def test_the_tui_shares_its_group_with_an_agent():
             # request the CLI would never make and check the pane's own guard.
             steer.write_json(steer.focus_path(os.getpid()), {
                 "schema": steer.STEER_SCHEMA, "id": "out-of-range",
-                "file": str(geometry._job.file), "point": None, "step": None,
+                "file": str(geometry.session.job.file), "point": None, "step": None,
                 "cycle": None, "mode": None, "atoms": [], "group": [5],
                 "requested_unix_s": _time.time(),
             })
@@ -8031,8 +8049,8 @@ def test_the_tui_previews_a_group_move():
             geometry = app.query_one("#geometry")
             deadline = _time.monotonic() + 5
             while not (app.jobs and all(j.parsed for j in app.jobs)
-                       and geometry._job is not None
-                       and geometry._job.label == "mv") and _time.monotonic() < deadline:
+                       and geometry.session.job is not None
+                       and geometry.session.job.label == "mv") and _time.monotonic() < deadline:
                 await pilot.pause(0.05)
             seen = []
             real = app.notify
@@ -8197,7 +8215,7 @@ def test_g_moves_atoms_between_the_layers():
             qmx_job = next(j for j in app.jobs if j.label == "qmx")
             app._select_label(qmx_job.label)
             deadline = _time.monotonic() + 3
-            while pane._job is not qmx_job and _time.monotonic() < deadline:
+            while pane.session.job is not qmx_job and _time.monotonic() < deadline:
                 await pilot.pause(0.05)
             seen = []
             real = app.notify
@@ -8220,9 +8238,9 @@ def test_g_moves_atoms_between_the_layers():
             check("G puts the group into the QM region and names the change in the title",
                   pane.layer_change == (frozenset({0, 1, 2, 3}),
                                         frozenset({0, 1, 2, 3, 7, 8, 9}))
-                  and pane._layer_qm(pane._job) == {0, 1, 2, 3, 7, 8, 9}
+                  and pane._layer_qm(pane.session.job) == {0, 1, 2, 3, 7, 8, 9}
                   and "QM 4 → 7 · w writes · esc drops" in title(),
-                  f"{pane.layer_change} {pane._layer_qm(pane._job)} {title()!r}")
+                  f"{pane.layer_change} {pane._layer_qm(pane.session.job)} {title()!r}")
 
             await press("G")
             check("G again takes the group back out and drops the pending change",
@@ -8254,7 +8272,7 @@ def test_g_moves_atoms_between_the_layers():
             # SP3: with the group and the picks cleared, the picture itself
             # must show the pending layer change -- not only the title.
             width, height = pane.content_size.width, pane.content_size.height
-            atoms = pane._atoms_for(pane._job, pane._point)
+            atoms = pane._atoms_for(pane.session.job, pane.session.point)
             pane.set_group(frozenset())
             pane.set_selection(())
             drawn = pane.render()
@@ -8292,13 +8310,13 @@ def test_g_moves_atoms_between_the_layers():
             # The written draft is shown; let the focus finish before moving
             # to the water job, so its pending request cannot steal the pane.
             deadline = _time.monotonic() + 5
-            while (app.selected_label != "qmx_qm" or pane._job is None
-                   or pane._job.label != "qmx_qm") and _time.monotonic() < deadline:
+            while (app.selected_label != "qmx_qm" or pane.session.job is None
+                   or pane.session.job.label != "qmx_qm") and _time.monotonic() < deadline:
                 await pilot.pause(0.05)
 
             app._select_label("water")
             deadline = _time.monotonic() + 3
-            while (pane._job is None or pane._job.label != "water") and _time.monotonic() < deadline:
+            while (pane.session.job is None or pane.session.job.label != "water") and _time.monotonic() < deadline:
                 await pilot.pause(0.05)
             pane.set_selection((0,))
             await press("G")
@@ -8333,7 +8351,7 @@ def test_g_moves_atoms_between_the_layers():
                 qmx_job = next(j for j in app.jobs if j.label == "qmx")
                 app._select_label(qmx_job.label)
                 deadline = _time.monotonic() + 3
-                while pane._job is not qmx_job and _time.monotonic() < deadline:
+                while pane.session.job is not qmx_job and _time.monotonic() < deadline:
                     await pilot.pause(0.05)
 
                 pane.set_group(frozenset({7, 8, 9}))
@@ -8470,8 +8488,8 @@ def test_every_popup_shares_one_frame():
                 geometry = app.query_one("#geometry")
                 deadline = _time.monotonic() + 5
                 while not (app.jobs and all(j.parsed for j in app.jobs)
-                           and geometry._job is not None
-                           and geometry._job.label == "water") and _time.monotonic() < deadline:
+                           and geometry.session.job is not None
+                           and geometry.session.job.label == "water") and _time.monotonic() < deadline:
                     await pilot.pause(0.05)
 
                 async def popup(expected, title, label):
@@ -8559,8 +8577,8 @@ def test_every_popup_shares_one_frame():
                 geometry._write = lambda data: (writes.append(data), real_write(data))[1]
                 deadline = _time.monotonic() + 5
                 while not (app.jobs and all(j.parsed for j in app.jobs)
-                           and geometry._job is not None
-                           and geometry._job.label == "water"
+                           and geometry.session.job is not None
+                           and geometry.session.job.label == "water"
                            and any("a=T" in w for w in writes)) and _time.monotonic() < deadline:
                     await pilot.pause(0.05)
                 geometry.focus()
@@ -8625,8 +8643,8 @@ def test_a_herdr_pane_hides_its_layer():
             geometry = app.query_one("#geometry")
             deadline = _time.monotonic() + 5
             while not (app.jobs and all(j.parsed for j in app.jobs)
-                       and geometry._job is not None
-                       and geometry._job.label == "water"
+                       and geometry.session.job is not None
+                       and geometry.session.job.label == "water"
                        and layers) and _time.monotonic() < deadline:
                 await pilot.pause(0.05)
 
@@ -8688,8 +8706,8 @@ def test_escape_backs_out_one_step():
             geometry = app.query_one("#geometry")
             deadline = _time.monotonic() + 5
             while not (app.jobs and all(j.parsed for j in app.jobs)
-                       and geometry._job is not None
-                       and geometry._job.label == "water") and _time.monotonic() < deadline:
+                       and geometry.session.job is not None
+                       and geometry.session.job.label == "water") and _time.monotonic() < deadline:
                 await pilot.pause(0.05)
             title = lambda: geometry.border_title
             geometry.focus()
@@ -8759,7 +8777,7 @@ def test_escape_stops_an_animation():
             mode_job = next(j for j in app.jobs if j.label == "mode_ts")
             app._select_label(mode_job.label)
             deadline = _time.monotonic() + 2
-            while geometry._job is not mode_job and _time.monotonic() < deadline:
+            while geometry.session.job is not mode_job and _time.monotonic() < deadline:
                 await pilot.pause(0.05)
             title = lambda: geometry.border_title
 
@@ -8831,8 +8849,8 @@ def test_a_pixel_pane_picks_the_front_atom():
             geometry = app.query_one("#geometry")
             deadline = _time.monotonic() + 5
             while not (app.jobs and all(j.parsed for j in app.jobs)
-                       and geometry._job is not None
-                       and geometry._job.label == "pair") and _time.monotonic() < deadline:
+                       and geometry.session.job is not None
+                       and geometry.session.job.label == "pair") and _time.monotonic() < deadline:
                 await pilot.pause(0.05)
             geometry.elev = 0.0
             geometry.azim = 0.0
@@ -8841,7 +8859,7 @@ def test_a_pixel_pane_picks_the_front_atom():
             def current():
                 pick_map = geometry._pick_map
                 return (pick_map is not None
-                        and pick_map[0] is geometry._atoms_for(geometry._job, geometry._point)
+                        and pick_map[0] is geometry._atoms_for(geometry.session.job, geometry.session.point)
                         and pick_map[1] == replace(geometry.view(), selected=()))
 
             deadline = _time.monotonic() + 5
@@ -8850,7 +8868,7 @@ def test_a_pixel_pane_picks_the_front_atom():
 
             cols, rows = geometry.content_size
             W, H = geometry._pick_frame(cols, rows)
-            atoms = geometry._atoms_for(geometry._job, geometry._point)
+            atoms = geometry._atoms_for(geometry.session.job, geometry.session.point)
             viewed = replace(geometry.view(), selected=())
             positions = screen_positions(atoms, viewed, (W, H))
             # `pilot.click` offsets are to the pane's OUTER region; adding the
@@ -14363,8 +14381,8 @@ def test_view_hands_over_a_build():
             geometry = app.query_one("#geometry")
             deadline = _time.monotonic() + 5
             while not (app.jobs and all(j.parsed for j in app.jobs)
-                       and geometry._job is not None
-                       and geometry._job.label == "water") and _time.monotonic() < deadline:
+                       and geometry.session.job is not None
+                       and geometry.session.job.label == "water") and _time.monotonic() < deadline:
                 await pilot.pause(0.05)
 
             doc = lambda: steer.read_json(steer.view_path())
@@ -16040,6 +16058,7 @@ def test_the_docs_describe_running_xtb_and_crest():
 TESTS = [
     "test_the_core_needs_only_the_standard_library",
     "test_the_jobs_list_modules_stay_terminal_free",
+    "test_the_edit_session_stays_terminal_free",
     "test_a_job_argument_names_one_job",
     "test_a_numerical_hessian_job_reports_progress",
     "test_only_orca_inputs_are_jobs",
