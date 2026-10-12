@@ -118,11 +118,33 @@ _TERMINAL_FREE_PROBE = textwrap.dedent("""
     import importlib, sys
     FORBIDDEN = %r
     MODULES = %r
+    refused = []
+
+    class Refused(ImportError):
+        pass
 
     class Refuse:
         def find_spec(self, name, path=None, target=None):
             if name.split(".")[0] in FORBIDDEN:
-                raise ImportError(f"forbidden import: {name}")
+                # The chain of import statements that reached it, outermost
+                # first: the frames that are a module's own, the ones between
+                # being the import machinery's. It is recorded here, not where
+                # the error surfaces, so the line names the statement to edit
+                # even when a jobs-list module reaches the library through
+                # another module, and an import a module guards with
+                # `except ImportError` is named as well.
+                chain, frame = [], sys._getframe(1)
+                while frame is not None:
+                    module = frame.f_globals.get("__name__")
+                    if (not frame.f_code.co_filename.startswith("<")
+                            and module != "importlib"):
+                        chain.append(f"{module} line {frame.f_lineno}")
+                    frame = frame.f_back
+                where = " > ".join(reversed(chain)) or "?"
+                line = f"{where} -> forbidden import: {name}"
+                if line not in refused:
+                    refused.append(line)
+                raise Refused(f"forbidden import: {name}")
             return None
 
     sys.meta_path.insert(0, Refuse())
@@ -130,12 +152,12 @@ _TERMINAL_FREE_PROBE = textwrap.dedent("""
     for module in MODULES:
         try:
             importlib.import_module(module)
+        except Refused:
+            pass
         except Exception as exc:
-            # Name the module that was being imported as well as the refused
-            # import its error names, so one line says which edit fixes it.
-            failed.append(f"{module} -> {exc}")
-    if failed:
-        for line in failed:
+            failed.append(f"{module} -> {type(exc).__name__}: {exc}")
+    if refused or failed:
+        for line in refused + failed:
             print("IMPORT " + line)
         sys.exit(1)
     print("OK")
