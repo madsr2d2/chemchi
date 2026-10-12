@@ -7,12 +7,12 @@ import math
 import re
 from dataclasses import dataclass
 
+from ...core import vibrations
 from ...core.geometry import REPRESENTATIONS, View
 from ...core.report import describe_point
 from ..constants import EXIT_USAGE
 from ._shared import (
-    Command, Result, UsageError, _find_point, _job_exit, _path_point, geometry_address,
-    job_argument,
+    Command, Result, UsageError, _job_exit, _path_point, geometry_address, job_argument,
 )
 
 NAME = "snapshot"
@@ -95,9 +95,9 @@ def handler(args, job) -> Result:
             raise UsageError("--point cannot be combined with --mode")
         point = _path_point(job, flags.point)
     else:
-        point, _asked = _find_point(state, None, None)
-        if job.file_geometry is not None and (point is None or job.geometry_is_partial()):
-            point = job.file_geometry
+        # The whole-system geometry: the log's latest point, or the file the
+        # input names when the log printed only a subsystem or nothing.
+        point = vibrations.whole_system_point(job)
         if point is None or not point.atoms:
             raise UsageError("no geometry to draw")
     match = re.fullmatch(r"(\d+)x(\d+)", flags.size)
@@ -109,22 +109,17 @@ def handler(args, job) -> Result:
     atoms = point.atoms
     qm_atom_indices = job.qm_region()
     if flags.mode is not None:
-        from ...core import vibrations
-
         if state.frequencies is None:
             raise UsageError("this job has no frequency block (no Freq or NumFreq step)")
-        mode = vibrations.find_mode(state, flags.mode)
-        if mode is None:
-            raise UsageError(f"no mode {flags.mode} in this job; {vibrations.available_text(state)}")
-        # The pane's geometry may not be the Hessian's -- a multilayer `.out`
-        # prints only its QM block -- so the mode is drawn on the structure
-        # that holds it, or refused rather than moved against the wrong atoms.
-        candidates = [point.atoms] + vibrations.alternate_geometries(job)
-        chosen = vibrations.mode_geometry(candidates, state.qm_atom_indices, mode)
-        if chosen is None:
-            raise UsageError(f"no geometry in this job holds mode {flags.mode} "
-                             f"({len(mode.vector) // 3} atoms)")
-        atoms, qm_atom_indices = chosen
+        # The one resolver the four mode callers share (D1): the structure the
+        # command holds -- which may not be the Hessian's, since a multilayer
+        # `.out` prints only its QM block -- the job's alternates, or a
+        # refusal, never a mode moved against the wrong atoms.
+        resolution = vibrations.resolve_mode(job, flags.mode, point.atoms)
+        if isinstance(resolution, vibrations.ModeRefusal):
+            raise UsageError(resolution.message)
+        mode = resolution.mode
+        atoms, qm_atom_indices = resolution.atoms, resolution.qm_atom_indices
         offs = vibrations.offsets(atoms, qm_atom_indices, mode)
         if offs is None:
             raise UsageError(f"no geometry in this job holds mode {flags.mode} "

@@ -1506,6 +1506,78 @@ def test_any_mode_is_drawn_and_described():
               code == 0 and "9 modes (3 zero, 1 imaginary)" in out and "lowest 5 real:" in out, out)
 
 
+def _multilayer_mode_job(root, stem, n_freqs, n_atoms, moving):
+    """A multilayer job whose log printed only its QM block (3 atoms of the
+    8-atom input) and whose Hessian covers the whole model: `n_freqs` modes,
+    the one at `moving` carrying a pattern for `n_atoms` atoms."""
+    d = root / stem
+    d.mkdir(parents=True)
+    (d / "job.inp").write_text(
+        "! QM/XTB r2SCAN-3c Opt Freq PAL8\n%maxcore 4000\n%qmmm\n"
+        "  QMAtoms {5:7} end\n  Charge_Total 0\n  Mult_Total 1\nend\n"
+        "* xyzfile 0 1 start.xyz\n")
+    (d / "start.xyz").write_text(
+        "8\nstart\n" + "".join(f"C {i * 1.5:.1f} 0.0 0.0\n" for i in range(8)))
+    freqs = [float(i + 1) for i in range(n_freqs)]
+    vectors = {i: [0.0] * (3 * n_atoms) for i in range(n_freqs)}
+    vectors[moving] = [0.1] * (3 * n_atoms)
+    (d / "job.out").write_text(
+        "QM1 Subsystem                    ...  5 6 7\n"
+        "CARTESIAN COORDINATES (ANGSTROEM)\n---------------------------------\n"
+        "  O      0.000000    0.000000    0.000000\n"
+        "  H      0.960000    0.000000    0.000000\n"
+        "  H     -0.240000    0.930000    0.000000\n"
+        "\n"
+        + _freqs(freqs) + _normal_modes(vectors) + _DONE + "\n")
+    return d
+
+
+def test_a_multilayer_mode_is_resolved_whole_by_every_command():
+    print("\na mode that fits the whole system is drawn and described whole by every command")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp) / "tree"
+        # A Hessian whose mode 23 covers the input's 8 atoms, while the log
+        # printed only the QM block's 3.
+        _multilayer_mode_job(root, "multi", n_freqs=24, n_atoms=8, moving=23)
+        # And one whose mode 14 covers 5 atoms: no structure of the job holds it.
+        _multilayer_mode_job(root, "loose", n_freqs=15, n_atoms=5, moving=14)
+        argv = ["--root", str(root), "--liveness", "mtime", "--no-cache"]
+
+        code, out, err = _orcamon([*argv, "freqs", "multi", "--mode", "23", "--top", "2"])
+        check("freqs --mode ranks the whole system's atoms, not the QM block's",
+              code == 0 and "drawn on 8 atoms" in out, f"{code} {out} {err}")
+
+        png = Path(tmp) / "m.png"
+        try:
+            import PIL  # noqa: F401
+            have_images = True
+        except ImportError:
+            have_images = False
+        if have_images:
+            code, out, err = _orcamon([*argv, "snapshot", "multi", "--mode", "23",
+                                       "-o", str(png), "--size", "120x100"])
+            check("snapshot --mode draws the same whole system, and names it",
+                  code == 0 and ", 8 atoms, input geometry, start.xyz, " in out,
+                  f"{code} {out} {err}")
+        else:
+            print("  skip  no images extra: snapshot --mode not rendered")
+
+        code, doc, err = _json([*argv, "displace", "multi", "--mode", "23"])
+        check("displace --mode moves that same whole system",
+              code == 0 and doc is not None and len(doc["atoms"]) == 8,
+              f"{code} {doc} {err}")
+
+        for name, extra in (("freqs", []), ("snapshot", ["-o", str(png)]),
+                            ("displace", [])):
+            code, out, err = _orcamon([*argv, name, "loose", "--mode", "14", *extra])
+            check(f"{name} refuses a mode no structure holds with the same message",
+                  code == 2 and "no geometry in this job holds mode 14 (5 atoms)" in err
+                  and out == "", f"{code} {out!r} {err!r}")
+
+
 def _displace_job(root):
     """The `modes_all` fixture: three atoms, one imaginary and five real
     modes, from the shared `_MODE_FREQS` / `_MODE_VECTORS`. The latest (cycle
@@ -16118,6 +16190,7 @@ TESTS = [
     "test_a_path_is_listed_and_drawn",
     "test_an_neb_is_listed_and_drawn",
     "test_any_mode_is_drawn_and_described",
+    "test_a_multilayer_mode_is_resolved_whole_by_every_command",
     "test_displace_writes_a_displaced_geometry",
     "test_displace_writes_the_file_with_o",
     "test_displace_drafts_a_checked_job",
