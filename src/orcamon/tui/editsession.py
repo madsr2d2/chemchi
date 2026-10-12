@@ -14,7 +14,9 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from ..core import edit as geometry_edit
+from ..core import selection
 from ..core.job import Job
+from ..core.orca_input import qm_atoms
 from ..core.report import geometry_shown
 
 
@@ -31,6 +33,9 @@ class Outcome:
     job_changed: bool = False
     shown_changed: bool = False
     preview_dropped: bool = False
+    # Why an operation refused and changed nothing, in the pane's own words;
+    # the caller turns it into a notification.
+    refusal: str | None = None
 
 
 @dataclass
@@ -170,12 +175,104 @@ class EditSession:
         self.preview = None
         return Outcome(preview_dropped=True)
 
-    def remember_group(self) -> None:
+    def _remember_group(self) -> None:
         """Remember the group now, so a later `[` can undo the `]`/`M` about
         to replace it exactly (D5)."""
         self._group_undo.append(self.group)
 
-    def recall_group(self) -> frozenset | None:
+    def _recall_group(self) -> frozenset | None:
         """The group `[` restores: the last remembered one, or None when
         nothing is remembered and `[` peels the outer layer instead (D5)."""
         return self._group_undo.pop() if self._group_undo else None
+
+    def _adjacency(self, bonds: list) -> list[list[int]]:
+        """The bond graph of the atoms drawn now, from the bonds the widget
+        hands in -- the bond cache stays with the widget (D2)."""
+        n = len(self.atoms)
+        return selection.adjacency(n, bonds)
+
+    def grow(self, bonds: list) -> Outcome:
+        """`]`: add one bond shell to the group, starting from the picks when
+        it is empty (D5, D6). The replaced group is remembered so `[` undoes
+        this exactly."""
+        base = self.group or frozenset(self.picks)
+        if not base:
+            return Outcome(refusal="pick an atom first (click it), or ctrl+click to start a group")
+        self._remember_group()
+        self.set_group(selection.grow(self._adjacency(bonds), base), keep_undo=True)
+        return Outcome(changed=True)
+
+    def molecule(self, bonds: list) -> Outcome:
+        """`M`: the whole molecule(s) the group -- or the picks, when the group
+        is empty -- sit in (D5, D6). The replaced group is remembered so `[`
+        undoes this exactly."""
+        base = self.group or frozenset(self.picks)
+        if not base:
+            return Outcome(refusal="pick an atom first (click it), or ctrl+click to start a group")
+        self._remember_group()
+        self.set_group(selection.molecule(self._adjacency(bonds), base), keep_undo=True)
+        return Outcome(changed=True)
+
+    def shrink(self, bonds: list) -> Outcome:
+        """`[`: undo the last `]`/`M`; with nothing to undo, take the group's
+        outer layer off (D5)."""
+        remembered = self._recall_group()
+        if remembered is not None:
+            self.set_group(remembered, keep_undo=True)
+            return Outcome(changed=True)
+        if not self.group:
+            return Outcome()
+        self.set_group(selection.shrink(self._adjacency(bonds), self.group),
+                       keep_undo=True)
+        return Outcome(changed=True)
+
+    def move_picks(self) -> Outcome:
+        """`g`: move the picks into the group, or out when every one of them is
+        already in it; either way the picks clear and the undo stack is
+        cleared (D6)."""
+        picks = frozenset(self.picks)
+        if not picks:
+            return Outcome(refusal="pick atoms first (s, or click them)")
+        if picks <= self.group:
+            self.set_group(self.group - picks)
+        else:
+            self.set_group(self.group | picks)
+        self.set_picks(())
+        return Outcome(changed=True)
+
+    def cycle_qm(self) -> Outcome:
+        """`G`: toggle the group -- or the picks when there is no group --
+        between the QM region and the environment of an ORCA multilayer job,
+        as a pending change the pane draws and `w` writes (D5-D7).
+
+        Every refusal says why and changes nothing; the `before` set is always
+        the input's own `QMAtoms`, never the output's (D7)."""
+        job = self.job
+        if job is None:
+            return Outcome()
+        if job.state.program != "orca":
+            return Outcome(refusal=f"G changes an ORCA job's QM region; this is a "
+                                   f"{job.state.program} job")
+        try:
+            text = job.inp_path.read_text(errors="replace")
+        except OSError:
+            text = ""
+        found = qm_atoms(text)
+        if found is None:
+            return Outcome(refusal="this input has no QMAtoms list: G changes the QM "
+                                   "region of a multilayer job")
+        before = frozenset(found)
+        shown = self.atoms_for(job, self.point)
+        system = job.system_atoms()
+        if system is not None and len(shown) < system:
+            return Outcome(refusal=f"the pane shows {len(shown)} of the system's {system} "
+                                   "atoms: pick a geometry of the whole system")
+        target = self.group or frozenset(self.picks)
+        if not target:
+            return Outcome(refusal="pick atoms (click them) or build a group first")
+        current = self.qm_change[1] if self.qm_change is not None else before
+        after = current - target if target <= current else current | target
+        if not after:
+            return Outcome(refusal="the QM region would be empty")
+        self.set_qm_change(None if after == before else (before, after))
+        return Outcome(changed=True)

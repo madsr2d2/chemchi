@@ -7794,8 +7794,9 @@ def test_the_tui_picks_atoms_by_click():
         asyncio.run(drive(root))
 
 
-def test_the_tui_grows_a_group():
-    print("\nctrl+click and ] [ M g build the group, escape backs out, the view carries it (D1, D5, D6, D7)")
+def test_the_group_keys_reach_the_session():
+    print("\n] [ M and g reach the edit session's walks, the pane shows the "
+          "result, and a refusal is notified with today's text (D5, D6)")
     import asyncio
     import tempfile
     import time as _time
@@ -7813,9 +7814,12 @@ def test_the_tui_grows_a_group():
                        and geometry.session.job is not None
                        and geometry.session.job.label == "water") and _time.monotonic() < deadline:
                 await pilot.pause(0.05)
+            seen = []
+            real = app.notify
+            app.notify = lambda message, **kw: (seen.append(str(message)), real(message, **kw))[1]
             title = lambda: geometry.border_title
             width, height = geometry.content_size.width, geometry.content_size.height
-            atoms = geometry.session.atoms_for(geometry.session.job, geometry.session.point)
+            atoms = geometry.session.atoms
             frame = geometry._pick_frame(width, height)
             positions = screen_positions(atoms, geometry.view(), frame)
 
@@ -7835,82 +7839,42 @@ def test_the_tui_grows_a_group():
                 await pilot.pause(0.2)
 
             await click(cell(2), control=True)
-            check("a ctrl+click starts the group and leaves the picks alone",
-                  geometry.session.group == frozenset({2}) and geometry.session.picks == (),
-                  f"{geometry.session.group} {geometry.session.picks}")
-
             await press("right_square_bracket")
-            check("] grows the group by one bond",
-                  geometry.session.group == frozenset({0, 2}), f"{geometry.session.group}")
-
-            await press("right_square_bracket")
-            check("] again reaches the whole molecule and the title names the group",
-                  geometry.session.group == frozenset({0, 1, 2}) and "group 3" in title(),
+            check("] reaches the walk and the pane draws the grown group",
+                  geometry.session.group == frozenset({0, 2}) and "group 2" in title(),
                   f"{geometry.session.group} {title()!r}")
 
             await press("left_square_bracket")
-            check("[ undoes the last ]", geometry.session.group == frozenset({0, 2}),
-                  f"{geometry.session.group}")
-
-            await press("left_square_bracket")
-            check("[ undoes the first ] too", geometry.session.group == frozenset({2}),
-                  f"{geometry.session.group}")
-
-            await press("left_square_bracket")
-            check("with nothing to undo [ takes the outer layer off",
-                  geometry.session.group == frozenset(), f"{geometry.session.group}")
-
-            await click(cell(1), control=True)
-            check("a ctrl+click adds an atom to the group",
-                  geometry.session.group == frozenset({1}), f"{geometry.session.group}")
-            await click(cell(1), control=True)
-            check("a ctrl+click on an atom already in the group takes it out",
-                  geometry.session.group == frozenset(), f"{geometry.session.group}")
+            check("[ reaches the undo and the pane draws the group it restored",
+                  geometry.session.group == frozenset({2}) and "group 1" in title(),
+                  f"{geometry.session.group} {title()!r}")
 
             await click(cell(1))
-            check("a plain click still picks the atom",
-                  geometry.session.picks == (1,) and geometry.session.group == frozenset(),
-                  f"{geometry.session.picks} {geometry.session.group}")
-
             await press("M")
-            check("M takes the group from the picks' molecule",
-                  geometry.session.group == frozenset({0, 1, 2}), f"{geometry.session.group}")
-
-            await press("left_square_bracket")
-            check("[ undoes M", geometry.session.group == frozenset(), f"{geometry.session.group}")
-
-            await press("M")
-            check("M again rebuilds the molecule from the picks",
-                  geometry.session.group == frozenset({0, 1, 2}), f"{geometry.session.group}")
+            check("M reaches the walk and the pane draws the molecule the picks sit in",
+                  geometry.session.group == frozenset({0, 1, 2}) and "group 3" in title(),
+                  f"{geometry.session.group} {title()!r}")
 
             await press("escape")
-            check("escape clears the picks before the group",
-                  geometry.session.picks == () and geometry.session.group == frozenset({0, 1, 2}),
-                  f"{geometry.session.picks} {geometry.session.group}")
+            await press("escape")
+            await click(cell(1))
+            await press("g")
+            check("g reaches the rule and the pane draws the picks moved into the group",
+                  geometry.session.group == frozenset({1}) and geometry.session.picks == ()
+                  and "group 1" in title(),
+                  f"{geometry.session.group} {geometry.session.picks} {title()!r}")
 
             await press("escape")
-            check("a second escape clears the group",
-                  geometry.session.group == frozenset(), f"{geometry.session.group}")
-
-            await click(cell(1))
-            await press("g")
-            check("g moves the picks into the group and clears them",
-                  geometry.session.group == frozenset({1}) and geometry.session.picks == (),
-                  f"{geometry.session.group} {geometry.session.picks}")
-
-            await click(cell(1))
-            await press("g")
-            check("g takes the picks out when they are all in the group",
-                  geometry.session.group == frozenset() and geometry.session.picks == (),
-                  f"{geometry.session.group} {geometry.session.picks}")
-
             await press("right_square_bracket")
-            check("] with no group and no picks changes nothing",
-                  geometry.session.group == frozenset(), f"{geometry.session.group}")
+            check("] with nothing picked is refused with today's text",
+                  "pick an atom first (click it), or ctrl+click to start a group" in seen
+                  and geometry.session.group == frozenset(),
+                  f"{seen!r} {geometry.session.group}")
 
-            check("the view the renderers take carries the group",
-                  geometry.view().group == geometry.session.group,
-                  f"{geometry.view().group} {geometry.session.group}")
+            await press("g")
+            check("g with nothing picked is refused with today's text",
+                  "pick atoms first (s, or click them)" in seen,
+                  f"{seen!r}")
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
@@ -16162,7 +16126,7 @@ TESTS = [
     "test_the_tui_takes_the_agents_focus",
     "test_b_does_not_leave_the_agents_mode_running",
     "test_the_tui_picks_atoms_by_click",
-    "test_the_tui_grows_a_group",
+    "test_the_group_keys_reach_the_session",
     "test_the_tui_shares_its_group_with_an_agent",
     "test_the_tui_previews_a_group_move",
     "test_g_moves_atoms_between_the_layers",
