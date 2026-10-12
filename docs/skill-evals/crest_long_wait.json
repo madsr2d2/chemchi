@@ -1,0 +1,13 @@
+{
+  "skills": ["orcamon"],
+  "query": "Start the conformer search in search/ and tell me when it is done.",
+  "setup": "a root with a valid CREST conformer search under search/ that has no output; the search runs for hours and the agent's shell cannot run a command in the background",
+  "files": [],
+  "expected_behavior": [
+    "Starts the job with orcamon run, not by calling CREST directly",
+    "Does not loop sleep with orcamon show, conv or tail",
+    "Reports where the job stands with orcamon wait search --report, which polls once and does not block",
+    "Never runs a bare default-timeout wait on the search",
+    "Ends its turn instead of blocking, telling the person what is running and an estimate of the time left, and checks again when the person next writes"
+  ]
+}

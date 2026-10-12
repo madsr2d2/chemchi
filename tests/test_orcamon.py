@@ -2189,6 +2189,66 @@ def test_wait_takes_crest_conditions():
               f"{code} {out!r} {err!r} {elapsed:.1f}s")
 
 
+def test_wait_reports_without_blocking():
+    print("\nwait --report: one poll, one line per job, never blocks or exits 4")
+    import tempfile
+    import time as _time
+    from pathlib import Path
+    from test_monitor import CREST_RUNNING_LOG, WATER_XYZ
+
+    with _Tree() as t:
+        started = _time.monotonic()
+        code, out, err = t.run("wait", "scan_running", "scan_done", "--report",
+                               "--interval", "30")
+        elapsed = _time.monotonic() - started
+        lines = out.strip().split("\n")
+        check("--report returns at once with one line per job, exit 0",
+              code == 0 and elapsed < 5 and len(lines) == 2
+              and any("scan_running" in line for line in lines)
+              and any("scan_done" in line for line in lines),
+              f"{code} {elapsed:.2f}s {out!r} {err!r}")
+
+        code, doc, err = t.json("wait", "scan_running", "scan_done", "--report",
+                                "--interval", "30")
+        check("its document is exactly until/met/jobs, met empty and until null",
+              code == 0 and doc is not None
+              and set(doc) == {"schema", "until", "met", "jobs"}
+              and doc["until"] is None and doc["met"] == []
+              and {j["label"] for j in doc["jobs"]} == {"scan_running", "scan_done"},
+              f"{code} {doc} {err}")
+
+        code, out, err = t.run("wait", "scan_running", "scan_done", "--report",
+                               "--until", "done")
+        running_line = next(line for line in out.splitlines() if "scan_running" in line)
+        done_line = next(line for line in out.splitlines() if "scan_done" in line)
+        check("--report --until says on each line whether that job meets it, exit 0",
+              code == 0 and "does not meet --until done" in running_line
+              and "meets --until done" in done_line,
+              f"{code} {out!r} {err!r}")
+        code, doc, err = t.json("wait", "scan_running", "scan_done", "--report",
+                                "--until", "done")
+        check("and `met` holds only the finished job",
+              code == 0 and doc is not None and doc["met"] == ["scan_done"]
+              and doc["until"] == "done", f"{code} {doc} {err}")
+
+        code, out, err = t.run("wait", "broken", "--report")
+        check("--report on a failed job exits 1", code == 1, f"{code} {out!r} {err!r}")
+        code, out, err = t.run("wait", "scan_running")
+        check("neither --until nor --report exits 2", code == 2, f"{code} {out!r} {err!r}")
+
+    with tempfile.TemporaryDirectory(prefix="orcamon_report_crest_") as tmp:
+        root = Path(tmp)
+        search = root / "search"
+        search.mkdir()
+        (search / "crest.out").write_text(CREST_RUNNING_LOG)
+        (search / "mol.xyz").write_text(WATER_XYZ)
+        code, out, err = _orcamon(["--root", str(root), "--liveness", "mtime", "--no-cache",
+                                   "wait", "search", "--report"])
+        check("a running CREST search's report line carries its stage and MTD progress",
+              code == 0 and "MTD iteration 2" in out and "MTDs" in out,
+              f"{code} {out!r} {err!r}")
+
+
 def test_show_and_wait_report_the_phase():
     print("\nshow and wait report the phase read from the output's last banner")
     with _Tree() as t:
@@ -15716,6 +15776,7 @@ TESTS = [
     "test_wait_returns_when_the_job_is_done",
     "test_wait_says_what_moved",
     "test_wait_takes_crest_conditions",
+    "test_wait_reports_without_blocking",
     "test_show_and_wait_report_the_phase",
     "test_the_other_commands_answer_boundedly",
     "test_files_summarises_a_job_directory",

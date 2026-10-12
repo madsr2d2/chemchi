@@ -58,9 +58,11 @@ def _valid_stage(want: str) -> bool:
 
 def add_arguments(p) -> None:
     job_argument(p, many=True)
-    p.add_argument("--until", required=True, metavar="COND",
+    p.add_argument("--until", default=None, metavar="COND",
                    help="done | finished | change | attention | cycle>=N | step>=N | "
-                        "mtd>=N | iteration>=N | stage=NAME")
+                        "mtd>=N | iteration>=N | stage=NAME (required unless --report)")
+    p.add_argument("--report", action="store_true",
+                   help="poll once and print where each job stands, without blocking")
     p.add_argument("--all", action="store_true", dest="all_jobs", help="wait for every JOB, not the first")
     p.add_argument("--interval", type=float, default=15.0, metavar="S", help="seconds between polls (default: %(default)s)")
     p.add_argument("--timeout", type=float, default=540.0, metavar="S",
@@ -173,7 +175,8 @@ class _Flags:
     """What `wait`'s command line asks for, as plain values."""
     opts: Common
     job: tuple[str, ...]
-    until: str
+    until: str | None
+    report: bool
     all_jobs: bool
     interval: float
     timeout: float
@@ -184,16 +187,40 @@ def _read(args) -> _Flags:
         opts=read_common(args),
         job=tuple(args.job),
         until=args.until,
+        report=args.report,
         all_jobs=args.all_jobs,
         interval=args.interval,
         timeout=args.timeout,
     )
 
 
+def _report_result(until: str | None, jobs, reports, hits, use_cache) -> Result:
+    """`wait --report`: one poll, one line per job in the form of the timeout
+    summary, and the clean exit `show` gives -- never 4, whatever `--timeout`
+    says. With `--until`, each line says whether that job meets it now."""
+    _save_all(jobs, use_cache)
+    doc = {"until": until, "met": [jobs[i].label for i in hits],
+           "jobs": [r.to_dict() for r in reports]}
+    hit = set(hits)
+    lines = []
+    for i, r in enumerate(reports):
+        line = f"  {r.status:<9} {_progress(r):<14} {r.label}"
+        if r.phase:
+            line += f" · phase {r.phase}"
+        if until is not None:
+            line += (f" · meets --until {until}" if i in hit
+                     else f" · does not meet --until {until}")
+        lines.append(line)
+    return Result(doc=doc, lines=lines,
+                  code=EXIT_JOB_BAD if any(r.status in BAD for r in reports) else EXIT_OK)
+
+
 def handler(args) -> Result:
     flags = _read(args)
 
-    cond = _condition(flags.until)
+    if flags.until is None and not flags.report:
+        raise UsageError(f"--until COND is required without --report: {_COND_NAMES}")
+    cond = _condition(flags.until) if flags.until is not None else None
     root = flags.opts.root
     refs = [resolve(a, root) for a in flags.job]
 
@@ -201,7 +228,7 @@ def handler(args) -> Result:
     jobs = [Job.from_ref(ref, root) for ref in refs]
     # A CREST condition reads a CREST run's own state; asked of another
     # program's job it is a usage error, before the first sleep.
-    if cond.crest:
+    if cond is not None and cond.crest:
         for job in jobs:
             if job.state.program != "crest":
                 raise UsageError(
@@ -238,7 +265,14 @@ def handler(args) -> Result:
             r = build_report(job, now=now)
             first.setdefault(i, r)
             reports.append(r)
+        if cond is None:
+            return reports, []
         return reports, [i for i, r in enumerate(reports) if cond.met(jobs[i].state, r, first[i])]
+
+    if flags.report:
+        # The alternative to a `sleep` loop: one poll, no sleep, never exit 4.
+        reports, hits = poll()
+        return _report_result(flags.until, jobs, reports, hits, use_cache)
 
     previous = _on_sigterm_interrupt()
     try:
