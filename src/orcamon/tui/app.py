@@ -2787,6 +2787,9 @@ class MonitorApp(App):
         # What `_publish_view` last wrote, without its timestamp: a tick that
         # changed nothing must not rewrite the shared state file (D3).
         self._published: dict | None = None
+        # Set on the way out, so a scan still unwinding does not write its
+        # cost file back after `on_unmount` removed it (D3).
+        self._exiting = False
         # The last `selection_problem` answer for a (geometry atoms, selection)
         # pair, so the pane's edits and a redraw do not recompute every bond
         # (`selection_note`).
@@ -2956,6 +2959,7 @@ class MonitorApp(App):
         on disk would name a pid that no longer answers (D4). It writes the
         cache first (D10): this is the last point at which the jobs are still
         here, and it is what a `run_test` or an ordinary quit reaches."""
+        self._exiting = True
         if self.use_cache:
             self.save_cache(lock_timeout=1.0)
         for loop, sig in self._signal_handlers:
@@ -2964,7 +2968,8 @@ class MonitorApp(App):
             except (NotImplementedError, RuntimeError, ValueError):
                 pass
         self._signal_handlers.clear()
-        for path in (steer.view_path(), steer.focus_path(os.getpid())):
+        for path in (steer.view_path(), steer.focus_path(os.getpid()),
+                     steer.scan_path()):
             try:
                 path.unlink(missing_ok=True)
             except OSError:
@@ -3480,6 +3485,9 @@ class MonitorApp(App):
         discovery pair cross back as plain data for the main thread to apply."""
         if not self._scan_lock.acquire(blocking=False):
             return  # a previous scan is still going; this tick can be skipped
+        started = time.monotonic()
+        discover_s: float | None = None
+        read: list[tuple[str, float]] = []
         try:
             jobs = list(self.jobs)
             if self.use_cache:
@@ -3495,7 +3503,9 @@ class MonitorApp(App):
                     or time.monotonic() - self._last_discover >= REDISCOVER_SECONDS)
             if full:
                 self._force_discover = False
+                discover_started = time.monotonic()
                 new, gone = self._rediscover()
+                discover_s = time.monotonic() - discover_started
                 if new or gone:
                     self.call_from_thread(self._apply_discovery, new, gone)
             snapshot = self.probe.snapshot([job.state.path for job in jobs])
@@ -3509,10 +3519,12 @@ class MonitorApp(App):
                 # is next read -- so between rediscoveries it is not stat'ed.
                 if not full and job.parsed and job.status in TERMINAL:
                     continue
+                job_started = time.monotonic()
                 job.refresh(lookup(snapshot, self.probe, job.state.path, job.state.stem,
                                    program=job.state.program),
                             quiet_after=self.quiet_after)
                 report = build_report(job)
+                read.append((job.label, time.monotonic() - job_started))
                 batch.append((job.label, report))
                 if time.monotonic() - last_apply >= PROGRESS_APPLY_S:
                     self.call_from_thread(self._apply_scan, list(batch))
@@ -3527,10 +3539,40 @@ class MonitorApp(App):
                 # 60 s before the timer's first save.
                 self.save_cache(offsets)
                 self._first_save_done = True
+            self._publish_scan(started, full, discover_s, read)
         finally:
             self._scan_lock.release()
         self.call_from_thread(self._apply_scan, batch, True)
         self.call_from_thread(self._apply_offsets, dict(offsets))
+
+    def _publish_scan(self, started: float, full: bool, discover_s: float | None,
+                      read: list[tuple[str, float]]) -> None:
+        """Publish what this scan pass cost, so an agent can answer "why is
+        the TUI slow?" without a profiler: the pass's wall time, the
+        rediscovery's, and every job it read with its parse time, slowest
+        first. A job the pass skipped is absent. Written atomically beside
+        the view file, by this TUI alone, after each pass (D3). A pass still
+        unwinding as the TUI exits writes nothing: `on_unmount` has already
+        removed the file, and a stale one would name a dead pid."""
+        if self._exiting:
+            return
+        doc = {
+            "schema": 1,
+            "pid": os.getpid(),
+            "root": str(self.root),
+            "updated_unix_s": time.time(),
+            "pass_s": time.monotonic() - started,
+            "full": full,
+            "discover_s": discover_s,
+            "jobs": [{"job": label, "parse_s": seconds}
+                     for label, seconds in sorted(read, key=lambda item: item[1],
+                                                  reverse=True)],
+        }
+        try:
+            steer.write_json(steer.scan_path(), doc)
+        except OSError:
+            # A read-only state directory must not stop the TUI.
+            pass
 
     def _rediscover(self) -> tuple[list, set]:
         """Find jobs that appeared since launch and those whose directory or

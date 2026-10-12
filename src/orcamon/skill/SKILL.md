@@ -160,6 +160,11 @@ TS); it never switches jobs by itself. `orcamon view` exits 2 when no TUI
 is running for this user on this machine: then ask which job and atoms they
 mean; do not guess.
 
+When the person asks why the TUI is slow, read the newest live TUI's scan
+file (`scan-<host>-<pid>.json` under `$XDG_STATE_HOME/orcamon/`) and name the
+jobs with the largest `parse_s`; its `pass_s` is how long the last scan took
+and `discover_s` the rediscovery's part of it. No profiler is needed.
+
 `orcamon focus JOB` puts a job in front of the person: their TUI jumps to it,
 with `--atoms 129,55` ringed and measured, `--point`, `--step` or `--cycle`
 for one geometry, and `--mode N` animated. Use it to show what you are talking
