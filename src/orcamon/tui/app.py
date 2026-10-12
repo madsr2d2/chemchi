@@ -43,7 +43,6 @@ from ..core.geometry import (
 )
 from ..core.job import Job
 from ..core.liveness import lookup, make_probe
-from ..core.orca_input import qm_atoms
 from ..core.report import (
     FINISHED_WITH_FLAGS_STYLE, STATUS_STYLE, Line, build_report, describe_point,
     geometry_shown, render_summary_markup, summary_lines,
@@ -51,7 +50,7 @@ from ..core.report import (
 from ..core.status import QUIET_AFTER_S, TERMINAL, Status, may_still_run
 from ..core.units import EH_TO_KJ_PER_MOL
 from . import geometry_text, graphics_probe, herdr_graphics, jobtree, kitty, notify, settings
-from .editsession import EditSession, Preview
+from .editsession import EditSession, Outcome, Preview
 from .jobslist import JobsList
 
 # `geometry_render` (numpy, PIL -- the `images` extra) is imported
@@ -1114,103 +1113,54 @@ class RotatableGeometryImage(Widget):
         self._input.request()
         self.app.update_detail()
 
-    def _group_graph(self) -> tuple[int, list[list[int]]]:
-        """The bond graph of the atoms drawn now, for the group's walks (D2)."""
-        atoms = self.session.atoms
-        return len(atoms), selection.adjacency(len(atoms), self._bonds_for(atoms))
+    def _shown_bonds(self) -> list:
+        """The bonds of the atoms drawn now, off the widget's own cache, for
+        the session's walks (D2): the session builds the graph from them."""
+        return self._bonds_for(self.session.atoms)
+
+    def _after_session(self, outcome: Outcome) -> None:
+        """The pane's side of a session operation (D12): say a refusal, and
+        redraw with the detail update the widget does itself. The session
+        never touches the screen."""
+        if outcome.refusal is not None:
+            self.notify(outcome.refusal, severity="error")
+            return
+        if outcome.changed:
+            self._input.request()
+            self.app.update_detail()
 
     def action_grow_group(self) -> None:
         """`]`: add one bond shell to the group, starting from the picks when
         it is empty (D5, D6)."""
-        base = self.session.group or frozenset(self.session.picks)
-        if not base:
-            self.notify("pick an atom first (click it), or ctrl+click to start a group",
-                        severity="error")
-            return
-        _, adj = self._group_graph()
-        self.session.remember_group()
-        self.set_group(selection.grow(adj, base), keep_undo=True)
+        self._after_session(self.session.grow(self._shown_bonds()))
 
     def action_group_molecule(self) -> None:
         """`M`: the whole molecule(s) the group -- or the picks, when the
         group is empty -- sit in (D5, D6)."""
-        base = self.session.group or frozenset(self.session.picks)
-        if not base:
-            self.notify("pick an atom first (click it), or ctrl+click to start a group",
-                        severity="error")
-            return
-        _, adj = self._group_graph()
-        self.session.remember_group()
-        self.set_group(selection.molecule(adj, base), keep_undo=True)
+        self._after_session(self.session.molecule(self._shown_bonds()))
 
     def action_shrink_group(self) -> None:
         """`[`: undo the last `]`/`M`; with nothing to undo, take the group's
         outer layer off (D5)."""
-        remembered = self.session.recall_group()
-        if remembered is not None:
-            self.set_group(remembered, keep_undo=True)
-        elif self.session.group:
-            _, adj = self._group_graph()
-            self.set_group(selection.shrink(adj, self.session.group), keep_undo=True)
+        self._after_session(self.session.shrink(self._shown_bonds()))
 
     def action_group_picks(self) -> None:
         """`g`: move the picks into the group, or out when every one of them
         is already in it; either way the picks clear (D6)."""
-        picks = frozenset(self.session.picks)
-        if not picks:
-            self.notify("pick atoms first (s, or click them)", severity="error")
-            return
-        if picks <= self.session.group:
-            self.set_group(self.session.group - picks)
-        else:
-            self.set_group(self.session.group | picks)
-        self.set_selection(())
+        self._after_session(self.session.move_picks())
 
     def action_cycle_layer(self) -> None:
         """`G`: toggle the group -- or the picks when there is no group --
         between the QM region and the environment of an ORCA multilayer job,
         as a pending layer change the pane draws and `w` writes (D5-D7).
 
-        Every refusal says why and changes nothing; the `before` set is
-        always the input's own `QMAtoms`, never the output's (D7)."""
+        The mirror refusal is the application's; the session owns every other
+        rule and every refusal's wording."""
         reason = self.app.drafts_refused()
         if reason:
             self.notify(reason, severity="error")
             return
-        job = self.session.job
-        if job is None:
-            return
-        if job.state.program != "orca":
-            self.notify(f"G changes an ORCA job's QM region; this is a "
-                        f"{job.state.program} job", severity="error")
-            return
-        try:
-            text = job.inp_path.read_text(errors="replace")
-        except OSError:
-            text = ""
-        found = qm_atoms(text)
-        if found is None:
-            self.notify("this input has no QMAtoms list: G changes the QM "
-                        "region of a multilayer job", severity="error")
-            return
-        before = frozenset(found)
-        shown = self.session.atoms_for(job, self.session.point)
-        system = job.system_atoms()
-        if system is not None and len(shown) < system:
-            self.notify(f"the pane shows {len(shown)} of the system's {system} "
-                        "atoms: pick a geometry of the whole system", severity="error")
-            return
-        target = self.session.group or frozenset(self.session.picks)
-        if not target:
-            self.notify("pick atoms (click them) or build a group first",
-                        severity="error")
-            return
-        current = self.session.qm_change[1] if self.session.qm_change is not None else before
-        after = current - target if target <= current else current | target
-        if not after:
-            self.notify("the QM region would be empty", severity="error")
-            return
-        self.set_layer_change(None if after == before else (before, after))
+        self._after_session(self.session.cycle_qm())
 
     def _edit_context(self) -> tuple[list, tuple] | None:
         """The geometry and picked atoms `e`/`+`/`-` act on, or None after

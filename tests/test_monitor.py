@@ -567,10 +567,18 @@ def _cycle(state, n):
     state.feed_line(f"         *                GEOMETRY OPTIMIZATION CYCLE  {n:>2}            *")
 
 
-def _session_job(atoms=None, cycles=1, stem="job"):
+def _session_job(atoms=None, cycles=1, stem="job", root=None, inp=None,
+                 program="orca", qm=None):
     """A parsed Job holding `cycles` optimizations of `atoms`, for the
-    edit-session tests: real geometry, no terminal and no disk (D15, #75)."""
-    state = JobState(path=Path("/nonexistent"), stem=stem)
+    edit-session tests: real geometry, an optional input file and QM region,
+    no terminal. With no `root` it lives off the disk (D15, #75)."""
+    where = Path("/nonexistent") if root is None else Path(root) / stem
+    if root is not None:
+        where.mkdir(parents=True, exist_ok=True)
+        if inp is not None:
+            (where / f"{stem}.inp").write_text(inp)
+    state = JobState(path=where, stem=stem)
+    state.program = program
     for n in range(1, cycles + 1):
         _cycle(state, n)
         _feed(state, "CARTESIAN COORDINATES (ANGSTROEM)\n---------------------------------")
@@ -578,7 +586,9 @@ def _session_job(atoms=None, cycles=1, stem="job"):
             state.feed_line(f"  {el:<2} {x:16.9f} {y:16.9f} {z:16.9f}")
         state.feed_line("")
         state.feed_line(f"FINAL SINGLE POINT ENERGY     -{100 + n:.6f}")
-    job = Job(state.path, state.stem, Path("/"), label=stem)
+    if qm is not None:
+        state.qm_atom_indices = set(qm)
+    job = Job(where, stem, Path("/"), label=stem)
     job.state, job.parsed = state, True
     return job
 
@@ -2958,6 +2968,142 @@ def test_the_edit_session_owns_the_edit_state():
     session.set_preview(None)
     check("atoms is the job's own once the preview is dropped",
           session.atoms is early.atoms, f"{session.atoms}")
+
+
+def test_the_edit_session_walks_the_group():
+    print("\nthe EditSession's group walks -- grow, take the molecule, shrink and "
+          "move the picks -- and their refusals (#75)")
+    from orcamon.core.geometry import bonds as geometry_bonds
+    from orcamon.tui.editsession import EditSession
+
+    wires = geometry_bonds(SELECT_ATOMS)
+    session = EditSession()
+    session.show(_session_job(), None)
+
+    session.set_picks((7,))
+    session.grow(wires)
+    check("] grows from the picks when the group is empty",
+          session.group == frozenset({7, 8, 9}), f"{session.group}")
+
+    session.shrink(wires)
+    check("then [ restores the group exactly",
+          session.group == frozenset(), f"{session.group}")
+
+    session.molecule(wires)
+    check("M takes the molecule the picks sit in",
+          session.group == frozenset({7, 8, 9}), f"{session.group}")
+    session.shrink(wires)
+    check("then [ restores M exactly",
+          session.group == frozenset(), f"{session.group}")
+
+    session.set_group(frozenset({0, 1, 2}))
+    session.shrink(wires)
+    check("with nothing to undo, [ takes the group's outer layer off",
+          session.group == frozenset({1, 2}), f"{session.group}")
+
+    session.set_picks((7,))
+    session.grow(wires)
+    session.set_group(frozenset({0, 1, 2}))
+    session.shrink(wires)
+    check("a group set from outside clears the undo, so the next [ peels",
+          session.group == frozenset({1, 2}), f"{session.group}")
+
+    session.set_group(frozenset())
+    session.set_picks((7,))
+    session.move_picks()
+    check("g moves the picks into the group and clears them",
+          session.group == frozenset({7}) and session.picks == (),
+          f"{session.group} {session.picks}")
+
+    session.set_group(frozenset({7, 8, 9}))
+    session.set_picks((7,))
+    session.move_picks()
+    check("g moves the picks out when every one is already in the group",
+          session.group == frozenset({8, 9}) and session.picks == (),
+          f"{session.group} {session.picks}")
+
+    session.set_picks(())
+    session.set_group(frozenset())
+    grew = session.grow(wires)
+    check("] with nothing picked and no group refuses, unchanged",
+          grew.refusal == "pick an atom first (click it), or ctrl+click to start a group"
+          and session.group == frozenset() and not grew.changed,
+          f"{grew.refusal!r} {session.group}")
+    check("M refuses the same way, unchanged",
+          session.molecule(wires).refusal
+          == "pick an atom first (click it), or ctrl+click to start a group"
+          and session.group == frozenset(), f"{session.group}")
+    moved = session.move_picks()
+    check("g with nothing picked refuses, unchanged",
+          moved.refusal == "pick atoms first (s, or click them)"
+          and session.picks == () and session.group == frozenset(),
+          f"{moved.refusal!r} {session.picks} {session.group}")
+
+
+def test_the_edit_session_cycles_the_qm_region():
+    print("\nthe EditSession's G cycle toggles the QM region from the input's own "
+          "QMAtoms, and refuses with today's wording (#75)")
+    import tempfile
+
+    from orcamon.tui.editsession import EditSession
+
+    input_line = "! B97-3c\n%pal nprocs 1 end\nQMAtoms {0:3}\n* xyz 0 1\n*\n"
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        job = _session_job(stem="qmx", root=root, inp=input_line)
+
+        session = EditSession()
+        session.show(job, None)
+        session.set_group(frozenset({7, 8, 9}))
+        session.cycle_qm()
+        check("G puts the group into the QM region, from the input's own QMAtoms",
+              session.qm_change == (frozenset({0, 1, 2, 3}),
+                                    frozenset({0, 1, 2, 3, 7, 8, 9})),
+              f"{session.qm_change}")
+        session.cycle_qm()
+        check("a second G on the same atoms returns to no pending change",
+              session.qm_change is None, f"{session.qm_change}")
+
+        session.set_group(frozenset())
+        session.set_picks(())
+        refusal = session.cycle_qm()
+        check("G with nothing picked and no group refuses, unchanged",
+              refusal.refusal == "pick atoms (click them) or build a group first"
+              and session.qm_change is None, f"{refusal.refusal!r}")
+
+        empty = _session_job(stem="empty", root=root, inp="QMAtoms {7:9}\n")
+        session.show(empty, None)
+        session.set_group(frozenset({7, 8, 9}))
+        refusal = session.cycle_qm()
+        check("G refuses a QM region that would be empty, unchanged",
+              refusal.refusal == "the QM region would be empty"
+              and session.qm_change is None, f"{refusal.refusal!r}")
+
+        plain = _session_job(stem="plain", root=root, inp="! B97-3c\n* xyz 0 1\n*\n")
+        session.show(plain, None)
+        session.set_group(frozenset({7, 8, 9}))
+        refusal = session.cycle_qm()
+        check("G on an input without a QMAtoms list refuses, unchanged",
+              refusal.refusal == "this input has no QMAtoms list: G changes the QM "
+                                 "region of a multilayer job" and session.qm_change is None,
+              f"{refusal.refusal!r}")
+
+        xtb = _session_job(stem="xtb", root=root, inp=input_line, program="xtb")
+        session.show(xtb, None)
+        session.set_group(frozenset({7, 8, 9}))
+        refusal = session.cycle_qm()
+        check("G on a job that is not ORCA refuses, naming the program",
+              refusal.refusal == "G changes an ORCA job's QM region; this is a xtb job"
+              and session.qm_change is None, f"{refusal.refusal!r}")
+
+        big = _session_job(stem="big", root=root, inp=input_line, qm=range(12))
+        session.show(big, None)
+        session.set_group(frozenset({7, 8, 9}))
+        refusal = session.cycle_qm()
+        check("G refuses when the pane shows fewer atoms than the system has",
+              refusal.refusal == "the pane shows 10 of the system's 12 atoms: "
+                                 "pick a geometry of the whole system"
+              and session.qm_change is None, f"{refusal.refusal!r}")
 
 
 def test_a_status_reads_in_five_letters():
@@ -6917,6 +7063,8 @@ TESTS = [
     "test_the_jobs_list_owns_the_list",
     "test_the_edit_session_shows_a_job_and_a_point",
     "test_the_edit_session_owns_the_edit_state",
+    "test_the_edit_session_walks_the_group",
+    "test_the_edit_session_cycles_the_qm_region",
     "test_a_status_reads_in_five_letters",
     "test_every_marker_reaches_its_parser",
     "test_the_phase_is_read_from_the_last_banner",
