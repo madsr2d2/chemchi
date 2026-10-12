@@ -1363,8 +1363,8 @@ options:
 
 ```
 usage: orcamon measure [-h] [--root DIR] [--liveness {auto,process,slurm,mtime}]
-                       [--quiet-after S] [--no-cache] [--group SPEC] [--cycle C]
-                       [--step S] [--point N] [--json]
+                       [--quiet-after S] [--no-cache] [--group SPEC] [--atoms SPEC]
+                       [--cycle C] [--step S] [--point N] [--json]
                        JOB [ATOM ...]
 
 the distance, angle or dihedral between 2 to 4 atoms of a geometry
@@ -1387,6 +1387,8 @@ options:
                         state cache
   --group SPEC          one measurement of 2 to 4 comma-separated atoms instead of ATOM;
                         repeat it to measure several at once
+  --atoms SPEC          the same as --group: the atoms as one comma- or space-separated
+                        list, as geom and select take them; repeat it to measure several
   --cycle C             optimization cycle (within --step for a scan)
   --step S              scan step (its last cycle unless --cycle)
   --point N             a point on an IRC or NEB path, a CREST ensemble or an ORCA-

@@ -24,6 +24,9 @@ def add_arguments(p) -> None:
     p.add_argument("--group", action="append", default=[], metavar="SPEC",
                    help="one measurement of 2 to 4 comma-separated atoms instead of ATOM; "
                         "repeat it to measure several at once")
+    p.add_argument("--atoms", dest="atoms_spec", action="append", default=[], metavar="SPEC",
+                   help="the same as --group: the atoms as one comma- or space-separated "
+                        "list, as geom and select take them; repeat it to measure several")
     geometry_address(p)
     output(p, lines=False)
 
@@ -31,11 +34,12 @@ def add_arguments(p) -> None:
 def handler(args, job) -> Result:
     """The distance, angle or dihedral between 2 to 4 atoms of a geometry,
     by ORCA's 0-based atom numbers; with --group, several at once (D6)."""
-    where, atoms, group_specs = read_address(args), args.atoms, args.group
+    where, atoms, group_specs = read_address(args), args.atoms, args.group + args.atoms_spec
 
     if group_specs:
         if atoms:
-            raise UsageError("give the atoms either as arguments or with --group, not both")
+            raise UsageError("give the atoms either as arguments or with --atoms/--group, "
+                             "not both")
         groups = []
         for spec in group_specs:
             try:

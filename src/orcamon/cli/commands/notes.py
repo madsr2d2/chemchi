@@ -2,8 +2,10 @@
 command lives here."""
 from __future__ import annotations
 
+from pathlib import Path
+
 from ...core.orca_input import leading_notes
-from ._shared import Command, Result, UsageError, _job_exit, _orca_only, job_argument, output
+from ._shared import Command, Result, UsageError, _job_exit, job_argument, output
 
 NAME = "notes"
 HELP = "the input's own leading comments: what its author wrote about the job"
@@ -16,17 +18,22 @@ def add_arguments(p) -> None:
 
 
 def handler(args, job) -> Result:
-    """The input's own leading comment block (D3): what its author wrote
-    about the job (mechanism, atom roles, seed lineage) before its first
-    keyword."""
-    _orca_only(job, "notes")
+    """The job's own leading comment block: what its author wrote about the job
+    (mechanism, atom roles, seed lineage) before its first keyword or setting.
+
+    Every program's input carries one -- an ORCA `.inp`, a CREST `job.toml`, an
+    xtb `job.xtb` -- so this is not ORCA-only: which file is read is the one
+    the job list shows for the run."""
+    path = job.inp_path if job.state.program == "orca" else job.file
+    if path is None:
+        raise UsageError(f"no readable input: {job.label}")
     try:
-        text = job.inp_path.read_text(errors="replace")
+        text = Path(path).read_text(errors="replace")
     except OSError:
-        raise UsageError(f"no readable input: {job.inp_path}") from None
+        raise UsageError(f"no readable input: {path}") from None
     notes = leading_notes(text)
-    doc = {"job": job.label, "input": job.inp_path.name, "notes": notes}
-    lines = [(notes if notes else f"{job.inp_path.name}: no leading notes")]
+    doc = {"job": job.label, "input": Path(path).name, "notes": notes}
+    lines = [(notes if notes else f"{Path(path).name}: no leading notes")]
     return Result(doc=doc, lines=lines, code=_job_exit(job))
 
 
