@@ -16,6 +16,7 @@ from ...core import commandjob
 from ...core.geometry import measure
 from ...core.report import describe_point
 from ...core.resolve import ResolveError
+from ...core.status import PROGRAM_NAMES
 from ._shared import (
     Command, Common, NEW_DIR_HELP, Result, UsageError, _draft_exit, _draft_loader, _load,
     _orca_only, _point_doc, _refuse_if_running, _requested_point, _rerun_hint,
@@ -131,6 +132,7 @@ class _OrcaRequest:
     replace: bool
     no_focus: bool
     yes: bool
+    source_text: str | None
 
 
 @dataclass
@@ -246,7 +248,10 @@ def _same_system(template, job, atoms) -> None:
 
 
 def _read_orca(args, opts: Common, job) -> _OrcaRequest:
-    """Step one for an ORCA job: read and validate the flags into plain values."""
+    """Step one for an ORCA job: read and validate the flags into plain values.
+    A CREST or xtb source has no ORCA input, so it gives the geometry and the
+    charge and multiplicity only and the `!` line must come from `--keywords`
+    or an ORCA template's `--like` (ADR-0010)."""
     crest_only = (args.method is not None or args.solvent is not None
                   or args.threads is not None or args.charge is not None
                   or args.mult is not None or args.md_length is not None
@@ -259,7 +264,18 @@ def _read_orca(args, opts: Common, job) -> _OrcaRequest:
                          "--md-length, --md-temp and the --orca options work with --crest")
     if (args.irc_steps is not None or args.irc_step_size is not None) and not args.irc:
         raise UsageError("--irc-steps and --irc-step-size work with --irc")
-    _orca_only(job, "derive")
+    if job.state.program != "orca":
+        # A CREST or xtb job has no ORCA input to copy: all it can give is its
+        # geometry and its charge and multiplicity, so the written input's `!`
+        # line comes from --keywords, or from an ORCA template via --like.
+        if args.replace:
+            raise UsageError("--replace rewrites the source's own ORCA input, and "
+                             f"{job.label} is a {PROGRAM_NAMES[job.state.program]} job")
+        if args.keywords is None and args.like is None:
+            raise UsageError(
+                f"{job.label} is a {PROGRAM_NAMES[job.state.program]} job: deriving an "
+                "ORCA job from it needs --keywords for the ! line, or --like an ORCA "
+                "job of the same system")
     inhess = None
     inhess_doc = None
     if args.inhess:
@@ -275,6 +291,25 @@ def _read_orca(args, opts: Common, job) -> _OrcaRequest:
             raise UsageError(str(exc)) from None
         _orca_only(template, "derive --like")
         _same_system(template, job, point.atoms)
+    source_text = None
+    if template is job and job.state.program != "orca":
+        charge = job.input.charge if job.input is not None else None
+        mult = job.input.mult if job.input is not None else None
+        if charge is None or mult is None:
+            raise UsageError("the source's charge and multiplicity are not known: "
+                             "give --charge and --mult")
+        line = (args.keywords or "").strip().lstrip("!").strip()
+        source_text = (f"! {line}\n"
+                       f"* xyzfile {charge} {mult} {job.state.stem}.xyz\n")
+
+    def base_input_text() -> str:
+        """The text the draft is built from: the source's own input, or the
+        minimal one written for a CREST/xtb source -- its ! line and the `*`
+        line whose geometry `write_draft` replaces."""
+        if source_text is not None:
+            return source_text
+        return template.inp_path.read_text(errors="replace")
+
     scan = _scan_spec(args, point)
     if args.single_point:
         if args.replace:
@@ -292,7 +327,7 @@ def _read_orca(args, opts: Common, job) -> _OrcaRequest:
             raise UsageError("--inhess and a --scan-* do not combine: a relaxed scan is "
                              "driven by the model Hessian")
         _scan_needs_an_optimizer(args.keywords, template)
-        removed = draft.opt_hessian_lines(template.inp_path.read_text(errors="replace"))
+        removed = draft.opt_hessian_lines(base_input_text())
         scan["removed"] = removed
     scan_tuple = None if scan is None else (scan["letter"], scan["atoms"], scan["start"],
                                             scan["end"], scan["steps"])
@@ -333,7 +368,7 @@ def _read_orca(args, opts: Common, job) -> _OrcaRequest:
     if args.qm_atoms is not None or args.add_qm is not None or args.remove_qm is not None:
         from ...core.orca_input import qm_atoms
 
-        before = qm_atoms(template.inp_path.read_text(errors="replace"))
+        before = qm_atoms(base_input_text())
         if before is None:
             raise UsageError("the input has no QMAtoms { } list to change: "
                              "take a multilayer job's input with derive --like JOB")
@@ -364,7 +399,7 @@ def _read_orca(args, opts: Common, job) -> _OrcaRequest:
                         irc_doc=irc_doc, irc_lines=irc_lines, scan=scan, scan_tuple=scan_tuple,
                         scan_lines=scan_lines, after=after, qm_doc=qm_doc, qm_lines=qm_lines,
                         draft=args.draft, replace=args.replace, no_focus=args.no_focus,
-                        yes=args.yes)
+                        yes=args.yes, source_text=source_text)
 
 
 def _work_orca(job, req: _OrcaRequest, loader) -> _Outcome:
@@ -422,7 +457,7 @@ def _work_orca(job, req: _OrcaRequest, loader) -> _Outcome:
         written = draft.write_draft(template, point.atoms, Path(req.draft), note,
                                     keywords=req.keywords, inhess=req.inhess, qm_atoms=req.after,
                                     keep_header=template is job, scan=req.scan_tuple, irc=req.irc,
-                                    single_point=req.single_point)
+                                    single_point=req.single_point, source_text=req.source_text)
     except draft.DraftError as exc:
         raise UsageError(str(exc)) from None
     focus = None if req.no_focus else draft.FocusIntent()

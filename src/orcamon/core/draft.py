@@ -335,7 +335,8 @@ def write_draft(job: Job, atoms: list, directory, note: str,
                 keywords: str | None = None, inhess: Path | None = None,
                 qm_atoms=None, whole_system: bool = True,
                 charge: int | None = None, keep_header: bool = True,
-                scan=None, irc=None, single_point: bool = False) -> Draft:
+                scan=None, irc=None, single_point: bool = False,
+                source_text: str | None = None) -> Draft:
     """Make the draft job `directory` from `job` with the geometry `atoms`.
 
     Every refusal comes before anything is created; the directory is made
@@ -359,7 +360,10 @@ def write_draft(job: Job, atoms: list, directory, note: str,
     `(hess_path, steps, step_size)` tuple, writes an `%irc` block that reads
     `hess_path`'s Hessian; None leaves the input's `%irc` alone. `single_point`
     drops the `%geom`, `%irc` and `%neb` blocks, leaving a single point on the
-    input's geometry; the layer, charge and multiplicity stay."""
+    input's geometry; the layer, charge and multiplicity stay. `source_text` is
+    the text to build from instead of reading `job`'s own input -- what `derive`
+    passes for a CREST or xtb source, which has no ORCA input to copy; None
+    reads the job's, as every other caller does."""
     directory = Path(directory)
     if keywords is not None:
         keywords = keywords.strip()
@@ -370,10 +374,13 @@ def write_draft(job: Job, atoms: list, directory, note: str,
     if not directory.parent.is_dir():
         raise DraftError(f"{directory.parent} does not exist: a draft directory is made in an existing one")
 
-    try:
-        text = job.inp_path.read_text(errors="replace")
-    except OSError:
-        raise DraftError(f"no readable input: {job.inp_path}") from None
+    if source_text is None:
+        try:
+            text = job.inp_path.read_text(errors="replace")
+        except OSError:
+            raise DraftError(f"no readable input: {job.inp_path}") from None
+    else:
+        text = source_text
     if not keep_header:
         text = _without_header(text)
 
