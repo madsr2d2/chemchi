@@ -3204,6 +3204,136 @@ def test_the_edit_session_previews_and_steps_an_edit():
           moved.preview.target == GROUP_MOVE_STEP, f"{moved.preview.target}")
 
 
+def test_the_edit_session_backs_out_in_order():
+    print("\nthe EditSession backs out one step at a time: the preview, the "
+          "pending QM-region change, then -- past the widget's animation -- "
+          "the picks, then the group (#75)")
+    from orcamon.tui.editsession import EditSession
+
+    job = _session_job(cycles=2)
+    early, _ = job.state.points
+
+    session = EditSession()
+    session.show(job, early)
+    session.set_picks((3, 4))
+    session.set_group(frozenset({7, 8, 9}))
+    session.set_qm_change((frozenset({0}), frozenset({0, 1})))
+    session.preview_value(2.0)
+
+    first = session.back_out()
+    check("with a preview, a pending change, picks and a group all set, back-out "
+          "drops the preview first and keeps the rest",
+          first.backed_out == "preview" and first.changed
+          and session.preview is None
+          and session.qm_change == (frozenset({0}), frozenset({0, 1}))
+          and session.picks == (3, 4) and session.group == frozenset({7, 8, 9}),
+          f"{first} {session.preview} {session.qm_change} {session.picks} "
+          f"{session.group}")
+
+    second = session.back_out()
+    check("then the pending QM-region change, keeping the picks and the group",
+          second.backed_out == "qm_change" and second.changed
+          and session.qm_change is None
+          and session.picks == (3, 4) and session.group == frozenset({7, 8, 9}),
+          f"{second} {session.qm_change} {session.picks} {session.group}")
+
+    third = session.back_out()
+    check("then it reports nothing of its own: the widget's animation comes "
+          "before the picks",
+          third.backed_out is None and not third.changed
+          and session.picks == (3, 4) and session.group == frozenset({7, 8, 9}),
+          f"{third} {session.picks} {session.group}")
+
+    fourth = session.back_out(past_animation=True)
+    check("asked for the later steps it clears the picks first",
+          fourth.backed_out == "picks" and fourth.changed
+          and session.picks == () and session.group == frozenset({7, 8, 9}),
+          f"{fourth} {session.picks} {session.group}")
+
+    fifth = session.back_out(past_animation=True)
+    sixth = session.back_out(past_animation=True)
+    check("then the group, then reports nothing to do",
+          fifth.backed_out == "group" and fifth.changed
+          and session.group == frozenset()
+          and sixth.backed_out is None and not sixth.changed,
+          f"{fifth} {sixth} {session.group}")
+
+
+def test_the_edit_session_says_what_w_would_write():
+    print("\nthe EditSession says what w would write -- the job, the atoms, the "
+          "note, the QM atoms and the selection -- or that there is nothing to "
+          "write (#75)")
+    import tempfile
+
+    from orcamon.tui.editsession import EditSession
+
+    with tempfile.TemporaryDirectory() as tmp:
+        job = _session_job(stem="qmx", root=tmp, cycles=2,
+                           inp="! B97-3c\nQMAtoms {0:3}\n* xyz 0 1\n*\n")
+        early, _ = job.state.points
+
+        session = EditSession()
+        session.show(job, early)
+        check("with no preview and no pending change there is nothing to write",
+              session.write_target().info is None, f"{session.write_target()}")
+
+        session.set_picks((3, 4))
+        session.set_group(frozenset({7, 8, 9}))
+        session.preview_value(2.0)
+        preview = session.preview
+        plan = session.write_target().info
+        check("a preview alone names the job, the cycle and its action, and "
+              "writes the preview's own atoms",
+              plan.job is job and plan.atoms is preview.result.atoms
+              and plan.note == ("qmx · cycle 1 · set distance 3-4 to 2.000 Å "
+                                "(was 1.820 Å)")
+              and plan.qm_atoms is None and plan.picked == (3, 4)
+              and plan.group is None and plan.atoms is not early.atoms,
+              f"{plan}")
+
+        session.set_preview(None)
+        session.set_qm_change((frozenset({0, 1, 2, 3}),
+                               frozenset({0, 1, 2, 3, 7, 8, 9})))
+        plan = session.write_target().info
+        check("a pending QM-region change alone writes the geometry shown, the "
+              "note naming it, the new QM atoms, and the picks and group the "
+              "written job is shown with",
+              plan.job is job and plan.atoms is early.atoms
+              and plan.note == "qmx · cycle 1 · QMAtoms 4 -> 7"
+              and plan.qm_atoms == frozenset({0, 1, 2, 3, 7, 8, 9})
+              and plan.picked == (3, 4) and plan.group == frozenset({7, 8, 9}),
+              f"{plan}")
+
+        session.preview_value(2.0)
+        plan = session.write_target().info
+        check("with both, the note names the preview's action first and the "
+              "QM-region change second",
+              plan.note == ("qmx · cycle 1 · set distance 3-4 to 2.000 Å "
+                            "(was 1.820 Å) · QMAtoms 4 -> 7")
+              and plan.atoms is session.preview.result.atoms
+              and plan.qm_atoms == frozenset({0, 1, 2, 3, 7, 8, 9}),
+              f"{plan.note!r}")
+
+        session.written()
+        check("once the write is reported the preview and the pending change "
+              "are gone",
+              session.preview is None and session.qm_change is None,
+              f"{session.preview} {session.qm_change}")
+
+        moved = EditSession()
+        moved.show(_session_job(atoms=MOVE_ATOMS), None)
+        moved.set_picks((0, 1))
+        moved.set_group(frozenset({2, 3, 4}))
+        moved.preview_move(1.0)
+        plan = moved.write_target().info
+        check("a group-move preview writes its own moved atoms and names the "
+              "group the new job is shown with",
+              plan.atoms is moved.preview.result.atoms
+              and plan.note.endswith("move 3 atoms (2:4) +1.00 Å away from 0:1")
+              and plan.group == frozenset({2, 3, 4})
+              and plan.picked == (0, 1), f"{plan}")
+
+
 def test_a_status_reads_in_five_letters():
     print("\nthe job list's status is short enough for its column (D5)")
     from orcamon.tui import jobtree
@@ -7164,6 +7294,8 @@ TESTS = [
     "test_the_edit_session_walks_the_group",
     "test_the_edit_session_cycles_the_qm_region",
     "test_the_edit_session_previews_and_steps_an_edit",
+    "test_the_edit_session_backs_out_in_order",
+    "test_the_edit_session_says_what_w_would_write",
     "test_a_status_reads_in_five_letters",
     "test_every_marker_reaches_its_parser",
     "test_the_phase_is_read_from_the_last_banner",
