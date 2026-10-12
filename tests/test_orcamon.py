@@ -1261,6 +1261,127 @@ def test_the_pane_draws_a_multilayer_job_whole():
         asyncio.run(drive())
 
 
+def test_the_pane_animates_a_multilayer_mode_whole():
+    print("\nthe pane animates a mode that fits the whole system, not the QM block")
+    import asyncio
+    import tempfile
+    import time as _time
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp) / "tree"
+        # Mode 23 covers the input's 8 atoms while the log printed only the QM
+        # block's 3; mode 14 covers 5, which no structure of the job holds.
+        _multilayer_mode_job(root, "multi", n_freqs=24, n_atoms=8, moving=23)
+        _multilayer_mode_job(root, "loose", n_freqs=15, n_atoms=5, moving=14)
+
+        async def drive():
+            from orcamon.tui.app import MonitorApp
+            app = MonitorApp(root, liveness="mtime", graphics="text", notify_mode="off")
+            async with app.run_test(size=(180, 50)) as pilot:
+                geometry = app.query_one("#geometry")
+                table = app.query_one("#job_table")
+                deadline = _time.monotonic() + 5
+                while not (app.jobs and all(j.parsed for j in app.jobs)) \
+                        and _time.monotonic() < deadline:
+                    await pilot.pause(0.05)
+                # The tree opens on the first job (loose); open multi's folded
+                # branch and step onto its file row.
+                table.focus()
+                await pilot.press("down", "down", "l", "down")
+                await pilot.pause(0.4)
+                multi = app.selected_job()
+                check("the pane shows the whole system the log did not print",
+                      multi is not None and multi.label == "multi"
+                      and len(geometry.session.atoms) == 8,
+                      f"{multi and multi.label} {len(geometry.session.atoms)}")
+
+                check("its Hessian's mode is the job's to animate",
+                      geometry.show_mode(23) is True, f"{geometry.mode_index}")
+                geometry._mode_s = 1.0
+                drawn = geometry._apply_mode(geometry.session.atoms, multi)
+                rounded = lambda a: (a[0], round(a[1], 4), round(a[2], 4), round(a[3], 4))
+                check("the animation displaces the whole system, the environment included",
+                      len(drawn) == 8 and rounded(drawn[0]) == ("C", 0.1155, 0.1155, 0.1155)
+                      and rounded(drawn[4]) == ("C", 6.1155, 0.1155, 0.1155),
+                      f"{drawn[:5]}")
+
+                await pilot.press("up", "up")
+                await pilot.pause(0.4)
+                other = app.selected_job()
+                check("another job's mode is still the job's to animate",
+                      other is not None and other.label == "loose"
+                      and geometry.show_mode(14) is True,
+                      f"{other and other.label} {geometry.mode_index}")
+                geometry._mode_s = 1.0
+                shown = geometry.session.atoms
+                check("a mode that fits no structure draws the shown atoms unchanged",
+                      geometry._apply_mode(shown, other) is shown, f"{geometry.session.atoms}")
+
+        asyncio.run(drive())
+
+
+def test_the_pane_resolves_a_mode_once_per_geometry():
+    print("\nthe mode animation asks the resolver once per shown geometry, not per frame")
+    import asyncio
+    import tempfile
+    import time as _time
+    from pathlib import Path
+
+    from orcamon.core import vibrations
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp) / "tree"
+        _multilayer_mode_job(root, "multi", n_freqs=24, n_atoms=8, moving=23)
+
+        calls = []
+
+        async def drive():
+            from orcamon.tui.app import MonitorApp
+            app = MonitorApp(root, liveness="mtime", graphics="text", notify_mode="off")
+            async with app.run_test(size=(180, 50)) as pilot:
+                geometry = app.query_one("#geometry")
+                table = app.query_one("#job_table")
+                deadline = _time.monotonic() + 5
+                while not (app.jobs and all(j.parsed for j in app.jobs)) \
+                        and _time.monotonic() < deadline:
+                    await pilot.pause(0.05)
+                table.focus()
+                await pilot.press("down", "down", "l", "down")
+                await pilot.pause(0.4)
+                job = app.selected_job()
+                before = len(calls)
+                geometry.show_mode(23)
+                geometry._mode_s = 1.0
+                # Five frames of one mode on one geometry: a frame draws
+                # through `render`, which applies the mode to the very same
+                # atom list the pane shows. Only a count of resolver calls can
+                # show that the file read behind one resolution happens once
+                # -- how often the pane asks is in no output of the pane's.
+                for _ in range(5):
+                    geometry.render()
+                    geometry._apply_mode(geometry.session.atoms, job)
+                check("one resolution for one mode on one geometry, five frames on",
+                      len(calls) - before == 1, f"{calls[before:]}")
+                # A changed point hands the pane a new atom list, as
+                # `geometry_shown` does, and must resolve against it again.
+                geometry._apply_mode(list(geometry.session.atoms), job)
+                check("a changed geometry resolves again",
+                      len(calls) - before == 2, f"{calls[before:]}")
+
+        real = vibrations.resolve_mode
+
+        def counting(job, index, atoms=None):
+            calls.append(index)
+            return real(job, index, atoms)
+
+        vibrations.resolve_mode = counting
+        try:
+            asyncio.run(drive())
+        finally:
+            vibrations.resolve_mode = real
+
+
 def test_snapshot_writes_a_png():
     print("\nsnapshot: renders a job's geometry to a PNG, or exits 2 with no geometry")
     from PIL import Image
@@ -16186,6 +16307,8 @@ TESTS = [
     "test_a_docker_job_is_a_path_of_poses",
     "test_a_multilayer_job_uses_the_whole_system",
     "test_the_pane_draws_a_multilayer_job_whole",
+    "test_the_pane_animates_a_multilayer_mode_whole",
+    "test_the_pane_resolves_a_mode_once_per_geometry",
     "test_snapshot_writes_a_png",
     "test_a_path_is_listed_and_drawn",
     "test_an_neb_is_listed_and_drawn",
