@@ -709,11 +709,12 @@ class RotatableGeometryImage(Widget):
         self._rock_timer = None
         self._rock_t0 = 0.0
         # The imaginary mode `i` is animating: ORCA's own mode index (None
-        # when off), the structures tried when the pane's own geometry does
-        # not hold it, and the title mark. `_mode_s` is the phase, a sine of
-        # the elapsed time.
+        # when off) and the title mark. `_mode_s` is the phase, a sine of
+        # the elapsed time. The resolver's answer for the geometry on screen
+        # is `_mode_resolved`, made when the animation starts or the shown
+        # geometry changes, never per frame.
         self.mode_index = None
-        self._mode_alternates: list = []
+        self._mode_resolved: tuple | None = None
         self.mode_label = ""
         self._mode_s = 0.0
         self._mode_t0 = 0.0
@@ -973,23 +974,22 @@ class RotatableGeometryImage(Widget):
             position = indices.index(self.mode_index) + 1 if self.mode_index in indices else 0
         if position >= len(indices):
             self._stop_modes()
-            self._mode_alternates = []
         else:
             self._start_mode_at(modes, kind, position)
         self._input.request()
         self.app.update_detail()
 
     def _start_mode_at(self, modes: list, kind: str, position: int) -> None:
-        """Start the mode at `position` in `modes`: the animation, the
-        structures to try when the pane's own geometry does not hold it, and
-        the title label naming its place in the cycle. Shared by the `i`/`I`
-        cycle and `show_mode`, so a mode the agent names is labelled exactly
-        as one reached by hand. A mode animation replaces the preview (D9)."""
+        """Start the mode at `position` in `modes`: the animation and the
+        title label naming its place in the cycle. The structure it is drawn
+        on is the resolver's answer, made on the first frame. Shared by the
+        `i`/`I` cycle and `show_mode`, so a mode the agent names is labelled
+        exactly as one reached by hand. A mode animation replaces the preview
+        (D9)."""
         self.session.set_preview(None)
         indices = [mode.index for mode in modes]
         self.mode_index = indices[position]
         self._start_modes()
-        self._mode_alternates = vibrations.alternate_geometries(self.session.job)
         self.mode_label = (f"mode {indices[position]} {modes[position].cm1:.1f} cm-1 "
                            f"({kind}{position + 1}/{len(indices)})")
 
@@ -1014,7 +1014,6 @@ class RotatableGeometryImage(Widget):
         """Stop animating a mode, as the `i` and `I` cycles do after their
         last one."""
         self._stop_modes()
-        self._mode_alternates = []
         self._input.request()
         self.app.update_detail()
 
@@ -1036,31 +1035,46 @@ class RotatableGeometryImage(Widget):
             self._mode_timer.stop()
             self._mode_timer = None
         self.mode_index = None
+        self._mode_resolved = None
         self.mode_label = ""
         self._mode_s = 0.0
+
+    def _resolved_mode(self, atoms: list, job: Job):
+        """The resolver's answer for the mode animating now on the geometry
+        shown: the atoms it is drawn on, with the mode and the QM indices to
+        draw it with, or a `ModeRefusal`.
+
+        The answer is made once and held until the mode or the geometry on
+        screen changes -- several animation frames a second must not each ask
+        the resolver, which reads a file from disk to find the job's
+        alternate structures. The job, the mode number and the atom list are
+        held by identity, the way the panes compare a geometry, so a recycled
+        `id` cannot pass for the geometry the answer was made for."""
+        cached = self._mode_resolved
+        if (cached is not None and cached[0] is job
+                and cached[1] == self.mode_index and cached[2] is atoms):
+            return cached[3]
+        answer = vibrations.resolve_mode(job, self.mode_index, atoms)
+        self._mode_resolved = (job, self.mode_index, atoms, answer)
+        return answer
 
     def _apply_mode(self, atoms: list, job: Job | None) -> list:
         """The atoms to draw: displaced along the current mode's own pattern
         at the current phase, or unchanged when there is no mode, the job has
-        none, or none maps onto these atoms.
+        none, or the resolver refuses to draw it on these atoms.
 
-        A mode drawn on a fallback structure replaces `atoms` whole; the
+        A mode drawn on another structure replaces `atoms` whole; the
         renderer keeps `job.state.qm_atom_indices` for the host/guest split,
         which is the same global index set on either structure."""
         if self.mode_index is None or job is None:
             return atoms
-        mode = vibrations.find_mode(job.state, self.mode_index)
-        if mode is None:
+        resolution = self._resolved_mode(atoms, job)
+        if isinstance(resolution, vibrations.ModeRefusal):
             return atoms
-        chosen = vibrations.mode_geometry([atoms] + self._mode_alternates,
-                                          job.state.qm_atom_indices, mode)
-        if chosen is None:
-            return atoms
-        drawn, qm = chosen
-        offs = vibrations.offsets(drawn, qm, mode)
+        offs = vibrations.offsets(resolution.atoms, resolution.qm_atom_indices, resolution.mode)
         if offs is None:
             return atoms
-        return vibrations.displaced(drawn, offs, self._mode_s)
+        return vibrations.displaced(resolution.atoms, offs, self._mode_s)
 
     def action_select_atoms(self) -> None:
         """`s`: type up to four atom numbers to ring and measure (D8)."""
@@ -1160,7 +1174,6 @@ class RotatableGeometryImage(Widget):
         if not outcome.changed:
             return
         self._stop_modes()
-        self._mode_alternates = []
         self._input.request()
         self.app.update_detail()
 
