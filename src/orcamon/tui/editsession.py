@@ -160,13 +160,16 @@ class EditSession:
         """
         job_changed = job is not self.job
         shown_changed = job_changed or point is not self.point
-        self.job = job
-        self.point = point
         if job_changed:
             self.picks = ()
             self.group = frozenset()
             self._group_undo.clear()
             self.qm_change = None
+        # The job is recorded after its predecessor's edit state is cleared:
+        # a drawing worker reads this session from its own thread, and must
+        # never pair the new job with the old job's group or QM split.
+        self.job = job
+        self.point = point
         return Outcome(job_changed=job_changed, shown_changed=shown_changed)
 
     @property

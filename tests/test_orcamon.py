@@ -7889,6 +7889,9 @@ def test_the_group_keys_reach_the_session():
                 await pilot.pause(0.2)
 
             await click(cell(2), control=True)
+            check("a ctrl+click starts the group and leaves the picks alone",
+                  geometry.session.group == frozenset({2}) and geometry.session.picks == (),
+                  f"{geometry.session.group} {geometry.session.picks}")
             await press("right_square_bracket")
             check("] reaches the walk and the pane draws the grown group",
                   geometry.session.group == frozenset({0, 2}) and "group 2" in title(),
@@ -7899,11 +7902,30 @@ def test_the_group_keys_reach_the_session():
                   geometry.session.group == frozenset({2}) and "group 1" in title(),
                   f"{geometry.session.group} {title()!r}")
 
+            # The click rules are the widget's own, so only a click can pin
+            # them: no session test sees which atom a click names or what
+            # ctrl does with it.
+            await click(cell(1), control=True)
+            check("a ctrl+click adds an atom to the group",
+                  geometry.session.group == frozenset({1, 2}), f"{geometry.session.group}")
+            await click(cell(1), control=True)
+            await click(cell(2), control=True)
+            check("a ctrl+click on an atom already in the group takes it out",
+                  geometry.session.group == frozenset(), f"{geometry.session.group}")
+
             await click(cell(1))
+            check("a plain click still picks the atom",
+                  geometry.session.picks == (1,) and geometry.session.group == frozenset(),
+                  f"{geometry.session.picks} {geometry.session.group}")
             await press("M")
             check("M reaches the walk and the pane draws the molecule the picks sit in",
                   geometry.session.group == frozenset({0, 1, 2}) and "group 3" in title(),
                   f"{geometry.session.group} {title()!r}")
+
+            await press("left_square_bracket")
+            check("[ undoes M", geometry.session.group == frozenset(),
+                  f"{geometry.session.group}")
+            await press("M")
 
             await press("escape")
             await press("escape")
@@ -7925,6 +7947,12 @@ def test_the_group_keys_reach_the_session():
             check("g with nothing picked is refused with today's text",
                   "pick atoms first (s, or click them)" in seen,
                   f"{seen!r}")
+
+            await press("M")
+            check("M with nothing picked is refused with today's text",
+                  seen.count("pick an atom first (click it), or ctrl+click to start a group") == 2
+                  and geometry.session.group == frozenset(),
+                  f"{seen!r} {geometry.session.group}")
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
