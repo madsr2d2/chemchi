@@ -1604,6 +1604,148 @@ def test_the_qm_map_needs_indices_that_fit():
           f"{vibrations.mode_geometry([pane, alternate], qm, mode)}")
 
 
+def _mode_job(root, stem, atoms=None, *, freqs=None, vectors=None, qm=None,
+              inp=None, xyz=None, written=None):
+    """A parsed Job for the resolver tests: the geometry the log printed
+    (`atoms` -- the QM block of a multilayer job), a final Hessian of `freqs`
+    and `vectors`, the input `inp` with its coordinates file `xyz` (a name and
+    the atoms in it), and the whole-system geometry `written` as `(atoms,
+    source)`, standing in for what a refresh would have read from the file the
+    job wrote or the input names. No terminal and no refresh, so the file
+    geometry is exactly the one given."""
+    from orcamon.core.geometry import FileGeometry
+
+    where = Path(root) / stem
+    where.mkdir(parents=True)
+    if inp is not None:
+        (where / f"{stem}.inp").write_text(inp)
+    if xyz is not None:
+        name, coords = xyz
+        (where / name).write_text(
+            f"{len(coords)}\n{name}\n"
+            + "".join(f"{el} {x:.6f} {y:.6f} {z:.6f}\n" for el, x, y, z in coords))
+    state = JobState(path=where, stem=stem)
+    if atoms:
+        _feed(state, "CARTESIAN COORDINATES (ANGSTROEM)\n---------------------------------")
+        for el, x, y, z in atoms:
+            state.feed_line(f"  {el:<2} {x:16.9f} {y:16.9f} {z:16.9f}")
+        state.feed_line("")
+    if freqs:
+        _feed(state, _modes_block(list(freqs), vectors))
+        state.feed_line("")
+    if qm is not None:
+        state.qm_atom_indices = set(qm)
+    job = Job(where, stem, Path("/"), label=stem)
+    job.state, job.parsed = state, True
+    job.input = parse_input(inp) if inp is not None else None
+    if written is not None:
+        job.file_geometry = FileGeometry(list(written[0]), written[1])
+    return job
+
+
+def test_resolve_mode_names_the_structure_a_mode_is_drawn_on():
+    print("\nresolve_mode returns the structure a mode is drawn on, or the refusal")
+    import tempfile
+    from orcamon.core import vibrations
+
+    def hessian(n_modes, n_atoms, moving):
+        """`(freqs, vectors)`: `n_modes` all-real frequencies -- one per mode,
+        ORCA's own numbering -- of which `moving` carries a displacement
+        pattern for `n_atoms`, the rest print nothing."""
+        freqs = [float(i + 1) for i in range(n_modes)]
+        vectors = {i: [0.0] * (3 * n_atoms) for i in range(n_modes)}
+        vectors[moving] = [0.1] * (3 * n_atoms)
+        return freqs, vectors
+
+    atoms3 = [("C", float(i), 0.0, 0.0) for i in range(3)]
+    atoms4 = [("C", float(i), 0.0, 0.0) for i in range(4)]
+    atoms8 = [("C", float(i), 0.0, 0.0) for i in range(8)]
+    f9, v9 = hessian(9, 3, 3)
+    f12, v12 = hessian(12, 4, 11)
+    f24, v24 = hessian(24, 8, 23)
+    multilayer = ("! QM/XTB r2SCAN-3c Opt\n%qmmm\n  QMAtoms {5:7} end\nend\n"
+                  "* xyzfile 0 1 start.xyz\n")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        plain = _mode_job(tmp, "one", atoms3, freqs=f9, vectors=v9)
+        got = vibrations.resolve_mode(plain, 3, atoms3)
+        check("the structure the caller has in hand, when it holds the mode, comes back",
+              isinstance(got, vibrations.ModeOnGeometry) and got.atoms == atoms3
+              and got.mode.index == 3 and got.qm_atom_indices is None, f"{got}")
+
+        multi = _mode_job(tmp, "multi", atoms3, freqs=f24, vectors=v24, qm={5, 6, 7},
+                          inp=multilayer, xyz=("start.xyz", atoms8),
+                          written=(atoms8, "job.multi.xyz"))
+        got = vibrations.resolve_mode(multi, 23, atoms3)
+        check("a caller's subsystem gives way to the geometry file the job wrote",
+              isinstance(got, vibrations.ModeOnGeometry) and got.atoms == atoms8
+              and got.qm_atom_indices == {5, 6, 7}, f"{got}")
+
+        asked = vibrations.resolve_mode(multi, 23)
+        check("asked with nothing, the whole system comes back with its QM indices",
+              isinstance(asked, vibrations.ModeOnGeometry) and asked.atoms == atoms8
+              and asked.qm_atom_indices == {5, 6, 7}, f"{asked}")
+
+        fromfile = _mode_job(tmp, "fromfile", atoms3, freqs=f12, vectors=v12,
+                             inp="! B97-3c Opt Freq\n* xyzfile 0 1 start.xyz\n",
+                             xyz=("start.xyz", atoms4))
+        got = vibrations.resolve_mode(fromfile, 11, atoms3)
+        check("with no file the job wrote, the input's coordinates file holds it",
+              isinstance(got, vibrations.ModeOnGeometry) and got.atoms == atoms4
+              and got.qm_atom_indices is None, f"{got}")
+
+        got = vibrations.resolve_mode(plain, 99)
+        check("a mode number the job does not have is a refusal naming the ones it has",
+              isinstance(got, vibrations.ModeRefusal) and got.kind == "no-such-mode"
+              and got.message == "no mode 99 in this job; available: none imaginary; "
+                                 "real: 9 modes, 0-8", f"{got}")
+
+        loose = _mode_job(tmp, "loose", atoms3, freqs=f12, vectors=v12)
+        got = vibrations.resolve_mode(loose, 11, atoms3)
+        check("a mode no structure holds is a refusal naming the mode's atoms",
+              isinstance(got, vibrations.ModeRefusal) and got.kind == "no-geometry"
+              and got.message == "no geometry in this job holds mode 11 (4 atoms)", f"{got}")
+        check("and asking with nothing refuses it the same way",
+              vibrations.resolve_mode(loose, 11).message
+              == "no geometry in this job holds mode 11 (4 atoms)")
+
+
+def test_whole_system_point_is_the_logs_or_the_files():
+    print("\nwhole_system_point returns the log's point, the file's geometry, or nothing")
+    import tempfile
+    from orcamon.core import vibrations
+
+    atoms3 = [("C", float(i), 0.0, 0.0) for i in range(3)]
+    atoms8 = [("C", float(i), 0.0, 0.0) for i in range(8)]
+    multilayer = ("! QM/XTB r2SCAN-3c Opt\n%qmmm\n  QMAtoms {5:7} end\nend\n"
+                  "* xyzfile 0 1 start.xyz\n")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        plain = _mode_job(tmp, "plain", atoms3)
+        check("the log's latest point when the job is not partial",
+              vibrations.whole_system_point(plain) is plain.state.points[-1],
+              f"{vibrations.whole_system_point(plain)}")
+
+        # This job's log printed only the QM block of a multilayer job, so the
+        # whole system is the file its input names, not the point it printed.
+        multi = _mode_job(tmp, "multi", atoms3, qm={5, 6, 7}, inp=multilayer,
+                          xyz=("start.xyz", atoms8),
+                          written=(atoms8, "input geometry, start.xyz"))
+        check("the file geometry when the log printed only a subsystem",
+              vibrations.whole_system_point(multi) is multi.file_geometry,
+              f"{vibrations.whole_system_point(multi)}")
+
+        silent = _mode_job(tmp, "silent", written=(atoms8, "job.silent.xyz"))
+        check("the file geometry when the log printed nothing",
+              vibrations.whole_system_point(silent) is silent.file_geometry,
+              f"{vibrations.whole_system_point(silent)}")
+
+        empty = _mode_job(tmp, "empty")
+        check("and nothing when there is neither",
+              vibrations.whole_system_point(empty) is None,
+              f"{vibrations.whole_system_point(empty)}")
+
+
 def test_a_frame_is_a_small_faithful_palette_png():
     print("\na frame goes out as a palette PNG, rendered without matplotlib")
     import io
@@ -7254,6 +7396,8 @@ TESTS = [
     "test_two_geometries_compare_by_rmsd_and_movers",
     "test_the_mode_geometry_falls_back_to_an_alternate",
     "test_the_qm_map_needs_indices_that_fit",
+    "test_resolve_mode_names_the_structure_a_mode_is_drawn_on",
+    "test_whole_system_point_is_the_logs_or_the_files",
     "test_a_frame_is_a_small_faithful_palette_png",
     "test_near_atoms_hide_far_ones",
     "test_spheres_are_shaded",
