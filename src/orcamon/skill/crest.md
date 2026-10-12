@@ -85,7 +85,7 @@ refuse, warns when `PAL` needs a missing `mpirun`, and warns about CREST 3.1 key
 
 ## Running it and reading the result
 
-`orcamon run DIR` starts `crest job.toml` (the binary from `--crest PATH`, `ORCAMON_CREST` or PATH), detached; `orcamon wait DIR --until done` waits for it and `orcamon stop DIR` ends it. A finished search's ensemble is a path: `orcamon energies DIR` is one row per structure with its dE from the lowest, and `orcamon geom DIR --point N` is structure N. An `ancopt` run reads like an optimization: `orcamon energies DIR` per cycle, then `orcamon connectivity DIR` before trusting it. `orcamon input DIR` says what the job file asks for.
+`orcamon run DIR` starts `crest job.toml` (the binary from `--crest PATH`, `ORCAMON_CREST`, `<root>/.orcamon.env` or PATH), detached; `orcamon wait DIR --until done` waits for it and `orcamon stop DIR` ends it. A finished search's ensemble is a path: `orcamon energies DIR` is one row per structure with its dE from the lowest, and `orcamon geom DIR --point N` is structure N. An `ancopt` run reads like an optimization: `orcamon energies DIR` per cycle, then `orcamon connectivity DIR` before trusting it. `orcamon input DIR` says what the job file asks for.
 
 ## What is not supported
 

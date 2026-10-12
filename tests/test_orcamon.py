@@ -11054,6 +11054,72 @@ def test_run_reads_a_per_root_environment():
                 runner.stop_tree(still, 1.0)
 
 
+def test_the_env_file_also_resolves_the_binary():
+    print("\nrun: <root>/.orcamon.env also names ORCAMON_ORCA/ORCAMON_CREST (ADR-0009)")
+    import tempfile
+    from pathlib import Path
+
+    from test_monitor import WATER_XYZ
+
+    saved = {k: os.environ.get(k)
+             for k in ("PATH", "ORCAMON_ORCA", "ORCAMON_CREST", "XDG_STATE_HOME")}
+    with tempfile.TemporaryDirectory(prefix="orcamon_cli_binary_") as tmp:
+        root = Path(tmp)
+        try:
+            # A state home of its own, so no focus is queued into a live TUI.
+            os.environ["XDG_STATE_HOME"] = str(root / "state")
+            os.environ.pop("ORCAMON_ORCA", None)
+            os.environ.pop("ORCAMON_CREST", None)
+            fake_orca = _fake_orca(root / "orca_bin")
+            fake_crest = _fake_program(root / "crest_bin", "crest")
+            (root / "in.xyz").write_text(WATER_XYZ)
+            # A PATH holding python3 -- so the stand-ins' shebang resolves --
+            # and nothing named orca or crest.
+            bin_dir = root / "path"
+            bin_dir.mkdir()
+            (bin_dir / "python3").symlink_to(sys.executable)
+            os.environ["PATH"] = str(bin_dir)
+            base = ["--root", str(root), "--liveness", "process", "--no-cache"]
+
+            a = root / "a"
+            a.mkdir()
+            (a / "job.inp").write_text(
+                "# FAKE_DONE\n! B97-3c Opt\n* xyz 0 1\n"
+                "O 0.0 0.0 0.0\nH 0.96 0.0 0.0\nH -0.24 0.93 0.0\n*\n")
+            _orcamon([*base, "new", str(root / "in.xyz"), "--charge", "0", "--mult", "1",
+                      "--draft", str(root / "src"), "--no-focus"])
+            _orcamon([*base, "derive", "src", "--crest", "ancopt", "--method", "gfnff",
+                      "--threads", "2", "--draft", str(root / "cjob"), "--no-focus"])
+
+            env_path = root / ".orcamon.env"
+            env_path.write_text(f"ORCAMON_ORCA={fake_orca}\nORCAMON_CREST={fake_crest}\n")
+
+            code, out, err = _orcamon([*base, "run", "a", "--local", "--dry-run",
+                                       "--no-focus"])
+            check("the env file's ORCAMON_ORCA is used, so --orca is not needed",
+                  code == 0 and f"would start: {fake_orca.resolve()} " in out,
+                  f"{code} {out!r} {err!r}")
+
+            code, out, err = _orcamon([*base, "run", "cjob", "--local", "--dry-run",
+                                       "--no-focus"])
+            check("and its ORCAMON_CREST, so --crest is not needed",
+                  code == 0 and str(fake_crest.resolve()) in out,
+                  f"{code} {out!r} {err!r}")
+
+            env_path.write_text("# nothing names a binary here\n")
+            code, out, err = _orcamon([*base, "run", "cjob", "--local", "--dry-run",
+                                       "--no-focus"])
+            check("with no binary named anywhere, the refusal names the env file",
+                  code == 2 and "crest not found" in err and str(env_path) in err,
+                  f"{code} {out!r} {err!r}")
+        finally:
+            for key, value in saved.items():
+                if value is None:
+                    os.environ.pop(key, None)
+                else:
+                    os.environ[key] = value
+
+
 def test_check_and_show_report_the_external_xtb():
     print("\ncheck and show name the effective XTBEXE for a job that calls xtb")
     import tempfile
@@ -15616,6 +15682,7 @@ TESTS = [
     "test_the_runner_finds_orca_and_stops_what_it_started",
     "test_run_starts_orca_only_when_it_should",
     "test_run_reads_a_per_root_environment",
+    "test_the_env_file_also_resolves_the_binary",
     "test_check_and_show_report_the_external_xtb",
     "test_a_launched_job_with_a_dead_pid_is_stopped",
     "test_stop_ends_the_whole_run",

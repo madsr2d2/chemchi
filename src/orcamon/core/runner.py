@@ -22,7 +22,10 @@ directory holds at least `MIN_ORCA_MODULES` entries named `orca_*` -- the real
 ORCA's own modules, which no other program called `orca` (the GNOME screen
 reader is one) has. xtb and CREST take `--xtb`/`--crest`, else `$ORCAMON_XTB`
 / `$ORCAMON_CREST`, else `xtb`/`crest` on PATH, and must say their own name in
-`--version`: they ship no module directory to recognize them by.
+`--version`: they ship no module directory to recognize them by. The caller may
+pass the per-root `.orcamon.env` merged under the process environment, so a
+machine that keeps the binary off the PATH can name it once in that file
+(ADR-0009); the process environment still wins on a clash.
 
 D6 -- where. A SLURM login node is a machine where `squeue` and `sinfo` are
 on PATH and `sinfo -h -N -o %N` lists nodes that do not include this machine's
@@ -49,6 +52,7 @@ import socket
 import subprocess
 import tempfile
 import time
+from collections.abc import Mapping
 from pathlib import Path
 
 from . import liveness
@@ -84,11 +88,29 @@ class RunError(Exception):
     """A job cannot be run or stopped as asked. The message says what to do."""
 
 
-def find_orca(explicit: str | None = None) -> Path:
-    """The ORCA binary D5: `explicit`, else `$ORCAMON_ORCA`, else `orca`."""
-    candidate = explicit or os.environ.get("ORCAMON_ORCA") or shutil.which("orca")
+def resolution_help(program: str, flag: str, env_file: Path | None) -> str:
+    """The tail of a not-found message: how to name the binary, and the
+    per-root file that can name it once and for all (ADR-0009)."""
+    how = f"pass {flag} PATH or set ORCAMON_{program.upper()}"
+    if env_file is not None:
+        how += f" in {env_file}"
+    return how
+
+
+def find_orca(explicit: str | None = None, env: Mapping[str, str] | None = None,
+              env_file: Path | None = None) -> Path:
+    """The ORCA binary D5: `explicit`, else `$ORCAMON_ORCA`, else `orca` on
+    PATH.
+
+    `env` is the environment `ORCAMON_ORCA` is looked up in -- the process
+    environment unless a caller passes the per-root `.orcamon.env` merged
+    UNDER it, so the process still wins (ADR-0009). `env_file` is that file's
+    path, named in a not-found message so the caller knows where the value can
+    be recorded once."""
+    env = os.environ if env is None else env
+    candidate = explicit or env.get("ORCAMON_ORCA") or shutil.which("orca")
     if not candidate:
-        raise RunError("ORCA not found: pass --orca PATH or set ORCAMON_ORCA")
+        raise RunError(f"ORCA not found: {resolution_help('orca', '--orca', env_file)}")
     path = Path(os.path.realpath(candidate))
     if not path.is_file() or not os.access(path, os.X_OK):
         raise RunError(f"{path} is not an executable file")
@@ -99,24 +121,29 @@ def find_orca(explicit: str | None = None) -> Path:
         modules = []  # a directory we cannot read has no modules we can see
     if len(modules) < MIN_ORCA_MODULES:
         raise RunError(f"{path} is not ORCA: no orca_* programs beside it "
-                       "(pass --orca PATH or set ORCAMON_ORCA)")
+                       f"({resolution_help('orca', '--orca', env_file)})")
     return path
 
 
-def find_program(program: str, explicit: str | None = None) -> Path:
+def find_program(program: str, explicit: str | None = None,
+                 env: Mapping[str, str] | None = None,
+                 env_file: Path | None = None) -> Path:
     """D4: the xtb or CREST binary: `explicit`, else `$ORCAMON_XTB` /
-    `$ORCAMON_CREST`, else `xtb` / `crest` on PATH.
+    `$ORCAMON_CREST`, else `xtb` / `crest` on PATH. `env` and `env_file` are
+    `find_orca`'s, so the per-root environment file can name the binary too
+    (ADR-0009).
 
     Unlike ORCA, neither program has module files to recognize it by, so the
     program must say its own name in `--version`; anything else is refused
     before a job is started on it. The check runs in a throwaway directory,
     so a program that writes a file while asked its version cannot litter the
     job's."""
-    candidate = (explicit or os.environ.get(f"ORCAMON_{program.upper()}")
+    env = os.environ if env is None else env
+    candidate = (explicit or env.get(f"ORCAMON_{program.upper()}")
                  or shutil.which(program))
     if not candidate:
-        raise RunError(f"{program} not found: pass --{program} PATH or set "
-                       f"ORCAMON_{program.upper()}")
+        raise RunError(f"{program} not found: "
+                       f"{resolution_help(program, f'--{program}', env_file)}")
     path = Path(os.path.realpath(candidate))
     if not path.is_file() or not os.access(path, os.X_OK):
         raise RunError(f"{path} is not an executable file")
@@ -130,7 +157,7 @@ def find_program(program: str, explicit: str | None = None) -> Path:
         done = None  # could not start, or answered too slowly to be trusted
     if done is None or VERSION_MARKERS[program] not in done.stdout + done.stderr:
         raise RunError(f"{path} is not {program}: its --version does not say so "
-                       f"(pass --{program} PATH or set ORCAMON_{program.upper()})")
+                       f"({resolution_help(program, f'--{program}', env_file)})")
     return path
 
 

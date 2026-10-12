@@ -48,11 +48,14 @@ def _run_environment(opts: Common, env_file: str | None) -> tuple[Path, list[str
 def add_arguments(p) -> None:
     job_argument(p)
     p.add_argument("--orca", metavar="PATH",
-                   help="the ORCA binary (default: $ORCAMON_ORCA, else orca on PATH)")
+                   help="the ORCA binary (default: $ORCAMON_ORCA, or the env file, "
+                        "else orca on PATH)")
     p.add_argument("--xtb", metavar="PATH",
-                   help="the xtb binary (default: $ORCAMON_XTB, else xtb on PATH)")
+                   help="the xtb binary (default: $ORCAMON_XTB, or the env file, "
+                        "else xtb on PATH)")
     p.add_argument("--crest", metavar="PATH",
-                   help="the CREST binary (default: $ORCAMON_CREST, else crest on PATH)")
+                   help="the CREST binary (default: $ORCAMON_CREST, or the env file, "
+                        "else crest on PATH)")
     p.add_argument("--rerun", action="store_true",
                    help="run a job that has an output: the old one is kept as <stem>.out.N")
     p.add_argument("--local", action="store_true",
@@ -137,9 +140,10 @@ def _read(args, job) -> _Start:
             raise UsageError(login)
     try:
         if program == "orca":
-            binary = runner.find_orca(args.orca)
+            binary = runner.find_orca(args.orca, env=env, env_file=env_source)
         else:
-            binary = runner.find_program(program, getattr(args, program))
+            binary = runner.find_program(program, getattr(args, program),
+                                         env=env, env_file=env_source)
     except runner.RunError as exc:
         raise UsageError(str(exc)) from None
     if program == "orca":
