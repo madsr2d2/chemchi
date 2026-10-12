@@ -38,7 +38,7 @@ _COND_NAMES = ("done, finished, change, attention, cycle>=N, step>=N, "
 # stands for the run's own iteration number.
 _CREST_STAGES = ("initial optimization", "MTD iteration N", "ensemble optimization",
                  "final optimization", "final ensemble")
-_MTD_ITERATION_RE = re.compile(r"mtditeration\d+$")
+_MTD_ITERATION_RE = re.compile(r"mtditeration(\d+)$")
 
 # What `--until` means, and whether it reads a CREST run's own state.
 _Condition = namedtuple("_Condition", "text crest met")
@@ -46,8 +46,12 @@ _Condition = namedtuple("_Condition", "text crest met")
 
 def _norm_stage(text: str) -> str:
     """A stage name compared ignoring case, spaces, `-` and `_`: so
-    `stage=final-ensemble` and `stage=Final Ensemble` are one name."""
-    return re.sub(r"[\s_-]+", "", text).lower()
+    `stage=final-ensemble` and `stage=Final Ensemble` are one name. An
+    iteration's number is compared as a number, so `MTD iteration 02` is
+    iteration 2."""
+    name = re.sub(r"[\s_-]+", "", text).lower()
+    m = _MTD_ITERATION_RE.fullmatch(name)
+    return f"mtditeration{int(m.group(1))}" if m else name
 
 
 def _valid_stage(want: str) -> bool:
@@ -221,6 +225,9 @@ def handler(args) -> Result:
     if flags.until is None and not flags.report:
         raise UsageError(f"--until COND is required without --report: {_COND_NAMES}")
     cond = _condition(flags.until) if flags.until is not None else None
+    if flags.report and cond is not None and cond.text.replace(" ", "") == "change":
+        raise UsageError("--until change compares two polls, and --report makes one: "
+                         "run it without --report, or report another condition")
     root = flags.opts.root
     refs = [resolve(a, root) for a in flags.job]
 
