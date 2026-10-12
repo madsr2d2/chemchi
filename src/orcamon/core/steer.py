@@ -9,9 +9,10 @@ D3: the state lives under `$XDG_STATE_HOME/orcamon`, or
 `~/.local/state/orcamon` when `XDG_STATE_HOME` is unset or empty.
 `view-<host>-<pid>.json` is written only by the TUI with that pid and says
 what it shows; `focus-<host>-<pid>.json` is written only by the CLI and read
-(renamed, then deleted) by that TUI. Every write is atomic -- a temporary
-file in the same directory, then `os.replace` -- so a reader never sees half
-a document.
+(renamed, then deleted) by that TUI; `scan-<host>-<pid>.json` is written only
+by that TUI and says what its last scan pass cost. Every write is atomic -- a
+temporary file in the same directory, then `os.replace` -- so a reader never
+sees half a document.
 
 D4: a TUI is live when its view file is on THIS host -- `<host>` is
 `socket.gethostname()` with every character outside `A-Za-z0-9._-` replaced
@@ -62,6 +63,15 @@ def view_path(pid: int | None = None) -> Path:
 def focus_path(pid: int) -> Path:
     """The focus file the CLI writes for the TUI with `pid` (D3)."""
     return state_dir() / f"focus-{host_name()}-{pid}.json"
+
+
+def scan_path(pid: int | None = None) -> Path:
+    """This TUI's scan-cost file, or another pid's when one is given (D3).
+
+    A TUI writes it after each scan pass, so an agent can answer "why is the
+    TUI slow?" by reading the newest live TUI's file and naming the jobs with
+    the largest `parse_s`."""
+    return state_dir() / f"scan-{host_name()}-{pid or os.getpid()}.json"
 
 
 def write_json(path: Path, doc) -> None:
@@ -159,11 +169,11 @@ def take_focus(pid: int) -> dict | None:
 
 
 def remove_stale() -> int:
-    """Remove this host's view and focus files whose pid no longer exists,
-    and say how many went (D4). A dead TUI cannot clean up after itself, and
-    another host's files are never touched."""
+    """Remove this host's view, focus and scan files whose pid no longer
+    exists, and say how many went (D4). A dead TUI cannot clean up after
+    itself, and another host's files are never touched."""
     removed = 0
-    for kind in ("view", "focus"):
+    for kind in ("view", "focus", "scan"):
         prefix = f"{kind}-{host_name()}-"
         for path in state_dir().glob(f"{prefix}*.json"):
             stem = path.name[len(prefix):-len(".json")]

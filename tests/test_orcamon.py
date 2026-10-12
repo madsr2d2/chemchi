@@ -6808,6 +6808,94 @@ def test_the_tui_tells_the_agent_what_it_shows():
                 os.environ["XDG_STATE_HOME"] = saved
 
 
+def test_the_tui_publishes_its_scan_cost():
+    print("\nthe TUI publishes how long its scan pass and each job took")
+    import asyncio
+    import tempfile
+    import time as _time
+    from pathlib import Path
+
+    from orcamon.core import steer
+    from orcamon.tui.app import MonitorApp
+
+    def scan_doc():
+        return steer.read_json(steer.scan_path())
+
+    async def drive(root):
+        app = MonitorApp(root, liveness="mtime", graphics="text", notify_mode="off")
+        # The acceptance reads the file after the first pass; `full` and
+        # `discover_s` describe a rediscovery, so the first pass is made one.
+        app._force_discover = True
+        async with app.run_test(size=(180, 50)) as pilot:
+            deadline = _time.monotonic() + 5
+            doc = None
+            while _time.monotonic() < deadline:
+                doc = scan_doc()
+                if (doc is not None and doc.get("full")
+                        and all(job.parsed for job in app.jobs)):
+                    break
+                await pilot.pause(0.05)
+            check("the first pass writes the file with its keys, both jobs, slowest first",
+                  doc is not None
+                  and set(doc) == {"schema", "pid", "root", "updated_unix_s",
+                                   "pass_s", "full", "discover_s", "jobs"}
+                  and doc["schema"] == 1 and doc["pid"] == os.getpid()
+                  and doc["root"] == str(root.resolve()) and doc["full"] is True
+                  and isinstance(doc["pass_s"], (int, float)) and doc["pass_s"] >= 0
+                  and isinstance(doc["discover_s"], (int, float))
+                  and {j["job"] for j in doc["jobs"]} == {"run", "done"}
+                  and all(isinstance(j["parse_s"], (int, float)) and j["parse_s"] >= 0
+                          for j in doc["jobs"])
+                  and [j["parse_s"] for j in doc["jobs"]]
+                  == sorted((j["parse_s"] for j in doc["jobs"]), reverse=True),
+                  f"{doc}")
+            first = doc["updated_unix_s"]
+
+            app.refresh_all()
+            deadline = _time.monotonic() + 5
+            later = None
+            while _time.monotonic() < deadline:
+                later = scan_doc()
+                if (later is not None and later["updated_unix_s"] >= first
+                        and later["full"] is False
+                        and [j["job"] for j in later["jobs"]] == ["run"]):
+                    break
+                await pilot.pause(0.05)
+            check("a later pass rewrites it, never backwards, and drops the finished job",
+                  later is not None and later["updated_unix_s"] >= first
+                  and later["full"] is False
+                  and [j["job"] for j in later["jobs"]] == ["run"],
+                  f"{later}")
+
+            check("a scan file planted for a dead pid is removed when a TUI starts",
+                  not steer.scan_path(dead).exists(), f"{steer.scan_path(dead)}")
+
+        check("the TUI removes its scan file when it exits",
+              not steer.scan_path().exists(), f"{steer.scan_path()}")
+
+    proc = subprocess.Popen([sys.executable, "-c", "pass"])
+    proc.wait()
+    dead = proc.pid
+    saved = os.environ.get("XDG_STATE_HOME")
+    with tempfile.TemporaryDirectory() as tmp:
+        os.environ["XDG_STATE_HOME"] = tmp
+        try:
+            root = Path(tmp) / "tree"
+            root.mkdir()
+            for name, tail in (("run", ""), ("done", _DONE + "\n")):
+                d = root / name
+                d.mkdir()
+                (d / "job.inp").write_text("! B97-3c SP\n* xyz 0 1\nH 0 0 0\n*\n")
+                (d / "job.out").write_text("FINAL SINGLE POINT ENERGY -76.0\n" + tail)
+            steer.write_json(steer.scan_path(dead), {"pid": dead, "schema": 1})
+            asyncio.run(drive(root))
+        finally:
+            if saved is None:
+                os.environ.pop("XDG_STATE_HOME", None)
+            else:
+                os.environ["XDG_STATE_HOME"] = saved
+
+
 def test_view_names_the_geometry_its_numbers_belong_to():
     print("\nview names the geometry its atom numbers belong to, in full")
     import tempfile
@@ -15931,6 +16019,7 @@ TESTS = [
     "test_the_tui_writes_a_draft_job",
     "test_w_asks_for_the_keywords",
     "test_the_tui_tells_the_agent_what_it_shows",
+    "test_the_tui_publishes_its_scan_cost",
     "test_view_names_the_geometry_its_numbers_belong_to",
     "test_view_hands_over_an_edit",
     "test_view_shows_a_pending_qm_change",

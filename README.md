@@ -389,6 +389,16 @@ multilayer job's QM region — made with `G` but not written — with an
 written there touches a job**: these files are messages between the TUI and
 the agent, never input to ORCA.
 
+The TUI also writes `scan-<host>-<pid>.json` beside its view file after each
+scan pass, so "why is the TUI slow?" can be answered without a profiler. Its
+keys are `schema` (1), `pid`, `root`, `updated_unix_s`, `pass_s` (the whole
+pass, in seconds), `full` (whether the pass rediscovered the tree),
+`discover_s` (the rediscovery's seconds, `null` when the pass did none) and
+`jobs`, one `{"job": LABEL, "parse_s": SECONDS}` for every job the pass read,
+slowest first; a job the pass skipped is absent. The TUI removes its own
+scan file when it exits, and a starting TUI removes the scan files of dead
+pids as it does their view files.
+
 `orcamon focus JOB` goes the other way: it makes that TUI jump to the job,
 with `--atoms` ringed and measured, `--group` highlighted, `--point`, `--step`
 or `--cycle` for one geometry, and `--mode N` animated. A draft input the
@@ -837,12 +847,12 @@ as the `external_xtb` key.
 
 `orcamon wait JOB --until COND` blocks until the job meets COND (its default
 timeout is under a ten-minute tool ceiling) and then shows it; on timeout it
-exits 4 and says where each job stands and what moved. `orcamon wait JOB
---report` polls once instead and prints where each job stands without
-blocking — the way to report progress on a long job in place of a `sleep`
-loop — and with `--until` each line says whether that job meets it now.
-`--report` never sleeps and never exits 4; its exit code follows the status,
-1 when a reported job is failed or stopped.
+exits 4 and says where each job stands and what moved. `--report` polls once
+instead, through `orcamon wait JOB --report`, and prints where each job
+stands without blocking — the way to report progress on a long job in place
+of a `sleep` loop — and with `--until` each line says whether that job meets
+it now. `--report` never sleeps and never exits 4; its exit code follows the
+status, 1 when a reported job is failed or stopped.
 
 `orcamon stop JOB` ends that job's ORCA run on this machine: the `orca` driver
 running that job's input and its whole process tree, and nothing else on the
