@@ -24,8 +24,8 @@ from .. import __version__
 
 SKILL_NAME = "orcamon"
 VERSION_KEY = "orcamon_version"
-_FRONTMATTER_RE = re.compile(r"\A---\n(.*?)\n---\n", re.S)
-_VERSION_RE = re.compile(rf"^\s*{VERSION_KEY}:\s*(\S+)\s*$", re.M)
+FRONTMATTER_RE = re.compile(r"\A---\n(.*?)\n---\n", re.S)
+VERSION_RE = re.compile(rf"^\s*{VERSION_KEY}:\s*(\S+)\s*$", re.M)
 
 
 def files() -> dict[str, str]:
@@ -106,7 +106,7 @@ def full_text(parser: argparse.ArgumentParser) -> str:
 def stamped(text: str) -> str:
     """The text with `metadata: {orcamon_version: X}` in its frontmatter --
     what `install` writes and `--check` compares against."""
-    m = _FRONTMATTER_RE.match(text)
+    m = FRONTMATTER_RE.match(text)
     if not m:
         raise ValueError("SKILL.md has no frontmatter")
     front = m.group(1).rstrip("\n") + f"\nmetadata:\n  {VERSION_KEY}: {__version__}"

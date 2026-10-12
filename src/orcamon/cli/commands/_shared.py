@@ -11,7 +11,6 @@ from __future__ import annotations
 import argparse
 import json
 import os
-import re
 import shlex
 import sys
 from dataclasses import dataclass
@@ -70,16 +69,6 @@ class Command:
     handler: Callable
     takes_job: bool = False
     remote_refused: bool = False
-
-
-class Step(argparse.Action):
-    """One selection step: record `(dest, value)` in the order the command
-    line gives it, so `select` can apply its steps in that order (D10)."""
-
-    def __call__(self, parser, namespace, values, option_string=None):
-        steps = list(getattr(namespace, "steps", None) or [])
-        steps.append((self.dest, values))
-        setattr(namespace, "steps", steps)
 
 
 # --- the emitter ------------------------------------------------------------
@@ -292,24 +281,6 @@ def _probe(opts: Common) -> LivenessProbe:
     return make_probe(opts.liveness, quiet_after=opts.quiet_after)
 
 
-def _run_environment(opts: Common, env_file: str | None) -> tuple[Path, list[str] | None, dict]:
-    """The environment `run` starts a job with (ADR-0005): the `--env-file`,
-    or `<root>/.orcamon.env`, merged UNDER the process environment, so a
-    one-off `XTBEXE=… orcamon run` wins on a clash. Returns `(the file looked
-    for, its keys in order, the child's environment)`; the keys are None when
-    the file does not exist, so the caller can say none was used. A malformed
-    file is a `UsageError`; a file that does not exist is not an error."""
-    source = (Path(env_file).expanduser() if env_file
-              else opts.root / envfile.ENV_FILE_NAME)
-    try:
-        values = envfile.read(source)
-    except envfile.EnvFileError as exc:
-        raise UsageError(str(exc)) from None
-    if values is None:
-        return source, None, dict(os.environ)
-    return source, list(values), {**values, **os.environ}
-
-
 def _external_xtb(opts: Common, job: Job) -> dict | None:
     """The environment ORCA would give a job's external xtb (D11): `{"value",
     "source"}` -- the process environment's `XTBEXE`, or the root's
@@ -507,13 +478,6 @@ def _rerun_hint(job: Job) -> str:
     return f"orcamon run {shlex.quote(job.label)} --rerun"
 
 
-def parse_duration(text: str) -> float:
-    m = re.fullmatch(r"\s*(\d+(?:\.\d+)?)\s*([smhd]?)\s*", text)
-    if not m:
-        raise UsageError(f"bad duration {text!r}: use a number with s, m, h or d (e.g. 30m)")
-    return float(m.group(1)) * {"": 1, "s": 1, "m": 60, "h": 3600, "d": 86400}[m.group(2)]
-
-
 # --- helpers more than one command uses -------------------------------------
 
 
@@ -655,13 +619,3 @@ def written_run_types(keywords: str | None, template) -> set:
     else:
         run_types = template.input.run_types if template.input is not None else []
     return {r.lower() for r in run_types}
-
-
-def _side_point(job: Job, side: str, where: Address):
-    """One side of `compare`: the geometry its `--SIDE-cycle/-step/-point`
-    names, or the latest printed; the whole system on a partial multilayer job
-    (the same choice `geom` makes)."""
-    try:
-        return _requested_point(job, where)
-    except UsageError as exc:
-        raise UsageError(f"{side}: {exc}") from None

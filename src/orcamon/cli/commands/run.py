@@ -12,19 +12,37 @@ import os
 import shlex
 import shutil
 from dataclasses import dataclass
+from pathlib import Path
 
-from ...core import commandjob, inputcheck, runner, steer
+from ...core import commandjob, envfile, inputcheck, runner, steer
 from ...core.resolve import ResolveError
 from ...core.status import Status
 from ..constants import EXIT_JOB_BAD, EXIT_OK, EXIT_USAGE
 from ._shared import (
-    Command, Result, UsageError, _load, _run_environment, job_argument, no_focus, output,
-    read_common,
+    Command, Common, Result, UsageError, _load, job_argument, no_focus, output, read_common,
 )
 
 NAME = "run"
 HELP = "start ORCA on a job on this machine, after checking it"
 EXAMPLE = "orcamon run opt/ts"
+
+
+def _run_environment(opts: Common, env_file: str | None) -> tuple[Path, list[str] | None, dict]:
+    """The environment `run` starts a job with (ADR-0005): the `--env-file`,
+    or `<root>/.orcamon.env`, merged UNDER the process environment, so a
+    one-off `XTBEXE=… orcamon run` wins on a clash. Returns `(the file looked
+    for, its keys in order, the child's environment)`; the keys are None when
+    the file does not exist, so the caller can say none was used. A malformed
+    file is a `UsageError`; a file that does not exist is not an error."""
+    source = (Path(env_file).expanduser() if env_file
+              else opts.root / envfile.ENV_FILE_NAME)
+    try:
+        values = envfile.read(source)
+    except envfile.EnvFileError as exc:
+        raise UsageError(str(exc)) from None
+    if values is None:
+        return source, None, dict(os.environ)
+    return source, list(values), {**values, **os.environ}
 
 
 def add_arguments(p) -> None:
