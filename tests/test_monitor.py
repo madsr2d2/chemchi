@@ -3106,6 +3106,104 @@ def test_the_edit_session_cycles_the_qm_region():
               and session.qm_change is None, f"{refusal.refusal!r}")
 
 
+def test_the_edit_session_previews_and_steps_an_edit():
+    print("\nthe EditSession previews a value edit and a group move, steps a "
+          "live preview, and refuses with today's wording (#75)")
+    from orcamon.core.geometry import measure
+    from orcamon.tui.editsession import GROUP_MOVE_STEP, NUDGE_STEP, EditSession
+
+    bad_picks = ("pick 2, 3 or 4 atoms first (s, or click them): a distance, "
+                 "an angle or a dihedral")
+
+    session = EditSession()
+    session.show(_session_job(), None)
+    session.set_picks((0,))
+    check("fewer than 2 picks are refused with today's text",
+          session.value_prompt().refusal == bad_picks
+          and session.step(1.0).refusal == bad_picks, "")
+
+    session.set_picks((0, 1, 2, 3, 4))
+    check("more than 4 picks are refused with today's text",
+          session.value_prompt().refusal == bad_picks
+          and session.step(1.0).refusal == bad_picks, "")
+
+    session.set_picks((3, 4))
+    check("the e prompt names the kind, the job's value and the pre-fill",
+          (session.value_prompt().info.kind,
+           session.value_prompt().info.now,
+           session.value_prompt().info.start) == ("distance", 1.82, 1.82),
+          f"{session.value_prompt().info}")
+
+    outcome = session.preview_value(1.2)
+    check("a value preview that makes a new bond warns with today's text and "
+          "still sets the preview",
+          outcome.changed and session.preview is not None
+          and outcome.warning == ("the edit makes 1 new bond(s): 0-4 1.921 Å; "
+                                  "w still writes it"),
+          f"{outcome.warning!r}")
+    check("atoms becomes the preview's own edited atoms",
+          session.atoms is session.preview.result.atoms, f"{session.atoms}")
+
+    session.preview_value(1.4)
+    check("a second preview is computed from the job's atoms, not the first's",
+          session.preview.result.before == 1.82 and session.preview.result.after == 1.4,
+          f"{session.preview.result.before} {session.preview.result.after}")
+
+    kept = session.preview
+    refused = session.preview_value(0.0)
+    check("a refused value edit returns its message and leaves the preview as it was",
+          refused.refusal == "a distance must be positive" and session.preview is kept,
+          f"{refused.refusal!r}")
+
+    moved = EditSession()
+    moved.show(_session_job(atoms=MOVE_ATOMS), None)
+    moved.set_picks((0, 1))
+    moved.set_group(frozenset({2, 3, 4}))
+    outcome = moved.preview_move(1.0)
+    check("a group-move preview names its group",
+          outcome.changed and moved.preview.group == frozenset({2, 3, 4})
+          and moved.preview.target == 1.0, f"{moved.preview}")
+    check("the t prompt is pre-filled with the live move's distance",
+          moved.move_prompt().info.start == 1.0, f"{moved.move_prompt().info}")
+
+    refused = moved.preview_move(0.0)
+    check("a refused move returns its message and leaves the preview as it was",
+          refused.refusal == "a move of 0 Å changes nothing"
+          and moved.preview.group == frozenset({2, 3, 4}),
+          f"{refused.refusal!r} {moved.preview}")
+
+    session.set_preview(None)
+    session.step(1.0)
+    check("a step with no preview starts from the job's value",
+          session.preview.target == 1.82 + NUDGE_STEP[2], f"{session.preview.target}")
+    session.step(1.0)
+    check("a step with a preview starts from its target",
+          session.preview.target == 1.82 + 2 * NUDGE_STEP[2], f"{session.preview.target}")
+
+    session.set_picks((0, 3, 4))
+    session.step(1.0)
+    check("an angle steps by its own size",
+          session.preview.target == measure(session.preview.base, (0, 3, 4))[1]
+          + NUDGE_STEP[3], f"{session.preview.target}")
+
+    session.set_picks((2, 0, 3, 4))
+    session.step(1.0)
+    check("a dihedral steps by its own size and wraps past 180° to the "
+          "negative side",
+          session.preview.target == -175.0, f"{session.preview.target}")
+
+    moved.set_group(frozenset({2, 3, 4}))
+    moved.set_picks((0, 1))
+    moved.preview_move(1.0)
+    moved.step(1.0)
+    check("a group move steps by its own size",
+          moved.preview.target == 1.0 + GROUP_MOVE_STEP, f"{moved.preview.target}")
+    moved.preview_move(-GROUP_MOVE_STEP)
+    moved.step(1.0)
+    check("a group-move step through zero lands on the other side",
+          moved.preview.target == GROUP_MOVE_STEP, f"{moved.preview.target}")
+
+
 def test_a_status_reads_in_five_letters():
     print("\nthe job list's status is short enough for its column (D5)")
     from orcamon.tui import jobtree
@@ -7065,6 +7163,7 @@ TESTS = [
     "test_the_edit_session_owns_the_edit_state",
     "test_the_edit_session_walks_the_group",
     "test_the_edit_session_cycles_the_qm_region",
+    "test_the_edit_session_previews_and_steps_an_edit",
     "test_a_status_reads_in_five_letters",
     "test_every_marker_reaches_its_parser",
     "test_the_phase_is_read_from_the_last_banner",

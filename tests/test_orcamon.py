@@ -6437,6 +6437,56 @@ def test_the_tui_previews_an_edit():
                 os.environ["XDG_STATE_HOME"] = saved
 
 
+def test_the_tui_warns_about_a_new_bond():
+    print("\na preview that makes a new bond is warned about with today's text "
+          "and still drawn and writable (D7)")
+    import asyncio
+    import tempfile
+    import time as _time
+    from pathlib import Path
+
+    from test_monitor import SELECT_ATOMS
+
+    from orcamon.tui.app import MonitorApp
+
+    async def drive(root):
+        app = MonitorApp(root, liveness="mtime", graphics="text", notify_mode="off")
+        async with app.run_test(size=(180, 50)) as pilot:
+            pane = app.query_one("#geometry")
+            deadline = _time.monotonic() + 5
+            while not (app.jobs and all(j.parsed for j in app.jobs)
+                       and pane.session.job is not None) and _time.monotonic() < deadline:
+                await pilot.pause(0.05)
+            seen = []
+            real = app.notify
+            app.notify = lambda message, **kw: (seen.append(str(message)), real(message, **kw))[1]
+
+            pane.set_selection((3, 4))
+            pane.focus()
+            await pilot.press("e")
+            for _ in range(5):
+                await pilot.press("backspace")
+            await pilot.press(*"1.2")
+            await pilot.press("enter")
+            await pilot.pause(0.2)
+            check("the pane warns about the new bond with today's text and still "
+                  "draws the preview",
+                  "the edit makes 1 new bond(s): 0-4 1.921 Å; w still writes it" in seen
+                  and pane.session.preview is not None
+                  and "DRAFT set distance 3-4 to 1.200 Å (was 1.820 Å)" in pane.border_title
+                  and "1 NEW BOND" in pane.border_title,
+                  f"{seen!r} {pane.border_title!r}")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        sel = root / "sel"
+        sel.mkdir(parents=True)
+        (sel / "job.inp").write_text(
+            "! B97-3c\n* xyz 0 1\n"
+            + "".join(f"{el} {x} {y} {z}\n" for el, x, y, z in SELECT_ATOMS) + "*\n")
+        asyncio.run(drive(root))
+
+
 def test_a_typed_value_lands_on_the_geometry_shown():
     print("\na value typed into e previews the geometry the pane shows at enter (D11)")
     import asyncio
@@ -16111,6 +16161,7 @@ TESTS = [
     "test_the_tui_deletes_through_a_link_only_the_link",
     "test_the_tui_reports_a_partial_delete_failure",
     "test_the_tui_previews_an_edit",
+    "test_the_tui_warns_about_a_new_bond",
     "test_a_typed_value_lands_on_the_geometry_shown",
     "test_a_nudge_computes_the_bonds_once",
     "test_the_tui_writes_a_draft_job",

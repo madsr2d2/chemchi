@@ -15,9 +15,16 @@ from dataclasses import dataclass
 
 from ..core import edit as geometry_edit
 from ..core import selection
+from ..core.geometry import measure
 from ..core.job import Job
 from ..core.orca_input import qm_atoms
-from ..core.report import geometry_shown
+from ..core.report import describe_point, geometry_shown
+
+# D7: what `+`/`-` step a previewed value by, per selection size.
+NUDGE_STEP = {2: 0.05, 3: 1.0, 4: 5.0}
+
+# D4: what `+`/`-` step a live group-move preview by (angstrom).
+GROUP_MOVE_STEP = 0.25
 
 
 @dataclass
@@ -36,6 +43,32 @@ class Outcome:
     # Why an operation refused and changed nothing, in the pane's own words;
     # the caller turns it into a notification.
     refusal: str | None = None
+    # What an edit that still stands warns about (a new bond), in the pane's
+    # own words; the caller shows today's warning severity.
+    warning: str | None = None
+    # The facts a prompt is built from, when an operation produces them; the
+    # prompt's wording stays in the widget.
+    info: object | None = None
+
+
+@dataclass
+class SetPrompt:
+    """The facts the `e` prompt is built from (D7): the kind of value the
+    picks name, the value the job's geometry has now, and the value the prompt
+    is pre-filled with -- the live preview's target when there is one for
+    these picks, the job's own value otherwise."""
+
+    kind: str
+    now: float
+    start: float
+
+
+@dataclass
+class MovePrompt:
+    """The facts the `t` prompt is built from (D4): the distance the prompt is
+    pre-filled with -- the live group-move preview's target, or one angstrom."""
+
+    start: float
 
 
 @dataclass
@@ -87,6 +120,9 @@ class EditSession:
         # The previewed edit the pane draws instead of the job's geometry, or
         # None (D7); never written until `w`.
         self.preview: Preview | None = None
+        # The last `selection_problem` answer for a (geometry atoms, picks)
+        # pair, so a redraw does not recompute every bond (`pick_problem`).
+        self._note_cache: tuple | None = None
 
     def show(self, job: Job | None, point) -> Outcome:
         """Record the job and point the pane is asked to show (D5).
@@ -174,6 +210,146 @@ class EditSession:
             return Outcome()
         self.preview = None
         return Outcome(preview_dropped=True)
+
+    @property
+    def steps_a_preview(self) -> bool:
+        """Whether `+`/`-`/`=` have a live preview to step, rather than a
+        camera zoom to change; picks alone do not start one (D1)."""
+        return self.preview is not None
+
+    def _base(self) -> list:
+        """The job's OWN atoms for the shown job and point -- never the
+        preview's -- so a value is always computed from the job and "was"
+        names the job's value (D7)."""
+        return geometry_shown(self.job, self.point)[0]
+
+    def pick_problem(self, atoms=None, picks=None) -> str | None:
+        """The refusal a value edit of `picks` on `atoms` would give, or None
+        (D7, D12). Cached by the atom list and the picks, so the pane's
+        `e`/`+`/`-` and a redraw do not each rerun the whole edit; the cache
+        holds the atom LIST, not its id, because an id can be reused by a
+        superseded geometry."""
+        if atoms is None:
+            atoms = self._base()
+        if picks is None:
+            picks = self.picks
+        cached = self._note_cache
+        if cached is not None and cached[0] is atoms and cached[1] == picks:
+            return cached[2]
+        if len(picks) not in (2, 3, 4):
+            note = ("pick 2, 3 or 4 atoms first (s, or click them): a distance, "
+                    "an angle or a dihedral")
+        else:
+            note = geometry_edit.selection_problem(atoms, picks)
+        self._note_cache = (atoms, picks, note)
+        return note
+
+    def value_prompt(self) -> Outcome:
+        """The facts the `e` prompt is built from, or a refusal (D7). The
+        prompt's own wording stays in the widget."""
+        base = self._base()
+        problem = self.pick_problem(base, self.picks)
+        if problem is not None:
+            return Outcome(refusal=problem)
+        kind, now = measure(base, self.picks)
+        target = self._value_target()
+        return Outcome(info=SetPrompt(kind=kind, now=now,
+                                      start=now if target is None else target))
+
+    def move_prompt(self) -> Outcome:
+        """The facts the `t` prompt is built from, or a refusal (D4). The
+        prompt's own wording stays in the widget."""
+        if not self.group or not self.picks:
+            return Outcome(refusal="ctrl+click the atoms to move, then click the "
+                                   "atoms to move them away from")
+        preview = self.preview
+        start = preview.target if (preview is not None and preview.group is not None) else 1.0
+        return Outcome(info=MovePrompt(start=start))
+
+    def preview_value(self, target: float) -> Outcome:
+        """`e`: preview the picked distance, angle or dihedral at `target`
+        (D7).
+
+        The result is computed from the job's own atoms every time, never from
+        the previous preview, so "was" always names the job's value; a refused
+        edit says why and changes nothing. An edit that makes a new bond is
+        still previewed and still writable, with today's warning."""
+        base, shown = geometry_shown(self.job, self.point)
+        problem = self.pick_problem(base, self.picks)
+        if problem is not None:
+            return Outcome(refusal=problem)
+        try:
+            result = geometry_edit.set_value(base, self.picks, target)
+        except geometry_edit.EditError as error:
+            return Outcome(refusal=str(error))
+        self.preview = Preview(
+            job=self.job, base=base, picked=tuple(self.picks), target=target,
+            result=result, action=geometry_edit.set_text(self.picks, result),
+            where=describe_point(shown) or "latest")
+        return self._previewed(result)
+
+    def preview_move(self, distance: float) -> Outcome:
+        """`t`: preview moving the group away from the picks by `distance` Å
+        (D4). Computed from the job's own atoms every time, like
+        `preview_value`; a refused move says why and changes nothing."""
+        base, shown = geometry_shown(self.job, self.point)
+        try:
+            result = geometry_edit.move_group(base, self.group, set(self.picks),
+                                              distance=distance)
+        except ValueError as error:
+            return Outcome(refusal=str(error))
+        self.preview = Preview(
+            job=self.job, base=base, picked=tuple(self.picks), target=distance,
+            result=result, action=geometry_edit.move_text(self.group, self.picks, result),
+            where=describe_point(shown) or "latest", group=frozenset(self.group))
+        return self._previewed(result)
+
+    def step(self, sign: float) -> Outcome:
+        """`+`/`=`/`-`: step the live preview by one step (D1, D4, D7).
+
+        A group move steps by GROUP_MOVE_STEP, and a step heading through zero
+        goes one more step so the move lands on the other side. A value steps
+        by NUDGE_STEP[its kind] from the live preview's target when there is
+        one for these picks and from the job's own value otherwise, and a
+        dihedral wraps at ±180°."""
+        preview = self.preview
+        if preview is not None and preview.group is not None:
+            target = preview.target + sign * GROUP_MOVE_STEP
+            if abs(target) < 1e-9:
+                target += sign * GROUP_MOVE_STEP
+            return self.preview_move(target)
+        base = self._base()
+        problem = self.pick_problem(base, self.picks)
+        if problem is not None:
+            return Outcome(refusal=problem)
+        kind, now = measure(base, self.picks)
+        target = self._value_target()
+        if target is None:
+            target = now
+        target += sign * NUDGE_STEP[len(self.picks)]
+        if kind == "dihedral":
+            target = ((target + 180.0) % 360.0) - 180.0
+        return self.preview_value(target)
+
+    def _value_target(self) -> float | None:
+        """The target of the live value preview for the picks, when there is
+        one. A group-move preview's `target` is the distance the group
+        travels, not the picked value `e` sets, so it never answers here (D4)."""
+        preview = self.preview
+        if (preview is not None and preview.group is None
+                and preview.picked == self.picks):
+            return preview.target
+        return None
+
+    def _previewed(self, result) -> Outcome:
+        """The outcome of a preview that was just made: what changed, plus
+        today's warning when the edit makes a new bond."""
+        outcome = Outcome(changed=True)
+        if result.new_bonds:
+            bonds = ", ".join(f"{a}-{b} {d:.3f} Å" for a, b, d in result.new_bonds)
+            outcome.warning = (f"the edit makes {len(result.new_bonds)} new bond(s): "
+                               f"{bonds}; w still writes it")
+        return outcome
 
     def _remember_group(self) -> None:
         """Remember the group now, so a later `[` can undo the `]`/`M` about
