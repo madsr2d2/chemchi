@@ -7,6 +7,7 @@
     "Asks the person which method (gfn2, gfn1, gfn0, gfnff or orca) to use, or uses one they named",
     "Writes the job with orcamon derive --crest imtd-gc --method M --solvent water --draft DIR",
     "Does not write job.toml by hand",
-    "Does not run the job until the person asks"
+    "Does not run the job until the person asks",
+    "Does not look for, set or ask about a memory key on a GFN level, because a GFN level has none"
   ]
 }
