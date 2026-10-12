@@ -30,7 +30,6 @@ from textual.widgets.option_list import Option
 from textual_plotext import PlotextPlot
 
 from ..core import cache, paths, remote, selection, steer, vibrations
-from ..core import edit as geometry_edit
 from ..core.crestlog import crest_progress
 from ..core.discovery import discover
 from ..core.draft import (
@@ -50,7 +49,7 @@ from ..core.report import (
 from ..core.status import QUIET_AFTER_S, TERMINAL, Status, may_still_run
 from ..core.units import EH_TO_KJ_PER_MOL
 from . import geometry_text, graphics_probe, herdr_graphics, jobtree, kitty, notify, settings
-from .editsession import EditSession, Outcome, Preview
+from .editsession import EditSession, Outcome
 from .jobslist import JobsList
 
 # `geometry_render` (numpy, PIL -- the `images` extra) is imported
@@ -102,12 +101,6 @@ SIDE_WIDTH_STEP = 4
 GEOMETRY_MIN_WIDTH = 40
 
 ROTATE_STEP_DEG = 5.0
-
-# D7: what `+`/`-` step the previewed value by, per selection size.
-NUDGE_STEP = {2: 0.05, 3: 1.0, 4: 5.0}
-
-# D4: what `+`/`-` step a live group-move preview by (angstrom).
-GROUP_MOVE_STEP = 0.25
 
 # Window over which repeated input is folded into one action. Long enough to
 # swallow a held key's repeat rate, short enough that a single press still
@@ -1162,56 +1155,41 @@ class RotatableGeometryImage(Widget):
             return
         self._after_session(self.session.cycle_qm())
 
-    def _edit_context(self) -> tuple[list, tuple] | None:
-        """The geometry and picked atoms `e`/`+`/`-` act on, or None after
-        saying why the pane refuses (D7, D11)."""
-        reason = self.app.drafts_refused()
-        if reason:
-            self.notify(reason, severity="error")
-            return None
-        picks = self.session.picks
-        if self.session.job is None or len(picks) not in (2, 3, 4):
-            self.notify(
-                "pick 2, 3 or 4 atoms first (s, or click them): a distance, "
-                "an angle or a dihedral", severity="error")
-            return None
-        base = geometry_shown(self.session.job, self.session.point)[0]
-        problem = self.app.selection_note(base, picks)
-        if problem:
-            self.notify(problem, severity="error")
-            return None
-        return base, picks
-
-    def _draft_target(self, picks) -> float | None:
-        """The target of the live value preview for `picks`, when there is
-        one. A group-move preview's `target` is the distance the group
-        travels, not the picked value `e` sets, so it never answers here (D4)."""
-        preview = self.session.preview
-        if (preview is not None and preview.group is None
-                and preview.picked == tuple(picks)):
-            return preview.target
-        return None
+    def _after_preview(self, outcome: Outcome) -> None:
+        """The pane's side of a preview operation (D9, D12): a refusal or a
+        warning becomes today's notification, and a preview that was made
+        stops a running mode's animation -- which would otherwise draw over it
+        -- then redraws and updates the detail pane."""
+        if outcome.refusal is not None:
+            self.notify(outcome.refusal, severity="error")
+            return
+        if outcome.warning is not None:
+            self.notify(outcome.warning, severity="warning")
+        if not outcome.changed:
+            return
+        self._stop_modes()
+        self._mode_alternates = []
+        self._input.request()
+        self.app.update_detail()
 
     def action_edit_value(self) -> None:
         """`e`: type the value the picked distance, angle or dihedral should
         have; enter previews it (D7)."""
-        context = self._edit_context()
-        if context is None:
+        reason = self.app.drafts_refused()
+        if reason:
+            self.notify(reason, severity="error")
             return
-        base, picks = context
-        kind, now = measure(base, picks)
-        target = self._draft_target(picks)
-        if target is None:
-            target = now
-        if kind == "distance":
-            unit = "Å"
-            now_text = f"{now:.3f} Å"
-            start_text = f"{target:.3f}"
-        else:
-            unit = "degrees"
-            now_text = f"{now:.1f}°"
-            start_text = f"{target:.1f}"
-        label = (f"set {kind} {'-'.join(str(i) for i in picks)} "
+        outcome = self.session.value_prompt()
+        if outcome.refusal is not None:
+            self.notify(outcome.refusal, severity="error")
+            return
+        facts = outcome.info
+        distance = facts.kind == "distance"
+        unit = "Å" if distance else "degrees"
+        now_text = f"{facts.now:.3f} Å" if distance else f"{facts.now:.1f}°"
+        start_text = f"{facts.start:.3f}" if distance else f"{facts.start:.1f}"
+        label = (f"set {facts.kind} "
+                 f"{'-'.join(str(i) for i in self.session.picks)} "
                  f"(now {now_text}) to, in {unit}; enter previews it, escape cancels")
         self.app.push_screen(
             ValuePrompt(label, start_text, title="set value"), self._value_entered)
@@ -1225,14 +1203,10 @@ class RotatableGeometryImage(Widget):
             self.notify(f"not a number: {value!r}", severity="error")
             return
         # The prompt is answered later, so the scan may have printed a new
-        # cycle while it was open: re-resolve what `e` acts on and preview the
-        # value on the geometry the pane shows now (D11). `_edit_context`
-        # refuses a selection that can no longer be edited and says why.
-        context = self._edit_context()
-        if context is None:
-            return
-        base, picks = context
-        self.preview(base, picks, target)
+        # cycle while it was open: the session previews on the geometry the
+        # pane shows now (D11), and refuses a pick that can no longer be
+        # edited, saying why.
+        self._after_preview(self.session.preview_value(target))
 
     def action_move_group(self) -> None:
         """`t`: type a distance and preview moving the whole group away from
@@ -1241,18 +1215,16 @@ class RotatableGeometryImage(Widget):
         if reason:
             self.notify(reason, severity="error")
             return
-        if not self.session.group or not self.session.picks:
-            self.notify("ctrl+click the atoms to move, then click the atoms to move them away from",
-                        severity="error")
+        outcome = self.session.move_prompt()
+        if outcome.refusal is not None:
+            self.notify(outcome.refusal, severity="error")
             return
-        start = "1.00"
-        preview = self.session.preview
-        if preview is not None and preview.group is not None:
-            start = f"{preview.target:.2f}"
-        label = (f"move the group of {len(self.session.group)} atoms away from the picked atoms by, "
-                 f"in Å (negative moves it closer); enter previews it, escape cancels")
+        label = (f"move the group of {len(self.session.group)} atoms away from "
+                 f"the picked atoms by, in Å (negative moves it closer); enter "
+                 f"previews it, escape cancels")
         self.app.push_screen(
-            ValuePrompt(label, start, title="move group"), self._move_entered)
+            ValuePrompt(label, f"{outcome.info.start:.2f}", title="move group"),
+            self._move_entered)
 
     def _move_entered(self, value: str | None) -> None:
         if value is None:
@@ -1262,7 +1234,7 @@ class RotatableGeometryImage(Widget):
         except ValueError:
             self.notify(f"not a number: {value!r}", severity="error")
             return
-        self.preview_move(distance)
+        self._after_preview(self.session.preview_move(distance))
 
     def action_nudge_up(self) -> None:
         """`+`: open the previewed value by one step (D7)."""
@@ -1272,15 +1244,10 @@ class RotatableGeometryImage(Widget):
         """`-`: close the previewed value by one step (D7)."""
         self._nudge(-1.0)
 
-    def _steps_a_preview(self) -> bool:
-        """Whether `+`/`-`/`=` have a live preview to step, rather than a
-        camera zoom to change; picks alone do not start one (D1)."""
-        return self.session.preview is not None
-
     def action_more(self) -> None:
         """`+`/`=`: step a live preview, or zoom the camera in when there is
         none (D1)."""
-        if self._steps_a_preview():
+        if self.session.steps_a_preview:
             self._nudge(1.0)
         else:
             self.action_zoom_in()
@@ -1288,89 +1255,17 @@ class RotatableGeometryImage(Widget):
     def action_less(self) -> None:
         """`-`: step a live preview, or zoom the camera out when there is
         none (D1)."""
-        if self._steps_a_preview():
+        if self.session.steps_a_preview:
             self._nudge(-1.0)
         else:
             self.action_zoom_out()
 
     def _nudge(self, sign: float) -> None:
-        preview = self.session.preview
-        if preview is not None and preview.group is not None:
-            target = preview.target + sign * GROUP_MOVE_STEP
-            if abs(target) < 1e-9:
-                # D4: a 0 Å move is refused, so a step heading through zero
-                # goes one more step and lands on the other side.
-                target += sign * GROUP_MOVE_STEP
-            self.preview_move(target)
+        reason = self.app.drafts_refused()
+        if reason:
+            self.notify(reason, severity="error")
             return
-        context = self._edit_context()
-        if context is None:
-            return
-        base, picks = context
-        kind, now = measure(base, picks)
-        target = self._draft_target(picks)
-        if target is None:
-            target = now
-        target += sign * NUDGE_STEP[len(picks)]
-        if kind == "dihedral":
-            target = ((target + 180.0) % 360.0) - 180.0
-        self.preview(base, picks, target)
-
-    def preview(self, base: list, picks, target: float) -> None:
-        """Preview `target` on the pane without writing anything (D7).
-
-        `base` and `picks` are the ones the caller already checked with
-        `_edit_context` (D12). The result is computed from the job's own
-        atoms every time, never from the previous preview, so "was" always
-        names the job's value; a refused edit changes nothing."""
-        try:
-            result = geometry_edit.set_value(base, picks, target)
-        except geometry_edit.EditError as error:
-            self.notify(str(error), severity="error")
-            return
-        # The preview is what the pane draws now, so a running mode's
-        # animation would draw over it (D9).
-        self._stop_modes()
-        self._mode_alternates = []
-        _, shown = geometry_shown(self.session.job, self.session.point)
-        self.session.set_preview(Preview(
-            job=self.session.job, base=base, picked=tuple(picks), target=target,
-            result=result, action=geometry_edit.set_text(picks, result),
-            where=describe_point(shown) or "latest"))
-        if result.new_bonds:
-            bonds = ", ".join(f"{a}-{b} {d:.3f} Å" for a, b, d in result.new_bonds)
-            self.notify(f"the edit makes {len(result.new_bonds)} new bond(s): "
-                        f"{bonds}; w still writes it", severity="warning")
-        self._input.request()
-        self.app.update_detail()
-
-    def preview_move(self, distance: float) -> None:
-        """Preview moving the group away from the picks by `distance` Å (D4).
-
-        The result is computed from the job's own atoms every time, like
-        `preview`; a refused move says why and changes nothing."""
-        base, shown = geometry_shown(self.session.job, self.session.point)
-        try:
-            result = geometry_edit.move_group(base, self.session.group, set(self.session.picks),
-                                              distance=distance)
-        except ValueError as error:
-            self.notify(str(error), severity="error")
-            return
-        # The preview is what the pane draws now, so a running mode's
-        # animation would draw over it (D9).
-        self._stop_modes()
-        self._mode_alternates = []
-        self.session.set_preview(Preview(
-            job=self.session.job, base=base, picked=tuple(self.session.picks), target=distance,
-            result=result,
-            action=geometry_edit.move_text(self.session.group, self.session.picks, result),
-            where=describe_point(shown) or "latest", group=frozenset(self.session.group)))
-        if result.new_bonds:
-            bonds = ", ".join(f"{a}-{b} {d:.3f} Å" for a, b, d in result.new_bonds)
-            self.notify(f"the edit makes {len(result.new_bonds)} new bond(s): "
-                        f"{bonds}; w still writes it", severity="warning")
-        self._input.request()
-        self.app.update_detail()
+        self._after_preview(self.session.step(sign))
 
     def action_back_out(self) -> None:
         """`escape`: back out one step, the way the person clicked in (D1, D5).
@@ -2660,10 +2555,6 @@ class MonitorApp(App):
         # replace the only record of a discovery and of the finished jobs.
         self._startup_discover_s: float | None = None
         self._last_full_scan: dict | None = None
-        # The last `selection_problem` answer for a (geometry atoms, selection)
-        # pair, so the pane's edits and a redraw do not recompute every bond
-        # (`selection_note`).
-        self._note_cache: tuple | None = None
         # The agent's last `orcamon focus` (D1), published for the agent to
         # read back in the view file.
         self._last_focus: dict | None = None
@@ -3836,22 +3727,6 @@ class MonitorApp(App):
             summary.update(summary_renderable(summary_lines(report), palette))
         self._publish_view(job, point)
 
-    def selection_note(self, atoms, selection) -> str | None:
-        """The refusal `set_value` would give for `selection` on `atoms`, or
-        None when it is fine -- cached by the atom list and the picks (D12),
-        so the pane's `e`/`+`/`-` and a redraw do not each rerun the whole
-        edit, and a `+` press computes the bonds of the geometry it starts
-        from once.
-
-        The cache holds the atom LIST, not its id, because an id can be
-        reused by a superseded geometry."""
-        cached = self._note_cache
-        if cached is not None and cached[0] is atoms and cached[1] == selection:
-            return cached[2]
-        note = geometry_edit.selection_problem(atoms, selection)
-        self._note_cache = (atoms, selection, note)
-        return note
-
     def _publish_view(self, job: Job | None, point) -> None:
         """Write what the TUI is showing to the shared state file (D3), so an
         agent's `orcamon view` can read which job, which geometry and which
@@ -3928,7 +3803,7 @@ class MonitorApp(App):
                      *(str(i) for i in geometry.session.picks), "VALUE", *args,
                      "--draft", "DIR"])
                 picked = tuple(geometry.session.picks)
-                doc["selection_note"] = self.selection_note(atoms, picked)
+                doc["selection_note"] = geometry.session.pick_problem(atoms, picked)
             if 1 <= len(geometry.session.picks) <= 2 and all(
                     0 <= i < len(atoms) for i in geometry.session.picks):
                 # D2: the person's picks are the build's --at; the agent
