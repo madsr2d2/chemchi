@@ -28,6 +28,10 @@ lives in `test_monitor.py` and `test_orcamon.py` imports it.
   (`test_the_core_needs_only_the_standard_library` imports them with the TUI's
   dependencies refused). numpy, PIL and Textual belong to `tui/`; RDKit belongs
   to `build/`.
+- **A TUI task starts in the module that owns the behaviour**: the
+  application is `tui/app.py` (chronology, painting, the workers), the jobs
+  list is `tui/jobslist.py` (its state and its rows), and the row layout is
+  `tui/jobtree.py` (the pure, terminal-free row builder).
 - **orcamon is a general ORCA tool.** No project's paths, job names or
   chemistry go into the package or the shipped skill
   (`test_the_skill_is_general`), and every imaginary frequency is shown.
