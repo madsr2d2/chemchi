@@ -2119,6 +2119,76 @@ def test_wait_says_what_moved():
           _wait_moved(base, base) == "no new cycle, step or Hessian gradient")
 
 
+def test_wait_takes_crest_conditions():
+    print("\nwait: CREST conditions read a CREST run's stage, iteration and MTDs")
+    import tempfile
+    import time as _time
+    from pathlib import Path
+    from test_monitor import CREST_DONE_LOG, CREST_RUNNING_LOG, WATER_XYZ
+
+    # Iteration 2 with 3 MTDs completed: the count restarts each iteration,
+    # so `mtd>=3` names the three done since that banner.
+    running = CREST_RUNNING_LOG + "\n*MTD   3 completed successfully ...        1 min,  3.000 sec\n"
+
+    with tempfile.TemporaryDirectory(prefix="orcamon_wait_crest_") as tmp:
+        root = Path(tmp)
+        argv = ["--root", str(root), "--liveness", "mtime", "--no-cache"]
+
+        search = root / "search"
+        search.mkdir()
+        (search / "crest.out").write_text(running)
+        (search / "mol.xyz").write_text(WATER_XYZ)
+
+        done = root / "done"
+        done.mkdir()
+        (done / "crest.out").write_text(CREST_DONE_LOG)
+        (done / "crest_best.xyz").write_text(WATER_XYZ)
+
+        orca = root / "orca_job"
+        orca.mkdir()
+        (orca / "job.inp").write_text("! B97-3c SP\n* xyz 0 1\nH 0 0 0\n*\n")
+
+        fast = ["--interval", "0.1", "--timeout", "0.3"]
+        for cond in ("iteration>=2", "mtd>=3", "stage=mtd iteration 2"):
+            code, out, err = _orcamon([*argv, "wait", "search", "--until", cond, *fast])
+            check(f"a running search meets --until {cond!r} on the first poll",
+                  code == 0 and "search: met" in out, f"{code} {out!r} {err!r}")
+        code, doc, err = _json([*argv, "wait", "search", "--until", "mtd>=3", *fast])
+        check("and --json puts it in `met` with the condition named",
+              code == 0 and doc is not None and doc.get("until") == "mtd>=3"
+              and doc.get("met") == ["search"] and len(doc.get("jobs", [])) == 1,
+              f"{code} {doc} {err}")
+
+        for cond in ("iteration>=3", "mtd>=4"):
+            code, doc, err = _json([*argv, "wait", "search", "--until", cond, *fast])
+            check(f"a condition the search has not met runs to the timeout: exit 4, {cond!r}",
+                  code == 4 and doc is not None and doc.get("timed_out") is True,
+                  f"{code} {doc} {err}")
+
+        for cond in ("stage=final-ensemble", "stage=Final Ensemble"):
+            code, out, err = _orcamon([*argv, "wait", "done", "--until", cond, *fast])
+            check(f"a finished search meets {cond!r}",
+                  code == 0 and "done: met" in out, f"{code} {out!r} {err!r}")
+
+        code, out, err = _orcamon([*argv, "wait", "search", "--until", "stage=nonsense", *fast])
+        check("an unknown stage lists the stage names",
+              code == 2 and "initial optimization" in err and "final ensemble" in err,
+              f"{code} {out!r} {err!r}")
+        code, out, err = _orcamon([*argv, "wait", "search", "--until", "bogus", *fast])
+        check("a malformed condition lists the new conditions beside the old ones",
+              code == 2 and all(word in err for word in
+                                ("cycle>=N", "step>=N", "mtd>=N", "iteration>=N", "stage=NAME")),
+              f"{code} {out!r} {err!r}")
+
+        started = _time.monotonic()
+        code, out, err = _orcamon([*argv, "wait", "orca_job", "--until", "mtd>=1",
+                                   "--interval", "5", "--timeout", "30"])
+        elapsed = _time.monotonic() - started
+        check("a CREST condition on an ORCA job is a usage error naming the job, without waiting",
+              code == 2 and "orca_job" in err and elapsed < 3,
+              f"{code} {out!r} {err!r} {elapsed:.1f}s")
+
+
 def test_show_and_wait_report_the_phase():
     print("\nshow and wait report the phase read from the output's last banner")
     with _Tree() as t:
@@ -15645,6 +15715,7 @@ TESTS = [
     "test_the_bond_cache_holds_the_geometry_it_answers_for",
     "test_wait_returns_when_the_job_is_done",
     "test_wait_says_what_moved",
+    "test_wait_takes_crest_conditions",
     "test_show_and_wait_report_the_phase",
     "test_the_other_commands_answer_boundedly",
     "test_files_summarises_a_job_directory",

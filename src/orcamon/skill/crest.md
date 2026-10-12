@@ -89,7 +89,7 @@ refuse, warns when `PAL` needs a missing `mpirun`, and warns about CREST 3.1 key
 
 ## Running it and reading the result
 
-`orcamon run DIR` starts `crest job.toml` (the binary from `--crest PATH`, `ORCAMON_CREST`, `<root>/.orcamon.env` or PATH), detached; `orcamon wait DIR --until done` waits for it and `orcamon stop DIR` ends it. A finished search's ensemble is a path: `orcamon energies DIR` is one row per structure with its dE from the lowest, and `orcamon geom DIR --point N` is structure N. An `ancopt` run reads like an optimization: `orcamon energies DIR` per cycle, then `orcamon connectivity DIR` before trusting it. `orcamon input DIR` says what the job file asks for.
+`orcamon run DIR` starts `crest job.toml` (the binary from `--crest PATH`, `ORCAMON_CREST`, `<root>/.orcamon.env` or PATH), detached; `orcamon wait DIR --until done` waits for it and `orcamon stop DIR` ends it. A conformer search has milestones besides `done`: `orcamon wait DIR --until "mtd>=N"` returns when N MTDs of the iteration it is in now are done, `--until "iteration>=N"` when it reaches metadynamics iteration N, and `--until "stage=NAME"` when it is in one of `initial optimization`, `MTD iteration N`, `ensemble optimization`, `final optimization` or `final ensemble` (the name ignores case, spaces, `-` and `_`, so `stage=final-ensemble` works). A CREST condition is refused for an ORCA job. A finished search's ensemble is a path: `orcamon energies DIR` is one row per structure with its dE from the lowest, and `orcamon geom DIR --point N` is structure N. An `ancopt` run reads like an optimization: `orcamon energies DIR` per cycle, then `orcamon connectivity DIR` before trusting it. `orcamon input DIR` says what the job file asks for.
 
 ## What is not supported
 

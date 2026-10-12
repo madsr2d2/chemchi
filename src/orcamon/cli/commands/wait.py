@@ -7,6 +7,7 @@ import re
 import signal
 import sys
 import time
+from collections import namedtuple
 from dataclasses import dataclass
 
 from ...core import cache, remote
@@ -14,7 +15,7 @@ from ...core.job import Job
 from ...core.liveness import lookup
 from ...core.report import JobReport, build_report, render_plain
 from ...core.resolve import resolve
-from ...core.status import Status
+from ...core.status import PROGRAM_NAMES, Status
 from ..constants import EXIT_JOB_BAD, EXIT_OK, EXIT_TIMEOUT
 from ._shared import (
     BAD, Command, Common, Result, UsageError, _probe, _progress, job_argument, output, read_common,
@@ -24,13 +25,42 @@ NAME = "wait"
 HELP = "block until a job meets a condition, then show it"
 EXAMPLE = "orcamon wait opt/ts --until done"
 
-_COND_RE = re.compile(r"^(done|finished|change|attention|(cycle|step)>=(\d+))$")
+# The three CREST conditions read the run's own parsed state (crestlog) --
+# the MTDs completed in the iteration it is in now, that iteration, and the
+# stage it is at -- so an agent waits for a real milestone of a conformer
+# search instead of a bare `done`.
+_COND_RE = re.compile(
+    r"^(done|finished|change|attention|(cycle|step|mtd|iteration)>=(\d+)|stage=(.+))$")
+_COND_NAMES = ("done, finished, change, attention, cycle>=N, step>=N, "
+               "mtd>=N, iteration>=N or stage=NAME")
+
+# The stage names orcamon prints for a CREST run (crestlog); `MTD iteration N`
+# stands for the run's own iteration number.
+_CREST_STAGES = ("initial optimization", "MTD iteration N", "ensemble optimization",
+                 "final optimization", "final ensemble")
+_MTD_ITERATION_RE = re.compile(r"mtditeration\d+$")
+
+# What `--until` means, and whether it reads a CREST run's own state.
+_Condition = namedtuple("_Condition", "text crest met")
+
+
+def _norm_stage(text: str) -> str:
+    """A stage name compared ignoring case, spaces, `-` and `_`: so
+    `stage=final-ensemble` and `stage=Final Ensemble` are one name."""
+    return re.sub(r"[\s_-]+", "", text).lower()
+
+
+def _valid_stage(want: str) -> bool:
+    """Whether a normalized name is one of the stages orcamon prints."""
+    fixed = {_norm_stage(name) for name in _CREST_STAGES if name != "MTD iteration N"}
+    return want in fixed or _MTD_ITERATION_RE.fullmatch(want) is not None
 
 
 def add_arguments(p) -> None:
     job_argument(p, many=True)
     p.add_argument("--until", required=True, metavar="COND",
-                   help="done | finished | change | attention | cycle>=N | step>=N")
+                   help="done | finished | change | attention | cycle>=N | step>=N | "
+                        "mtd>=N | iteration>=N | stage=NAME")
     p.add_argument("--all", action="store_true", dest="all_jobs", help="wait for every JOB, not the first")
     p.add_argument("--interval", type=float, default=15.0, metavar="S", help="seconds between polls (default: %(default)s)")
     p.add_argument("--timeout", type=float, default=540.0, metavar="S",
@@ -38,26 +68,39 @@ def add_arguments(p) -> None:
     output(p)
 
 
-def _condition(text: str):
-    """COND -> a predicate over (job, report, first report seen)."""
+def _condition(text: str) -> _Condition:
+    """COND -> the parsed condition: its predicate over `(state, report,
+    first report seen)`, and whether it reads a CREST run's own state (so it
+    is refused for another program's job)."""
     m = _COND_RE.match(text.replace(" ", ""))
     if not m:
-        raise UsageError(f"bad --until {text!r}: done, finished, change, attention, cycle>=N or step>=N")
+        raise UsageError(f"bad --until {text!r}: {_COND_NAMES}")
     name = m.group(1)
     done = {Status.FINISHED.value, Status.FAILED.value, Status.STOPPED.value}
     if name == "done":
-        return lambda r, first: r.status in done
+        return _Condition(text, False, lambda s, r, first: r.status in done)
     if name == "finished":
-        return lambda r, first: r.status == Status.FINISHED.value
+        return _Condition(text, False, lambda s, r, first: r.status == Status.FINISHED.value)
     if name == "change":
-        return lambda r, first: (r.status != first.status
-                                 or bool(set(r.flag_codes) - set(first.flag_codes)))
+        return _Condition(text, False, lambda s, r, first: (
+            r.status != first.status or bool(set(r.flag_codes) - set(first.flag_codes))))
     if name == "attention":
-        return lambda r, first: bool(r.attention)
+        return _Condition(text, False, lambda s, r, first: bool(r.attention))
+    if name.startswith("stage="):
+        want = _norm_stage(m.group(4))
+        if not _valid_stage(want):
+            raise UsageError(f"bad --until {text!r}: a CREST stage is one of "
+                             f"{', '.join(_CREST_STAGES)}")
+        return _Condition(text, True, lambda s, r, first: _norm_stage(s.stage or "") == want)
     n = int(m.group(3))
-    if m.group(2) == "cycle":
-        return lambda r, first: (r.cycle or 0) >= n
-    return lambda r, first: (r.scan_step or 0) >= n
+    which = m.group(2)
+    if which == "cycle":
+        return _Condition(text, False, lambda s, r, first: (r.cycle or 0) >= n)
+    if which == "step":
+        return _Condition(text, False, lambda s, r, first: (r.scan_step or 0) >= n)
+    if which == "iteration":
+        return _Condition(text, True, lambda s, r, first: (s.iteration or 0) >= n)
+    return _Condition(text, True, lambda s, r, first: (s.mtd_done or 0) >= n)
 
 
 def _raise_interrupt(signum, frame):
@@ -150,12 +193,20 @@ def _read(args) -> _Flags:
 def handler(args) -> Result:
     flags = _read(args)
 
-    met = _condition(flags.until)
+    cond = _condition(flags.until)
     root = flags.opts.root
     refs = [resolve(a, root) for a in flags.job]
 
     probe = _probe(flags.opts)
     jobs = [Job.from_ref(ref, root) for ref in refs]
+    # A CREST condition reads a CREST run's own state; asked of another
+    # program's job it is a usage error, before the first sleep.
+    if cond.crest:
+        for job in jobs:
+            if job.state.program != "crest":
+                raise UsageError(
+                    f"--until {flags.until} needs a CREST run: {job.label} is a "
+                    f"{PROGRAM_NAMES[job.state.program]} job")
     use_cache = not flags.opts.no_cache
     if use_cache:
         for job in jobs:
@@ -187,7 +238,7 @@ def handler(args) -> Result:
             r = build_report(job, now=now)
             first.setdefault(i, r)
             reports.append(r)
-        return reports, [i for i, r in enumerate(reports) if met(r, first[i])]
+        return reports, [i for i, r in enumerate(reports) if cond.met(jobs[i].state, r, first[i])]
 
     previous = _on_sigterm_interrupt()
     try:
