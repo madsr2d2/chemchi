@@ -108,19 +108,16 @@ def handler(args, job) -> Result:
     state = job.state
     if state.frequencies is None:
         raise UsageError("this job has no frequency block (no Freq or NumFreq step)")
-    mode = vibrations.find_mode(state, flags.mode)
-    if mode is None:
-        raise UsageError(f"no mode {flags.mode} in this job; {vibrations.available_text(state)}")
     point = _requested_point(job, flags.where)
-    # The pane's geometry may not be the Hessian's -- a multilayer `.out`
-    # prints only its QM block -- so the mode is displaced on the structure
-    # that holds it, or refused rather than applied to the wrong atoms.
-    candidates = [point.atoms] + vibrations.alternate_geometries(job)
-    chosen = vibrations.mode_geometry(candidates, state.qm_atom_indices, mode)
-    if chosen is None:
-        raise UsageError(f"no geometry in this job holds mode {flags.mode} "
-                         f"({len(mode.vector) // 3} atoms)")
-    atoms, qm_atom_indices = chosen
+    # The one resolver the four mode callers share (D1): the structure the
+    # command holds -- which may not be the Hessian's, since a multilayer
+    # `.out` prints only its QM block -- the job's alternates, or a refusal,
+    # never a mode applied to the wrong atoms.
+    resolution = vibrations.resolve_mode(job, flags.mode, point.atoms)
+    if isinstance(resolution, vibrations.ModeRefusal):
+        raise UsageError(resolution.message)
+    mode = resolution.mode
+    atoms, qm_atom_indices = resolution.atoms, resolution.qm_atom_indices
     sign = 1.0 if flags.direction == "+" else -1.0
     offs = vibrations.displacement(atoms, qm_atom_indices, mode, flags.amplitude, sign)
     if offs is None:

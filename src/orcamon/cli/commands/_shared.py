@@ -17,7 +17,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
 
-from ...core import cache, envfile, remote
+from ...core import cache, envfile, remote, vibrations
 from ...core.discovery import JobRef
 from ...core.job import Job
 from ...core.liveness import LivenessProbe, lookup, make_probe
@@ -585,11 +585,15 @@ def _requested_point(job: Job, where: Address = Address(), whole_system: bool = 
         asked = describe_point(point)
     else:
         point, asked = _find_point(state, where.step, where.cycle)
-        if whole_system and job.file_geometry is not None and job.geometry_is_partial():
-            # The log printed only a QM subsystem: every point is the whole
-            # system orcamon has, numbered as ORCA numbers it, and named by its
-            # source -- the same geometry the TUI draws (D1-D3).
-            point = job.file_geometry
+        if whole_system:
+            whole = vibrations.whole_system_point(job)
+            # The log printed only a QM subsystem (or nothing): every point is
+            # the whole system orcamon has, numbered as ORCA numbers it, and
+            # named by its source -- the same geometry the TUI draws, and even
+            # for an addressed cycle or step, whose printed blocks are
+            # subsystems too (D1-D3).
+            if whole is not None and (point is None or whole is job.file_geometry):
+                point = whole
         if point is None and job.file_geometry is not None:
             # Nothing printed, but the job wrote a geometry file (SOLVATOR) or
             # has an input geometry. It is named as such, never as a cycle.
