@@ -1616,8 +1616,8 @@ options:
   --mult M              with --crest: override the source's multiplicity
   --md-length PS        with --crest dynamics: the simulation length in ps (required)
   --md-temp K           with --crest dynamics: the temperature in K (default: 298.15)
-  --orca-cmd PATH       with --method orca: the ORCA binary (default: $ORCAMON_ORCA,
-                        else orca on PATH)
+  --orca-cmd PATH       with --method orca: the ORCA binary (default: $ORCAMON_ORCA, or
+                        the env file, else orca on PATH)
   --orca-input LINE     with --method orca: the ORCA ! line, written to
                         job.orcatemplate; put PALn and CPCM(...) on it
   --keywords LINE       replace the source's ! lines with this one (e.g. "! B97-3c
@@ -1871,9 +1871,12 @@ options:
                         called quiet (default: 1800)
   --no-cache            parse every output from scratch; neither read nor write the
                         state cache
-  --orca PATH           the ORCA binary (default: $ORCAMON_ORCA, else orca on PATH)
-  --xtb PATH            the xtb binary (default: $ORCAMON_XTB, else xtb on PATH)
-  --crest PATH          the CREST binary (default: $ORCAMON_CREST, else crest on PATH)
+  --orca PATH           the ORCA binary (default: $ORCAMON_ORCA, or the env file, else
+                        orca on PATH)
+  --xtb PATH            the xtb binary (default: $ORCAMON_XTB, or the env file, else xtb
+                        on PATH)
+  --crest PATH          the CREST binary (default: $ORCAMON_CREST, or the env file, else
+                        crest on PATH)
   --rerun               run a job that has an output: the old one is kept as
                         <stem>.out.N
   --local               run here even where SLURM says this is not one of its nodes

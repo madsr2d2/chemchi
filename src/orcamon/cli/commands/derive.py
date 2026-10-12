@@ -18,7 +18,8 @@ from ...core.report import describe_point
 from ...core.resolve import ResolveError
 from ._shared import (
     Command, Common, NEW_DIR_HELP, Result, UsageError, _draft_exit, _draft_loader, _load,
-    _orca_only, _point_doc, _refuse_if_running, _requested_point, _rerun_hint, _seed_hessian,
+    _orca_only, _point_doc, _refuse_if_running, _requested_point, _rerun_hint,
+    _root_environment, _seed_hessian,
     confirm, draft_target, geometry_address, job_argument, no_focus, output, read_address,
     read_common, replace_target, written_run_types,
 )
@@ -60,7 +61,7 @@ def add_arguments(p) -> None:
                    help="with --crest dynamics: the temperature in K (default: 298.15)")
     p.add_argument("--orca-cmd", metavar="PATH",
                    help="with --method orca: the ORCA binary "
-                        "(default: $ORCAMON_ORCA, else orca on PATH)")
+                        "(default: $ORCAMON_ORCA, or the env file, else orca on PATH)")
     p.add_argument("--orca-input", metavar="LINE",
                    help="with --method orca: the ORCA ! line, written to "
                         "job.orcatemplate; put PALn and CPCM(...) on it")
@@ -460,7 +461,7 @@ def _work_orca(job, req: _OrcaRequest, loader) -> _Outcome:
     return _Outcome(doc, text, found)
 
 
-def _read_crest(args, job) -> _CrestRequest:
+def _read_crest(args, opts, job) -> _CrestRequest:
     """Step one for `--crest RUNTYPE` (D7-D10): read and validate the flags."""
     rt = args.crest
     if args.replace or args.keywords is not None or args.inhess is not None \
@@ -503,8 +504,10 @@ def _read_crest(args, job) -> _CrestRequest:
         if "\n" in args.orca_input or "\r" in args.orca_input:
             raise UsageError("--orca-input must be one line: CREST passes only a "
                              "template's first line to ORCA")
+        env_file, detection_env = _root_environment(opts)
         try:
-            orca_cmd = str(runner.find_orca(args.orca_cmd))
+            orca_cmd = str(runner.find_orca(args.orca_cmd, env=detection_env,
+                                            env_file=env_file))
         except runner.RunError as exc:
             raise UsageError(str(exc).replace("--orca PATH", "--orca-cmd PATH")) from None
         orca_template = cresttoml.orca_template_text(args.orca_input)
@@ -611,7 +614,7 @@ def handler(args, job) -> Result:
     opts = read_common(args)
     loader = _draft_loader(opts)
     if args.crest is not None:
-        req = _read_crest(args, job)
+        req = _read_crest(args, opts, job)
         outcome = _work_crest(job, req, loader)
     else:
         req = _read_orca(args, opts, job)

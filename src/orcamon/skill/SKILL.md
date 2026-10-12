@@ -220,6 +220,10 @@ Before changing anything:
   no shell, the process environment winning on a clash, and a missing file is
   fine. A project whose QM/XTB jobs need ORCA's `XTBEXE` wrapper puts it
   there, so the job starts with it without the caller exporting anything.
+  The same file may also name the binary — `ORCAMON_ORCA`, `ORCAMON_CREST`,
+  `ORCAMON_XTB` — when the process environment does not, so a machine that
+  keeps CREST off the `PATH` records it once instead of passing `--crest`
+  every call; when no binary is named anywhere, the refusal names that file.
   `orcamon run JOB --dry-run` names the file and the keys it sets.
 - To free space in a job's directory, run `orcamon clean JOB --scratch
   --dry-run` first, then the same with `--yes`. It removes only the job's own
