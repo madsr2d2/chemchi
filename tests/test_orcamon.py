@@ -2153,6 +2153,10 @@ def test_wait_takes_crest_conditions():
             code, out, err = _orcamon([*argv, "wait", "search", "--until", cond, *fast])
             check(f"a running search meets --until {cond!r} on the first poll",
                   code == 0 and "search: met" in out, f"{code} {out!r} {err!r}")
+        code, out, err = _orcamon([*argv, "wait", "search", "--until",
+                                   "stage=mtd iteration 02", *fast])
+        check("an iteration number is compared as a number: `02` is iteration 2",
+              code == 0 and "search: met" in out, f"{code} {out!r} {err!r}")
         code, doc, err = _json([*argv, "wait", "search", "--until", "mtd>=3", *fast])
         check("and --json puts it in `met` with the condition named",
               code == 0 and doc is not None and doc.get("until") == "mtd>=3"
@@ -2235,6 +2239,10 @@ def test_wait_reports_without_blocking():
         check("--report on a failed job exits 1", code == 1, f"{code} {out!r} {err!r}")
         code, out, err = t.run("wait", "scan_running")
         check("neither --until nor --report exits 2", code == 2, f"{code} {out!r} {err!r}")
+        code, out, err = t.run("wait", "scan_running", "--report", "--until", "change")
+        check("--report --until change exits 2: one poll cannot see a change",
+              code == 2 and "change" in err and "--report" in err,
+              f"{code} {out!r} {err!r}")
 
     with tempfile.TemporaryDirectory(prefix="orcamon_report_crest_") as tmp:
         root = Path(tmp)
@@ -6823,9 +6831,6 @@ def test_the_tui_publishes_its_scan_cost():
 
     async def drive(root):
         app = MonitorApp(root, liveness="mtime", graphics="text", notify_mode="off")
-        # The acceptance reads the file after the first pass; `full` and
-        # `discover_s` describe a rediscovery, so the first pass is made one.
-        app._force_discover = True
         async with app.run_test(size=(180, 50)) as pilot:
             deadline = _time.monotonic() + 5
             doc = None
@@ -6838,7 +6843,7 @@ def test_the_tui_publishes_its_scan_cost():
             check("the first pass writes the file with its keys, both jobs, slowest first",
                   doc is not None
                   and set(doc) == {"schema", "pid", "root", "updated_unix_s",
-                                   "pass_s", "full", "discover_s", "jobs"}
+                                   "pass_s", "full", "discover_s", "jobs", "last_full"}
                   and doc["schema"] == 1 and doc["pid"] == os.getpid()
                   and doc["root"] == str(root.resolve()) and doc["full"] is True
                   and isinstance(doc["pass_s"], (int, float)) and doc["pass_s"] >= 0
@@ -6848,6 +6853,11 @@ def test_the_tui_publishes_its_scan_cost():
                           for j in doc["jobs"])
                   and [j["parse_s"] for j in doc["jobs"]]
                   == sorted((j["parse_s"] for j in doc["jobs"]), reverse=True),
+                  f"{doc}")
+            check("the first pass is a full one, and is kept as the last full pass",
+                  doc is not None and doc.get("last_full") == {
+                      key: doc[key] for key in ("updated_unix_s", "pass_s",
+                                                "discover_s", "jobs")},
                   f"{doc}")
             first = doc["updated_unix_s"]
 
@@ -6865,6 +6875,13 @@ def test_the_tui_publishes_its_scan_cost():
                   later is not None and later["updated_unix_s"] >= first
                   and later["full"] is False
                   and [j["job"] for j in later["jobs"]] == ["run"],
+                  f"{later}")
+            check("which still carries the last full pass: both jobs and the discovery",
+                  later is not None and later["discover_s"] is None
+                  and later.get("last_full") is not None
+                  and later["last_full"] == doc.get("last_full")
+                  and {j["job"] for j in later["last_full"]["jobs"]} == {"run", "done"}
+                  and isinstance(later["last_full"]["discover_s"], (int, float)),
                   f"{later}")
 
             check("a scan file planted for a dead pid is removed when a TUI starts",
@@ -14994,6 +15011,23 @@ def test_check_warns_about_crest_run_state():
         code, doc, err = _json([*argv, "check", "ensemble_in"])
         check("an ensemble the job file names as its input is not leftover state",
               not state_warnings(doc), f"{code} {doc} {err}")
+
+        line = root / "one_line"
+        line.mkdir()
+        (line / "job.xyz").write_text(WATER_XYZ)
+        (line / "crest_conformers.xyz").write_text("x")
+        (line / "job.crest").write_text("crest job.xyz --cregen crest_conformers.xyz --gfn2\n")
+        code, doc, err = _json([*argv, "check", "one_line"])
+        check("nor is an ensemble a one-line job names on its command line",
+              doc is not None and not state_warnings(doc), f"{code} {doc} {err}")
+
+        plant("elsewhere", ["crest_conformers.xyz"],
+              text=crest_toml('input_ensemble = "../ensemble_in/crest_conformers.xyz"\n'))
+        code, doc, err = _json([*argv, "check", "elsewhere"])
+        found = state_warnings(doc)
+        check("an ensemble named in another directory does not hide a leftover here",
+              len(found) == 1 and "crest_conformers.xyz" in found[0]["message"],
+              f"{code} {doc} {err}")
 
         orca = root / "orca_job"
         orca.mkdir()

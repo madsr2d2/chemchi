@@ -2790,6 +2790,12 @@ class MonitorApp(App):
         # Set on the way out, so a scan still unwinding does not write its
         # cost file back after `on_unmount` removed it (D3).
         self._exiting = False
+        # How long the discovery at start took, until the first scan pass
+        # reports it; and the last full pass's part of the scan file, which
+        # every later pass repeats, because a pass 3 s later would otherwise
+        # replace the only record of a discovery and of the finished jobs.
+        self._startup_discover_s: float | None = None
+        self._last_full_scan: dict | None = None
         # The last `selection_problem` answer for a (geometry atoms, selection)
         # pair, so the pane's edits and a redraw do not recompute every bond
         # (`selection_note`).
@@ -2900,7 +2906,9 @@ class MonitorApp(App):
             steer.remove_stale()
         except OSError:
             pass
+        discover_started = time.monotonic()
         refs = discover(self.root, self.exclude)
+        self._startup_discover_s = time.monotonic() - discover_started
         self.jobs = [Job.from_ref(ref, self.root) for ref in refs]
 
         table = self.query_one("#job_table", JobTree)
@@ -3539,6 +3547,11 @@ class MonitorApp(App):
                 # 60 s before the timer's first save.
                 self.save_cache(offsets)
                 self._first_save_done = True
+            # The first pass follows the discovery at start and reads every
+            # job, so it is reported as a full pass with that discovery's time.
+            startup, self._startup_discover_s = self._startup_discover_s, None
+            if startup is not None and not full:
+                full, discover_s = True, startup
             self._publish_scan(started, full, discover_s, read)
         finally:
             self._scan_lock.release()
@@ -3549,24 +3562,37 @@ class MonitorApp(App):
                       read: list[tuple[str, float]]) -> None:
         """Publish what this scan pass cost, so an agent can answer "why is
         the TUI slow?" without a profiler: the pass's wall time, the
-        rediscovery's, and every job it read with its parse time, slowest
-        first. A job the pass skipped is absent. Written atomically beside
-        the view file, by this TUI alone, after each pass (D3). A pass still
-        unwinding as the TUI exits writes nothing: `on_unmount` has already
-        removed the file, and a stale one would name a dead pid."""
+        discovery's, and every job it read with its parse time, slowest
+        first. A job the pass skipped is absent. `last_full` repeats those
+        four values of the last full pass -- the first pass, or one that
+        rediscovered the tree -- since only a full pass has a discovery and
+        the finished jobs, and the next pass follows seconds later. Written
+        atomically beside the view file, by this TUI alone, after each pass
+        (D3). A pass still unwinding as the TUI exits writes nothing:
+        `on_unmount` has already removed the file, and a stale one would name
+        a dead pid."""
         if self._exiting:
             return
-        doc = {
-            "schema": 1,
-            "pid": os.getpid(),
-            "root": str(self.root),
+        cost = {
             "updated_unix_s": time.time(),
             "pass_s": time.monotonic() - started,
-            "full": full,
             "discover_s": discover_s,
             "jobs": [{"job": label, "parse_s": seconds}
                      for label, seconds in sorted(read, key=lambda item: item[1],
                                                   reverse=True)],
+        }
+        if full:
+            self._last_full_scan = cost
+        doc = {
+            "schema": 1,
+            "pid": os.getpid(),
+            "root": str(self.root),
+            "updated_unix_s": cost["updated_unix_s"],
+            "pass_s": cost["pass_s"],
+            "full": full,
+            "discover_s": discover_s,
+            "jobs": cost["jobs"],
+            "last_full": self._last_full_scan,
         }
         try:
             steer.write_json(steer.scan_path(), doc)

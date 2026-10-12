@@ -111,13 +111,17 @@ def previous_run_state(job) -> Finding | None:
     and removes nothing."""
     directory = job.state.path
     inputs = _job_inputs(job)
+
+    def is_input(name: str) -> bool:
+        return (directory / name).resolve() in inputs
+
     found = [name for name in CREST_RESTART_FILES
-             if (directory / name).exists() and name not in inputs]
+             if (directory / name).exists() and not is_input(name)]
     found += [name for name in CREST_ENSEMBLE_FILES
-              if (directory / name).is_file() and name not in inputs]
+              if (directory / name).is_file() and not is_input(name)]
     for path in sorted(directory.iterdir()):
         name = path.name
-        if name in inputs:
+        if is_input(name):
             continue
         if path.is_dir() and (name.startswith("METADYN")
                               or name.startswith("calculation.level.")):
@@ -133,23 +137,24 @@ def previous_run_state(job) -> Finding | None:
         "confused by them, and orcamon does not remove them")
 
 
-def _job_inputs(job) -> set[str]:
+def _job_inputs(job) -> set[Path]:
     """The files the job file itself names as its input -- its structure and
-    any ensemble it reads -- by the name they have on disk."""
-    path = job_file(job.state.path, job.state.stem, job.state.program)
-    names: set[str] = set()
+    any ensemble it reads -- as the paths they resolve to from the job's
+    directory, so a file of the same name in another directory is not one.
+    A one-line job names an ensemble as the value of a flag (`--cregen
+    FILE`, `--mdopt FILE`), so every word of its command line that is not a
+    flag counts."""
+    directory = job.state.path
+    path = job_file(directory, job.state.stem, job.state.program)
+    values: list[str] = []
     if path.suffix == ".toml":
         doc = cresttoml.read(path)
         if doc is not None:
-            for key in ("input", "input_ensemble", "ensemble_input"):
-                value = doc.get(key)
-                if isinstance(value, str):
-                    names.add(Path(value).name)
+            values = [doc.get(key) for key in ("input", "input_ensemble", "ensemble_input")]
     else:
         tokens = read_job_file(path, job.state.program)
-        if tokens and len(tokens) > 1 and not tokens[1].startswith("-"):
-            names.add(Path(tokens[1]).name)
-    return names
+        values = [token for token in (tokens or [])[1:] if not token.startswith("-")]
+    return {(directory / value).resolve() for value in values if isinstance(value, str)}
 
 
 def check_command_job(job) -> InputCheck:
