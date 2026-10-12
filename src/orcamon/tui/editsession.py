@@ -49,6 +49,10 @@ class Outcome:
     # The facts a prompt is built from, when an operation produces them; the
     # prompt's wording stays in the widget.
     info: object | None = None
+    # Which of `back_out`'s own steps an operation took, or None: "preview",
+    # "qm_change", "picks" or "group". The widget stops its own animation
+    # between the first two and the last two (D1).
+    backed_out: str | None = None
 
 
 @dataclass
@@ -90,6 +94,26 @@ class Preview:
     action: str
     where: str
     group: frozenset | None = None
+
+
+@dataclass
+class DraftPlan:
+    """What `w` would write, or nothing to write (D6, D10).
+
+    `job` is the job the draft is written from, `atoms` the geometry of the
+    new job (the preview's own, or the atoms of the geometry shown when only
+    the QM region changes), `note` the line that names the job, the
+    geometry's place on the path and each change, `qm_atoms` the new QM
+    region when the region changes, and `picked` and `group` the selection
+    the written job is shown with.
+    """
+
+    job: Job
+    atoms: list
+    note: str
+    qm_atoms: frozenset | None
+    picked: tuple
+    group: frozenset | None
 
 
 class EditSession:
@@ -451,4 +475,72 @@ class EditSession:
         if not after:
             return Outcome(refusal="the QM region would be empty")
         self.set_qm_change(None if after == before else (before, after))
+        return Outcome(changed=True)
+
+    def back_out(self, past_animation: bool = False) -> Outcome:
+        """`escape`: back out one step, in the pane's own order (D1, D5-D7).
+
+        The session's own steps come first -- the preview, then the pending
+        QM-region change -- and it reports which one it took, or that it had
+        none of its own. `past_animation` says the widget's mode animation and
+        its rocking, which stop at their place between the pending change and
+        the picks, are behind us: only then do the picks clear, then the
+        group. Each step is one escape; nothing changes when there is nothing
+        left to back out of."""
+        if self.preview is not None:
+            self.preview = None
+            return Outcome(changed=True, backed_out="preview")
+        if self.qm_change is not None:
+            self.qm_change = None
+            return Outcome(changed=True, backed_out="qm_change")
+        if not past_animation:
+            return Outcome()
+        if self.picks:
+            self.set_picks(())
+            return Outcome(changed=True, backed_out="picks")
+        if self.group:
+            self.set_group(frozenset())
+            return Outcome(changed=True, backed_out="group")
+        return Outcome()
+
+    def write_target(self) -> Outcome:
+        """What `w` would write as a new job, or nothing when there is no
+        change to write (D6, D10).
+
+        The atoms are the preview's own, or the atoms of the geometry shown
+        when only the QM region changes; the note names the job, the
+        geometry's place on the path and each change, the preview's action
+        first; the picks and the group are the ones the written job is shown
+        with. The prompts, the keywords and the core draft operation stay in
+        the widget."""
+        preview = self.preview
+        change = self.qm_change
+        if preview is None and change is None:
+            return Outcome()
+        if preview is not None:
+            job = preview.job
+            atoms = preview.result.atoms
+            where = preview.where
+            picked, group = preview.picked, preview.group
+        else:
+            job = self.job
+            atoms, shown = geometry_shown(self.job, self.point)
+            where = describe_point(shown) or "latest"
+            picked, group = tuple(self.picks), self.group or None
+        actions = [preview.action] if preview is not None else []
+        if change is not None:
+            actions.append(f"QMAtoms {len(change[0])} -> {len(change[1])}")
+        return Outcome(info=DraftPlan(
+            job=job, atoms=atoms,
+            note=f"{job.label} · {where} · {' · '.join(actions)}",
+            qm_atoms=None if change is None else change[1],
+            picked=picked, group=group))
+
+    def written(self) -> Outcome:
+        """The plan `write_target` described has been written: the preview and
+        the pending QM-region change are gone (D6, D10). The widget makes the
+        draft through the core operation and reports it here; a refused write
+        never reaches this."""
+        self.preview = None
+        self.qm_change = None
         return Outcome(changed=True)

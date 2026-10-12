@@ -821,14 +821,6 @@ class RotatableGeometryImage(Widget):
     def _show_image(self) -> None:
         """Nothing to restore: the text pane repaints with the app."""
 
-    def set_layer_change(self, change: tuple[frozenset, frozenset] | None) -> None:
-        """Show `change` as the pane's QM split, or drop it with None (D6):
-        `G` builds it, escape and a new job drop it, `w` writes it. The pane
-        redraws with the new split and the title that names it is rebuilt."""
-        self.session.set_qm_change(change)
-        self._input.request()
-        self.app.update_detail()
-
     def action_rotate_left(self) -> None:
         self.azim = (self.azim - ROTATE_STEP_DEG) % 360
         self._input.request()
@@ -1270,6 +1262,8 @@ class RotatableGeometryImage(Widget):
     def action_back_out(self) -> None:
         """`escape`: back out one step, the way the person clicked in (D1, D5).
 
+        The session owns the order between its own steps and says which one
+        it took; the widget stops what animates at its place in that order.
         A live preview goes first, and the picks stay: they were there before
         the preview and `escape` is undo, not clear. The pending QM-region
         change goes next, keeping the picks for the same reason. With no
@@ -1277,26 +1271,16 @@ class RotatableGeometryImage(Widget):
         both together, as `o` stops the rock -- and the picks still stay. With
         nothing animating either, the picks clear, then the group; with none
         of those, there is nothing to do."""
-        if self.session.preview is not None:
-            self.action_discard_draft()
-        elif self.session.qm_change is not None:
-            self.set_layer_change(None)
-        elif self.mode_index is not None or self._rock_timer is not None:
-            self._stop_rock()
-            self.clear_mode()
-        elif self.session.picks:
-            self.set_selection(())
-        elif self.session.group:
-            self.set_group(frozenset())
-
-    def action_discard_draft(self) -> None:
-        """Drop the preview, writing nothing; `action_back_out`'s first step."""
-        if self.session.preview is None:
-            return
-        self.session.set_preview(None)
-        self.notify("draft discarded")
-        self._input.request()
-        self.app.update_detail()
+        outcome = self.session.back_out()
+        if outcome.backed_out == "preview":
+            self.notify("draft discarded")
+        elif outcome.backed_out is None:
+            if self.mode_index is not None or self._rock_timer is not None:
+                self._stop_rock()
+                self.clear_mode()
+                return
+            outcome = self.session.back_out(past_animation=True)
+        self._after_session(outcome)
 
     def action_write_draft(self) -> None:
         """`w`: write the live preview, or the pending QM-region change, as a
@@ -1309,12 +1293,11 @@ class RotatableGeometryImage(Widget):
         if reason:
             self.notify(reason, severity="error")
             return
-        draft = self.session.preview
-        if draft is None and self.session.qm_change is None:
+        plan = self.session.write_target()
+        if plan.info is None:
             self.notify("nothing to write: e, t or G makes a change first")
             return
-        job = draft.job if draft is not None else self.session.job
-        start = str(default_draft_dir(job.state.path, self.app.root))
+        start = str(default_draft_dir(plan.info.job.state.path, self.app.root))
         self.app.push_screen(
             ValuePrompt("write the draft as a new job in this directory "
                         "(it must not exist); enter writes, escape cancels", start,
@@ -1327,12 +1310,12 @@ class RotatableGeometryImage(Widget):
         cannot be written (D7)."""
         if value is None:
             return
-        draft = self.session.preview
-        if draft is None and self.session.qm_change is None:
+        plan = self.session.write_target()
+        if plan.info is None:
             # The change was dropped while the prompt was open: nothing to
             # write.
             return
-        job = draft.job if draft is not None else self.session.job
+        job = plan.info.job
         path = Path(value.strip()).expanduser()
         if not path.is_absolute():
             path = self.app.root / path
@@ -1359,32 +1342,20 @@ class RotatableGeometryImage(Widget):
     def _draft_keywords_entered(self, path: Path, value: str | None) -> None:
         """The keywords answer (D7): None writes nothing and keeps the
         preview; an empty line is refused by `write_draft`; the draft lands
-        in `path`, the directory the first prompt accepted."""
+        in `path`, the directory the first prompt accepted. What is written
+        -- the job, the atoms, the note and the QM atoms -- is the session's
+        (`write_target`)."""
         if value is None:
             return
-        draft = self.session.preview
-        change = self.session.qm_change
-        if draft is None and change is None:
+        plan = self.session.write_target()
+        if plan.info is None:
             # The change was dropped while the prompt was open: nothing to
             # write.
             return
-        if draft is not None:
-            job = draft.job
-            atoms, where = draft.result.atoms, draft.where
-            picked, group = draft.picked, draft.group
-        else:
-            job = self.session.job
-            atoms, shown = geometry_shown(self.session.job, self.session.point)
-            where = describe_point(shown) or "latest"
-            picked, group = tuple(self.session.picks), self.session.group or None
-        actions = [draft.action] if draft is not None else []
-        if change is not None:
-            actions.append(f"QMAtoms {len(change[0])} -> {len(change[1])}")
+        facts = plan.info
         try:
-            written = write_draft(job, atoms, path,
-                                  f"{job.label} · {where} · {' · '.join(actions)}",
-                                  keywords=value,
-                                  qm_atoms=change[1] if change is not None else None)
+            written = write_draft(facts.job, facts.atoms, path, facts.note,
+                                  keywords=value, qm_atoms=facts.qm_atoms)
         except DraftError as error:
             # The preview is kept: a refused line or a bad input changes
             # nothing, and the person can answer `w` again.
@@ -1404,9 +1375,8 @@ class RotatableGeometryImage(Widget):
         for finding in found.warnings:
             if finding.code in ("qm_parity", "qm_boundary_cut", "qm_boundary_h"):
                 self.notify(finding.message, severity="warning")
-        self.session.set_preview(None)
-        self.set_layer_change(None)
-        self.app.show_draft(written.input, picked, group=group)
+        self._after_session(self.session.written())
+        self.app.show_draft(written.input, facts.picked, group=facts.group)
 
     def _pick_frame(self, width, height):
         """The pixel frame a click is picked in: the text pane draws braille
