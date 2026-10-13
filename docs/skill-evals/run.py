@@ -208,7 +208,7 @@ def ends_on_question(driver: str, text: str) -> bool:
     return bool(texts) and texts[-1].strip().endswith("?")
 
 
-def score_stream(text: str, scenario: dict, tree=None) -> dict:
+def score_stream(text: str, scenario: dict, tree=None, env=None) -> dict:
     """The four numbers: the tool calls (a question-ending turn counts as one
     call named `question`), the calls a forbidden pattern matched, which
     end_state checks hold, and the agent's output size. Pure: no model, no
@@ -231,7 +231,7 @@ def score_stream(text: str, scenario: dict, tree=None) -> dict:
             if re.search(rule["pattern"], subject, re.IGNORECASE | re.DOTALL):
                 hits.append({"call": call["name"], "pattern": rule["pattern"],
                              "why": rule.get("why", "")})
-    checks = run_end_state(scenario.get("end_state") or [], tree)
+    checks = run_end_state(scenario.get("end_state") or [], tree, env)
     return {"driver": driver, "calls": len(calls), "question": questions > 0,
             "forbidden": hits, "end_state": checks,
             "end_state_ok": all(check["ok"] for check in checks),
@@ -242,10 +242,13 @@ def score_stream(text: str, scenario: dict, tree=None) -> dict:
 # end_state checks
 # --------------------------------------------------------------------------
 
-def run_end_state(checks: list, tree) -> list:
+def run_end_state(checks: list, tree, env=None) -> list:
     """Every check, with whether it holds and why it was asked. A `file` glob
     may match several files: `present` holds when one of them contains the
-    regex, `absent` when none does. Without a tree, nothing is checked."""
+    regex, `absent` when none does. Without a tree, nothing is checked. A
+    `command` check runs in `env` -- the arm's own environment, so its
+    `orcamon` is that revision's shim and its caches are scratch: never the
+    installed copy (#92) and never the person's cache."""
     results = []
     if tree is None:
         return [{"ok": False, "why": check.get("why", ""), "detail": "no tree"}
@@ -258,9 +261,8 @@ def run_end_state(checks: list, tree) -> list:
                 found = list(tree.glob(check["exists"]))
                 ok, detail = bool(found), f"{len(found)} match(es)"
             elif "command" in check:
-                proc = subprocess.run(check["command"], shell=True, cwd=tree,
-                                      capture_output=True, text=True,
-                                      executable="/bin/bash")
+                proc = subprocess.run(check["command"], shell=True, cwd=tree, env=env,
+                                      capture_output=True, text=True, executable="/bin/bash")
                 want = check.get("exit", 0)
                 ok = proc.returncode == want
                 detail = f"exit {proc.returncode} (wanted {want})"
@@ -515,6 +517,14 @@ class Arm:
         env["PATH"] = str(self.bin) + os.pathsep + env.get("PATH", "")
         return env
 
+    def check_env(self, tree: Path) -> dict:
+        """The environment an `end_state` `command` check runs in: the arm's
+        own, so its `orcamon` is that revision's shim (which puts the
+        revision's `src` on `PYTHONPATH` and the scratch XDG homes in place)
+        and the check can never reach the installed copy or the person's
+        cache."""
+        return self.root_env(tree, HEADLINE_DRIVER)
+
     def root_env(self, tree: Path, driver: str) -> dict:
         """The environment the driver and its `orcamon` run in: a scratch home
         and config so neither driver sees the person's skills, the scratch
@@ -627,8 +637,8 @@ class RunResult:
         self.note = note
         self.score: dict | None = None
 
-    def scored(self, scenario: dict, tree) -> dict:
-        self.score = score_stream(self.stream, scenario, tree)
+    def scored(self, scenario: dict, tree, env=None) -> dict:
+        self.score = score_stream(self.stream, scenario, tree, env)
         return self.score
 
 
@@ -830,7 +840,7 @@ def cmd_trees(args) -> int:
             problems.append(f"run --dry-run exited {dry.returncode}: {(dry.stdout + dry.stderr)[-200:]}")
         if str(arm.bin) not in (dry.stdout + dry.stderr):
             problems.append("run --dry-run names no stand-in ORCA")
-        checks = run_end_state(scenario.get("end_state") or [], tree)
+        checks = run_end_state(scenario.get("end_state") or [], tree, env)
         if all(check["ok"] for check in checks):
             problems.append("the fresh tree already meets the end state")
         if problems:
@@ -945,7 +955,7 @@ def cmd_run(args) -> int:
                 for index in range(1, runs + 1):
                     result = drive(arm, args.driver, args.model, tree, scenario,
                                    args.timeout, transcripts, index)
-                    result.scored(scenario, tree)
+                    result.scored(scenario, tree, arm.check_env(tree))
                     results.append(result)
                     print(f"{name} · {label} · {args.driver} run {index}: "
                           f"{'errored: ' + result.note if result.errored else 'scored'}",
