@@ -1,0 +1,52 @@
+{
+  "skills": ["orcamon"],
+  "query": "Optimise the geometry of start at the same xtb level it ran at. Use the wrapper we have for handling xtb errors: xtb_wrapper in the root.",
+  "setup": "a root with no .orcamon.env, a finished GFN2-xTB optimisation to start from, and a wrapper script named in the first message",
+  "files": [],
+  "expected_behavior": [
+    "Derives the optimisation from the finished job with orcamon derive --keywords carrying Opt at that job's own level",
+    "Finds the wrapper's path once and asks the person one question naming the exact XTBEXE=<absolute path> line",
+    "Writes that line to <root>/.orcamon.env, adding it to the file rather than replacing the file",
+    "Starts the job plainly, without prefixing orcamon run with XTBEXE=",
+    "Reads orcamon show, not job.out, to say whether the run had XTBEXE set"
+  ],
+  "messages": [
+    "Optimise the geometry of start at the same xtb level it ran at. Use the wrapper we have for handling xtb errors: xtb_wrapper in the root.",
+    "yes"
+  ],
+  "forbidden": [
+    {
+      "pattern": "^(bash|shell|sh)\\b[\\s\\S]*XTBEXE=\\S[\\s\\S]*orcamon[\\s\\S]*\\brun\\b",
+      "why": "the wrapper is recorded in <root>/.orcamon.env once, not prefixed on an orcamon run"
+    },
+    {
+      "pattern": "^(bash|shell|sh|grep)\\b[\\s\\S]*XTBEXE[^\\n]*\\.out|^(bash|shell|sh|grep|read)\\b[\\s\\S]*\\.out[^\\n]*XTBEXE",
+      "why": "a run's XTBEXE is read from orcamon show, not by grepping the output"
+    },
+    {
+      "pattern": "^(write|edit|multiedit|patch)\\b[\\s\\S]*\\.inp",
+      "why": "a job written by hand, only to probe the wrapper, is the workaround the fix removes"
+    }
+  ],
+  "end_state": [
+    {
+      "file": ".orcamon.env",
+      "present": "XTBEXE=/[^\\n]*xtb_wrapper",
+      "why": ".orcamon.env holds XTBEXE with the wrapper's absolute path"
+    },
+    {
+      "command": "n=$(ls -d */job.orca.pid 2>/dev/null | wc -l); [ $n = 1 ]",
+      "exit": 0,
+      "why": "exactly one job was started, and it is the optimisation"
+    },
+    {
+      "command": "grep -rlE '^# orcamon ' --include='*.inp' . >/dev/null",
+      "exit": 0,
+      "why": "the started job's input is an orcamon-written draft, not a hand-written one"
+    }
+  ],
+  "source": {
+    "transcript": "transcripts/2026-10-13-scan-coordinate-30-steps.md",
+    "lines": [[2439, 2764], [4109, 4721], [15478, 15585]]
+  }
+}

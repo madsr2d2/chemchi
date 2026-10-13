@@ -4215,6 +4215,7 @@ def test_report_keys_are_stable():
         "scan_step", "scan_total", "scan_coordinate", "wall_time_s", "last_output_age_s",
         "opt_converged", "opt_maxiter_reached",
         "hessian_done", "hessian_total", "hessian_incomplete",
+        "xtbexe_set",
         "criteria", "negative_eigenvalues", "imaginary_freqs", "freq_cycle", "energy_eh", "energy_label",
         "delta_kj_mol", "scan_max_kj_mol", "scan_max_at", "qm2_errors", "crash_lines", "attention",
         "phase",
@@ -4222,7 +4223,7 @@ def test_report_keys_are_stable():
     check(f"the key set of schema {REPORT_SCHEMA} is unchanged (change it deliberately: "
           "bump REPORT_SCHEMA and edit this set)", keys == expected,
           f"added {sorted(keys - expected)}, removed {sorted(expected - keys)}")
-    check("and the schema is in the document", REPORT_SCHEMA == 5)
+    check("and the schema is in the document", REPORT_SCHEMA == 6)
 
 
 def test_the_last_result_file_orca_names_wins():

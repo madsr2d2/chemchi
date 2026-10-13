@@ -41,10 +41,15 @@ triples pass) does not look stalled. It is omitted when no banner can be read
 or the job has ended.
 
 For a job that calls an external xtb (`QM/XTB` or `! XTB`), `orcamon show` and
-`orcamon check` print an informational `external xtb  XTBEXE=…` line — or
-`XTBEXE unset` — naming the binary ORCA will call and, when it came from the
-file, its `<root>/.orcamon.env` source. It is information, not an attention
-flag: it never marks the job needs-a-look.
+`orcamon check` print an informational `external xtb …` line. On a job with
+output, `show` says what that run did: `external xtb  this run had XTBEXE set`
+when the output carries ORCA's own line for it, `external xtb  this run used
+ORCA's own xtb` when the output shows xtb's banner without that line. On a job
+whose output cannot say — none yet, or one that has not reached the call —
+`check`, `run --dry-run` and `show` all name the binary a run started now
+would call: the process environment's `XTBEXE`, or the file's, with
+`<root>/.orcamon.env` as its source, or `XTBEXE unset`. It is information, not
+an attention flag: it never marks the job needs-a-look.
 
 `orcamon snapshot JOB -o view.png` renders the geometry to a PNG for a person
 to look at (needs the `images` extra). It is for showing someone a structure,

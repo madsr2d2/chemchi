@@ -409,6 +409,13 @@ ctypes.CDLL(None).prctl(15, b"orca", 0, 0, 0)
 text = open(sys.argv[1]).read()
 print("fake ORCA running", sys.argv[1], flush=True)
 print(f"ENV XTBEXE={os.environ.get('XTBEXE')}", flush=True)
+# ORCA's own setup line when it set the variable, and xtb's own banner when
+# the run calls xtb -- the two things `show` reads to say what a run did.
+if os.environ.get("XTBEXE"):
+    print("Environment variable XTBEXE for xtb has been set!", flush=True)
+if "XTB" in text:
+    print("   * xtb version 6.7.1 (fake)", flush=True)
+    print("          program call               : otool_xtb job_XTB.xyz --grad", flush=True)
 if "FAKE_DONE" in text:
     print("                             ****ORCA TERMINATED NORMALLY****", flush=True)
     sys.exit(0)
@@ -880,8 +887,8 @@ def test_a_numerical_hessian_job_reports_progress():
         (d / "job.out").write_text(_NUMFREQ_OUT)
         code, doc, err = _json(["--root", str(t.root), "--liveness", "mtime", "--no-cache",
                                 "show", "numfreq_running", "--json"])
-        check("the job's report carries the count, the total and report schema 5",
-              code == 0 and doc.get("schema") == 1 and doc["job"]["schema"] == 5
+        check("the job's report carries the count, the total and report schema 6",
+              code == 0 and doc.get("schema") == 1 and doc["job"]["schema"] == 6
               and doc["job"]["hessian_done"] == 3 and doc["job"]["hessian_total"] == 5,
               err or str(doc.get("job", {}).get("hessian_done")))
         code, out, err = _orcamon(["--root", str(t.root), "--liveness", "mtime", "--no-cache",
@@ -2598,9 +2605,9 @@ def test_show_and_wait_report_the_phase():
               code == 0 and "phase      DLPNO triples" in out, f"{code} {out!r} {err!r}")
 
         code, doc, err = t.json("show", "phase_job")
-        check("show --json carries the phase as a new key, and the schema bumped",
+        check("show --json carries the phase, and the report's schema is 6 since schema 5 added it",
               code == 0 and doc is not None and doc["job"]["phase"] == "DLPNO triples"
-              and doc["job"]["schema"] == 5,
+              and doc["job"]["schema"] == 6,
               f"{code} {doc} {err}")
 
         code, out, err = t.run("wait", "phase_job", "--until", "done",
@@ -12210,6 +12217,161 @@ def test_check_and_show_report_the_external_xtb():
                 os.environ["XTBEXE"] = saved
 
 
+def test_show_says_whether_the_run_had_xtbexe():
+    print("\nshow reads a run's own XTBEXE fact from the output, or falls back to the next run's")
+    import tempfile
+    from pathlib import Path
+
+    saved = os.environ.get("XTBEXE")
+    xtb_inp = "! XTB Opt\n* xyz 0 1\nO 0.0 0.0 0.0\nH 0.96 0.0 0.0\nH -0.24 0.93 0.0\n*\n"
+    other_inp = ("! B97-3c Opt\n* xyz 0 1\nO 0.0 0.0 0.0\nH 0.96 0.0 0.0\n"
+                 "H -0.24 0.93 0.0\n*\n")
+    header = ("CARTESIAN COORDINATES (ANGSTROEM)\n---------------------------------\n"
+              "  O  0.000000  0.000000  0.000000\n  H  0.960000  0.000000  0.000000\n"
+              "  H -0.240000  0.930000  0.000000\n")
+    done = "                             ****ORCA TERMINATED NORMALLY****\n"
+    set_line = "Environment variable XTBEXE for xtb has been set!\n"
+    banner = ("   * xtb version 6.7.1 (edcfbbe) compiled by gfortran\n"
+              "          program call               : /opt/xtb/otool_xtb job_XTB.xyz --grad\n")
+
+    with tempfile.TemporaryDirectory(prefix="orcamon_show_xtbexe_") as tmp:
+        root = Path(tmp)
+        argv = ["--root", str(root), "--liveness", "mtime", "--no-cache"]
+
+        def job(name, output, inp=xtb_inp):
+            d = root / name
+            d.mkdir()
+            (d / "job.inp").write_text(inp)
+            if output is not None:
+                (d / "job.out").write_text(output)
+            return d
+
+        try:
+            # The caller's environment and the root's own file both say the
+            # next run would use a wrapper; the output says what THIS run did.
+            os.environ["XTBEXE"] = "/proc/wrap/xtb"
+            (root / ".orcamon.env").write_text("XTBEXE=/file/wrap/xtb\n")
+
+            job("ran_with", header + set_line + done)
+            code, out, err = _orcamon([*argv, "show", "ran_with"])
+            check("an output with ORCA's line says the run had XTBEXE set, "
+                  "whatever the caller and the file say",
+                  code == 0 and "external xtb  this run had XTBEXE set" in out
+                  and "XTBEXE=" not in out and "XTBEXE unset" not in out,
+                  f"{code} {out!r} {err!r}")
+            code, doc, err = _json([*argv, "show", "ran_with"])
+            check("show --json carries xtbexe_set true beside the unchanged external_xtb",
+                  code == 0 and doc["job"]["xtbexe_set"] is True
+                  and doc.get("external_xtb") == {"value": "/proc/wrap/xtb",
+                                                  "source": "process"},
+                  f"{code} {doc} {err}")
+
+            job("own_xtb", header + banner + done)
+            code, out, err = _orcamon([*argv, "show", "own_xtb"])
+            check("a call with no such line says the run used ORCA's own xtb",
+                  code == 0 and "external xtb  this run used ORCA's own xtb" in out,
+                  f"{code} {out!r} {err!r}")
+            code, doc, err = _json([*argv, "show", "own_xtb"])
+            check("show --json carries xtbexe_set false, external_xtb still the coming run's",
+                  code == 0 and doc["job"]["xtbexe_set"] is False
+                  and doc.get("external_xtb") == {"value": "/proc/wrap/xtb",
+                                                  "source": "process"},
+                  f"{code} {doc} {err}")
+
+            job("no_output", None)
+            code, out, err = _orcamon([*argv, "show", "no_output"])
+            check("a job with no output prints the coming run's binary, as before",
+                  code == 0 and "external xtb  XTBEXE=/proc/wrap/xtb" in out,
+                  f"{code} {out!r} {err!r}")
+            code, doc, err = _json([*argv, "show", "no_output"])
+            check("and its xtbexe_set is null",
+                  code == 0 and doc["job"]["xtbexe_set"] is None, f"{code} {doc} {err}")
+
+            job("before_call", header)
+            code, out, err = _orcamon([*argv, "show", "before_call"])
+            check("an output that has not reached the call prints the coming run's binary",
+                  code == 0 and "external xtb  XTBEXE=/proc/wrap/xtb" in out,
+                  f"{code} {out!r} {err!r}")
+            code, doc, err = _json([*argv, "show", "before_call"])
+            check("and its xtbexe_set is null too",
+                  code == 0 and doc["job"]["xtbexe_set"] is None, f"{code} {doc} {err}")
+
+            job("plain", header + done, inp=other_inp)
+            code, out, err = _orcamon([*argv, "show", "plain"])
+            code2, doc2, err2 = _json([*argv, "show", "plain"])
+            check("an ORCA job that calls no xtb prints no line and its key is null",
+                  code == 0 and "external xtb" not in out and doc2 is not None
+                  and "external_xtb" not in doc2 and doc2["job"]["xtbexe_set"] is None,
+                  f"{code} {out!r} {err!r} | {code2} {doc2} {err2}")
+        finally:
+            if saved is None:
+                os.environ.pop("XTBEXE", None)
+            else:
+                os.environ["XTBEXE"] = saved
+
+
+def test_run_with_an_env_file_is_reported_by_show():
+    print("\na run's own XTBEXE reaches show, ls and wait through the output")
+    import tempfile
+    from pathlib import Path
+
+    saved = os.environ.get("XTBEXE")
+    water = "O 0.0 0.0 0.0\nH 0.96 0.0 0.0\nH -0.24 0.93 0.0\n"
+    with tempfile.TemporaryDirectory(prefix="orcamon_run_xtbexe_") as tmp:
+        root = Path(tmp)
+        try:
+            os.environ.pop("XTBEXE", None)
+            os.environ["XDG_STATE_HOME"] = str(root / "state")
+            fake_orca = _fake_orca(root / "orca_bin")
+            base = ["--root", str(root), "--liveness", "mtime", "--no-cache"]
+
+            def make(name):
+                d = root / name
+                d.mkdir()
+                (d / "job.inp").write_text("# FAKE_DONE\n! XTB Opt\n* xyz 0 1\n"
+                                           + water + "*\n")
+                return d
+
+            def run(name):
+                return _orcamon([*base, "run", name, "--local", "--settle", "0.5",
+                                 "--no-focus", "--orca", str(fake_orca)])
+
+            env_path = root / ".orcamon.env"
+            env_path.write_text(f"XTBEXE={root / 'wrap_xtb'}\n")
+            make("with_env")
+            code, out, err = run("with_env")
+            gcode, gout, gerr = _orcamon([*base, "show", "with_env"])
+            check("a run with an env file's XTBEXE, then show: this run had XTBEXE set",
+                  code == 0 and gcode == 0
+                  and "external xtb  this run had XTBEXE set" in gout,
+                  f"{code} {out!r} {err!r} | {gcode} {gout!r} {gerr!r}")
+            lcode, doc, lerr = _json([*base, "ls"])
+            wcode, wdoc, werr = _json([*base, "wait", "with_env", "--until", "finished"])
+            check("ls --json and wait --json carry the key for the job",
+                  lcode == 0 and wcode == 0
+                  and {j["label"]: j["xtbexe_set"] for j in doc["jobs"]} == {"with_env": True}
+                  and [j["xtbexe_set"] for j in wdoc["jobs"]] == [True],
+                  f"{lcode} {doc} {lerr} | {wcode} {wdoc} {werr}")
+
+            env_path.unlink()
+            make("without_env")
+            code, out, err = run("without_env")
+            gcode, gout, gerr = _orcamon([*base, "show", "without_env"])
+            check("a run with no XTBEXE anywhere, then show: this run used ORCA's own xtb",
+                  code == 0 and gcode == 0
+                  and "external xtb  this run used ORCA's own xtb" in gout,
+                  f"{code} {out!r} {err!r} | {gcode} {gout!r} {gerr!r}")
+            gcode, doc, gerr = _json([*base, "show", "without_env"])
+            check("and --json says false for it",
+                  gcode == 0 and doc["job"]["xtbexe_set"] is False,
+                  f"{gcode} {doc} {gerr}")
+        finally:
+            if saved is None:
+                os.environ.pop("XTBEXE", None)
+            else:
+                os.environ["XTBEXE"] = saved
+
+
 def test_a_launched_job_with_a_dead_pid_is_stopped():
     print("\nliveness: a run's recorded pid decides when the probe cannot")
     import socket
@@ -16952,6 +17114,8 @@ TESTS = [
     "test_run_reads_a_per_root_environment",
     "test_the_env_file_also_resolves_the_binary",
     "test_check_and_show_report_the_external_xtb",
+    "test_show_says_whether_the_run_had_xtbexe",
+    "test_run_with_an_env_file_is_reported_by_show",
     "test_a_launched_job_with_a_dead_pid_is_stopped",
     "test_stop_ends_the_whole_run",
     "test_clean_removes_only_scratch",

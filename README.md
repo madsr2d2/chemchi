@@ -108,14 +108,14 @@ absent value is `null`. `show --json` carries the full report under
 `wall_time_s`, `last_output_age_s`, `opt_converged`,
 `opt_maxiter_reached`, `phase`, `criteria`, `negative_eigenvalues`,
 `imaginary_freqs`, `freq_cycle`, `hessian_done`, `hessian_total`,
-`hessian_incomplete`, `energy_eh`, `energy_label`,
+`hessian_incomplete`, `xtbexe_set`, `energy_eh`, `energy_label`,
 `delta_kj_mol`, `scan_max_kj_mol`, `scan_max_at`, `qm2_errors`,
 `crash_lines`, `attention` (a list of `{code, message}`), `program`,
 `conformers`.
 
 `ls --json` gives `{"schema", "root", "jobs": [...]}`, the same keys
 without `crash_lines` and `criteria`. The report has its own `schema`,
-currently 5, and changing the report's key set bumps it; schema 2 added
+currently 6, and changing the report's key set bumps it; schema 2 added
 `program` (`"orca"`, `"xtb"` or `"crest"`) and `conformers` (a CREST run's
 final unique conformer count, else `null`). schema 3 added
 `hessian_done` and `hessian_total`: a numerical Hessian's
@@ -124,7 +124,10 @@ such Hessian is running. schema 4 added `hessian_incomplete`, true when
 ORCA printed that the numerical frequency calculation is not complete.
 schema 5 added `phase`, a running job's current stage (`"SCF"`,
 `"Optimization"`, `"Hessian"`, `"IRC"` or `"DLPNO triples"`) read from the
-last recognized banner in its output, else `null`.
+last recognized banner in its output, else `null`. schema 6 added
+`xtbexe_set`, true when a run's output carries ORCA's line that it set
+`XTBEXE` for xtb, false when the output shows an xtb call without that
+line, and `null` when neither can be read.
 
 `ls --levels --json` gives `{"schema", "root", "levels": [...]}`, each level
 with `method`, `jobs`, `newest_age_s` and `newest_job`.
@@ -852,11 +855,16 @@ file, and a missing file is not an error. This is where a project puts ORCA's
 alike, and `--dry-run` names the file used (or `none`) and the keys it sets.
 
 `check` and `show` print an informational `external xtb  XTBEXE=…` line for a
-job that calls external xtb (`QM/XTB` or `! XTB`), naming the binary ORCA will
-call — the process environment's `XTBEXE`, or the root's `.orcamon.env` one,
-with that file as its source — or `XTBEXE unset`. It is information, not an
-attention flag, so it never marks a job "needs a look", and `--json` carries it
-as the `external_xtb` key.
+job that calls external xtb (`QM/XTB` or `! XTB`). On a job whose output can
+say what its run did, the line is that fact — `this run had XTBEXE set` when
+the output carries ORCA's own line for it, `this run used ORCA's own xtb` when
+the output shows an xtb call without it. Otherwise (no output, or an output
+that has not reached the call) the line names the binary a run started now
+would call: the process environment's `XTBEXE`, or the root's `.orcamon.env`
+one, with that file as its source — or `XTBEXE unset`. It is information, not
+an attention flag, so it never marks a job "needs a look"; `--json` carries
+the run's fact as the report's `xtbexe_set` key and the coming run's binary as
+the `external_xtb` key.
 
 `orcamon wait JOB --until COND` blocks until the job meets COND (its default
 timeout is under a ten-minute tool ceiling) and then shows it; on timeout it

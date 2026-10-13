@@ -321,10 +321,18 @@ def _external_xtb(opts: Common, job: Job) -> dict | None:
     return {"value": None, "source": None}
 
 
-def _external_xtb_text(info: dict) -> str:
+def _external_xtb_text(info: dict, run: bool | None = None) -> str:
     """The one informational line `check` and `show` print for an external
-    xtb job: the effective `XTBEXE`, its env-file source when it has one, or
-    `unset`. Information, never an attention flag."""
+    xtb job. `run` is what the job's own output says its run did -- True (the
+    output carries ORCA's line for `XTBEXE`) or False (it shows xtb's banner
+    with no such line) -- and the line is then that fact about the past.
+    `run` None means the output cannot say: the line then names the effective
+    `XTBEXE`, the binary a run started now would call, its env-file source
+    when it has one, or `unset`. Information, never an attention flag."""
+    if run is True:
+        return "external xtb  this run had XTBEXE set"
+    if run is False:
+        return "external xtb  this run used ORCA's own xtb"
     if info["value"] is None:
         return "external xtb  XTBEXE unset"
     origin = (f" (from {info['source']})"
