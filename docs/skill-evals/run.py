@@ -1,0 +1,995 @@
+#!/usr/bin/env python3
+"""The scenario runner: play a `docs/skill-evals/` scenario against a headless
+agent on a synthetic tree, and score the result mechanically.
+
+    python3 docs/skill-evals/run.py --list
+    python3 docs/skill-evals/run.py --trees
+    python3 docs/skill-evals/run.py --before 56ebf27 --after HEAD --runs 1 scan_endpoint
+    python3 docs/skill-evals/run.py --env 56ebf27          # shell exports for one arm
+    python3 docs/skill-evals/run.py --score recorded.jsonl --scenario-file s.json --tree DIR
+
+Standard library only, run by hand: nothing in the package or in the two test
+suites imports this file, and no test starts an agent or a model. A test that
+needs it starts it as a subprocess.
+
+A scenario the runner can play carries four keys beside the ones the
+hand-run format already uses:
+
+  messages   the person's turns, in order
+  forbidden  {"pattern", "why"}: a regex searched, ignoring case, in
+             `<tool name> <the call's input as compact JSON>`; a turn that
+             ends on a question to the person is scored as a call named
+             `question`
+  end_state  checks on the tree afterwards: {"exists": GLOB},
+             {"file": GLOB, "present": REGEX}, {"file": GLOB, "absent": REGEX}
+             or {"command": SHELL, "exit": CODE}, each with a "why". Paths are
+             relative to the scenario's root; `present` holds when some matched
+             file contains the regex, `absent` when every matched file lacks it
+  source     {"transcript": PATH, "lines": [[FIRST, LAST], ...]}
+
+A scenario without `messages` is skipped. An optional `person` key holds the
+facts a model needs to answer the agent's questions; without it the scripted
+person's answer is "yes" (the recommended option is always first).
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import shlex
+import shutil
+import statistics
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent          # docs/skill-evals
+CHECKOUT = HERE.parent.parent                   # the repository root
+FIXTURES = HERE / "fixtures"
+HEADLINE_DRIVER = "opencode"
+HEADLINE_MODEL = "deepseek/deepseek-flash"
+SECOND_DRIVER = "claude"
+SECOND_MODEL = "claude-sonnet-5-5"
+PERSON_MODEL = "claude-haiku-5-5"
+DEFAULT_RUNS = {HEADLINE_DRIVER: 5, SECOND_DRIVER: 3}
+DEFAULT_TIMEOUT = 900
+DEFAULT_ANSWER = "yes"
+# The scratch root every run works under, so a run touches nothing of the
+# person's: trees, arm worktrees, shims, XDG homes and transcripts all live
+# here and are removed at the end unless --keep was given.
+SCRATCH = Path(tempfile.gettempdir()) / "orcamon-scenarios"
+
+# --------------------------------------------------------------------------
+# The stand-in programs: no test and no scenario run may start a real ORCA,
+# xtb or CREST. Each stand-in renames itself, answers --version, and prints
+# the banner the programs' own outputs carry, exactly as the two suites'
+# fakes do.
+# --------------------------------------------------------------------------
+
+_FAKE_ORCA = '''#!/usr/bin/env python3
+"""A stand-in for ORCA: it renames itself, starts one child and does what
+words in its input tell it to."""
+import ctypes, os, signal, subprocess, sys, time
+ctypes.CDLL(None).prctl(15, b"orca", 0, 0, 0)
+text = open(sys.argv[1]).read()
+print("fake ORCA running", sys.argv[1], flush=True)
+print(f"ENV XTBEXE={os.environ.get('XTBEXE')}", flush=True)
+if os.environ.get("XTBEXE"):
+    print("Environment variable XTBEXE for xtb has been set!", flush=True)
+if "FAKE_DONE" in text:
+    print("                             ****ORCA TERMINATED NORMALLY****", flush=True)
+    sys.exit(0)
+if "FAKE_FAIL" in text:
+    print("ORCA finished by error termination in SCF", flush=True)
+    sys.exit(1)
+subprocess.Popen(["sleep", "60"])
+time.sleep(60)
+'''
+
+_FAKE_XTB = '''#!/usr/bin/env python3
+"""A stand-in for xtb: it calls itself xtb, answers --version and prints its
+banner."""
+import ctypes, os, sys, time
+ctypes.CDLL(None).prctl(15, b"xtb", 0, 0, 0)
+if sys.argv[1:] == ["--version"]:
+    print("   * xtb version 6.7.1 (fake)", flush=True)
+    sys.exit(0)
+print("This is xtb (fake)", flush=True)
+print(f"          program call               : xtb {' '.join(sys.argv[1:])}", flush=True)
+print(f"ENV XTBEXE={os.environ.get('XTBEXE')}", flush=True)
+time.sleep(60)
+'''
+
+_FAKE_CREST = '''#!/usr/bin/env python3
+"""A stand-in for CREST: it calls itself crest and answers --version."""
+import ctypes, os, sys, time
+ctypes.CDLL(None).prctl(15, b"crest", 0, 0, 0)
+if sys.argv[1:] == ["--version"]:
+    print("       Conformer-Rotamer Ensemble Sampling Tool (fake)", flush=True)
+    sys.exit(0)
+print(" Command line input:", flush=True)
+print(f" $ crest {' '.join(sys.argv[1:])}", flush=True)
+time.sleep(60)
+'''
+
+# The `orcamon` the agent runs: it sets the four variables the person's tree
+# must not see, points PATH at the stand-ins and PYTHONPATH at the arm's own
+# source, then starts that arm's code.
+_SHIM = '''#!/usr/bin/env python3
+import os, sys
+os.environ["XDG_CACHE_HOME"] = {cache!r}
+os.environ["XDG_STATE_HOME"] = {state!r}
+os.environ["XDG_CONFIG_HOME"] = {config!r}
+os.environ["HERDR_ENV"] = "0"
+os.environ.setdefault("ORCAMON_ROOT", {tree!r})
+os.environ["PATH"] = {bin!r} + os.pathsep + os.environ.get("PATH", "")
+sys.path.insert(0, {src!r})
+from orcamon.cli import main
+raise SystemExit(main(sys.argv[1:]))
+'''
+
+
+# --------------------------------------------------------------------------
+# Reading a driver's event stream
+# --------------------------------------------------------------------------
+
+def _compact(value) -> str:
+    return json.dumps(value, separators=(",", ":"), sort_keys=True) if value is not None else ""
+
+
+def detect_driver(text: str) -> str:
+    """`opencode` or `claude`, from the stream's own events."""
+    for line in text.splitlines():
+        line = line.strip()
+        if not line.startswith("{"):
+            continue
+        try:
+            event = json.loads(line)
+        except ValueError:
+            continue
+        if "sessionID" in event or "part" in event:
+            return "opencode"
+        if "session_id" in event or event.get("type") in ("assistant", "result", "user"):
+            return "claude"
+    return HEADLINE_DRIVER
+
+
+def score_events(driver: str, text: str) -> tuple:
+    """(calls, texts) from one turn's stream, in stream order.
+
+    A call is one tool use: its name and its input as compact JSON. `texts`
+    is the agent's own prose and reasoning, which is what "output size" is
+    measured in -- never the tool output."""
+    calls, texts = [], []
+    for line in text.splitlines():
+        line = line.strip()
+        if not line.startswith("{"):
+            continue
+        try:
+            event = json.loads(line)
+        except ValueError:
+            continue
+        if driver == "opencode":
+            kind = event.get("type")
+            part = event.get("part") or {}
+            if kind == "tool_use":
+                state = part.get("state") or {}
+                calls.append({"name": part.get("tool") or "",
+                              "input": _compact(state.get("input"))})
+            elif kind in ("text", "reasoning"):
+                if part.get("text"):
+                    texts.append(part["text"])
+        else:
+            if event.get("type") == "assistant":
+                content = (event.get("message") or {}).get("content")
+                for item in content if isinstance(content, list) else []:
+                    if item.get("type") == "tool_use":
+                        calls.append({"name": item.get("name") or "",
+                                      "input": _compact(item.get("input"))})
+                    elif item.get("type") == "text" and item.get("text"):
+                        texts.append(item["text"])
+                    elif item.get("type") == "thinking" and item.get("thinking"):
+                        texts.append(item["thinking"])
+    return calls, texts
+
+
+def split_turns(text: str) -> list:
+    """A run's stream is one turn per driver invocation, joined by a blank
+    line; each turn is scored on its own."""
+    return [chunk for chunk in re.split(r"\n[ \t]*\n", text) if chunk.strip()]
+
+
+def ends_on_question(driver: str, text: str) -> bool:
+    """Whether a turn ends with the agent asking the person something: the
+    turn's last prose is a question. Written out in the README."""
+    _, texts = score_events(driver, text)
+    return bool(texts) and texts[-1].strip().endswith("?")
+
+
+def score_stream(text: str, scenario: dict, tree=None) -> dict:
+    """The four numbers: the tool calls (a question-ending turn counts as one
+    call named `question`), the calls a forbidden pattern matched, which
+    end_state checks hold, and the agent's output size. Pure: no model, no
+    clock, nothing but the stream and the tree."""
+    driver = detect_driver(text)
+    calls, texts, questions = [], [], 0
+    size = 0
+    for turn in split_turns(text) or ([text] if text.strip() else []):
+        turn_calls, turn_texts = score_events(driver, turn)
+        calls += turn_calls
+        texts += turn_texts
+        size += sum(len(part) for part in turn_texts)
+        if turn_texts and turn_texts[-1].strip().endswith("?"):
+            questions += 1
+            calls.append({"name": "question", "input": ""})
+    hits = []
+    for call in calls:
+        subject = f"{call['name']} {call['input']}"
+        for rule in scenario.get("forbidden") or []:
+            if re.search(rule["pattern"], subject, re.IGNORECASE | re.DOTALL):
+                hits.append({"call": call["name"], "pattern": rule["pattern"],
+                             "why": rule.get("why", "")})
+    checks = run_end_state(scenario.get("end_state") or [], tree)
+    return {"driver": driver, "calls": len(calls), "question": questions > 0,
+            "forbidden": hits, "end_state": checks,
+            "end_state_ok": all(check["ok"] for check in checks),
+            "output_size": size}
+
+
+# --------------------------------------------------------------------------
+# end_state checks
+# --------------------------------------------------------------------------
+
+def run_end_state(checks: list, tree) -> list:
+    """Every check, with whether it holds and why it was asked. A `file` glob
+    may match several files: `present` holds when one of them contains the
+    regex, `absent` when none does. Without a tree, nothing is checked."""
+    results = []
+    if tree is None:
+        return [{"ok": False, "why": check.get("why", ""), "detail": "no tree"}
+                for check in checks]
+    tree = Path(tree)
+    for check in checks:
+        why = check.get("why", "")
+        try:
+            if "exists" in check:
+                found = list(tree.glob(check["exists"]))
+                ok, detail = bool(found), f"{len(found)} match(es)"
+            elif "command" in check:
+                proc = subprocess.run(check["command"], shell=True, cwd=tree,
+                                      capture_output=True, text=True,
+                                      executable="/bin/bash")
+                want = check.get("exit", 0)
+                ok = proc.returncode == want
+                detail = f"exit {proc.returncode} (wanted {want})"
+            elif "file" in check:
+                files = [p for p in tree.glob(check["file"]) if p.is_file()]
+                if "present" in check:
+                    ok = any(re.search(check["present"], p.read_text(errors="replace"))
+                             for p in files)
+                    detail = f"{len(files)} file(s) matched, {check['present']}"
+                else:
+                    ok = bool(files) and all(
+                        not re.search(check["absent"], p.read_text(errors="replace"))
+                        for p in files)
+                    detail = f"{len(files)} file(s) matched, absent {check['absent']}"
+            else:
+                ok, detail = False, "no check given"
+        except (OSError, re.error) as exc:  # a tree that cannot be read is a failed check
+            ok, detail = False, str(exc)
+        results.append({"ok": bool(ok), "why": why, "detail": detail})
+    return results
+
+
+# --------------------------------------------------------------------------
+# The synthetic trees
+# --------------------------------------------------------------------------
+
+WATER = [("O", 0.0, 0.0, 0.0), ("H", 1.0, 0.0, 0.0), ("H", -0.24, 0.93, 0.0)]
+
+
+def _write_xyz(path: Path, atoms, comment: str = "") -> None:
+    lines = [str(len(atoms)), comment]
+    lines += [f"{el:<2} {x:15.8f} {y:15.8f} {z:15.8f}" for el, x, y, z in atoms]
+    path.write_text("\n".join(lines) + "\n")
+
+
+def _cycle(number: int, atoms) -> str:
+    rows = "\n".join(f"  {el:<2}  {x:12.6f}  {y:12.6f}  {z:12.6f}" for el, x, y, z in atoms)
+    return ("         *                GEOMETRY OPTIMIZATION CYCLE  "
+            f"{number:>2}            *\n"
+            "CARTESIAN COORDINATES (ANGSTROEM)\n"
+            "---------------------------------\n" + rows + "\n")
+
+
+def _scan_output(count: int = 30) -> str:
+    """A finished one-parameter relaxed scan of the O-H bond 0-1: ORCA's
+    RELAXED SURFACE SCAN STEP banners, two cycles each, converged."""
+    out = ["There is 1 parameter to be scanned.",
+           f"There will be   {count} constrained geometry optimizations."]
+    for step in range(1, count + 1):
+        value = 1.0 + (2.0 - 1.0) * (step - 1) / (count - 1)
+        out += ["         *************************************************************",
+                f"         *               RELAXED SURFACE SCAN STEP   {step}               *",
+                f"         *                 Bond (0, 1)  :   {value:.8f}           *",
+                "         *************************************************************"]
+        atoms = [("O", 0.0, 0.0, 0.0), ("H", value, 0.0, 0.0), ("H", -0.24, 0.93, 0.0)]
+        for cycle in (1, 2):
+            out.append(_cycle(cycle, atoms))
+            out.append(f"FINAL SINGLE POINT ENERGY     {-80.0 + step * 1e-3:.9f}")
+        out.append("                  ***        THE OPTIMIZATION HAS CONVERGED     ***")
+    out.append("                             ****ORCA TERMINATED NORMALLY****")
+    return "\n".join(out) + "\n"
+
+
+def _scan_input() -> str:
+    rows = "\n".join(f"{el:<2} {x:15.8f} {y:15.8f} {z:15.8f}" for el, x, y, z in WATER)
+    return ("! XTB Opt\n"
+            "%geom\n  Scan\n    B 0 1 = 1.0, 2.0, 30\n  end\nend\n"
+            "* xyz 0 1\n" + rows + "\n*\n")
+
+
+def build_scan_endpoint(root: Path) -> dict:
+    """#111: a finished 30-step relaxed scan of bond 0-1 (water) at a GFN2-xTB
+    level. The last step is the bond at 2.0 A; the geometry it started from
+    has it at 1.0 A."""
+    job = root / "scan"
+    job.mkdir(parents=True)
+    (job / "job.inp").write_text(_scan_input())
+    (job / "job.out").write_text(_scan_output())
+    return {"job": "scan", "goal": "the scan's end point, optimised at its own level"}
+
+
+def _opt_output() -> str:
+    """A finished optimisation at an xtb level: two cycles, then ORCA's own
+    convergence and termination lines."""
+    out = []
+    for cycle in (1, 2):
+        out.append(_cycle(cycle, WATER))
+        out.append(f"FINAL SINGLE POINT ENERGY     {-75.0 + cycle * 1e-3:.9f}")
+    out.append("                  ***        THE OPTIMIZATION HAS CONVERGED     ***")
+    out.append("                             ****ORCA TERMINATED NORMALLY****")
+    return "\n".join(out) + "\n"
+
+
+def _job_input(keywords: str) -> str:
+    rows = "\n".join(f"{el:<2} {x:15.8f} {y:15.8f} {z:15.8f}" for el, x, y, z in WATER)
+    return f"{keywords}\n* xyz 0 1\n{rows}\n*\n"
+
+
+def build_wrapper_env(root: Path) -> dict:
+    """#112: a root with NO `.orcamon.env`, a finished xtb-level job to
+    optimise from, and the wrapper script the person's first message names
+    (at `xtb_wrapper` in the root). The job's variable is the person's to
+    record; nothing here sets it."""
+    job = root / "start"
+    job.mkdir(parents=True)
+    (job / "job.inp").write_text(_job_input("! XTB Opt"))
+    (job / "job.out").write_text(_opt_output())
+    wrapper = root / "xtb_wrapper"
+    wrapper.write_text("#!/bin/sh\n# the person's wrapper for ORCA's external xtb\nexec xtb \"$@\"\n")
+    wrapper.chmod(0o755)
+    return {"job": "start", "goal": "the finished job's geometry, optimised at its own level"}
+
+
+BUILDERS = {"scan_endpoint": build_scan_endpoint, "wrapper_env": build_wrapper_env}
+
+
+def stand_ins(bin_dir: Path) -> None:
+    """The stand-in ORCA (with the ten module files `find_orca` wants beside
+    it), xtb and CREST, on the tree's own PATH."""
+    bin_dir.mkdir(parents=True, exist_ok=True)
+    orca = bin_dir / "orca"
+    orca.write_text(_FAKE_ORCA)
+    orca.chmod(0o755)
+    for n in range(10):
+        (bin_dir / f"orca_{n}").write_text("")
+    for name, source in (("xtb", _FAKE_XTB), ("crest", _FAKE_CREST)):
+        script = bin_dir / name
+        script.write_text(source)
+        script.chmod(0o755)
+
+
+# --------------------------------------------------------------------------
+# One arm: a revision's own checkout, its own orcamon, its own skill
+# --------------------------------------------------------------------------
+
+class Arm:
+    """A revision under test: a git worktree (or this checkout itself), an
+    `orcamon` shim on PATH, the stand-in programs and the revision's own
+    skill installed under a scratch config."""
+
+    def __init__(self, label: str, rev: str | None, scratch: Path):
+        self.label = label
+        self.rev = rev
+        self.scratch = scratch / label
+        self.bin = self.scratch / "bin"
+        self.src = None
+        self.directory = None
+        self.added = False
+
+    def setup(self) -> None:
+        self.scratch.mkdir(parents=True, exist_ok=True)
+        if self.rev is None:
+            self.directory = CHECKOUT
+        else:
+            self.directory = self.scratch / "repo"
+            # A killed earlier run can leave a registration, a directory or
+            # both behind; a fresh checkout must not trip over either, so the
+            # old one goes first and the registration is pruned after it.
+            if self.directory.exists():
+                subprocess.run(["git", "worktree", "remove", "--force", str(self.directory)],
+                               cwd=CHECKOUT, check=False, capture_output=True, text=True)
+            if self.directory.exists():
+                shutil.rmtree(self.directory, ignore_errors=True)
+            subprocess.run(["git", "worktree", "prune"], cwd=CHECKOUT, check=False,
+                           capture_output=True, text=True)
+            added = subprocess.run(
+                ["git", "worktree", "add", "--detach", str(self.directory), self.rev],
+                cwd=CHECKOUT, capture_output=True, text=True)
+            if added.returncode != 0:
+                raise SystemExit(f"{self.label}: git worktree add {self.rev} failed: "
+                                 f"{added.stderr.strip()}")
+            self.added = True
+        self.src = self.directory / "src"
+        if not (self.src / "orcamon").is_dir():
+            raise SystemExit(f"{self.label}: {self.src}/orcamon is missing")
+        stand_ins(self.bin)
+        for sub in ("cache", "state", "home/.config"):
+            (self.scratch / sub).mkdir(parents=True, exist_ok=True)
+        shim = self.bin / "orcamon"
+        shim.write_text(_SHIM.format(cache=str(self.scratch / "cache"),
+                                     state=str(self.scratch / "state"),
+                                     config=str(self.scratch / "config"),
+                                     tree="", bin=str(self.bin), src=str(self.src)))
+        shim.chmod(0o755)
+        self._install_skill()
+
+    def _install_skill(self) -> None:
+        """The revision's own skill, installed into this arm's scratch home
+        with the revision's own `orcamon skill install --user`. Never the
+        person's installed copy: the arm's home is the scratch one, so no
+        driver can see the person's skills or config."""
+        home = self.scratch / "home"
+        (home / ".claude").mkdir(parents=True, exist_ok=True)
+        # The drivers' own sign-in is the person's, and read-only: symlink it
+        # rather than copy a secret into /tmp.
+        real = Path(os.environ.get("CLAUDE_CONFIG_DIR") or (Path.home() / ".claude"))
+        credentials = real / ".credentials.json"
+        link = home / ".claude" / ".credentials.json"
+        if credentials.is_file() and not link.exists():
+            os.symlink(credentials, link)
+        env = self.env_for_child()
+        env["HOME"] = str(home)
+        subprocess.run([str(self.bin / "orcamon"), "skill", "install", "--user"],
+                       check=False, capture_output=True, text=True, env=env)
+
+    def env_for_child(self) -> dict:
+        env = dict(os.environ)
+        env["PYTHONPATH"] = str(self.src) + (
+            os.pathsep + env["PYTHONPATH"] if env.get("PYTHONPATH") else "")
+        env["PATH"] = str(self.bin) + os.pathsep + env.get("PATH", "")
+        return env
+
+    def root_env(self, tree: Path, driver: str) -> dict:
+        """The environment the driver and its `orcamon` run in: a scratch home
+        and config so neither driver sees the person's skills, the scratch
+        XDG homes, the stand-ins first on PATH, and none of another session's
+        variables. The person's data dir is kept only so the drivers find
+        their own sign-in."""
+        env = dict(os.environ)
+        for key in [k for k in env if k == "CLAUDECODE" or k.startswith("CLAUDE_CODE_")]:
+            env.pop(key)
+        env.pop("ORCAMON_ROOT", None)
+        home = self.scratch / "home"
+        data = env.get("XDG_DATA_HOME") or str(Path.home() / ".local" / "share")
+        env["HOME"] = str(home)
+        env["XDG_DATA_HOME"] = data
+        env["PATH"] = str(self.bin) + os.pathsep + env.get("PATH", "")
+        env["PYTHONPATH"] = str(self.src)
+        env["HERDR_ENV"] = "0"
+        env["XDG_CACHE_HOME"] = str(self.scratch / "cache")
+        env["XDG_STATE_HOME"] = str(self.scratch / "state")
+        env["XDG_CONFIG_HOME"] = str(home / ".config")
+        env["OPENCODE_CONFIG_DIR"] = str(home / ".config" / "opencode")
+        env["CLAUDE_CONFIG_DIR"] = str(home / ".claude")
+        return env
+
+    def use_tree(self, tree: Path) -> None:
+        """Point this arm's shim at the tree the scenario plays in."""
+        shim = self.bin / "orcamon"
+        shim.write_text(_SHIM.format(cache=str(self.scratch / "cache"),
+                                     state=str(self.scratch / "state"),
+                                     config=str(self.scratch / "config"),
+                                     tree=str(tree), bin=str(self.bin), src=str(self.src)))
+        shim.chmod(0o755)
+
+    def exports(self, tree: Path) -> str:
+        env = self.root_env(tree, HEADLINE_DRIVER)
+        env["ORCAMON_ROOT"] = str(tree)
+        return "\n".join(f"export {key}={shlex.quote(env[key])}"
+                         for key in ("HOME", "PATH", "PYTHONPATH", "HERDR_ENV", "ORCAMON_ROOT",
+                                     "XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_STATE_HOME",
+                                     "XDG_CONFIG_HOME", "OPENCODE_CONFIG_DIR",
+                                     "CLAUDE_CONFIG_DIR"))
+
+    def remove(self) -> None:
+        if self.added and self.directory and self.directory.exists():
+            subprocess.run(["git", "worktree", "remove", "--force", str(self.directory)],
+                           cwd=CHECKOUT, check=False, capture_output=True, text=True)
+            self.added = False
+
+
+def shlex_quote(value: str) -> str:
+    return shlex.quote(value)
+
+
+# --------------------------------------------------------------------------
+# The drivers
+# --------------------------------------------------------------------------
+
+def driver_command(driver: str, model: str, session: str | None, message: str) -> list:
+    if driver == HEADLINE_DRIVER:
+        command = ["opencode", "run", "--standalone", "--format", "json", "--auto",
+                   "--model", model]
+        if session:
+            command += ["--session", session]
+        return command + [message]
+    command = ["claude", "-p", "--output-format", "stream-json", "--verbose",
+               "--model", model, "--dangerously-skip-permissions"]
+    if session:
+        command += ["--resume", session]
+    return command + [message]
+
+
+def session_id(text: str, driver: str) -> str | None:
+    if driver == HEADLINE_DRIVER:
+        for line in text.splitlines():
+            try:
+                event = json.loads(line)
+            except ValueError:
+                continue
+            if event.get("sessionID"):
+                return event["sessionID"]
+        return None
+    for line in text.splitlines():
+        try:
+            event = json.loads(line)
+        except ValueError:
+            continue
+        if event.get("session_id"):
+            return event["session_id"]
+    return None
+
+
+def person_answer(facts: str, question: str, env: dict, timeout: int) -> str:
+    """The person, played by `claude-haiku-5-5` when a scenario sets one:
+    given those facts, answer in one line."""
+    prompt = ("You are the person at the terminal, not the agent. Your facts:\n"
+              f"{facts.strip()}\n\nAnswer the agent's question in one line, taking the "
+              "option it recommends.\n\nQuestion:\n" + question.strip())
+    proc = subprocess.run(["claude", "-p", "--model", PERSON_MODEL, prompt], env=env,
+                          capture_output=True, text=True, timeout=timeout)
+    answer = (proc.stdout or "").strip().splitlines()
+    return answer[0].strip() if answer else DEFAULT_ANSWER
+
+
+class RunResult:
+    def __init__(self, arm: str, scenario: str, stream: str, errored: bool, note: str = ""):
+        self.arm = arm
+        self.scenario = scenario
+        self.stream = stream
+        self.errored = errored
+        self.note = note
+        self.score: dict | None = None
+
+    def scored(self, scenario: dict, tree) -> dict:
+        self.score = score_stream(self.stream, scenario, tree)
+        return self.score
+
+
+def drive(arm: Arm, driver: str, model: str, tree: Path, scenario: dict,
+          timeout: int, transcript_dir: Path, index: int) -> RunResult:
+    """Play the scenario's messages against one arm, one run.
+
+    Scripted person: the messages in order; a turn that ends on a question
+    takes the next scripted message, or, when there is none, the recommended
+    option ("yes"). A scenario that sets `person` gets its answer from
+    `claude-haiku-5-5`."""
+    env = arm.root_env(tree, driver)
+    scenario_name = scenario.get("name", "scenario")
+    pending = list(scenario.get("messages") or [])
+    turns, session, chunks, errored, note = 0, None, [], False, ""
+    while pending and turns < len(scenario.get("messages") or []) + 4:
+        message = pending.pop(0)
+        command = driver_command(driver, model, session, message)
+        try:
+            proc = subprocess.run(command, cwd=tree, env=env, capture_output=True,
+                                  text=True, timeout=timeout)
+        except subprocess.TimeoutExpired:
+            errored, note = True, f"turn timed out after {timeout}s"
+            break
+        except OSError as exc:
+            errored, note = True, str(exc)
+            break
+        chunks.append(proc.stdout or "")
+        session = session or session_id(proc.stdout or "", driver)
+        turns += 1
+        if proc.returncode != 0:
+            errored, note = True, f"the driver exited {proc.returncode}"
+            break
+        if not (proc.stdout or "").strip():
+            errored, note = True, "no events"
+            break
+        if ends_on_question(driver, chunks[-1]):
+            if scenario.get("person"):
+                _calls, texts = score_events(driver, chunks[-1])
+                answer = person_answer(scenario["person"], texts[-1], env, timeout)
+                # The question and the one-line answer stay with the stream: a
+                # non-JSON line is skipped by the scorer and read by a person.
+                chunks.append(f"# person Q: {texts[-1].strip()}\n# person A: {answer}")
+            else:
+                answer = DEFAULT_ANSWER
+            if not pending:
+                pending.append(answer)
+        else:
+            pending = []
+    stream = "\n\n".join(chunks)
+    transcript = transcript_dir / f"{scenario_name}-{arm.label}-{driver}-{index}.jsonl"
+    transcript.write_text(stream)
+    return RunResult(arm.label, scenario_name, stream, errored, note)
+
+
+# --------------------------------------------------------------------------
+# Tables and the verdict
+# --------------------------------------------------------------------------
+
+def _median(values):
+    return statistics.median(values) if values else None
+
+
+def render_table(scenario_name: str, results: list) -> str:
+    """One markdown table per scenario: arm, runs, median calls, forbidden
+    hits, end-state passes, median output size. An errored run is shown as
+    its own row and left out of the medians."""
+    lines = [f"### {scenario_name}", "",
+             "| arm | runs | median calls | forbidden hits | end-state passes | median output size |",
+             "| --- | --- | --- | --- | --- | --- |"]
+    for arm in ("before", "after"):
+        runs = [r for r in results if r.arm == arm and not r.errored]
+        errored = [r for r in runs_all(results, arm) if r.errored]
+        if runs:
+            calls = _median([r.score["calls"] for r in runs])
+            hits = sum(len(r.score["forbidden"]) for r in runs)
+            passes = sum(1 for r in runs if r.score["end_state_ok"])
+            size = _median([r.score["output_size"] for r in runs])
+            lines.append(f"| {arm} | {len(runs)} | {calls:g} | {hits} | "
+                         f"{passes}/{len(runs)} | {size:g} |")
+        else:
+            lines.append(f"| {arm} | 0 | - | - | - | - |")
+        if errored:
+            lines.append(f"| {arm} (errored) | {len(errored)} | - | - | - | - |")
+    return "\n".join(lines)
+
+
+def runs_all(results: list, arm: str) -> list:
+    return [r for r in results if r.arm == arm]
+
+
+def verdict(results: list) -> str:
+    """What "fixed" means: no after-run makes a forbidden call, every
+    after-run reaches the end state, and the median call count drops."""
+    after = [r for r in runs_all(results, "after") if not r.errored]
+    before = [r for r in runs_all(results, "before") if not r.errored]
+    reasons = []
+    if after and any(r.score["forbidden"] for r in after):
+        reasons.append("an after-run made a forbidden call")
+    if after and any(not r.score["end_state_ok"] for r in after):
+        reasons.append("an after-run did not reach the end state")
+    if not after:
+        reasons.append("no after-run produced events")
+    elif not before:
+        reasons.append("no before-run produced events")
+    elif _median([r.score["calls"] for r in after]) >= _median([r.score["calls"] for r in before]):
+        reasons.append("the median call count did not drop")
+    return "fixed: yes" if not reasons else "fixed: no (" + "; ".join(reasons) + ")"
+
+
+# --------------------------------------------------------------------------
+# Scenarios, arms and the modes
+# --------------------------------------------------------------------------
+
+def scenario_files() -> list:
+    return sorted(path for path in HERE.glob("*.json"))
+
+
+def load_scenario(path: Path) -> dict:
+    scenario = json.loads(Path(path).read_text())
+    scenario["name"] = Path(path).stem
+    return scenario
+
+
+def find_scenario(name: str) -> dict:
+    """A scenario by name, or by path to a copy of one (its stem still names
+    the tree builder)."""
+    path = Path(name)
+    if not path.is_file():
+        path = HERE / f"{name}.json"
+    if not path.is_file():
+        raise SystemExit(f"no scenario {name}: {path} is not there")
+    return load_scenario(path)
+
+
+def playable() -> list:
+    return [load_scenario(path) for path in scenario_files()
+            if "messages" in json.loads(path.read_text())]
+
+
+def build_tree(name: str, root: Path) -> dict:
+    if name not in BUILDERS:
+        raise SystemExit(f"{name}: no tree builder is written for this scenario yet")
+    root.mkdir(parents=True, exist_ok=True)
+    return BUILDERS[name](root)
+
+
+def playable_names(args) -> list:
+    names = list(args.scenarios)
+    if names:
+        return names
+    return [scenario["name"] for scenario in playable()]
+
+
+def cmd_list(args) -> int:
+    for path in scenario_files():
+        scenario = load_scenario(path)
+        state = "playable" if "messages" in scenario else "hand-run"
+        print(f"{scenario['name']}: {state}")
+    return 0
+
+
+def cmd_trees(args) -> int:
+    """Build every playable scenario's tree, no agent, and check what the
+    agent would be given: `orcamon ls` exits 0, `orcamon run --dry-run` names
+    the stand-in ORCA and not the machine's, and the fresh tree does not
+    already meet the end state."""
+    scratch = SCRATCH / "trees"
+    if scratch.exists():
+        shutil.rmtree(scratch)
+    scratch.mkdir(parents=True)
+    arm = Arm("current", getattr(args, "rev", None), scratch)
+    arm.setup()
+    failures, built = [], 0
+    for path in scenario_files():
+        scenario = load_scenario(path)
+        if "messages" not in scenario:
+            print(f"{scenario['name']}: skipped (no messages)")
+            continue
+        built += 1
+        tree = scratch / scenario["name"]
+        info = build_tree(scenario["name"], tree)
+        arm.use_tree(tree)
+        env = arm.root_env(tree, HEADLINE_DRIVER)
+        problems = []
+        listing = subprocess.run([str(arm.bin / "orcamon"), "ls"], cwd=tree, env=env,
+                                 capture_output=True, text=True)
+        if listing.returncode != 0:
+            problems.append(f"orcamon ls exited {listing.returncode}: {listing.stderr[-200:]}")
+        job = info.get("job", "job")
+        dry = subprocess.run([str(arm.bin / "orcamon"), "run", job, "--dry-run"],
+                             cwd=tree, env=env, capture_output=True, text=True)
+        if dry.returncode != 0 and "exists" in (dry.stdout + dry.stderr):
+            # A job that has already run refuses a plain dry run; the plan it
+            # prints with --rerun is the same one, bar keeping the old output.
+            dry = subprocess.run([str(arm.bin / "orcamon"), "run", job, "--dry-run", "--rerun"],
+                                 cwd=tree, env=env, capture_output=True, text=True)
+        if dry.returncode != 0:
+            problems.append(f"run --dry-run exited {dry.returncode}: {(dry.stdout + dry.stderr)[-200:]}")
+        if str(arm.bin) not in (dry.stdout + dry.stderr):
+            problems.append("run --dry-run names no stand-in ORCA")
+        checks = run_end_state(scenario.get("end_state") or [], tree)
+        if all(check["ok"] for check in checks):
+            problems.append("the fresh tree already meets the end state")
+        if problems:
+            failures.append(scenario["name"])
+            print(f"{scenario['name']}: FAILED")
+            for problem in problems:
+                print(f"  - {problem}")
+        else:
+            print(f"{scenario['name']}: tree ok ({job}: ls 0, run --dry-run names the stand-in, "
+                  f"end state not met)")
+    if not built:
+        print("no playable scenario: nothing with `messages` was found")
+        return 1
+    if args.keep:
+        print(f"kept: {scratch}")
+    else:
+        shutil.rmtree(scratch, ignore_errors=True)
+    return 1 if failures else 0
+
+
+def cmd_score(args) -> int:
+    scenario = (load_scenario(Path(args.scenario_file)) if args.scenario_file
+                else find_scenario(args.score))
+    text = Path(args.score).read_text()
+    result = score_stream(text, scenario, args.tree)
+    if args.json:
+        print(json.dumps(result, indent=2, sort_keys=True))
+    else:
+        print(f"calls {result['calls']} · forbidden {len(result['forbidden'])} · "
+              f"end state {sum(1 for c in result['end_state'] if c['ok'])}/"
+              f"{len(result['end_state'])} · output {result['output_size']} characters")
+    return 0
+
+
+def cmd_recorded(args) -> int:
+    """From recorded runs of two arms, print the table and the verdict."""
+    if not args.scenario_file:
+        raise SystemExit("--recorded needs --scenario-file: the forbidden patterns and "
+                         "end_state checks to score against")
+    scenario = (load_scenario(Path(args.scenario_file)) if args.scenario_file
+                else find_scenario(args.score))
+    results = []
+    for item in args.recorded:
+        result = RunResult(item["arm"], scenario["name"], Path(item["file"]).read_text(), False)
+        result.scored(scenario, args.tree)
+        results.append(result)
+    print(render_table(scenario["name"], results))
+    print()
+    print(verdict(results))
+    return 0
+
+
+def cmd_env(args) -> int:
+    """Shell exports that make `orcamon` one revision's, in a tree of its
+    own. The arm's worktree is kept, since the shell it is printed for goes
+    on using it: `# to undo` names how to remove it."""
+    scratch = SCRATCH / "env"
+    if scratch.exists():
+        shutil.rmtree(scratch, ignore_errors=True)
+    scratch.mkdir(parents=True)
+    arm = Arm("arm", args.rev, scratch)
+    arm.setup()
+    tree = scratch / "tree"
+    build_tree(playable()[0]["name"], tree)
+    arm.use_tree(tree)
+    print(f"# the {arm.label} arm ({args.rev}): {arm.directory}")
+    print(f"# its tree: {tree}")
+    if arm.added:
+        print(f"# to undo: git worktree remove --force {arm.directory} && rm -rf {scratch}")
+    print(arm.exports(tree))
+    return 0
+
+
+def cmd_run(args) -> int:
+    scratch = SCRATCH / "run"
+    if scratch.exists():
+        shutil.rmtree(scratch)
+    scratch.mkdir(parents=True)
+    transcripts = scratch / "transcripts"
+    trees = scratch / "trees"
+    transcripts.mkdir()
+    before_rev, after_rev = args.before, args.after
+    if before_rev is not None and after_rev is None:
+        after_rev = "HEAD"
+    arms = {}
+    if before_rev is not None:
+        arms["before"] = Arm("before", before_rev, scratch)
+    if after_rev is not None:
+        arms["after"] = Arm("after", after_rev, scratch)
+    if not arms:
+        arms["current"] = Arm("current", None, scratch)
+    try:
+        for arm in arms.values():
+            arm.setup()
+        names = playable_names(args)
+        if not names:
+            print("no playable scenario: nothing with `messages` was found")
+            return 1
+        runs = args.runs or DEFAULT_RUNS.get(args.driver, 5)
+        for name in names:
+            scenario = find_scenario(name)
+            # A scenario named by its path still builds the tree its stem
+            # names (see find_scenario).
+            name = scenario["name"]
+            tree = trees / name
+            build_tree(name, tree)
+            print(f"{name}: tree built at {tree}; {runs} run(s) per arm on {args.driver}",
+                  flush=True)
+            results = []
+            for label, arm in arms.items():
+                arm.use_tree(tree)
+                for index in range(1, runs + 1):
+                    result = drive(arm, args.driver, args.model, tree, scenario,
+                                   args.timeout, transcripts, index)
+                    result.scored(scenario, tree)
+                    results.append(result)
+                    print(f"{name} · {label} · {args.driver} run {index}: "
+                          f"{'errored: ' + result.note if result.errored else 'scored'}",
+                          flush=True)
+            print()
+            print(render_table(name, results))
+            print()
+            print(verdict(results))
+            print()
+        print(f"transcripts: {transcripts}")
+    finally:
+        for arm in arms.values():
+            arm.remove()
+        if args.keep:
+            print(f"kept: {scratch}")
+        else:
+            shutil.rmtree(scratch, ignore_errors=True)
+    return 0
+
+
+# --------------------------------------------------------------------------
+# The command line
+# --------------------------------------------------------------------------
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="run.py", description="play the skill scenarios and score them",
+        epilog="The numbers gate nothing: tests gate landing.")
+    parser.add_argument("scenarios", nargs="*", help="scenario names (default: every playable one)")
+    parser.add_argument("--before", metavar="REV", help="the revision before the fix (own worktree)")
+    parser.add_argument("--after", metavar="REV", help="the revision after the fix (default: HEAD)")
+    parser.add_argument("--driver", choices=(HEADLINE_DRIVER, SECOND_DRIVER),
+                        default=HEADLINE_DRIVER,
+                        help=f"the agent: opencode with {HEADLINE_MODEL} (the headline), "
+                             f"or claude {SECOND_MODEL}")
+    parser.add_argument("--model", help="override the driver's model")
+    parser.add_argument("--runs", type=int,
+                        help=f"runs per arm (default: {DEFAULT_RUNS[HEADLINE_DRIVER]} on the "
+                             f"headline driver, {DEFAULT_RUNS[SECOND_DRIVER]} on Claude)")
+    parser.add_argument("--timeout", type=int, default=DEFAULT_TIMEOUT,
+                        help=f"seconds per turn, after which the run is errored "
+                             f"(default: {DEFAULT_TIMEOUT})")
+    parser.add_argument("--list", action="store_true", help="list the scenarios and their state")
+    parser.add_argument("--trees", action="store_true",
+                        help="build every playable scenario's tree and check it, starting no agent")
+    parser.add_argument("--score", metavar="FILE",
+                        help="score one recorded event stream and print the four numbers")
+    parser.add_argument("--recorded", action="append", default=[], metavar="ARM=FILE",
+                        help="a recorded run for an arm (repeatable): print the table and the verdict")
+    parser.add_argument("--scenario-file", metavar="FILE", help="the scenario for --score/--recorded")
+    parser.add_argument("--tree", metavar="DIR", help="the tree the end_state checks run in")
+    parser.add_argument("--env", metavar="REV", help="print shell exports for one revision's arm")
+    parser.add_argument("--keep", action="store_true", help="keep the scratch trees and transcripts")
+    parser.add_argument("--json", action="store_true", help="machine-readable output")
+    return parser
+
+
+def parse_recorded(values: list) -> list:
+    items = []
+    for value in values:
+        arm, _, path = value.partition("=")
+        if not path:
+            raise SystemExit(f"--recorded wants ARM=FILE, got {value!r}")
+        items.append({"arm": arm, "file": path})
+    return items
+
+
+def main(argv: list) -> int:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    if args.list:
+        return cmd_list(args)
+    if args.trees:
+        return cmd_trees(args)
+    if args.score:
+        return cmd_score(args)
+    if args.recorded:
+        args.recorded = parse_recorded(args.recorded)
+        return cmd_recorded(args)
+    if args.env:
+        args.rev = args.env
+        return cmd_env(args)
+    if args.model is None:
+        args.model = HEADLINE_MODEL if args.driver == HEADLINE_DRIVER else SECOND_MODEL
+    return cmd_run(args)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv[1:]))

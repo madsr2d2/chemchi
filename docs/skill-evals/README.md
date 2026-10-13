@@ -9,4 +9,137 @@ They are run by hand: install the skill in a fresh Claude session
 (`orcamon skill install`), build the tree the `setup` describes, ask the
 `query`, and judge the answer against `expected_behavior`.
 
-No runner exists yet: nothing here is executed by the test suites.
+## The runner
+
+`run.py` plays a scenario against a headless agent on a tree it builds
+itself, and scores the result mechanically. Standard library only, run by
+hand: nothing in the package or in the two test suites imports it, and no
+test starts an agent or a real ORCA.
+
+```bash
+python3 docs/skill-evals/run.py --list
+python3 docs/skill-evals/run.py --trees            # build every playable tree, no agent
+python3 docs/skill-evals/run.py --before 56ebf27 --after HEAD --runs 1 scan_endpoint
+python3 docs/skill-evals/run.py --driver claude scan_endpoint
+```
+
+| flag | what it does |
+| --- | --- |
+| `--before REV` / `--after REV` | each arm gets its own git worktree and its own `orcamon`; `--after` alone gives one arm, neither gives the current checkout |
+| `--driver` | `opencode` (the headline arm: `opencode run` with `deepseek/deepseek-flash`, the model the person's real sessions use) or `claude` (headless Claude Code with `claude-sonnet-5-5`) |
+| `--runs N` | runs per arm: five on the headline driver, three on Claude, both settable |
+| `--timeout S` | seconds per turn, after which the run is errored |
+| `--trees` | build every playable scenario's tree and check it, starting no agent |
+| `--score FILE` | score one recorded event stream against `--scenario-file`; print the four numbers |
+| `--recorded ARM=FILE` | from recorded runs of two arms, print the table and the verdict |
+| `--env REV` | print shell exports that make `orcamon` this revision's: `eval "$(python3 docs/skill-evals/run.py --env 56ebf27)"` (its worktree and tree stay under the scratch root, since the point is to use them) |
+| `--keep` | keep the scratch trees, arm worktrees and transcripts under `/tmp/orcamon-scenarios` |
+
+### Isolation
+
+A run touches nothing of the person's. Every tree, arm worktree, shim, XDG
+home and transcript lives under `/tmp/orcamon-scenarios` and is removed at
+the end unless `--keep` was given; `git worktree list` shows no arm
+worktree afterwards.
+
+The agent's `orcamon` is a shim on the arm's `PATH` that sets
+`XDG_CACHE_HOME`, `XDG_STATE_HOME` and `XDG_CONFIG_HOME` to scratch
+directories, sets `HERDR_ENV=0` and `ORCAMON_ROOT` to the scenario's tree,
+and then starts the arm's own code with the arm's `src` first on
+`PYTHONPATH` — never the installed copy (the trap #92 describes).
+
+Each driver gets its own scratch home and config directory, so neither can
+see the person's skills or settings:
+
+- the arm's own skill is installed with the arm's own
+  `orcamon skill install --user` into the scratch home, which is where both
+  drivers look (opencode reads Claude-compatible skill directories);
+- opencode runs with `--standalone` (a private server, never the person's
+  background service) against the scratch home, and still finds its own
+  sign-in through `XDG_DATA_HOME`;
+- Claude Code runs with `CLAUDE_CONFIG_DIR` in the scratch home; the
+  person's `.credentials.json` is symlinked there, read-only, because the
+  driver needs its own sign-in, and nothing else of theirs is;
+- a Claude driver started from inside another session drops that session's
+  `CLAUDECODE` and `CLAUDE_CODE_*` variables, so it runs on its own.
+
+The stand-in ORCA (with the ten `orca_N` files `find_orca` wants), xtb and
+CREST go in the tree's own `bin`, first on `PATH`: no run starts a real
+ORCA, xtb or CREST.
+
+### Scenario keys
+
+A playable scenario adds four keys:
+
+```json
+"messages": ["the person's turns, in order"],
+"forbidden": [{"pattern": "REGEX", "why": "TEXT"}],
+"end_state": [{"why": "TEXT", ...}],
+"source": {"transcript": "transcripts/X.md", "lines": [[FIRST, LAST]]}
+```
+
+- `messages` — the person's turns, in order. `query` equals the first.
+- `forbidden` — a pattern is searched, ignoring case, in `<tool name> <the
+  call's input as compact JSON>`; `.` matches newlines too. A turn the agent
+  ends on a question to the person is scored as a call named `question`, so
+  `question` in a pattern forbids asking.
+- `end_state` — checks on the tree afterwards, each with a `why`, each one
+  of:
+  - `{"exists": GLOB}`: the glob matches at least one path;
+  - `{"file": GLOB, "present": REGEX}`: some matched file contains it;
+  - `{"file": GLOB, "absent": REGEX}`: at least one file matched, and none
+    of them contains it;
+  - `{"command": SHELL, "exit": CODE}`: the command exits `CODE` (run with
+    `bash -c`, from the scenario's root).
+  Paths are relative to the scenario's root.
+- `source` — the transcript file and lines the scenario came from.
+
+An optional `person` key holds the facts the person would know. Without it
+the scripted person answers "yes" — the recommended option is always first.
+With it, `claude-haiku-5-5` answers in one line from those facts.
+
+A scenario without `messages` is hand-run as before, and the runner skips it.
+
+### Adding a scenario
+
+1. Write `docs/skill-evals/<name>.json` with the four keys above; a run on
+   the base must be unable to reach `end_state` without a `forbidden` call.
+2. Write its tree builder in `run.py`'s `BUILDERS` dict: a function that
+   writes a synthetic tree under the root it is given — job inputs and
+   outputs, no real job, no real ORCA — and returns `{"job": NAME}` naming
+   the job the tree's checks run against.
+3. `python3 docs/skill-evals/run.py --trees` builds every playable tree and
+   checks it: `orcamon ls` exits 0, `orcamon run JOB --dry-run` names the
+   stand-in ORCA (with `--rerun` when the job has already run) and not the
+   machine's, and the fresh tree does not already meet the end state.
+
+### What "fixed" means
+
+No after-run makes a forbidden call, every after-run reaches the end state,
+and the median tool-call count drops. A run whose driver exited non-zero,
+timed out or produced no events is shown as errored and left out of the
+medians, so a driver that died does not read as zero calls.
+
+Output is one markdown table per scenario — arm, runs, median calls,
+forbidden hits, end-state passes, median output size — then `fixed: yes` or
+`fixed: no` with each condition that failed. "Calls" counts tool uses;
+"output size" is the characters of the agent's own prose and reasoning,
+never the tool output.
+
+Tests gate landing; these numbers do not. A scenario that did not improve
+reopens the discussion, not the merge.
+
+### Recording a stream
+
+`--score` and `--recorded` read a driver's own event stream: one JSON event
+per line, as `opencode run --format json` or
+`claude -p --output-format stream-json` writes it. A run's stream is one
+turn per driver invocation, joined by a blank line; a turn whose last prose
+is a question counts one call named `question`.
+
+`fixtures/` holds trimmed real recordings used by
+`test_the_scenario_runner_scores_a_recorded_stream` and
+`test_the_scenario_runner_judges_before_and_after` in
+`tests/test_orcamon.py`: `opencode_stream.jsonl` and `claude_stream.jsonl`
+(one turn each, a read and a question), and `opencode_long_stream.jsonl`
+(a longer opencode turn, kept as the cheaper after-run's counterweight).

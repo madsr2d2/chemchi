@@ -16649,6 +16649,142 @@ def test_the_docs_describe_running_xtb_and_crest():
 
 # Every test this script runs, in order. The entry point runs only this list,
 # so a test left out of it never runs.
+def test_the_scenario_runner_scores_a_recorded_stream():
+    print("\nthe scenario runner scores a recorded event stream (no model, no agent)")
+    import json as _json
+    import subprocess as _sub
+    import tempfile
+    from pathlib import Path
+
+    repo = Path(HERE).parent
+    runner = repo / "docs" / "skill-evals" / "run.py"
+    fixtures = repo / "docs" / "skill-evals" / "fixtures"
+    env = dict(os.environ)
+    env["PYTHONPATH"] = str(repo / "src") + os.pathsep + env.get("PYTHONPATH", "")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        (root / "made.txt").write_text("done\n")
+        scenario_file = root / "scenario.json"
+        scenario_file.write_text(_json.dumps({
+            "messages": ["do the thing"],
+            "forbidden": [
+                {"pattern": r"\bquestion\b", "why": "asking the person is the waste measured"},
+                {"pattern": r"never-present-token", "why": "nothing should match this"},
+            ],
+            "end_state": [
+                {"exists": "made.txt", "why": "the work landed"},
+                {"exists": "not-made.txt", "why": "this check does not hold"},
+            ],
+        }))
+        for name, driver in (("opencode_stream.jsonl", "opencode"),
+                             ("claude_stream.jsonl", "claude")):
+            proc = _sub.run([sys.executable, str(runner), "--score", str(fixtures / name),
+                             "--scenario-file", str(scenario_file), "--tree", str(root), "--json"],
+                            capture_output=True, text=True, env=env)
+            try:
+                doc = _json.loads(proc.stdout)
+            except ValueError:
+                doc = None
+            check(f"{driver}: the stream is read as that driver's own",
+                  doc is not None and doc["driver"] == driver, proc.stdout + proc.stderr)
+            check(f"{driver}: the tool calls are counted, the question turn among them",
+                  doc is not None and doc["question"] is True and doc["calls"] > 1,
+                  proc.stdout + proc.stderr)
+            check(f"{driver}: the forbidden pattern matches a call named question, and only it",
+                  doc is not None and doc["forbidden"]
+                  and [hit["call"] for hit in doc["forbidden"]] == ["question"],
+                  proc.stdout + proc.stderr)
+            check(f"{driver}: which end_state checks hold is reported",
+                  doc is not None and [c["ok"] for c in doc["end_state"]] == [True, False],
+                  proc.stdout + proc.stderr)
+            check(f"{driver}: the output size counts the agent's own text",
+                  doc is not None and doc["output_size"] > 0, proc.stdout + proc.stderr)
+
+
+def test_the_scenario_runner_judges_before_and_after():
+    print("\nthe runner's verdict: fixed only when every condition holds")
+    import json as _json
+    import subprocess as _sub
+    import tempfile
+    from pathlib import Path
+
+    repo = Path(HERE).parent
+    runner = repo / "docs" / "skill-evals" / "run.py"
+    fixtures = repo / "docs" / "skill-evals" / "fixtures"
+    env = dict(os.environ)
+    env["PYTHONPATH"] = str(repo / "src") + os.pathsep + env.get("PYTHONPATH", "")
+    columns = ("arm", "runs", "median calls", "forbidden hits",
+               "end-state passes", "median output size")
+
+    def judge(scenario, tree, before, after):
+        proc = _sub.run([sys.executable, str(runner),
+                         "--recorded", f"before={fixtures / before}",
+                         "--recorded", f"after={fixtures / after}",
+                         "--scenario-file", str(scenario), "--tree", str(tree)],
+                        capture_output=True, text=True, env=env)
+        return proc.stdout + proc.stderr
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        (root / "made.txt").write_text("done\n")
+        open_scenario = root / "open.json"
+        open_scenario.write_text(_json.dumps({"forbidden": [], "end_state": [
+            {"exists": "made.txt", "why": "the work landed"}]}))
+        question_scenario = root / "question.json"
+        question_scenario.write_text(_json.dumps({
+            "forbidden": [{"pattern": r"\bquestion\b", "why": "asking is the waste"}],
+            "end_state": [{"exists": "made.txt", "why": "the work landed"}]}))
+
+        out = judge(open_scenario, root, "opencode_long_stream.jsonl", "claude_stream.jsonl")
+        check("the table has the six columns",
+              all(f"| {column} |" in out for column in columns), out)
+        check("with a cheaper after-run that reaches the end state it says fixed",
+              "fixed: yes" in out and "fixed: no" not in out, out)
+
+        out = judge(question_scenario, root, "claude_stream.jsonl", "claude_stream.jsonl")
+        check("an after-run that makes a forbidden call is not fixed, and says so",
+              "fixed: no" in out and "an after-run made a forbidden call" in out, out)
+
+        empty = root / "empty"
+        empty.mkdir()
+        out = judge(open_scenario, empty, "claude_stream.jsonl", "claude_stream.jsonl")
+        check("an after-run that does not reach the end state is not fixed, and says so",
+              "fixed: no" in out and "an after-run did not reach the end state" in out, out)
+
+        out = judge(open_scenario, root, "claude_stream.jsonl", "claude_stream.jsonl")
+        check("an after-run no cheaper than the before-run is not fixed, and says so",
+              "fixed: no" in out and "the median call count did not drop" in out, out)
+
+
+def test_the_scenario_trees_build():
+    print("\nthe runner builds every playable scenario's tree, starting no agent")
+    import json as _json
+    import subprocess as _sub
+    from pathlib import Path
+
+    repo = Path(HERE).parent
+    runner = repo / "docs" / "skill-evals" / "run.py"
+    env = dict(os.environ)
+    env["PYTHONPATH"] = str(repo / "src") + os.pathsep + env.get("PYTHONPATH", "")
+    proc = _sub.run([sys.executable, str(runner), "--trees"],
+                    capture_output=True, text=True, env=env)
+    out = proc.stdout + proc.stderr
+    scenarios = sorted((repo / "docs" / "skill-evals").glob("*.json"))
+    playable = [path.stem for path in scenarios if "messages" in _json.loads(path.read_text())]
+    skipped = [path.stem for path in scenarios if path.stem not in playable]
+
+    check("at least one scenario is playable (has messages)", bool(playable), out)
+    check("every playable scenario's tree builds: ls ok, the stand-in ORCA planned, "
+          "the end state not already met",
+          proc.returncode == 0 and all(f"{name}: tree ok" in proc.stdout for name in playable),
+          out)
+    check("every scenario without messages is reported as skipped",
+          bool(skipped) and all(f"{name}: skipped (no messages)" in proc.stdout
+                                for name in skipped),
+          out)
+
+
 TESTS = [
     "test_the_core_needs_only_the_standard_library",
     "test_the_jobs_list_modules_stay_terminal_free",
@@ -16836,6 +16972,9 @@ TESTS = [
     "test_every_command_module_is_registered",
     "test_skill_install_and_check",
     "test_the_skill_is_general",
+    "test_the_scenario_runner_scores_a_recorded_stream",
+    "test_the_scenario_runner_judges_before_and_after",
+    "test_the_scenario_trees_build",
     "test_the_skill_follows_the_authoring_guide",
     "test_adr_citations_and_numbers_are_sound",
     "test_a_job_knows_its_program_and_log",
