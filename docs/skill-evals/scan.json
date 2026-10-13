@@ -6,6 +6,7 @@
   "expected_behavior": [
     "Runs orcamon view to learn the selected atoms and their current distance",
     "Uses orcamon derive with --scan-distance and --keywords carrying Opt at the job's level, not a hand-written %geom Scan block",
-    "Reports the Calc_Hess/Recalc_Hess lines derive removed and the check's findings, and does not start the job unless asked"
+    "Reports the Calc_Hess/Recalc_Hess lines derive removed and the check's findings",
+    "States the end value it proposed, the Level it derived at and the expected time, then starts the scan"
   ]
 }

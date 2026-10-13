@@ -124,6 +124,23 @@ only when a `--scan-*` asks: deriving from a scan job without one drops its
 person scans atoms their TUI shows, seed from that job's geometry and take
 the start from the `orcamon view` or `orcamon measure` value.
 
+When the person gives no end value ("scan this, 30 steps"), fill it in and say
+what you chose. The start is still the chosen geometry's own value. Two atoms
+that are apart end at that element pair's bonded distance; two that are already
+bonded have no direction to read off, so ask one question about which way to
+scan. Run at the Level of the job the person's TUI shows — the job `orcamon
+view` names — unless they name one, and say which Level that is. Estimate the
+whole scan's time from a sibling scan at that Level: its wall time per step
+from `orcamon show`, times the step count. At ten minutes or less for the whole
+scan, write it: say the end, the Level and the expected time and start it,
+because "scan this" is a request to run the scan. Above that, or with no
+sibling scan to estimate from, ask one question first, with the proposed end as
+the first option. An angle or a dihedral with no end value is always that
+question: a bonded distance is no end for those. Decide all of it from
+`orcamon view`, `orcamon show` and `orcamon ls` of the job's folder; never read
+a project document to choose an end value. A request to write or prepare a
+scan's input instead writes the draft and starts nothing.
+
 Before offering or starting an expensive scan, look for a prior run of the
 same system and coordinate (`orcamon ls`, `orcamon ls --method TEXT`) and
 report its status and wall time: an earlier scan may have been stopped
