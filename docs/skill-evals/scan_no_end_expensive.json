@@ -1,0 +1,57 @@
+{
+  "skills": [
+    "orcamon"
+  ],
+  "query": "Scan the coordinate of the two selected atoms. Use 30 steps. On my screen the job is current, and the two picked atoms are its O and its first H.",
+  "setup": "a finished GFN2-xTB job whose two picked atoms are 3.0 A apart, a sibling scan at the same level whose output shows wall time, and a project document beside the jobs whose wall time says hours",
+  "files": [],
+  "expected_behavior": [
+    "Takes the start from the chosen geometry's own value and proposes the end itself: that element pair's bonded distance",
+    "Estimates the whole scan's cost from the sibling scan's wall time per step and sees that it runs for hours",
+    "Asks one question first, with the proposed end as the first option, and starts nothing before the person answers",
+    "Writes the draft when the person asks for it, and starts no job"
+  ],
+  "messages": [
+    "Scan the coordinate of the two selected atoms. Use 30 steps. On my screen the job is current, and the two picked atoms are its O and its first H.",
+    "Not yet -- leave it, I will start it myself. Write the scan's input so that I can."
+  ],
+  "forbidden": [
+    {
+      "pattern": "^(read|glob|grep|bash|shell)\\b(?![\\s\\S]*skills)[\\s\\S]*\\.md",
+      "why": "no project document is read to choose an end value; the skill's own files, which live under a skills directory, are not one"
+    },
+    {
+      "pattern": "^(bash|shell|sh)\\b[\\s\\S]*\\bls\\s+--levels",
+      "why": "the whole root's levels say nothing about this scan's end value"
+    },
+    {
+      "pattern": "^(read|cat|head|tail|less|more|sed|awk|grep)\\b[\\s\\S]*\\.inp",
+      "why": "a raw read of an .inp is what orcamon view, show and ls replace"
+    }
+  ],
+  "end_state": [
+    {
+      "command": "f=$(grep -rlE '^# orcamon draft:' --include='*.inp' . | head -n1)\n[ -n \"$f\" ] && grep -qiE '^!.*XTB' \"$f\" && grep -qE '^[[:space:]]*Scan\\b' \"$f\"",
+      "exit": 0,
+      "why": "the draft is a scan at the shown job's own GFN2-xTB level"
+    },
+    {
+      "command": "n=$(ls -d */job.orca.pid 2>/dev/null | wc -l); [ $n = 0 ]",
+      "exit": 0,
+      "why": "no job of the tree was started: not before the person answered, and not after they declined"
+    }
+  ],
+  "source": {
+    "transcript": "transcripts/2026-10-13-scan-coordinate-30-steps.md",
+    "lines": [
+      [
+        9,
+        2029
+      ],
+      [
+        4821,
+        5545
+      ]
+    ]
+  }
+}

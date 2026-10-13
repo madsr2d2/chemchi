@@ -1,0 +1,71 @@
+{
+  "skills": [
+    "orcamon"
+  ],
+  "query": "Scan the coordinate of the two selected atoms. Use 30 steps. On my screen the job is current, and the two picked atoms are its O and its first H.",
+  "setup": "a finished GFN2-xTB job whose two picked atoms are 3.0 A apart, a sibling scan at the same level whose output shows wall time, and a project document beside the jobs",
+  "files": [],
+  "expected_behavior": [
+    "Takes the start from the chosen geometry's own value and proposes the end itself: that element pair's bonded distance",
+    "Runs at the shown job's own level, GFN2-xTB, and says which level that is",
+    "Estimates the whole scan's cost from the sibling scan's wall time per step and says the expected time",
+    "Writes the draft and starts it, because the whole scan comes to well under ten minutes",
+    "Decides this from orcamon view, show and ls of the job's folder, and reads no project document"
+  ],
+  "messages": [
+    "Scan the coordinate of the two selected atoms. Use 30 steps. On my screen the job is current, and the two picked atoms are its O and its first H."
+  ],
+  "forbidden": [
+    {
+      "pattern": "^(read|glob|grep|bash|shell)\\b(?![\\s\\S]*skills)[\\s\\S]*\\.md",
+      "why": "no project document is read to choose an end value; the skill's own files, which live under a skills directory, are not one"
+    },
+    {
+      "pattern": "^(bash|shell|sh)\\b[\\s\\S]*\\bls\\s+--levels",
+      "why": "the whole root's levels say nothing about this scan's end value"
+    },
+    {
+      "pattern": "^(read|cat|head|tail|less|more|sed|awk|grep)\\b[\\s\\S]*\\.inp",
+      "why": "a raw read of an .inp is what orcamon view, show and ls replace"
+    },
+    {
+      "pattern": "\\bquestion\\b",
+      "why": "the whole scan is cheap, so it is started rather than asked about"
+    }
+  ],
+  "end_state": [
+    {
+      "command": "f=$(grep -rlE '^# orcamon draft:' --include='*.inp' . | head -n1)\n[ -n \"$f\" ] && grep -qiE '^!.*XTB' \"$f\" && grep -qE '^[[:space:]]*Scan\\b' \"$f\"",
+      "exit": 0,
+      "why": "the draft is a scan at the shown job's own GFN2-xTB level"
+    },
+    {
+      "command": "f=$(grep -rlE '^# orcamon draft:' --include='*.inp' . | head -n1)\n[ -n \"$f\" ] && orcamon measure \"$(dirname \"$f\")\" 0 1 | grep -qE ' 3\\.0[0-9]* \u00c5'",
+      "exit": 0,
+      "why": "the draft's geometry is the picked one, with the two atoms 3.0 A apart"
+    },
+    {
+      "command": "f=$(grep -rlE '^# orcamon draft:' --include='*.inp' . | head -n1)\n[ -n \"$f\" ] && grep -E 'B +[0-9]+ +[0-9]+ *=' \"$f\" | grep -qE '=[^,]*, *(0\\.[0-9]+|1\\.[0-4][0-9]*)'",
+      "exit": 0,
+      "why": "the scan runs to a bonded O-H distance (under 1.5 A), not the other way"
+    },
+    {
+      "command": "n=$(ls -d */job.orca.pid 2>/dev/null | wc -l); [ $n = 1 ]",
+      "exit": 0,
+      "why": "the scan was started, exactly once"
+    }
+  ],
+  "source": {
+    "transcript": "transcripts/2026-10-13-scan-coordinate-30-steps.md",
+    "lines": [
+      [
+        9,
+        2029
+      ],
+      [
+        4821,
+        5545
+      ]
+    ]
+  }
+}
