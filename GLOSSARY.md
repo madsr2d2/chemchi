@@ -50,6 +50,17 @@ job `! XTB` (GFN2-xTB) and not a standalone run. Report a level in full
 (`GFN2-xTB`, `B97-3c`), whatever a directory happens to be called.
 _Avoid_: method, program, theory
 
+**Note**:
+The leading comment lines of a job's input that say what the job is for; what
+`orcamon notes` shows. A draft does not inherit its source's note.
+_Avoid_: comment, header
+
+**Provenance line**:
+A leading line of a draft's input naming the job and the geometry the draft was
+made from. A draft carries its ancestors' lines, newest first, so its lineage
+survives a deleted parent.
+_Avoid_: draft comment
+
 ## The jobs list
 
 **Jobs list**:
@@ -151,6 +162,13 @@ _Avoid_: reagent, reactant
 The minimum an IRC reaches in the other direction: the species the forward
 reaction ends at.
 _Avoid_: adduct, product
+
+**Scan endpoint**:
+The minimum an optimization reaches from the last step of a relaxed scan once
+the scan's constraint is released. It is the reaction's reactant or product
+complex only when an IRC from the transition state reaches the same minimum; a
+barrier quoted from one before that is not IRC-confirmed.
+_Avoid_: product side, scan product, PC
 
 **Barrier height**:
 The energy a reaction climbs from an endpoint complex to its transition state:
