@@ -83,8 +83,17 @@ hand.
 
 To make a single point at another level from a finished job's geometry, add
 `--single-point` with `--keywords` naming only the level: the written input
-drops the source's `%geom`, `%irc` and `%neb` blocks and keeps its multilayer
-layer and its charge and multiplicity.
+drops the source's `%geom`, `%irc` and `%neb` blocks whole -- a block that
+nests another `end` goes entirely, never leaving its tail -- and keeps its
+multilayer layer and its charge and multiplicity. It is for a single point or
+a frequency-only job, not for taking a scan's constraint off; a frequency job
+from a scan step is `--step N --single-point` with `--keywords` naming `Freq`.
+
+Deriving from a job that scans a coordinate without a `--scan-*` drops the
+source's `Scan` block and says so: a draft scans only when a `--scan-*` asks,
+so a job from a scan step is `orcamon derive SCAN --step N --keywords
+"! … Opt" --draft DIR`, an optimization from that step's geometry. Never edit
+the Scan block out of a draft by hand.
 
 `--replace` overwrites SRC's own seed in place instead, with `--keywords` and
 the geometry flags working the same; it cannot be combined with `--draft` and
@@ -109,7 +118,9 @@ ends. Never add a `%geom Scan` block by hand: `derive` writes it, removes
 `Calc_Hess` and `Recalc_Hess` and says so (a relaxed scan is driven by the
 model Hessian), checks the atom numbers against the geometry, checks the
 input and shows it. It refuses a `!` line with no optimization: from a
-frequency job, pass `--keywords` with `Opt` and the job's level. When the
+frequency job, pass `--keywords` with `Opt` and the job's level. A draft scans
+only when a `--scan-*` asks: deriving from a scan job without one drops its
+`Scan` block and says so. When the
 person scans atoms their TUI shows, seed from that job's geometry and take
 the start from the `orcamon view` or `orcamon measure` value.
 
@@ -142,7 +153,10 @@ The seed Hessian is counted only when the job optimizes: ORCA reads
 `Calc_Hess` in the optimizer, so a frequency-only job computes one Hessian
 whether or not its `%geom` sets it. `check` warns `scan_hessian` when a
 relaxed scan keeps `Calc_Hess` or `Recalc_Hess` (a scan uses the model
-Hessian, so remove them); a warning does not stop the job from starting.
+Hessian, so remove them); a warning does not stop the job from starting. It
+refuses an input whose blocks do not balance, the `unbalanced_block` error:
+an `end` line that closes no block, or a `%geom` and its like still open at
+the geometry line or the end of the file. Fix the input; `run` refuses it too.
 
 ## Running a job
 

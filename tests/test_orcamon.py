@@ -6998,6 +6998,71 @@ def test_the_tui_writes_a_draft_job():
                 os.environ["XDG_STATE_HOME"] = saved
 
 
+def test_the_tui_drops_a_scans_block():
+    print("\nthe TUI's w writes a scan job's draft without its Scan block (D18)")
+    import asyncio
+    import tempfile
+    import time as _time
+    from pathlib import Path
+
+    from orcamon.tui.app import MonitorApp
+
+    async def drive(root):
+        app = MonitorApp(root, liveness="mtime", graphics="text", notify_mode="off")
+        async with app.run_test(size=(180, 50)) as pilot:
+            geometry = app.query_one("#geometry")
+            deadline = _time.monotonic() + 5
+            while not (app.jobs and all(j.parsed for j in app.jobs)
+                       and geometry.session.job is not None
+                       and geometry.session.job.label == "scan") and _time.monotonic() < deadline:
+                await pilot.pause(0.05)
+            geometry.focus()
+            await pilot.press("s")
+            for _ in range(5):
+                await pilot.press("backspace")
+            await pilot.press(*"1 0 2")
+            await pilot.press("enter")
+            await pilot.pause(0.2)
+            await pilot.press("e")
+            for _ in range(5):
+                await pilot.press("backspace")
+            await pilot.press(*"110")
+            await pilot.press("enter")
+            await pilot.pause(0.2)
+            await pilot.press("w")
+            await pilot.pause(0.2)
+            await pilot.press("enter")  # the pre-filled draft directory
+            await pilot.pause(0.2)
+            await pilot.press("enter")  # the pre-filled keywords
+            await pilot.pause(0.3)
+
+    saved = os.environ.get("XDG_STATE_HOME")
+    with tempfile.TemporaryDirectory() as tmp:
+        os.environ["XDG_STATE_HOME"] = tmp
+        try:
+            root = Path(tmp) / "tree"
+            root.mkdir()
+            d = root / "scan"
+            d.mkdir()
+            (d / "job.inp").write_text(
+                "! XTB Opt\n%geom\n  Scan\n    B 0 1 = 1.0, 2.0, 3\n  end\n"
+                "  MaxIter 200\nend\n* xyz 0 1\n"
+                "O 0.0 0.0 0.0\nH 0.96 0.0 0.0\nH -0.24 0.93 0.0\n*\n")
+            (d / "job.out").write_text(
+                _scan([(1.0, -80.000), (1.5, -79.990), (2.0, -79.995)]))
+            asyncio.run(drive(root))
+        finally:
+            if saved is None:
+                os.environ.pop("XDG_STATE_HOME", None)
+            else:
+                os.environ["XDG_STATE_HOME"] = saved
+        written = (root / "scan_edit1" / "job.inp").read_text()
+        check("the TUI's own draft scans only when a --scan-* asked, like the CLI",
+              not any(line.strip().startswith("Scan") for line in written.splitlines())
+              and any(line.strip() == "MaxIter 200" for line in written.splitlines()),
+              f"{written!r}")
+
+
 def test_w_asks_for_the_keywords():
     print("\nw asks for the draft's keywords, pre-filled from the source (D7)")
     import asyncio
@@ -10281,6 +10346,267 @@ def test_derive_writes_a_scan():
               code == 0 and "    A 1 0 2 = 104.4703, 62, 13"
                   in (root / "s13" / "job.inp").read_text(),
               f"{code} {(out + err)!r}")
+
+
+def test_a_draft_scans_only_when_asked():
+    print("\nderive from a scan job: a draft scans only when a --scan-* asks (D18)")
+    import tempfile
+    from pathlib import Path
+
+    WATER = "O 0.0 0.0 0.0\nH 0.96 0.0 0.0\nH -0.24 0.93 0.0\n"
+    SCAN = ("! XTB Opt\n%maxcore 4000\n%geom\n  Scan\n    B 0 1 = 1.0, 2.0, 3\n  end\n"
+            "  MaxIter 200\nend\n* xyz 0 1\n" + WATER + "*\n")
+    OPENER = ("! XTB Opt\n%geom Scan\n    B 0 1 = 1.0, 2.0, 3\n  end\nend\n* xyz 0 1\n"
+              + WATER + "*\n")
+    FINISHED = _scan([(1.0, -80.000), (1.5, -79.990), (2.0, -79.995)])
+    DROPPED = "the source's Scan block was dropped: pass a --scan-* to scan"
+
+    def blocks(lines):
+        return [line.strip() for line in lines
+                if line.strip() and not line.strip().startswith("!")]
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        for name, body in (("scan", SCAN), ("opener", OPENER),
+                           ("plain", SCAN.replace("%maxcore 4000\n", "")
+                            .replace("  MaxIter 200\n", ""))):
+            (root / name).mkdir()
+            (root / name / "job.inp").write_text(body)
+            (root / name / "job.out").write_text(FINISHED)
+        argv = ["--root", str(root), "--liveness", "mtime", "--no-cache"]
+
+        code, out, err = _orcamon([
+            *argv, "derive", "scan", "--step", "3", "--keywords", "! XTB Opt ALPB(water)",
+            "--no-focus", "--draft", str(root / "opt")])
+        written = (root / "opt" / "job.inp").read_text()
+        lines = written.splitlines()
+        check("the draft drops the Scan block and keeps the rest of %geom",
+              code == 0 and not any(line.strip().startswith("Scan") for line in lines)
+              and any(line.strip() == "MaxIter 200" for line in lines)
+              and sum(line.startswith("%geom") for line in lines) == 1
+              and "%maxcore 4000" in lines, f"{code} {written!r}")
+        check("the text says the Scan block was dropped and names the remedy",
+              DROPPED in out, f"{code} {out!r} {err!r}")
+
+        code, doc, err = _json([
+            *argv, "derive", "scan", "--step", "2", "--keywords", "! XTB Opt",
+            "--no-focus", "--draft", str(root / "opt_json")])
+        check("--json carries the same sentence in the draft's existing warnings list",
+              code == 0 and doc is not None and DROPPED in doc["draft"]["warnings"]
+              and set(doc) == {"schema", "job", "point", "scan", "draft"},
+              f"{code} {doc} {err}")
+
+        code, out, err = _orcamon([
+            *argv, "derive", "plain", "--no-focus", "--draft", str(root / "no_flags")])
+        check("with no --keywords and no --step the Scan still goes, and is said so",
+              code == 0 and DROPPED in out
+              and not any(line.strip().startswith("Scan") for line in
+                          (root / "no_flags" / "job.inp").read_text().splitlines()),
+              f"{code} {out!r} {err!r}")
+
+        code, out, err = _orcamon([
+            *argv, "derive", "opener", "--step", "3", "--keywords", "! XTB Opt",
+            "--no-focus", "--draft", str(root / "op")])
+        check("the `%geom Scan` opener form goes whole, leaving no %geom at all",
+              code == 0 and "%geom" not in (root / "op" / "job.inp").read_text()
+              and DROPPED in out, f"{code} {out!r} {err!r}")
+
+        code, out, err = _orcamon([
+            *argv, "edit", "scan", "--set-distance", "0", "1", "1.10",
+            "--draft", str(root / "ed"), "--no-focus"])
+        check("edit --draft gets the rule through the shared writer",
+              code == 0 and DROPPED in out
+              and not any(line.strip().startswith("Scan")
+                          for line in (root / "ed" / "job.inp").read_text().splitlines()),
+              f"{code} {out!r} {err!r}")
+
+        code, out, err = _orcamon([
+            *argv, "derive", "plain", "--like", "scan", "--keywords", "! XTB Opt",
+            "--no-focus", "--draft", str(root / "like")])
+        check("--like takes the template's input and still drops its Scan block",
+              code == 0 and DROPPED in out
+              and not any(line.strip().startswith("Scan")
+                          for line in (root / "like" / "job.inp").read_text().splitlines()),
+              f"{code} {out!r} {err!r}")
+
+        code, out, err = _orcamon([
+            *argv, "derive", "scan", "--scan-distance", "0", "1", "2.0", "5",
+            "--keywords", "! XTB Opt", "--no-focus", "--draft", str(root / "rescan")])
+        written = (root / "rescan" / "job.inp").read_text()
+        check("a --scan-* replaces the Scan and prints no dropped-Scan line",
+              code == 0 and DROPPED not in out and "    B 0 1 = 0.96, 2, 5\n" in written,
+              f"{code} {out!r} {err!r} {written!r}")
+
+        code, out, err = _orcamon([
+            *argv, "derive", "scan", "--step", "3", "--replace", "--yes",
+            "--keywords", "! XTB Opt", "--no-focus"])
+        check("--replace keeps the job's own Scan block and prints no dropped-Scan line",
+              code == 0 and DROPPED not in out
+              and "    B 0 1 = 1.0, 2.0, 3\n" in (root / "scan" / "job.inp").read_text(),
+              f"{code} {out!r} {err!r}")
+
+        code, out, err = _orcamon([
+            *argv, "derive", "scan", "--step", "3", "--single-point",
+            "--keywords", "! XTB Freq", "--no-focus", "--draft", str(root / "sp")])
+        check("--single-point prints its own line and no dropped-Scan line",
+              code == 0 and DROPPED not in out
+              and "single point: the %geom, %irc and %neb blocks were dropped" in out,
+              f"{code} {out!r} {err!r}")
+
+
+def test_single_point_leaves_no_dangling_block():
+    print("\nderive --single-point: a nested block goes whole, tail and all (D18)")
+    import tempfile
+    from pathlib import Path
+
+    G = ("* xyz 0 1\nO 0.0 0.0 0.0\nH 0.96 0.0 0.0\nH -0.24 0.93 0.0\n*\n")
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        src = root / "scan"
+        src.mkdir()
+        (src / "job.inp").write_text(
+            "! XTB Opt\n%maxcore 4000\n%geom\n  MaxIter 200\n  Scan\n"
+            "    B 0 1 = 1.0, 2.0, 30\n  end\nend\n" + G)
+        (src / "job.out").write_text(_scan([(1.0, -80.000), (1.5, -79.990), (2.0, -79.995)]))
+        nested = root / "nested"
+        nested.mkdir()
+        (nested / "job.inp").write_text(
+            "! XTB Opt\n%neb\n  NEB_End_XYZFile \"e.xyz\"\n  NImages\n  end\n  NImages 8\nend\n"
+            "%irc\n  InitHess Read\n  inner\n  end\n  MaxIter 5\nend\n" + G)
+        (nested / "job.out").write_text("")
+        after = root / "after"
+        after.mkdir()
+        (after / "job.inp").write_text("! XTB Opt\n" + G
+                                       + "%geom\n  Scan\n    B 0 1 = 1.0, 2.0, 3\n  end\nend\n")
+        (after / "job.out").write_text("")
+        argv = ["--root", str(root), "--liveness", "mtime", "--no-cache"]
+
+        code, out, err = _orcamon([
+            *argv, "derive", "scan", "--step", "3", "--single-point",
+            "--keywords", "! XTB Freq ALPB(water)", "--no-focus", "--draft", str(root / "sp")])
+        written = (root / "sp" / "job.inp").read_text()
+        blocked = written.split("! ", 1)[1].split("\n", 1)[1].split("*", 1)[0]
+        check("a %geom that nests a Scan leaves %maxcore and nothing else of a block",
+              code == 0 and "%maxcore 4000" in blocked
+              and "MaxIter" not in blocked and "end" not in blocked,
+              f"{code} {out!r} {err!r} {written!r}")
+
+        code, out, err = _orcamon([
+            *argv, "derive", "nested", "--single-point", "--keywords", "! XTB",
+            "--no-focus", "--draft", str(root / "nested_sp")])
+        written = (root / "nested_sp" / "job.inp").read_text()
+        check("a %neb and an %irc that each nest an inner end leave nothing of either",
+              code == 0 and "NImages 8" not in written and "MaxIter 5" not in written
+              and "%neb" not in written and "%irc" not in written,
+              f"{code} {out!r} {err!r} {written!r}")
+
+        code, out, err = _orcamon([
+            *argv, "derive", "after", "--single-point", "--keywords", "! XTB",
+            "--no-focus", "--draft", str(root / "after_sp")])
+        written = (root / "after_sp" / "job.inp").read_text()
+        check("a %geom after the geometry line that nests a Scan goes whole",
+              code == 0 and "%geom" not in written and "MaxIter 9" not in written,
+              f"{code} {out!r} {err!r} {written!r}")
+
+
+def test_irc_leaves_no_empty_geom():
+    print("\nderive --irc: a %geom the Hessian lines leave empty goes too (D18)")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        src = root / "ts"
+        src.mkdir()
+        (src / "job.inp").write_text(
+            "! B97-3c OptTS Freq\n%geom\n  inhess Read\n  InHessName \"ts.hess\"\nend\n"
+            "* xyz 0 1\nO 0.0 0.0 0.0\nH 0.96 0.0 0.0\nH -0.24 0.93 0.0\n*\n")
+        (src / "job.hess").write_text("hessian\n")
+        (src / "job.out").write_text("")
+        code, out, err = _orcamon([
+            "--root", str(root), "--liveness", "mtime", "--no-cache",
+            "derive", "ts", "--keywords", "! B97-3c IRC", "--irc", "--no-focus",
+            "--draft", str(root / "irc")])
+        written = (root / "irc" / "job.inp").read_text()
+        check("the %geom the inhess lines emptied is not written",
+              code == 0 and "%geom" not in written and "inhess" not in written
+              and written.count("%irc") == 1, f"{code} {out!r} {err!r} {written!r}")
+
+
+def test_check_reports_an_unbalanced_block():
+    print("\ncheck: an end that closes no block, and a block left open (D18)")
+    import tempfile
+    from pathlib import Path
+
+    G = "O 0.0 0.0 0.0\nH 0.96 0.0 0.0\nH -0.24 0.93 0.0\n"
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        cases = {
+            "stray": ("! B97-3c Freq\n%maxcore 4000\n\n  MaxIter 200\nend\n"
+                      "* xyzfile -1 1 job.xyz\n", "job.xyz"),
+            "open_at_star": ("! B97-3c Opt\n%geom\n  MaxIter 9\n* xyz 0 1\n" + G + "*\n", None),
+            "open_at_end": ("! B97-3c Opt\n* xyz 0 1\n" + G + "*\n%geom\n  MaxIter 9\n", None),
+        }
+        for name, (body, xyz) in cases.items():
+            d = root / name
+            d.mkdir()
+            (d / "job.inp").write_text(body)
+            if xyz:
+                (d / "job.xyz").write_text("3\n\n" + G)
+            code, doc, err = _json(["--root", str(root), "--liveness", "mtime", "--no-cache",
+                                    "check", name])
+            check(f"{name}: check exits 1 with an unbalanced_block error",
+                  code == 1 and doc is not None
+                  and any(f["code"] == "unbalanced_block" for f in doc["errors"]),
+                  f"{code} {doc} {err}")
+            code, out, err = _orcamon(["--root", str(root), "--liveness", "mtime", "--no-cache",
+                                       "check", name])
+            check(f"{name}: the text names the error too",
+                  code == 1 and "error: " in out and "no block" in out or "still open" in out,
+                  f"{code} {out!r} {err!r}")
+            code, out, err = _orcamon(["--root", str(root), "--liveness", "mtime", "--no-cache",
+                                       "run", name, "--dry-run"])
+            check(f"{name}: run --dry-run exits 2 and starts nothing",
+                  code == 2, f"{code} {out!r} {err!r}")
+
+        balanced = {
+            "constraints": ("! B97-3c Opt\n%geom\n  Constraints\n    { C 0:1 C }\n  end\n"
+                            "  Scan\n    B 0 1 = 1.0, 2.0, 3\n  end\nend\n* xyz 0 1\n"
+                            + G + "*\n"),
+            "one_line": ("! B97-3c Opt\n%pal nprocs 2 end\n%maxcore 3000\n%moinp \"a.gbw\"\n"
+                         "%base \"x\"\n* xyz 0 1\n" + G + "*\n"),
+            "upper": "! B97-3c Opt\n%GEOM MaxIter 3 END # done\n* xyz 0 1\n" + G + "*\n",
+            "basis": ("! B97-3c Opt\n%basis\n  NewGTO H \"def2-SVP\" end\nend\n* xyz 0 1\n"
+                      + G + "*\n"),
+            "compound": ("! B97-3c Opt\n%compound\n  New_Step\n    Opt\n  end\nend\n* xyz 0 1\n"
+                         + G + "*\n"),
+            "after_geom": ("! B97-3c Opt\n* xyz 0 1\n" + G + "*\n%geom\n  MaxIter 9\nend\n"),
+            "unknown_block": ("! B97-3c Opt\n%futureblock\n  key value\nend\n* xyz 0 1\n"
+                              + G + "*\n"),
+            "unknown_setting": "! B97-3c Opt\n%futuresetting 3\n* xyz 0 1\n" + G + "*\n",
+        }
+        for name, body in balanced.items():
+            d = root / name
+            d.mkdir()
+            (d / "job.inp").write_text(body)
+            code, doc, err = _json(["--root", str(root), "--liveness", "mtime", "--no-cache",
+                                    "check", name])
+            check(f"{name}: no unbalanced_block and the exit code the input earns",
+                  doc is not None and not any(f["code"] == "unbalanced_block"
+                                              for f in doc["errors"]),
+                  f"{code} {doc} {err}")
+
+        coords = root / "coords"
+        coords.mkdir()
+        (coords / "job.inp").write_text(
+            "! B97-3c\n%coords\n  CTyp xyz\n  Charge 0\n  Mult 1\n  coords\n" + G + "  end\n"
+            "end\n")
+        code, doc, err = _json(["--root", str(root), "--liveness", "mtime", "--no-cache",
+                                "check", "coords"])
+        check("a %coords geometry with its nested coords ... end is balanced",
+              doc is not None and not any(f["code"] == "unbalanced_block"
+                                          for f in doc["errors"]),
+              f"{code} {doc} {err}")
 
 
 def test_derive_takes_a_crest_source():
@@ -16424,6 +16750,7 @@ TESTS = [
     "test_a_typed_value_lands_on_the_geometry_shown",
     "test_a_nudge_computes_the_bonds_once",
     "test_the_tui_writes_a_draft_job",
+    "test_the_tui_drops_a_scans_block",
     "test_w_asks_for_the_keywords",
     "test_the_tui_tells_the_agent_what_it_shows",
     "test_the_tui_publishes_its_scan_cost",
@@ -16458,6 +16785,10 @@ TESTS = [
     "test_derive_irc_refuses_without_irc_keywords_or_hessian",
     "test_derive_writes_a_single_point",
     "test_derive_writes_a_scan",
+    "test_a_draft_scans_only_when_asked",
+    "test_single_point_leaves_no_dangling_block",
+    "test_irc_leaves_no_empty_geom",
+    "test_check_reports_an_unbalanced_block",
     "test_derive_takes_a_crest_source",
     "test_derive_rewrites_qm_atoms",
     "test_derive_takes_the_input_of_a_like_job",

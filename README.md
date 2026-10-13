@@ -558,7 +558,10 @@ A scan is a `derive` too: `--scan-distance I J END N` (also `--scan-angle` and
 `--scan-dihedral`) writes a `%geom Scan` block from the geometry's current value
 (or `--scan-from VALUE`) to END in N points, removes `Calc_Hess`/`Recalc_Hess`,
 which a relaxed scan must not carry, and names what it removed. It refuses a
-`!` line with no optimization; give one with `--keywords`.
+`!` line with no optimization; give one with `--keywords`. A draft scans only
+when a `--scan-*` asks: deriving from a scan job without one drops the source's
+`%geom Scan` block and says so, so an optimization from the scan's end point is
+`derive SCAN --step N --keywords "! … Opt"` with no `--scan-*`.
 
 ## Changing a geometry
 
@@ -600,7 +603,11 @@ memory, and an output that a run would overwrite. It also validates that the
 file a quoted `InHessName` reads exists, and, where ORCA must build a Hessian
 numerically, estimates the seed (`Calc_Hess`) and final (frequency) Hessians'
 displaced gradients separately, so an `OptTS Freq` job's two Hessians can be
-named before it runs. Exit 1 means an error: fix it before running. On a
+named before it runs. Exit 1 means an error: fix it before running. An input
+whose blocks do not balance is an error too: an `end` line that closes no
+block, or a `%geom`, `%irc`, `%neb`, `%qmmm`, `%coords` or `%basis` block
+still open at the geometry line or the end of the file, so `run` refuses it.
+On a
 multilayer input it also warns about the QM region: `qm_parity` when its
 electrons and multiplicity disagree, and `qm_boundary_cut` when a boundary cut
 is not a plain C-C bond. Both are warnings, not errors, because the link-atom

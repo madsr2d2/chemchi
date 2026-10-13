@@ -59,19 +59,56 @@ _OPT_HESS_RE = re.compile(r"^[ \t]*(?:Calc_Hess|Recalc_Hess)\b[^\n]*\n?",
 # A block a draft can leave behind while its keywords no longer run it (D7).
 _NEB_RE = re.compile(r"^\s*%neb\b", re.IGNORECASE | re.MULTILINE)
 _IRC_RE = re.compile(r"^\s*%irc\b", re.IGNORECASE | re.MULTILINE)
-# A whole `%block ... end` block: a one-line `%block ... end`, or the opener
-# through the line that is `end`. Used to replace an `%irc` a draft rewrites,
-# and to drop the `%geom`, `%irc` and `%neb` blocks a single point must not
-# keep.
-def _block_re(name: str):
-    return re.compile(
-        rf"^[ \t]*%{name}\b(?:[^\n]*\bend\b[^\n]*\n|.*?^[ \t]*end\b[^\n]*\n)",
-        re.IGNORECASE | re.MULTILINE | re.DOTALL)
+
+# A `%block ... end` block, removed whole whatever it nests (D18). The opener
+# is the `%name` line; a one-line `%name ... end` ends with that line. A
+# multi-line block runs to its own `end` -- the last `end` before the next
+# line that opens a block, a `!` line or the `*` geometry line -- so a
+# `%geom` that nests `Scan ... end` keeps its `MaxIter` and closes on its own
+# `end`, not the nested one.
+_BLOCK_BODY_STOP_RE = re.compile(r"^[ \t]*(?:%[A-Za-z_]|!|\*)")
+_END_LINE_RE = re.compile(r"^[ \t]*end\b", re.IGNORECASE)
 
 
-_IRC_BLOCK_RE = _block_re("irc")
-_GEOM_BLOCK_RE = _block_re("geom")
-_NEB_BLOCK_RE = _block_re("neb")
+def _block_opener_re(name: str):
+    return re.compile(rf"^[ \t]*%{name}\b[^\n]*", re.IGNORECASE | re.MULTILINE)
+
+
+def _block_span(text: str, opener: re.Match | None) -> tuple[int, int] | None:
+    """The span of the block `opener` opens: its own line through its `end`
+    line, or None when no `end` closes it before the block's body ends."""
+    if opener is None:
+        return None
+    start = text.rfind("\n", 0, opener.start()) + 1
+    line_end = text.find("\n", opener.end())
+    line_end = len(text) if line_end < 0 else line_end + 1
+    if re.search(r"\bend\b", opener.group(0), re.IGNORECASE):
+        return start, line_end
+    end = None
+    pos = line_end
+    while pos < len(text):
+        nxt = text.find("\n", pos)
+        nxt = len(text) if nxt < 0 else nxt + 1
+        line = text[pos:nxt]
+        if _BLOCK_BODY_STOP_RE.match(line):
+            break
+        if _END_LINE_RE.match(line):
+            end = nxt
+        pos = nxt
+    if end is None:
+        return None
+    return start, end
+
+
+def _remove_block(text: str, name: str) -> str:
+    """`text` without its `%name` block, whole (D18); unchanged when it has
+    none or the input never closes it."""
+    opener = _block_opener_re(name)
+    span = _block_span(text, opener.search(text))
+    while span is not None:
+        text = text[:span[0]] + text[span[1]:]
+        span = _block_span(text, opener.search(text))
+    return text
 
 
 class DraftError(ValueError):
@@ -215,7 +252,8 @@ def with_irc(text: str, hess: str, steps: int, step_size: float) -> str:
     the `*` geometry line."""
     text = _OPT_HESS_RE.sub("", text)
     text = _INHESS_LINES_RE.sub("", text)
-    text = _IRC_BLOCK_RE.sub("", text)
+    text = _remove_block(text, "irc")
+    text = _remove_empty_geom(text)
     block = (f"%irc\n"
              f"  MaxIter {steps}\n"
              f"  Direction Both\n"
@@ -230,10 +268,55 @@ def with_single_point(text: str) -> str:
     """`text` with the run-type blocks removed: the `%geom`, `%irc` and
     `%neb` blocks a run type reads, so what is left is a single point on the
     input's geometry. The multilayer layer (`%qmmm`), the charge and the
-    multiplicity are the input's own and stay."""
-    for rx in (_GEOM_BLOCK_RE, _IRC_BLOCK_RE, _NEB_BLOCK_RE):
-        text = rx.sub("", text)
+    multiplicity are the input's own and stay. A block goes whole, whatever
+    it nests (D18)."""
+    for name in ("geom", "irc", "neb"):
+        text = _remove_block(text, name)
     return text
+
+
+def _remove_empty_geom(text: str) -> str:
+    """`text` without a `%geom` block that has no line of its own (D18): a
+    rewrite that just took the block's Scan out leaves the opener and its
+    `end` with nothing between, and those go too."""
+    m = _GEOM_LINE_RE.search(text)
+    if m is None:
+        return text
+    start = text.rfind("\n", 0, m.start()) + 1
+    line_end = text.find("\n", m.end())
+    line_end = len(text) if line_end < 0 else line_end + 1
+    if re.search(r"\bend\b", m.group(0), re.IGNORECASE):
+        inner = re.sub(r"^[ \t]*%geom\b", "", m.group(0), flags=re.IGNORECASE)
+        inner = re.sub(r"\bend\b.*", "", inner, flags=re.IGNORECASE | re.DOTALL)
+        return text if inner.strip() else text[:start] + text[line_end:]
+    pos = line_end
+    while pos < len(text):
+        nxt = text.find("\n", pos)
+        nxt = len(text) if nxt < 0 else nxt + 1
+        line = text[pos:nxt]
+        if line.strip():
+            return text[:start] + text[nxt:] if _END_LINE_RE.match(line) else text
+        pos = nxt
+    return text
+
+
+def _drop_scan(text: str) -> tuple[str, bool]:
+    """`text` without the source's Scan block, and whether one was there
+    (D18). A draft scans only when a `--scan-*` asks: the own-line
+    `Scan ... end` form and the `%geom Scan ... end` opener form both go, and
+    a `%geom` left with no other line goes with them."""
+    dropped = False
+    m = _GEOM_SCAN_OPENER_RE.search(text)
+    if m is not None:
+        # The `%geom Scan ... end` opener is the whole `%geom` block; only
+        # the opener line is left for `_remove_empty_geom` to take away.
+        text = text[:m.start()] + m.group(1) + "\n" + text[m.end():]
+        dropped = True
+    m = _SCAN_BLOCK_RE.search(text)
+    if m is not None:
+        text = text[:m.start()] + text[m.end():]
+        dropped = True
+    return _remove_empty_geom(text), dropped
 
 
 def with_qm_atoms(text: str, atoms) -> str:
@@ -387,12 +470,17 @@ def write_draft(job: Job, atoms: list, directory, note: str,
     written_text = text if keywords is None else _with_keywords(text, keywords)
     if single_point:
         written_text = with_single_point(written_text)
+    dropped_scan = False
     if inhess is not None:
         written_text = with_inhess(written_text, os.path.relpath(inhess, directory.resolve()))
     if qm_atoms is not None:
         written_text = with_qm_atoms(written_text, qm_atoms)
     if scan is not None:
         written_text = with_scan(written_text, *scan)
+    elif not single_point:
+        # D18: a draft scans only when a `--scan-*` asks. A `--single-point`
+        # draft has already dropped its `%geom` and says so in its own line.
+        written_text, dropped_scan = _drop_scan(written_text)
     if irc is not None:
         hess, steps, step_size = irc
         written_text = with_irc(written_text, os.path.relpath(hess, directory.resolve()),
@@ -429,6 +517,10 @@ def write_draft(job: Job, atoms: list, directory, note: str,
             continue
         warnings.append(f"the input names {name}, which is beside the source input "
                         "and not in the draft")
+
+    # D18: a Scan block the draft dropped is said aloud, naming the remedy.
+    if dropped_scan:
+        warnings.append("the source's Scan block was dropped: pass a --scan-* to scan")
 
     # D7: a block the written `!` line no longer runs is kept, but said aloud.
     # Read off the WRITTEN text: a `--single-point` draft has already dropped

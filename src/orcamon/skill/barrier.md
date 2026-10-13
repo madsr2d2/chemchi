@@ -27,7 +27,9 @@ Confirm the TS job is finished, has exactly one imaginary mode, and has a
 `<stem>.hess`. `orcamon show` gives the status, `orcamon freqs` the imaginary
 modes, and `orcamon files` the Hessian. A job that is not a finished,
 single-imaginary-mode saddle with a Hessian is not a barrier's starting point:
-stop and say which of the three it fails.
+stop and say which of the three it fails. A barrier quoted from a Scan
+endpoint is not IRC-confirmed: say so, unless an IRC from the transition state
+reaches the same minimum.
 
 ## Choose the path
 

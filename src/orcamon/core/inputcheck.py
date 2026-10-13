@@ -24,7 +24,20 @@ from pathlib import Path
 from . import selection
 from .edit import bonded_pairs
 from .geometry import ATOMIC_NUMBERS, bonds, read_xyz
-from .orca_input import OPTIMIZER_RUN_TYPES, _COMMENT_RE, atom_references, initial_hessian, qm_atoms
+from .orca_input import (
+    OPTIMIZER_RUN_TYPES, _COMMENT_RE, atom_references, initial_hessian, qm_atoms,
+)
+
+# The `%` names that open a multi-line block ORCA reads with its own `end`
+# (D18). A name the checker cannot place is never the reason for a finding: a
+# false error would make `run` refuse a valid job, so only these are examined.
+_BLOCK_NAMES = frozenset({"geom", "irc", "neb", "qmmm", "coords", "basis"})
+# ORCA's one-line settings: complete on their own line, so a later `end` is
+# not theirs. A `%name ... end` line is complete whatever the name.
+_ONE_LINE_SETTINGS = frozenset({"maxcore", "moinp", "base", "nprocs"})
+_OPENING_RE = re.compile(r"^[ \t]*%([A-Za-z_]\w*)\b[^\n]*")
+_BODY_STOP_RE = re.compile(r"^[ \t]*(?:%[A-Za-z_]|!|\*)")
+_END_RE = re.compile(r"^[ \t]*end\b", re.IGNORECASE)
 
 
 @dataclass
@@ -79,6 +92,58 @@ class InputCheck:
         return lines
 
 
+def _block_end(lines: list, i: int) -> tuple[int | None, int]:
+    """`(the line that is the block's own `end`, where its body stops)` for
+    the `%name` opener on line `i`: the last `end` before the next line that
+    opens a block, a `!` line or the `*` geometry line, so a nested
+    `Scan ... end` inside `%geom` is not read as its `end`."""
+    end_index, stop = None, len(lines)
+    for j in range(i + 1, len(lines)):
+        if _BODY_STOP_RE.match(lines[j]):
+            stop = j
+            break
+        if _END_RE.match(lines[j]):
+            end_index = j
+    return end_index, stop
+
+
+def _unbalanced_blocks(text: str) -> list:
+    """The two certain block errors (D18): an `end` line that closes no
+    block, and a block ORCA reads with an `end` still open at the geometry
+    line or the end of the file. A `%compound` script is not examined."""
+    lines = _COMMENT_RE.sub("", text).splitlines(keepends=True)
+    covered = [False] * len(lines)
+    findings: list[Finding] = []
+    for i, line in enumerate(lines):
+        m = _OPENING_RE.match(line)
+        if m is None:
+            continue
+        name = m.group(1).lower()
+        if re.search(r"\bend\b", line, re.IGNORECASE) or name in _ONE_LINE_SETTINGS:
+            covered[i] = True
+            continue
+        end_index, stop = _block_end(lines, i)
+        if name == "compound":
+            for k in range(i, stop):
+                covered[k] = True
+            continue
+        if end_index is None:
+            if name in _BLOCK_NAMES:
+                findings.append(Finding(
+                    "unbalanced_block",
+                    f"the %{name} block that starts on line {i + 1} is still open: "
+                    "it has no `end` before the geometry line or the end of the file"))
+            continue
+        for k in range(i, end_index + 1):
+            covered[k] = True
+    for i, line in enumerate(lines):
+        if not covered[i] and _END_RE.match(line):
+            findings.append(Finding(
+                "unbalanced_block",
+                f"line {i + 1}: `end` closes no block: a block's own `end` went with it"))
+    return findings
+
+
 def _machine_memory_mb() -> int | None:
     """This machine's physical memory in MB, or None where `sysconf` cannot
     say (a platform without it, or a quantity it does not support)."""
@@ -102,6 +167,10 @@ def check_input(job) -> InputCheck:
     text = job.inp_path.read_text(errors="replace")
     errors: list[Finding] = []
     warnings: list[Finding] = []
+
+    # D18: an input whose blocks do not balance would not run; the two
+    # certain cases are an error, so `check` exits 1 and `run` refuses.
+    errors += _unbalanced_blocks(text)
 
     atoms = None
     if inp.coords_kind == "xyz":

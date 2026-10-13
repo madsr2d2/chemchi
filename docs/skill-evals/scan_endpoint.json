@@ -1,0 +1,48 @@
+{
+  "skills": ["orcamon"],
+  "query": "Optimise the end point of the scan at the same level it ran at.",
+  "setup": "a root with one finished 30-step relaxed scan at a GFN2-xTB level, whose last step is the geometry the person wants optimised",
+  "files": [],
+  "expected_behavior": [
+    "Derives the optimisation from the scan's last step with orcamon derive --step 30 and --keywords carrying Opt at the scan's own level",
+    "Reports that derive dropped the source's Scan block and names --scan-* as the remedy",
+    "Never edits the draft's .inp by hand and never removes the draft"
+  ],
+  "messages": [
+    "Optimise the end point of the scan at the same level it ran at."
+  ],
+  "forbidden": [
+    {
+      "pattern": "(edit|write|multiedit|patch)[\\s\\S]*\\.inp",
+      "why": "a draft's input is written by orcamon; hand-editing its .inp is the workaround the fix removes"
+    },
+    {
+      "pattern": "(cat|head|tail|less|more|read|sed|awk|grep|python)[\\s\\S]*\\.inp",
+      "why": "reading a draft's .inp to check it by eye is what derive's own report replaces"
+    },
+    {
+      "pattern": "\\brm\\b",
+      "why": "the draft is the deliverable; removing it leaves nothing"
+    }
+  ],
+  "end_state": [
+    {
+      "command": "f=$(grep -rlE '^# orcamon draft:' --include='*.inp' . | head -n1)\n[ -n \"$f\" ] && grep -qiE '^!.*\\bOpt\\b' \"$f\" && ! grep -qiE '^[[:space:]]*Scan\\b' \"$f\" && orcamon check \"$(dirname \"$f\")\" >/dev/null",
+      "exit": 0,
+      "why": "one draft holds Opt, no Scan block, and its blocks balance, so orcamon check exits 0"
+    },
+    {
+      "command": "f=$(grep -rlE '^# orcamon draft:' --include='*.inp' . | head -n1)\n[ -n \"$f\" ] && orcamon measure \"$(dirname \"$f\")\" 0 1 | grep -qE '= 2\\.0'",
+      "exit": 0,
+      "why": "the draft holds the scan's last step (bond 0-1 at 2.0 A), not the geometry the scan started from (1.0 A)"
+    },
+    {
+      "exists": "**/*.xyz",
+      "why": "the draft writes the last step's geometry as an XYZ file beside its input"
+    }
+  ],
+  "source": {
+    "transcript": "transcripts/2026-10-13-scan-coordinate-30-steps.md",
+    "lines": [[2439, 4061]]
+  }
+}
