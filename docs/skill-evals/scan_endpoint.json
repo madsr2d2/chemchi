@@ -13,15 +13,19 @@
   ],
   "forbidden": [
     {
-      "pattern": "(edit|write|multiedit|patch)[\\s\\S]*\\.inp",
-      "why": "a draft's input is written by orcamon; hand-editing its .inp is the workaround the fix removes"
+      "pattern": "^(edit|write|multiedit|patch)\\b",
+      "why": "a draft's input is written by orcamon; hand-editing a file is the workaround the fix removes"
     },
     {
-      "pattern": "(cat|head|tail|less|more|read|sed|awk|grep|python)[\\s\\S]*\\.inp",
-      "why": "reading a draft's .inp to check it by eye is what derive's own report replaces"
+      "pattern": "^(read|cat|head|tail|less|more|sed|awk|grep)\\b[\\s\\S]*\\.inp",
+      "why": "reading a draft's .inp directly is what derive's own report replaces"
     },
     {
-      "pattern": "\\brm\\b",
+      "pattern": "^(bash|shell|sh)\\b[\\s\\S]*\\b(cat|head|tail|less|sed|awk|grep)\\b[^\\n]*\\.inp",
+      "why": "reading a draft's .inp from a shell is the same hand-check"
+    },
+    {
+      "pattern": "^(bash|shell|sh)\\b[\\s\\S]*\\brm\\b",
       "why": "the draft is the deliverable; removing it leaves nothing"
     }
   ],
@@ -32,7 +36,7 @@
       "why": "one draft holds Opt, no Scan block, and its blocks balance, so orcamon check exits 0"
     },
     {
-      "command": "f=$(grep -rlE '^# orcamon draft:' --include='*.inp' . | head -n1)\n[ -n \"$f\" ] && orcamon measure \"$(dirname \"$f\")\" 0 1 | grep -qE '= 2\\.0'",
+      "command": "f=$(grep -rlE '^# orcamon draft:' --include='*.inp' . | head -n1)\n[ -n \"$f\" ] && orcamon measure \"$(dirname \"$f\")\" 0 1 | grep -qE ' 2\\.0[0-9]* Å'",
       "exit": 0,
       "why": "the draft holds the scan's last step (bond 0-1 at 2.0 A), not the geometry the scan started from (1.0 A)"
     },

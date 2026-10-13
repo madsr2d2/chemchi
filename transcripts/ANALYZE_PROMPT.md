@@ -68,10 +68,13 @@ Turn the audit into at most 5 findings. Each finding:
   (b) CLI output / flag change, (c) TUI affordance (`view` / `focus` payload),
   (d) agent habit to encode. Name the file to change
   (`src/orcamon/skill/...`, `src/orcamon/cli/commands/...`,
-  `GLOSSARY.md`, `docs/adr/...`) and give the acceptance check
+  `GLOSSARY.md`, `docs/adr/...`), give the acceptance check
   (which existing test file guards it: `tests/test_monitor.py`,
   `tests/test_orcamon.py`, or what new scenario eval belongs in
-  `docs/skill-evals/`).
+  `docs/skill-evals/`), and name the finding's own scenario file
+  (`docs/skill-evals/<name>.json`, with its four keys) and the transcript
+  lines it came from (`source`) — every finding ends in one, so the runner
+  (`docs/skill-evals/run.py`) can measure the fix before and after.
 - `Non-goal` — what you explicitly are NOT proposing.
 
 Rank by (tokens + calls saved per task) × frequency. Say what you dropped
