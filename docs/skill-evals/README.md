@@ -90,7 +90,9 @@ A playable scenario adds four keys:
   - `{"file": GLOB, "absent": REGEX}`: at least one file matched, and none
     of them contains it;
   - `{"command": SHELL, "exit": CODE}`: the command exits `CODE` (run with
-    `bash -c`, from the scenario's root).
+    `bash -c`, from the scenario's root, in the arm's own environment: its
+    `orcamon` is that revision's shim and its XDG homes are the scratch ones,
+    so a check never reaches the installed copy or the person's cache).
   Paths are relative to the scenario's root.
 - `source` — the transcript file and lines the scenario came from.
 
