@@ -25,7 +25,7 @@ from .units import EH_TO_KJ_PER_MOL, format_age, format_wall_time
 
 # The JSON contract's version. `test_report_keys_are_stable` pins the key set;
 # changing it means bumping this and editing that test, deliberately.
-REPORT_SCHEMA = 5
+REPORT_SCHEMA = 6
 
 # Rich markup style per status. Strings, not Rich objects: the core imports
 # nothing outside the standard library, and the TUI hands these to Rich.
@@ -114,6 +114,13 @@ class JobReport:
     # ORCA printed that a numerical Hessian did not finish; defaulted so a
     # hand-built JobReport need not name it.
     hessian_incomplete: bool = False
+    # What THIS run did, not what a run started now would get: True when the
+    # output carries ORCA's `Environment variable XTBEXE for xtb has been
+    # set!`, False when the output shows an xtb call without it, None when
+    # neither can be read (no output, not an xtb job, or an output that has
+    # not reached the call). The report's key, so `ls` and `wait` carry it
+    # too; defaulted so a hand-built JobReport need not name it.
+    xtbexe_set: bool | None = None
     # Not part of the JSON: what the text renderers need that the contract
     # does not carry.
     _input_read: bool = field(default=True, repr=False)
@@ -226,6 +233,7 @@ def build_report(job: Job, now: float | None = None) -> JobReport:
         opt_maxiter_reached=state.opt_maxiter_reached,
         hessian_done=state.hessian_done, hessian_total=state.hessian_total,
         hessian_incomplete=state.numerical_incomplete,
+        xtbexe_set=state.xtbexe_set,
         criteria=criteria,
         negative_eigenvalues=state.eigen_history[-1][1] if state.eigen_history else None,
         imaginary_freqs=None if state.imaginary_freqs is None else list(state.imaginary_freqs),

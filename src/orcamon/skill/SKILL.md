@@ -235,6 +235,17 @@ Before changing anything:
   keeps CREST off the `PATH` records it once instead of passing `--crest`
   every call; when no binary is named anywhere, the refusal names that file.
   `orcamon run JOB --dry-run` names the file and the keys it sets.
+- When the person names a wrapper for ORCA's xtb, or `orcamon run` reports a
+  binary it cannot find, find the path once and then ask the person one
+  question that names the exact `KEY=VALUE` lines you would add to
+  `<root>/.orcamon.env` (`XTBEXE=/abs/path/wrapper`, or `ORCAMON_CREST=/abs/
+  path/crest`). Write them only on their yes. Use absolute paths: the file has
+  no shell expansion, so `~` and `$VAR` stay literal. An existing
+  `.orcamon.env` keeps its other lines — add to it, never replace it. The file
+  is this machine's; whether it is committed is the person's call. With it
+  recorded you run the job plainly: do not prefix every `orcamon run` with the
+  variable, and do not verify it by reading `job.out` — `orcamon show` says
+  whether the run had it.
 - To free space in a job's directory, run `orcamon clean JOB --scratch
   --dry-run` first, then the same with `--yes`. It removes only the job's own
   displaced-gradient, cosmo, gbw and tmp scratch files and keeps the input,

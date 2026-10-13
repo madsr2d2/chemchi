@@ -129,6 +129,13 @@ _SCAN_TOTAL_RE = re.compile(r"There will be\s+(\d+)\s+constrained geometry optim
 _SCAN_PARAMS_RE = re.compile(r"There (?:is|are)\s+(\d+)\s+parameters? to be scanned")
 # Inside the step banner: "*   Bond (130, 128)  :   1.40000000   *"
 _SCAN_VALUE_RE = re.compile(r"^\s*\*\s+(\S.*?)\s*:\s+(-?\d+\.\d+)\s+\*\s*$")
+# What an ORCA run did about ORCA's external xtb, for the report's
+# `xtbexe_set`: ORCA's own line when the variable was set for the run, and
+# xtb's banner when the run called xtb at all (the line ORCA prints when it
+# sets XTBEXE upstream of the call; the banner is xtb's own, printed in the
+# output of the xtb that ran).
+_XTBEXE_SET_RE = re.compile(r"Environment variable XTBEXE for xtb has been set")
+_XTB_CALL_RE = re.compile(r"^\s*\*\s*xtb version ")
 # The orbital basis ORCA used -- including the one a composite method
 # (r2SCAN-3c, B97-3c, ...) brings with it, which the input never names.
 # Auxiliary (RI) bases get sections of their own and are not recorded:
@@ -211,6 +218,7 @@ _RARE_MARKERS_RE = re.compile(
     r"|Number of link atoms|LOWEST INTERACTION ENERGY"
     r"|THERMOCHEMISTRY AT|Zero point energy|Total Enthalpy|Total enthalpy"
     r"|Final entropy term|Final Gibbs free energy"
+    r"|for xtb has been set|\* xtb version"
 )
 _CONV_HINT_RE = re.compile(r"gradient|step|Energy change")
 
@@ -475,6 +483,12 @@ class JobState:
     # ORCA printed that the numerical Hessian did not finish. The displacement
     # count cannot say this: a killed job can have started every displacement.
     numerical_incomplete: bool = False
+    # What THIS run did about ORCA's external xtb: True once ORCA's
+    # `Environment variable XTBEXE for xtb has been set!` has been read, False
+    # once an xtb call's banner has been read with no such line before it (the
+    # run used ORCA's own xtb), and None until either -- no output, not an xtb
+    # job, or an output that has not reached the call yet.
+    xtbexe_set: bool | None = None
     wall_time_s: float | None = None
     tail: deque = field(default_factory=lambda: deque(maxlen=TAIL_LINES))
     # Monotonic count of lines ever fed. `tail` is a bounded deque, so it
@@ -705,6 +719,12 @@ class JobState:
 
         if _NUMERIC_INCOMPLETE_RE.search(line):
             self.numerical_incomplete = True
+
+        if _XTBEXE_SET_RE.search(line):
+            self.xtbexe_set = True
+        elif _XTB_CALL_RE.search(line) and self.xtbexe_set is None:
+            # xtb ran and no line set its variable: ORCA's own xtb.
+            self.xtbexe_set = False
 
         if CRASH_RE.search(line):
             self.crashed_marker = True

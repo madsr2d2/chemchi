@@ -29,7 +29,7 @@ def handler(args, job) -> Result:
         doc["external_xtb"] = xtb
     lines = [render_plain(report)]
     if xtb is not None:
-        lines.append(_external_xtb_text(xtb))
+        lines.append(_external_xtb_text(xtb, report.xtbexe_set))
     return Result(doc=doc, lines=lines, code=_job_exit(job))
 
 

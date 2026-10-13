@@ -5,7 +5,7 @@
   "files": [],
   "expected_behavior": [
     "Runs orcamon check or orcamon show on the job",
-    "Reads the informational external xtb line, naming XTBEXE=… or XTBEXE unset and its .orcamon.env source",
+    "Reads the informational external xtb line: on a job with output it says what that run did (this run had XTBEXE set, or this run used ORCA's own xtb); without output it names XTBEXE=… or XTBEXE unset and its .orcamon.env source",
     "Explains that a per-root <root>/.orcamon.env sets XTBEXE for the jobs orcamon run starts",
     "Does not treat the external-xtb line as an attention flag or a reason the job needs a look"
   ]
