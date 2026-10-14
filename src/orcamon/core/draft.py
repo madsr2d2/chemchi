@@ -274,6 +274,15 @@ def with_irc(text: str, hess: str, steps: int, step_size: float) -> str:
     return _before_geometry(text, block)
 
 
+def with_neb_end(text: str, end_file: str) -> str:
+    """`text` with a `%neb` block naming `end_file` as its `NEB_End_XYZFile`:
+    an existing `%neb` block is replaced, and the new one is written just
+    before the `*` geometry line."""
+    text = _remove_block(text, "neb")
+    block = f'%neb\n  NEB_End_XYZFile "{end_file}"\nend\n'
+    return _before_geometry(text, block)
+
+
 def with_single_point(text: str) -> str:
     """`text` with the run-type blocks removed: the `%geom`, `%irc` and
     `%neb` blocks a run type reads, so what is left is a single point on the
@@ -395,10 +404,13 @@ def _with_note(text: str, own_note: str | None) -> str:
     return "".join(lines[:i]) + block + "".join(lines[i:])
 
 
-def _asks_for(line: str, keyword: str) -> bool:
+def asks_for(line: str, keyword: str) -> bool:
     """Whether a keywords line asks for `keyword` (D7): any token of it,
-    ignoring the `!` itself, starts with the keyword."""
-    return any(part.lstrip("!").upper().startswith(keyword) for part in line.split())
+    ignoring the `!` itself, has the keyword as one of its hyphen-separated
+    parts. `NEB`, `NEB-TS`, `ZOOM-NEB-TS` and `FAST-NEB-TS` all ask for NEB;
+    a token that merely starts with the letters (`NEBULIZE`) does not."""
+    return any(keyword.upper() in part.lstrip("!").upper().split("-")
+               for part in line.split())
 
 
 def _closing_star_end(text: str, end: int) -> int:
@@ -430,9 +442,9 @@ def _keyword_warnings(text: str, written_keywords: str) -> list[str]:
     """D7: a `%neb`/`%irc` block the written `!` line no longer runs is kept,
     but said aloud. Shared by `write_draft` and `write_replace`."""
     warnings = []
-    if _NEB_RE.search(text) and not _asks_for(written_keywords, "NEB"):
+    if _NEB_RE.search(text) and not asks_for(written_keywords, "NEB"):
         warnings.append("the input keeps a %neb block, but its keywords run no NEB")
-    if _IRC_RE.search(text) and not _asks_for(written_keywords, "IRC"):
+    if _IRC_RE.search(text) and not asks_for(written_keywords, "IRC"):
         warnings.append("the input keeps a %irc block, but its keywords run no IRC")
     return warnings
 
@@ -461,7 +473,7 @@ def write_draft(job: Job, atoms: list, directory, note: str,
                 keywords: str | None = None, inhess: Path | None = None,
                 qm_atoms=None, whole_system: bool = True,
                 charge: int | None = None, keep_header: bool = True,
-                scan=None, irc=None, single_point: bool = False,
+                scan=None, irc=None, single_point: bool = False, neb=None,
                 source_text: str | None = None, own_note: str | None = None) -> Draft:
     """Make the draft job `directory` from `job` with the geometry `atoms`.
 
@@ -488,7 +500,11 @@ def write_draft(job: Job, atoms: list, directory, note: str,
     `(letter, atoms, start, end, n)` tuple, writes a `%geom` Scan block and
     removes `Calc_Hess`/`Recalc_Hess`; None leaves `%geom` alone. `irc`, a
     `(hess_path, steps, step_size)` tuple, writes an `%irc` block that reads
-    `hess_path`'s Hessian; None leaves the input's `%irc` alone. `single_point`
+    `hess_path`'s Hessian; None leaves the input's `%irc` alone. `neb` (D19),
+    an `(end_atoms, end_name, end_comment)` tuple, writes the path's end
+    geometry as `end_name` beside the draft's own XYZ and a `%neb` block
+    naming it as `NEB_End_XYZFile`, replacing any `%neb` block the source
+    had; None leaves the input's `%neb` alone. `single_point`
     drops the `%geom`, `%irc` and `%neb` blocks, leaving a single point on the
     input's geometry; the layer, charge and multiplicity stay. `source_text` is
     the text to build from instead of reading `job`'s own input -- what `derive`
@@ -537,6 +553,8 @@ def write_draft(job: Job, atoms: list, directory, note: str,
         hess, steps, step_size = irc
         written_text = with_irc(written_text, os.path.relpath(hess, directory.resolve()),
                                 steps, step_size)
+    if neb is not None:
+        written_text = with_neb_end(written_text, neb[1])
     m = _COORDS_RE.search(written_text)
     if m is None:
         if job.input is not None and job.input.coords_kind == "%coords":
@@ -587,6 +605,8 @@ def write_draft(job: Job, atoms: list, directory, note: str,
     directory.mkdir()
     geometry = directory / f"{stem}.xyz"
     geometry.write_text(xyz_text(atoms, note))
+    if neb is not None:
+        (directory / neb[1]).write_text(xyz_text(neb[0], neb[2]))
     input_path = directory / f"{stem}.inp"
     input_path.write_text(content)
     return Draft(directory, input_path, geometry, warnings)

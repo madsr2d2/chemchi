@@ -10419,6 +10419,349 @@ def test_derive_irc_refuses_without_irc_keywords_or_hessian():
               code == 2 and "--irc-steps" in err, f"{code} {out} {err}")
 
 
+def _neb_ts_fixture(root):
+    """The `derive --neb-ts` fixture: a converged reactant and product (their
+    latest printed geometries are `_coords(1/10)` and `_coords(3/10)`), a
+    finished scan whose input already carries a `%neb` block, and a
+    like-template of the same system with one too."""
+    G = "O 0.0 0.0 0.0\nH 0.96 0.0 0.0\nH -0.24 0.93 0.0\n"
+    for name, cycles in (("reactant", 1), ("product", 3)):
+        d = root / name
+        d.mkdir()
+        (d / "job.inp").write_text("! XTB Opt\n* xyz 0 1\n" + G + "*\n")
+        (d / "job.out").write_text(_opt(cycles, [-80.0] * cycles) + _CONVERGED + "\n"
+                                   + _DONE + "\n")
+    scan = root / "scan"
+    scan.mkdir()
+    (scan / "job.inp").write_text(
+        "! XTB Opt\n%neb\n  NEB_End_XYZFile \"old.xyz\"\nend\n%geom\n  Scan\n"
+        "    B 0 1 = 1.0, 2.0, 3\n  end\n  MaxIter 200\nend\n* xyz 0 1\n" + G + "*\n")
+    (scan / "job.out").write_text(_scan([(1.0, -80.000), (1.5, -79.990), (2.0, -79.995)]))
+    template = root / "template"
+    template.mkdir()
+    (template / "job.inp").write_text(
+        "! XTB NEB-TS\n%neb\n  NEB_End_XYZFile \"other.xyz\"\n  NImages 8\nend\n"
+        "* xyz 0 1\n" + G + "*\n")
+    return G
+
+
+def test_derive_writes_an_neb_ts_job():
+    print("\nderive --neb-ts: an NEB-TS job whose end is another job's geometry (#113)")
+    import tempfile
+    from pathlib import Path
+
+    from orcamon.core.geometry import read_xyz
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        _neb_ts_fixture(root)
+        argv = ["--root", str(root), "--liveness", "mtime", "--no-cache"]
+
+        code, out, err = _orcamon([*argv, "derive", "reactant", "--neb-ts", "product",
+                                   "--keywords", "! XTB NEB-TS", "--no-focus",
+                                   "--draft", str(root / "neb")])
+        draft = root / "neb"
+        check("exit 0 writes the input, the reactant's XYZ and product.xyz",
+              code == 0 and sorted(p.name for p in draft.iterdir())
+              == ["job.inp", "job.xyz", "product.xyz"], f"{code} {(out + err)!r}")
+        written = (draft / "job.inp").read_text()
+        check("exactly one %neb block, naming product.xyz, just before the geometry line",
+              written.count("%neb") == 1
+              and '%neb\n  NEB_End_XYZFile "product.xyz"\nend\n* xyzfile 0 1 job.xyz' in written,
+              repr(written))
+        check("the text names the product job and the end file",
+              "NEB-TS" in out and "product.xyz" in out and "product" in out, f"{out!r}")
+        reactant = read_xyz(draft / "job.xyz")
+        product = read_xyz(draft / "product.xyz")
+        check("the draft's XYZ is the reactant's addressed geometry, product.xyz the product's",
+              reactant is not None and product is not None
+              and round(reactant[0][1], 6) == 0.1 and round(product[0][1], 6) == 0.3,
+              f"{reactant} {product}")
+
+        code, doc, err = _json([*argv, "derive", "reactant", "--neb-ts", "product",
+                                "--keywords", "! XTB NEB-TS", "--no-focus",
+                                "--draft", str(root / "neb_json")])
+        check("--json carries the end file and the product job, as --irc carries its own",
+              code == 0 and doc is not None
+              and doc["draft"]["neb"] == {"end_file": "product.xyz", "job": "product"},
+              f"{code} {doc} {err}")
+        code, doc, err = _json([*argv, "ls"])
+        check("ls lists the draft as a job of the root",
+              code == 0 and "neb" in [j["label"] for j in doc["jobs"]],
+              f"{code} {doc} {err}")
+        code, out, err = _orcamon([*argv, "geom", str(draft)])
+        check("geom prints the reactant's geometry",
+              code == 0 and "  0.10000000 " in out, f"{code} {out!r} {err}")
+        code, out, err = _orcamon([*argv, "check", str(draft)])
+        check("check on the draft exits 0: the end file it names is there and is its system",
+              code == 0 and "0 error(s)" in out, f"{code} {out!r} {err}")
+
+        code, out, err = _orcamon([*argv, "derive", "scan", "--step", "3", "--like", "template",
+                                   "--neb-ts", "product", "--keywords", "! XTB NEB-TS",
+                                   "--no-focus", "--draft", str(root / "like")])
+        written = (root / "like" / "job.inp").read_text()
+        like_xyz = read_xyz(root / "like" / "job.xyz")
+        check("a source or template with a %neb block ends with one block, the new one",
+              code == 0 and written.count("%neb") == 1
+              and 'NEB_End_XYZFile "product.xyz"' in written
+              and "old.xyz" not in written and "other.xyz" not in written,
+              f"{code} {(out + err)!r} {written!r}")
+        check("--step writes that step's geometry and no Scan block",
+              like_xyz is not None and round(like_xyz[0][1], 6) == 2.0
+              and "Scan" not in written and "%geom" not in written,
+              f"{like_xyz} {written!r}")
+
+
+def test_derive_neb_ts_refusals():
+    print("\nderive --neb-ts: what it refuses, and the NEB run types it accepts (#113)")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        _neb_ts_fixture(root)
+        # No output: the end's geometry is the one its input carries, so a
+        # two-atom product and a scrambled one are exactly that.
+        for name, atoms in (("short", "O 0.0 0.0 0.0\nH 0.96 0.0 0.0\n"),
+                            ("scrambled", "H 0.0 0.0 0.0\nO 1.06 0.0 0.0\nH -0.14 0.93 0.0\n")):
+            d = root / name
+            d.mkdir()
+            (d / "job.inp").write_text("! XTB Opt\n* xyz 0 1\n" + atoms + "*\n")
+        still = root / "still"
+        still.mkdir()
+        (still / "job.inp").write_text("! XTB Opt\n* xyzfile 0 1 nothing.xyz\n")
+        argv = ["--root", str(root), "--liveness", "mtime", "--no-cache"]
+        made = 0
+
+        def refuses(label, extra, message):
+            nonlocal made
+            made += 1
+            target = root / f"r{made}"
+            code, out, err = _orcamon([*argv, *extra, "--draft", str(target)])
+            check(label, code == 2 and not target.exists() and message in err,
+                  f"{code} {out!r} {err!r}")
+
+        refuses("a product of another atom count is refused, naming both",
+                ["derive", "reactant", "--neb-ts", "short", "--keywords", "! XTB NEB-TS",
+                 "--no-focus"],
+                "--neb-ts short: its geometry has 2 atoms and the reactant reactant has 3")
+        refuses("an element out of order is refused, naming the first such atom",
+                ["derive", "reactant", "--neb-ts", "scrambled", "--keywords", "! XTB NEB-TS",
+                 "--no-focus"],
+                "--neb-ts scrambled: atom 0 is H there and O in the reactant")
+        refuses("a product that is no job is refused",
+                ["derive", "reactant", "--neb-ts", "nowhere", "--keywords", "! XTB NEB-TS",
+                 "--no-focus"], "no job matches 'nowhere'")
+        refuses("a product with no geometry is refused",
+                ["derive", "reactant", "--neb-ts", "still", "--keywords", "! XTB NEB-TS",
+                 "--no-focus"], "no coordinates printed yet")
+        refuses("keywords with no NEB run type are refused",
+                ["derive", "reactant", "--neb-ts", "product", "--keywords", "! XTB Opt",
+                 "--no-focus"], "an NEB-TS job needs NEB on the ! line")
+        refuses("and so is the source's own ! line when --keywords is absent",
+                ["derive", "reactant", "--neb-ts", "product", "--no-focus"],
+                "an NEB-TS job needs NEB on the ! line")
+        refuses("--single-point is refused",
+                ["derive", "reactant", "--neb-ts", "product", "--keywords", "! XTB NEB-TS",
+                 "--single-point", "--no-focus"], "--neb-ts and --single-point")
+        refuses("--irc is refused",
+                ["derive", "reactant", "--neb-ts", "product", "--keywords", "! XTB IRC NEB-TS",
+                 "--irc", "--no-focus"], "--neb-ts and --irc")
+        for flag, values in (("--scan-distance", ["0", "1", "2", "5"]),
+                             ("--scan-angle", ["0", "1", "2", "180", "5"]),
+                             ("--scan-dihedral", ["0", "1", "2", "3", "180", "5"])):
+            refuses(f"{flag} is refused",
+                    ["derive", "reactant", "--neb-ts", "product", "--keywords", "! XTB NEB-TS",
+                     flag, *values, "--no-focus"], "--neb-ts and a --scan-*")
+
+        seed = (root / "reactant" / "job.inp").read_text()
+        code, out, err = _orcamon([*argv, "derive", "reactant", "--neb-ts", "product",
+                                   "--keywords", "! XTB NEB-TS", "--replace", "--yes",
+                                   "--no-focus"])
+        check("--replace is refused, naming the reason, and the seed is unchanged",
+              code == 2 and "not --replace" in err
+              and (root / "reactant" / "job.inp").read_text() == seed, f"{code} {out!r} {err!r}")
+        code, out, err = _orcamon([*argv, "derive", "reactant", "--neb-ts", "product",
+                                   "--crest", "ancopt", "--method", "gfn2", "--no-focus",
+                                   "--draft", str(root / "rcrest")])
+        check("--neb-ts with --crest is refused as an ORCA flag",
+              code == 2 and "--neb-ts" in err and not (root / "rcrest").exists(),
+              f"{code} {out!r} {err!r}")
+
+        accepted = ("NEB", "NEB-CI", "NEB-TS", "ZOOM-NEB-TS", "FAST-NEB-TS")
+        results = {}
+        for keyword in accepted:
+            code, out, err = _orcamon([*argv, "derive", "reactant", "--neb-ts", "product",
+                                       "--keywords", f"! XTB {keyword}", "--no-focus",
+                                       "--draft", str(root / f"k-{keyword}")])
+            results[keyword] = (code, out, err)
+        check("NEB, NEB-CI, NEB-TS, ZOOM-NEB-TS and FAST-NEB-TS are all accepted",
+              all(code == 0 and (root / f"k-{keyword}" / "job.inp").is_file()
+                  for keyword, (code, _, _) in results.items()),
+              f"{ {k: v[0] for k, v in results.items()} }")
+        check("and none of those drafts says its keywords run no NEB",
+              not any("runs no NEB" in (out + err) for _, out, err in results.values()),
+              f"{ {k: (v[1] + v[2]) for k, v in results.items()} }")
+
+        code, out, err = _orcamon([*argv, "derive", "template", "--neb-ts", "product",
+                                   "--no-focus", "--draft", str(root / "k-own")])
+        check("a source whose own ! line runs a NEB type needs no --keywords",
+              code == 0 and "runs no NEB" not in out, f"{code} {out!r} {err!r}")
+
+
+def test_derive_neb_ts_warns_about_an_unconverged_end():
+    print("\nderive --neb-ts: an end that is not a converged optimisation is warned (#113)")
+    import tempfile
+    from pathlib import Path
+
+    from test_monitor import CREST_HEAD
+
+    G = "O 0.0 0.0 0.0\nH 0.96 0.0 0.0\nH -0.24 0.93 0.0\n"
+
+    def opt_job(root, name, cycles, converged):
+        d = root / name
+        d.mkdir()
+        (d / "job.inp").write_text("! XTB Opt\n* xyz 0 1\n" + G + "*\n")
+        tail = (_CONVERGED + "\n") if converged else (_MAXITER_TEXT + "\n")
+        (d / "job.out").write_text(_opt(cycles, [-80.0] * cycles) + tail + _DONE + "\n")
+        return d
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        opt_job(root, "loose_reactant", 1, converged=False)
+        opt_job(root, "loose_product", 3, converged=False)
+        opt_job(root, "tight_reactant", 1, converged=True)
+        opt_job(root, "tight_product", 3, converged=True)
+        crest = root / "crest"
+        crest.mkdir()
+        (crest / "job.toml").write_text('input = "job.xyz"\nruntype = "ancopt"\n'
+                                        'method = "gfn2"\n')
+        (crest / "job.xyz").write_text("3\n\n" + G)
+        (crest / "job.out").write_text(
+            CREST_HEAD.split("Version")[0]
+            + " Command line input:\n $ crest job.toml\n\n"
+            "> Optimized geometry written to crest_opt.xyz\n\n"
+            " CREST terminated normally.\n")
+        (crest / "crest_opt.xyz").write_text("3\n\n" + G)
+        argv = ["--root", str(root), "--liveness", "mtime", "--no-cache"]
+
+        code, out, err = _orcamon([*argv, "derive", "loose_reactant", "--neb-ts",
+                                   "loose_product", "--keywords", "! XTB NEB-TS",
+                                   "--no-focus", "--draft", str(root / "loose")])
+        warnings = [line for line in out.splitlines() if line.startswith("warning:")]
+        check("an unconverged end warns once for the reactant and once for the product, "
+              "naming the end and the job, and the draft is still written",
+              code == 0 and (root / "loose" / "job.inp").is_file() and len(warnings) == 2
+              and "the NEB's reactant loose_reactant is not a converged optimisation" in warnings[0]
+              and "the NEB's product loose_product is not a converged optimisation" in warnings[1],
+              f"{code} {warnings!r} {err!r}")
+
+        code, out, err = _orcamon([*argv, "derive", "tight_reactant", "--neb-ts",
+                                   "tight_product", "--keywords", "! XTB NEB-TS",
+                                   "--no-focus", "--draft", str(root / "tight")])
+        check("two converged optimisations give no such warning",
+              code == 0 and not any("converged optimisation" in line
+                                    for line in out.splitlines()),
+              f"{code} {out!r} {err!r}")
+
+        code, out, err = _orcamon([*argv, "derive", "crest", "--neb-ts", "tight_product",
+                                   "--keywords", "! XTB NEB-TS", "--no-focus",
+                                   "--draft", str(root / "from_crest")])
+        check("neither does a finished CREST job's conformer as the reactant",
+              code == 0 and not any("converged optimisation" in line
+                                    for line in out.splitlines()),
+              f"{code} {out!r} {err!r}")
+
+
+def test_check_reads_the_neb_end_file():
+    print("\ncheck: the NEB end file a %neb block names (#113)")
+    import tempfile
+    from pathlib import Path
+
+    G = "O 0.0 0.0 0.0\nH 0.96 0.0 0.0\nH -0.24 0.93 0.0\n"
+
+    def neb_input(name="NEB_End_XYZFile", geometry="O 0.0 0.0 0.0\nH 0.96 0.0 0.0\n"
+                                                   "H -0.24 0.93 0.0\n"):
+        return (f"! B97-3c NEB-TS\n%neb\n  {name} \"product.xyz\"\nend\n"
+                f"* xyz 0 1\n{geometry}*\n")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        cases = {
+            "missing": neb_input(),
+            "count": neb_input(),
+            "elem": neb_input(),
+            "ok": neb_input(),
+            "lower": neb_input(name="neb_end_xyzfile"),
+            "coords": ("! B97-3c NEB-TS\n%coords\n  CTyp xyz\n  Charge 0\n  Mult 1\n"
+                       "  coords\n" + G + "  end\nend\n%neb\n"
+                       "  NEB_End_XYZFile \"product.xyz\"\nend\n"),
+        }
+        for name, body in cases.items():
+            d = root / name
+            d.mkdir()
+            (d / "job.inp").write_text(body)
+        end = root / "count" / "product.xyz"
+        end.write_text("2\nend\nO 0 0 0\nH 1.4 0 0\n")
+        (root / "elem" / "product.xyz").write_text(
+            "3\nend\nO 0 0 0\nO 1.4 0 0\nH -0.24 0.93 0\n")
+        (root / "ok" / "product.xyz").write_text("3\nend\n" + G.replace("0.96", "1.40"))
+        (root / "lower" / "product.xyz").write_text("2\nend\nO 0 0 0\nH 1.4 0 0\n")
+        (root / "coords" / "product.xyz").write_text(
+            "9\nend\n" + "".join("O 0 0 0\n" for _ in range(9)))
+        argv = ["--root", str(root), "--liveness", "mtime", "--no-cache"]
+
+        code, doc, err = _json([*argv, "check", "missing"])
+        check("a missing end file is an error and check exits 1",
+              code == 1 and doc is not None
+              and any(f["code"] == "neb_end_file" and "does not exist" in f["message"]
+                      for f in doc["errors"]), f"{code} {doc} {err}")
+        code, out, err = _orcamon([*argv, "run", "missing", "--dry-run"])
+        check("and run --dry-run exits 2", code == 2, f"{code} {out!r} {err!r}")
+
+        code, doc, err = _json([*argv, "check", "count"])
+        check("another atom count is an error naming both counts",
+              code == 1 and doc is not None
+              and any(f["code"] == "neb_end_file"
+                      and f["message"] == "product.xyz: the NEB end has 2 atoms and the "
+                                          "input's geometry 3" for f in doc["errors"]),
+              f"{code} {doc} {err}")
+        code, out, err = _orcamon([*argv, "run", "count", "--dry-run"])
+        check("and run --dry-run exits 2", code == 2, f"{code} {out!r} {err!r}")
+
+        code, doc, err = _json([*argv, "check", "elem"])
+        check("an element out of order is an error naming the first such atom",
+              code == 1 and doc is not None
+              and any(f["code"] == "neb_end_file"
+                      and f["message"] == "product.xyz: atom 1 is O there and H in the "
+                                          "input's geometry" for f in doc["errors"]),
+              f"{code} {doc} {err}")
+        code, out, err = _orcamon([*argv, "run", "elem", "--dry-run"])
+        check("and run --dry-run exits 2", code == 2, f"{code} {out!r} {err!r}")
+
+        code, doc, err = _json([*argv, "check", "ok"])
+        check("the same atoms in the same order give no finding, and the key set is the base's",
+              code == 0 and doc is not None
+              and set(doc) == {"schema", "job", "atoms", "electrons", "charge", "mult",
+                               "seed_hessian_displacements", "final_hessian_displacements",
+                               "errors", "warnings"}
+              and not any(f["code"] == "neb_end_file" for f in doc["errors"]),
+              f"{code} {doc} {err}")
+
+        code, doc, err = _json([*argv, "check", "lower"])
+        check("the key is read in any letter case, and a mismatched file is still an error",
+              code == 1 and doc is not None
+              and any(f["code"] == "neb_end_file" for f in doc["errors"])
+              and not any(f["code"] == "neb_end_file" for f in doc["warnings"]),
+              f"{code} {doc} {err}")
+
+        code, doc, err = _json([*argv, "check", "coords"])
+        check("an input whose own geometry is not read checks the file's existence only",
+              code == 0 and doc is not None
+              and not any(f["code"] == "neb_end_file" for f in doc["errors"]),
+              f"{code} {doc} {err}")
+
+
 def test_derive_writes_a_single_point():
     print("\nderive --single-point: the level only, its run-type blocks dropped")
     with _Tree() as t:
@@ -17323,6 +17666,10 @@ TESTS = [
     "test_derive_reads_a_hessian_from_another_job",
     "test_derive_writes_an_irc_job",
     "test_derive_irc_refuses_without_irc_keywords_or_hessian",
+    "test_derive_writes_an_neb_ts_job",
+    "test_derive_neb_ts_refusals",
+    "test_derive_neb_ts_warns_about_an_unconverged_end",
+    "test_check_reads_the_neb_end_file",
     "test_derive_writes_a_single_point",
     "test_derive_writes_a_scan",
     "test_a_draft_scans_only_when_asked",

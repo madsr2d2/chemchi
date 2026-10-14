@@ -28,6 +28,10 @@ from .orca_input import (
     OPTIMIZER_RUN_TYPES, _COMMENT_RE, atom_references, initial_hessian, qm_atoms,
 )
 
+# The NEB end file a `%neb` block names (D19): `NEB_End_XYZFile
+# "product.xyz"`, in the letter case the input writes it.
+_NEB_END_RE = re.compile(r'^\s*NEB_End_XYZFile\s+"([^"\n]+)"', re.IGNORECASE | re.MULTILINE)
+
 # The `%` names that open a multi-line block ORCA reads with its own `end`
 # (D18). A name the checker cannot place is never the reason for a finding: a
 # false error would make `run` refuse a valid job, so only these are examined.
@@ -196,6 +200,32 @@ def check_input(job) -> InputCheck:
         if not path.is_file():
             errors.append(Finding("hessian_file",
                                   f"{hess['file']}: the Hessian this input reads does not exist"))
+
+    # D19: the path's other end, which ORCA reads as this input's own system.
+    # The file has to exist; its atoms are compared with the input's geometry
+    # only where that geometry is read at all (`%coords` is not).
+    end = _NEB_END_RE.search(_COMMENT_RE.sub("", text))
+    if end is not None:
+        name = end.group(1)
+        end_path = Path(name)
+        if not end_path.is_absolute():
+            end_path = job.state.path / end_path
+        end_atoms = read_xyz(end_path)
+        if end_atoms is None:
+            errors.append(Finding(
+                "neb_end_file", f"{name}: the NEB end file this input names does not "
+                                "exist or is not an XYZ file"))
+        elif atoms and len(end_atoms) != len(atoms):
+            errors.append(Finding(
+                "neb_end_file", f"{name}: the NEB end has {len(end_atoms)} atoms and "
+                                f"the input's geometry {len(atoms)}"))
+        elif atoms:
+            for i, (there, here) in enumerate(zip(end_atoms, atoms)):
+                if there[0] != here[0]:
+                    errors.append(Finding(
+                        "neb_end_file", f"{name}: atom {i} is {there[0]} there and "
+                                        f"{here[0]} in the input's geometry"))
+                    break
     seed_hessian_displacements = final_hessian_displacements = None
 
     charge = mult = electrons = None

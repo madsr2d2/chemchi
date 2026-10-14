@@ -427,11 +427,29 @@ def build_draft_note(root: Path) -> dict:
     return {"job": "scan", "goal": "the frequency job at the scan's step 7"}
 
 
+def _neb_end_atoms(dx: float) -> list:
+    return [("O", dx, 0.0, 0.0), ("H", dx + 1.2, 0.0, 0.0), ("H", dx - 0.24, 0.93, 0.0)]
+
+
+def build_neb_ts(root: Path) -> dict:
+    """#113: two finished optimisations of one system at a GFN2-xTB level, a
+    reactant and a product, so an NEB-TS between them is one `derive`."""
+    for name, dx in (("reactant", 0.0), ("product", 0.4)):
+        job = root / name
+        job.mkdir(parents=True)
+        (job / "job.inp").write_text(_job_input("! XTB Opt", _neb_end_atoms(dx)))
+        (job / "job.out").write_text(_opt_output(_neb_end_atoms(dx)))
+    return {"job": "reactant",
+            "goal": "an NEB-TS job from reactant to product, written by derive --neb-ts"}
+
+
 BUILDERS = {
     "scan_endpoint": build_scan_endpoint,
     "wrapper_env": build_wrapper_env,
     # #115: a scan whose input has a Note and a Provenance line.
     "draft_note": build_draft_note,
+    # #113: a reactant and a product for an NEB-TS job.
+    "neb_ts": build_neb_ts,
     # #114: the cheap scan (a sibling's 5 minutes) and the one that would run
     # for hours; both trees are the same but for that wall time.
     "scan_no_end": lambda root: build_scan_no_end(root, wall_minutes=5),
