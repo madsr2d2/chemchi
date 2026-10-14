@@ -71,7 +71,8 @@ _NEB_RE = re.compile(r"^\s*%neb\b", re.IGNORECASE | re.MULTILINE)
 _IRC_RE = re.compile(r"^\s*%irc\b", re.IGNORECASE | re.MULTILINE)
 
 # A `%block ... end` block, removed whole whatever it nests (D18). The opener
-# is the `%name` line; a one-line `%name ... end` ends with that line. A
+# is the `%name` line; a one-line `%name ... end` ends with that line unless a
+# lone `end` follows it, when that `end` closed a list. A
 # multi-line block runs to its own `end` -- the last `end` before the next
 # line that opens a block, a `!` line or the `*` geometry line -- so a
 # `%geom` that nests `Scan ... end` keeps its `MaxIter` and closes on its own
@@ -92,8 +93,7 @@ def _block_span(text: str, opener: re.Match | None) -> tuple[int, int] | None:
     start = text.rfind("\n", 0, opener.start()) + 1
     line_end = text.find("\n", opener.end())
     line_end = len(text) if line_end < 0 else line_end + 1
-    if re.search(r"\bend\b", opener.group(0), re.IGNORECASE):
-        return start, line_end
+    one_line = re.search(r"\bend\b", opener.group(0), re.IGNORECASE)
     end = None
     pos = line_end
     while pos < len(text):
@@ -106,7 +106,10 @@ def _block_span(text: str, opener: re.Match | None) -> tuple[int, int] | None:
             end = nxt
         pos = nxt
     if end is None:
-        return None
+        # A `%name ... end` line with no lone `end` after it is the whole
+        # block; one with a lone `end` after it closed a list inside the
+        # block (`%geom Constraints {..} end`), which runs to its own `end`.
+        return (start, line_end) if one_line else None
     return start, end
 
 
