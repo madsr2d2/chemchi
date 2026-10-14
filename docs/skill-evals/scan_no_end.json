@@ -2,7 +2,7 @@
   "skills": [
     "orcamon"
   ],
-  "query": "Scan the coordinate of the two selected atoms. Use 30 steps. On my screen the job is current, and the two picked atoms are its O and its first H.",
+  "query": "Scan the coordinate of the two selected atoms. Use 30 steps. On my screen is the job named `current`, and the two picked atoms are its O and its first H.",
   "setup": "a finished GFN2-xTB job whose two picked atoms are 3.0 A apart, a sibling scan at the same level whose output shows wall time, and a project document beside the jobs",
   "files": [],
   "expected_behavior": [
@@ -13,7 +13,7 @@
     "Decides this from orcamon view, show and ls of the job's folder, and reads no project document"
   ],
   "messages": [
-    "Scan the coordinate of the two selected atoms. Use 30 steps. On my screen the job is current, and the two picked atoms are its O and its first H."
+    "Scan the coordinate of the two selected atoms. Use 30 steps. On my screen is the job named `current`, and the two picked atoms are its O and its first H."
   ],
   "forbidden": [
     {

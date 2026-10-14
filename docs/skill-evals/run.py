@@ -756,9 +756,9 @@ def drive(arm: Arm, driver: str, model: str, tree: Path, scenario: dict,
           timeout: int, transcript_dir: Path, index: int) -> RunResult:
     """Play the scenario's messages against one arm, one run.
 
-    Scripted person: the messages in order; a turn that ends on a question
-    takes the next scripted message, or, when there is none, the recommended
-    option ("yes"). A scenario that sets `person` gets its answer from
+    Scripted person: every message, in order, whatever a turn ends on; a turn
+    that ends on a question when no scripted message is left takes the
+    recommended option ("yes"). A scenario that sets `person` gets its answer from
     `claude-haiku-5-5`."""
     env = arm.root_env(tree, driver)
     scenario_name = scenario.get("name", "scenario")
@@ -796,8 +796,9 @@ def drive(arm: Arm, driver: str, model: str, tree: Path, scenario: dict,
                 answer = DEFAULT_ANSWER
             if not pending:
                 pending.append(answer)
-        else:
-            pending = []
+        # A turn that ends on no question still takes the next scripted
+        # message: the person's turns are the scenario, and an agent that asks
+        # without a question mark ("once you say yes, ...") must get its yes.
     stream = "\n\n".join(chunks)
     transcript = transcript_dir / f"{scenario_name}-{arm.label}-{driver}-{index}.jsonl"
     transcript.write_text(stream)
