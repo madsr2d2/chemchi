@@ -114,7 +114,8 @@ def _block_end(lines: list, i: int) -> tuple[int | None, int]:
 def _unbalanced_blocks(text: str) -> list:
     """The two certain block errors (D18): an `end` line that closes no
     block, and a block ORCA reads with an `end` still open at the geometry
-    line or the end of the file. A `%compound` script is not examined."""
+    line or the end of the file. A `%compound` script, and everything after
+    its opener, is not examined."""
     lines = _COMMENT_RE.sub("", text).splitlines(keepends=True)
     covered = [False] * len(lines)
     findings: list[Finding] = []
@@ -123,12 +124,22 @@ def _unbalanced_blocks(text: str) -> list:
         if m is None:
             continue
         name = m.group(1).lower()
-        if re.search(r"\bend\b", line, re.IGNORECASE) or name in _ONE_LINE_SETTINGS:
+        if name == "compound":
+            # A compound script's steps hold their own `!`, `*` and `end`
+            # lines, so nothing from here on is examined.
+            for k in range(i, len(lines)):
+                covered[k] = True
+            break
+        if name in _ONE_LINE_SETTINGS:
             covered[i] = True
             continue
         end_index, stop = _block_end(lines, i)
-        if name == "compound":
-            for k in range(i, stop):
+        if re.search(r"\bend\b", line, re.IGNORECASE):
+            # `%name ... end` is complete on its line unless a lone `end`
+            # follows before the next opener: then that `end` on the opener
+            # line closed a list inside the block (`%qmmm QMAtoms {..} end`,
+            # `%geom Constraints {..} end`) and the block runs to its own.
+            for k in range(i, (i if end_index is None else end_index) + 1):
                 covered[k] = True
             continue
         if end_index is None:

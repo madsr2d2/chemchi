@@ -11068,6 +11068,12 @@ def test_single_point_leaves_no_dangling_block():
         (after / "job.inp").write_text("! XTB Opt\n" + G
                                        + "%geom\n  Scan\n    B 0 1 = 1.0, 2.0, 3\n  end\nend\n")
         (after / "job.out").write_text("")
+        opener = root / "opener"
+        opener.mkdir()
+        (opener / "job.inp").write_text(
+            "! XTB Opt\n%geom Constraints {B 0 1 C} end\n  MaxIter 100\nend\n"
+            "%neb NEB_End_XYZFile \"e.xyz\" end\n%maxcore 4000\n" + G)
+        (opener / "job.out").write_text("")
         argv = ["--root", str(root), "--liveness", "mtime", "--no-cache"]
 
         code, out, err = _orcamon([
@@ -11087,6 +11093,16 @@ def test_single_point_leaves_no_dangling_block():
         check("a %neb and an %irc that each nest an inner end leave nothing of either",
               code == 0 and "NImages 8" not in written and "MaxIter 5" not in written
               and "%neb" not in written and "%irc" not in written,
+              f"{code} {out!r} {err!r} {written!r}")
+
+        code, out, err = _orcamon([
+            *argv, "derive", "opener", "--single-point", "--keywords", "! XTB",
+            "--no-focus", "--draft", str(root / "opener_sp")])
+        written = (root / "opener_sp" / "job.inp").read_text()
+        blocked = written.split("! ", 1)[1].split("\n", 1)[1].split("*", 1)[0]
+        check("an end on the opener line that closes a list leaves no tail of its block, "
+              "and a one-line %neb ... end goes alone",
+              code == 0 and blocked == "%maxcore 4000\n",
               f"{code} {out!r} {err!r} {written!r}")
 
         code, out, err = _orcamon([
@@ -11173,6 +11189,16 @@ def test_check_reports_an_unbalanced_block():
             "unknown_block": ("! B97-3c Opt\n%futureblock\n  key value\nend\n* xyz 0 1\n"
                               + G + "*\n"),
             "unknown_setting": "! B97-3c Opt\n%futuresetting 3\n* xyz 0 1\n" + G + "*\n",
+            # An `end` on the opener line that closes a list inside the block,
+            # not the block: its own `end` comes later (ORCA ran this form).
+            "qmmm_opener": ("! QM/XTB B97-3c Opt\n%QMMM QMATOMS {0 1} END\n  Charge_medium 0\n"
+                            "  Mult_medium 1\nEND\n* xyz 0 1\n" + G + "*\n"),
+            "geom_opener": ("! B97-3c Opt\n%geom Constraints {B 0 1 C} end\n  MaxIter 100\nend\n"
+                            "* xyz 0 1\n" + G + "*\n"),
+            # A compound script's steps hold their own `!` and `*` lines.
+            "compound_steps": ("%compound\n  New_Step\n    ! B97-3c Opt\n    * xyz 0 1\n" + G
+                               + "    *\n  Step_End\n  New_Step\n    ! B97-3c Freq\n"
+                               "  Step_End\nEnd\n"),
         }
         for name, body in balanced.items():
             d = root / name
@@ -11182,7 +11208,8 @@ def test_check_reports_an_unbalanced_block():
                                     "check", name])
             check(f"{name}: no unbalanced_block and the exit code the input earns",
                   doc is not None and not any(f["code"] == "unbalanced_block"
-                                              for f in doc["errors"]),
+                                              for f in doc["errors"])
+                  and code == (1 if doc["errors"] else 0),
                   f"{code} {doc} {err}")
 
         coords = root / "coords"
