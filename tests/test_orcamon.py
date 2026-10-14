@@ -17580,6 +17580,61 @@ def test_the_scenario_runner_sends_every_scripted_message():
               f"{calls} {proc.stdout[-800:]} {proc.stderr[-800:]}")
 
 
+def test_the_scenario_runner_scores_a_complete_turn_whatever_the_exit_code():
+    print("\nthe scenario runner scores a complete turn even when the driver exits 1")
+    import json as _json
+    import subprocess as _sub
+    import tempfile
+    from pathlib import Path
+
+    repo = Path(HERE).parent
+    runner = repo / "docs" / "skill-evals" / "run.py"
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        bin_dir = root / "bin"
+        bin_dir.mkdir()
+        # Stand-in drivers, no agent and no model: `opencode` prints a whole
+        # turn ending on the agent's message and exits 1, as opencode 2.0.28
+        # was seen to; `opencode-dead` prints half a turn ending on an error.
+        whole = [{"type": "step_start", "sessionID": "ses_fake", "part": {}},
+                 {"type": "text", "sessionID": "ses_fake",
+                  "part": {"type": "text", "messageID": "m1", "text": "Done: the draft is written."}}]
+        broken = [{"type": "step_start", "sessionID": "ses_fake", "part": {}},
+                  {"type": "error", "sessionID": "ses_fake",
+                   "error": {"type": "provider.transport", "message": "ECONNRESET"}}]
+        for name, events in (("whole", whole), ("broken", broken)):
+            script = root / f"opencode-{name}"
+            script.write_text(
+                "#!" + sys.executable + "\nimport sys\n"
+                + "".join(f"print({_json.dumps(_json.dumps(e))})\n" for e in events)
+                + "sys.exit(1)\n")
+            script.chmod(0o755)
+        scenario = _json.loads((runner.parent / "scan_endpoint.json").read_text())
+        played = root / "scan_endpoint.json"
+        played.write_text(_json.dumps(scenario))
+        results = {}
+        for name in ("whole", "broken"):
+            link = bin_dir / "opencode"
+            if link.exists():
+                link.unlink()
+            link.symlink_to(root / f"opencode-{name}")
+            scratch = root / f"tmp-{name}"
+            scratch.mkdir()
+            env = dict(os.environ)
+            env.update(PATH=str(bin_dir) + os.pathsep + env.get("PATH", ""), TMPDIR=str(scratch),
+                       PYTHONDONTWRITEBYTECODE="1")
+            env["PYTHONPATH"] = str(repo / "src") + os.pathsep + env.get("PYTHONPATH", "")
+            proc = _sub.run([sys.executable, str(runner), "--driver", "opencode", "--runs", "1",
+                             "--timeout", "60", str(played)],
+                            capture_output=True, text=True, env=env, timeout=300)
+            results[name] = proc.stdout + proc.stderr
+        check("a whole turn the driver exits 1 after is scored, not errored",
+              "opencode run 1: scored" in results["whole"], results["whole"][-1500:])
+        check("a turn that ends on an error is errored, with the exit code in the note",
+              "opencode run 1: errored" in results["broken"] and "exited 1" in results["broken"],
+              results["broken"][-1500:])
+
+
 def test_the_scenario_runner_judges_before_and_after():
     print("\nthe runner's verdict: fixed only when every condition holds")
     import json as _json
@@ -17862,6 +17917,7 @@ TESTS = [
     "test_the_scenario_runner_scores_a_recorded_stream",
     "test_the_scenario_runner_judges_before_and_after",
     "test_the_scenario_runner_sends_every_scripted_message",
+    "test_the_scenario_runner_scores_a_complete_turn_whatever_the_exit_code",
     "test_the_scenario_trees_build",
     "test_the_skill_follows_the_authoring_guide",
     "test_adr_citations_and_numbers_are_sound",
