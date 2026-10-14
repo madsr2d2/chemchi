@@ -80,16 +80,16 @@ geometries of different atom counts (it does not map atoms).
 `orcamon geom` takes a cycle, or a scan step and its cycle. ORCA does not
 print coordinates for every cycle. When the one asked for was not printed,
 the command exits 2 and names the nearest earlier cycle that was. Report
-that; do not quietly use the other geometry in its place. A job that prints
-no coordinates at all (ORCA's SOLVATOR writes its cluster to a file) gives the
+that, and when you use the nearest printed cycle instead, say so. A job that
+prints no coordinates at all (ORCA's SOLVATOR writes its cluster to a file) gives the
 geometry file the log names, or else its input geometry. A multilayer job
 (QM/MM, QM/XTB, ONIOM) whose log printed only its QM subsystem is given as the
 whole system in the same way: the input geometry, for every cycle, so atom
 numbers are ORCA's own whole-system numbers in `geom`, `measure`, `select`,
 `edit`, `derive`, `build`, `focus` and the TUI alike; `connectivity` alone
 compares the printed QM blocks. For an optimisation, that whole-system
-geometry is the starting one, so say so and do not report it as the optimised
-structure. The XYZ comment line and the pane title say which, so report it as
+geometry is the starting one, so say so and report it as the starting
+geometry. The XYZ comment line and the pane title say which, so report it as
 that file, not as a cycle. `--atoms 0:12,15` prints only those atoms, by ORCA's
 numbers, still as an XYZ (the JSON adds their `indices`): read a large system's
 reacting region without the whole geometry.
@@ -133,9 +133,8 @@ should come from the project's own reader of finished jobs, if it has one
 
 When `orcamon errors` shows only ORCA's error line and nothing before it
 explains it, the log records no cause. Report that line as the failure and
-say the log gives no more; do not go looking for a cause the output does
-not contain.
+say the log gives no more: that line is the whole answer.
 
 `orcamon tail JOB --grep REGEX` searches the whole output and is the
 sanctioned way to look at raw lines. Read the `.out` directly only after that
-and only a bounded slice of it, never the whole file.
+and only a bounded slice of it (`sed -n A,Bp`).

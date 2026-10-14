@@ -18,7 +18,7 @@ endpoint complexes it connects, a single point on each at a higher level, and
 the forward and reverse barriers with their free energies and rates. Every
 question here is the person's -- run the IRC first, how many steps, which
 level, which endpoint is which -- so ask each one through the ask-user widget,
-with options and your recommendation, and never in free text. Nothing is run
+with options and your recommendation. Nothing is run
 until the person consents.
 
 ## Gate the transition state
@@ -58,7 +58,7 @@ the temporary IRC is deleted. Put them in `RC/` and `PC/`
 under the TS folder, uppercase. Report what each endpoint is -- its
 `orcamon notes`, its `orcamon connectivity`, and how far it moved from the TS
 by `orcamon compare` -- and let the person say which is the reactant (RC) and
-which the product (PC); never guess from the IRC's forward or backward sign.
+which the product (PC): their answer names them, whatever the IRC's sign.
 
 On the quick path, once the barrier is quoted, the temporary one-step IRC
 directory is deleted (ADR-0007), so the tree is the TS with its two endpoints.

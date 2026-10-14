@@ -13,9 +13,9 @@ and an output ending "ORCA TERMINATED NORMALLY" can still hold an
 unconverged optimization.
 
 A JOB argument is a job directory, a `.inp`/`.out` file, or part of a job's
-label as `orcamon ls` prints it. Several matches are refused, with the
-candidates listed. Exit 2 means "name it more precisely", so do not pick one
-yourself. Commands look under `--root` (default: the current directory).
+label as `orcamon ls` prints it; commands look under `--root` (default: the
+current directory). Several matches are refused with the candidates (exit 2):
+ask the person which they mean, or use the fuller label their words give.
 
 ## Contents
 
@@ -90,7 +90,7 @@ ask them before reporting it stopped.
 | `hessian_incomplete` | a numerical frequency did not finish: no frequencies were produced | `orcamon errors JOB` |
 | `no_log` | an xtb or CREST run found without a log: its status comes from its process and file ages | `orcamon show JOB` |
 
-Imaginary modes are counted and never excused as "small". Whether a
+Imaginary modes are counted, and every one is reported, however small. Whether a
 -15 cm⁻¹ mode matters is a chemistry judgement, so report it and let the
 person decide. Frequencies from a Hessian computed mid-optimization are
 shown as `(Hessian at cycle N, not the result)` and raise no flag.
@@ -109,12 +109,13 @@ tool-call ceiling. On timeout it exits 4 and prints where each job stands
 and what moved during the wait. The conditions are listed in
 reference.md. `--until change` returns on a new status or a new flag.
 
-Never loop `sleep` with `show`, `conv` or `tail` against a running job:
-each loop holds your turn, and the person has to interrupt you to speak.
+Wait for a running job with `orcamon wait`, in one of the two ways below. A
+`sleep` loop around `show`, `conv` or `tail` holds your turn, and the person
+has to interrupt you to speak.
 - If your shell can run a command in the background and wake you when it
   exits, run `wait` that way, with a timeout longer than the job needs.
-- If it cannot, do not block on a long job. Report where it stands with
-  `orcamon wait JOB --report`: it polls once, prints one line per job and
+- If it cannot, take one look and hand the turn back. Report where it stands
+  with `orcamon wait JOB --report`: it polls once, prints one line per job and
   exits without blocking, so run it in place of a `sleep` loop before you
   tell the person what is running. Then, in a few lines, say how far it has
   got, your estimate of the time left and what you will do when it ends; then
@@ -158,7 +159,7 @@ geometry can hold fewer atoms than the system, so keep the `--point`,
 the job" means their pane follows the job's own newest geometry (an IRC's
 TS); it never switches jobs by itself. `orcamon view` exits 2 when no TUI
 is running for this user on this machine: then ask which job and atoms they
-mean; do not guess.
+mean, and work from their answer.
 
 When the person asks why the TUI is slow, read the newest live TUI's scan
 file (`scan-<host>-<pid>.json` under `$XDG_STATE_HOME/orcamon/`, or
@@ -198,11 +199,11 @@ roles or where its geometry came from, instead of opening the raw `.inp`
 yourself.
 
 Before changing anything:
-- ask the person before `--replace`, and never pass `--yes` without their explicit yes;
-- never compute coordinates or assemble atom lists yourself: `orcamon edit` and `orcamon select` do it;
+- ask the person before `--replace`, and pass `--yes` only after their explicit yes;
+- let `orcamon edit` and `orcamon select` compute coordinates and assemble atom lists;
 - start a job only when the person asks for that job;
 - delete, move or rename job files only with the person's explicit yes for
-  those exact files, and never a job that may still be running.
+  those exact files, and only for a job `orcamon show` says has ended.
 
 ## Other rules
 
@@ -223,10 +224,11 @@ Before changing anything:
 - Only `orcamon tui` needs a terminal; every other command runs as it is from
   an agent's shell, with no special environment.
 - Start a job with `orcamon run` and stop one with `orcamon stop` only when
-  the person has asked for that job. Never kill, signal, edit or resubmit a
-  running job any other way. `orcamon stop JOB` ends the job's whole ORCA
-  process tree on this machine — SIGTERM, then SIGKILL after `--grace`
-  seconds — and nothing else; a job SLURM runs is stopped with `scancel`.
+  the person has asked for that job: `orcamon stop` is the one way to end a
+  running job, and a running job's files stay as they are. `orcamon stop JOB`
+  ends the job's whole ORCA process tree on this machine — SIGTERM, then
+  SIGKILL after `--grace` seconds — and nothing else; a job SLURM runs is
+  stopped with `scancel`.
 - `orcamon run` gives the job the environment in `<root>/.orcamon.env`
   (`--env-file FILE` for another file): plain `KEY=VALUE` lines, `#` comments,
   no shell, the process environment winning on a clash, and a missing file is
@@ -243,11 +245,10 @@ Before changing anything:
   `<root>/.orcamon.env` (`XTBEXE=/abs/path/wrapper`, or `ORCAMON_CREST=/abs/
   path/crest`). Write them only on their yes. Use absolute paths: the file has
   no shell expansion, so `~` and `$VAR` stay literal. An existing
-  `.orcamon.env` keeps its other lines — add to it, never replace it. The file
+  `.orcamon.env` keeps its other lines: add yours beside them. The file
   is this machine's; whether it is committed is the person's call. With it
-  recorded you run the job plainly: do not prefix every `orcamon run` with the
-  variable, and do not verify it by reading `job.out` — `orcamon show` says
-  whether the run had it.
+  recorded, start the job plainly with `orcamon run JOB`: the file gives it the
+  variable. Afterwards `orcamon show JOB` says whether the run had it.
 - To free space in a job's directory, run `orcamon clean JOB --scratch
   --dry-run` first, then the same with `--yes`. It removes only the job's own
   displaced-gradient, cosmo, gbw and tmp scratch files and keeps the input,
@@ -259,9 +260,9 @@ Before changing anything:
   destination for a move, and for a directory what it holds (`orcamon files
   JOB`). Check with `orcamon show JOB` that the job is not running, and wait
   for their explicit yes to that list. Then change only those paths with
-  `mv` or `rm`, naming each one; never a wildcard or a path you did not
-  list. When the person is unsure, offer to move rather than delete. That
-  yes is for the person's own job files: a draft you have just written and not
+  `mv` or `rm`, each path named exactly as you listed it. When the person is
+  unsure, offer to move rather than delete. That yes is for the person's own
+  job files: a draft you have just written and not
   run is yours and holds no result, so replacing or removing it needs no
   confirmation.
 - `orcamon skill --check` says whether this copy of the skill matches the
