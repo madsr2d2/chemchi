@@ -15,8 +15,8 @@ grows by DEG degrees; `--set-dihedral A B C D DEG` and
 (`--move ATOM` picks the other), the output names how many atoms moved — QM
 and environment on a multilayer job — and the closest new contact, and an
 existing file is never overwritten. It refuses atoms that are not bonded, a
-bond in a ring, and an edit that makes a new bond. Do not pass
-`--allow-new-bonds` unless the person asked for that contact. A bond here is
+bond in a ring, and an edit that makes a new bond. Pass
+`--allow-new-bonds` only when the person asked for that contact. A bond here is
 shorter than 1.2 × the sum of the two atoms' covalent radii (C–C 1.82 Å, C–H
 1.28 Å, O–H 1.16 Å, C–S 2.17 Å), and two hydrogens closer than 1.0 Å count
 too, so a hydrogen bond or a long transition-state bond is not one.
@@ -52,7 +52,7 @@ of `--draft` rewrites the source job's own geometry instead: an inline
 line and overwrites the file that line names, the input's own `!` lines stay,
 and the old input and geometry are kept as `.bak` (the first backup is never
 overwritten). It needs an explicit `--yes`: ask the person before replacing
-the seed, and never pass `--yes` without their explicit yes.
+the seed, and pass `--yes` only after their explicit yes.
 
 `orcamon displace JOB --mode N` writes the geometry pushed along normal mode N
 as XYZ, to stdout or to `-o FILE` (an existing file is refused): the mode's own
@@ -82,24 +82,23 @@ to the geometry it compared: ORCA's Mayer block (some geometries only, often
 the first cycle, and only the QM region of a multilayer job) or xtb's `wbo`
 file for the run's own optimized geometry. A `weak` pair is bonded by distance
 with an order under 0.5; a `partial` pair is not bonded by distance but has an
-order of at least 0.2 — often a forming or breaking bond. Never treat the
-distance rule alone as proof that a bond exists in a transition state.
+order of at least 0.2 — often a forming or breaking bond. In a transition
+state, judge a bond by its order as well as its distance.
 
 When the person asks for a change ("rotate this bond 60 degrees", "set this
 distance to 2.1", "open this angle to 100"): run `orcamon view`. If it prints
 a `note`, the atoms they picked do not make the edit they seem to: tell them
-what the note says, including the bond angle it names, and ask; do not work
-around it. The note is about a rigid `edit`; it does not block a relaxed scan
-of the same coordinate, so do not refuse a scan because of it. Otherwise run
+what the note says, including the bond angle it names, and ask how they want
+to go on. The note is about a rigid `edit`: a relaxed scan of the same
+coordinate goes ahead as asked. Otherwise run
 its `as edit` line with VALUE and DIR filled in, DIR a new directory beside
 the job named for the change. `orcamon edit --draft`
 writes the job, checks it and shows it in their TUI: report the check's
 findings and any file it says the draft lacks. Start it with `orcamon run DIR`
 only when they say so, and follow it with `orcamon wait`; after the run,
 `orcamon connectivity` says what it did to the bonds. If `orcamon edit` cannot
-make the change, say so and ask. Never compute coordinates or write geometry
-code yourself: a hand-made rotation is where sign errors and wrong atom
-numbers come from.
+make the change, say so and ask. Coordinates come from orcamon: a hand-made
+rotation is where sign errors and wrong atom numbers come from.
 
 Copy this checklist and keep it up to date:
 
@@ -113,9 +112,8 @@ Copy this checklist and keep it up to date:
 ## Escaping a saddle
 
 A finished `OptTS Freq` job with one imaginary mode is a transition state. When
-the person wants to leave the saddle and reoptimise, do not build an IRC and do
-not write the displacement by hand: displace along the imaginary mode and
-reoptimise from the job's own Hessian, in one command.
+the person wants to leave the saddle and reoptimise, displace along the
+imaginary mode and reoptimise from the job's own Hessian, in one command.
 
 `orcamon freqs JOB` lists the imaginary modes, most negative first; take the
 one that matters (usually the only one) and its ORCA mode number N.
@@ -156,7 +154,6 @@ neutral atoms plus one hydrogen cap per cut bond and gives the parity at
 charge 0; the charge is the person's to supply. Show the group with the `as
 focus` line (`orcamon focus JOB --group
 ...` with the same geometry flags), and use `--save NAME` to keep a group the
-person names and `--name NAME` to add it to a later selection. Never assemble
-an atom list by reading coordinates or connectivity yourself: the walks in
-`orcamon select` are the tool for it, and a hand-made list is where wrong
-atom numbers come from.
+person names and `--name NAME` to add it to a later selection. Atom lists
+come from the walks in `orcamon select`: a hand-made list is where wrong atom
+numbers come from.

@@ -25,7 +25,7 @@ editing its geometry: it takes SRC's input text, replaces the geometry with the
 one `--cycle`/`--step`/`--point` names (the latest printed otherwise), replaces
 every `!` line with `--keywords "! ..."` when given and keeps SRC's run types
 otherwise, checks the new input and shows it in the person's TUI unless
-`--no-focus`. Do not `mkdir`/`cp` a job or write the new input by hand: a copy
+`--no-focus`. Every new job comes from an orcamon command: a copied directory
 keeps the old run type and names a geometry nothing wrote, and a hand-written
 header is where a wrong charge, multiplicity or method comes from. A check
 error exits 1 and keeps the files.
@@ -35,8 +35,8 @@ Every command that writes a draft (`derive`, `new`, `edit --draft`,
 purpose that way -- at most two lines, and only what its Provenance lines and
 its keywords do not already say. A draft keeps its ancestors' Provenance
 lines (the `# orcamon draft:`, `# orcamon new:` and `# orcamon replace:` lines
-orcamon itself wrote) but never its source's Note, so the source's purpose is
-not this job's; never edit a draft's comments by hand.
+orcamon itself wrote) but not its source's Note, so the source's purpose is
+not this job's; a draft's comments come from `--note` alone.
 
 A CREST (`job.toml`) or xtb (`job.xtb`) SRC has no ORCA input text to take, so
 deriving an ORCA job from one needs `--keywords` for the `!` line, or `--like`
@@ -69,33 +69,33 @@ levels, and if two different levels are both recent, ask which one. `orcamon
 ls --method TEXT` then lists the jobs at that level. Pick a job of the
 same system as the template. `orcamon derive SRC --step S --cycle C --like
 TEMPLATE --qm-atoms SPEC --keywords "! …" --draft DIR` writes SRC's geometry
-into TEMPLATE's input. It refuses a template of another system; never
-hand-write the `%qmmm` block instead. Report the template's `%geom` settings
-(`Calc_Hess`, `Recalc_Hess`, `MaxIter`) with the draft: they come from the
-template, not from the new run type.
+into TEMPLATE's input. It refuses a template of another system; the `%qmmm`
+block always comes from a template this way. Report the template's `%geom`
+settings (`Calc_Hess`, `Recalc_Hess`, `MaxIter`) with the draft: they come
+from the template, not from the new run type.
 
 To start an OptTS from a finished frequency job's Hessian, add
 `--inhess HJOB` to `orcamon derive`: the written input's `%geom` block gets
 `inhess Read` and an `InHessName` path relative to the written input, and its
 `Calc_Hess` and old `inhess` lines go, so `check` then confirms the file
-exists. It refuses HJOB without a `<stem>.hess`. Never edit `%geom` Hessian
-lines by hand.
+exists. It refuses HJOB without a `<stem>.hess`. The `%geom` Hessian lines
+come from `--inhess` alone.
 
 To follow a reaction path from a TS, add `--irc` to `orcamon derive` with
 `--keywords` naming IRC: the written input gets an `%irc` block that runs
 `--irc-steps` steps each direction (default 1 — a single large step off the
 saddle), reads the source job's own `<stem>.hess`, and starts from
 `--irc-step-size` (default 0.1). The source must have a Hessian and the written
-`!` line must run IRC, or the draft is refused; never write the `%irc` block by
-hand.
+`!` line must run IRC, or the draft is refused; the `%irc` block comes from
+`--irc` alone.
 
 To follow a path between two geometries, add `--neb-ts PRODUCT` with
 `--keywords` naming a NEB run type (`NEB`, `NEB-TS`, `ZOOM-NEB-TS`, ...): the
 written input gets a `%neb` block whose `NEB_End_XYZFile` names `product.xyz`,
 PRODUCT's latest geometry written beside the draft, and PRODUCT must be a job
 of the same system with its atoms in the reactant's order, or the draft is
-refused and the first atom that differs is named. Never write the `%neb`
-block or the end geometry by hand. An end whose job is not a converged
+refused and the first atom that differs is named. The `%neb` block and the
+end geometry come from `--neb-ts` alone. An end whose job is not a converged
 optimisation is warned about, not refused: relax it first, or say that ORCA's
 own pre-optimisation of the ends is wanted.
 
@@ -110,8 +110,7 @@ from a scan step is `--step N --single-point` with `--keywords` naming `Freq`.
 Deriving from a job that scans a coordinate without a `--scan-*` drops the
 source's `Scan` block and says so: a draft scans only when a `--scan-*` asks,
 so a job from a scan step is `orcamon derive SCAN --step N --keywords
-"! … Opt" --draft DIR`, an optimization from that step's geometry. Never edit
-the Scan block out of a draft by hand.
+"! … Opt" --draft DIR`, an optimization from that step's geometry.
 
 `--replace` overwrites SRC's own seed in place instead, with `--keywords` and
 the geometry flags working the same; it cannot be combined with `--draft` and
@@ -123,7 +122,7 @@ new one with `orcamon run SRC --rerun`, which keeps it as `<stem>.out.N`.
 
 Before making a new calculation from an existing job, ALWAYS ask the person
 whether to make a new directory (the default, `--draft`) or replace the seed
-in place (`--replace`), and never pass `--replace` or `--yes` without their
+in place (`--replace`), and pass `--replace` or `--yes` only after their
 explicit yes.
 
 ## Scanning a coordinate
@@ -132,7 +131,7 @@ explicit yes.
 scan of a bond length, `--scan-angle A B C END N` of an angle and
 `--scan-dihedral A B C D END N` of a dihedral, from the value the chosen
 geometry already has (or `--scan-from VALUE`) to END, N points with both
-ends. Never add a `%geom Scan` block by hand: `derive` writes it, removes
+ends. The `%geom Scan` block comes from `derive`, which writes it, removes
 `Calc_Hess` and `Recalc_Hess` and says so (a relaxed scan is driven by the
 model Hessian), checks the atom numbers against the geometry, checks the
 input and shows it. It refuses a `!` line with no optimization: from a
@@ -142,31 +141,32 @@ only when a `--scan-*` asks: deriving from a scan job without one drops its
 person scans atoms their TUI shows, seed from that job's geometry and take
 the start from the `orcamon view` or `orcamon measure` value.
 
-When the person gives no end value ("scan this, 30 steps"), fill it in and say
-what you chose. The start is still the chosen geometry's own value. Two atoms
-that are apart end at that element pair's bonded distance; two that are already
-bonded have no direction to read off, so ask one question about which way to
-scan. Run at the Level of the job the person's TUI shows — the job `orcamon
-view` names — unless they name one, and say which Level that is. Estimate the
-whole scan's time from a sibling scan at that Level: its wall time per step
-from `orcamon show`, times the step count. At ten minutes or less for the whole
-scan, write it: say the end, the Level and the expected time and start it,
-because "scan this" is a request to run the scan. Above that, or with no
-sibling scan to estimate from, ask one question first, with the proposed end as
-the first option. An angle or a dihedral with no end value is always that
-question: a bonded distance is no end for those. Decide all of it from
-`orcamon view`, `orcamon show` and `orcamon ls` of the job's folder; never read
-a project document to choose an end value. A request to write or prepare a
-scan's input instead writes the draft and starts nothing.
+When the person gives no end value ("scan this, 30 steps"), fill it in from
+three commands and say what you chose: `orcamon view` for the job, its picked
+atoms and their distance; `orcamon ls` of that job's folder for a sibling scan
+at the same Level; and `orcamon show` of that sibling for its wall time per
+step. Those three outputs are the whole input to the decision. The start is the
+chosen geometry's own value. Two atoms that are apart end at that element
+pair's bonded distance; two that are already bonded have no direction to read
+off, so ask one question about which way to scan. Run at the Level of the job
+`orcamon view` names, unless the person names one, and say which Level that
+is. The expected time is the sibling's wall time per step times the step
+count. At ten minutes or less for the whole scan, write it: say the end, the
+Level and the expected time and start it, because "scan this" is a request to
+run the scan. Above that, or with no sibling scan in the job's folder, ask one
+question first, with the proposed end as the first option. An angle or a
+dihedral with no end value is always that question: a bonded distance is no
+end for those. A request to write or prepare a scan's input instead writes the
+draft and starts nothing.
 
-Before offering or starting an expensive scan, look for a prior run of the
-same system and coordinate (`orcamon ls`, `orcamon ls --method TEXT`) and
-report its status and wall time: an earlier scan may have been stopped
-partway. State the expected cost once, then do what the person chose. When a
-prior scan of the same coordinate exists, say so and ask whether to repeat its
-grid or run the other way: a scan starts from the chosen geometry's own value,
-so one seeded from the product runs in the opposite direction from one seeded
-from the reactant.
+Before offering a scan above the ten minutes, look for a prior run of the same
+system and coordinate: `orcamon ls` of the job's folder first, then
+`orcamon ls --method TEXT` across the root. Report its status and wall time:
+an earlier scan may have been stopped partway. State the expected cost once,
+then do what the person chose. When a prior scan of the same coordinate
+exists, say so and ask whether to repeat its grid or run the other way: a scan
+starts from the chosen geometry's own value, so one seeded from the product
+runs in the opposite direction from one seeded from the reactant.
 
 ## Checking an input
 

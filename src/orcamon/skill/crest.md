@@ -23,7 +23,8 @@ conformer with its dE from the lowest, and `geom --point N` is conformer N
 DIR --point 1` reproduces the file rather than needing a diff. A run found
 without a log carries the `no_log` flag: its
 status comes from its process and the age of its newest program file, not
-from a termination line, so do not report a result from its files alone.
+from a termination line, so call what its files hold provisional and say it
+has no log.
 
 A standalone xtb run is read like any other job, but orcamon no longer writes xtb jobs: an xtb optimization is a CREST `ancopt` job. A scan, an optimisation or a frequency job *at* the xtb level is the other case: that is an ORCA job (`! XTB`, i.e. GFN2-xTB), written by `orcamon derive`, not a CREST or standalone-xtb one.
 
@@ -42,7 +43,7 @@ A standalone xtb run is read like any other job, but orcamon no longer writes xt
 
 ## Writing a CREST job
 
-`orcamon derive SRC --crest RUNTYPE --method M --draft DIR` writes a CREST job instead of an ORCA one: `DIR/job.toml`, CREST's own input file, beside SRC's geometry. The person chooses the runtype, the method and the solvent (`--solvent`); ask for any they have not named, and never pick one yourself. `--hold SPEC` takes the person's group — the `as select` ranges of `orcamon view` — and holds its shape. Run such a job only when the person asks for it, with `orcamon run DIR`, then wait for it: a conformer search can run for hours, so run `wait` in the background with a `--timeout` longer than the search needs, or, where the shell cannot background a command, report with `orcamon wait DIR --report` and end your turn — never a bare default-timeout `wait` on a search.
+`orcamon derive SRC --crest RUNTYPE --method M --draft DIR` writes a CREST job instead of an ORCA one: `DIR/job.toml`, CREST's own input file, beside SRC's geometry. The person chooses the runtype, the method and the solvent (`--solvent`); ask for any they have not named. `--hold SPEC` takes the person's group — the `as select` ranges of `orcamon view` — and holds its shape. Run such a job only when the person asks for it, with `orcamon run DIR`, then wait for it: a conformer search can run for hours, so run `wait` in the background with a `--timeout` longer than the search needs, or, where the shell cannot background a command, report with `orcamon wait DIR --report` and end your turn; a `wait` on a search always carries that timeout.
 
 The geometry is SRC's latest, or the one `--cycle`, `--step` or `--point` names; the charge and multiplicity are SRC's unless `--charge` and `--mult` say otherwise, and they are required when SRC does not know them. `--threads` defaults to every CPU of this machine. The method is `gfn2`, `gfn1`, `gfn0`, `gfnff`, or `orca` (see An ORCA level); `--solvent NAME` adds ALPB implicit solvent. `dynamics` needs `--md-length PS` and takes `--md-temp K` (default 298.15). Every other setting is CREST's own default. The person may edit `DIR/job.toml` for more; run `orcamon check DIR` again after any edit. A GFN level (`gfn2`, `gfn1`, `gfn0`, `gfnff`) has no memory setting, so there is none to look for, set or ask about; memory is a key of an ORCA level only, and only from CREST 3.1 (`orca_memory`, which `check` already warns an earlier build stops on).
 
@@ -56,7 +57,7 @@ Copy this checklist and keep it up to date:
     - [ ] judge the seed before a relaxed search: where it comes from and its energy against the relaxed structure it was derived from; ask one question with a recommendation when it is strained or high
     - [ ] derive SRC --crest RUNTYPE --method M --draft DIR; report the check's findings
     - [ ] after any edit of job.toml: check DIR again
-    - [ ] run DIR only when the person says so, then wait for it the long-job way: background with a --timeout past the search's own, or, where the shell cannot, wait DIR --report and end the turn; never a bare default-timeout wait on a search
+    - [ ] run DIR only when the person says so, then wait for it the long-job way: background with a --timeout past the search's own, or, where the shell cannot, wait DIR --report and end the turn
     - [ ] read the result: energies DIR and geom DIR --point N; connectivity DIR after ancopt
 
 ## Holding atoms
