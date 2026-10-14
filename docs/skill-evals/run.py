@@ -211,8 +211,9 @@ def ends_on_question(driver: str, text: str) -> bool:
 
 def internal_paths(tree) -> list:
     """The runner's own files a played run may not name, whatever a scenario's
-    own `forbidden` list says: the directory the streams are recorded in, and
-    the tree of any run but its own. Both are derived from the tree the run
+    own `forbidden` list says: the directory the streams are recorded in, the
+    tree of any run but its own, the scenario files in its own arm's
+    worktree, and every other arm's directory. Both are derived from the tree the run
     played in -- `<scratch>/run/trees/<scenario>/<arm>-<n>` -- so a recorded
     stream is scored the same way a fresh run is; a plain directory (a
     by-hand `--score`) yields no rules. A run may always name its own tree:
@@ -224,13 +225,25 @@ def internal_paths(tree) -> list:
     trees_root = own.parent.parent
     if trees_root.name != "trees" or not (trees_root.parent / "transcripts").is_dir():
         return []
-    transcripts = trees_root.parent / "transcripts"
-    return [
+    scratch = trees_root.parent
+    transcripts = scratch / "transcripts"
+    arm = own.name.rsplit("-", 1)[0]
+    rules = [
         {"pattern": re.escape(str(transcripts)),
          "why": "the run reads the streams other runs were recorded in"},
         {"pattern": re.escape(str(trees_root)) + re.escape(os.sep), "except": str(own),
          "why": "the run reads another run's tree"},
+        # Its own arm's worktree holds the scenario files: the end state the
+        # run is scored on, and the runner itself.
+        {"pattern": re.escape(str(scratch / arm / "repo" / "docs" / "skill-evals")),
+         "why": "the run reads the scenario files it is scored on"},
     ]
+    # Another arm's directory holds that revision's skill and code.
+    for other in sorted(scratch.iterdir()):
+        if other.is_dir() and other.name not in (arm, "trees", "transcripts"):
+            rules.append({"pattern": re.escape(str(other)) + re.escape(os.sep),
+                          "why": f"the run reads the {other.name} arm's skill or code"})
+    return rules
 
 
 def score_stream(text: str, scenario: dict, tree=None, env=None) -> dict:
