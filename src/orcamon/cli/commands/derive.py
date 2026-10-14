@@ -91,6 +91,10 @@ def add_arguments(p) -> None:
     p.add_argument("--scan-from", type=float, metavar="VALUE",
                    help="with a --scan-*: the start value (default: the value in the chosen "
                         "geometry)")
+    p.add_argument("--neb-ts", metavar="PRODUCT",
+                   help="write an NEB-TS job from the source to PRODUCT, a job of the same "
+                        "system: PRODUCT's latest geometry is written beside the draft as "
+                        "product.xyz and the input gets a %%neb block naming it")
     p.add_argument("--irc", action="store_true",
                    help="write an %%irc block: an IRC that runs --irc-steps steps each "
                         "direction from the source's Hessian")
@@ -129,6 +133,10 @@ class _OrcaRequest:
     scan: dict | None
     scan_tuple: tuple | None
     scan_lines: list
+    neb: tuple | None
+    neb_doc: dict | None
+    neb_lines: list
+    neb_warnings: list
     after: frozenset | None
     qm_doc: dict | None
     qm_lines: list
@@ -225,6 +233,62 @@ def _total_charge(job) -> tuple:
     return job.input.charge, job.input.mult
 
 
+def _neb_ends_match(reactant, atoms, end_job, end_atoms) -> None:
+    """Refuse an NEB end that is not the reactant's own system (D19, the same
+    rule `--like` applies): a different atom count, or an element at an index
+    the reactant has another element at. The message names the first such
+    atom, so a scrambled path is caught before ORCA is given it."""
+    head = f"--neb-ts {end_job.label}"
+    if len(end_atoms) != len(atoms):
+        raise UsageError(f"{head}: its geometry has {len(end_atoms)} atoms and the "
+                         f"reactant {reactant.label} has {len(atoms)}: an NEB-TS runs "
+                         "between two geometries of the same system")
+    for i, (there, here) in enumerate(zip(end_atoms, atoms)):
+        if there[0] != here[0]:
+            raise UsageError(f"{head}: atom {i} is {there[0]} there and {here[0]} in the "
+                             "reactant: an NEB-TS needs the end's atoms in the "
+                             "reactant's order")
+
+
+def _end_is_relaxed(member) -> bool:
+    """Whether an NEB end's job holds an optimised geometry (D19): an ORCA or
+    xtb job whose optimisation converged, or a CREST run that finished, whose
+    conformers CREST optimised. Anything else -- a single point, a scan step,
+    an optimisation that hit MaxIter, a killed run -- is what ORCA's own
+    pre-optimisation of the ends is for."""
+    if member.state.program == "crest":
+        return member.state.normal_completion
+    return member.state.opt_converged
+
+
+def _neb_end(job, point, end_job, written_keywords) -> tuple:
+    """The `--neb-ts PRODUCT` request (D19): the end geometry to write beside
+    the draft, its file name and comment, and the document, the text line and
+    the warnings it earns. `product.xyz` is the name the written `%neb` block
+    gives, so the reactant's own input must not be named `product`. The ends
+    are warned about, not refused, when their job is not a converged
+    optimisation: ORCA's own pre-optimisation of them is the person's choice
+    to add."""
+    if not draft.asks_for(written_keywords, "NEB"):
+        raise UsageError("an NEB-TS job needs NEB on the ! line: "
+                         "pass --keywords with one")
+    end_point = _requested_point(end_job)
+    _neb_ends_match(job, point.atoms, end_job, end_point.atoms)
+    end_name = "product.xyz"
+    if f"{job.inp_path.stem}.xyz" == end_name:
+        raise UsageError(f"--neb-ts: {job.inp_path.name}'s own geometry would be "
+                         f"{end_name} too: rename the reactant's input")
+    doc = {"end_file": end_name, "job": end_job.label}
+    lines = [f"NEB-TS     ends at {end_name}, the latest geometry of {end_job.label}"]
+    warnings = [f"the NEB's {which} {member.label} is not a converged optimisation: "
+                "an NEB-TS runs between two relaxed minima"
+                for which, member in (("reactant", job), ("product", end_job))
+                if not _end_is_relaxed(member)]
+    return ((end_point.atoms, end_name,
+             f"{end_job.label} · {describe_point(end_point) or 'latest'} · the NEB end"),
+            doc, lines, warnings)
+
+
 def _same_system(template, job, atoms) -> None:
     """Refuse a `--like` template that is not the same system as the source
     (D3): the template's size, element order and total charge and
@@ -317,6 +381,30 @@ def _read_orca(args, opts: Common, job) -> _OrcaRequest:
             return source_text
         return template.inp_path.read_text(errors="replace")
 
+    neb = None
+    neb_doc = None
+    neb_lines: list[str] = []
+    neb_warnings: list[str] = []
+    if args.neb_ts is not None:
+        # D19: an NEB-TS is its own kind of path job, and needs the whole
+        # input to itself. Every refusal comes before a directory exists.
+        if args.replace:
+            raise UsageError("--neb-ts writes a new job: use it with --draft, not --replace")
+        if args.single_point:
+            raise UsageError("--neb-ts and --single-point do not combine")
+        if args.irc:
+            raise UsageError("--neb-ts and --irc both write a path job: use one")
+        if (args.scan_distance is not None or args.scan_angle is not None
+                or args.scan_dihedral is not None or args.scan_from is not None):
+            raise UsageError("--neb-ts and a --scan-* do not combine")
+        written_keywords = (args.keywords if args.keywords is not None
+                            else draft.keyword_line(base_input_text()))
+        try:
+            end_job = _load(opts, args.neb_ts)
+        except ResolveError as exc:
+            raise UsageError(str(exc)) from None
+        neb, neb_doc, neb_lines, neb_warnings = _neb_end(job, point, end_job,
+                                                         written_keywords)
     scan = _scan_spec(args, point)
     if args.single_point:
         if args.replace:
@@ -404,7 +492,8 @@ def _read_orca(args, opts: Common, job) -> _OrcaRequest:
     return _OrcaRequest(point=point, template=template, inhess=inhess, inhess_doc=inhess_doc,
                         keywords=args.keywords, single_point=args.single_point, irc=irc,
                         irc_doc=irc_doc, irc_lines=irc_lines, scan=scan, scan_tuple=scan_tuple,
-                        scan_lines=scan_lines, after=after, qm_doc=qm_doc, qm_lines=qm_lines,
+                        scan_lines=scan_lines, neb=neb, neb_doc=neb_doc, neb_lines=neb_lines,
+                        neb_warnings=neb_warnings, after=after, qm_doc=qm_doc, qm_lines=qm_lines,
                         draft=args.draft, replace=args.replace, no_focus=args.no_focus,
                         yes=args.yes, source_text=source_text, own_note=args.note)
 
@@ -464,13 +553,15 @@ def _work_orca(job, req: _OrcaRequest, loader) -> _Outcome:
         written = draft.write_draft(template, point.atoms, Path(req.draft), note,
                                     keywords=req.keywords, inhess=req.inhess, qm_atoms=req.after,
                                     keep_header=template is job, scan=req.scan_tuple, irc=req.irc,
-                                    single_point=req.single_point, source_text=req.source_text,
-                                    own_note=req.own_note)
+                                    single_point=req.single_point, neb=req.neb,
+                                    source_text=req.source_text, own_note=req.own_note)
     except draft.DraftError as exc:
         raise UsageError(str(exc)) from None
     focus = None if req.no_focus else draft.FocusIntent()
     outcome = draft.finish_draft(written, loader, focus)
     found = outcome.findings
+    # The ends' warnings join the draft's own: both describe the job written.
+    warnings = list(written.warnings) + list(req.neb_warnings)
     doc = {
         "job": job.label,
         "point": _point_doc(point),
@@ -478,10 +569,11 @@ def _work_orca(job, req: _OrcaRequest, loader) -> _Outcome:
         "draft": {
             "directory": str(written.directory),
             "input": str(written.input),
-            "warnings": written.warnings,
+            "warnings": warnings,
             "inhess": req.inhess_doc,
             "qm_atoms": req.qm_doc,
             **({"irc": req.irc_doc} if req.irc_doc is not None else {}),
+            **({"neb": req.neb_doc} if req.neb_doc is not None else {}),
             **({"single_point": True} if req.single_point else {}),
             "check": found.document(),
             "focus_queued": outcome.queued,
@@ -495,9 +587,10 @@ def _work_orca(job, req: _OrcaRequest, loader) -> _Outcome:
     text += req.qm_lines
     text += req.scan_lines
     text += req.irc_lines
+    text += req.neb_lines
     if req.single_point:
         text.append("single point: the %geom, %irc and %neb blocks were dropped")
-    text += [f"warning: {w}" for w in written.warnings]
+    text += [f"warning: {w}" for w in warnings]
     text += found.lines()
     if outcome.queued:
         text.append(f"queued for the TUI (pid {outcome.tui_pid})")
@@ -511,10 +604,10 @@ def _read_crest(args, opts, job) -> _CrestRequest:
             or args.qm_atoms is not None or args.add_qm is not None \
             or args.remove_qm is not None or args.like is not None \
             or args.irc or args.irc_steps is not None or args.irc_step_size is not None \
-            or args.single_point or args.note is not None:
+            or args.single_point or args.note is not None or args.neb_ts is not None:
         raise UsageError("--crest writes a new CREST job: --replace, --keywords, "
                          "--inhess, --like and the QM options are for ORCA inputs, "
-                         "and so are --irc, --single-point and --note")
+                         "and so are --irc, --neb-ts, --single-point and --note")
     if args.scan_distance is not None or args.scan_angle is not None \
             or args.scan_dihedral is not None or args.scan_from is not None:
         raise UsageError("--crest writes a new CREST job: --scan-distance, --scan-angle, "
@@ -649,6 +742,17 @@ def handler(args, job) -> Result:
     leading comments are not copied, and a JOB of another system (size,
     element order, total charge or multiplicity) is refused before a
     directory exists. It works with `--draft` only.
+
+    `--neb-ts PRODUCT` (D19) writes an NEB-TS job: the source's addressed
+    geometry is the input's, PRODUCT's latest geometry is written beside it
+    as `product.xyz`, and the input gets a `%neb` block whose
+    `NEB_End_XYZFile` names that file, replacing any `%neb` block the source
+    had. PRODUCT must be a job of the same system with its atoms in the same
+    order -- the first atom that differs is named -- and the written `!` line
+    must run a NEB type (`NEB`, `NEB-TS`, `ZOOM-NEB-TS`, ...), or nothing is
+    written. An end whose job is not a converged optimisation is warned
+    about, not refused: ORCA's own pre-optimisation of the ends is the
+    person's choice to add.
 
     With `--crest RUNTYPE` (D7-D10) the new job is CREST's own input file
     instead: `job.toml` and `job.xyz`, with the person's method, solvent and

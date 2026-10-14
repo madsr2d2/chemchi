@@ -552,6 +552,16 @@ To start an OptTS from a finished frequency job's Hessian, add
 `inhess` lines go, so `check` then confirms the file exists. It refuses HJOB
 without a `<stem>.hess`. Never edit `%geom` Hessian lines by hand.
 
+To follow a path from SRC to another job, add `--neb-ts PRODUCT` with
+`--keywords` naming a NEB run type (`NEB`, `NEB-TS`, `ZOOM-NEB-TS`, ...): SRC's
+addressed geometry is the input's, PRODUCT's latest geometry is written beside
+the draft as `product.xyz`, and the input gets a `%neb` block whose
+`NEB_End_XYZFile` names it. PRODUCT must be a job of the same system with its
+atoms in the reactant's order — the first atom that differs is named — or
+nothing is written. An end whose job is not a converged optimisation is
+warned about, not refused: ORCA's own pre-optimisation of the ends is the
+person's choice to add.
+
 `--replace` overwrites SRC's own seed in place instead, with `--keywords` and
 the geometry flags working the same; it cannot be combined with `--draft` and
 needs an explicit `--yes`. It refuses a job that may still be running and
@@ -1630,8 +1640,8 @@ usage: orcamon derive [-h] [--root DIR] [--liveness {auto,process,slurm,mtime}]
                       [--md-temp K] [--orca-cmd PATH] [--orca-input LINE]
                       [--keywords LINE] [--like JOB] [--inhess JOB]
                       [--scan-distance I J END N | --scan-angle A B C END N | --scan-dihedral A B C D END N]
-                      [--scan-from VALUE] [--irc] [--irc-steps N] [--irc-step-size X]
-                      [--single-point]
+                      [--scan-from VALUE] [--neb-ts PRODUCT] [--irc] [--irc-steps N]
+                      [--irc-step-size X] [--single-point]
                       [--qm-atoms SPEC | --add-qm SPEC | --remove-qm SPEC] [--no-focus]
                       [--cycle C] [--step S] [--point N] [--json]
                       JOB
@@ -1694,6 +1704,9 @@ options:
                         the same for the dihedral A-B-C-D, END in degrees
   --scan-from VALUE     with a --scan-*: the start value (default: the value in the
                         chosen geometry)
+  --neb-ts PRODUCT      write an NEB-TS job from the source to PRODUCT, a job of the
+                        same system: PRODUCT's latest geometry is written beside the
+                        draft as product.xyz and the input gets a %neb block naming it
   --irc                 write an %irc block: an IRC that runs --irc-steps steps each
                         direction from the source's Hessian
   --irc-steps N         with --irc: the steps each direction (default: 1)

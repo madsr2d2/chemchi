@@ -89,6 +89,16 @@ saddle), reads the source job's own `<stem>.hess`, and starts from
 `!` line must run IRC, or the draft is refused; never write the `%irc` block by
 hand.
 
+To follow a path between two geometries, add `--neb-ts PRODUCT` with
+`--keywords` naming a NEB run type (`NEB`, `NEB-TS`, `ZOOM-NEB-TS`, ...): the
+written input gets a `%neb` block whose `NEB_End_XYZFile` names `product.xyz`,
+PRODUCT's latest geometry written beside the draft, and PRODUCT must be a job
+of the same system with its atoms in the reactant's order, or the draft is
+refused and the first atom that differs is named. Never write the `%neb`
+block or the end geometry by hand. An end whose job is not a converged
+optimisation is warned about, not refused: relax it first, or say that ORCA's
+own pre-optimisation of the ends is wanted.
+
 To make a single point at another level from a finished job's geometry, add
 `--single-point` with `--keywords` naming only the level: the written input
 drops the source's `%geom`, `%irc` and `%neb` blocks whole -- a block that
