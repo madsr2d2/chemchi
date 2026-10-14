@@ -12,7 +12,8 @@ They are run by hand: install the skill in a fresh Claude session
 ## The runner
 
 `run.py` plays a scenario against a headless agent on a tree it builds
-itself, and scores the result mechanically. Standard library only, run by
+itself, a fresh one for every run of every arm, and scores the result
+mechanically. Standard library only, run by
 hand: nothing in the package or in the two test suites imports it, and no
 test starts an agent or a real ORCA.
 
@@ -40,7 +41,7 @@ python3 docs/skill-evals/run.py --driver claude scan_endpoint
 A run touches nothing of the person's. Every tree, arm worktree, shim, XDG
 home and transcript lives under `/tmp/orcamon-scenarios` and is removed at
 the end unless `--keep` was given; `git worktree list` shows no arm
-worktree afterwards.
+worktree afterwards, also after a run stopped with SIGTERM.
 
 The agent's `orcamon` is a shim on the arm's `PATH` that sets
 `XDG_CACHE_HOME`, `XDG_STATE_HOME` and `XDG_CONFIG_HOME` to scratch
