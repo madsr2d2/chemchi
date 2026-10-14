@@ -50,8 +50,12 @@ def add_arguments(p) -> None:
     out = p.add_mutually_exclusive_group(required=True)
     out.add_argument("-o", "--output", metavar="FILE",
                      help="the XYZ file to write; an existing file is refused")
-    draft_target(out)
+    # `--replace` before `--draft`: the group has to stay contiguous in the
+    # parser's action list for argparse to render it as one exclusive group,
+    # and `--note` -- which `draft_target` adds to the parser, not the group --
+    # follows both.
     replace_target(out)
+    draft_target(out, note_on=p)
     no_focus(p)
     confirm(p)
     p.add_argument("--move", type=int, metavar="ATOM",
@@ -81,6 +85,7 @@ class _Request:
     no_focus: bool
     yes: bool
     output: str | None
+    own_note: str | None
 
 
 @dataclass
@@ -95,6 +100,9 @@ def _read(args, job) -> _Request:
     """Step one: read and validate the flags into plain values."""
     if args.draft is not None or args.replace:
         _orca_only(job, "edit")
+    if args.note is not None and args.draft is None:
+        raise UsageError("--note needs --draft: a new job's input carries it "
+                         "(a replaced seed keeps its own Note)")
     if args.draft is not None and os.path.exists(args.draft):
         raise UsageError(f"{args.draft} exists: a draft never goes into an existing directory")
     if args.output is not None and os.path.exists(args.output):
@@ -155,7 +163,7 @@ def _read(args, job) -> _Request:
                     group=group, reference=reference, move=args.move, by=args.by,
                     until_clear=args.until_clear, allow_new_bonds=args.allow_new_bonds,
                     draft=args.draft, replace=args.replace, no_focus=args.no_focus,
-                    yes=args.yes, output=args.output)
+                    yes=args.yes, output=args.output, own_note=args.note)
 
 
 def _apply(job, req: _Request) -> _Outcome:
@@ -304,7 +312,8 @@ def _finish(loader, job, req: _Request, outcome: _Outcome) -> Result:
         return Result(doc=doc, lines=text, code=_draft_exit(found), capped=False)
     if req.draft is not None:
         try:
-            written = draft.write_draft(job, result.atoms, Path(req.draft), comment)
+            written = draft.write_draft(job, result.atoms, Path(req.draft), comment,
+                                        own_note=req.own_note)
         except draft.DraftError as exc:
             raise UsageError(str(exc)) from None
         focus = None

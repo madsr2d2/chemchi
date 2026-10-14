@@ -29,7 +29,7 @@ def add_arguments(p) -> None:
     out = p.add_mutually_exclusive_group(required=True)
     out.add_argument("-o", "--output", metavar="FILE",
                      help="the XYZ file to write; an existing file is refused")
-    draft_target(out)
+    draft_target(out, note_on=p)
     no_focus(p)
     geometry_address(p)
     output(p, lines=False)
@@ -45,6 +45,7 @@ class _Flags:
     output: str | None
     draft: str | None
     no_focus: bool
+    own_note: str | None
 
 
 def _read(args) -> _Flags:
@@ -56,6 +57,7 @@ def _read(args) -> _Flags:
         output=args.output,
         draft=args.draft,
         no_focus=args.no_focus,
+        own_note=args.note,
     )
 
 
@@ -65,8 +67,11 @@ def handler(args, job) -> Result:
     draft job shown in the person's TUI, or as an XYZ with `-o` (D7). Bond
     orders are read from the job's geometry at the job's charge, so an
     unknown charge is refused (D6), as is a multilayer source, whose QMAtoms
-    are set afterwards (D8). RDKit is an optional extra (D3): the build
-    package is imported here and its absence is a usage error."""
+    are set afterwards (D8). `--note TEXT` gives the draft its own Note,
+    written one comment line per line of TEXT after its Provenance lines
+    (D5); it is refused with `-o`, which writes no input. RDKit is an optional
+    extra (D3): the build package is imported here and its absence is a usage
+    error."""
     flags = _read(args)
 
     if flags.draft is not None:
@@ -78,6 +83,9 @@ def handler(args, job) -> Result:
         from ...build import core
     except ImportError:
         raise UsageError("orcamon build needs RDKit: pip install 'orcamon[build]'") from None
+    if flags.own_note is not None and flags.draft is None:
+        raise UsageError("--note needs --draft: a new job's input carries it, "
+                         "and -o writes a bare XYZ file")
     if flags.output is not None and os.path.exists(flags.output):
         raise UsageError(f"{flags.output} exists: build never writes over a file")
     if flags.draft is not None and os.path.exists(flags.draft):
@@ -146,7 +154,8 @@ def handler(args, job) -> Result:
 
     try:
         written = draft.write_draft(job, built.atoms, Path(flags.draft), note,
-                                    whole_system=False, charge=built.charge[1])
+                                    whole_system=False, charge=built.charge[1],
+                                    own_note=flags.own_note)
     except draft.DraftError as exc:
         raise UsageError(str(exc)) from None
     focus = None if flags.no_focus else draft.FocusIntent()

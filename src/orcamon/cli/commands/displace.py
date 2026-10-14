@@ -41,7 +41,8 @@ def add_arguments(p) -> None:
                      help="write the displaced XYZ to FILE instead of stdout; "
                           "an existing file is refused")
     draft_target(out, help_="write a new job instead: DIR/<stem>.inp and DIR/<stem>.xyz from "
-                            "the displaced geometry; check it and show it in the TUI")
+                            "the displaced geometry; check it and show it in the TUI",
+                 note_on=p)
     no_focus(p)
     output(p, lines=False)
 
@@ -59,6 +60,7 @@ class _Flags:
     output: str | None
     draft: str | None
     no_focus: bool
+    own_note: str | None
 
 
 def _read(args) -> _Flags:
@@ -73,6 +75,7 @@ def _read(args) -> _Flags:
         output=args.output,
         draft=args.draft,
         no_focus=args.no_focus,
+        own_note=args.note,
     )
 
 
@@ -90,9 +93,12 @@ def handler(args, job) -> Result:
     before anything is written. `--inhess HJOB` seeds the draft's optimisation
     from HJOB's finished `<stem>.hess`: its `inhess Read`/`InHessName` lines go
     into the input's `%geom` block and its own `Calc_Hess`/`inhess` lines go;
-    HJOB must have a `<stem>.hess`, and nothing is written without it. The
-    draft is checked like `orcamon check` and shown in the person's TUI unless
-    `--no-focus`; a check error exits 1 but keeps the files."""
+    HJOB must have a `<stem>.hess`, and nothing is written without it.
+    `--note TEXT` gives the draft its own Note, one comment line per line of
+    TEXT, after its Provenance lines (D5); it is refused without `--draft`,
+    which is what carries it. The draft is checked like `orcamon check` and
+    shown in the person's TUI unless `--no-focus`; a check error exits 1 but
+    keeps the files."""
     flags = _read(args)
 
     from ...core import vibrations
@@ -104,6 +110,9 @@ def handler(args, job) -> Result:
         raise UsageError(f"{flags.output} exists: orcamon displace never overwrites a file")
     if flags.inhess is not None and flags.draft is None:
         raise UsageError("--inhess needs --draft: it seeds the drafted job's optimisation")
+    if flags.own_note is not None and flags.draft is None:
+        raise UsageError("--note needs --draft: a new job's input carries it, and "
+                         "the XYZ apart from it carries none")
 
     state = job.state
     if state.frequencies is None:
@@ -139,7 +148,8 @@ def handler(args, job) -> Result:
             inhess, inhess_doc = _seed_hessian(flags.opts, flags.inhess)
         try:
             written = draft.write_draft(job, moved, Path(flags.draft), comment,
-                                        keywords=flags.keywords, inhess=inhess)
+                                        keywords=flags.keywords, inhess=inhess,
+                                        own_note=flags.own_note)
         except draft.DraftError as exc:
             raise UsageError(str(exc)) from None
         focus = None if flags.no_focus else draft.FocusIntent()

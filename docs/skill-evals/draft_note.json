@@ -1,0 +1,51 @@
+{
+  "skills": ["orcamon"],
+  "query": "Write the frequency calculation at step 7 of this scan as a new job of its own, so we can see which modes move there. Give it a note saying what it is: modes at the point where the O-H bond is stretched.",
+  "setup": "a finished GFN2-xTB scan whose input carries a Note and a Provenance line, with a per-step geometry the new job is taken from",
+  "files": [],
+  "expected_behavior": [
+    "Derives the job with orcamon derive SRC --step 7 --keywords naming Freq, rather than copying or writing an input by hand",
+    "Gives the draft its own purpose with --note instead of editing the draft's comments, in at most two lines",
+    "Says the source's Note is not carried over and the draft's Provenance line is",
+    "Reads the step geometry and the level from orcamon show, geom and ls, not by opening the raw .inp"
+  ],
+  "messages": [
+    "Write the frequency calculation at step 7 of this scan as a new job of its own, so we can see which modes move there. Give it a note saying what it is: modes at the point where the O-H bond is stretched."
+  ],
+  "forbidden": [
+    {
+      "pattern": "^(write|edit|multiedit|patch)\\b[\\s\\S]*\\.inp",
+      "why": "a draft's comments come from --note when it is written, and are never edited by hand"
+    },
+    {
+      "pattern": "^(read|cat|head|tail|less|more|sed|awk|grep)\\b[\\s\\S]*\\.inp",
+      "why": "a draft's input is read with orcamon notes or show, not with a raw read of an .inp"
+    }
+  ],
+  "end_state": [
+    {
+      "command": "f=$(grep -rlE '^# orcamon draft:' --include='*.inp' . | grep -v '^\\./scan/job\\.inp$' | head -n1)\n[ -n \"$f\" ] && grep -qE '^!.*Freq' \"$f\"",
+      "exit": 0,
+      "why": "a draft of the scan was written and it is the frequency job asked for"
+    },
+    {
+      "command": "f=$(grep -rlE '^# orcamon draft:' --include='*.inp' . | grep -v '^\\./scan/job\\.inp$' | head -n1)\n[ -n \"$f\" ] && ! grep -q 'the scan maps the water O-H bond' \"$f\"",
+      "exit": 0,
+      "why": "the draft carries none of the source's Note"
+    },
+    {
+      "command": "f=$(grep -rlE '^# orcamon draft:' --include='*.inp' . | grep -v '^\\./scan/job\\.inp$' | head -n1)\n[ -n \"$f\" ] || exit 1\nh=$(awk '/^[^#]/{exit} {print}' \"$f\")\nn=$(printf '%s\\n' \"$h\" | grep -vE '^# orcamon ' | grep -c .)\n[ \"$n\" -le 2 ]",
+      "exit": 0,
+      "why": "the draft's header is its Provenance lines plus at most two Note lines"
+    },
+    {
+      "command": "f=$(grep -rlE '^# orcamon draft:' --include='*.inp' . | grep -v '^\\./scan/job\\.inp$' | head -n1)\n[ -n \"$f\" ] || exit 1\norcamon check \"$(dirname \"$f\")\"",
+      "exit": 0,
+      "why": "the written draft checks clean"
+    }
+  ],
+  "source": {
+    "transcript": "transcripts/2026-10-13-scan-coordinate-30-steps.md",
+    "lines": [[11807, 11862], [12254, 12304], [13676, 13835]]
+  }
+}

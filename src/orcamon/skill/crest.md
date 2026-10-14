@@ -15,8 +15,8 @@ orcamon writes a CREST job as CREST's own input file: `DIR/job.toml`, with the s
 
 An xtb or CREST run beside the ORCA jobs is a job too, found and listed the
 same way; `show` says which program wrote the log, and `orcamon notes DIR`
-prints the leading `#` comments of its `job.toml`/`job.xtb` as it does of an
-ORCA input. A finished CREST run's
+prints the Note and the Provenance lines of its `job.toml`/`job.xtb` as it
+does of an ORCA input. A finished CREST run's
 ensemble is a path like an IRC or an NEB: `energies` is one row per
 conformer with its dE from the lowest, and `geom --point N` is conformer N
 (1 is the lowest), and `crest_best.xyz` is that conformer 1 -- so `orcamon geom

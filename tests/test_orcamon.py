@@ -6924,9 +6924,12 @@ def test_the_tui_writes_a_draft_job():
             await pilot.pause(0.2)
             text = (root / "water_edit1" / "job.inp").read_text()
             atoms = read_xyz(root / "water_edit1" / "job.xyz")
-            check("enter writes the draft input and geometry under the source header",
+            check("enter writes the draft input and geometry, its Provenance line and "
+                  "not the source's Note (#115)",
                   text == ("# orcamon draft: water · cycle 2 · set angle 1-0-2 to "
-                           "110.0° (was 104.5°)\n! B97-3c Opt Freq PAL4\n"
+                           "110.0° (was 104.5°)\n"
+                           "# orcamon draft: water · cycle 1\n"
+                           "! B97-3c Opt Freq PAL4\n"
                            "%maxcore 2000\n* xyzfile 0 1 job.xyz\n")
                   and atoms is not None and len(atoms) == 3
                   and round(measure(atoms, [1, 0, 2])[1], 4) == 110.0,
@@ -6997,6 +7000,11 @@ def test_the_tui_writes_a_draft_job():
             root = Path(tmp) / "tree"
             root.mkdir()
             _water_job(root, "water")
+            # #115: the source carries a Note and a Provenance line; the
+            # draft must keep the one and drop the other.
+            source = root / "water" / "job.inp"
+            source.write_text("# what the water optimisation is for\n"
+                              "# orcamon draft: water · cycle 1\n" + source.read_text())
             asyncio.run(drive(root, tmp))
         finally:
             if saved is None:
@@ -9993,6 +10001,237 @@ def test_derive_writes_a_child_job():
               and doc["draft"]["directory"] == str(t.root / "opt_done_freq2")
               and doc["draft"]["check"]["errors"] == [],
               f"{code} {doc} {err}")
+
+
+def test_a_draft_carries_its_provenance_not_its_sources_note():
+    print("\nderive: a draft keeps its source's Provenance lines, never its Note (#115)")
+    import tempfile
+    from pathlib import Path
+
+    G = "O 0.0 0.0 0.0\nH 0.96 0.0 0.0\nH -0.24 0.93 0.0\n"
+    SOURCE = ("# what the source's job is for\n"
+              "# and a second line of it\n"
+              "# orcamon draft: parent · cycle 1\n"
+              "# orcamon replace: older still\n"
+              "! B97-3c Opt\n"
+              "# below the keywords, so not header\n"
+              "* xyz 0 1\n" + G + "*\n")
+    BARE = "! B97-3c Opt\n* xyz 0 1\n" + G + "*\n"
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        for name, body in (("src", SOURCE), ("bare", BARE)):
+            (root / name).mkdir()
+            (root / name / "job.inp").write_text(body)
+        tpl = root / "tpl"
+        tpl.mkdir()
+        (tpl / "job.inp").write_text("# the template's own note\n# orcamon new: seed.xyz\n"
+                                     "! B97-3c Opt\n* xyz 0 1\n" + G + "*\n")
+        argv = ["--root", str(root), "--liveness", "mtime", "--no-cache"]
+
+        code, out, err = _orcamon([*argv, "derive", "src", "--keywords", "! B97-3c Freq",
+                                   "--no-focus", "--draft", str(root / "d1")])
+        written = (root / "d1" / "job.inp").read_text()
+        check("the draft starts with its own Provenance line, the source's two in order, "
+              "then the keywords",
+              code == 0 and written.splitlines()[:5] == [
+                  "# orcamon draft: src · input geometry",
+                  "# orcamon draft: parent · cycle 1",
+                  "# orcamon replace: older still",
+                  "! B97-3c Freq",
+                  "# below the keywords, so not header"],
+              f"{code} {(out + err)!r} {written!r}")
+        check("no Note line of the source survives",
+              "what the source's job is for" not in written
+              and "a second line of it" not in written,
+              repr(written))
+        check("a comment below the keywords is not header and stays where it was",
+              written.splitlines().index("# below the keywords, so not header")
+              == written.splitlines().index("! B97-3c Freq") + 1,
+              repr(written))
+
+        code, out, err = _orcamon([*argv, "notes", str(root / "d1")])
+        check("notes prints the Provenance lines, and nothing of the source's Note",
+              code == 0 and out == ("orcamon draft: src · input geometry\n"
+                                    "orcamon draft: parent · cycle 1\n"
+                                    "orcamon replace: older still\n"),
+              f"{code} {out!r} {err!r}")
+
+        code, out, err = _orcamon([*argv, "derive", "src", "--keywords", "! B97-3c Freq",
+                                   "--note", "own purpose", "--no-focus",
+                                   "--draft", str(root / "d2")])
+        written = (root / "d2" / "job.inp").read_text()
+        check("--note's line stands after the Provenance lines and before the keywords",
+              code == 0 and written.splitlines()[:5] == [
+                  "# orcamon draft: src · input geometry",
+                  "# orcamon draft: parent · cycle 1",
+                  "# orcamon replace: older still",
+                  "# own purpose",
+                  "! B97-3c Freq"],
+              f"{code} {(out + err)!r} {written!r}")
+        code, out, err = _orcamon([*argv, "notes", str(root / "d2")])
+        check("notes prints the job's own Note with its Provenance lines",
+              code == 0 and out.startswith("orcamon draft: src · input geometry\n")
+              and "own purpose\n" in out
+              and "what the source's job is for" not in out,
+              f"{code} {out!r} {err!r}")
+
+        code, out, err = _orcamon([*argv, "derive", "bare", "--keywords", "! B97-3c Freq",
+                                   "--note", "parent purpose", "--no-focus",
+                                   "--draft", str(root / "p1")])
+        code, out, err = _orcamon([*argv, "derive", str(root / "p1"),
+                                   "--keywords", "! B97-3c Opt", "--no-focus",
+                                   "--draft", str(root / "p2")])
+        lines = (root / "p2" / "job.inp").read_text().splitlines()
+        provenance = [line for line in lines if line.startswith("# orcamon draft:")]
+        check("a draft of a draft carries two Provenance lines and no parent purpose",
+              code == 0 and provenance == ["# orcamon draft: p1 · input geometry, job.xyz",
+                                           "# orcamon draft: bare · input geometry"]
+              and "parent purpose" not in "\n".join(lines),
+              f"{code} {provenance} {lines!r} {(out + err)!r}")
+
+        code, out, err = _orcamon([*argv, "derive", "src", "--like", "tpl",
+                                   "--note", "own note", "--no-focus",
+                                   "--draft", str(root / "d3")])
+        check("--like carries neither the template's nor the source's header, only the new note",
+              code == 0 and (root / "d3" / "job.inp").read_text()
+              == ("# orcamon draft: src · input geometry · input of tpl\n"
+                  "# own note\n! B97-3c Opt\n* xyzfile 0 1 job.xyz\n"),
+              f"{code} {(out + err)!r} {(root / 'd3' / 'job.inp').read_text()!r}")
+
+
+def test_draft_writers_take_a_note():
+    print("\nevery draft writer takes --note, written under the Provenance lines (#115)")
+    import tempfile
+    from pathlib import Path
+
+    from test_monitor import BRIDGE, DIOL_XYZ
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        G = "O 0.0 0.0 0.0\nH 0.96 0.0 0.0\nH -0.24 0.93 0.0\n"
+        j = root / "j"
+        j.mkdir()
+        (j / "job.inp").write_text("! B97-3c Opt\n* xyz 0 1\n" + G + "*\n")
+        _displace_job(root)
+        (root / "mol.xyz").write_text("3\n\n" + G)
+        (root / "diol.xyz").write_text(DIOL_XYZ)
+        argv = ["--root", str(root), "--liveness", "mtime", "--no-cache"]
+
+        def header(path):
+            """The written input's lines up to its first keyword."""
+            lines = Path(path).read_text().splitlines()
+            return lines[:next(k for k, line in enumerate(lines) if line.startswith("! "))]
+
+        code, out, err = _orcamon([*argv, "derive", "j", "--keywords", "! B97-3c Freq",
+                                   "--note", "why", "--no-focus", "--draft", str(root / "a")])
+        check("derive writes # why after the Provenance line and before the keywords",
+              code == 0 and header(root / "a" / "job.inp")
+              == ["# orcamon draft: j · input geometry", "# why"],
+              f"{code} {(out + err)!r}")
+
+        code, out, err = _orcamon([*argv, "derive", "j", "--keywords", "! B97-3c Freq",
+                                   "--note", "why\nand what for", "--no-focus",
+                                   "--draft", str(root / "b")])
+        check("a two-line TEXT becomes two comment lines",
+              code == 0 and header(root / "b" / "job.inp")
+              == ["# orcamon draft: j · input geometry", "# why", "# and what for"],
+              f"{code} {(out + err)!r}")
+
+        code, out, err = _orcamon([*argv, "new", str(root / "mol.xyz"), "--charge", "0",
+                                   "--mult", "1", "--note", "why", "--no-focus",
+                                   "--draft", str(root / "c")])
+        check("new writes the Note after its own Provenance line",
+              code == 0 and header(root / "c" / "job.inp")
+              == [f"# orcamon new: {root / 'mol.xyz'}", "# why"],
+              f"{code} {(out + err)!r} {header(root / 'c' / 'job.inp')!r}")
+
+        code, out, err = _orcamon([*argv, "edit", "j", "--set-distance", "0", "1", "1.5",
+                                   "--note", "why", "--no-focus", "--draft", str(root / "d")])
+        check("edit --draft writes it too",
+              code == 0 and header(root / "d" / "job.inp")[-1] == "# why",
+              f"{code} {(out + err)!r} {header(root / 'd' / 'job.inp')!r}")
+
+        _orcamon([*argv, "new", str(root / "diol.xyz"), "--charge", "0", "--mult", "1",
+                  "--draft", str(root / "diol"), "--no-focus"])
+        code, out, err = _orcamon([*argv, "build", "diol", "--at", "1", "7",
+                                   "--fragment", BRIDGE, "--note", "why", "--no-focus",
+                                   "--draft", str(root / "e")])
+        check("build --draft writes it too",
+              code == 0 and header(root / "e" / "job.inp")[-1] == "# why",
+              f"{code} {(out + err)!r} {header(root / 'e' / 'job.inp')!r}")
+
+        code, out, err = _orcamon([*argv, "displace", "modes_all", "--mode", "3",
+                                   "--note", "why", "--draft", str(root / "f")])
+        check("displace --draft writes it too",
+              code == 0 and header(root / "f" / "job.inp")[-1] == "# why",
+              f"{code} {(out + err)!r} {header(root / 'f' / 'job.inp')!r}")
+
+        counts = {}
+        for name in ("derive", "new", "edit", "build", "displace"):
+            help_code, help_out, _ = _orcamon([name, "--help"])
+            counts[name] = help_out.count("--note") if help_code == 0 else -1
+        check("all five writers' --help names --note",
+              all(count > 0 for count in counts.values()), f"{counts}")
+
+        src = Path(__file__).resolve().parents[1] / "src" / "orcamon"
+        defining = sorted(str(path.relative_to(src)) for path in src.rglob("*.py")
+                          if '"--note"' in path.read_text())
+        check("--note is defined once, where --draft is defined",
+              defining == ["cli/commands/_shared.py"], f"{defining}")
+
+
+def test_note_refusals():
+    print("\n--note is refused where no draft carries it, writing nothing (#115)")
+    import tempfile
+    from pathlib import Path
+
+    G = "O 0.0 0.0 0.0\nH 0.96 0.0 0.0\nH -0.24 0.93 0.0\n"
+    BODY = "! B97-3c Opt\n* xyz 0 1\n" + G + "*\n"
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        j = root / "j"
+        j.mkdir()
+        (j / "job.inp").write_text(BODY)
+        (root / "mol.xyz").write_text("3\n\n" + G)
+        argv = ["--root", str(root), "--liveness", "mtime", "--no-cache"]
+
+        def refuses(label, extra, target):
+            code, out, err = _orcamon([*argv, *extra])
+            check(label, code == 2 and not Path(target).exists()
+                  and (j / "job.inp").read_text() == BODY,
+                  f"{code} {out!r} {err!r}")
+
+        refuses("derive --note with --replace is refused",
+                ["derive", "j", "--replace", "--yes", "--note", "why", "--no-focus"],
+                root / "j" / "job.inp.bak")
+        refuses("edit --note with --replace is refused",
+                ["edit", "j", "--set-distance", "0", "1", "1.5", "--replace", "--yes",
+                 "--note", "why", "--no-focus"], root / "j" / "job.inp.bak")
+        code, out, err = _orcamon([*argv, "derive", "j", "--crest", "ancopt", "--method",
+                                   "gfn2", "--note", "why", "--no-focus", "--draft",
+                                   str(root / "c")])
+        check("derive --note with --crest is refused and writes nothing",
+              code == 2 and not (root / "c").exists() and "note" in err,
+              f"{code} {out!r} {err!r}")
+        refuses("edit --note with -o (no --draft) is refused",
+                ["edit", "j", "--set-distance", "0", "1", "1.5", "-o", str(root / "x.xyz"),
+                 "--note", "why"], root / "x.xyz")
+        refuses("build --note with -o (no --draft) is refused",
+                ["build", "j", "--at", "0", "--fragment", "[*:1]C", "-o", str(root / "y.xyz"),
+                 "--note", "why"], root / "y.xyz")
+        refuses("displace --note with no --draft is refused",
+                ["displace", "j", "--mode", "1", "--note", "why"], root / "j" / "job.inp.bak")
+        code, out, err = _orcamon([*argv, "derive", "j", "--keywords", "! B97-3c Freq",
+                                   "--note", "   ", "--no-focus", "--draft", str(root / "z")])
+        check("a whitespace-only TEXT is refused as an empty --keywords is",
+              code == 2 and not (root / "z").exists() and "note is empty" in err,
+              f"{code} {out!r} {err!r}")
+        code, out, err = _orcamon([*argv, "new", str(root / "mol.xyz"), "--charge", "0",
+                                   "--mult", "1", "--note", "", "--no-focus",
+                                   "--draft", str(root / "w")])
+        check("an empty TEXT is refused by new too",
+              code == 2 and not (root / "w").exists() and "note is empty" in err,
+              f"{code} {out!r} {err!r}")
 
 
 def test_derive_replaces_the_seed_in_place():
@@ -17077,6 +17316,9 @@ TESTS = [
     "test_edit_moves_a_group",
     "test_edit_drafts_a_job",
     "test_derive_writes_a_child_job",
+    "test_a_draft_carries_its_provenance_not_its_sources_note",
+    "test_draft_writers_take_a_note",
+    "test_note_refusals",
     "test_derive_replaces_the_seed_in_place",
     "test_derive_reads_a_hessian_from_another_job",
     "test_derive_writes_an_irc_job",

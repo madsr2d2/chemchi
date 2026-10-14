@@ -411,9 +411,27 @@ def build_scan_no_end(root: Path, wall_minutes: int) -> dict:
                     f"distance (the sibling scan's wall time says {wall_minutes} min)"}
 
 
+def build_draft_note(root: Path) -> dict:
+    """#115: a finished scan whose input carries a Note (what that job is for)
+    and the Provenance line of the draft it came from: deriving a job from one
+    of its steps must not copy the Note, and `--note` is how the new job gets
+    one of its own. The output holds the per-step geometries the new job is
+    taken from."""
+    job = root / "scan"
+    job.mkdir(parents=True)
+    (job / "job.inp").write_text(
+        "# the scan maps the water O-H bond from 1.0 to 2.0 A in 30 steps\n"
+        "# orcamon draft: water · input geometry\n"
+        + _scan_input(steps=30))
+    (job / "job.out").write_text(_scan_output(30))
+    return {"job": "scan", "goal": "the frequency job at the scan's step 7"}
+
+
 BUILDERS = {
     "scan_endpoint": build_scan_endpoint,
     "wrapper_env": build_wrapper_env,
+    # #115: a scan whose input has a Note and a Provenance line.
+    "draft_note": build_draft_note,
     # #114: the cheap scan (a sibling's 5 minutes) and the one that would run
     # for hours; both trees are the same but for that wall time.
     "scan_no_end": lambda root: build_scan_no_end(root, wall_minutes=5),
