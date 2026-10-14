@@ -106,6 +106,31 @@ _Avoid_: gone, missing
 
 ## Modes and geometry
 
+**Picks**:
+The 1–4 ordered atoms a person selects in the geometry pane: two measure a
+distance, three an angle and four a dihedral, in the order picked.
+_Avoid_: selection, selected atoms
+
+**Group**:
+The geometry pane's second selection, unordered and of any size, separate from
+the picks; a QM layer, a move and a written `select` spec are made of it.
+_Avoid_: selection, set
+
+**Edit**:
+One pending change to a geometry's atoms in the geometry pane, made on top of
+the edits before it.
+_Avoid_: change, modification, nudge
+
+**Step**:
+One press of `+`/`-` on a live edit: 0.05 Å, 1°, or 5° for a dihedral,
+according to what the picks name.
+_Avoid_: nudge, increment, decrement
+
+**Preview**:
+The edits pending in the geometry pane, drawn in place of the job's own
+geometry; nothing is written until `w` writes a draft.
+_Avoid_: staged changes, buffer
+
 **Normal mode**:
 One numbered vibrational mode of a job's final Hessian, named everywhere by
 ORCA's own mode number; a mode is real when its frequency is above zero and
