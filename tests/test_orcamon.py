@@ -10519,7 +10519,7 @@ def test_derive_neb_ts_refusals():
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
-        _neb_ts_fixture(root)
+        G = _neb_ts_fixture(root)
         # No output: the end's geometry is the one its input carries, so a
         # two-atom product and a scrambled one are exactly that.
         for name, atoms in (("short", "O 0.0 0.0 0.0\nH 0.96 0.0 0.0\n"),
@@ -10558,6 +10558,14 @@ def test_derive_neb_ts_refusals():
         refuses("keywords with no NEB run type are refused",
                 ["derive", "reactant", "--neb-ts", "product", "--keywords", "! XTB Opt",
                  "--no-focus"], "an NEB-TS job needs NEB on the ! line")
+        # The draft is named after the --like template's input: one named
+        # `product.inp` would write its geometry to the end file's name.
+        named = root / "named"
+        named.mkdir()
+        (named / "product.inp").write_text("! XTB NEB-TS\n* xyz 0 1\n" + G + "*\n")
+        refuses("a --like template whose input is named product is refused",
+                ["derive", "reactant", "--like", "named/product.inp", "--neb-ts", "product",
+                 "--no-focus"], "would be product.xyz too")
         refuses("and so is the source's own ! line when --keywords is absent",
                 ["derive", "reactant", "--neb-ts", "product", "--no-focus"],
                 "an NEB-TS job needs NEB on the ! line")
