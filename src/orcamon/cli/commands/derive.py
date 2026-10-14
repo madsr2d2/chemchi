@@ -261,11 +261,12 @@ def _end_is_relaxed(member) -> bool:
     return member.state.opt_converged
 
 
-def _neb_end(job, point, end_job, written_keywords) -> tuple:
+def _neb_end(job, point, end_job, written_keywords, stem: str) -> tuple:
     """The `--neb-ts PRODUCT` request (D19): the end geometry to write beside
     the draft, its file name and comment, and the document, the text line and
     the warnings it earns. `product.xyz` is the name the written `%neb` block
-    gives, so the reactant's own input must not be named `product`. The ends
+    gives, so the draft's `stem` -- the input it is written from, the
+    reactant's or a `--like` template's -- must not be `product`. The ends
     are warned about, not refused, when their job is not a converged
     optimisation: ORCA's own pre-optimisation of them is the person's choice
     to add."""
@@ -275,9 +276,9 @@ def _neb_end(job, point, end_job, written_keywords) -> tuple:
     end_point = _requested_point(end_job)
     _neb_ends_match(job, point.atoms, end_job, end_point.atoms)
     end_name = "product.xyz"
-    if f"{job.inp_path.stem}.xyz" == end_name:
-        raise UsageError(f"--neb-ts: {job.inp_path.name}'s own geometry would be "
-                         f"{end_name} too: rename the reactant's input")
+    if f"{stem}.xyz" == end_name:
+        raise UsageError(f"--neb-ts: the draft's own geometry, {stem}.xyz, would be "
+                         f"{end_name} too: rename the input it is written from")
     doc = {"end_file": end_name, "job": end_job.label}
     lines = [f"NEB-TS     ends at {end_name}, the latest geometry of {end_job.label}"]
     warnings = [f"the NEB's {which} {member.label} is not a converged optimisation: "
@@ -404,7 +405,8 @@ def _read_orca(args, opts: Common, job) -> _OrcaRequest:
         except ResolveError as exc:
             raise UsageError(str(exc)) from None
         neb, neb_doc, neb_lines, neb_warnings = _neb_end(job, point, end_job,
-                                                         written_keywords)
+                                                         written_keywords,
+                                                         template.inp_path.stem)
     scan = _scan_spec(args, point)
     if args.single_point:
         if args.replace:
