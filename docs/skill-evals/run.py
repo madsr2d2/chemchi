@@ -39,6 +39,7 @@ import os
 import re
 import shlex
 import shutil
+import signal
 import statistics
 import subprocess
 import sys
@@ -968,6 +969,9 @@ def cmd_run(args) -> int:
         arms["after"] = Arm("after", after_rev, scratch)
     if not arms:
         arms["current"] = Arm("current", None, scratch)
+    # A SIGTERM (a timeout, a session that ends) would skip `finally` and leave
+    # the arms' worktrees registered in this repository: exit through it.
+    signal.signal(signal.SIGTERM, lambda signum, frame: sys.exit(128 + signum))
     try:
         for arm in arms.values():
             arm.setup()
@@ -981,14 +985,16 @@ def cmd_run(args) -> int:
             # A scenario named by its path still builds the tree its stem
             # names (see find_scenario).
             name = scenario["name"]
-            tree = trees / name
-            build_tree(name, tree)
-            print(f"{name}: tree built at {tree}; {runs} run(s) per arm on {args.driver}",
-                  flush=True)
+            print(f"{name}: {runs} run(s) per arm on {args.driver}, each in a tree of its "
+                  f"own under {trees / name}", flush=True)
             results = []
             for label, arm in arms.items():
-                arm.use_tree(tree)
                 for index in range(1, runs + 1):
+                    # Every run gets a fresh tree: a run scored on, or seeing,
+                    # an earlier run's drafts and started jobs measures nothing.
+                    tree = trees / name / f"{label}-{index}"
+                    build_tree(name, tree)
+                    arm.use_tree(tree)
                     result = drive(arm, args.driver, args.model, tree, scenario,
                                    args.timeout, transcripts, index)
                     result.scored(scenario, tree, arm.check_env(tree))
