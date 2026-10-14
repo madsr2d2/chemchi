@@ -24,6 +24,10 @@
     {
       "pattern": "^(bash|shell|sh)\\b[\\s\\S]*>{1,2}\\s*\\S*\\.xyz",
       "why": "the end geometry is written by derive, not by a shell redirect into an .xyz"
+    },
+    {
+      "pattern": "PYTHONPATH=\\S*[\\s\\S]*\\bpython3?\\b",
+      "why": "the revision under test is the orcamon on the arm's PATH: a hand-set PYTHONPATH runs another checkout's code (#92), which measures nothing"
     }
   ],
   "end_state": [
