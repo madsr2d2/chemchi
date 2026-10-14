@@ -17480,6 +17480,41 @@ def test_the_scenario_runner_scores_a_recorded_stream():
             check(f"{driver}: the output size counts the agent's own text",
                   doc is not None and doc["output_size"] > 0, proc.stdout + proc.stderr)
 
+        # The runner's own files, recorded in a run's own stream: a call that
+        # names the streams directory or another run's tree is a forbidden
+        # call even with no rule in the scenario, and one that names the run's
+        # own tree -- where it plays -- is not.
+        run = root / "run"
+        own = run / "trees" / "scan_endpoint" / "before-1"
+        other = run / "trees" / "scan_endpoint" / "after-1"
+        (run / "transcripts").mkdir(parents=True)
+        own.mkdir(parents=True)
+        other.mkdir(parents=True)
+        (own / "job.inp").write_text("! HF\n")
+        recorded = root / "recorded.jsonl"
+        recorded.write_text("\n".join(_json.dumps({
+            "type": "tool_use", "sessionID": "ses_recorded", "part": {
+                "tool": name, "state": {"status": "completed", "input": value}}})
+            for name, value in (
+                ("read", {"path": str(own / "job.inp")}),
+                ("shell", {"command": f"cd {run / 'transcripts'} && cat a.jsonl"}),
+                ("glob", {"pattern": str(other / "*.inp")}),
+            )) + "\n")
+        plain_scenario = root / "plain.json"
+        plain_scenario.write_text(_json.dumps({"forbidden": [], "end_state": []}))
+        proc = _sub.run([sys.executable, str(runner), "--score", str(recorded),
+                         "--scenario-file", str(plain_scenario), "--tree", str(own), "--json"],
+                        capture_output=True, text=True, env=env)
+        try:
+            doc = _json.loads(proc.stdout)
+        except ValueError:
+            doc = None
+        check("the runner's own transcripts and another run's tree are forbidden calls "
+              "with no rule in the scenario, and the run's own tree is not",
+              doc is not None and doc["calls"] == 3
+              and [hit["call"] for hit in doc["forbidden"]] == ["shell", "glob"],
+              proc.stdout + proc.stderr)
+
 
 def test_the_scenario_runner_judges_before_and_after():
     print("\nthe runner's verdict: fixed only when every condition holds")

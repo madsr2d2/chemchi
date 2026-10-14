@@ -33,7 +33,7 @@ python3 docs/skill-evals/run.py --driver claude scan_endpoint
 | `--trees` | build every playable scenario's tree and check it, starting no agent |
 | `--score FILE` | score one recorded event stream against `--scenario-file`; print the four numbers |
 | `--recorded ARM=FILE` | from recorded runs of two arms, print the table and the verdict |
-| `--env REV` | print shell exports that make `orcamon` this revision's: `eval "$(python3 docs/skill-evals/run.py --env 56ebf27)"` (its worktree and tree stay under the scratch root, since the point is to use them) |
+| `--env REV` | print shell exports that make `orcamon` this revision's: `eval "$(python3 docs/skill-evals/run.py --env 56ebf27)"` (its worktree and tree stay under the scratch root, since the point is to use them; the driver's own variables are in them too, bar opencode's sign-in keys, which are no shell export) |
 | `--keep` | keep the scratch trees, arm worktrees and transcripts under `/tmp/orcamon-scenarios` |
 
 ### Isolation
@@ -49,24 +49,38 @@ directories, sets `HERDR_ENV=0` and `ORCAMON_ROOT` to the scenario's tree,
 and then starts the arm's own code with the arm's `src` first on
 `PYTHONPATH` — never the installed copy (the trap #92 describes).
 
-Each driver gets its own scratch home and config directory, so neither can
-see the person's skills or settings:
+Each driver gets its own scratch home, config and data directory, so neither
+can see the person's skills or settings, and a run adds no row to the
+person's opencode database. Its `PWD` is the scenario's tree, and that is
+what opencode takes the directory it works in from: a stale one from the
+caller's shell makes the run's project the caller's checkout, and the agent
+then reads that checkout's files and its skill. No other session's variables
+are inherited:
 
 - the arm's own skill is installed with the arm's own
   `orcamon skill install --user` into the scratch home, which is where both
   drivers look (opencode reads Claude-compatible skill directories);
 - opencode runs with `--standalone` (a private server, never the person's
-  background service) against the scratch home, and still finds its own
-  sign-in through `XDG_DATA_HOME`;
+  background service) against the scratch home, and signs in with the keys
+  the person's own `auth.json` holds, put in the driver's environment and
+  never written under `/tmp`; an `auth.json` with no API key leaves the
+  headline driver unable to reach a model, and the runner says so;
 - Claude Code runs with `CLAUDE_CONFIG_DIR` in the scratch home; the
   person's `.credentials.json` is symlinked there, read-only, because the
   driver needs its own sign-in, and nothing else of theirs is;
 - a Claude driver started from inside another session drops that session's
-  `CLAUDECODE` and `CLAUDE_CODE_*` variables, so it runs on its own.
+  `CLAUDECODE` and `CLAUDE_CODE_*` variables, and an opencode driver its
+  `OPENCODE_*` ones, so either runs on its own.
 
 The stand-in ORCA (with the ten `orca_N` files `find_orca` wants), xtb and
 CREST go in the tree's own `bin`, first on `PATH`: no run starts a real
 ORCA, xtb or CREST.
+
+The run's own files are forbidden in every scenario, whatever its `forbidden`
+list says: a call that names the directory the streams are recorded in, or
+the tree of any run but its own, is scored as a forbidden hit. A run may name
+its own tree — that is where it plays — and a by-hand `--score` on a plain
+directory has no such rules.
 
 ### Scenario keys
 
@@ -83,7 +97,9 @@ A playable scenario adds four keys:
 - `forbidden` — a pattern is searched, ignoring case, in `<tool name> <the
   call's input as compact JSON>`; `.` matches newlines too. A turn the agent
   ends on a question to the person is scored as a call named `question`, so
-  `question` in a pattern forbids asking.
+  `question` in a pattern forbids asking. These are beside the runner's own
+  rules, which forbid every run the streams directory and another run's tree
+  (see "Isolation").
 - `end_state` — checks on the tree afterwards, each with a `why`, each one
   of:
   - `{"exists": GLOB}`: the glob matches at least one path;
