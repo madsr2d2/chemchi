@@ -45,6 +45,7 @@ class _Flags:
     mult: int
     stem: str
     no_focus: bool
+    own_note: str | None
 
 
 def _read(args) -> _Flags:
@@ -57,6 +58,7 @@ def _read(args) -> _Flags:
         mult=args.mult,
         stem=args.stem,
         no_focus=args.no_focus,
+        own_note=args.note,
     )
 
 
@@ -65,7 +67,9 @@ def handler(args) -> Result:
     `.xyz`, `.mol` or `.sdf` (V2000, its first record) becomes `<stem>.xyz`
     plus `<stem>.inp` with the keywords line given. Charge and multiplicity
     are required -- orcamon does not guess them -- and the new job is checked
-    like `orcamon check` and shown in the person's TUI unless --no-focus."""
+    like `orcamon check` and shown in the person's TUI unless --no-focus.
+    `--note TEXT` gives the new job its own Note, one comment line per line of
+    TEXT, after its own Provenance line (D5)."""
     flags = _read(args)
 
     suffix = Path(flags.file).suffix.lower()
@@ -77,7 +81,8 @@ def handler(args) -> Result:
         return Result(code=EXIT_USAGE, error=f"no atoms in {flags.file}")
     try:
         written = draft.write_new(atoms, Path(flags.draft), str(flags.file),
-                                  flags.keywords, flags.charge, flags.mult, flags.stem)
+                                  flags.keywords, flags.charge, flags.mult, flags.stem,
+                                  own_note=flags.own_note)
     except draft.DraftError as exc:
         return Result(code=EXIT_USAGE, error=str(exc))
     focus = None if flags.no_focus else draft.FocusIntent()

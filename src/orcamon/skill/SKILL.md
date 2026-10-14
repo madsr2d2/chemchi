@@ -191,9 +191,11 @@ Read the whole file named for the task before acting on it:
 | a reaction barrier from a TS job: its two endpoints, the single-point level, the free energy and rates | [barrier.md](barrier.md) |
 | one command's flags | `orcamon CMD --help` first; [reference.md](reference.md) only when you need several commands at once |
 
-`orcamon notes JOB` prints the input's own leading comments: read it before
-reasoning about a job's mechanism, atom roles or where its geometry came
-from, instead of opening the raw `.inp` yourself.
+`orcamon notes JOB` prints a job's Note -- the leading comments saying what
+the job is for -- and its Provenance lines, the drafts or new jobs its
+geometry came from: read it before reasoning about a job's mechanism, atom
+roles or where its geometry came from, instead of opening the raw `.inp`
+yourself.
 
 Before changing anything:
 - ask the person before `--replace`, and never pass `--yes` without their explicit yes;

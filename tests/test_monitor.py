@@ -5835,15 +5835,25 @@ def test_qm_atoms_are_rewritten():
               f"{sorted(p.name for p in (root / 'q').iterdir())}")
 
 
-def test_a_draft_can_drop_its_header():
-    print("\na draft can drop the source input's leading comments (D5)")
-    from orcamon.core.draft import _without_header
+def test_a_draft_header_keeps_only_provenance():
+    print("\na draft's header keeps its Provenance lines, never the source's Note (D5)")
+    from orcamon.core.draft import _with_note, _with_provenance, _without_header
 
     check("leading comments and blank lines go, later comments stay",
           _without_header("# a\n\n  # b\n! B97-3c\n# kept\n* xyz 0 1\n*\n")
           == "! B97-3c\n# kept\n* xyz 0 1\n*\n")
     check("an input with no header is unchanged",
           _without_header("! XTB\n") == "! XTB\n")
+    check("a kept header keeps its Provenance lines in order and drops the Note",
+          _with_provenance("# the source's note\n# orcamon draft: a\n  # orcamon new: b\n"
+                           "! XTB\n")
+          == "# orcamon draft: a\n  # orcamon new: b\n! XTB\n"
+          and _with_provenance("! XTB\n") == "! XTB\n")
+    check("the new job's own Note goes after the Provenance lines, one line each",
+          _with_note("# orcamon draft: a\n! XTB\n", "why\nand what for")
+          == "# orcamon draft: a\n# why\n# and what for\n! XTB\n"
+          and _with_note("! XTB\n", None) == "! XTB\n"
+          and _with_note("! XTB\n", "why\n") == "# why\n! XTB\n")
 
 
 def test_with_scan_writes_the_block():
@@ -7480,7 +7490,7 @@ TESTS = [
     "test_a_replace_refuses_a_partial_geometry",
     "test_a_replace_with_inhess_does_not_warn_about_the_old_hessian",
     "test_qm_atoms_are_rewritten",
-    "test_a_draft_can_drop_its_header",
+    "test_a_draft_header_keeps_only_provenance",
     "test_with_scan_writes_the_block",
     "test_a_draft_carries_a_scan",
     "test_the_input_names_every_atom_it_uses",

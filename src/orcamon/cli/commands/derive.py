@@ -33,9 +33,13 @@ EXAMPLE = "orcamon derive opt/ts --keywords '! B97-3c Opt' --draft opt/ts_step2"
 def add_arguments(p) -> None:
     job_argument(p)
     out = p.add_mutually_exclusive_group(required=True)
-    draft_target(out, help_=NEW_DIR_HELP)
+    # `--replace` before `--draft`: the group has to stay contiguous in the
+    # parser's action list for argparse to render it as one exclusive group,
+    # and `--note` -- which `draft_target` adds to the parser, not the group,
+    # because a note is not another way to write the job -- follows both.
     replace_target(out, help_="overwrite the source job's seed in place instead of making a "
                               "new directory; needs --yes")
+    draft_target(out, help_=NEW_DIR_HELP, note_on=p)
     confirm(p)
     p.add_argument("--crest", choices=cresttoml.RUNTYPES_WRITTEN,
                    help="write a CREST input file (job.toml) instead of an ORCA job: "
@@ -133,6 +137,7 @@ class _OrcaRequest:
     no_focus: bool
     yes: bool
     source_text: str | None
+    own_note: str | None
 
 
 @dataclass
@@ -264,6 +269,8 @@ def _read_orca(args, opts: Common, job) -> _OrcaRequest:
                          "--md-length, --md-temp and the --orca options work with --crest")
     if (args.irc_steps is not None or args.irc_step_size is not None) and not args.irc:
         raise UsageError("--irc-steps and --irc-step-size work with --irc")
+    if args.note is not None and args.replace:
+        raise UsageError("--note goes with --draft: a replaced seed keeps its own Note")
     if job.state.program != "orca":
         # A CREST or xtb job has no ORCA input to copy: all it can give is its
         # geometry and its charge and multiplicity, so the written input's `!`
@@ -399,7 +406,7 @@ def _read_orca(args, opts: Common, job) -> _OrcaRequest:
                         irc_doc=irc_doc, irc_lines=irc_lines, scan=scan, scan_tuple=scan_tuple,
                         scan_lines=scan_lines, after=after, qm_doc=qm_doc, qm_lines=qm_lines,
                         draft=args.draft, replace=args.replace, no_focus=args.no_focus,
-                        yes=args.yes, source_text=source_text)
+                        yes=args.yes, source_text=source_text, own_note=args.note)
 
 
 def _work_orca(job, req: _OrcaRequest, loader) -> _Outcome:
@@ -457,7 +464,8 @@ def _work_orca(job, req: _OrcaRequest, loader) -> _Outcome:
         written = draft.write_draft(template, point.atoms, Path(req.draft), note,
                                     keywords=req.keywords, inhess=req.inhess, qm_atoms=req.after,
                                     keep_header=template is job, scan=req.scan_tuple, irc=req.irc,
-                                    single_point=req.single_point, source_text=req.source_text)
+                                    single_point=req.single_point, source_text=req.source_text,
+                                    own_note=req.own_note)
     except draft.DraftError as exc:
         raise UsageError(str(exc)) from None
     focus = None if req.no_focus else draft.FocusIntent()
@@ -503,10 +511,10 @@ def _read_crest(args, opts, job) -> _CrestRequest:
             or args.qm_atoms is not None or args.add_qm is not None \
             or args.remove_qm is not None or args.like is not None \
             or args.irc or args.irc_steps is not None or args.irc_step_size is not None \
-            or args.single_point:
+            or args.single_point or args.note is not None:
         raise UsageError("--crest writes a new CREST job: --replace, --keywords, "
                          "--inhess, --like and the QM options are for ORCA inputs, "
-                         "and so are --irc and --single-point")
+                         "and so are --irc, --single-point and --note")
     if args.scan_distance is not None or args.scan_angle is not None \
             or args.scan_dihedral is not None or args.scan_from is not None:
         raise UsageError("--crest writes a new CREST job: --scan-distance, --scan-angle, "

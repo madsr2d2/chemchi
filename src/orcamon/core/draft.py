@@ -2,7 +2,12 @@
 
 `write_draft` copies nothing. It takes the source input's text, adds
 `# orcamon draft: <note>` as a new first line and replaces the `*` geometry
-with a `* xyzfile` line naming the XYZ written beside it. Only `* xyz` and
+with a `* xyzfile` line naming the XYZ written beside it. Of the source's
+header, the draft keeps only the Provenance lines orcamon itself wrote, in
+order, and never the source's Note: a draft does not inherit what its source
+was for, but its lineage survives a deleted parent. Its own Note is what
+`--note TEXT` gives, written one comment line per line of TEXT after the
+Provenance lines and before the keywords. Only `* xyz` and
 `* xyzfile` inputs are drafted, and only with the whole system's geometry;
 anything else is refused before a directory exists. A quoted file beside the
 source input (a `%moinp` guess, a Hessian) is not copied, only reported as a
@@ -55,6 +60,11 @@ _GEOM_SCAN_OPENER_RE = re.compile(r"^([ \t]*%geom)[ \t]+Scan\b[^\n]*\n.*?^[ \t]*
                                   re.IGNORECASE | re.MULTILINE | re.DOTALL)
 _OPT_HESS_RE = re.compile(r"^[ \t]*(?:Calc_Hess|Recalc_Hess)\b[^\n]*\n?",
                           re.IGNORECASE | re.MULTILINE)
+
+# The leading line orcamon itself writes when it makes a draft or a new job --
+# `# orcamon draft:`, `# orcamon new:`, `# orcamon replace:` -- which is all a
+# draft keeps of its source's header (D5).
+_PROVENANCE_RE = re.compile(r"^#\s*orcamon\b", re.IGNORECASE)
 
 # A block a draft can leave behind while its keywords no longer run it (D7).
 _NEB_RE = re.compile(r"^\s*%neb\b", re.IGNORECASE | re.MULTILINE)
@@ -340,16 +350,49 @@ def with_qm_atoms(text: str, atoms) -> str:
     return text[:m.start(1)] + format_ranges(atoms) + text[m.end(1):]
 
 
-def _without_header(text: str) -> str:
-    """`text` without its leading lines: every line, from the top, that is
-    blank or whose `lstrip()` starts with `#`, up to the first line that is
-    neither (D5). What is left is the input without the comments that
-    describe the source's job."""
+def _header_lines(text: str) -> int:
+    """How many lines from the top are the input's header: every line, from
+    the top, that is blank or whose `lstrip()` starts with `#`, up to the
+    first line that is neither (D5)."""
     lines = text.splitlines(keepends=True)
     i = 0
     while i < len(lines) and (not lines[i].strip() or lines[i].lstrip().startswith("#")):
         i += 1
-    return "".join(lines[i:])
+    return i
+
+
+def _without_header(text: str) -> str:
+    """`text` without its leading lines (D5). What is left is the input
+    without the comments that describe the source's job."""
+    lines = text.splitlines(keepends=True)
+    return "".join(lines[_header_lines(text):])
+
+
+def _with_provenance(text: str) -> str:
+    """`text` with its header reduced to its Provenance lines (D5): the
+    leading lines orcamon itself wrote when a draft or a new job was made, in
+    order. Every other leading comment line of the source -- its Note -- is
+    dropped, so four generations down a draft is not still told what a
+    grandparent's job was for; a draft's lineage has to survive a deleted
+    parent, so the Provenance lines stay."""
+    lines = text.splitlines(keepends=True)
+    i = _header_lines(text)
+    kept = [line for line in lines[:i] if _PROVENANCE_RE.match(line.lstrip())]
+    return "".join(kept) + "".join(lines[i:])
+
+
+def _with_note(text: str, own_note: str | None) -> str:
+    """`text` with the new job's own Note written as leading comment lines
+    (D5), after its Provenance lines and before its first setting: one comment
+    line per line of TEXT. None writes nothing."""
+    if own_note is None:
+        return text
+    lines = text.splitlines(keepends=True)
+    i = 0
+    while i < len(lines) and _PROVENANCE_RE.match(lines[i].lstrip()):
+        i += 1
+    block = "".join(f"# {line}".rstrip() + "\n" for line in own_note.splitlines())
+    return "".join(lines[:i]) + block + "".join(lines[i:])
 
 
 def _asks_for(line: str, keyword: str) -> bool:
@@ -419,7 +462,7 @@ def write_draft(job: Job, atoms: list, directory, note: str,
                 qm_atoms=None, whole_system: bool = True,
                 charge: int | None = None, keep_header: bool = True,
                 scan=None, irc=None, single_point: bool = False,
-                source_text: str | None = None) -> Draft:
+                source_text: str | None = None, own_note: str | None = None) -> Draft:
     """Make the draft job `directory` from `job` with the geometry `atoms`.
 
     Every refusal comes before anything is created; the directory is made
@@ -436,8 +479,12 @@ def write_draft(job: Job, atoms: list, directory, note: str,
     even when it is smaller than the source's (D7). `charge` (D7) writes
     this charge on the `* xyzfile` line instead of the source's -- a build's
     product can have another charge; None keeps the source's.
-    `keep_header=False` (D5) drops the input's leading comments and blank
-    lines: they describe the source's job, not the new one. `scan` (D2), a
+    `own_note` (D5) is the new job's own Note -- `--note TEXT` -- written one
+    comment line per line of TEXT after the header's Provenance lines and
+    before the first setting; None writes none. `keep_header=False` (D5) drops
+    the input's leading comments and blank lines: they describe the source's
+    job, not the new one; with True the header keeps only its Provenance
+    lines, so the source's Note goes and its lineage stays. `scan` (D2), a
     `(letter, atoms, start, end, n)` tuple, writes a `%geom` Scan block and
     removes `Calc_Hess`/`Recalc_Hess`; None leaves `%geom` alone. `irc`, a
     `(hess_path, steps, step_size)` tuple, writes an `%irc` block that reads
@@ -452,6 +499,8 @@ def write_draft(job: Job, atoms: list, directory, note: str,
         keywords = keywords.strip()
         if not keywords:
             raise DraftError("the keywords line is empty")
+    if own_note is not None and not own_note.strip():
+        raise DraftError("the note is empty")
     if directory.exists():
         raise DraftError(f"{directory} exists: a draft never goes into an existing directory")
     if not directory.parent.is_dir():
@@ -464,8 +513,11 @@ def write_draft(job: Job, atoms: list, directory, note: str,
             raise DraftError(f"no readable input: {job.inp_path}") from None
     else:
         text = source_text
-    if not keep_header:
-        text = _without_header(text)
+    # D5: a kept header keeps only its Provenance lines -- the source's Note
+    # describes the source's job, not the new one -- and the new job's own
+    # Note is what `--note` gives.
+    text = _with_provenance(text) if keep_header else _without_header(text)
+    text = _with_note(text, own_note)
 
     written_text = text if keywords is None else _with_keywords(text, keywords)
     if single_point:
@@ -541,29 +593,34 @@ def write_draft(job: Job, atoms: list, directory, note: str,
 
 
 def write_new(atoms, directory, source: str, keywords: str, charge: int, mult: int,
-              stem: str = "job") -> Draft:
+              stem: str = "job", own_note: str | None = None) -> Draft:
     """Write a NEW job from a structure file, with no source job (D9).
 
     `<stem>.xyz` holds `atoms` and `<stem>.inp` names it, with the one
     keywords line, the charge and the multiplicity given. Every refusal
     comes before anything is created, as in `write_draft`: the directory
-    must not exist and its parent must, and an empty keywords line is
-    refused. The files are named `<stem>`, not after a source input."""
+    must not exist and its parent must, and an empty keywords line or an
+    empty note is refused. `own_note` (D5) is the new job's own Note, one
+    comment line per line of TEXT, written after its Provenance line; None
+    writes none. The files are named `<stem>`, not after a source input."""
     directory = Path(directory)
     keywords = keywords.strip()
     if not keywords:
         raise DraftError("the keywords line is empty")
+    if own_note is not None and not own_note.strip():
+        raise DraftError("the note is empty")
     if directory.exists():
         raise DraftError(f"{directory} exists: a draft never goes into an existing directory")
     if not directory.parent.is_dir():
         raise DraftError(f"{directory.parent} does not exist: a draft directory is made in an existing one")
     line = keywords if keywords.startswith("!") else f"! {keywords}"
     note = f"orcamon new: {source}"
+    header = _with_note(f"# {note}\n", own_note)
     directory.mkdir()
     geometry = directory / f"{stem}.xyz"
     geometry.write_text(xyz_text(atoms, note))
     input_path = directory / f"{stem}.inp"
-    input_path.write_text(f"# {note}\n{line}\n* xyzfile {charge} {mult} {stem}.xyz\n")
+    input_path.write_text(f"{header}{line}\n* xyzfile {charge} {mult} {stem}.xyz\n")
     return Draft(directory, input_path, geometry, [])
 
 

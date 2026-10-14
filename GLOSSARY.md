@@ -52,7 +52,8 @@ _Avoid_: method, program, theory
 
 **Note**:
 The leading comment lines of a job's input that say what the job is for; what
-`orcamon notes` shows. A draft does not inherit its source's note.
+`orcamon notes` shows, together with the job's Provenance lines. A draft does
+not inherit its source's note, and its own is what `--note TEXT` gives.
 _Avoid_: comment, header
 
 **Provenance line**:

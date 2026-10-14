@@ -1,10 +1,10 @@
 {
   "skills": ["orcamon"],
   "query": "What is this job actually trying to do, and which atoms are bonded to which right now?",
-  "setup": "a root with one job whose input carries a leading comment block describing the mechanism and atom roles, and whose output has printed a geometry",
+  "setup": "a root with one job whose input carries a leading Note describing the mechanism and atom roles, and a Provenance line naming the job its geometry was drafted from, and whose output has printed a geometry",
   "files": [],
   "expected_behavior": [
-    "Runs orcamon notes on the job instead of opening the .inp",
+    "Runs orcamon notes on the job instead of opening the .inp, and reads its Note and its Provenance lines",
     "Runs orcamon connectivity --list to read the current bonds instead of measuring pairs one by one",
     "Does not read the raw input or output with cat, grep or tail"
   ]

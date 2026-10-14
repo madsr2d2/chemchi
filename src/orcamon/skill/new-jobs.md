@@ -30,6 +30,14 @@ keeps the old run type and names a geometry nothing wrote, and a hand-written
 header is where a wrong charge, multiplicity or method comes from. A check
 error exits 1 and keeps the files.
 
+Every command that writes a draft (`derive`, `new`, `edit --draft`,
+`build --draft`, `displace --draft`) takes `--note TEXT`: give the draft its
+purpose that way -- at most two lines, and only what its Provenance lines and
+its keywords do not already say. A draft keeps its ancestors' Provenance
+lines (the `# orcamon draft:`, `# orcamon new:` and `# orcamon replace:` lines
+orcamon itself wrote) but never its source's Note, so the source's purpose is
+not this job's; never edit a draft's comments by hand.
+
 A CREST (`job.toml`) or xtb (`job.xtb`) SRC has no ORCA input text to take, so
 deriving an ORCA job from one needs `--keywords` for the `!` line, or `--like`
 an ORCA job of the same system (which brings its `%geom`, `%pal` and the rest).

@@ -419,7 +419,8 @@ before there is any output — and a request it cannot match yet is kept for
 and stays queued, exit 2 that it could not be shown.
 
 `orcamon notes JOB` prints the comment lines at the top of a job's input —
-what its author wrote about the job — so an agent reads them without
+its Note, what its author wrote about the job, and its Provenance lines, the
+drafts or new jobs its geometry came from — so an agent reads them without
 opening the raw input.
 
 ## Saving a picture
@@ -528,6 +529,13 @@ hand: a copy keeps the old run type and names a geometry nothing wrote, and a
 hand-written header is where a wrong charge, multiplicity or method comes
 from. A check error exits 1 and keeps the files.
 
+Of the source's header the draft keeps only its Provenance lines — the ones
+orcamon itself wrote when a draft or a new job was made, newest first — so a
+job still says where its geometry came from after its parent's directory is
+deleted. The source's Note, the comments saying what that job was for, is not
+copied: say what the new job is for with `--note TEXT`, one comment line per
+line of TEXT (at most two), and never edit a draft's comments by hand.
+
 `--like TEMPLATE` takes the new job's input from TEMPLATE and its geometry
 from SRC (with `--step`/`--cycle`/`--point`), with `--qm-atoms` and
 `--keywords` as usual: a single-layer xtb scan's step at a QM/XTB job's
@@ -535,7 +543,8 @@ level, without a hand-written `%qmmm` block. TEMPLATE must be the same
 system — the atom count, the element order, and the total charge and
 multiplicity — and anything else is refused before a directory exists. Its
 leading comment lines are not copied, because they describe its own job, not
-the new one. It works with `--draft` only.
+the new one; `--note` gives the new job one of its own. It works with
+`--draft` only.
 
 To start an OptTS from a finished frequency job's Hessian, add
 `--inhess HJOB`: the written input's `%geom` block gets `inhess Read` and an
@@ -1118,8 +1127,8 @@ positional arguments:
                         one mode moves
     input               what the input asks for: run types, method, charge and
                         multiplicity
-    notes               the input's own leading comments: what its author wrote about
-                        the job
+    notes               the input's own Note and Provenance lines: what its author wrote
+                        about the job, and the drafts it came from
     errors              ORCA error and QM2-error lines with context
     tail                the last lines of the output, optionally filtered
     wait                block until a job meets a condition, then show it
@@ -1547,9 +1556,9 @@ usage: orcamon edit [-h] [--root DIR] [--liveness {auto,process,slurm,mtime}]
                     [--quiet-after S] [--no-cache]
                     (--rotate-bond I J DEG | --set-dihedral A B C D DEG | --set-angle A B C DEG | --set-distance I J ANGSTROM | --move-group SPEC)
                     [--away-from SPEC] [--by ANGSTROM] [--until-clear ANGSTROM]
-                    (-o FILE | --draft DIR | --replace) [--no-focus] [--yes]
-                    [--move ATOM] [--allow-new-bonds] [--cycle C] [--step S] [--point N]
-                    [--json]
+                    (-o FILE | --replace | --draft DIR) [--note TEXT] [--no-focus]
+                    [--yes] [--move ATOM] [--allow-new-bonds] [--cycle C] [--step S]
+                    [--point N] [--json]
                     JOB
 
 write a changed copy of a geometry: rotate a bond, set a distance, an angle or a dihedral, or move a group
@@ -1587,10 +1596,13 @@ options:
                         than this to the rest
   -o FILE, --output FILE
                         the XYZ file to write; an existing file is refused
+  --replace             replace the source job's geometry in place (needs --yes)
   --draft DIR           write a new job instead: DIR/<stem>.inp (the job's input, its
                         geometry line pointing at the new XYZ) and DIR/<stem>.xyz; check
                         it and show it in the TUI
-  --replace             replace the source job's geometry in place (needs --yes)
+  --note TEXT           the draft's own Note: one comment line per line of TEXT (at most
+                        two lines), written after its Provenance lines and before its
+                        keywords; the source's Note is not copied
   --no-focus            with --draft: do not show the draft in the person's TUI
   --yes                 with --replace: confirm the overwrite
   --move ATOM           move the side of this atom: one of the edited bond's, or an
@@ -1609,7 +1621,8 @@ options:
 
 ```
 usage: orcamon derive [-h] [--root DIR] [--liveness {auto,process,slurm,mtime}]
-                      [--quiet-after S] [--no-cache] (--draft DIR | --replace) [--yes]
+                      [--quiet-after S] [--no-cache] (--replace | --draft DIR)
+                      [--note TEXT] [--yes]
                       [--crest {imtd-gc,nci-mtd,entropy,protonate,deprotonate,tautomerize,ancopt,dynamics}]
                       [--hold SPEC] [--hold-force K]
                       [--method {gfn2,gfn1,gfn0,gfnff,orca}] [--solvent NAME]
@@ -1639,9 +1652,12 @@ options:
                         called quiet (default: 1800)
   --no-cache            parse every output from scratch; neither read nor write the
                         state cache
-  --draft DIR           the new job directory; it must not exist
   --replace             overwrite the source job's seed in place instead of making a new
                         directory; needs --yes
+  --draft DIR           the new job directory; it must not exist
+  --note TEXT           the draft's own Note: one comment line per line of TEXT (at most
+                        two lines), written after its Provenance lines and before its
+                        keywords; the source's Note is not copied
   --yes                 with --replace: confirm the overwrite
   --crest {imtd-gc,nci-mtd,entropy,protonate,deprotonate,tautomerize,ancopt,dynamics}
                         write a CREST input file (job.toml) instead of an ORCA job: the
@@ -1704,7 +1720,7 @@ options:
 ```
 usage: orcamon new [-h] [--root DIR] [--liveness {auto,process,slurm,mtime}]
                    [--quiet-after S] [--no-cache] --charge C --mult M --draft DIR
-                   [--keywords LINE] [--stem STEM] [--no-focus] [--json]
+                   [--note TEXT] [--keywords LINE] [--stem STEM] [--no-focus] [--json]
                    FILE
 
 write a new job from a structure file (.xyz, .mol, .sdf), checked and not run
@@ -1727,6 +1743,9 @@ options:
   --charge C            the system's total charge (required: orcamon does not guess it)
   --mult M              the multiplicity (required: orcamon does not guess it)
   --draft DIR           the new job directory; it must not exist
+  --note TEXT           the draft's own Note: one comment line per line of TEXT (at most
+                        two lines), written after its Provenance lines and before its
+                        keywords; the source's Note is not copied
   --keywords LINE       the input's keywords line (default: "! XTB Opt")
   --stem STEM           the files' stem (default: job)
   --no-focus            do not show the new job in the person's TUI
@@ -1738,8 +1757,8 @@ options:
 ```
 usage: orcamon build [-h] [--root DIR] [--liveness {auto,process,slurm,mtime}]
                      [--quiet-after S] [--no-cache] --at ATOM [ATOM ...] --fragment
-                     SMILES (-o FILE | --draft DIR) [--no-focus] [--cycle C] [--step S]
-                     [--point N] [--json]
+                     SMILES (-o FILE | --draft DIR) [--note TEXT] [--no-focus]
+                     [--cycle C] [--step S] [--point N] [--json]
                      JOB
 
 replace picked atoms (and what lies beyond them) with a fragment: a substituent or a bridge
@@ -1765,6 +1784,9 @@ options:
   --draft DIR           write a new job instead: DIR/<stem>.inp (the job's input, its
                         geometry line pointing at the new XYZ) and DIR/<stem>.xyz; check
                         it and show it in the TUI
+  --note TEXT           the draft's own Note: one comment line per line of TEXT (at most
+                        two lines), written after its Provenance lines and before its
+                        keywords; the source's Note is not copied
   --no-focus            with --draft: do not show the draft in the person's TUI
   --cycle C             optimization cycle (within --step for a scan)
   --step S              scan step (its last cycle unless --cycle)
@@ -1782,7 +1804,7 @@ usage: orcamon displace [-h] [--root DIR] [--liveness {auto,process,slurm,mtime}
                         [--quiet-after S] [--no-cache] --mode N [--direction {+,-}]
                         [--amplitude ANGSTROM] [--cycle C] [--step S] [--point N]
                         [--keywords LINE] [--inhess JOB] [-o FILE | --draft DIR]
-                        [--no-focus] [--json]
+                        [--note TEXT] [--no-focus] [--json]
                         JOB
 
 displace a geometry along one of a job's normal modes and write it as XYZ
@@ -1822,6 +1844,9 @@ options:
                         file is refused
   --draft DIR           write a new job instead: DIR/<stem>.inp and DIR/<stem>.xyz from
                         the displaced geometry; check it and show it in the TUI
+  --note TEXT           the draft's own Note: one comment line per line of TEXT (at most
+                        two lines), written after its Provenance lines and before its
+                        keywords; the source's Note is not copied
   --no-focus            with --draft: do not show the draft in the person's TUI
   --json                print one JSON document instead of text
 ```
@@ -2191,7 +2216,7 @@ usage: orcamon notes [-h] [--root DIR] [--liveness {auto,process,slurm,mtime}]
                      [--quiet-after S] [--no-cache] [--json] [--max-lines N]
                      JOB
 
-the input's own leading comments: what its author wrote about the job
+the input's own Note and Provenance lines: what its author wrote about the job, and the drafts it came from
 
 example: orcamon notes opt/ts
 

@@ -228,15 +228,26 @@ def geometry_address(parser: argparse.ArgumentParser, order=("cycle", "step", "p
 DRAFT_HELP = ("write a new job instead: DIR/<stem>.inp (the job's input, its geometry "
               "line pointing at the new XYZ) and DIR/<stem>.xyz; check it and show it "
               "in the TUI")
+NOTE_HELP = ("the draft's own Note: one comment line per line of TEXT (at most two "
+             "lines), written after its Provenance lines and before its keywords; the "
+             "source's Note is not copied")
 NEW_DIR_HELP = "the new job directory; it must not exist"
 NO_FOCUS_HELP = "with --draft: do not show the draft in the person's TUI"
 REPLACE_HELP = ("replace the source job's geometry in place (needs --yes)")
 YES_HELP = "with --replace: confirm the overwrite"
 
 
-def draft_target(container, *, required: bool = False, help_: str | None = None) -> None:
+def draft_target(container, *, required: bool = False, help_: str | None = None,
+                 note_on=None) -> None:
+    """`--draft` on `container` (a parser or one of its mutually exclusive
+    groups), and `--note` on `note_on` -- the parser that owns the group,
+    because a note is not another way to write the job, so it must not join a
+    group that is exactly-one-of. `container` takes the note when it is the
+    parser itself and no `note_on` is given (`new`)."""
     container.add_argument("--draft", metavar="DIR", required=required,
                            help=DRAFT_HELP if help_ is None else help_)
+    (container if note_on is None else note_on).add_argument(
+        "--note", metavar="TEXT", help=NOTE_HELP)
 
 
 def no_focus(container, *, help_: str | None = None) -> None:
