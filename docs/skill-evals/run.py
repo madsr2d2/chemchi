@@ -752,6 +752,28 @@ class RunResult:
         return self.score
 
 
+def turn_finished(driver: str, text: str) -> bool:
+    """Whether a turn's stream ends on the agent's final message: for opencode
+    the last event is the agent's text and no event is an error; for Claude
+    Code a `result` event that is no error. opencode 2.0.28 was seen to exit 1
+    after such a turn, so the exit code alone does not make a run errored."""
+    events = []
+    for line in text.splitlines():
+        try:
+            event = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(event, dict):
+            events.append(event)
+    if not events:
+        return False
+    if driver == HEADLINE_DRIVER:
+        return (events[-1].get("type") == "text"
+                and not any(event.get("type") == "error" for event in events))
+    results = [event for event in events if event.get("type") == "result"]
+    return bool(results) and not results[-1].get("is_error")
+
+
 def drive(arm: Arm, driver: str, model: str, tree: Path, scenario: dict,
           timeout: int, transcript_dir: Path, index: int) -> RunResult:
     """Play the scenario's messages against one arm, one run.
@@ -779,8 +801,9 @@ def drive(arm: Arm, driver: str, model: str, tree: Path, scenario: dict,
         chunks.append(proc.stdout or "")
         session = session or session_id(proc.stdout or "", driver)
         turns += 1
-        if proc.returncode != 0:
-            errored, note = True, f"the driver exited {proc.returncode}"
+        if proc.returncode != 0 and not turn_finished(driver, proc.stdout or ""):
+            tail = (proc.stderr or "").strip().splitlines()[-1:] or [""]
+            errored, note = True, f"the driver exited {proc.returncode} {tail[0][:200]}".strip()
             break
         if not (proc.stdout or "").strip():
             errored, note = True, "no events"

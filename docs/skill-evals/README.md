@@ -139,9 +139,12 @@ A scenario without `messages` is hand-run as before, and the runner skips it.
 ### What "fixed" means
 
 No after-run makes a forbidden call, every after-run reaches the end state,
-and the median tool-call count drops. A run whose driver exited non-zero,
-timed out or produced no events is shown as errored and left out of the
-medians, so a driver that died does not read as zero calls.
+and the median tool-call count drops. A run whose driver timed out, produced
+no events, or exited non-zero on a turn that did not end on the agent's
+final message is shown as errored and left out of the medians, so a driver
+that died does not read as zero calls. A turn that ends on the agent's final
+message is scored whatever the exit code: opencode 2.0.28 was seen to exit 1
+after such a turn.
 
 Output is one markdown table per scenario — arm, runs, median calls,
 forbidden hits, end-state passes, median output size — then `fixed: yes` or
