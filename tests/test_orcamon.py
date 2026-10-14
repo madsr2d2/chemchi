@@ -17488,6 +17488,8 @@ def test_the_scenario_runner_scores_a_recorded_stream():
         own = run / "trees" / "scan_endpoint" / "before-1"
         other = run / "trees" / "scan_endpoint" / "after-1"
         (run / "transcripts").mkdir(parents=True)
+        (run / "before" / "repo").mkdir(parents=True)
+        (run / "after" / "repo").mkdir(parents=True)
         own.mkdir(parents=True)
         other.mkdir(parents=True)
         (own / "job.inp").write_text("! HF\n")
@@ -17499,6 +17501,15 @@ def test_the_scenario_runner_scores_a_recorded_stream():
                 ("read", {"path": str(own / "job.inp")}),
                 ("shell", {"command": f"cd {run / 'transcripts'} && cat a.jsonl"}),
                 ("glob", {"pattern": str(other / "*.inp")}),
+                # The arms' own directories: the other arm's worktree, and the
+                # scenario files of this arm's (the answer key), are not the
+                # work; this arm's installed skill is.
+                ("read", {"path": str(run / "after" / "repo" / "src" / "orcamon" / "skill"
+                                      / "SKILL.md")}),
+                ("read", {"path": str(run / "before" / "repo" / "docs" / "skill-evals"
+                                      / "scan_endpoint.json")}),
+                ("read", {"path": str(run / "before" / "home" / ".claude" / "skills"
+                                      / "orcamon" / "SKILL.md")}),
             )) + "\n")
         plain_scenario = root / "plain.json"
         plain_scenario.write_text(_json.dumps({"forbidden": [], "end_state": []}))
@@ -17509,10 +17520,11 @@ def test_the_scenario_runner_scores_a_recorded_stream():
             doc = _json.loads(proc.stdout)
         except ValueError:
             doc = None
-        check("the runner's own transcripts and another run's tree are forbidden calls "
-              "with no rule in the scenario, and the run's own tree is not",
-              doc is not None and doc["calls"] == 3
-              and [hit["call"] for hit in doc["forbidden"]] == ["shell", "glob"],
+        check("the runner's own transcripts, another run's tree, the other arm's directory "
+              "and this arm's scenario files are forbidden calls with no rule in the "
+              "scenario, and the run's own tree and its arm's skill are not",
+              doc is not None and doc["calls"] == 6
+              and [hit["call"] for hit in doc["forbidden"]] == ["shell", "glob", "read", "read"],
               proc.stdout + proc.stderr)
 
 

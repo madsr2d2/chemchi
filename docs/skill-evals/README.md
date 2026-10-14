@@ -98,8 +98,9 @@ A playable scenario adds four keys:
   call's input as compact JSON>`; `.` matches newlines too. A turn the agent
   ends on a question to the person is scored as a call named `question`, so
   `question` in a pattern forbids asking. These are beside the runner's own
-  rules, which forbid every run the streams directory and another run's tree
-  (see "Isolation").
+  rules, which forbid every run the streams directory, another run's tree,
+  the scenario files in its own arm's worktree and every other arm's
+  directory, which holds that revision's skill and code (see "Isolation").
 - `end_state` — checks on the tree afterwards, each with a `why`, each one
   of:
   - `{"exists": GLOB}`: the glob matches at least one path;
