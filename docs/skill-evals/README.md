@@ -114,8 +114,11 @@ A playable scenario adds four keys:
   Paths are relative to the scenario's root.
 - `source` — the transcript file and lines the scenario came from.
 
-An optional `person` key holds the facts the person would know. Without it
-the scripted person answers "yes" — the recommended option is always first.
+The runner sends every message of `messages`, in order, whatever the
+agent's turn ends on. When they have run out and a turn ends on a question,
+the person answers. An optional `person` key holds the facts the person would
+know. Without it the scripted person answers "yes" — the recommended option
+is always first.
 With it, `claude-haiku-5-5` answers in one line from those facts.
 
 A scenario without `messages` is hand-run as before, and the runner skips it.

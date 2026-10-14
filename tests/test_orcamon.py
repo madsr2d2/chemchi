@@ -17528,6 +17528,58 @@ def test_the_scenario_runner_scores_a_recorded_stream():
               proc.stdout + proc.stderr)
 
 
+def test_the_scenario_runner_sends_every_scripted_message():
+    print("\nthe scenario runner sends every scripted message, whatever a turn ends on")
+    import json as _json
+    import subprocess as _sub
+    import tempfile
+    from pathlib import Path
+
+    repo = Path(HERE).parent
+    runner = repo / "docs" / "skill-evals" / "run.py"
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        # A stand-in `claude` that records how it was called and answers with
+        # a turn that asks for a yes without ending on a question mark. It is
+        # no agent and no model: it prints three fixed events.
+        bin_dir = root / "bin"
+        bin_dir.mkdir()
+        fake = bin_dir / "claude"
+        fake.write_text(
+            "#!" + sys.executable + "\n"
+            "import json, os, sys\n"
+            "open(os.environ['FAKE_CLAUDE_LOG'], 'a').write(json.dumps(sys.argv[1:]) + '\\n')\n"
+            "text = 'Once you say yes, I will write the file.'\n"
+            "print(json.dumps({'type': 'system', 'subtype': 'init', 'session_id': 'ses-fake'}))\n"
+            "print(json.dumps({'type': 'assistant', 'message': {'content': "
+            "[{'type': 'text', 'text': text}]}}))\n"
+            "print(json.dumps({'type': 'result', 'subtype': 'success', 'result': text, "
+            "'session_id': 'ses-fake'}))\n")
+        fake.chmod(0o755)
+        scenario = _json.loads((runner.parent / "wrapper_env.json").read_text())
+        scenario["messages"] = ["optimise it with the wrapper", "yes"]
+        played = root / "wrapper_env.json"
+        played.write_text(_json.dumps(scenario))
+        log = root / "calls.log"
+        scratch = root / "tmp"
+        scratch.mkdir()
+        env = dict(os.environ)
+        env.update(PATH=str(bin_dir) + os.pathsep + env.get("PATH", ""),
+                   FAKE_CLAUDE_LOG=str(log), TMPDIR=str(scratch),
+                   PYTHONDONTWRITEBYTECODE="1")
+        env["PYTHONPATH"] = str(repo / "src") + os.pathsep + env.get("PYTHONPATH", "")
+        proc = _sub.run([sys.executable, str(runner), "--driver", "claude", "--runs", "1",
+                         "--timeout", "60", str(played)],
+                        capture_output=True, text=True, env=env, timeout=300)
+        calls = ([_json.loads(line) for line in log.read_text().splitlines()]
+                 if log.exists() else [])
+        check("both scripted messages are sent, the second in the same session",
+              len(calls) == 2 and calls[0][-1] == "optimise it with the wrapper"
+              and calls[1][-1] == "yes" and "--resume" in calls[1]
+              and "ses-fake" in calls[1],
+              f"{calls} {proc.stdout[-800:]} {proc.stderr[-800:]}")
+
+
 def test_the_scenario_runner_judges_before_and_after():
     print("\nthe runner's verdict: fixed only when every condition holds")
     import json as _json
@@ -17809,6 +17861,7 @@ TESTS = [
     "test_the_skill_is_general",
     "test_the_scenario_runner_scores_a_recorded_stream",
     "test_the_scenario_runner_judges_before_and_after",
+    "test_the_scenario_runner_sends_every_scripted_message",
     "test_the_scenario_trees_build",
     "test_the_skill_follows_the_authoring_guide",
     "test_adr_citations_and_numbers_are_sound",
