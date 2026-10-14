@@ -209,11 +209,36 @@ def ends_on_question(driver: str, text: str) -> bool:
     return bool(texts) and texts[-1].strip().endswith("?")
 
 
+def internal_paths(tree) -> list:
+    """The runner's own files a played run may not name, whatever a scenario's
+    own `forbidden` list says: the directory the streams are recorded in, and
+    the tree of any run but its own. Both are derived from the tree the run
+    played in -- `<scratch>/run/trees/<scenario>/<arm>-<n>` -- so a recorded
+    stream is scored the same way a fresh run is; a plain directory (a
+    by-hand `--score`) yields no rules. A run may always name its own tree:
+    that is the directory it plays in, and `except` is what the match leaves
+    out."""
+    if tree is None:
+        return []
+    own = Path(tree).resolve()
+    trees_root = own.parent.parent
+    if trees_root.name != "trees" or not (trees_root.parent / "transcripts").is_dir():
+        return []
+    transcripts = trees_root.parent / "transcripts"
+    return [
+        {"pattern": re.escape(str(transcripts)),
+         "why": "the run reads the streams other runs were recorded in"},
+        {"pattern": re.escape(str(trees_root)) + re.escape(os.sep), "except": str(own),
+         "why": "the run reads another run's tree"},
+    ]
+
+
 def score_stream(text: str, scenario: dict, tree=None, env=None) -> dict:
     """The four numbers: the tool calls (a question-ending turn counts as one
     call named `question`), the calls a forbidden pattern matched, which
     end_state checks hold, and the agent's output size. Pure: no model, no
-    clock, nothing but the stream and the tree."""
+    clock, nothing but the stream and the tree. `internal_paths` are forbidden
+    in every scenario, the runner's own files being no part of the work."""
     driver = detect_driver(text)
     calls, texts, questions = [], [], 0
     size = 0
@@ -228,8 +253,11 @@ def score_stream(text: str, scenario: dict, tree=None, env=None) -> dict:
     hits = []
     for call in calls:
         subject = f"{call['name']} {call['input']}"
-        for rule in scenario.get("forbidden") or []:
-            if re.search(rule["pattern"], subject, re.IGNORECASE | re.DOTALL):
+        for rule in list(scenario.get("forbidden") or []) + internal_paths(tree):
+            text = subject
+            if rule.get("except"):
+                text = text.replace(rule["except"], "")
+            if re.search(rule["pattern"], text, re.IGNORECASE | re.DOTALL):
                 hits.append({"call": call["name"], "pattern": rule["pattern"],
                              "why": rule.get("why", "")})
     checks = run_end_state(scenario.get("end_state") or [], tree, env)
@@ -477,6 +505,26 @@ def stand_ins(bin_dir: Path) -> None:
 # One arm: a revision's own checkout, its own orcamon, its own skill
 # --------------------------------------------------------------------------
 
+def provider_keys() -> dict:
+    """The keys the opencode driver signs in with, read from the person's own
+    `auth.json` -- the file opencode itself reads -- and handed to the driver
+    in its environment. `auth.json` lives in opencode's data directory, which
+    this runner otherwise never touches: the driver's is scratch, so its
+    database is too, and a key that is only in the environment is no copy of a
+    secret under /tmp. An entry that is not an API key (an OAuth sign-in) is
+    left alone."""
+    data = Path(os.environ.get("XDG_DATA_HOME") or (Path.home() / ".local" / "share"))
+    try:
+        entries = json.loads((data / "opencode" / "auth.json").read_text())
+    except (OSError, ValueError):
+        return {}
+    keys = {}
+    for name, entry in entries.items():
+        if isinstance(entry, dict) and isinstance(entry.get("key"), str):
+            keys[f"{name.upper().replace('-', '_').replace('.', '_')}_API_KEY"] = entry["key"]
+    return keys
+
+
 class Arm:
     """A revision under test: a git worktree (or this checkout itself), an
     `orcamon` shim on PATH, the stand-in programs and the revision's own
@@ -518,7 +566,7 @@ class Arm:
         if not (self.src / "orcamon").is_dir():
             raise SystemExit(f"{self.label}: {self.src}/orcamon is missing")
         stand_ins(self.bin)
-        for sub in ("cache", "state", "home/.config"):
+        for sub in ("cache", "state", "data", "home/.config"):
             (self.scratch / sub).mkdir(parents=True, exist_ok=True)
         shim = self.bin / "orcamon"
         shim.write_text(_SHIM.format(cache=str(self.scratch / "cache"),
@@ -563,27 +611,39 @@ class Arm:
         return self.root_env(tree, HEADLINE_DRIVER)
 
     def root_env(self, tree: Path, driver: str) -> dict:
-        """The environment the driver and its `orcamon` run in: a scratch home
-        and config so neither driver sees the person's skills, the scratch
-        XDG homes, the stand-ins first on PATH, and none of another session's
-        variables. The person's data dir is kept only so the drivers find
-        their own sign-in."""
+        """The environment the driver and its `orcamon` run in: a scratch home,
+        config and data directory -- so neither driver sees the person's
+        skills, settings or database -- the scratch XDG homes, the stand-ins
+        first on PATH, and none of another session's variables.
+
+        `PWD` is the tree the run plays in. opencode takes the directory it
+        works in from it, and a stale one from the caller's shell makes the
+        run's project the caller's checkout: the agent then reads that
+        checkout's files and its skill, and the before and after arms measure
+        one skill text. The opencode driver also gets the provider keys the
+        person's own `auth.json` holds, in its environment only: its scratch
+        data directory carries no sign-in, and no secret is written under
+        /tmp. The person's data directory is never opened by the driver."""
         env = dict(os.environ)
-        for key in [k for k in env if k == "CLAUDECODE" or k.startswith("CLAUDE_CODE_")]:
+        for key in [k for k in env if k == "CLAUDECODE" or k.startswith("CLAUDE_CODE_")
+                    or k.startswith("OPENCODE_")]:
             env.pop(key)
         env.pop("ORCAMON_ROOT", None)
+        env.pop("OLDPWD", None)
         home = self.scratch / "home"
-        data = env.get("XDG_DATA_HOME") or str(Path.home() / ".local" / "share")
         env["HOME"] = str(home)
-        env["XDG_DATA_HOME"] = data
+        env["PWD"] = str(tree)
         env["PATH"] = str(self.bin) + os.pathsep + env.get("PATH", "")
         env["PYTHONPATH"] = str(self.src)
         env["HERDR_ENV"] = "0"
+        env["XDG_DATA_HOME"] = str(self.scratch / "data")
         env["XDG_CACHE_HOME"] = str(self.scratch / "cache")
         env["XDG_STATE_HOME"] = str(self.scratch / "state")
         env["XDG_CONFIG_HOME"] = str(home / ".config")
         env["OPENCODE_CONFIG_DIR"] = str(home / ".config" / "opencode")
         env["CLAUDE_CONFIG_DIR"] = str(home / ".claude")
+        if driver == HEADLINE_DRIVER:
+            env.update(provider_keys())
         return env
 
     def use_tree(self, tree: Path) -> None:
@@ -980,6 +1040,9 @@ def cmd_run(args) -> int:
             print("no playable scenario: nothing with `messages` was found")
             return 1
         runs = args.runs or DEFAULT_RUNS.get(args.driver, 5)
+        if args.driver == HEADLINE_DRIVER and not provider_keys():
+            print("note: no API key in the person's opencode auth.json, so the opencode "
+                  "driver cannot sign in", flush=True)
         for name in names:
             scenario = find_scenario(name)
             # A scenario named by its path still builds the tree its stem
