@@ -945,10 +945,13 @@ class RotatableGeometryImage(Widget):
         self._rock_offset = 0.0
 
     def _rock_redraw(self) -> None:
-        """The pixel backends push a full frame directly. The preview-then-
-        settle path would never settle here -- every frame differs, so the
-        settle timer would be reset forever and only previews would show."""
-        self._push(self._next_seq(), quality="full")
+        """One animation tick, on the interim-then-settle path a held key
+        takes (`_on_change`): a small frame now, the full one once the
+        animation stops. Each tick resets the settle timer -- it fires only
+        when the ticks have stopped -- so the animation costs what a held
+        rotation costs and sharpens the moment it ends. The text pane
+        overrides this with a plain repaint of cheap cells."""
+        self._on_change()
 
     def action_cycle_modes(self) -> None:
         """`i`: off -> the most negative imaginary mode -> ... -> off.
