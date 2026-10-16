@@ -209,7 +209,9 @@ a job restarted some other way, where liveness cannot see it, can read
   title names the representation and what is on -- `geometry (CPK · fog ·
   see-through)` -- not the graphics mode. `i` animates the job's imaginary
   normal modes, most negative first, and `I` steps through its real modes,
-  lowest frequency first, in the text pane as well as the pixel ones. The
+  lowest frequency first, in the text pane as well as the pixel ones. In the
+  pixel panes the animation moves through interim frames, a fraction of the
+  full frame's size, and settles to a full-quality frame when it stops. The
   text pane draws bonds in braille and atoms as element symbols; it cannot
   shade or occlude, so it offers CPK and wireframe only, works in any
   terminal, and costs a few KB a frame.
@@ -274,7 +276,8 @@ a job restarted some other way, where liveness cannot see it, can read
   `h` toggles hydrogens, `p` steps through face-on principal-axis views,
   and `0` resets the camera. `o` rocks the molecule gently (+/-15 degrees
   over 6 s) to show it in the round; it is off by default, because a steady
-  5 frames a second at up to 35 KB each is noticeable over a slow ssh link.
+  5 frames a second of interim frames is noticeable over a slow ssh link,
+  even though each is a fraction of the settled frame's size.
   The job list is a tree of folders and files: each job is the file it is
   read from — its log once it has one (`job.out`), else its input or job file
   (`job.inp`, `job.toml`) — under its directory's folder. The tree opens on
