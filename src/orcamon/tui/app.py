@@ -688,6 +688,22 @@ class RotatableGeometryImage(Widget):
     # Rocking frames per second. Text is cheap cells and can afford more than
     # the pixel panes, whose frames are tens of KB each.
     ROCK_FPS = 5
+    # A full-quality push costs ~100-200ms over this project's ssh-relayed
+    # herdr link -- measured as data-transfer time, not fixed overhead (a
+    # preview-sized frame round-trips in single-digit ms). Rather than pick
+    # one size that has to compromise between "responsive to rotate" and
+    # "sharp at rest", every change fires an immediate small preview and
+    # schedules one full-quality frame once input goes quiet. Both pixel
+    # backends share this delay; the text pane repaints cells instead.
+    #
+    # PNG cut a full-quality frame from ~638 KB to ~31 KB, which on the local
+    # socket is 194 ms down to 7 ms -- enough that the preview looks
+    # unnecessary. It is kept because that measurement was taken WITHOUT ssh
+    # in the path, and the link this exists for cannot be measured from here.
+    # A preview costs one cheap render and about 10 KB; since frames went to
+    # a 256-colour palette (`geometry_render.frame_png`) a full one is ~35 KB
+    # at 940x900, against 129 KB as truecolour PNG.
+    SETTLE_DELAY_S = 0.35
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -1605,12 +1621,12 @@ class KittyGeometryImage(RotatableGeometryImage):
         return kitty.place(self.IMAGE_ID, region.x, region.y, region.width, region.height)
 
     def _on_change(self) -> None:
-        """Interaction: a small frame now, the full one once input settles --
-        the behaviour HerdrGeometryImage has, for the same reason."""
+        """Interaction: a small frame now, the full one once input settles,
+        on the delay the shared pane owns."""
         if self._settle_timer is not None:
             self._settle_timer.stop()
         self._push(self._next_seq(), quality="preview")
-        self._settle_timer = self.set_timer(HerdrGeometryImage.SETTLE_DELAY_S, self._push_settled)
+        self._settle_timer = self.set_timer(self.SETTLE_DELAY_S, self._push_settled)
 
     def _push_settled(self) -> None:
         self._settle_timer = None
@@ -1732,22 +1748,6 @@ class HerdrGeometryImage(RotatableGeometryImage):
     otherwise KittyGeometryImage (raw Kitty protocol, no herdr) is used."""
 
     LAYER_ID = "geometry"
-
-    # A full-quality push costs ~100-200ms over this project's ssh-relayed
-    # herdr link -- measured as data-transfer time, not fixed overhead (a
-    # preview-sized frame round-trips in single-digit ms). Rather than pick
-    # one size that has to compromise between "responsive to rotate" and
-    # "sharp at rest", every change fires an immediate small preview and
-    # schedules one full-quality frame once input goes quiet.
-    #
-    # PNG cut a full-quality frame from ~638 KB to ~31 KB, which on the local
-    # socket is 194 ms down to 7 ms -- enough that the preview looks
-    # unnecessary. It is kept because that measurement was taken WITHOUT ssh
-    # in the path, and the link this exists for cannot be measured from here.
-    # A preview costs one cheap render and about 10 KB; since frames went to
-    # a 256-colour palette (`geometry_render.frame_png`) a full one is ~35 KB
-    # at 940x900, against 129 KB as truecolour PNG.
-    SETTLE_DELAY_S = 0.35
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
