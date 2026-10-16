@@ -9179,6 +9179,235 @@ def test_escape_stops_an_animation():
         asyncio.run(drive(root))
 
 
+def test_an_animation_sends_interim_frames_and_settles():
+    print("\nan animation hands the terminal interim frames while it runs and one "
+          "settled frame when it stops (#130)")
+    import asyncio
+    import io
+    import tempfile
+    import time as _time
+    from pathlib import Path
+
+    from PIL import Image
+
+    from orcamon.tui import herdr_graphics, kitty
+    from orcamon.tui.app import MonitorApp, PREVIEW_SCALE
+
+    # The frames are measured at the pane's transmission boundary: the raw PNG
+    # kitty hands to `kitty.transmit` and the base64 herdr hands to
+    # `herdr_graphics.set_image`. The budgets are the payloads observed at
+    # these pane sizes (~4 KB and ~7 KB) with room for a mode phase, so a
+    # running animation that fell back to a settled frame would breach them.
+    KITTY_BUDGET = 8 * 1024
+    HERDR_BUDGET = 12 * 1024
+
+    def check_running(label, seq, interim):
+        """Every frame handed over while the animation runs is an interim one:
+        the saving is that a running animation never sends a full-size frame."""
+        check(f"{label}: every frame handed over while it runs is interim",
+              bool(seq) and all(size == interim for _, size in seq),
+              f"{[size for _, size in seq]}")
+
+    def check_settled(label, seq, full, interim, budget):
+        """From the stop to rest: exactly one settled frame, at full size and
+        last, every interim frame before it within its payload budget, and the
+        settled frame the more expensive one."""
+        sizes = [size for _, size in seq]
+        payloads = [n for n, _ in seq]
+        check(f"{label}: one settled frame at full size closes the run",
+              bool(sizes) and sizes[-1] == full and sizes.count(full) == 1
+              and all(size == interim for size in sizes[:-1]),
+              f"{sizes}")
+        interim_bytes = [n for n, size in seq if size == interim]
+        check(f"{label}: every interim frame's payload is within its budget",
+              all(n <= budget for n in interim_bytes),
+              f"{payloads}")
+        check(f"{label}: the settled frame carries more than an interim one",
+              bool(interim_bytes) and payloads[-1] > max(interim_bytes),
+              f"{payloads}")
+
+    def check_ends_settled(label, seq, full, interim, budget):
+        """A stop whose change already pushes a full frame of its own (a new
+        job selection): the frames must end on the settled one -- an interim
+        frame is never left on screen -- and no interim frame exceeds its
+        budget."""
+        sizes = [size for _, size in seq]
+        payloads = [n for n, _ in seq]
+        check(f"{label}: the frames end on a settled one, never an interim one",
+              bool(sizes) and sizes[-1] == full
+              and all(size in (interim, full) for size in sizes),
+              f"{sizes}")
+        check(f"{label}: every interim frame's payload is within its budget",
+              all(n <= budget for n, size in seq if size == interim),
+              f"{payloads}")
+
+    async def show_the_mode_job(app, pilot):
+        geometry = app.query_one("#geometry")
+        deadline = _time.monotonic() + 5
+        while not (app.jobs and all(j.parsed for j in app.jobs)
+                   and geometry.session.job is not None) and _time.monotonic() < deadline:
+            await pilot.pause(0.05)
+        mode_job = next(j for j in app.jobs if j.label == "mode_ts")
+        app._select_label(mode_job.label)
+        deadline = _time.monotonic() + 2
+        while geometry.session.job is not mode_job and _time.monotonic() < deadline:
+            await pilot.pause(0.05)
+        # The selection has an interim-then-settle run of its own; wait for it
+        # to finish so the recordings below are the animation's only.
+        await pilot.pause(1.0)
+        geometry.focus()
+        return geometry
+
+    async def drive_kitty(root):
+        app = MonitorApp(root, liveness="mtime", graphics="kitty", notify_mode="off")
+        frames = []
+        real = kitty.transmit
+
+        def recording(png, *args, **kwargs):
+            frames.append((len(png), Image.open(io.BytesIO(png)).size))
+            return real(png, *args, **kwargs)
+
+        kitty.transmit = recording
+        try:
+            async with app.run_test(size=(180, 50)) as pilot:
+                geometry = await show_the_mode_job(app, pilot)
+                full = geometry.FULL_PX
+                interim = (int(full[0] * PREVIEW_SCALE), int(full[1] * PREVIEW_SCALE))
+
+                n = len(frames)
+                await pilot.press("i")
+                await pilot.pause(1.0)
+                check_running("kitty mode", frames[n:], interim)
+                n = len(frames)
+                await pilot.press("i")  # past the last imaginary mode: clear_mode
+                await pilot.pause(1.0)
+                check_settled("kitty mode stopped", frames[n:], full, interim, KITTY_BUDGET)
+
+                n = len(frames)
+                await pilot.press("o")
+                await pilot.pause(1.0)
+                check_running("kitty rocking", frames[n:], interim)
+                n = len(frames)
+                await pilot.press("o")
+                await pilot.pause(1.0)
+                check_settled("kitty rocking off", frames[n:], full, interim, KITTY_BUDGET)
+
+                n = len(frames)
+                await pilot.press("o")
+                await pilot.pause(1.0)
+                await pilot.press("escape")
+                await pilot.pause(1.0)
+                check_settled("kitty rocking escaped", frames[n:], full, interim, KITTY_BUDGET)
+
+                # A new job selection stops a running mode and its own push is
+                # the settled frame: the run ends on a full frame, never an
+                # interim one left on screen.
+                n = len(frames)
+                await pilot.press("i")
+                await pilot.pause(1.0)
+                check_running("kitty mode before a new job", frames[n:], interim)
+                n = len(frames)
+                app._select_label("water")
+                deadline = _time.monotonic() + 2
+                while (geometry.session.job is None
+                       or geometry.session.job.label != "water") and _time.monotonic() < deadline:
+                    await pilot.pause(0.05)
+                await pilot.pause(1.0)
+                check_ends_settled("kitty new job", frames[n:], full, interim, KITTY_BUDGET)
+
+                # The self-heal re-places whatever pixels the terminal holds,
+                # so once an animation has stopped the pane must have stored
+                # the settled frame: a refresh places it and transmits nothing.
+                writes = []
+                real_write = geometry._write
+                geometry._write = lambda data: (writes.append(data), real_write(data))[1]
+                try:
+                    n = len(frames)
+                    app.refresh_all()
+                    deadline = _time.monotonic() + 3.0
+                    while not any("a=p" in w for w in writes) and _time.monotonic() < deadline:
+                        await pilot.pause(0.1)
+                    check("kitty's self-heal re-places the settled frame, not an interim one",
+                          any("a=p" in w for w in writes) and len(frames) == n
+                          and frames[n - 1][1] == full,
+                          f"{len(frames) - n} transmitted, last placed from "
+                          f"{frames[n - 1][1] if n else None}")
+                finally:
+                    geometry._write = real_write
+                before_unmount = len(frames)
+            check("kitty unmount sends no frame", len(frames) == before_unmount,
+                  f"{len(frames) - before_unmount}")
+        finally:
+            kitty.transmit = real
+
+    async def drive_herdr(root):
+        saved = (herdr_graphics.available, herdr_graphics.cell_size,
+                 herdr_graphics.set_image, herdr_graphics.clear)
+        herdr_graphics.available = lambda: True
+        herdr_graphics.cell_size = lambda *, refresh=False: herdr_graphics.CellSize(10, 20)
+        herdr_graphics.clear = lambda layer_id: None
+        frames = []
+        real = herdr_graphics.set_image
+
+        def recording(image, **kwargs):
+            frames.append((len(herdr_graphics._encode_png(image)), image.size))
+            return real(image, **kwargs)
+
+        herdr_graphics.set_image = recording
+        try:
+            app = MonitorApp(root, liveness="mtime", graphics="herdr", notify_mode="off")
+            async with app.run_test(size=(180, 50)) as pilot:
+                geometry = await show_the_mode_job(app, pilot)
+                # The herdr layer is drawn at the pane's own pixel extent, from
+                # the probed cell size -- not at kitty's fixed FULL_PX.
+                cells = herdr_graphics.cell_size()
+                region = geometry.content_region
+                full = (region.width * cells.width_px, region.height * cells.height_px)
+                interim = (int(full[0] * PREVIEW_SCALE), int(full[1] * PREVIEW_SCALE))
+
+                n = len(frames)
+                await pilot.press("i")
+                await pilot.pause(1.0)
+                check_running("herdr mode", frames[n:], interim)
+                n = len(frames)
+                await pilot.press("escape")
+                await pilot.pause(1.0)
+                check_settled("herdr mode escaped", frames[n:], full, interim, HERDR_BUDGET)
+
+                n = len(frames)
+                await pilot.press("o")
+                await pilot.pause(1.0)
+                check_running("herdr rocking", frames[n:], interim)
+                n = len(frames)
+                await pilot.press("o")
+                await pilot.pause(1.0)
+                check_settled("herdr rocking off", frames[n:], full, interim, HERDR_BUDGET)
+                before_unmount = len(frames)
+            check("herdr unmount sends no frame", len(frames) == before_unmount,
+                  f"{len(frames) - before_unmount}")
+        finally:
+            (herdr_graphics.available, herdr_graphics.cell_size,
+             herdr_graphics.set_image, herdr_graphics.clear) = saved
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp) / "tree"
+        root.mkdir()
+        _water_job(root, "water")
+        # A job with an imaginary mode, written the way
+        # `test_escape_stops_an_animation` writes `mode_ts`.
+        mode_dir = root / "mode_ts"
+        mode_dir.mkdir()
+        (mode_dir / "job.inp").write_text(_OPT_FREQ)
+        vectors = {0: [0.1, 0.0, 0.0, 0.0, -0.2, 0.0, 0.0, 0.0, 0.3]}
+        vectors.update({i: [0.0] * 9 for i in range(1, 9)})
+        (mode_dir / "job.out").write_text(
+            _opt(2, [-80.00, -80.10]) + _CONVERGED + "\n"
+            + _freqs([-100.0, 10.0, 20.0, 30.0, 40.0, 50.0, 60.0, 70.0, 80.0])
+            + _normal_modes(vectors) + _DONE + "\n")
+        asyncio.run(drive_kitty(root))
+        asyncio.run(drive_herdr(root))
+
+
 def test_a_pixel_pane_picks_the_front_atom():
     print("\na click on a pixel pane picks the atom drawn under it (D5)")
     import asyncio
@@ -17841,6 +18070,7 @@ TESTS = [
     "test_a_herdr_pane_hides_its_layer",
     "test_escape_backs_out_one_step",
     "test_escape_stops_an_animation",
+    "test_an_animation_sends_interim_frames_and_settles",
     "test_a_pixel_pane_picks_the_front_atom",
     "test_clicks_land_whatever_the_terminal_reports",
     "test_edit_writes_a_checked_geometry",
