@@ -107,6 +107,14 @@ _Avoid_: gone, missing
 
 ## Modes and geometry
 
+**Geometry energy**:
+The electronic energy of one geometry of a job -- an optimization cycle, a
+scan step, a conformer, an IRC point or an NEB image -- as opposed to the job's
+final energy, the one result it ends at. Its relative value is quoted against a
+baseline named with it: the TS for an IRC, image 0 for an NEB, the lowest
+conformer or pose for an ensemble, the first geometry otherwise.
+_Avoid_: per-frame energy, step energy
+
 **Picks**:
 The 1–4 ordered atoms a person selects in the geometry pane: two measure a
 distance, three an angle and four a dihedral, in the order picked.
