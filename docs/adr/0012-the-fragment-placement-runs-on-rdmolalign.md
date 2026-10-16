@@ -1,0 +1,43 @@
+# The fragment placement runs on RDKit's aligner
+
+`orcamon build` places a fragment by a rigid fit -- onto two picked sites when
+it bridges, onto one when it substitutes. The fit was orcamon's own: `_kabsch`,
+fourteen lines of numpy that solve the least-squares rotation and translation
+and never take the reflection. RDKit is already a `build` dependency and
+`rdMolAlign.GetAlignmentTransform` computes the same fit, so the placement now
+runs on it: one helper takes the matched (fragment atom, host atom) pairs and
+returns the placed coordinates, `_kabsch` is gone, and the bridge's four pairs
+and the substitute's two call the one primitive.
+
+Measured, the two were the same mathematics: on the same matched pairs
+`GetAlignmentTransform` reproduces `_kabsch`'s rotation and translation to
+within 3e-8, so the bridge's output does not move. The substitute's does,
+because its target changes. A single pick's second point was a point on the old
+bond's axis at the fragment's own bond length (`anchor + L*axis`); a point is
+not an atom, so it cannot be named in an `atomMap`, and it is now the picked
+atom itself. The new bond therefore starts at the host's anchor-pick distance
+-- 1.257 Å rather than 1.543 Å on the DIOL fixture -- and MMFF, with every kept
+atom fixed, relaxes it to the same length it reached before. The alternative
+was to fabricate a two-atom reference molecule per conformer, since L is read
+from each conformer's coordinates, which is more machinery than the single
+point it would preserve.
+
+What did not unify is the choice between placements, and deliberately so. A
+bridge's four matched points over-determine the rigid fit, so its RMS
+discriminates between conformers and shortlists the ten that MMFF then ranks by
+energy; a single pick's two points fit exactly, their RMS is the same for every
+conformer and is discarded, and the fragment must be ranked by the spin's
+closest-contact score instead. That difference is a fact about two points
+against four and not about whose aligner runs, so it survives the swap. The
+spin survives with it: `rdMolAlign` has none, and a two-point fit leaves one
+rotation free.
+
+Rejected: keeping the hand-rolled fit, which was exact, tiny and tested but
+made orcamon own numerical code RDKit already provides, and left two
+structurally different call sites for the one idea of "fit these atoms onto
+those". Also rejected: a bridge on `rdMolAlign` and a substitute on `_kabsch`,
+which is two implementations again; and fabricating a reference molecule to
+keep the substitute's old starting geometry, trading a behaviour change with no
+chemical effect for per-conformer machinery. The blast radius is confined to
+`src/orcamon/build/`: nothing outside it consumes the placement, and RDKit is
+already confined to it.
