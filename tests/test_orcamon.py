@@ -6028,8 +6028,9 @@ def test_the_keys_need_no_ctrl_or_alt():
                   f"{title()!r} {geometry.zoom} {zoom_before}")
 
             # D1: picks alone must not turn + into an edit key, so pick 0 1
-            # (dropping the live preview), bring the camera back to 1.0 with
-            # - and check that + zooms rather than starting a preview.
+            # (the newest edit is no longer live), bring the camera back to
+            # 1.0 with - and check that + zooms rather than stepping the edit
+            # (#121: the edit stays).
             geometry.focus()
             await pilot.press("s")
             for _ in range(5):
@@ -6037,13 +6038,18 @@ def test_the_keys_need_no_ctrl_or_alt():
             await pilot.press(*"0 1")
             await pilot.press("enter")
             await pilot.pause(0.2)
+            target = geometry.session.edits[-1].target
             await pilot.press("minus")
             await pilot.pause(0.2)
             await pilot.press("plus")
             await pilot.pause(0.2)
-            check("with picks but no live preview, + and - zoom the camera (D1)",
-                  not geometry.session.edits and abs(geometry.zoom - 1.2) < 1e-9,
-                  f"{geometry.session.edits} {geometry.zoom}")
+            check("with picks but no live edit, + and - zoom the camera and "
+                  "leave the edit (D1, #121)",
+                  geometry.session.live_edit is None
+                  and len(geometry.session.edits) == 1
+                  and geometry.session.edits[-1].target == target
+                  and abs(geometry.zoom - 1.2) < 1e-9,
+                  f"{geometry.session.edits} {geometry.zoom} {target}")
 
             table = app.query_one("#job_table")
             table.focus()
@@ -7338,6 +7344,498 @@ def test_the_tui_previews_an_edit():
             root.mkdir()
             _water_job(root, "water")
             _water_job(root, "water2")
+            asyncio.run(drive(root))
+        finally:
+            if saved is None:
+                os.environ.pop("XDG_STATE_HOME", None)
+            else:
+                os.environ["XDG_STATE_HOME"] = saved
+
+
+def test_the_tui_holds_several_edits():
+    print("\nthe pane composes several edits, steps only the newest, keeps them "
+          "through picks and groups, and drops them all on a new geometry (#121)")
+    import asyncio
+    import tempfile
+    import time as _time
+    from pathlib import Path
+
+    from orcamon.core.geometry import measure
+    from orcamon.tui.app import MonitorApp
+
+    async def drive(root, tmp):
+        app = MonitorApp(root, liveness="mtime", graphics="text", notify_mode="off")
+        async with app.run_test(size=(180, 50)) as pilot:
+            pane = app.query_one("#geometry")
+            deadline = _time.monotonic() + 5
+            while not (app.jobs and all(j.parsed for j in app.jobs)
+                       and pane.session.job is not None
+                       and pane.session.job.label == "water") and _time.monotonic() < deadline:
+                await pilot.pause(0.05)
+            seen = []
+            real = app.notify
+            app.notify = lambda message, **kw: (seen.append(str(message)), real(message, **kw))[1]
+            title = lambda: pane.border_title
+
+            async def pick(numbers):
+                pane.focus()
+                await pilot.press("s")
+                for _ in range(5):
+                    await pilot.press("backspace")
+                await pilot.press(*numbers)
+                await pilot.press("enter")
+                await pilot.pause(0.2)
+
+            async def type_value(text):
+                await pilot.press("e")
+                for _ in range(5):
+                    await pilot.press("backspace")
+                await pilot.press(*text)
+                await pilot.press("enter")
+                await pilot.pause(0.2)
+
+            await pick("0 1")
+            await type_value("1.1")
+            check("one edit's title names its action and the live-edit tail",
+                  len(pane.session.edits) == 1
+                  and title().endswith(
+                      "DRAFT set distance 0-1 to 1.100 Å (was 0.960 Å) · "
+                      "+/- step, w write, esc removes newest"),
+                  f"{pane.session.edits} {title()!r}")
+
+            pane.set_selection((2,))
+            await pilot.pause(0.2)
+            check("one edit that is not live keeps no count and no step hint",
+                  title().endswith(
+                      "DRAFT set distance 0-1 to 1.100 Å (was 0.960 Å) · "
+                      "w write, esc removes newest")
+                  and "+/- step" not in title(),
+                  f"{title()!r}")
+
+            await pick("1 0 2")
+            await type_value("120")
+            await pick("0 1")
+            await type_value("0.9")
+            composite = pane.session.atoms
+            check("three edits compose into the pane's atoms and title",
+                  len(pane.session.edits) == 3
+                  and abs(measure(composite, (0, 1))[1] - 0.9) < 1e-9
+                  and abs(measure(composite, (1, 0, 2))[1] - 120.0) < 1e-9
+                  and title().endswith(
+                      "DRAFT 3 edits · newest set distance 0-1 to 0.900 Å "
+                      "(was 1.100 Å) · +/- step, w write, esc removes newest"),
+                  f"{len(pane.session.edits)} {title()!r}")
+
+            first, second = pane.session.edits[0], pane.session.edits[1]
+            await pilot.press("plus")
+            await pilot.pause(0.2)
+            check("+ steps only the newest edit and leaves the earlier ones alone",
+                  len(pane.session.edits) == 3
+                  and pane.session.edits[0] is first
+                  and pane.session.edits[1] is second
+                  and abs(pane.session.edits[-1].target - 0.95) < 1e-9
+                  and title().endswith(
+                      "DRAFT 3 edits · newest set distance 0-1 to 0.950 Å "
+                      "(was 1.100 Å) · +/- step, w write, esc removes newest"),
+                  f"{[edit.target for edit in pane.session.edits]} {title()!r}")
+
+            await pick("1 0 2")
+            check("an older edit's picks leave the newest not live, and the title "
+                  "drops the step hint",
+                  pane.session.live_edit is None
+                  and title().endswith(
+                      "DRAFT 3 edits · newest set distance 0-1 to 0.950 Å "
+                      "(was 1.100 Å) · w write, esc removes newest")
+                  and "+/- step" not in title(),
+                  f"{pane.session.live_edit} {title()!r}")
+            zoom = pane.zoom
+            await pilot.press("plus")
+            await pilot.pause(0.2)
+            check("with older picks + zooms the camera and steps nothing",
+                  abs(pane.zoom - zoom * 1.2) < 1e-9
+                  and abs(pane.session.edits[-1].target - 0.95) < 1e-9,
+                  f"{pane.zoom} {zoom} {pane.session.edits[-1].target}")
+
+            pane.set_selection((2,))
+            await pilot.pause(0.2)
+            zoom = pane.zoom
+            await pilot.press("plus")
+            await pilot.pause(0.2)
+            check("picks that made no edit zoom too",
+                  abs(pane.zoom - zoom * 1.2) < 1e-9
+                  and len(pane.session.edits) == 3,
+                  f"{pane.zoom} {zoom} {pane.session.edits}")
+
+            pane.set_selection((0, 1))
+            pane.set_group(frozenset({0, 1}))
+            await pilot.pause(0.2)
+            check("re-picking and regrouping discard nothing",
+                  len(pane.session.edits) == 3, f"{pane.session.edits}")
+            pane.focus()
+            await pilot.press("g")
+            await pilot.pause(0.2)
+            check("g moves the picks into the group, clears them and keeps the edits",
+                  pane.session.picks == () and len(pane.session.edits) == 3,
+                  f"{pane.session.picks} {pane.session.edits}")
+
+            await pick("1 0 2")
+            await type_value("100")
+            check("re-picking an older edit's atoms and pressing e appends",
+                  len(pane.session.edits) == 4
+                  and pane.session.edits[-1].picked == (1, 0, 2)
+                  and abs(pane.session.edits[-1].target - 100.0) < 1e-9,
+                  f"{len(pane.session.edits)} {pane.session.edits[-1].picked}")
+
+            seen.clear()
+            app.selected_label = "water2"
+            app.update_detail()
+            await pilot.pause(0.3)
+            check("another geometry drops every edit and names the count",
+                  not pane.session.edits
+                  and "4 edits discarded: the pane no longer shows the geometry "
+                      "they were made on" in seen,
+                  f"{pane.session.edits} {seen!r}")
+
+            app.selected_label = "water"
+            app.update_detail()
+            await pilot.pause(0.3)
+            await pick("0 1")
+            await type_value("1.0")
+            seen.clear()
+            app.selected_label = "water2"
+            app.update_detail()
+            await pilot.pause(0.3)
+            check("one edit keeps today's drop notice",
+                  not pane.session.edits
+                  and "draft discarded: the pane no longer shows the geometry "
+                      "it was made on" in seen,
+                  f"{pane.session.edits} {seen!r}")
+
+    saved = os.environ.get("XDG_STATE_HOME")
+    with tempfile.TemporaryDirectory() as tmp:
+        os.environ["XDG_STATE_HOME"] = tmp
+        try:
+            root = Path(tmp) / "tree"
+            root.mkdir()
+            _water_job(root, "water")
+            _water_job(root, "water2")
+            asyncio.run(drive(root, tmp))
+        finally:
+            if saved is None:
+                os.environ.pop("XDG_STATE_HOME", None)
+            else:
+                os.environ["XDG_STATE_HOME"] = saved
+
+
+def test_the_tui_counts_the_composites_new_bonds_in_the_title():
+    print("\nthe title counts the new bonds of the composite, not the newest "
+          "edit alone (#121)")
+    import asyncio
+    import tempfile
+    import time as _time
+    from pathlib import Path
+
+    from test_monitor import SELECT_ATOMS
+
+    from orcamon.tui.app import MonitorApp
+
+    async def drive(root):
+        app = MonitorApp(root, liveness="mtime", graphics="text", notify_mode="off")
+        async with app.run_test(size=(180, 50)) as pilot:
+            pane = app.query_one("#geometry")
+            deadline = _time.monotonic() + 5
+            while not (app.jobs and all(j.parsed for j in app.jobs)
+                       and pane.session.job is not None) and _time.monotonic() < deadline:
+                await pilot.pause(0.05)
+            title = lambda: pane.border_title
+
+            async def pick(numbers):
+                pane.focus()
+                await pilot.press("s")
+                for _ in range(5):
+                    await pilot.press("backspace")
+                await pilot.press(*numbers)
+                await pilot.press("enter")
+                await pilot.pause(0.2)
+
+            async def type_value(text):
+                await pilot.press("e")
+                for _ in range(5):
+                    await pilot.press("backspace")
+                await pilot.press(*text)
+                await pilot.press("enter")
+                await pilot.pause(0.2)
+
+            await pick("3 4")
+            await type_value("1.2")
+            check("one edit that makes a bond counts one new bond",
+                  title().endswith(
+                      "DRAFT set distance 3-4 to 1.200 Å (was 1.820 Å) · "
+                      "1 NEW BOND · +/- step, w write, esc removes newest"),
+                  f"{title()!r}")
+
+            await pick("7 8")
+            await type_value("1.1")
+            check("a second edit with no new bond of its own still shows the "
+                  "composite's bond",
+                  len(pane.session.edits) == 2
+                  and not pane.session.edits[-1].result.new_bonds
+                  and title().endswith(
+                      "DRAFT 2 edits · newest set distance 7-8 to 1.100 Å "
+                      "(was 0.960 Å) · 1 NEW BOND · +/- step, w write, "
+                      "esc removes newest"),
+                  f"{pane.session.edits[-1].result.new_bonds} {title()!r}")
+
+            pane.set_selection((1,))
+            await pilot.pause(0.2)
+            check("not live, the title keeps the count and drops the step hint",
+                  title().endswith(
+                      "DRAFT 2 edits · newest set distance 7-8 to 1.100 Å "
+                      "(was 0.960 Å) · 1 NEW BOND · w write, esc removes newest"),
+                  f"{title()!r}")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        sel = root / "sel"
+        sel.mkdir(parents=True)
+        (sel / "job.inp").write_text(
+            "! B97-3c\n* xyz 0 1\n"
+            + "".join(f"{el} {x} {y} {z}\n" for el, x, y, z in SELECT_ATOMS) + "*\n")
+        asyncio.run(drive(root))
+
+
+def test_the_tui_writes_several_edits_as_one_draft():
+    print("\nw writes every pending edit as one draft, whose note names them in "
+          "order, with the session's picks and group (#121)")
+    import asyncio
+    import tempfile
+    import time as _time
+    from pathlib import Path
+
+    from orcamon.core.geometry import measure, read_xyz
+    from orcamon.tui.app import MonitorApp
+
+    async def drive(root):
+        app = MonitorApp(root, liveness="mtime", graphics="text", notify_mode="off")
+        async with app.run_test(size=(180, 50)) as pilot:
+            pane = app.query_one("#geometry")
+            deadline = _time.monotonic() + 5
+            while not (app.jobs and all(j.parsed for j in app.jobs)
+                       and pane.session.job is not None
+                       and pane.session.job.label == "water") and _time.monotonic() < deadline:
+                await pilot.pause(0.05)
+
+            async def pick(numbers):
+                pane.focus()
+                await pilot.press("s")
+                for _ in range(5):
+                    await pilot.press("backspace")
+                await pilot.press(*numbers)
+                await pilot.press("enter")
+                await pilot.pause(0.2)
+
+            async def type_value(text):
+                await pilot.press("e")
+                for _ in range(5):
+                    await pilot.press("backspace")
+                await pilot.press(*text)
+                await pilot.press("enter")
+                await pilot.pause(0.2)
+
+            await pick("0 1")
+            await type_value("1.1")
+            await pick("1 0 2")
+            await type_value("120")
+            await pick("0 1")
+            await type_value("0.9")
+            composite = pane.session.atoms
+            pane.set_selection((1, 0, 2))
+            pane.set_group(frozenset({0, 1}))
+            await pilot.pause(0.2)
+
+            await pilot.press("w")
+            await pilot.pause(0.2)
+            await pilot.press("enter")
+            await pilot.pause(0.2)
+            await pilot.press("enter")
+            await pilot.pause(0.3)
+            text = (root / "water_edit1" / "job.inp").read_text()
+            check("the draft's note names all three edits oldest first",
+                  text.splitlines()[0] == (
+                      "# orcamon draft: water · cycle 2 · "
+                      "set distance 0-1 to 1.100 Å (was 0.960 Å) · "
+                      "set angle 1-0-2 to 120.0° (was 104.5°) · "
+                      "set distance 0-1 to 0.900 Å (was 1.100 Å)"),
+                  f"{text.splitlines()[0]!r}")
+
+            atoms = read_xyz(root / "water_edit1" / "job.xyz")
+            check("the written geometry is the composite the pane drew",
+                  atoms is not None
+                  and abs(measure(atoms, (0, 1))[1] - measure(composite, (0, 1))[1]) < 1e-6
+                  and abs(measure(atoms, (1, 0, 2))[1] - 120.0) < 1e-6,
+                  f"{measure(atoms, (0, 1)) if atoms else None} "
+                  f"{measure(atoms, (1, 0, 2)) if atoms else None}")
+
+            deadline = _time.monotonic() + 10
+            while (app.selected_label != "water_edit1"
+                   or pane.session.job is None
+                   or pane.session.job.label != "water_edit1") and _time.monotonic() < deadline:
+                await pilot.pause(0.05)
+            check("the written job is shown with the session's picks and group",
+                  app.selected_label == "water_edit1"
+                  and pane.session.picks == (1, 0, 2)
+                  and pane.session.group == frozenset({0, 1})
+                  and not pane.session.edits,
+                  f"{app.selected_label} {pane.session.picks} "
+                  f"{pane.session.group} {pane.session.edits}")
+
+    saved = os.environ.get("XDG_STATE_HOME")
+    with tempfile.TemporaryDirectory() as tmp:
+        os.environ["XDG_STATE_HOME"] = tmp
+        try:
+            root = Path(tmp) / "tree"
+            root.mkdir()
+            _water_job(root, "water")
+            asyncio.run(drive(root))
+        finally:
+            if saved is None:
+                os.environ.pop("XDG_STATE_HOME", None)
+            else:
+                os.environ["XDG_STATE_HOME"] = saved
+
+
+def test_the_tui_refuses_i_and_I_while_edits_are_pending():
+    print("\ni and I refuse while edits are pending; focus drops them with the "
+          "notice; a bare G change still lets the modes run (#121)")
+    import asyncio
+    import tempfile
+    import time as _time
+    from pathlib import Path
+
+    from orcamon.tui.app import MonitorApp
+
+    async def drive(root):
+        app = MonitorApp(root, liveness="mtime", graphics="text", notify_mode="off")
+        async with app.run_test(size=(180, 50)) as pilot:
+            pane = app.query_one("#geometry")
+            deadline = _time.monotonic() + 5
+            while not (app.jobs and all(j.parsed for j in app.jobs)
+                       and pane.session.job is not None
+                       and pane.session.job.label == "modes_all") and _time.monotonic() < deadline:
+                await pilot.pause(0.05)
+            seen = []
+            real = app.notify
+            app.notify = lambda message, **kw: (seen.append(str(message)), real(message, **kw))[1]
+
+            async def pick(numbers):
+                pane.focus()
+                await pilot.press("s")
+                for _ in range(5):
+                    await pilot.press("backspace")
+                await pilot.press(*numbers)
+                await pilot.press("enter")
+                await pilot.pause(0.2)
+
+            async def enter_value():
+                await pilot.press("e")
+                await pilot.press("enter")
+                await pilot.pause(0.2)
+
+            async def two_edits():
+                await pick("1 0 2")
+                await enter_value()
+                await pick("0 1")
+                await enter_value()
+
+            await two_edits()
+            pane.focus()
+            await pilot.press("i")
+            await pilot.pause(0.2)
+            check("i refuses while edits are pending, with the notice, unchanged",
+                  len(pane.session.edits) == 2
+                  and pane.mode_index is None
+                  and "w writes them, esc removes them" in seen,
+                  f"{pane.session.edits} {pane.mode_index} {seen!r}")
+
+            await pilot.press("I")
+            await pilot.pause(0.2)
+            check("I refuses the same way",
+                  len(pane.session.edits) == 2
+                  and pane.mode_index is None
+                  and seen.count("w writes them, esc removes them") == 2,
+                  f"{pane.session.edits} {pane.mode_index} {seen!r}")
+
+            started = pane.show_mode(5)
+            await pilot.pause(0.2)
+            check("an agent's focus naming a mode the job has drops the edits "
+                  "with the count and then animates",
+                  started and pane.mode_index == 5 and not pane.session.edits
+                  and "2 edits discarded: the pane no longer shows the geometry "
+                      "they were made on" in seen,
+                  f"{started} {pane.mode_index} {pane.session.edits} {seen!r}")
+            pane.clear_mode()
+            await pilot.pause(0.1)
+
+            await two_edits()
+            seen.clear()
+            missing = pane.show_mode(999)
+            await pilot.pause(0.2)
+            check("focus naming a mode the job lacks drops nothing",
+                  missing is False and len(pane.session.edits) == 2
+                  and not any("discarded" in str(message) for message in seen),
+                  f"{missing} {pane.session.edits} {seen!r}")
+
+            pane.focus()
+            await pilot.press("escape")
+            await pilot.pause(0.2)
+            check("escape clears the edits, leaving nothing pending",
+                  not pane.session.edits, f"{pane.session.edits}")
+
+            await pilot.press("i")
+            await pilot.pause(0.2)
+            check("with nothing pending i animates as today",
+                  pane.mode_index is not None, f"{pane.mode_index}")
+            await pilot.press("escape")
+            await pilot.pause(0.2)
+            await pilot.press("I")
+            await pilot.pause(0.2)
+            check("and I animates the real modes",
+                  pane.mode_index is not None, f"{pane.mode_index}")
+            await pilot.press("escape")
+            await pilot.pause(0.2)
+
+            pane.set_selection((2,))
+            pane.focus()
+            await pilot.press("G")
+            await pilot.pause(0.2)
+            change = pane.session.qm_change
+            check("G alone is not an edit", change is not None and not pane.session.edits,
+                  f"{change} {pane.session.edits}")
+            await pilot.press("i")
+            await pilot.pause(0.2)
+            check("i animates with only a G change pending and keeps the change",
+                  pane.mode_index is not None
+                  and pane.session.qm_change == change,
+                  f"{pane.mode_index} {pane.session.qm_change}")
+            pane.clear_mode()
+            await pilot.pause(0.2)
+            await pilot.press("I")
+            await pilot.pause(0.2)
+            check("I does the same",
+                  pane.mode_index is not None
+                  and pane.session.qm_change == change,
+                  f"{pane.mode_index} {pane.session.qm_change}")
+
+    saved = os.environ.get("XDG_STATE_HOME")
+    with tempfile.TemporaryDirectory() as tmp:
+        os.environ["XDG_STATE_HOME"] = tmp
+        try:
+            root = Path(tmp) / "tree"
+            root.mkdir()
+            _displace_job(root)
+            (root / "modes_all" / "job.inp").write_text(
+                "! QM/XTB B97-3c\n%qmmm\n  QMAtoms {0:1}\nend\n"
+                "* xyz 0 1\nO 0 0 0\nH 1 0 0\nH 0 1 0\n*\n")
             asyncio.run(drive(root))
         finally:
             if saved is None:
@@ -9170,8 +9668,10 @@ def test_the_tui_previews_a_group_move():
             had = bool(geometry.session.edits)
             geometry.set_group(frozenset({2, 3}))
             await pilot.pause(0.2)
-            check("a new group drops the preview made for the old one",
-                  had and not geometry.session.edits, f"{had} {geometry.session.edits}")
+            check("a new group keeps the preview and only stops it being live",
+                  had and len(geometry.session.edits) == 1
+                  and geometry.session.live_edit is None,
+                  f"{had} {geometry.session.edits} {geometry.session.live_edit}")
 
             # D4: a step from 0.25 Å by - would land on 0 Å, which a move
             # refuses, so the step goes over zero to -0.25 and back.
@@ -18970,6 +19470,10 @@ TESTS = [
     "test_the_tui_deletes_through_a_link_only_the_link",
     "test_the_tui_reports_a_partial_delete_failure",
     "test_the_tui_previews_an_edit",
+    "test_the_tui_holds_several_edits",
+    "test_the_tui_counts_the_composites_new_bonds_in_the_title",
+    "test_the_tui_writes_several_edits_as_one_draft",
+    "test_the_tui_refuses_i_and_I_while_edits_are_pending",
     "test_the_tui_warns_about_a_new_bond",
     "test_a_typed_value_lands_on_the_geometry_shown",
     "test_a_nudge_computes_the_bonds_once",

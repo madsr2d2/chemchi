@@ -33,8 +33,9 @@ lives in `test_monitor.py` and `test_orcamon.py` imports it.
   list is `tui/jobslist.py` (its state and its rows), the row layout is
   `tui/jobtree.py` (the pure, terminal-free row builder), and the geometry
   pane's edit session is `tui/editsession.py` (the shown geometry, the picks,
-  the group, the pending QM-region change, the preview, the back-out order
-  and what `w` writes: terminal-free, so it is tested with no terminal).
+  the group, the pending QM-region change, the pending edits, the back-out
+  order and what `w` writes: terminal-free, so it is tested with no
+  terminal).
 - **orcamon is a general ORCA tool.** No project's paths, job names or
   chemistry go into the package or the shipped skill
   (`test_the_skill_is_general`), and every imaginary frequency is shown.

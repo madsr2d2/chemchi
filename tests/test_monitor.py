@@ -3074,23 +3074,28 @@ def test_the_edit_session_owns_the_edit_state():
 
     session.set_preview(value_edit())
     dropped = session.drop_stale_preview(job, late)
-    check("the pending edits are dropped, and reported dropped, when the shown "
-          "geometry is no longer the one they were made on",
-          dropped.preview_dropped and not session.edits, f"{dropped}")
+    check("the pending edits are dropped, and the count reported, when the "
+          "shown geometry is no longer the one they were made on",
+          dropped.edits_dropped == 1 and not session.edits, f"{dropped}")
 
     session.set_preview(value_edit())
     dropped = session.drop_stale_preview(other, None)
     check("another job drops them the same way",
-          dropped.preview_dropped and not session.edits, f"{dropped}")
+          dropped.edits_dropped == 1 and not session.edits, f"{dropped}")
+
+    session.edits[:] = [value_edit(), value_edit(1.4)]
+    dropped = session.drop_stale_preview(job, late)
+    check("several edits are dropped together and report their count",
+          dropped.edits_dropped == 2 and not session.edits, f"{dropped}")
 
     session.set_preview(value_edit())
     kept = session.drop_stale_preview(job, early)
     check("pending edits made on the geometry shown are kept and not reported",
-          not kept.preview_dropped and session.edits, f"{kept}")
+          not kept.edits_dropped and session.edits, f"{kept}")
 
     session.set_picks((0, 1))
-    check("setting other picks drops a value edit",
-          not session.edits, f"{session.edits}")
+    check("setting other picks keeps a value edit",
+          session.edits, f"{session.edits}")
 
     session.set_picks(picks)
     session.set_preview(value_edit())
@@ -3100,8 +3105,8 @@ def test_the_edit_session_owns_the_edit_state():
 
     session.set_preview(move_edit())
     session.set_group(frozenset({2, 3}))
-    check("setting another group drops a group-move edit",
-          not session.edits, f"{session.edits}")
+    check("setting another group keeps a group-move edit",
+          session.edits, f"{session.edits}")
 
     session.set_preview(value_edit())
     session.set_group(frozenset({2, 3}))
@@ -3292,7 +3297,8 @@ def test_the_edit_session_previews_and_steps_an_edit():
           session.atoms is session.edits[-1].result.atoms, f"{session.atoms}")
 
     session.preview_value(1.4)
-    check("a second edit is computed from the job's atoms, not the first's",
+    check("a second e on the live edit replaces it, computed from the job's "
+          "atoms rather than on top of itself",
           session.edits[-1].result.before == 1.82
           and session.edits[-1].result.after == 1.4,
           f"{session.edits[-1].result.before} {session.edits[-1].result.after}")
@@ -3438,7 +3444,8 @@ def test_the_edit_session_says_what_w_would_write():
               and plan.note == ("qmx · cycle 1 · set distance 3-4 to 2.000 Å "
                                 "(was 1.820 Å)")
               and plan.qm_atoms is None and plan.picked == (3, 4)
-              and plan.group is None and plan.atoms is not early.atoms,
+              and plan.group == frozenset({7, 8, 9})
+              and plan.atoms is not early.atoms,
               f"{plan}")
 
         session.set_preview(None)
@@ -3540,6 +3547,261 @@ def test_one_pending_edit_composites_like_the_single_edit():
           and plan.picked == (0, 1)
           and plan.group == frozenset({2, 3, 4}),
           f"{plan}")
+
+
+def test_the_edit_session_composes_several_edits():
+    print("\nthe EditSession composes its pending edits in order, draws the "
+          "composite, and steps only the newest (#121)")
+    from orcamon.core.geometry import measure
+    from orcamon.tui.editsession import EditSession
+
+    water = [("O", 0.0, 0.0, 0.0), ("H", 0.96, 0.0, 0.0),
+             ("H", -0.24, 0.93, 0.0)]
+    job = _session_job(atoms=water, cycles=2)
+    early, late = job.state.points
+    session = EditSession()
+    session.show(job, late)
+
+    session.set_picks((0, 1))
+    session.preview_value(1.1)
+    session.set_picks((1, 0, 2))
+    session.preview_value(120.0)
+    session.set_picks((0, 1))
+    session.preview_value(0.9)
+
+    check("three edits compose in the order they were made, each computed from "
+          "the geometry before it",
+          len(session.edits) == 3
+          and session.edits[0].base is late.atoms
+          and session.edits[1].base is session.edits[0].result.atoms
+          and session.edits[2].base is session.edits[1].result.atoms,
+          f"{[edit.base for edit in session.edits]}")
+    check("the pane draws the composite of all three",
+          session.atoms is session.edits[-1].result.atoms
+          and round(measure(session.atoms, (0, 1))[1], 6) == 0.9
+          and round(measure(session.atoms, (1, 0, 2))[1], 6) == 120.0,
+          f"{measure(session.atoms, (0, 1))[1]} "
+          f"{measure(session.atoms, (1, 0, 2))[1]}")
+
+    first, second = session.edits[0], session.edits[1]
+    outcome = session.step(1.0)
+    check("with the newest edit live, a step replaces only it, recomputed from "
+          "the geometry before it",
+          outcome.changed and len(session.edits) == 3
+          and session.edits[0] is first and session.edits[1] is second
+          and session.edits[-1] is not second
+          and session.edits[-1].base is second.result.atoms
+          and abs(session.edits[-1].target - 0.95) < 1e-9
+          and abs(session.edits[-1].result.before - 1.1) < 1e-9,
+          f"{session.edits[-1].target} {session.edits[-1].result.before}")
+
+    session.set_picks((1, 0, 2))
+    check("an older edit's picks are not live",
+          session.live_edit is None and not session.has_live_edit,
+          f"{session.live_edit} {session.picks}")
+    session.set_picks((7, 8))
+    check("nor are a pair that made no edit",
+          session.live_edit is None, f"{session.live_edit}")
+
+
+def test_setting_the_picks_or_group_discards_no_edits():
+    print("\nre-picking and regrouping discard no pending edit, g keeps them, "
+          "and e on an older edit's atoms appends (#121)")
+    from orcamon.tui.editsession import EditSession
+
+    water = [("O", 0.0, 0.0, 0.0), ("H", 0.96, 0.0, 0.0),
+             ("H", -0.24, 0.93, 0.0)]
+    job = _session_job(atoms=water, stem="qmx", cycles=2)
+    session = EditSession()
+    session.show(job, None)
+    session.set_picks((0, 1))
+    session.preview_value(1.1)
+    session.set_picks((1, 0, 2))
+    session.preview_value(120.0)
+    edits = tuple(session.edits)
+
+    session.set_picks((1, 2))
+    check("setting other picks keeps every edit",
+          tuple(session.edits) == edits, f"{session.edits}")
+    session.set_picks((0, 1))
+    check("re-picking an older edit's atoms keeps every edit",
+          tuple(session.edits) == edits, f"{session.edits}")
+    session.set_group(frozenset({2, 3}))
+    check("setting another group keeps them",
+          tuple(session.edits) == edits, f"{session.edits}")
+    session.set_picks((1, 2))
+    session.move_picks()
+    check("g moves the picks into the group, clears them, and keeps the edits",
+          session.picks == () and session.group == frozenset({1, 2, 3})
+          and tuple(session.edits) == edits,
+          f"{session.picks} {session.group} {session.edits}")
+
+    session.set_picks((0, 1))
+    before = session.atoms
+    session.preview_value(0.9)
+    check("re-picking an older edit's atoms and pressing e appends a new edit "
+          "on the composite",
+          len(session.edits) == 3
+          and session.edits[-1].base is before
+          and session.edits[-1].picked == (0, 1)
+          and abs(session.edits[-1].target - 0.9) < 1e-9,
+          f"{session.edits[-1].base is before} {session.edits[-1].target}")
+
+
+def test_only_the_newest_edit_is_live_with_its_own_picks_and_group():
+    print("\nthe newest edit is live only while the picks -- and for a group "
+          "move, the group -- equal the ones it was made with (#121)")
+    from orcamon.tui.editsession import EditSession
+
+    job = _session_job(cycles=2)
+    session = EditSession()
+    session.show(job, None)
+    session.set_picks((3, 4))
+    session.preview_value(1.2)
+    newest = session.edits[-1]
+    check("a value edit is live with the ordered picks it was made with",
+          session.live_edit is newest and session.has_live_edit,
+          f"{session.live_edit}")
+    session.set_picks((4, 3))
+    check("the same atoms in the other order are not the live edit",
+          session.live_edit is None, f"{session.live_edit}")
+    session.set_picks((3, 4))
+    check("and picking them in the edit's order makes it live again",
+          session.live_edit is newest, f"{session.live_edit}")
+
+    moved = EditSession()
+    moved.show(_session_job(atoms=MOVE_ATOMS), None)
+    moved.set_picks((0, 1))
+    moved.set_group(frozenset({2, 3, 4}))
+    moved.preview_move(1.0)
+    move = moved.edits[-1]
+    check("a group move is live while the picks and the group are its own",
+          moved.live_edit is move, f"{moved.live_edit}")
+    moved.set_group(frozenset({2, 3}))
+    check("another group leaves it not live",
+          moved.live_edit is None, f"{moved.live_edit}")
+    moved.set_group(frozenset({2, 3, 4}))
+    check("the group it was made with makes it live again",
+          moved.live_edit is move, f"{moved.live_edit}")
+    moved.set_picks((1, 0))
+    check("and so do the picks in the other order",
+          moved.live_edit is None, f"{moved.live_edit}")
+
+
+def test_the_edit_prompts_measure_the_composite_and_the_geometry_before_the_live_edit():
+    print("\na new edit's now is on the drawn composite, a live edit's now is on "
+          "the geometry before it, and ten steps land half an angstrom on (#121)")
+    from orcamon.core.geometry import measure
+    from orcamon.tui.editsession import NUDGE_STEP, EditSession
+
+    job = _session_job(atoms=MOVE_ATOMS)
+    session = EditSession()
+    session.show(job, None)
+    session.set_picks((0, 1))
+    session.set_group(frozenset({2, 3, 4}))
+    session.preview_move(1.0)
+    session.set_picks((1, 2))
+
+    composite_now = measure(session.atoms, (1, 2))[1]
+    job_now = measure(job.state.points[0].atoms, (1, 2))[1]
+    prompt = session.value_prompt().info
+    check("a new edit's prompt measures the composite the pane draws",
+          prompt.now == composite_now and prompt.start == composite_now
+          and abs(job_now - composite_now) > 1e-6,
+          f"{prompt} {composite_now} {job_now}")
+
+    session.preview_value(3.0)
+    live_base = session.edits[-2].result.atoms
+    prompt = session.value_prompt().info
+    check("the live edit's prompt measures the geometry before it and "
+          "pre-fills its target",
+          prompt.now == measure(live_base, (1, 2))[1]
+          and prompt.start == 3.0,
+          f"{prompt} {measure(live_base, (1, 2))[1]}")
+
+    stepped = EditSession()
+    stepped.show(_session_job(cycles=2), None)
+    stepped.set_picks((3, 4))
+    stepped.preview_value(1.2)
+    for _ in range(10):
+        stepped.step(1.0)
+    edit = stepped.edits[-1]
+    check("ten + steps of 0.05 Å land 0.5 Å from where the edit started, and "
+          "its action names that start",
+          abs(edit.target - (1.2 + 10 * NUDGE_STEP[2])) < 1e-9
+          and abs(edit.result.before - 1.82) < 1e-9
+          and "(was 1.820 Å)" in edit.action,
+          f"{edit.target} {edit.result.before} {edit.action!r}")
+
+
+def test_write_target_names_every_edit_and_the_session_selection():
+    print("\nw's plan takes the composite, names every edit oldest first, then "
+          "the QM change, and holds the session's picks and group (#121)")
+    import tempfile
+
+    from orcamon.tui.editsession import EditSession
+
+    with tempfile.TemporaryDirectory() as tmp:
+        water = [("O", 0.0, 0.0, 0.0), ("H", 0.96, 0.0, 0.0),
+                 ("H", -0.24, 0.93, 0.0)]
+        job = _session_job(atoms=water, stem="qmx", root=tmp, cycles=2,
+                           inp="! B97-3c\nQMAtoms {0:3}\n* xyz 0 1\n*\n")
+        session = EditSession()
+        session.show(job, None)
+        session.set_picks((0, 1))
+        session.preview_value(1.1)
+        session.set_picks((1, 0, 2))
+        session.preview_value(120.0)
+        session.set_picks((0, 1))
+        session.preview_value(0.9)
+        session.set_picks((1, 2))
+        session.set_group(frozenset({0, 1}))
+
+        plan = session.write_target().info
+        actions = [edit.action for edit in session.edits]
+        check("w writes the composite and names the three edits in order",
+              plan.atoms is session.edits[-1].result.atoms
+              and plan.note == f"qmx · cycle 2 · {' · '.join(actions)}",
+              f"{plan.note!r} {actions!r}")
+        check("the written job is shown with the session's picks and group, not "
+              "the newest edit's",
+              plan.picked == (1, 2) and plan.group == frozenset({0, 1}),
+              f"{plan.picked} {plan.group}")
+
+        after = frozenset(range(8))
+        session.set_qm_change((frozenset({0, 1, 2, 3}), after))
+        plan = session.write_target().info
+        check("a pending QM change follows every edit in the note",
+              plan.note.endswith(f" · {' · '.join(actions)} · QMAtoms 4 -> 8")
+              and plan.atoms is session.edits[-1].result.atoms
+              and plan.qm_atoms == after,
+              f"{plan.note!r}")
+
+
+def test_twenty_edits_have_no_cap_and_write_in_order():
+    print("\ntwenty pending edits are kept and w names all twenty in order (#121)")
+    from orcamon.tui.editsession import EditSession
+
+    water = [("O", 0.0, 0.0, 0.0), ("H", 0.96, 0.0, 0.0),
+             ("H", -0.24, 0.93, 0.0)]
+    job = _session_job(atoms=water)
+    session = EditSession()
+    session.show(job, None)
+    pairs = ((0, 1), (0, 2))
+    for k in range(20):
+        session.set_picks(pairs[k % 2])
+        session.preview_value(1.0 + k * 0.005)
+
+    plan = session.write_target().info
+    check("twenty edits are all kept, each on the geometry before it",
+          len(session.edits) == 20
+          and all(session.edits[i].base is session.edits[i - 1].result.atoms
+                  for i in range(1, 20)),
+          f"{len(session.edits)}")
+    check("w's plan names all twenty in order and writes the composite",
+          plan.atoms is session.edits[-1].result.atoms
+          and plan.note.split(" · ")[2:] == [edit.action for edit in session.edits],
+          f"{plan.note!r}")
 
 
 def test_a_status_reads_in_five_letters():
@@ -7518,6 +7780,12 @@ TESTS = [
     "test_the_edit_session_backs_out_in_order",
     "test_the_edit_session_says_what_w_would_write",
     "test_one_pending_edit_composites_like_the_single_edit",
+    "test_the_edit_session_composes_several_edits",
+    "test_setting_the_picks_or_group_discards_no_edits",
+    "test_only_the_newest_edit_is_live_with_its_own_picks_and_group",
+    "test_the_edit_prompts_measure_the_composite_and_the_geometry_before_the_live_edit",
+    "test_write_target_names_every_edit_and_the_session_selection",
+    "test_twenty_edits_have_no_cap_and_write_in_order",
     "test_a_status_reads_in_five_letters",
     "test_every_marker_reaches_its_parser",
     "test_the_phase_is_read_from_the_last_banner",

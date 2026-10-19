@@ -140,10 +140,10 @@ beside it is normal. When the picked atoms can be edited, `view` also gives
 an `as edit` line; when they
 cannot (an angle whose middle atom is not bonded to both others, two atoms of
 one fragment that are not bonded), a `note` says why. The person can make the
-same edit themselves in the TUI (`e` types a value, `+`/`-` nudge it, `w`
-writes the draft job and sets its keywords as they write it): a preview
-they have not written shows in `view` as `draft`, and a written one is
-simply the job their TUI shows. The person can also move atoms between the QM
+same edit themselves in the TUI (`e` adds an edit, `+`/`-` step the newest
+one, `w` writes the pending edits as one draft job and sets its keywords as
+they write it): edits they have not written show in `view` as `draft`, and
+a written one is simply the job their TUI shows. The person can also move atoms between the QM
 region and the environment of a multilayer job with `G` in the TUI; a change
 they have not written shows in `view` as `QM region`, with an `as derive`
 line that writes it (fill in a DIR, as `as edit`); `escape` drops it. Their

@@ -243,8 +243,8 @@ a job restarted some other way, where liveness cannot see it, can read
   the value prompts — shares one frame and names on its bottom border the keys
   that close it. In the chart, left/right scrub through geometries, `end`
   follows the newest, and `a` shows all cycles of a scan. In the geometry
-  pane, arrows rotate and tilt, Shift+arrows pan, `+`/`-`/`=` zoom unless a
-  preview is live (then they step it), `l` toggles the atom labels, off by
+  pane, arrows rotate and tilt, Shift+arrows pan, `+`/`-`/`=` zoom unless
+  the newest edit is live (then they step it), `l` toggles the atom labels, off by
   default (the index numbers in pixel mode, element symbols in text mode), `v`
   cycles the representation, `f` toggles fog, `x` shows the QM region through
   the environment (pixel panes), `i` animates the job's imaginary normal
@@ -257,13 +257,19 @@ a job restarted some other way, where liveness cannot see it, can read
   molecule(s), and `g` moves the picks into it, or out, and clears them; `G`
   moves the group, or the picks when there is no group, between a multilayer
   job's QM region and its environment, previewed in the pane (`w` writes it,
-  `escape` drops it); `t` previews moving the group away from the picks by a
-  distance you type; `e` asks for the picked distance, angle or dihedral with
-  the current value filled in and previews what you type, so Enter at once
-  starts a preview at the current value; `+`/`-` step it by 0.05 Å, 1° or 5°
-  (dihedral), or step a group-move preview 0.25 Å at a time; `w` asks for the
-  directory and then the keywords, pre-filled with the source job's, and
-  writes the preview (or a pending QM change) as a new job beside the old one
+  `escape` drops it); `t` adds a group move away from the picks, by a
+  distance you type, to the pending edits; `e` asks for the picked distance,
+  angle or dihedral with the current value filled in and adds what you type,
+  so Enter at once adds an edit at the current value. The pane keeps the
+  pending edits in the order they were made, each applied on top of the ones
+  before it and drawing their composite; only the newest is live -- while the
+  picks (and for a group move, the group) are the ones it was made with --
+  and `+`/`-` step it by 0.05 Å, 1° or 5° (dihedral), or 0.25 Å for a group
+  move, or zoom the camera when nothing is live. `e` and `t` on the live edit
+  retarget it from the geometry before it; on anything else they add another
+  edit. `w` asks for the directory and then the keywords, pre-filled with the
+  source job's, and writes every pending edit (and a pending QM change) as
+  one new job beside the old one
   (the keywords replace the source's `!` lines, its
   geometry line points at the new XYZ, nothing is written into an existing
   directory; the draft warns about a `%neb` or `%irc` block its keywords no
@@ -271,8 +277,9 @@ a job restarted some other way, where liveness cannot see it, can read
   not edit. A click anywhere on an atom picks it — the one in front where
   atoms overlap, and on a bond the atom that half belongs to — and a second
   click drops it (a fifth drops the oldest); `escape` backs out one layer at a
-  time: a live preview first, then a pending QM change, then a running
-  animation (a mode or the rocking molecule), then the picks, then the group.
+  time: the newest pending edit first, then a pending QM change, then a
+  running animation (a mode or the rocking molecule), then the picks, then
+  the group.
   `h` toggles hydrogens, `p` steps through face-on principal-axis views,
   and `0` resets the camera. `o` rocks the molecule gently (+/-15 degrees
   over 6 s) to show it in the round; it is off by default, because a steady
@@ -721,9 +728,11 @@ Ctrl+click adds or removes one atom in the group and leaves the picks alone.
 the last `]` or `M`, exactly; with nothing to undo it removes the group's
 outer layer, so repeated `[` shrinks it one shell at a time. `g` moves the
 picks into the group, or out when every one of them is already in it, and
-clears the picks. `escape` backs out one layer at a time: a live preview
-first, then a running animation (a mode or the rocking molecule), then the
-picks, then the group.
+clears the picks. The pane can hold several pending edits, composed in the
+order they were made; only the newest is live, and `w` writes them as one
+draft. `escape` backs out one layer at a time: the newest pending edit first,
+then a running animation (a mode or the rocking molecule), then the picks,
+then the group.
 
 Selection walks exactly the bonds the pane draws: two atoms are bonded when
 they are closer than 1.2 × the sum of their covalent radii (C–C 1.82 Å, C–H
@@ -771,9 +780,9 @@ reference atom is inside the group, when the two centres are under 0.1 Å apart
 `--allow-new-bonds` says the contact was asked for. `-o`, `--draft`,
 `--replace`, `--cycle`/`--step`/`--point` and `--json` work as for any edit;
 `--move` does not apply. In the TUI the group is what moves and the picks are
-the reference: `t` asks for a distance and previews the move, `+`/`-` step
-that preview 0.25 Å at a time, `w` writes it as a draft job, and escape
-discards it.
+the reference: `t` asks for a distance and adds the move to the pane's
+pending edits, `+`/`-` step the newest one 0.25 Å at a time, `w` writes them
+all as one draft job, and escape removes the newest edit.
 
 **Putting a group in the QM region.** `orcamon derive SRC --qm-atoms SPEC`
 sets a multilayer input's existing `QMAtoms { }` list, `--add-qm SPEC` adds to
