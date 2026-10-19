@@ -10420,6 +10420,120 @@ def test_escape_removes_one_edit_and_says_what_remains():
         asyncio.run(drive(root))
 
 
+def test_the_tui_lists_the_pending_edits():
+    print("\nE lists the pending edits oldest first in a read-only pop-up; escape "
+          "closes it and changes nothing; with none pending E says so (#123)")
+    import asyncio
+    import tempfile
+    import time as _time
+    from pathlib import Path
+
+    from textual.widgets import Input, Static
+
+    from orcamon.tui.app import KeysPanel, MonitorApp, PendingEditsPanel
+
+    async def drive(root):
+        app = MonitorApp(root, liveness="mtime", graphics="text", notify_mode="off")
+        async with app.run_test(size=(180, 50)) as pilot:
+            pane = app.query_one("#geometry")
+            deadline = _time.monotonic() + 5
+            while not (app.jobs and all(j.parsed for j in app.jobs)
+                       and pane.session.job is not None
+                       and pane.session.job.label == "water") and _time.monotonic() < deadline:
+                await pilot.pause(0.05)
+            seen = []
+            real = app.notify
+            app.notify = lambda message, **kw: (seen.append(str(message)), real(message, **kw))[1]
+
+            async def pick(numbers):
+                pane.focus()
+                await pilot.press("s")
+                for _ in range(5):
+                    await pilot.press("backspace")
+                await pilot.press(*numbers)
+                await pilot.press("enter")
+                await pilot.pause(0.2)
+
+            async def type_value(text):
+                await pilot.press("e")
+                for _ in range(5):
+                    await pilot.press("backspace")
+                await pilot.press(*text)
+                await pilot.press("enter")
+                await pilot.pause(0.2)
+
+            pane.focus()
+            before = list(pane.session.atoms)
+            await pilot.press("E")
+            await pilot.pause(0.2)
+            check("with nothing pending E says so and opens no list",
+                  not isinstance(app.screen, PendingEditsPanel)
+                  and not pane.session.edits
+                  and pane.session.atoms == before
+                  and len(seen) == 1 and "no pending edits" in seen[0],
+                  f"{type(app.screen).__name__} {seen!r} {pane.session.atoms}")
+
+            await pick("1 0 2")
+            await type_value("120")
+            await pick("0 1")
+            await type_value("1.1")
+            await pick("0 2")
+            await type_value("1.5")
+            edits = list(pane.session.edits)
+            composite = pane.session.atoms
+            expected = (
+                "set angle 1-0-2 to 120.0° (was 104.5°)",
+                "set distance 0-1 to 1.100 Å (was 0.960 Å)",
+                "set distance 0-2 to 1.500 Å (was 0.960 Å)",
+            )
+            check("three edits are pending before E lists them",
+                  len(edits) == 3, f"{edits}")
+
+            seen.clear()
+            pane.focus()
+            await pilot.press("E")
+            await pilot.pause(0.2)
+            panel = app.screen
+            rows = [str(widget.content) for widget in panel.query(Static)] \
+                if isinstance(panel, PendingEditsPanel) else []
+            frame = panel.query_one("#popup") if isinstance(panel, PendingEditsPanel) else None
+            check("E opens a read-only list of all three edits, oldest first",
+                  isinstance(panel, PendingEditsPanel)
+                  and len(rows) == 3
+                  and all(action in row for action, row in zip(expected, rows))
+                  and all(edit.action in row for edit, row in zip(edits, rows))
+                  and len(panel.query(Input)) == 0,
+                  f"{type(panel).__name__} {rows!r}")
+            check("the list uses the shared frame titled pending edits",
+                  frame is not None and frame.border_title == "pending edits",
+                  f"{getattr(frame, 'border_title', None)!r}")
+
+            await pilot.press("escape")
+            await pilot.pause(0.2)
+            check("escape closes the list and leaves the three edits and the drawn "
+                  "composite unchanged",
+                  not isinstance(app.screen, PendingEditsPanel)
+                  and pane.session.edits == edits
+                  and pane.session.atoms is composite
+                  and not seen,
+                  f"{type(app.screen).__name__} {pane.session.edits} {seen!r}")
+
+            await pilot.press("question_mark")
+            await pilot.pause(0.2)
+            keys = app.screen
+            lines = [str(widget.content) for widget in keys.query(Static)]
+            check("? lists E among the geometry keys",
+                  isinstance(keys, KeysPanel)
+                  and any(line.startswith("E ") and "list edits" in line
+                          for line in lines),
+                  f"{type(keys).__name__} {lines!r}")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        _water_job(root, "water")
+        asyncio.run(drive(root))
+
+
 def test_escape_stops_an_animation():
     print("\nescape stops a mode animation or a rocking molecule, keeping the picks (D5)")
     import asyncio
@@ -19633,6 +19747,7 @@ TESTS = [
     "test_a_herdr_pane_hides_its_layer",
     "test_escape_backs_out_one_step",
     "test_escape_removes_one_edit_and_says_what_remains",
+    "test_the_tui_lists_the_pending_edits",
     "test_escape_stops_an_animation",
     "test_an_animation_sends_interim_frames_and_settles",
     "test_a_pixel_pane_picks_the_front_atom",

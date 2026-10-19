@@ -597,6 +597,7 @@ GEOMETRY_BINDINGS = [
     ("shift+up", "pan_up", "Pan up"),
     ("shift+down", "pan_down", "Pan down"),
     ("e", "edit_value", "Set value"),
+    ("E", "list_edits", "List edits"),
     ("escape", "back_out", "Back out / clear"),
     ("w", "write_draft", "Write draft"),
     ("right_square_bracket", "grow_group", "Group +"),
@@ -730,6 +731,37 @@ class ValuePrompt(OverlayScreen):
         # Stop the key, or it bubbles on to the geometry's `escape` binding:
         # `back_out` would discard the pending edits this prompt is deciding
         # about (D7).
+        event.stop()
+        self.dismiss(None)
+
+
+class PendingEditsPanel(OverlayScreen):
+    """`E`: the pending edits, oldest first, in a read-only list (#123).
+
+    Each row is the edit's own action line -- the same text the draft's note
+    carries -- so the list cannot describe an edit differently from the note
+    that writes it. It holds no control that could change an edit."""
+
+    DEFAULT_CSS = """
+    PendingEditsPanel ScrollableContainer {
+        width: 1fr;
+        height: 1fr;
+    }
+    """
+
+    def __init__(self, actions: list[str]) -> None:
+        super().__init__()
+        self._actions = actions
+
+    def compose(self) -> ComposeResult:
+        with popup("pending edits", "esc close"):
+            with ScrollableContainer():
+                for number, action in enumerate(self._actions, 1):
+                    yield Static(f"{number}. {action}")
+
+    def key_escape(self, event: Key) -> None:
+        # Stop the key, or it bubbles on to the geometry's `escape` binding
+        # and backs an edit out (#123).
         event.stop()
         self.dismiss(None)
 
@@ -1418,6 +1450,15 @@ class RotatableGeometryImage(Widget):
             self.notify(reason, severity="error")
             return
         self._after_preview(self.session.step(sign))
+
+    def action_list_edits(self) -> None:
+        """`E`: list the pending edits, oldest first, in a read-only pop-up
+        (#123); with none pending, say so and open nothing."""
+        edits = tuple(self.session.edits)
+        if not edits:
+            self.notify("no pending edits: e or t makes a change first")
+            return
+        self.app.push_screen(PendingEditsPanel([edit.action for edit in edits]))
 
     def action_back_out(self) -> None:
         """`escape`: back out one step, the way the person clicked in (D1, D5).
@@ -2377,6 +2418,7 @@ KEY_PANEL = {
         ("M g", ("group_molecule", "group_picks"), "group mol / picks"),
         ("t", ("move_group",), "move group"),
         ("e", ("edit_value",), "set value"),
+        ("E", ("list_edits",), "list edits"),
         ("G", ("cycle_layer",), "QM ⇄ environment"),
         ("w", ("write_draft",), "write draft"),
         ("esc", ("back_out",), "back out"),
