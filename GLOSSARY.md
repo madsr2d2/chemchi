@@ -218,9 +218,14 @@ One pending change to a geometry's atoms in the geometry pane, made on top of
 the edits before it.
 _Avoid_: change, modification, nudge
 
+**Live edit**:
+The newest edit, while the picks — and for a group move, the group — are the
+ones it was made with; `e` and `+`/`-` act on it. No other edit is ever live.
+_Avoid_: current edit, active edit
+
 **Step**:
 One press of `+`/`-` on a live edit: 0.05 Å, 1°, or 5° for a dihedral,
-according to what the picks name.
+according to what the picks name, and 0.25 Å for a group move.
 _Avoid_: nudge, increment, decrement
 
 **Preview**:
