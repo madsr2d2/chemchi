@@ -166,11 +166,61 @@ POINT_MARKER = "braille"
 PATH_MODES = ("irc", "neb", "ensemble", "docker", "live")
 
 
+def geometry_energy(chart, job, point, shown):
+    """The Geometry energy the border and the view document quote, with its
+    value relative to the chart's baseline, the baseline's words and ORCA's
+    label.
+
+    The energy belongs to the geometry the pane DRAWS: the borrowed earlier
+    point when the scrubbed-to one printed no coordinates, and never the
+    job's final energy. A file geometry the pane draws carries no energy. The
+    one exception is a multilayer point whose printed block was only the QM
+    subsystem: the pane draws the whole system from a file, but its energy is
+    still that cycle's. Every mode's relative value is the energy's height
+    above the chart's baseline. Everything is None when the energy is
+    unknown, so no stale number is quoted.
+    """
+    if job is None:
+        return None, None, None, None
+    source = shown
+    if point is not None and shown is not point and getattr(point, "atoms", None):
+        source = point
+    if source is None:
+        source = point
+    if isinstance(source, paths.PathPoint):
+        # A path point's energy arrives with the path-mode ticket of #127.
+        return None, None, None, None
+    energy = getattr(source, "energy", None)
+    if energy is None:
+        return None, None, None, None
+    base, words = chart.baseline
+    if base is None:
+        return energy, None, None, getattr(source, "energy_label", None)
+    de = (energy - base) * EH_TO_KJ_PER_MOL
+    return energy, de, words, getattr(source, "energy_label", None)
+
+
+def energy_segment(energy, de, words, label) -> str:
+    """The border's energy segment: the absolute energy in Eh, ORCA's label
+    when the geometry has one, and -- only when both the point's energy and a
+    baseline are known -- the signed height above the baseline in kJ/mol.
+    A value that rounds to zero reads `+0.0`, never `-0.0`."""
+    if energy is None:
+        return ""
+    text = f"{energy:.6f} Eh"
+    if label:
+        text += f" ({label})"
+    if de is not None and words:
+        value = 0.0 if abs(de) < 0.05 else de
+        text += f" · {value:+.1f} kJ/mol from {words}"
+    return text
+
+
 class ConvergencePlot(PlotextPlot):
     """Energy per geometry -- one dot each -- or, for a job with only one
     geometry, its SCF iterations.
 
-    Energies are drawn as dE in kJ/mol from the first point plotted: absolute
+    Energies are drawn as dE, in kJ/mol, from the first point plotted: absolute
     energies differ in the fifth significant figure, which a terminal axis
     cannot label. A relaxed scan is drawn as its PROFILE by default, one dot
     per scan step (the step's latest geometry, against the scanned
@@ -308,13 +358,14 @@ class ConvergencePlot(PlotextPlot):
                 xs = [p.index for p in points]
                 ys = [p.de_kj_mol for p in points]
                 if mode == "irc":
-                    self.plt.title(f"IRC: {len(points)} points, dE from the TS")
+                    self.plt.title(f"IRC: {len(points)} points, dE from {self.baseline[1]}")
                     self.plt.xlabel("point (backward < 0, TS 0, forward > 0)")
                 elif mode == "neb":
-                    self.plt.title(f"NEB: {len(points)} images, dE from image 0")
+                    self.plt.title(f"NEB: {len(points)} images, dE from {self.baseline[1]}")
                     self.plt.xlabel("image")
                 elif mode == "docker":
-                    self.plt.title(f"ORCA-DOCKER: {len(points)} poses, dE from the lowest")
+                    self.plt.title(f"ORCA-DOCKER: {len(points)} poses, "
+                                   f"dE from {self.baseline[1]}")
                     self.plt.xlabel("structure (ORCA's number)")
                 elif mode == "live":
                     if points:
@@ -333,10 +384,12 @@ class ConvergencePlot(PlotextPlot):
                                        if progress else "CREST search (running) · provisional")
                 else:
                     self.plt.title(f"CREST ensemble: {len(points)} conformers, "
-                                   "dE from the lowest")
+                                   f"dE from {self.baseline[1]}")
                     self.plt.xlabel("conformer")
             else:
-                ref = points[0].energy if points else 0.0
+                ref = self.baseline[0]
+                if ref is None:
+                    ref = 0.0
                 ys = [(p.energy - ref) * EH_TO_KJ_PER_MOL for p in points]
                 if mode == "scan":
                     if state.scan_values and all(p.scan_step in state.scan_values for p in points):
@@ -419,6 +472,29 @@ class ConvergencePlot(PlotextPlot):
         """Whether the chart is tracking the newest point, rather than one
         the person scrubbed back to -- what `orcamon view` reports."""
         return self._following_latest
+
+    @property
+    def baseline(self) -> tuple[float | None, str | None]:
+        """The energy the chart plots against and the words it calls it.
+
+        The one source of truth for the chart's own titles, the geometry
+        pane's border and the published view document: a baseline is a fact
+        about what the chart has chosen to plot, not about the job. It is
+        None for the SCF chart of a single point, whose x axis is iterations
+        rather than geometries. The words are the ones orcamon's output
+        already uses for each mode."""
+        if self._mode == "irc":
+            return next((p.energy for p in self._points if p.index == 0), None), "the TS"
+        if self._mode == "neb":
+            return (self._points[0].energy if self._points else None), "image 0"
+        if self._mode in ("ensemble", "docker", "live"):
+            energies = [p.energy for p in self._points if p.energy is not None]
+            return (min(energies) if energies else None), "the lowest"
+        if self._mode == "scan":
+            return (self._points[0].energy if self._points else None), "the first step"
+        if self._mode in ("opt", "all"):
+            return (self._points[0].energy if self._points else None), "the first geometry"
+        return None, None
 
     def _select(self, index: int) -> None:
         self.selected_index = index
@@ -3698,7 +3774,7 @@ class MonitorApp(App):
             self.notify("draft discarded: the pane no longer shows the geometry "
                         "it was made on", severity="warning")
         geometry.show_job(job, point)
-        self._title_geometry(geometry, job, point)
+        self._title_geometry(geometry, job, point, chart)
 
         if job is None:
             self._show_text(summary, placeholder)
@@ -3847,13 +3923,13 @@ class MonitorApp(App):
                 pass
             self._published = {k: v for k, v in doc.items() if k != "updated_unix_s"}
 
-    def _title_geometry(self, geometry, job: Job | None, point) -> None:
+    def _title_geometry(self, geometry, job: Job | None, point, chart) -> None:
         """Say WHICH geometry the pane is drawing -- and, when the requested
         one had no coordinates printed or printed only a multilayer job's QM
-        subsystem, that it is drawing another -- and what the atoms the
-        person picked measure on it, plus the preview's action while one is
-        live (D7). The bottom border names the job the pane
-        draws, so a maximized pane still names its file (D3)."""
+        subsystem, that it is drawing another -- then its Geometry energy,
+        what the atoms the person picked measure on it, plus the preview's
+        action while one is live (D7). The bottom border names the job the
+        pane draws, so a maximized pane still names its file (D3)."""
         _, shown = geometry_shown(job, point)
         atoms = geometry.session.atoms_for(job, point)
         title = self._geometry_title()
@@ -3866,6 +3942,11 @@ class MonitorApp(App):
                 where = f"{asked}: not printed, showing {where or 'none'}"
         if where:
             title += f" · {where}"
+        segment = energy_segment(*geometry_energy(chart, job, point, shown))
+        if segment:
+            # Before the picks: a narrow pane clips a measurement, not the
+            # number the person came for.
+            title += f" · {segment}"
         picked = describe_measurement(atoms, geometry.session.picks)
         if picked:
             title += f" · {picked}"
