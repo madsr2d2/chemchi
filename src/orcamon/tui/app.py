@@ -704,8 +704,8 @@ class ValuePrompt(OverlayScreen):
 
     def key_escape(self, event: Key) -> None:
         # Stop the key, or it bubbles on to the geometry's `escape` binding:
-        # `back_out` would discard the preview this prompt is deciding about
-        # (D7).
+        # `back_out` would discard the pending edits this prompt is deciding
+        # about (D7).
         event.stop()
         self.dismiss(None)
 
@@ -827,7 +827,8 @@ class RotatableGeometryImage(Widget):
         # The edit session owns what the pane shows -- the job, the path point
         # and the atoms drawn -- and the edit state built on it (D7, D12): the
         # picks, the group and its undo, the pending QM-region change and the
-        # preview. The widget asks the session what to do and keeps no copy.
+        # pending edits. The widget asks the session what to do and keeps no
+        # copy.
         self.session = EditSession()
         self._request_seq = 0
         self._write_lock = threading.Lock()
@@ -1088,8 +1089,8 @@ class RotatableGeometryImage(Widget):
         title label naming its place in the cycle. The structure it is drawn
         on is the resolver's answer, made on the first frame. Shared by the
         `i`/`I` cycle and `show_mode`, so a mode the agent names is labelled
-        exactly as one reached by hand. A mode animation replaces the preview
-        (D9)."""
+        exactly as one reached by hand. A mode animation drops the pending
+        edits (D9)."""
         self.session.set_preview(None)
         indices = [mode.index for mode in modes]
         self.mode_index = indices[position]
@@ -1204,8 +1205,8 @@ class RotatableGeometryImage(Widget):
 
     def set_selection(self, atoms) -> None:
         """Show `atoms` as picked: ringed and labelled, and measured in the
-        pane title (D5, D7). A preview was made for other atoms, so it goes.
-        The session changes; the pane redraws and its detail follows."""
+        pane title (D5, D7). The newest edit was made for other atoms, so it
+        goes. The session changes; the pane redraws and its detail follows."""
         self.session.set_picks(atoms)
         self._input.request()
         self.app.update_detail()
@@ -1213,7 +1214,7 @@ class RotatableGeometryImage(Widget):
     def set_group(self, atoms, keep_undo: bool = False) -> None:
         """Show `atoms` as the group (D1): tinted in both renderers, never
         ringed. The session owns the rule -- every change empties the undo
-        stack except those `[`/`]`/`M` make, and a group-move preview made for
+        stack except those `[`/`]`/`M` make, and a group-move edit made for
         other atoms goes (D4, D5); the pane redraws."""
         self.session.set_group(atoms, keep_undo=keep_undo)
         self._input.request()
@@ -1269,8 +1270,8 @@ class RotatableGeometryImage(Widget):
         self._after_session(self.session.cycle_qm())
 
     def _after_preview(self, outcome: Outcome) -> None:
-        """The pane's side of a preview operation (D9, D12): a refusal or a
-        warning becomes today's notification, and a preview that was made
+        """The pane's side of an edit operation (D9, D12): a refusal or a
+        warning becomes today's notification, and an edit that was made
         stops a running mode's animation -- which would otherwise draw over it
         -- then redraws and updates the detail pane."""
         if outcome.refusal is not None:
@@ -1349,15 +1350,15 @@ class RotatableGeometryImage(Widget):
         self._after_preview(self.session.preview_move(distance))
 
     def action_nudge_up(self) -> None:
-        """`+`: open the previewed value by one step (D7)."""
+        """`+`: open the live edit by one step (D7)."""
         self._nudge(1.0)
 
     def action_nudge_down(self) -> None:
-        """`-`: close the previewed value by one step (D7)."""
+        """`-`: close the live edit by one step (D7)."""
         self._nudge(-1.0)
 
     def action_more(self) -> None:
-        """`+`/`=`: step a live preview, or zoom the camera in when there is
+        """`+`/`=`: step the live edit, or zoom the camera in when there is
         none (D1)."""
         if self.session.steps_a_preview:
             self._nudge(1.0)
@@ -1365,7 +1366,7 @@ class RotatableGeometryImage(Widget):
             self.action_zoom_in()
 
     def action_less(self) -> None:
-        """`-`: step a live preview, or zoom the camera out when there is
+        """`-`: step the live edit, or zoom the camera out when there is
         none (D1)."""
         if self.session.steps_a_preview:
             self._nudge(-1.0)
@@ -1384,11 +1385,11 @@ class RotatableGeometryImage(Widget):
 
         The session owns the order between its own steps and says which one
         it took; the widget stops what animates at its place in that order.
-        A live preview goes first, and the picks stay: they were there before
-        the preview and `escape` is undo, not clear. The pending QM-region
-        change goes next, keeping the picks for the same reason. With no
-        preview and no change, a mode animation or a rocking molecule stops --
-        both together, as `o` stops the rock -- and the picks still stay. With
+        The pending edits go first, and the picks stay: they were there before
+        the edits and `escape` is undo, not clear. The pending QM-region
+        change goes next, keeping the picks for the same reason. With no edit
+        and no change, a mode animation or a rocking molecule stops -- both
+        together, as `o` stops the rock -- and the picks still stay. With
         nothing animating either, the picks clear, then the group; with none
         of those, there is nothing to do."""
         outcome = self.session.back_out()
@@ -1403,8 +1404,8 @@ class RotatableGeometryImage(Widget):
         self._after_session(outcome)
 
     def action_write_draft(self) -> None:
-        """`w`: write the live preview, or the pending QM-region change, as a
-        new job directory (D6, D10).
+        """`w`: write the pending edits, or the pending QM-region change, as
+        a new job directory (D6, D10).
 
         The prompt is pre-filled with the first free `<job>_edit<N>` beside
         the job; a path outside the TUI's root is refused, because the TUI
@@ -1461,7 +1462,7 @@ class RotatableGeometryImage(Widget):
 
     def _draft_keywords_entered(self, path: Path, value: str | None) -> None:
         """The keywords answer (D7): None writes nothing and keeps the
-        preview; an empty line is refused by `write_draft`; the draft lands
+        edits; an empty line is refused by `write_draft`; the draft lands
         in `path`, the directory the first prompt accepted. What is written
         -- the job, the atoms, the note and the QM atoms -- is the session's
         (`write_target`)."""
@@ -1477,7 +1478,7 @@ class RotatableGeometryImage(Widget):
             written = write_draft(facts.job, facts.atoms, path, facts.note,
                                   keywords=value, qm_atoms=facts.qm_atoms)
         except DraftError as error:
-            # The preview is kept: a refused line or a bad input changes
+            # The edits are kept: a refused line or a bad input changes
             # nothing, and the person can answer `w` again.
             self.notify(str(error), severity="error")
             return
@@ -2904,7 +2905,7 @@ class MonitorApp(App):
     def show_draft(self, inp_path, atoms, group=None) -> None:
         """Show a draft this TUI itself wrote, through the focus path and with
         the same atoms picked (D10); a move draft also carries the group that
-        moved, so it is highlighted like the preview was (D5). An agent's
+        moved, so it is highlighted like the edit was (D5). An agent's
         waiting request is answered first, and the draft stays written: a
         person's `w` must never consume the answer an agent's `orcamon focus`
         waits for."""
@@ -3841,8 +3842,8 @@ class MonitorApp(App):
             "as_derive": None,
             "focus": self._last_focus,
         }
-        if geometry.session.preview is not None:
-            doc["draft"] = {"action": geometry.session.preview.action}
+        if geometry.session.edits:
+            doc["draft"] = {"action": geometry.session.edits[-1].action}
         if job is not None:
             atoms, shown = geometry_shown(job, point)
             following = chart.following
@@ -3940,7 +3941,7 @@ class MonitorApp(App):
         """Say WHICH geometry the pane is drawing -- and, when the requested
         one had no coordinates printed or printed only a multilayer job's QM
         subsystem, that it is drawing another -- then its Geometry energy,
-        what the atoms the person picked measure on it, plus the preview's
+        what the atoms the person picked measure on it, plus the newest edit's
         action while one is live (D7). The bottom border names the job the
         pane draws, so a maximized pane still names its file (D3)."""
         _, shown = geometry_shown(job, point)
@@ -3965,7 +3966,7 @@ class MonitorApp(App):
             title += f" · {picked}"
         if geometry.session.group:
             title += f" · group {len(geometry.session.group)}"
-        draft = geometry.session.preview
+        draft = geometry.session.edits[-1] if geometry.session.edits else None
         if draft is not None:
             title += f" · DRAFT {draft.action}"
             new = len(draft.result.new_bonds)

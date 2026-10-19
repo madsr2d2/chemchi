@@ -3,8 +3,8 @@ D12).
 
 `EditSession` owns what the pane shows -- the job, the path point and the
 atoms drawn -- the picks, the group and its undo, the pending QM-region
-change and the preview, and the rules between them. The widget keeps the
-camera, the drawing, the keys, the prompts and the timers, and asks the
+change and the pending edits, and the rules between them. The widget keeps
+the camera, the drawing, the keys, the prompts and the timers, and asks the
 session what to do. It imports no terminal or graphics library: the core's
 edit, selection and geometry code are its only dependencies, so its rules
 can be exercised with no terminal.
@@ -20,10 +20,10 @@ from ..core.job import Job
 from ..core.orca_input import qm_atoms
 from ..core.report import describe_point, geometry_shown
 
-# D7: what `+`/`-` step a previewed value by, per selection size.
+# D7: what `+`/`-` step a live value edit by, per selection size.
 NUDGE_STEP = {2: 0.05, 3: 1.0, 4: 5.0}
 
-# D4: what `+`/`-` step a live group-move preview by (angstrom).
+# D4: what `+`/`-` step a live group-move edit by (angstrom).
 GROUP_MOVE_STEP = 0.25
 
 
@@ -59,8 +59,8 @@ class Outcome:
 class SetPrompt:
     """The facts the `e` prompt is built from (D7): the kind of value the
     picks name, the value the job's geometry has now, and the value the prompt
-    is pre-filled with -- the live preview's target when there is one for
-    these picks, the job's own value otherwise."""
+    is pre-filled with -- the live edit's target when there is one for these
+    picks, the job's own value otherwise."""
 
     kind: str
     now: float
@@ -70,17 +70,17 @@ class SetPrompt:
 @dataclass
 class MovePrompt:
     """The facts the `t` prompt is built from (D4): the distance the prompt is
-    pre-filled with -- the live group-move preview's target, or one angstrom."""
+    pre-filled with -- the live group-move edit's target, or one angstrom."""
 
     start: float
 
 
 @dataclass
-class Preview:
-    """One previewed edit of the pane's own geometry (D7).
+class PendingEdit:
+    """One pending edit of the pane's own geometry (D7).
 
     `base` is the atom list the result was computed from, held by identity so
-    the preview is dropped the moment the pane stops showing it. `w` is what
+    the edit is dropped the moment the pane stops showing it. `w` is what
     writes `result.atoms`; nothing is written before then. `result` is an
     `EditResult` for a value edit and a `GroupMove` for a group move; `group`
     names the moved atoms of a group move and is None for a value edit (D4).
@@ -101,8 +101,8 @@ class DraftPlan:
     """What `w` would write, or nothing to write (D6, D10).
 
     `job` is the job the draft is written from, `atoms` the geometry of the
-    new job (the preview's own, or the atoms of the geometry shown when only
-    the QM region changes), `note` the line that names the job, the
+    new job (the newest edit's own, or the atoms of the geometry shown when
+    only the QM region changes), `note` the line that names the job, the
     geometry's place on the path and each change, `qm_atoms` the new QM
     region when the region changes, and `picked` and `group` the selection
     the written job is shown with.
@@ -118,8 +118,8 @@ class DraftPlan:
 
 class EditSession:
     """The geometry pane's edit session: the shown job and point, the picks,
-    the group and its undo, the pending QM-region change and the preview, and
-    the rules between them."""
+    the group and its undo, the pending QM-region change and the pending
+    edits, and the rules between them."""
 
     def __init__(self) -> None:
         # The job and path point the pane is asked to show. `point` is the
@@ -141,9 +141,9 @@ class EditSession:
         # draws `after` as the QM split, escape drops it, a new job drops it,
         # and `w` writes it as a checked draft.
         self.qm_change: tuple[frozenset, frozenset] | None = None
-        # The previewed edit the pane draws instead of the job's geometry, or
-        # None (D7); never written until `w`.
-        self.preview: Preview | None = None
+        # The pending edits the pane draws instead of the job's geometry,
+        # oldest first (D7); never written until `w`.
+        self.edits: list[PendingEdit] = []
         # The last `selection_problem` answer for a (geometry atoms, picks)
         # pair, so a redraw does not recompute every bond (`pick_problem`).
         self._note_cache: tuple | None = None
@@ -178,14 +178,15 @@ class EditSession:
         return self.atoms_for(self.job, self.point)
 
     def atoms_for(self, job: Job | None, point) -> list:
-        """The atoms the pane draws for `job` and `point`: the preview's own
-        while a preview made on exactly this geometry is live (D7), the job's
+        """The atoms the pane draws for `job` and `point`: the newest edit's
+        own while the list was made on exactly this geometry (D7), the job's
         otherwise. Free of side effects -- worker threads call it, so
-        `self.preview` is read once."""
-        preview = self.preview
-        if (preview is not None and preview.job is job
-                and preview.base is geometry_shown(job, point)[0]):
-            return preview.result.atoms
+        `self.edits` is read once, into a snapshot that a later append or
+        clear cannot change under the caller."""
+        edits = tuple(self.edits)
+        if (edits and edits[0].job is job
+                and edits[0].base is geometry_shown(job, point)[0]):
+            return edits[-1].result.atoms
         return geometry_shown(job, point)[0]
 
     def qm_region(self, job: Job | None) -> set | None:
@@ -198,21 +199,22 @@ class EditSession:
 
     def set_picks(self, atoms) -> Outcome:
         """Show `atoms` as picked: ringed and labelled, and measured in the
-        pane title (D5, D7). A preview was made for other atoms, so it goes."""
+        pane title (D5, D7). The newest edit was made for other atoms, so it
+        goes (D7)."""
         self.picks = tuple(atoms)
-        if self.preview is not None and self.preview.picked != self.picks:
-            self.preview = None
+        if self.edits and self.edits[-1].picked != self.picks:
+            self.edits.clear()
         return Outcome(changed=True)
 
     def set_group(self, atoms, keep_undo: bool = False) -> Outcome:
         """Show `atoms` as the group (D1): tinted in both renderers, never
         ringed. Every change empties the undo stack except those `[`/`]`/`M`
-        make, which keep it so `[` undoes them exactly (D5). A group-move
-        preview was made for other atoms, so it goes (D4)."""
+        make, which keep it so `[` undoes them exactly (D5). A group-move edit
+        was made for other atoms, so it goes (D4)."""
         self.group = frozenset(atoms)
-        if (self.preview is not None and self.preview.group is not None
-                and self.preview.group != self.group):
-            self.preview = None
+        if (self.edits and self.edits[-1].group is not None
+                and self.edits[-1].group != self.group):
+            self.edits.clear()
         if not keep_undo:
             self._group_undo.clear()
         return Outcome(changed=True)
@@ -223,31 +225,33 @@ class EditSession:
         self.qm_change = change
         return Outcome(changed=True)
 
-    def set_preview(self, preview: Preview | None) -> Outcome:
-        """Draw `preview` on the pane, or drop it with None (D7)."""
-        self.preview = preview
+    def set_preview(self, edit: PendingEdit | None) -> Outcome:
+        """Draw `edit` as the pane's one pending edit, or drop the list with
+        None (D7)."""
+        self.edits = [] if edit is None else [edit]
         return Outcome(changed=True)
 
     def drop_stale_preview(self, job: Job | None, point) -> Outcome:
-        """Drop the preview when the pane no longer shows the geometry it was
-        made on (D9); reports that one was dropped, so the caller can say so."""
-        preview = self.preview
-        if preview is None or (preview.job is job
-                               and preview.base is geometry_shown(job, point)[0]):
+        """Drop the pending edits when the pane no longer shows the geometry
+        they were made on (D9); reports that they were dropped, so the caller
+        can say so."""
+        edits = tuple(self.edits)
+        if not edits or (edits[0].job is job
+                         and edits[0].base is geometry_shown(job, point)[0]):
             return Outcome()
-        self.preview = None
+        self.edits.clear()
         return Outcome(preview_dropped=True)
 
     @property
     def steps_a_preview(self) -> bool:
-        """Whether `+`/`-`/`=` have a live preview to step, rather than a
-        camera zoom to change; picks alone do not start one (D1)."""
-        return self.preview is not None
+        """Whether `+`/`-`/`=` have a live edit to step, rather than a camera
+        zoom to change; picks alone do not start one (D1)."""
+        return bool(self.edits)
 
     def _base(self) -> list:
-        """The job's OWN atoms for the shown job and point -- never the
-        preview's -- so a value is always computed from the job and "was"
-        names the job's value (D7)."""
+        """The job's OWN atoms for the shown job and point -- never an edit's
+        -- so a value is always computed from the job and "was" names the
+        job's value (D7)."""
         return geometry_shown(self.job, self.point)[0]
 
     def pick_problem(self, atoms=None, picks=None) -> str | None:
@@ -289,8 +293,8 @@ class EditSession:
         if not self.group or not self.picks:
             return Outcome(refusal="ctrl+click the atoms to move, then click the "
                                    "atoms to move them away from")
-        preview = self.preview
-        start = preview.target if (preview is not None and preview.group is not None) else 1.0
+        edit = self.edits[-1] if self.edits else None
+        start = edit.target if (edit is not None and edit.group is not None) else 1.0
         return Outcome(info=MovePrompt(start=start))
 
     def preview_value(self, target: float) -> Outcome:
@@ -298,9 +302,9 @@ class EditSession:
         (D7).
 
         The result is computed from the job's own atoms every time, never from
-        the previous preview, so "was" always names the job's value; a refused
-        edit says why and changes nothing. An edit that makes a new bond is
-        still previewed and still writable, with today's warning."""
+        an earlier edit, so "was" always names the job's value; a refused edit
+        says why and changes nothing. An edit that makes a new bond is still
+        previewed and still writable, with today's warning."""
         base, shown = geometry_shown(self.job, self.point)
         problem = self.pick_problem(base, self.picks)
         if problem is not None:
@@ -309,10 +313,10 @@ class EditSession:
             result = geometry_edit.set_value(base, self.picks, target)
         except geometry_edit.EditError as error:
             return Outcome(refusal=str(error))
-        self.preview = Preview(
+        self.edits.append(PendingEdit(
             job=self.job, base=base, picked=tuple(self.picks), target=target,
             result=result, action=geometry_edit.set_text(self.picks, result),
-            where=describe_point(shown) or "latest")
+            where=describe_point(shown) or "latest"))
         return self._previewed(result)
 
     def preview_move(self, distance: float) -> Outcome:
@@ -325,23 +329,23 @@ class EditSession:
                                               distance=distance)
         except ValueError as error:
             return Outcome(refusal=str(error))
-        self.preview = Preview(
+        self.edits.append(PendingEdit(
             job=self.job, base=base, picked=tuple(self.picks), target=distance,
             result=result, action=geometry_edit.move_text(self.group, self.picks, result),
-            where=describe_point(shown) or "latest", group=frozenset(self.group))
+            where=describe_point(shown) or "latest", group=frozenset(self.group)))
         return self._previewed(result)
 
     def step(self, sign: float) -> Outcome:
-        """`+`/`=`/`-`: step the live preview by one step (D1, D4, D7).
+        """`+`/`=`/`-`: step the live edit by one step (D1, D4, D7).
 
         A group move steps by GROUP_MOVE_STEP, and a step heading through zero
         goes one more step so the move lands on the other side. A value steps
-        by NUDGE_STEP[its kind] from the live preview's target when there is
-        one for these picks and from the job's own value otherwise, and a
+        by NUDGE_STEP[its kind] from the live edit's target when there is one
+        for these picks and from the job's own value otherwise, and a
         dihedral wraps at ±180°."""
-        preview = self.preview
-        if preview is not None and preview.group is not None:
-            target = preview.target + sign * GROUP_MOVE_STEP
+        edit = self.edits[-1] if self.edits else None
+        if edit is not None and edit.group is not None:
+            target = edit.target + sign * GROUP_MOVE_STEP
             if abs(target) < 1e-9:
                 target += sign * GROUP_MOVE_STEP
             return self.preview_move(target)
@@ -359,17 +363,17 @@ class EditSession:
         return self.preview_value(target)
 
     def _value_target(self) -> float | None:
-        """The target of the live value preview for the picks, when there is
-        one. A group-move preview's `target` is the distance the group
-        travels, not the picked value `e` sets, so it never answers here (D4)."""
-        preview = self.preview
-        if (preview is not None and preview.group is None
-                and preview.picked == self.picks):
-            return preview.target
+        """The target of the live value edit for the picks, when there is one.
+        A group-move edit's `target` is the distance the group travels, not the
+        picked value `e` sets, so it never answers here (D4)."""
+        edit = self.edits[-1] if self.edits else None
+        if (edit is not None and edit.group is None
+                and edit.picked == self.picks):
+            return edit.target
         return None
 
     def _previewed(self, result) -> Outcome:
-        """The outcome of a preview that was just made: what changed, plus
+        """The outcome of an edit that was just made: what changed, plus
         today's warning when the edit makes a new bond."""
         outcome = Outcome(changed=True)
         if result.new_bonds:
@@ -483,15 +487,15 @@ class EditSession:
     def back_out(self, past_animation: bool = False) -> Outcome:
         """`escape`: back out one step, in the pane's own order (D1, D5-D7).
 
-        The session's own steps come first -- the preview, then the pending
-        QM-region change -- and it reports which one it took, or that it had
-        none of its own. `past_animation` says the widget's mode animation and
-        its rocking, which stop at their place between the pending change and
-        the picks, are behind us: only then do the picks clear, then the
-        group. Each step is one escape; nothing changes when there is nothing
-        left to back out of."""
-        if self.preview is not None:
-            self.preview = None
+        The session's own steps come first -- the pending edits, then the
+        pending QM-region change -- and it reports which one it took, or that
+        it had none of its own. `past_animation` says the widget's mode
+        animation and its rocking, which stop at their place between the
+        pending change and the picks, are behind us: only then do the picks
+        clear, then the group. Each step is one escape; nothing changes when
+        there is nothing left to back out of."""
+        if self.edits:
+            self.edits.clear()
             return Outcome(changed=True, backed_out="preview")
         if self.qm_change is not None:
             self.qm_change = None
@@ -510,27 +514,27 @@ class EditSession:
         """What `w` would write as a new job, or nothing when there is no
         change to write (D6, D10).
 
-        The atoms are the preview's own, or the atoms of the geometry shown
-        when only the QM region changes; the note names the job, the
-        geometry's place on the path and each change, the preview's action
-        first; the picks and the group are the ones the written job is shown
-        with. The prompts, the keywords and the core draft operation stay in
-        the widget."""
-        preview = self.preview
+        The atoms are the newest edit's own, or the atoms of the geometry
+        shown when only the QM region changes; the note names the job, the
+        geometry's place on the path and each change, the edit's action first;
+        the picks and the group are the ones the written job is shown with.
+        The prompts, the keywords and the core draft operation stay in the
+        widget."""
+        edit = self.edits[-1] if self.edits else None
         change = self.qm_change
-        if preview is None and change is None:
+        if edit is None and change is None:
             return Outcome()
-        if preview is not None:
-            job = preview.job
-            atoms = preview.result.atoms
-            where = preview.where
-            picked, group = preview.picked, preview.group
+        if edit is not None:
+            job = edit.job
+            atoms = edit.result.atoms
+            where = edit.where
+            picked, group = edit.picked, edit.group
         else:
             job = self.job
             atoms, shown = geometry_shown(self.job, self.point)
             where = describe_point(shown) or "latest"
             picked, group = tuple(self.picks), self.group or None
-        actions = [preview.action] if preview is not None else []
+        actions = [edit.action] if edit is not None else []
         if change is not None:
             actions.append(f"QMAtoms {len(change[0])} -> {len(change[1])}")
         return Outcome(info=DraftPlan(
@@ -540,10 +544,10 @@ class EditSession:
             picked=picked, group=group))
 
     def written(self) -> Outcome:
-        """The plan `write_target` described has been written: the preview and
-        the pending QM-region change are gone (D6, D10). The widget makes the
-        draft through the core operation and reports it here; a refused write
-        never reaches this."""
-        self.preview = None
+        """The plan `write_target` described has been written: the pending
+        edits and the pending QM-region change are gone (D6, D10). The widget
+        makes the draft through the core operation and reports it here; a
+        refused write never reaches this."""
+        self.edits.clear()
         self.qm_change = None
         return Outcome(changed=True)

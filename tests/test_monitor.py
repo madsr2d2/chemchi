@@ -3010,9 +3010,9 @@ def test_the_edit_session_shows_a_job_and_a_point():
 
 def test_the_edit_session_owns_the_edit_state():
     print("\nthe EditSession owns the picks, the group, the pending QM-region "
-          "change and the preview, and drops them by its rules (#75)")
+          "change and the pending edits, and drops them by its rules (#75)")
     from orcamon.core import edit as geometry_edit
-    from orcamon.tui.editsession import EditSession, Preview
+    from orcamon.tui.editsession import EditSession, PendingEdit
 
     job = _session_job(cycles=2)
     other = _session_job(stem="other")
@@ -3021,34 +3021,34 @@ def test_the_edit_session_owns_the_edit_state():
 
     picks = (3, 4)
 
-    def value_preview(target=1.2):
+    def value_edit(target=1.2):
         result = geometry_edit.set_value(base, picks, target)
-        return Preview(job=job, base=base, picked=picks, target=target,
-                       result=result, action=geometry_edit.set_text(picks, result),
-                       where="latest")
+        return PendingEdit(job=job, base=base, picked=picks, target=target,
+                           result=result, action=geometry_edit.set_text(picks, result),
+                           where="latest")
 
-    def move_preview(distance=1.0):
+    def move_edit(distance=1.0):
         result = geometry_edit.move_group(base, {7, 8, 9}, {0, 1}, distance=distance)
-        return Preview(job=job, base=base, picked=picks, target=distance,
-                       result=result, where="latest", group=frozenset({7, 8, 9}),
-                       action=geometry_edit.move_text({7, 8, 9}, {0, 1}, result))
+        return PendingEdit(job=job, base=base, picked=picks, target=distance,
+                           result=result, where="latest", group=frozenset({7, 8, 9}),
+                           action=geometry_edit.move_text({7, 8, 9}, {0, 1}, result))
 
     session = EditSession()
     session.show(job, early)
-    check("a fresh session has no picks, group, pending change or preview",
+    check("a fresh session has no picks, group, pending change or edits",
           session.picks == () and session.group == frozenset()
-          and session.qm_change is None and session.preview is None,
-          f"{session.picks} {session.group} {session.qm_change} {session.preview}")
+          and session.qm_change is None and not session.edits,
+          f"{session.picks} {session.group} {session.qm_change} {session.edits}")
 
     session.set_picks(picks)
     session.set_group(frozenset({3, 4}))
     session.set_qm_change((frozenset({0}), frozenset({0, 1})))
-    session.set_preview(value_preview())
-    check("the picks, group, pending change and preview are public state",
+    session.set_preview(value_edit())
+    check("the picks, group, pending change and edits are public state",
           session.picks == picks and session.group == frozenset({3, 4})
           and session.qm_change == (frozenset({0}), frozenset({0, 1}))
-          and session.preview is not None,
-          f"{session.picks} {session.group} {session.qm_change}")
+          and session.edits,
+          f"{session.picks} {session.group} {session.qm_change} {session.edits}")
 
     check("the drawn QM region is the pending change's `after` for the shown job",
           session.qm_region(job) == {0, 1}, f"{session.qm_region(job)}")
@@ -3072,43 +3072,48 @@ def test_the_edit_session_owns_the_edit_state():
           and session.qm_change is not None,
           f"{session.picks} {session.group} {session.qm_change}")
 
-    session.set_preview(value_preview())
+    session.set_preview(value_edit())
     dropped = session.drop_stale_preview(job, late)
-    check("a preview is dropped, and reported dropped, when the shown geometry "
-          "is no longer the one it was made on",
-          dropped.preview_dropped and session.preview is None, f"{dropped}")
+    check("the pending edits are dropped, and reported dropped, when the shown "
+          "geometry is no longer the one they were made on",
+          dropped.preview_dropped and not session.edits, f"{dropped}")
 
-    session.set_preview(value_preview())
+    session.set_preview(value_edit())
+    dropped = session.drop_stale_preview(other, None)
+    check("another job drops them the same way",
+          dropped.preview_dropped and not session.edits, f"{dropped}")
+
+    session.set_preview(value_edit())
     kept = session.drop_stale_preview(job, early)
-    check("a preview made on the geometry shown is kept and not reported",
-          not kept.preview_dropped and session.preview is not None, f"{kept}")
+    check("pending edits made on the geometry shown are kept and not reported",
+          not kept.preview_dropped and session.edits, f"{kept}")
 
     session.set_picks((0, 1))
-    check("setting other picks drops a value preview",
-          session.preview is None, f"{session.preview}")
+    check("setting other picks drops a value edit",
+          not session.edits, f"{session.edits}")
 
     session.set_picks(picks)
-    session.set_preview(value_preview())
+    session.set_preview(value_edit())
     session.set_picks(picks)
-    check("setting the same picks keeps a value preview",
-          session.preview is not None, f"{session.preview}")
+    check("setting the same picks keeps a value edit",
+          session.edits, f"{session.edits}")
 
-    session.set_preview(move_preview())
+    session.set_preview(move_edit())
     session.set_group(frozenset({2, 3}))
-    check("setting another group drops a group-move preview",
-          session.preview is None, f"{session.preview}")
+    check("setting another group drops a group-move edit",
+          not session.edits, f"{session.edits}")
 
-    session.set_preview(value_preview())
+    session.set_preview(value_edit())
     session.set_group(frozenset({2, 3}))
-    check("setting another group keeps a value preview",
-          session.preview is not None, f"{session.preview}")
+    check("setting another group keeps a value edit",
+          session.edits, f"{session.edits}")
 
-    preview = value_preview()
-    session.set_preview(preview)
-    check("atoms is the preview's own while it is live",
-          session.atoms is preview.result.atoms, f"{session.atoms}")
+    edit = value_edit()
+    session.set_preview(edit)
+    check("atoms is the list's newest edit while it is anchored",
+          session.atoms is edit.result.atoms, f"{session.atoms}")
     session.set_preview(None)
-    check("atoms is the job's own once the preview is dropped",
+    check("atoms is the job's own once the list is dropped",
           session.atoms is early.atoms, f"{session.atoms}")
 
 
@@ -3277,24 +3282,25 @@ def test_the_edit_session_previews_and_steps_an_edit():
           f"{session.value_prompt().info}")
 
     outcome = session.preview_value(1.2)
-    check("a value preview that makes a new bond warns with today's text and "
-          "still sets the preview",
-          outcome.changed and session.preview is not None
+    check("a value edit that makes a new bond warns with today's text and "
+          "still appends the edit",
+          outcome.changed and session.edits
           and outcome.warning == ("the edit makes 1 new bond(s): 0-4 1.921 Å; "
                                   "w still writes it"),
           f"{outcome.warning!r}")
-    check("atoms becomes the preview's own edited atoms",
-          session.atoms is session.preview.result.atoms, f"{session.atoms}")
+    check("atoms becomes the newest edit's own edited atoms",
+          session.atoms is session.edits[-1].result.atoms, f"{session.atoms}")
 
     session.preview_value(1.4)
-    check("a second preview is computed from the job's atoms, not the first's",
-          session.preview.result.before == 1.82 and session.preview.result.after == 1.4,
-          f"{session.preview.result.before} {session.preview.result.after}")
+    check("a second edit is computed from the job's atoms, not the first's",
+          session.edits[-1].result.before == 1.82
+          and session.edits[-1].result.after == 1.4,
+          f"{session.edits[-1].result.before} {session.edits[-1].result.after}")
 
-    kept = session.preview
+    kept = session.edits[-1]
     refused = session.preview_value(0.0)
-    check("a refused value edit returns its message and leaves the preview as it was",
-          refused.refusal == "a distance must be positive" and session.preview is kept,
+    check("a refused value edit returns its message and leaves the list as it was",
+          refused.refusal == "a distance must be positive" and session.edits[-1] is kept,
           f"{refused.refusal!r}")
 
     moved = EditSession()
@@ -3302,48 +3308,50 @@ def test_the_edit_session_previews_and_steps_an_edit():
     moved.set_picks((0, 1))
     moved.set_group(frozenset({2, 3, 4}))
     outcome = moved.preview_move(1.0)
-    check("a group-move preview names its group",
-          outcome.changed and moved.preview.group == frozenset({2, 3, 4})
-          and moved.preview.target == 1.0, f"{moved.preview}")
+    check("a group-move edit names its group",
+          outcome.changed and moved.edits[-1].group == frozenset({2, 3, 4})
+          and moved.edits[-1].target == 1.0, f"{moved.edits}")
     check("the t prompt is pre-filled with the live move's distance",
           moved.move_prompt().info.start == 1.0, f"{moved.move_prompt().info}")
 
     refused = moved.preview_move(0.0)
-    check("a refused move returns its message and leaves the preview as it was",
+    check("a refused move returns its message and leaves the list as it was",
           refused.refusal == "a move of 0 Å changes nothing"
-          and moved.preview.group == frozenset({2, 3, 4}),
-          f"{refused.refusal!r} {moved.preview}")
+          and moved.edits[-1].group == frozenset({2, 3, 4}),
+          f"{refused.refusal!r} {moved.edits}")
 
     session.set_preview(None)
     session.step(1.0)
-    check("a step with no preview starts from the job's value",
-          session.preview.target == 1.82 + NUDGE_STEP[2], f"{session.preview.target}")
+    check("a step with no edit starts from the job's value",
+          session.edits[-1].target == 1.82 + NUDGE_STEP[2],
+          f"{session.edits[-1].target}")
     session.step(1.0)
-    check("a step with a preview starts from its target",
-          session.preview.target == 1.82 + 2 * NUDGE_STEP[2], f"{session.preview.target}")
+    check("a step with an edit starts from its target",
+          session.edits[-1].target == 1.82 + 2 * NUDGE_STEP[2],
+          f"{session.edits[-1].target}")
 
     session.set_picks((0, 3, 4))
     session.step(1.0)
     check("an angle steps by its own size",
-          session.preview.target == measure(session.preview.base, (0, 3, 4))[1]
-          + NUDGE_STEP[3], f"{session.preview.target}")
+          session.edits[-1].target == measure(session.edits[-1].base, (0, 3, 4))[1]
+          + NUDGE_STEP[3], f"{session.edits[-1].target}")
 
     session.set_picks((2, 0, 3, 4))
     session.step(1.0)
     check("a dihedral steps by its own size and wraps past 180° to the "
           "negative side",
-          session.preview.target == -175.0, f"{session.preview.target}")
+          session.edits[-1].target == -175.0, f"{session.edits[-1].target}")
 
     moved.set_group(frozenset({2, 3, 4}))
     moved.set_picks((0, 1))
     moved.preview_move(1.0)
     moved.step(1.0)
     check("a group move steps by its own size",
-          moved.preview.target == 1.0 + GROUP_MOVE_STEP, f"{moved.preview.target}")
+          moved.edits[-1].target == 1.0 + GROUP_MOVE_STEP, f"{moved.edits[-1].target}")
     moved.preview_move(-GROUP_MOVE_STEP)
     moved.step(1.0)
     check("a group-move step through zero lands on the other side",
-          moved.preview.target == GROUP_MOVE_STEP, f"{moved.preview.target}")
+          moved.edits[-1].target == GROUP_MOVE_STEP, f"{moved.edits[-1].target}")
 
 
 def test_the_edit_session_backs_out_in_order():
@@ -3363,13 +3371,13 @@ def test_the_edit_session_backs_out_in_order():
     session.preview_value(2.0)
 
     first = session.back_out()
-    check("with a preview, a pending change, picks and a group all set, back-out "
-          "drops the preview first and keeps the rest",
+    check("with edits, a pending change, picks and a group all set, back-out "
+          "drops the edits first and keeps the rest",
           first.backed_out == "preview" and first.changed
-          and session.preview is None
+          and not session.edits
           and session.qm_change == (frozenset({0}), frozenset({0, 1}))
           and session.picks == (3, 4) and session.group == frozenset({7, 8, 9}),
-          f"{first} {session.preview} {session.qm_change} {session.picks} "
+          f"{first} {session.edits} {session.qm_change} {session.picks} "
           f"{session.group}")
 
     second = session.back_out()
@@ -3416,17 +3424,17 @@ def test_the_edit_session_says_what_w_would_write():
 
         session = EditSession()
         session.show(job, early)
-        check("with no preview and no pending change there is nothing to write",
+        check("with no edit and no pending change there is nothing to write",
               session.write_target().info is None, f"{session.write_target()}")
 
         session.set_picks((3, 4))
         session.set_group(frozenset({7, 8, 9}))
         session.preview_value(2.0)
-        preview = session.preview
+        edit = session.edits[-1]
         plan = session.write_target().info
-        check("a preview alone names the job, the cycle and its action, and "
-              "writes the preview's own atoms",
-              plan.job is job and plan.atoms is preview.result.atoms
+        check("an edit alone names the job, the cycle and its action, and "
+              "writes the edit's own atoms",
+              plan.job is job and plan.atoms is edit.result.atoms
               and plan.note == ("qmx · cycle 1 · set distance 3-4 to 2.000 Å "
                                 "(was 1.820 Å)")
               and plan.qm_atoms is None and plan.picked == (3, 4)
@@ -3448,19 +3456,19 @@ def test_the_edit_session_says_what_w_would_write():
 
         session.preview_value(2.0)
         plan = session.write_target().info
-        check("with both, the note names the preview's action first and the "
+        check("with both, the note names the edit's action first and the "
               "QM-region change second",
               plan.note == ("qmx · cycle 1 · set distance 3-4 to 2.000 Å "
                             "(was 1.820 Å) · QMAtoms 4 -> 7")
-              and plan.atoms is session.preview.result.atoms
+              and plan.atoms is session.edits[-1].result.atoms
               and plan.qm_atoms == frozenset({0, 1, 2, 3, 7, 8, 9}),
               f"{plan.note!r}")
 
         session.written()
-        check("once the write is reported the preview and the pending change "
+        check("once the write is reported the edits and the pending change "
               "are gone",
-              session.preview is None and session.qm_change is None,
-              f"{session.preview} {session.qm_change}")
+              not session.edits and session.qm_change is None,
+              f"{session.edits} {session.qm_change}")
 
         moved = EditSession()
         moved.show(_session_job(atoms=MOVE_ATOMS), None)
@@ -3468,12 +3476,70 @@ def test_the_edit_session_says_what_w_would_write():
         moved.set_group(frozenset({2, 3, 4}))
         moved.preview_move(1.0)
         plan = moved.write_target().info
-        check("a group-move preview writes its own moved atoms and names the "
+        check("a group-move edit writes its own moved atoms and names the "
               "group the new job is shown with",
-              plan.atoms is moved.preview.result.atoms
+              plan.atoms is moved.edits[-1].result.atoms
               and plan.note.endswith("move 3 atoms (2:4) +1.00 Å away from 0:1")
               and plan.group == frozenset({2, 3, 4})
               and plan.picked == (0, 1), f"{plan}")
+
+
+def test_one_pending_edit_composites_like_the_single_edit():
+    print("\na session's one-element list of pending edits draws and writes the "
+          "atoms the single preview did (#120)")
+    from orcamon.core import edit as geometry_edit
+    from orcamon.tui.editsession import EditSession, PendingEdit
+
+    job = _session_job(cycles=2)
+    early, late = job.state.points
+    session = EditSession()
+    session.show(job, late)
+    session.set_picks((3, 4))
+    outcome = session.preview_value(1.2)
+
+    expected = geometry_edit.set_value(late.atoms, (3, 4), 1.2)
+    check("a value edit appends one PendingEdit to the session's list",
+          outcome.changed and len(session.edits) == 1
+          and isinstance(session.edits[0], PendingEdit)
+          and session.edits[0].base is late.atoms
+          and session.edits[0].job is job,
+          f"{session.edits}")
+    check("the one edit composites to the atoms set_value makes directly",
+          session.atoms_for(job, late) == expected.atoms
+          and session.atoms is session.edits[-1].result.atoms,
+          f"{session.atoms} {expected.atoms}")
+    check("and the list does not composite on another point",
+          session.atoms_for(job, early) is early.atoms,
+          f"{session.atoms_for(job, early)}")
+
+    plan = session.write_target().info
+    check("w writes that one edit's atoms and names its action",
+          plan.atoms is session.edits[-1].result.atoms
+          and plan.atoms == expected.atoms
+          and plan.note == ("job · cycle 2 · set distance 3-4 to 1.200 Å "
+                            "(was 1.820 Å)"),
+          f"{plan}")
+
+    moved = EditSession()
+    move_job = _session_job(atoms=MOVE_ATOMS)
+    moved.show(move_job, None)
+    moved.set_picks((0, 1))
+    moved.set_group(frozenset({2, 3, 4}))
+    moved.preview_move(1.0)
+    base, _ = geometry_shown(move_job, None)
+    expected = geometry_edit.move_group(base, {2, 3, 4}, {0, 1}, distance=1.0)
+    check("a group move appended one PendingEdit that composites to move_group's atoms",
+          len(moved.edits) == 1
+          and moved.atoms_for(move_job, None) == expected.atoms
+          and moved.atoms is moved.edits[-1].result.atoms,
+          f"{moved.atoms} {expected.atoms}")
+    plan = moved.write_target().info
+    check("w writes the move's atoms and its group",
+          plan.atoms is moved.edits[-1].result.atoms
+          and plan.atoms == expected.atoms
+          and plan.picked == (0, 1)
+          and plan.group == frozenset({2, 3, 4}),
+          f"{plan}")
 
 
 def test_a_status_reads_in_five_letters():
@@ -7451,6 +7517,7 @@ TESTS = [
     "test_the_edit_session_previews_and_steps_an_edit",
     "test_the_edit_session_backs_out_in_order",
     "test_the_edit_session_says_what_w_would_write",
+    "test_one_pending_edit_composites_like_the_single_edit",
     "test_a_status_reads_in_five_letters",
     "test_every_marker_reaches_its_parser",
     "test_the_phase_is_read_from_the_last_banner",
