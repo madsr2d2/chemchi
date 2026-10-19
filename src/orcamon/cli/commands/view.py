@@ -76,7 +76,13 @@ def handler(args) -> Result:
         lines.append(f"{'note':<11}{doc['selection_note']}")
     draft = doc.get("draft")
     if draft is not None:
-        lines.append(f"{'draft':<11}{draft['action']}, in the TUI, not written")
+        # #124: the document lists every pending edit, oldest first, in
+        # `actions`; one edit prints as it always has, and an older TUI's
+        # document carries only `action`.
+        actions = draft.get("actions")
+        pending = (f"{len(actions)} edits: " + " · ".join(actions)
+                   if actions and len(actions) > 1 else draft["action"])
+        lines.append(f"{'draft':<11}{pending}, in the TUI, not written")
     # PF6/D8: the pending QM-region change `G` made and the ready `orcamon
     # derive` command that writes it. An older document has neither key and
     # prints exactly as before.

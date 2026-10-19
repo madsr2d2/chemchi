@@ -3926,7 +3926,10 @@ class MonitorApp(App):
             "focus": self._last_focus,
         }
         if geometry.session.edits:
-            doc["draft"] = {"action": geometry.session.edits[-1].action}
+            # #124: every pending edit, oldest first; `action` stays the
+            # newest so a reader of an older document still works.
+            actions = [edit.action for edit in geometry.session.edits]
+            doc["draft"] = {"action": actions[-1], "actions": actions}
         if job is not None:
             atoms, shown = geometry_shown(job, point)
             following = chart.following
