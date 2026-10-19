@@ -42,6 +42,7 @@ from ..core.geometry import (
 )
 from ..core.job import Job
 from ..core.liveness import lookup, make_probe
+from ..core.parser import HISTORY_LEN
 from ..core.report import (
     FINISHED_WITH_FLAGS_STYLE, STATUS_STYLE, Line, build_report, describe_point,
     geometry_shown, render_summary_markup, summary_lines,
@@ -496,7 +497,12 @@ class ConvergencePlot(PlotextPlot):
         if self._mode == "scan":
             return (self._points[0].energy if self._points else None), "the first step"
         if self._mode in ("opt", "all"):
-            return (self._points[0].energy if self._points else None), "the first geometry"
+            # These points come from the job's bounded history: once it is
+            # full, the oldest point plotted is the oldest one kept, not the
+            # first the job computed -- `orcamon energies` says the same.
+            full = self._job is not None and len(self._job.state.points) >= HISTORY_LEN
+            words = "the oldest geometry kept" if full else "the first geometry"
+            return (self._points[0].energy if self._points else None), words
         return None, None
 
     def _select(self, index: int) -> None:

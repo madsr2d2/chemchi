@@ -199,7 +199,8 @@ The electronic energy of one geometry of a job -- an optimization cycle, a
 scan step, a conformer, an IRC point or an NEB image -- as opposed to the job's
 final energy, the one result it ends at. Its relative value is quoted against a
 baseline named with it: the TS for an IRC, image 0 for an NEB, the lowest
-conformer or pose for an ensemble, the first geometry otherwise.
+conformer or pose for an ensemble, the first geometry otherwise -- or, once a
+long run has outgrown the kept history, the oldest geometry kept.
 _Avoid_: per-frame energy, step energy
 
 **Picks**:
