@@ -3361,7 +3361,7 @@ def test_the_edit_session_previews_and_steps_an_edit():
 
 
 def test_the_edit_session_backs_out_in_order():
-    print("\nthe EditSession backs out one step at a time: the preview, the "
+    print("\nthe EditSession backs out one step at a time: the newest edit, the "
           "pending QM-region change, then -- past the widget's animation -- "
           "the picks, then the group (#75)")
     from orcamon.tui.editsession import EditSession
@@ -3377,9 +3377,9 @@ def test_the_edit_session_backs_out_in_order():
     session.preview_value(2.0)
 
     first = session.back_out()
-    check("with edits, a pending change, picks and a group all set, back-out "
-          "drops the edits first and keeps the rest",
-          first.backed_out == "preview" and first.changed
+    check("with an edit, a pending change, picks and a group all set, back-out "
+          "removes the edit first and keeps the rest",
+          first.backed_out == "edit" and first.changed
           and not session.edits
           and session.qm_change == (frozenset({0}), frozenset({0, 1}))
           and session.picks == (3, 4) and session.group == frozenset({7, 8, 9}),
@@ -3413,6 +3413,94 @@ def test_the_edit_session_backs_out_in_order():
           and session.group == frozenset()
           and sixth.backed_out is None and not sixth.changed,
           f"{fifth} {sixth} {session.group}")
+
+
+def test_escape_removes_one_edit_at_a_time():
+    print("\nescape removes the newest pending edit, leaving the rest drawn and "
+          "the picks and the group untouched; with none left the order goes on "
+          "to the QM change, the widget's animation, the picks and the group "
+          "(#122)")
+    from orcamon.tui.editsession import EditSession
+
+    job = _session_job(atoms=SELECT_ATOMS)
+    session = EditSession()
+    session.show(job, None)
+    session.set_group(frozenset({9}))
+    for picks, target in (((0, 3), 1.6), ((3, 4), 1.7), ((4, 5), 1.5)):
+        session.set_picks(picks)
+        session.preview_value(target)
+    first, second, third = session.edits
+    check("three edits are pending before the first press, the newest live",
+          len(session.edits) == 3 and session.live_edit is third,
+          f"{[edit.picked for edit in session.edits]} {session.live_edit}")
+
+    picks, group = session.picks, session.group
+    outcome = session.back_out()
+    check("the first press removes the newest edit and draws the one before it, "
+          "keeping the picks and the group",
+          outcome.backed_out == "edit" and len(session.edits) == 2
+          and session.edits == [first, second]
+          and session.atoms is second.result.atoms
+          and session.picks == picks and session.group == group,
+          f"{outcome} {[edit.picked for edit in session.edits]} "
+          f"{session.picks} {session.group}")
+    check("it reports two edits remaining with the one now newest not live",
+          outcome.info.remaining == 2 and not outcome.info.newest_live,
+          f"{outcome.info}")
+
+    # The first edit's picks are the ones the second was made away from:
+    # re-picking them leaves the first live, so the next press removes the
+    # second and reports a live newest.
+    session.set_picks(first.picked)
+    picks, group = session.picks, session.group
+    outcome = session.back_out()
+    check("the second press removes the next newest, draws the last, and keeps "
+          "the picks and the group",
+          outcome.backed_out == "edit" and session.edits == [first]
+          and session.atoms is first.result.atoms
+          and session.picks == picks and session.group == group,
+          f"{outcome} {[edit.picked for edit in session.edits]} "
+          f"{session.picks} {session.group}")
+    check("it reports one edit remaining and that it is live",
+          outcome.info.remaining == 1 and outcome.info.newest_live,
+          f"{outcome.info}")
+
+    picks, group = session.picks, session.group
+    outcome = session.back_out()
+    check("the third press removes the last edit and the pane draws the job "
+          "again, keeping the picks and the group",
+          outcome.backed_out == "edit" and not session.edits
+          and session.atoms is geometry_shown(job, None)[0]
+          and session.picks == picks and session.group == group,
+          f"{outcome} {session.edits} {session.picks} {session.group}")
+    check("it reports that no edit remains",
+          outcome.info.remaining == 0, f"{outcome.info}")
+
+    session.set_qm_change((frozenset({0}), frozenset({0, 1})))
+    outcome = session.back_out()
+    check("with no edits left the next press drops the pending QM change, "
+          "keeping the picks and the group",
+          outcome.backed_out == "qm_change" and session.qm_change is None
+          and session.picks == picks and session.group == group,
+          f"{outcome} {session.qm_change} {session.picks} {session.group}")
+
+    outcome = session.back_out()
+    check("then the session reports nothing of its own: the widget's running "
+          "animation comes before the picks",
+          outcome.backed_out is None and not outcome.changed
+          and session.picks == picks and session.group == group,
+          f"{outcome} {session.picks} {session.group}")
+
+    outcome = session.back_out(past_animation=True)
+    check("then the picks clear, keeping the group",
+          outcome.backed_out == "picks" and session.picks == ()
+          and session.group == group,
+          f"{outcome} {session.picks} {session.group}")
+
+    outcome = session.back_out(past_animation=True)
+    check("then the group clears",
+          outcome.backed_out == "group" and session.group == frozenset(),
+          f"{outcome} {session.group}")
 
 
 def test_the_edit_session_says_what_w_would_write():
@@ -7778,6 +7866,7 @@ TESTS = [
     "test_the_edit_session_cycles_the_qm_region",
     "test_the_edit_session_previews_and_steps_an_edit",
     "test_the_edit_session_backs_out_in_order",
+    "test_escape_removes_one_edit_at_a_time",
     "test_the_edit_session_says_what_w_would_write",
     "test_one_pending_edit_composites_like_the_single_edit",
     "test_the_edit_session_composes_several_edits",

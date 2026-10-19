@@ -597,7 +597,7 @@ GEOMETRY_BINDINGS = [
     ("shift+up", "pan_up", "Pan up"),
     ("shift+down", "pan_down", "Pan down"),
     ("e", "edit_value", "Set value"),
-    ("escape", "back_out", "Discard / clear"),
+    ("escape", "back_out", "Back out / clear"),
     ("w", "write_draft", "Write draft"),
     ("right_square_bracket", "grow_group", "Group +"),
     ("left_square_bracket", "shrink_group", "Group -"),
@@ -623,6 +623,18 @@ def edits_dropped_notice(count: int) -> str:
                 "made on")
     return (f"{count} edits discarded: the pane no longer shows the geometry "
             "they were made on")
+
+
+def edit_removed_notice(remaining: int, newest_live: bool) -> str:
+    """What escape says when it removes the newest pending edit (#122): today's
+    wording when the last one goes; otherwise how many remain, and, while the
+    edit now newest is not live, how to make it steppable again."""
+    if not remaining:
+        return "draft discarded"
+    notice = "1 edit remains" if remaining == 1 else f"{remaining} edits remain"
+    if not newest_live:
+        notice += ", re-pick to step the newest"
+    return notice
 
 
 def popup(title: str, keys: str) -> Vertical:
@@ -1412,16 +1424,18 @@ class RotatableGeometryImage(Widget):
 
         The session owns the order between its own steps and says which one
         it took; the widget stops what animates at its place in that order.
-        The pending edits go first, and the picks stay: they were there before
-        the edits and `escape` is undo, not clear. The pending QM-region
-        change goes next, keeping the picks for the same reason. With no edit
-        and no change, a mode animation or a rocking molecule stops -- both
-        together, as `o` stops the rock -- and the picks still stay. With
-        nothing animating either, the picks clear, then the group; with none
-        of those, there is nothing to do."""
+        The newest pending edit goes first, one per press, and the picks stay:
+        they were there before the edits and `escape` is undo, not clear. The
+        session reports how many edits remain; the notice wording is ours
+        (#122). The pending QM-region change goes next, keeping the picks for
+        the same reason. With no edit and no change, a mode animation or a
+        rocking molecule stops -- both together, as `o` stops the rock -- and
+        the picks still stay. With nothing animating either, the picks clear,
+        then the group; with none of those, there is nothing to do."""
         outcome = self.session.back_out()
-        if outcome.backed_out == "preview":
-            self.notify("draft discarded")
+        if outcome.backed_out == "edit":
+            facts = outcome.info
+            self.notify(edit_removed_notice(facts.remaining, facts.newest_live))
         elif outcome.backed_out is None:
             if self.mode_index is not None or self._rock_timer is not None:
                 self._stop_rock()
