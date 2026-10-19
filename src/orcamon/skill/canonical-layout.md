@@ -6,6 +6,7 @@
 - The layout file
 - The first pass: one round of questions
 - Reading the root
+- Keepers across passes
 - The move plan
 - What a pass moves
 - Live work stays
@@ -46,10 +47,16 @@ is not an orcamon command and nothing else refuses for you.
   the job whose chosen geometry seeds it, not merely the directory above it.
 - A **keeper** is the one job that fills a role. A job promoted by a pass is a
   **provisional keeper**; it becomes a **final keeper** only when the person
-  says so. A gate is necessary, never sufficient: a pass never makes a keeper
-  final on its own.
-- A role is **empty** until a keeper fills it. An empty role is reported, never
-  filled by a near-miss or an invented job.
+  says so, and only once its parent role is final. A gate is necessary, never
+  sufficient: a pass never makes a keeper final on its own.
+- A role is **empty**, **provisional** or **final**. It is empty until a keeper
+  fills it, provisional while its keeper is provisional, and final only when
+  the person calls its keeper final. An empty role is reported, never filled by
+  a near-miss or an invented job.
+- A keeper is **stale** when it was seeded from a parent keeper that has since
+  changed. It keeps its status but carries the flag, and it cannot become final
+  until it is re-derived from the new parent or the person says the old seed
+  stands.
 - Everything else goes to the **exploration archive**: the directory beside
   the tiers that keeps ended jobs the layout no longer needs.
 
@@ -59,11 +66,15 @@ The layout lives in `TREE.md` at the orcamon root: the directory `--root` or
 `ORCAMON_ROOT` names. It carries the scope, the archive's name and placement,
 a Levels table, a Tiers table, a Roles table (path, kind, tier, parent, gate,
 status, keeper), the naming rule, the Provenance rule and a Record section.
-A pass reads it first. With no `TREE.md`, ask before writing one at the root.
+The Roles table records each role's status and keeper; a stale keeper keeps its
+status and is flagged in the role map. A pass reads the file first. With no
+`TREE.md`, ask before writing one at the root.
 
 Roles and gates are the project's own. A later pass reads the file and asks
-only about a role or gate that is new or has changed; it does not interrogate
-the person again.
+only about a role or gate that is new or has changed -- for a new role its
+path, kind, tier and parent; for a changed gate its new condition -- and never
+runs the first pass's six questions again. It does not interrogate the person
+about what the file already answers.
 
 ## The first pass: one round of questions
 
@@ -112,6 +123,32 @@ scientific condition the layout file records. Mark a role with no project gate
 - Two or more passing candidates: stop that role and ask the person which they
   mean; the choice is scientific, not newest or lowest.
 - No passing candidate: report the role empty and what the slot still needs.
+
+## Keepers across passes
+
+A pass promotes a passing candidate as a provisional keeper; passing gates
+never make it final. When a provisional keeper's gate passes and its parent
+role is final, you may offer to make it final at the end of the pass. Only the
+person's yes does so; never offer final for a role whose parent is empty or
+provisional.
+
+A role can be final only while its parent role is final. When a parent role's
+keeper changes, mark every keeper seeded from the old one **stale** in the role
+map: keep its status, add the flag, and say which parent changed. A stale
+keeper cannot be made final. It stops being stale when it is re-derived from
+the new parent, or when the person says the old seed stands; record that
+answer.
+
+Two replacements follow the same move and rewrite rules as any other job:
+
+- **A provisional keeper.** When the layout allows replacement, a better
+  passing candidate replaces it. Send the old keeper to the archive like any
+  other move and rewrite every Provenance line that names it, so a job moved
+  twice is followed both times.
+- **A final keeper.** Replace it only on the person's explicit say-so. Archive
+  the old keeper and rewrite every Provenance line that names it, as for any
+  move. The replacement is provisional even when its gate passes: the person
+  has settled the old result, not the new one.
 
 ## The move plan
 
@@ -200,13 +237,15 @@ report every hit.
 ## The role map
 
 End every pass with the role map: one row per role, giving its tier, kind,
-status (empty, provisional or final), keeper Label and, for an empty or
-provisional slot, what it still needs -- for example "no passing TS: two
-candidates have two imaginary modes" or "parent RC not final". The role map is
-where the next work goes.
+status (empty, provisional or final), whether it is stale, keeper Label and,
+for an empty or provisional slot, what it still needs -- for example "no
+passing TS: two candidates have two imaginary modes" or "parent RC not final".
+For a provisional keeper whose gate passes and whose parent is final, what it
+still needs is "awaiting the person's yes to final". The role map is where the
+next work goes.
 
 Write the same table to the pass's dated Record entry, with what was promoted,
-what was archived and what became final.
+what was archived, what became final and what was marked stale.
 
 ## A worked answer
 
@@ -250,7 +289,10 @@ candidate that is not converged, the plan promotes the first `ts` into
 `method-a/ts` as a provisional keeper, leaves the `irc` slot empty, and sends
 the unconverged IRC and any failed attempts to `_explore/`. The role map then
 says the `irc` slot is empty and needs a converged IRC whose parent is the
-final `ts`.
+provisional `ts`; the `ts` cannot become final until its own parent, `rc`, is
+final and the person says so. If the `rc` keeper is later replaced, the `ts`
+keeper is marked stale until it is re-derived from the new `rc` or the person
+says the old seed stands.
 
 ## What not to do
 

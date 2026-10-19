@@ -97,13 +97,18 @@ _Avoid_: winner, best job, result
 
 **Provisional keeper**:
 A keeper a pass has promoted because it passes the role's gate, which the
-person has not called final. A later pass may replace it with a better passing
-candidate, archiving the old one and rewriting its Provenance references.
+person has not called final. It becomes final only on the person's say-so and
+only once its parent role is final. A later pass may replace it with a better
+passing candidate, archiving the old one and rewriting its Provenance
+references; if its parent's keeper changes after it was seeded, it is marked
+stale and cannot be made final.
 _Avoid_: candidate, temporary keeper
 
 **Final keeper**:
-A keeper the person has called final. A pass never makes one final on its own,
-and replaces one only on the person's explicit say-so.
+A keeper the person has called final once its parent role was final. A pass
+never makes one final on its own, a stale keeper cannot be made final, and one
+is replaced only on the person's explicit say-so, with the replacement left
+provisional.
 _Avoid_: settled result, confirmed job
 
 **Tidy pass**:
@@ -115,9 +120,9 @@ is not `orcamon clean`.
 _Avoid_: cleanup, cleanup pass, canonicalisation
 
 **Role map**:
-One row per role -- tier, kind, status, keeper and what an empty or provisional
-slot still needs -- reported at the end of a pass and written to that pass's
-Record entry; it says where the next work goes.
+One row per role -- tier, kind, status, whether it is stale, keeper and what an
+empty or provisional slot still needs -- reported at the end of a pass and
+written to that pass's Record entry; it says where the next work goes.
 _Avoid_: status table, summary
 
 **Exploration archive**:
