@@ -1420,19 +1420,19 @@ class RotatableGeometryImage(Widget):
             return
         self._after_preview(self.session.preview_move(distance))
 
-    def action_nudge_up(self) -> None:
+    def action_step_up(self) -> None:
         """`+`: open the live edit by one step (D7)."""
-        self._nudge(1.0)
+        self._step(1.0)
 
-    def action_nudge_down(self) -> None:
+    def action_step_down(self) -> None:
         """`-`: close the live edit by one step (D7)."""
-        self._nudge(-1.0)
+        self._step(-1.0)
 
     def action_more(self) -> None:
         """`+`/`=`: step the live edit, or zoom the camera in when the newest
         edit is not live (D1)."""
         if self.session.has_live_edit:
-            self._nudge(1.0)
+            self._step(1.0)
         else:
             self.action_zoom_in()
 
@@ -1440,11 +1440,11 @@ class RotatableGeometryImage(Widget):
         """`-`: step the live edit, or zoom the camera out when the newest
         edit is not live (D1)."""
         if self.session.has_live_edit:
-            self._nudge(-1.0)
+            self._step(-1.0)
         else:
             self.action_zoom_out()
 
-    def _nudge(self, sign: float) -> None:
+    def _step(self, sign: float) -> None:
         reason = self.app.drafts_refused()
         if reason:
             self.notify(reason, severity="error")

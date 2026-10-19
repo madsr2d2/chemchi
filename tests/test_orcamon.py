@@ -7963,7 +7963,7 @@ def test_a_typed_value_lands_on_the_geometry_shown():
                 os.environ["XDG_STATE_HOME"] = saved
 
 
-def test_a_nudge_computes_the_bonds_once():
+def test_a_step_computes_the_bonds_once():
     print("\na + on an edit computes the bonds of the geometry it moves exactly once (D12)")
     import asyncio
     import tempfile
@@ -19723,7 +19723,7 @@ TESTS = [
     "test_the_tui_refuses_i_and_I_while_edits_are_pending",
     "test_the_tui_warns_about_a_new_bond",
     "test_a_typed_value_lands_on_the_geometry_shown",
-    "test_a_nudge_computes_the_bonds_once",
+    "test_a_step_computes_the_bonds_once",
     "test_the_tui_writes_a_draft_job",
     "test_the_tui_drops_a_scans_block",
     "test_w_asks_for_the_keywords",
