@@ -3,11 +3,13 @@
 ## Contents
 
 - The model
+- Multilayer levels and QM regions
 - The layout file
 - The first pass: one round of questions
 - Reading the root
 - The move plan
 - What a pass moves
+- CREST roles and evidence
 - Live work stays
 - Provenance and references
 - Verifying the pass
@@ -39,8 +41,10 @@ is not an orcamon command and nothing else refuses for you.
 ## The model
 
 - A **tier** is a level plus a purpose: the directory that holds the roles
-  sharing that level. In a single-level project a tier names its level and no
-  QM region; every job runs one level.
+  sharing that level. A tier carries a default **QM region** for its roles,
+  and a role may name its own; a role's effective QM region is its own, else
+  its tier's. In a single-level project a tier names its level and no QM
+  region, because every job runs one level.
 - A **role** is a job kind plus a keeper gate inside a tier. The kinds are
   `opt`, `ts`, `irc`, `crest`, `energy` and `scan`. A role names its parent:
   the job whose chosen geometry seeds it, not merely the directory above it.
@@ -53,13 +57,40 @@ is not an orcamon command and nothing else refuses for you.
 - Everything else goes to the **exploration archive**: the directory beside
   the tiers that keeps ended jobs the layout no longer needs.
 
+## Multilayer levels and QM regions
+
+A single-level job runs one level: it needs no QM region and no QM2 entry
+anywhere in `TREE.md`. A multilayer job -- QM/XTB, QM/MM or ONIOM -- runs each
+layer at its own method, and its input names the level orcamon reports, such
+as `QM/XTB B97-3c`. That is what `orcamon ls --levels` groups by, and a pass
+reports it in full whatever the project calls the directory.
+
+`TREE.md`'s Levels table decomposes each level into its layers:
+
+    level            QM1       QM2        solvent
+    QM/XTB B97-3c    B97-3c    GFN2-xTB   -
+
+A single-level project leaves QM2 empty. Read a job's layers and QM region
+with `orcamon input JOB`: its `method` line is the level, the indented
+`total`/`medium` spin lines are its layers, and its `regions` line names each
+atom set with its size. The `%qmmm QMAtoms` set is the job's QM region;
+`%qmmm ActiveAtoms` is not -- it names the atoms the optimiser may move.
+
+A tier's default QM region and a role's override are declared atom sets, by
+ORCA's 0-based atom numbers, not counts. The move plan names the effective
+QM region of every role it promotes, and the role map has a column for it, so
+a multilayer keeper is never reported as a single-level job.
+
 ## The layout file
 
 The layout lives in `TREE.md` at the orcamon root: the directory `--root` or
 `ORCAMON_ROOT` names. It carries the scope, the archive's name and placement,
-a Levels table, a Tiers table, a Roles table (path, kind, tier, parent, gate,
-status, keeper), the naming rule, the Provenance rule and a Record section.
-A pass reads it first. With no `TREE.md`, ask before writing one at the root.
+a Levels table (level, QM1, QM2, solvent), a Tiers table (path, level,
+purpose, default QM region), a Roles table (path, kind, tier, QM region,
+parent, gate, status, keeper), the naming rule, the Provenance rule and a
+Record section. A single-level project leaves QM2 and every QM region empty;
+those columns can be omitted. A pass reads it first. With no `TREE.md`, ask
+before writing one at the root.
 
 Roles and gates are the project's own. A later pass reads the file and asks
 only about a role or gate that is new or has changed; it does not interrogate
@@ -71,10 +102,13 @@ On the first pass, ask all six layout questions in one round, and confirm the
 two defaults in that same round rather than asking them cold:
 
 1. **Scope**: the subdirectories the layout governs; default the whole root.
-2. **Tiers**: each tier's level and purpose, and which directories they are.
-3. **Roles and parent order**: each role's path, kind, tier and parent.
+2. **Tiers**: each tier's level, purpose, directories and default QM region;
+   a single-level tier needs no QM region.
+3. **Roles and parent order**: each role's path, kind, tier, QM region when it
+   overrides the tier's default, and parent.
 4. **Keeper gates**: the scientific condition each role's job must pass,
    beyond the baseline. A role with no project gate is marked "baseline only".
+   For a `crest` role, offer its two project gates (below); never assume them.
 5. **Archive**: its name and placement, and whether a better candidate may
    replace a provisional keeper or a role may hold parallel keepers. A name
    starting with `.` is refused.
@@ -99,13 +133,20 @@ orcamon ls --attention         # only the jobs that need a look, and why
 orcamon show JOB               # one job's status, criteria and flags
 orcamon notes JOB              # its Note and every Provenance line
 orcamon files JOB              # what its directory holds
-orcamon input JOB              # what it runs, and every file its input reads
+orcamon input JOB              # its level, layers, QM region and files it reads
 ```
+
+A multilayer job's level and layers come from `input`: for example, a `method`
+line of `QM/XTB B97-3c` with `total` and `medium` spin lines below it, and a
+`regions` line naming `QMAtoms` and `ActiveAtoms`. The level is reported in
+full; the QM region is the `QMAtoms` set, never `ActiveAtoms`.
 
 For each role, find the candidate that passes its gate. The baseline gate is
 always enforced: finished, with no attention flags. A project gate adds the
 scientific condition the layout file records. Mark a role with no project gate
-"baseline only" in the plan.
+"baseline only" in the plan. A `crest` role's baseline gate is larger: its
+whole ensemble is retained and its chosen conformer is recorded and seeds the
+canonical geometry (see CREST roles and evidence).
 
 - Exactly one passing candidate: promote it into the role's slot as a
   provisional keeper.
@@ -119,6 +160,7 @@ Write the plan before anything moves, and move nothing until the person says
 yes to that exact plan. Name, for every job:
 
 - every source and destination;
+- each role's effective QM region: its own, else its tier's;
 - whether the files are tracked (when the root is a git work tree,
   `git ls-files PATH` answers it);
 - every relative reference to repair, by file and line;
@@ -149,6 +191,37 @@ canonical layout alone with the archive excluded.
 A pass never deletes, not even a throwaway frequency check. Deleting archived
 jobs is a separate request naming the jobs; when disk space is the aim, offer
 `orcamon clean JOB --scratch --dry-run` first.
+
+## CREST roles and evidence
+
+A role's kind may be `crest`. Its baseline gate is: finished with no attention
+flags; the whole conformer ensemble retained; the chosen conformer recorded
+with its index and its dE from the lowest (`orcamon energies DIR`); and that
+conformer seeding the canonical geometry the role's parent order names. A job
+seeded by a crest names that crest as its parent, not merely the directory
+above it.
+
+Two further conditions are project gates: offer them in the first pass's
+questionnaire and record the answer, never assume either.
+
+- the chosen conformer is the lowest;
+- a frozen-core search carries its constraints file in the keeper, and the
+  core is a declared atom set.
+
+A chosen conformer that is not the lowest is reported -- in the plan, the role
+map and the reaction's evidence table -- never silently accepted or refused.
+
+A CREST keeper keeps its whole directory: the conformers, energies, best
+structure, members, rotamer set, coordinate file, input and output. Keeping
+only the best structure is not enough: check with `orcamon files JOB` that the
+ensemble is still there, and read the chosen entry with `orcamon energies JOB`
+and `orcamon geom JOB --point N`.
+
+Each reaction's Record entry holds its evidence table:
+
+| role | ensemble and size | chosen conformer | dE from the lowest | constraints | why it is evidence |
+|---|---|---|---|---|---|
+| `rc` (crest) | conformers 12 | 3 | +4.1 kJ/mol | none | conformer 3 seeds the canonical `rc` the `ts` search starts from |
 
 ## Live work stays
 
@@ -193,20 +266,26 @@ orcamon ls --exclude '_explore'     # the canonical layout alone; use your archi
 
 `check`'s `output_exists` warning is expected on a finished job. Run
 `orcamon check` on the job that reads a held job and confirm it is unchanged.
-No command sees a reference that resolves into the archive, because the file
-still exists there, so search the keepers' inputs for the archive's name and
-report every hit.
+For a `crest` keeper, confirm with `orcamon files JOB` that the whole ensemble
+is still there, and with `orcamon energies JOB` that the recorded chosen
+conformer is the one that seeded the canonical geometry. No command sees a
+reference that resolves into the archive, because the file still exists there,
+so search the keepers' inputs for the archive's name and report every hit.
 
 ## The role map
 
 End every pass with the role map: one row per role, giving its tier, kind,
-status (empty, provisional or final), keeper Label and, for an empty or
-provisional slot, what it still needs -- for example "no passing TS: two
-candidates have two imaginary modes" or "parent RC not final". The role map is
-where the next work goes.
+effective QM region, status (empty, provisional or final), keeper Label and,
+for an empty or provisional slot, what it still needs -- for example "no
+passing TS: two candidates have two imaginary modes" or "parent RC not final".
+A role's effective QM region is its own, else its tier's; a single-level role
+reports none. For a `crest` role the row also names the chosen conformer's
+index and its dE from the lowest, and says when it is not the lowest. The role
+map is where the next work goes.
 
 Write the same table to the pass's dated Record entry, with what was promoted,
-what was archived and what became final.
+what was archived and what became final. Each reaction's evidence table (CREST
+roles and evidence) belongs in that entry, beside the role map.
 
 ## A worked answer
 
@@ -220,8 +299,9 @@ Scope          .
 Archive        _explore/ (beside the tiers)
 
 Levels
-  method-a     single level
-  method-b     single level
+  level      QM1       QM2   solvent
+  method-a   method-a  -     -
+  method-b   method-b  -     -
 
 Tiers
   method-a/    level method-a, purpose: saddle and path
@@ -245,6 +325,28 @@ Record
   a dated entry in this file's Record section
 ```
 
+That answer is single-level: QM2 is empty, and neither the tiers nor the roles
+carry a QM region. A multilayer project fills them. One multilayer answer's
+Levels, Tiers and Roles might read:
+
+```
+Levels
+  level            QM1       QM2        solvent
+  QM/XTB B97-3c    B97-3c    GFN2-xTB   -
+
+Tiers
+  method-c/        level QM/XTB B97-3c, purpose: saddles and path, default QM region {0:12}
+
+Roles
+  path  kind  tier        QM region  parent  gate                    status  keeper
+  ts    ts    method-c/   -          -       one imaginary mode      empty   -
+  irc   irc   method-c/   {0:24}     ts      converged at both ends  empty   -
+```
+
+Here the tier's directory is `method-c/` but its level is reported
+`QM/XTB B97-3c`; `ts` uses the tier's default QM region `{0:12}`, `irc`
+overrides it with `{0:24}`, and a pass reports each role's effective region.
+
 On a first pass with an ended `ts` candidate that passes its gate and an `irc`
 candidate that is not converged, the plan promotes the first `ts` into
 `method-a/ts` as a provisional keeper, leaves the `irc` slot empty, and sends
@@ -262,3 +364,8 @@ final `ts`.
 - Do not leave a Provenance line naming a Label that no longer exists.
 - Do not ask a first pass's questions one at a time.
 - Do not tidy a root of the form `HOST:PATH`.
+- Do not treat a multilayer job as single-level: report its level in full and
+  its effective QM region.
+- Do not read `%qmmm ActiveAtoms` as the QM region; it names what may move.
+- Do not keep only a CREST search's best structure, and do not assume its
+  chosen conformer is the lowest.

@@ -47,7 +47,8 @@ and `show` prints: a functional and basis, a GFN method, or a level that calls
 ORCA, with its solvent. It is not the program: `! XTB` is a level ORCA runs,
 and `xtb` is also a program orcamon can start, so "the xtb level" is the ORCA
 job `! XTB` (GFN2-xTB) and not a standalone run. Report a level in full
-(`GFN2-xTB`, `B97-3c`), whatever a directory happens to be called.
+(`GFN2-xTB`, `B97-3c`), whatever a directory happens to be called. A
+multilayer job's level reads as its layers, e.g. `QM/XTB B97-3c`.
 _Avoid_: method, program, theory
 
 **Note**:
@@ -82,6 +83,20 @@ A level plus a purpose, as a project's `TREE.md` declares it: the directory
 that holds the roles sharing that level. A single-level project's tier names
 its level and no QM region.
 _Avoid_: level, folder, group
+
+**Layer**:
+One method region of a multilayer job -- QM1, QM2 or the solvent -- which a
+project's `TREE.md` records in its Levels table beside the level orcamon
+reports. A single-level job has one level and no separate layers.
+_Avoid_: level, region
+
+**QM region**:
+The atoms a multilayer job computes at its high level, ORCA's `%qmmm QMAtoms`
+set, which `orcamon input JOB` reports as a region. A tier carries a default
+QM region and a role may override it; the role's effective region is its own,
+else its tier's. It is not `%qmmm ActiveAtoms`, which names the atoms the
+optimiser may move, nor the TS-active atoms.
+_Avoid_: active atoms, QM layer
 
 **Role**:
 One scientific place in a tier that one job fills: a job kind (`opt`, `ts`,
