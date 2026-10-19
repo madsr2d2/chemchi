@@ -144,13 +144,14 @@ orcamon ls --attention         # only the jobs that need a look, and why
 orcamon show JOB               # one job's status, criteria and flags
 orcamon notes JOB              # its Note and every Provenance line
 orcamon files JOB              # what its directory holds
-orcamon input JOB              # its level, layers, QM region, constraints and Hessian source
+orcamon input JOB              # its level, layers, QM region and Hessian or coordinate source
 ```
 
 A multilayer job's level and layers come from `input`: for example, a `method`
 line of `QM/XTB B97-3c` with `total` and `medium` spin lines below it, and a
-`regions` line naming `QMAtoms` and `ActiveAtoms`. The level is reported in
-full; the QM region is the `QMAtoms` set, never `ActiveAtoms`.
+`regions` line naming `QMAtoms` and `ActiveAtoms`, with each set's size. The
+level is reported in full; the QM region is the `QMAtoms` set, never
+`ActiveAtoms`; `--json` names the atoms of each region.
 
 For each role, find the candidate that passes its gate. The baseline gate is
 always enforced: finished, with no attention flags. A project gate adds the
@@ -264,8 +265,10 @@ Each reaction's Record entry holds its evidence table:
 
 Leave in place every job `orcamon show` reports as running or queued, or cannot
 decide about. Also leave in place every job whose files such a job's input
-reads -- a seed geometry, a Hessian, a constraints file, a `%moinp` -- found
-by reading those inputs with `orcamon input JOB` before the plan is written.
+reads -- a seed geometry, a Hessian, a constraints file, a `%moinp`. Find
+them before the plan is written: `orcamon input JOB` names the coordinate
+file and Hessian an input reads; for a constraints file or a `%moinp`, read
+the input itself.
 
 List them in the plan as "held: in use by LABEL". They become candidates again
 on a later pass, after the work they serve has ended.
