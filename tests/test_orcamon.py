@@ -7259,9 +7259,10 @@ def test_the_tui_previews_an_edit():
                   stepped_up and "to 109.0° (was 104.5°)" in title(),
                   f"{stepped_up} {title()!r}")
 
-            check("the published view names the action of the preview",
+            check("the published view names the action of the preview and lists it",
                   (doc() or {}).get("draft")
-                  == {"action": "set angle 1-0-2 to 109.0° (was 104.5°)"},
+                  == {"action": "set angle 1-0-2 to 109.0° (was 104.5°)",
+                      "actions": ["set angle 1-0-2 to 109.0° (was 104.5°)"]},
                   f"{doc()}")
 
             await pilot.press("escape")
@@ -8691,6 +8692,46 @@ def test_view_hands_over_an_edit():
             check("view --json carries the note, the draft and the edit command",
                   code == 0 and doc["selection_note"] == note
                   and doc["draft"] == {"action": action} and doc["as_edit"] == as_edit,
+                  f"{code} {doc} {err!r}")
+        finally:
+            if saved is None:
+                os.environ.pop("XDG_STATE_HOME", None)
+            else:
+                os.environ["XDG_STATE_HOME"] = saved
+
+
+def test_view_prints_an_older_documents_draft_as_before():
+    """A document from before #124 has `draft: {action}` and no `actions`;
+    this passes on master too, pinning what the ticket leaves unchanged."""
+    print("\nview prints an older document's one draft action exactly as before")
+    import tempfile
+    import time as _time
+
+    from orcamon.core import steer
+
+    action = "set angle 1-0-2 to 110.0° (was 104.5°)"
+    saved = os.environ.get("XDG_STATE_HOME")
+    with tempfile.TemporaryDirectory() as tmp:
+        os.environ["XDG_STATE_HOME"] = tmp
+        try:
+            base = {
+                "schema": 1, "pid": os.getpid(), "host": steer.host_name(),
+                "root": "/r", "updated_unix_s": _time.time(),
+                "job": {"label": "w", "file": "/r/w/job.inp"},
+                "geometry": {"shown": "latest", "following": True, "args": []},
+                "selection": [], "group": [],
+                "draft": {"action": action}, "focus": None,
+            }
+            steer.write_json(steer.view_path(), base)
+            code, out, err = _orcamon(["view"])
+            check("the older draft prints today's one-action line",
+                  code == 0
+                  and f"draft      {action}, in the TUI, not written"
+                  in out.strip().split("\n"),
+                  f"{code} {out!r} {err!r}")
+            code, doc, err = _json(["view"])
+            check("view --json passes the older draft through unchanged",
+                  code == 0 and doc["draft"] == {"action": action},
                   f"{code} {doc} {err!r}")
         finally:
             if saved is None:
@@ -10532,6 +10573,129 @@ def test_the_tui_lists_the_pending_edits():
         root = Path(tmp)
         _water_job(root, "water")
         asyncio.run(drive(root))
+
+
+def test_the_view_document_lists_every_pending_edit():
+    print("\nthe view document lists every pending edit oldest first, view prints "
+          "them all, and the skill says what stays on the job's geometry (#124)")
+    import asyncio
+    import tempfile
+    import time as _time
+    from pathlib import Path
+
+    from orcamon.cli import skill
+    from orcamon.core import steer
+    from orcamon.core.geometry import measure
+    from orcamon.core.report import geometry_shown
+    from orcamon.tui.app import MonitorApp
+
+    actions = (
+        "set angle 1-0-2 to 120.0° (was 104.5°)",
+        "set distance 0-1 to 1.100 Å (was 0.960 Å)",
+        "set distance 0-2 to 1.500 Å (was 0.960 Å)",
+    )
+    published = {}
+
+    async def drive(root):
+        app = MonitorApp(root, liveness="mtime", graphics="text", notify_mode="off")
+        async with app.run_test(size=(180, 50)) as pilot:
+            pane = app.query_one("#geometry")
+            deadline = _time.monotonic() + 5
+            while not (app.jobs and all(j.parsed for j in app.jobs)
+                       and pane.session.job is not None
+                       and pane.session.job.label == "water") and _time.monotonic() < deadline:
+                await pilot.pause(0.05)
+
+            async def pick(numbers):
+                pane.focus()
+                await pilot.press("s")
+                for _ in range(5):
+                    await pilot.press("backspace")
+                await pilot.press(*numbers)
+                await pilot.press("enter")
+                await pilot.pause(0.2)
+
+            async def type_value(text):
+                await pilot.press("e")
+                for _ in range(5):
+                    await pilot.press("backspace")
+                await pilot.press(*text)
+                await pilot.press("enter")
+                await pilot.pause(0.2)
+
+            await pick("1 0 2")
+            await type_value("120")
+            await pick("0 1")
+            await type_value("1.1")
+            await pick("0 2")
+            await type_value("1.5")
+            await pilot.pause(0.2)
+
+            doc = steer.read_json(steer.view_path()) or {}
+            draft = doc.get("draft") or {}
+            check("three edits publish every action oldest first, the newest as "
+                  "action, and no count",
+                  draft.get("actions") == list(actions)
+                  and len(draft.get("actions") or []) == 3
+                  and draft.get("action") == actions[-1]
+                  and "count" not in draft,
+                  f"{draft}")
+            job_atoms = geometry_shown(pane.session.job, pane.session.point)[0]
+            picked = tuple(doc.get("selection") or ())
+            measurement = doc.get("measurement") or {}
+            check("the document's measurement is on the job's own geometry, not "
+                  "the composite",
+                  len(picked) == 2
+                  and abs(measure(job_atoms, picked)[1]
+                          - measurement.get("value", -1)) < 1e-3
+                  and abs(measure(pane.session.atoms, picked)[1] - 1.5) < 1e-9,
+                  f"{picked} {measurement} {measure(job_atoms, picked)} "
+                  f"{measure(pane.session.atoms, picked)}")
+            published["doc"] = doc
+
+    saved = os.environ.get("XDG_STATE_HOME")
+    with tempfile.TemporaryDirectory() as tmp:
+        os.environ["XDG_STATE_HOME"] = tmp
+        try:
+            root = Path(tmp) / "tree"
+            root.mkdir()
+            _water_job(root, "water")
+            asyncio.run(drive(root))
+
+            doc = published["doc"]
+            steer.write_json(steer.view_path(), doc)
+            code, out, err = _orcamon(["view"])
+            lines = out.strip().split("\n")
+            check("view prints the three edits oldest first, with the draft note's "
+                  "` · ` separator",
+                  code == 0
+                  and f"draft      {len(actions)} edits: " + " · ".join(actions)
+                      + ", in the TUI, not written" in lines,
+                  f"{code} {lines} {err!r}")
+
+            one = {**doc, "draft": {"action": actions[0], "actions": [actions[0]]}}
+            steer.write_json(steer.view_path(), one)
+            code, out, err = _orcamon(["view"])
+            check("one edit prints exactly as it did before",
+                  code == 0
+                  and f"draft      {actions[0]}, in the TUI, not written"
+                  in out.strip().split("\n"),
+                  f"{code} {out!r} {err!r}")
+
+            body = skill.body()
+            check("the skill says view's draft names every pending edit",
+                  "`draft` line naming every pending edit, oldest first" in body,
+                  "the draft sentence is missing")
+            check("the skill says measure, edit and the note are on the job's own "
+                  "geometry while a draft is pending",
+                  "`as measure`, `as edit` and the selection `note` are on the "
+                  "job's own geometry" in body,
+                  "the job-geometry sentence is missing")
+        finally:
+            if saved is None:
+                os.environ.pop("XDG_STATE_HOME", None)
+            else:
+                os.environ["XDG_STATE_HOME"] = saved
 
 
 def test_escape_stops_an_animation():
@@ -19731,6 +19895,7 @@ TESTS = [
     "test_the_tui_publishes_its_scan_cost",
     "test_view_names_the_geometry_its_numbers_belong_to",
     "test_view_hands_over_an_edit",
+    "test_view_prints_an_older_documents_draft_as_before",
     "test_view_shows_a_pending_qm_change",
     "test_the_tui_publishes_the_numbering_it_shows",
     "test_the_tui_publishes_an_edit_command",
@@ -19748,6 +19913,7 @@ TESTS = [
     "test_escape_backs_out_one_step",
     "test_escape_removes_one_edit_and_says_what_remains",
     "test_the_tui_lists_the_pending_edits",
+    "test_the_view_document_lists_every_pending_edit",
     "test_escape_stops_an_animation",
     "test_an_animation_sends_interim_frames_and_settles",
     "test_a_pixel_pane_picks_the_front_atom",
