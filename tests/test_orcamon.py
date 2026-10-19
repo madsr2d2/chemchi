@@ -6022,7 +6022,7 @@ def test_the_keys_need_no_ctrl_or_alt():
             await pilot.press("plus")
             await pilot.pause(0.2)
             check("+ steps a live preview and leaves the zoom alone (D2)",
-                  geometry.session.preview is not None
+                  geometry.session.edits
                   and "to 111.0° (was 104.5°)" in title()
                   and abs(geometry.zoom - zoom_before) < 1e-9,
                   f"{title()!r} {geometry.zoom} {zoom_before}")
@@ -6042,8 +6042,8 @@ def test_the_keys_need_no_ctrl_or_alt():
             await pilot.press("plus")
             await pilot.pause(0.2)
             check("with picks but no live preview, + and - zoom the camera (D1)",
-                  geometry.session.preview is None and abs(geometry.zoom - 1.2) < 1e-9,
-                  f"{geometry.session.preview} {geometry.zoom}")
+                  not geometry.session.edits and abs(geometry.zoom - 1.2) < 1e-9,
+                  f"{geometry.session.edits} {geometry.zoom}")
 
             table = app.query_one("#job_table")
             table.focus()
@@ -7231,11 +7231,11 @@ def test_the_tui_previews_an_edit():
             await pilot.pause(0.2)
             previewed = geometry.session.atoms_for(geometry.session.job, geometry.session.point)
             check("e types a value and the pane measures and draws the preview",
-                  geometry.session.preview is not None
+                  geometry.session.edits
                   and "DRAFT set angle 1-0-2 to 110.0° (was 104.5°)" in title()
                   and "angle 1-0-2: 110.0°" in title()
                   and round(measure(previewed, [1, 0, 2])[1], 4) == 110.0,
-                  f"{geometry.session.preview} {title()!r}")
+                  f"{geometry.session.edits} {title()!r}")
 
             check("the preview leaves the job's own geometry and files alone",
                   round(measure(geometry_shown(geometry.session.job, geometry.session.point)[0],
@@ -7261,18 +7261,18 @@ def test_the_tui_previews_an_edit():
             await pilot.press("escape")
             await pilot.pause(0.2)
             check("escape drops the preview and the pane measures the job again",
-                  geometry.session.preview is None and "DRAFT" not in title()
+                  not geometry.session.edits and "DRAFT" not in title()
                   and "angle 1-0-2: 104.5°" in title()
                   and (doc() or {}).get("draft") is None,
-                  f"{geometry.session.preview} {title()!r} {doc()}")
+                  f"{geometry.session.edits} {title()!r} {doc()}")
 
             await pick("0 1 2")
             await pilot.press("e")
             await pilot.pause(0.2)
             check("a pick that is not a bond angle is refused without a prompt",
-                  geometry.session.preview is None and note in seen
+                  not geometry.session.edits and note in seen
                   and not isinstance(app.screen, ValuePrompt),
-                  f"{geometry.session.preview} {seen!r} {app.screen!r}")
+                  f"{geometry.session.edits} {seen!r} {app.screen!r}")
 
             await pick("0 1")
             await pilot.press("e")
@@ -7293,21 +7293,42 @@ def test_the_tui_previews_an_edit():
             await pilot.press("left")
             await pilot.pause(0.2)
             check("scrubbing the chart drops a preview it was not made on",
-                  geometry.session.preview is None
+                  not geometry.session.edits
                   and any(str(message).startswith(
                       "draft discarded: the pane no longer shows the geometry it was made on")
                       for message in seen),
-                  f"{geometry.session.preview} {seen!r}")
+                  f"{geometry.session.edits} {seen!r}")
 
             app.drafts_refused = lambda: mirror_refusal
             await pick("1 0 2")
             await pilot.press("e")
             await pilot.pause(0.2)
             check("a mirroring TUI refuses an edit and names the machine",
-                  geometry.session.preview is None and mirror_refusal in seen
+                  not geometry.session.edits and mirror_refusal in seen
                   and not isinstance(app.screen, ValuePrompt),
-                  f"{geometry.session.preview} {seen!r} {app.screen!r}")
+                  f"{geometry.session.edits} {seen!r} {app.screen!r}")
             del app.drafts_refused
+
+            # #120: another job drops the pending edit with the same notice.
+            await pick("1 0 2")
+            await pilot.press("e")
+            await pilot.press("enter")
+            await pilot.pause(0.2)
+            had = bool(geometry.session.edits)
+            wait = _time.monotonic() + 5
+            while (not any(j.label == "water2" and j.parsed for j in app.jobs)
+                   and _time.monotonic() < wait):
+                await pilot.pause(0.05)
+            seen.clear()
+            app.selected_label = "water2"
+            app.update_detail()
+            await pilot.pause(0.2)
+            check("another job drops the pending edit with today's notice",
+                  had and not geometry.session.edits
+                  and any(str(message).startswith(
+                      "draft discarded: the pane no longer shows the geometry it was made on")
+                      for message in seen),
+                  f"{had} {geometry.session.edits} {seen!r}")
 
     saved = os.environ.get("XDG_STATE_HOME")
     with tempfile.TemporaryDirectory() as tmp:
@@ -7316,6 +7337,7 @@ def test_the_tui_previews_an_edit():
             root = Path(tmp) / "tree"
             root.mkdir()
             _water_job(root, "water")
+            _water_job(root, "water2")
             asyncio.run(drive(root))
         finally:
             if saved is None:
@@ -7359,7 +7381,7 @@ def test_the_tui_warns_about_a_new_bond():
             check("the pane warns about the new bond with today's text and still "
                   "draws the preview",
                   "the edit makes 1 new bond(s): 0-4 1.921 Å; w still writes it" in seen
-                  and pane.session.preview is not None
+                  and pane.session.edits
                   and "DRAFT set distance 3-4 to 1.200 Å (was 1.820 Å)" in pane.border_title
                   and "1 NEW BOND" in pane.border_title,
                   f"{seen!r} {pane.border_title!r}")
@@ -7419,10 +7441,10 @@ def test_a_typed_value_lands_on_the_geometry_shown():
             await pilot.pause(0.2)
 
             check("the typed value previews on the geometry shown at enter (D11)",
-                  geometry.session.preview is not None
-                  and geometry.session.preview.where == "cycle 1"
+                  geometry.session.edits
+                  and geometry.session.edits[-1].where == "cycle 1"
                   and "DRAFT set angle 1-0-2 to 110.0°" in geometry.border_title,
-                  f"{geometry.session.preview} {geometry.border_title!r}")
+                  f"{geometry.session.edits} {geometry.border_title!r}")
 
     saved = os.environ.get("XDG_STATE_HOME")
     with tempfile.TemporaryDirectory() as tmp:
@@ -7601,9 +7623,9 @@ def test_the_tui_writes_a_draft_job():
             check("the TUI shows the draft it wrote, with the same atoms picked",
                   await until(lambda: app.selected_label == "water_edit1"
                               and geometry.session.picks == (1, 0, 2)
-                              and geometry.session.preview is None
+                              and not geometry.session.edits
                               and "angle 1-0-2: 110.0°" in title(), 10),
-                  f"{app.selected_label} {geometry.session.picks} {geometry.session.preview} {title()!r}")
+                  f"{app.selected_label} {geometry.session.picks} {geometry.session.edits} {title()!r}")
 
             await pilot.press("b")
             await pilot.pause(0.4)
@@ -7634,8 +7656,8 @@ def test_the_tui_writes_a_draft_job():
             await pilot.pause(0.2)
             check("a draft never goes into an existing directory, and the preview stays",
                   any("exists: a draft never goes into an existing directory" in str(message)
-                      for message in seen) and geometry.session.preview is not None,
-                  f"{seen!r} {geometry.session.preview!r}")
+                      for message in seen) and geometry.session.edits,
+                  f"{seen!r} {geometry.session.edits!r}")
 
             await pilot.press("w")
             await pilot.pause(0.2)
@@ -7779,9 +7801,9 @@ def test_w_asks_for_the_keywords():
                   and getattr(field, "value", None) == "! B97-3c Opt Freq PAL4"
                   and not isinstance(app.screen, ValuePrompt)
                   and not (root / "water_edit1").exists()
-                  and geometry.session.preview is not None,
+                  and geometry.session.edits,
                   f"{prompt!r} {getattr(field, 'value', None)!r} {app.screen!r} "
-                  f"{(root / 'water_edit1').exists()} {geometry.session.preview}")
+                  f"{(root / 'water_edit1').exists()} {geometry.session.edits}")
 
             await pilot.press("w")
             await pilot.pause(0.2)
@@ -9080,13 +9102,13 @@ def test_the_tui_previews_a_group_move():
             await pilot.press("2")
             await pilot.press("enter")
             await pilot.pause(0.2)
-            moved = geometry.session.preview.result.atoms if geometry.session.preview is not None else []
+            moved = geometry.session.edits[-1].result.atoms if geometry.session.edits else []
             check("t asks for a distance and previews moving the group away from the picks",
-                  geometry.session.preview is not None
-                  and geometry.session.preview.group == frozenset({2, 3, 4})
+                  geometry.session.edits
+                  and geometry.session.edits[-1].group == frozenset({2, 3, 4})
                   and abs(moved[2][1] - 6.0) < 1e-9
                   and "DRAFT move 3 atoms (2:4) +2.00 Å away from 0:1" in title(),
-                  f"{geometry.session.preview} {title()!r}")
+                  f"{geometry.session.edits} {title()!r}")
             check("the preview leaves the job directory alone",
                   sorted(os.listdir(root / "mv")) == ["job.inp"],
                   f"{sorted(os.listdir(root / 'mv'))}")
@@ -9103,26 +9125,26 @@ def test_the_tui_previews_a_group_move():
                   isinstance(prompt, ValuePrompt)
                   and getattr(field, "value", None) == "1.500"
                   and not isinstance(app.screen, ValuePrompt)
-                  and geometry.session.preview is not None,
-                  f"{prompt!r} {getattr(field, 'value', None)!r} {geometry.session.preview}")
+                  and geometry.session.edits,
+                  f"{prompt!r} {getattr(field, 'value', None)!r} {geometry.session.edits}")
 
             await pilot.press("plus")
             await pilot.pause(0.2)
-            up = abs(geometry.session.preview.result.atoms[2][1] - 6.25) < 1e-9
+            up = abs(geometry.session.edits[-1].result.atoms[2][1] - 6.25) < 1e-9
             await pilot.press("minus")
             await pilot.press("minus")
             await pilot.pause(0.2)
-            down = abs(geometry.session.preview.result.atoms[2][1] - 5.75) < 1e-9
+            down = abs(geometry.session.edits[-1].result.atoms[2][1] - 5.75) < 1e-9
             check("+ and - walk the previewed move by GROUP_MOVE_STEP",
-                  up and down, f"{up} {down} {geometry.session.preview.result.atoms[2]}")
+                  up and down, f"{up} {down} {geometry.session.edits[-1].result.atoms[2]}")
 
             await pilot.press("escape")
             await pilot.pause(0.2)
             check("escape drops the preview and keeps the group and the picks",
-                  geometry.session.preview is None
+                  not geometry.session.edits
                   and geometry.session.group == frozenset({2, 3, 4})
                   and geometry.session.picks == (0, 1),
-                  f"{geometry.session.preview} {geometry.session.group} {geometry.session.picks}")
+                  f"{geometry.session.edits} {geometry.session.group} {geometry.session.picks}")
 
             await pilot.press("w")
             await pilot.pause(0.2)
@@ -9136,7 +9158,7 @@ def test_the_tui_previews_a_group_move():
             await pilot.press("t")
             await pilot.pause(0.2)
             check("t with no picks leaves no preview",
-                  geometry.session.preview is None, f"{geometry.session.preview}")
+                  not geometry.session.edits, f"{geometry.session.edits}")
 
             geometry.set_selection((0, 1))
             await pilot.press("t")
@@ -9145,11 +9167,11 @@ def test_the_tui_previews_a_group_move():
             await pilot.press("1")
             await pilot.press("enter")
             await pilot.pause(0.2)
-            had = geometry.session.preview is not None
+            had = bool(geometry.session.edits)
             geometry.set_group(frozenset({2, 3}))
             await pilot.pause(0.2)
             check("a new group drops the preview made for the old one",
-                  had and geometry.session.preview is None, f"{had} {geometry.session.preview}")
+                  had and not geometry.session.edits, f"{had} {geometry.session.edits}")
 
             # D4: a step from 0.25 Å by - would land on 0 Å, which a move
             # refuses, so the step goes over zero to -0.25 and back.
@@ -9164,16 +9186,16 @@ def test_the_tui_previews_a_group_move():
             await pilot.pause(0.2)
             await pilot.press("minus")
             await pilot.pause(0.2)
-            over = (geometry.session.preview is not None
-                    and abs(geometry.session.preview.target + 0.25) < 1e-9
-                    and abs(geometry.session.preview.result.atoms[2][1] - 3.75) < 1e-9)
+            over = (geometry.session.edits
+                    and abs(geometry.session.edits[-1].target + 0.25) < 1e-9
+                    and abs(geometry.session.edits[-1].result.atoms[2][1] - 3.75) < 1e-9)
             await pilot.press("plus")
             await pilot.pause(0.2)
-            back = (geometry.session.preview is not None
-                    and abs(geometry.session.preview.target - 0.25) < 1e-9
-                    and abs(geometry.session.preview.result.atoms[2][1] - 4.25) < 1e-9)
+            back = (geometry.session.edits
+                    and abs(geometry.session.edits[-1].target - 0.25) < 1e-9
+                    and abs(geometry.session.edits[-1].result.atoms[2][1] - 4.25) < 1e-9)
             check("- and + step the preview over a zero move: 0.25 to -0.25 and back",
-                  over and back, f"{over} {back} {geometry.session.preview}")
+                  over and back, f"{over} {back} {geometry.session.edits}")
 
             # D5: writing that move draft shows it with the group that moved.
             await pilot.press("w")
@@ -9185,8 +9207,8 @@ def test_the_tui_previews_a_group_move():
             check("a move draft written with w is shown with the group that moved",
                   await until(lambda: app.selected_label == "mv_edit1"
                               and geometry.session.group == frozenset({2, 3, 4})
-                              and geometry.session.preview is None, 10),
-                  f"{app.selected_label} {geometry.session.group} {geometry.session.preview} {seen!r}")
+                              and not geometry.session.edits, 10),
+                  f"{app.selected_label} {geometry.session.group} {geometry.session.edits} {seen!r}")
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
@@ -9749,10 +9771,10 @@ def test_escape_backs_out_one_step():
             await pilot.pause(0.2)
             await pilot.press("plus")
             await pilot.pause(0.2)
-            previewed = geometry.session.preview is not None
+            previewed = bool(geometry.session.edits)
             await pilot.press("escape")
             await pilot.pause(0.2)
-            kept = geometry.session.preview is None and geometry.session.picks == (1, 0, 2)
+            kept = not geometry.session.edits and geometry.session.picks == (1, 0, 2)
             await pilot.press("escape")
             await pilot.pause(0.2)
             check("escape drops a live preview and keeps the picks, then clears them (D1)",
