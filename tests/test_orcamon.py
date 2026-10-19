@@ -17938,7 +17938,8 @@ def test_the_scenario_trees_build():
     skipped = [path.stem for path in scenarios if path.stem not in playable]
 
     check("at least one scenario is playable (has messages)", bool(playable), out)
-    check("every playable scenario's tree builds: ls ok, the stand-in ORCA planned, "
+    check("every playable scenario's tree builds: ls works (0, or 1 when the tree "
+          "deliberately holds a failed job), the stand-in ORCA planned, "
           "the end state not already met",
           proc.returncode == 0 and all(f"{name}: tree ok" in proc.stdout for name in playable),
           out)

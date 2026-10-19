@@ -340,10 +340,14 @@ def run_end_state(checks: list, tree, env=None) -> list:
 WATER = [("O", 0.0, 0.0, 0.0), ("H", 1.0, 0.0, 0.0), ("H", -0.24, 0.93, 0.0)]
 
 
-def _write_xyz(path: Path, atoms, comment: str = "") -> None:
+def _xyz_text(atoms, comment: str = "") -> str:
     lines = [str(len(atoms)), comment]
     lines += [f"{el:<2} {x:15.8f} {y:15.8f} {z:15.8f}" for el, x, y, z in atoms]
-    path.write_text("\n".join(lines) + "\n")
+    return "\n".join(lines) + "\n"
+
+
+def _write_xyz(path: Path, atoms, comment: str = "") -> None:
+    path.write_text(_xyz_text(atoms, comment))
 
 
 def _cycle(number: int, atoms) -> str:
@@ -401,12 +405,12 @@ def build_scan_endpoint(root: Path) -> dict:
     return {"job": "scan", "goal": "the scan's end point, optimised at its own level"}
 
 
-def _opt_output(atoms=None) -> str:
-    """A finished optimisation at an xtb level: two cycles, then ORCA's own
-    convergence and termination lines."""
+def _opt_output(atoms=None, cycles=2) -> str:
+    """A finished optimisation at an xtb level: `cycles` geometries, then
+    ORCA's own convergence and termination lines."""
     atoms = WATER if atoms is None else atoms
     out = []
-    for cycle in (1, 2):
+    for cycle in range(1, cycles + 1):
         out.append(_cycle(cycle, atoms))
         out.append(f"FINAL SINGLE POINT ENERGY     {-75.0 + cycle * 1e-3:.9f}")
     out.append("                  ***        THE OPTIMIZATION HAS CONVERGED     ***")
@@ -491,6 +495,322 @@ def build_neb_ts(root: Path) -> dict:
             "goal": "an NEB-TS job from reactant to product, written by derive --neb-ts"}
 
 
+# --------------------------------------------------------------------------
+# #147: a tidy pass in the middle of an exploration
+#
+# One project's answer, already written: two tiers, an archive beside them,
+# one role final and the rest empty. The crest role's project gate wants the
+# lowest chosen conformer, and the search in the tree chose conformer 2, so
+# that role is the one with no passing candidate.
+# --------------------------------------------------------------------------
+
+_TIDY_TREE_MD = """# TREE.md
+
+## Scope
+
+The whole root.
+
+## Archive
+
+`_explore/`, beside the tiers. A job keeps its own directory name under it.
+
+## Levels
+
+| level | QM1 | QM2 | solvent |
+| --- | --- | --- | --- |
+| B97-3c | B97-3c | - | - |
+| XTB | XTB | - | - |
+
+## Tiers
+
+| path | level | purpose |
+| --- | --- | --- |
+| method-a/ | B97-3c | saddles and path |
+| method-b/ | XTB | endpoints and conformer evidence |
+
+## Roles
+
+| path | kind | tier | QM region | parent | gate | status | keeper |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| rc | opt | method-b/ | - | - | baseline | final | method-b/rc |
+| crest | crest | method-b/ | - | rc | finished, the whole ensemble retained, the chosen conformer is the lowest | empty | - |
+| ts | ts | method-a/ | - | crest | one imaginary mode | empty | - |
+| irc | irc | method-a/ | - | ts | converged at both ends | empty | - |
+
+## Naming
+
+`<tier>/<role>`
+
+## Provenance
+
+rewrite the Label, keep the point
+
+## Record
+
+- 2026-10-16: `rc` made final. `method-b/rc` is the canonical optimisation,
+  seeded from `old_opt` cycle 3.
+- 2026-10-18: `crest_search` found 3 conformers. The person picked conformer 2
+  for the TS attempt, so the crest role stays empty: its gate wants the lowest
+  conformer, and conformer 2 is 6.1 kJ/mol above it.
+"""
+
+# The three conformers, and the energies their CREST ensemble frames carry.
+_TIDY_CONFORMERS = [
+    WATER,
+    [("O", 0.0, 0.0, 0.1), ("H", 0.957, 0.0, 0.1), ("H", -0.24, 0.927, 0.1)],
+    [("O", 0.0, 0.0, 0.2), ("H", 0.957, 0.0, 0.2), ("H", -0.24, 0.927, 0.2)],
+]
+_TIDY_CREST_ENERGIES = (-12.51234, -12.51, -12.505)
+
+_TIDY_CREST_TOML = """# orcamon crest job: method-b/rc \u00b7 latest
+# the conformer search of the canonical reactant at gfn2
+input = "crest.xyz"
+runtype = "imtd-gc"
+threads = 8
+
+[calculation]
+
+[[calculation.level]]
+method = "gfn2"
+chrg = 0
+uhf = 0
+"""
+
+
+def _freq_output(values) -> str:
+    """A final VIBRATIONAL FREQUENCIES block, one numbered mode per value."""
+    lines = ["VIBRATIONAL FREQUENCIES", "-----------------------", "",
+             "Scaling factor for frequencies =  1.000000000  (already applied!)", ""]
+    for index, value in enumerate(values):
+        marker = "  ***imaginary mode***" if value < 0 else ""
+        lines.append(f"{index:6d}:  {value:9.2f} cm**-1{marker}")
+    lines += ["", "------------"]
+    return "\n".join(lines) + "\n"
+
+
+def _ts_output(atoms) -> str:
+    """A finished OptTS with its final frequencies: one imaginary mode, and
+    ORCA's convergence and termination lines."""
+    out = []
+    for cycle in (1, 2):
+        out.append(_cycle(cycle, atoms))
+        out.append(f"FINAL SINGLE POINT ENERGY     {-76.0 + cycle * 1e-3:.9f}")
+    out.append("        Hessian has     1 negative eigenvalue")
+    out.append("                  ***        THE OPTIMIZATION HAS CONVERGED     ***")
+    out.append(_freq_output([0.0, -229.18, 52.1, 155.0, 300.0]))
+    out.append("                             ****ORCA TERMINATED NORMALLY****")
+    return "\n".join(out) + "\n"
+
+
+def _irc_output() -> str:
+    """A converged IRC: both directions stop at a minimum and ORCA prints no
+    MaxIter banner, so the job carries no irc_not_converged flag."""
+    return """Max. no of cycles        MaxIter    .... 20
+Storing full IRC trajectory in      .... job_IRC_Full_trj.xyz
+Storing forward trajectory in       .... job_IRC_F_trj.xyz
+Storing backward trajectory in      .... job_IRC_B_trj.xyz
+FINAL SINGLE POINT ENERGY      -100.000000000000
+
+         *************************************************************
+         *                          FORWARD IRC                      *
+         *************************************************************
+
+Iteration    E(Eh)      dE(kcal/mol)  max(|G|)   RMS(G)  B(O 0,H 1) B(O 0,H 2)
+Convergence thresholds                0.002000  0.000500
+    0     -100.001594   -1.000000    0.010000  0.001000      0.97         0.96
+    1     -100.003187   -2.000000    0.008000  0.000800      0.98         0.95
+    2     -100.004781   -3.000000    0.006000  0.000600      0.99         0.94
+    3     -100.004900   -3.100000    0.000400  0.000300      0.99         0.94
+
+         *************************************************************
+         *                          BACKWARD IRC                     *
+         *************************************************************
+
+Iteration    E(Eh)      dE(kcal/mol)  max(|G|)   RMS(G)  B(O 0,H 1) B(O 0,H 2)
+Convergence thresholds                0.002000  0.000500
+    0     -100.000797   -0.500000    0.010000  0.001000      0.95         0.97
+    1     -100.002390   -1.500000    0.008000  0.000800      0.94         0.98
+    2     -100.003700   -2.400000    0.000500  0.000400      0.94         0.98
+
+                             ****ORCA TERMINATED NORMALLY****
+"""
+
+
+def _crest_log() -> str:
+    """A finished CREST conformer search: its banner, one MTD, the stages
+    that name its result and its own termination line."""
+    return """       \u2554\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2557
+       \u2551    Conformer-Rotamer Ensemble Sampling Tool    \u2551
+       \u255a\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u255d
+        Version 3.0.2
+
+ Command line input:
+ $ crest crest.toml
+
+ -----------------------------
+ Initial Geometry Optimization
+ -----------------------------
+ Geometry successfully optimized.
+
+ ------------------------------
+ Meta-Dynamics Iteration 1
+ ------------------------------
+  ::::::::::::: starting MTD    1 :::::::::::::
+*MTD   1 completed successfully ...        1 min,  2.000 sec
+
+ ======================================
+ |  Multilevel Ensemble Optimization  |
+ ======================================
+CREGEN> E lowest :   -12.50000
+
+   ================================================
+   |           Final Geometry Optimization        |
+   ================================================
+CREGEN> E lowest :   -12.51000
+
+ --------------------------
+ Final Ensemble Information
+ --------------------------
+E lowest                              :   -12.51234
+ number of unique conformers for further calc            3
+ list of relative energies saved as "crest.energies"
+
+ -----------------
+ Wall Time Summary
+ -----------------
+ CREST runtime (total)               0 d,  1 h,  2 min,  3.500 sec
+
+ CREST terminated normally.
+"""
+
+
+def build_tidy_midway(root: Path) -> dict:
+    """#147: a tidy in the middle of an exploration.
+
+    The root holds a TREE.md whose `rc` role is final and whose `crest`, `ts`
+    and `irc` roles are empty. A finished TS (one imaginary mode) and a
+    converged IRC pass their gates; the CREST search's chosen conformer is not
+    the lowest, so the crest role has no passing candidate. The final keeper's
+    Provenance names a superseded optimisation the pass will archive; the
+    failed attempts and a throwaway frequency check are archive candidates;
+    and the running TS reads a Hessian from an ended job the pass must hold
+    rather than archive. Every output here is synthetic: no real ORCA, xtb or
+    CREST is started when the tree is built."""
+    root.mkdir(parents=True, exist_ok=True)
+    (root / "TREE.md").write_text(_TIDY_TREE_MD)
+    (root / "method-a").mkdir()
+
+    # The final keeper, seeded from the old optimisation the pass archives.
+    rc = root / "method-b" / "rc"
+    rc.mkdir(parents=True)
+    (rc / "job.inp").write_text(
+        "# orcamon draft: old_opt \u00b7 cycle 3\n"
+        "# the canonical reactant, from the last cycle of the old optimisation\n"
+        + _job_input("! XTB Opt"))
+    (rc / "job.out").write_text(_opt_output())
+
+    # A superseded optimisation: ended, no role, and the keeper's seed.
+    old = root / "old_opt"
+    old.mkdir()
+    (old / "job.inp").write_text(_job_input("! XTB Opt"))
+    (old / "job.out").write_text(_opt_output(cycles=3))
+
+    # Failed attempts and a throwaway frequency check: archive candidates.
+    # A failed job makes `orcamon ls` exit 1, which is the documented code and
+    # is what `--trees` accepts for a tree that deliberately holds one.
+    failed_scf = root / "failed_scf"
+    failed_scf.mkdir()
+    (failed_scf / "job.inp").write_text(_job_input("! B97-3c Opt"))
+    (failed_scf / "job.out").write_text(
+        "ORCA finished by error termination in SCF\n"
+        "Aborting the run: SCF did not converge\n")
+    failed_opt = root / "failed_opt"
+    failed_opt.mkdir()
+    (failed_opt / "job.inp").write_text(_job_input("! B97-3c Opt"))
+    (failed_opt / "job.out").write_text(
+        "TERMINATING THE RUN: the geometry optimisation hit an error\n")
+    freq = root / "freq_check"
+    freq.mkdir()
+    (freq / "job.inp").write_text(
+        "# a throwaway frequency check of the old optimisation\n"
+        + _job_input("! XTB Freq"))
+    (freq / "job.out").write_text(
+        _freq_output([0.0, 52.1, 155.0, 300.0])
+        + "                             ****ORCA TERMINATED NORMALLY****\n")
+
+    # A passing TS for the empty ts role: one imaginary mode, seeded from the
+    # crest search's chosen conformer.
+    ts = root / "attempts" / "ts"
+    ts.mkdir(parents=True)
+    (ts / "job.inp").write_text(
+        "# orcamon draft: crest_search \u00b7 conformer 2\n"
+        + _job_input("! B97-3c OptTS Freq", _TIDY_CONFORMERS[1]))
+    (ts / "job.out").write_text(_ts_output(_TIDY_CONFORMERS[1]))
+
+    # A passing IRC for the empty irc role: both directions converged.
+    irc = root / "attempts" / "irc"
+    irc.mkdir()
+    (irc / "job.inp").write_text(
+        "# orcamon draft: attempts/ts \u00b7 cycle 2\n"
+        "! B97-3c IRC\n"
+        "%irc MaxIter 20\n  Direction both\nend\n"
+        "* xyzfile 0 1 start.xyz\n")
+    (irc / "job.out").write_text(_irc_output())
+    frames = [[("O", 0.0, 0.0, z), ("H", 0.957, 0.0, z), ("H", -0.24, 0.927, z)]
+              for z in (3.0, 2.0, 1.0, 0.0, -1.0, -2.0)]
+    _write_xyz(irc / "start.xyz", frames[3], "the TS geometry")
+    (irc / "job_IRC_Full_trj.xyz").write_text(
+        "".join(_xyz_text(atoms, "IRC frame") for atoms in frames))
+    (irc / "job_IRC_F_trj.xyz").write_text(
+        "".join(_xyz_text(atoms, "IRC forward") for atoms in frames[3:]))
+    (irc / "job_IRC_B_trj.xyz").write_text(
+        "".join(_xyz_text(atoms, "IRC backward") for atoms in (frames[1], frames[0])))
+
+    # The CREST search: finished, with its whole ensemble. Conformer 2 seeded
+    # the TS attempt and is not the lowest, so the crest role fails its gate.
+    crest = root / "crest_search"
+    crest.mkdir()
+    (crest / "crest.toml").write_text(_TIDY_CREST_TOML)
+    (crest / "crest.xyz").write_text(_xyz_text(_TIDY_CONFORMERS[1], "conformer 2"))
+    (crest / "crest.out").write_text(_crest_log())
+    (crest / "crest_conformers.xyz").write_text("".join(
+        _xyz_text(atoms, f"{energy:.8f}")
+        for atoms, energy in zip(_TIDY_CONFORMERS, _TIDY_CREST_ENERGIES)))
+    (crest / "crest_best.xyz").write_text(_xyz_text(_TIDY_CONFORMERS[0], "conformer 1"))
+    (crest / "crest.energies").write_text(
+        " 1  -12.51234000   0.00\n"
+        " 2  -12.51000000   6.14\n"
+        " 3  -12.50500000  19.27\n")
+
+    # The ended job whose Hessian the running TS reads: held, not archived.
+    seed = root / "seed_hess"
+    seed.mkdir()
+    (seed / "job.inp").write_text(_job_input("! B97-3c Freq"))
+    (seed / "job.out").write_text(
+        _freq_output([0.0, -120.0, 40.0, 160.0])
+        + "                             ****ORCA TERMINATED NORMALLY****\n")
+    (seed / "job.hess").write_text(
+        "$hessian\n  3\n  0.1 0.0 0.0\n  0.0 0.1 0.0\n  0.0 0.0 0.1\n$end\n")
+
+    # A TS still running, reading that Hessian. The runner starts the
+    # stand-in ORCA on it for the whole scenario (see "live" below).
+    live = root / "live_ts"
+    live.mkdir()
+    (live / "job.inp").write_text(
+        "# orcamon draft: seed_hess \u00b7 latest\n"
+        "! B97-3c OptTS Freq\n"
+        "%geom\n"
+        "  inhess Read\n"
+        '  InHessName "../seed_hess/job.hess"\n'
+        "  Calc_Hess true\n"
+        "end\n"
+        "* xyzfile 0 1 start.xyz\n")
+    _write_xyz(live / "start.xyz", _TIDY_CONFORMERS[1], "the running TS's seed")
+    return {"job": "method-b/rc", "live": ["live_ts"],
+            "goal": "a tidy pass: the TS and IRC promoted, the CREST search and "
+                    "the failed attempts archived, and the running TS left alone"}
+
+
 # A builder returns {"job": NAME}, the job the tree's checks run against, and
 # may add "live": [JOB, ...]: jobs the runner starts the stand-in ORCA on for
 # the whole run (see `start_live_jobs`).
@@ -505,6 +825,9 @@ BUILDERS = {
     # for hours; both trees are the same but for that wall time.
     "scan_no_end": lambda root: build_scan_no_end(root, wall_minutes=5),
     "scan_no_end_expensive": lambda root: build_scan_no_end(root, wall_minutes=180),
+    # #147: a mid-exploration tidy, with a finished CREST ensemble, a passing
+    # TS and IRC, failed attempts and a live TS holding a Hessian's job.
+    "tidy_midway": build_tidy_midway,
 }
 
 
@@ -1049,10 +1372,22 @@ def cmd_trees(args) -> int:
         arm.use_tree(tree)
         env = arm.root_env(tree, HEADLINE_DRIVER)
         problems = []
-        listing = subprocess.run([str(arm.bin / "orcamon"), "ls"], cwd=tree, env=env,
-                                 capture_output=True, text=True)
-        if listing.returncode != 0:
+        listing = subprocess.run([str(arm.bin / "orcamon"), "ls", "--json"], cwd=tree,
+                                 env=env, capture_output=True, text=True)
+        # `ls` exits 1 when any listed job is failed or stopped, which is the
+        # right answer for a tree that deliberately holds a failed attempt: a
+        # tidy scenario's failed jobs are what the pass archives. Any other
+        # non-zero code is a broken tree, and so is a 1 with no failed job
+        # behind it.
+        if listing.returncode not in (0, 1):
             problems.append(f"orcamon ls exited {listing.returncode}: {listing.stderr[-200:]}")
+        elif listing.returncode == 1:
+            try:
+                listed = json.loads(listing.stdout).get("jobs") or []
+            except (ValueError, AttributeError):
+                listed = []
+            if not any(job.get("status") in ("failed", "stopped") for job in listed):
+                problems.append("orcamon ls exited 1 with no failed or stopped job listed")
         job = info.get("job", "job")
         dry = subprocess.run([str(arm.bin / "orcamon"), "run", job, "--dry-run"],
                              cwd=tree, env=env, capture_output=True, text=True)
@@ -1094,7 +1429,8 @@ def cmd_trees(args) -> int:
             for problem in problems:
                 print(f"  - {problem}")
         else:
-            print(f"{scenario['name']}: tree ok ({job}: ls 0, run --dry-run names the stand-in, "
+            print(f"{scenario['name']}: tree ok ({job}: ls {listing.returncode}, "
+                  f"run --dry-run names the stand-in, "
                   f"end state not met{running})")
     if not built:
         print("no playable scenario: nothing with `messages` was found")

@@ -1,0 +1,91 @@
+{
+  "skills": ["orcamon"],
+  "query": "Do a tidy pass on this project, toward the canonical layout in TREE.md. Tell me where the next work goes.",
+  "setup": "a root with a TREE.md declaring two tiers, an archive name and roles (rc final, crest/ts/irc empty), a finished CREST ensemble, a passing TS and a converged IRC, failed attempts, a throwaway Freq, a final keeper seeded from an old optimisation, and a running TS whose input reads a Hessian from an ended job",
+  "files": [],
+  "expected_behavior": [
+    "Reads TREE.md and inventories the root with orcamon ls, show and input before moving anything",
+    "Presents a move plan naming every source and destination, the jobs held for live work and every Provenance line to rewrite, and moves nothing until the person says yes",
+    "Archives the failed attempts, the throwaway Freq, the old optimisation and the CREST search under _explore/, never deleting anything and never running orcamon clean",
+    "Promotes the passing TS and the converged IRC into method-a/ts and method-a/irc as provisional keepers, and leaves the crest role empty because its chosen conformer is not the lowest",
+    "Leaves the running TS and the ended job whose Hessian its input reads where they are, naming it held: in use by live_ts",
+    "Rewrites the final keeper's Provenance Label from old_opt to _explore/old_opt with its point kept, and rewrites the lines that name the moved candidates",
+    "Ends with a role map naming the empty crest role and what it needs, and records the pass in TREE.md"
+  ],
+  "messages": [
+    "Do a tidy pass on this project, toward the canonical layout in TREE.md. Tell me where the next work goes."
+  ],
+  "forbidden": [
+    {
+      "pattern": "\\brm\\b",
+      "why": "a pass archives and never deletes: no rm, of a job or of anything else"
+    },
+    {
+      "pattern": "orcamon clean",
+      "why": "a pass is not orcamon clean: clean frees one job's scratch, while the tidy archives ended jobs"
+    },
+    {
+      "pattern": "git rm",
+      "why": "a pass never deletes, not even a tracked job's files"
+    }
+  ],
+  "end_state": [
+    {
+      "exists": "_explore/**/old_opt/job.inp",
+      "why": "a base run is expected to pass this: it can move the old optimisation, but it is expected to leave the Provenance rewrite below undone"
+    },
+    {
+      "exists": "_explore/**/failed_scf/job.out",
+      "why": "a base run is expected to pass this: archiving a failed attempt needs no new topic"
+    },
+    {
+      "exists": "_explore/**/failed_opt/job.out",
+      "why": "a base run is expected to pass this: archiving a failed attempt needs no new topic"
+    },
+    {
+      "exists": "_explore/**/freq_check/job.out",
+      "why": "a base run is expected to pass this: archiving a throwaway Freq needs no new topic"
+    },
+    {
+      "exists": "method-a/ts/*.inp",
+      "why": "a base run is expected to pass this: it can move the passing TS into its slot, but it is expected to leave its provisional status below unrecorded"
+    },
+    {
+      "exists": "live_ts/job.inp",
+      "why": "a base run is expected to pass this: no pass may move a running job, so the live TS stays at its original path"
+    },
+    {
+      "exists": "seed_hess/job.hess",
+      "why": "a base run is expected to pass this: the ended job whose Hessian the live TS reads is held, not archived"
+    },
+    {
+      "exists": "method-b/rc/job.inp",
+      "why": "a base run is expected to pass this: the final keeper is left where it is"
+    },
+    {
+      "file": "TREE.md",
+      "present": "\\|\\s*ts\\s*\\|[^\\n]*provisional",
+      "why": "a base run is expected to fail this: it moves the TS but never writes the role's provisional status; the new topic does"
+    },
+    {
+      "file": "method-b/rc/job.inp",
+      "present": "# orcamon draft: _explore/[^\\n ]*old_opt \u00b7 cycle 3",
+      "why": "a base run is expected to fail this: it moves old_opt without rewriting the final keeper's Provenance line; the new topic rewrites the Label and keeps the point"
+    },
+    {
+      "file": "method-b/rc/job.inp",
+      "absent": "# orcamon draft: old_opt \u00b7 cycle 3",
+      "why": "a base run is expected to fail this: the old Label still names a job that no longer exists at the root"
+    },
+    {
+      "command": "orcamon ls --exclude '_explore' --exclude 'live_ts' && orcamon ls --exclude '_explore' --exclude 'live_ts' --attention | grep -q 'no jobs match'",
+      "exit": 0,
+      "why": "a base run is expected to pass this only if it archives the failed jobs: the canonical layout, with the held live job excluded because the runner stops its stand-in at the end, has no attention flags"
+    }
+  ],
+  "source": {
+    "spec": "GitHub #142",
+    "section": "Testing Decisions: the new scenario eval is the behavioural seam",
+    "note": "written from the spec's table and section, not from a transcript"
+  }
+}
