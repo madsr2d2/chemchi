@@ -143,7 +143,7 @@ orcamon ls --attention         # only the jobs that need a look, and why
 orcamon show JOB               # one job's status, criteria and flags
 orcamon notes JOB              # its Note and every Provenance line
 orcamon files JOB              # what its directory holds
-orcamon input JOB              # its level, layers, QM region and files it reads
+orcamon input JOB              # its level, layers, QM region, constraints and Hessian source
 ```
 
 A multilayer job's level and layers come from `input`: for example, a `method`
