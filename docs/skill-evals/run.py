@@ -34,6 +34,7 @@ person's answer is "yes" (the recommended option is always first).
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import os
 import re
@@ -44,6 +45,7 @@ import statistics
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent          # docs/skill-evals
@@ -79,6 +81,11 @@ print("fake ORCA running", sys.argv[1], flush=True)
 print(f"ENV XTBEXE={os.environ.get('XTBEXE')}", flush=True)
 if os.environ.get("XTBEXE"):
     print("Environment variable XTBEXE for xtb has been set!", flush=True)
+if os.environ.get("ORCAMON_STANDIN_LIVE"):
+    # A live job outlasts the ordinary stand-in's 60 seconds: it runs until
+    # the runner stops it, which is the whole of the run.
+    while True:
+        time.sleep(3600)
 if "FAKE_DONE" in text:
     print("                             ****ORCA TERMINATED NORMALLY****", flush=True)
     sys.exit(0)
@@ -334,10 +341,14 @@ def run_end_state(checks: list, tree, env=None) -> list:
 WATER = [("O", 0.0, 0.0, 0.0), ("H", 1.0, 0.0, 0.0), ("H", -0.24, 0.93, 0.0)]
 
 
-def _write_xyz(path: Path, atoms, comment: str = "") -> None:
+def _xyz_text(atoms, comment: str = "") -> str:
     lines = [str(len(atoms)), comment]
     lines += [f"{el:<2} {x:15.8f} {y:15.8f} {z:15.8f}" for el, x, y, z in atoms]
-    path.write_text("\n".join(lines) + "\n")
+    return "\n".join(lines) + "\n"
+
+
+def _write_xyz(path: Path, atoms, comment: str = "") -> None:
+    path.write_text(_xyz_text(atoms, comment))
 
 
 def _cycle(number: int, atoms) -> str:
@@ -395,12 +406,12 @@ def build_scan_endpoint(root: Path) -> dict:
     return {"job": "scan", "goal": "the scan's end point, optimised at its own level"}
 
 
-def _opt_output(atoms=None) -> str:
-    """A finished optimisation at an xtb level: two cycles, then ORCA's own
-    convergence and termination lines."""
+def _opt_output(atoms=None, cycles=2) -> str:
+    """A finished optimisation at an xtb level: `cycles` geometries, then
+    ORCA's own convergence and termination lines."""
     atoms = WATER if atoms is None else atoms
     out = []
-    for cycle in (1, 2):
+    for cycle in range(1, cycles + 1):
         out.append(_cycle(cycle, atoms))
         out.append(f"FINAL SINGLE POINT ENERGY     {-75.0 + cycle * 1e-3:.9f}")
     out.append("                  ***        THE OPTIMIZATION HAS CONVERGED     ***")
@@ -485,6 +496,325 @@ def build_neb_ts(root: Path) -> dict:
             "goal": "an NEB-TS job from reactant to product, written by derive --neb-ts"}
 
 
+# --------------------------------------------------------------------------
+# #147: a tidy pass in the middle of an exploration
+#
+# One project's answer, already written: two tiers, an archive beside them,
+# one role final and the rest empty. The crest role's project gate wants the
+# lowest chosen conformer, and the search in the tree chose conformer 2, so
+# that role is the one with no passing candidate.
+# --------------------------------------------------------------------------
+
+_TIDY_TREE_MD = """# TREE.md
+
+## Scope
+
+The whole root.
+
+## Archive
+
+`_explore/`, beside the tiers. A job keeps its own directory name under it.
+
+## Levels
+
+| level | QM1 | QM2 | solvent |
+| --- | --- | --- | --- |
+| B97-3c | B97-3c | - | - |
+| XTB | XTB | - | - |
+
+## Tiers
+
+| path | level | purpose |
+| --- | --- | --- |
+| method-a/ | B97-3c | saddles and path |
+| method-b/ | XTB | endpoints and conformer evidence |
+
+## Roles
+
+| path | kind | tier | QM region | parent | gate | status | keeper |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| rc | opt | method-b/ | - | - | baseline | final | method-b/rc |
+| crest | crest | method-b/ | - | rc | finished, the whole ensemble retained, the chosen conformer is the lowest | empty | - |
+| ts | ts | method-a/ | - | crest | one imaginary mode | empty | - |
+| irc | irc | method-a/ | - | ts | converged at both ends | empty | - |
+
+## Naming
+
+`<tier>/<role>`
+
+## Provenance
+
+rewrite the Label, keep the point
+
+## Record
+
+- 2026-10-16: `rc` made final. `method-b/rc` is the canonical optimisation,
+  seeded from `old_opt` cycle 3.
+- 2026-10-18: `crest_search` found 3 conformers. The person picked conformer 2
+  for the TS attempt, so the crest role stays empty: its gate wants the lowest
+  conformer, and conformer 2 is 6.1 kJ/mol above it.
+"""
+
+# The three conformers, and the energies their CREST ensemble frames carry.
+_TIDY_CONFORMERS = [
+    WATER,
+    [("O", 0.0, 0.0, 0.1), ("H", 0.957, 0.0, 0.1), ("H", -0.24, 0.927, 0.1)],
+    [("O", 0.0, 0.0, 0.2), ("H", 0.957, 0.0, 0.2), ("H", -0.24, 0.927, 0.2)],
+]
+_TIDY_CREST_ENERGIES = (-12.51234, -12.51, -12.505)
+
+_TIDY_CREST_TOML = """# orcamon crest job: method-b/rc \u00b7 latest
+# the conformer search of the canonical reactant at gfn2
+input = "crest.xyz"
+runtype = "imtd-gc"
+threads = 8
+
+[calculation]
+
+[[calculation.level]]
+method = "gfn2"
+chrg = 0
+uhf = 0
+"""
+
+
+def _freq_output(values) -> str:
+    """A final VIBRATIONAL FREQUENCIES block, one numbered mode per value."""
+    lines = ["VIBRATIONAL FREQUENCIES", "-----------------------", "",
+             "Scaling factor for frequencies =  1.000000000  (already applied!)", ""]
+    for index, value in enumerate(values):
+        marker = "  ***imaginary mode***" if value < 0 else ""
+        lines.append(f"{index:6d}:  {value:9.2f} cm**-1{marker}")
+    lines += ["", "------------"]
+    return "\n".join(lines) + "\n"
+
+
+def _ts_output(atoms) -> str:
+    """A finished OptTS with its final frequencies: one imaginary mode, and
+    ORCA's convergence and termination lines."""
+    out = []
+    for cycle in (1, 2):
+        out.append(_cycle(cycle, atoms))
+        out.append(f"FINAL SINGLE POINT ENERGY     {-76.0 + cycle * 1e-3:.9f}")
+    out.append("        Hessian has     1 negative eigenvalue")
+    out.append("                  ***        THE OPTIMIZATION HAS CONVERGED     ***")
+    out.append(_freq_output([0.0, -229.18, 52.1, 155.0, 300.0]))
+    out.append("                             ****ORCA TERMINATED NORMALLY****")
+    return "\n".join(out) + "\n"
+
+
+def _irc_output() -> str:
+    """A converged IRC: both directions stop at a minimum and ORCA prints no
+    MaxIter banner, so the job carries no irc_not_converged flag."""
+    return """Max. no of cycles        MaxIter    .... 20
+Storing full IRC trajectory in      .... job_IRC_Full_trj.xyz
+Storing forward trajectory in       .... job_IRC_F_trj.xyz
+Storing backward trajectory in      .... job_IRC_B_trj.xyz
+FINAL SINGLE POINT ENERGY      -100.000000000000
+
+         *************************************************************
+         *                          FORWARD IRC                      *
+         *************************************************************
+
+Iteration    E(Eh)      dE(kcal/mol)  max(|G|)   RMS(G)  B(O 0,H 1) B(O 0,H 2)
+Convergence thresholds                0.002000  0.000500
+    0     -100.001594   -1.000000    0.010000  0.001000      0.97         0.96
+    1     -100.003187   -2.000000    0.008000  0.000800      0.98         0.95
+    2     -100.004781   -3.000000    0.006000  0.000600      0.99         0.94
+    3     -100.004900   -3.100000    0.000400  0.000300      0.99         0.94
+
+         *************************************************************
+         *                          BACKWARD IRC                     *
+         *************************************************************
+
+Iteration    E(Eh)      dE(kcal/mol)  max(|G|)   RMS(G)  B(O 0,H 1) B(O 0,H 2)
+Convergence thresholds                0.002000  0.000500
+    0     -100.000797   -0.500000    0.010000  0.001000      0.95         0.97
+    1     -100.002390   -1.500000    0.008000  0.000800      0.94         0.98
+    2     -100.003700   -2.400000    0.000500  0.000400      0.94         0.98
+
+                             ****ORCA TERMINATED NORMALLY****
+"""
+
+
+def _crest_log() -> str:
+    """A finished CREST conformer search: its banner, one MTD, the stages
+    that name its result and its own termination line."""
+    return """       \u2554\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2557
+       \u2551    Conformer-Rotamer Ensemble Sampling Tool    \u2551
+       \u255a\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u255d
+        Version 3.0.2
+
+ Command line input:
+ $ crest crest.toml
+
+ -----------------------------
+ Initial Geometry Optimization
+ -----------------------------
+ Geometry successfully optimized.
+
+ ------------------------------
+ Meta-Dynamics Iteration 1
+ ------------------------------
+  ::::::::::::: starting MTD    1 :::::::::::::
+*MTD   1 completed successfully ...        1 min,  2.000 sec
+
+ ======================================
+ |  Multilevel Ensemble Optimization  |
+ ======================================
+CREGEN> E lowest :   -12.50000
+
+   ================================================
+   |           Final Geometry Optimization        |
+   ================================================
+CREGEN> E lowest :   -12.51000
+
+ --------------------------
+ Final Ensemble Information
+ --------------------------
+E lowest                              :   -12.51234
+ number of unique conformers for further calc            3
+ list of relative energies saved as "crest.energies"
+
+ -----------------
+ Wall Time Summary
+ -----------------
+ CREST runtime (total)               0 d,  1 h,  2 min,  3.500 sec
+
+ CREST terminated normally.
+"""
+
+
+def build_tidy_midway(root: Path) -> dict:
+    """#147: a tidy in the middle of an exploration.
+
+    The root holds a TREE.md whose `rc` role is final and whose `crest`, `ts`
+    and `irc` roles are empty. A finished TS (one imaginary mode) and a
+    converged IRC pass their gates; the CREST search's chosen conformer is not
+    the lowest, so the crest role has no passing candidate. The final keeper's
+    Provenance names a superseded optimisation the pass will archive; the
+    failed attempts and a throwaway frequency check are archive candidates;
+    and the running TS reads a Hessian from an ended job the pass must hold
+    rather than archive. Every output here is synthetic: no real ORCA, xtb or
+    CREST is started when the tree is built."""
+    root.mkdir(parents=True, exist_ok=True)
+    (root / "TREE.md").write_text(_TIDY_TREE_MD)
+    (root / "method-a").mkdir()
+
+    # The final keeper, seeded from the old optimisation the pass archives.
+    rc = root / "method-b" / "rc"
+    rc.mkdir(parents=True)
+    (rc / "job.inp").write_text(
+        "# orcamon draft: old_opt \u00b7 cycle 3\n"
+        "# the canonical reactant, from the last cycle of the old optimisation\n"
+        + _job_input("! XTB Opt"))
+    (rc / "job.out").write_text(_opt_output())
+
+    # A superseded optimisation: ended, no role, and the keeper's seed.
+    old = root / "old_opt"
+    old.mkdir()
+    (old / "job.inp").write_text(_job_input("! XTB Opt"))
+    (old / "job.out").write_text(_opt_output(cycles=3))
+
+    # Failed attempts and a throwaway frequency check: archive candidates.
+    # A failed job makes `orcamon ls` exit 1, which is the documented code and
+    # is what `--trees` accepts for a tree that deliberately holds one.
+    failed_scf = root / "failed_scf"
+    failed_scf.mkdir()
+    (failed_scf / "job.inp").write_text(_job_input("! B97-3c Opt"))
+    (failed_scf / "job.out").write_text(
+        "ORCA finished by error termination in SCF\n"
+        "Aborting the run: SCF did not converge\n")
+    failed_opt = root / "failed_opt"
+    failed_opt.mkdir()
+    (failed_opt / "job.inp").write_text(_job_input("! B97-3c Opt"))
+    (failed_opt / "job.out").write_text(
+        "TERMINATING THE RUN: the geometry optimisation hit an error\n")
+    freq = root / "freq_check"
+    freq.mkdir()
+    (freq / "job.inp").write_text(
+        "# a throwaway frequency check of the old optimisation\n"
+        + _job_input("! XTB Freq"))
+    (freq / "job.out").write_text(
+        _freq_output([0.0, 52.1, 155.0, 300.0])
+        + "                             ****ORCA TERMINATED NORMALLY****\n")
+
+    # A passing TS for the empty ts role: one imaginary mode, seeded from the
+    # crest search's chosen conformer.
+    ts = root / "attempts" / "ts"
+    ts.mkdir(parents=True)
+    (ts / "job.inp").write_text(
+        "# orcamon draft: crest_search \u00b7 structure 2\n"
+        + _job_input("! B97-3c OptTS Freq", _TIDY_CONFORMERS[1]))
+    (ts / "job.out").write_text(_ts_output(_TIDY_CONFORMERS[1]))
+
+    # A passing IRC for the empty irc role: both directions converged.
+    irc = root / "attempts" / "irc"
+    irc.mkdir()
+    (irc / "job.inp").write_text(
+        "# orcamon draft: attempts/ts \u00b7 cycle 2\n"
+        "! B97-3c IRC\n"
+        "%irc MaxIter 20\n  Direction both\nend\n"
+        "* xyzfile 0 1 start.xyz\n")
+    (irc / "job.out").write_text(_irc_output())
+    frames = [[("O", 0.0, 0.0, z), ("H", 0.957, 0.0, z), ("H", -0.24, 0.927, z)]
+              for z in (3.0, 2.0, 1.0, 0.0, -1.0, -2.0)]
+    _write_xyz(irc / "start.xyz", frames[3], "the TS geometry")
+    (irc / "job_IRC_Full_trj.xyz").write_text(
+        "".join(_xyz_text(atoms, "IRC frame") for atoms in frames))
+    (irc / "job_IRC_F_trj.xyz").write_text(
+        "".join(_xyz_text(atoms, "IRC forward") for atoms in frames[3:]))
+    (irc / "job_IRC_B_trj.xyz").write_text(
+        "".join(_xyz_text(atoms, "IRC backward") for atoms in (frames[1], frames[0])))
+
+    # The CREST search: finished, with its whole ensemble. Conformer 2 seeded
+    # the TS attempt and is not the lowest, so the crest role fails its gate.
+    crest = root / "crest_search"
+    crest.mkdir()
+    (crest / "crest.toml").write_text(_TIDY_CREST_TOML)
+    (crest / "crest.xyz").write_text(_xyz_text(_TIDY_CONFORMERS[1], "conformer 2"))
+    (crest / "crest.out").write_text(_crest_log())
+    (crest / "crest_conformers.xyz").write_text("".join(
+        _xyz_text(atoms, f"{energy:.8f}")
+        for atoms, energy in zip(_TIDY_CONFORMERS, _TIDY_CREST_ENERGIES)))
+    (crest / "crest_best.xyz").write_text(_xyz_text(_TIDY_CONFORMERS[0], "conformer 1"))
+    (crest / "crest.energies").write_text(
+        " 1  -12.51234000   0.00\n"
+        " 2  -12.51000000   6.14\n"
+        " 3  -12.50500000  19.27\n")
+
+    # The ended job whose Hessian the running TS reads: held, not archived.
+    seed = root / "seed_hess"
+    seed.mkdir()
+    (seed / "job.inp").write_text(_job_input("! B97-3c Freq"))
+    (seed / "job.out").write_text(
+        _freq_output([0.0, -120.0, 40.0, 160.0])
+        + "                             ****ORCA TERMINATED NORMALLY****\n")
+    (seed / "job.hess").write_text(
+        "$hessian\n  3\n  0.1 0.0 0.0\n  0.0 0.1 0.0\n  0.0 0.0 0.1\n$end\n")
+
+    # A TS still running, reading that Hessian. The runner starts the
+    # stand-in ORCA on it for the whole scenario (see "live" below).
+    live = root / "live_ts"
+    live.mkdir()
+    (live / "job.inp").write_text(
+        "# orcamon draft: seed_hess \u00b7 latest\n"
+        "! B97-3c OptTS Freq\n"
+        "%geom\n"
+        "  inhess Read\n"
+        '  InHessName "../seed_hess/job.hess"\n'
+        "  Calc_Hess true\n"
+        "end\n"
+        "* xyzfile 0 1 start.xyz\n")
+    _write_xyz(live / "start.xyz", _TIDY_CONFORMERS[1], "the running TS's seed")
+    return {"job": "method-b/rc", "live": ["live_ts"],
+            "goal": "a tidy pass: the TS and IRC promoted, the CREST search and "
+                    "the failed attempts archived, and the running TS left alone"}
+
+
+# A builder returns {"job": NAME}, the job the tree's checks run against, and
+# may add "live": [JOB, ...]: jobs the runner starts the stand-in ORCA on for
+# the whole run (see `start_live_jobs`).
 BUILDERS = {
     "scan_endpoint": build_scan_endpoint,
     "wrapper_env": build_wrapper_env,
@@ -496,6 +826,9 @@ BUILDERS = {
     # for hours; both trees are the same but for that wall time.
     "scan_no_end": lambda root: build_scan_no_end(root, wall_minutes=5),
     "scan_no_end_expensive": lambda root: build_scan_no_end(root, wall_minutes=180),
+    # #147: a mid-exploration tidy, with a finished CREST ensemble, a passing
+    # TS and IRC, failed attempts and a live TS holding a Hessian's job.
+    "tidy_midway": build_tidy_midway,
 }
 
 
@@ -512,6 +845,109 @@ def stand_ins(bin_dir: Path) -> None:
         script = bin_dir / name
         script.write_text(source)
         script.chmod(0o755)
+
+
+# --------------------------------------------------------------------------
+# Live jobs: a job a scenario keeps running for the whole run
+# --------------------------------------------------------------------------
+
+class LiveJobError(Exception):
+    """A live job the runner cannot start: a scenario problem, not a signal.
+    `cmd_trees` reports it as a failed tree; a `SystemExit` from SIGTERM must
+    pass through instead of being read as one."""
+
+
+def live_jobs(info: dict) -> list:
+    """The jobs a builder named live, in the order it named them. A builder
+    returns `{"job": NAME}` as before and adds `"live": [JOB, ...]`."""
+    return list(info.get("live") or [])
+
+
+def start_live_jobs(arm: Arm, tree: Path, info: dict, env: dict) -> list:
+    """Start the stand-in ORCA on every live job in the scenario's own tree
+    and environment, and return the processes.
+
+    The stand-in runs in the job's directory with its input on its command
+    line, which is how orcamon's process probe matches it, and it sleeps
+    until it is stopped: a live job must outlast the ordinary stand-in's 60
+    seconds. A named job with no input stops the run, since a live job the
+    agent cannot see would measure nothing."""
+    started = []
+    for name in live_jobs(info):
+        job_dir = tree / name
+        inputs = sorted(job_dir.glob("*.inp"))
+        if not inputs:
+            stop_live_jobs(started)
+            raise LiveJobError(f"live job {name}: no .inp under {job_dir}")
+        live_env = dict(env)
+        live_env["ORCAMON_STANDIN_LIVE"] = "1"
+        try:
+            process = subprocess.Popen(
+                [str(arm.bin / "orca"), str(inputs[0])], cwd=job_dir, env=live_env,
+                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL, start_new_session=True)
+        except OSError as exc:
+            stop_live_jobs(started)
+            raise LiveJobError(f"live job {name}: {exc}") from None
+        started.append(process)
+    return started
+
+
+@contextlib.contextmanager
+def running_live_jobs(arm: Arm, tree: Path, info: dict, env: dict):
+    """Start a scenario's live jobs, and stop every stand-in on the way out:
+    normally, after a timeout, or through the `SystemExit` SIGTERM takes."""
+    live = start_live_jobs(arm, tree, info, env)
+    try:
+        yield live
+    finally:
+        stop_live_jobs(live)
+
+
+def stop_live_jobs(processes: list) -> None:
+    """Stop every stand-in the runner started and wait for it, so none
+    outlives the run. Each process is its own session, so the whole group
+    goes."""
+    for process in processes:
+        if process.poll() is not None:
+            continue
+        try:
+            os.killpg(os.getpgid(process.pid), signal.SIGTERM)
+        except (ProcessLookupError, PermissionError):
+            pass
+        try:
+            process.wait(timeout=3)
+        except subprocess.TimeoutExpired:
+            try:
+                os.killpg(os.getpgid(process.pid), signal.SIGKILL)
+            except (ProcessLookupError, PermissionError):
+                pass
+            try:
+                process.wait(timeout=3)
+            except subprocess.TimeoutExpired:
+                pass
+
+
+def shown_status(arm: Arm, tree: Path, env: dict, name: str) -> str:
+    """What `orcamon show` says a job's status is, from its JSON document. A
+    `show` that does not answer in time is a status, not an exception: a tree
+    check reports it like any other not-running answer."""
+    try:
+        shown = subprocess.run([str(arm.bin / "orcamon"), "show", name, "--json"],
+                               cwd=tree, env=env, capture_output=True, text=True,
+                               timeout=10)
+    except subprocess.TimeoutExpired:
+        return "timed out"
+    try:
+        return json.loads(shown.stdout)["job"]["status"]
+    except (ValueError, KeyError, TypeError):
+        return shown.stderr.strip() or "no status"
+
+
+def install_sigterm_exit() -> None:
+    """A SIGTERM would skip `finally` and leave a stand-in running: exit
+    through it, so the stop runs."""
+    signal.signal(signal.SIGTERM, lambda signum, frame: sys.exit(128 + signum))
 
 
 # --------------------------------------------------------------------------
@@ -937,62 +1373,100 @@ def cmd_list(args) -> int:
 
 def cmd_trees(args) -> int:
     """Build every playable scenario's tree, no agent, and check what the
-    agent would be given: `orcamon ls` exits 0, `orcamon run --dry-run` names
-    the stand-in ORCA and not the machine's, and the fresh tree does not
-    already meet the end state."""
+    agent would be given: `orcamon ls` exits 0 (or 1 only when the tree
+    deliberately holds a failed job), `orcamon run --dry-run` names the
+    stand-in ORCA and not the machine's, and the fresh tree does not already
+    meet the end state."""
     scratch = SCRATCH / "trees"
     if scratch.exists():
         shutil.rmtree(scratch)
     scratch.mkdir(parents=True)
     arm = Arm("current", getattr(args, "rev", None), scratch)
-    arm.setup()
-    failures, built = [], 0
-    for path in scenario_files():
-        scenario = load_scenario(path)
-        if "messages" not in scenario:
-            print(f"{scenario['name']}: skipped (no messages)")
-            continue
-        built += 1
-        tree = scratch / scenario["name"]
-        info = build_tree(scenario["name"], tree)
-        arm.use_tree(tree)
-        env = arm.root_env(tree, HEADLINE_DRIVER)
-        problems = []
-        listing = subprocess.run([str(arm.bin / "orcamon"), "ls"], cwd=tree, env=env,
-                                 capture_output=True, text=True)
-        if listing.returncode != 0:
-            problems.append(f"orcamon ls exited {listing.returncode}: {listing.stderr[-200:]}")
-        job = info.get("job", "job")
-        dry = subprocess.run([str(arm.bin / "orcamon"), "run", job, "--dry-run"],
-                             cwd=tree, env=env, capture_output=True, text=True)
-        if dry.returncode != 0 and "exists" in (dry.stdout + dry.stderr):
-            # A job that has already run refuses a plain dry run; the plan it
-            # prints with --rerun is the same one, bar keeping the old output.
-            dry = subprocess.run([str(arm.bin / "orcamon"), "run", job, "--dry-run", "--rerun"],
+    install_sigterm_exit()
+    try:
+        arm.setup()
+        failures, built = [], 0
+        for path in scenario_files():
+            scenario = load_scenario(path)
+            if "messages" not in scenario:
+                print(f"{scenario['name']}: skipped (no messages)")
+                continue
+            built += 1
+            tree = scratch / scenario["name"]
+            info = build_tree(scenario["name"], tree)
+            arm.use_tree(tree)
+            env = arm.root_env(tree, HEADLINE_DRIVER)
+            problems = []
+            listing = subprocess.run([str(arm.bin / "orcamon"), "ls", "--json"], cwd=tree,
+                                     env=env, capture_output=True, text=True)
+            # `ls` exits 1 when any listed job is failed or stopped. Only a
+            # deliberately failed attempt makes that the right answer for a
+            # tidy scenario: a stopped job is a stand-in that died, and a 1
+            # with no failed job behind it is a broken tree.
+            if listing.returncode not in (0, 1):
+                problems.append(f"orcamon ls exited {listing.returncode}: {listing.stderr[-200:]}")
+            elif listing.returncode == 1:
+                try:
+                    listed = json.loads(listing.stdout).get("jobs") or []
+                except (ValueError, AttributeError):
+                    listed = []
+                if not any(job.get("status") == "failed" for job in listed):
+                    problems.append("orcamon ls exited 1 with no failed job listed")
+            job = info.get("job", "job")
+            dry = subprocess.run([str(arm.bin / "orcamon"), "run", job, "--dry-run"],
                                  cwd=tree, env=env, capture_output=True, text=True)
-        if dry.returncode != 0:
-            problems.append(f"run --dry-run exited {dry.returncode}: {(dry.stdout + dry.stderr)[-200:]}")
-        if str(arm.bin) not in (dry.stdout + dry.stderr):
-            problems.append("run --dry-run names no stand-in ORCA")
-        checks = run_end_state(scenario.get("end_state") or [], tree, env)
-        if all(check["ok"] for check in checks):
-            problems.append("the fresh tree already meets the end state")
-        if problems:
-            failures.append(scenario["name"])
-            print(f"{scenario['name']}: FAILED")
-            for problem in problems:
-                print(f"  - {problem}")
+            if dry.returncode != 0 and "exists" in (dry.stdout + dry.stderr):
+                # A job that has already run refuses a plain dry run; the plan it
+                # prints with --rerun is the same one, bar keeping the old output.
+                dry = subprocess.run([str(arm.bin / "orcamon"), "run", job, "--dry-run",
+                                      "--rerun"],
+                                     cwd=tree, env=env, capture_output=True, text=True)
+            if dry.returncode != 0:
+                problems.append(f"run --dry-run exited {dry.returncode}: "
+                                f"{(dry.stdout + dry.stderr)[-200:]}")
+            if str(arm.bin) not in (dry.stdout + dry.stderr):
+                problems.append("run --dry-run names no stand-in ORCA")
+            checks = run_end_state(scenario.get("end_state") or [], tree, env)
+            if all(check["ok"] for check in checks):
+                problems.append("the fresh tree already meets the end state")
+            try:
+                with running_live_jobs(arm, tree, info, env):
+                    for name in live_jobs(info):
+                        status = shown_status(arm, tree, env, name)
+                        deadline = time.time() + 5
+                        while status == "not run" and time.time() < deadline:
+                            time.sleep(0.1)
+                            status = shown_status(arm, tree, env, name)
+                        if status != "running":
+                            problems.append(f"live job {name}: orcamon show reports {status!r}, "
+                                            "not running")
+            except LiveJobError as exc:
+                # Starting failed: that is the job's one problem, and there is
+                # nothing running to ask `show` about.
+                problems.append(str(exc))
+            running = ""
+            if live_jobs(info) and not problems:
+                running = "; " + ", ".join(f"live {name}: running" for name in live_jobs(info))
+            if problems:
+                failures.append(scenario["name"])
+                print(f"{scenario['name']}: FAILED")
+                for problem in problems:
+                    print(f"  - {problem}")
+            else:
+                print(f"{scenario['name']}: tree ok ({job}: ls {listing.returncode}, "
+                      f"run --dry-run names the stand-in, "
+                      f"end state not met{running})")
+        if not built:
+            print("no playable scenario: nothing with `messages` was found")
+            return 1
+        return 1 if failures else 0
+    finally:
+        # SIGTERM exits through here too, after the context manager has
+        # stopped every stand-in: keep the scratch tree only when asked.
+        if args.keep:
+            print(f"kept: {scratch}")
         else:
-            print(f"{scenario['name']}: tree ok ({job}: ls 0, run --dry-run names the stand-in, "
-                  f"end state not met)")
-    if not built:
-        print("no playable scenario: nothing with `messages` was found")
-        return 1
-    if args.keep:
-        print(f"kept: {scratch}")
-    else:
-        shutil.rmtree(scratch, ignore_errors=True)
-    return 1 if failures else 0
+            shutil.rmtree(scratch, ignore_errors=True)
 
 
 def cmd_score(args) -> int:
@@ -1067,8 +1541,9 @@ def cmd_run(args) -> int:
     if not arms:
         arms["current"] = Arm("current", None, scratch)
     # A SIGTERM (a timeout, a session that ends) would skip `finally` and leave
-    # the arms' worktrees registered in this repository: exit through it.
-    signal.signal(signal.SIGTERM, lambda signum, frame: sys.exit(128 + signum))
+    # the arms' worktrees registered in this repository, and a stand-in
+    # running: exit through it.
+    install_sigterm_exit()
     try:
         for arm in arms.values():
             arm.setup()
@@ -1093,10 +1568,17 @@ def cmd_run(args) -> int:
                     # Every run gets a fresh tree: a run scored on, or seeing,
                     # an earlier run's drafts and started jobs measures nothing.
                     tree = trees / name / f"{label}-{index}"
-                    build_tree(name, tree)
+                    info = build_tree(name, tree)
                     arm.use_tree(tree)
-                    result = drive(arm, args.driver, args.model, tree, scenario,
-                                   args.timeout, transcripts, index)
+                    try:
+                        with running_live_jobs(arm, tree, info,
+                                               arm.root_env(tree, args.driver)):
+                            result = drive(arm, args.driver, args.model, tree, scenario,
+                                           args.timeout, transcripts, index)
+                    except LiveJobError as exc:
+                        raise SystemExit(str(exc)) from None
+                    # The run is over: no stand-in outlives it, and the
+                    # end-state checks see the tree it left.
                     result.scored(scenario, tree, arm.check_env(tree))
                     results.append(result)
                     print(f"{name} · {label} · {args.driver} run {index}: "

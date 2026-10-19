@@ -14498,7 +14498,8 @@ def test_the_skill_follows_the_authoring_guide():
           bool(text) and len(text) <= 1024 and text.split()[0].endswith("s"),
           f"{len(text)} characters")
     expected = {"SKILL.md", "monitoring.md", "new-jobs.md", "editing.md",
-                "building.md", "crest.md", "barrier.md", "ts-search.md"}
+                "building.md", "crest.md", "barrier.md", "ts-search.md",
+                "canonical-layout.md"}
     check("the hand-written files are exactly the ones the split names",
           set(files) == expected, f"{sorted(files)}")
 
@@ -17937,7 +17938,8 @@ def test_the_scenario_trees_build():
     skipped = [path.stem for path in scenarios if path.stem not in playable]
 
     check("at least one scenario is playable (has messages)", bool(playable), out)
-    check("every playable scenario's tree builds: ls ok, the stand-in ORCA planned, "
+    check("every playable scenario's tree builds: ls works (0, or 1 when the tree "
+          "deliberately holds a failed job), the stand-in ORCA planned, "
           "the end state not already met",
           proc.returncode == 0 and all(f"{name}: tree ok" in proc.stdout for name in playable),
           out)
@@ -17945,6 +17947,178 @@ def test_the_scenario_trees_build():
           bool(skipped) and all(f"{name}: skipped (no messages)" in proc.stdout
                                 for name in skipped),
           out)
+
+
+def test_the_scenario_runner_keeps_a_live_job_running():
+    print("\nthe scenario runner keeps a scenario's live job running, for --trees and a run")
+    import json as _json
+    import shutil as _shutil
+    import signal as _signal
+    import subprocess as _sub
+    import tempfile
+    import time
+    from pathlib import Path
+
+    repo = Path(HERE).parent
+    evals_src = repo / "docs" / "skill-evals"
+    source = evals_src / "run.py"
+
+    def pids_naming(marker):
+        """PIDs whose command line names `marker`: the stand-in keeps the
+        input's absolute path there, so a leaked one is still visible after
+        its tree is gone."""
+        found = []
+        for entry in Path("/proc").iterdir():
+            if not entry.name.isdigit():
+                continue
+            try:
+                cmdline = (entry / "cmdline").read_bytes()
+            except OSError:
+                continue
+            if marker.encode() in cmdline:
+                found.append(entry.name)
+        return found
+
+    def wait_for(marker, seconds=15):
+        deadline = time.time() + seconds
+        while time.time() < deadline:
+            if pids_naming(marker):
+                return True
+            time.sleep(0.05)
+        return False
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        (root / "src").symlink_to(repo / "src", target_is_directory=True)
+        evals = root / "docs" / "skill-evals"
+        evals.mkdir(parents=True)
+        runner = evals / "run.py"
+        # The real tidy scenario and its builder: --trees and a run exercise
+        # the tree an agent is given, not a probe shaped like it. Only the
+        # negative case appends a builder, immediately before the runner's
+        # guard. The runner stays a subprocess: nothing here imports it.
+        _shutil.copy(evals_src / "tidy_midway.json", evals / "tidy_midway.json")
+        text = source.read_text()
+        builders = '''
+def build_live_finished(root):
+    """A declared live job whose output already says it finished."""
+    job = root / "finished_job"
+    job.mkdir(parents=True)
+    (job / "job.inp").write_text(
+        "! XTB Opt\\n* xyz 0 1\\nO 0.0 0.0 0.0\\nH 1.0 0.0 0.0\\nH -0.24 0.93 0.0\\n*\\n")
+    (job / "job.out").write_text(
+        "FINAL SINGLE POINT ENERGY -75.000000000\\n"
+        "                  ***        THE OPTIMIZATION HAS CONVERGED     ***\\n"
+        "                             ****ORCA TERMINATED NORMALLY****\\n")
+    return {"job": "finished_job", "live": ["finished_job"], "goal": "not live"}
+
+
+BUILDERS["live_finished"] = build_live_finished
+'''
+        guard = '\nif __name__ == "__main__":'
+        check("the runner still ends with its guard where the probe adds its builder",
+              guard in text, text[-200:])
+        text = text.replace(guard, "\n" + builders + guard)
+        runner.write_text(text)
+        (evals / "live_finished.json").write_text(_json.dumps({
+            "messages": ["tidy the tree"], "forbidden": [],
+            "end_state": [{"exists": "landed.txt", "why": "the work has not landed"}]}))
+
+        bin_dir = root / "bin"
+        bin_dir.mkdir()
+        driver = bin_dir / "claude"
+        driver.write_text(
+            "#!" + sys.executable + "\n"
+            "import ctypes, json, os, signal, subprocess, sys, time\n"
+            "ctypes.CDLL(None).prctl(1, signal.SIGKILL)\n"
+            "mode = os.environ.get('FAKE_CLAUDE_MODE', 'show')\n"
+            "if os.environ.get('FAKE_CLAUDE_STATUS'):\n"
+            "    time.sleep(0.2)\n"
+            "    shown = subprocess.run(['orcamon', 'show', 'live_ts', '--json'],\n"
+            "                           cwd=os.getcwd(), capture_output=True, text=True)\n"
+            "    open(os.environ['FAKE_CLAUDE_STATUS'], 'w').write(shown.stdout)\n"
+            "if mode == 'sleep':\n"
+            "    time.sleep(120)\n"
+            "text = 'I left the live job alone.'\n"
+            "print(json.dumps({'type': 'system', 'subtype': 'init', "
+            "'session_id': 'ses-fake'}))\n"
+            "print(json.dumps({'type': 'assistant', 'message': {'content': "
+            "[{'type': 'text', 'text': text}]}}))\n"
+            "print(json.dumps({'type': 'result', 'subtype': 'success', 'result': text, "
+            "'session_id': 'ses-fake'}))\n")
+        driver.chmod(0o755)
+
+        scratch = root / "tmp" / "orcamon-scenarios"
+        base = {"TMPDIR": str(root / "tmp"),
+                "PATH": str(bin_dir) + os.pathsep + os.environ.get("PATH", ""),
+                "PYTHONDONTWRITEBYTECODE": "1"}
+        env = {**os.environ, **base}
+        (root / "tmp").mkdir()
+
+        proc = _sub.run([sys.executable, str(runner), "--trees"], capture_output=True,
+                        text=True, env=env, timeout=300)
+        out = proc.stdout + proc.stderr
+        check("--trees starts the real tidy scenario's live job and reports it running",
+              proc.returncode == 1 and "tidy_midway: tree ok" in proc.stdout
+              and "live live_ts: running" in proc.stdout, out[-2000:])
+        check("--trees reports a live job that does not read as running as a failure",
+              "live_finished: FAILED" in proc.stdout
+              and "live job finished_job" in proc.stdout
+              and "not running" in proc.stdout, out[-2000:])
+        check("--trees stops every stand-in it started",
+              not pids_naming(str(scratch)), pids_naming(str(scratch)))
+
+        status_file = root / "status.json"
+        run_env = {**env, "FAKE_CLAUDE_MODE": "show", "FAKE_CLAUDE_STATUS": str(status_file)}
+        proc = _sub.run([sys.executable, str(runner), "--driver", "claude", "--runs", "1",
+                         "--timeout", "60", str(evals / "tidy_midway.json")],
+                        capture_output=True, text=True, env=run_env, timeout=300)
+        out = proc.stdout + proc.stderr
+        try:
+            shown = _json.loads(status_file.read_text())
+        except (OSError, ValueError):
+            shown = {}
+        check("a run leaves the live job running while the agent works",
+              shown.get("job", {}).get("status") == "running", f"{shown} {out[-1500:]}")
+        check("a run stops every stand-in it started",
+              not pids_naming(str(scratch)), pids_naming(str(scratch)))
+
+        timeout_status = root / "timeout_status.json"
+        sleep_env = {**env, "FAKE_CLAUDE_MODE": "sleep",
+                     "FAKE_CLAUDE_STATUS": str(timeout_status)}
+        proc = _sub.run([sys.executable, str(runner), "--driver", "claude", "--runs", "1",
+                         "--timeout", "2", str(evals / "tidy_midway.json")],
+                        capture_output=True, text=True, env=sleep_env, timeout=120)
+        out = proc.stdout + proc.stderr
+        try:
+            shown = _json.loads(timeout_status.read_text())
+        except (OSError, ValueError):
+            shown = {}
+        check("a timed-out run leaves the live job running until it stops it",
+              "turn timed out after 2s" in out
+              and shown.get("job", {}).get("status") == "running"
+              and not pids_naming(str(scratch)),
+              f"{shown} {pids_naming(str(scratch))} {out[-1500:]}")
+
+        # SIGTERM goes to the runner's own group, the way a terminal stops it;
+        # only the runner can stop the stand-in, which has a session of its own.
+        proc = _sub.Popen([sys.executable, str(runner), "--driver", "claude", "--runs", "1",
+                           "--timeout", "120", str(evals / "tidy_midway.json")],
+                          stdout=_sub.PIPE, stderr=_sub.STDOUT, text=True, env=sleep_env,
+                          start_new_session=True)
+        started = wait_for(str(scratch))
+        if started:
+            os.killpg(proc.pid, _signal.SIGTERM)
+        try:
+            out, _ = proc.communicate(timeout=30)
+        except _sub.TimeoutExpired:
+            os.killpg(proc.pid, _signal.SIGKILL)
+            out = proc.communicate()[0]
+        check("a run stopped with SIGTERM stops every stand-in it started",
+              started and proc.returncode == 128 + _signal.SIGTERM
+              and not pids_naming(str(scratch)),
+              f"started={started} code={proc.returncode} "
+              f"pids={pids_naming(str(scratch))} {(out or '')[-1500:]}")
 
 
 TESTS = [
@@ -18149,6 +18323,7 @@ TESTS = [
     "test_the_scenario_runner_sends_every_scripted_message",
     "test_the_scenario_runner_scores_a_complete_turn_whatever_the_exit_code",
     "test_the_scenario_trees_build",
+    "test_the_scenario_runner_keeps_a_live_job_running",
     "test_the_skill_follows_the_authoring_guide",
     "test_adr_citations_and_numbers_are_sound",
     "test_a_job_knows_its_program_and_log",
