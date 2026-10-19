@@ -158,8 +158,9 @@ outlives the run.
 `--trees` starts each live job, checks that `orcamon show` reports it as
 running, and stops it again; a live job that reads as anything else fails
 the tree with `live job NAME: orcamon show reports 'STATUS', not running`.
-A builder that names a job with no `.inp` fails the same way. The live job
-is a stand-in like every other: no run starts a real ORCA.
+A builder that names a job with no `.inp` cannot be started, and fails the
+tree with `live job NAME: no .inp under DIR`. The live job is a stand-in
+like every other: no run starts a real ORCA.
 
 ### What "fixed" means
 

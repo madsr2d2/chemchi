@@ -17950,8 +17950,9 @@ def test_the_scenario_trees_build():
 
 
 def test_the_scenario_runner_keeps_a_live_job_running():
-    print("\nthe scenario runner keeps a builder's live job running, for --trees and a run")
+    print("\nthe scenario runner keeps a scenario's live job running, for --trees and a run")
     import json as _json
+    import shutil as _shutil
     import signal as _signal
     import subprocess as _sub
     import tempfile
@@ -17959,7 +17960,8 @@ def test_the_scenario_runner_keeps_a_live_job_running():
     from pathlib import Path
 
     repo = Path(HERE).parent
-    source = repo / "docs" / "skill-evals" / "run.py"
+    evals_src = repo / "docs" / "skill-evals"
+    source = evals_src / "run.py"
 
     def pids_naming(marker):
         """PIDs whose command line names `marker`: the stand-in keeps the
@@ -17991,37 +17993,36 @@ def test_the_scenario_runner_keeps_a_live_job_running():
         evals = root / "docs" / "skill-evals"
         evals.mkdir(parents=True)
         runner = evals / "run.py"
-        # The runner itself is taken as it ships; only the two builders it
-        # needs are added, the way a scenario's builder is. The runner stays
-        # a subprocess: nothing in this suite imports it.
+        # The real tidy scenario and its builder: --trees and a run exercise
+        # the tree an agent is given, not a probe shaped like it. Only the
+        # negative case appends a builder, immediately before the runner's
+        # guard. The runner stays a subprocess: nothing here imports it.
+        _shutil.copy(evals_src / "tidy_midway.json", evals / "tidy_midway.json")
         text = source.read_text()
         builders = '''
-def build_live_probe(root):
-    job = root / "running_job"
-    job.mkdir(parents=True)
-    (job / "job.inp").write_text(_job_input("! XTB Opt"))
-    return {"job": "running_job", "live": ["running_job"], "goal": "a live job"}
-
-
 def build_live_finished(root):
+    """A declared live job whose output already says it finished."""
     job = root / "finished_job"
     job.mkdir(parents=True)
-    (job / "job.inp").write_text(_job_input("! XTB Opt"))
-    (job / "job.out").write_text(_opt_output())
+    (job / "job.inp").write_text(
+        "! XTB Opt\\n* xyz 0 1\\nO 0.0 0.0 0.0\\nH 1.0 0.0 0.0\\nH -0.24 0.93 0.0\\n*\\n")
+    (job / "job.out").write_text(
+        "FINAL SINGLE POINT ENERGY -75.000000000\\n"
+        "                  ***        THE OPTIMIZATION HAS CONVERGED     ***\\n"
+        "                             ****ORCA TERMINATED NORMALLY****\\n")
     return {"job": "finished_job", "live": ["finished_job"], "goal": "not live"}
+
+
+BUILDERS["live_finished"] = build_live_finished
 '''
-        middle = "\nBUILDERS = {\n"
-        check("the runner still defines BUILDERS where the probe adds its builders",
-              middle in text, text[-200:])
-        text = text.replace(
-            middle, "\n" + builders + middle
-            + '    "live_probe": build_live_probe,\n'
-              '    "live_finished": build_live_finished,\n')
+        guard = '\nif __name__ == "__main__":'
+        check("the runner still ends with its guard where the probe adds its builder",
+              guard in text, text[-200:])
+        text = text.replace(guard, "\n" + builders + guard)
         runner.write_text(text)
-        scenario = {"messages": ["tidy the tree"], "forbidden": [],
-                    "end_state": [{"exists": "landed.txt", "why": "the work has not landed"}]}
-        for name in ("live_probe", "live_finished"):
-            (evals / f"{name}.json").write_text(_json.dumps(scenario))
+        (evals / "live_finished.json").write_text(_json.dumps({
+            "messages": ["tidy the tree"], "forbidden": [],
+            "end_state": [{"exists": "landed.txt", "why": "the work has not landed"}]}))
 
         bin_dir = root / "bin"
         bin_dir.mkdir()
@@ -18033,7 +18034,7 @@ def build_live_finished(root):
             "mode = os.environ.get('FAKE_CLAUDE_MODE', 'show')\n"
             "if os.environ.get('FAKE_CLAUDE_STATUS'):\n"
             "    time.sleep(0.2)\n"
-            "    shown = subprocess.run(['orcamon', 'show', 'running_job', '--json'],\n"
+            "    shown = subprocess.run(['orcamon', 'show', 'live_ts', '--json'],\n"
             "                           cwd=os.getcwd(), capture_output=True, text=True)\n"
             "    open(os.environ['FAKE_CLAUDE_STATUS'], 'w').write(shown.stdout)\n"
             "if mode == 'sleep':\n"
@@ -18057,9 +18058,9 @@ def build_live_finished(root):
         proc = _sub.run([sys.executable, str(runner), "--trees"], capture_output=True,
                         text=True, env=env, timeout=300)
         out = proc.stdout + proc.stderr
-        check("--trees starts the live job and reports orcamon show running it",
-              proc.returncode == 1 and "live_probe: tree ok" in proc.stdout
-              and "running_job: running" in proc.stdout, out[-2000:])
+        check("--trees starts the real tidy scenario's live job and reports it running",
+              proc.returncode == 1 and "tidy_midway: tree ok" in proc.stdout
+              and "live live_ts: running" in proc.stdout, out[-2000:])
         check("--trees reports a live job that does not read as running as a failure",
               "live_finished: FAILED" in proc.stdout
               and "live job finished_job" in proc.stdout
@@ -18070,7 +18071,7 @@ def build_live_finished(root):
         status_file = root / "status.json"
         run_env = {**env, "FAKE_CLAUDE_MODE": "show", "FAKE_CLAUDE_STATUS": str(status_file)}
         proc = _sub.run([sys.executable, str(runner), "--driver", "claude", "--runs", "1",
-                         "--timeout", "60", str(evals / "live_probe.json")],
+                         "--timeout", "60", str(evals / "tidy_midway.json")],
                         capture_output=True, text=True, env=run_env, timeout=300)
         out = proc.stdout + proc.stderr
         try:
@@ -18086,7 +18087,7 @@ def build_live_finished(root):
         sleep_env = {**env, "FAKE_CLAUDE_MODE": "sleep",
                      "FAKE_CLAUDE_STATUS": str(timeout_status)}
         proc = _sub.run([sys.executable, str(runner), "--driver", "claude", "--runs", "1",
-                         "--timeout", "2", str(evals / "live_probe.json")],
+                         "--timeout", "2", str(evals / "tidy_midway.json")],
                         capture_output=True, text=True, env=sleep_env, timeout=120)
         out = proc.stdout + proc.stderr
         try:
@@ -18102,7 +18103,7 @@ def build_live_finished(root):
         # SIGTERM goes to the runner's own group, the way a terminal stops it;
         # only the runner can stop the stand-in, which has a session of its own.
         proc = _sub.Popen([sys.executable, str(runner), "--driver", "claude", "--runs", "1",
-                           "--timeout", "120", str(evals / "live_probe.json")],
+                           "--timeout", "120", str(evals / "tidy_midway.json")],
                           stdout=_sub.PIPE, stderr=_sub.STDOUT, text=True, env=sleep_env,
                           start_new_session=True)
         started = wait_for(str(scratch))
