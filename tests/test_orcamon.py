@@ -15860,6 +15860,31 @@ def test_build_replaces_the_picked_atoms():
         check("a second build gives identical atoms", again.atoms == bridged.atoms,
               "the build is not deterministic")
 
+        # The atom map is built inside `build` from the picks and the fragment,
+        # so no argument a caller can pass gives it a wrong one; the helper is
+        # the only place the guard against fitting a wrong map can be seen.
+        from orcamon.build.core import _align, _conformers, _fragment, _molecule
+        frag, dummies, ends = _fragment("[*:1]C", 1)
+        shapes = _conformers(frag, dummies, 11, 1)
+        host = _molecule(atoms, 0)
+        cid = shapes.GetConformers()[0].GetId()
+
+        def map_refused(pairs):
+            try:
+                _align(shapes, cid, host, pairs)
+            except BuildError:
+                return True
+            return False
+
+        check("a wrong atom map is refused: one pair, an atom outside either molecule, "
+              "an atom matched twice",
+              map_refused([(dummies[0], 0)])
+              and map_refused([(dummies[0], 0), (shapes.GetNumAtoms(), 10)])
+              and map_refused([(dummies[0], 0), (ends[1], len(atoms))])
+              and map_refused([(dummies[0], 0), (ends[1], 0)])
+              and not map_refused([(dummies[0], 0), (ends[1], 10)]),
+              "a wrong map was fitted, or a right one refused")
+
 
 def test_build_writes_a_checked_draft():
     print("\nbuild: a checked draft from a job, the picks and the fragment")

@@ -22,7 +22,7 @@ from dataclasses import dataclass
 
 import numpy as np
 from rdkit import Chem
-from rdkit.Chem import AllChem, rdDetermineBonds, rdMolDescriptors
+from rdkit.Chem import AllChem, rdDetermineBonds, rdMolAlign, rdMolDescriptors
 
 from . import BuildError
 
@@ -179,20 +179,28 @@ def _picked_parts(source: Chem.Mol, picks: list[int]) -> tuple[list[set[int]], l
     return removed, anchors
 
 
-def _kabsch(source: np.ndarray, target: np.ndarray) -> tuple[np.ndarray, np.ndarray, float]:
-    """The rigid transform that maps the source points onto the target points,
-    and the RMS of what is left over. The reflection is never taken: the two
-    fragments have the same handedness."""
-    source_centroid = source.mean(axis=0)
-    target_centroid = target.mean(axis=0)
-    covariance = (source - source_centroid).T @ (target - target_centroid)
-    u, _s, vt = np.linalg.svd(covariance)
-    flip = np.sign(np.linalg.det(vt.T @ u.T))
-    rotation = vt.T @ np.diag([1.0, 1.0, flip]) @ u.T
-    translation = target_centroid - rotation @ source_centroid
-    error = source @ rotation.T + translation - target
-    rms = float(np.sqrt((error ** 2).sum(axis=1).mean()))
-    return rotation, translation, rms
+def _align(fragment: Chem.Mol, conf_id: int, host: Chem.Mol,
+           pairs: list[tuple[int, int]]) -> tuple[dict[int, np.ndarray], float]:
+    """Every atom of one fragment conformer, moved by the rigid fit that takes
+    each pair's fragment atom onto its host atom, and the RMS of that fit
+    (ADR 0012). The fit is RDKit's and never takes the reflection.
+
+    The pairs are checked first: the aligner fits any map it is given without
+    complaint, so a wrong one would place the fragment somewhere plausible.
+    """
+    n_fragment, n_host = fragment.GetNumAtoms(), host.GetNumAtoms()
+    if len(pairs) < 2:
+        raise BuildError(f"a fit needs at least two matched atoms, not {len(pairs)}")
+    for frag_atom, host_atom in pairs:
+        if not (0 <= frag_atom < n_fragment and 0 <= host_atom < n_host):
+            raise BuildError(f"the matched pair ({frag_atom}, {host_atom}) is outside "
+                             f"the fragment ({n_fragment} atoms) or the host ({n_host} atoms)")
+    if len({f for f, _ in pairs}) != len(pairs) or len({h for _, h in pairs}) != len(pairs):
+        raise BuildError(f"the matched pairs {pairs} name an atom twice")
+    rms, transform = rdMolAlign.GetAlignmentTransform(fragment, host, prbCid=conf_id,
+                                                      atomMap=pairs)
+    moved = fragment.GetConformer(conf_id).GetPositions() @ transform[:3, :3].T + transform[:3, 3]
+    return dict(enumerate(moved)), float(rms)
 
 
 def _turn(axis: np.ndarray, angle: float) -> np.ndarray:
@@ -261,43 +269,34 @@ def _product(source: Chem.Mol, frag: Chem.Mol, heavy: list[int], kept_atoms: lis
     return mol, float(field.CalcEnergy())
 
 
-def _two_pick_placements(conformers: Chem.Mol, dummies: list[int], end_list: list[int],
-                         target: np.ndarray, placements: int) -> list[tuple[float, dict[int, np.ndarray]]]:
+def _two_pick_placements(conformers: Chem.Mol, source: Chem.Mol, pairs: list[tuple[int, int]],
+                         placements: int) -> list[tuple[float, dict[int, np.ndarray]]]:
     """The best placements for a bridge: the conformers fitted onto the two
     anchors and two picks, keeping the `placements` smallest RMS (ties by
     conformer id) as the ones to relax (D5)."""
-    sample = (dummies[0], end_list[0], end_list[1], dummies[1])
     fits = []
     for conf in conformers.GetConformers():
-        points = np.array([list(conf.GetAtomPosition(i)) for i in sample])
-        rotation, translation, rms = _kabsch(points, target)
-        placed = {i: rotation @ np.array(conf.GetAtomPosition(i)) + translation
-                  for i in range(conformers.GetNumAtoms())}
+        placed, rms = _align(conformers, conf.GetId(), source, pairs)
         fits.append((rms, conf.GetId(), placed))
     fits.sort(key=lambda fit: (fit[0], fit[1]))
     return [(rms, placed) for rms, _cid, placed in fits[:placements]]
 
 
-def _one_pick_placement(conformers: Chem.Mol, dummy: int, end: int,
+def _one_pick_placement(conformers: Chem.Mol, source: Chem.Mol, pairs: list[tuple[int, int]],
                         anchor: np.ndarray, picked: np.ndarray,
                         kept_other: list[np.ndarray],
                         heavy_other: list[int]) -> dict[int, np.ndarray]:
-    """The best placement for a substituent (D5): the fragment fitted onto
-    the anchor and a point L along the anchor-to-pick direction, then turned
-    about that axis in 15 degree steps; the turn whose nearest other heavy
-    atom to a kept atom is furthest wins.
+    """The best placement for a substituent (D5): the fragment's stand-in and
+    end fitted onto the anchor and the picked atom, then turned about that
+    axis in 15 degree steps; the turn whose nearest other heavy atom to a kept
+    atom is furthest wins. Two points leave that one rotation free, which is
+    why the spin exists (ADR 0012).
     """
     axis = picked - anchor
     axis = axis / np.linalg.norm(axis)
     best: tuple[float, dict[int, np.ndarray]] | None = None
     for conf in conformers.GetConformers():
-        stand_in = np.array(conf.GetAtomPosition(dummy))
-        end_point = np.array(conf.GetAtomPosition(end))
-        length = float(np.linalg.norm(end_point - stand_in))
-        rotation, translation, _rms = _kabsch(
-            np.array([stand_in, end_point]), np.array([anchor, anchor + length * axis]))
-        base = {i: rotation @ np.array(conf.GetAtomPosition(i)) + translation
-                for i in range(conformers.GetNumAtoms())}
+        base, _rms = _align(conformers, conf.GetId(), source, pairs)
         for step in range(24):
             spin = _turn(axis, math.radians(step * 15))
             placed = {i: anchor + spin @ (base[i] - anchor) for i in base}
@@ -337,9 +336,9 @@ def build(atoms: list, charge: int, picks: list[int], fragment: str,
     heavy = [a.GetIdx() for a in frag.GetAtoms() if a.GetAtomicNum() != 0]
 
     if len(picks) == 2:
-        target = np.array([coords[anchors[0]], coords[picks[0]],
-                           coords[picks[1]], coords[anchors[1]]])
-        candidates = _two_pick_placements(conformer_mol, dummies, end_list, target, placements)
+        pairs = [(dummies[0], anchors[0]), (end_list[0], picks[0]),
+                 (end_list[1], picks[1]), (dummies[1], anchors[1])]
+        candidates = _two_pick_placements(conformer_mol, source, pairs, placements)
         winner = None
         for rms, placed in candidates:
             product, energy = _product(source, frag, heavy, kept_atoms, anchors, end_list, placed)
@@ -351,7 +350,8 @@ def build(atoms: list, charge: int, picks: list[int], fragment: str,
         anchor, picked = coords[anchors[0]], coords[picks[0]]
         kept_other = [coords[i] for i in kept_atoms if i != anchors[0]]
         heavy_other = [i for i in heavy if i != end_list[0]]
-        placed = _one_pick_placement(conformer_mol, dummies[0], end_list[0], anchor, picked,
+        pairs = [(dummies[0], anchors[0]), (end_list[0], picks[0])]
+        placed = _one_pick_placement(conformer_mol, source, pairs, anchor, picked,
                                      kept_other, heavy_other)
         mol, _energy = _product(source, frag, heavy, kept_atoms, anchors, end_list, placed)
         fit = None
