@@ -1,12 +1,12 @@
-"""Which geometry pane this terminal can show: herdr, kitty or text.
+"""Which geometry pane this terminal can show: kitty or text.
 
-    auto  herdr when herdr's graphics API answers; text inside tmux or
-          screen (Kitty graphics through a multiplexer is fragile, and
-          `--graphics kitty` forces it); otherwise ASK the terminal, and use
-          kitty only if it says it supports the protocol.
+    auto  text under herdr, and text inside tmux or screen (Kitty graphics
+          through a multiplexer is fragile, and `--graphics kitty` forces
+          it); otherwise ASK the terminal, and use kitty only if it says it
+          supports the protocol.
     text  always works, everywhere.
 
-The pixel modes also need the `images` extra; without it the answer is
+The pixel mode also needs the `images` extra; without it the answer is
 text, with a note saying why.
 
 Asking is a Kitty graphics query followed by a primary device-attributes
@@ -20,10 +20,11 @@ from __future__ import annotations
 import os
 import re
 import select
+import struct
 import sys
 import time
 
-GRAPHICS_MODES = ("auto", "herdr", "kitty", "text")
+GRAPHICS_MODES = ("auto", "kitty", "text")
 PROBE_TIMEOUT_S = 0.5
 KITTY_QUERY = "\x1b_Gi=31,s=1,v=1,a=q,t=d,f=24;AAAA\x1b\\"
 DA1_QUERY = "\x1b[c"
@@ -85,7 +86,28 @@ def probe_kitty(timeout: float = PROBE_TIMEOUT_S) -> bool:
         termios.tcsetattr(fd, termios.TCSADRAIN, saved)
 
 
-def choose(requested: str = "auto", environ=None, herdr_available=None, kitty_probe=None,
+def cell_pixels(fd: int) -> tuple[int, int] | None:
+    """The pixel size of one terminal cell, from TIOCGWINSZ on `fd`, or None
+    when the size cannot be read (no ioctl, no tty, or no pixel fields)."""
+    try:
+        import fcntl
+        import termios
+    except ImportError:
+        return None
+    try:
+        rows, cols, x_px, y_px = struct.unpack(
+            "HHHH", fcntl.ioctl(fd, termios.TIOCGWINSZ, b"\0" * 8))
+    except (OSError, ValueError):
+        return None
+    if not (rows and cols and x_px and y_px):
+        return None
+    width, height = x_px // cols, y_px // rows
+    if width <= 0 or height <= 0:
+        return None
+    return width, height
+
+
+def choose(requested: str = "auto", environ=None, kitty_probe=None,
            have_images=None) -> tuple[str, str | None]:
     """(mode, note). The hooks are for tests; each defaults to asking."""
     environ = os.environ if environ is None else environ
@@ -93,15 +115,18 @@ def choose(requested: str = "auto", environ=None, herdr_available=None, kitty_pr
         have_images = images_available()
     if requested == "text":
         return "text", None
-    if requested in ("herdr", "kitty"):
+    if requested == "kitty":
         if not have_images:
             return "text", "images extra not installed"
-        return requested, None
-    if herdr_available is None:
-        from . import herdr_graphics
-        herdr_available = herdr_graphics.available()
-    if herdr_available:
-        return ("herdr", None) if have_images else ("text", "images extra not installed")
+        return "kitty", None
+    if environ.get("HERDR_ENV") == "1":
+        # The pane cannot see what the outer terminal shows, and herdr
+        # answers the Kitty probe itself, so `auto` never asks it there.
+        if not have_images:
+            return "text", "images extra not installed"
+        if environ.get("TMUX") or environ.get("STY"):
+            return "text", None
+        return "text", "text under herdr; --graphics kitty for pixels"
     if environ.get("TMUX") or environ.get("STY"):
         return "text", None
     if not have_images:

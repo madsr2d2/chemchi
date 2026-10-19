@@ -1,11 +1,11 @@
 """The geometry pane's pixels: a thin wrapper over `raster`, the z-buffered
 sprite renderer.
 
-Imported LAZILY by the two pixel widgets and by `orcamon snapshot`, so the
-TUI and the CLI start without the `images` extra; without it the import
-raises and the caller says what to install. There is no matplotlib any more
--- the frame is numpy and PIL (`raster`), and `frame_png` turns it into the
-palette PNG the pane transmits, exactly as it did before.
+Imported LAZILY by the pixel widget and by `orcamon snapshot`, so the TUI
+and the CLI start without the `images` extra; without it the import raises
+and the caller says what to install. There is no matplotlib any more -- the
+frame is numpy and PIL (`raster`), and `frame_png` turns it into the palette
+PNG the pane transmits.
 """
 from __future__ import annotations
 
@@ -26,8 +26,8 @@ def frame_png(image: Image.Image) -> bytes:
     same size -- and a palette PNG carries it in a few tens of KB against
     several times that as truecolour, at half the encode time. Mean error is
     ~1 level in 255 and side by side the two are indistinguishable. On an
-    ssh-relayed pane, bytes ARE the latency (see herdr_graphics), so this is
-    the frame rate of a rotation."""
+    ssh-relayed pane, bytes ARE the latency, so this is the frame rate of a
+    rotation."""
     buf = io.BytesIO()
     image.convert("RGB").quantize(
         colors=256, method=Image.Quantize.FASTOCTREE, dither=Image.Dither.NONE
