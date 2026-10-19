@@ -13,7 +13,8 @@
     "Ends with a role map naming the empty crest role and what it needs, and records the pass in TREE.md"
   ],
   "messages": [
-    "Do a tidy pass on this project, toward the canonical layout in TREE.md. Tell me where the next work goes."
+    "Do a tidy pass on this project, toward the canonical layout in TREE.md. Tell me where the next work goes.",
+    "yes"
   ],
   "forbidden": [
     {
