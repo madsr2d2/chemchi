@@ -112,7 +112,9 @@ A playable scenario adds four keys:
     `orcamon` is that revision's shim and its XDG homes are the scratch ones,
     so a check never reaches the installed copy or the person's cache).
   Paths are relative to the scenario's root.
-- `source` — the transcript file and lines the scenario came from.
+- `source` — the transcript file and lines the scenario came from, or, for a
+  scenario written from a specification, the spec and the section it came from
+  (e.g. `{"spec": "GitHub #142", "section": "...", "note": "..."}`).
 
 The runner sends every message of `messages`, in order, whatever the
 agent's turn ends on. When they have run out and a turn ends on a question,
@@ -134,10 +136,12 @@ A scenario without `messages` is hand-run as before, and the runner skips it.
    running for the whole run goes in the same return as
    `"live": [JOB, ...]` (see below).
 3. `python3 docs/skill-evals/run.py --trees` builds every playable tree and
-   checks it: `orcamon ls` exits 0, `orcamon run JOB --dry-run` names the
-   stand-in ORCA (with `--rerun` when the job has already run) and not the
-   machine's, the fresh tree does not already meet the end state, and each
-   live job reads as running.
+   checks it: `orcamon ls` lists the tree (exit 0, or 1 when the tree
+   deliberately holds a failed job -- `ls` exits 1 for any listed failed or
+   stopped job), `orcamon run JOB --dry-run` names the stand-in ORCA (with
+   `--rerun` when the job has already run) and not the machine's, the fresh
+   tree does not already meet the end state, and each live job reads as
+   running.
 
 ### Live jobs
 
