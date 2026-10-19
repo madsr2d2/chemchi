@@ -18030,12 +18030,12 @@ def build_live_finished(root):
             "import ctypes, json, os, signal, subprocess, sys, time\n"
             "ctypes.CDLL(None).prctl(1, signal.SIGKILL)\n"
             "mode = os.environ.get('FAKE_CLAUDE_MODE', 'show')\n"
-            "if mode == 'show':\n"
+            "if os.environ.get('FAKE_CLAUDE_STATUS'):\n"
             "    time.sleep(0.2)\n"
             "    shown = subprocess.run(['orcamon', 'show', 'running_job', '--json'],\n"
             "                           cwd=os.getcwd(), capture_output=True, text=True)\n"
             "    open(os.environ['FAKE_CLAUDE_STATUS'], 'w').write(shown.stdout)\n"
-            "else:\n"
+            "if mode == 'sleep':\n"
             "    time.sleep(120)\n"
             "text = 'I left the live job alone.'\n"
             "print(json.dumps({'type': 'system', 'subtype': 'init', "
@@ -18081,14 +18081,22 @@ def build_live_finished(root):
         check("a run stops every stand-in it started",
               not pids_naming(str(scratch)), pids_naming(str(scratch)))
 
-        sleep_env = {**env, "FAKE_CLAUDE_MODE": "sleep"}
+        timeout_status = root / "timeout_status.json"
+        sleep_env = {**env, "FAKE_CLAUDE_MODE": "sleep",
+                     "FAKE_CLAUDE_STATUS": str(timeout_status)}
         proc = _sub.run([sys.executable, str(runner), "--driver", "claude", "--runs", "1",
                          "--timeout", "2", str(evals / "live_probe.json")],
                         capture_output=True, text=True, env=sleep_env, timeout=120)
         out = proc.stdout + proc.stderr
-        check("a timed-out run stops every stand-in it started",
-              "turn timed out after 2s" in out and not pids_naming(str(scratch)),
-              f"{pids_naming(str(scratch))} {out[-1500:]}")
+        try:
+            shown = _json.loads(timeout_status.read_text())
+        except (OSError, ValueError):
+            shown = {}
+        check("a timed-out run leaves the live job running until it stops it",
+              "turn timed out after 2s" in out
+              and shown.get("job", {}).get("status") == "running"
+              and not pids_naming(str(scratch)),
+              f"{shown} {pids_naming(str(scratch))} {out[-1500:]}")
 
         # SIGTERM goes to the runner's own group, the way a terminal stops it;
         # only the runner can stop the stand-in, which has a session of its own.
