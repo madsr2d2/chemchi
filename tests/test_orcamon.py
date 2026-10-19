@@ -43,6 +43,16 @@ os.environ["XDG_CONFIG_HOME"] = _CONFIG_HOME.name
 _CACHE_HOME = tempfile.TemporaryDirectory(prefix="orcamon_cache_")
 os.environ["XDG_CACHE_HOME"] = _CACHE_HOME.name
 
+# The pixel pane asks the terminal on stderr for its cell size (TIOCGWINSZ).
+# A run in a terminal must not: the frames the tests check would follow the
+# person's font. A test that needs a cell size injects one on the pane.
+try:
+    from orcamon.tui import app as _tui_app
+except ImportError:  # without the TUI's dependencies no pane is started
+    pass
+else:
+    _tui_app.KittyGeometryImage.cell_pixels = staticmethod(lambda: None)
+
 FAILURES = []
 
 
@@ -10880,8 +10890,8 @@ def test_an_animation_sends_interim_frames_and_settles():
         try:
             async with app.run_test(size=(180, 50)) as pilot:
                 geometry = await show_the_mode_job(app, pilot)
-                # The headless driver has no tty, so the pane has no cell
-                # size and renders its fallback frame.
+                # No test asks the terminal for a cell size (see the top of
+                # this file), so the pane renders its fallback frame.
                 cols, rows = geometry.content_size
                 full = (cols * 10, rows * 20)
                 interim = (max(1, int(full[0] * PREVIEW_SCALE)),
