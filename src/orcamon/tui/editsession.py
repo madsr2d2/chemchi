@@ -48,10 +48,10 @@ class Outcome:
     # What an edit that still stands warns about (a new bond), in the pane's
     # own words; the caller shows today's warning severity.
     warning: str | None = None
-    # The facts a prompt is built from, when an operation produces them; the
-    # prompt's wording stays in the widget.
+    # The facts a prompt or a notice is built from, when an operation
+    # produces them; the prompt's wording stays in the widget.
     info: object | None = None
-    # Which of `back_out`'s own steps an operation took, or None: "preview",
+    # Which of `back_out`'s own steps an operation took, or None: "edit",
     # "qm_change", "picks" or "group". The widget stops its own animation
     # between the first two and the last two (D1).
     backed_out: str | None = None
@@ -75,6 +75,15 @@ class MovePrompt:
     pre-filled with -- the live group-move edit's target, or one angstrom."""
 
     start: float
+
+
+@dataclass
+class EditsBackedOut:
+    """The facts escape's edit notice is built from (#122): how many pending
+    edits remain and whether the one now newest is live."""
+
+    remaining: int
+    newest_live: bool
 
 
 @dataclass
@@ -526,16 +535,20 @@ class EditSession:
     def back_out(self, past_animation: bool = False) -> Outcome:
         """`escape`: back out one step, in the pane's own order (D1, D5-D7).
 
-        The session's own steps come first -- the pending edits, then the
-        pending QM-region change -- and it reports which one it took, or that
-        it had none of its own. `past_animation` says the widget's mode
-        animation and its rocking, which stop at their place between the
-        pending change and the picks, are behind us: only then do the picks
-        clear, then the group. Each step is one escape; nothing changes when
-        there is nothing left to back out of."""
+        The session's own steps come first -- the newest pending edit, then
+        the pending QM-region change -- and it reports which one it took, or
+        that it had none of its own. Removing an edit leaves the ones before
+        it drawn and reports how many remain and whether the one now newest
+        is live, which the pane words (#122). `past_animation` says the
+        widget's mode animation and its rocking, which stop at their place
+        between the pending change and the picks, are behind us: only then do
+        the picks clear, then the group. Each step is one escape; nothing
+        changes when there is nothing left to back out of."""
         if self.edits:
-            self.edits.clear()
-            return Outcome(changed=True, backed_out="preview")
+            self.edits.pop()
+            return Outcome(changed=True, backed_out="edit",
+                           info=EditsBackedOut(remaining=len(self.edits),
+                                               newest_live=self.has_live_edit))
         if self.qm_change is not None:
             self.qm_change = None
             return Outcome(changed=True, backed_out="qm_change")

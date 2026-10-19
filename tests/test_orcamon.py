@@ -7788,7 +7788,11 @@ def test_the_tui_refuses_i_and_I_while_edits_are_pending():
             pane.focus()
             await pilot.press("escape")
             await pilot.pause(0.2)
-            check("escape clears the edits, leaving nothing pending",
+            check("escape removes one edit, one more removes the last",
+                  len(pane.session.edits) == 1, f"{pane.session.edits}")
+            await pilot.press("escape")
+            await pilot.pause(0.2)
+            check("the second escape leaves nothing pending",
                   not pane.session.edits, f"{pane.session.edits}")
 
             await pilot.press("i")
@@ -10221,7 +10225,7 @@ def test_a_herdr_pane_hides_its_layer():
 
 
 def test_escape_backs_out_one_step():
-    print("\nescape backs out one step: the preview first, then the picks (D1, D4)")
+    print("\nescape backs out one step: the newest edit first, then the picks (D1, D4)")
     import asyncio
     import tempfile
     import time as _time
@@ -10261,7 +10265,7 @@ def test_escape_backs_out_one_step():
             await pick("1 0 2")
             await pilot.press("escape")
             await pilot.pause(0.2)
-            check("with no preview escape clears the picks and the title (D1)",
+            check("with no edit escape clears the picks and the title (D1)",
                   geometry.session.picks == () and "angle" not in title(),
                   f"{geometry.session.picks} {title()!r}")
 
@@ -10271,15 +10275,144 @@ def test_escape_backs_out_one_step():
             await pilot.pause(0.2)
             await pilot.press("plus")
             await pilot.pause(0.2)
-            previewed = bool(geometry.session.edits)
+            edited = bool(geometry.session.edits)
             await pilot.press("escape")
             await pilot.pause(0.2)
             kept = not geometry.session.edits and geometry.session.picks == (1, 0, 2)
             await pilot.press("escape")
             await pilot.pause(0.2)
-            check("escape drops a live preview and keeps the picks, then clears them (D1)",
-                  previewed and kept and geometry.session.picks == (),
-                  f"{previewed} {kept} {geometry.session.picks} {title()!r}")
+            check("escape removes the live edit and keeps the picks, then clears them (D1)",
+                  edited and kept and geometry.session.picks == (),
+                  f"{edited} {kept} {geometry.session.picks} {title()!r}")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        _water_job(root, "water")
+        asyncio.run(drive(root))
+
+
+def test_escape_removes_one_edit_and_says_what_remains():
+    print("\nescape removes the newest pending edit, one per press; the pane "
+          "draws the rest with the picks and group untouched, and the notice "
+          "names how many remain (#122)")
+    import asyncio
+    import tempfile
+    import time as _time
+    from pathlib import Path
+
+    from orcamon.core.geometry import measure
+    from orcamon.tui.app import MonitorApp
+
+    async def drive(root):
+        app = MonitorApp(root, liveness="mtime", graphics="text", notify_mode="off")
+        async with app.run_test(size=(180, 50)) as pilot:
+            pane = app.query_one("#geometry")
+            deadline = _time.monotonic() + 5
+            while not (app.jobs and all(j.parsed for j in app.jobs)
+                       and pane.session.job is not None
+                       and pane.session.job.label == "water") and _time.monotonic() < deadline:
+                await pilot.pause(0.05)
+            seen = []
+            real = app.notify
+            app.notify = lambda message, **kw: (seen.append(str(message)), real(message, **kw))[1]
+            title = lambda: pane.border_title
+
+            async def pick(numbers):
+                pane.focus()
+                await pilot.press("s")
+                for _ in range(5):
+                    await pilot.press("backspace")
+                await pilot.press(*numbers)
+                await pilot.press("enter")
+                await pilot.pause(0.2)
+
+            async def type_value(text):
+                await pilot.press("e")
+                for _ in range(5):
+                    await pilot.press("backspace")
+                await pilot.press(*text)
+                await pilot.press("enter")
+                await pilot.pause(0.2)
+
+            pane.set_group(frozenset({2}))
+            await pick("1 0 2")
+            await type_value("120")
+            await pick("0 1")
+            await type_value("1.1")
+            await pick("0 2")
+            await type_value("1.5")
+            first, second, third = pane.session.edits
+            check("three edits are pending before the first press",
+                  len(pane.session.edits) == 3 and pane.session.live_edit is third,
+                  f"{len(pane.session.edits)} {pane.session.live_edit}")
+
+            # Pick the middle edit's atoms: escape still removes the newest,
+            # and the edit before it is left live, so no re-pick hint is due.
+            await pick("0 1")
+            seen.clear()
+            picks, group = pane.session.picks, pane.session.group
+            await pilot.press("escape")
+            await pilot.pause(0.2)
+            check("the first press removes the newest edit, draws the one before "
+                  "it, keeps the picks and the group, and says two remain",
+                  len(pane.session.edits) == 2
+                  and pane.session.edits == [first, second]
+                  and pane.session.live_edit is second
+                  and pane.session.atoms is second.result.atoms
+                  and abs(measure(pane.session.atoms, (0, 1))[1] - 1.1) < 1e-9
+                  and pane.session.picks == picks and pane.session.group == group
+                  and seen == ["2 edits remain"]
+                  and title().endswith(
+                      "DRAFT 2 edits · newest set distance 0-1 to 1.100 Å "
+                      "(was 0.960 Å) · +/- step, w write, esc removes newest"),
+                  f"{len(pane.session.edits)} {pane.session.atoms} {seen!r} "
+                  f"{pane.session.picks} {pane.session.group} {title()!r}")
+
+            # Leaving the popped edit's picks makes the newest not live, so the
+            # notice says how to make it steppable again.
+            await pick("0 2")
+            seen.clear()
+            picks, group = pane.session.picks, pane.session.group
+            await pilot.press("escape")
+            await pilot.pause(0.2)
+            check("the second press removes the newest edit again and says one "
+                  "remains with the re-pick hint",
+                  len(pane.session.edits) == 1
+                  and pane.session.edits == [first]
+                  and pane.session.live_edit is None
+                  and pane.session.atoms is first.result.atoms
+                  and pane.session.picks == picks and pane.session.group == group
+                  and seen == ["1 edit remains, re-pick to step the newest"]
+                  and "DRAFT set angle 1-0-2 to 120.0° (was 104.5°) · w write, "
+                      "esc removes newest" in title()
+                  and "+/- step" not in title(),
+                  f"{len(pane.session.edits)} {pane.session.atoms} {seen!r} "
+                  f"{pane.session.picks} {pane.session.group} {title()!r}")
+
+            seen.clear()
+            picks, group = pane.session.picks, pane.session.group
+            await pilot.press("escape")
+            await pilot.pause(0.2)
+            check("the third press removes the last edit and says the draft was "
+                  "discarded, keeping the picks and the group",
+                  not pane.session.edits and "DRAFT" not in title()
+                  and pane.session.picks == picks and pane.session.group == group
+                  and seen == ["draft discarded"],
+                  f"{pane.session.edits} {pane.session.picks} {pane.session.group} "
+                  f"{seen!r} {title()!r}")
+
+            # With no edits left one press takes the next step in the order.
+            picks, group = pane.session.picks, pane.session.group
+            await pilot.press("escape")
+            await pilot.pause(0.2)
+            check("with no edits left escape clears the picks, keeping the group",
+                  pane.session.picks == () and pane.session.group == group,
+                  f"{pane.session.picks} {pane.session.group}")
+            await pilot.press("escape")
+            await pilot.pause(0.2)
+            check("then it clears the group",
+                  pane.session.group == frozenset(),
+                  f"{pane.session.group}")
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
@@ -19499,6 +19632,7 @@ TESTS = [
     "test_every_popup_shares_one_frame",
     "test_a_herdr_pane_hides_its_layer",
     "test_escape_backs_out_one_step",
+    "test_escape_removes_one_edit_and_says_what_remains",
     "test_escape_stops_an_animation",
     "test_an_animation_sends_interim_frames_and_settles",
     "test_a_pixel_pane_picks_the_front_atom",
