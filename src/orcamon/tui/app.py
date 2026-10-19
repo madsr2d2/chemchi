@@ -3845,6 +3845,7 @@ class MonitorApp(App):
             doc["job"] = {"label": job.label, "file": file}
             where = describe_point(shown) or "latest"
             provisional = getattr(shown, "provisional", False)
+            energy, de, words, _label = geometry_energy(chart, job, point, shown)
             if provisional:
                 # ADR 0008: what is drawn is not a result, and the agent
                 # reading this is told so in the same words the pane uses.
@@ -3853,6 +3854,9 @@ class MonitorApp(App):
                 "shown": where,
                 "following": following,
                 "args": args,
+                "energy_eh": energy,
+                "dE_kj_mol": None if de is None else round(de, 4),
+                "dE_from": words if de is not None else None,
             }
             doc["as_xyz"] = shlex.join(["orcamon", "geom", file, *args])
             doc["atoms_shown"] = len(atoms)
