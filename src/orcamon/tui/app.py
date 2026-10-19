@@ -6,6 +6,7 @@ import os
 import re
 import shlex
 import signal
+import sys
 import threading
 import time
 from dataclasses import replace
@@ -53,9 +54,8 @@ from . import geometry_text, graphics_probe, jobtree, kitty, notify, settings
 from .editsession import EditSession, Outcome
 from .jobslist import JobsList
 
-# `geometry_render` (numpy, PIL -- the `images` extra) is imported
-# inside the two pixel widgets' render paths, never here, so the TUI starts
-# without it.
+# `geometry_render` (numpy, PIL -- the `images` extra) is imported inside
+# the pixel widget's render path, never here, so the TUI starts without it.
 
 REFRESH_SECONDS = 3.0
 
@@ -1674,6 +1674,20 @@ class RotatableGeometryImage(Widget):
         raise NotImplementedError
 
 
+def _pane_cell_pixels() -> tuple[int, int] | None:
+    """The pixel size of one cell, from the terminal Textual writes to:
+    TIOCGWINSZ on `sys.__stderr__`, the stream its Linux driver writes.
+    None when there is no such stream, or it has no tty to ask."""
+    stream = sys.__stderr__
+    if stream is None or stream.closed:
+        return None
+    try:
+        fd = stream.fileno()
+    except (AttributeError, OSError, ValueError):
+        return None
+    return graphics_probe.cell_pixels(fd)
+
+
 class KittyGeometryImage(RotatableGeometryImage):
     """Real pixel image via the raw Kitty graphics protocol, ABSOLUTE
     placement -- transmitted straight to the terminal driver's own output
@@ -1682,6 +1696,13 @@ class KittyGeometryImage(RotatableGeometryImage):
     TGPImage only implements the placeholder/diacritic placement method,
     which is broken on WezTerm (see its own source comment) -- that is why
     this exists instead of just using the library.
+
+    The frame is drawn at the pane's own pixel extent -- its content region
+    in cells times the pixel size of a cell -- so the terminal does not
+    scale it. The cell size comes from `cell_pixels`, one callable attribute
+    whose default reads TIOCGWINSZ on the stream Textual writes; a test
+    replaces it on the instance. With no size the frame assumes a 10x20 cell,
+    which keeps the aspect without a real measurement.
 
     The image is drawn in a layer above Textual's cells, but raw escape
     sequences injected into the ordinary character grid are not immune to
@@ -1700,15 +1721,15 @@ class KittyGeometryImage(RotatableGeometryImage):
 
     IMAGE_ID = 1
     RETRANSMIT_EVERY = 20  # self-heal ticks between full re-transmissions
-    # The frame the pixel renderer draws by default, which the terminal
-    # scales into the pane. A preview is this times PREVIEW_SCALE: ~9.5 KB
-    # against ~35 KB, which over ssh is the difference a held key feels.
-    FULL_PX = (900, 750)
+    # The cell-size source: no argument, `(width, height)` in pixels or None.
+    cell_pixels = staticmethod(_pane_cell_pixels)
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self._settle_timer = None
         self._last_atoms: list | None = None
+        # The pixel size of the frame last written, or None before the first.
+        self._frame_size: tuple[int, int] | None = None
         # Region the currently-stored image was rendered for. Placing it into
         # a different one would scale the wrong pixels into the wrong box.
         self._placed_region: tuple[int, int, int, int] | None = None
@@ -1718,9 +1739,9 @@ class KittyGeometryImage(RotatableGeometryImage):
         self._input.request()
 
     def _pick_frame(self, width, height):
-        # The terminal scales the fixed FULL_PX frame into the pane, so a
-        # click is picked against that frame whatever the pane's cell size.
-        return self.FULL_PX
+        # A click is picked in the frame on screen; before one is written,
+        # the fallback is the frame an unknown cell size would render.
+        return self._frame_size or (width * 10, height * 20)
 
     def _hide_image(self) -> None:
         # Taking a sequence number under the write lock makes every push
@@ -1830,7 +1851,11 @@ class KittyGeometryImage(RotatableGeometryImage):
 
         from . import geometry_render
 
-        size = self.FULL_PX
+        cells = self.cell_pixels()
+        if cells is None:
+            size = (region.width * 10, region.height * 20)
+        else:
+            size = (region.width * cells[0], region.height * cells[1])
         if quality == "preview":
             size = (max(1, int(size[0] * PREVIEW_SCALE)), max(1, int(size[1] * PREVIEW_SCALE)))
         # Bound once, so the map stored below describes exactly the frame that
@@ -1856,6 +1881,7 @@ class KittyGeometryImage(RotatableGeometryImage):
             # self-heals can re-place these pixels instead of resending them.
             self._placed_region = (region.x, region.y, region.width, region.height)
             self._heals_since_transmit = 0
+            self._frame_size = size
             self._pick_map = self._shown_map(atoms_drawn, view, owner)
 
 

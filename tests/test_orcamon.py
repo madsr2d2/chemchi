@@ -3246,6 +3246,44 @@ def test_the_geometry_pane_degrades_to_text():
     check("300 atoms in under 50 ms", elapsed < 50, f"{elapsed:.1f} ms")
 
 
+def test_the_cell_size_comes_from_the_winsize():
+    print("\nthe cell's pixel size comes from TIOCGWINSZ, or is None")
+    import fcntl
+    import pty
+    import struct
+    import tempfile
+    import termios
+
+    from orcamon.tui import graphics_probe as gp
+
+    def size(fd, rows, cols, x_px, y_px):
+        fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, x_px, y_px))
+        return gp.cell_pixels(fd)
+
+    master, slave = pty.openpty()
+    try:
+        check("175x49 cells at 2975x1911 px is a 17x39 cell",
+              size(slave, 49, 175, 2975, 1911) == (17, 39),
+              f"{gp.cell_pixels(slave)}")
+        check("zero pixel fields give no size, which reaches the fallback",
+              size(slave, 49, 175, 0, 0) is None)
+        check("fewer pixels than cells gives no zero-sized cell",
+              size(slave, 49, 175, 100, 0) is None)
+    finally:
+        os.close(slave)
+        os.close(master)
+
+    with tempfile.TemporaryFile() as plain:
+        check("a regular file has no winsize", gp.cell_pixels(plain.fileno()) is None)
+
+    saved = sys.modules["fcntl"]
+    sys.modules["fcntl"] = None
+    try:
+        check("without fcntl there is no size", gp.cell_pixels(0) is None)
+    finally:
+        sys.modules["fcntl"] = saved
+
+
 def test_the_images_extra_needs_no_matplotlib():
     print("\nthe pixel panes need numpy and Pillow, not matplotlib")
     import importlib.util
@@ -10842,8 +10880,12 @@ def test_an_animation_sends_interim_frames_and_settles():
         try:
             async with app.run_test(size=(180, 50)) as pilot:
                 geometry = await show_the_mode_job(app, pilot)
-                full = geometry.FULL_PX
-                interim = (int(full[0] * PREVIEW_SCALE), int(full[1] * PREVIEW_SCALE))
+                # The headless driver has no tty, so the pane has no cell
+                # size and renders its fallback frame.
+                cols, rows = geometry.content_size
+                full = (cols * 10, rows * 20)
+                interim = (max(1, int(full[0] * PREVIEW_SCALE)),
+                           max(1, int(full[1] * PREVIEW_SCALE)))
 
                 n = len(frames)
                 await pilot.press("i")
@@ -10929,30 +10971,154 @@ def test_an_animation_sends_interim_frames_and_settles():
         asyncio.run(drive_kitty(root))
 
 
-def test_a_pixel_pane_picks_the_front_atom():
-    print("\na click on a pixel pane picks the atom drawn under it (D5)")
+def test_the_pixel_pane_draws_at_the_panes_pixel_extent():
+    print("\nthe pixel pane renders at its own pixel extent, from the cell size")
     import asyncio
+    import base64
+    import io
+    import re
     import tempfile
     import time as _time
-    from dataclasses import replace
     from pathlib import Path
 
-    from orcamon.core.geometry import pick_atom, screen_positions
-    from orcamon.tui import raster
-    from orcamon.tui.app import MonitorApp
+    from PIL import Image
+
+    from orcamon.tui.app import MonitorApp, PREVIEW_SCALE
+
+    def frames_written(writes):
+        """(width, height, first controls) for every `a=T` frame, in order."""
+        frames = []
+        for data in writes:
+            chunks, controls = None, None
+            for ctl, payload in re.findall(r"\x1b_G([^;]*);([^\x1b]*)\x1b\\", data):
+                if "a=T" in ctl:
+                    chunks, controls = [payload], ctl
+                elif chunks is not None:
+                    chunks.append(payload)
+                if chunks is not None and "m=0" in ctl:
+                    png = base64.b64decode("".join(chunks))
+                    frames.append((*Image.open(io.BytesIO(png)).size, controls))
+                    chunks = None
+        return frames
 
     async def drive(root):
         app = MonitorApp(root, liveness="mtime", graphics="kitty", notify_mode="off")
         async with app.run_test(size=(180, 50)) as pilot:
             geometry = app.query_one("#geometry")
+            writes = []
+            real_write = geometry._write
+            geometry._write = lambda data: (writes.append(data), real_write(data))[1]
+
+            async def until(cond, seconds=5):
+                end = _time.monotonic() + seconds
+                while not cond() and _time.monotonic() < end:
+                    await pilot.pause(0.05)
+                return cond()
+
+            await until(lambda: app.jobs and all(j.parsed for j in app.jobs)
+                        and geometry.session.job is not None)
+            geometry.focus()
+            cols, rows = geometry.content_size
+            region = geometry.content_region
+
+            geometry.cell_pixels = lambda: (17, 39)
+            geometry._input.request()
+            full_size = (cols * 17, rows * 39)
+            await until(lambda: geometry._pick_frame(cols, rows) == full_size)
+            full = frames_written(writes)[-1]
+            check("a full frame's PNG is the content region times a 17x39 cell",
+                  full[:2] == full_size, f"{full[:2]} vs {full_size}")
+            check("the a=T escape covers the pane's content region in cells",
+                  f"c={region.width}" in full[2] and f"r={region.height}" in full[2]
+                  and (region.width, region.height) == (cols, rows),
+                  f"{full[2]!r} region {region.width}x{region.height}")
+
+            before = len(frames_written(writes))
+            await pilot.press("right")
+            await until(lambda: len(frames_written(writes)) > before)
+            preview = frames_written(writes)[before]
+            preview_size = (max(1, int(full_size[0] * PREVIEW_SCALE)),
+                            max(1, int(full_size[1] * PREVIEW_SCALE)))
+            check("a rotation's first frame is a preview at PREVIEW_SCALE of the pane",
+                  preview[:2] == preview_size
+                  and f"c={region.width}" in preview[2] and f"r={region.height}" in preview[2],
+                  f"{preview} vs {preview_size}")
+            await until(lambda: geometry._pick_frame(cols, rows) == full_size)
+
+            geometry.cell_pixels = lambda: None
+            fallback_size = (cols * 10, rows * 20)
+            geometry._input.request()
+            await until(lambda: geometry._pick_frame(cols, rows) == fallback_size)
+            fallback = frames_written(writes)[-1]
+            check("with no cell size the full frame is cols x rows times a 10x20 cell",
+                  fallback[:2] == fallback_size, f"{fallback[:2]} vs {fallback_size}")
+
+            geometry.cell_pixels = lambda: (8, 16)
+            before = len(frames_written(writes))
+            await pilot.resize_terminal(150, 40)
+            new_cols, new_rows = geometry.content_size
+            resized_size = (new_cols * 8, new_rows * 16)
+            await until(lambda: any(frame[:2] == resized_size
+                                    for frame in frames_written(writes)[before:]))
+            resized = [frame for frame in frames_written(writes)[before:]
+                       if frame[:2] == resized_size][-1]
+            check("after a resize the next full frame uses the new cell size",
+                  resized[:2] == resized_size
+                  and f"c={new_cols}" in resized[2] and f"r={new_rows}" in resized[2],
+                  f"{resized[:2]} vs {resized_size}")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        _water_job(root, "water")
+        asyncio.run(drive(root))
+
+
+def test_a_pixel_pane_picks_the_front_atom():
+    print("\na click on a pixel pane picks the atom drawn under it (D5)")
+    import asyncio
+    import base64
+    import io
+    import re
+    import tempfile
+    import time as _time
+    from dataclasses import replace
+    from pathlib import Path
+
+    from PIL import Image
+
+    from orcamon.core.geometry import pick_atom, screen_positions
+    from orcamon.tui import raster
+    from orcamon.tui.app import MonitorApp
+
+    def frames_written(writes):
+        """(width, height) for every `a=T` frame written, in order."""
+        frames = []
+        for data in writes:
+            chunks = None
+            for controls, payload in re.findall(r"\x1b_G([^;]*);([^\x1b]*)\x1b\\", data):
+                if "a=T" in controls:
+                    chunks = [payload]
+                elif chunks is not None:
+                    chunks.append(payload)
+                if chunks is not None and "m=0" in controls:
+                    png = base64.b64decode("".join(chunks))
+                    frames.append(Image.open(io.BytesIO(png)).size)
+                    chunks = None
+        return frames
+
+    async def drive(root):
+        app = MonitorApp(root, liveness="mtime", graphics="kitty", notify_mode="off")
+        async with app.run_test(size=(180, 50)) as pilot:
+            geometry = app.query_one("#geometry")
+            writes = []
+            real_write = geometry._write
+            geometry._write = lambda data: (writes.append(data), real_write(data))[1]
             deadline = _time.monotonic() + 5
             while not (app.jobs and all(j.parsed for j in app.jobs)
                        and geometry.session.job is not None
                        and geometry.session.job.label == "pair") and _time.monotonic() < deadline:
                 await pilot.pause(0.05)
-            geometry.elev = 0.0
-            geometry.azim = 0.0
-            geometry._input.request()
+            geometry.focus()
 
             def current():
                 pick_map = geometry._pick_map
@@ -10960,45 +11126,67 @@ def test_a_pixel_pane_picks_the_front_atom():
                         and pick_map[0] is geometry.session.atoms_for(geometry.session.job, geometry.session.point)
                         and pick_map[1] == replace(geometry.view(), selected=()))
 
-            deadline = _time.monotonic() + 5
-            while not current() and _time.monotonic() < deadline:
-                await pilot.pause(0.05)
+            async def until(cond, seconds=5):
+                end = _time.monotonic() + seconds
+                while not cond() and _time.monotonic() < end:
+                    await pilot.pause(0.05)
+                return cond()
 
-            cols, rows = geometry.content_size
-            W, H = geometry._pick_frame(cols, rows)
-            atoms = geometry.session.atoms_for(geometry.session.job, geometry.session.point)
-            viewed = replace(geometry.view(), selected=())
-            positions = screen_positions(atoms, viewed, (W, H))
-            # `pilot.click` offsets are to the pane's OUTER region; adding the
-            # content region's own offset (the round border) lands the click
-            # in a content cell.
-            dx = geometry.content_region.x - geometry.region.x
-            dy = geometry.content_region.y - geometry.region.y
+            async def round(cells, label):
+                """One click pair at an injected cell size (None: the fallback)."""
+                geometry.cell_pixels = (lambda: None) if cells is None else (lambda: cells)
+                geometry.elev = 0.0
+                geometry.azim = 0.0
+                geometry._input.request()
+                cols, rows = geometry.content_size
+                cw, ch = (10, 20) if cells is None else cells
+                expected = (cols * cw, rows * ch)
+                await until(lambda: geometry._pick_frame(cols, rows) == expected
+                            and current())
+                W, H = geometry._pick_frame(cols, rows)
+                check(f"{label}: _pick_frame is the size of the full frame written",
+                      (W, H) == frames_written(writes)[-1] == expected,
+                      f"{W}x{H} vs {frames_written(writes)[-1]} vs {expected}")
 
-            async def click(x, y):
-                cell = (int(x / W * cols), int(y / H * rows))
-                await pilot.click("#geometry", offset=(cell[0] + dx, cell[1] + dy))
-                await pilot.pause(0.25)
-                return cell
+                atoms = geometry.session.atoms_for(geometry.session.job, geometry.session.point)
+                viewed = replace(geometry.view(), selected=())
+                positions = screen_positions(atoms, viewed, (W, H))
+                # `pilot.click` offsets are to the pane's OUTER region; adding
+                # the content region's own offset (the round border) lands the
+                # click in a content cell.
+                dx = geometry.content_region.x - geometry.region.x
+                dy = geometry.content_region.y - geometry.region.y
 
-            # C sits behind O, whose ball covers C's projected centre.
-            back_cell = await click(positions[1][0], positions[1][1])
-            check("a click where the back atom hides picks the front atom (D5)",
-                  geometry.session.picks == (0,)
-                  and pick_atom(atoms, viewed, (W, H), (cols, rows), back_cell) == 1,
-                  f"{geometry.session.picks} {back_cell}")
+                async def click(x, y):
+                    cell = (int(x / W * cols), int(y / H * rows))
+                    await pilot.click("#geometry", offset=(cell[0] + dx, cell[1] + dy))
+                    await pilot.pause(0.25)
+                    return cell
 
-            await pilot.press("escape")
-            await pilot.pause(0.25)
-            _sx, _sy, _depth, scale = raster.project(atoms, viewed, (W, H))
-            # 0.8 of O's ball radius to its LEFT: inside the drawn ball, more
-            # than PICK_RADIUS_CELLS away from every projected centre.
-            edge_x = float(positions[0][0]) - 0.8 * raster.BALL_SCALE * 1.52 * scale
-            edge_cell = await click(edge_x, positions[0][1])
-            check("a click on a ball's edge still picks it where pick_atom misses (D5)",
-                  geometry.session.picks == (0,)
-                  and pick_atom(atoms, viewed, (W, H), (cols, rows), edge_cell) is None,
-                  f"{geometry.session.picks} {edge_cell} {edge_x:.1f}")
+                # C sits behind O, whose ball covers C's projected centre.
+                back_cell = await click(positions[1][0], positions[1][1])
+                check(f"{label}: a click where the back atom hides picks the front atom (D5)",
+                      geometry.session.picks == (0,)
+                      and pick_atom(atoms, viewed, (W, H), (cols, rows), back_cell) == 1,
+                      f"{geometry.session.picks} {back_cell}")
+
+                await pilot.press("escape")
+                await until(lambda: geometry._pick_frame(cols, rows) == expected)
+                _sx, _sy, _depth, scale = raster.project(atoms, viewed, (W, H))
+                # 0.8 of O's ball radius to its LEFT: inside the drawn ball,
+                # more than PICK_RADIUS_CELLS away from every projected centre.
+                edge_x = float(positions[0][0]) - 0.8 * raster.BALL_SCALE * 1.52 * scale
+                edge_cell = await click(edge_x, positions[0][1])
+                check(f"{label}: a click on a ball's edge still picks it where pick_atom "
+                      "misses (D5)",
+                      geometry.session.picks == (0,)
+                      and pick_atom(atoms, viewed, (W, H), (cols, rows), edge_cell) is None,
+                      f"{geometry.session.picks} {edge_cell} {edge_x:.1f}")
+                await pilot.press("escape")
+                await until(lambda: geometry._pick_frame(cols, rows) == expected)
+
+            await round((17, 39), "injected cell size")
+            await round(None, "fallback cell size")
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
@@ -19752,6 +19940,7 @@ TESTS = [
     "test_events_announce_changes_not_the_first_scan",
     "test_notifications_reach_the_terminal_through_tmux",
     "test_the_geometry_pane_degrades_to_text",
+    "test_the_cell_size_comes_from_the_winsize",
     "test_the_images_extra_needs_no_matplotlib",
     "test_text_fog_dims_only_the_far_third",
     "test_text_fog_holds_still_under_rotation",
@@ -19844,6 +20033,7 @@ TESTS = [
     "test_the_view_document_lists_every_pending_edit",
     "test_escape_stops_an_animation",
     "test_an_animation_sends_interim_frames_and_settles",
+    "test_the_pixel_pane_draws_at_the_panes_pixel_extent",
     "test_a_pixel_pane_picks_the_front_atom",
     "test_clicks_land_whatever_the_terminal_reports",
     "test_edit_writes_a_checked_geometry",

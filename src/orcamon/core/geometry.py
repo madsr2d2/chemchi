@@ -118,9 +118,9 @@ PICK_RADIUS_CELLS = 1.5
 class View:
     """One view description, shared by both renderers.
 
-    Kept as plain fields (no methods) so the text widget, the two pixel
-    widgets and the `snapshot` command all describe a view the same way, and
-    so a new option is added in one place.
+    Kept as plain fields (no methods) so the text widget, the pixel widget
+    and the `snapshot` command all describe a view the same way, and so a
+    new option is added in one place.
     """
 
     elev: float = 20.0
