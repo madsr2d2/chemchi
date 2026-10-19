@@ -3656,6 +3656,53 @@ def test_the_border_quotes_a_borrowed_cycles_geometry_energy():
         asyncio.run(drive(root))
 
 
+def test_a_full_history_names_its_oldest_geometry_kept():
+    print("\npast the kept history, the baseline is named the oldest geometry kept")
+    import asyncio
+    import tempfile
+    import time as _time
+    from pathlib import Path
+
+    from orcamon.core import steer
+    from orcamon.core.parser import HISTORY_LEN
+    from orcamon.core.units import EH_TO_KJ_PER_MOL
+    from orcamon.tui.app import MonitorApp
+
+    n = HISTORY_LEN + 10
+    energies = [-80.0 - 0.001 * k for k in range(1, n + 1)]
+
+    async def drive(root):
+        app = MonitorApp(root, liveness="mtime", graphics="text", notify_mode="off")
+        async with app.run_test(size=(220, 50)) as pilot:
+            chart = app.query_one("#chart")
+            deadline = _time.monotonic() + 20
+            while not (app.jobs and all(j.parsed for j in app.jobs)
+                       and chart._points) and _time.monotonic() < deadline:
+                await pilot.pause(0.05)
+            await pilot.pause(0.3)
+            title = app.query_one("#geometry").border_title
+            # The first geometry kept is cycle 11: cycles 1-10 fell out of
+            # the history, so the chart plots against cycle 11, not cycle 1.
+            de = (energies[-1] - energies[10]) * EH_TO_KJ_PER_MOL
+            check("the border names the oldest geometry kept, with the chart's own height",
+                  f"· cycle {n} · {energies[-1]:.6f} Eh · {de:+.1f} kJ/mol "
+                  "from the oldest geometry kept" in title
+                  and "first geometry" not in title, repr(title))
+            geom = (steer.current_view() or {}).get("geometry") or {}
+            check("and the document names the same baseline",
+                  geom.get("dE_from") == "the oldest geometry kept"
+                  and round(geom.get("dE_kj_mol") or 0.0, 1) == round(de, 1), f"{geom}")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        d = root / "opt"
+        d.mkdir(parents=True)
+        (d / "job.inp").write_text("! B97-3c Opt\n%maxcore 1000\n* xyz 0 1\n"
+                                   "O 0 0 0\nH 0.96 0 0\nH -0.24 0.93 0\n*\n")
+        (d / "job.out").write_text(_opt(n, energies) + "\n" + _DONE + "\n")
+        asyncio.run(drive(root))
+
+
 def test_the_border_leaves_the_energy_out_until_it_is_printed():
     """On master the border holds no Eh either: this case is the absence
     working, so the test passes there too."""
@@ -18851,6 +18898,7 @@ TESTS = [
     "test_the_chart_arrows_follow_the_plotted_x",
     "test_the_border_carries_the_drawn_scans_geometry_energy",
     "test_the_border_quotes_a_borrowed_cycles_geometry_energy",
+    "test_a_full_history_names_its_oldest_geometry_kept",
     "test_the_border_leaves_the_energy_out_until_it_is_printed",
     "test_the_border_carries_a_single_points_geometry_energy",
     "test_the_border_keeps_the_base_geometrys_energy_under_a_draft",
