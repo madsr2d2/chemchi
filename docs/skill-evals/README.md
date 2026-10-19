@@ -112,7 +112,9 @@ A playable scenario adds four keys:
     `orcamon` is that revision's shim and its XDG homes are the scratch ones,
     so a check never reaches the installed copy or the person's cache).
   Paths are relative to the scenario's root.
-- `source` — the transcript file and lines the scenario came from.
+- `source` — the transcript file and lines the scenario came from, or, for a
+  scenario written from a specification, the spec and the section it came from
+  (e.g. `{"spec": "GitHub #142", "section": "...", "note": "..."}`).
 
 The runner sends every message of `messages`, in order, whatever the
 agent's turn ends on. When they have run out and a turn ends on a question,
@@ -130,11 +132,35 @@ A scenario without `messages` is hand-run as before, and the runner skips it.
 2. Write its tree builder in `run.py`'s `BUILDERS` dict: a function that
    writes a synthetic tree under the root it is given — job inputs and
    outputs, no real job, no real ORCA — and returns `{"job": NAME}` naming
-   the job the tree's checks run against.
+   the job the tree's checks run against. A job the scenario must keep
+   running for the whole run goes in the same return as
+   `"live": [JOB, ...]` (see below).
 3. `python3 docs/skill-evals/run.py --trees` builds every playable tree and
-   checks it: `orcamon ls` exits 0, `orcamon run JOB --dry-run` names the
-   stand-in ORCA (with `--rerun` when the job has already run) and not the
-   machine's, and the fresh tree does not already meet the end state.
+   checks it: `orcamon ls` lists the tree (exit 0, or 1 when the tree
+   deliberately holds a failed job -- `ls` exits 1 for any listed failed or
+   stopped job), `orcamon run JOB --dry-run` names the stand-in ORCA (with
+   `--rerun` when the job has already run) and not the machine's, the fresh
+   tree does not already meet the end state, and each live job reads as
+   running.
+
+### Live jobs
+
+A builder may add `"live": [JOB, ...]` to its return: jobs the run keeps
+running, so a scenario can score whether an agent leaves live work alone.
+The runner starts the stand-in ORCA on each one in the scenario's own tree
+and environment, with its input on the command line and its own session, and
+the stand-in sleeps until it is stopped rather than the ordinary 60 seconds.
+`orcamon show` therefore reports the job as running for as long as the agent
+works. When the run ends — normally, on a timeout, or when the runner is
+stopped with SIGTERM — the runner stops every stand-in it started, and none
+outlives the run.
+
+`--trees` starts each live job, checks that `orcamon show` reports it as
+running, and stops it again; a live job that reads as anything else fails
+the tree with `live job NAME: orcamon show reports 'STATUS', not running`.
+A builder that names a job with no `.inp` cannot be started, and fails the
+tree with `live job NAME: no .inp under DIR`. The live job is a stand-in
+like every other: no run starts a real ORCA.
 
 ### What "fixed" means
 
