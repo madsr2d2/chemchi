@@ -7595,6 +7595,21 @@ def test_the_tui_counts_the_composites_new_bonds_in_the_title():
                       "(was 0.960 Å) · 1 NEW BOND · w write, esc removes newest"),
                   f"{title()!r}")
 
+            # The pair an edit sets on purpose is no new bond, whichever count
+            # of edits is pending: an unrelated second edit must not add it.
+            await pilot.press("escape", "escape")
+            await pilot.pause(0.2)
+            await pick("1 7")
+            await type_value("1.45")
+            alone = title()
+            await pick("4 5")
+            await type_value("1.35")
+            check("the pair an edit set is no new bond, with one edit or several",
+                  len(pane.session.edits) == 2
+                  and "DRAFT set distance 1-7 to 1.450 Å" in alone
+                  and "NEW BOND" not in alone and "NEW BOND" not in title(),
+                  f"{alone!r} {title()!r}")
+
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         sel = root / "sel"
@@ -10545,6 +10560,12 @@ def test_the_tui_lists_the_pending_edits():
                   and all(edit.action in row for edit, row in zip(edits, rows))
                   and len(panel.query(Input)) == 0,
                   f"{type(panel).__name__} {rows!r}")
+            moved = [len(edit.result.moved) for edit in edits]
+            check("each row says how many atoms its edit moved",
+                  len(rows) == 3
+                  and all(row.endswith(f" · {n} atom{'s' if n != 1 else ''} moved")
+                          for n, row in zip(moved, rows)),
+                  f"{moved} {rows!r}")
             check("the list uses the shared frame titled pending edits",
                   frame is not None and frame.border_title == "pending edits",
                   f"{getattr(frame, 'border_title', None)!r}")
