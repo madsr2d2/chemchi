@@ -57,10 +57,76 @@ not inherit its source's note, and its own is what `--note TEXT` gives.
 _Avoid_: comment, header
 
 **Provenance line**:
-A leading line of a draft's input naming the job and the geometry the draft was
-made from. A draft carries its ancestors' lines, newest first, so its lineage
-survives a deleted parent.
-_Avoid_: draft comment
+A leading `# orcamon` line -- `draft:`, `new:`, `replace:` in an ORCA input,
+`crest job:` in a job file -- that names the job a new job was made from by its
+Label, followed by the geometry it used: the point (`· cycle N`,
+`· structure N`, `· latest`). A draft carries its ancestors' lines, newest
+first, so its lineage survives a deleted parent. When a person reorganises the
+root, every such line under the root that names a moved job is rewritten to
+that job's new Label with its point kept, so the lineage still resolves. A
+Note's wording is never rewritten.
+_Avoid_: draft comment, step
+
+## The canonical layout
+
+**Canonical layout**:
+The target shape of a project's directories: one keeper per role in its tier,
+the exploration archive beside the tiers, and nothing else inside the scope.
+A pass may leave it partial -- filled roles beside empty ones -- as long as
+each empty slot is visible in the role map. It is not the **Tree**, which is a
+shape of the jobs list.
+_Avoid_: canonical tree, clean tree
+
+**Tier**:
+A level plus a purpose, as a project's `TREE.md` declares it: the directory
+that holds the roles sharing that level. A single-level project's tier names
+its level and no QM region.
+_Avoid_: level, folder, group
+
+**Role**:
+One scientific place in a tier that one job fills: a job kind (`opt`, `ts`,
+`irc`, `crest`, `energy` or `scan`) plus the keeper gate a job must pass, with
+the parent job whose chosen geometry seeds it. Its status is empty, provisional
+or final.
+_Avoid_: slot, step, task
+
+**Keeper**:
+The one job that fills a role; a tidy pass promotes it into the role's
+directory only after its gate passes.
+_Avoid_: winner, best job, result
+
+**Provisional keeper**:
+A keeper a pass has promoted because it passes the role's gate, which the
+person has not called final. A later pass may replace it with a better passing
+candidate, archiving the old one and rewriting its Provenance references.
+_Avoid_: candidate, temporary keeper
+
+**Final keeper**:
+A keeper the person has called final. A pass never makes one final on its own,
+and replaces one only on the person's explicit say-so.
+_Avoid_: settled result, confirmed job
+
+**Tidy pass**:
+One run of the procedure that reads `TREE.md`, inventories the root with
+`orcamon`, writes a move plan, moves only after the person's explicit yes,
+rewrites Provenance lines and relative references, verifies the keepers and
+ends with the role map and a dated Record entry. It archives, never deletes, and
+is not `orcamon clean`.
+_Avoid_: cleanup, cleanup pass, canonicalisation
+
+**Role map**:
+One row per role -- tier, kind, status, keeper and what an empty or provisional
+slot still needs -- reported at the end of a pass and written to that pass's
+Record entry; it says where the next work goes.
+_Avoid_: status table, summary
+
+**Exploration archive**:
+The directory beside the tiers where a pass puts the jobs no role needs --
+failed or superseded attempts, throwaway checks, finished scratch scans and old
+keepers -- under the name the project's `TREE.md` declares, `_explore/` by
+default. A name starting with `.` is refused because discovery hides it. Its
+jobs stay visible to orcamon and are never deleted by a pass.
+_Avoid_: trash, bin, cleaned tree
 
 ## The jobs list
 

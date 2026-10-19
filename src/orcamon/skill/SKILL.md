@@ -191,6 +191,7 @@ Read the whole file named for the task before acting on it:
 | CREST: conformer searches, MD, entropy, protonation, optimizations, a level that calls ORCA | [crest.md](crest.md) |
 | a reaction barrier from a TS job: its two endpoints, the single-point level, the free energy and rates | [barrier.md](barrier.md) |
 | a TS search that will not converge: more than one imaginary mode, a wandering search, a floppy QM/MM host | [ts-search.md](ts-search.md) |
+| tidying the project while the exploration goes on: the tidy pass, `TREE.md`, keepers and the exploration archive | [canonical-layout.md](canonical-layout.md) |
 | one command's flags | `orcamon CMD --help` first; [reference.md](reference.md) only when you need several commands at once |
 
 `orcamon notes JOB` prints a job's Note -- the leading comments saying what

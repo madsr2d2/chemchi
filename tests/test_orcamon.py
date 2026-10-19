@@ -14498,7 +14498,8 @@ def test_the_skill_follows_the_authoring_guide():
           bool(text) and len(text) <= 1024 and text.split()[0].endswith("s"),
           f"{len(text)} characters")
     expected = {"SKILL.md", "monitoring.md", "new-jobs.md", "editing.md",
-                "building.md", "crest.md", "barrier.md", "ts-search.md"}
+                "building.md", "crest.md", "barrier.md", "ts-search.md",
+                "canonical-layout.md"}
     check("the hand-written files are exactly the ones the split names",
           set(files) == expected, f"{sorted(files)}")
 
