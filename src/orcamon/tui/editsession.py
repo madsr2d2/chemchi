@@ -159,6 +159,10 @@ class EditSession:
         # The last `selection_problem` answer for a (geometry atoms, picks)
         # pair, so a redraw does not recompute every bond (`pick_problem`).
         self._note_cache: tuple | None = None
+        # The last `new_bonds` answer for several edits, keyed by the geometry
+        # the first edit was made on and the composite, so a redraw does not
+        # rescan every bond of both.
+        self._bonds_cache: tuple | None = None
 
     def show(self, job: Job | None, point) -> Outcome:
         """Record the job and point the pane is asked to show (D5).
@@ -268,6 +272,31 @@ class EditSession:
         """Whether `+`/`-`/`=` have a live edit to step, rather than a camera
         zoom to change; picks alone do not start one (D1)."""
         return self.live_edit is not None
+
+    def new_bonds(self) -> list[tuple[int, int]]:
+        """The bonds the pending edits formed, as `(a, b)` pairs (#121):
+        bonded in the composite the pane draws and not in the geometry the
+        first edit was made on, leaving out the pair each value edit set on
+        purpose -- the pair an edit's own `new_bonds` leaves out too, so a bond
+        counts the same with one edit pending or several. One edit answers
+        from its own result, with no second bond scan on every `+` (D12);
+        several are compared once per composite."""
+        edits = tuple(self.edits)
+        if not edits:
+            return []
+        if len(edits) == 1:
+            return [(a, b) for a, b, _ in edits[0].result.new_bonds]
+        before, after = edits[0].base, edits[-1].result.atoms
+        cached = self._bonds_cache
+        if cached is not None and cached[0] is before and cached[1] is after:
+            return cached[2]
+        chosen = {(min(edit.result.fixed, edit.result.mover),
+                   max(edit.result.fixed, edit.result.mover))
+                  for edit in edits if edit.group is None}
+        formed = [(a, b) for a, b, _, _ in geometry_edit.bond_changes(before, after)[0]
+                  if (a, b) not in chosen]
+        self._bonds_cache = (before, after, formed)
+        return formed
 
     def _base(self) -> list:
         """The job's OWN atoms for the shown job and point."""

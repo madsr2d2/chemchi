@@ -32,7 +32,6 @@ from textual_plotext import PlotextPlot
 from ..core import cache, paths, remote, selection, steer, vibrations
 from ..core.crestlog import crest_progress
 from ..core.discovery import discover
-from ..core.edit import bond_changes
 from ..core.draft import (
     DraftError, default_draft_dir, finish_draft, keyword_line, load_written, write_draft,
 )
@@ -740,7 +739,9 @@ class PendingEditsPanel(OverlayScreen):
 
     Each row is the edit's own action line -- the same text the draft's note
     carries -- so the list cannot describe an edit differently from the note
-    that writes it. It holds no control that could change an edit."""
+    that writes it, plus how many atoms a value edit moved (a group move's
+    line names its count already). It holds no control that could change an
+    edit."""
 
     DEFAULT_CSS = """
     PendingEditsPanel ScrollableContainer {
@@ -1458,7 +1459,12 @@ class RotatableGeometryImage(Widget):
         if not edits:
             self.notify("no pending edits: e or t makes a change first")
             return
-        self.app.push_screen(PendingEditsPanel([edit.action for edit in edits]))
+        rows = []
+        for edit in edits:
+            moved = len(edit.result.moved)
+            rows.append(edit.action if edit.group is not None else
+                        f"{edit.action} · {moved} atom{'s' if moved != 1 else ''} moved")
+        self.app.push_screen(PendingEditsPanel(rows))
 
     def action_back_out(self) -> None:
         """`escape`: back out one step, the way the person clicked in (D1, D5).
@@ -4033,7 +4039,7 @@ class MonitorApp(App):
         step hint appears only while the newest edit is live (D7, #121). The
         bottom border names the job the pane draws, so a maximized pane still
         names its file (D3)."""
-        job_atoms, shown = geometry_shown(job, point)
+        _, shown = geometry_shown(job, point)
         atoms = geometry.session.atoms_for(job, point)
         title = self._geometry_title()
         where = describe_point(shown)
@@ -4062,11 +4068,7 @@ class MonitorApp(App):
             else:
                 title += (f" · DRAFT {len(edits)} edits · "
                           f"newest {edits[-1].action}")
-            # With one edit the result's own new bonds ARE the composite's
-            # against the job (D12: no second bond scan on every `+`); with
-            # several they compose, so the composite is compared to the job.
-            new = (len(edits[0].result.new_bonds) if len(edits) == 1
-                   else len(bond_changes(job_atoms, atoms)[0]))
+            new = len(geometry.session.new_bonds())
             if new:
                 title += f" · {new} NEW BOND{'S' if new != 1 else ''}"
             title += (" · +/- step, w write, esc removes newest"
