@@ -194,11 +194,13 @@ a job restarted some other way, where liveness cannot see it, can read
   and empty while a job's own folder is open, since the file row below it
   carries the status.
 
-- **Geometry**: `--graphics auto|herdr|kitty|text`. `auto` uses herdr's
-  graphics API if it answers, and text inside tmux or screen. Otherwise it
-  asks the terminal whether it speaks the Kitty graphics protocol and uses
-  kitty or text accordingly. The pixel panes are z-buffered: near atoms hide
-  far ones, spheres are lit, and distant atoms fade; the low-level
+- **Geometry**: `--graphics auto|kitty|text`. `auto` picks text under herdr,
+  then text inside tmux or screen; otherwise it asks the terminal whether it
+  speaks the Kitty graphics protocol and uses kitty or text accordingly.
+  Pixels under herdr need herdr >= 0.9.2 and an explicit `--graphics kitty`:
+  on herdr 0.9.0 and 0.9.1 `auto` gives text and pixels are unsupported. The
+  pixel pane is z-buffered: near atoms hide far ones, spheres are lit, and
+  distant atoms fade; the low-level
   (environment) layer fades harder with depth, so its near parts stay bright,
   a nearer object casts a dark halo on what is behind it, wider the larger
   the depth gap, and `x` shows the QM region through the environment.
@@ -209,8 +211,8 @@ a job restarted some other way, where liveness cannot see it, can read
   title names the representation and what is on -- `geometry (CPK · fog ·
   see-through)` -- not the graphics mode. `i` animates the job's imaginary
   normal modes, most negative first, and `I` steps through its real modes,
-  lowest frequency first, in the text pane as well as the pixel ones. In the
-  pixel panes the animation moves through interim frames, a fraction of the
+  lowest frequency first, in the text pane as well as the pixel one. In the
+  pixel pane the animation moves through interim frames, a fraction of the
   full frame's size, and settles to a full-quality frame when it stops. The
   text pane draws bonds in braille and atoms as element symbols; it cannot
   shade or occlude, so it offers CPK and wireframe only, works in any
@@ -1187,7 +1189,7 @@ options:
 ```
 usage: orcamon tui [-h] [--root DIR] [--liveness {auto,process,slurm,mtime}]
                    [--quiet-after S] [--no-cache] [--exclude GLOB]
-                   [--graphics {auto,herdr,kitty,text}] [--notify {off,bell,osc,all}]
+                   [--graphics {auto,kitty,text}] [--notify {off,bell,osc,all}]
                    [--on-event CMD]
                    [ROOT]
 
@@ -1209,9 +1211,10 @@ options:
   --no-cache            parse every output from scratch; neither read nor write the
                         state cache
   --exclude GLOB        skip jobs and directories matching GLOB (repeatable)
-  --graphics {auto,herdr,kitty,text}
-                        geometry pane: herdr/kitty pixels or text; auto asks the
-                        terminal and picks text inside tmux or screen (default: auto)
+  --graphics {auto,kitty,text}
+                        geometry pane: kitty pixels or text; auto picks text under herdr
+                        (pixels need --graphics kitty and herdr >= 0.9.2) and inside
+                        tmux or screen, else asks the terminal (default: auto)
   --notify {off,bell,osc,all}
                         how finished/failed/stopped/stalled jobs and new flags are
                         announced: terminal bell, OSC 9/777 desktop notification, or

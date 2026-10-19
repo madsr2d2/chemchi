@@ -49,7 +49,7 @@ from ..core.report import (
 )
 from ..core.status import QUIET_AFTER_S, TERMINAL, Status, may_still_run
 from ..core.units import EH_TO_KJ_PER_MOL
-from . import geometry_text, graphics_probe, herdr_graphics, jobtree, kitty, notify, settings
+from . import geometry_text, graphics_probe, jobtree, kitty, notify, settings
 from .editsession import EditSession, Outcome
 from .jobslist import JobsList
 
@@ -116,8 +116,8 @@ COALESCE_S = 0.12
 FOCUS_CHECK_S = 0.5
 FOCUS_WAIT_S = 10.0
 
-# Linear size of the herdr backend's interim preview frame, as a fraction of
-# the pane. At a typical pane this is ~330x315 and ~10 KB of palette PNG.
+# Linear size of a pixel pane's interim preview frame, as a fraction of the
+# pane. At a typical pane this is ~330x315 and ~10 KB of palette PNG.
 PREVIEW_SCALE = 0.35
 
 
@@ -651,7 +651,7 @@ class OverlayScreen(ModalScreen):
     """A prompt drawn over the app, with the pixel image hidden while it is
     open (D6).
 
-    herdr and kitty draw the molecule in a layer above Textual's cells, so a
+    The pixel pane draws the molecule in a layer above Textual's cells, so a
     prompt left the person unable to see what they type. Every pop-up derives
     from this and the app counts them, because a prompt's dismiss callback
     still runs while its screen is mounted (Textual's `Screen.dismiss`), and a
@@ -830,21 +830,17 @@ class RotatableGeometryImage(Widget):
     # Rocking frames per second. Text is cheap cells and can afford more than
     # the pixel panes, whose frames are tens of KB each.
     ROCK_FPS = 5
-    # A full-quality push costs ~100-200ms over this project's ssh-relayed
-    # herdr link -- measured as data-transfer time, not fixed overhead (a
-    # preview-sized frame round-trips in single-digit ms). Rather than pick
-    # one size that has to compromise between "responsive to rotate" and
-    # "sharp at rest", every change fires an immediate small preview and
-    # schedules one full-quality frame once input goes quiet. Both pixel
-    # backends share this delay; the text pane repaints cells instead.
+    # A full-quality push costs ~100-200ms over the ssh-relayed link this
+    # pane exists for -- measured as data-transfer time, not fixed overhead
+    # (a preview-sized frame round-trips in single-digit ms). Rather than
+    # pick one size that has to compromise between "responsive to rotate"
+    # and "sharp at rest", every change fires an immediate small preview and
+    # schedules one full-quality frame once input goes quiet. The text pane
+    # repaints cells instead.
     #
-    # PNG cut a full-quality frame from ~638 KB to ~31 KB, which on the local
-    # socket is 194 ms down to 7 ms -- enough that the preview looks
-    # unnecessary. It is kept because that measurement was taken WITHOUT ssh
-    # in the path, and the link this exists for cannot be measured from here.
-    # A preview costs one cheap render and about 10 KB; since frames went to
-    # a 256-colour palette (`geometry_render.frame_png`) a full one is ~35 KB
-    # at 940x900, against 129 KB as truecolour PNG.
+    # The preview is kept even though a palette PNG makes a full frame
+    # cheap: a preview costs one cheap render and about 10 KB, and a full
+    # frame is ~35 KB at 940x900, against 129 KB as truecolour PNG.
     SETTLE_DELAY_S = 0.35
 
     def __init__(self, *args, **kwargs):
@@ -1687,13 +1683,11 @@ class KittyGeometryImage(RotatableGeometryImage):
     which is broken on WezTerm (see its own source comment) -- that is why
     this exists instead of just using the library.
 
-    Used only when NOT running under herdr; HerdrGeometryImage handles that
-    case, because herdr's own graphics API draws in a layer immune to
-    Textual's own repaints, and raw escape sequences injected into the
-    ordinary character grid are not -- Textual can and will overwrite this
-    region on any repaint nearby (focus change, row selection, the periodic
-    refresh), so the placement has to be re-asserted on every tick as a
-    self-heal.
+    The image is drawn in a layer above Textual's cells, but raw escape
+    sequences injected into the ordinary character grid are not immune to
+    Textual's own repaints -- Textual can and will overwrite this region on
+    any repaint nearby (focus change, row selection, the periodic refresh),
+    so the placement has to be re-asserted on every tick as a self-heal.
 
     Re-asserting it does NOT mean re-sending the pixels, which is what this
     used to do: ~58 KB of base64 every 3 seconds whether or not the picture
@@ -1915,166 +1909,6 @@ class TextGeometry(RotatableGeometryImage):
         atoms = self._apply_mode(atoms, self.session.job)
         return geometry_text.render(atoms, size.width, size.height, self.view(),
                                     self.session.qm_region(self.session.job), self._bonds_for(atoms))
-
-
-class HerdrGeometryImage(RotatableGeometryImage):
-    """Real pixel image of the latest geometry, drawn by herdr itself as a
-    compositor layer over this widget's own screen region (herdr 0.9.0+'s
-    pane.graphics API) -- not through Textual's character grid at all.
-    MonitorApp only mounts this when herdr_graphics.available() at startup;
-    otherwise KittyGeometryImage (raw Kitty protocol, no herdr) is used."""
-
-    LAYER_ID = "geometry"
-
-    def __init__(self, *args, **kwargs):
-        super().__init__(*args, **kwargs)
-        self._settle_timer = None
-        self._last_atoms: list | None = None
-
-    def on_resize(self) -> None:
-        # A font-size change is the only thing that moves the cell size, and it
-        # resizes the pane too -- so this is where the cached value is due for
-        # re-probing.
-        herdr_graphics.cell_size(refresh=True)
-        self._input.request()
-
-    def _pick_frame(self, width, height):
-        # The layer is drawn at the pane's own pixel extent, from the
-        # terminal's reported cell size -- 10x20 before the first probe.
-        cells = herdr_graphics.cell_size()
-        if cells is None:
-            return (width * 10, height * 20)
-        return (width * cells.width_px, height * cells.height_px)
-
-    def _hide_image(self) -> None:
-        with self._write_lock:
-            self._next_seq()
-            herdr_graphics.clear(self.LAYER_ID)
-
-    def _show_image(self) -> None:
-        self._push(self._next_seq(), quality="full")
-
-    def on_unmount(self) -> None:
-        self._stop_modes()
-        self._stop_rock()
-        self._input.cancel()
-        if self._settle_timer is not None:
-            self._settle_timer.stop()
-        # herdr draws the layer over the PANE, not the app, so one set after
-        # the app has gone stays on screen over whatever the pane shows next.
-        # A push already rendering in a worker thread would do exactly that:
-        # it checks staleness under this lock, so taking a fresh sequence
-        # number here, under it, makes the clear the last word.
-        with self._write_lock:
-            self._next_seq()
-            herdr_graphics.clear(self.LAYER_ID)
-
-    def show_job(self, job: Job | None, point=None) -> None:
-        # `Job` instances persist for the app's lifetime and are mutated in
-        # place (see Job.refresh), so an `is` check tells a genuine selection
-        # change (worth the preview flash for snappy feedback) apart from the
-        # periodic refresh re-showing the SAME job -- and a `cycle` change
-        # (the chart scrubbing to a different geometry) is exactly as much a
-        # "new selection" as a different job, interaction-wise.
-        shown = self.session.show(job, point)
-        if shown.job_changed:
-            # D4: a new job opens in its type's display defaults. The session
-            # has already cleared the picks, the group, its undo and a
-            # pending QM-region change (D5, D14, D6).
-            self._stop_modes()
-            self._apply_display_defaults(job)
-        if shown.shown_changed:
-            self._last_atoms = None
-            self._input.request()
-            return
-        # A running optimization writes new coordinates between ticks, so a
-        # periodic refresh is still worth a redraw -- but only when the
-        # geometry actually shown advanced, not unconditionally every 3s. A
-        # scrubbed-to historical geometry is frozen (its cycle is fixed), so
-        # this also makes the periodic tick a no-op while reviewing one.
-        #
-        # The parser installs a NEW list object for every geometry block it
-        # accepts, so object identity is exactly the question being asked --
-        # "was the geometry replaced?" -- where the old
-        # (len(atoms), cycle) fingerprint was blind to fresh coordinates
-        # arriving at an unchanged atom count and cycle number.
-        atoms = self.session.atoms_for(job, point)
-        if atoms is self._last_atoms:
-            return
-        self._last_atoms = atoms
-        self._push(self._next_seq(), quality="full")
-
-    def _on_change(self) -> None:
-        if self._settle_timer is not None:
-            self._settle_timer.stop()
-        self._push(self._next_seq(), quality="preview")
-        self._settle_timer = self.set_timer(self.SETTLE_DELAY_S, self._push_settled)
-
-    def _push_settled(self) -> None:
-        """The deferred full-quality frame, on a FRESH sequence number.
-
-        Reusing the seq `_on_change` captured meant anything that bumped
-        `_request_seq` inside the settle window -- the periodic refresh's own
-        full-quality push, most easily -- made this frame stale before it was
-        ever sent, so it was dropped and the pane sat at preview resolution
-        until the next interaction. When this fires it IS the newest intent:
-        anything the user did since would have stopped the timer."""
-        self._settle_timer = None
-        self._push(self._next_seq(), quality="full")
-
-    @work(thread=True, exclusive=True)
-    def _push(self, seq: int, quality: str = "full") -> None:
-        # Bound once, for the reason given on KittyGeometryImage._push.
-        job, point = self.session.job, self.session.point
-        atoms = self.session.atoms_for(job, point)
-        if not atoms:
-            with self._write_lock:
-                if not self._is_stale(seq) and not self._covered:
-                    herdr_graphics.clear(self.LAYER_ID)
-            return
-        region = self.content_region
-        if region.width <= 0 or region.height <= 0:
-            return
-        cells = herdr_graphics.cell_size()
-        if cells is None:
-            return
-        atoms_drawn = atoms
-        atoms = self._apply_mode(atoms, job)
-        # Render straight to the size that will actually be sent, which for a
-        # full-quality frame is now simply the pane's own pixel extent. It
-        # used to be whatever a 480 KB raw-RGBA budget allowed -- about
-        # 411x291, well under the pane -- and that budget went away with the
-        # switch to PNG, which carries a full-resolution frame in ~35 KB.
-        width = max(1, region.width * cells.width_px)
-        height = max(1, region.height * cells.height_px)
-        if quality == "preview":
-            width = max(1, int(width * PREVIEW_SCALE))
-            height = max(1, int(height * PREVIEW_SCALE))
-        target = (width, height)
-        from . import geometry_render
-
-        # Bound once, as on KittyGeometryImage._push: the stored map must
-        # describe the frame that was rendered.
-        view = self.view()
-        owner: list = []
-        image = geometry_render.render(
-            atoms, view, qm_atom_indices=self.session.qm_region(job),
-            size_px=target, bond_list=self._bonds_for(atoms), owner_out=owner,
-        )
-        with self._write_lock:
-            if self._is_stale(seq) or self._covered:
-                # A pop-up is over the pane (D6): the frame may not be placed
-                # until the last overlay closes.
-                return
-            herdr_graphics.set_image(
-                image,
-                grid_cols=region.width,
-                grid_rows=region.height,
-                viewport_col=region.x,
-                viewport_row=region.y,
-                layer_id=self.LAYER_ID,
-            )
-            self._pick_map = self._shown_map(atoms_drawn, view, owner)
 
 
 def pickable_themes(app: App) -> list[str]:
@@ -2803,8 +2637,7 @@ class MonitorApp(App):
                 yield JobTree(id="job_table")
                 yield Static(id="summary")
                 yield ConvergencePlot(id="chart")
-            widget = {"herdr": HerdrGeometryImage, "kitty": KittyGeometryImage}.get(
-                self.graphics, TextGeometry)
+            widget = KittyGeometryImage if self.graphics == "kitty" else TextGeometry
             yield widget(id="geometry")
 
     def _set_status_line(self, text: str) -> None:

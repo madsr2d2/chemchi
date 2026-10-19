@@ -3165,23 +3165,59 @@ def test_notifications_reach_the_terminal_through_tmux():
 
 
 def test_the_geometry_pane_degrades_to_text():
-    print("\ngraphics: auto picks text in a multiplexer; the probe and the text renderer")
+    print("\ngraphics: auto picks text in a multiplexer or under herdr; the probe and the "
+          "text renderer")
     import random
     import time as _time
     from orcamon.tui import geometry_text, graphics_probe as gp
 
-    def auto(env, herdr=False, images=True, kitty=True):
-        return gp.choose("auto", environ=env, herdr_available=herdr, have_images=images,
-                         kitty_probe=lambda: kitty)
+    calls = []
+
+    def answering(answer):
+        def probe():
+            calls.append(answer)
+            return answer
+        return probe
+
+    def auto(env, images=True, kitty=True):
+        return gp.choose("auto", environ=env, have_images=images,
+                         kitty_probe=answering(kitty))
     check("auto inside tmux is text", auto({"TMUX": "/tmp/x"}) == ("text", None))
     check("and inside screen", auto({"STY": "1.pts"}) == ("text", None))
-    check("herdr wins when it answers", auto({"TMUX": "/tmp/x"}, herdr=True) == ("herdr", None))
-    check("outside a multiplexer the terminal is asked", auto({}) == ("kitty", None)
-          and auto({}, kitty=False) == ("text", None))
+    calls.clear()
+    check("auto under herdr is text, with the note, and never asks the terminal",
+          auto({"HERDR_ENV": "1"}) == ("text", "text under herdr; --graphics kitty for pixels")
+          and calls == [], f"{calls!r}")
+    calls.clear()
+    check("herdr plus a multiplexer is text without the note, and no probe",
+          auto({"HERDR_ENV": "1", "TMUX": "/tmp/x"}) == ("text", None)
+          and auto({"HERDR_ENV": "1", "STY": "1.pts"}) == ("text", None)
+          and calls == [], f"{calls!r}")
+    calls.clear()
+    check("herdr without the images extra gives the images note, and no probe",
+          auto({"HERDR_ENV": "1"}, images=False) == ("text", "images extra not installed")
+          and calls == [], f"{calls!r}")
+    calls.clear()
+    check("outside herdr the terminal is asked", auto({"HERDR_ENV": "0"}) == ("kitty", None)
+          and auto({}) == ("kitty", None) and calls == [True, True], f"{calls!r}")
+    check("outside herdr a terminal that says no is text",
+          auto({}, kitty=False) == ("text", None))
     check("no images extra means text, with the reason",
           auto({}, images=False) == ("text", "images extra not installed"))
     check("--graphics kitty forces it", gp.choose("kitty", environ={"TMUX": "x"}, have_images=True)
           == ("kitty", None))
+    check("--graphics kitty under herdr is still kitty",
+          gp.choose("kitty", environ={"HERDR_ENV": "1"}, have_images=True) == ("kitty", None))
+    check("--graphics text is text", gp.choose("text", environ={"HERDR_ENV": "1"},
+                                               have_images=True) == ("text", None))
+    check("GRAPHICS_MODES names exactly the three modes",
+          gp.GRAPHICS_MODES == ("auto", "kitty", "text"), f"{gp.GRAPHICS_MODES}")
+    code, out, err = _orcamon(["tui", "--graphics", "herdr"])
+    check("--graphics herdr is an argparse error",
+          code == 2 and "invalid choice: 'herdr'" in err, f"{code} {err!r}")
+    code, out, err = _orcamon(["tui", "--help"])
+    check("the help lists exactly auto, kitty and text",
+          code == 0 and "--graphics {auto,kitty,text}" in out, f"{out!r}")
 
     check("probe: a Kitty OK before DA1 is kitty",
           gp.parse_probe_reply(b"\x1b_Gi=31;OK\x1b\\\x1b[?62;22c") is True)
@@ -10204,82 +10240,6 @@ def test_every_popup_shares_one_frame():
             config.write_text(previous)
 
 
-def test_a_herdr_pane_hides_its_layer():
-    print("\na herdr pane clears its layer under a pop-up and places it again after (D6)")
-    import asyncio
-    import tempfile
-    import time as _time
-    from pathlib import Path
-
-    from orcamon.tui import herdr_graphics
-    from orcamon.tui.app import MonitorApp
-
-    saved_calls = (herdr_graphics.available, herdr_graphics.cell_size,
-                   herdr_graphics.set_image, herdr_graphics.clear)
-    layers = []
-    clears = []
-
-    herdr_graphics.available = lambda: True
-    # `on_resize` re-probes with refresh=True.
-    herdr_graphics.cell_size = lambda *, refresh=False: herdr_graphics.CellSize(10, 20)
-    herdr_graphics.set_image = (
-        lambda image, **kwargs: (layers.append(kwargs["layer_id"]), True)[1])
-    herdr_graphics.clear = clears.append
-
-    async def drive(root):
-        app = MonitorApp(root, liveness="mtime", graphics="herdr", notify_mode="off")
-        async with app.run_test(size=(180, 50)) as pilot:
-            geometry = app.query_one("#geometry")
-            deadline = _time.monotonic() + 5
-            while not (app.jobs and all(j.parsed for j in app.jobs)
-                       and geometry.session.job is not None
-                       and geometry.session.job.label == "water"
-                       and layers) and _time.monotonic() < deadline:
-                await pilot.pause(0.05)
-
-            async def until(cond, seconds):
-                end = _time.monotonic() + seconds
-                while not cond() and _time.monotonic() < end:
-                    await pilot.pause(0.05)
-                return cond()
-
-            geometry.focus()
-            await pilot.press("s")
-            await pilot.pause(0.2)
-            check("s clears the herdr layer while the atom prompt is open",
-                  geometry._covered is True and geometry.LAYER_ID in clears,
-                  f"{geometry._covered} {clears!r}")
-
-            placed = len(layers)
-            app.refresh_all()
-            await pilot.pause(1.0)
-            check("with the prompt open a refresh places no herdr layer",
-                  len(layers) == placed, f"{len(layers) - placed} placed")
-
-            placed = len(layers)
-            await pilot.press("escape")
-            check("escape places the herdr layer again",
-                  await until(lambda: geometry._covered is False
-                              and len(layers) > placed, 3),
-                  f"{geometry._covered} {len(layers) - placed}")
-
-    saved_state = os.environ.get("XDG_STATE_HOME")
-    with tempfile.TemporaryDirectory() as tmp:
-        os.environ["XDG_STATE_HOME"] = tmp
-        try:
-            root = Path(tmp) / "tree"
-            root.mkdir()
-            _water_job(root, "water")
-            asyncio.run(drive(root))
-        finally:
-            (herdr_graphics.available, herdr_graphics.cell_size,
-             herdr_graphics.set_image, herdr_graphics.clear) = saved_calls
-            if saved_state is None:
-                os.environ.pop("XDG_STATE_HOME", None)
-            else:
-                os.environ["XDG_STATE_HOME"] = saved_state
-
-
 def test_escape_backs_out_one_step():
     print("\nescape backs out one step: the newest edit first, then the picks (D1, D4)")
     import asyncio
@@ -10803,16 +10763,14 @@ def test_an_animation_sends_interim_frames_and_settles():
 
     from PIL import Image
 
-    from orcamon.tui import herdr_graphics, kitty
+    from orcamon.tui import kitty
     from orcamon.tui.app import MonitorApp, PREVIEW_SCALE
 
     # The frames are measured at the pane's transmission boundary: the raw PNG
-    # kitty hands to `kitty.transmit` and the base64 herdr hands to
-    # `herdr_graphics.set_image`. The budgets are the payloads observed at
-    # these pane sizes (~4 KB and ~7 KB) with room for a mode phase, so a
-    # running animation that fell back to a settled frame would breach them.
+    # kitty hands to `kitty.transmit`. The budget is the payload observed at
+    # this pane size with room for a mode phase, so a running animation that
+    # fell back to a settled frame would breach it.
     KITTY_BUDGET = 8 * 1024
-    HERDR_BUDGET = 12 * 1024
 
     def check_running(label, seq, interim):
         """Every frame handed over while the animation runs is an interim one:
@@ -10953,55 +10911,6 @@ def test_an_animation_sends_interim_frames_and_settles():
         finally:
             kitty.transmit = real
 
-    async def drive_herdr(root):
-        saved = (herdr_graphics.available, herdr_graphics.cell_size,
-                 herdr_graphics.set_image, herdr_graphics.clear)
-        herdr_graphics.available = lambda: True
-        herdr_graphics.cell_size = lambda *, refresh=False: herdr_graphics.CellSize(10, 20)
-        herdr_graphics.clear = lambda layer_id: None
-        frames = []
-        real = herdr_graphics.set_image
-
-        def recording(image, **kwargs):
-            frames.append((len(herdr_graphics._encode_png(image)), image.size))
-            return real(image, **kwargs)
-
-        herdr_graphics.set_image = recording
-        try:
-            app = MonitorApp(root, liveness="mtime", graphics="herdr", notify_mode="off")
-            async with app.run_test(size=(180, 50)) as pilot:
-                geometry = await show_the_mode_job(app, pilot)
-                # The herdr layer is drawn at the pane's own pixel extent, from
-                # the probed cell size -- not at kitty's fixed FULL_PX.
-                cells = herdr_graphics.cell_size()
-                region = geometry.content_region
-                full = (region.width * cells.width_px, region.height * cells.height_px)
-                interim = (int(full[0] * PREVIEW_SCALE), int(full[1] * PREVIEW_SCALE))
-
-                n = len(frames)
-                await pilot.press("i")
-                await pilot.pause(1.0)
-                check_running("herdr mode", frames[n:], interim)
-                n = len(frames)
-                await pilot.press("escape")
-                await pilot.pause(1.0)
-                check_settled("herdr mode escaped", frames[n:], full, interim, HERDR_BUDGET)
-
-                n = len(frames)
-                await pilot.press("o")
-                await pilot.pause(1.0)
-                check_running("herdr rocking", frames[n:], interim)
-                n = len(frames)
-                await pilot.press("o")
-                await pilot.pause(1.0)
-                check_settled("herdr rocking off", frames[n:], full, interim, HERDR_BUDGET)
-                before_unmount = len(frames)
-            check("herdr unmount sends no frame", len(frames) == before_unmount,
-                  f"{len(frames) - before_unmount}")
-        finally:
-            (herdr_graphics.available, herdr_graphics.cell_size,
-             herdr_graphics.set_image, herdr_graphics.clear) = saved
-
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp) / "tree"
         root.mkdir()
@@ -11018,7 +10927,6 @@ def test_an_animation_sends_interim_frames_and_settles():
             + _freqs([-100.0, 10.0, 20.0, 30.0, 40.0, 50.0, 60.0, 70.0, 80.0])
             + _normal_modes(vectors) + _DONE + "\n")
         asyncio.run(drive_kitty(root))
-        asyncio.run(drive_herdr(root))
 
 
 def test_a_pixel_pane_picks_the_front_atom():
@@ -19930,7 +19838,6 @@ TESTS = [
     "test_g_moves_atoms_between_the_layers",
     "test_a_pop_up_is_never_under_the_picture",
     "test_every_popup_shares_one_frame",
-    "test_a_herdr_pane_hides_its_layer",
     "test_escape_backs_out_one_step",
     "test_escape_removes_one_edit_and_says_what_remains",
     "test_the_tui_lists_the_pending_edits",
