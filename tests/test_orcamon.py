@@ -3968,6 +3968,186 @@ def test_the_border_carries_a_path_points_geometry_energy():
                                          "running · provisional (not a result)"))
 
 
+def test_the_view_document_publishes_the_geometry_energy():
+    print("\nthe published view carries the shown geometry's energy and its baseline")
+    import asyncio
+    import tempfile
+    import time as _time
+    from pathlib import Path
+
+    from orcamon.core import steer
+    from orcamon.tui.app import MonitorApp
+    from test_monitor import _irc_tree
+
+    async def scan(root):
+        app = MonitorApp(root, liveness="mtime", graphics="text", notify_mode="off")
+        async with app.run_test(size=(180, 50)) as pilot:
+            chart = app.query_one("#chart")
+            deadline = _time.monotonic() + 5
+            while not (app.jobs and all(j.parsed for j in app.jobs)
+                       and chart._points) and _time.monotonic() < deadline:
+                await pilot.pause(0.05)
+            chart.focus()
+            await pilot.press("right")
+            await pilot.pause(0.2)
+            await pilot.press("right")
+            await pilot.pause(0.2)
+            geom = (steer.current_view() or {}).get("geometry") or {}
+            check("after scrubbing, the document holds the drawn step's energy, "
+                  "its dE to one decimal and `the first step`",
+                  geom.get("energy_eh") == -80.0
+                  and round(geom.get("dE_kj_mol"), 1) == 0.0
+                  and geom.get("dE_from") == "the first step", geom)
+            await pilot.press("a")
+            await pilot.pause(0.2)
+            geom = (steer.current_view() or {}).get("geometry") or {}
+            check("after a, the words follow the plot to `the first geometry` "
+                  "and the dE is its height above it",
+                  geom.get("energy_eh") == -80.2
+                  and round(geom.get("dE_kj_mol"), 1) == -527.7
+                  and geom.get("dE_from") == "the first geometry", geom)
+
+    async def irc(root):
+        app = MonitorApp(root, liveness="mtime", graphics="text", notify_mode="off")
+        async with app.run_test(size=(180, 50)) as pilot:
+            chart = app.query_one("#chart")
+            deadline = _time.monotonic() + 5
+            while not (app.jobs and all(j.parsed for j in app.jobs)
+                       and chart._points) and _time.monotonic() < deadline:
+                await pilot.pause(0.05)
+            geom = (steer.current_view() or {}).get("geometry") or {}
+            check("the IRC document names the TS as the baseline and publishes its dE",
+                  geom.get("energy_eh") == -100.0
+                  and geom.get("dE_kj_mol") == 0.0
+                  and geom.get("dE_from") == "the TS", geom)
+            chart.focus()
+            await pilot.press("left")
+            await pilot.pause(0.2)
+            geom = (steer.current_view() or {}).get("geometry") or {}
+            check("a scrubbed IRC point publishes ORCA's own dE, not a subtraction",
+                  geom.get("energy_eh") == -100.000797
+                  and geom.get("dE_kj_mol") == -2.092
+                  and geom.get("dE_from") == "the TS", geom)
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        d = root / "scan"
+        d.mkdir(parents=True)
+        (d / "job.inp").write_text("! B97-3c Scan\n%maxcore 1000\n* xyz 0 1\n"
+                                   "O 0 0 0\nH 0.9 0 0\n*\n")
+        (d / "job.out").write_text(_scan([(2.0, -80.0), (1.5, -80.1), (1.0, -80.2)]))
+        asyncio.run(scan(root))
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp) / "irc"
+        _irc_tree(root)
+        asyncio.run(irc(root))
+
+
+def test_the_view_document_publishes_null_for_an_unknown_energy():
+    print("\nthe published view keeps the energy keys and sets them null when unknown")
+    import asyncio
+    import tempfile
+    import time as _time
+    from pathlib import Path
+
+    from orcamon.core import steer
+    from orcamon.tui.app import MonitorApp
+
+    async def drive(root, expect):
+        app = MonitorApp(root, liveness="mtime", graphics="text", notify_mode="off")
+        async with app.run_test(size=(180, 50)) as pilot:
+            chart = app.query_one("#chart")
+            deadline = _time.monotonic() + 5
+            while not (app.jobs and all(j.parsed for j in app.jobs)
+                       and chart._mode is not None) and _time.monotonic() < deadline:
+                await pilot.pause(0.05)
+            await pilot.pause(0.2)
+            geom = (steer.current_view() or {}).get("geometry") or {}
+            expect(geom)
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        d = root / "opt"
+        d.mkdir(parents=True)
+        (d / "job.inp").write_text("! B97-3c Opt\n%maxcore 1000\n* xyz 0 1\n"
+                                   "O 0 0 0\nH 0.96 0 0\nH -0.24 0.93 0\n*\n")
+        (d / "job.out").write_text(
+            _opt(2, [-80.0, -80.1]) + "\n" + _CYCLE.format(n=3) + "\n"
+            + _coords(0.3) + "\n")
+        asyncio.run(drive(root, lambda geom: check(
+            "an unknown energy publishes all three keys as null",
+            all(key in geom for key in ("energy_eh", "dE_kj_mol", "dE_from"))
+            and geom["energy_eh"] is None and geom["dE_kj_mol"] is None
+            and geom["dE_from"] is None, geom)))
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        d = root / "sp"
+        d.mkdir(parents=True)
+        (d / "job.inp").write_text("! B97-3c\n* xyz 0 1\nO 0 0 0\nH 0.96 0 0\n"
+                                   "H -0.24 0.93 0\n*\n")
+        (d / "job.out").write_text(
+            "     SCF ITERATIONS\n"
+            "    1    -76.10000000    0.0000e+00\n"
+            + _coords(0.0)
+            + "\nFINAL SINGLE POINT ENERGY    -76.100000000\n" + _DONE + "\n")
+        asyncio.run(drive(root, lambda geom: check(
+            "a single point publishes its energy with no baseline",
+            geom.get("energy_eh") == -76.1 and geom.get("dE_kj_mol") is None
+            and geom.get("dE_from") is None, geom)))
+
+        check("the steering schema is unchanged", steer.STEER_SCHEMA == 1,
+              steer.STEER_SCHEMA)
+
+
+def test_view_text_ignores_the_geometry_energy_keys():
+    """On master the command never sees the keys, so this check passes there
+    too: it pins that `orcamon view`'s text ignores them wherever they exist."""
+    print("\n`orcamon view` prints the same text with or without the energy keys")
+    import os
+    import tempfile
+    import time as _time
+    from pathlib import Path
+
+    from orcamon.core import steer
+
+    saved = os.environ.get("XDG_STATE_HOME")
+    with tempfile.TemporaryDirectory() as tmp:
+        os.environ["XDG_STATE_HOME"] = tmp
+        try:
+            root = Path(tmp) / "tree"
+            root.mkdir()
+            file = str((root / "water" / "job.inp").resolve())
+            plain = {
+                "schema": steer.STEER_SCHEMA, "pid": os.getpid(),
+                "host": steer.host_name(), "root": str(root.resolve()),
+                "job": {"label": "water", "file": file},
+                "geometry": {"shown": "cycle 2", "following": True, "args": []},
+                "selection": [], "measurement": None, "group": [],
+                "updated_unix_s": _time.time(),
+            }
+            with_keys = {
+                **plain,
+                "geometry": {
+                    **plain["geometry"], "energy_eh": -80.1,
+                    "dE_kj_mol": -262.55, "dE_from": "the first geometry",
+                },
+            }
+            steer.write_json(steer.view_path(), with_keys)
+            code1, out1, err1 = _orcamon(["view"])
+            steer.write_json(steer.view_path(), plain)
+            code2, out2, err2 = _orcamon(["view"])
+            check("the text lines are identical with and without the three keys",
+                  code1 == 0 and code2 == 0 and out1 == out2,
+                  f"{code1} {code2} {out1!r} {out2!r} {err1!r} {err2!r}")
+        finally:
+            if saved is None:
+                os.environ.pop("XDG_STATE_HOME", None)
+            else:
+                os.environ["XDG_STATE_HOME"] = saved
+
+
 def test_the_tui_cycles_real_modes():
     print("\nthe TUI's I cycles the real modes, lowest frequency first; i keeps the imaginary ones")
     import asyncio
@@ -7620,7 +7800,9 @@ def test_the_tui_tells_the_agent_what_it_shows():
                   and document.get("root") == str(root.resolve())
                   and document.get("job") == {"label": "water", "file": file}
                   and document.get("geometry") == {"shown": "cycle 2", "following": True,
-                                                   "args": []}
+                                                   "args": [], "energy_eh": -80.1,
+                                                   "dE_kj_mol": -262.55,
+                                                   "dE_from": "the first geometry"}
                   and document.get("selection") == []
                   and document.get("measurement") is None
                   and document.get("mode") is None
@@ -7648,7 +7830,9 @@ def test_the_tui_tells_the_agent_what_it_shows():
             check("scrubbing the chart publishes the geometry and its address",
                   document is not None
                   and document.get("geometry") == {"shown": "cycle 1", "following": False,
-                                                   "args": ["--cycle", "1"]}
+                                                   "args": ["--cycle", "1"],
+                                                   "energy_eh": -80.0, "dE_kj_mol": 0.0,
+                                                   "dE_from": "the first geometry"}
                   and document.get("as_xyz") == shlex.join(["orcamon", "geom", file,
                                                             "--cycle", "1"]),
                   f"{document}")
@@ -15646,7 +15830,9 @@ def test_the_tui_follows_a_running_crest_searchs_conformers():
             check("the published view marks the conformer provisional and gives no command",
                   document.get("geometry") == {
                       "shown": "conformer 2 · provisional (not a result)",
-                      "following": False, "args": []}
+                      "following": False, "args": [],
+                      "energy_eh": -12.51, "dE_kj_mol": 6.1437,
+                      "dE_from": "the lowest"}
                   and document.get("selection") == [0, 1]
                   and (document.get("measurement") or {}).get("kind") == "distance"
                   and commands and all(value is None for value in commands.values()),
@@ -18671,6 +18857,9 @@ TESTS = [
     "test_the_pane_carries_a_multilayer_cycles_energy",
     "test_the_border_carries_an_irc_points_geometry_energy",
     "test_the_border_carries_a_path_points_geometry_energy",
+    "test_the_view_document_publishes_the_geometry_energy",
+    "test_the_view_document_publishes_null_for_an_unknown_energy",
+    "test_view_text_ignores_the_geometry_energy_keys",
     "test_the_tui_cycles_real_modes",
     "test_the_tui_selects_atoms_by_number",
     "test_the_job_tree_folds",
