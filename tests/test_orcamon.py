@@ -3541,6 +3541,305 @@ def test_the_chart_arrows_follow_the_plotted_x():
         asyncio.run(drive(root))
 
 
+def test_the_border_carries_the_drawn_scans_geometry_energy():
+    print("\nthe geometry pane's border carries the selected scan step's energy, "
+          "from the first step")
+    import asyncio
+    import tempfile
+    import time as _time
+    from pathlib import Path
+
+    from orcamon.tui.app import MonitorApp
+
+    async def drive(root):
+        app = MonitorApp(root, liveness="mtime", graphics="text", notify_mode="off")
+        async with app.run_test(size=(180, 50)) as pilot:
+            chart = app.query_one("#chart")
+            deadline = _time.monotonic() + 5
+            while not (app.jobs and all(j.parsed for j in app.jobs)
+                       and chart._points) and _time.monotonic() < deadline:
+                await pilot.pause(0.05)
+            title = lambda: app.query_one("#geometry").border_title
+
+            check("following the scan shows the newest step's energy and its height "
+                  "above the first step",
+                  "· scan step 3 · cycle 2 · -80.200000 Eh · -525.1 kJ/mol "
+                  "from the first step" in title(), repr(title()))
+
+            chart.focus()
+            await pilot.press("right")
+            await pilot.pause(0.2)
+            check("scrubbing one step changes both numbers with it",
+                  "· scan step 2 · cycle 2 · -80.100000 Eh · -262.5 kJ/mol "
+                  "from the first step" in title(), repr(title()))
+
+            app.query_one("#geometry").focus()
+            await pilot.press("s")
+            await pilot.press(*"0 1")
+            await pilot.press("enter")
+            await pilot.pause(0.2)
+            picked = title()
+            check("the energy comes before the picks' measurement in the border",
+                  "Eh" in picked and "distance 0-1" in picked
+                  and picked.index("Eh") < picked.index("distance"), repr(picked))
+
+            chart.focus()
+            await pilot.press("a")
+            await pilot.pause(0.2)
+            check("a plots all cycles and the baseline words follow it",
+                  "· -80.200000 Eh · -527.7 kJ/mol from the first geometry" in title(),
+                  repr(title()))
+            await pilot.press("a")
+            await pilot.pause(0.2)
+            check("a again returns to the profile and to `the first step`",
+                  "· -80.200000 Eh · -525.1 kJ/mol from the first step" in title(),
+                  repr(title()))
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        d = root / "scan"
+        d.mkdir(parents=True)
+        (d / "job.inp").write_text("! B97-3c Scan\n%maxcore 1000\n* xyz 0 1\n"
+                                   "O 0 0 0\nH 0.9 0 0\n*\n")
+        (d / "job.out").write_text(_scan([(2.0, -80.0), (1.5, -80.1), (1.0, -80.2)]))
+        asyncio.run(drive(root))
+
+
+def test_the_border_quotes_a_borrowed_cycles_geometry_energy():
+    print("\na cycle that printed no coordinates shows the borrowed cycle's energy")
+    import asyncio
+    import tempfile
+    import time as _time
+    from pathlib import Path
+
+    from orcamon.tui.app import MonitorApp
+
+    async def drive(root):
+        app = MonitorApp(root, liveness="mtime", graphics="text", notify_mode="off")
+        async with app.run_test(size=(180, 50)) as pilot:
+            chart = app.query_one("#chart")
+            deadline = _time.monotonic() + 5
+            while not (app.jobs and all(j.parsed for j in app.jobs)
+                       and len(chart._points) == 4) and _time.monotonic() < deadline:
+                await pilot.pause(0.05)
+            title = lambda: app.query_one("#geometry").border_title
+
+            chart.focus()
+            await pilot.press("left")
+            await pilot.pause(0.2)
+            check("scrubbed to a cycle with no coordinates, the border names the "
+                  "cycle it borrows and shows that cycle's energy",
+                  "· cycle 3: not printed, showing cycle 2 · -80.100000 Eh · "
+                  "-262.5 kJ/mol from the first geometry" in title()
+                  and not chart.following, repr(title()))
+            await pilot.press("right")
+            await pilot.pause(0.2)
+            check("and the newest cycle's own energy comes back with it",
+                  "· cycle 4 · -80.300000 Eh · -787.6 kJ/mol "
+                  "from the first geometry" in title(), repr(title()))
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        d = root / "opt"
+        d.mkdir(parents=True)
+        (d / "job.inp").write_text("! B97-3c Opt\n%maxcore 1000\n* xyz 0 1\n"
+                                   "O 0 0 0\nH 0.96 0 0\nH -0.24 0.93 0\n*\n")
+        (d / "job.out").write_text(
+            _opt(4, [-80.0, -80.1, -80.2, -80.3], coords_at={1, 2, 4})
+            + "\n" + _DONE + "\n")
+        asyncio.run(drive(root))
+
+
+def test_the_border_leaves_the_energy_out_until_it_is_printed():
+    """On master the border holds no Eh either: this case is the absence
+    working, so the test passes there too."""
+    print("\na newest geometry with no energy yet leaves the energy out of the border")
+    import asyncio
+    import tempfile
+    import time as _time
+    from pathlib import Path
+
+    from orcamon.tui.app import MonitorApp
+
+    async def drive(root):
+        app = MonitorApp(root, liveness="mtime", graphics="text", notify_mode="off")
+        async with app.run_test(size=(180, 50)) as pilot:
+            chart = app.query_one("#chart")
+            deadline = _time.monotonic() + 5
+            while not (app.jobs and all(j.parsed for j in app.jobs)
+                       and chart._points) and _time.monotonic() < deadline:
+                await pilot.pause(0.05)
+            titles = []
+            title = lambda: app.query_one("#geometry").border_title
+            for _ in range(20):
+                titles.append(title())
+                await pilot.pause(0.05)
+            check("the newest printed geometry is cycle 3, and the border names it",
+                  any(text.endswith("· cycle 3") for text in titles), repr(titles[-5:]))
+            check("no stale absolute or relative energy is passed off as cycle 3's",
+                  all("Eh" not in text and "kJ/mol" not in text for text in titles),
+                  repr(titles[-5:]))
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        d = root / "opt"
+        d.mkdir(parents=True)
+        (d / "job.inp").write_text("! B97-3c Opt\n%maxcore 1000\n* xyz 0 1\n"
+                                   "O 0 0 0\nH 0.96 0 0\nH -0.24 0.93 0\n*\n")
+        (d / "job.out").write_text(
+            _opt(2, [-80.0, -80.1]) + "\n" + _CYCLE.format(n=3) + "\n"
+            + _coords(0.3) + "\n")
+        asyncio.run(drive(root))
+
+
+def test_the_border_carries_a_single_points_geometry_energy():
+    print("\na finished single point shows its geometry's energy, with no baseline")
+    import asyncio
+    import tempfile
+    import time as _time
+    from pathlib import Path
+
+    from orcamon.tui.app import MonitorApp
+
+    async def drive(root):
+        app = MonitorApp(root, liveness="mtime", graphics="text", notify_mode="off")
+        async with app.run_test(size=(180, 50)) as pilot:
+            chart = app.query_one("#chart")
+            deadline = _time.monotonic() + 5
+            while not (app.jobs and all(j.parsed for j in app.jobs)
+                       and chart._mode == "scf") and _time.monotonic() < deadline:
+                await pilot.pause(0.05)
+            title = app.query_one("#geometry").border_title
+            check("the chart is the single point's SCF iterations",
+                  chart._mode == "scf", chart._mode)
+            check("the border holds the energy in Eh and no kJ/mol baseline",
+                  "-76.100000 Eh" in title and "kJ/mol" not in title, repr(title))
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        d = root / "sp"
+        d.mkdir(parents=True)
+        (d / "job.inp").write_text("! B97-3c\n* xyz 0 1\nO 0 0 0\nH 0.96 0 0\n"
+                                   "H -0.24 0.93 0\n*\n")
+        (d / "job.out").write_text(
+            "     SCF ITERATIONS\n"
+            "    1    -76.10000000    0.0000e+00\n"
+            + _coords(0.0)
+            + "\nFINAL SINGLE POINT ENERGY    -76.100000000\n" + _DONE + "\n")
+        asyncio.run(drive(root))
+
+
+def test_the_border_keeps_the_base_geometrys_energy_under_a_draft():
+    print("\na live draft preview shows the base geometry's energy, unmarked, "
+          "before the picks and the DRAFT")
+    import asyncio
+    import tempfile
+    import time as _time
+    from pathlib import Path
+
+    from orcamon.tui.app import MonitorApp
+
+    async def drive(root):
+        app = MonitorApp(root, liveness="mtime", graphics="text", notify_mode="off")
+        async with app.run_test(size=(180, 50)) as pilot:
+            pane = app.query_one("#geometry")
+            deadline = _time.monotonic() + 5
+            while not (app.jobs and all(j.parsed for j in app.jobs)
+                       and pane.session.job is not None) and _time.monotonic() < deadline:
+                await pilot.pause(0.05)
+            pane.set_selection((0, 1))
+            pane.focus()
+            await pilot.press("e")
+            for _ in range(6):
+                await pilot.press("backspace")
+            await pilot.press(*"1.2")
+            await pilot.press("enter")
+            await pilot.pause(0.2)
+            title = pane.border_title
+            check("the preview keeps the base cycle's energy, with no draft mark on it",
+                  "· cycle 2 · -80.100000 Eh · -262.5 kJ/mol "
+                  "from the first geometry" in title
+                  and title.count("DRAFT") == 1, repr(title))
+            check("the order is geometry · energy · measurement · DRAFT",
+                  title.index("-80.100000 Eh") < title.index("distance 0-1")
+                  < title.index("DRAFT"), repr(title))
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp) / "tree"
+        root.mkdir()
+        _water_job(root, "water")
+        asyncio.run(drive(root))
+
+
+def _multilayer_cycles(root):
+    """A QM/XTB job whose two cycles printed only the QM subsystem, each with
+    an energy; the whole 8-atom system lives in start.xyz."""
+    d = root / "multi"
+    d.mkdir(parents=True)
+    (d / "job.inp").write_text(
+        "! QM/XTB r2SCAN-3c Opt PAL8\n%maxcore 4000\n%qmmm\n"
+        "  QMAtoms {5:7} end\n  Charge_Total 0\n  Mult_Total 1\nend\n"
+        "* xyzfile 0 1 start.xyz\n")
+    (d / "start.xyz").write_text(
+        "8\nstart\n" + "".join(f"C {i * 1.5:.1f} 0.0 0.0\n" for i in range(8)))
+    out = ["QM1 Subsystem                    ...  5 6 7"]
+    for n, energy in enumerate((-80.0, -80.1, -80.2), start=1):
+        out += [_CYCLE.format(n=n),
+                "CARTESIAN COORDINATES (ANGSTROEM)\n---------------------------------\n"
+                f"  O      {n / 10:.6f}    0.000000    0.000000\n"
+                f"  H      {n / 10 + 0.96:.6f}    0.000000    0.000000\n"
+                f"  H      {n / 10 - 0.24:.6f}    0.930000    0.000000\n",
+                f"FINAL SINGLE POINT ENERGY     {energy:.9f}"]
+    out.append(_DONE)
+    (d / "job.out").write_text("\n".join(out) + "\n")
+    return d
+
+
+def test_the_pane_carries_a_multilayer_cycles_energy():
+    print("\na multilayer cycle drawn as the whole system carries that cycle's energy")
+    import asyncio
+    import tempfile
+    import time as _time
+    from pathlib import Path
+
+    from orcamon.tui.app import MonitorApp
+
+    async def drive(root):
+        app = MonitorApp(root, liveness="mtime", graphics="text", notify_mode="off")
+        async with app.run_test(size=(180, 50)) as pilot:
+            chart = app.query_one("#chart")
+            deadline = _time.monotonic() + 5
+            while not (app.jobs and all(j.parsed for j in app.jobs)
+                       and len(chart._points) == 3) and _time.monotonic() < deadline:
+                await pilot.pause(0.05)
+            title = lambda: app.query_one("#geometry").border_title
+
+            check("following draws the file geometry, which carries no energy",
+                  title().endswith("input geometry, start.xyz")
+                  and "Eh" not in title() and "kJ/mol" not in title(), repr(title()))
+
+            chart.focus()
+            await pilot.press("left")
+            await pilot.pause(0.2)
+            check("scrubbed to a cycle, the subsystem-only wording stays and the "
+                  "cycle's own energy follows, unmarked",
+                  "· cycle 2: subsystem only, showing input geometry, start.xyz · "
+                  "-80.100000 Eh · -262.5 kJ/mol from the first geometry" in title()
+                  and title().count("subsystem only") == 1, repr(title()))
+            await pilot.press("left")
+            await pilot.pause(0.2)
+            check("an earlier cycle carries its own energy against the same baseline",
+                  "· cycle 1: subsystem only, showing input geometry, start.xyz · "
+                  "-80.000000 Eh · +0.0 kJ/mol from the first geometry" in title(),
+                  repr(title()))
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp) / "tree"
+        root.mkdir()
+        _multilayer_cycles(root)
+        asyncio.run(drive(root))
+
+
 def test_the_tui_cycles_real_modes():
     print("\nthe TUI's I cycles the real modes, lowest frequency first; i keeps the imaginary ones")
     import asyncio
@@ -18225,6 +18524,12 @@ TESTS = [
     "test_the_tui_runs_headless",
     "test_the_tui_scrubs_a_path",
     "test_the_chart_arrows_follow_the_plotted_x",
+    "test_the_border_carries_the_drawn_scans_geometry_energy",
+    "test_the_border_quotes_a_borrowed_cycles_geometry_energy",
+    "test_the_border_leaves_the_energy_out_until_it_is_printed",
+    "test_the_border_carries_a_single_points_geometry_energy",
+    "test_the_border_keeps_the_base_geometrys_energy_under_a_draft",
+    "test_the_pane_carries_a_multilayer_cycles_energy",
     "test_the_tui_cycles_real_modes",
     "test_the_tui_selects_atoms_by_number",
     "test_the_job_tree_folds",
