@@ -265,7 +265,8 @@ a job restarted some other way, where liveness cannot see it, can read
   before it and drawing their composite; only the newest is live -- while the
   picks (and for a group move, the group) are the ones it was made with --
   and `+`/`-` step it by 0.05 Å, 1° or 5° (dihedral), or 0.25 Å for a group
-  move, or zoom the camera when nothing is live. `e` and `t` on the live edit
+  move, or zoom the camera when nothing is live. `E` lists the pending edits,
+  oldest first, without changing any of them. `e` and `t` on the live edit
   retarget it from the geometry before it; on anything else they add another
   edit. `w` asks for the directory and then the keywords, pre-filled with the
   source job's, and writes every pending edit (and a pending QM change) as
