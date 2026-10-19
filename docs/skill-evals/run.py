@@ -1213,9 +1213,11 @@ def cmd_run(args) -> int:
                                                arm.root_env(tree, args.driver))
                         result = drive(arm, args.driver, args.model, tree, scenario,
                                        args.timeout, transcripts, index)
-                        result.scored(scenario, tree, arm.check_env(tree))
                     finally:
+                        # The run is over: no stand-in outlives it, and the
+                        # end-state checks see the tree it left.
                         stop_live_jobs(live)
+                    result.scored(scenario, tree, arm.check_env(tree))
                     results.append(result)
                     print(f"{name} · {label} · {args.driver} run {index}: "
                           f"{'errored: ' + result.note if result.errored else 'scored'}",
