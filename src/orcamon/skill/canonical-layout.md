@@ -32,7 +32,8 @@ verifies the keepers and ends with a role map. It is not `orcamon clean`:
 `clean` frees one job's scratch, while a pass archives ended jobs and never
 deletes anything.
 
-Start a pass only when the person asks for one. You may say once, in one
+Start a pass only when the person asks for one. A pass may cover the whole
+scope or only the roles the person names. You may say once, in one
 sentence at the end of an answer, that a tidy looks due -- when a role has its
 first passing candidate, or when archive candidates have piled up -- and not
 again in that session after they decline. A pass is local only: stop when the
