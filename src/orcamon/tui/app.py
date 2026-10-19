@@ -32,6 +32,7 @@ from textual_plotext import PlotextPlot
 from ..core import cache, paths, remote, selection, steer, vibrations
 from ..core.crestlog import crest_progress
 from ..core.discovery import discover
+from ..core.edit import bond_changes
 from ..core.draft import (
     DraftError, default_draft_dir, finish_draft, keyword_line, load_written, write_draft,
 )
@@ -613,6 +614,17 @@ ROCK_AMPLITUDE_DEG = 15.0
 ROCK_PERIOD_S = 6.0
 
 
+def edits_dropped_notice(count: int) -> str:
+    """The one notice a change of geometry -- or a mode animation -- gives
+    when it discards pending edits: today's wording for one, the count for
+    several (D9, #121)."""
+    if count == 1:
+        return ("draft discarded: the pane no longer shows the geometry it was "
+                "made on")
+    return (f"{count} edits discarded: the pane no longer shows the geometry "
+            "they were made on")
+
+
 def popup(title: str, keys: str) -> Vertical:
     """The one frame every pop-up shares (D2): a centred `#popup` Vertical
     with the shared border, titled `title` and subtitled with the keys that
@@ -1042,9 +1054,14 @@ class RotatableGeometryImage(Widget):
     def action_cycle_modes(self) -> None:
         """`i`: off -> the most negative imaginary mode -> ... -> off.
 
-        The whole set comes from the job's own `NORMAL MODES` block, so a job
-        with no Hessian (or one whose only Hessian printed no modes) shows
-        nothing and says so rather than animating something else."""
+        A mode animation would draw over the pending edits, so it refuses
+        while any are pending (D9); with none the whole set comes from the
+        job's own `NORMAL MODES` block, so a job with no Hessian (or one whose
+        only Hessian printed no modes) shows nothing and says so rather than
+        animating something else."""
+        if self.session.edits:
+            self.notify("w writes them, esc removes them", severity="error")
+            return
         modes = vibrations.imaginary_modes(self.session.job.state) if self.session.job is not None else []
         if not modes:
             if self.session.job is not None and self.session.job.state.frequencies is None:
@@ -1057,9 +1074,13 @@ class RotatableGeometryImage(Widget):
     def action_cycle_real_modes(self) -> None:
         """`I`: off -> the lowest real mode -> ... -> the highest -> off.
 
-        Real modes come from the FINAL Hessian only, lowest frequency first;
-        a job whose Hessian printed no displacement patterns (or printed
-        them mid-optimization) has none to show and says so."""
+        Like `i`, it refuses while edits are pending (D9). Real modes come
+        from the FINAL Hessian only, lowest frequency first; a job whose
+        Hessian printed no displacement patterns (or printed them
+        mid-optimization) has none to show and says so."""
+        if self.session.edits:
+            self.notify("w writes them, esc removes them", severity="error")
+            return
         modes = vibrations.real_modes(self.session.job.state) if self.session.job is not None else []
         if not modes:
             if self.session.job is not None and self.session.job.state.frequencies is None:
@@ -1090,8 +1111,13 @@ class RotatableGeometryImage(Widget):
         on is the resolver's answer, made on the first frame. Shared by the
         `i`/`I` cycle and `show_mode`, so a mode the agent names is labelled
         exactly as one reached by hand. A mode animation drops the pending
-        edits (D9)."""
-        self.session.set_preview(None)
+        edits with the notice a change of geometry gives, because it would
+        draw over them (D9); `i`/`I` refuse instead, so their cycle never
+        reaches this with edits pending."""
+        dropped = len(self.session.edits)
+        if dropped:
+            self.session.set_preview(None)
+            self.notify(edits_dropped_notice(dropped), severity="warning")
         indices = [mode.index for mode in modes]
         self.mode_index = indices[position]
         self._start_modes()
@@ -1205,8 +1231,9 @@ class RotatableGeometryImage(Widget):
 
     def set_selection(self, atoms) -> None:
         """Show `atoms` as picked: ringed and labelled, and measured in the
-        pane title (D5, D7). The newest edit was made for other atoms, so it
-        goes. The session changes; the pane redraws and its detail follows."""
+        pane title (D5, D7). The edits stay; only the newest, made for other
+        atoms, stops being live. The session changes; the pane redraws and its
+        detail follows."""
         self.session.set_picks(atoms)
         self._input.request()
         self.app.update_detail()
@@ -1214,8 +1241,8 @@ class RotatableGeometryImage(Widget):
     def set_group(self, atoms, keep_undo: bool = False) -> None:
         """Show `atoms` as the group (D1): tinted in both renderers, never
         ringed. The session owns the rule -- every change empties the undo
-        stack except those `[`/`]`/`M` make, and a group-move edit made for
-        other atoms goes (D4, D5); the pane redraws."""
+        stack except those `[`/`]`/`M` make, and the edits stay with only the
+        newest group move stopping live (D4, D5); the pane redraws."""
         self.session.set_group(atoms, keep_undo=keep_undo)
         self._input.request()
         self.app.update_detail()
@@ -1358,17 +1385,17 @@ class RotatableGeometryImage(Widget):
         self._nudge(-1.0)
 
     def action_more(self) -> None:
-        """`+`/`=`: step the live edit, or zoom the camera in when there is
-        none (D1)."""
-        if self.session.steps_a_preview:
+        """`+`/`=`: step the live edit, or zoom the camera in when the newest
+        edit is not live (D1)."""
+        if self.session.has_live_edit:
             self._nudge(1.0)
         else:
             self.action_zoom_in()
 
     def action_less(self) -> None:
-        """`-`: step the live edit, or zoom the camera out when there is
-        none (D1)."""
-        if self.session.steps_a_preview:
+        """`-`: step the live edit, or zoom the camera out when the newest
+        edit is not live (D1)."""
+        if self.session.has_live_edit:
             self._nudge(-1.0)
         else:
             self.action_zoom_out()
@@ -3780,9 +3807,9 @@ class MonitorApp(App):
 
         chart.show_job(job)
         point = chart.selected_point()
-        if geometry.session.drop_stale_preview(job, point).preview_dropped:
-            self.notify("draft discarded: the pane no longer shows the geometry "
-                        "it was made on", severity="warning")
+        dropped = geometry.session.drop_stale_preview(job, point).edits_dropped
+        if dropped:
+            self.notify(edits_dropped_notice(dropped), severity="warning")
         geometry.show_job(job, point)
         self._title_geometry(geometry, job, point, chart)
 
@@ -3941,10 +3968,13 @@ class MonitorApp(App):
         """Say WHICH geometry the pane is drawing -- and, when the requested
         one had no coordinates printed or printed only a multilayer job's QM
         subsystem, that it is drawing another -- then its Geometry energy,
-        what the atoms the person picked measure on it, plus the newest edit's
-        action while one is live (D7). The bottom border names the job the
-        pane draws, so a maximized pane still names its file (D3)."""
-        _, shown = geometry_shown(job, point)
+        what the atoms the person picked measure on it, and the pending edits:
+        one names its action, several name their count and the newest action,
+        with the new bonds the composite made against the job's geometry; the
+        step hint appears only while the newest edit is live (D7, #121). The
+        bottom border names the job the pane draws, so a maximized pane still
+        names its file (D3)."""
+        job_atoms, shown = geometry_shown(job, point)
         atoms = geometry.session.atoms_for(job, point)
         title = self._geometry_title()
         where = describe_point(shown)
@@ -3966,13 +3996,23 @@ class MonitorApp(App):
             title += f" · {picked}"
         if geometry.session.group:
             title += f" · group {len(geometry.session.group)}"
-        draft = geometry.session.edits[-1] if geometry.session.edits else None
-        if draft is not None:
-            title += f" · DRAFT {draft.action}"
-            new = len(draft.result.new_bonds)
+        edits = geometry.session.edits
+        if edits:
+            if len(edits) == 1:
+                title += f" · DRAFT {edits[-1].action}"
+            else:
+                title += (f" · DRAFT {len(edits)} edits · "
+                          f"newest {edits[-1].action}")
+            # With one edit the result's own new bonds ARE the composite's
+            # against the job (D12: no second bond scan on every `+`); with
+            # several they compose, so the composite is compared to the job.
+            new = (len(edits[0].result.new_bonds) if len(edits) == 1
+                   else len(bond_changes(job_atoms, atoms)[0]))
             if new:
                 title += f" · {new} NEW BOND{'S' if new != 1 else ''}"
-            title += " · +/- nudge, w write, esc discard"
+            title += (" · +/- step, w write, esc removes newest"
+                      if geometry.session.has_live_edit
+                      else " · w write, esc removes newest")
         change = geometry.session.qm_change
         if change is not None:
             title += (f" · QM {len(change[0])} → {len(change[1])} · "

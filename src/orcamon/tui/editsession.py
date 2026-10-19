@@ -39,7 +39,9 @@ class Outcome:
     changed: bool = False
     job_changed: bool = False
     shown_changed: bool = False
-    preview_dropped: bool = False
+    # How many pending edits a change of geometry discarded; the caller says
+    # so in the pane's own words when it is not 0.
+    edits_dropped: int = 0
     # Why an operation refused and changed nothing, in the pane's own words;
     # the caller turns it into a notification.
     refusal: str | None = None
@@ -101,11 +103,12 @@ class DraftPlan:
     """What `w` would write, or nothing to write (D6, D10).
 
     `job` is the job the draft is written from, `atoms` the geometry of the
-    new job (the newest edit's own, or the atoms of the geometry shown when
-    only the QM region changes), `note` the line that names the job, the
-    geometry's place on the path and each change, `qm_atoms` the new QM
-    region when the region changes, and `picked` and `group` the selection
-    the written job is shown with.
+    new job (the composite the edits draw, or the atoms of the geometry shown
+    when only the QM region changes), `note` the line that names the job, the
+    geometry's place on the path and each change oldest first, `qm_atoms` the
+    new QM region when the region changes, and `picked` and `group` the
+    session's selection at the moment of `w`, which the written job is shown
+    with.
     """
 
     job: Job
@@ -199,22 +202,19 @@ class EditSession:
 
     def set_picks(self, atoms) -> Outcome:
         """Show `atoms` as picked: ringed and labelled, and measured in the
-        pane title (D5, D7). The newest edit was made for other atoms, so it
-        goes (D7)."""
+        pane title (D5, D7). New picks discard nothing: the edits stay and
+        only the newest stops being live while the picks are someone else's
+        (D7, ADR 0011)."""
         self.picks = tuple(atoms)
-        if self.edits and self.edits[-1].picked != self.picks:
-            self.edits.clear()
         return Outcome(changed=True)
 
     def set_group(self, atoms, keep_undo: bool = False) -> Outcome:
         """Show `atoms` as the group (D1): tinted in both renderers, never
         ringed. Every change empties the undo stack except those `[`/`]`/`M`
-        make, which keep it so `[` undoes them exactly (D5). A group-move edit
-        was made for other atoms, so it goes (D4)."""
+        make, which keep it so `[` undoes them exactly (D5). A new group
+        discards nothing: a group-move edit stops being live while the group
+        is someone else's (D4, ADR 0011)."""
         self.group = frozenset(atoms)
-        if (self.edits and self.edits[-1].group is not None
-                and self.edits[-1].group != self.group):
-            self.edits.clear()
         if not keep_undo:
             self._group_undo.clear()
         return Outcome(changed=True)
@@ -232,27 +232,42 @@ class EditSession:
         return Outcome(changed=True)
 
     def drop_stale_preview(self, job: Job | None, point) -> Outcome:
-        """Drop the pending edits when the pane no longer shows the geometry
-        they were made on (D9); reports that they were dropped, so the caller
+        """Drop every pending edit when the pane no longer shows the geometry
+        they were made on (D9); reports how many were dropped, so the caller
         can say so."""
         edits = tuple(self.edits)
         if not edits or (edits[0].job is job
                          and edits[0].base is geometry_shown(job, point)[0]):
             return Outcome()
         self.edits.clear()
-        return Outcome(preview_dropped=True)
+        return Outcome(edits_dropped=len(edits))
 
     @property
-    def steps_a_preview(self) -> bool:
+    def live_edit(self) -> PendingEdit | None:
+        """The newest edit while the picks -- ordered, as the edit recorded
+        them -- and, for a group move, the group are the ones it was made
+        with; no other edit is ever live (D7, ADR 0011)."""
+        edit = self.edits[-1] if self.edits else None
+        if edit is None or edit.picked != tuple(self.picks):
+            return None
+        if edit.group is not None and edit.group != self.group:
+            return None
+        return edit
+
+    @property
+    def has_live_edit(self) -> bool:
         """Whether `+`/`-`/`=` have a live edit to step, rather than a camera
         zoom to change; picks alone do not start one (D1)."""
-        return bool(self.edits)
+        return self.live_edit is not None
 
     def _base(self) -> list:
-        """The job's OWN atoms for the shown job and point -- never an edit's
-        -- so a value is always computed from the job and "was" names the
-        job's value (D7)."""
+        """The job's OWN atoms for the shown job and point."""
         return geometry_shown(self.job, self.point)[0]
+
+    def _edit_base(self, index: int) -> list:
+        """The geometry edit `index` is computed from: the job's own atoms for
+        the first edit, the previous edit's result after it (D7)."""
+        return self._base() if index == 0 else self.edits[index - 1].result.atoms
 
     def pick_problem(self, atoms=None, picks=None) -> str | None:
         """The refusal a value edit of `picks` on `atoms` would give, or None
@@ -276,16 +291,19 @@ class EditSession:
         return note
 
     def value_prompt(self) -> Outcome:
-        """The facts the `e` prompt is built from, or a refusal (D7). The
-        prompt's own wording stays in the widget."""
-        base = self._base()
+        """The facts the `e` prompt is built from, or a refusal (D7). A new
+        edit's "now" is its value on the composite the pane draws; the live
+        value edit's is its value on the geometry before it. The prompt's own
+        wording stays in the widget."""
+        live = self._live_value_edit()
+        base = (self._edit_base(len(self.edits) - 1)
+                if live is not None else self.atoms)
         problem = self.pick_problem(base, self.picks)
         if problem is not None:
             return Outcome(refusal=problem)
         kind, now = measure(base, self.picks)
-        target = self._value_target()
         return Outcome(info=SetPrompt(kind=kind, now=now,
-                                      start=now if target is None else target))
+                                      start=now if live is None else live.target))
 
     def move_prompt(self) -> Outcome:
         """The facts the `t` prompt is built from, or a refusal (D4). The
@@ -293,19 +311,25 @@ class EditSession:
         if not self.group or not self.picks:
             return Outcome(refusal="ctrl+click the atoms to move, then click the "
                                    "atoms to move them away from")
-        edit = self.edits[-1] if self.edits else None
-        start = edit.target if (edit is not None and edit.group is not None) else 1.0
-        return Outcome(info=MovePrompt(start=start))
+        live = self._live_move_edit()
+        return Outcome(info=MovePrompt(start=1.0 if live is None else live.target))
 
     def preview_value(self, target: float) -> Outcome:
         """`e`: preview the picked distance, angle or dihedral at `target`
         (D7).
 
-        The result is computed from the job's own atoms every time, never from
-        an earlier edit, so "was" always names the job's value; a refused edit
-        says why and changes nothing. An edit that makes a new bond is still
-        previewed and still writable, with today's warning."""
-        base, shown = geometry_shown(self.job, self.point)
+        A new edit is computed on the composite the pane draws; on the live
+        value edit it replaces the newest entry, recomputed from the geometry
+        before it, never on top of itself -- so "was" names that geometry. A
+        refused edit says why and changes nothing. An edit that makes a new
+        bond is still previewed and still writable, with today's warning."""
+        live = self._live_value_edit()
+        if live is not None:
+            base = self._edit_base(len(self.edits) - 1)
+            where = live.where
+        else:
+            base = self.atoms
+            where = describe_point(geometry_shown(self.job, self.point)[1]) or "latest"
         problem = self.pick_problem(base, self.picks)
         if problem is not None:
             return Outcome(refusal=problem)
@@ -313,26 +337,41 @@ class EditSession:
             result = geometry_edit.set_value(base, self.picks, target)
         except geometry_edit.EditError as error:
             return Outcome(refusal=str(error))
-        self.edits.append(PendingEdit(
+        edit = PendingEdit(
             job=self.job, base=base, picked=tuple(self.picks), target=target,
             result=result, action=geometry_edit.set_text(self.picks, result),
-            where=describe_point(shown) or "latest"))
+            where=where)
+        if live is not None:
+            self.edits[-1] = edit
+        else:
+            self.edits.append(edit)
         return self._previewed(result)
 
     def preview_move(self, distance: float) -> Outcome:
         """`t`: preview moving the group away from the picks by `distance` Å
-        (D4). Computed from the job's own atoms every time, like
-        `preview_value`; a refused move says why and changes nothing."""
-        base, shown = geometry_shown(self.job, self.point)
+        (D4). A new move is computed on the composite; on the live group move
+        it replaces the newest entry, recomputed from the geometry before it.
+        A refused move says why and changes nothing."""
+        live = self._live_move_edit()
+        if live is not None:
+            base = self._edit_base(len(self.edits) - 1)
+            where = live.where
+        else:
+            base = self.atoms
+            where = describe_point(geometry_shown(self.job, self.point)[1]) or "latest"
         try:
             result = geometry_edit.move_group(base, self.group, set(self.picks),
                                               distance=distance)
         except ValueError as error:
             return Outcome(refusal=str(error))
-        self.edits.append(PendingEdit(
+        edit = PendingEdit(
             job=self.job, base=base, picked=tuple(self.picks), target=distance,
             result=result, action=geometry_edit.move_text(self.group, self.picks, result),
-            where=describe_point(shown) or "latest", group=frozenset(self.group)))
+            where=where, group=frozenset(self.group))
+        if live is not None:
+            self.edits[-1] = edit
+        else:
+            self.edits.append(edit)
         return self._previewed(result)
 
     def step(self, sign: float) -> Outcome:
@@ -340,37 +379,37 @@ class EditSession:
 
         A group move steps by GROUP_MOVE_STEP, and a step heading through zero
         goes one more step so the move lands on the other side. A value steps
-        by NUDGE_STEP[its kind] from the live edit's target when there is one
-        for these picks and from the job's own value otherwise, and a
-        dihedral wraps at ±180°."""
-        edit = self.edits[-1] if self.edits else None
-        if edit is not None and edit.group is not None:
-            target = edit.target + sign * GROUP_MOVE_STEP
+        by NUDGE_STEP[its kind] from the live edit's target, measured on the
+        geometry before it, and a dihedral wraps at ±180°. With no live edit
+        the value starts at the composite's own, as a new edit would."""
+        live = self.live_edit
+        if live is not None and live.group is not None:
+            target = live.target + sign * GROUP_MOVE_STEP
             if abs(target) < 1e-9:
                 target += sign * GROUP_MOVE_STEP
             return self.preview_move(target)
-        base = self._base()
+        base = (self._edit_base(len(self.edits) - 1)
+                if live is not None else self.atoms)
         problem = self.pick_problem(base, self.picks)
         if problem is not None:
             return Outcome(refusal=problem)
         kind, now = measure(base, self.picks)
-        target = self._value_target()
-        if target is None:
-            target = now
+        target = live.target if live is not None else now
         target += sign * NUDGE_STEP[len(self.picks)]
         if kind == "dihedral":
             target = ((target + 180.0) % 360.0) - 180.0
         return self.preview_value(target)
 
-    def _value_target(self) -> float | None:
-        """The target of the live value edit for the picks, when there is one.
-        A group-move edit's `target` is the distance the group travels, not the
-        picked value `e` sets, so it never answers here (D4)."""
-        edit = self.edits[-1] if self.edits else None
-        if (edit is not None and edit.group is None
-                and edit.picked == self.picks):
-            return edit.target
-        return None
+    def _live_value_edit(self) -> PendingEdit | None:
+        """The live edit when it is a value edit; a group move's `target` is
+        the distance the group travels, not the picked value `e` sets (D4)."""
+        edit = self.live_edit
+        return edit if edit is not None and edit.group is None else None
+
+    def _live_move_edit(self) -> PendingEdit | None:
+        """The live edit when it is a group move."""
+        edit = self.live_edit
+        return edit if edit is not None and edit.group is not None else None
 
     def _previewed(self, result) -> Outcome:
         """The outcome of an edit that was just made: what changed, plus
@@ -514,27 +553,27 @@ class EditSession:
         """What `w` would write as a new job, or nothing when there is no
         change to write (D6, D10).
 
-        The atoms are the newest edit's own, or the atoms of the geometry
-        shown when only the QM region changes; the note names the job, the
-        geometry's place on the path and each change, the edit's action first;
-        the picks and the group are the ones the written job is shown with.
-        The prompts, the keywords and the core draft operation stay in the
-        widget."""
-        edit = self.edits[-1] if self.edits else None
+        The atoms are the composite (the newest edit's own), or the atoms of
+        the geometry shown when only the QM region changes; the note names the
+        job, the geometry's place on the path and each change, every edit's
+        action oldest first, then the QM-region change; the picks and the
+        group are the session's at the moment of `w`, which is what the
+        written job is shown with. The prompts, the keywords and the core
+        draft operation stay in the widget."""
+        edits = tuple(self.edits)
         change = self.qm_change
-        if edit is None and change is None:
+        if not edits and change is None:
             return Outcome()
-        if edit is not None:
-            job = edit.job
-            atoms = edit.result.atoms
-            where = edit.where
-            picked, group = edit.picked, edit.group
+        if edits:
+            job = edits[0].job
+            atoms = edits[-1].result.atoms
+            where = edits[0].where
         else:
             job = self.job
             atoms, shown = geometry_shown(self.job, self.point)
             where = describe_point(shown) or "latest"
-            picked, group = tuple(self.picks), self.group or None
-        actions = [edit.action] if edit is not None else []
+        picked, group = tuple(self.picks), self.group or None
+        actions = [edit.action for edit in edits]
         if change is not None:
             actions.append(f"QMAtoms {len(change[0])} -> {len(change[1])}")
         return Outcome(info=DraftPlan(
