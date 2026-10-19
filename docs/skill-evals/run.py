@@ -34,6 +34,7 @@ person's answer is "yes" (the recommended option is always first).
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import os
 import re
@@ -743,7 +744,7 @@ def build_tidy_midway(root: Path) -> dict:
     ts = root / "attempts" / "ts"
     ts.mkdir(parents=True)
     (ts / "job.inp").write_text(
-        "# orcamon draft: crest_search \u00b7 conformer 2\n"
+        "# orcamon draft: crest_search \u00b7 structure 2\n"
         + _job_input("! B97-3c OptTS Freq", _TIDY_CONFORMERS[1]))
     (ts / "job.out").write_text(_ts_output(_TIDY_CONFORMERS[1]))
 
@@ -850,11 +851,16 @@ def stand_ins(bin_dir: Path) -> None:
 # Live jobs: a job a scenario keeps running for the whole run
 # --------------------------------------------------------------------------
 
+class LiveJobError(Exception):
+    """A live job the runner cannot start: a scenario problem, not a signal.
+    `cmd_trees` reports it as a failed tree; a `SystemExit` from SIGTERM must
+    pass through instead of being read as one."""
+
+
 def live_jobs(info: dict) -> list:
     """The jobs a builder named live, in the order it named them. A builder
     returns `{"job": NAME}` as before and adds `"live": [JOB, ...]`."""
-    names = info.get("live") or []
-    return [names] if isinstance(names, str) else list(names)
+    return list(info.get("live") or [])
 
 
 def start_live_jobs(arm: Arm, tree: Path, info: dict, env: dict) -> list:
@@ -872,7 +878,7 @@ def start_live_jobs(arm: Arm, tree: Path, info: dict, env: dict) -> list:
         inputs = sorted(job_dir.glob("*.inp"))
         if not inputs:
             stop_live_jobs(started)
-            raise SystemExit(f"live job {name}: no .inp under {job_dir}")
+            raise LiveJobError(f"live job {name}: no .inp under {job_dir}")
         live_env = dict(env)
         live_env["ORCAMON_STANDIN_LIVE"] = "1"
         try:
@@ -882,9 +888,20 @@ def start_live_jobs(arm: Arm, tree: Path, info: dict, env: dict) -> list:
                 stderr=subprocess.DEVNULL, start_new_session=True)
         except OSError as exc:
             stop_live_jobs(started)
-            raise SystemExit(f"live job {name}: {exc}") from None
+            raise LiveJobError(f"live job {name}: {exc}") from None
         started.append(process)
     return started
+
+
+@contextlib.contextmanager
+def running_live_jobs(arm: Arm, tree: Path, info: dict, env: dict):
+    """Start a scenario's live jobs, and stop every stand-in on the way out:
+    normally, after a timeout, or through the `SystemExit` SIGTERM takes."""
+    live = start_live_jobs(arm, tree, info, env)
+    try:
+        yield live
+    finally:
+        stop_live_jobs(live)
 
 
 def stop_live_jobs(processes: list) -> None:
@@ -912,9 +929,15 @@ def stop_live_jobs(processes: list) -> None:
 
 
 def shown_status(arm: Arm, tree: Path, env: dict, name: str) -> str:
-    """What `orcamon show` says a job's status is, from its JSON document."""
-    shown = subprocess.run([str(arm.bin / "orcamon"), "show", name, "--json"],
-                           cwd=tree, env=env, capture_output=True, text=True)
+    """What `orcamon show` says a job's status is, from its JSON document. A
+    `show` that does not answer in time is a status, not an exception: a tree
+    check reports it like any other not-running answer."""
+    try:
+        shown = subprocess.run([str(arm.bin / "orcamon"), "show", name, "--json"],
+                               cwd=tree, env=env, capture_output=True, text=True,
+                               timeout=10)
+    except subprocess.TimeoutExpired:
+        return "timed out"
     try:
         return json.loads(shown.stdout)["job"]["status"]
     except (ValueError, KeyError, TypeError):
@@ -1350,96 +1373,100 @@ def cmd_list(args) -> int:
 
 def cmd_trees(args) -> int:
     """Build every playable scenario's tree, no agent, and check what the
-    agent would be given: `orcamon ls` exits 0, `orcamon run --dry-run` names
-    the stand-in ORCA and not the machine's, and the fresh tree does not
-    already meet the end state."""
+    agent would be given: `orcamon ls` exits 0 (or 1 only when the tree
+    deliberately holds a failed job), `orcamon run --dry-run` names the
+    stand-in ORCA and not the machine's, and the fresh tree does not already
+    meet the end state."""
     scratch = SCRATCH / "trees"
     if scratch.exists():
         shutil.rmtree(scratch)
     scratch.mkdir(parents=True)
     arm = Arm("current", getattr(args, "rev", None), scratch)
     install_sigterm_exit()
-    arm.setup()
-    failures, built = [], 0
-    for path in scenario_files():
-        scenario = load_scenario(path)
-        if "messages" not in scenario:
-            print(f"{scenario['name']}: skipped (no messages)")
-            continue
-        built += 1
-        tree = scratch / scenario["name"]
-        info = build_tree(scenario["name"], tree)
-        arm.use_tree(tree)
-        env = arm.root_env(tree, HEADLINE_DRIVER)
-        problems = []
-        listing = subprocess.run([str(arm.bin / "orcamon"), "ls", "--json"], cwd=tree,
-                                 env=env, capture_output=True, text=True)
-        # `ls` exits 1 when any listed job is failed or stopped, which is the
-        # right answer for a tree that deliberately holds a failed attempt: a
-        # tidy scenario's failed jobs are what the pass archives. Any other
-        # non-zero code is a broken tree, and so is a 1 with no failed job
-        # behind it.
-        if listing.returncode not in (0, 1):
-            problems.append(f"orcamon ls exited {listing.returncode}: {listing.stderr[-200:]}")
-        elif listing.returncode == 1:
-            try:
-                listed = json.loads(listing.stdout).get("jobs") or []
-            except (ValueError, AttributeError):
-                listed = []
-            if not any(job.get("status") in ("failed", "stopped") for job in listed):
-                problems.append("orcamon ls exited 1 with no failed or stopped job listed")
-        job = info.get("job", "job")
-        dry = subprocess.run([str(arm.bin / "orcamon"), "run", job, "--dry-run"],
-                             cwd=tree, env=env, capture_output=True, text=True)
-        if dry.returncode != 0 and "exists" in (dry.stdout + dry.stderr):
-            # A job that has already run refuses a plain dry run; the plan it
-            # prints with --rerun is the same one, bar keeping the old output.
-            dry = subprocess.run([str(arm.bin / "orcamon"), "run", job, "--dry-run", "--rerun"],
+    try:
+        arm.setup()
+        failures, built = [], 0
+        for path in scenario_files():
+            scenario = load_scenario(path)
+            if "messages" not in scenario:
+                print(f"{scenario['name']}: skipped (no messages)")
+                continue
+            built += 1
+            tree = scratch / scenario["name"]
+            info = build_tree(scenario["name"], tree)
+            arm.use_tree(tree)
+            env = arm.root_env(tree, HEADLINE_DRIVER)
+            problems = []
+            listing = subprocess.run([str(arm.bin / "orcamon"), "ls", "--json"], cwd=tree,
+                                     env=env, capture_output=True, text=True)
+            # `ls` exits 1 when any listed job is failed or stopped. Only a
+            # deliberately failed attempt makes that the right answer for a
+            # tidy scenario: a stopped job is a stand-in that died, and a 1
+            # with no failed job behind it is a broken tree.
+            if listing.returncode not in (0, 1):
+                problems.append(f"orcamon ls exited {listing.returncode}: {listing.stderr[-200:]}")
+            elif listing.returncode == 1:
+                try:
+                    listed = json.loads(listing.stdout).get("jobs") or []
+                except (ValueError, AttributeError):
+                    listed = []
+                if not any(job.get("status") == "failed" for job in listed):
+                    problems.append("orcamon ls exited 1 with no failed job listed")
+            job = info.get("job", "job")
+            dry = subprocess.run([str(arm.bin / "orcamon"), "run", job, "--dry-run"],
                                  cwd=tree, env=env, capture_output=True, text=True)
-        if dry.returncode != 0:
-            problems.append(f"run --dry-run exited {dry.returncode}: {(dry.stdout + dry.stderr)[-200:]}")
-        if str(arm.bin) not in (dry.stdout + dry.stderr):
-            problems.append("run --dry-run names no stand-in ORCA")
-        checks = run_end_state(scenario.get("end_state") or [], tree, env)
-        if all(check["ok"] for check in checks):
-            problems.append("the fresh tree already meets the end state")
-        live = []
-        try:
+            if dry.returncode != 0 and "exists" in (dry.stdout + dry.stderr):
+                # A job that has already run refuses a plain dry run; the plan it
+                # prints with --rerun is the same one, bar keeping the old output.
+                dry = subprocess.run([str(arm.bin / "orcamon"), "run", job, "--dry-run",
+                                      "--rerun"],
+                                     cwd=tree, env=env, capture_output=True, text=True)
+            if dry.returncode != 0:
+                problems.append(f"run --dry-run exited {dry.returncode}: "
+                                f"{(dry.stdout + dry.stderr)[-200:]}")
+            if str(arm.bin) not in (dry.stdout + dry.stderr):
+                problems.append("run --dry-run names no stand-in ORCA")
+            checks = run_end_state(scenario.get("end_state") or [], tree, env)
+            if all(check["ok"] for check in checks):
+                problems.append("the fresh tree already meets the end state")
             try:
-                live = start_live_jobs(arm, tree, info, env)
-            except SystemExit as exc:
+                with running_live_jobs(arm, tree, info, env):
+                    for name in live_jobs(info):
+                        status = shown_status(arm, tree, env, name)
+                        deadline = time.time() + 5
+                        while status == "not run" and time.time() < deadline:
+                            time.sleep(0.1)
+                            status = shown_status(arm, tree, env, name)
+                        if status != "running":
+                            problems.append(f"live job {name}: orcamon show reports {status!r}, "
+                                            "not running")
+            except LiveJobError as exc:
+                # Starting failed: that is the job's one problem, and there is
+                # nothing running to ask `show` about.
                 problems.append(str(exc))
-            for name in live_jobs(info):
-                status = shown_status(arm, tree, env, name)
-                deadline = time.time() + 5
-                while status == "not run" and time.time() < deadline:
-                    time.sleep(0.1)
-                    status = shown_status(arm, tree, env, name)
-                if status != "running":
-                    problems.append(f"live job {name}: orcamon show reports {status!r}, "
-                                    "not running")
-        finally:
-            stop_live_jobs(live)
-        running = ""
-        if live_jobs(info) and not problems:
-            running = "; " + ", ".join(f"live {name}: running" for name in live_jobs(info))
-        if problems:
-            failures.append(scenario["name"])
-            print(f"{scenario['name']}: FAILED")
-            for problem in problems:
-                print(f"  - {problem}")
+            running = ""
+            if live_jobs(info) and not problems:
+                running = "; " + ", ".join(f"live {name}: running" for name in live_jobs(info))
+            if problems:
+                failures.append(scenario["name"])
+                print(f"{scenario['name']}: FAILED")
+                for problem in problems:
+                    print(f"  - {problem}")
+            else:
+                print(f"{scenario['name']}: tree ok ({job}: ls {listing.returncode}, "
+                      f"run --dry-run names the stand-in, "
+                      f"end state not met{running})")
+        if not built:
+            print("no playable scenario: nothing with `messages` was found")
+            return 1
+        return 1 if failures else 0
+    finally:
+        # SIGTERM exits through here too, after the context manager has
+        # stopped every stand-in: keep the scratch tree only when asked.
+        if args.keep:
+            print(f"kept: {scratch}")
         else:
-            print(f"{scenario['name']}: tree ok ({job}: ls {listing.returncode}, "
-                  f"run --dry-run names the stand-in, "
-                  f"end state not met{running})")
-    if not built:
-        print("no playable scenario: nothing with `messages` was found")
-        return 1
-    if args.keep:
-        print(f"kept: {scratch}")
-    else:
-        shutil.rmtree(scratch, ignore_errors=True)
-    return 1 if failures else 0
+            shutil.rmtree(scratch, ignore_errors=True)
 
 
 def cmd_score(args) -> int:
@@ -1543,16 +1570,15 @@ def cmd_run(args) -> int:
                     tree = trees / name / f"{label}-{index}"
                     info = build_tree(name, tree)
                     arm.use_tree(tree)
-                    live = []
                     try:
-                        live = start_live_jobs(arm, tree, info,
-                                               arm.root_env(tree, args.driver))
-                        result = drive(arm, args.driver, args.model, tree, scenario,
-                                       args.timeout, transcripts, index)
-                    finally:
-                        # The run is over: no stand-in outlives it, and the
-                        # end-state checks see the tree it left.
-                        stop_live_jobs(live)
+                        with running_live_jobs(arm, tree, info,
+                                               arm.root_env(tree, args.driver)):
+                            result = drive(arm, args.driver, args.model, tree, scenario,
+                                           args.timeout, transcripts, index)
+                    except LiveJobError as exc:
+                        raise SystemExit(str(exc)) from None
+                    # The run is over: no stand-in outlives it, and the
+                    # end-state checks see the tree it left.
                     result.scored(scenario, tree, arm.check_env(tree))
                     results.append(result)
                     print(f"{name} · {label} · {args.driver} run {index}: "
