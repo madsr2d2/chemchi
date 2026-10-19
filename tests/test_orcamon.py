@@ -1570,7 +1570,9 @@ def test_an_neb_is_listed_and_drawn():
                     await pilot.pause(0.05)
                 title = app.query_one("#geometry").border_title
                 check("the chart is the NEB path and the pane follows the climbing image",
-                      chart._mode == "neb" and title.endswith("· NEB image 2 (CI)"),
+                      chart._mode == "neb" and title.endswith(
+                          "· NEB image 2 (CI) · -99.992000 Eh · "
+                          "+21.0 kJ/mol from image 0"),
                       f"{chart._mode} {title!r}")
 
         asyncio.run(drive())
@@ -3455,21 +3457,25 @@ def test_the_tui_scrubs_a_path():
                   chart._mode == "irc" and len(chart._points) == 6,
                   f"{chart._mode} {len(chart._points)}")
             check("while following, the geometry pane is on the TS",
-                  title().endswith("· IRC TS"), title())
+                  title().endswith("· IRC TS · -100.000000 Eh · "
+                                   "+0.0 kJ/mol from the TS"), title())
             chart.focus()
             await pilot.press("right")
             await pilot.pause(0.2)
             check("right walks the pane forward along the path",
-                  title().endswith("· IRC forward 0"), title())
+                  title().endswith("· IRC forward 0 · -100.001594 Eh · "
+                                   "-4.2 kJ/mol from the TS"), title())
             await pilot.press("left")
             await pilot.press("left")
             await pilot.pause(0.2)
             check("left walks it back",
-                  title().endswith("· IRC backward 0"), title())
+                  title().endswith("· IRC backward 0 · -100.000797 Eh · "
+                                   "-2.1 kJ/mol from the TS"), title())
             await pilot.press("end")
             await pilot.pause(0.2)
             check("end follows the focus again, which is the TS",
-                  title().endswith("· IRC TS"), title())
+                  title().endswith("· IRC TS · -100.000000 Eh · "
+                                   "+0.0 kJ/mol from the TS"), title())
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
@@ -3838,6 +3844,128 @@ def test_the_pane_carries_a_multilayer_cycles_energy():
         root.mkdir()
         _multilayer_cycles(root)
         asyncio.run(drive(root))
+
+
+def test_the_border_carries_an_irc_points_geometry_energy():
+    print("\nan IRC point's border carries its own energy and ORCA's dE from the TS")
+    import asyncio
+    import tempfile
+    import time as _time
+    from pathlib import Path
+
+    from orcamon.tui.app import MonitorApp
+    from test_monitor import _IRC_OUT, _irc_tree
+
+    async def drive(root, assert_ts, scrub=True):
+        app = MonitorApp(root, liveness="mtime", graphics="text", notify_mode="off")
+        async with app.run_test(size=(180, 50)) as pilot:
+            chart = app.query_one("#chart")
+            deadline = _time.monotonic() + 5
+            while not (app.jobs and all(j.parsed for j in app.jobs)
+                       and chart._points) and _time.monotonic() < deadline:
+                await pilot.pause(0.05)
+            title = lambda: app.query_one("#geometry").border_title
+            assert_ts(title)
+            if not scrub:
+                return
+            chart.focus()
+            await pilot.press("left")
+            await pilot.pause(0.2)
+            check("backward 0 carries its own energy and ORCA's row dE",
+                  title().endswith("· IRC backward 0 · -100.000797 Eh · "
+                                   "-2.1 kJ/mol from the TS"), repr(title()))
+            await pilot.press("end")
+            await pilot.pause(0.2)
+            check("end returns to the TS and its zero",
+                  title().endswith("· IRC TS · -100.000000 Eh · "
+                                   "+0.0 kJ/mol from the TS"), repr(title()))
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp) / "full"
+        _irc_tree(root)
+        asyncio.run(drive(root, lambda title: check(
+            "the TS reads its energy and a signed zero relative to itself",
+            title().endswith("· IRC TS · -100.000000 Eh · "
+                             "+0.0 kJ/mol from the TS"), repr(title()))))
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp) / "drawn_none"
+        _irc_tree(root)
+        (root / "job_IRC_Full_trj.xyz").unlink()
+        (root / "start.xyz").unlink()
+        asyncio.run(drive(root, lambda title: check(
+            "a TS with no coordinates to draw still shows its energy",
+            "· IRC TS: not printed, showing none · -100.000000 Eh · "
+            "+0.0 kJ/mol from the TS" in title(), repr(title())), scrub=False))
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp) / "no_energy"
+        _irc_tree(root)
+        (root / "job.out").write_text(
+            _IRC_OUT.replace("FINAL SINGLE POINT ENERGY      -100.000000000000\n", "")
+            .strip("\n") + "\n")
+        asyncio.run(drive(root, lambda title: check(
+            "a TS whose energy never printed shows no energy at all",
+            "Eh" not in title() and "kJ/mol" not in title(), repr(title())), scrub=False))
+
+
+def test_the_border_carries_a_path_points_geometry_energy():
+    print("\nNEB, CREST ensemble, ORCA-DOCKER and a live search carry their points' energies")
+    import asyncio
+    import tempfile
+    import time as _time
+    from pathlib import Path
+
+    from orcamon.tui.app import MonitorApp
+    from test_monitor import (
+        CREST_CONFORMERS_XYZ, CREST_DONE_LOG, CREST_RUNNING_LOG, WATER_XYZ, _neb_tree,
+    )
+
+    async def drive(root, key, want):
+        app = MonitorApp(root, liveness="mtime", graphics="text", notify_mode="off")
+        async with app.run_test(size=(180, 50)) as pilot:
+            chart = app.query_one("#chart")
+            deadline = _time.monotonic() + 5
+            while not (app.jobs and all(j.parsed for j in app.jobs)
+                       and chart._points) and _time.monotonic() < deadline:
+                await pilot.pause(0.05)
+            chart.focus()
+            await pilot.press(key)
+            await pilot.pause(0.2)
+            title = app.query_one("#geometry").border_title
+            check(want, want.replace("\n", " ") in title, repr(title))
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        _neb_tree(root / "neb")
+        asyncio.run(drive(root, "left", "· NEB image 1 · -99.995000 Eh · "
+                                        "+13.1 kJ/mol from image 0"))
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp) / "runs"
+        done = root / "crest_done"
+        done.mkdir(parents=True)
+        (done / "crest.out").write_text(CREST_DONE_LOG)
+        (done / "crest_conformers.xyz").write_text(CREST_CONFORMERS_XYZ)
+        asyncio.run(drive(root, "right", "· conformer 2 · -12.510000 Eh · "
+                                         "+6.1 kJ/mol from the lowest"))
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp) / "runs"
+        _docker_job(root / "docker")
+        asyncio.run(drive(root, "right", "· structure 3 · -10.005000 Eh · "
+                                         "+13.1 kJ/mol from the lowest"))
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp) / "runs"
+        live = root / "crest_running"
+        live.mkdir(parents=True)
+        (live / "crest.out").write_text(CREST_RUNNING_LOG)
+        (live / "mol.xyz").write_text(WATER_XYZ)
+        (live / "crest_conformers.xyz").write_text(CREST_CONFORMERS_XYZ)
+        asyncio.run(drive(root, "right", "· conformer 2 · -12.510000 Eh · "
+                                         "+6.1 kJ/mol from the lowest · "
+                                         "running · provisional (not a result)"))
 
 
 def test_the_tui_cycles_real_modes():
@@ -8253,7 +8381,8 @@ def test_the_tui_takes_the_agents_focus():
             check("focus on a path point scrubs the chart and the pane follows it",
                   code == 0 and await until(
                       lambda: app.selected_label == "irc"
-                      and title().endswith("· IRC forward 0")
+                      and title().endswith("· IRC forward 0 · -100.001594 Eh · "
+                                           "-4.2 kJ/mol from the TS")
                       and (steer.read_json(steer.view_path()) or {}).get(
                           "geometry", {}).get("args") == ["--point", "1"], 3),
                   f"{code} {app.selected_label} {title()!r} {out!r} {err!r}")
@@ -15474,7 +15603,9 @@ def test_the_tui_follows_a_running_crest_searchs_conformers():
                   == "CREST ensemble so far: 3 conformers (running — not a result)",
                   f"{chart._mode} {len(chart._points)} {chart.plt.monitor.title!r}")
             check("the pane follows the lowest conformer so far, still provisional",
-                  pane().endswith("· conformer 1 · running · provisional (not a result)"),
+                  pane().endswith("· conformer 1 · -12.512340 Eh · "
+                                  "+0.0 kJ/mol from the lowest · "
+                                  "running · provisional (not a result)"),
                   f"{pane()!r}")
 
             # CREST rewrites the file at its next checkpoint: the list grows,
@@ -15486,14 +15617,18 @@ def test_the_tui_follows_a_running_crest_searchs_conformers():
                 await pilot.pause(0.05)
             check("a rewritten file grows the chart and the pane stays on the lowest",
                   len(chart._points) == 4
-                  and pane().endswith("· conformer 1 · running · provisional (not a result)"),
+                  and pane().endswith("· conformer 1 · -12.512340 Eh · "
+                                      "+0.0 kJ/mol from the lowest · "
+                                      "running · provisional (not a result)"),
                   f"{len(chart._points)} {pane()!r}")
 
             chart.focus()
             await pilot.press("right")
             await pilot.pause(0.2)
             check("right scrubs along the conformers found so far",
-                  pane().endswith("· conformer 2 · running · provisional (not a result)"),
+                  pane().endswith("· conformer 2 · -12.510000 Eh · "
+                                  "+6.1 kJ/mol from the lowest · "
+                                  "running · provisional (not a result)"),
                   f"{pane()!r}")
 
             # An agent reading the view is told the geometry is provisional
@@ -15567,13 +15702,15 @@ def test_the_tui_scrubs_an_ensemble():
             title = lambda: app.query_one("#geometry").border_title
             check("the chart is the ensemble, one dot per conformer, on the first",
                   chart._mode == "ensemble" and len(chart._points) == 3
-                  and title().endswith("· conformer 1"),
+                  and title().endswith("· conformer 1 · -12.512340 Eh · "
+                                       "+0.0 kJ/mol from the lowest"),
                   f"{chart._mode} {len(chart._points)} {title()!r}")
             chart.focus()
             await pilot.press("right")
             await pilot.pause(0.2)
             check("right walks the pane to the next conformer",
-                  title().endswith("· conformer 2"), title())
+                  title().endswith("· conformer 2 · -12.510000 Eh · "
+                                   "+6.1 kJ/mol from the lowest"), title())
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp) / "runs"
@@ -15614,13 +15751,15 @@ def test_the_tui_scrubs_docker_poses():
             title = lambda: app.query_one("#geometry").border_title
             check("the chart is the pose set, on the docked structure",
                   chart._mode == "docker" and len(chart._points) == 3
-                  and title().endswith("· structure 2"),
+                  and title().endswith("· structure 2 · -10.010000 Eh · "
+                                       "+0.0 kJ/mol from the lowest"),
                   f"{chart._mode} {len(chart._points)} {title()!r}")
             chart.focus()
             await pilot.press("right")
             await pilot.pause(0.2)
             check("right walks the pane to the next pose to the right",
-                  title().endswith("· structure 3"), title())
+                  title().endswith("· structure 3 · -10.005000 Eh · "
+                                   "+13.1 kJ/mol from the lowest"), title())
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp) / "runs"
@@ -18530,6 +18669,8 @@ TESTS = [
     "test_the_border_carries_a_single_points_geometry_energy",
     "test_the_border_keeps_the_base_geometrys_energy_under_a_draft",
     "test_the_pane_carries_a_multilayer_cycles_energy",
+    "test_the_border_carries_an_irc_points_geometry_energy",
+    "test_the_border_carries_a_path_points_geometry_energy",
     "test_the_tui_cycles_real_modes",
     "test_the_tui_selects_atoms_by_number",
     "test_the_job_tree_folds",

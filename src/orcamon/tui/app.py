@@ -176,9 +176,9 @@ def geometry_energy(chart, job, point, shown):
     job's final energy. A file geometry the pane draws carries no energy. The
     one exception is a multilayer point whose printed block was only the QM
     subsystem: the pane draws the whole system from a file, but its energy is
-    still that cycle's. Every mode's relative value is the energy's height
-    above the chart's baseline. Everything is None when the energy is
-    unknown, so no stale number is quoted.
+    still that cycle's. A path point keeps ORCA's or the file's own dE; every
+    other mode's dE is its height above the chart's baseline. Everything is
+    None when the energy is unknown, so no stale number is quoted.
     """
     if job is None:
         return None, None, None, None
@@ -187,17 +187,20 @@ def geometry_energy(chart, job, point, shown):
         source = point
     if source is None:
         source = point
-    if isinstance(source, paths.PathPoint):
-        # A path point's energy arrives with the path-mode ticket of #127.
-        return None, None, None, None
     energy = getattr(source, "energy", None)
     if energy is None:
         return None, None, None, None
     base, words = chart.baseline
+    label = getattr(source, "energy_label", None)
+    if isinstance(source, paths.PathPoint):
+        # A path point's relative value is ORCA's or the file's own dE, not a
+        # subtraction done here; its baseline's own energy is not needed.
+        if words is None:
+            return energy, None, None, label
+        return energy, source.de_kj_mol, words, label
     if base is None:
-        return energy, None, None, getattr(source, "energy_label", None)
-    de = (energy - base) * EH_TO_KJ_PER_MOL
-    return energy, de, words, getattr(source, "energy_label", None)
+        return energy, None, None, label
+    return energy, (energy - base) * EH_TO_KJ_PER_MOL, words, label
 
 
 def energy_segment(energy, de, words, label) -> str:
