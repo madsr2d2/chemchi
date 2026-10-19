@@ -847,12 +847,12 @@ it was; only the new atoms were given coordinates.
 
 The report names its atoms in two frames. `build.picks` — and the draft's
 `build FRAGMENT at I J` provenance note — are **source-job indices**: the
-numbers `--at` gave, which may name an atom the build removes.
-`build.kept_atoms` holds the **source** indices of the kept atoms in product
-order, so product atom *i* is source atom `kept_atoms[i]` for every *i* below
-`build.kept`. Everything else in the product frame is **product numbering**:
-`build.atoms`, `build.kept`, `build.new`, `build.new_bonds`, `build.contact`
-and the printed ranges line. The new atoms are the product range above
+numbers `--at` gave. Every picked atom is removed, so no pick is a product
+atom. `build.kept_atoms` holds the **source** indices of the kept atoms in
+product order, so product atom *i* is source atom `kept_atoms[i]` for every *i*
+below `build.kept`. The rest is **product numbering**: `build.atoms`,
+`build.kept`, `build.new`, `build.new_bonds`, `build.contact` and the printed
+ranges line. The new atoms are the product range above
 `build.kept`. `build.removed` is a count per pick, not an atom index.
 
 Run nothing else until the person says so. After their run, `orcamon

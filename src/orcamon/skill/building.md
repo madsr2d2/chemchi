@@ -17,8 +17,8 @@ formula and the charge — and run nothing else until the person says so.
 
 The build report names atoms in two frames. `picks` (and the draft's
 `build FRAGMENT at I J` note) are source-job indices, exactly the numbers
-`--at` gave; a pick may name an atom the build removes. `atoms`, `kept`,
-`new`, `new_bonds`, `contact` and the printed ranges line are product
+`--at` gave; every picked atom is removed, so no pick is a product atom.
+`atoms`, `kept`, `new`, `new_bonds`, `contact` and the printed ranges line are product
 numbering, and `kept_atoms[i]` is the source index of product atom `i` for
 every `i` below `kept`, so the new atoms are the product range above `kept`.
 `removed` is a count per pick, not an atom index.
