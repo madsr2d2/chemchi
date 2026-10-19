@@ -15649,6 +15649,10 @@ def test_the_docs_describe_building():
     check("the shipped skill names new and build and the fragment's ends",
           all(term in text for term in terms),
           "missing: " + ", ".join(term for term in terms if term not in text))
+    check("the README and the shipped skill name `kept_atoms` and so the two atom frames",
+          "kept_atoms" in readme and "kept_atoms" in text,
+          "README: " + ("yes" if "kept_atoms" in readme else "no")
+          + ", skill: " + ("yes" if "kept_atoms" in text else "no"))
 
 
 def test_the_docs_name_displace():
@@ -15951,6 +15955,24 @@ def test_build_writes_a_checked_draft():
               and doc["build"]["formula"] == ["C8H16O2", "C11H14O5"]
               and [b["atoms"] for b in doc["build"]["new_bonds"]] == [[0, 16], [4, 24]],
               f"{code} {doc} {err!r}")
+
+        # `.get`, so on a tree without the map this fails as a check rather than
+        # raising: the map is what the ticket adds, and its absence is the failure.
+        mapped = doc["build"].get("kept_atoms") if doc and "build" in doc else None
+        check("--json reports the source-to-product map: `kept_atoms` is the kept "
+              "atoms' source indices in product order",
+              mapped == kept, f"{mapped!r}")
+
+        built = read_xyz(root / "b2" / "job.xyz")
+        check("indexing the built geometry through the map returns the source's kept atoms, "
+              "and the new atoms are the product range above `kept`",
+              isinstance(mapped, list) and built is not None
+              and len(mapped) == doc["build"]["kept"]
+              and doc["build"]["new"] == [doc["build"]["kept"], doc["build"]["atoms"] - 1]
+              and all(built[i][0] == source[j][0]
+                      and all(abs(built[i][k] - source[j][k]) <= 1e-6 for k in (1, 2, 3))
+                      for i, j in enumerate(mapped) if i < doc["build"]["kept"]),
+              f"{mapped!r} {len(built) if built else None}")
 
         ether = root / "ether.xyz"
         code, out, err = _orcamon([*run, "build", "diol", "--at", "10",

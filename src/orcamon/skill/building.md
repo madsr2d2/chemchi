@@ -13,7 +13,16 @@ person gave (ask for it as SMILES with `[*:1]`/`[*:2]` when they have not)
 and DIR a new directory beside the job for the
 change. Relay what `orcamon build` prints — the atoms each pick replaced, the
 kept and new ranges, the new bonds, the fit, the closest new contact, the
-formula and the charge — and run nothing else until the person says so. After
-they start the relaxation, `orcamon connectivity` reports the bonds formed
+formula and the charge — and run nothing else until the person says so.
+
+The build report names atoms in two frames. `picks` (and the draft's
+`build FRAGMENT at I J` note) are source-job indices, exactly the numbers
+`--at` gave; a pick may name an atom the build removes. `atoms`, `kept`,
+`new`, `new_bonds`, `contact` and the printed ranges line are product
+numbering, and `kept_atoms[i]` is the source index of product atom `i` for
+every `i` below `kept`, so the new atoms are the product range above `kept`.
+`removed` is a count per pick, not an atom index.
+
+After they start the relaxation, `orcamon connectivity` reports the bonds formed
 and broken and any six-membered ring that changed shape (`chair` or `not a
 chair`); use it before trusting the result.

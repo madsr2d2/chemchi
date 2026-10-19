@@ -128,6 +128,7 @@ def handler(args, job) -> Result:
             "fragment": flags.fragment,
             "atoms": n,
             "kept": kept,
+            "kept_atoms": list(built.kept_atoms),
             "new": [kept, n - 1],
             "removed": list(built.removed),
             "formula": [built.formula[0], built.formula[1]],
