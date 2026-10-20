@@ -21331,6 +21331,132 @@ def test_p_focus_follows_the_pane_not_the_switch():
         _water_job(root, "water")
         asyncio.run(drive(root))
 
+def test_p_refuses_pixels_without_the_images_extra():
+    print("\nP without numpy and Pillow keeps the text pane and names the install (#154)")
+    import asyncio
+    import tempfile
+    import time as _time
+    from pathlib import Path
+
+    from orcamon.tui import graphics_probe
+    from orcamon.tui.app import MonitorApp, TextGeometry
+
+    async def drive(root):
+        app = MonitorApp(root, liveness="mtime", graphics="text", notify_mode="off")
+        async with app.run_test(size=(140, 45)) as pilot:
+            pane = app.query_one("#geometry")
+            deadline = _time.monotonic() + 5
+            while ((not app.jobs or not all(job.parsed for job in app.jobs)
+                    or pane.session.job is None) and _time.monotonic() < deadline):
+                await pilot.pause(0.05)
+            pane.focus()
+            await pilot.pause(0.1)
+            pane.set_selection((0, 1))
+            for key in ("v", "f", "l"):
+                await pilot.press(key)
+            await pilot.pause(0.3)
+            view = pane.view()
+            seen = []
+            real_notify = app.notify
+            app.notify = lambda message, **kw: (
+                seen.append((str(message), kw)), real_notify(message, **kw))[1]
+
+            await pilot.press("P")
+            await pilot.pause(0.3)
+            check("P without the images extra leaves the same text pane and mode",
+                  app.query_one("#geometry") is pane
+                  and isinstance(pane, TextGeometry) and app.graphics == "text",
+                  f"{type(app.query_one('#geometry')).__name__} {app.graphics}")
+            check("the refusal is a warning naming the pip install",
+                  any("pip install 'orcamon[images]'" in message
+                      and options.get("severity") == "warning"
+                      for message, options in seen),
+                  f"{seen!r}")
+            check("the refusal leaves the picks and the view untouched",
+                  pane.session.picks == view.selected and pane.view() == view,
+                  f"{pane.session.picks} {pane.view()} vs {view}")
+
+    real_available = graphics_probe.images_available
+    graphics_probe.images_available = lambda: False
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _water_job(root, "water")
+            asyncio.run(drive(root))
+    finally:
+        graphics_probe.images_available = real_available
+
+
+def test_p_never_asks_for_the_extra_going_to_text():
+    print("\npixels to text never asks the images check, and with the extra text reaches pixels (#154)")
+    import asyncio
+    import tempfile
+    import time as _time
+    from pathlib import Path
+
+    from orcamon.tui import graphics_probe
+    from orcamon.tui.app import KittyGeometryImage, MonitorApp, TextGeometry
+
+    async def drive_to_text(root):
+        app = MonitorApp(root, liveness="mtime", graphics="kitty", notify_mode="off")
+        async with app.run_test(size=(140, 45)) as pilot:
+            pane = app.query_one("#geometry")
+            deadline = _time.monotonic() + 5
+            while ((not app.jobs or not all(job.parsed for job in app.jobs)
+                    or pane.session.job is None) and _time.monotonic() < deadline):
+                await pilot.pause(0.05)
+            seen = []
+            real_notify = app.notify
+            app.notify = lambda message, **kw: (
+                seen.append(str(message)), real_notify(message, **kw))[1]
+            await pilot.press("P")
+            await pilot.pause(0.4)
+            check("from pixels, P switches to text without asking the images check",
+                  isinstance(app.query_one("#geometry"), TextGeometry)
+                  and app.graphics == "text",
+                  f"{type(app.query_one('#geometry')).__name__} {app.graphics}")
+            check("and no refusal notification is shown",
+                  not any("pip install" in message for message in seen),
+                  f"{seen!r}")
+
+    async def drive_to_pixels(root):
+        app = MonitorApp(root, liveness="mtime", graphics="text", notify_mode="off")
+        async with app.run_test(size=(140, 45)) as pilot:
+            pane = app.query_one("#geometry")
+            deadline = _time.monotonic() + 5
+            while ((not app.jobs or not all(job.parsed for job in app.jobs)
+                    or pane.session.job is None) and _time.monotonic() < deadline):
+                await pilot.pause(0.05)
+            await pilot.press("P")
+            await pilot.pause(0.4)
+            check("with the extra available, P from text reaches pixels",
+                  isinstance(app.query_one("#geometry"), KittyGeometryImage)
+                  and app.graphics == "kitty",
+                  f"{type(app.query_one('#geometry')).__name__} {app.graphics}")
+
+    real_available = graphics_probe.images_available
+
+    def raises():
+        raise AssertionError("P asked the images check going from pixels to text")
+
+    graphics_probe.images_available = raises
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _water_job(root, "water")
+            asyncio.run(drive_to_text(root))
+    finally:
+        graphics_probe.images_available = real_available
+
+    graphics_probe.images_available = lambda: True
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _water_job(root, "water")
+            asyncio.run(drive_to_pixels(root))
+    finally:
+        graphics_probe.images_available = real_available
+
 
 TESTS = [
     "test_the_core_needs_only_the_standard_library",
@@ -21443,6 +21569,8 @@ TESTS = [
     "test_p_carries_the_job_and_a_later_job_arrives",
     "test_p_leaves_no_pixels_behind",
     "test_p_focus_follows_the_pane_not_the_switch",
+    "test_p_refuses_pixels_without_the_images_extra",
+    "test_p_never_asks_for_the_extra_going_to_text",
     "test_the_theme_picker_previews_and_remembers",
     "test_statuses_take_the_theme_colours",
     "test_every_theme_is_readable",

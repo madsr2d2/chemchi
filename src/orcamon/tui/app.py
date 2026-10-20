@@ -3329,11 +3329,22 @@ class MonitorApp(App):
         stay, and it takes over the view; a running mode or rock stops. The
         new pane is mounted where the old one was, keeps its id, and gets
         focus only when the old pane had it. The mode lives in `graphics`
-        until the TUI exits: nothing is written to the settings."""
+        until the TUI exits: nothing is written to the settings.
+
+        Reaching pixels needs the `images` extra. The question is asked of
+        `graphics_probe` at the moment of the key, not remembered from
+        startup, so an install that loses the extra mid-session is refused
+        too; the pane stays in text and the warning names the install. Text
+        is always available, so pixels to text never asks."""
         old = self.query_one("#geometry")
         if self.graphics == "kitty":
             pane_class, mode = TextGeometry, "text"
         else:
+            if not graphics_probe.images_available():
+                self.notify("pixels need the images extra: "
+                            "pip install 'orcamon[images]'",
+                            severity="warning", timeout=8)
+                return
             pane_class, mode = KittyGeometryImage, "kitty"
         had_focus = old.has_focus
         new = pane_class(id="geometry", session=old.session)
