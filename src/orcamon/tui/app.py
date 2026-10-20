@@ -964,21 +964,35 @@ class RotatableGeometryImage(Widget):
         back, and the caller says so in the border title. A pending edit, a
         mode animation and a scrubbed point without a block draw none. The
         answer is cached per (job, point), so a rocking frame reads the wbo
-        file once."""
+        file once.
+
+        The key holds the printed blocks themselves, not just the points: a
+        running job prints a cycle's geometry before its Mayer block arrives,
+        and the parser sets `bond_orders` on that same `GeometryPoint`, so
+        the identity of `bond_orders` (None, then the dict) is what says the
+        cache is stale. The first printed geometry's block can arrive later
+        the same way."""
         if job is None or self.mode_index is not None or self.session.edits:
             return None, None
         _atoms, shown = geometry_shown(job, self.session.point)
+        shown_block = None if shown is None else getattr(shown, "bond_orders", None)
+        start = None
+        if shown is not None and shown_block is None:
+            start = next((candidate for candidate in job.state.points
+                          if candidate.atoms is job.state.start_atoms), None)
+        start_block = None if start is None else getattr(start, "bond_orders", None)
         cached = self._orders_cache
-        if cached is not None and cached[0] is job and cached[1] is shown:
-            direct, start, borrowed = cached[2], cached[3], cached[4]
+        if (cached is not None and cached[0] is job and cached[1] is shown
+                and cached[2] is shown_block and cached[3] is start
+                and cached[4] is start_block):
+            direct, borrowed = cached[5], cached[6]
         else:
             direct = bondorders.for_point(job, shown) if shown is not None else None
-            start = borrowed = None
-            if direct is None and shown is not None:
-                start = next((candidate for candidate in job.state.points
-                              if candidate.atoms is job.state.start_atoms), None)
-                borrowed = bondorders.for_point(job, start) if start is not None else None
-            self._orders_cache = (job, shown, direct, start, borrowed)
+            borrowed = None
+            if direct is None and start is not None:
+                borrowed = bondorders.for_point(job, start)
+            self._orders_cache = (job, shown, shown_block, start, start_block,
+                                  direct, borrowed)
         if direct is not None:
             return direct, None
         # The fallback applies only while the pane follows the job: a point
@@ -2018,8 +2032,10 @@ class TextGeometry(RotatableGeometryImage):
             self.session.qm_region(self.session.job), self._bonds_for(atoms),
             orders, dot_aspect=self._dot_aspect())
         # D14: the map keeps the atoms and view it describes, and the picks
-        # and the group are left out of that view -- ringing or tinting an
-        # atom draws a glyph over the dots without changing a dot's owner.
+        # and the group are left out of that view -- a pick's ring and the
+        # group's tint are drawn over the dots, and neither changes a dot's
+        # owner (`plot(owns=False)` for the ring, a colour-only mix for the
+        # group).
         self._pick_map = None if frame is None or self.mode_index is not None else (
             atoms, replace(view, selected=(), group=frozenset()), frame)
         return frame.to_text() if frame is not None else ""

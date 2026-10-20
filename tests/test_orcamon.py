@@ -3434,6 +3434,68 @@ def test_a_text_click_picks_from_the_dot_owner_map():
         asyncio.run(drive(root))
 
 
+def test_a_pick_ring_leaves_the_nearer_atoms_cells_to_it():
+    print("\nD11/D14: a pick's ring takes no dot in the owner map, so a click "
+          "on the nearer atom under it picks the nearer atom")
+    import asyncio
+    import tempfile
+    import time as _time
+    from pathlib import Path
+
+    from orcamon.core.geometry import SELECTION_RGB
+    from orcamon.tui.app import MonitorApp
+
+    async def drive(root):
+        app = MonitorApp(root, liveness="mtime", graphics="text", notify_mode="off")
+        async with app.run_test(size=(150, 44)) as pilot:
+            pane = app.query_one("#geometry")
+            deadline = _time.monotonic() + 5
+            while ((not app.jobs or not all(job.parsed for job in app.jobs)
+                    or pane.session.job is None or pane._pick_map is None)
+                   and _time.monotonic() < deadline):
+                await pilot.pause(0.05)
+            pane.focus()
+            pane.elev, pane.azim = 0.0, 0.0
+            pane._input.request()
+            await pilot.pause(0.3)
+
+            pane.set_selection((0,))
+            deadline = _time.monotonic() + 3
+            cell = None
+            while cell is None and _time.monotonic() < deadline:
+                await pilot.pause(0.05)
+                stored = pane._pick_map
+                if stored is None:
+                    continue
+                _atoms, _view, frame = stored
+                for row in range(frame.height):
+                    for col in range(frame.width):
+                        x0, y0 = col * 2, row * 4
+                        dots = [(y0 + dy) * frame.dots_w + x0 + dx
+                                for dy in range(4) for dx in (0, 1)]
+                        near = any(frame.owner[k] == 1 for k in dots)
+                        ring = any(frame.colour[k] == SELECTION_RGB and frame.ink[k]
+                                   for k in dots)
+                        if near and ring:
+                            cell = (col, row)
+                            break
+                    if cell is not None:
+                        break
+            check("a cell holds the nearer atom's dots under the pick's ring",
+                  cell is not None, f"{cell}")
+
+            if cell is not None:
+                pane.on_click(_click_event(pane, *cell))
+                check("the click picks the nearer atom, not the ringed one",
+                      pane.session.picks == (0, 1), f"{pane.session.picks}")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        # Atom 1 is nearer the camera, so atom 0's pick ring crosses its ball.
+        _atoms_job(root, "ring", [("C", 0.0, 0.0, 0.0), ("O", 0.7, 0.25, 0.0)])
+        asyncio.run(drive(root))
+
+
 def test_a_text_click_falls_back_when_the_map_cannot_decide():
     print("\nD14: empty space falls back to pick_atom; an animating mode or a new "
           "view drops the map")
@@ -3965,6 +4027,55 @@ def test_the_pane_draws_bond_orders_from_the_shown_point():
         _orders_job(root)
         _orders_mode_job(root)
         asyncio.run(drive(root))
+
+
+def test_the_order_cache_notices_a_late_block():
+    print("\nD16: a block that lands on a point after the frame that borrowed "
+          "cycle 1's orders is read on the next call")
+    import tempfile
+    from pathlib import Path
+
+    from orcamon.core.job import Job
+    from orcamon.core.parser import GeometryPoint
+    from orcamon.tui.app import TextGeometry
+
+    def make_job(root, name, first_block, second_block):
+        d = root / name
+        d.mkdir()
+        (d / "job.inp").write_text("! r2SCAN-3c Opt\n* xyz 0 1\nC 0 0 0\nO 1.2 0 0\n*\n")
+        job = Job(d, name, root)
+        first = [("C", 0.0, 0.0, 0.0), ("O", 1.2, 0.0, 0.0)]
+        second = [("C", 0.0, 0.0, 0.0), ("O", 1.3, 0.0, 0.0)]
+        p1 = GeometryPoint(None, 1, atoms=first, bond_orders=first_block)
+        p2 = GeometryPoint(None, 2, atoms=second, bond_orders=second_block)
+        job.state.points = [p1, p2]
+        job.state.atoms = second
+        job.state.start_atoms = first
+        return job, p1, p2
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        job, _p1, p2 = make_job(root, "late_second", {(0, 1): 2.0}, None)
+        pane = TextGeometry()
+        orders, label = pane._orders_for(job, None)
+        check("following before the shown point's block lands borrows cycle 1",
+              orders is not None and orders.orders == {(0, 1): 2.0} and label == "cycle 1",
+              f"{orders and orders.orders} {label}")
+        p2.bond_orders = {(0, 1): 1.0}
+        orders, label = pane._orders_for(job, None)
+        check("the block that lands on the shown point replaces the borrowed one",
+              orders is not None and orders.orders == {(0, 1): 1.0} and label is None,
+              f"{orders and orders.orders} {label}")
+
+        job, p1, _p2 = make_job(root, "late_first", None, None)
+        pane = TextGeometry()
+        check("with no block anywhere there is no fallback to title",
+              pane._orders_for(job, None) == (None, None))
+        p1.bond_orders = {(0, 1): 2.0}
+        orders, label = pane._orders_for(job, None)
+        check("the first geometry's block arriving later is read and named",
+              orders is not None and orders.orders == {(0, 1): 2.0} and label == "cycle 1",
+              f"{orders and orders.orders} {label}")
 
 
 def test_the_cell_size_comes_from_the_winsize():
@@ -20731,12 +20842,14 @@ TESTS = [
     "test_notifications_reach_the_terminal_through_tmux",
     "test_the_geometry_pane_degrades_to_text",
     "test_a_text_click_picks_from_the_dot_owner_map",
+    "test_a_pick_ring_leaves_the_nearer_atoms_cells_to_it",
     "test_a_text_click_falls_back_when_the_map_cannot_decide",
     "test_the_text_click_path_never_imports_numpy",
     "test_the_text_pane_draws_with_the_cells_dot_aspect",
     "test_v_cycles_the_same_representations_in_both_panes",
     "test_both_panes_open_with_every_hydrogen_shown",
     "test_the_pane_draws_bond_orders_from_the_shown_point",
+    "test_the_order_cache_notices_a_late_block",
     "test_the_cell_size_comes_from_the_winsize",
     "test_the_images_extra_needs_no_matplotlib",
     "test_text_fog_mixes_only_the_far_third",

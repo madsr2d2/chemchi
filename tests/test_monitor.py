@@ -2440,7 +2440,7 @@ def test_the_selection_is_ringed_and_labelled():
                   and span.style.color.triplet == ColorTriplet(255, 255, 255)
                   and "2" in text.plain[span.start:span.end]]
         ring = {frame.colour[k] for k in range(len(frame.owner))
-                if frame.owner[k] == 2 and frame.ink[k]}
+                if frame.colour[k] is not None and frame.ink[k]}
         return ring, labels
 
     ring, labels = picked_frame(View(selected=(2,), show_labels=False))
@@ -2978,6 +2978,47 @@ def test_vdw_draws_no_bond_sticks_in_text():
     check("every vdW atom's ring is inside the pane", not out, f"{out[:5]}")
 
 
+def test_vdw_keeps_the_environment_in_text():
+    print("\nD6/D7: vdW drops the QM bond sticks in text, not the "
+          "environment's thin desaturated sticks")
+    from orcamon.core.geometry import BALL_BOND_RGB, View, element_color
+    from orcamon.tui import geometry_text
+
+    atoms = [("C", 0.0, 0.0, 0.0), ("O", 1.2, 0.0, 0.0),          # QM
+             ("C", 0.0, 4.0, 0.0), ("C", 1.5, 4.0, 0.0), ("C", 3.0, 4.0, 0.0)]
+    qm = {0, 1}
+    cells = (60, 30)
+
+    def environment_dots(representation):
+        view = View(elev=90, azim=0, representation=representation,
+                    show_labels=False, fog=False)
+        frame = geometry_text.render_dots(atoms, *cells, view, qm)
+        return (frame, sum(1 for k in range(len(frame.owner))
+                           if frame.owner[k] in (2, 3, 4) and frame.ink[k]))
+
+    cpk, cpk_env = environment_dots("cpk")
+    vdw, vdw_env = environment_dots("vdw")
+    check("CPK draws the environment's bond dots", cpk_env > 0, f"{cpk_env}")
+    check("vdW draws them too, as the pixel pane does", vdw_env > 0, f"{vdw_env}")
+
+    x0, y0 = int(round(vdw.projected[0][0])), int(round(vdw.projected[0][1]))
+    x1, y1 = int(round(vdw.projected[1][0])), int(round(vdw.projected[1][1]))
+    middle = vdw.dot((x0 + x1) // 2, (y0 + y1) // 2)
+    check("the QM C-O pair draws no stick of its own",
+          middle[1] == 0 and middle[3] in (0, 1), f"{middle}")
+
+    env_rgb = geometry_text._desaturate(element_color("C", View().background))
+    colours = {vdw.colour[k] for k in range(len(vdw.owner))
+               if vdw.owner[k] in (2, 3, 4) and vdw.ink[k]}
+    check("the environment's vdW dots are its desaturated colour",
+          colours and all(max(abs(a - b) for a, b in zip(colour, env_rgb)) <= 1
+                          for colour in colours),
+          f"{colours}")
+    check("and no QM bond stick is drawn in CPK's grey",
+          not any(vdw.colour[k] == BALL_BOND_RGB and vdw.ink[k]
+                  for k in range(len(vdw.owner))))
+
+
 def test_text_vdw_framing_agrees_with_picking():
     print("\nD7: in vdW the text framing is screen_positions' rule, so drawing and "
           "picking agree")
@@ -2992,37 +3033,53 @@ def test_text_vdw_framing_agrees_with_picking():
     owner: list = []
     raster.render(atoms, view, size_px=(cells[0] * 2, cells[1] * 4), owner_out=owner)
     positions = screen_positions(atoms, view, (cells[0] * 2, cells[1] * 4))
+    height, width = owner[0].shape
     mismatches = []
     checked = 0
-    for i in range(len(atoms)):
-        cell = (int(positions[i][0]) // 2, int(positions[i][1]) // 4)
-        if not (0 <= cell[0] < cells[0] and 0 <= cell[1] < cells[1]):
-            continue
-        checked += 1
-        text_pick = _text.atom_at(frame, cell, cells)
-        pixel_pick = raster.atom_at(owner[0], len(atoms), cell, cells)
-        if text_pick != pixel_pick:
-            mismatches.append((i, text_pick, pixel_pick))
 
-    def drawn(cell, atom):
-        if atom is None:
-            return False
+    def owns_dot(atom, cell):
         x0, y0 = cell[0] * 2, cell[1] * 4
         return any(frame.owner[(y0 + dy) * frame.dots_w + x0 + dx] == atom
                    for dy in range(4) for dx in (0, 1))
 
-    # A vdW cell is 2x4 dots in text and 2x4 pixels in the pixel frame; where
-    # both panes draw more than one of the big overlapping discs in a cell,
-    # their resolution can put a different one in front (P3b). The text
-    # picker must still name an atom that is drawn in the cell.
-    unexplained = [m for m, cell in ((m, (int(positions[m[0]][0]) // 2,
-                                          int(positions[m[0]][1]) // 4))
-                                     for m in mismatches)
-                   if not drawn(cell, m[1])]
-    check("a click at a vdW atom's centre cell picks the same atom in both panes, "
-          "except in cells both panes draw several discs in",
-          checked >= len(atoms) - 5 and not unexplained and len(mismatches) <= checked // 8,
-          f"{len(mismatches)} of {checked} differ, e.g. {mismatches[:5]}")
+    def owns_pixel(atom, cell):
+        if atom is None:
+            return False
+        x0 = cell[0] * width // cells[0]
+        x1 = max(x0 + 1, (cell[0] + 1) * width // cells[0])
+        y0 = cell[1] * height // cells[1]
+        y1 = max(y0 + 1, (cell[1] + 1) * height // cells[1])
+        n = len(atoms)
+        owned = {(int(value) if value < n else int(value) - n)
+                 for value in owner[0][y0:y1, x0:x1].ravel() if value >= 0}
+        return atom in owned
+
+    in_pane = 0
+    for i in range(len(atoms)):
+        cell = (int(positions[i][0]) // 2, int(positions[i][1]) // 4)
+        if not (0 <= cell[0] < cells[0] and 0 <= cell[1] < cells[1]):
+            continue
+        in_pane += 1
+        checked += 1
+        text_pick = _text.atom_at(frame, cell, cells)
+        pixel_pick = raster.atom_at(owner[0], len(atoms), cell, cells)
+        if text_pick != pixel_pick:
+            mismatches.append((i, cell, text_pick, pixel_pick))
+
+    # P3b: the panes resolve one scene at different resolutions, so they may
+    # disagree only in a cell where each pane's pick owns drawing inside the
+    # CLICKED cell -- the text pick a dot of it, the pixel pick a pixel of its
+    # block. Nothing else is accepted.
+    outside = [m for m in mismatches
+               if m[2] is None or m[3] is None
+               or not owns_dot(m[2], m[1]) or not owns_pixel(m[3], m[1])]
+    check("every vdW atom's centre cell is checked", checked == in_pane,
+          f"{checked} of {in_pane}")
+    check("a vdW click agrees in both panes except where each pick owns drawing "
+          "in the clicked cell",
+          not outside,
+          f"{len(mismatches)} of {checked} differ; {len(mismatches) - len(outside)} "
+          f"are cells both panes draw in, e.g. {outside[:5]}")
 
     outside = []
     for azim in range(0, 360, 30):
@@ -3060,7 +3117,8 @@ def test_text_see_through_ghosts_the_environment():
     _depth, ink, colour, owner = ghosted.dot(cx, cy)
     host = geometry_text._desaturate(element_color("O", view.background))
     behind = element_color("C", view.background)
-    expected = geometry_text._mix(host, behind, SEE_THROUGH_ALPHA)
+    expected = tuple(SEE_THROUGH_ALPHA * h + (1 - SEE_THROUGH_ALPHA) * b
+                     for h, b in zip(host, behind))
     check("with x on the host dot is ghosted toward the QM colour behind it",
           ink != 0 and max(abs(a - b) for a, b in zip(colour, expected)) <= 1,
           f"{colour} vs {expected}")
@@ -3074,9 +3132,44 @@ def test_text_see_through_ghosts_the_environment():
         if ghosted.owner[k] in (1, 2) and ghosted.ink[k]:
             far = ghosted.colour[k]
             break
-    expected = geometry_text._mix(host, view.background, SEE_THROUGH_ALPHA)
+    expected = tuple(SEE_THROUGH_ALPHA * h + (1 - SEE_THROUGH_ALPHA) * b
+                     for h, b in zip(host, view.background))
     check("a host dot with no QM atom behind it fades toward the background",
           far is not None and max(abs(a - b) for a, b in zip(far, expected)) <= 1,
+          f"{far} vs {expected}")
+
+
+def test_text_see_through_mix_is_the_pixel_rule():
+    print("\nD8: a ghosted host dot is SEE_THROUGH_ALPHA * env + "
+          "(1 - SEE_THROUGH_ALPHA) * what lies behind")
+    from orcamon.core.geometry import SEE_THROUGH_ALPHA, View, element_color
+    from orcamon.tui import geometry_text
+
+    atoms = [("C", -2.0, 0.0, 0.0), ("O", 2.0, -0.7, 0.0), ("O", 2.0, 0.7, 0.0)]
+    qm = {0}
+    view = View(elev=0, azim=0, show_labels=False, fog=False, see_through=True)
+    frame = geometry_text.render_dots(atoms, 50, 25, view, qm)
+    cx, cy = int(round(frame.projected[0][0])), int(round(frame.projected[0][1]))
+    _depth, ink, colour, owner = frame.dot(cx, cy)
+    host = geometry_text._desaturate(element_color("O", view.background))
+    behind = element_color("C", view.background)
+    expected = tuple(SEE_THROUGH_ALPHA * h + (1 - SEE_THROUGH_ALPHA) * b
+                     for h, b in zip(host, behind))
+    check("a host dot over a QM atom is alpha part environment, the rest the QM colour",
+          ink != 0 and owner == 0
+          and max(abs(a - b) for a, b in zip(colour, expected)) <= 1,
+          f"{colour} vs {expected}")
+
+    far = None
+    for k in range(len(frame.owner)):
+        if frame.owner[k] in (1, 2) and frame.ink[k]:
+            far = frame.colour[k]
+            break
+    expected = tuple(SEE_THROUGH_ALPHA * h + (1 - SEE_THROUGH_ALPHA) * b
+                     for h, b in zip(host, view.background))
+    check("a host dot with nothing behind it is alpha part environment, the rest background",
+          far is not None
+          and max(abs(a - b) for a, b in zip(far, expected)) <= 1,
           f"{far} vs {expected}")
 
 
@@ -3157,7 +3250,7 @@ def test_a_pick_is_ringed_and_labelled_in_text():
         frame = geometry_text.render_dots(atoms, 40, 12, view)
         sx, sy = frame.projected[1][0], frame.projected[1][1]
         ring = [k for k in range(len(frame.owner))
-                if frame.owner[k] == 1 and frame.colour[k] == SELECTION_RGB]
+                if frame.colour[k] == SELECTION_RGB and frame.ink[k]]
         radii = [_math.hypot(k % frame.dots_w - sx, k // frame.dots_w - sy) for k in ring]
         expected = max(2.5, SELECTION_RING_SCALE * BALL_SCALE
                        * VDW_RADII.get("H", DEFAULT_VDW_RADIUS) * frame.scale)
@@ -3177,6 +3270,42 @@ def test_a_pick_is_ringed_and_labelled_in_text():
           and any(chars == "0" for chars, _style, _depth in atoms.glyphs.values()))
 
 
+def test_a_pick_ring_leaves_the_owner_map_alone():
+    print("\nD11/D14: a pick's ring paints over the frame, it takes no dot in "
+          "the owner map")
+    from orcamon.core.geometry import SELECTION_RGB, View
+    from orcamon.tui import geometry_text
+
+    atoms = [("C", -2.0, 0.0, 0.0),   # 0: the picked atom, at the back
+             ("O", 2.0, 0.0, 0.62)]   # 1: nearer, under the pick's ring
+    cells = (40, 20)
+    plain_view = View(elev=0, azim=0, show_labels=False, fog=False)
+    plain = geometry_text.render_dots(atoms, *cells, plain_view)
+    picked = geometry_text.render_dots(
+        atoms, *cells, View(elev=0, azim=0, show_labels=False, fog=False,
+                            selected=(0,)))
+    changed = [((col, row),
+                geometry_text.atom_at(plain, (col, row), cells),
+                geometry_text.atom_at(picked, (col, row), cells))
+               for row in range(cells[1]) for col in range(cells[0])
+               if geometry_text.atom_at(plain, (col, row), cells)
+               != geometry_text.atom_at(picked, (col, row), cells)]
+    check("atom_at answers the same in every cell with atom 0 picked as without",
+          not changed, f"{changed[:8]}")
+    check("the pick's ring is still drawn in its cyan",
+          any(picked.colour[k] == SELECTION_RGB and picked.ink[k]
+              for k in range(len(picked.owner))))
+
+    grouped = geometry_text.render_dots(
+        atoms, *cells, View(elev=0, azim=0, show_labels=False, fog=False,
+                            group=frozenset({0, 1})))
+    changed_owners = [(k, grouped.owner[k], plain.owner[k])
+                      for k in range(len(plain.owner))
+                      if grouped.owner[k] != plain.owner[k]]
+    check("the group's tint leaves every dot's owner alone",
+          grouped.owner == plain.owner, f"{changed_owners[:5]}")
+
+
 def test_the_group_tints_an_environment_atoms_bonds():
     print("\nD11: an environment atom in the group has its bond halves tinted")
     from orcamon.core.geometry import GROUP_RGB, GROUP_TINT, View, element_color
@@ -3194,6 +3323,39 @@ def test_the_group_tints_an_environment_atoms_bonds():
           colours and max(max(abs(a - b) for a, b in zip(colour, expected))
                           for colour in colours) <= 1,
           f"{colours} vs {expected}")
+
+
+def test_the_group_tints_once_with_see_through():
+    print("\nD11/D8: a group atom's dots get one GROUP_TINT mix, after the "
+          "see-through composite")
+    from orcamon.core.geometry import GROUP_RGB, GROUP_TINT, View
+    from orcamon.tui import geometry_text
+
+    atoms = [("C", -2.0, 0.0, 0.0),           # QM, behind the host bond
+             ("O", 2.0, -0.7, 0.0), ("O", 2.0, 0.7, 0.0)]  # the host bond
+    qm = {0}
+    for see_through in (False, True):
+        base = dict(elev=0, azim=0, show_labels=False, fog=False,
+                    see_through=see_through)
+        plain = geometry_text.render_dots(atoms, 50, 25, View(**base), qm)
+        for member in (0, 1):
+            grouped = geometry_text.render_dots(
+                atoms, 50, 25, View(**base, group=frozenset({member})), qm)
+            seen = bad = 0
+            for k in range(len(plain.owner)):
+                if plain.owner[k] != member or not plain.ink[k]:
+                    continue
+                seen += 1
+                want = tuple((1 - GROUP_TINT) * c + GROUP_TINT * g
+                             for c, g in zip(plain.colour[k], GROUP_RGB))
+                got = grouped.colour[k]
+                if max(abs(a - b) for a, b in zip(want, got)) > 1:
+                    if bad == 0:
+                        first = (plain.colour[k], want, got)
+                    bad += 1
+            check(f"group atom {member} is tinted exactly once, x={see_through}",
+                  seen > 0 and bad == 0,
+                  f"{bad}/{seen} differ" + (f", e.g. {first}" if bad else ""))
 
 
 def test_the_text_palette_is_one_shared_contrast_rule():
@@ -3567,6 +3729,50 @@ def test_picking_follows_the_dot_aspect():
           f"{plain[0]} vs {stretched[0]}")
 
 
+def test_a_glyph_outside_the_pane_is_not_written():
+    print("\nD11/D9: a glyph outside the pane's columns is dropped, and one "
+          "that runs past the right edge is clipped")
+    from orcamon.core.geometry import View
+    from orcamon.tui import geometry_text
+
+    cells = (30, 12)
+    atoms = [("C", 1.5 * k, 1.5 * k, 0.0) for k in range(-6, 7)]
+    for azim in (0, 90):
+        view = View(elev=0, azim=azim, show_labels=False, fog=False, zoom=3.0,
+                    selected=(12,))
+        text = geometry_text.render(atoms, *cells, view).plain
+        lines = text.split("\n")
+        check(f"atom 12's label is outside the pane at azim {azim} and is not written",
+              "12" not in text, f"{[(r, line.index('12')) for r, line in enumerate(lines) if '12' in line]}")
+
+    # A label that starts in the last column keeps its first character and
+    # drops the second, so the row stays exactly the pane's width.
+    line = [("C", 0.0, 1.5 * k, 0.0) for k in range(-6, 7)]
+    zoom = None
+    for tenth in range(80, 200):
+        candidate = tenth / 100.0
+        frame = geometry_text.render_dots(
+            line, *cells, View(elev=0, azim=0, show_labels=False, fog=False,
+                               zoom=candidate, selected=(12,)))
+        if int(frame.projected[12][0]) // 2 == cells[0] - 1:
+            zoom = candidate
+            break
+    check("a zoom puts atom 12's centre in the pane's last column", zoom is not None,
+          f"{zoom}")
+    if zoom is not None:
+        text = geometry_text.render(
+            line, *cells, View(elev=0, azim=0, show_labels=False, fog=False,
+                               zoom=zoom, selected=(12,))).plain
+        rows = text.split("\n")
+        row = int(frame.projected[12][1]) // 4
+        check("its clipped label writes the first digit in the last column",
+              rows[row][cells[0] - 1] == "1" and "12" not in text,
+              f"{rows[row]!r}")
+        check("and no row wraps past the pane's width",
+              all(len(each) == cells[0] for each in rows),
+              f"{[len(each) for each in rows]}")
+
+
 def test_the_text_owner_map_picks_like_the_pixel_pane():
     print("\nD14: the dot owner map picks what the pixel owner map picks, atom by atom")
     from orcamon.core.geometry import View
@@ -3590,26 +3796,44 @@ def test_the_text_owner_map_picks_like_the_pixel_pane():
         text_pick = geometry_text.atom_at(frame, cell, cells)
         pixel_pick = raster.atom_at(owner[0], len(atoms), cell, cells)
         if text_pick != pixel_pick:
-            mismatches.append((i, text_pick, pixel_pick))
-    # The panes draw one scene at different resolutions (P3b): a cell is 2x4
-    # dots in text and 2x4 pixels in the pixel frame here, but a text bond is
-    # one dot wide where the pixel pane's stick is 1-2 pixels and a text ring
-    # is rounded to a tenth of a dot, so a few cells hold a different atom at
-    # the cell's centre. Each disagreement is a cell where both panes draw
-    # more than one atom: the text reads the front of the cell's four centre
-    # dots, the pixel pane its one centre pixel.
-    def drawn_in_cell(atom):
-        x0, y0 = (int(frame.projected[atom][0]) // 2) * 2, (int(frame.projected[atom][1]) // 4) * 4
+            mismatches.append((i, cell, text_pick, pixel_pick))
+    # The panes resolve one scene at different resolutions (P3b): a cell is
+    # 2x4 dots in text and 2x4 pixels in the pixel frame here, but a text bond
+    # is one dot wide where the pixel pane's stick is 1-2 pixels and a text
+    # ring is rounded to a tenth of a dot, so a cell can hold a different atom
+    # at each pane's own pick point. That is the only accepted difference:
+    # each pane's answer must own drawing inside the CLICKED cell.
+    height, width = owner[0].shape
+
+    def owns_dot(atom, cell):
+        x0, y0 = cell[0] * 2, cell[1] * 4
         return any(frame.owner[(y0 + dy) * frame.dots_w + x0 + dx] == atom
                    for dy in range(4) for dx in (0, 1))
 
-    shared = [m for m in mismatches if m[1] is not None and m[2] is not None
-              and drawn_in_cell(m[1]) and drawn_in_cell(m[2])]
-    check("every visible atom's centre cell picks the same atom in both panes, "
-          "or is a cell where the panes' drawings resolve differently",
-          checked >= len(atoms) - 5 and len(shared) >= len(mismatches) - 4,
-          f"{len(mismatches)} of {checked} differ; {len(shared)} are shared cells, "
-          f"e.g. {mismatches[:5]}")
+    def owns_pixel(atom, cell):
+        if atom is None:
+            return False
+        x0 = cell[0] * width // cells[0]
+        x1 = max(x0 + 1, (cell[0] + 1) * width // cells[0])
+        y0 = cell[1] * height // cells[1]
+        y1 = max(y0 + 1, (cell[1] + 1) * height // cells[1])
+        n = len(atoms)
+        owned = {(int(value) if value < n else int(value) - n)
+                 for value in owner[0][y0:y1, x0:x1].ravel() if value >= 0}
+        return atom in owned
+
+    outside = [m for m in mismatches
+               if m[2] is None or m[3] is None
+               or not owns_dot(m[2], m[1]) or not owns_pixel(m[3], m[1])]
+    check("every visible atom's centre cell is checked",
+          checked == sum(1 for sx, sy, _d in frame.projected
+                         if 0 <= int(sx) // 2 < cells[0]
+                         and 0 <= int(sy) // 4 < cells[1]),
+          f"{checked} checked of {len(atoms)}")
+    check("the panes disagree only where each pick owns drawing in the clicked cell",
+          not outside,
+          f"{len(mismatches)} of {checked} differ; {len(mismatches) - len(outside)} "
+          f"are cells both panes draw in, e.g. {outside[:5]}")
 
     hidden = View(show_labels=False, show_hydrogens=False)
     frame = geometry_text.render_dots(atoms, cells[0], cells[1], hidden)
@@ -9002,12 +9226,17 @@ TESTS = [
     "test_the_default_dot_aspect_draws_the_stage_four_frame",
     "test_no_atom_leaves_the_pane_at_any_dot_aspect",
     "test_picking_follows_the_dot_aspect",
+    "test_a_glyph_outside_the_pane_is_not_written",
     "test_vdw_draws_no_bond_sticks_in_text",
+    "test_vdw_keeps_the_environment_in_text",
     "test_text_vdw_framing_agrees_with_picking",
     "test_text_see_through_ghosts_the_environment",
+    "test_text_see_through_mix_is_the_pixel_rule",
     "test_text_labels_are_the_visible_unpicked_qm_atoms_numbers",
     "test_a_pick_is_ringed_and_labelled_in_text",
+    "test_a_pick_ring_leaves_the_owner_map_alone",
     "test_the_group_tints_an_environment_atoms_bonds",
+    "test_the_group_tints_once_with_see_through",
     "test_the_text_palette_is_one_shared_contrast_rule",
     "test_a_click_picks_the_atom_under_it",
     "test_a_click_picks_what_is_drawn_there",
