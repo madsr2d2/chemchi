@@ -3349,8 +3349,12 @@ class MonitorApp(App):
         had_focus = old.has_focus
         new = pane_class(id="geometry", session=old.session)
         new.adopt_view(old)
+        # Into the old pane's own row, beside the side column: `App.mount`
+        # would put it on the screen, below that row. The geometry is the
+        # row's last child, so appending puts it back where it was.
+        parent = old.parent
         await old.remove()
-        await self.mount(new)
+        await parent.mount(new)
         self.graphics = mode
         if had_focus:
             new.focus()
