@@ -3261,6 +3261,323 @@ def test_the_geometry_pane_degrades_to_text():
     check("300 atoms in under 50 ms", elapsed < 50, f"{elapsed:.1f} ms")
 
 
+def _atoms_job(root, name, atoms):
+    """A finished single-point job with exactly `atoms`."""
+    d = root / name
+    d.mkdir(parents=True)
+    (d / "job.inp").write_text("! r2SCAN-3c\n* xyz 0 1\n"
+                               + "".join(f"{el} {x} {y} {z}\n" for el, x, y, z in atoms)
+                               + "*\n")
+    coords = ("CARTESIAN COORDINATES (ANGSTROEM)\n---------------------------------\n"
+              + "".join(f"  {el:<2} {x:12.6f} {y:12.6f} {z:12.6f}\n"
+                        for el, x, y, z in atoms))
+    (d / "job.out").write_text(coords + "\nFINAL SINGLE POINT ENERGY     -1.000000000\n"
+                               + _DONE + "\n")
+    return d
+
+
+def _click_event(pane, col, row):
+    """A Click whose content offset is `(col, row)` in the pane, so a test can
+    call the handler without waiting for a frame in between."""
+    from textual.events import Click
+
+    gutter = pane.gutter
+    x = col + gutter.left
+    y = row + gutter.top
+    return Click(pane, x, y, 0, 0, 1, False, False, False,
+                 screen_x=pane.region.x + x, screen_y=pane.region.y + y)
+
+
+def test_a_text_click_picks_from_the_dot_owner_map():
+    print("\nD14: a click on a ring, inside it, or on its bond half picks that atom")
+    import asyncio
+    import math
+    import tempfile
+    import time as _time
+    from pathlib import Path
+
+    from orcamon.core.geometry import atom_radius
+    from orcamon.tui.app import MonitorApp
+
+    async def drive(root):
+        app = MonitorApp(root, liveness="mtime", graphics="text", notify_mode="off")
+        async with app.run_test(size=(150, 44)) as pilot:
+            pane = app.query_one("#geometry")
+            deadline = _time.monotonic() + 5
+            while ((not app.jobs or not all(job.parsed for job in app.jobs)
+                    or pane.session.job is None or pane._pick_map is None)
+                   and _time.monotonic() < deadline):
+                await pilot.pause(0.05)
+            pane.focus()
+            await pilot.press("m")
+            await pilot.pause(0.2)
+            # The eye on +x, so the two carbons' depth difference is depth and
+            # not screen distance, and their rings overlap.
+            pane.elev, pane.azim = 0.0, 0.0
+            pane._input.request()
+            await pilot.pause(0.3)
+            # A bond must pass through a cell's centre dot row to be a cell
+            # "on the bond" the picker can read, so pan the camera by the
+            # fraction of a dot its rows are off by.
+            preview = pane._pick_map
+            if preview is not None:
+                _atoms, _view, _frame = preview
+                base = _frame.projected[0]
+                beyond = [k for k in range(len(_frame.owner))
+                          if _frame.owner[k] == 0 and _frame.ink[k]
+                          and math.hypot(k % _frame.dots_w - base[0],
+                                         k // _frame.dots_w - base[1])
+                          > 0.28 * 1.70 * _frame.scale + 1]
+                if beyond:
+                    row = beyond[len(beyond) // 2] // _frame.dots_w
+                    shift = 0 if row % 4 in (1, 2) else (1 - row) % 4
+                    pane.pan = (0.0, 0.0, shift / _frame.scale)
+                    pane._input.request()
+                    await pilot.pause(0.3)
+            check("the text pane stores a map with the atoms and view it describes",
+                  pane._pick_map is not None
+                  and pane._pick_map[0] is pane.session.atoms,
+                  f"{pane._pick_map}")
+            atoms, view, frame = pane._pick_map
+            radius = atom_radius("C", "cpk", True) * frame.scale
+            check("this carbon's ring is several cells across", radius >= 4.0,
+                  f"R {radius:.1f} dots")
+            centre = (int(round(frame.projected[0][0])), int(round(frame.projected[0][1])))
+            far = (int(round(frame.projected[1][0])), int(round(frame.projected[1][1])))
+
+            def owned_dots(atom, ink_only=True):
+                return [k for k in range(len(frame.owner))
+                        if frame.owner[k] == atom and (not ink_only or frame.ink[k])]
+
+            # A centre row of the cell, so the clicked dot IS one of the four
+            # centre dots the picker reads first.
+            def on_centre_row(k):
+                return (k // frame.dots_w) % 4 in (1, 2)
+
+            ring = [k for k in owned_dots(0) if on_centre_row(k)
+                    and 4 < math.hypot(k % frame.dots_w - centre[0],
+                                       k // frame.dots_w - centre[1]) <= radius]
+            inside = [k for k in owned_dots(0, ink_only=False) if on_centre_row(k)
+                      and frame.ink[k] == 0
+                      and 2 < math.hypot(k % frame.dots_w - centre[0],
+                                         k // frame.dots_w - centre[1]) < radius - 1]
+            bond = [k for k in owned_dots(0) if on_centre_row(k)
+                    and math.hypot(k % frame.dots_w - centre[0],
+                                   k // frame.dots_w - centre[1]) > radius + 1]
+            overlap = [k for k in owned_dots(0) if on_centre_row(k)
+                       and math.hypot(k % frame.dots_w - far[0],
+                                      k // frame.dots_w - far[1])
+                       < atom_radius("C", "cpk", True) * frame.scale - 1]
+            check("the scene gives a ring cell, an inside cell, a bond half and an overlap",
+                  ring and inside and bond and overlap,
+                  f"{len(ring)} ring, {len(inside)} inside, {len(bond)} bond, {len(overlap)} overlap")
+
+            async def click(cell, label):
+                dx = pane.content_region.x - pane.region.x
+                dy = pane.content_region.y - pane.region.y
+                pane.set_selection(())
+                await pilot.click("#geometry", offset=(cell[0] + dx, cell[1] + dy))
+                await pilot.pause(0.05)
+                check(label, pane.session.picks == (0,), f"{pane.session.picks}")
+
+            dot = ring[len(ring) // 2]
+            ring_cell = (dot % frame.dots_w // 2, dot // frame.dots_w // 4)
+            check("the ring cell clicked is two or more cells from the centre",
+                  math.hypot(ring_cell[0] * 2 + 1 - centre[0],
+                             ring_cell[1] * 4 + 2 - centre[1]) // 2 >= 2)
+            await click(ring_cell, "a cell on the ring, away from the centre, picks the atom")
+
+            dot = inside[len(inside) // 2]
+            await click((dot % frame.dots_w // 2, dot // frame.dots_w // 4),
+                        "a cell inside the ring, away from the centre, picks the atom")
+
+            dot = bond[len(bond) // 2]
+            await click((dot % frame.dots_w // 2, dot // frame.dots_w // 4),
+                        "a cell on the atom's half of a bond, beyond its ring, picks the atom")
+
+            dot = overlap[len(overlap) // 2]
+            await click((dot % frame.dots_w // 2, dot // frame.dots_w // 4),
+                        "where two rings overlap the nearer atom is picked")
+
+            # A pick is left out of the stored view, so ringing an atom does
+            # not invalidate the map the click reads.
+            pane.set_selection((1,))
+            pane.refresh()
+            await pilot.pause(0.1)
+            atoms, view, frame = pane._pick_map
+            check("the stored view carries neither the picks nor the group",
+                  view.selected == () and view.group == frozenset(), f"{view}")
+            pane.set_selection(())
+            await click(ring_cell, "a click still reads the map after a pick was drawn")
+
+            # A view change before the next frame is drawn: the stored map
+            # describes the old view, so the click falls back to `pick_atom`
+            # and, this far from every centre, finds nothing.
+            pane.set_selection(())
+            stale = pane._pick_map
+            pane.azim += 40.0
+            pane.on_click(_click_event(pane, ring_cell[0], ring_cell[1]))
+            check("a click after the view moved but before the frame did falls back",
+                  pane.session.picks == () and pane._pick_map is stale,
+                  f"{pane.session.picks}")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        # C0 in front of C1 (their rings overlap), and C2 bonded to C0 on
+        # the other side, far enough that C0's half of that bond is drawn
+        # beyond its own ring.
+        _atoms_job(root, "pair", [("C", 0.0, -0.3, 0.0), ("C", -1.5, 0.3, 0.0),
+                                  ("C", 0.0, 1.2, 0.06)])
+        asyncio.run(drive(root))
+
+
+def test_a_text_click_falls_back_when_the_map_cannot_decide():
+    print("\nD14: empty space falls back to pick_atom; an animating mode or a new "
+          "view drops the map")
+    import asyncio
+    import tempfile
+    import time as _time
+    from pathlib import Path
+
+    from orcamon.tui.app import MonitorApp
+
+    async def drive(root):
+        app = MonitorApp(root, liveness="mtime", graphics="text", notify_mode="off")
+        async with app.run_test(size=(150, 44)) as pilot:
+            pane = app.query_one("#geometry")
+            deadline = _time.monotonic() + 5
+            while ((not app.jobs or not all(job.parsed for job in app.jobs)
+                    or pane.session.job is None or pane._pick_map is None)
+                   and _time.monotonic() < deadline):
+                await pilot.pause(0.05)
+            app._select_label("tiny")
+            deadline = _time.monotonic() + 3
+            while pane.session.job is None or pane.session.job.label != "tiny":
+                await pilot.pause(0.05)
+                if _time.monotonic() > deadline:
+                    break
+            pane.focus()
+            await pilot.press("m")
+            await pilot.pause(0.2)
+            atoms, view, frame = pane._pick_map
+            hx = int(round(frame.projected[0][0]))
+            hy = int(round(frame.projected[0][1]))
+            cell = (hx // 2, hy // 4)
+            check("the hydrogen is a dot, below the level-of-detail threshold",
+                  frame.dot(hx, hy)[2] is None
+                  and 0.28 * 1.1 * frame.scale < 1.6, f"R {0.28 * 1.1 * frame.scale:.2f}")
+            dx = pane.content_region.x - pane.region.x
+            dy = pane.content_region.y - pane.region.y
+            await pilot.click("#geometry", offset=(cell[0] + dx, cell[1] - 1 + dy))
+            await pilot.pause(0.05)
+            check("an empty cell within PICK_RADIUS_CELLS of a dot atom still picks it",
+                  pane.session.picks == (0,), f"{pane.session.picks}")
+
+            # A mode animating: no animated frame can have a stored map.
+            app._select_label("mode")
+            deadline = _time.monotonic() + 3
+            while pane.session.job is None or pane.session.job.label != "mode":
+                await pilot.pause(0.05)
+                if _time.monotonic() > deadline:
+                    break
+            await pilot.pause(0.2)
+            pane.focus()
+            await pilot.press("i")
+            await pilot.pause(0.2)
+            check("a mode plays and the pane stores no map while it does",
+                  pane.mode_index is not None and pane._pick_map is None,
+                  f"{pane.mode_index} {pane._pick_map}")
+            pane.on_click(_click_event(pane, cell[0], cell[1] - 1))
+            check("a click while a mode plays is decided by pick_atom, and this one "
+                  "lands on nothing", pane.session.picks == (), f"{pane.session.picks}")
+            await pilot.press("i")
+            await pilot.pause(0.2)
+
+            # No atoms: the pane is blank, stores no map, and a click picks
+            # nothing.
+            app._select_label("blank")
+            deadline = _time.monotonic() + 3
+            while pane.session.job is None or pane.session.job.label != "blank":
+                await pilot.pause(0.05)
+                if _time.monotonic() > deadline:
+                    break
+            await pilot.pause(0.2)
+            check("a job with no geometry draws nothing and stores no map",
+                  pane.render() == "" and pane._pick_map is None, f"{pane._pick_map}")
+            pane.on_click(_click_event(pane, 2, 2))
+            check("a click on the blank pane picks nothing", pane.session.picks == (),
+                  f"{pane.session.picks}")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        _atoms_job(root, "tiny", [("H", 0.0, 0.0, 0.0), ("Br", 0.0, 16.0, 0.0),
+                                  ("Br", 0.0, -16.0, 0.0)])
+        mode = root / "mode"
+        mode.mkdir()
+        (mode / "job.inp").write_text(_OPT_FREQ)
+        vectors = {0: [0.1, 0.0, 0.0, 0.0, -0.2, 0.0, 0.0, 0.0, 0.3]}
+        vectors.update({i: [0.0] * 9 for i in range(1, 9)})
+        (mode / "job.out").write_text(
+            _opt(2, [-80.00, -80.10]) + _CONVERGED + "\n"
+            + _freqs([-100.0, 10.0, 20.0, 30.0, 40.0, 50.0, 60.0, 70.0, 80.0])
+            + _normal_modes(vectors) + _DONE + "\n")
+        blank = root / "blank"
+        blank.mkdir()
+        (blank / "job.inp").write_text("! r2SCAN-3c\n* xyz 0 1\n*\n")
+        asyncio.run(drive(root))
+
+
+def test_the_text_click_path_never_imports_numpy():
+    print("\nthe text pane's click needs no numpy and no raster module")
+    import asyncio
+    import math
+    import sys
+    import tempfile
+    import time as _time
+    from pathlib import Path
+
+    from orcamon.tui.app import MonitorApp
+
+    async def drive(root):
+        app = MonitorApp(root, liveness="mtime", graphics="text", notify_mode="off")
+        async with app.run_test(size=(120, 40)) as pilot:
+            pane = app.query_one("#geometry")
+            deadline = _time.monotonic() + 5
+            while ((not app.jobs or not all(job.parsed for job in app.jobs)
+                    or pane.session.job is None or pane._pick_map is None)
+                   and _time.monotonic() < deadline):
+                await pilot.pause(0.05)
+            atoms, view, frame = pane._pick_map
+            centre = frame.projected[0]
+            radius = 0.28 * 1.70 * frame.scale
+            dot = next(k for k in range(len(frame.owner))
+                       if frame.owner[k] == 0 and frame.ink[k]
+                       and (k // frame.dots_w) % 4 in (1, 2)
+                       and 4 < math.hypot(k % frame.dots_w - centre[0],
+                                          k // frame.dots_w - centre[1]) <= radius)
+            cell = (dot % frame.dots_w // 2, dot // frame.dots_w // 4)
+            saved = {name: sys.modules.pop(name) for name in ("numpy", "orcamon.tui.raster")
+                     if name in sys.modules}
+            sys.modules["numpy"] = None
+            try:
+                pane.on_click(_click_event(pane, cell[0], cell[1]))
+            finally:
+                sys.modules.pop("numpy", None)
+                sys.modules.update(saved)
+            check("the click picked from the owner map with numpy unimportable",
+                  pane.session.picks == (0,), f"{pane.session.picks}")
+            source = (Path(__file__).parent.parent / "src" / "orcamon" / "tui"
+                      / "geometry_text.py").read_text()
+            check("geometry_text.py imports neither numpy nor raster",
+                  "import numpy" not in source and "from numpy" not in source
+                  and "import raster" not in source and "from . import raster" not in source)
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        _atoms_job(root, "one", [("C", 0.0, 0.0, 0.0)])
+        asyncio.run(drive(root))
+
+
 def test_the_cell_size_comes_from_the_winsize():
     print("\nthe cell's pixel size comes from TIOCGWINSZ, or is None")
     import fcntl
@@ -9426,11 +9743,12 @@ def test_b_does_not_leave_the_agents_mode_running():
 def test_the_tui_picks_atoms_by_click():
     print("\na click in the geometry pane toggles the atom under it")
     import asyncio
+    import math
     import tempfile
     import time as _time
     from pathlib import Path
 
-    from orcamon.core.geometry import pick_atom, screen_positions
+    from orcamon.core.geometry import pick_atom
     from orcamon.tui.app import MonitorApp
 
     async def drive(root):
@@ -9443,14 +9761,34 @@ def test_the_tui_picks_atoms_by_click():
                        and geometry.session.job.label == "water") and _time.monotonic() < deadline:
                 await pilot.pause(0.05)
             title = lambda: geometry.border_title
+            while geometry._pick_map is None and _time.monotonic() < deadline:
+                await pilot.pause(0.05)
             width, height = geometry.content_size.width, geometry.content_size.height
-            atoms = geometry.session.atoms_for(geometry.session.job, geometry.session.point)
-            frame = geometry._pick_frame(width, height)
-            positions = screen_positions(atoms, geometry.view(), frame)
 
             def cell(i):
-                return (int(positions[i][0] / frame[0] * width),
-                        int(positions[i][1] / frame[1] * height))
+                """A cell where the text pane draws atom `i` itself: one of its
+                ring dots, on a centre row, chosen by the pane's own map. The
+                old form clicked the atom's projected centre, which the pane
+                now gives to a nearer atom drawn over it (D14)."""
+                from orcamon.core.geometry import atom_radius
+                from orcamon.tui import geometry_text
+
+                atoms_drawn, _view, drawn = geometry._pick_map
+                cx, cy = drawn.projected[i][0], drawn.projected[i][1]
+                radius = atom_radius(atoms_drawn[i][0], "cpk", True) * drawn.scale
+                for k in range(len(drawn.owner)):
+                    if drawn.owner[k] != i or not drawn.ink[k]:
+                        continue
+                    if (k // drawn.dots_w) % 4 not in (1, 2):
+                        continue
+                    if not 0.7 * radius <= math.hypot(
+                            k % drawn.dots_w - cx, k // drawn.dots_w - cy) <= radius + 1:
+                        continue
+                    candidate = (k % drawn.dots_w // 2, k // drawn.dots_w // 4)
+                    if geometry_text.atom_at(drawn, candidate,
+                                             (drawn.width, drawn.height)) == i:
+                        return candidate
+                raise AssertionError(f"no drawn cell for atom {i}")
 
             async def click(c):
                 # + 1: the click offset is to the pane's outer region, and the
@@ -9473,7 +9811,9 @@ def test_the_tui_picks_atoms_by_click():
                   geometry.session.picks == (0, 1) and "distance 0-1: 0.960 Å" in title(),
                   f"{geometry.session.picks} {title()!r}")
 
-            empty = pick_atom(atoms, geometry.view(), frame, (width, height), (0, 0))
+            atoms = geometry.session.atoms
+            empty = pick_atom(atoms, geometry.view(), geometry._pick_frame(width, height),
+                              (width, height), (0, 0))
             await click((0, 0))
             check("a click on nothing leaves the selection alone",
                   empty is None and geometry.session.picks == (0, 1),
@@ -9489,11 +9829,11 @@ def test_the_group_keys_reach_the_session():
     print("\n] [ M and g reach the edit session's walks, the pane shows the "
           "result, and a refusal is notified with today's text (D5, D6)")
     import asyncio
+    import math
     import tempfile
     import time as _time
     from pathlib import Path
 
-    from orcamon.core.geometry import screen_positions
     from orcamon.tui.app import MonitorApp
 
     async def drive(root):
@@ -9509,14 +9849,31 @@ def test_the_group_keys_reach_the_session():
             real = app.notify
             app.notify = lambda message, **kw: (seen.append(str(message)), real(message, **kw))[1]
             title = lambda: geometry.border_title
-            width, height = geometry.content_size.width, geometry.content_size.height
-            atoms = geometry.session.atoms
-            frame = geometry._pick_frame(width, height)
-            positions = screen_positions(atoms, geometry.view(), frame)
+            while geometry._pick_map is None and _time.monotonic() < deadline:
+                await pilot.pause(0.05)
 
             def cell(i):
-                return (int(positions[i][0] / frame[0] * width),
-                        int(positions[i][1] / frame[1] * height))
+                """A cell where the text pane draws atom `i` itself (see
+                `test_the_tui_picks_atoms_by_click`)."""
+                from orcamon.core.geometry import atom_radius
+                from orcamon.tui import geometry_text
+
+                atoms_drawn, _view, drawn = geometry._pick_map
+                cx, cy = drawn.projected[i][0], drawn.projected[i][1]
+                radius = atom_radius(atoms_drawn[i][0], "cpk", True) * drawn.scale
+                for k in range(len(drawn.owner)):
+                    if drawn.owner[k] != i or not drawn.ink[k]:
+                        continue
+                    if (k // drawn.dots_w) % 4 not in (1, 2):
+                        continue
+                    if not 0.7 * radius <= math.hypot(
+                            k % drawn.dots_w - cx, k // drawn.dots_w - cy) <= radius + 1:
+                        continue
+                    candidate = (k % drawn.dots_w // 2, k // drawn.dots_w // 4)
+                    if geometry_text.atom_at(drawn, candidate,
+                                             (drawn.width, drawn.height)) == i:
+                        return candidate
+                raise AssertionError(f"no drawn cell for atom {i}")
 
             async def click(c, control=False):
                 # + 1: the click offset is to the pane's outer region, and the
@@ -9604,12 +9961,12 @@ def test_the_group_keys_reach_the_session():
 def test_the_tui_shares_its_group_with_an_agent():
     print("\nthe view hands over the group and its select command; focus --group shows one and b restores the old (D11, D12)")
     import asyncio
+    import math
     import tempfile
     import time as _time
     from pathlib import Path
 
     from orcamon.core import steer
-    from orcamon.core.geometry import screen_positions
     from orcamon.tui.app import MonitorApp
 
     async def drive(root):
@@ -9632,14 +9989,31 @@ def test_the_tui_shares_its_group_with_an_agent():
                        and geometry.session.job.label == "water") and _time.monotonic() < deadline:
                 await pilot.pause(0.05)
 
-            width, height = geometry.content_size.width, geometry.content_size.height
-            atoms = geometry.session.atoms_for(geometry.session.job, geometry.session.point)
-            frame = geometry._pick_frame(width, height)
-            positions = screen_positions(atoms, geometry.view(), frame)
+            while geometry._pick_map is None and _time.monotonic() < deadline:
+                await pilot.pause(0.05)
 
             def cell(i):
-                return (int(positions[i][0] / frame[0] * width),
-                        int(positions[i][1] / frame[1] * height))
+                """A cell where the text pane draws atom `i` itself (see
+                `test_the_tui_picks_atoms_by_click`)."""
+                from orcamon.core.geometry import atom_radius
+                from orcamon.tui import geometry_text
+
+                atoms_drawn, _view, drawn = geometry._pick_map
+                cx, cy = drawn.projected[i][0], drawn.projected[i][1]
+                radius = atom_radius(atoms_drawn[i][0], "cpk", True) * drawn.scale
+                for k in range(len(drawn.owner)):
+                    if drawn.owner[k] != i or not drawn.ink[k]:
+                        continue
+                    if (k // drawn.dots_w) % 4 not in (1, 2):
+                        continue
+                    if not 0.7 * radius <= math.hypot(
+                            k % drawn.dots_w - cx, k // drawn.dots_w - cy) <= radius + 1:
+                        continue
+                    candidate = (k % drawn.dots_w // 2, k // drawn.dots_w // 4)
+                    if geometry_text.atom_at(drawn, candidate,
+                                             (drawn.width, drawn.height)) == i:
+                        return candidate
+                raise AssertionError(f"no drawn cell for atom {i}")
 
             async def click(c, control=False):
                 # + 1: the click offset is to the pane's outer region, and the
@@ -19962,6 +20336,9 @@ TESTS = [
     "test_events_announce_changes_not_the_first_scan",
     "test_notifications_reach_the_terminal_through_tmux",
     "test_the_geometry_pane_degrades_to_text",
+    "test_a_text_click_picks_from_the_dot_owner_map",
+    "test_a_text_click_falls_back_when_the_map_cannot_decide",
+    "test_the_text_click_path_never_imports_numpy",
     "test_the_cell_size_comes_from_the_winsize",
     "test_the_images_extra_needs_no_matplotlib",
     "test_text_fog_mixes_only_the_far_third",
