@@ -2,8 +2,9 @@
 
 For every terminal the pixel paths cannot reach -- tmux, screen, mosh, a
 plain xterm, an ssh session through anything that strips escapes -- this is
-the geometry pane. It is ordinary cell updates, a few KB a frame, so it
-rotates as fast as the link carries text.
+the geometry pane. It is ordinary cell updates -- about 12-27 KB of truecolour
+a frame, measured at 30 to 600 atoms -- so it rotates as fast as the link
+carries text.
 
 Same camera as the pixel renderer (`core.geometry.camera_basis`, the one
 matplotlib's `view_init` uses), the same bond rule, the same radii, colours,

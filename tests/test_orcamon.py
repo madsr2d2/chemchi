@@ -197,6 +197,10 @@ def _terminal_free_probe(modules):
 # this probe pins the boundary mechanically.
 _EDIT_SESSION_MODULES = ("orcamon.tui.editsession",)
 
+# The frame pacer is the text pane's rate decision and must stay testable with
+# plain numbers (#167), so the same probe pins it free of Textual and numpy.
+_PACER_MODULES = ("orcamon.tui.pacer",)
+
 
 def test_the_core_needs_only_the_standard_library():
     print("\nthe core and the CLI import only the standard library")
@@ -234,6 +238,16 @@ def test_the_edit_session_stays_terminal_free():
     lines = output.strip().splitlines()
     refused = [line for line in lines if line.startswith("IMPORT ")]
     check("the edit session imports with the TUI's dependencies refused",
+          code == 0 and output.strip().endswith("OK"),
+          "; ".join(refused) or (lines[-1] if lines else ""))
+
+
+def test_the_frame_pacer_stays_terminal_free():
+    print("\nthe frame pacer imports without the terminal or graphics libraries")
+    code, output = _terminal_free_probe(_PACER_MODULES)
+    lines = output.strip().splitlines()
+    refused = [line for line in lines if line.startswith("IMPORT ")]
+    check("the frame pacer imports with the TUI's dependencies refused",
           code == 0 and output.strip().endswith("OK"),
           "; ".join(refused) or (lines[-1] if lines else ""))
 
@@ -21470,10 +21484,152 @@ def test_p_never_asks_for_the_extra_going_to_text():
         graphics_probe.images_available = real_available
 
 
+def _frame_counter(pane):
+    """Count a pane's frames by wrapping its `render` on the instance.
+
+    Frame rate is a repaint-economy invariant that no public observable
+    exposes, so this pins the rate itself, not how the pane produces it.
+    Returns the list the wrapper appends `view().azim` to at each render."""
+    frames = []
+    original = pane.render
+
+    def render():
+        frames.append(pane.view().azim)
+        return original()
+
+    pane.render = render
+    return frames
+
+
+def test_the_text_pane_rocks_and_animates_at_the_pacers_rate():
+    print("\nthe text pane rocks and animates at up to 24 frames a second, "
+          "slower when a frame costs more (#167)")
+    import asyncio
+    import tempfile
+    import time as _time
+    from pathlib import Path
+
+    from test_monitor import _MODE_FREQS, _MODE_VECTORS
+
+    from orcamon.tui import geometry_text
+    from orcamon.tui.app import MonitorApp, TextGeometry
+
+    def rate(frames, since, seconds):
+        return (len(frames) - since) / seconds
+
+    async def quiet(pilot, frames):
+        """Frames drawn between 0.3 s and 0.8 s after the animation stopped."""
+        await pilot.pause(0.3)
+        mark = len(frames)
+        await pilot.pause(0.5)
+        return len(frames) - mark
+
+    async def drive(root):
+        app = MonitorApp(root, liveness="mtime", graphics="text", notify_mode="off")
+        async with app.run_test(size=(140, 45)) as pilot:
+            pane = app.query_one("#geometry")
+            deadline = _time.monotonic() + 5
+            while ((not app.jobs or not all(job.parsed for job in app.jobs)
+                    or pane.session.job is None) and _time.monotonic() < deadline):
+                await pilot.pause(0.05)
+            pane.focus()
+            await pilot.pause(0.1)
+            frames = _frame_counter(pane)
+
+            await pilot.press("o")
+            since = len(frames)
+            await pilot.pause(2.0)
+            rocking = rate(frames, since, 2.0)
+            check("rocking draws at least 15 frames a second", rocking >= 15,
+                  f"{rocking:.1f}")
+
+            original = geometry_text.render_dots
+
+            def slow(*args, **kwargs):
+                _time.sleep(0.040)
+                return original(*args, **kwargs)
+
+            geometry_text.render_dots = slow
+            since = len(frames)
+            await pilot.pause(2.0)
+            slow_rate = rate(frames, since, 2.0)
+            check("40 ms builds hold the pane to no more than 16 frames a second",
+                  slow_rate <= 16, f"{slow_rate:.1f}")
+            geometry_text.render_dots = original
+            since = len(frames)
+            await pilot.pause(2.0)
+            recovered = rate(frames, since, 2.0)
+            check("with cheap frames again, rocking is back to at least 15 a second",
+                  recovered >= 15, f"{recovered:.1f}")
+
+            await pilot.press("o")
+            drawn = await quiet(pilot, frames)
+            check("o leaves no frame drawn after the rock stopped", drawn == 0,
+                  f"{drawn}")
+
+            await pilot.press("i")
+            await pilot.press("o")
+            await pilot.pause(0.3)
+            since = len(frames)
+            await pilot.pause(2.0)
+            both = rate(frames, since, 2.0)
+            check("a mode and the rock together draw no more than 30 a second "
+                  "(one tick, not one per animation)", both <= 30, f"{both:.1f}")
+            await pilot.press("escape")
+            drawn = await quiet(pilot, frames)
+            check("escape stops the mode and the rock and draws nothing after",
+                  drawn == 0, f"{drawn}")
+
+            await pilot.press("i")
+            await pilot.pause(0.3)
+            await pilot.press("i")
+            drawn = await quiet(pilot, frames)
+            check("the i cycle's end stops the mode and draws nothing after",
+                  drawn == 0, f"{drawn}")
+
+            await pilot.press("i")
+            await pilot.pause(0.3)
+            await pilot.press("P")
+            drawn = await quiet(pilot, frames)
+            check("P stops a running mode on the text pane and draws nothing after",
+                  drawn == 0 and not isinstance(app.query_one("#geometry"), TextGeometry),
+                  f"{drawn} {type(app.query_one('#geometry')).__name__}")
+
+            await pilot.press("P")
+            await pilot.pause(0.3)
+            again = app.query_one("#geometry")
+            check("P back lands in a text pane", isinstance(again, TextGeometry),
+                  f"{type(again).__name__}")
+            again.focus()
+            frames = _frame_counter(again)
+            await pilot.press("o")
+            since = len(frames)
+            await pilot.pause(2.0)
+            switched = rate(frames, since, 2.0)
+            check("the new text pane rocks at at least 15 frames a second",
+                  switched >= 15, f"{switched:.1f}")
+            await pilot.press("P")
+            drawn = await quiet(pilot, frames)
+            check("P stops a running rock on the text pane and draws nothing after",
+                  drawn == 0, f"{drawn}")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        _water_job(root, "water")
+        job_dir = root / "modes_all"
+        job_dir.mkdir()
+        (job_dir / "job.inp").write_text(_OPT_FREQ)
+        (job_dir / "job.out").write_text(
+            _opt(2, [-80.00, -80.10]) + _CONVERGED + "\n"
+            + _freqs(_MODE_FREQS) + _normal_modes(_MODE_VECTORS) + _DONE + "\n")
+        asyncio.run(drive(root))
+
+
 TESTS = [
     "test_the_core_needs_only_the_standard_library",
     "test_the_jobs_list_modules_stay_terminal_free",
     "test_the_edit_session_stays_terminal_free",
+    "test_the_frame_pacer_stays_terminal_free",
     "test_a_job_argument_names_one_job",
     "test_a_numerical_hessian_job_reports_progress",
     "test_only_orca_inputs_are_jobs",
@@ -21578,6 +21734,7 @@ TESTS = [
     "test_p_keeps_the_edit_session_and_view",
     "test_p_keeps_the_view_and_the_principal_axis_cycle",
     "test_p_stops_a_running_mode_and_rock",
+    "test_the_text_pane_rocks_and_animates_at_the_pacers_rate",
     "test_p_carries_the_job_and_a_later_job_arrives",
     "test_p_leaves_no_pixels_behind",
     "test_p_focus_follows_the_pane_not_the_switch",

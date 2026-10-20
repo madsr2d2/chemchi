@@ -1971,18 +1971,23 @@ class KittyGeometryImage(RotatableGeometryImage):
 class TextGeometry(RotatableGeometryImage):
     """The molecule in braille and element symbols (`geometry_text`), for
     terminals the pixel paths cannot reach -- tmux, screen, mosh, anything
-    that drops image escapes. Ordinary cells: a few KB a frame.
+    that drops image escapes. Ordinary cells: a truecolour frame is about
+    12-27 KB, measured at 30 to 600 atoms.
 
     A terminal cell is not always exactly 2:1, so the pane reads its pixel
     size from `cell_pixels` (the same source the pixel pane uses) and draws
     with the cell's dot width / dot height (D13); with no answer, 1.0.
+
+    The pane paces its own frames (#167): `render` times its own build and
+    feeds it to its `pacer`, and one animation tick, rescheduled from the
+    pacer's answer, drives the rocking and the mode together. Both read their
+    phase from elapsed time, so the rate never changes an animation's speed.
 
     The atoms are bound in `show_job`, which runs under the job's lock,
     rather than read in `render`, which Textual calls whenever it likes --
     iterating a job's history while the scan thread appends to it raises."""
 
     SUPPORTED = REPRESENTATIONS
-    ROCK_FPS = 10  # a text frame is a few KB, not tens
     # The cell-size source: no argument, `(width, height)` in pixels or None.
     cell_pixels = staticmethod(_pane_cell_pixels)
 
@@ -1990,6 +1995,75 @@ class TextGeometry(RotatableGeometryImage):
         super().__init__(*args, **kwargs)
         self._atoms: list = []
         self._qm: set | None = None
+        # One pacer per pane, imported here so the pixel backends and the
+        # shared base class never see it.
+        from .pacer import FramePacer
+        self.pacer = FramePacer()
+        # The one animation tick: a pending one-shot timer while the rock or a
+        # mode runs. `_rock_timer` and `_mode_timer` stay non-None while their
+        # own animation runs (the keys, `escape` and the tests read them that
+        # way), but both are driven by this one tick, so running both draws one
+        # frame per interval rather than one per animation.
+        self._anim_timer = None
+
+    def _schedule_tick(self) -> None:
+        """Wait one pacer interval, then draw the next frame."""
+        self._anim_timer = self.set_timer(self.pacer.interval(), self._anim_tick)
+
+    def _stop_tick(self) -> None:
+        if self._anim_timer is not None:
+            self._anim_timer.stop()
+            self._anim_timer = None
+
+    def _anim_tick(self) -> None:
+        """One frame for whichever animation runs."""
+        self._anim_timer = None
+        if self._rock_timer is None and self._mode_timer is None:
+            return
+        now = time.monotonic()
+        if self._rock_timer is not None:
+            self._rock_offset = ROCK_AMPLITUDE_DEG * math.sin(
+                2.0 * math.pi * (now - self._rock_t0) / ROCK_PERIOD_S)
+        if self._mode_timer is not None:
+            self._mode_s = vibrations.phase_sine(now - self._mode_t0)
+        self.refresh()
+        # Rescheduled after the frame with the interval the recent builds
+        # answer, so a change in frame cost changes the rate.
+        self._schedule_tick()
+
+    def action_toggle_rock(self) -> None:
+        if self._rock_timer is not None:
+            self._stop_rock()
+            self._rock_redraw()
+            return
+        self._rock_t0 = time.monotonic()
+        self._rock_timer = True
+        if self._anim_timer is None:
+            self._schedule_tick()
+
+    def _stop_rock(self) -> None:
+        self._rock_timer = None
+        self._rock_offset = 0.0
+        if self._mode_timer is None:
+            self._stop_tick()
+
+    def _start_modes(self) -> None:
+        """Start the mode's phase. The tick already running for a rock, or
+        for the previous mode in the cycle, carries the new mode too."""
+        self._mode_t0 = time.monotonic()
+        self._mode_s = 0.0
+        self._mode_timer = True
+        if self._anim_timer is None:
+            self._schedule_tick()
+
+    def _stop_modes(self) -> None:
+        self._mode_timer = None
+        self.mode_index = None
+        self._mode_resolved = None
+        self.mode_label = ""
+        self._mode_s = 0.0
+        if self._rock_timer is None:
+            self._stop_tick()
 
     def _dot_aspect(self) -> float:
         """The terminal cell's dot width / dot height (D13): `(w / 2) /
@@ -2047,10 +2121,17 @@ class TextGeometry(RotatableGeometryImage):
         atoms = self._apply_mode(atoms, self.session.job)
         view = self.view()
         orders, _label = self._orders_for(self.session.job, self.session.point)
+        # What the pacer sees is the frame's own build: the dots and the cells
+        # they become. Textual's compositing and the terminal write are not
+        # timed; the budget fraction leaves them their share.
+        started = time.monotonic()
         frame = geometry_text.render_dots(
             atoms, size.width, size.height, view,
             self.session.qm_region(self.session.job), self._bonds_for(atoms),
             orders, dot_aspect=self._dot_aspect())
+        text = frame.to_text() if frame is not None else ""
+        if frame is not None:
+            self.pacer.feed(time.monotonic() - started)
         # D14: the map keeps the atoms and view it describes, and the picks
         # and the group are left out of that view -- a pick's ring and the
         # group's tint are drawn over the dots, and neither changes a dot's
@@ -2058,7 +2139,7 @@ class TextGeometry(RotatableGeometryImage):
         # group).
         self._pick_map = None if frame is None or self.mode_index is not None else (
             atoms, replace(view, selected=(), group=frozenset()), frame)
-        return frame.to_text() if frame is not None else ""
+        return text
 
 
 def pickable_themes(app: App) -> list[str]:
