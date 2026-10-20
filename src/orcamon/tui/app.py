@@ -37,7 +37,7 @@ from ..core.draft import (
     DraftError, default_draft_dir, finish_draft, keyword_line, load_written, write_draft,
 )
 from ..core.geometry import (
-    REPRESENTATIONS, REPRESENTATION_NAMES, TEXT_REPRESENTATIONS, View, bonds, camera_basis,
+    REPRESENTATIONS, REPRESENTATION_NAMES, View, bonds, camera_basis,
     describe_measurement, measure, parse_atom_list, pick_atom, principal_axes,
     toggle_selection, view_along,
 )
@@ -821,8 +821,8 @@ class RotatableGeometryImage(Widget):
 
     can_focus = True
     BINDINGS = GEOMETRY_BINDINGS
-    # Which representations this backend can tell apart -- text has no shading
-    # or occlusion, so it offers only two (see `core.geometry`).
+    # Which representations this backend can tell apart: both panes offer
+    # VMD's three (P1, D7).
     SUPPORTED = REPRESENTATIONS
     # None means hydrogens are always shown; an integer means shown up to that
     # many atoms until the person says otherwise.
@@ -1897,8 +1897,7 @@ class TextGeometry(RotatableGeometryImage):
     rather than read in `render`, which Textual calls whenever it likes --
     iterating a job's history while the scan thread appends to it raises."""
 
-    SUPPORTED = TEXT_REPRESENTATIONS
-    HYDROGENS_BY_DEFAULT_UP_TO = geometry_text.SHOW_HYDROGENS_UP_TO
+    SUPPORTED = REPRESENTATIONS
     ROCK_FPS = 10  # a text frame is a few KB, not tens
 
     def __init__(self, *args, **kwargs):

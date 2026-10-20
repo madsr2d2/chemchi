@@ -6,19 +6,20 @@ the geometry pane. It is ordinary cell updates, a few KB a frame, so it
 rotates as fast as the link carries text.
 
 Same camera as the pixel renderer (`core.geometry.camera_basis`, the one
-matplotlib's `view_init` uses), the same bond rule, the same radii, colours
-and fog amounts (`core.geometry`) and the same framing sphere, so switching
-mode does not change what is bonded, which way is up or how the molecule sits
-in the pane. Orthographic, framed on the circumscribed sphere like the pixel
-frame, so no rotation pushes an atom out of the pane.
+matplotlib's `view_init` uses), the same bond rule, the same radii, colours,
+contrast rule and fog amounts (`core.geometry`) and the same framing sphere,
+so switching mode does not change what is bonded, which way is up or how the
+molecule sits in the pane. Orthographic, framed on the circumscribed sphere
+like the pixel frame, so no rotation pushes an atom out of the pane.
 
 Each cell is a 2x4 grid of braille dots. A dot carries a depth and a colour,
 and a nearer dot replaces a farther one, so an atom's ring and its (invisible)
-inside hide what lies behind them exactly as the pixel z-buffer does. Atoms
-above the level-of-detail threshold are one-dot outline circles; below it
-they stay a single `●`, which keeps a large system's density as it was. The
-dot buffer is `render_dots`' `Frame`: `render` only turns it into cells, and
-the pane's click reads the same buffer's owner map (D14).
+inside hide what lies behind them exactly as the pixel z-buffer does; with
+see-through on, the environment layer is a second buffer composited under
+the QM one, ghosted toward whatever lies behind it. Atoms above the
+level-of-detail threshold are one-dot outline circles; below it they stay a
+single `●`. The dot buffer is `render_dots`' `Frame`: `render` only turns it
+into cells, and the pane's click reads the same buffer's owner map (D14).
 
 Pure Python plus Rich: no numpy. The bond search bins atoms into a grid of
 cells sized by the longest bond the geometry's elements can make, so it is
@@ -34,28 +35,15 @@ from rich.style import Style
 from rich.text import Text
 
 from ..core.geometry import (
-    BALL_BOND_RGB, DEFAULT_ELEMENT_COLOR, DEFAULT_VDW_RADIUS, ELEMENT_COLORS,
-    ENV_DESATURATE, FOG, HOST_FOG, HOST_FOG_POWER, REPRESENTATIONS, VDW_RADII,
-    View, atom_radius, bonds, camera_basis, camera_forward,
+    BALL_BOND_RGB, BALL_SCALE, DEFAULT_VDW_RADIUS, ENV_DESATURATE, FOG, GROUP_RGB,
+    GROUP_TINT, HOST_FOG, HOST_FOG_POWER, LABEL_RGB, REPRESENTATIONS,
+    SEE_THROUGH_ALPHA, SELECTION_RGB, SELECTION_RING_SCALE, VDW_RADII, View,
+    atom_radius, bonds, camera_basis, camera_forward, element_color,
 )
 
-# A light pane surface needs its own H and C: white H and mid grey C vanish
-# into it. Kept until the shared contrast rule replaces it (D12).
-TEXT_ELEMENT_COLORS_LIGHT = {**ELEMENT_COLORS, "H": "#707070", "C": "#383838"}
-QM_BOND_STYLE_LIGHT = "#333333"
-ENV_BOND_STYLE_LIGHT = "#9a9a9a"
-# D7: a picked atom is drawn as its number in reverse video, whatever
-# `show_hydrogens` or the layers say -- the person must be able to find a
-# hidden hydrogen among 137 symbols.
-SELECTED_STYLE = Style(reverse=True, bold=True)
-# D13: a group atom's glyph is drawn black on magenta, and the group is
-# never ringed. Magenta, not the old amber, so it no longer reads as the
-# yellow of "stalled" or a flagged finish. The picked-atom pass runs last, so
-# a cell shared with a pick keeps its reverse video.
-GROUP_STYLE = Style(color="black", bgcolor="#e63ce6", bold=True)
-SHOW_HYDROGENS_UP_TO = 60  # atoms; above this, hydrogens start hidden
 ATOM_DOT = "●"  # an atom below the level-of-detail threshold
 LOD_DOTS = 1.6  # below this radius, in dots, an atom is one `●` (D2)
+PICK_RING_MIN_DOTS = 2.5  # a pick's ring never shrinks below this (D11)
 
 # Braille: each cell is a 2x4 dot grid, dot (x, y) -> bit.
 _BRAILLE_BIT = {
@@ -73,13 +61,6 @@ def _style(colour) -> Style:
     return style
 
 
-def _rgb(color) -> tuple[int, int, int]:
-    """`#rrggbb` or an `(r, g, b)` tuple as a triple."""
-    if isinstance(color, tuple):
-        return color
-    return (int(color[1:3], 16), int(color[3:5], 16), int(color[5:7], 16))
-
-
 def _hex(rgb) -> str:
     return "#%02x%02x%02x" % tuple(max(0, min(255, int(round(c)))) for c in rgb)
 
@@ -89,10 +70,16 @@ def _desaturate(rgb) -> tuple[float, float, float]:
     return tuple(c * (1.0 - ENV_DESATURATE) + grey * ENV_DESATURATE for c in rgb)
 
 
-def _mix(rgb, background, amount):
+def _mix(rgb, other, amount):
     if amount <= 0.0:
         return rgb
-    return tuple(c * (1.0 - amount) + b * amount for c, b in zip(rgb, background))
+    return tuple(c * (1.0 - amount) + b * amount for c, b in zip(rgb, other))
+
+
+def _tinted(colour, owner, group):
+    if colour is None or owner not in group:
+        return colour
+    return _mix(colour, GROUP_RGB, GROUP_TINT)
 
 
 @functools.lru_cache(maxsize=512)
@@ -122,12 +109,96 @@ def _disc(tenths: int):
     return radius, int(reach), tuple(rows)
 
 
-def _is_light(rgb) -> bool:
-    """Whether a pane background `(r, g, b)` is light, by the ITU-R BT.601
-    luma `0.299 r + 0.587 g + 0.114 b > 128` (D8). Text mode then picks the
-    dark H, C and bond greys, or the light glyphs vanish into the surface."""
-    r, g, b = rgb
-    return 0.299 * r + 0.587 * g + 0.114 * b > 128
+class _Dots:
+    """One layer's braille dots: the nearest depth at each dot and, where
+    there is ink, its braille bit, colour and owner.
+
+    `cells` is None for an off-screen layer. A live layer (`cells` set) also
+    keeps the three per-cell arrays up to date on every plot, which is what
+    the one-buffer frame uses; the see-through path builds them once after
+    compositing instead."""
+
+    __slots__ = ("depth", "ink", "colour", "owner", "ink_depth", "under", "cells")
+
+    def __init__(self, size: int, cells=None):
+        self.depth = [-math.inf] * size
+        self.ink = [0] * size
+        self.colour: list = [None] * size
+        self.owner: list = [None] * size
+        self.ink_depth = [-math.inf] * size
+        self.under: list = [None] * size
+        self.cells = cells
+
+    def plot(self, dots_w: int, dots_h: int, dx: int, dy: int, depth: float,
+             colour, owner, ink: bool = True, under=None, group=frozenset()) -> None:
+        if not (0 <= dx < dots_w and 0 <= dy < dots_h):
+            return
+        k = dy * dots_w + dx
+        if depth <= self.depth[k]:
+            return
+        self.depth[k] = depth
+        self.owner[k] = owner
+        bit = _BRAILLE_BIT[(dx & 1, dy & 3)]
+        if ink:
+            colour = _tinted(colour, owner, group)
+            self.ink[k] = bit
+            self.ink_depth[k] = depth
+            self.colour[k] = colour
+            self.under[k] = colour
+            if self.cells is not None:
+                bits, ink_depth, cell_colour = self.cells
+                width = dots_w // 2
+                cell = (dy >> 2) * width + (dx >> 1)
+                bits[cell] |= bit
+                if depth >= ink_depth[cell]:
+                    ink_depth[cell], cell_colour[cell] = depth, colour
+            return
+        previous = self.ink_depth[k]
+        self.ink[k] = 0
+        self.ink_depth[k] = -math.inf
+        self.colour[k] = None
+        self.under[k] = under
+        if self.cells is not None and previous != -math.inf:
+            bits, ink_depth, cell_colour = self.cells
+            width = dots_w // 2
+            cell = (dy >> 2) * width + (dx >> 1)
+            bits[cell] &= ~bit
+            if previous >= ink_depth[cell]:
+                _refresh_cell(self, dots_w, width, cell, dy >> 2, dx >> 1)
+
+
+def _refresh_cell(dots: _Dots, dots_w: int, width: int, cell: int, row: int, col: int) -> None:
+    bits, ink_depth, cell_colour = dots.cells
+    best, colour = -math.inf, None
+    base = row * 4 * dots_w + col * 2
+    for ddy in range(4):
+        i = base + ddy * dots_w
+        for ddx in range(2):
+            k = i + ddx
+            if dots.ink_depth[k] > best:
+                best, colour = dots.ink_depth[k], dots.colour[k]
+    ink_depth[cell], cell_colour[cell] = best, colour
+
+
+def _build_cells(dots: _Dots, dots_w: int, height: int, width: int):
+    """`(bits, ink depth, colour)` per cell from a composed layer, in one
+    pass over its dots: a cell's colour is its nearest inked dot's (D4)."""
+    bits = [0] * (width * height)
+    ink_depth = [-math.inf] * (width * height)
+    colour = [None] * (width * height)
+    for dy in range(height * 4):
+        base = dy * dots_w
+        cell_row = (dy >> 2) * width
+        for dx in range(dots_w):
+            k = base + dx
+            bit = dots.ink[k]
+            if not bit:
+                continue
+            cell = cell_row + (dx >> 1)
+            bits[cell] |= bit
+            if dots.ink_depth[k] >= ink_depth[cell]:
+                ink_depth[cell], colour[cell] = dots.ink_depth[k], dots.colour[k]
+    return bits, ink_depth, colour
 
 
 class Frame:
@@ -141,25 +212,35 @@ class Frame:
     nearest inked dot's depth and colour (D4)."""
 
     __slots__ = ("width", "height", "dots_w", "dots_h", "scale", "projected",
-                 "depth", "ink", "colour", "owner",
-                 "cell_bits", "cell_depth", "cell_colour", "glyphs", "_ink_depth")
+                 "dots", "cell_bits", "cell_depth", "cell_colour", "glyphs")
 
     def __init__(self, width, height, dots_w, dots_h, scale, projected):
         self.width, self.height = width, height
         self.dots_w, self.dots_h = dots_w, dots_h
         self.scale = scale
         self.projected = projected
-        size = dots_w * dots_h
-        self.depth = [-math.inf] * size
-        self.ink = [0] * size
-        self.colour: list = [None] * size
-        self.owner: list = [None] * size
-        cells = width * height
-        self.cell_bits = [0] * cells
-        self.cell_depth = [-math.inf] * cells
-        self.cell_colour: list = [None] * cells
+        cells = ([0] * (width * height), [-math.inf] * (width * height),
+                 [None] * (width * height))
+        self.dots = _Dots(dots_w * dots_h, cells)
+        self.cell_bits, self.cell_depth, self.cell_colour = cells
         self.glyphs: dict[int, tuple[str, Style, float]] = {}
-        self._ink_depth = [-math.inf] * size
+
+    # The dot arrays, under the names the tests and the picker use.
+    @property
+    def depth(self):
+        return self.dots.depth
+
+    @property
+    def ink(self):
+        return self.dots.ink
+
+    @property
+    def colour(self):
+        return self.dots.colour
+
+    @property
+    def owner(self):
+        return self.dots.owner
 
     def dot(self, dx: int, dy: int):
         """`(depth, ink bit, colour, owner)` at a dot, or the background."""
@@ -174,17 +255,6 @@ class Frame:
             return (0, None, -math.inf)
         c = row * self.width + col
         return (self.cell_bits[c], self.cell_colour[c], self.cell_depth[c])
-
-    def refresh_cell(self, cell: int, row: int, col: int) -> None:
-        best, colour = -math.inf, None
-        base = row * 4 * self.dots_w + col * 2
-        for ddy in range(4):
-            i = base + ddy * self.dots_w
-            for ddx in range(2):
-                k = i + ddx
-                if self._ink_depth[k] > best:
-                    best, colour = self._ink_depth[k], self.colour[k]
-        self.cell_depth[cell], self.cell_colour[cell] = best, colour
 
     def to_text(self) -> Text:
         text = Text(no_wrap=True, overflow="crop")
@@ -251,6 +321,43 @@ def atom_at(frame: Frame | None, cell: tuple[int, int],
     return min(votes, key=lambda i: (-votes[i], i))
 
 
+def _compose(dots_w: int, dots_h: int, qm: _Dots, env: _Dots,
+             background, group) -> _Dots:
+    """The pixel pane's see-through composite (D8), dot by dot.
+
+    Where an environment dot is in front, it is mixed toward the QM dot
+    behind it -- its ring's colour, or the atom's own colour for a hidden
+    inside -- or the background when no QM dot is behind; and the QM atom
+    behind owns the dot, so a QM atom under a host stick can still be picked
+    and labelled."""
+    out = _Dots(dots_w * dots_h)
+    size = dots_w * dots_h
+    for k in range(size):
+        qm_depth, env_depth = qm.depth[k], env.depth[k]
+        if qm_depth == -math.inf and env_depth == -math.inf:
+            continue
+        if env_depth > qm_depth:
+            colour = env.colour[k]
+            if colour is not None:
+                behind = qm.colour[k] or qm.under[k] or background
+                colour = _mix(colour, behind, SEE_THROUGH_ALPHA)
+            out.depth[k] = env_depth
+            out.owner[k] = qm.owner[k] if qm_depth != -math.inf else env.owner[k]
+            out.ink[k] = env.ink[k]
+            out.owner[k] = out.owner[k]
+            out.colour[k] = _tinted(colour, out.owner[k], group) if colour is not None else None
+            out.ink_depth[k] = env_depth if env.ink[k] else -math.inf
+            out.under[k] = out.colour[k]
+        else:
+            out.depth[k] = qm_depth
+            out.owner[k] = qm.owner[k]
+            out.ink[k] = qm.ink[k]
+            out.colour[k] = qm.colour[k]
+            out.ink_depth[k] = qm.ink_depth[k]
+            out.under[k] = qm.under[k]
+    return out
+
+
 def render_dots(
     atoms: list,
     width: int,
@@ -269,14 +376,11 @@ def render_dots(
     is_qm = [(i in qm_atom_indices) if multilayer else True for i in range(n)]
     visible = [view.show_hydrogens or el != "H" for el, *_ in atoms]
     background = view.background
-    light = _is_light(background)
-    palette = TEXT_ELEMENT_COLORS_LIGHT if light else ELEMENT_COLORS
+    group = frozenset(i for i in view.group if 0 <= i < n)
+    picked = frozenset(i for i in view.selected if 0 <= i < n)
 
     def element_rgb(element: str):
-        return _rgb(palette.get(element, DEFAULT_ELEMENT_COLOR))
-
-    def base_rgb(element: str):
-        return _rgb(ELEMENT_COLORS.get(element, DEFAULT_ELEMENT_COLOR))
+        return element_color(element, background)
 
     representation = view.representation
     if representation not in REPRESENTATIONS:
@@ -310,14 +414,6 @@ def render_dots(
         projected.append((ox + sx * scale, oy - sy * scale, depth))
 
     frame = Frame(width, height, dots_w, dots_h, scale, projected)
-    depth_buf = frame.depth
-    owner_buf = frame.owner
-    colour_buf = frame.colour
-    ink_buf = frame.ink
-    ink_depth = frame._ink_depth
-    cell_bits = frame.cell_bits
-    cell_depth = frame.cell_depth
-    cell_colour = frame.cell_colour
 
     # Fog circles the framing sphere (`raster._fog_depths`): an atom's fade
     # changes when its depth changes, never when the view turns (D5).
@@ -334,32 +430,12 @@ def render_dots(
         amount = FOG * step if qm else HOST_FOG * step ** HOST_FOG_POWER
         return _mix(rgb, background, amount)
 
-    def plot(dx: int, dy: int, depth: float, colour, owner, ink: bool = True) -> None:
-        if not (0 <= dx < dots_w and 0 <= dy < dots_h):
-            return
-        k = dy * dots_w + dx
-        if depth <= depth_buf[k]:
-            return
-        depth_buf[k] = depth
-        owner_buf[k] = owner
-        bit = _BRAILLE_BIT[(dx & 1, dy & 3)]
-        cell = (dy >> 2) * width + (dx >> 1)
-        if ink:
-            ink_buf[k] = bit
-            ink_depth[k] = depth
-            colour_buf[k] = colour
-            cell_bits[cell] |= bit
-            if depth >= cell_depth[cell]:
-                cell_depth[cell], cell_colour[cell] = depth, colour
-            return
-        previous = ink_depth[k]
-        ink_buf[k] = 0
-        ink_depth[k] = -math.inf
-        colour_buf[k] = None
-        if previous != -math.inf:
-            cell_bits[cell] &= ~bit
-            if previous >= cell_depth[cell]:
-                frame.refresh_cell(cell, dy >> 2, dx >> 1)
+    see_through = bool(view.see_through and multilayer)
+    if see_through:
+        qm_dots = _Dots(dots_w * dots_h)
+        env_dots = _Dots(dots_w * dots_h)
+    else:
+        qm_dots = env_dots = frame.dots
 
     pairs = bond_list if bond_list is not None else bonds(atoms)
     has_bond = [False] * n
@@ -378,20 +454,13 @@ def render_dots(
             elif qm_bond:
                 colours = (element_rgb(atoms[i][0]), element_rgb(atoms[j][0]))
             else:
-                colours = (_desaturate(base_rgb(atoms[i][0])),
-                           _desaturate(base_rgb(atoms[j][0])))
-            _bond(int(projected[i][0]), int(projected[i][1]), int(projected[j][0]),
-                  int(projected[j][1]), projected[i][2], projected[j][2],
-                  colours[0], colours[1], i, j, qm_bond, fogged, plot)
-
-    # Glyph cells: a below-threshold atom's `●`, a label, a group atom or a
-    # pick. A glyph loses its cell to ink that is nearer than the atom it
-    # names, so a bond in front of an atom still draws over it.
-    glyphs = frame.glyphs
-
-    def put_glyph(cell: int, chars: str, style: Style, depth: float) -> None:
-        if 0 <= cell < width * height and (cell not in glyphs or depth >= glyphs[cell][2]):
-            glyphs[cell] = (chars, style, depth)
+                colours = (_desaturate(element_rgb(atoms[i][0])),
+                           _desaturate(element_rgb(atoms[j][0])))
+            target = qm_dots if qm_bond else env_dots
+            _bond(target, dots_w, dots_h, int(projected[i][0]), int(projected[i][1]),
+                  int(projected[j][0]), int(projected[j][1]), projected[i][2],
+                  projected[j][2], colours[0], colours[1], i, j, qm_bond, fogged,
+                  group)
 
     for i in sorted(range(n), key=lambda k: projected[k][2]):
         if not visible[i] or not is_qm[i]:
@@ -401,27 +470,25 @@ def render_dots(
         element = atoms[i][0]
         atom_depth = projected[i][2]
         r = atom_radius(element, representation, has_bond[i])
-        sx, sy = projected[i][0], projected[i][1]
-        row, col = int(sy) // 4, int(sx) // 2
-        label = element[:2] if view.show_labels else ""
         if r is None:
-            if label and 0 <= row < height:
-                put_glyph(row * width + col, label,
-                          _style(fogged(element_rgb(element), atom_depth, True)),
-                          atom_depth)
             continue
         R = r * scale
         rgb = fogged(element_rgb(element), atom_depth, True)
         if R < LOD_DOTS:
-            chars = label or ATOM_DOT
+            row, col = int(projected[i][1]) // 4, int(projected[i][0]) // 2
             if 0 <= row < height:
-                put_glyph(row * width + col, chars, _style(rgb), atom_depth)
+                _put_glyph(frame, width, height, row * width + col, ATOM_DOT,
+                           _style(rgb), atom_depth)
             continue
         # D1/D3: a one-dot ring at the atom's centre depth, and an inside
         # that keeps the sphere's surface depth and draws no ink.
         _radius, reach, rows = _disc(int(round(R * 10.0)))
-        cxi, cyi = int(round(sx)), int(round(sy))
-        if reach <= cxi < dots_w - reach and reach <= cyi < dots_h - reach:
+        cxi, cyi = int(round(projected[i][0])), int(round(projected[i][1]))
+        live = qm_dots.cells is not None
+        if live and reach <= cxi < dots_w - reach and reach <= cyi < dots_h - reach:
+            depth_buf, owner_buf = qm_dots.depth, qm_dots.owner
+            ink_buf, ink_depth = qm_dots.ink, qm_dots.ink_depth
+            colour_buf = qm_dots.colour
             for dy, inside, ring in rows:
                 base = (cyi + dy) * dots_w + cxi
                 for dx, factor in inside:
@@ -435,45 +502,92 @@ def render_dots(
                         if ink_depth[k] != -math.inf:
                             bits = ink_buf[k]
                             cell = ((cyi + dy) >> 2) * width + ((cxi + dx) >> 1)
-                            cell_bits[cell] &= ~bits
-                            if ink_depth[k] >= cell_depth[cell]:
-                                frame.refresh_cell(cell, (cyi + dy) >> 2, (cxi + dx) >> 1)
+                            frame.cell_bits[cell] &= ~bits
+                            if ink_depth[k] >= frame.cell_depth[cell]:
+                                _refresh_cell(frame.dots, dots_w, width, cell,
+                                              (cyi + dy) >> 2, (cxi + dx) >> 1)
                             ink_buf[k] = 0
                             ink_depth[k] = -math.inf
                             colour_buf[k] = None
+                            qm_dots.under[k] = rgb
+                        else:
+                            qm_dots.under[k] = rgb
                 for dx in ring:
-                    plot(cxi + dx, cyi + dy, atom_depth, rgb, i)
+                    qm_dots.plot(dots_w, dots_h, cxi + dx, cyi + dy, atom_depth, rgb, i,
+                                 group=group)
         else:
             for dy, inside, ring in rows:
                 yy = cyi + dy
                 if not 0 <= yy < dots_h:
                     continue
                 for dx, factor in inside:
-                    xx = cxi + dx
-                    if 0 <= xx < dots_w:
-                        plot(xx, yy, atom_depth + r * factor, None, i, ink=False)
+                    qm_dots.plot(dots_w, dots_h, cxi + dx, yy, atom_depth + r * factor,
+                                 None, i, ink=False, under=rgb, group=group)
                 for dx in ring:
-                    if 0 <= cxi + dx < dots_w:
-                        plot(cxi + dx, yy, atom_depth, rgb, i)
-        if label and 0 <= row < height:
-            put_glyph(row * width + col, label, _style(rgb), atom_depth)
+                    qm_dots.plot(dots_w, dots_h, cxi + dx, yy, atom_depth, rgb, i,
+                                 group=group)
 
-    # D13: the group is drawn over the new atoms; a pick still wins a shared
-    # cell. Each keeps today's text look until ticket 3.
-    for i in sorted(view.group):
-        if not (0 <= i < n) or not visible[i]:
+    if see_through:
+        composed = _compose(dots_w, dots_h, qm_dots, env_dots, background, group)
+        frame.dots = composed
+        frame.cell_bits, frame.cell_depth, frame.cell_colour = _build_cells(
+            composed, dots_w, height, width)
+        composed.cells = (frame.cell_bits, frame.cell_depth, frame.cell_colour)
+
+    # D11: a pick is a SELECTION_RGB ring at SELECTION_RING_SCALE x the CPK
+    # ball radius, never under 2.5 dots, and its number in LABEL_RGB -- with
+    # no occlusion, layer or `show_hydrogens` test. Drawn last, at infinite
+    # depth, so it wins a cell shared with a group dot.
+    for i in range(n):
+        if i not in picked:
             continue
-        chars = atoms[i][0][:2] if view.show_labels else ATOM_DOT
+        element = atoms[i][0]
+        r = max(PICK_RING_MIN_DOTS,
+                SELECTION_RING_SCALE * BALL_SCALE
+                * VDW_RADII.get(element, DEFAULT_VDW_RADIUS) * scale)
+        _radius, reach, rows = _disc(int(round(r * 10.0)))
+        cxi, cyi = int(round(projected[i][0])), int(round(projected[i][1]))
+        for dy, _inside, ring in rows:
+            for dx in ring:
+                frame.dots.plot(dots_w, dots_h, cxi + dx, cyi + dy, math.inf,
+                                SELECTION_RGB, i)
         row, col = int(projected[i][1]) // 4, int(projected[i][0]) // 2
-        if 0 <= row < height:
-            put_glyph(row * width + col, chars, GROUP_STYLE, math.inf)
-    for i in view.selected:
-        if not 0 <= i < n:
-            continue
-        row, col = int(projected[i][1]) // 4, int(projected[i][0]) // 2
-        if 0 <= row < height:
-            put_glyph(row * width + col, str(i), SELECTED_STYLE, math.inf)
+        _put_glyph(frame, width, height, row * width + col, str(i),
+                   _style(LABEL_RGB), math.inf)
+
+    # D9: `l` writes each visible, unpicked QM atom's NUMBER in LABEL_RGB,
+    # centred on the atom. An atom with no drawn dot of its own left is
+    # hidden behind a nearer one and gets none (the pixel `_is_visible`
+    # rule, answered from this owner map); in wireframe a bonded atom is
+    # visible through its bond halves, as in the pixel pane.
+    if view.show_labels:
+        drawn = {owner for k, owner in enumerate(frame.owner)
+                 if owner is not None and frame.ink[k]}
+        for i in range(n):
+            if not visible[i] or not is_qm[i] or i in picked:
+                continue
+            element = atoms[i][0]
+            r = atom_radius(element, representation, has_bond[i])
+            if r is not None and r * scale < LOD_DOTS:
+                row, col = int(projected[i][1]) // 4, int(projected[i][0]) // 2
+                if 0 <= row < height:
+                    cell = row * width + col
+                    if frame.cell_bits[cell] and frame.cell_depth[cell] > projected[i][2]:
+                        continue
+            elif i not in drawn:
+                continue
+            row, col = int(projected[i][1]) // 4, int(projected[i][0]) // 2
+            if 0 <= row < height:
+                _put_glyph(frame, width, height, row * width + col, str(i),
+                           _style(LABEL_RGB), math.inf)
     return frame
+
+
+def _put_glyph(frame: Frame, width: int, height: int, cell: int, chars: str,
+               style: Style, depth: float) -> None:
+    if 0 <= cell < width * height and (cell not in frame.glyphs
+                                       or depth >= frame.glyphs[cell][2]):
+        frame.glyphs[cell] = (chars, style, depth)
 
 
 def render(
@@ -494,8 +608,9 @@ def render(
     return frame.to_text()
 
 
-def _bond(x0: int, y0: int, x1: int, y1: int, z0: float, z1: float,
-          rgb_a, rgb_b, owner_a: int, owner_b: int, qm: bool, fogged, plot) -> None:
+def _bond(layer: _Dots, dots_w: int, dots_h: int, x0: int, y0: int, x1: int, y1: int,
+          z0: float, z1: float, rgb_a, rgb_b, owner_a: int, owner_b: int, qm: bool,
+          fogged, group) -> None:
     """Bresenham, all octants, carrying the depth interpolated between the two
     atoms. Each half keeps its own atom's colour and owns its dots, so a click
     on the bond can say which atom it belongs to (D14)."""
@@ -508,9 +623,11 @@ def _bond(x0: int, y0: int, x1: int, y1: int, z0: float, z1: float,
         t = i / steps if steps else 0.0
         depth = z0 + (z1 - z0) * t
         if t <= 0.5:
-            plot(x0, y0, depth, fogged(rgb_a, depth, qm), owner_a)
+            layer.plot(dots_w, dots_h, x0, y0, depth, fogged(rgb_a, depth, qm),
+                       owner_a, group=group)
         else:
-            plot(x0, y0, depth, fogged(rgb_b, depth, qm), owner_b)
+            layer.plot(dots_w, dots_h, x0, y0, depth, fogged(rgb_b, depth, qm),
+                       owner_b, group=group)
         if x0 == x1 and y0 == y1:
             return
         e2 = 2 * err

@@ -23,11 +23,10 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
 from ..core.geometry import (
-    BALL_BOND_RGB, BALL_SCALE, DEFAULT_ELEMENT_COLOR, DEFAULT_VDW_RADIUS,
-    ELEMENT_COLORS, ENV_DESATURATE, FOG, GROUP_RGB, GROUP_TINT, HOST_FOG,
-    HOST_FOG_POWER, LABEL_RGB, SEE_THROUGH_ALPHA, SELECTION_RGB,
-    SELECTION_RING_SCALE, VDW_RADII, View, atom_radius,
-    bonds, camera_basis, camera_forward,
+    BALL_BOND_RGB, BALL_SCALE, DEFAULT_VDW_RADIUS, ENV_DESATURATE, FOG, GROUP_RGB,
+    GROUP_TINT, HOST_FOG, HOST_FOG_POWER, LABEL_RGB, SEE_THROUGH_ALPHA,
+    SELECTION_RGB, SELECTION_RING_SCALE, VDW_RADII, View, atom_radius, bonds,
+    camera_basis, camera_forward, element_color,
 )
 
 
@@ -75,9 +74,10 @@ class _Layer:
                    np.full((height, width), -1, dtype=int))
 
 
-def _rgb(element: str) -> np.ndarray:
-    colour = ELEMENT_COLORS.get(element, DEFAULT_ELEMENT_COLOR)
-    return np.array([int(colour[i:i + 2], 16) for i in (1, 3, 5)], dtype=float)
+def _rgb(element: str, background=(30, 30, 30)) -> np.ndarray:
+    """An element's drawn colour (D12), shared with the text renderer, as
+    floats for the sphere arithmetic."""
+    return np.array(element_color(element, background), dtype=float)
 
 
 def _desaturate(rgb: np.ndarray) -> np.ndarray:
@@ -289,11 +289,12 @@ def _draw_geometry(atoms, view, pairs, has_bond, sx, sy, depth, scale,
                 if representation == "cpk":
                     rgb_a = rgb_b = np.asarray(BALL_BOND_RGB, dtype=float)
                 else:
-                    rgb_a, rgb_b = _rgb(atoms[i][0]), _rgb(atoms[j][0])
+                    rgb_a = _rgb(atoms[i][0], view.background)
+                    rgb_b = _rgb(atoms[j][0], view.background)
             else:
                 radius = ENV_BOND_RADIUS
-                rgb_a = _desaturate(_rgb(atoms[i][0]))
-                rgb_b = _desaturate(_rgb(atoms[j][0]))
+                rgb_a = _desaturate(_rgb(atoms[i][0], view.background))
+                rgb_b = _desaturate(_rgb(atoms[j][0], view.background))
             length = float(np.linalg.norm(coords[j] - coords[i]))
             _draw_bond(layer.zbuf, layer.color, layer.owner,
                        (sx[i], sy[i], depth[i]), (sx[j], sy[j], depth[j]),
@@ -312,7 +313,7 @@ def _draw_geometry(atoms, view, pairs, has_bond, sx, sy, depth, scale,
         if radius is None:
             continue
         _draw_sphere(qm.zbuf, qm.color, qm.owner, sx[i], sy[i], depth[i], radius, scale,
-                     _rgb(element), i)
+                     _rgb(element, view.background), i)
 
 
 def _composite(env: _Layer, qm: _Layer) -> tuple[_Layer, np.ndarray]:
