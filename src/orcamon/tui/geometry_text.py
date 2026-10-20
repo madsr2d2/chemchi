@@ -576,29 +576,6 @@ def render_dots(
             frame.dots, dots_w, height, width)
         frame.dots.cells = (frame.cell_bits, frame.cell_depth, frame.cell_colour)
 
-    # D11: a pick is a SELECTION_RGB ring at SELECTION_RING_SCALE x the CPK
-    # ball radius, never under 2.5 dots, and its number in LABEL_RGB -- with
-    # no occlusion, layer or `show_hydrogens` test. Drawn last, at infinite
-    # depth, so it wins a cell shared with a group dot. Its dots keep the
-    # owner map: `owns=False` paints the ring over the frame without taking
-    # a dot, as `raster.render` copies `owner_out` before `_draw_selection`.
-    for i in range(n):
-        if i not in picked:
-            continue
-        element = atoms[i][0]
-        r = max(PICK_RING_MIN_DOTS,
-                SELECTION_RING_SCALE * BALL_SCALE
-                * VDW_RADII.get(element, DEFAULT_VDW_RADIUS) * scale)
-        _radius, reach, rows = _disc(int(round(r * 10.0)), dot_aspect)
-        cxi, cyi = int(round(projected[i][0])), int(round(projected[i][1]))
-        for dy, _inside, ring in rows:
-            for dx in ring:
-                frame.dots.plot(dots_w, dots_h, cxi + dx, cyi + dy, math.inf,
-                                SELECTION_RGB, i, owns=False)
-        row, col = int(projected[i][1]) // 4, int(projected[i][0]) // 2
-        _put_glyph(frame, width, height, row, col, str(i),
-                   _style(LABEL_RGB), math.inf)
-
     # D9: `l` writes each visible, unpicked QM atom's NUMBER in LABEL_RGB,
     # centred on the atom. An atom with no drawn dot of its own left is
     # hidden behind a nearer one and gets none (the pixel `_is_visible`
@@ -624,6 +601,32 @@ def render_dots(
             if 0 <= row < height:
                 _put_glyph(frame, width, height, row, col, str(i),
                            _style(LABEL_RGB), math.inf)
+
+    # D11: a pick is a SELECTION_RGB ring at SELECTION_RING_SCALE x the CPK
+    # ball radius, never under 2.5 dots, and its number in LABEL_RGB -- with
+    # no occlusion, layer or `show_hydrogens` test. Drawn last, at infinite
+    # depth, so it wins a cell shared with a group dot. Its dots keep the
+    # owner map: `owns=False` paints the ring over the frame without taking
+    # a dot, as `raster.render` copies `owner_out` before `_draw_selection`.
+    # After the labels, as the pixel pane draws its selection after
+    # `_draw_labels`, so no neighbour's label writes over a pick's number.
+    for i in range(n):
+        if i not in picked:
+            continue
+        element = atoms[i][0]
+        r = max(PICK_RING_MIN_DOTS,
+                SELECTION_RING_SCALE * BALL_SCALE
+                * VDW_RADII.get(element, DEFAULT_VDW_RADIUS) * scale)
+        _radius, reach, rows = _disc(int(round(r * 10.0)), dot_aspect)
+        cxi, cyi = int(round(projected[i][0])), int(round(projected[i][1]))
+        for dy, _inside, ring in rows:
+            for dx in ring:
+                frame.dots.plot(dots_w, dots_h, cxi + dx, cyi + dy, math.inf,
+                                SELECTION_RGB, i, owns=False)
+        row, col = int(projected[i][1]) // 4, int(projected[i][0]) // 2
+        _put_glyph(frame, width, height, row, col, str(i),
+                   _style(LABEL_RGB), math.inf)
+
     return frame
 
 
