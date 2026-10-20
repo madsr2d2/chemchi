@@ -107,7 +107,9 @@ ROTATE_STEP_DEG = 5.0
 # Window over which repeated input is folded into one action. Long enough to
 # swallow a held key's repeat rate, short enough that a single press still
 # feels immediate -- which it is, because the first press of a burst is acted
-# on at once (see Coalescer).
+# on at once (see Coalescer). The pixel panes, whose frames are image
+# transmissions, and the jobs list use this fixed window; the text pane takes
+# its window from its frame pacer instead.
 COALESCE_S = 0.12
 
 # How often the TUI looks for an agent's `orcamon focus` request, and how long
@@ -131,21 +133,29 @@ class Coalescer:
     repeat, which over ssh arrives faster than it can drain; Textual's output
     queue is bounded, so a backlog there stalls the writer thread and with it
     the UI. `owner` is any Textual MessagePump (a widget or the app), whose
-    set_timer keeps the trailing call on the main thread."""
+    set_timer keeps the trailing call on the main thread.
 
-    def __init__(self, owner, delay: float, action) -> None:
+    `delay` is a number of seconds, or a callable answering one, which is read
+    afresh at each request -- the text pane ties its window to its frame pacer,
+    so the window follows the rate the pane is drawing at."""
+
+    def __init__(self, owner, delay, action) -> None:
         self._owner = owner
         self._delay = delay
         self._action = action
         self._timer = None
         self._last_fired = 0.0
 
+    def _window(self) -> float:
+        return self._delay() if callable(self._delay) else self._delay
+
     def request(self) -> None:
         self.cancel()
-        if time.monotonic() - self._last_fired >= self._delay:
+        delay = self._window()
+        if time.monotonic() - self._last_fired >= delay:
             self._fire()
         else:
-            self._timer = self._owner.set_timer(self._delay, self._fire)
+            self._timer = self._owner.set_timer(delay, self._fire)
 
     def _fire(self) -> None:
         self._timer = None
@@ -2005,6 +2015,7 @@ class TextGeometry(RotatableGeometryImage):
         # way), but both are driven by this one tick, so running both draws one
         # frame per interval rather than one per animation.
         self._anim_timer = None
+        self._input = Coalescer(self, self.pacer.interval, self._on_change)
 
     def _schedule_tick(self) -> None:
         """Wait one pacer interval, then draw the next frame."""
