@@ -3729,6 +3729,47 @@ def test_picking_follows_the_dot_aspect():
           f"{plain[0]} vs {stretched[0]}")
 
 
+def test_a_label_never_writes_over_a_picks_number():
+    print("\nD4/D11: picks draw last, so with `l` on no neighbour's label "
+          "writes over a pick's number")
+    from orcamon.core.geometry import View
+    from orcamon.tui import geometry_text
+
+    cells = (60, 30)
+    view = View(elev=0, azim=0, show_labels=True, fog=False, selected=(12,))
+    # Twelve carbons spread out below, so the pick has a two-digit number;
+    # atom 12 at the origin and atom 13 one cell to its right.
+    placed = None
+    for gap in (0.2, 0.25, 0.3, 0.35, 0.4, 0.45, 0.5):
+        atoms = [("C", 0.0, -10.0 + 20.0 * k / 11, -6.0) for k in range(12)]
+        atoms += [("C", 0.0, 0.0, 0.0), ("C", 0.0, gap, 0.0)]
+        frame = geometry_text.render_dots(atoms, *cells, view)
+        c12 = (int(frame.projected[12][0]) // 2, int(frame.projected[12][1]) // 4)
+        c13 = (int(frame.projected[13][0]) // 2, int(frame.projected[13][1]) // 4)
+        if c13 == (c12[0] + 1, c12[1]):
+            placed = (atoms, c12)
+            break
+    check("a separation puts atom 13's label in the second cell of pick 12's number",
+          placed is not None)
+    if placed is not None:
+        atoms, c12 = placed
+        line = geometry_text.render(atoms, *cells, view).plain.split("\n")[c12[1]]
+        check("the pick's cells read 12, not the neighbour's label",
+              line[c12[0]:c12[0] + 2] == "12", repr(line[c12[0]:c12[0] + 3]))
+
+    atoms = geometry_fixture()
+    wrong = []
+    for i in range(len(atoms)):
+        picked = View(show_labels=True, selected=(i,))
+        frame = geometry_text.render_dots(atoms, 100, 40, picked)
+        col, row = int(frame.projected[i][0]) // 2, int(frame.projected[i][1]) // 4
+        line = geometry_text.render(atoms, 100, 40, picked).plain.split("\n")[row]
+        if line[col:col + len(str(i))] != str(i)[:100 - col]:
+            wrong.append((i, line[col:col + 3]))
+    check("on the 133-atom fixture with `l` on, every single pick shows its own number",
+          not wrong, f"{len(wrong)} of {len(atoms)}, e.g. {wrong[:5]}")
+
+
 def test_a_glyph_outside_the_pane_is_not_written():
     print("\nD11/D9: a glyph outside the pane's columns is dropped, and one "
           "that runs past the right edge is clipped")
@@ -9227,6 +9268,7 @@ TESTS = [
     "test_no_atom_leaves_the_pane_at_any_dot_aspect",
     "test_picking_follows_the_dot_aspect",
     "test_a_glyph_outside_the_pane_is_not_written",
+    "test_a_label_never_writes_over_a_picks_number",
     "test_vdw_draws_no_bond_sticks_in_text",
     "test_vdw_keeps_the_environment_in_text",
     "test_text_vdw_framing_agrees_with_picking",
