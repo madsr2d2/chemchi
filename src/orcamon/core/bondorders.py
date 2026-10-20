@@ -34,6 +34,31 @@ WEAK_BELOW = 0.5
 PARTIAL_FROM = 0.2
 
 
+SOLID = "solid"
+DASHED = "dashed"
+
+
+def lines(value) -> tuple[str, ...]:
+    """How an order is drawn (D15), as the lines both panes need: one solid
+    line for a pair the block does not cover (`None`); a dashed line under
+    `WEAK_BELOW` -- which includes a covered pair the block omits, order
+    0.0; one solid line up to 1.4; one solid and one dashed for an aromatic
+    order; two solid lines up to 2.5; three from 2.5 up. The renderers place
+    the extra lines (2.5 dots apart in text, parallel thinner sticks in
+    pixels); neither decides which lines an order means."""
+    if value is None:
+        return (SOLID,)
+    if value < WEAK_BELOW:
+        return (DASHED,)
+    if value < 1.4:
+        return (SOLID,)
+    if value < 1.6:
+        return (SOLID, DASHED)
+    if value < 2.5:
+        return (SOLID, SOLID)
+    return (SOLID, SOLID, SOLID)
+
+
 @dataclass(frozen=True)
 class BondOrders:
     """One geometry's bond orders, mapped into the geometry's own numbering.

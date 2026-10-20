@@ -28,6 +28,7 @@ from ..core.geometry import (
     SELECTION_RGB, SELECTION_RING_SCALE, VDW_RADII, View, atom_radius, bonds,
     camera_basis, camera_forward, element_color,
 )
+from ..core.bondorders import DASHED, order as order_value, lines as order_lines
 
 
 def _normalize(v):
@@ -45,6 +46,8 @@ BOND_RADIUS = {"cpk": 0.10, "wireframe": 0.09}
 ENV_BOND_RADIUS = 0.06                # the environment layer's thin sticks
 SAMPLE_SPACING = 1.2                  # bond sample spacing, in bond radii
 MAX_SAMPLES_PER_BOND = 64
+BOND_ORDER_OFFSET = 0.16              # angstrom between an order's parallel sticks
+BOND_ORDER_THIN = 0.6                 # an extra stick's radius, as a fraction
 DISTANCE_RGB = (255, 224, 102)
 SELECTION_RING_MIN_PX = 8
 SELECTION_RING_WIDTH = 3
@@ -231,7 +234,7 @@ def _draw_sphere(zbuf, color, owner, cx, cy, z0, radius, scale, rgb, atom_index)
 
 
 def _draw_bond(zbuf, color, owner, a, b, length, radius, scale, rgb_a, rgb_b,
-               owner_a, owner_b):
+               owner_a, owner_b, dashed: bool = False):
     """A bond is a row of spheres of `radius` from screen point `a` to `b`
     (`(x, y, depth)`), spaced SAMPLE_SPACING * radius apart along its true 3D
     length, with the depth interpolated between the two ends. One loop, one
@@ -245,6 +248,8 @@ def _draw_bond(zbuf, color, owner, a, b, length, radius, scale, rgb_a, rgb_b,
     ax, ay, az = a
     bx, by, bz = b
     for s in range(count):
+        if dashed and s % 2:
+            continue
         t = s / (count - 1)
         rgb, k = (rgb_a, owner_a) if t <= 0.5 else (rgb_b, owner_b)
         _draw_sphere(zbuf, color, owner,
@@ -272,7 +277,7 @@ def _bonded_mask(pairs, visible: list, n: int) -> list:
 
 
 def _draw_geometry(atoms, view, pairs, has_bond, sx, sy, depth, scale,
-                   is_qm, visible, env: _Layer, qm: _Layer):
+                   is_qm, visible, env: _Layer, qm: _Layer, bond_orders=None):
     coords = np.array([(x, y, z) for _el, x, y, z in atoms], dtype=float)
     representation = view.representation
     for qm_bond in (False, True):
@@ -296,10 +301,22 @@ def _draw_geometry(atoms, view, pairs, has_bond, sx, sy, depth, scale,
                 rgb_a = _desaturate(_rgb(atoms[i][0], view.background))
                 rgb_b = _desaturate(_rgb(atoms[j][0], view.background))
             length = float(np.linalg.norm(coords[j] - coords[i]))
-            _draw_bond(layer.zbuf, layer.color, layer.owner,
-                       (sx[i], sy[i], depth[i]), (sx[j], sy[j], depth[j]),
-                       length, radius, scale, rgb_a, rgb_b,
-                       _bond_owner(i, len(atoms)), _bond_owner(j, len(atoms)))
+            drawing = order_lines(order_value(bond_orders, i, j))
+            dx, dy = float(sx[j] - sx[i]), float(sy[j] - sy[i])
+            span = (dx * dx + dy * dy) ** 0.5 or 1.0
+            perp = (-dy / span, dx / span)
+            offsets = [0.0]
+            for n in range(1, len(drawing)):
+                sign = 1 if n % 2 == 1 else -1
+                offsets.append(sign * BOND_ORDER_OFFSET * scale * ((n + 1) // 2))
+            for kind, offset in zip(drawing, offsets):
+                stick = radius if offset == 0.0 else radius * BOND_ORDER_THIN
+                _draw_bond(layer.zbuf, layer.color, layer.owner,
+                           (sx[i] + perp[0] * offset, sy[i] + perp[1] * offset, depth[i]),
+                           (sx[j] + perp[0] * offset, sy[j] + perp[1] * offset, depth[j]),
+                           length, stick, scale, rgb_a, rgb_b,
+                           _bond_owner(i, len(atoms)), _bond_owner(j, len(atoms)),
+                           dashed=(kind == DASHED))
     # The environment never gets a ball: on vdW the host would bury the QM
     # region the pane exists to show, and on the other representations its
     # thin desaturated sticks are what marks it as the lower layer. This holds
@@ -504,6 +521,7 @@ def render(atoms: list, view: View | None = None, *,
            qm_atom_indices: set | None = None,
            size_px: tuple[int, int] = (900, 750),
            bond_list: list[tuple[int, int]] | None = None,
+           bond_orders=None,
            owner_out: list | None = None) -> Image.Image:
     """A shaded, z-buffered frame of `atoms` under `view`. An empty atom list
     gives a background-filled image of `size_px`.
@@ -526,7 +544,7 @@ def render(atoms: list, view: View | None = None, *,
         pairs = bond_list if bond_list is not None else bonds(atoms)
         has_bond = _bonded_mask(pairs, visible, n)
         _draw_geometry(atoms, view, pairs, has_bond, sx, sy, depth, scale,
-                       is_qm, visible, env, qm)
+                       is_qm, visible, env, qm, bond_orders)
         if view.fog:
             near, far = _fog_depths(atoms, view)
             _apply_fog(qm, near, far, FOG, 1.0, view.background)

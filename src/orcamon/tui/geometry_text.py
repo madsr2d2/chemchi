@@ -34,6 +34,7 @@ import math
 from rich.style import Style
 from rich.text import Text
 
+from ..core.bondorders import DASHED, SOLID, lines as order_lines, order as order_value
 from ..core.geometry import (
     BALL_BOND_RGB, BALL_SCALE, DEFAULT_VDW_RADIUS, ENV_DESATURATE, FOG, GROUP_RGB,
     GROUP_TINT, HOST_FOG, HOST_FOG_POWER, LABEL_RGB, REPRESENTATIONS,
@@ -365,6 +366,7 @@ def render_dots(
     view: View | None = None,
     qm_atom_indices: set | None = None,
     bond_list: list[tuple[int, int]] | None = None,
+    bond_orders=None,
 ) -> Frame | None:
     """The braille dot buffer `render` turns into cells, or None when there
     is nothing to draw."""
@@ -457,10 +459,11 @@ def render_dots(
                 colours = (_desaturate(element_rgb(atoms[i][0])),
                            _desaturate(element_rgb(atoms[j][0])))
             target = qm_dots if qm_bond else env_dots
+            drawing = order_lines(order_value(bond_orders, i, j))
             _bond(target, dots_w, dots_h, int(projected[i][0]), int(projected[i][1]),
                   int(projected[j][0]), int(projected[j][1]), projected[i][2],
                   projected[j][2], colours[0], colours[1], i, j, qm_bond, fogged,
-                  group)
+                  group, drawing)
 
     for i in sorted(range(n), key=lambda k: projected[k][2]):
         if not visible[i] or not is_qm[i]:
@@ -597,11 +600,14 @@ def render(
     view: View | None = None,
     qm_atom_indices: set | None = None,
     bond_list: list[tuple[int, int]] | None = None,
+    bond_orders=None,
 ) -> Text:
     """`atoms` drawn into `width` x `height` cells. `bond_list` may be passed
     in when the caller caches it -- the bonds of a geometry do not change as
-    it is rotated."""
-    frame = render_dots(atoms, width, height, view, qm_atom_indices, bond_list)
+    it is rotated; `bond_orders` is the `bondorders.BondOrders` of the shown
+    point, or None."""
+    frame = render_dots(atoms, width, height, view, qm_atom_indices, bond_list,
+                        bond_orders)
     if frame is None:
         width, height = max(0, width), max(0, height)
         return Text("\n".join(" " * width for _ in range(height)))
@@ -610,24 +616,45 @@ def render(
 
 def _bond(layer: _Dots, dots_w: int, dots_h: int, x0: int, y0: int, x1: int, y1: int,
           z0: float, z1: float, rgb_a, rgb_b, owner_a: int, owner_b: int, qm: bool,
-          fogged, group) -> None:
-    """Bresenham, all octants, carrying the depth interpolated between the two
-    atoms. Each half keeps its own atom's colour and owns its dots, so a click
-    on the bond can say which atom it belongs to (D14)."""
+          fogged, group, drawing=(SOLID,)) -> None:
+    """One line per line the order's drawing names (D15): the axis, then each
+    extra line 2.5 dots perpendicular to it, alternating sides, so a double
+    is two lines and a triple three. A dashed line plots every other dot.
+
+    Each line is Bresenham over all octants, carrying the depth interpolated
+    between the two atoms; each half keeps its own atom's colour and owns its
+    dots, so a click on the bond can say which atom it belongs to (D14)."""
+    dx, dy = x1 - x0, y1 - y0
+    length = math.hypot(dx, dy) or 1.0
+    perp = (-dy / length, dx / length)
+    offsets = [0.0]
+    for n in range(1, len(drawing)):
+        sign = 1 if n % 2 == 1 else -1
+        offsets.append(sign * 2.5 * ((n + 1) // 2))
+    for kind, offset in zip(drawing, offsets):
+        ox, oy = int(round(perp[0] * offset)), int(round(perp[1] * offset))
+        _line(layer, dots_w, dots_h, x0 + ox, y0 + oy, x1 + ox, y1 + oy, z0, z1,
+              rgb_a, rgb_b, owner_a, owner_b, qm, fogged, group, kind == DASHED)
+
+
+def _line(layer: _Dots, dots_w: int, dots_h: int, x0: int, y0: int, x1: int, y1: int,
+          z0: float, z1: float, rgb_a, rgb_b, owner_a: int, owner_b: int, qm: bool,
+          fogged, group, dashed: bool) -> None:
     dx, dy = abs(x1 - x0), -abs(y1 - y0)
     sx, sy = (1 if x0 < x1 else -1), (1 if y0 < y1 else -1)
     steps = max(abs(x1 - x0), abs(y1 - y0))
     err = dx + dy
     i = 0
     while True:
-        t = i / steps if steps else 0.0
-        depth = z0 + (z1 - z0) * t
-        if t <= 0.5:
-            layer.plot(dots_w, dots_h, x0, y0, depth, fogged(rgb_a, depth, qm),
-                       owner_a, group=group)
-        else:
-            layer.plot(dots_w, dots_h, x0, y0, depth, fogged(rgb_b, depth, qm),
-                       owner_b, group=group)
+        if not dashed or i % 2 == 0:
+            t = i / steps if steps else 0.0
+            depth = z0 + (z1 - z0) * t
+            if t <= 0.5:
+                layer.plot(dots_w, dots_h, x0, y0, depth, fogged(rgb_a, depth, qm),
+                           owner_a, group=group)
+            else:
+                layer.plot(dots_w, dots_h, x0, y0, depth, fogged(rgb_b, depth, qm),
+                           owner_b, group=group)
         if x0 == x1 and y0 == y1:
             return
         e2 = 2 * err
