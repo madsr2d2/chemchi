@@ -137,12 +137,21 @@ class Coalescer:
 
     `delay` is a number of seconds, or a callable answering one, which is read
     afresh at each request -- the text pane ties its window to its frame pacer,
-    so the window follows the rate the pane is drawing at."""
+    so the window follows the rate the pane is drawing at.
 
-    def __init__(self, owner, delay, action) -> None:
+    By default every request restarts the trailing timer a whole window from
+    itself, so input arriving faster than the window fires on every second
+    request at best. `steady=True` instead lets a pending trailing call stand
+    and times it a window after the last call: a held key then fires once per
+    window, and the trailing call still acts on the newest state. The text
+    pane, which draws at up to its pacer's rate, takes it; the pixel panes and
+    the jobs list keep the default."""
+
+    def __init__(self, owner, delay, action, steady: bool = False) -> None:
         self._owner = owner
         self._delay = delay
         self._action = action
+        self._steady = steady
         self._timer = None
         self._last_fired = 0.0
 
@@ -150,12 +159,16 @@ class Coalescer:
         return self._delay() if callable(self._delay) else self._delay
 
     def request(self) -> None:
+        if self._steady and self._timer is not None:
+            return
         self.cancel()
         delay = self._window()
-        if time.monotonic() - self._last_fired >= delay:
+        elapsed = time.monotonic() - self._last_fired
+        if elapsed >= delay:
             self._fire()
         else:
-            self._timer = self._owner.set_timer(delay, self._fire)
+            wait = delay - elapsed if self._steady else delay
+            self._timer = self._owner.set_timer(wait, self._fire)
 
     def _fire(self) -> None:
         self._timer = None
@@ -838,8 +851,9 @@ class RotatableGeometryImage(Widget):
     # None means hydrogens are always shown; an integer means shown up to that
     # many atoms until the person says otherwise.
     HYDROGENS_BY_DEFAULT_UP_TO: int | None = None
-    # Rocking frames per second. Text is cheap cells and can afford more than
-    # the pixel panes, whose frames are tens of KB each.
+    # The pixel panes' rocking and mode frames per second: their frames are
+    # image transmissions of tens of KB each. The text pane does not use it;
+    # it paces itself with its frame pacer.
     ROCK_FPS = 5
     # A full-quality push costs ~100-200ms over the ssh-relayed link this
     # pane exists for -- measured as data-transfer time, not fixed overhead
@@ -2015,7 +2029,8 @@ class TextGeometry(RotatableGeometryImage):
         # way), but both are driven by this one tick, so running both draws one
         # frame per interval rather than one per animation.
         self._anim_timer = None
-        self._input = Coalescer(self, self.pacer.interval, self._on_change)
+        self._input = Coalescer(self, self.pacer.interval, self._on_change,
+                                steady=True)
 
     def _schedule_tick(self) -> None:
         """Wait one pacer interval, then draw the next frame."""
