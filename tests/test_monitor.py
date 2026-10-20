@@ -20,7 +20,9 @@ not a job in the tree. Each is a way the viewer showed the wrong thing:
 """
 import contextlib
 import io
+import math
 import os
+import random
 import shutil
 import subprocess
 import sys
@@ -45,6 +47,49 @@ from orcamon.core.report import (  # noqa: E402
 from orcamon.core.job import Job  # noqa: E402
 from orcamon.core.liveness import Liveness  # noqa: E402
 from orcamon.core.status import QUIET_AFTER_S, Status, attention, compute_status  # noqa: E402
+
+
+def geometry_fixture():
+    """A deterministic 133-atom synthetic system for the geometry budgets
+    (#155 gates item 5): C, H, N and O, 63 of the atoms H, `bonds` joining it
+    into one component and the molecule about 15 angstrom across. It is built
+    here with the standard library only, because `tests/bench_geometry.py`
+    imports it and neither the suite nor a benchmark may read a real job."""
+    rng = random.Random(155)
+    heavy = ["C", "C", "N", "C", "O"]
+    atoms = [("C", 0.0, 0.0, 0.0)]
+
+    def direction():
+        while True:
+            u = [rng.uniform(-1.0, 1.0) for _ in range(3)]
+            length = math.sqrt(sum(c * c for c in u))
+            if length > 0.2:
+                return [c / length for c in u]
+
+    while len(atoms) < 70:
+        parent = atoms[rng.randrange(len(atoms))]
+        u = direction()
+        point = (parent[1] + u[0] * 1.42, parent[2] + u[1] * 1.42,
+                 parent[3] + u[2] * 1.42)
+        if any(math.dist(point, atom[1:]) < 1.15 for atom in atoms):
+            continue
+        atoms.append((heavy[len(atoms) % len(heavy)],) + point)
+    while len(atoms) < 133:
+        parent = atoms[rng.randrange(70)]
+        u = direction()
+        point = (parent[1] + u[0] * 1.02, parent[2] + u[1] * 1.02,
+                 parent[3] + u[2] * 1.02)
+        if min(math.dist(point, atom[1:]) for atom in atoms) < 0.9:
+            continue
+        atoms.append(("H",) + point)
+    return atoms
+
+
+def geometry_qm_region(atoms):
+    """The multilayer variant of `geometry_fixture`: its first two fifths as
+    the QM region, so the rest is the environment layer."""
+    return frozenset(range(len(atoms) * 2 // 5))
+
 
 XTB_BANNER = '''      -----------------------------------------------------------
      |                   =====================                   |
@@ -2472,11 +2517,14 @@ def test_a_light_background_redraws_the_molecule():
                 if s.style is not None and s.style.color is not None
                 and "H" in text.plain[s.start:s.end]]
 
-    light = h_triplets(geometry_text.render(W, 40, 12, View(background=(240, 240, 240))))
+    # Fog off, because D5 now mixes every drawn colour toward the pane's
+    # background; this test reads the palette itself.
+    light = h_triplets(geometry_text.render(
+        W, 40, 12, View(fog=False, background=(240, 240, 240))))
     check("a light background draws H in #707070 rather than white (D8)",
           (112, 112, 112) in light and (255, 255, 255) not in light, f"{light}")
 
-    dark = h_triplets(geometry_text.render(W, 40, 12))
+    dark = h_triplets(geometry_text.render(W, 40, 12, View(fog=False)))
     check("the default dark background keeps today's white H",
           (255, 255, 255) in dark and (112, 112, 112) not in dark, f"{dark}")
 
@@ -2487,6 +2535,396 @@ def test_a_light_background_redraws_the_molecule():
           light_image.getpixel((0, 0)) == (240, 240, 240)
           and dark_image.getpixel((0, 0)) == (30, 30, 30),
           f"{light_image.getpixel((0, 0))} {dark_image.getpixel((0, 0))}")
+
+
+def test_the_geometry_panes_share_one_home_for_their_visual_facts():
+    print("\nP2: the panes' radii, colours, tints and fog live once, in the core")
+    import re
+    from orcamon.core import geometry
+    from orcamon.tui import raster
+    import orcamon.tui.geometry_text as text_renderer
+
+    names = sorted(
+        "BALL_SCALE BALL_BOND_RGB LABEL_RGB SELECTION_RGB SELECTION_RING_SCALE "
+        "GROUP_RGB GROUP_TINT ENV_DESATURATE FOG HOST_FOG HOST_FOG_POWER "
+        "SEE_THROUGH_ALPHA".split())
+    source = Path(HERE).parent / "src" / "orcamon"
+    assignments = []
+    for path in sorted(source.rglob("*.py")):
+        for line in path.read_text().splitlines():
+            found = re.match(r"([A-Z][A-Z0-9_]*) *=", line)
+            if found and found.group(1) in names:
+                assignments.append((found.group(1), path.name))
+    check("each of the twelve shared facts is assigned once in src/orcamon, in core/geometry.py",
+          sorted(name for name, _ in assignments) == names
+          and all(where == "geometry.py" for _, where in assignments),
+          f"{assignments}")
+
+    definitions = []
+    for path in sorted(source.rglob("*.py")):
+        for number, line in enumerate(path.read_text().splitlines(), 1):
+            if re.match(r"def (_atom_radius|atom_radius)\b", line):
+                definitions.append((path.name, number))
+    check("the atom-radius rule is one function, in core/geometry.py",
+          len(definitions) == 1 and definitions[0][0] == "geometry.py",
+          f"{definitions}")
+
+    check("both renderers read the same objects, not copies",
+          raster.BALL_SCALE is geometry.BALL_SCALE
+          and raster.SELECTION_RGB is geometry.SELECTION_RGB
+          and raster.atom_radius is geometry.atom_radius
+          and text_renderer.ENV_DESATURATE is geometry.ENV_DESATURATE
+          and text_renderer.FOG is geometry.FOG)
+
+    for path in sorted(source.rglob("*.py")):
+        body = path.read_text()
+        check(f"{path.name}: no dark-theme text palette of its own",
+              not re.search(r"\bTEXT_ELEMENT_COLORS\b|\bQM_BOND_STYLE\b|\bENV_BOND_STYLE\b", body))
+
+
+def test_text_atoms_are_outline_circles_sized_by_radius():
+    print("\nD1: an atom above the detail threshold is a ring sized by its radius, "
+          "and zoom doubles it")
+    from orcamon.core.geometry import View, atom_radius
+    from orcamon.tui import geometry_text
+
+    atoms = [("C", 0.0, -1.2, 0.0), ("H", 0.0, 1.2, 0.0)]
+    # Zoomed out half, so both rings stay inside the pane when the zoom
+    # doubles -- at zoom 1 the frame already fills the pane.
+    view = View(elev=0, azim=0, zoom=0.5, show_labels=False)
+    frame = geometry_text.render_dots(atoms, 20, 10, view)
+    check("both atoms are above the level-of-detail threshold",
+          min(atom_radius(atom[0], "cpk", False) * frame.scale for atom in atoms) >= geometry_text.LOD_DOTS)
+
+    def owned(i):
+        return [k for k in range(len(frame.owner)) if frame.owner[k] == i]
+
+    def radius_of(f, i):
+        # The renderer addresses dots from the rounded projected centre, so
+        # the test measures a ring the same way.
+        sx, sy = int(round(f.projected[i][0])), int(round(f.projected[i][1]))
+        return max(math.hypot(k % f.dots_w - sx, k // f.dots_w - sy)
+                   for k in range(len(f.owner)) if f.owner[k] == i)
+
+    def maximum_radius(i):
+        return radius_of(frame, i)
+
+    carbon, hydrogen = len(owned(0)), len(owned(1))
+    ratio = carbon / hydrogen
+    expected = (atom_radius("C", "cpk") / atom_radius("H", "cpk")) ** 2
+    check("the carbon's disc encloses (r_C / r_H)^2 times the hydrogen's area (+/-15%)",
+          abs(ratio - expected) <= 0.15 * expected,
+          f"{carbon} vs {hydrogen} dots = {ratio:.2f}, expected {expected:.2f}")
+    r1, r2 = maximum_radius(0), maximum_radius(1)
+    zoomed = geometry_text.render_dots(atoms, 20, 10, View(elev=0, azim=0, zoom=1.0,
+                                                           show_labels=False))
+    def zoomed_radius(i):
+        return radius_of(zoomed, i)
+    check("doubling the zoom doubles each ring's radius in dots (+/-1)",
+          abs(zoomed_radius(0) - 2 * r1) <= 1 and abs(zoomed_radius(1) - 2 * r2) <= 1,
+          f"C {r1:.1f} -> {zoomed_radius(0):.1f}, H {r2:.1f} -> {zoomed_radius(1):.1f}")
+
+
+def test_text_outlines_fall_back_to_a_dot_below_the_threshold():
+    print("\nD2: below 1.6 dots an atom is one ●, and wireframe keeps only what it should")
+    from orcamon.core.geometry import View, atom_radius
+    from orcamon.tui import geometry_text
+
+    lone = [("C", 0.0, 0.0, 0.0)]
+    view = View(elev=0, azim=0, show_labels=False)
+    frame = geometry_text.render_dots(lone, 2, 1, view)
+    radius = atom_radius("C", "cpk", False) * frame.scale
+    text = geometry_text.render(lone, 2, 1, view).plain
+    check("an atom whose projected R is under 1.6 dots draws one ● and no braille ring",
+          radius < geometry_text.LOD_DOTS and text.count(geometry_text.ATOM_DOT) == 1
+          and not any(0x2800 < ord(ch) <= 0x28FF for ch in text),
+          f"R {radius:.2f}, {text!r}")
+
+    wire = [("C", 0.0, -1.5, 0.0), ("C", 0.0, 0.0, 0.0), ("C", 0.0, 3.5, 0.0)]
+    bare = geometry_text.render(wire, 20, 10,
+                                View(elev=0, azim=0, representation="wireframe",
+                                     show_labels=False)).plain
+    check("wireframe: a bonded atom draws only its bonds; an unbonded one keeps its ●",
+          bare.count(geometry_text.ATOM_DOT) == 1
+          and any(0x2800 < ord(ch) <= 0x28FF for ch in bare),
+          repr(bare))
+
+
+def test_text_depth_hides_what_lies_behind():
+    print("\nD3/D4: a nearer atom's ring and inside win the dots; a bond behind it is not drawn")
+    from orcamon.core.geometry import View
+    from orcamon.tui import geometry_text
+
+    view = View(elev=0, azim=0, show_labels=False)
+    atoms = [("C", 1.0, 0.0, 0.0), ("C", -1.0, 0.6, 0.0)]
+    frame = geometry_text.render_dots(atoms, 24, 12, view)
+    cx0, cy0 = frame.projected[0][0], frame.projected[0][1]
+    cx1, cy1 = frame.projected[1][0], frame.projected[1][1]
+    # The drawn radius, rounded to the tenth of a dot the renderer caches,
+    # addressed from each rounded projected centre like the renderer does.
+    reach = round(0.28 * 1.70 * frame.scale * 10.0) / 10.0
+
+    def inside(k, cx, cy):
+        sx, sy = int(round(cx)), int(round(cy))
+        return math.hypot(k % frame.dots_w - sx, k // frame.dots_w - sy) <= reach
+
+    shared = [k for k in range(len(frame.owner))
+              if inside(k, cx0, cy0) and inside(k, cx1, cy1)]
+    check("where the two rings overlap, the nearer carbon owns every dot",
+          shared and all(frame.owner[k] == 0 for k in shared), f"{len(shared)} shared dots")
+
+    swapped = geometry_text.render_dots([("C", -1.0, 0.0, 0.0), ("C", 1.0, 0.6, 0.0)],
+                                        24, 12, view)
+    cx0, cy0 = swapped.projected[0][0], swapped.projected[0][1]
+    cx1, cy1 = swapped.projected[1][0], swapped.projected[1][1]
+    shared = [k for k in range(len(swapped.owner))
+              if inside(k, cx0, cy0) and inside(k, cx1, cy1)]
+    check("swapping which carbon is near swaps which one owns them",
+          shared and all(swapped.owner[k] == 1 for k in shared), f"{len(shared)} shared dots")
+
+    def centre_cell(frame):
+        sx, sy = frame.projected[0][0], frame.projected[0][1]
+        return int(sx), int(sy)
+
+    behind = [("C", 1.0, 0.0, 0.0),
+              ("C", -1.0, 0.0, 0.7), ("C", -1.0, 0.0, -0.7)]
+    frame = geometry_text.render_dots(behind, 24, 12, view)
+    dx, dy = centre_cell(frame)
+    inside_ring = round(0.28 * 1.70 * frame.scale * 10.0) / 10.0 - 1.0
+    centre = (int(round(frame.projected[0][0])), int(round(frame.projected[0][1])))
+    inside_dots = [k for k in range(len(frame.owner))
+                   if math.hypot(k % frame.dots_w - centre[0],
+                                 k // frame.dots_w - centre[1]) < inside_ring]
+    check("a bond running behind a near atom sets no dot inside its ring",
+          frame.dot(dx, dy)[1] == 0 and inside_dots
+          and all(frame.ink[k] == 0 for k in inside_dots),
+          f"{frame.dot(dx, dy)}, {sum(1 for k in inside_dots if frame.ink[k])} inked")
+
+    front = [("C", 1.0, 0.0, 0.0),
+             ("C", 2.0, 0.0, 0.7), ("C", 2.0, 0.0, -0.7)]
+    frame = geometry_text.render_dots(front, 24, 12, view)
+    dx, dy = centre_cell(frame)
+    depth, ink, _colour, owner = frame.dot(dx, dy)
+    check("the same bond in front of the atom is drawn there",
+          ink != 0 and owner in (1, 2), f"{frame.dot(dx, dy)}")
+
+
+def test_text_fog_mixes_by_depth_third():
+    print("\nD5: fog is three bins of the framing sphere, mixing toward the background")
+    from orcamon.core.geometry import FOG, HOST_FOG, HOST_FOG_POWER, ELEMENT_COLORS, View
+    from orcamon.tui import geometry_text
+
+    view = View(elev=0, azim=0, show_labels=False)
+    atoms = [("N", -3.0, 0.0, 0.0), ("O", 0.0, 2.0, 0.0), ("S", 3.0, -2.0, 0.0)]
+    frame = geometry_text.render_dots(atoms, 30, 15, view)
+
+    def drawn_colour(i):
+        return next(frame.colour[k] for k in range(len(frame.owner))
+                    if frame.owner[k] == i and frame.ink[k])
+
+    def expected(element, step, fog=FOG, power=1.0):
+        rgb = geometry_text._rgb(ELEMENT_COLORS[element])
+        return geometry_text._mix(rgb, view.background, fog * step ** power)
+
+    for i, (element, step) in enumerate([("N", 5 / 6), ("O", 1 / 2), ("S", 1 / 6)]):
+        got, want = drawn_colour(i), expected(element, step)
+        check(f"{element}: mixed {FOG * step:.2f} toward the background",
+              max(abs(g - w) for g, w in zip(got, want)) <= 1, f"{got} vs {want}")
+
+    clear = geometry_text.render_dots(atoms, 30, 15, View(elev=0, azim=0, fog=False,
+                                                          show_labels=False))
+    check("with fog off nothing is mixed",
+          max(abs(g - w) for g, w in zip(
+              next(clear.colour[k] for k in range(len(clear.owner))
+                   if clear.owner[k] == 0 and clear.ink[k]),
+              geometry_text._rgb(ELEMENT_COLORS["N"]))) == 0)
+
+    multilayer = [("O", -3.0, 0.7, 0.0), ("O", -3.0, -0.7, 0.0), ("C", 3.0, 0.0, 0.0)]
+    frame = geometry_text.render_dots(multilayer, 30, 15, view, {2})
+    drawn = {frame.colour[k] for k in range(len(frame.owner))
+             if frame.owner[k] in (0, 1) and frame.ink[k]}
+    base = geometry_text._desaturate(geometry_text._rgb(ELEMENT_COLORS["O"]))
+    want = geometry_text._mix(base, view.background,
+                              HOST_FOG * (5 / 6) ** HOST_FOG_POWER)
+    check("an environment bond in the far third takes the host fog",
+          len(drawn) == 1
+          and max(abs(g - w) for g, w in zip(next(iter(drawn)), want)) <= 1,
+          f"{drawn} vs {want}")
+
+    for fog in (True, False):
+        for view_fog in (View(elev=0, azim=0, fog=fog), View(elev=20, azim=-60, fog=fog)):
+            text = geometry_text.render(atoms, 30, 15, view_fog)
+            check(f"no span carries dim with fog={fog}",
+                  all(not (span.style and span.style.dim) for span in text.spans))
+
+
+def test_text_draws_the_environment_as_the_pixel_pane_does():
+    print("\nD6, gates 7: the environment is thin desaturated bonds and nothing else")
+    from orcamon.core.geometry import ELEMENT_COLORS, View
+    from orcamon.tui import geometry_text
+
+    atoms = [("O", 0.0, 0.0, 0.0),                      # environment, unbonded
+             ("C", -2.5, 0.0, 0.9), ("C", -2.5, 0.0, -0.9),  # a QM bond behind it
+             ("O", 0.0, 4.0, 1.4), ("O", 0.0, 4.0, 2.8),     # an environment bond
+             ("O", 0.0, -4.0, 0.0)]                          # environment, alone
+    qm = {1, 2}
+    view = View(elev=0, azim=0, show_labels=False, fog=False)
+    frame = geometry_text.render_dots(atoms, 30, 15, view, qm)
+
+    zero_screen = (int(frame.projected[0][0]), int(frame.projected[0][1]))
+    lone_screen = (int(frame.projected[5][0]), int(frame.projected[5][1]))
+    lone_cell = (lone_screen[1] // 4) * 30 + lone_screen[0] // 2
+    check("an unbonded environment atom draws nothing, not even a ●",
+          not any(frame.owner[k] in (0, 5) for k in range(len(frame.owner)))
+          and lone_cell not in frame.glyphs)
+
+    env_bond = {frame.colour[k] for k in range(len(frame.owner))
+                if frame.owner[k] in (3, 4) and frame.ink[k]}
+    expected = geometry_text._desaturate(geometry_text._rgb(ELEMENT_COLORS["O"]))
+    check("an environment bond is the desaturated element colour",
+          len(env_bond) == 1
+          and max(abs(g - w) for g, w in zip(next(iter(env_bond)), expected)) <= 1,
+          f"{env_bond} vs {expected}")
+
+    depth, ink, _colour, owner = frame.dot(*zero_screen)
+    check("an environment atom's inside occludes nothing: the QM bond behind shows",
+          ink != 0 and owner in (1, 2), f"{frame.dot(*zero_screen)}")
+
+    text = geometry_text.render(atoms, 30, 15, view, qm)
+    check("bold and dim no longer mark the layers",
+          all(not (span.style and (span.style.bold or span.style.dim)) for span in text.spans))
+
+
+def test_text_colours_agree_with_the_pixel_pane():
+    print("\ngates item 2: the text pane's colours are the pixel pane's, by fitted shading")
+    import numpy as np
+    from orcamon.core.geometry import ELEMENT_COLORS, View, screen_positions
+    from orcamon.tui import geometry_text, raster
+
+    elements = ["O", "N", "C", "H", "S", "Cl"]
+    atoms = [(element, 5.0 * math.cos(2 * math.pi * k / len(elements)),
+              5.0 * math.sin(2 * math.pi * k / len(elements)), 0.0)
+             for k, element in enumerate(elements)]
+    view = View(fog=False, show_labels=False)
+    cells, pixels = (40, 20), (400, 320)
+    frame = geometry_text.render_dots(atoms, cells[0], cells[1], view)
+    image = np.asarray(raster.render(atoms, view, size_px=pixels), dtype=float)
+    centres = []
+    for sx, sy, _depth in screen_positions(atoms, view, pixels):
+        x = min(max(int(round(sx)), 0), pixels[0] - 1)
+        y = min(max(int(round(sy)), 0), pixels[1] - 1)
+        centres.append(image[y, x])
+
+    text_rgbs = []
+    for i in range(len(elements)):
+        colours = {frame.colour[k] for k in range(len(frame.owner))
+                   if frame.owner[k] == i and frame.ink[k]}
+        check(f"{elements[i]}: the text pane draws it in one colour", len(colours) == 1, f"{colours}")
+        text_rgbs.append(next(iter(colours)))
+
+    rows, targets = [], []
+    for i, rgb in enumerate(text_rgbs):
+        for channel, value in zip(rgb, centres[i]):
+            rows.append([channel, 255.0])
+            targets.append(float(value))
+    shade, specular = np.linalg.lstsq(np.array(rows), np.array(targets), rcond=None)[0]
+    errors = {}
+    for i, element in enumerate(elements):
+        predicted = [shade * c + 255.0 * specular for c in text_rgbs[i]]
+        error = max(abs(a - b) for a, b in zip(predicted, centres[i]))
+        errors[element] = error
+        check(f"{element}: shaded, the text colour is the frame's centre pixel (+/-2)",
+              error <= 2.0, f"{predicted} vs {centres[i]}")
+
+    # Eye on +x, so a bond along y lies along one pixel row -- the axis the
+    # fitted ball-centre shade can be read from.
+    bond_view = View(elev=0, azim=0, fog=False, show_labels=False)
+    pair = [("C", 0.0, -0.75, 0.0), ("O", 0.0, 0.75, 0.0)]
+    frame = geometry_text.render_dots(pair, cells[0], cells[1], bond_view)
+    mid = (frame.projected[0][0] + frame.projected[1][0]) / 2
+    mrow = (frame.projected[0][1] + frame.projected[1][1]) / 2
+    bond = None
+    for k in range(len(frame.owner)):
+        x, y = k % frame.dots_w + 0.5, k // frame.dots_w + 0.5
+        if abs(x - mid) <= 1.5 and abs(y - mrow) <= 1.5 and frame.ink[k] and frame.colour[k]:
+            bond = frame.colour[k]
+            break
+    check("a CPK QM bond is drawn in the pixel pane's own bond grey", bond is not None, f"{bond}")
+    if bond is not None:
+        positions = screen_positions(pair, bond_view, pixels)
+        image = np.asarray(raster.render(pair, bond_view, size_px=pixels), dtype=float)
+        ax, ay = positions[0][0], positions[0][1]
+        bx, by = positions[1][0], positions[1][1]
+        predicted = [shade * c + 255.0 * specular for c in bond]
+        found = False
+        for step in range(101):
+            t = 0.4 + 0.2 * step / 100.0
+            x = min(max(int(round(ax + (bx - ax) * t)), 0), pixels[0] - 1)
+            y = min(max(int(round(ay + (by - ay) * t)), 0), pixels[1] - 1)
+            found = found or max(abs(a - b) for a, b in zip(predicted, image[y, x])) <= 2.0
+        check("the frame's bond axis row holds that colour (+/-2)", found, f"{predicted}")
+
+    dark = View(elev=0, azim=0, show_labels=False, fog=False)
+    env = [("O", 0.0, -0.7, 0.0), ("O", 0.0, 0.7, 0.0), ("C", 0.0, 2.0, 0.0)]
+    # A frame wide enough that the environment's thin 0.06 A stick puts a
+    # pixel within half a pixel of a sample centre, so the fitted centre
+    # shade applies to a pixel on the bond's axis row.
+    env_cells, env_pixels = (160, 80), (1600, 1280)
+    frame = geometry_text.render_dots(env, env_cells[0], env_cells[1], dark, {2})
+    colours = {frame.colour[k] for k in range(len(frame.owner))
+               if frame.owner[k] in (0, 1) and frame.ink[k]}
+    expected = [shade * c + 255.0 * specular
+                for c in geometry_text._desaturate(geometry_text._rgb(ELEMENT_COLORS["O"]))]
+    positions = screen_positions(env, dark, env_pixels)
+    image = np.asarray(raster.render(env, dark, qm_atom_indices={2},
+                                     size_px=env_pixels), dtype=float)
+    ax, ay = positions[0][0], positions[0][1]
+    bx, by = positions[1][0], positions[1][1]
+    found = False
+    for step in range(101):
+        t = 0.35 + 0.3 * step / 100.0
+        x = min(max(int(round(ax + (bx - ax) * t)), 0), env_pixels[0] - 1)
+        y = min(max(int(round(ay + (by - ay) * t)), 0), env_pixels[1] - 1)
+        found = found or max(abs(a - b) for a, b in zip(expected, image[y, x])) <= 2.0
+    check("an O-O environment bond matches the frame's own desaturated colour",
+          len(colours) == 1 and found, f"{colours} {expected}")
+
+
+def test_the_text_frame_fits_the_repaint_budget():
+    print("\nB1 bytes: 133 atoms at 100x40 fit 25 KB per full repaint (gates item 6)")
+    import io as _io
+    from rich.console import Console
+    from orcamon.core.geometry import View, bonds
+    from orcamon.tui import geometry_text
+
+    atoms = geometry_fixture()
+    adjacency = {i: set() for i in range(len(atoms))}
+    for i, j in bonds(atoms):
+        adjacency[i].add(j)
+        adjacency[j].add(i)
+    seen, stack = {0}, [0]
+    while stack:
+        for neighbour in adjacency[stack.pop()]:
+            if neighbour not in seen:
+                seen.add(neighbour)
+                stack.append(neighbour)
+    centre = tuple(sum(atom[k] for atom in atoms) / len(atoms) for k in (1, 2, 3))
+    across = 2 * max(math.dist(atom[1:], centre) for atom in atoms)
+    check("the fixture is 133 atoms, 63 H, one bonded component, about 15 A across",
+          len(atoms) == 133
+          and sum(1 for atom in atoms if atom[0] == "H") >= 0.4 * len(atoms)
+          and len(seen) == len(atoms) and 12.0 <= across <= 18.0,
+          f"{len(atoms)} atoms, {len(seen)} reached, {across:.1f} A")
+
+    view = View(show_labels=False)
+    text = geometry_text.render(atoms, 100, 40, view)
+    text.stylize("on %s" % geometry_text._hex(view.background))
+    stream = _io.StringIO()
+    Console(file=stream, color_system="truecolor", force_terminal=True, width=100,
+            height=40, highlight=False).print(text, end="")
+    size = len(stream.getvalue().encode("utf-8"))
+    check("one full repaint is at most 25 KB", size <= 25 * 1024,
+          f"{size / 1024.0:.1f} KB")
 
 
 def test_a_click_picks_the_atom_under_it():
@@ -7851,6 +8289,14 @@ TESTS = [
     "test_the_selection_is_ringed_and_labelled",
     "test_a_group_is_drawn_tinted",
     "test_a_light_background_redraws_the_molecule",
+    "test_the_geometry_panes_share_one_home_for_their_visual_facts",
+    "test_text_atoms_are_outline_circles_sized_by_radius",
+    "test_text_outlines_fall_back_to_a_dot_below_the_threshold",
+    "test_text_depth_hides_what_lies_behind",
+    "test_text_fog_mixes_by_depth_third",
+    "test_text_draws_the_environment_as_the_pixel_pane_does",
+    "test_text_colours_agree_with_the_pixel_pane",
+    "test_the_text_frame_fits_the_repaint_budget",
     "test_a_click_picks_the_atom_under_it",
     "test_a_click_picks_what_is_drawn_there",
     "test_the_job_tree_rows",

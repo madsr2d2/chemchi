@@ -18,7 +18,7 @@ from pathlib import Path
 # Jmol/CPK colours, so a structure drawn here reads the same as in a real
 # viewer. Carbon is mid grey rather than the near-black it used to be: on the
 # fixed dark background a shaded sphere needs its own tone to read through,
-# and the text renderer lifts carbon further still (TEXT_ELEMENT_COLORS).
+# and both renderers read it from here.
 ELEMENT_COLORS = {
     "H": "#FFFFFF", "C": "#909090", "N": "#3050F8", "O": "#FF0D0D",
     "F": "#90E050", "P": "#FF8000", "S": "#FFFF30", "Cl": "#1FF01F",
@@ -95,6 +95,23 @@ VDW_RADII = {
 }
 DEFAULT_VDW_RADIUS = 1.70
 
+# The geometry panes' shared visual facts (P2): one assignment, read by the
+# pixel renderer (`tui/raster.py`) and the text one (`tui/geometry_text.py`),
+# so the two panes can never drift into different colours, radii or fog.
+BALL_SCALE = 0.28                     # ball radius = BALL_SCALE * vdW radius
+BALL_BOND_RGB = (184, 184, 184)       # CPK bonds: light grey
+LABEL_RGB = (255, 255, 255)
+SELECTION_RGB = (0, 229, 255)
+SELECTION_RING_SCALE = 1.4            # a pick's ring, as a multiple of the ball radius
+GROUP_RGB = (230, 60, 230)
+GROUP_TINT = 0.55
+ENV_DESATURATE = 0.5                  # mix environment colours halfway to grey
+FOG = 0.6                             # how far the farthest pixel fades to the view's background
+HOST_FOG = 0.85                       # how far the farthest host pixel fades to the view's background
+HOST_FOG_POWER = 2.0                  # the host fade grows as t**2, so the near host stays bright
+SEE_THROUGH_ALPHA = 0.3               # the host layer's opacity when see-through ghosts it
+WIREFRAME_ATOM_RADIUS = 0.12          # the ball an unbonded wireframe atom keeps
+
 # VMD's names, the terms the person works in: CPK, vdW (spheres at the
 # van der Waals radius) and wireframe; the old four are gone (D4).
 REPRESENTATIONS = ("cpk", "vdw", "wireframe")
@@ -143,6 +160,20 @@ class View:
     # renderer paints and fogs toward it and the text renderer darkens its
     # element greys on a light one.
     background: tuple = (30, 30, 30)
+
+
+def atom_radius(element: str, representation: str, bonded: bool = False):
+    """An atom's drawn radius in angstrom (D1), or None when the
+    representation draws no ball for it. CPK is `BALL_SCALE` x the vdW
+    radius, vdW the full radius, and wireframe no ball for a bonded atom --
+    only `WIREFRAME_ATOM_RADIUS` for an unbonded one (D2). The text pane
+    projects it into dot space and the pixel pane into pixels, so one rule
+    sizes both."""
+    if representation == "wireframe":
+        return None if bonded else WIREFRAME_ATOM_RADIUS
+    if representation == "vdw":
+        return VDW_RADII.get(element, DEFAULT_VDW_RADIUS)
+    return BALL_SCALE * VDW_RADII.get(element, DEFAULT_VDW_RADIUS)
 
 
 def camera_forward(elev_deg: float, azim_deg: float) -> tuple[float, float, float]:

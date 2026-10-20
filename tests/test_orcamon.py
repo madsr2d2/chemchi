@@ -3242,8 +3242,13 @@ def test_the_geometry_pane_degrades_to_text():
           len(rows) == 10 and all(len(r) == 20 for r in rows) and text.count("O") == 1
           and text.count("H") == 2 and any(0x2800 < ord(c) <= 0x28FF for c in text), repr(text))
     bare = geometry_text.render(water, 20, 10, geometry_text.View(show_labels=False)).plain
-    check("labels off: every atom a dot, no symbols, the bonds unchanged",
-          bare.count(geometry_text.ATOM_DOT) == 3 and not any(c.isalpha() for c in bare)
+    frame = geometry_text.render_dots(water, 20, 10, geometry_text.View(show_labels=False))
+    check("labels off: every atom is an outline ring, so no symbol is written and "
+          "each atom owns a run of braille dots",
+          not any(c.isalpha() for c in bare)
+          and all(sum(1 for k in range(len(frame.owner))
+                      if frame.owner[k] == i and frame.ink[k]) >= 8
+                  for i in range(len(water)))
           and any(0x2800 < ord(c) <= 0x28FF for c in bare), repr(bare))
     check("H-H is never a bond", sorted(geometry_text.bonds(water)) == [(0, 1), (0, 2)],
           f"{geometry_text.bonds(water)}")
@@ -3317,31 +3322,38 @@ def test_the_images_extra_needs_no_matplotlib():
         importlib.util.find_spec = real_find_spec
 
 
-def test_text_fog_dims_only_the_far_third():
-    print("\ntext fog dims only the far third of the depth range")
-    from orcamon.core.geometry import View
+def _text_dot_colour(frame, atom):
+    """The colour the text renderer drew an atom's own dots in."""
+    return next(frame.colour[k] for k in range(len(frame.owner))
+                if frame.owner[k] == atom and frame.ink[k])
+
+
+def test_text_fog_mixes_only_the_far_third():
+    print("\ntext fog mixes each depth third toward the background, and nothing is dim")
+    from orcamon.core.geometry import ELEMENT_COLORS, FOG, View
     from orcamon.tui import geometry_text
 
     # Depths (eye on +x) are the x coordinates: -3 far, 0 middle, +3 near.
     atoms = [("N", -3.0, 0.0, 0.0), ("O", 0.0, 2.0, 0.0), ("S", 3.0, -2.0, 0.0)]
-    text = geometry_text.render(atoms, 30, 15, View(elev=0, azim=0))
-    plain = text.plain
+    view = View(elev=0, azim=0, show_labels=False)
+    frame = geometry_text.render_dots(atoms, 30, 15, view)
+    for i, (element, step) in enumerate([("N", 5 / 6), ("O", 1 / 2), ("S", 1 / 6)]):
+        got = _text_dot_colour(frame, i)
+        want = geometry_text._mix(geometry_text._rgb(ELEMENT_COLORS[element]),
+                                  view.background, FOG * step)
+        check(f"the {element} takes the {FOG * step:.2f} mix of its depth third (+/-1)",
+              max(abs(a - b) for a, b in zip(got, want)) <= 1, f"{got} vs {want}")
 
-    def style_of(symbol):
-        index = plain.index(symbol)
-        for start, end, style in text.spans:
-            if start <= index < end:
-                return style
-        return None
-
-    far, middle, near = style_of("N"), style_of("O"), style_of("S")
-    check("the farthest atom's glyph is dim, the other two are not",
-          far is not None and far.dim and not (middle and middle.dim) and not (near and near.dim),
-          f"{far} / {middle} / {near}")
+    text = geometry_text.render(atoms, 30, 15, view)
+    check("no span carries dim, with fog on",
+          all(not (span.style and span.style.dim) for span in text.spans))
+    clear = geometry_text.render(atoms, 30, 15, View(elev=0, azim=0, fog=False))
+    check("no span carries dim, with fog off",
+          all(not (span.style and span.style.dim) for span in clear.spans))
 
 
 def test_text_fog_holds_still_under_rotation():
-    print("\ntext fog dims a cell by its depth, not by the frame's own depth range")
+    print("\ntext fog mixes a cell by its depth, not by the frame's own depth range")
     from orcamon.core.geometry import View
     from orcamon.tui import geometry_text
 
@@ -3352,14 +3364,14 @@ def test_text_fog_holds_still_under_rotation():
     atoms = [("S", 0.0, 0.0, 2.0), ("C", 3.0, 2.5, 0.0), ("C", -1.0, -2.5, 0.0),
              ("C", -1.0, 2.5, -1.0), ("C", -1.0, -2.5, -1.0)]
 
-    def sulfur_is_dim(azim):
-        text = geometry_text.render(atoms, 40, 20, View(elev=0, azim=azim))
-        index = text.plain.index("S")
-        return any(start <= index < end and style is not None and bool(style.dim)
-                   for start, end, style in text.spans)
+    def sulfur_colour(azim):
+        frame = geometry_text.render_dots(atoms, 40, 20,
+                                          View(elev=0, azim=azim, show_labels=False))
+        return _text_dot_colour(frame, 0)
 
-    front, back = sulfur_is_dim(0), sulfur_is_dim(180)
-    check("the sulfur is dimmed the same from both sides", front == back, f"{front} vs {back}")
+    front, back = sulfur_colour(0), sulfur_colour(180)
+    check("a fixed-depth cell keeps its colour from both sides", front == back,
+          f"{front} vs {back}")
 
 
 def test_the_tui_runs_headless():
@@ -19952,7 +19964,7 @@ TESTS = [
     "test_the_geometry_pane_degrades_to_text",
     "test_the_cell_size_comes_from_the_winsize",
     "test_the_images_extra_needs_no_matplotlib",
-    "test_text_fog_dims_only_the_far_third",
+    "test_text_fog_mixes_only_the_far_third",
     "test_text_fog_holds_still_under_rotation",
     "test_the_tui_runs_headless",
     "test_the_tui_scrubs_a_path",
