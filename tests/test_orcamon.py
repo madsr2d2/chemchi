@@ -21625,6 +21625,62 @@ def test_the_text_pane_rocks_and_animates_at_the_pacers_rate():
         asyncio.run(drive(root))
 
 
+def test_a_held_arrow_key_turns_the_text_pane_at_the_pacers_rate():
+    print("\na held arrow key turns the text pane at the pacer's rate, not every "
+          "0.12 s (#168)")
+    import asyncio
+    import tempfile
+    import time as _time
+    from pathlib import Path
+
+    from orcamon.tui.app import ROTATE_STEP_DEG, MonitorApp
+
+    async def drive(root):
+        app = MonitorApp(root, liveness="mtime", graphics="text", notify_mode="off")
+        async with app.run_test(size=(140, 45)) as pilot:
+            pane = app.query_one("#geometry")
+            deadline = _time.monotonic() + 5
+            while ((not app.jobs or not all(job.parsed for job in app.jobs)
+                    or pane.session.job is None) and _time.monotonic() < deadline):
+                await pilot.pause(0.05)
+            pane.focus()
+            await pilot.pause(0.1)
+            frames = _frame_counter(pane)
+            start = pane.azim
+            # A key repeat of 30 a second. `pilot.press` takes about 0.1 s a
+            # key, so it cannot stand in for the repeat.
+            for _ in range(30):
+                pane.action_rotate_left()
+                await asyncio.sleep(1 / 30)
+            await pilot.pause(0.3)
+            check("the burst draws at least 15 frames, not the 0.12 s window's 8",
+                  len(frames) >= 15, f"{len(frames)}")
+            expected = (start - 30 * ROTATE_STEP_DEG) % 360
+            check("the stored azimuth is the start's minus 30 steps of 5 degrees",
+                  abs(pane.azim - expected) < 1e-9, f"{pane.azim} vs {expected}")
+            check("the last frame drawn shows the final azimuth",
+                  bool(frames) and abs(frames[-1] - expected) < 1e-9,
+                  f"{frames[-1] if frames else None} vs {expected}")
+            mark = len(frames)
+            await pilot.pause(0.5)
+            check("no frame is drawn from 0.3 s to 0.8 s after the last press",
+                  len(frames) == mark, f"{len(frames) - mark}")
+
+            await pilot.pause(1.0)
+            before = len(frames)
+            pane.action_rotate_left()
+            deadline = _time.monotonic() + 0.05
+            while _time.monotonic() < deadline and len(frames) == before:
+                await pilot.pause(0.005)
+            check("a lone press after a second of quiet draws its frame within 50 ms",
+                  len(frames) > before, f"{len(frames) - before}")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        _water_job(root, "water")
+        asyncio.run(drive(root))
+
+
 TESTS = [
     "test_the_core_needs_only_the_standard_library",
     "test_the_jobs_list_modules_stay_terminal_free",
@@ -21735,6 +21791,7 @@ TESTS = [
     "test_p_keeps_the_view_and_the_principal_axis_cycle",
     "test_p_stops_a_running_mode_and_rock",
     "test_the_text_pane_rocks_and_animates_at_the_pacers_rate",
+    "test_a_held_arrow_key_turns_the_text_pane_at_the_pacers_rate",
     "test_p_carries_the_job_and_a_later_job_arrives",
     "test_p_leaves_no_pixels_behind",
     "test_p_focus_follows_the_pane_not_the_switch",
