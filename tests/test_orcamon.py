@@ -3238,9 +3238,10 @@ def test_the_geometry_pane_degrades_to_text():
     water = [("O", 0.0, 0.0, 0.0), ("H", 0.96, 0.0, 0.0), ("H", -0.24, 0.93, 0.0)]
     text = geometry_text.render(water, 20, 10).plain
     rows = text.split("\n")
-    check("water in 20x10: O and both H drawn, braille between them",
-          len(rows) == 10 and all(len(r) == 20 for r in rows) and text.count("O") == 1
-          and text.count("H") == 2 and any(0x2800 < ord(c) <= 0x28FF for c in text), repr(text))
+    check("water in 20x10: all three atoms labelled with their numbers, braille between them",
+          len(rows) == 10 and all(len(r) == 20 for r in rows)
+          and all(text.count(str(i)) == 1 for i in range(3))
+          and any(0x2800 < ord(c) <= 0x28FF for c in text), repr(text))
     bare = geometry_text.render(water, 20, 10, geometry_text.View(show_labels=False)).plain
     frame = geometry_text.render_dots(water, 20, 10, geometry_text.View(show_labels=False))
     check("labels off: every atom is an outline ring, so no symbol is written and "
@@ -3578,6 +3579,126 @@ def test_the_text_click_path_never_imports_numpy():
         asyncio.run(drive(root))
 
 
+def test_v_cycles_the_same_representations_in_both_panes():
+    print("\nD7: v cycles CPK -> vdW -> wireframe -> CPK in text, and both panes offer "
+          "the same three")
+    import asyncio
+    import tempfile
+    import time as _time
+    from pathlib import Path
+
+    from orcamon.core.geometry import REPRESENTATIONS
+    from orcamon.tui.app import KittyGeometryImage, MonitorApp, TextGeometry
+
+    check("both panes offer VMD's three representations",
+          TextGeometry.SUPPORTED == REPRESENTATIONS == KittyGeometryImage.SUPPORTED,
+          f"{TextGeometry.SUPPORTED} {KittyGeometryImage.SUPPORTED}")
+
+    async def drive(root):
+        app = MonitorApp(root, liveness="mtime", graphics="text", notify_mode="off")
+        async with app.run_test(size=(120, 40)) as pilot:
+            pane = app.query_one("#geometry")
+            deadline = _time.monotonic() + 5
+            while ((not app.jobs or not all(job.parsed for job in app.jobs)
+                    or pane.session.job is None) and _time.monotonic() < deadline):
+                await pilot.pause(0.05)
+            pane.focus()
+            seen = []
+            for _ in range(3):
+                await pilot.press("v")
+                await pilot.pause(0.2)
+                seen.append(pane.representation)
+            check("v in text steps CPK -> vdW -> wireframe -> CPK",
+                  seen == ["vdw", "wireframe", "cpk"], f"{seen}")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        _water_job(root, "water")
+        asyncio.run(drive(root))
+
+
+def _hydrogen_job(root, name, count):
+    """A finished job whose `count` atoms are C and H in a chain, at least
+    40% of them H."""
+    atoms = []
+    for k in range(count):
+        element = "H" if k % 5 in (1, 3) else "C"
+        atoms.append((element, 0.0, k * 1.3, 0.0))
+    return _atoms_job(root, name, atoms)
+
+
+def test_both_panes_open_with_every_hydrogen_shown():
+    print("\nD10: neither pane hides hydrogens at any size")
+    import asyncio
+    import tempfile
+    import time as _time
+    from pathlib import Path
+
+    from orcamon.tui.app import KittyGeometryImage, MonitorApp, TextGeometry
+
+    check("neither pane overrides the shared hydrogens default",
+          TextGeometry.HYDROGENS_BY_DEFAULT_UP_TO is None
+          and KittyGeometryImage.HYDROGENS_BY_DEFAULT_UP_TO is None)
+
+    async def drive(root, graphics):
+        app = MonitorApp(root, liveness="mtime", graphics=graphics, notify_mode="off")
+        async with app.run_test(size=(120, 40)) as pilot:
+            pane = app.query_one("#geometry")
+            shown = {}
+            for label in ("h61", "h133"):
+                app._select_label(label)
+                deadline = _time.monotonic() + 4
+                while (pane.session.job is None or pane.session.job.label != label) \
+                        and _time.monotonic() < deadline:
+                    await pilot.pause(0.05)
+                if graphics == "text":
+                    while pane._pick_map is None and _time.monotonic() < deadline:
+                        await pilot.pause(0.05)
+                shown[label] = pane._show_hydrogens()
+            return shown, pane
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        _hydrogen_job(root, "h61", 61)
+        _hydrogen_job(root, "h133", 133)
+        for graphics in ("text", "kitty"):
+            shown, pane = asyncio.run(drive(root, graphics))
+            check(f"the {graphics} pane shows hydrogens at 61 and 133 atoms",
+                  shown == {"h61": True, "h133": True}, f"{shown}")
+
+    async def text_frame(root):
+        app = MonitorApp(root, liveness="mtime", graphics="text", notify_mode="off")
+        async with app.run_test(size=(120, 40)) as pilot:
+            pane = app.query_one("#geometry")
+            app._select_label("h133")
+            deadline = _time.monotonic() + 4
+            while (pane.session.job is None or pane.session.job.label != "h133"
+                   or pane._pick_map is None) and _time.monotonic() < deadline:
+                await pilot.pause(0.05)
+            atoms, _view, frame = pane._pick_map
+            hydrogens = [i for i, atom in enumerate(atoms) if atom[0] == "H"]
+            shown = sum(1 for i in hydrogens
+                        if any(owner == i for owner in frame.owner))
+            pane.focus()
+            await pilot.press("h")
+            deadline = _time.monotonic() + 2
+            while pane._pick_map is not None and pane._pick_map[2] is frame \
+                    and _time.monotonic() < deadline:
+                await pilot.pause(0.05)
+            hidden_frame = pane._pick_map[2]
+            hidden = sum(1 for i in hydrogens
+                         if any(owner == i for owner in hidden_frame.owner))
+            return shown, hidden
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        from test_monitor import geometry_fixture
+        _atoms_job(root, "h133", geometry_fixture())
+        shown, hidden = asyncio.run(text_frame(root))
+        check("the text pane draws the hydrogens of a 133-atom job, and h drops them",
+              shown > 0 and hidden == 0, f"{shown} shown, {hidden} hidden")
+
+
 def test_the_cell_size_comes_from_the_winsize():
     print("\nthe cell's pixel size comes from TIOCGWINSZ, or is None")
     import fcntl
@@ -3647,7 +3768,7 @@ def _text_dot_colour(frame, atom):
 
 def test_text_fog_mixes_only_the_far_third():
     print("\ntext fog mixes each depth third toward the background, and nothing is dim")
-    from orcamon.core.geometry import ELEMENT_COLORS, FOG, View
+    from orcamon.core.geometry import FOG, View, element_color
     from orcamon.tui import geometry_text
 
     # Depths (eye on +x) are the x coordinates: -3 far, 0 middle, +3 near.
@@ -3656,7 +3777,7 @@ def test_text_fog_mixes_only_the_far_third():
     frame = geometry_text.render_dots(atoms, 30, 15, view)
     for i, (element, step) in enumerate([("N", 5 / 6), ("O", 1 / 2), ("S", 1 / 6)]):
         got = _text_dot_colour(frame, i)
-        want = geometry_text._mix(geometry_text._rgb(ELEMENT_COLORS[element]),
+        want = geometry_text._mix(element_color(element, view.background),
                                   view.background, FOG * step)
         check(f"the {element} takes the {FOG * step:.2f} mix of its depth third (+/-1)",
               max(abs(a - b) for a, b in zip(got, want)) <= 1, f"{got} vs {want}")
@@ -3748,9 +3869,14 @@ def test_the_tui_runs_headless():
             await pilot.pause(0.2)
             await pilot.press("v")
             await pilot.pause(0.2)
-            check("v cycles the text pane to wireframe, and the title says so",
-                  geometry.representation == "wireframe" and "wireframe" in geometry.border_title,
+            check("v cycles the text pane to vdW, and the title says so",
+                  geometry.representation == "vdw" and "vdW" in geometry.border_title,
                   f"{geometry.representation} {geometry.border_title!r}")
+            await pilot.press("v")
+            await pilot.pause(0.2)
+            check("then to wireframe",
+                  geometry.representation == "wireframe"
+                  and "wireframe" in geometry.border_title, geometry.representation)
             await pilot.press("v")
             await pilot.pause(0.2)
             check("and again wraps back to CPK",
@@ -6137,8 +6263,8 @@ def test_each_job_opens_in_its_defaults():
 
             await press("x")
             await press("v")
-            check("x and v change it until the next job: see-through off, wireframe",
-                  pane.see_through is False and pane.representation == "wireframe",
+            check("x and v change it until the next job: see-through off, vdW",
+                  pane.see_through is False and pane.representation == "vdw",
                   f"{pane.see_through} {pane.representation}")
 
             await show(water_job)
@@ -20339,6 +20465,8 @@ TESTS = [
     "test_a_text_click_picks_from_the_dot_owner_map",
     "test_a_text_click_falls_back_when_the_map_cannot_decide",
     "test_the_text_click_path_never_imports_numpy",
+    "test_v_cycles_the_same_representations_in_both_panes",
+    "test_both_panes_open_with_every_hydrogen_shown",
     "test_the_cell_size_comes_from_the_winsize",
     "test_the_images_extra_needs_no_matplotlib",
     "test_text_fog_mixes_only_the_far_third",

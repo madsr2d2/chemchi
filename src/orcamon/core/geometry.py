@@ -111,14 +111,13 @@ HOST_FOG = 0.85                       # how far the farthest host pixel fades to
 HOST_FOG_POWER = 2.0                  # the host fade grows as t**2, so the near host stays bright
 SEE_THROUGH_ALPHA = 0.3               # the host layer's opacity when see-through ghosts it
 WIREFRAME_ATOM_RADIUS = 0.12          # the ball an unbonded wireframe atom keeps
+MIN_CONTRAST_LUMA = 120               # BT.601 luma an element needs on a light surface
+CONTRAST_OVERRIDES = {"H": (112, 112, 112), "C": (56, 56, 56)}  # §D12, the existing ones
 
 # VMD's names, the terms the person works in: CPK, vdW (spheres at the
 # van der Waals radius) and wireframe; the old four are gone (D4).
 REPRESENTATIONS = ("cpk", "vdw", "wireframe")
 REPRESENTATION_NAMES = {"cpk": "CPK", "vdw": "vdW", "wireframe": "wireframe"}
-# Text cells cannot shade or occlude, so only the two the braille renderer can
-# actually tell apart are offered there.
-TEXT_REPRESENTATIONS = ("cpk", "wireframe")
 
 # D5: a selection holds 1-4 distinct atoms; 2 measure a distance, 3 an angle
 # and 4 a dihedral. The number is ORCA's 0-based atom number, the one the
@@ -160,6 +159,42 @@ class View:
     # renderer paints and fogs toward it and the text renderer darkens its
     # element greys on a light one.
     background: tuple = (30, 30, 30)
+
+
+def luma(rgb) -> float:
+    """The ITU-R BT.601 luma `0.299 r + 0.587 g + 0.114 b` of an `(r, g, b)`
+    colour, the measure the contrast rule and the light-surface test use."""
+    r, g, b = rgb
+    return 0.299 * r + 0.587 * g + 0.114 * b
+
+
+def is_light(background) -> bool:
+    """Whether a pane background is a light surface: its BT.601 luma is
+    above 128 (the midpoint of the range). Both renderers ask this, so a
+    theme never makes them disagree about which palette is in use."""
+    return luma(background) > 128.0
+
+
+def element_color(element: str, background=(30, 30, 30)) -> tuple[int, int, int]:
+    """The colour both panes draw `element` in on `background` (D12), as an
+    `(r, g, b)` triple.
+
+    On a dark surface it is the Jmol/CPK colour, unchanged. On a light one H
+    and C keep their existing overrides and every other element is mixed
+    toward black until its BT.601 luma differs from the surface by at least
+    `MIN_CONTRAST_LUMA`, or left alone when it already does. One function so
+    the pixel and text panes can never draw an element in two colours."""
+    colour = ELEMENT_COLORS.get(element, DEFAULT_ELEMENT_COLOR)
+    rgb = (int(colour[1:3], 16), int(colour[3:5], 16), int(colour[5:7], 16))
+    if not is_light(background):
+        return rgb
+    if element in CONTRAST_OVERRIDES:
+        return CONTRAST_OVERRIDES[element]
+    background_luma = luma(background)
+    if abs(background_luma - luma(rgb)) >= MIN_CONTRAST_LUMA:
+        return rgb
+    factor = max(0.0, (background_luma - MIN_CONTRAST_LUMA - 1.0) / max(luma(rgb), 1e-9))
+    return tuple(int(round(channel * factor)) for channel in rgb)
 
 
 def atom_radius(element: str, representation: str, bonded: bool = False):

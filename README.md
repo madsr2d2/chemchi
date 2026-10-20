@@ -214,9 +214,12 @@ a job restarted some other way, where liveness cannot see it, can read
   lowest frequency first, in the text pane as well as the pixel one. In the
   pixel pane the animation moves through interim frames, a fraction of the
   full frame's size, and settles to a full-quality frame when it stops. The
-  text pane draws bonds in braille and atoms as element symbols; it cannot
-  shade or occlude, so it offers CPK and wireframe only, works in any
-  terminal, and costs a few KB a frame.
+  text pane draws the same molecule as depth-ordered outline circles, one per
+  atom, sized by the pixel pane's own radius and drawn in the same colours,
+  with bonds as braille lines; a nearer atom hides what lies behind it, fog
+  fades by depth in the same three steps, `v` offers the same CPK, vdW and
+  wireframe, and `x` ghosts the environment the same way. It works in any
+  terminal and costs a few KB a frame.
 - **Theme**: `T` opens a theme picker of the 19 themes the chart and the pixel
   pane can draw with: the two ANSI ones are left out, because they draw with
   the terminal's own colours. Moving the highlight previews a theme, Enter
@@ -247,9 +250,9 @@ a job restarted some other way, where liveness cannot see it, can read
   follows the newest, and `a` shows all cycles of a scan. In the geometry
   pane, arrows rotate and tilt, Shift+arrows pan, `+`/`-`/`=` zoom unless
   the newest edit is live (then they step it), `l` toggles the atom labels, off by
-  default (the index numbers in pixel mode, element symbols in text mode), `v`
+  default (the atoms' index numbers, in both panes), `v`
   cycles the representation, `f` toggles fog, `x` shows the QM region through
-  the environment (pixel panes), `i` animates the job's imaginary normal
+  the environment, `i` animates the job's imaginary normal
   modes, `I` steps through its real modes, lowest frequency first, `s` picks
   atoms by number (up to four, as the labels show them; the pane title gives
   their distance, angle or dihedral, and picked atoms are ringed and labelled,
