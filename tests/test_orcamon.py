@@ -45,13 +45,15 @@ os.environ["XDG_CACHE_HOME"] = _CACHE_HOME.name
 
 # The pixel pane asks the terminal on stderr for its cell size (TIOCGWINSZ).
 # A run in a terminal must not: the frames the tests check would follow the
-# person's font. A test that needs a cell size injects one on the pane.
+# person's font. A test that needs a cell size injects one on the pane. The
+# text pane reads the same size for its dot aspect, so it is stubbed too.
 try:
     from orcamon.tui import app as _tui_app
 except ImportError:  # without the TUI's dependencies no pane is started
     pass
 else:
     _tui_app.KittyGeometryImage.cell_pixels = staticmethod(lambda: None)
+    _tui_app.TextGeometry.cell_pixels = staticmethod(lambda: None)
 
 FAILURES = []
 
@@ -3572,6 +3574,62 @@ def test_the_text_click_path_never_imports_numpy():
             check("geometry_text.py imports neither numpy nor raster",
                   "import numpy" not in source and "from numpy" not in source
                   and "import raster" not in source and "from . import raster" not in source)
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        _atoms_job(root, "one", [("C", 0.0, 0.0, 0.0)])
+        asyncio.run(drive(root))
+
+
+def test_the_text_pane_draws_with_the_cells_dot_aspect():
+    print("\nD13: the text pane reads the terminal's cell and hands its dot aspect "
+          "to the render")
+    import asyncio
+    import tempfile
+    import time as _time
+    from pathlib import Path
+
+    from orcamon.tui import geometry_text
+    from orcamon.tui.app import MonitorApp
+
+    async def drive(root):
+        app = MonitorApp(root, liveness="mtime", graphics="text", notify_mode="off")
+        async with app.run_test(size=(120, 40)) as pilot:
+            pane = app.query_one("#geometry")
+            deadline = _time.monotonic() + 5
+            while ((not app.jobs or not all(job.parsed for job in app.jobs)
+                    or pane.session.job is None or pane._pick_map is None)
+                   and _time.monotonic() < deadline):
+                await pilot.pause(0.05)
+            seen = []
+            real = geometry_text.render_dots
+
+            def recording(*args, **kwargs):
+                seen.append(kwargs.get("dot_aspect"))
+                return real(*args, **kwargs)
+
+            async def until(cond, seconds=5):
+                end = _time.monotonic() + seconds
+                while not cond() and _time.monotonic() < end:
+                    await pilot.pause(0.02)
+                return cond()
+
+            geometry_text.render_dots = recording
+            try:
+                pane.cell_pixels = lambda: (10, 24)
+                pane._input.request()
+                await until(lambda: any(aspect is not None for aspect in seen))
+                check("a 10x24 cell is handed to the render as (10 / 2) / (24 / 4)",
+                      seen and abs(seen[-1] - (10 / 2) / (24 / 4)) < 1e-12,
+                      f"{seen[-1:]}")
+                before = len(seen)
+                pane.cell_pixels = lambda: None
+                pane._input.request()
+                await until(lambda: len(seen) > before)
+                check("with no cell size the render is handed 1.0",
+                      seen[-1] == 1.0, f"{seen[-1]}")
+            finally:
+                geometry_text.render_dots = real
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
@@ -20675,6 +20733,7 @@ TESTS = [
     "test_a_text_click_picks_from_the_dot_owner_map",
     "test_a_text_click_falls_back_when_the_map_cannot_decide",
     "test_the_text_click_path_never_imports_numpy",
+    "test_the_text_pane_draws_with_the_cells_dot_aspect",
     "test_v_cycles_the_same_representations_in_both_panes",
     "test_both_panes_open_with_every_hydrogen_shown",
     "test_the_pane_draws_bond_orders_from_the_shown_point",

@@ -84,21 +84,27 @@ def _tinted(colour, owner, group):
 
 
 @functools.lru_cache(maxsize=512)
-def _disc(tenths: int):
+def _disc(tenths: int, aspect: float = 1.0):
     """The dots of an outline circle of radius `tenths / 10` dots, one row at
     a time: `(dy, ((dx, surface factor), ...), (dx, ...))`. The first tuple of
     a row is the inside -- no ink, the sphere's surface depth -- and the
-    second the one-dot ring (D1, D3). Cached per tenth of a dot, because a
-    rocking frame redraws the same radii every time and the trigonometry is
-    what vdW's big discs would otherwise repeat dot by dot."""
+    second the one-dot ring (D1, D3). Cached per tenth of a dot and per dot
+    aspect, because a rocking frame redraws the same radii every time and the
+    trigonometry is what vdW's big discs would otherwise repeat dot by dot.
+
+    `aspect` is the dot width / dot height (D13), so the circle stays round
+    on screen: `R` dots across and `R * aspect` dots down, with the inside's
+    distance measured in dot widths."""
     radius = tenths / 10.0
     reach = int(math.ceil(radius))
+    reach_rows = int(math.ceil(radius * aspect))
     rows = []
-    for dy in range(-reach, reach + 1):
+    for dy in range(-reach_rows, reach_rows + 1):
+        logical = dy / aspect
         inside = []
         ring = []
         for dx in range(-reach, reach + 1):
-            d = math.hypot(dx, dy)
+            d = math.hypot(dx, logical)
             if d > radius:
                 continue
             if d >= radius - 1.0:
@@ -107,7 +113,7 @@ def _disc(tenths: int):
                 inside.append((dx, math.sqrt(1.0 - (d / radius) ** 2)))
         if inside or ring:
             rows.append((dy, tuple(inside), tuple(ring)))
-    return radius, int(reach), tuple(rows)
+    return radius, reach, tuple(rows)
 
 
 class _Dots:
@@ -367,12 +373,20 @@ def render_dots(
     qm_atom_indices: set | None = None,
     bond_list: list[tuple[int, int]] | None = None,
     bond_orders=None,
+    dot_aspect: float = 1.0,
 ) -> Frame | None:
     """The braille dot buffer `render` turns into cells, or None when there
-    is nothing to draw."""
+    is nothing to draw.
+
+    `dot_aspect` is the dot width / dot height (D13): the terminal's cell is
+    not exactly 2:1, so screen y is stretched by it and the framing leaves
+    room for the taller picture. Its default, 1.0, is the 2x4 braille cell
+    drawn as if the dots were square."""
     view = view or View()
     if not atoms or width <= 0 or height <= 0:
         return None
+    if not dot_aspect > 0:
+        dot_aspect = 1.0
     n = len(atoms)
     multilayer = qm_atom_indices is not None and 0 < len(qm_atom_indices) < n
     is_qm = [(i in qm_atom_indices) if multilayer else True for i in range(n)]
@@ -404,7 +418,7 @@ def render_dots(
     span = (radius + pad) / view.zoom
 
     dots_w, dots_h = 2 * width, 4 * height
-    scale = (min(dots_w, dots_h) - 1) / (2 * span) if span > 1e-9 else 1.0
+    scale = (min(dots_w, dots_h / dot_aspect) - 1) / (2 * span) if span > 1e-9 else 1.0
     ox, oy = dots_w / 2, dots_h / 2
 
     projected = []
@@ -413,7 +427,7 @@ def render_dots(
         sx = px * right[0] + py * right[1] + pz * right[2]
         sy = px * up[0] + py * up[1] + pz * up[2]
         depth = px * forward[0] + py * forward[1] + pz * forward[2]
-        projected.append((ox + sx * scale, oy - sy * scale, depth))
+        projected.append((ox + sx * scale, oy - sy * scale * dot_aspect, depth))
 
     frame = Frame(width, height, dots_w, dots_h, scale, projected)
 
@@ -485,10 +499,11 @@ def render_dots(
             continue
         # D1/D3: a one-dot ring at the atom's centre depth, and an inside
         # that keeps the sphere's surface depth and draws no ink.
-        _radius, reach, rows = _disc(int(round(R * 10.0)))
+        _radius, reach, rows = _disc(int(round(R * 10.0)), dot_aspect)
+        reach_y = int(math.ceil(_radius * dot_aspect))
         cxi, cyi = int(round(projected[i][0])), int(round(projected[i][1]))
         live = qm_dots.cells is not None
-        if live and reach <= cxi < dots_w - reach and reach <= cyi < dots_h - reach:
+        if live and reach <= cxi < dots_w - reach and reach_y <= cyi < dots_h - reach_y:
             depth_buf, owner_buf = qm_dots.depth, qm_dots.owner
             ink_buf, ink_depth = qm_dots.ink, qm_dots.ink_depth
             colour_buf = qm_dots.colour
@@ -548,7 +563,7 @@ def render_dots(
         r = max(PICK_RING_MIN_DOTS,
                 SELECTION_RING_SCALE * BALL_SCALE
                 * VDW_RADII.get(element, DEFAULT_VDW_RADIUS) * scale)
-        _radius, reach, rows = _disc(int(round(r * 10.0)))
+        _radius, reach, rows = _disc(int(round(r * 10.0)), dot_aspect)
         cxi, cyi = int(round(projected[i][0])), int(round(projected[i][1]))
         for dy, _inside, ring in rows:
             for dx in ring:
@@ -601,13 +616,15 @@ def render(
     qm_atom_indices: set | None = None,
     bond_list: list[tuple[int, int]] | None = None,
     bond_orders=None,
+    dot_aspect: float = 1.0,
 ) -> Text:
     """`atoms` drawn into `width` x `height` cells. `bond_list` may be passed
     in when the caller caches it -- the bonds of a geometry do not change as
     it is rotated; `bond_orders` is the `bondorders.BondOrders` of the shown
-    point, or None."""
+    point, or None. `dot_aspect` is `render_dots`' dot width / dot height
+    (D13)."""
     frame = render_dots(atoms, width, height, view, qm_atom_indices, bond_list,
-                        bond_orders)
+                        bond_orders, dot_aspect)
     if frame is None:
         width, height = max(0, width), max(0, height)
         return Text("\n".join(" " * width for _ in range(height)))
