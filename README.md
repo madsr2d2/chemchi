@@ -300,9 +300,11 @@ a job restarted some other way, where liveness cannot see it, can read
   the group.
   `h` toggles hydrogens, `p` steps through face-on principal-axis views,
   and `0` resets the camera. `o` rocks the molecule gently (+/-15 degrees
-  over 6 s) to show it in the round; it is off by default, because a steady
-  5 frames a second of interim frames is noticeable over a slow ssh link,
-  even though each is a fraction of the settled frame's size.
+  over 6 s) to show it in the round; it is off by default, because in the
+  pixel pane a steady 5 frames a second of interim frames is noticeable over
+  a slow ssh link, even though each is a fraction of the settled frame's
+  size. The text pane rocks at up to about 24 frames a second, fewer on a
+  big system where a frame takes longer to build.
   The job list is a tree of folders and files: each job is the file it is
   read from — its log once it has one (`job.out`), else its input or job file
   (`job.inp`, `job.toml`) — under its directory's folder. The tree opens on

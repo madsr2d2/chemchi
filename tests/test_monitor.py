@@ -9194,9 +9194,44 @@ def test_an_environment_file_parses_and_refuses_a_bad_line():
               f"{envfile.read(missing)} {envfile.read(empty)}")
 
 
+def test_the_frame_pacer_answers_the_interval_plain_numbers_show():
+    print("\nthe text pane's frame pacer answers the interval a frame cost calls for (#167)")
+    from orcamon.tui.pacer import FramePacer
+
+    ceiling = 1.0 / 24
+
+    def paced(count, seconds, before=()):
+        """A fresh pacer fed `before`, then `count` frames of `seconds`."""
+        pacer = FramePacer()
+        for frame in before:
+            pacer.feed(frame)
+        for _ in range(count):
+            pacer.feed(seconds)
+        return pacer.interval()
+
+    check("before any frame is timed it answers the ceiling",
+          abs(FramePacer().interval() - ceiling) < 1e-9,
+          f"{FramePacer().interval()}")
+    check("eight 5 ms frames still get the ceiling",
+          abs(paced(8, 0.005) - ceiling) < 1e-9, f"{paced(8, 0.005)}")
+    check("eight 20 ms frames still get the ceiling",
+          abs(paced(8, 0.020) - ceiling) < 1e-9, f"{paced(8, 0.020)}")
+    check("eight 30 ms frames get twice their build time, 60 ms",
+          abs(paced(8, 0.030) - 0.060) < 0.001, f"{paced(8, 0.030)}")
+    check("eight 200 ms frames stop at the floor, 100 ms",
+          abs(paced(8, 0.200) - 0.100) < 1e-9, f"{paced(8, 0.200)}")
+    one_slow = (0.005,) * 10 + (0.200,)
+    check("one 200 ms frame among ten 5 ms ones does not drop the rate",
+          abs(paced(0, 0, one_slow) - ceiling) < 1e-9, f"{paced(0, 0, one_slow)}")
+    recovered = paced(8, 0.005, before=(0.200,) * 8)
+    check("eight cheap frames after a sustained slowdown bring the ceiling back",
+          abs(recovered - ceiling) < 1e-9, f"{recovered}")
+
+
 # Every test this script runs, in order. The entry point runs only this list,
 # so a test left out of it never runs.
 TESTS = [
+    "test_the_frame_pacer_answers_the_interval_plain_numbers_show",
     "test_a_multilayer_energy_is_the_total",
     "test_the_parser_reads_thermochemistry_per_temperature",
     "test_a_scan_is_keyed_by_step_and_cycle",
