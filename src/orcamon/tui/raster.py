@@ -23,8 +23,11 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
 from ..core.geometry import (
-    DEFAULT_ELEMENT_COLOR, DEFAULT_VDW_RADIUS, ELEMENT_COLORS, VDW_RADII, View, bonds,
-    camera_basis, camera_forward,
+    BALL_BOND_RGB, BALL_SCALE, DEFAULT_ELEMENT_COLOR, DEFAULT_VDW_RADIUS,
+    ELEMENT_COLORS, ENV_DESATURATE, FOG, GROUP_RGB, GROUP_TINT, HOST_FOG,
+    HOST_FOG_POWER, LABEL_RGB, SEE_THROUGH_ALPHA, SELECTION_RGB,
+    SELECTION_RING_SCALE, VDW_RADII, View, atom_radius,
+    bonds, camera_basis, camera_forward,
 )
 
 
@@ -36,40 +39,20 @@ def _normalize(v):
 BACKGROUND = (30, 30, 30)             # "#1e1e1e", the default View.background
 LIGHT = _normalize((-0.4, 0.55, 0.73))  # camera space: upper left, in front
 AMBIENT, DIFFUSE, SPECULAR, SHININESS = 0.28, 0.72, 0.45, 40.0
-BALL_SCALE = 0.28                     # ball radius = BALL_SCALE * vdW radius
 # Wireframe's QM sticks must stay THICKER than ENV_BOND_RADIUS. They were
 # 0.04 against the environment's 0.06, so wireframe drew the reactive centre
 # as the faintest thing in the pane -- the reverse of what the layer is for.
 BOND_RADIUS = {"cpk": 0.10, "wireframe": 0.09}
-WIREFRAME_ATOM_RADIUS = 0.12          # the dot an unbonded atom keeps
 ENV_BOND_RADIUS = 0.06                # the environment layer's thin sticks
-ENV_DESATURATE = 0.5                  # mix environment colours halfway to grey
-BALL_BOND_RGB = (184, 184, 184)       # CPK bonds: light grey
 SAMPLE_SPACING = 1.2                  # bond sample spacing, in bond radii
 MAX_SAMPLES_PER_BOND = 64
-LABEL_RGB = (255, 255, 255)
 DISTANCE_RGB = (255, 224, 102)
-# D7: a picked atom is always ringed cyan and labelled with its number, so it
-# can be found in a 137-atom structure -- environment atoms and hidden
-# hydrogens included, whatever `l`, the layers or the occluders say.
-SELECTION_RGB = (0, 229, 255)
-# D13: every pixel a group atom owns -- its sphere and its bond halves -- is
-# tinted this far toward magenta (D9), through the frame's owner map, so
-# picking still sees exactly what was drawn. Magenta, not the old amber, so
-# the group no longer reads as the yellow of "stalled" or a flagged finish.
-GROUP_RGB = (230, 60, 230)
-GROUP_TINT = 0.55
-SELECTION_RING_SCALE = 1.4            # the ring, as a multiple of the ball radius
 SELECTION_RING_MIN_PX = 8
 SELECTION_RING_WIDTH = 3
-FOG = 0.6                             # how far the farthest pixel fades to the view's background
-HOST_FOG = 0.85                       # how far the farthest host pixel fades to the view's background
-HOST_FOG_POWER = 2.0                  # the host fade grows as t**2, so the near host stays bright
 OUTLINE_JUMP = 0.35                   # angstrom a nearer neighbour must be to ring
 OUTLINE_DARKEN = 0.25                 # silhouette pixels are multiplied by this
 HALO_MAX_PX = 5                       # the widest halo, in pixels, on a frame whose short side is 750 px
 HALO_FULL_GAP = 2.5                   # the depth gap, angstrom, that earns the widest halo
-SEE_THROUGH_ALPHA = 0.3               # the environment layer's opacity when see-through ghosts it: against the guest where the guest is behind, the background elsewhere
 
 
 @dataclass
@@ -277,14 +260,6 @@ def _bond_owner(atom_index: int, n: int) -> int:
     return n + atom_index
 
 
-def _atom_radius(element: str, representation: str, bonded: bool):
-    if representation == "wireframe":
-        return None if bonded else WIREFRAME_ATOM_RADIUS
-    if representation == "vdw":
-        return VDW_RADII.get(element, DEFAULT_VDW_RADIUS)
-    return BALL_SCALE * VDW_RADII.get(element, DEFAULT_VDW_RADIUS)
-
-
 def _bonded_mask(pairs, visible: list, n: int) -> list:
     """Which atoms have any bond to a VISIBLE partner -- wireframe keeps a dot
     only where there is none."""
@@ -333,7 +308,7 @@ def _draw_geometry(atoms, view, pairs, has_bond, sx, sy, depth, scale,
     for i, (element, *_rest) in enumerate(atoms):
         if not visible[i] or not is_qm[i]:
             continue
-        radius = _atom_radius(element, representation, has_bond[i])
+        radius = atom_radius(element, representation, has_bond[i])
         if radius is None:
             continue
         _draw_sphere(qm.zbuf, qm.color, qm.owner, sx[i], sy[i], depth[i], radius, scale,
@@ -378,7 +353,7 @@ def _is_visible(owner, atoms, atom_index, view, has_bond, sx, sy, scale, size_px
     bond halves that meet at the atom, inside a box one stick wide around
     its centre: the junction the label sits on."""
     element = atoms[atom_index][0]
-    radius = _atom_radius(element, view.representation, has_bond[atom_index])
+    radius = atom_radius(element, view.representation, has_bond[atom_index])
     target = atom_index
     if radius is None:
         radius = max(BOND_RADIUS.get(view.representation, 0.0), ENV_BOND_RADIUS)
