@@ -21555,12 +21555,23 @@ def test_the_text_pane_rocks_and_animates_at_the_pacers_rate():
             slow_rate = rate(frames, since, 2.0)
             check("40 ms builds hold the pane to no more than 16 frames a second",
                   slow_rate <= 16, f"{slow_rate:.1f}")
+            # Under the pilot, the untimed work of each frame (compositing, the
+            # headless write) costs about as much as a 40 ms build, so the
+            # frame count alone cannot tell whether the pane feeds its pacer:
+            # a pane that never fed it measured 12 frames a second, a fed one
+            # 11. The pane's own `pacer` answers what the pane will wait.
+            slowed = pane.pacer.interval()
+            check("40 ms builds make the pane's pacer wait about twice that",
+                  slowed >= 0.075, f"{slowed:.3f}")
             geometry_text.render_dots = original
             since = len(frames)
             await pilot.pause(2.0)
             recovered = rate(frames, since, 2.0)
             check("with cheap frames again, rocking is back to at least 15 a second",
                   recovered >= 15, f"{recovered:.1f}")
+            cheap = pane.pacer.interval()
+            check("and the pacer is back at the ceiling's interval",
+                  cheap <= 1 / 24 + 1e-9, f"{cheap:.3f}")
 
             await pilot.press("o")
             drawn = await quiet(pilot, frames)
@@ -21653,8 +21664,11 @@ def test_a_held_arrow_key_turns_the_text_pane_at_the_pacers_rate():
                 pane.action_rotate_left()
                 await asyncio.sleep(1 / 30)
             await pilot.pause(0.3)
-            check("the burst draws at least 15 frames, not the 0.12 s window's 8",
-                  len(frames) >= 15, f"{len(frames)}")
+            # At the ceiling's 1/24 s the burst is about 24 frames. A throttle
+            # that restarts its trailing timer at every press fires on every
+            # second one, 15 frames of two steps each; the 0.12 s window drew 8.
+            check("the burst draws at least 20 frames, not every second press's 15",
+                  len(frames) >= 20, f"{len(frames)}")
             expected = (start - 30 * ROTATE_STEP_DEG) % 360
             check("the stored azimuth is the start's minus 30 steps of 5 degrees",
                   abs(pane.azim - expected) < 1e-9, f"{pane.azim} vs {expected}")
