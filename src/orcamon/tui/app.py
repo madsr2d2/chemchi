@@ -44,6 +44,7 @@ from ..core.geometry import (
 from ..core.job import Job
 from ..core.liveness import lookup, make_probe
 from ..core.parser import HISTORY_LEN
+from ..core import bondorders
 from ..core.report import (
     FINISHED_WITH_FLAGS_STYLE, STATUS_STYLE, Line, build_report, describe_point,
     geometry_shown, render_summary_markup, summary_lines,
@@ -895,6 +896,9 @@ class RotatableGeometryImage(Widget):
         # may place the image the person has to read past.
         self._covered = False
         self._bond_cache: tuple[list, list] | None = None  # (atoms, bonds)
+        # The bond orders last read, `(job, point, BondOrders | None, label)`,
+        # cached per (job, point) beside `_bond_cache` (D16).
+        self._orders_cache: tuple | None = None
         self._input = Coalescer(self, COALESCE_S, self._on_change)
 
     def _apply_display_defaults(self, job: Job | None) -> None:
@@ -949,6 +953,40 @@ class RotatableGeometryImage(Widget):
             cached = (atoms, bonds(atoms))
             self._bond_cache = cached
         return cached[1]
+
+    def _orders_for(self, job: Job | None, point=None):
+        """The bond orders the pane draws for the shown geometry (D16), and
+        the label of the first printed geometry when it borrowed them.
+
+        The orders belong to the point `geometry_shown` returns. When that
+        point has none and the pane is following the job (no scrubbed point),
+        the first printed geometry's block applies, as `connectivity` falls
+        back, and the caller says so in the border title. A pending edit, a
+        mode animation and a scrubbed point without a block draw none. The
+        answer is cached per (job, point), so a rocking frame reads the wbo
+        file once."""
+        if job is None or self.mode_index is not None or self.session.edits:
+            return None, None
+        _atoms, shown = geometry_shown(job, self.session.point)
+        cached = self._orders_cache
+        if cached is not None and cached[0] is job and cached[1] is shown:
+            direct, start, borrowed = cached[2], cached[3], cached[4]
+        else:
+            direct = bondorders.for_point(job, shown) if shown is not None else None
+            start = borrowed = None
+            if direct is None and shown is not None:
+                start = next((candidate for candidate in job.state.points
+                              if candidate.atoms is job.state.start_atoms), None)
+                borrowed = bondorders.for_point(job, start) if start is not None else None
+            self._orders_cache = (job, shown, direct, start, borrowed)
+        if direct is not None:
+            return direct, None
+        # The fallback applies only while the pane follows the job: a point
+        # scrubbed to that has no block draws none, even when it is the same
+        # point the fallback would have been read for.
+        if self.session.point is None and borrowed is not None:
+            return borrowed, describe_point(start) or "cycle 1"
+        return None, None
 
     def _next_seq(self) -> int:
         self._request_seq += 1
@@ -1865,9 +1903,11 @@ class KittyGeometryImage(RotatableGeometryImage):
         # was rendered even if the main thread changes the view meanwhile.
         view = self.view()
         owner: list = []
+        orders, _label = self._orders_for(job, point)
         image = geometry_render.render(
             atoms, view, qm_atom_indices=self.session.qm_region(job),
-            size_px=size, bond_list=self._bonds_for(atoms), owner_out=owner,
+            size_px=size, bond_list=self._bonds_for(atoms), bond_orders=orders,
+            owner_out=owner,
         )
         sequence = kitty.transmit(
             geometry_render.frame_png(image), self.IMAGE_ID,
@@ -1948,9 +1988,11 @@ class TextGeometry(RotatableGeometryImage):
             return ""
         atoms = self._apply_mode(atoms, self.session.job)
         view = self.view()
+        orders, _label = self._orders_for(self.session.job, self.session.point)
         frame = geometry_text.render_dots(
             atoms, size.width, size.height, view,
-            self.session.qm_region(self.session.job), self._bonds_for(atoms))
+            self.session.qm_region(self.session.job), self._bonds_for(atoms),
+            orders)
         # D14: the map keeps the atoms and view it describes, and the picks
         # and the group are left out of that view -- ringing or tinting an
         # atom draws a glyph over the dots without changing a dot's owner.
@@ -3932,6 +3974,9 @@ class MonitorApp(App):
                 where = f"{asked}: not printed, showing {where or 'none'}"
         if where:
             title += f" · {where}"
+        _orders, orders_label = geometry._orders_for(job, point)
+        if orders_label:
+            title += f" · orders: {orders_label}"
         segment = energy_segment(*geometry_energy(chart, job, point, shown))
         if segment:
             # Before the picks: a narrow pane clips a measurement, not the

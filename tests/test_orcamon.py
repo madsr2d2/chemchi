@@ -3699,6 +3699,216 @@ def test_both_panes_open_with_every_hydrogen_shown():
               shown > 0 and hidden == 0, f"{shown} shown, {hidden} hidden")
 
 
+_MAYER_DOUBLE = """  Mayer bond orders larger than 0.100000
+B(  0-C ,  1-O ) :   2.0000 
+
+"""
+
+_ORDERS_COORDS = ("CARTESIAN COORDINATES (ANGSTROEM)\n---------------------------------\n"
+                  "  C      0.000000    0.000000    0.000000\n"
+                  "  O      1.200000    0.000000    0.000000\n")
+
+
+def _orders_job(root, name="orders", block=True):
+    """An optimization whose first printed geometry carries a Mayer block
+    with a C-O double bond and whose newest point carries none."""
+    d = root / name
+    d.mkdir(parents=True)
+    (d / "job.inp").write_text("! r2SCAN-3c Opt\n* xyz 0 1\nC 0 0 0\nO 1.2 0 0\n*\n")
+    out = ["Max. no of cycles        MaxIter  .... 3"]
+    for n in (1, 2):
+        out += [_CYCLE.format(n=n), _ORDERS_COORDS]
+        if n == 1 and block:
+            out.append(_MAYER_DOUBLE)
+        out += [f"FINAL SINGLE POINT ENERGY     {-1.0 - n / 100:.9f}",
+                _TABLE.format(g=1e-2 / n, c="NO")]
+    (d / "job.out").write_text("\n".join(out) + "\n" + _DONE + "\n")
+    return d
+
+
+def _orders_mode_job(root, name="orders_mode"):
+    """The same two-cycle job, with a normal mode block on its last cycle."""
+    d = root / name
+    d.mkdir(parents=True)
+    (d / "job.inp").write_text(_OPT_FREQ)
+    vectors = {0: [0.1, 0.0, 0.0, 0.0, -0.2, 0.0, 0.0, 0.0, 0.3]}
+    vectors.update({i: [0.0] * 9 for i in range(1, 9)})
+    out = ["Max. no of cycles        MaxIter  .... 3"]
+    for n in (1, 2):
+        out += [_CYCLE.format(n=n), _coords(n / 10)]
+        if n == 1:
+            out.append("  Mayer bond orders larger than 0.100000\n"
+                       "B(  0-O ,  1-H ) :   2.0000 \n\n")
+        out += [f"FINAL SINGLE POINT ENERGY     {-80.0 - n / 10:.9f}",
+                _TABLE.format(g=1e-2 / n, c="NO")]
+    (d / "job.out").write_text(
+        "\n".join(out) + "\n" + _CONVERGED + "\n"
+        + _freqs([-100.0, 10.0, 20.0, 30.0, 40.0, 50.0, 60.0, 70.0, 80.0])
+        + _normal_modes(vectors) + _DONE + "\n")
+    return d
+
+
+def test_the_pane_draws_bond_orders_from_the_shown_point():
+    print("\nD16: orders come from the shown point, fall back to the first printed "
+          "geometry while following, and are read once per point")
+    import asyncio
+    import tempfile
+    import time as _time
+    from pathlib import Path
+
+    from orcamon.core import bondorders as bondorders_module
+    from orcamon.tui import geometry_text
+    from orcamon.tui.app import KittyGeometryImage, MonitorApp, RotatableGeometryImage
+
+    check("both panes read their orders through the shared pane method",
+          KittyGeometryImage._orders_for is RotatableGeometryImage._orders_for)
+
+    async def drive(root):
+        app = MonitorApp(root, liveness="mtime", graphics="text", notify_mode="off")
+        async with app.run_test(size=(140, 40)) as pilot:
+            pane = app.query_one("#geometry")
+            deadline = _time.monotonic() + 5
+            while ((not app.jobs or not all(job.parsed for job in app.jobs)
+                    or pane.session.job is None or pane._pick_map is None)
+                   and _time.monotonic() < deadline):
+                await pilot.pause(0.05)
+            app._select_label("orders")
+            deadline = _time.monotonic() + 3
+            while (pane.session.job is None or pane.session.job.label != "orders") \
+                    and _time.monotonic() < deadline:
+                await pilot.pause(0.05)
+            await pilot.pause(0.3)
+            job = pane.session.job
+
+            counted = []
+            real_for_point = bondorders_module.for_point
+
+            def counting(job_arg, point):
+                counted.append(point)
+                return real_for_point(job_arg, point)
+
+            bondorders_module.for_point = counting
+            try:
+                orders, label = pane._orders_for(job, None)
+                check("(a) following the job borrows the first printed geometry's orders",
+                      orders is not None and label == "cycle 1", f"{orders} {label}")
+                atoms, view, frame = pane._pick_map
+                width, height = frame.width, frame.height
+                plain = geometry_text.render_dots(
+                    atoms, width, height, view, pane.session.qm_region(job),
+                    pane._bonds_for(atoms))
+                mx = int((frame.projected[0][0] + frame.projected[1][0]) / 2)
+                my = int((frame.projected[0][1] + frame.projected[1][1]) / 2)
+                check("(a) the text pane draws the double's second line",
+                      frame.to_text() != plain.to_text()
+                      and frame.dot(mx, my + 2)[1] != 0 and plain.dot(mx, my + 2)[1] == 0,
+                      f"{frame.dot(mx, my + 2)} {plain.dot(mx, my + 2)}")
+
+                before = len(counted)
+                pane.focus()
+                for _ in range(10):
+                    await pilot.press("right")
+                    await pilot.pause(0.05)
+                check("the cache reads one block per (job, point), through 10 rocking frames",
+                      len(counted) - before == 0 and len(counted) <= 2,
+                      f"{len(counted)} calls")
+            finally:
+                bondorders_module.for_point = real_for_point
+
+            check("(a) the border title names the borrowed block's geometry",
+                  (app.update_detail(), "orders: cycle 1" in pane.border_title)[1],
+                  f"{pane.border_title!r}")
+
+            # (c) a point scrubbed to that has no block draws none. The
+            # chart's own scrub would re-follow the job on the next update,
+            # so the pane is shown the point and titled directly.
+            pane.show_job(job, job.state.points[-1])
+            app._title_geometry(pane, job, job.state.points[-1], app.query_one("#chart"))
+            orders, label = pane._orders_for(job, job.state.points[-1])
+            check("(c) a scrubbed point with no block draws no orders and names none",
+                  orders is None and label is None and "orders:" not in pane.border_title,
+                  f"{orders} {label} {pane.border_title!r}")
+
+            # (b) a pending edit draws none.
+            pane.show_job(job, None)
+            pane.set_selection((0, 1))
+            pane.focus()
+            await pilot.press("e")
+            await pilot.pause(0.2)
+            await pilot.press(*"1.2")
+            await pilot.press("enter")
+            await pilot.pause(0.2)
+            check("(b) a pending edit draws no orders",
+                  bool(pane.session.edits) and pane._orders_for(job, None) == (None, None),
+                  f"{len(pane.session.edits)} edits")
+            await pilot.press("escape")
+            await pilot.press("escape")
+            await pilot.pause(0.2)
+
+            # (d) a mode animating draws none.
+            app._select_label("orders_mode")
+            deadline = _time.monotonic() + 3
+            while (pane.session.job is None or pane.session.job.label != "orders_mode") \
+                    and _time.monotonic() < deadline:
+                await pilot.pause(0.05)
+            await pilot.pause(0.2)
+            mode_job = pane.session.job
+            pane.focus()
+            await pilot.press("i")
+            await pilot.pause(0.2)
+            check("(d) a mode animating draws no orders",
+                  pane.mode_index is not None
+                  and pane._orders_for(mode_job, None) == (None, None),
+                  f"{pane.mode_index} {pane._orders_for(mode_job, None)}")
+            await pilot.press("i")
+            await pilot.pause(0.2)
+
+            # (e) a multilayer job: the block is numbered over the subsystem
+            # and `for_point` maps it onto the whole-system pair.
+            from orcamon.core.job import Job
+            from orcamon.core.parser import GeometryPoint
+
+            multi_dir = root / "multi"
+            multi_dir.mkdir()
+            (multi_dir / "job.inp").write_text(
+                "! QM/XTB\n%qmmm\n  QMAtoms {2:4} end\nend\n* xyz 0 1\n"
+                + "".join(f"C {k} 0 0\n" for k in range(6)) + "*\n")
+            multi = Job(multi_dir, "multi", root)
+            whole = [(element, k * 1.3, 0.0, 0.0) for k, element in enumerate("CCCCOO")]
+            multi.state.qm_atom_indices = {2, 3}
+            multi.state.link_atoms = 0
+            multi.state.atoms = whole
+            multi.state.points = [GeometryPoint(None, 1, atoms=whole,
+                                                bond_orders={(0, 1): 2.0})]
+            multi.state.start_atoms = whole
+            orders, label = pane._orders_for(multi, None)
+            check("(e) the subsystem block reaches the whole-system pair through for_point",
+                  orders is not None and (2, 3) in orders.orders
+                  and orders.orders[(2, 3)] == 2.0, f"{orders}")
+
+            # (f) a finished xtb job's result geometry reads its wbo file.
+            from orcamon.core.geometry import FileGeometry
+
+            xtb_dir = root / "xtb_run"
+            xtb_dir.mkdir()
+            (xtb_dir / "xtb.wbo").write_text("           2           1  2.0000000000\n")
+            xtb = Job(xtb_dir, "xtb_run", root, program="xtb")
+            result = [("C", 0.0, 0.0, 0.0), ("O", 1.2, 0.0, 0.0)]
+            xtb.file_geometry = FileGeometry(result, "xtb.xyz")
+            xtb.state.result_geometry_file = "xtb.xyz"
+            xtb.state.namespace = "xtb"
+            orders, label = pane._orders_for(xtb, None)
+            check("(f) a finished xtb result geometry draws the double from its wbo",
+                  orders is not None and orders.source == "Wiberg"
+                  and orders.orders.get((0, 1)) == 2.0, f"{orders}")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        _orders_job(root)
+        _orders_mode_job(root)
+        asyncio.run(drive(root))
+
+
 def test_the_cell_size_comes_from_the_winsize():
     print("\nthe cell's pixel size comes from TIOCGWINSZ, or is None")
     import fcntl
@@ -20467,6 +20677,7 @@ TESTS = [
     "test_the_text_click_path_never_imports_numpy",
     "test_v_cycles_the_same_representations_in_both_panes",
     "test_both_panes_open_with_every_hydrogen_shown",
+    "test_the_pane_draws_bond_orders_from_the_shown_point",
     "test_the_cell_size_comes_from_the_winsize",
     "test_the_images_extra_needs_no_matplotlib",
     "test_text_fog_mixes_only_the_far_third",

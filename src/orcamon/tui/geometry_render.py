@@ -42,6 +42,7 @@ def render(
     qm_atom_indices: set[int] | None = None,
     size_px: tuple[int, int] = (900, 750),
     bond_list: list[tuple[int, int]] | None = None,
+    bond_orders=None,
     owner_out: list | None = None,
 ) -> Image.Image:
     """A frame of `atoms` under `view`.
@@ -58,4 +59,4 @@ def render(
     a click can name the atom drawn under it."""
     return raster.render(atoms, view, qm_atom_indices=qm_atom_indices,
                          size_px=size_px, bond_list=bond_list,
-                         owner_out=owner_out)
+                         bond_orders=bond_orders, owner_out=owner_out)

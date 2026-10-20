@@ -219,7 +219,11 @@ a job restarted some other way, where liveness cannot see it, can read
   with bonds as braille lines; a nearer atom hides what lies behind it, fog
   fades by depth in the same three steps, `v` offers the same CPK, vdW and
   wireframe, and `x` ghosts the environment the same way. It works in any
-  terminal and costs a few KB a frame.
+  terminal and costs a few KB a frame. Both panes draw the bond orders ORCA
+  and xtb print -- dashed for a weak bond, two lines for a double, three for
+  a triple -- for the geometry on screen; while following a job whose newest
+  point has no orders block, the first printed geometry's block is drawn and
+  the title says so (`orders: cycle 1`).
 - **Theme**: `T` opens a theme picker of the 19 themes the chart and the pixel
   pane can draw with: the two ANSI ones are left out, because they draw with
   the terminal's own colours. Moving the highlight previews a theme, Enter

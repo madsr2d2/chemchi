@@ -3286,6 +3286,178 @@ def test_the_text_palette_is_one_shared_contrast_rule():
           and not hasattr(geometry_text, "QM_BOND_STYLE_LIGHT"))
 
 
+def _bresenham(x0, y0, x1, y1):
+    """The dots the renderers' line walks, in order."""
+    dx, dy = abs(x1 - x0), -abs(y1 - y0)
+    sx, sy = (1 if x0 < x1 else -1), (1 if y0 < y1 else -1)
+    err = dx + dy
+    dots = []
+    while True:
+        dots.append((x0, y0))
+        if x0 == x1 and y0 == y1:
+            return dots
+        e2 = 2 * err
+        if e2 >= dy:
+            err += dy
+            x0 += sx
+        if e2 <= dx:
+            err += dx
+            y0 += sy
+
+
+def test_bond_orders_draw_the_same_lines_in_both_panes():
+    print("\nD15: an order is one reading, drawn as lines in text and parallel sticks in pixels")
+    import numpy as np
+    from orcamon.core.bondorders import BondOrders, lines
+    from orcamon.core.geometry import View
+    from orcamon.tui import geometry_text, raster
+
+    atoms = [("C", 0.0, -0.8, 0.0), ("O", 0.0, 0.8, 0.0)]
+    view = View(elev=0, azim=0, show_labels=False, fog=False)
+
+    def orders(value, covered=(0, 1)):
+        return BondOrders("Mayer", {} if value is None else {(0, 1): value}, frozenset(covered))
+
+    check("the reading: None solid, 0.3 and 0.0 dashed, 1.0 one, 1.5 solid+dashed, 2.0 two, 3.0 three",
+          lines(None) == ("solid",) and lines(0.3) == ("dashed",)
+          and lines(0.0) == ("dashed",) and lines(1.0) == ("solid",)
+          and lines(1.5) == ("solid", "dashed") and lines(2.0) == ("solid", "solid")
+          and lines(3.0) == ("solid", "solid", "solid"),
+          f"{lines(None)} {lines(0.3)} {lines(1.5)} {lines(2.0)} {lines(3.0)}")
+
+    single = geometry_text.render_dots(atoms, 40, 20, view)
+    double = geometry_text.render_dots(atoms, 40, 20, view, bond_orders=orders(2.0))
+    mx = int((single.projected[0][0] + single.projected[1][0]) / 2)
+    my = int((single.projected[0][1] + single.projected[1][1]) / 2)
+    check("text: a 2.0 order sets a dot 2.5 dots perpendicular to the midpoint, "
+          "and 1.0 leaves it empty",
+          double.dot(mx, my + 2)[1] != 0
+          and single.dot(mx, my + 2)[1] == 0
+          and geometry_text.render_dots(atoms, 40, 20, view,
+                                        bond_orders=orders(1.0)).dot(mx, my + 2)[1] == 0,
+          f"{double.dot(mx, my + 2)} {single.dot(mx, my + 2)}")
+
+    triple = geometry_text.render_dots(atoms, 40, 20, view, bond_orders=orders(3.0))
+    check("text: 3.0 sets both perpendicular offsets",
+          triple.dot(mx, my + 2)[1] != 0 and triple.dot(mx, my - 2)[1] != 0,
+          f"{triple.dot(mx, my + 2)} {triple.dot(mx, my - 2)}")
+
+    def axis_dots(frame):
+        return sum(1 for x, y in _bresenham(int(frame.projected[0][0]), int(frame.projected[0][1]),
+                                            int(frame.projected[1][0]), int(frame.projected[1][1]))
+                   if frame.dot(x, y)[1])
+
+    solid, dashed = axis_dots(single), axis_dots(
+        geometry_text.render_dots(atoms, 40, 20, view, bond_orders=orders(0.3)))
+    check("text: 0.3 and a covered pair the block omits draw a dashed axis, fewer dots than 1.0",
+          dashed < solid
+          and axis_dots(geometry_text.render_dots(atoms, 40, 20, view,
+                                                  bond_orders=orders(0.0))) == dashed,
+          f"solid {solid}, dashed {dashed}")
+
+    aromatic = geometry_text.render_dots(atoms, 40, 20, view, bond_orders=orders(1.5))
+    line = list(_bresenham(int(aromatic.projected[0][0]), my + 2,
+                           int(aromatic.projected[1][0]), my + 2))
+    aromatic_dots = sum(1 for x, y in line if aromatic.dot(x, y)[1])
+    solid_line = sum(1 for x, y in _bresenham(int(double.projected[0][0]), my + 2,
+                                              int(double.projected[1][0]), my + 2)
+                     if double.dot(x, y)[1])
+    check("text: 1.5 draws one solid line and one dashed, the dashed line sparser",
+          aromatic_dots > 0 and aromatic_dots < solid_line,
+          f"{aromatic_dots} vs {solid_line}")
+
+    uncovered = geometry_text.render_dots(atoms, 40, 20, view,
+                                          bond_orders=BondOrders("Mayer", {}, frozenset({0})))
+    check("text: an uncovered pair draws one solid line, the same as 1.0",
+          uncovered.to_text() == geometry_text.render_dots(
+              atoms, 40, 20, view, bond_orders=orders(1.0)).to_text())
+    check("text: no orders block at all draws the same as order 1.0",
+          single.to_text() == geometry_text.render_dots(
+              atoms, 40, 20, view, bond_orders=orders(1.0)).to_text())
+
+    # Pixels: a frame perpendicular to the bond, past the axis stick, through
+    # the same midpoint.
+    pixels = (300, 240)
+    image = np.asarray(raster.render(atoms, view, size_px=pixels), dtype=float)
+    doubled = np.asarray(raster.render(atoms, view, size_px=pixels,
+                                       bond_orders=orders(2.0)), dtype=float)
+    from orcamon.core.geometry import screen_positions
+    positions = screen_positions(atoms, view, pixels)
+    px = (positions[0][0] + positions[1][0]) / 2
+    py = (positions[0][1] + positions[1][1]) / 2
+    background = np.asarray(view.background, dtype=float)
+
+    def perpendicular_foreground(frame, sign, far=30, near=12):
+        hits = []
+        for distance in range(near, far):
+            x, y = int(round(px)), int(round(py + sign * distance))
+            if 0 <= x < pixels[0] and 0 <= y < pixels[1]:
+                hits.append((distance, float(np.abs(frame[y, x] - background).sum())))
+        return hits
+
+    one = perpendicular_foreground(image, +1)
+    two = perpendicular_foreground(doubled, +1)
+    check("pixel: 2.0 puts a stick perpendicular to the midpoint and 1.0 leaves it background",
+          any(value > 0 for _d, value in two) and all(value == 0 for _d, value in one),
+          f"{one[:3]} / {two[:3]}")
+
+    three = np.asarray(raster.render(atoms, view, size_px=pixels,
+                                     bond_orders=orders(3.0)), dtype=float)
+    check("pixel: 3.0 puts sticks on both perpendicular sides",
+          any(value > 0 for _d, value in perpendicular_foreground(three, -1))
+          and any(value > 0 for _d, value in perpendicular_foreground(three, 1)))
+
+    def axis_pixels(frame, sign_side=0):
+        total = 0
+        offset = sign_side * 0.16 * (min(pixels) / (2 * (0.8 + 0.5)))
+        for t in range(0, 101):
+            ratio = 0.45 + 0.1 * t / 100.0
+            x = int(round(positions[0][0] + (positions[1][0] - positions[0][0]) * ratio))
+            y = int(round(positions[0][1] + (positions[1][1] - positions[0][1]) * ratio
+                          + offset))
+            total += int(np.abs(frame[y, x] - background).sum() > 0)
+        return total
+
+    weak = np.asarray(raster.render(atoms, view, size_px=pixels,
+                                    bond_orders=orders(0.3)), dtype=float)
+    check("pixel: 0.3 draws fewer axis pixels than 1.0",
+          axis_pixels(weak) < axis_pixels(image),
+          f"{axis_pixels(weak)} vs {axis_pixels(image)}")
+
+    aromatic_pixels = np.asarray(raster.render(atoms, view, size_px=pixels,
+                                               bond_orders=orders(1.5)), dtype=float)
+    check("pixel: 1.5's offset line is sparser than its axis line",
+          axis_pixels(aromatic_pixels, -1) < axis_pixels(aromatic_pixels, 0),
+          f"{axis_pixels(aromatic_pixels, -1)} vs {axis_pixels(aromatic_pixels, 0)}")
+
+    check("pixel: no orders block draws the same frame as order 1.0",
+          np.array_equal(
+              np.asarray(raster.render(atoms, view, size_px=pixels)),
+              np.asarray(raster.render(atoms, view, size_px=pixels,
+                                       bond_orders=orders(1.0)))))
+    vdw_view = View(elev=0, azim=0, show_labels=False, representation="vdw", fog=False)
+    check("vdW draws no orders: its 2.0 frame is its 1.0 frame",
+          np.array_equal(
+              np.asarray(raster.render(atoms, vdw_view, size_px=pixels, bond_orders=orders(2.0))),
+              np.asarray(raster.render(atoms, vdw_view, size_px=pixels, bond_orders=orders(1.0))))
+          and geometry_text.render(atoms, 40, 20, vdw_view, bond_orders=orders(2.0)).plain
+          == geometry_text.render(atoms, 40, 20, vdw_view, bond_orders=orders(1.0)).plain)
+
+
+def test_bond_orders_come_from_the_core():
+    print("\nD15: neither renderer owns a rule for reading an order")
+    import re
+    source = Path(HERE).parent / "src" / "orcamon"
+    found = []
+    for name in ("geometry_text.py", "raster.py"):
+        body = (source / "tui" / name).read_text()
+        found += [(name, definition) for definition in re.findall(r"def (\w+)", body)
+                  if "order" in definition]
+    check("no order-to-drawing function lives in a renderer", not found, f"{found}")
+    from orcamon.core import bondorders
+    check("the one reading is the core's", callable(bondorders.lines))
+
+
 def test_the_text_owner_map_picks_like_the_pixel_pane():
     print("\nD14: the dot owner map picks what the pixel owner map picks, atom by atom")
     from orcamon.core.geometry import View
@@ -8715,6 +8887,8 @@ TESTS = [
     "test_text_colours_agree_with_the_pixel_pane",
     "test_the_text_frame_fits_the_repaint_budget",
     "test_the_text_owner_map_picks_like_the_pixel_pane",
+    "test_bond_orders_draw_the_same_lines_in_both_panes",
+    "test_bond_orders_come_from_the_core",
     "test_vdw_draws_no_bond_sticks_in_text",
     "test_text_vdw_framing_agrees_with_picking",
     "test_text_see_through_ghosts_the_environment",
