@@ -197,6 +197,12 @@ a job restarted some other way, where liveness cannot see it, can read
 - **Geometry**: `--graphics auto|kitty|text`. `auto` picks text under herdr,
   then text inside tmux or screen; otherwise it asks the terminal whether it
   speaks the Kitty graphics protocol and uses kitty or text accordingly.
+  `P` switches the pane between pixels and text at runtime, whichever pane
+  has focus: it keeps the picks, the group, the pending edits and the view,
+  a running mode or the rocking molecule stops, and nothing is saved --
+  `--graphics` still sets the mode the TUI starts in. Going from text to
+  pixels needs the `images` extra; without it the pane stays in text and
+  says how to install it.
   Pixels under herdr need herdr >= 0.9.2 and an explicit `--graphics kitty`:
   on herdr 0.9.0 and 0.9.1 `auto` gives text and pixels are unsupported. The
   pixel pane is z-buffered: near atoms hide far ones, spheres are lit, and
