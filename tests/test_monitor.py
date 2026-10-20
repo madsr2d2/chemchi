@@ -3458,6 +3458,115 @@ def test_bond_orders_come_from_the_core():
     check("the one reading is the core's", callable(bondorders.lines))
 
 
+def test_a_dot_aspect_keeps_a_rings_shape():
+    print("\nD13: a terminal cell's dot aspect stretches a ring and keeps it round")
+    import math
+
+    from orcamon.core.geometry import View, atom_radius
+    from orcamon.tui import geometry_text
+
+    atoms = [("C", 0.0, 0.0, 0.0)]
+    # Dots are 120x160 here, so the width frames the ring at both aspects and
+    # a row's growth is the aspect's alone.
+    cells = (60, 40)
+    view = View(elev=0, azim=0, zoom=0.1, show_labels=False)
+
+    def ring(aspect):
+        frame = geometry_text.render_dots(atoms, cells[0], cells[1], view,
+                                          dot_aspect=aspect)
+        dots = [(k % frame.dots_w, k // frame.dots_w) for k in range(len(frame.owner))
+                if frame.owner[k] == 0 and frame.ink[k]]
+        return (max(x for x, _ in dots) - min(x for x, _ in dots),
+                max(y for _, y in dots) - min(y for _, y in dots)), frame
+
+    (wide, tall), frame = ring(1.0)
+    R = atom_radius("C", "cpk", False) * frame.scale
+    check("the carbon's ring is at least 3 dots across", R >= 3 and wide >= 3,
+          f"R {R:.1f}, {wide} dots")
+    (wide12, tall12), _frame = ring(1.2)
+    check("at dot_aspect 1.2 the ring's row extent is ceil(1.2 x) its 1.0 extent (+/-1)",
+          abs(tall12 - math.ceil(1.2 * tall)) <= 1 and wide12 == wide,
+          f"x {wide} -> {wide12}, rows {tall} -> {tall12}")
+
+
+def test_the_default_dot_aspect_draws_the_stage_four_frame():
+    print("\nD13: no aspect is byte-for-byte the 2x4 cell's frame")
+    from orcamon.core.geometry import REPRESENTATIONS, View
+    from orcamon.tui import geometry_text
+
+    atoms = geometry_fixture()
+    layer = geometry_qm_region(atoms)
+    same = []
+    for qm in (None, layer):
+        for representation in REPRESENTATIONS:
+            view = View(representation=representation, show_labels=True)
+            placed = geometry_text.render(atoms, 50, 25, view, qm)
+            explicit = geometry_text.render(atoms, 50, 25, view, qm, dot_aspect=1.0)
+            same.append(placed.plain == explicit.plain
+                        and list(placed.spans) == list(explicit.spans))
+    check("every representation and layer renders the same text and spans with "
+          "the argument omitted and with 1.0", all(same), f"{same}")
+
+
+def test_no_atom_leaves_the_pane_at_any_dot_aspect():
+    print("\nD13: an aspect stretches the frame so an atom's ring still fits the pane")
+    import math
+
+    from orcamon.core.geometry import View, atom_radius
+    from orcamon.tui import geometry_text
+
+    atoms = geometry_fixture()
+    cells = (60, 30)
+    outside = []
+    for aspect in (0.8, 1.2, 1.5):
+        for representation in ("cpk", "vdw"):
+            for azim in range(0, 360, 30):
+                for elev in (-60, 0, 60):
+                    frame = geometry_text.render_dots(
+                        atoms, cells[0], cells[1],
+                        View(elev=elev, azim=azim, representation=representation,
+                             show_labels=False), dot_aspect=aspect)
+                    for i, (element, *_rest) in enumerate(atoms):
+                        R = atom_radius(element, representation) * frame.scale
+                        across, down = math.ceil(R), math.ceil(R * aspect)
+                        cxi, cyi = (int(round(frame.projected[i][0])),
+                                    int(round(frame.projected[i][1])))
+                        if not (across <= cxi < frame.dots_w - across
+                                and down <= cyi < frame.dots_h - down):
+                            outside.append((aspect, representation, azim, elev, i))
+    check("every atom's ring stays inside the pane, at 12 azimuths x 3 elevations",
+          not outside, f"{outside[:5]}")
+
+
+def test_picking_follows_the_dot_aspect():
+    print("\nD13: the fallback pick follows the aspect the frame was drawn with")
+    from orcamon.core.geometry import View, pick_atom, screen_positions
+    from orcamon.tui import geometry_text
+
+    # World z is screen y at elev 0, azim 0, and a hydrogen is below the LOD
+    # threshold here, so the whole atom is one `●` cell.
+    atoms = [("H", 0.0, 0.0, 6.4), ("H", 0.0, 0.0, -6.4)]
+    view = View(elev=0, azim=0, show_labels=False)
+    frame, cells = (64, 100), (32, 25)
+    click = (16, 3)  # the cell the aspect-1.2 position is drawn in
+    drawn = geometry_text.render_dots(atoms, cells[0], cells[1], view, dot_aspect=1.2)
+    glyph = drawn.glyphs.get(click[1] * cells[0] + click[0])
+    check("at dot_aspect 1.2 this dot-sized atom is drawn in the clicked cell",
+          glyph is not None and glyph[0] == geometry_text.ATOM_DOT, f"{drawn.glyphs}")
+    check("at dot_aspect 1.2 the fallback picks the atom drawn under the click",
+          pick_atom(atoms, view, frame, cells, click, dot_aspect=1.2) == 0)
+    check("at the default aspect the same click picks nothing: only the corrected "
+          "position reaches PICK_RADIUS_CELLS",
+          pick_atom(atoms, view, frame, cells, click) is None)
+
+    plain = screen_positions(atoms, view, frame)
+    stretched = screen_positions(atoms, view, frame, 1.2)
+    check("screen_positions stretches y about the frame's centre by the aspect",
+          abs((frame[1] / 2 - stretched[0][1])
+              - 1.2 * (frame[1] / 2 - plain[0][1])) <= 1e-9,
+          f"{plain[0]} vs {stretched[0]}")
+
+
 def test_the_text_owner_map_picks_like_the_pixel_pane():
     print("\nD14: the dot owner map picks what the pixel owner map picks, atom by atom")
     from orcamon.core.geometry import View
@@ -8889,6 +8998,10 @@ TESTS = [
     "test_the_text_owner_map_picks_like_the_pixel_pane",
     "test_bond_orders_draw_the_same_lines_in_both_panes",
     "test_bond_orders_come_from_the_core",
+    "test_a_dot_aspect_keeps_a_rings_shape",
+    "test_the_default_dot_aspect_draws_the_stage_four_frame",
+    "test_no_atom_leaves_the_pane_at_any_dot_aspect",
+    "test_picking_follows_the_dot_aspect",
     "test_vdw_draws_no_bond_sticks_in_text",
     "test_text_vdw_framing_agrees_with_picking",
     "test_text_see_through_ghosts_the_environment",

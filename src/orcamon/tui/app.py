@@ -1626,6 +1626,11 @@ class RotatableGeometryImage(Widget):
         dots, 2 across and 4 down per cell."""
         return (2 * width, 4 * height)
 
+    def _pick_aspect(self) -> float:
+        """The dot width / dot height a nearest-centre fallback is picked
+        with (D13). The pixel panes draw square pixels, so theirs is 1.0."""
+        return 1.0
+
     def _shown_map(self, atoms: list, view: View, owner: list) -> tuple | None:
         """The pick map for a frame `_push` just wrote (D5), or None while a
         mode animates: every animated frame displaces the atoms, so no stored
@@ -1668,7 +1673,8 @@ class RotatableGeometryImage(Widget):
             atom = self._pick_from_map(pick_map, (offset.x, offset.y), (width, height))
         if atom is None:
             atom = pick_atom(atoms, self.view(), self._pick_frame(width, height),
-                             (width, height), (offset.x, offset.y))
+                             (width, height), (offset.x, offset.y),
+                             dot_aspect=self._pick_aspect())
         if atom is None:
             return
         if event.ctrl:
@@ -1933,17 +1939,35 @@ class TextGeometry(RotatableGeometryImage):
     terminals the pixel paths cannot reach -- tmux, screen, mosh, anything
     that drops image escapes. Ordinary cells: a few KB a frame.
 
+    A terminal cell is not always exactly 2:1, so the pane reads its pixel
+    size from `cell_pixels` (the same source the pixel pane uses) and draws
+    with the cell's dot width / dot height (D13); with no answer, 1.0.
+
     The atoms are bound in `show_job`, which runs under the job's lock,
     rather than read in `render`, which Textual calls whenever it likes --
     iterating a job's history while the scan thread appends to it raises."""
 
     SUPPORTED = REPRESENTATIONS
     ROCK_FPS = 10  # a text frame is a few KB, not tens
+    # The cell-size source: no argument, `(width, height)` in pixels or None.
+    cell_pixels = staticmethod(_pane_cell_pixels)
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self._atoms: list = []
         self._qm: set | None = None
+
+    def _dot_aspect(self) -> float:
+        """The terminal cell's dot width / dot height (D13): `(w / 2) /
+        (h / 4)`, or 1.0 when the terminal gives no cell size."""
+        cells = self.cell_pixels()
+        if cells is None or cells[0] <= 0 or cells[1] <= 0:
+            return 1.0
+        return (cells[0] / 2) / (cells[1] / 4)
+
+    def _pick_aspect(self) -> float:
+        """A fallback pick follows the aspect the frame was drawn with."""
+        return self._dot_aspect()
 
     def on_unmount(self) -> None:
         self._stop_modes()
@@ -1992,7 +2016,7 @@ class TextGeometry(RotatableGeometryImage):
         frame = geometry_text.render_dots(
             atoms, size.width, size.height, view,
             self.session.qm_region(self.session.job), self._bonds_for(atoms),
-            orders)
+            orders, dot_aspect=self._dot_aspect())
         # D14: the map keeps the atoms and view it describes, and the picks
         # and the group are left out of that view -- ringing or tinting an
         # atom draws a glyph over the dots without changing a dot's owner.

@@ -218,8 +218,10 @@ a job restarted some other way, where liveness cannot see it, can read
   atom, sized by the pixel pane's own radius and drawn in the same colours,
   with bonds as braille lines; a nearer atom hides what lies behind it, fog
   fades by depth in the same three steps, `v` offers the same CPK, vdW and
-  wireframe, and `x` ghosts the environment the same way. It works in any
-  terminal and costs a few KB a frame. Both panes draw the bond orders ORCA
+  wireframe, and `x` ghosts the environment the same way. The drawing is
+  corrected for the terminal's cell shape, so the molecule keeps its
+  proportions in any font. It works in any terminal and costs a few KB a
+  frame. Both panes draw the bond orders ORCA
   and xtb print -- dashed for a weak bond, two lines for a double, three for
   a triple -- for the geometry on screen; while following a job whose newest
   point has no orders block, the first printed geometry's block is drawn and

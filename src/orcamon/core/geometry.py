@@ -488,7 +488,8 @@ def parse_atom_list(text, n) -> tuple[int, ...]:
     return tuple(indices)
 
 
-def screen_positions(atoms: list, view: View, frame: tuple[int, int]) -> list[tuple[float, float, float]]:
+def screen_positions(atoms: list, view: View, frame: tuple[int, int],
+                     dot_aspect: float = 1.0) -> list[tuple[float, float, float]]:
     """Every atom's screen `(x, y, depth)` in `frame` pixels, the projection
     `tui.raster.project` draws with, without numpy: a click has to be picked
     against the same picture the panes draw, and the text pane may not import
@@ -498,7 +499,12 @@ def screen_positions(atoms: list, view: View, frame: tuple[int, int]) -> list[tu
     `test_a_click_picks_the_atom_under_it` holds: the framing sphere is
     centred on `mean + pan` with radius the farthest atom, vdW adds
     each atom's own radius to that extent, and a larger depth is nearer
-    the viewer."""
+    the viewer.
+
+    `dot_aspect` is the text pane's dot width / dot height (D13), so `frame`
+    is its dot frame and `y` is stretched to keep the picture's true shape
+    when a terminal cell is not exactly 2:1. The pixel pane's square pixels
+    leave the default 1.0 exactly as they were."""
     if not atoms:
         return []
     n = len(atoms)
@@ -515,18 +521,19 @@ def screen_positions(atoms: list, view: View, frame: tuple[int, int]) -> list[tu
     forward = camera_forward(view.elev, view.azim)
     span = (radius + pad) / view.zoom
     width, height = frame
-    scale = min(width, height) / (2 * span) if span > 0 else 1.0
+    scale = min(width, height / dot_aspect) / (2 * span) if span > 0 else 1.0
     positions = []
     for _el, x, y, z in atoms:
         p = (x - center[0], y - center[1], z - center[2])
         positions.append((width / 2 + _dot(p, right) * scale,
-                          height / 2 - _dot(p, up) * scale,
+                          height / 2 - _dot(p, up) * scale * dot_aspect,
                           _dot(p, forward)))
     return positions
 
 
 def pick_atom(atoms: list, view: View, frame: tuple[int, int],
-              cells: tuple[int, int], click: tuple[int, int]) -> int | None:
+              cells: tuple[int, int], click: tuple[int, int],
+              dot_aspect: float = 1.0) -> int | None:
     """The atom under a click in a pane, as ORCA's 0-based number (D8), or
     None: no atoms, a size with no cells or pixels in it, or nothing within
     PICK_RADIUS_CELLS.
@@ -534,17 +541,23 @@ def pick_atom(atoms: list, view: View, frame: tuple[int, int],
     `click` is the cell the person clicked, `frame` the pane's pixel frame
     (`screen_positions`) and `cells` its width and height in cells. Ties on
     distance go to the atom nearest the viewer. A hidden hydrogen cannot be
-    clicked: the panes do not draw it."""
+    clicked: the panes do not draw it.
+
+    `dot_aspect` is the text pane's dot width / dot height (D13), the same
+    aspect the drawing used. A cell then stands `2 / dot_aspect` times as
+    tall as it is wide rather than exactly twice, so the nearest centre is
+    measured on the picture the pane actually draws."""
     width, height = frame
     cols, rows = cells
     if not atoms or width <= 0 or height <= 0 or cols <= 0 or rows <= 0:
         return None
     px, py = click[0] + 0.5, click[1] + 0.5
+    row_factor = 2.0 / dot_aspect
     best: tuple[tuple[float, float], int] | None = None
-    for i, (sx, sy, depth) in enumerate(screen_positions(atoms, view, frame)):
+    for i, (sx, sy, depth) in enumerate(screen_positions(atoms, view, frame, dot_aspect)):
         if atoms[i][0] == "H" and not view.show_hydrogens:
             continue
-        d = math.hypot(sx / width * cols - px, 2.0 * (sy / height * rows - py))
+        d = math.hypot(sx / width * cols - px, row_factor * (sy / height * rows - py))
         if d <= PICK_RADIUS_CELLS and (best is None or (d, -depth) < best[0]):
             best = ((d, -depth), i)
     return best[1] if best is not None else None
