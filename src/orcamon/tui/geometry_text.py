@@ -77,10 +77,19 @@ def _mix(rgb, other, amount):
     return tuple(c * (1.0 - amount) + b * amount for c, b in zip(rgb, other))
 
 
-def _tinted(colour, owner, group):
-    if colour is None or owner not in group:
-        return colour
-    return _mix(colour, GROUP_RGB, GROUP_TINT)
+def _tint_group(dots: "_Dots", group) -> None:
+    """Mix every dot a group atom owns `GROUP_TINT` toward `GROUP_RGB`, once.
+
+    It runs after the see-through composite and before the picks, as
+    `raster.render` tints `frame.owner`: the tint is one affine mix of the
+    colour that was actually drawn, not a tint per layer before they were
+    composited."""
+    for k, owner in enumerate(dots.owner):
+        colour = dots.colour[k]
+        if colour is not None and owner in group:
+            tinted = _mix(colour, GROUP_RGB, GROUP_TINT)
+            dots.colour[k] = tinted
+            dots.under[k] = tinted
 
 
 @functools.lru_cache(maxsize=512)
@@ -137,17 +146,17 @@ class _Dots:
         self.cells = cells
 
     def plot(self, dots_w: int, dots_h: int, dx: int, dy: int, depth: float,
-             colour, owner, ink: bool = True, under=None, group=frozenset()) -> None:
+             colour, owner, ink: bool = True, under=None, owns: bool = True) -> None:
         if not (0 <= dx < dots_w and 0 <= dy < dots_h):
             return
         k = dy * dots_w + dx
         if depth <= self.depth[k]:
             return
-        self.depth[k] = depth
-        self.owner[k] = owner
+        if owns:
+            self.depth[k] = depth
+            self.owner[k] = owner
         bit = _BRAILLE_BIT[(dx & 1, dy & 3)]
         if ink:
-            colour = _tinted(colour, owner, group)
             self.ink[k] = bit
             self.ink_depth[k] = depth
             self.colour[k] = colour
@@ -329,7 +338,7 @@ def atom_at(frame: Frame | None, cell: tuple[int, int],
 
 
 def _compose(dots_w: int, dots_h: int, qm: _Dots, env: _Dots,
-             background, group) -> _Dots:
+             background) -> _Dots:
     """The pixel pane's see-through composite (D8), dot by dot.
 
     Where an environment dot is in front, it is mixed toward the QM dot
@@ -347,14 +356,13 @@ def _compose(dots_w: int, dots_h: int, qm: _Dots, env: _Dots,
             colour = env.colour[k]
             if colour is not None:
                 behind = qm.colour[k] or qm.under[k] or background
-                colour = _mix(colour, behind, SEE_THROUGH_ALPHA)
+                colour = _mix(colour, behind, 1.0 - SEE_THROUGH_ALPHA)
             out.depth[k] = env_depth
             out.owner[k] = qm.owner[k] if qm_depth != -math.inf else env.owner[k]
             out.ink[k] = env.ink[k]
-            out.owner[k] = out.owner[k]
-            out.colour[k] = _tinted(colour, out.owner[k], group) if colour is not None else None
+            out.colour[k] = colour
             out.ink_depth[k] = env_depth if env.ink[k] else -math.inf
-            out.under[k] = out.colour[k]
+            out.under[k] = colour
         else:
             out.depth[k] = qm_depth
             out.owner[k] = qm.owner[k]
@@ -477,7 +485,21 @@ def render_dots(
             _bond(target, dots_w, dots_h, int(projected[i][0]), int(projected[i][1]),
                   int(projected[j][0]), int(projected[j][1]), projected[i][2],
                   projected[j][2], colours[0], colours[1], i, j, qm_bond, fogged,
-                  group, drawing)
+                  drawing)
+    else:
+        # D7: vdW draws no QM bond sticks; the environment layer's thin
+        # desaturated sticks are still drawn under host fog, as
+        # `raster._draw_geometry` does.
+        for i, j in pairs:
+            if not (visible[i] and visible[j]) or (is_qm[i] and is_qm[j]):
+                continue
+            colours = (_desaturate(element_rgb(atoms[i][0])),
+                       _desaturate(element_rgb(atoms[j][0])))
+            drawing = order_lines(order_value(bond_orders, i, j))
+            _bond(env_dots, dots_w, dots_h, int(projected[i][0]), int(projected[i][1]),
+                  int(projected[j][0]), int(projected[j][1]), projected[i][2],
+                  projected[j][2], colours[0], colours[1], i, j, False, fogged,
+                  drawing)
 
     for i in sorted(range(n), key=lambda k: projected[k][2]):
         if not visible[i] or not is_qm[i]:
@@ -494,7 +516,7 @@ def render_dots(
         if R < LOD_DOTS:
             row, col = int(projected[i][1]) // 4, int(projected[i][0]) // 2
             if 0 <= row < height:
-                _put_glyph(frame, width, height, row * width + col, ATOM_DOT,
+                _put_glyph(frame, width, height, row, col, ATOM_DOT,
                            _style(rgb), atom_depth)
             continue
         # D1/D3: a one-dot ring at the atom's centre depth, and an inside
@@ -531,8 +553,7 @@ def render_dots(
                         else:
                             qm_dots.under[k] = rgb
                 for dx in ring:
-                    qm_dots.plot(dots_w, dots_h, cxi + dx, cyi + dy, atom_depth, rgb, i,
-                                 group=group)
+                    qm_dots.plot(dots_w, dots_h, cxi + dx, cyi + dy, atom_depth, rgb, i)
         else:
             for dy, inside, ring in rows:
                 yy = cyi + dy
@@ -540,22 +561,27 @@ def render_dots(
                     continue
                 for dx, factor in inside:
                     qm_dots.plot(dots_w, dots_h, cxi + dx, yy, atom_depth + r * factor,
-                                 None, i, ink=False, under=rgb, group=group)
+                                 None, i, ink=False, under=rgb)
                 for dx in ring:
-                    qm_dots.plot(dots_w, dots_h, cxi + dx, yy, atom_depth, rgb, i,
-                                 group=group)
+                    qm_dots.plot(dots_w, dots_h, cxi + dx, yy, atom_depth, rgb, i)
 
     if see_through:
-        composed = _compose(dots_w, dots_h, qm_dots, env_dots, background, group)
-        frame.dots = composed
+        frame.dots = _compose(dots_w, dots_h, qm_dots, env_dots, background)
+    if group:
+        # D11: one tint per group-owned dot, after the see-through composite
+        # and before the picks, which draw over the frame untinted.
+        _tint_group(frame.dots, group)
+    if see_through or group:
         frame.cell_bits, frame.cell_depth, frame.cell_colour = _build_cells(
-            composed, dots_w, height, width)
-        composed.cells = (frame.cell_bits, frame.cell_depth, frame.cell_colour)
+            frame.dots, dots_w, height, width)
+        frame.dots.cells = (frame.cell_bits, frame.cell_depth, frame.cell_colour)
 
     # D11: a pick is a SELECTION_RGB ring at SELECTION_RING_SCALE x the CPK
     # ball radius, never under 2.5 dots, and its number in LABEL_RGB -- with
     # no occlusion, layer or `show_hydrogens` test. Drawn last, at infinite
-    # depth, so it wins a cell shared with a group dot.
+    # depth, so it wins a cell shared with a group dot. Its dots keep the
+    # owner map: `owns=False` paints the ring over the frame without taking
+    # a dot, as `raster.render` copies `owner_out` before `_draw_selection`.
     for i in range(n):
         if i not in picked:
             continue
@@ -568,9 +594,9 @@ def render_dots(
         for dy, _inside, ring in rows:
             for dx in ring:
                 frame.dots.plot(dots_w, dots_h, cxi + dx, cyi + dy, math.inf,
-                                SELECTION_RGB, i)
+                                SELECTION_RGB, i, owns=False)
         row, col = int(projected[i][1]) // 4, int(projected[i][0]) // 2
-        _put_glyph(frame, width, height, row * width + col, str(i),
+        _put_glyph(frame, width, height, row, col, str(i),
                    _style(LABEL_RGB), math.inf)
 
     # D9: `l` writes each visible, unpicked QM atom's NUMBER in LABEL_RGB,
@@ -596,16 +622,26 @@ def render_dots(
                 continue
             row, col = int(projected[i][1]) // 4, int(projected[i][0]) // 2
             if 0 <= row < height:
-                _put_glyph(frame, width, height, row * width + col, str(i),
+                _put_glyph(frame, width, height, row, col, str(i),
                            _style(LABEL_RGB), math.inf)
     return frame
 
 
-def _put_glyph(frame: Frame, width: int, height: int, cell: int, chars: str,
+def _put_glyph(frame: Frame, width: int, height: int, row: int, col: int, chars: str,
                style: Style, depth: float) -> None:
-    if 0 <= cell < width * height and (cell not in frame.glyphs
-                                       or depth >= frame.glyphs[cell][2]):
-        frame.glyphs[cell] = (chars, style, depth)
+    """Write `chars` into the row from `col`, each character in its own cell.
+
+    A character whose column is outside the pane is not written, and one that
+    runs past the right edge is clipped, so a label never wraps into the next
+    row's cells -- the rule master's cell-by-cell writer had."""
+    if not 0 <= row < height:
+        return
+    for offset, ch in enumerate(chars):
+        if not 0 <= col + offset < width:
+            continue
+        cell = row * width + col + offset
+        if cell not in frame.glyphs or depth >= frame.glyphs[cell][2]:
+            frame.glyphs[cell] = (ch, style, depth)
 
 
 def render(
@@ -633,7 +669,7 @@ def render(
 
 def _bond(layer: _Dots, dots_w: int, dots_h: int, x0: int, y0: int, x1: int, y1: int,
           z0: float, z1: float, rgb_a, rgb_b, owner_a: int, owner_b: int, qm: bool,
-          fogged, group, drawing=(SOLID,)) -> None:
+          fogged, drawing=(SOLID,)) -> None:
     """One line per line the order's drawing names (D15): the axis, then each
     extra line 2.5 dots perpendicular to it, alternating sides, so a double
     is two lines and a triple three. A dashed line plots every other dot.
@@ -651,12 +687,12 @@ def _bond(layer: _Dots, dots_w: int, dots_h: int, x0: int, y0: int, x1: int, y1:
     for kind, offset in zip(drawing, offsets):
         ox, oy = int(round(perp[0] * offset)), int(round(perp[1] * offset))
         _line(layer, dots_w, dots_h, x0 + ox, y0 + oy, x1 + ox, y1 + oy, z0, z1,
-              rgb_a, rgb_b, owner_a, owner_b, qm, fogged, group, kind == DASHED)
+              rgb_a, rgb_b, owner_a, owner_b, qm, fogged, kind == DASHED)
 
 
 def _line(layer: _Dots, dots_w: int, dots_h: int, x0: int, y0: int, x1: int, y1: int,
           z0: float, z1: float, rgb_a, rgb_b, owner_a: int, owner_b: int, qm: bool,
-          fogged, group, dashed: bool) -> None:
+          fogged, dashed: bool) -> None:
     dx, dy = abs(x1 - x0), -abs(y1 - y0)
     sx, sy = (1 if x0 < x1 else -1), (1 if y0 < y1 else -1)
     steps = max(abs(x1 - x0), abs(y1 - y0))
@@ -668,10 +704,10 @@ def _line(layer: _Dots, dots_w: int, dots_h: int, x0: int, y0: int, x1: int, y1:
             depth = z0 + (z1 - z0) * t
             if t <= 0.5:
                 layer.plot(dots_w, dots_h, x0, y0, depth, fogged(rgb_a, depth, qm),
-                           owner_a, group=group)
+                           owner_a)
             else:
                 layer.plot(dots_w, dots_h, x0, y0, depth, fogged(rgb_b, depth, qm),
-                           owner_b, group=group)
+                           owner_b)
         if x0 == x1 and y0 == y1:
             return
         e2 = 2 * err
