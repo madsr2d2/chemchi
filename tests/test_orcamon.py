@@ -21293,6 +21293,7 @@ def test_p_focus_follows_the_pane_not_the_switch():
             while ((not app.jobs or not all(job.parsed for job in app.jobs)
                     or pane.session.job is None) and _time.monotonic() < deadline):
                 await pilot.pause(0.05)
+            parent, region, side_region = pane.parent, pane.region, side.region
             pane.focus()
             await pilot.pause(0.1)
             await pilot.press("P")
@@ -21300,6 +21301,12 @@ def test_p_focus_follows_the_pane_not_the_switch():
             new = app.query_one("#geometry")
             check("with the geometry pane focused, the new pane has the focus",
                   new.has_focus and not table.has_focus, f"{new.has_focus} {table.has_focus}")
+            # The new pane is mounted where the old one was: beside the side
+            # column in the same row, at the same size, not on the screen.
+            check("text -> pixels: the pane keeps its place beside the side column",
+                  new.parent is parent and new.region == region
+                  and side.region == side_region,
+                  f"{new.parent} {new.region} != {region}; side {side.region}")
 
             table.focus()
             await pilot.press("P")
@@ -21308,17 +21315,22 @@ def test_p_focus_follows_the_pane_not_the_switch():
             check("with the jobs list focused, P leaves the focus there",
                   table.has_focus and not newer.has_focus,
                   f"{table.has_focus} {newer.has_focus}")
+            check("pixels -> text: the pane keeps its place beside the side column",
+                  newer.parent is parent and newer.region == region
+                  and side.region == side_region,
+                  f"{newer.parent} {newer.region} != {region}; side {side.region}")
 
             newer.focus()
             await pilot.press("m")
             await pilot.pause(0.3)
             maximized = (app.maximized and side.display is False
-                         and newer.region.width == 200)
+                         and newer.region.width == 200 and newer.region.height == 55)
             await pilot.press("P")
             await pilot.pause(0.3)
             after = app.query_one("#geometry")
             still = (app.maximized and side.display is False
-                     and after.region.width == 200 and after.has_focus)
+                     and after.region.width == 200 and after.region.height == 55
+                     and after.has_focus)
             await pilot.press("m")
             await pilot.pause(0.3)
             restored = side.display is True and not app.maximized
