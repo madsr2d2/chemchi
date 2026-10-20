@@ -885,11 +885,11 @@ class RotatableGeometryImage(Widget):
         self.session = EditSession()
         self._request_seq = 0
         self._write_lock = threading.Lock()
-        # The last pixel frame's owner map, `(atoms, view, owner)`, or None
-        # (D5): a click reads the atom drawn under it from it. Only the pixel
-        # backends set it, in `_push`'s locked write, and only while no mode
-        # animates; the text pane has no map and always falls back to
-        # `pick_atom`.
+        # The last frame's pick map, `(atoms, view, map)`, or None (D5,
+        # D14): a click reads the atom drawn under it from it. The pixel
+        # backends store an owner array, the text one its dot buffer; both
+        # are set only while no mode animates, because every animated frame
+        # displaces the atoms the map describes.
         self._pick_map: tuple | None = None
         # True while a pop-up is open over the pane (D6): no push or self-heal
         # may place the image the person has to read past.
@@ -1598,17 +1598,25 @@ class RotatableGeometryImage(Widget):
             return None
         return (atoms, replace(view, selected=(), group=frozenset()), owner[0])
 
+    def _pick_from_map(self, stored: tuple, cell: tuple[int, int],
+                       cells: tuple[int, int]) -> int | None:
+        """The atom a stored pick map puts under `cell`, or None. The pixel
+        backends store an owner array; numpy lives with the pixel renderer,
+        and the text pane overrides this so a click never imports it."""
+        from . import raster
+
+        return raster.atom_at(stored[2], len(stored[0]), cell, cells)
+
     def on_click(self, event: Click) -> None:
         """A click in the pane toggles the atom under it (D8); one that lands
         on nothing does nothing.
 
-        The pixel panes decide from the owner map of the frame on screen
-        (D5): the atom drawn under the click, the front one where two spheres
-        overlap, or the atom a bond half touches. When the map is missing or
-        does not describe the atoms and view on screen now -- a mode animates,
-        the molecule rocks, a new frame is still rendering -- today's
-        nearest-centre `pick_atom` decides. The text pane has no map and
-        always falls back."""
+        The panes decide from the owner map of the frame on screen (D5,
+        D14): the atom drawn under the click, the front one where two rings
+        or spheres overlap, or the atom a bond half touches. When the map is
+        missing or does not describe the atoms and view on screen now -- a
+        mode animates, the molecule rocks, a new frame is still rendering --
+        today's nearest-centre `pick_atom` decides."""
         offset = event.get_content_offset(self)
         if offset is None:
             return
@@ -1619,12 +1627,7 @@ class RotatableGeometryImage(Widget):
         if (pick_map is not None and self.mode_index is None
                 and pick_map[0] is atoms
                 and pick_map[1] == replace(self.view(), selected=(), group=frozenset())):
-            # numpy lives with the pixel renderer: the text pane must not
-            # need it just to click.
-            from . import raster
-
-            atom = raster.atom_at(pick_map[2], len(atoms),
-                                  (offset.x, offset.y), (width, height))
+            atom = self._pick_from_map(pick_map, (offset.x, offset.y), (width, height))
         if atom is None:
             atom = pick_atom(atoms, self.view(), self._pick_frame(width, height),
                              (width, height), (offset.x, offset.y))
@@ -1927,14 +1930,34 @@ class TextGeometry(RotatableGeometryImage):
     def _on_change(self) -> None:
         self.refresh()
 
+    def _pick_from_map(self, stored: tuple, cell: tuple[int, int],
+                       cells: tuple[int, int]) -> int | None:
+        """The text pane's own owner map (D14), read with no numpy. A map
+        drawn for another pane size -- a resize the next frame has not
+        painted yet -- does not describe the cells the click is in, so it
+        decides nothing and the caller falls back."""
+        frame = stored[2]
+        if (frame.width, frame.height) != cells:
+            return None
+        return geometry_text.atom_at(frame, cell, cells)
+
     def render(self):
         size = self.content_size
         atoms = self._atoms
-        if not atoms:
+        if not atoms or size.width <= 0 or size.height <= 0:
+            self._pick_map = None
             return ""
         atoms = self._apply_mode(atoms, self.session.job)
-        return geometry_text.render(atoms, size.width, size.height, self.view(),
-                                    self.session.qm_region(self.session.job), self._bonds_for(atoms))
+        view = self.view()
+        frame = geometry_text.render_dots(
+            atoms, size.width, size.height, view,
+            self.session.qm_region(self.session.job), self._bonds_for(atoms))
+        # D14: the map keeps the atoms and view it describes, and the picks
+        # and the group are left out of that view -- ringing or tinting an
+        # atom draws a glyph over the dots without changing a dot's owner.
+        self._pick_map = None if frame is None or self.mode_index is not None else (
+            atoms, replace(view, selected=(), group=frozenset()), frame)
+        return frame.to_text() if frame is not None else ""
 
 
 def pickable_themes(app: App) -> list[str]:

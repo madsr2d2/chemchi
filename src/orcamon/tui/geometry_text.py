@@ -213,6 +213,44 @@ class Frame:
         return text
 
 
+def atom_at(frame: Frame | None, cell: tuple[int, int],
+            cells: tuple[int, int]) -> int | None:
+    """The atom a click at `cell` picks from the dot owner map (D14), or None.
+
+    The front of the cell's four CENTRE dots decides first -- the two middle
+    rows of the 2x4 braille grid -- so the atom actually drawn under the
+    click wins where two rings overlap. When that dot belongs to no atom, the
+    cell's eight dots vote: the most frequent atom first, ties to the lower
+    index, as `raster.atom_at` votes over a cell's pixel block. A cell outside
+    the pane, or one whose dots belong to no atom, is None and the caller
+    falls back to `core.geometry.pick_atom`."""
+    if frame is None:
+        return None
+    cols, rows = cells
+    width, height = cell
+    if not (0 <= width < cols and 0 <= height < rows):
+        return None
+    x0, y0 = width * 2, height * 4
+    centre = [(x0, y0 + 1), (x0 + 1, y0 + 1), (x0, y0 + 2), (x0 + 1, y0 + 2)]
+    front, front_depth = None, -math.inf
+    for dx, dy in centre:
+        if dy < frame.dots_h and dx < frame.dots_w:
+            k = dy * frame.dots_w + dx
+            if frame.owner[k] is not None and frame.depth[k] > front_depth:
+                front, front_depth = frame.owner[k], frame.depth[k]
+    if front is not None:
+        return front
+    votes: dict[int, int] = {}
+    for dy in range(y0, min(y0 + 4, frame.dots_h)):
+        for dx in range(x0, min(x0 + 2, frame.dots_w)):
+            owner = frame.owner[dy * frame.dots_w + dx]
+            if owner is not None:
+                votes[owner] = votes.get(owner, 0) + 1
+    if not votes:
+        return None
+    return min(votes, key=lambda i: (-votes[i], i))
+
+
 def render_dots(
     atoms: list,
     width: int,

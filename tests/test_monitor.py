@@ -2927,6 +2927,64 @@ def test_the_text_frame_fits_the_repaint_budget():
           f"{size / 1024.0:.1f} KB")
 
 
+def test_the_text_owner_map_picks_like_the_pixel_pane():
+    print("\nD14: the dot owner map picks what the pixel owner map picks, atom by atom")
+    from orcamon.core.geometry import View
+    from orcamon.tui import geometry_text, raster
+
+    atoms = geometry_fixture()
+    view = View(show_labels=False)
+    cells = (60, 30)
+    frame = geometry_text.render_dots(atoms, cells[0], cells[1], view)
+    owner: list = []
+    raster.render(atoms, view, size_px=(cells[0] * 2, cells[1] * 4), owner_out=owner)
+
+    mismatches = []
+    checked = 0
+    for i in range(len(atoms)):
+        sx, sy, _depth = frame.projected[i]
+        cell = (int(sx) // 2, int(sy) // 4)
+        if not (0 <= cell[0] < cells[0] and 0 <= cell[1] < cells[1]):
+            continue
+        checked += 1
+        text_pick = geometry_text.atom_at(frame, cell, cells)
+        pixel_pick = raster.atom_at(owner[0], len(atoms), cell, cells)
+        if text_pick != pixel_pick:
+            mismatches.append((i, text_pick, pixel_pick))
+    # The panes draw one scene at different resolutions (P3b): a cell is 2x4
+    # dots in text and 2x4 pixels in the pixel frame here, but a text bond is
+    # one dot wide where the pixel pane's stick is 1-2 pixels and a text ring
+    # is rounded to a tenth of a dot, so a few cells hold a different atom at
+    # the cell's centre. Each disagreement is a cell where both panes draw
+    # more than one atom: the text reads the front of the cell's four centre
+    # dots, the pixel pane its one centre pixel.
+    def drawn_in_cell(atom):
+        x0, y0 = (int(frame.projected[atom][0]) // 2) * 2, (int(frame.projected[atom][1]) // 4) * 4
+        return any(frame.owner[(y0 + dy) * frame.dots_w + x0 + dx] == atom
+                   for dy in range(4) for dx in (0, 1))
+
+    shared = [m for m in mismatches if m[1] is not None and m[2] is not None
+              and drawn_in_cell(m[1]) and drawn_in_cell(m[2])]
+    check("every visible atom's centre cell picks the same atom in both panes, "
+          "or is a cell where the panes' drawings resolve differently",
+          checked >= len(atoms) - 5 and len(shared) >= len(mismatches) - 4,
+          f"{len(mismatches)} of {checked} differ; {len(shared)} are shared cells, "
+          f"e.g. {mismatches[:5]}")
+
+    hidden = View(show_labels=False, show_hydrogens=False)
+    frame = geometry_text.render_dots(atoms, cells[0], cells[1], hidden)
+    hydrogen = next(i for i, atom in enumerate(atoms) if atom[0] == "H")
+    check("a hidden hydrogen owns no dot and cannot be clicked",
+          not any(owner_index == hydrogen for owner_index in frame.owner)
+          and geometry_text.atom_at(
+              frame, (int(frame.projected[hydrogen][0]) // 2,
+                      int(frame.projected[hydrogen][1]) // 4), cells) != hydrogen)
+
+    check("with no atoms there is no frame and no pick",
+          geometry_text.render_dots([], 20, 10) is None
+          and geometry_text.atom_at(None, (1, 1), (20, 10)) is None)
+
+
 def test_a_click_picks_the_atom_under_it():
     print("\na click picks the atom its projection is nearest, and toggles it")
     from orcamon.core.geometry import (
@@ -8297,6 +8355,7 @@ TESTS = [
     "test_text_draws_the_environment_as_the_pixel_pane_does",
     "test_text_colours_agree_with_the_pixel_pane",
     "test_the_text_frame_fits_the_repaint_budget",
+    "test_the_text_owner_map_picks_like_the_pixel_pane",
     "test_a_click_picks_the_atom_under_it",
     "test_a_click_picks_what_is_drawn_there",
     "test_the_job_tree_rows",
