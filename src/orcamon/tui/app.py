@@ -844,7 +844,7 @@ class RotatableGeometryImage(Widget):
     # frame is ~35 KB at 940x900, against 129 KB as truecolour PNG.
     SETTLE_DELAY_S = 0.35
 
-    def __init__(self, *args, **kwargs):
+    def __init__(self, *args, session: EditSession | None = None, **kwargs):
         super().__init__(*args, **kwargs)
         self.elev = 20.0
         self.azim = -60.0
@@ -882,8 +882,9 @@ class RotatableGeometryImage(Widget):
         # and the atoms drawn -- and the edit state built on it (D7, D12): the
         # picks, the group and its undo, the pending QM-region change and the
         # pending edits. The widget asks the session what to do and keeps no
-        # copy.
-        self.session = EditSession()
+        # copy. `P` hands the other backend the object itself, so the state
+        # survives the switch; a pane built without one makes its own.
+        self.session = EditSession() if session is None else session
         self._request_seq = 0
         self._write_lock = threading.Lock()
         # The last frame's pick map, `(atoms, view, map)`, or None (D5,
@@ -909,6 +910,25 @@ class RotatableGeometryImage(Widget):
         self.fog = True
         self.see_through = is_multilayer(job)
         self.show_labels = False
+
+    def adopt_view(self, other: "RotatableGeometryImage") -> None:
+        """Take over what the person set on `other` (#154): every pane-owned
+        field `view()` reads except the background, which is the theme's, and
+        the principal-axis cycle. A running mode and the rocking are not
+        taken: the switch stops them, and the new pane starts without them.
+        """
+        self.elev = other.elev
+        self.azim = other.azim
+        self.zoom = other.zoom
+        self.pan = other.pan
+        self.representation = other.representation
+        self.fog = other.fog
+        self.show_labels = other.show_labels
+        self.show_distances = other.show_distances
+        self.see_through = other.see_through
+        self._hydrogens = other._hydrogens
+        self._axis_step = other._axis_step
+        self._axis_job = other._axis_job
 
     def render(self) -> str:
         return ""
@@ -2364,6 +2384,7 @@ KEY_PANEL = {
         ("S", ("toggle_summary",), "summary"),
         ("C", ("toggle_chart",), "chart"),
         ("T", ("pick_theme",), "theme"),
+        ("P", ("toggle_graphics",), "pixels / text"),
         ("tab ⇧tab", ("focus_next", "focus_previous"), "next / prev"),
         ("b", ("agent_back",), "back"),
         ("q", ("quit",), "quit"),
@@ -2578,6 +2599,7 @@ class MonitorApp(App):
         ("S", "toggle_summary", "Summary"),
         ("C", "toggle_chart", "Chart"),
         ("T", "pick_theme", "Theme"),
+        ("P", "toggle_graphics", "Pixels / text"),
         ("less_than_sign", "shrink_side", "Narrow side"),
         ("greater_than_sign", "grow_side", "Widen side"),
         ("tab", "focus_next", "Next pane"),
@@ -3298,6 +3320,30 @@ class MonitorApp(App):
     def action_show_keys(self) -> None:
         """`?`: the key panel (D10)."""
         self.push_screen(KeysPanel())
+
+    async def action_toggle_graphics(self) -> None:
+        """`P`: draw the same molecule in the other geometry backend (#154).
+
+        The new pane takes over the old pane's `EditSession` object, so the
+        picks, the group, the pending QM-region change and the pending edits
+        stay, and it takes over the view; a running mode or rock stops. The
+        new pane is mounted where the old one was, keeps its id, and gets
+        focus only when the old pane had it. The mode lives in `graphics`
+        until the TUI exits: nothing is written to the settings."""
+        old = self.query_one("#geometry")
+        if self.graphics == "kitty":
+            pane_class, mode = TextGeometry, "text"
+        else:
+            pane_class, mode = KittyGeometryImage, "kitty"
+        had_focus = old.has_focus
+        new = pane_class(id="geometry", session=old.session)
+        new.adopt_view(old)
+        await old.remove()
+        await self.mount(new)
+        self.graphics = mode
+        if had_focus:
+            new.focus()
+        self.update_detail()
 
     def action_pick_theme(self) -> None:
         """`T`: choose the colour scheme, previewed as the highlight moves
