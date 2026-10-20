@@ -20790,6 +20790,548 @@ BUILDERS["live_finished"] = build_live_finished
               f"pids={pids_naming(str(scratch))} {(out or '')[-1500:]}")
 
 
+def test_p_switches_the_geometry_pane_both_ways():
+    print("\nP switches #geometry between text and pixels from any focus (#154)")
+    import asyncio
+    import tempfile
+    import time as _time
+    from pathlib import Path
+
+    from textual.widgets import Static
+
+    from orcamon.tui.app import (
+        AtomPrompt, KittyGeometryImage, KeysPanel, MonitorApp, TextGeometry,
+    )
+
+    async def drive(root, settings_file):
+        settings_file.parent.mkdir(parents=True, exist_ok=True)
+        settings_file.write_bytes(b'{"theme": "tokyo-night"}')
+        before = settings_file.read_bytes()
+        app = MonitorApp(root, liveness="mtime", graphics="text", notify_mode="off")
+        async with app.run_test(size=(140, 45)) as pilot:
+            pane = app.query_one("#geometry")
+            deadline = _time.monotonic() + 5
+            while ((not app.jobs or not all(job.parsed for job in app.jobs)
+                    or pane.session.job is None) and _time.monotonic() < deadline):
+                await pilot.pause(0.05)
+            check("the app starts in the text pane",
+                  isinstance(pane, TextGeometry) and app.graphics == "text",
+                  f"{type(pane).__name__} {app.graphics}")
+
+            pane.focus()
+            await pilot.pause(0.1)
+            await pilot.press("P")
+            await pilot.pause(0.3)
+            check("P with the geometry pane focused replaces it with the pixel pane",
+                  isinstance(app.query_one("#geometry"), KittyGeometryImage)
+                  and app.graphics == "kitty",
+                  f"{type(app.query_one('#geometry')).__name__} {app.graphics}")
+            await pilot.press("P")
+            await pilot.pause(0.3)
+            check("P again puts the text pane back",
+                  isinstance(app.query_one("#geometry"), TextGeometry)
+                  and app.graphics == "text",
+                  f"{type(app.query_one('#geometry')).__name__} {app.graphics}")
+
+            app.query_one("#job_table").focus()
+            await pilot.press("P")
+            await pilot.pause(0.3)
+            check("P from the jobs list switches the pane it does not focus",
+                  isinstance(app.query_one("#geometry"), KittyGeometryImage)
+                  and app.graphics == "kitty",
+                  f"{type(app.query_one('#geometry')).__name__} {app.graphics}")
+            await pilot.press("P")
+            await pilot.pause(0.3)
+            check("and P from the jobs list switches it back",
+                  isinstance(app.query_one("#geometry"), TextGeometry)
+                  and app.graphics == "text",
+                  f"{type(app.query_one('#geometry')).__name__} {app.graphics}")
+
+            await pilot.press("question_mark")
+            await pilot.pause(0.2)
+            panel = app.screen
+            text = "\n".join(str(widget.content) for widget in panel.query(Static))
+            check("the ? key panel names P and what it switches",
+                  isinstance(panel, KeysPanel) and "P" in text
+                  and "pixels / text" in text, f"{type(panel).__name__} {text!r}")
+
+            before_pane = app.query_one("#geometry")
+            await pilot.press("P")
+            await pilot.pause(0.2)
+            check("P with the key panel open changes nothing",
+                  app.query_one("#geometry") is before_pane
+                  and app.graphics == "text" and isinstance(app.screen, KeysPanel),
+                  f"{app.graphics} {type(app.screen).__name__}")
+            await pilot.press("escape")
+            await pilot.pause(0.2)
+
+            search = app.query_one("#search")
+            search.focus()
+            await pilot.pause(0.2)
+            await pilot.press("P")
+            await pilot.pause(0.2)
+            check("P typed into the search field is a letter, not a switch",
+                  search.value == "P"
+                  and isinstance(app.query_one("#geometry"), TextGeometry)
+                  and app.graphics == "text",
+                  f"{search.value!r} {app.graphics}")
+            search.value = ""
+
+            pane = app.query_one("#geometry")
+            pane.focus()
+            await pilot.pause(0.1)
+            await pilot.press("s")
+            await pilot.pause(0.2)
+            prompt_open = isinstance(app.screen, AtomPrompt)
+            await pilot.press("P")
+            await pilot.pause(0.2)
+            check("P with the atom prompt open changes nothing",
+                  prompt_open and app.query_one("#geometry") is pane
+                  and app.graphics == "text",
+                  f"{prompt_open} {app.graphics} {type(app.screen).__name__}")
+            await pilot.press("escape")
+            await pilot.pause(0.2)
+
+            await pilot.press("P")
+            await pilot.pause(0.3)
+            await pilot.press("P")
+            await pilot.pause(0.3)
+            after = settings_file.read_bytes()
+        check("nothing is saved: the settings file is byte-identical after two switches",
+              after == before, f"{after!r} != {before!r}")
+
+    saved = Path(os.environ["XDG_CONFIG_HOME"]) / "orcamon" / "settings.json"
+    existed = saved.exists()
+    old_bytes = saved.read_bytes() if existed else None
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        _water_job(root, "water")
+        try:
+            asyncio.run(drive(root, saved))
+        finally:
+            if existed:
+                saved.write_bytes(old_bytes)
+            else:
+                saved.unlink(missing_ok=True)
+
+
+def test_p_keeps_the_edit_session_and_view():
+    print("\nP carries the EditSession object, its picks, group, edits and QM change (#154)")
+    import asyncio
+    import tempfile
+    import time as _time
+    from pathlib import Path
+
+    from orcamon.tui.app import KittyGeometryImage, MonitorApp, TextGeometry
+
+    async def drive(root):
+        app = MonitorApp(root, liveness="mtime", graphics="text", notify_mode="off")
+        async with app.run_test(size=(180, 50)) as pilot:
+            pane = app.query_one("#geometry")
+            deadline = _time.monotonic() + 5
+            while ((not app.jobs or not all(job.parsed for job in app.jobs)
+                    or pane.session.job is None) and _time.monotonic() < deadline):
+                await pilot.pause(0.05)
+            qm_job = next(job for job in app.jobs if job.label == "qm")
+            app._select_label(qm_job.label)
+            deadline = _time.monotonic() + 3
+            while pane.session.job is not qm_job and _time.monotonic() < deadline:
+                await pilot.pause(0.05)
+
+            pane.focus()
+            await pilot.pause(0.1)
+            pane.set_selection((7, 8))
+            pane.set_group(frozenset({0, 1, 2}))
+            await pilot.press("e")
+            await pilot.pause(0.2)
+            app.screen.query_one("#value").value = "1.0"
+            await pilot.press("enter")
+            await pilot.pause(0.2)
+            await pilot.press("G")
+            await pilot.pause(0.2)
+
+            old = pane
+            session = old.session
+            edits = list(session.edits)
+            change = session.qm_change
+            view = old.view()
+            check("before P the pane holds picks, a group, a pending edit and a pending QM change",
+                  session.picks == (7, 8) and session.group == frozenset({0, 1, 2})
+                  and len(session.edits) == 1 and change is not None,
+                  f"{session.picks} {session.group} {session.edits} {change}")
+
+            await pilot.press("P")
+            await pilot.pause(0.3)
+            new = app.query_one("#geometry")
+            check("P replaces the pane with a pixel pane sharing the same EditSession object",
+                  isinstance(new, KittyGeometryImage) and new is not old
+                  and new.session is session,
+                  f"{type(new).__name__} {new.session is session}")
+            check("the new pane shows the same picks and group",
+                  new.view().selected == view.selected
+                  and new.view().group == view.group,
+                  f"{new.view().selected} {new.view().group}")
+            check("the pending edit and the pending QM-region change are unchanged",
+                  session.edits == edits and session.qm_change == change,
+                  f"{session.edits} {session.qm_change}")
+
+            await pilot.press("P")
+            await pilot.pause(0.3)
+            back = app.query_one("#geometry")
+            check("P back to text keeps the session, picks, group, edits and QM change",
+                  isinstance(back, TextGeometry) and back.session is session
+                  and back.view().selected == view.selected
+                  and back.view().group == view.group
+                  and session.edits == edits and session.qm_change == change,
+                  f"{type(back).__name__} {back.view().selected} {session.edits} "
+                  f"{session.qm_change}")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        _select_jobs(root)
+        asyncio.run(drive(root))
+
+
+def test_p_keeps_the_view_and_the_principal_axis_cycle():
+    print("\nP carries every view field and the next p continues the axis cycle (#154)")
+    import asyncio
+    import tempfile
+    import time as _time
+    from pathlib import Path
+
+    from orcamon.tui.app import MonitorApp
+
+    async def drive_switch(root):
+        app = MonitorApp(root, liveness="mtime", graphics="text", notify_mode="off")
+        async with app.run_test(size=(140, 45)) as pilot:
+            pane = app.query_one("#geometry")
+            deadline = _time.monotonic() + 5
+            while ((not app.jobs or not all(job.parsed for job in app.jobs)
+                    or pane.session.job is None) and _time.monotonic() < deadline):
+                await pilot.pause(0.05)
+            pane.focus()
+            await pilot.pause(0.1)
+            for key in ("left", "up"):
+                await pilot.press(key)
+            for key in ("plus", "shift+right", "v", "f", "l", "x", "h"):
+                await pilot.press(key)
+            await pilot.pause(0.3)
+            changed = (pane.elev, pane.azim) != (20.0, -60.0) and pane.zoom != 1.0
+            check("the view is away from its defaults before P",
+                  changed and pane.pan != (0.0, 0.0, 0.0)
+                  and pane.representation == "vdw" and pane.fog is False
+                  and pane.show_labels is True and pane.see_through is True
+                  and pane._show_hydrogens() is False,
+                  f"{pane.view()}")
+
+            await pilot.press("p")
+            await pilot.pause(0.2)
+            view = pane.view()
+            title = pane.border_title
+            step = pane._axis_step
+            first = (pane.elev, pane.azim)
+            await pilot.press("P")
+            await pilot.pause(0.3)
+            new = app.query_one("#geometry")
+            check("after P every field of the new pane's view equals the old pane's",
+                  new.view() == view, f"{new.view()} != {view}")
+            check("the border title is the same string before and after",
+                  new.border_title == title, f"{new.border_title!r} != {title!r}")
+            await pilot.press("p")
+            await pilot.pause(0.2)
+            check("the next p continues the axis cycle",
+                  new._axis_step == step + 1, f"{step} -> {new._axis_step}")
+            return first, (new.elev, new.azim)
+
+    async def drive_cycle(root):
+        app = MonitorApp(root, liveness="mtime", graphics="text", notify_mode="off")
+        async with app.run_test(size=(140, 45)) as pilot:
+            pane = app.query_one("#geometry")
+            deadline = _time.monotonic() + 5
+            while ((not app.jobs or not all(job.parsed for job in app.jobs)
+                    or pane.session.job is None) and _time.monotonic() < deadline):
+                await pilot.pause(0.05)
+            pane.focus()
+            await pilot.pause(0.1)
+            await pilot.press("p")
+            await pilot.pause(0.2)
+            first = (pane.elev, pane.azim)
+            await pilot.press("p")
+            await pilot.pause(0.2)
+            return first, (pane.elev, pane.azim)
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        _water_job(root, "water")
+        first, second = asyncio.run(drive_switch(root))
+        plain_first, plain_second = asyncio.run(drive_cycle(root))
+        check("with no switch, p then p gives the cycle's own two views",
+              first == plain_first and second == plain_second,
+              f"{first} {second} vs {plain_first} {plain_second}")
+
+
+def test_p_stops_a_running_mode_and_rock():
+    print("\nP stops a mode animation or the rock and leaves none of it on the new pane (#154)")
+    import asyncio
+    import tempfile
+    import time as _time
+    from pathlib import Path
+
+    from test_monitor import _MODE_FREQS, _MODE_VECTORS
+
+    from orcamon.tui.app import KittyGeometryImage, MonitorApp, TextGeometry
+
+    async def drive(root):
+        app = MonitorApp(root, liveness="mtime", graphics="text", notify_mode="off")
+        async with app.run_test(size=(140, 45)) as pilot:
+            pane = app.query_one("#geometry")
+            deadline = _time.monotonic() + 5
+            while ((not app.jobs or not all(job.parsed for job in app.jobs)
+                    or pane.session.job is None) and _time.monotonic() < deadline):
+                await pilot.pause(0.05)
+            pane.focus()
+            await pilot.pause(0.1)
+            await pilot.press("i")
+            await pilot.pause(0.3)
+            check("i runs an imaginary mode before P",
+                  pane.mode_index is not None and "cm-1" in pane.border_title,
+                  f"{pane.mode_index} {pane.border_title!r}")
+            await pilot.press("P")
+            await pilot.pause(0.3)
+            pixel = app.query_one("#geometry")
+            check("P stops the mode: no mode, no timer, no title mark, and no pixels lost",
+                  isinstance(pixel, KittyGeometryImage) and pixel.mode_index is None
+                  and pixel._mode_timer is None and pixel.mode_label == ""
+                  and "cm-1" not in pixel.border_title,
+                  f"{pixel.mode_index} {pixel._mode_timer} {pixel.border_title!r}")
+            await pilot.press("i")
+            await pilot.pause(0.3)
+            check("i in the new pane restarts the mode",
+                  pixel.mode_index is not None and "cm-1" in pixel.border_title,
+                  f"{pixel.mode_index} {pixel.border_title!r}")
+            await pilot.press("i")
+            await pilot.pause(0.2)
+
+            await pilot.press("o")
+            await pilot.pause(0.5)
+            left = pixel.azim
+            check("o rocks the pixel pane: the drawn azimuth moves, the stored one stays",
+                  pixel._rock_timer is not None and pixel.view().azim != pixel.azim,
+                  f"{pixel.view().azim} {pixel.azim}")
+            await pilot.press("P")
+            await pilot.pause(0.3)
+            text = app.query_one("#geometry")
+            check("P stops the rock, drops its offset and keeps the azimuth the person left",
+                  isinstance(text, TextGeometry) and text._rock_timer is None
+                  and text._rock_offset == 0.0 and text.azim == left
+                  and text.view().azim == left,
+                  f"{text._rock_timer} {text._rock_offset} {text.azim} {left}")
+            await pilot.press("o")
+            await pilot.pause(0.3)
+            check("o in the switched pane starts rocking again",
+                  text._rock_timer is not None, f"{text._rock_timer}")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        job_dir = root / "modes_all"
+        job_dir.mkdir()
+        (job_dir / "job.inp").write_text(_OPT_FREQ)
+        (job_dir / "job.out").write_text(
+            _opt(2, [-80.00, -80.10]) + _CONVERGED + "\n"
+            + _freqs(_MODE_FREQS) + _normal_modes(_MODE_VECTORS) + _DONE + "\n")
+        asyncio.run(drive(root))
+
+
+def test_p_carries_the_job_and_a_later_job_arrives():
+    print("\nP keeps the shown job and point, and a job picked later opens with its defaults (#154)")
+    import asyncio
+    import tempfile
+    import time as _time
+    from pathlib import Path
+
+    from orcamon.tui.app import MonitorApp
+
+    async def drive(root):
+        app = MonitorApp(root, liveness="mtime", graphics="text", notify_mode="off")
+        async with app.run_test(size=(140, 45)) as pilot:
+            pane = app.query_one("#geometry")
+            deadline = _time.monotonic() + 5
+            while ((not app.jobs or not all(job.parsed for job in app.jobs)
+                    or pane.session.job is None) and _time.monotonic() < deadline):
+                await pilot.pause(0.05)
+            water = next(job for job in app.jobs if job.label == "water")
+            app._select_label(water.label)
+            deadline = _time.monotonic() + 6
+            while pane.session.job is not water and _time.monotonic() < deadline:
+                await pilot.pause(0.05)
+            pane.focus()
+            await pilot.pause(0.1)
+            for key in ("v", "f", "x", "l"):
+                await pilot.press(key)
+            await pilot.pause(0.3)
+            view = pane.view()
+            job, point = pane.session.job, pane.session.point
+            await pilot.press("P")
+            await pilot.pause(0.3)
+            new = app.query_one("#geometry")
+            check("right after P the new pane shows the same job and point",
+                  new.session.job is job and new.session.point is point,
+                  f"{new.session.job} {new.session.point}")
+            check("the person's display choices survive the switch",
+                  (new.representation, new.fog, new.see_through, new.show_labels)
+                  == (view.representation, view.fog, view.see_through, view.show_labels),
+                  f"{new.representation} {new.fog} {new.see_through} {new.show_labels}")
+
+            other = next(job for job in app.jobs if job.label == "second")
+            app._select_label(other.label)
+            deadline = _time.monotonic() + 6
+            while not (new.session.job is other and new.representation == "cpk"
+                       and new.fog is True and new.show_labels is False
+                       and new.see_through is False) and _time.monotonic() < deadline:
+                await pilot.pause(0.05)
+            check("a job selected after the switch opens in the new pane with its defaults",
+                  new.session.job is other and new.representation == "cpk"
+                  and new.fog is True and new.show_labels is False
+                  and new.see_through is False,
+                  f"{new.session.job.label if new.session.job else None} "
+                  f"{new.representation} {new.fog} "
+                  f"{new.show_labels} {new.see_through}")
+
+    async def drive_empty(root):
+        app = MonitorApp(root, liveness="mtime", graphics="text", notify_mode="off")
+        async with app.run_test(size=(100, 30)) as pilot:
+            await pilot.pause(0.3)
+            await pilot.press("P")
+            await pilot.pause(0.3)
+            switched = app.query_one("#geometry")
+            await pilot.press("P")
+            await pilot.pause(0.3)
+            check("P on an empty tree switches without an error, both ways",
+                  app.graphics == "text"
+                  and type(switched).__name__ == "KittyGeometryImage"
+                  and type(app.query_one("#geometry")).__name__ == "TextGeometry",
+                  f"{app.graphics} {type(switched).__name__}")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        _water_job(root, "water")
+        _water_job(root, "second")
+        asyncio.run(drive(root))
+    with tempfile.TemporaryDirectory() as tmp:
+        asyncio.run(drive_empty(Path(tmp)))
+
+
+def test_p_leaves_no_pixels_behind():
+    print("\nP deletes the pixel image and nothing transmits or places one after it (#154)")
+    import asyncio
+    import tempfile
+    import time as _time
+    from pathlib import Path
+
+    from orcamon.tui import kitty
+    from orcamon.tui.app import KittyGeometryImage, MonitorApp
+
+    recorded = []
+    real_write = KittyGeometryImage._write
+
+    def recording(self, data):
+        recorded.append(data)
+        return real_write(self, data)
+
+    async def drive(root):
+        app = MonitorApp(root, liveness="mtime", graphics="kitty", notify_mode="off")
+        async with app.run_test(size=(140, 45)) as pilot:
+            pane = app.query_one("#geometry")
+            deadline = _time.monotonic() + 5
+            while ((not app.jobs or not all(job.parsed for job in app.jobs)
+                    or pane.session.job is None
+                    or not any("a=T" in data for data in recorded))
+                   and _time.monotonic() < deadline):
+                await pilot.pause(0.05)
+            check("a frame is on screen before P", any("a=T" in data for data in recorded),
+                  f"{len(recorded)} writes")
+
+            frontier = len(recorded)
+            await pilot.press("P")
+            await pilot.pause(pane.SETTLE_DELAY_S + 0.5)
+            after = recorded[frontier:]
+            delete = kitty.delete(pane.IMAGE_ID)
+            index = after.index(delete) if delete in after else -1
+            tail = after[index + 1:] if index >= 0 else after
+            stray = [data for data in tail
+                     if "\x1b_Ga=T" in data or "\x1b_Ga=p" in data]
+            check("P writes the image delete, and nothing transmits or places after it",
+                  index >= 0 and not stray,
+                  f"{len(after)} writes, delete at {index}, stray {len(stray)}: {stray[:1]}")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        _water_job(root, "water")
+        KittyGeometryImage._write = recording
+        try:
+            asyncio.run(drive(root))
+        finally:
+            KittyGeometryImage._write = real_write
+
+
+def test_p_focus_follows_the_pane_not_the_switch():
+    print("\nP gives the new pane focus only when the old one had it, and m still works (#154)")
+    import asyncio
+    import tempfile
+    import time as _time
+    from pathlib import Path
+
+    from orcamon.tui.app import MonitorApp
+
+    async def drive(root):
+        app = MonitorApp(root, liveness="mtime", graphics="text", notify_mode="off")
+        async with app.run_test(size=(200, 55)) as pilot:
+            pane = app.query_one("#geometry")
+            table = app.query_one("#job_table")
+            side = app.query_one("#side")
+            deadline = _time.monotonic() + 5
+            while ((not app.jobs or not all(job.parsed for job in app.jobs)
+                    or pane.session.job is None) and _time.monotonic() < deadline):
+                await pilot.pause(0.05)
+            pane.focus()
+            await pilot.pause(0.1)
+            await pilot.press("P")
+            await pilot.pause(0.3)
+            new = app.query_one("#geometry")
+            check("with the geometry pane focused, the new pane has the focus",
+                  new.has_focus and not table.has_focus, f"{new.has_focus} {table.has_focus}")
+
+            table.focus()
+            await pilot.press("P")
+            await pilot.pause(0.3)
+            newer = app.query_one("#geometry")
+            check("with the jobs list focused, P leaves the focus there",
+                  table.has_focus and not newer.has_focus,
+                  f"{table.has_focus} {newer.has_focus}")
+
+            newer.focus()
+            await pilot.press("m")
+            await pilot.pause(0.3)
+            maximized = (app.maximized and side.display is False
+                         and newer.region.width == 200)
+            await pilot.press("P")
+            await pilot.pause(0.3)
+            after = app.query_one("#geometry")
+            still = (app.maximized and side.display is False
+                     and after.region.width == 200 and after.has_focus)
+            await pilot.press("m")
+            await pilot.pause(0.3)
+            restored = side.display is True and not app.maximized
+            check("with m on, the switched pane still fills the screen, and m puts the side back",
+                  maximized and still and restored,
+                  f"{maximized} {still} {restored} {after.region}")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        _water_job(root, "water")
+        asyncio.run(drive(root))
+
+
 TESTS = [
     "test_the_core_needs_only_the_standard_library",
     "test_the_jobs_list_modules_stay_terminal_free",
@@ -20894,6 +21436,13 @@ TESTS = [
     "test_the_key_panel_is_compact_and_complete",
     "test_the_keys_fit_a_narrow_pane",
     "test_the_keys_need_no_ctrl_or_alt",
+    "test_p_switches_the_geometry_pane_both_ways",
+    "test_p_keeps_the_edit_session_and_view",
+    "test_p_keeps_the_view_and_the_principal_axis_cycle",
+    "test_p_stops_a_running_mode_and_rock",
+    "test_p_carries_the_job_and_a_later_job_arrives",
+    "test_p_leaves_no_pixels_behind",
+    "test_p_focus_follows_the_pane_not_the_switch",
     "test_the_theme_picker_previews_and_remembers",
     "test_statuses_take_the_theme_colours",
     "test_every_theme_is_readable",
