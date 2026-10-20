@@ -310,7 +310,14 @@ class GeometryPoint:
 
     Numbered by `(scan_step, cycle)` because ORCA restarts the cycle counter
     at every scan step -- keyed by cycle alone, a 15-step scan's points ran
-    1..9, 1..16, ... and "cycle 3" named fifteen different geometries."""
+    1..9, 1..16, ... and "cycle 3" named fifteen different geometries.
+
+    A point is filled IN PLACE while its cycle prints: its energy, a larger
+    coordinate block (a multilayer job's whole system after its QM subset)
+    and its bond orders all land on the same object after it first appears.
+    A cache keyed on a point therefore also keys on the identity of the
+    field it reads, or a pane following a running job keeps a stale answer
+    (#162)."""
 
     scan_step: int | None
     cycle: int
