@@ -23654,6 +23654,74 @@ def test_an_overlay_over_the_rocking_text_pane_stays_and_leaves_no_stale_cell():
         asyncio.run(drive())
 
 
+def test_a_covered_text_pane_keeps_turning_where_it_shows():
+    print("\n#184: a toast over a corner of the rocking text pane, or a small "
+          "pop-up over it, leaves the rest of the pane turning")
+    import asyncio
+
+    from test_monitor import geometry_fixture
+    from textual.color import Color
+    from textual.screen import ModalScreen
+    from textual.widgets import Static
+
+    from orcamon.tui.app import TextGeometry
+
+    class Cover(ModalScreen):
+        DEFAULT_CSS = "Cover { align: center middle; } #box { width: 20; height: 4; }"
+
+        def compose(self):
+            yield Static("X" * 20 * 4, id="box")
+
+    async def drive():
+        pane = TextGeometry()
+        pane._atoms = geometry_fixture()
+        app = _capture_app(pane)
+        async with app.run_test(headless=False, size=(100, 40)) as pilot:
+            await pilot.pause(0.3)
+            app.screen.styles.layers = ("base", "top")
+            fg = tuple(Color.parse(app.theme_variables["foreground"]).rgb)
+            pane.action_toggle_rock()
+            await pilot.pause(0.3)
+            # A toast's shape: a small widget on a higher layer in the corner.
+            note = Static("Q" * 12 + "\n" + "Q" * 12)
+            note.styles.layer = "top"
+            note.styles.width = 12
+            note.styles.height = 2
+            note.styles.offset = (86, 37)
+            await app.screen.mount(note)
+            await pilot.pause(0.3)
+            term = _Terminal(100, 40, fg)
+            term.feed("".join(app._driver.data))
+            mark = len(app._driver.data)
+            before = [row[:] for row in term.chars]
+            await pilot.pause(1.0)
+            term.feed("".join(app._driver.data[mark:]))
+            moved = sum(1 for y in range(36) for x in range(100)
+                        if term.chars[y][x] != before[y][x])
+            check("one second of rocking with a toast in the pane's corner still "
+                  "moves the rest of the pane", moved > 0,
+                  f"{moved} cells outside the toast changed")
+            await note.remove()
+            await pilot.pause(0.3)
+
+            app.push_screen(Cover())
+            await pilot.pause(0.3)
+            term.feed("".join(app._driver.data[mark:]))
+            mark = len(app._driver.data)
+            before = [row[:] for row in term.chars]
+            await pilot.pause(1.0)
+            term.feed("".join(app._driver.data[mark:]))
+            moved = sum(1 for y in range(40) for x in range(100)
+                        if term.chars[y][x] != before[y][x] and before[y][x] != "X")
+            check("one second of rocking under a small pop-up still moves the "
+                  "pane around it", moved > 0, f"{moved} cells outside the pop-up changed")
+            app.pop_screen()
+            pane.action_toggle_rock()
+            await pilot.pause(0.2)
+
+    asyncio.run(drive())
+
+
 TESTS = [
     "test_the_core_needs_only_the_standard_library",
     "test_the_jobs_list_modules_stay_terminal_free",
@@ -23731,6 +23799,7 @@ TESTS = [
     "test_a_paced_span_keeps_the_panes_background",
     "test_a_rocking_pane_never_draws_over_a_pop_up",
     "test_an_overlay_over_the_rocking_text_pane_stays_and_leaves_no_stale_cell",
+    "test_a_covered_text_pane_keeps_turning_where_it_shows",
     "test_the_text_pane_styles_its_runs_in_256_colours",
     "test_the_text_frame_fits_the_captured_repaint_budget",
     "test_a_full_text_frame_grows_with_the_pane",

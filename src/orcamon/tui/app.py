@@ -2342,9 +2342,11 @@ class TextGeometry(RotatableGeometryImage):
         if size.width <= 0 or size.height <= 0:
             return
         if self._covered_now():
-            # Nothing this frame builds may be written where it belongs, and
-            # a direct write would draw over the cover: draw nothing, and
-            # repaint whole once the cover is gone.
+            # A direct write would draw over the cover, so the frame goes
+            # through Textual's own repaint, which composites it under the
+            # cover: the pane keeps turning where it shows, and repaints whole
+            # once the cover is gone.
+            self.refresh()
             return
         _frame, rows, text = self._draw_frame(size)
         if rows is None:
