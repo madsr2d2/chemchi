@@ -23144,10 +23144,14 @@ def _non_space_foregrounds(data: str):
 
 
 def test_the_text_pane_styles_its_runs_in_256_colours():
-    print("\n#181: every foreground the pane draws is written as 38;5;N")
+    print("\n#181: every foreground the pane draws is written as 38;5;N, except one "
+          "that would vanish into the surface")
     import asyncio
     import tempfile
     from pathlib import Path
+
+    from rich._palettes import EIGHT_BIT_PALETTE
+    from textual.color import Color
 
     from test_monitor import geometry_fixture
 
@@ -23172,7 +23176,21 @@ def test_the_text_pane_styles_its_runs_in_256_colours():
                 pane.refresh()
                 await pilot.pause(0.3)
                 drawn = list(_non_space_foregrounds("".join(app._driver.data)))
-                wrong = [(ch, colour) for ch, colour in drawn if colour[0] != "5"]
+                surface = tuple(Color.parse(app.theme_variables["surface"]).rgb)
+                surface_index = EIGHT_BIT_PALETTE.match(
+                    tuple(int(round(c)) for c in surface))
+
+                def visible_in_256(colour):
+                    # #181's one exception: a colour whose nearest palette
+                    # entry is the surface keeps its truecolour, or it would
+                    # vanish into the pane. The four-step ladder's darkest
+                    # step can be that close on a dark theme (#187).
+                    return colour[0] == "5" or (
+                        colour[0] == "2"
+                        and EIGHT_BIT_PALETTE.match(colour[1]) == surface_index)
+
+                wrong = [(ch, colour) for ch, colour in drawn
+                         if not visible_in_256(colour)]
                 check(f"{representation}: every drawn character has a 256-colour "
                       f"foreground", drawn and not wrong,
                       f"{len(wrong)} of {len(drawn)}; first {wrong[:3]}")
@@ -23278,6 +23296,8 @@ def test_the_text_palette_never_swallows_a_colour():
     from rich._palettes import EIGHT_BIT_PALETTE
     from rich.color import ColorType
 
+    from test_monitor import _tones
+
     from orcamon.core.geometry import (
         ELEMENT_COLORS, FOG, HOST_FOG, HOST_FOG_POWER, element_color,
     )
@@ -23304,8 +23324,7 @@ def test_the_text_palette_never_swallows_a_colour():
                                    HOST_FOG * 0.5 ** HOST_FOG_POWER,
                                    HOST_FOG * (5.0 / 6.0) ** HOST_FOG_POWER):
                         lit = geometry_text._mix(base, background, amount)
-                        for rgb in (lit,
-                                    tuple(c * geometry_text.FILL_DARK for c in lit)):
+                        for rgb in _tones(lit):
                             index = EIGHT_BIT_PALETTE.match(
                                 tuple(int(round(c)) for c in rgb))
                             style = geometry_text._style(rgb, background)
