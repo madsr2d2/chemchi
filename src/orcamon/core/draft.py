@@ -70,6 +70,10 @@ _PROVENANCE_RE = re.compile(r"^#\s*orcamon\b", re.IGNORECASE)
 _NEB_RE = re.compile(r"^\s*%neb\b", re.IGNORECASE | re.MULTILINE)
 _IRC_RE = re.compile(r"^\s*%irc\b", re.IGNORECASE | re.MULTILINE)
 
+# The name an NEB-TS TS guess is written under beside the draft, which the
+# `%neb` block's `TS` line names.
+TS_GUESS_NAME = "tsguess.xyz"
+
 # A `%block ... end` block, removed whole whatever it nests (D18). The opener
 # is the `%name` line; a one-line `%name ... end` ends with that line unless a
 # lone `end` follows it, when that `end` closed a list. A
@@ -277,12 +281,19 @@ def with_irc(text: str, hess: str, steps: int, step_size: float) -> str:
     return _before_geometry(text, block)
 
 
-def with_neb_end(text: str, end_file: str) -> str:
+def with_neb_end(text: str, end_file: str, images: int | None = None,
+                 guess_file: str | None = None) -> str:
     """`text` with a `%neb` block naming `end_file` as its `NEB_End_XYZFile`:
     an existing `%neb` block is replaced, and the new one is written just
-    before the `*` geometry line."""
+    before the `*` geometry line. `images` writes `NImages N`, and
+    `guess_file` the `TS "guess_file"` line; None leaves each out."""
     text = _remove_block(text, "neb")
-    block = f'%neb\n  NEB_End_XYZFile "{end_file}"\nend\n'
+    settings = [f'  NEB_End_XYZFile "{end_file}"']
+    if images is not None:
+        settings.append(f"  NImages {images}")
+    if guess_file is not None:
+        settings.append(f'  TS "{guess_file}"')
+    block = "%neb\n" + "\n".join(settings) + "\nend\n"
     return _before_geometry(text, block)
 
 
@@ -504,10 +515,12 @@ def write_draft(job: Job, atoms: list, directory, note: str,
     removes `Calc_Hess`/`Recalc_Hess`; None leaves `%geom` alone. `irc`, a
     `(hess_path, steps, step_size)` tuple, writes an `%irc` block that reads
     `hess_path`'s Hessian; None leaves the input's `%irc` alone. `neb` (D19),
-    an `(end_atoms, end_name, end_comment)` tuple, writes the path's end
-    geometry as `end_name` beside the draft's own XYZ and a `%neb` block
-    naming it as `NEB_End_XYZFile`, replacing any `%neb` block the source
-    had; None leaves the input's `%neb` alone. `single_point`
+    an `(end_atoms, end_name, end_comment, images, guess_atoms)` tuple, writes
+    the path's end geometry as `end_name` beside the draft's own XYZ and a
+    `%neb` block naming it as `NEB_End_XYZFile`, with `NImages` when `images`
+    is given and `TS "tsguess.xyz"` when `guess_atoms` is, which is written
+    beside the draft as `tsguess.xyz`; an existing `%neb` block is replaced.
+    None leaves the input's `%neb` alone. `single_point`
     drops the `%geom`, `%irc` and `%neb` blocks, leaving a single point on the
     input's geometry; the layer, charge and multiplicity stay. `source_text` is
     the text to build from instead of reading `job`'s own input -- what `derive`
@@ -557,7 +570,9 @@ def write_draft(job: Job, atoms: list, directory, note: str,
         written_text = with_irc(written_text, os.path.relpath(hess, directory.resolve()),
                                 steps, step_size)
     if neb is not None:
-        written_text = with_neb_end(written_text, neb[1])
+        written_text = with_neb_end(
+            written_text, neb[1], images=neb[3],
+            guess_file=None if neb[4] is None else TS_GUESS_NAME)
     m = _COORDS_RE.search(written_text)
     if m is None:
         if job.input is not None and job.input.coords_kind == "%coords":
@@ -610,6 +625,8 @@ def write_draft(job: Job, atoms: list, directory, note: str,
     geometry.write_text(xyz_text(atoms, note))
     if neb is not None:
         (directory / neb[1]).write_text(xyz_text(neb[0], neb[2]))
+        if neb[4] is not None:
+            (directory / TS_GUESS_NAME).write_text(xyz_text(neb[4], f"{note} · TS guess"))
     input_path = directory / f"{stem}.inp"
     input_path.write_text(content)
     return Draft(directory, input_path, geometry, warnings)
