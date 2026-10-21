@@ -2062,7 +2062,7 @@ class KittyGeometryImage(RotatableGeometryImage):
 class TextGeometry(RotatableGeometryImage):
     """The molecule in braille and outline atoms (`geometry_text`), for
     terminals the pixel paths cannot reach -- tmux, screen, mosh, anything
-    that drops image escapes. Ordinary cells: a truecolour frame is about
+    that drops image escapes. Ordinary cells: a 256-colour frame is about
     12-27 KB, measured at 30 to 600 atoms.
 
     A terminal cell is not always exactly 2:1, so the pane reads its pixel
@@ -2244,7 +2244,10 @@ class TextGeometry(RotatableGeometryImage):
             orders, dot_aspect=self._dot_aspect())
         if frame is not None:
             rows = frame.cells()
-            text = frame.to_text()
+            # The pane hands Textual a renderable that is not a Text: a Text
+            # would become Content, whose RGB colours turn every 256-colour
+            # style back into truecolour (#181).
+            text = frame.renderable(rows)
             self.pacer.feed(time.monotonic() - started)
         else:
             rows, text = None, ""
@@ -4131,7 +4134,14 @@ class MonitorApp(App):
         raised = self.jobs_list.apply_scan(batch)
         if raised:
             self._pending_events.extend(raised)
-        table = self.query_one("#job_table", JobTree)
+        if self._closed:
+            return
+        try:
+            table = self.query_one("#job_table", JobTree)
+        except NoMatches:
+            # The app is closing: the scan worker's last batch crossed the
+            # teardown, and there is no table left to paint.
+            return
         for job in self.jobs:
             if not job.parsed:
                 continue  # still showing READING from add_row

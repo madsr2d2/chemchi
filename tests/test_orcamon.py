@@ -11515,13 +11515,13 @@ def test_g_moves_atoms_between_the_layers():
             atoms = pane.session.atoms_for(pane.session.job, pane.session.point)
             pane.set_group(frozenset())
             pane.set_selection(())
-            drawn = pane.render()
-            changed = geometry_text.render(atoms, width, height, pane.view(),
-                                           {0, 1, 2, 3, 7, 8, 9},
-                                           pane._bonds_for(atoms))
-            unchanged = geometry_text.render(atoms, width, height, pane.view(),
-                                             {0, 1, 2, 3},
-                                             pane._bonds_for(atoms))
+            drawn = pane.render().rows
+            changed = geometry_text.render_dots(
+                atoms, width, height, pane.view(), {0, 1, 2, 3, 7, 8, 9},
+                pane._bonds_for(atoms)).cells()
+            unchanged = geometry_text.render_dots(
+                atoms, width, height, pane.view(), {0, 1, 2, 3},
+                pane._bonds_for(atoms)).cells()
             check("G's pending layer change reaches the text renderer",
                   drawn == changed and drawn != unchanged,
                   f"{drawn == changed} {drawn != unchanged} {pane.session.qm_change}")
@@ -23079,6 +23079,229 @@ def _terminal_matches(app, terminal, driver):
     return not wrong, (f"{len(wrong)} wrong; first {wrong[:3]}" if wrong else "")
 
 
+def _non_space_foregrounds(data: str):
+    """`(character, kind, value)` for every non-space character written,
+    where `kind` is `"5"` for a 256-colour foreground, `"2"` for truecolour
+    and `None` for none. Cursor moves and resets change no character."""
+    colour = None
+    i, end = 0, len(data)
+    while i < end:
+        if data[i] == "\x1b":
+            nxt = data[i + 1] if i + 1 < end else ""
+            if nxt == "[":
+                j = i + 2
+                while j < end and not ("\x40" <= data[j] <= "\x7e"):
+                    j += 1
+                body, final = data[i + 2:j], data[j] if j < end else ""
+                if final == "m":
+                    codes = [int(part) if part else 0 for part in body.split(";")]
+                    k = 0
+                    while k < len(codes):
+                        code = codes[k]
+                        if code in (0, 39):
+                            colour = None
+                        elif code == 38 and k + 1 < len(codes) and codes[k + 1] == 5:
+                            colour = ("5", codes[k + 2])
+                            k += 2
+                        elif code == 38 and k + 1 < len(codes) and codes[k + 1] == 2:
+                            colour = ("2", tuple(codes[k + 2:k + 5]))
+                            k += 4
+                        elif code in (48, 58):
+                            k += 2 if k + 1 < len(codes) and codes[k + 1] == 5 else 4
+                        k += 1
+                i = j + 1
+            elif nxt == "]":
+                j = data.find("\x07", i + 2)
+                i = end if j < 0 else j + 1
+            else:
+                i += 2
+            continue
+        if data[i] not in " \n\r":
+            yield data[i], (colour if colour is not None else (None, None))
+        i += 1
+
+
+def test_the_text_pane_styles_its_runs_in_256_colours():
+    print("\n#181: every foreground the pane draws is written as 38;5;N")
+    import asyncio
+    import tempfile
+    from pathlib import Path
+
+    from test_monitor import geometry_fixture
+
+    from orcamon.tui.app import TextGeometry
+
+    async def drive(root):
+        atoms = geometry_fixture()
+        job = _capture_job(root, "qm", atoms)
+        job.state.qm_atom_indices = {0, 1, 2, 3, 4, 5, 6, 7}
+        for representation in ("cpk", "vdw", "wireframe"):
+            pane = TextGeometry()
+            pane._atoms = atoms
+            app = _capture_app(pane)
+            async with app.run_test(headless=False, size=(100, 40)) as pilot:
+                await pilot.pause(0.2)
+                pane.show_job(job)
+                pane.representation = representation
+                pane.show_labels = True
+                pane.session.set_picks((3,))
+                pane.session.set_group(frozenset({10, 11, 12}))
+                pane.see_through = True
+                pane.refresh()
+                await pilot.pause(0.3)
+                drawn = list(_non_space_foregrounds("".join(app._driver.data)))
+                wrong = [(ch, colour) for ch, colour in drawn if colour[0] != "5"]
+                check(f"{representation}: every drawn character has a 256-colour "
+                      f"foreground", drawn and not wrong,
+                      f"{len(wrong)} of {len(drawn)}; first {wrong[:3]}")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        asyncio.run(drive(Path(tmp)))
+
+
+def test_the_text_frame_fits_the_captured_repaint_budget():
+    print("\n#181: a captured full frame at 100x40 fits 25,600 bytes in CPK and vdW")
+    import asyncio
+    import math
+    import tempfile
+    from pathlib import Path
+
+    from test_monitor import geometry_fixture
+
+    from orcamon.core.geometry import bonds
+    from orcamon.tui.app import TextGeometry
+
+    atoms = geometry_fixture()
+    adjacency = {i: set() for i in range(len(atoms))}
+    for i, j in bonds(atoms):
+        adjacency[i].add(j)
+        adjacency[j].add(i)
+    seen, stack = {0}, [0]
+    while stack:
+        for neighbour in adjacency[stack.pop()]:
+            if neighbour not in seen:
+                seen.add(neighbour)
+                stack.append(neighbour)
+    centre = tuple(sum(atom[k] for atom in atoms) / len(atoms) for k in (1, 2, 3))
+    across = 2 * max(math.dist(atom[1:], centre) for atom in atoms)
+    check("the fixture is 133 atoms, 63 H, one bonded component, about 15 A across",
+          len(atoms) == 133
+          and sum(1 for atom in atoms if atom[0] == "H") >= 0.4 * len(atoms)
+          and len(seen) == len(atoms) and 12.0 <= across <= 18.0,
+          f"{len(atoms)} atoms, {len(seen)} reached, {across:.1f} A")
+
+    async def measure(representation):
+        pane = TextGeometry()
+        pane._atoms = atoms
+        pane.representation = representation
+        app = _capture_app(pane)
+        async with app.run_test(headless=False, size=(100, 40)) as pilot:
+            await pilot.pause(0.2)
+            app._driver.data.clear()
+            pane.refresh()
+            await pilot.pause(0.2)
+            return sum(len(data.encode()) for data in app._driver.data)
+
+    async def drive():
+        cpk = await measure("cpk")
+        vdw = await measure("vdw")
+        check("one captured full frame is at most 25,600 bytes in CPK",
+              cpk <= 25_600, f"{cpk}")
+        check("one captured full frame is at most 25,600 bytes in vdW",
+              vdw <= 25_600, f"{vdw}")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        asyncio.run(drive())
+
+
+def test_a_full_text_frame_grows_with_the_pane():
+    print("\n#181: a full text frame's bytes grow with the pane (user story 5)")
+    import asyncio
+    import tempfile
+    from pathlib import Path
+
+    from test_monitor import geometry_fixture
+
+    from orcamon.tui.app import TextGeometry
+
+    async def measure(width, height):
+        pane = TextGeometry()
+        pane._atoms = geometry_fixture()
+        app = _capture_app(pane)
+        async with app.run_test(headless=False, size=(width, height)) as pilot:
+            await pilot.pause(0.2)
+            app._driver.data.clear()
+            pane.refresh()
+            await pilot.pause(0.2)
+            return sum(len(data.encode()) for data in app._driver.data)
+
+    async def drive():
+        small = await measure(80, 24)
+        middle = await measure(94, 45)
+        large = await measure(120, 50)
+        check("80x24 is smaller than 94x45, which is smaller than 120x50",
+              small < middle < large, f"{small} {middle} {large}")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        asyncio.run(drive())
+
+
+def test_the_text_palette_never_swallows_a_colour():
+    print("\n#181: over every pickable theme, a colour whose nearest palette entry "
+          "is the background's keeps truecolour")
+    import asyncio
+    import tempfile
+    from pathlib import Path
+
+    from rich._palettes import EIGHT_BIT_PALETTE
+    from rich.color import ColorType
+
+    from orcamon.core.geometry import (
+        ELEMENT_COLORS, FOG, HOST_FOG, HOST_FOG_POWER, element_color,
+    )
+    from orcamon.tui import geometry_text
+    from orcamon.tui.app import TextGeometry, pickable_themes
+
+    async def drive():
+        app = _capture_app(TextGeometry())
+        async with app.run_test(headless=False, size=(40, 10)) as pilot:
+            await pilot.pause(0.2)
+            merged, truecolour, checked = [], 0, 0
+            from textual.color import Color
+
+            for name in pickable_themes(app):
+                app.theme = name
+                await pilot.pause(0.05)
+                background = tuple(Color.parse(app.theme_variables["surface"]).rgb)
+                background_index = EIGHT_BIT_PALETTE.match(background)
+                elements = list(ELEMENT_COLORS) + ["Xx"]
+                for element in elements:
+                    base = element_color(element, background)
+                    for amount in (FOG / 6.0, FOG / 2.0, FOG * 5.0 / 6.0,
+                                   HOST_FOG * (1.0 / 6.0) ** HOST_FOG_POWER,
+                                   HOST_FOG * 0.5 ** HOST_FOG_POWER,
+                                   HOST_FOG * (5.0 / 6.0) ** HOST_FOG_POWER):
+                        rgb = geometry_text._mix(base, background, amount)
+                        index = EIGHT_BIT_PALETTE.match(
+                            tuple(int(round(c)) for c in rgb))
+                        style = geometry_text._style(rgb, background)
+                        checked += 1
+                        if index == background_index:
+                            if style.color.type != ColorType.TRUECOLOR:
+                                merged.append((name, element, amount, rgb))
+                        else:
+                            truecolour += 1
+                            if (style.color.type != ColorType.EIGHT_BIT
+                                    or style.color.number != index):
+                                merged.append((name, element, amount, rgb))
+            check("every colour and background pair keeps a visible colour "
+                  f"({checked} pairs; {truecolour} quantise away from the surface)",
+                  not merged, f"{len(merged)} merged; first {merged[:5]}")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        asyncio.run(drive())
+
+
 def test_the_text_pane_sends_only_the_cells_that_changed():
     print("\n#180: a paced text frame writes only its changed spans, and an "
           "unchanged one writes nothing")
@@ -23343,6 +23566,10 @@ TESTS = [
     "test_the_text_pane_sends_only_the_cells_that_changed",
     "test_the_text_pane_terminal_model_never_keeps_a_stale_cell",
     "test_a_still_text_pane_writes_nothing",
+    "test_the_text_pane_styles_its_runs_in_256_colours",
+    "test_the_text_frame_fits_the_captured_repaint_budget",
+    "test_a_full_text_frame_grows_with_the_pane",
+    "test_the_text_palette_never_swallows_a_colour",
     "test_v_cycles_the_same_representations_in_both_panes",
     "test_both_panes_open_with_every_hydrogen_shown",
     "test_the_pane_draws_bond_orders_from_the_shown_point",

@@ -2,7 +2,7 @@
 
 For every terminal the pixel paths cannot reach -- tmux, screen, mosh, a
 plain xterm, an ssh session through anything that strips escapes -- this is
-the geometry pane. It is ordinary cell updates -- about 12-27 KB of truecolour
+the geometry pane. It is ordinary cell updates -- about 12-27 KB of 256-colour
 a frame, measured at 30 to 600 atoms -- so it rotates as fast as the link
 carries text.
 
@@ -39,6 +39,9 @@ from __future__ import annotations
 import functools
 import math
 
+from rich._palettes import EIGHT_BIT_PALETTE
+from rich.color import Color, ColorType
+from rich.segment import Segment
 from rich.style import Style
 from rich.text import Text
 
@@ -59,14 +62,32 @@ _BRAILLE_BIT = {
     (0, 0): 0x01, (0, 1): 0x02, (0, 2): 0x04, (1, 0): 0x08,
     (1, 1): 0x10, (1, 2): 0x20, (0, 3): 0x40, (1, 3): 0x80,
 }
-_STYLES: dict[str, Style] = {}
+_STYLES: dict[tuple[str, str], Style] = {}
 
 
-def _style(colour) -> Style:
-    key = _hex(colour)
+def _style(colour, background) -> Style:
+    """The Rich style for one pane colour over `background` (#181).
+
+    A colour is written as the nearest entry of the terminal's 256-colour
+    palette, so a run costs `38;5;N` rather than a truecolour triplet. The
+    exception is a colour whose nearest entry is the background's own: that
+    colour would vanish into the pane, so it keeps its truecolour. Every dot,
+    label, pick ring and `●` style goes through here, which is why this is
+    the module's only `Style` construction site."""
+    background_key = _hex(background)
+    key = (_hex(colour), background_key)
     style = _STYLES.get(key)
-    if style is None:
-        style = _STYLES[key] = Style(color=key)
+    if style is not None:
+        return style
+    rgb = tuple(max(0, min(255, int(round(c)))) for c in colour)
+    index = EIGHT_BIT_PALETTE.match(rgb)
+    if index == EIGHT_BIT_PALETTE.match(
+            tuple(max(0, min(255, int(round(c)))) for c in background)):
+        colour_value = key[0]
+    else:
+        colour_value = Color(name=f"color({index})", type=ColorType.EIGHT_BIT,
+                             number=index, triplet=EIGHT_BIT_PALETTE[index])
+    style = _STYLES[key] = Style(color=colour_value)
     return style
 
 
@@ -329,6 +350,34 @@ def _build_cells(dots: _Dots, dots_w: int, height: int, width: int):
     return bits, ink_depth, colour
 
 
+class FrameRenderable:
+    """A frame's cells as a Rich renderable that is not a `Text` (#181).
+
+    Textual turns a `Text` returned from `render` into its own `Content`,
+    whose colours are RGB, and its ANSI filter then writes any colour without
+    a truecolour triplet as `38;2;r;g;b` again -- a 256-colour style would
+    come out truecolour. Yielding the segments from `__rich_console__` keeps
+    the Rich colour, so an eight-bit style stays `38;5;N` on the wire."""
+
+    def __init__(self, rows):
+        self.rows = rows
+
+    def __rich_console__(self, console, options) -> "object":
+        for index, cells in enumerate(self.rows):
+            run_chars: list[str] = []
+            run_style: Style | None = None
+            for ch, style in cells:
+                if style is not run_style and run_chars:
+                    yield Segment("".join(run_chars), run_style)
+                    run_chars = []
+                run_style = style
+                run_chars.append(ch)
+            if run_chars:
+                yield Segment("".join(run_chars), run_style)
+            if index != len(self.rows) - 1:
+                yield Segment.line()
+
+
 class Frame:
     """One render's dot buffer and the cells it composes to.
 
@@ -342,13 +391,17 @@ class Frame:
     cell."""
 
     __slots__ = ("width", "height", "dots_w", "dots_h", "scale", "projected",
-                 "dots", "cell_bits", "cell_depth", "cell_colour", "glyphs")
+                 "dots", "cell_bits", "cell_depth", "cell_colour", "glyphs",
+                 "background")
 
     def __init__(self, width, height, dots_w, dots_h, scale, projected):
         self.width, self.height = width, height
         self.dots_w, self.dots_h = dots_w, dots_h
         self.scale = scale
         self.projected = projected
+        # The colour the picture is fogged toward, which decides the one
+        # colour a 256-colour escape may not merge into (#181).
+        self.background = (0, 0, 0)
         cells = ([0] * (width * height), [-math.inf] * (width * height),
                  [None] * (width * height))
         self.dots = _Dots(dots_w * dots_h, cells)
@@ -401,7 +454,7 @@ class Frame:
                     line.append((glyph[0], glyph[1]))
                 elif self.cell_bits[cell]:
                     line.append((chr(0x2800 + self.cell_bits[cell]),
-                                 _style(self.cell_colour[cell])))
+                                 _style(self.cell_colour[cell], self.background)))
                 else:
                     line.append((" ", None))
             rows.append(line)
@@ -423,6 +476,11 @@ class Frame:
             if row != self.height - 1:
                 text.append("\n")
         return text
+
+    def renderable(self, rows=None) -> FrameRenderable:
+        """The cells as a renderable that keeps their 256-colour styles
+        (#181). `rows` is `cells()` when the caller already has it."""
+        return FrameRenderable(self.cells() if rows is None else rows)
 
 
 def atom_at(frame: Frame | None, cell: tuple[int, int],
@@ -565,6 +623,7 @@ def render_dots(
         projected.append((ox + sx * scale, oy - sy * scale * dot_aspect, depth))
 
     frame = Frame(width, height, dots_w, dots_h, scale, projected)
+    frame.background = background
 
     # Fog circles the framing sphere (`raster._fog_depths`): an atom's fade
     # changes when its depth changes, never when the view turns (D5).
@@ -644,7 +703,7 @@ def render_dots(
             row, col = int(projected[i][1]) // 4, int(projected[i][0]) // 2
             if 0 <= row < height:
                 _put_glyph(frame, width, height, row, col, ATOM_DOT,
-                           _style(rgb), atom_depth)
+                           _style(rgb, background), atom_depth)
             continue
         # D1/D3: a one-dot ring at the atom's centre depth, and an inside
         # that keeps the sphere's surface depth and draws no ink.
@@ -737,7 +796,7 @@ def render_dots(
             row, col = int(projected[i][1]) // 4, int(projected[i][0]) // 2
             if 0 <= row < height:
                 _put_glyph(frame, width, height, row, col, str(i),
-                           _style(LABEL_RGB), math.inf)
+                           _style(LABEL_RGB, background), math.inf)
 
     # D11: a pick is a SELECTION_RGB ring at SELECTION_RING_SCALE x the CPK
     # ball radius, never under 2.5 dots, and its number in LABEL_RGB -- with
@@ -770,7 +829,7 @@ def render_dots(
                     pick_cells.add((y >> 2) * width + (x >> 1))
         row, col = int(projected[i][1]) // 4, int(projected[i][0]) // 2
         _put_glyph(frame, width, height, row, col, str(i),
-                   _style(LABEL_RGB), math.inf)
+                   _style(LABEL_RGB, background), math.inf)
     if pick_cells:
         _resolve_picks(frame.dots, dots_w, width, pick_cells, pick_dots)
 

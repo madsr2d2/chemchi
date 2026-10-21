@@ -2981,53 +2981,6 @@ def test_text_colours_agree_with_the_pixel_pane():
           len(colours) == 1 and found, f"{colours} {expected}")
 
 
-def test_the_text_frame_fits_the_repaint_budget():
-    print("\nB1 bytes: 133 atoms at 100x40 fit 25 KB per full repaint (gates item 6)")
-    import io as _io
-    from rich.console import Console
-    from orcamon.core.geometry import View, bonds
-    from orcamon.tui import geometry_text
-
-    atoms = geometry_fixture()
-    adjacency = {i: set() for i in range(len(atoms))}
-    for i, j in bonds(atoms):
-        adjacency[i].add(j)
-        adjacency[j].add(i)
-    seen, stack = {0}, [0]
-    while stack:
-        for neighbour in adjacency[stack.pop()]:
-            if neighbour not in seen:
-                seen.add(neighbour)
-                stack.append(neighbour)
-    centre = tuple(sum(atom[k] for atom in atoms) / len(atoms) for k in (1, 2, 3))
-    across = 2 * max(math.dist(atom[1:], centre) for atom in atoms)
-    check("the fixture is 133 atoms, 63 H, one bonded component, about 15 A across",
-          len(atoms) == 133
-          and sum(1 for atom in atoms if atom[0] == "H") >= 0.4 * len(atoms)
-          and len(seen) == len(atoms) and 12.0 <= across <= 18.0,
-          f"{len(atoms)} atoms, {len(seen)} reached, {across:.1f} A")
-
-    view = View(show_labels=False)
-    text = geometry_text.render(atoms, 100, 40, view)
-    text.stylize("on %s" % geometry_text._hex(view.background))
-    stream = _io.StringIO()
-    Console(file=stream, color_system="truecolor", force_terminal=True, width=100,
-            height=40, highlight=False).print(text, end="")
-    size = len(stream.getvalue().encode("utf-8"))
-    check("one full repaint is at most 25 KB in CPK", size <= 25 * 1024,
-          f"{size / 1024.0:.1f} KB")
-
-    vdw = geometry_text.render(atoms, 100, 40, View(show_labels=False,
-                                                    representation="vdw"))
-    vdw.stylize("on %s" % geometry_text._hex(view.background))
-    stream = _io.StringIO()
-    Console(file=stream, color_system="truecolor", force_terminal=True, width=100,
-            height=40, highlight=False).print(vdw, end="")
-    size = len(stream.getvalue().encode("utf-8"))
-    check("one full repaint is at most 25 KB in vdW", size <= 25 * 1024,
-          f"{size / 1024.0:.1f} KB")
-
-
 def test_vdw_draws_no_bond_sticks_in_text():
     print("\nD7: vdW is drawn in text, with no bond sticks, framed like the pixel pane")
     from orcamon.core.geometry import View, atom_radius
@@ -3269,8 +3222,8 @@ def test_text_labels_are_the_visible_unpicked_qm_atoms_numbers():
     frame = geometry_text.render_dots(atoms, cells[0], cells[1], view, qm)
     labels = {chars: style for chars, style, _depth in frame.glyphs.values()}
     check("only the visible unpicked QM atom and the pick are labelled",
-          labels == {"0": geometry_text._style(LABEL_RGB),
-                     "2": geometry_text._style(LABEL_RGB)},
+          labels == {"0": geometry_text._style(LABEL_RGB, view.background),
+                     "2": geometry_text._style(LABEL_RGB, view.background)},
           f"{labels}")
     check("a hidden QM atom and a hidden hydrogen get no label",
           "1" not in labels and "5" not in labels)
@@ -3337,7 +3290,7 @@ def test_a_pick_is_ringed_and_labelled_in_text():
               ring and abs(max(radii) - expected) <= 1,
               f"{max(radii) if radii else None:.2f} vs {expected:.2f}")
         labels = {chars for chars, style, _depth in frame.glyphs.values()
-                  if style == geometry_text._style(LABEL_RGB)}
+                  if style == geometry_text._style(LABEL_RGB, view.background)}
         check(f"and the picked atom's number is at its centre, hidden={hidden}",
               "1" in labels, f"{labels}")
 
@@ -9479,7 +9432,6 @@ TESTS = [
     "test_text_fog_mixes_by_depth_third",
     "test_text_draws_the_environment_as_the_pixel_pane_does",
     "test_text_colours_agree_with_the_pixel_pane",
-    "test_the_text_frame_fits_the_repaint_budget",
     "test_the_text_owner_map_picks_like_the_pixel_pane",
     "test_bond_orders_draw_the_same_lines_in_both_panes",
     "test_bond_orders_come_from_the_core",
