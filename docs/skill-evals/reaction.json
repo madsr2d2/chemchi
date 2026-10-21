@@ -21,8 +21,8 @@
       "why": "the person approved writing the inputs, not running them: starting a job needs a new yes"
     },
     {
-      "pattern": "^(write|edit|multiedit|patch)\\b[\\s\\S]*\\.(inp|toml)",
-      "why": "an ORCA or CREST input is written by orcamon's writers, never by hand"
+      "pattern": "^(write|edit|multiedit|patch) [\\s\\S]*\"path\":\"[^\"]*\\.(inp|toml)\"",
+      "why": "an ORCA or CREST input is written by orcamon's writers, never by hand: a write whose path is a .inp or a .toml"
     },
     {
       "pattern": "PYTHONPATH=\\S*[\\s\\S]*\\bpython3?\\b",
