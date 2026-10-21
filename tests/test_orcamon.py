@@ -22887,6 +22887,388 @@ def test_a_backlogged_wire_slows_the_text_pane():
         asyncio.run(drive(root))
 
 
+# --- the capture seam (#176, #180) -------------------------------------------
+#
+# The byte budget and the region diff are about what the terminal receives, so
+# they are asserted at the terminal's own output: a headless app holding the
+# text pane as its only widget, whose driver records every write Textual makes
+# (`CompositorUpdate.render_segments(console)` plus the cursor move). It is a
+# HeadlessDriver that says it is not headless, because Textual's `_display`
+# returns early for a headless driver; nothing else about it is special.
+
+def _capture_app(pane):
+    """An app with `pane` as its only widget and a driver that records bytes."""
+    from textual.app import App
+    from textual.drivers.headless_driver import HeadlessDriver
+
+    pane.id = "geometry"
+
+    class CaptureDriver(HeadlessDriver):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            self.data: list[str] = []
+
+        @property
+        def is_headless(self):
+            return False
+
+        def write(self, data):
+            self.data.append(data)
+
+        def flush(self):
+            pass
+
+    class PaneApp(App):
+        def __init__(self):
+            super().__init__()
+            # The class attribute is overwritten by `App.__init__`; the
+            # instance's is what `_build_driver` reads.
+            self.driver_class = CaptureDriver
+
+        def compose(self):
+            yield pane
+
+    return PaneApp()
+
+
+def _capture_job(root, name, atoms):
+    """A finished single-point job whose newest geometry is exactly `atoms`,
+    without parsing a log (the pane only reads its state)."""
+    from orcamon.core.job import Job
+    from orcamon.core.parser import GeometryPoint
+
+    d = root / name
+    d.mkdir(parents=True, exist_ok=True)
+    (d / "job.inp").write_text(
+        "! r2SCAN-3c\n* xyz 0 1\n"
+        + "".join(f"{el} {x} {y} {z}\n" for el, x, y, z in atoms) + "*\n")
+    job = Job(d, name, root)
+    job.state.points = [GeometryPoint(None, 1, atoms=atoms)]
+    job.state.atoms = atoms
+    job.state.start_atoms = atoms
+    return job
+
+
+class _Terminal:
+    """The smallest terminal the text pane's stream needs: what each cell
+    shows, and its foreground.
+
+    It handles cursor moves (`ESC[row;colH`), SGR foreground and reset, and
+    text; blank cells keep the app's default foreground. Everything else the
+    stream carries -- background colours, mouse modes, the OSC terminal
+    theme -- changes nothing a cell's character or foreground can show."""
+
+    def __init__(self, width, height, default_fg):
+        self.width, self.height = width, height
+        self.default_fg = tuple(default_fg)
+        self.chars = [[" "] * width for _ in range(height)]
+        self.colours = [[self.default_fg] * width for _ in range(height)]
+        self.row = self.col = 0
+        self.current = self.default_fg
+
+    def feed(self, data: str) -> None:
+        from rich._palettes import EIGHT_BIT_PALETTE
+
+        i, end = 0, len(data)
+        while i < end:
+            ch = data[i]
+            if ch == "\x1b":
+                nxt = data[i + 1] if i + 1 < end else ""
+                if nxt == "[":
+                    j = i + 2
+                    while j < end and not ("\x40" <= data[j] <= "\x7e"):
+                        j += 1
+                    self._csi(data[i + 2:j + 1], EIGHT_BIT_PALETTE)
+                    i = j + 1
+                elif nxt == "]":
+                    j = data.find("\x07", i + 2)
+                    i = end if j < 0 else j + 1
+                else:
+                    i += 2
+                continue
+            if ch == "\r":
+                self.col = 0
+            elif ch == "\n":
+                self.row = min(self.height - 1, self.row + 1)
+            elif 0 <= self.row < self.height and 0 <= self.col < self.width:
+                self.chars[self.row][self.col] = ch
+                self.colours[self.row][self.col] = self.current
+                self.col += 1
+            i += 1
+
+    def _csi(self, body: str, palette) -> None:
+        if not body or body[0] == "?":
+            return
+        final, params = body[-1], body[:-1]
+        if final == "J":
+            self.chars = [[" "] * self.width for _ in range(self.height)]
+            return
+        if final in "Hf":
+            parts = [part or "1" for part in params.split(";")] if params else ["1", "1"]
+            self.row = max(0, min(self.height - 1, int(parts[0]) - 1))
+            self.col = max(0, min(self.width - 1, int(parts[1] if len(parts) > 1 else "1") - 1))
+            return
+        if final != "m":
+            return
+        codes = [int(part) if part else 0 for part in params.split(";")] or [0]
+        k = 0
+        while k < len(codes):
+            code = codes[k]
+            if code == 0:
+                self.current = self.default_fg
+            elif code == 39:
+                self.current = self.default_fg
+            elif code == 38 and k + 1 < len(codes):
+                if codes[k + 1] == 5 and k + 2 < len(codes):
+                    self.current = tuple(palette[codes[k + 2]])
+                    k += 2
+                elif codes[k + 1] == 2 and k + 4 < len(codes):
+                    self.current = tuple(codes[k + 2:k + 5])
+                    k += 4
+            elif code in (48, 58) and k + 1 < len(codes):
+                if codes[k + 1] == 5:
+                    k += 2
+                elif codes[k + 1] == 2:
+                    k += 4
+            k += 1
+
+
+def _frame_rows(pane):
+    """A fresh render of the pane's current view and size, as cells."""
+    from orcamon.tui import geometry_text
+
+    size = pane.content_size
+    atoms = pane._atoms
+    if not atoms or size.width <= 0 or size.height <= 0:
+        return None
+    atoms = pane._apply_mode(atoms, pane.session.job)
+    view = pane.view()
+    orders, _label = pane._orders_for(pane.session.job, pane.session.point)
+    frame = geometry_text.render_dots(
+        atoms, size.width, size.height, view,
+        pane.session.qm_region(pane.session.job), pane._bonds_for(atoms),
+        orders, dot_aspect=pane._dot_aspect())
+    return None if frame is None else frame.cells()
+
+
+def _expected_cell(cell, default_fg):
+    ch, style = cell
+    colour = getattr(style, "color", None) if style is not None else None
+    if colour is None or colour.triplet is None:
+        return ch, tuple(default_fg)
+    return ch, tuple(colour.triplet)
+
+
+def _terminal_matches(app, terminal, driver):
+    """Replay every byte recorded so far and compare the pane's cells."""
+    from textual.color import Color
+
+    terminal.feed("".join(driver.data))
+    pane = app.query_one("#geometry")
+    default_fg = tuple(Color.parse(app.theme_variables["foreground"]).rgb)
+    rows = _frame_rows(pane)
+    if rows is None:
+        return True, "the pane draws nothing"
+    wrong = []
+    for y, row in enumerate(rows):
+        for x, cell in enumerate(row):
+            ch, fg = _expected_cell(cell, default_fg)
+            if terminal.chars[y][x] != ch or terminal.colours[y][x] != fg:
+                wrong.append((x, y, terminal.chars[y][x], ch,
+                              terminal.colours[y][x], fg))
+    return not wrong, (f"{len(wrong)} wrong; first {wrong[:3]}" if wrong else "")
+
+
+def test_the_text_pane_sends_only_the_cells_that_changed():
+    print("\n#180: a paced text frame writes only its changed spans, and an "
+          "unchanged one writes nothing")
+    import asyncio
+    import tempfile
+    from pathlib import Path
+
+    from test_monitor import geometry_fixture
+
+    from orcamon.tui import geometry_text
+    from orcamon.tui.app import TextGeometry
+
+    def spans(old, new):
+        """`(start, width)` for each run of cells that differ."""
+        x = 0
+        while x < len(new):
+            if old[x] == new[x]:
+                x += 1
+                continue
+            start = x
+            while x < len(new) and old[x] != new[x]:
+                x += 1
+            yield (start, x - start)
+
+    async def drive(root):
+        atoms = geometry_fixture()
+        pane = TextGeometry()
+        pane._atoms = atoms
+        app = _capture_app(pane)
+        async with app.run_test(headless=False, size=(100, 40)) as pilot:
+            await pilot.pause(0.2)
+            driver = app._driver
+            full = sum(len(data.encode()) for data in driver.data)
+            check("a full paint of the fixture at 100x40 arrives", full > 0,
+                  f"{full} bytes")
+
+            driver.data.clear()
+            pane._input.request()
+            await pilot.pause(0.3)
+            idle = sum(len(data.encode()) for data in driver.data)
+            check("a paced frame with nothing changed writes 0 bytes", idle == 0,
+                  f"{idle}")
+
+            driver.data.clear()
+            pane.refresh()
+            await pilot.pause(0.2)
+            full = sum(len(data.encode()) for data in driver.data)
+
+            before = geometry_text.render_dots(
+                atoms, pane.content_size.width, pane.content_size.height,
+                pane.view(), None, pane._bonds_for(atoms))
+            pane.azim = (pane.azim + 1.0) % 360
+            after = geometry_text.render_dots(
+                atoms, pane.content_size.width, pane.content_size.height,
+                pane.view(), None, pane._bonds_for(atoms))
+            old_rows, new_rows = before.cells(), after.cells()
+            changed = sum(1 for y in range(len(old_rows)) for x in range(len(old_rows[y]))
+                          if old_rows[y][x] != new_rows[y][x])
+            count = sum(1 for y in range(len(old_rows))
+                        for _ in spans(old_rows[y], new_rows[y]))
+
+            driver.data.clear()
+            pane._input.request()
+            await pilot.pause(0.3)
+            turned = sum(len(data.encode()) for data in driver.data)
+            check("after the azimuth turns 1 degree the frame is at most half a "
+                  "full frame", turned <= full / 2, f"{turned} of {full}")
+            check("and it really is a small change (a few hundred cells)",
+                  changed < 1000, f"{changed} of {len(old_rows) * len(old_rows[0])} cells, "
+                                  f"{count} spans")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        asyncio.run(drive(Path(tmp)))
+
+
+def test_the_text_pane_terminal_model_never_keeps_a_stale_cell():
+    print("\n#180: replaying the captured stream, every pane cell matches a fresh "
+          "render across turns, a label toggle, a resize, a theme, new atoms and "
+          "a pop-up")
+    import asyncio
+    import tempfile
+    import time as _time
+    from pathlib import Path
+
+    from test_monitor import geometry_fixture
+
+    from orcamon.tui.app import TextGeometry
+
+    async def drive(root):
+        atoms = geometry_fixture()
+        pane = TextGeometry()
+        pane._atoms = atoms
+        app = _capture_app(pane)
+        async with app.run_test(headless=False, size=(100, 40)) as pilot:
+            await pilot.pause(0.2)
+            driver = app._driver
+            terminal = _Terminal(100, 40, (224, 224, 224))
+
+            def compare(step):
+                from textual.color import Color
+
+                nonlocal terminal
+                width, height = app.size.width, app.size.height
+                default_fg = tuple(Color.parse(app.theme_variables["foreground"]).rgb)
+                if ((terminal.width, terminal.height) != (width, height)
+                        or terminal.default_fg != default_fg):
+                    terminal = _Terminal(width, height, default_fg)
+                ok, detail = _terminal_matches(app, terminal, driver)
+                check(f"after {step}, every cell matches a fresh render", ok, detail)
+
+            compare("the full paint")
+
+            for _ in range(3):
+                pane.action_rotate_left()
+                await pilot.pause(0.2)
+            compare("three paced turns")
+
+            pane.action_toggle_labels()
+            await pilot.pause(0.2)
+            compare("the label toggle")
+
+            await pilot.resize_terminal(90, 45)
+            await pilot.pause(0.3)
+            compare("a resize")
+
+            app.theme = "textual-light"
+            await pilot.pause(0.3)
+            compare("a theme change")
+
+            other = geometry_fixture()[1:]
+            pane.show_job(_capture_job(root, "new_atoms", other))
+            await pilot.pause(0.3)
+            compare("new atoms through show_job")
+
+            pane.action_toggle_rock()
+            await pilot.pause(0.3)
+
+            from textual.screen import ModalScreen
+
+            class Cover(ModalScreen):
+                pass
+
+            app.push_screen(Cover())
+            await pilot.pause(0.3)
+            app.pop_screen()
+            await pilot.pause(0.3)
+            pane.action_toggle_rock()
+            await pilot.pause(0.2)
+            compare("a pop-up opened and closed while the pane rocked")
+
+            pane.action_rotate_right()
+            pane.action_rotate_up()
+            await pilot.pause(0.3)
+            compare("more paced frames")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        asyncio.run(drive(Path(tmp)))
+
+
+def test_a_still_text_pane_writes_nothing():
+    print("\n#180: once the rock stops, the text pane writes no bytes at all")
+    import asyncio
+    import tempfile
+    from pathlib import Path
+
+    from test_monitor import geometry_fixture
+
+    from orcamon.tui.app import TextGeometry
+
+    async def drive(root):
+        pane = TextGeometry()
+        pane._atoms = geometry_fixture()
+        app = _capture_app(pane)
+        async with app.run_test(headless=False, size=(100, 40)) as pilot:
+            await pilot.pause(0.2)
+            driver = app._driver
+            pane.action_toggle_rock()
+            await pilot.pause(0.5)
+            pane.action_toggle_rock()
+            await pilot.pause(0.3)
+            driver.data.clear()
+            await pilot.pause(0.5)
+            written = sum(len(data.encode()) for data in driver.data)
+            check("the still pane writes 0 bytes over the next 0.5 s",
+                  written == 0, f"{written}")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        asyncio.run(drive(Path(tmp)))
+
+
 TESTS = [
     "test_the_core_needs_only_the_standard_library",
     "test_the_jobs_list_modules_stay_terminal_free",
@@ -22958,6 +23340,9 @@ TESTS = [
     "test_a_text_click_falls_back_when_the_map_cannot_decide",
     "test_the_text_click_path_never_imports_numpy",
     "test_the_text_pane_draws_with_the_cells_dot_aspect",
+    "test_the_text_pane_sends_only_the_cells_that_changed",
+    "test_the_text_pane_terminal_model_never_keeps_a_stale_cell",
+    "test_a_still_text_pane_writes_nothing",
     "test_v_cycles_the_same_representations_in_both_panes",
     "test_both_panes_open_with_every_hydrogen_shown",
     "test_the_pane_draws_bond_orders_from_the_shown_point",

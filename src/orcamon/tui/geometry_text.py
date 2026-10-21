@@ -386,21 +386,33 @@ class Frame:
         c = row * self.width + col
         return (self.cell_bits[c], self.cell_colour[c], self.cell_depth[c])
 
-    def to_text(self) -> Text:
-        text = Text(no_wrap=True, overflow="crop")
+    def cells(self) -> list[list[tuple[str, Style | None]]]:
+        """Each cell's `(character, style)`, row by row: exactly what
+        `to_text` draws, so the pane can diff a new frame against the last
+        one it painted (#180)."""
+        rows = []
         for row in range(self.height):
-            run_chars: list[str] = []
-            run_style: Style | None = None
+            line = []
             for col in range(self.width):
                 cell = row * self.width + col
                 glyph = self.glyphs.get(cell)
                 if glyph is not None and (not self.cell_bits[cell]
                                           or glyph[2] >= self.cell_depth[cell]):
-                    ch, style = glyph[0], glyph[1]
+                    line.append((glyph[0], glyph[1]))
                 elif self.cell_bits[cell]:
-                    ch, style = chr(0x2800 + self.cell_bits[cell]), _style(self.cell_colour[cell])
+                    line.append((chr(0x2800 + self.cell_bits[cell]),
+                                 _style(self.cell_colour[cell])))
                 else:
-                    ch, style = " ", None
+                    line.append((" ", None))
+            rows.append(line)
+        return rows
+
+    def to_text(self) -> Text:
+        text = Text(no_wrap=True, overflow="crop")
+        for row, cells in enumerate(self.cells()):
+            run_chars: list[str] = []
+            run_style: Style | None = None
+            for ch, style in cells:
                 if style is not run_style and run_chars:
                     text.append("".join(run_chars), run_style)
                     run_chars = []
