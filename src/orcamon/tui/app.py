@@ -878,8 +878,8 @@ class RotatableGeometryImage(Widget):
         self.elev = 20.0
         self.azim = -60.0
         self.show_distances = False
-        # Atom labels: the index numbers on the pixel render, the element
-        # symbols in text mode. Off shows the bare structure.
+        # Atom labels: the atom's index number, in both panes. Off shows the
+        # bare structure.
         self.show_labels = False
         self.representation = "cpk"
         self.fog = True
@@ -1998,7 +1998,7 @@ class KittyGeometryImage(RotatableGeometryImage):
 
 
 class TextGeometry(RotatableGeometryImage):
-    """The molecule in braille and element symbols (`geometry_text`), for
+    """The molecule in braille and outline atoms (`geometry_text`), for
     terminals the pixel paths cannot reach -- tmux, screen, mosh, anything
     that drops image escapes. Ordinary cells: a truecolour frame is about
     12-27 KB, measured at 30 to 600 atoms.

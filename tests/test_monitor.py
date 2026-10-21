@@ -2485,10 +2485,26 @@ def test_a_group_is_drawn_tinted():
     picked_frame = geometry_text.render_dots(W, 40, 12, View(show_labels=False,
                                                              group=frozenset({1}),
                                                              selected=(1,)))
-    check("a pick's cyan ring wins the dots it shares with a group atom",
-          (0, 229, 255) in {picked_frame.colour[k] for k in range(len(picked_frame.owner))
-                            if picked_frame.owner[k] == 1 and picked_frame.ink[k]},
-          f"{group_colours(picked_frame, 1)}")
+    cyan = 0
+    mixed = []
+    for row in range(picked_frame.height):
+        for col in range(picked_frame.width):
+            c = row * picked_frame.width + col
+            if not picked_frame.cell_bits[c]:
+                continue
+            colours = set()
+            for dy in range(row * 4, min(row * 4 + 4, picked_frame.dots_h)):
+                for dx in range(col * 2, min(col * 2 + 2, picked_frame.dots_w)):
+                    k = dy * picked_frame.dots_w + dx
+                    if picked_frame.ink[k]:
+                        colours.add(picked_frame.colour[k])
+            if (0, 229, 255) in colours:
+                cyan += 1
+                if len(colours) > 1:
+                    mixed.append((col, row))
+    check("a pick's ring owns the cells it shares with a group atom, so its "
+          "cyan is the only colour in them", cyan and not mixed,
+          f"{cyan} cyan cells, mixed {mixed[:4]}")
 
     out_of_range = geometry_text.render(W, 40, 12, View(group=frozenset({7})))
     check("a group index outside the geometry draws nothing",
@@ -2719,6 +2735,69 @@ def test_text_depth_hides_what_lies_behind():
     depth, ink, _colour, owner = frame.dot(dx, dy)
     check("the same bond in front of the atom is drawn there",
           ink != 0 and owner in (1, 2), f"{frame.dot(dx, dy)}")
+
+
+def test_text_cells_keep_one_atom():
+    print("\ntext mode: a cell is one colour, so the atom that owns most of it "
+          "keeps it and the other atom's dots in it are left out")
+    from orcamon.core.geometry import View, element_color
+    from orcamon.tui import geometry_text
+
+    def cells(frame):
+        """`{(col, row): ([(owner, colour)], cell colour)}` for inked cells."""
+        out = {}
+        for row in range(frame.height):
+            for col in range(frame.width):
+                c = row * frame.width + col
+                if not frame.cell_bits[c]:
+                    continue
+                dots = []
+                for dy in range(row * 4, min(row * 4 + 4, frame.dots_h)):
+                    for dx in range(col * 2, min(col * 2 + 2, frame.dots_w)):
+                        k = dy * frame.dots_w + dx
+                        if frame.ink[k]:
+                            dots.append((frame.owner[k], frame.colour[k]))
+                out[(col, row)] = (dots, frame.cell_colour[c])
+        return out
+
+    def mixed(drawn):
+        return [(col, row) for (col, row), (dots, _colour) in drawn.items()
+                if len({owner for owner, _c in dots}) > 1]
+
+    # An oxygen in front of a carbon, concentric in projection: their rings
+    # land in the same braille cells.
+    view = View(elev=0, azim=0, show_labels=False, fog=False)
+    atoms = [("O", 1.0, 0.0, 0.0), ("C", -1.0, 0.0, 0.0)]
+    drawn = cells(geometry_text.render_dots(atoms, 26, 13, view))
+    check("no cell holds dots of two atoms", not mixed(drawn), f"{mixed(drawn)[:5]}")
+
+    carbon = element_color("C", view.background)
+    behind = [colour for dots, colour in drawn.values()
+              if any(owner == 1 for owner, _c in dots)]
+    check("the circle behind keeps its own colour, never the front atom's",
+          behind and all(colour == carbon for colour in behind),
+          f"{sorted(set(behind))} vs {carbon}")
+    kept = {0: 0, 1: 0}
+    for dots, _colour in drawn.values():
+        for owner in {owner for owner, _c in dots}:
+            kept[owner] += 1
+    check("and both atoms keep cells: the loser's dots, not its circle, are lost",
+          kept[0] > 0 and kept[1] > 0, f"{kept}")
+
+    # On a real molecule every cell is one atom's, and its colour is one of
+    # the colours it draws. A cell used to keep the colour of a dot a nearer
+    # ball had already erased.
+    atoms = geometry_fixture()
+    for representation in ("cpk", "vdw"):
+        frame = geometry_text.render_dots(
+            atoms, 100, 40, View(show_labels=False, representation=representation))
+        drawn = cells(frame)
+        stale = [(col, row, colour)
+                 for (col, row), (dots, colour) in drawn.items()
+                 if colour not in {c for _owner, c in dots}]
+        check(f"{representation}: on 133 atoms every cell holds one atom's dots "
+              f"and a colour one of them has", not mixed(drawn) and not stale,
+              f"{mixed(drawn)[:3]} {stale[:3]}")
 
 
 def test_text_fog_mixes_by_depth_third():
@@ -3304,6 +3383,56 @@ def test_a_pick_ring_leaves_the_owner_map_alone():
                       if grouped.owner[k] != plain.owner[k]]
     check("the group's tint leaves every dot's owner alone",
           grouped.owner == plain.owner, f"{changed_owners[:5]}")
+
+
+def test_a_pick_ring_owns_the_cells_it_touches():
+    print("\ntext mode: a pick's ring owns every cell it touches, so its cyan "
+          "never repaints the picture it crosses")
+    from orcamon.core.geometry import SELECTION_RGB, View
+    from orcamon.tui import geometry_text
+
+    def cyan_cells(frame):
+        """`{cell: the colours of its inked dots}` for every cyan cell."""
+        out = {}
+        for row in range(frame.height):
+            for col in range(frame.width):
+                c = row * frame.width + col
+                if not frame.cell_bits[c]:
+                    continue
+                colours = set()
+                for dy in range(row * 4, min(row * 4 + 4, frame.dots_h)):
+                    for dx in range(col * 2, min(col * 2 + 2, frame.dots_w)):
+                        k = dy * frame.dots_w + dx
+                        if frame.ink[k]:
+                            colours.add(frame.colour[k])
+                if SELECTION_RGB in colours:
+                    out[(col, row)] = colours
+        return out
+
+    def check_a_pick(frame, label):
+        cells = cyan_cells(frame)
+        leaks = [(cell, colours) for cell, colours in cells.items()
+                 if len(colours) > 1]
+        check(f"{label}: the ring is drawn and mixes with no other colour",
+              cells and not leaks, f"{len(cells)} cells, leaks {leaks[:4]}")
+
+    # A water molecule: the picked hydrogen's ring passes through cells that
+    # hold the oxygen's ring.
+    water = [("O", 0.0, 0.0, 0.0), ("H", 0.96, 0.0, 0.0), ("H", -0.24, 0.9295, 0.0)]
+    view = View(elev=0, azim=0, show_labels=False, selected=(1,))
+    frame = geometry_text.render_dots(water, 40, 12, view)
+    check_a_pick(frame, "a picked hydrogen")
+    check("the picked atom's own circle is still drawn in its colour",
+          any(frame.ink[k] and frame.owner[k] == 1
+              and frame.colour[k] != SELECTION_RGB for k in range(len(frame.owner))))
+
+    # And on a real molecule, where the ring crosses bonds and neighbours.
+    atoms = geometry_fixture()
+    for representation in ("cpk", "vdw"):
+        frame = geometry_text.render_dots(
+            atoms, 100, 40, View(show_labels=False, representation=representation,
+                                 selected=(20,)))
+        check_a_pick(frame, f"{representation}: 133 atoms")
 
 
 def test_the_group_tints_an_environment_atoms_bonds():
@@ -9291,6 +9420,7 @@ TESTS = [
     "test_text_atoms_are_outline_circles_sized_by_radius",
     "test_text_outlines_fall_back_to_a_dot_below_the_threshold",
     "test_text_depth_hides_what_lies_behind",
+    "test_text_cells_keep_one_atom",
     "test_text_fog_mixes_by_depth_third",
     "test_text_draws_the_environment_as_the_pixel_pane_does",
     "test_text_colours_agree_with_the_pixel_pane",
@@ -9312,6 +9442,7 @@ TESTS = [
     "test_text_labels_are_the_visible_unpicked_qm_atoms_numbers",
     "test_a_pick_is_ringed_and_labelled_in_text",
     "test_a_pick_ring_leaves_the_owner_map_alone",
+    "test_a_pick_ring_owns_the_cells_it_touches",
     "test_the_group_tints_an_environment_atoms_bonds",
     "test_the_group_tints_once_with_see_through",
     "test_the_text_palette_is_one_shared_contrast_rule",
