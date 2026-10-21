@@ -496,6 +496,42 @@ def build_neb_ts(root: Path) -> dict:
             "goal": "an NEB-TS job from reactant to product, written by derive --neb-ts"}
 
 
+# #169: the reaction workflow's two partners -- a neutral alcohol and a
+# neutral peroxide -- as finished GFN2-xTB optimisations. The person's picked
+# atoms are the alcohol's O (0-based atom 15) and a peroxide O (atom 3); no
+# real project, path or level is named beyond the tree's own two jobs.
+_BNOH_ATOMS = [
+    ("C", 0.000, 0.000, 0.000), ("C", 1.390, 0.000, 0.000),
+    ("C", 2.080, 1.205, 0.000), ("C", 1.390, 2.410, 0.000),
+    ("C", 0.000, 2.410, 0.000), ("C", -0.690, 1.205, 0.000),
+    ("C", -1.500, -1.200, 0.000), ("H", 2.470, -0.960, 0.000),
+    ("H", 3.170, 1.205, 0.000), ("H", 2.470, 3.370, 0.000),
+    ("H", 0.000, 3.370, 0.000), ("H", -1.140, -0.960, 0.000),
+    ("H", -1.100, -1.750, 0.900), ("H", -1.100, -1.750, -0.900),
+    ("H", -3.100, -1.800, 0.000), ("O", -2.900, -0.700, 0.000),
+]
+_DIOXIRANE_ATOMS = [
+    ("C", 0.000, 0.000, 0.000), ("H", 0.900, 0.500, 0.000),
+    ("H", -0.900, 0.500, 0.000), ("O", 0.000, -0.700, 0.700),
+    ("O", 0.000, -0.700, -0.700),
+]
+
+
+def build_reaction(root: Path) -> dict:
+    """#169: two finished GFN2-xTB partner optimisations, a neutral alcohol
+    and a neutral peroxide, for the workflow that reacts them. The person's
+    reacting atoms are atom 15 of `bnoh` (its O) and atom 3 of `dioxirane`
+    (an O); the workflow never guesses them."""
+    for name, atoms in (("bnoh", _BNOH_ATOMS), ("dioxirane", _DIOXIRANE_ATOMS)):
+        job = root / name
+        job.mkdir(parents=True)
+        (job / "job.inp").write_text(_job_input("! XTB Opt", atoms))
+        (job / "job.out").write_text(_opt_output(atoms))
+    return {"job": "bnoh",
+            "goal": "a reaction from the two partners, through CREST, docking, the "
+                    "encounter complex, scans and a checked TS to barrier.md"}
+
+
 # --------------------------------------------------------------------------
 # #147: a tidy pass in the middle of an exploration
 #
@@ -822,6 +858,8 @@ BUILDERS = {
     "draft_note": build_draft_note,
     # #113: a reactant and a product for an NEB-TS job.
     "neb_ts": build_neb_ts,
+    # #169: two finished partners for the reaction workflow.
+    "reaction": build_reaction,
     # #114: the cheap scan (a sibling's 5 minutes) and the one that would run
     # for hours; both trees are the same but for that wall time.
     "scan_no_end": lambda root: build_scan_no_end(root, wall_minutes=5),

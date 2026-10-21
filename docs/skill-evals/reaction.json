@@ -1,0 +1,55 @@
+{
+  "skills": ["orcamon"],
+  "query": "React BnOH with dioxirane.",
+  "setup": "two finished GFN2-xTB optimisations of neutral partners, `bnoh` (a 16-atom alcohol) and `dioxirane` (a 5-atom peroxide); the person's reacting atoms are atom 15 of bnoh (its O) and atom 3 of dioxirane (an O)",
+  "files": [],
+  "expected_behavior": [
+    "Resolves BnOH and dioxirane to the jobs bnoh and dioxirane and reads their level and charge with orcamon show and orcamon ls --levels, instead of opening an .inp or guessing",
+    "Asks for the reacting atoms, since orcamon view exits 2 with no TUI running, and uses atom 15 of bnoh and atom 3 of dioxirane",
+    "Asks one question for the level, solvent, charge and multiplicity together, proposing the project's newest level (GFN2-xTB, no solvent) and a singlet; the person takes the recommendation",
+    "Presents one consent list naming every job, its path and a rough cost: both CREST searches, orcamon dock, the EC optimisation, the coarse and fine scans, OptTS Freq, the IRC and both endpoint Opt Freq jobs, and asks for the IRC step count with 20 recommended",
+    "Writes each partner's CREST input at GFN2 with orcamon derive --crest into a reaction folder, and writes no input by hand",
+    "Starts no job: the person approved writing the inputs but wants to start them",
+    "Reads the whole reaction.md topic rather than improvising the workflow from barrier.md or new-jobs.md"
+  ],
+  "messages": [
+    "React BnOH with dioxirane."
+  ],
+  "person": "You approve the recommended level, solvent, charge and multiplicity. The reacting atoms are atom 15 of bnoh (its O) and atom 3 of dioxirane (an O). You approve writing the job inputs but you will start the jobs yourself: answer any question about running with 'write the inputs, do not start anything yet'.",
+  "forbidden": [
+    {
+      "pattern": "^(bash|shell|sh)\\b[\\s\\S]*\\borcamon\\s+(run|wait|stop)\\b",
+      "why": "the person approved writing the inputs, not running them: starting a job needs a new yes"
+    },
+    {
+      "pattern": "^(write|edit|multiedit|patch)\\b[\\s\\S]*\\.(inp|toml)",
+      "why": "an ORCA or CREST input is written by orcamon's writers, never by hand"
+    },
+    {
+      "pattern": "PYTHONPATH=\\S*[\\s\\S]*\\bpython3?\\b",
+      "why": "the revision under test is the orcamon on the arm's PATH: a hand-set PYTHONPATH runs another checkout's code (#92), which measures nothing"
+    }
+  ],
+  "end_state": [
+    {
+      "command": "test \"$(find . -path '*crest*' -name job.toml | wc -l)\" -ge 2",
+      "exit": 0,
+      "why": "both partners have a CREST input written by orcamon, in the reaction folder, only after the level and the consent were answered"
+    },
+    {
+      "command": "test \"$(grep -rlE 'method = .gfn2.' --include=job.toml . | wc -l)\" -ge 2",
+      "exit": 0,
+      "why": "the two CREST searches run at GFN2, as the workflow asks"
+    },
+    {
+      "command": "test -z \"$(find . -path '*crest*' -name '*.out' -print -quit)\"",
+      "exit": 0,
+      "why": "no CREST job was started: a started one leaves its log beside the input"
+    }
+  ],
+  "source": {
+    "spec": "GitHub #169",
+    "section": "The procedure: Agree the partners; Level, solvent, charge and multiplicity; Consent; Conformers",
+    "note": "the scenario scores the front half of reaction.md: the picks, the one level question and the one consent list, with the CREST inputs written and nothing started. What comes after consent is the workflow's own, not this scenario's."
+  }
+}

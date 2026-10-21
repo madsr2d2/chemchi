@@ -18053,9 +18053,80 @@ def test_the_skill_follows_the_authoring_guide():
           f"{len(text)} characters")
     expected = {"SKILL.md", "monitoring.md", "new-jobs.md", "editing.md",
                 "building.md", "crest.md", "barrier.md", "ts-search.md",
-                "canonical-layout.md"}
+                "reaction.md", "canonical-layout.md"}
     check("the hand-written files are exactly the ones the split names",
           set(files) == expected, f"{sorted(files)}")
+
+
+def test_the_skill_describes_a_reaction_from_two_partners():
+    print("\nthe skill has a reaction topic: two partners to a checked TS")
+    import re
+    from orcamon.cli import skill
+
+    files = skill.files()
+    skill_md = files["SKILL.md"]
+    text = files.get("reaction.md", "")
+    check("reaction.md is a hand-written skill file", bool(text), f"{sorted(files)}")
+    check("SKILL.md links reaction.md from its Read next table",
+          "[reaction.md](reaction.md)" in skill_md,
+          skill_md[skill_md.find("## Read next"):][:600])
+    lines = text.splitlines()
+    check("it is at most 500 lines", len(lines) <= 500, f"{len(lines)}")
+    check("it opens with `## Contents` when over 100 lines",
+          len(lines) <= 100 or "## Contents" in lines[:20], f"{len(lines)}")
+    check("it names the docking writer, the NEB-TS flags and the encounter complex",
+          all(name in text for name in ("`orcamon dock", "--neb-images",
+                                        "--neb-ts-guess", "Encounter complex")),
+          f"{[name for name in ('`orcamon dock', '--neb-images', '--neb-ts-guess', 'Encounter complex') if name not in text]}")
+    fenced = []
+    in_block = False
+    for line in lines:
+        if line.startswith("```"):
+            in_block = not in_block
+            continue
+        if in_block and re.match(r"\s*orcamon\b", line):
+            fenced.append(line)
+    check("no fenced `orcamon` line: its commands are inline", not fenced, f"{fenced}")
+    description = re.search(r"^description:\s*(.+)$", skill_md.split("---")[1], re.M)
+    prose = description.group(1) if description else ""
+    check("the description says it explores a reaction from two partners, under 1024 characters",
+          "explores a reaction from two partners" in prose and len(prose) <= 1024,
+          f"{len(prose)} characters")
+
+
+def test_the_docs_carry_the_reaction_vocabulary():
+    print("\nthe glossary, barrier.md and ADR 0013 carry the reaction workflow's terms")
+    import re
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1]
+    glossary = (root / "GLOSSARY.md").read_text(encoding="utf-8")
+    section = glossary.split("## Reactions and barriers", 1)[1].split("\n## ", 1)[0]
+    for term, avoid in (("Encounter complex (EC)", "reactant complex, docking pose, RC"),
+                        ("Coarse scan", "pre-scan, low-level scan"),
+                        ("Fine scan", "high-level scan, refinement scan"),
+                        ("Reaction folder", "project folder, run folder")):
+        start = section.find(f"**{term}**:")
+        block = section[start:].split("\n**", 1)[0] if start >= 0 else ""
+        check(f"the glossary defines {term} with its Avoid list and no digit",
+              bool(block) and f"_Avoid_: {avoid}" in block
+              and re.search(r"\d", block) is None, f"{block!r}")
+
+    barrier = (root / "src" / "orcamon" / "skill" / "barrier.md").read_text(encoding="utf-8")
+    choose = barrier.split("## Choose the path", 1)[1].split("## Build the endpoints", 1)[0]
+    check("barrier.md's Choose the path paragraph says the hand-off's path, step count and "
+          "consent are answered, and only the single-point level is asked",
+          "reaction.md" in choose and "step count" in choose
+          and "consented" in choose and "single-point level" in choose, choose)
+
+    adr = (root / "docs" / "adr" /
+           "0013-the-encounter-complex-is-docked-at-gfn.md")
+    adr_text = adr.read_text(encoding="utf-8") if adr.is_file() else ""
+    check("ADR 0013 records why the EC is docked at GFN, and that the IRC minimum is "
+          "the barrier's reference",
+          all(word in adr_text for word in ("GFN-xTB", "GFN-FF", "ALPB",
+                                            "biased starting structure", "IRC")),
+          f"{adr.name}: {adr_text[:200]!r}")
 
 
 def _adr_cite(number):
@@ -22933,6 +23004,8 @@ TESTS = [
     "test_the_scenario_trees_build",
     "test_the_scenario_runner_keeps_a_live_job_running",
     "test_the_skill_follows_the_authoring_guide",
+    "test_the_skill_describes_a_reaction_from_two_partners",
+    "test_the_docs_carry_the_reaction_vocabulary",
     "test_adr_citations_and_numbers_are_sound",
     "test_a_job_knows_its_program_and_log",
     "test_a_directory_names_its_runs",
