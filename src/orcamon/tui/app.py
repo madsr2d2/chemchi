@@ -2360,7 +2360,7 @@ class TextGeometry(RotatableGeometryImage):
         # still a frame to the pane's rate, and an unchanged one writes no
         # bytes at all.
         self._pending = (size, text, rows)
-        self.render()
+        self._hold_as_painted()
         if spans and not self._write_spans(rows, spans):
             # Textual's own repaint, not the changed spans: there is no
             # driver, or the pane stopped being uncovered between the checks.
@@ -2368,6 +2368,22 @@ class TextGeometry(RotatableGeometryImage):
             # leaves a whole repaint behind it.
             self._pending = (size, text, rows)
             self.refresh()
+
+    def _hold_as_painted(self) -> None:
+        """Render the pending frame into Textual's own caches as well as
+        `_rows`, without asking Textual to paint anything.
+
+        The spans reach the terminal past Textual, so its render cache and its
+        per-line styles cache would otherwise keep the frame before them; a
+        repaint Textual then makes from those caches -- a screen refresh, a
+        pop-up closing -- re-sends that older frame over the spans, and the
+        diff goes on from a picture the terminal no longer shows (#184).
+        `_render_content` calls `render`, which consumes `_pending` as the
+        frame's one render, once the visual Textual keeps in its layout cache
+        is dropped, as `refresh` drops it."""
+        self._layout_cache.clear()
+        self._render_content()
+        self._styles_cache.clear()
 
     def _write_spans(self, rows, spans) -> bool:
         """Write one span per changed run straight to the terminal.
