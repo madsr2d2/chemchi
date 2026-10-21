@@ -3004,6 +3004,93 @@ def test_the_text_fill_respects_the_pick_and_the_group():
           f"{len(wrong)}; {wrong[:3]}")
 
 
+def test_an_atoms_ring_takes_its_cells_colour():
+    print("\n#183: an atom's ring takes its cell's colour over its own bond "
+          "stick and fill")
+    from orcamon.core.geometry import (
+        BALL_BOND_RGB, GROUP_RGB, GROUP_TINT, View, element_color,
+    )
+    from orcamon.tui import geometry_text
+
+    def ring_cells(frame):
+        """`[(cell, nearest ring dot of its owner, the cell's dots)]`."""
+        found = []
+        for row in range(frame.height):
+            for col in range(frame.width):
+                cell = row * frame.width + col
+                if not frame.cell_bits[cell]:
+                    continue
+                dots = []
+                for dy in range(row * 4, min(row * 4 + 4, frame.dots_h)):
+                    for dx in range(col * 2, min(col * 2 + 2, frame.dots_w)):
+                        k = dy * frame.dots_w + dx
+                        if frame.ink[k]:
+                            dots.append(k)
+                rings = [k for k in dots
+                         if frame.dots.kind[k] == geometry_text._RING
+                         and frame.dots.drawn_by[k] == frame.owner[k]]
+                if rings:
+                    found.append((cell, max(rings,
+                                            key=lambda k: frame.dots.ink_depth[k]),
+                                  dots))
+        return found
+
+    atoms = geometry_fixture()
+    for elev, azim in ((20, -60), (0, 0), (60, 120)):
+        frame = geometry_text.render_dots(
+            atoms, 100, 40,
+            View(elev=elev, azim=azim, fog=False, show_labels=False))
+        cells = ring_cells(frame)
+        grey = [cell for cell, _ring, _dots in cells
+                if frame.cell_colour[cell] == BALL_BOND_RGB]
+        check(f"({elev}, {azim}): no cell holding a ring dot takes the bond "
+              f"stick's grey", cells and not grey, f"{len(grey)} of {len(cells)}")
+        wrong = [(cell, frame.cell_colour[cell], frame.colour[ring])
+                 for cell, ring, _dots in cells
+                 if frame.cell_colour[cell] != frame.colour[ring]]
+        check(f"({elev}, {azim}): every one carries its ring's colour",
+              not wrong, f"{wrong[:3]}")
+
+    group = frozenset({10, 11, 12})
+    frame = geometry_text.render_dots(
+        atoms, 100, 40, View(show_labels=False, group=group, fog=False))
+    tinted = [(cell, ring) for cell, ring, _dots in ring_cells(frame)
+              if frame.owner[ring] in group]
+    wrong = [(cell, frame.cell_colour[cell], frame.colour[ring])
+             for cell, ring in tinted
+             if frame.cell_colour[cell] != frame.colour[ring]]
+    expected = {geometry_text._mix(element_color(atoms[i][0], frame.background),
+                                   GROUP_RGB, GROUP_TINT) for i in group}
+    check("with a group tint on, the tinted ring colour wins its cell",
+          tinted and not wrong
+          and all(frame.colour[ring] in expected for _cell, ring in tinted),
+          f"{len(tinted)} cells; {wrong[:3]}")
+
+    # See-through gives the QM atom behind ownership of an environment stick's
+    # dot, but the stick keeps the nearest-dot rule, so the ghosted host still
+    # shows where it crosses a QM ring (user story 14).
+    scene = [("C", -2.0, 0.0, 0.0),
+             ("O", 2.0, -0.7, 0.0), ("O", 2.0, 0.7, 0.0)]
+    frame = geometry_text.render_dots(
+        scene, 50, 25, View(elev=0, azim=0, show_labels=False, fog=False,
+                            see_through=True), {0})
+    ghosts = []
+    for cell, ring, dots in ring_cells(frame):
+        nearest = max(dots, key=lambda k: frame.dots.ink_depth[k])
+        if (frame.dots.kind[nearest] == geometry_text._STICK
+                and frame.dots.drawn_by[nearest] in (1, 2)
+                and frame.owner[nearest] == 0):
+            ghosts.append((cell, nearest, ring))
+    wrong = [(cell, frame.cell_colour[cell], frame.colour[nearest])
+             for cell, nearest, _ring in ghosts
+             if frame.cell_colour[cell] != frame.colour[nearest]]
+    keeps = [cell for cell, nearest, ring in ghosts
+             if frame.colour[nearest] != frame.colour[ring]]
+    check("a host stick crossing a QM ring keeps its ghost mix, not the ring's "
+          "colour", ghosts and len(keeps) == len(ghosts) and not wrong,
+          f"{len(ghosts)} cells; {wrong[:3]}")
+
+
 def test_text_fog_mixes_by_depth_third():
     print("\nD5: fog is three bins of the framing sphere, mixing toward the background")
     from orcamon.core.geometry import FOG, HOST_FOG, HOST_FOG_POWER, View, element_color
@@ -9639,6 +9726,7 @@ TESTS = [
     "test_an_atom_crossing_the_edge_fills_its_on_screen_inside",
     "test_the_text_fill_picking_answers_the_atom_drawn",
     "test_the_text_fill_respects_the_pick_and_the_group",
+    "test_an_atoms_ring_takes_its_cells_colour",
     "test_text_fog_mixes_by_depth_third",
     "test_text_draws_the_environment_as_the_pixel_pane_does",
     "test_text_colours_agree_with_the_pixel_pane",
