@@ -1162,6 +1162,8 @@ positional arguments:
                         distance, an angle or a dihedral, or move a group
     derive              write a new job from one of a job's geometries, optionally with
                         new keywords
+    dock                write an ORCA-DOCKER job from a host and a guest, with a bond
+                        bias toward their picked atoms
     new                 write a new job from a structure file (.xyz, .mol, .sdf),
                         checked and not run
     build               replace picked atoms (and what lies beyond them) with a
@@ -1779,6 +1781,52 @@ options:
                         DOCKER pose set: the signed IRC point (0 is the TS, negative is
                         backward), the NEB image, the conformer (1 is the lowest), or
                         the DOCKER structure number
+  --json                print one JSON document instead of text
+```
+
+### `orcamon dock`
+
+```
+usage: orcamon dock [-h] [--root DIR] [--liveness {auto,process,slurm,mtime}]
+                    [--quiet-after S] [--no-cache] --host-atom I --guest-atom J
+                    [--host-point N] [--guest-points N,...] [--method {gfn2,gfnff}]
+                    [--solvent NAME] --draft DIR [--note TEXT] [--no-focus] [--json]
+                    HOST GUEST
+
+write an ORCA-DOCKER job from a host and a guest, with a bond bias toward their picked atoms
+
+example: orcamon dock host guest --host-atom 0 --guest-atom 1 --guest-points 1,2,3 --draft ec
+
+positional arguments:
+  HOST                  the host job: its latest geometry (for a CREST job, its lowest
+                        conformer), or --host-point
+  GUEST                 the guest job: --guest-points' geometries (for a CREST job,
+                        conformer numbers), or its latest geometry
+
+options:
+  -h, --help            show this help message and exit
+  --root DIR            where jobs are looked for (default: $ORCAMON_ROOT or .)
+  --liveness {auto,process,slurm,mtime}
+                        how a job is known to be running (default: auto)
+  --quiet-after S       seconds without output before a job of unknown liveness is
+                        called quiet (default: 1800)
+  --no-cache            parse every output from scratch; neither read nor write the
+                        state cache
+  --host-atom I         the picked host atom, 0-based in HOST's own numbering
+  --guest-atom J        the picked guest atom, 0-based in GUEST's own numbering
+  --host-point N        the host geometry to take: a path point as --point takes it
+  --guest-points N,...  the guest geometries to dock: path points as --point takes them,
+                        comma-separated (default: GUEST's latest geometry)
+  --method {gfn2,gfnff}
+                        the docking method: gfn2 writes `! XTB`, gfnff `! GFN-FF`
+                        (default: gfn2)
+  --solvent NAME        ALPB implicit solvent, e.g. water; a plain name, since ALPB is
+                        DOCKER's only solvation model
+  --draft DIR           the new job directory; it must not exist
+  --note TEXT           the draft's own Note: one comment line per line of TEXT (at most
+                        two lines), written after its Provenance lines and before its
+                        keywords; the source's Note is not copied
+  --no-focus            do not show the new job in the person's TUI
   --json                print one JSON document instead of text
 ```
 

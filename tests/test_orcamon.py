@@ -1633,6 +1633,174 @@ def test_derive_every_mode_carries_the_docker_complex_charge():
               f"{code} {toml!r} {out}{err}")
 
 
+def test_dock_writes_a_checked_docker_job():
+    print("\ndock: a host, a guest ensemble and a guest-first bias, checked and not run")
+    from orcamon.core.geometry import read_xyz, read_xyz_frames
+    from test_monitor import CREST_CONFORMERS_XYZ, CREST_DONE_LOG
+
+    with _Tree() as t:
+        _dock_host(t.root / "host")
+        _dock_guest(t.root / "guest")
+
+        code, out, err = t.run("dock", "host", "guest", "--host-atom", "0",
+                               "--guest-atom", "2", "--guest-points", "1,2,3",
+                               "--solvent", "water", "--no-focus",
+                               "--draft", str(t.root / "ec"))
+        written = (t.root / "ec" / "job.inp").read_text()
+        check("the input carries the GFN2 method with ALPB, the guest file and a "
+              "guest-first bias",
+              code == 0 and "! XTB ALPB(water)" in written
+              and 'GUEST "guest.xyz"' in written and "BIAS {B 2 0} end" in written,
+              f"{code} {written!r} {out}{err}")
+        check("the * line names the host's geometry and charge, with no %pal block",
+              "* xyzfile 0 1 host.xyz" in written and "%pal" not in written, written)
+        check("host.xyz is the host's geometry, 3 atoms",
+              len(read_xyz(t.root / "ec" / "host.xyz")) == 3, written)
+        guest_frames = read_xyz_frames(t.root / "ec" / "guest.xyz")
+        check("guest.xyz holds three records, and each comment line is the guest's -1 1",
+              len(guest_frames) == 3
+              and all(comment == "-1 1" for comment, _atoms in guest_frames)
+              and all(len(atoms) == 3 for _comment, atoms in guest_frames),
+              f"{guest_frames!r}")
+        check("check accepts the draft", code == 0 and "0 error(s)" in out, out + err)
+        check("the text prints the EC atom numbers: the host atom and 3 + the guest atom",
+              "EC atoms   0 5 (host atom 0, guest atom 2 at 3 + 2)" in out.splitlines(),
+              out)
+        check("the draft holds only the input and the two geometries: it started nothing",
+              sorted(p.name for p in (t.root / "ec").iterdir())
+              == ["guest.xyz", "host.xyz", "job.inp"],
+              sorted(p.name for p in (t.root / "ec").iterdir()))
+
+        code, out, err = t.run("notes", "ec")
+        check("the Note carries the docking job, its provenance and the EC atom numbers",
+              code == 0 and "the docking job:" in out and "orcamon dock: host" in out
+              and "guest" in out and "EC atoms: 0 5" in out, out + err)
+
+        code, out, err = t.run("dock", "host", "guest", "--host-atom", "1",
+                               "--guest-atom", "0", "--guest-points", "1",
+                               "--method", "gfnff", "--no-focus",
+                               "--draft", str(t.root / "ec_ff"))
+        written = (t.root / "ec_ff" / "job.inp").read_text()
+        check("gfnff writes ! GFN-FF with no DOCK( and no ALPB without --solvent",
+              code == 0 and "! GFN-FF" in written and "DOCK(" not in written
+              and "ALPB" not in written and "BIAS {B 0 1} end" in written,
+              f"{code} {written!r} {out}{err}")
+
+        # A CREST host: its lowest conformer by default, conformer 2 with
+        # --host-point 2; a guest with no --guest-points takes its one latest
+        # geometry.
+        _dock_guest(t.root / "crest_host", charge=0)
+        code, out, err = t.run("dock", "crest_host", "host", "--host-atom", "0",
+                               "--guest-atom", "0", "--no-focus",
+                               "--draft", str(t.root / "d_crest_default"))
+        default_host = read_xyz(t.root / "d_crest_default" / "host.xyz")
+        one_guest = read_xyz_frames(t.root / "d_crest_default" / "guest.xyz")
+        check("a CREST host takes its lowest conformer, and a guest with no points its "
+              "latest geometry, one record",
+              code == 0 and default_host[0][3] == 0.0 and len(one_guest) == 1
+              and len(one_guest[0][1]) == 3,
+              f"{code} {default_host!r} {one_guest!r} {out}{err}")
+        code, out, err = t.run("dock", "crest_host", "host", "--host-atom", "1",
+                               "--guest-atom", "0", "--host-point", "2", "--no-focus",
+                               "--draft", str(t.root / "d_crest_two"))
+        second_host = read_xyz(t.root / "d_crest_two" / "host.xyz")
+        check("--host-point 2 takes conformer 2",
+              code == 0 and second_host[0][3] == 0.1,
+              f"{code} {second_host!r} {out}{err}")
+
+        code, doc, err = t.json("dock", "host", "guest", "--host-atom", "0",
+                                "--guest-atom", "2", "--guest-points", "1,2",
+                                "--no-focus", "--draft", str(t.root / "ec_json"))
+        check("--json gives exactly the dock document, its draft meaning derive's",
+              code == 0 and doc is not None
+              and set(doc) == {"schema", "host", "guest", "bias", "ec_atoms", "draft"}
+              and set(doc["host"]) == {"job", "point", "atoms", "charge", "mult"}
+              and set(doc["guest"]) == {"job", "points", "atoms", "charge", "mult"}
+              and set(doc["bias"]) == {"host_atom", "guest_atom"}
+              and doc["ec_atoms"] == [0, 5] and doc["guest"]["points"] == [1, 2]
+              and set(doc["draft"]) == {"directory", "input", "guest_file", "warnings",
+                                        "check", "focus_queued"},
+              f"{code} {doc} {err}")
+
+
+def test_dock_refuses_a_bad_request():
+    print("\ndock: every bad request exits 2, names its reason and writes no directory")
+    with _Tree() as t:
+        _dock_host(t.root / "host")
+        _dock_guest(t.root / "guest")
+        bare = t.root / "nocharge"
+        bare.mkdir()
+        (bare / "job.inp").write_text("! XTB Opt\n")
+
+        base = ["dock", "host", "guest", "--host-atom", "0", "--guest-atom", "0",
+                "--guest-points", "1"]
+        cases = [
+            (["--host-atom", "99"], "out of range"),
+            (["--guest-atom", "99"], "out of range"),
+            (["--guest-points", "1,4"], "3"),
+            (["--guest-points", ""], "--guest-points"),
+            (["--host-point", "4"], "point 4"),
+            (["--method", "r2scan-3c"], "invalid choice"),
+            (["--solvent", "CPCM(water)"], "plain solvent"),
+            (["--solvent", "ALPB(water)"], "plain solvent"),
+        ]
+        for k, (extra, reason) in enumerate(cases):
+            draft = t.root / f"refused_{k}"
+            # Replace the flag the case is about, when it is one of the base's.
+            argv = list(base)
+            for flag in ("--host-atom", "--guest-atom"):
+                if flag in extra:
+                    i = argv.index(flag)
+                    argv[i:i + 2] = extra
+                    extra = []
+                    break
+            code, out, err = t.run(*argv, *extra, "--no-focus", "--draft", str(draft))
+            check(f"{extra or argv[2:]}: refused with its reason and no directory",
+                  code == 2 and reason in err and not draft.exists(),
+                  f"{code} {out!r} {err!r}")
+
+        for side, argv in (("host", ["dock", "nocharge", "guest", "--host-atom", "0",
+                                     "--guest-atom", "0"]),
+                           ("guest", ["dock", "host", "nocharge", "--host-atom", "0",
+                                      "--guest-atom", "0"])):
+            draft = t.root / f"refused_{side}_charge"
+            code, out, err = t.run(*argv, "--no-focus", "--draft", str(draft))
+            check(f"a {side} whose charge is not known is refused, naming it",
+                  code == 2 and "charge and multiplicity are not known" in err
+                  and not draft.exists(), f"{code} {out!r} {err!r}")
+
+    with _Remote() as r:
+        tmp = r.root.parent
+        code, out, err = _orcamon(["--root", r.spec, "dock", "opt_done", "opt_done",
+                                   "--host-atom", "0", "--guest-atom", "0",
+                                   "--draft", str(tmp / "remote_dock")])
+        check("dock refuses a remote root and writes no directory",
+              code == 2 and "works only on a local root" in err
+              and not (tmp / "remote_dock").exists(), f"{code} {out!r} {err!r}")
+
+
+def _dock_host(root):
+    """A finished GFN2 water optimisation: the docking test's host."""
+    root.mkdir(parents=True)
+    (root / "job.inp").write_text(
+        "! XTB Opt\n* xyz 0 1\nO 0.0 0.0 0.0\nH 0.96 0.0 0.0\nH -0.24 0.93 0.0\n*\n")
+    (root / "job.out").write_text(_opt(2, [-10.0, -10.1]) + _CONVERGED + "\n" + _DONE + "\n")
+    return root
+
+
+def _dock_guest(root, charge=-1, mult=1):
+    """A finished CREST search with three conformers, its charge and
+    multiplicity from its own log: the docking test's guest."""
+    from test_monitor import CREST_CONFORMERS_XYZ, CREST_DONE_LOG
+
+    root.mkdir(parents=True)
+    log = (CREST_DONE_LOG.replace("--chrg 1", f"--chrg {charge}")
+           .replace("Molecular charge    : 1", f"Molecular charge    : {charge}"))
+    (root / "crest.out").write_text(log)
+    (root / "crest_conformers.xyz").write_text(CREST_CONFORMERS_XYZ)
+    return root
+
+
 def test_derive_from_a_docker_input_with_no_result_is_unchanged():
     print("\nderive: a %DOCKER input with no result keeps its block and its charge")
     with _Tree() as t:
@@ -22529,6 +22697,8 @@ TESTS = [
     "test_derive_from_a_docker_result_without_a_final_charge_line",
     "test_derive_every_mode_carries_the_docker_complex_charge",
     "test_derive_from_a_docker_input_with_no_result_is_unchanged",
+    "test_dock_writes_a_checked_docker_job",
+    "test_dock_refuses_a_bad_request",
     "test_a_multilayer_job_uses_the_whole_system",
     "test_the_pane_draws_a_multilayer_job_whole",
     "test_the_pane_animates_a_multilayer_mode_whole",

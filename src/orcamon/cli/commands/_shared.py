@@ -356,6 +356,8 @@ def _first_job(args):
     job = getattr(args, "job", None)
     if isinstance(job, list):
         job = job[0] if job else None
+    if not isinstance(job, str):
+        job = getattr(args, "host", None)
     return job if isinstance(job, str) else None
 
 
