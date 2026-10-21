@@ -2807,20 +2807,32 @@ def test_text_cells_keep_one_atom():
     check("and both atoms keep cells: the loser's dots, not its circle, are lost",
           kept[0] > 0 and kept[1] > 0, f"{kept}")
 
-    # On a real molecule every cell is one atom's, and its colour is one of
-    # the colours it draws. A cell used to keep the colour of a dot a nearer
-    # ball had already erased.
+    # On a real molecule every cell is one atom's, and its colour is on that
+    # owner's four-step ladder (#188). A cell used to keep the colour of a dot
+    # a nearer ball had already erased.
     atoms = geometry_fixture()
     for representation in ("cpk", "vdw"):
         frame = geometry_text.render_dots(
-            atoms, 100, 40, View(show_labels=False, representation=representation))
+            atoms, 100, 40, View(show_labels=False, fog=False,
+                                 representation=representation))
         drawn = cells(frame)
-        stale = [(col, row, colour)
-                 for (col, row), (dots, colour) in drawn.items()
-                 if colour not in {c for _owner, c in dots}]
+        off = []
+        for (col, row), (dots, colour) in drawn.items():
+            owners = {owner for owner, _c in dots}
+            if len(owners) != 1:
+                continue
+            owner = next(iter(owners))
+            cell = row * frame.width + col
+            ks = _cell_dot_indices(frame, cell)
+            # A bond-only cell keeps the stick's grey (#188), off the ladder.
+            if all(frame.dots.kind[k] == geometry_text._STICK for k in ks):
+                continue
+            tones = _tones(element_color(atoms[owner][0], frame.background))
+            if _tone(colour, tones) is None:
+                off.append((col, row, colour))
         check(f"{representation}: on 133 atoms every cell holds one atom's dots "
-              f"and a colour one of them has", not mixed(drawn) and not stale,
-              f"{mixed(drawn)[:3]} {stale[:3]}")
+              f"and a colour on that atom's ladder", not mixed(drawn) and not off,
+              f"{mixed(drawn)[:3]} {off[:3]}")
 
 
 def _fill_disc(frame, atom, radius):
@@ -3279,98 +3291,151 @@ def test_the_text_fill_respects_the_pick_and_the_group():
           f"{len(wrong)}; {wrong[:3]}")
 
 
-def test_an_atoms_ring_takes_its_cells_colour():
-    print("\n#183: an atom's ring takes its cell's colour over its own bond "
-          "stick and fill")
+def _cell_dot_indices(frame, cell):
+    """The inked dot indices of a cell."""
+    row, col = cell // frame.width, cell % frame.width
+    return [dy * frame.dots_w + dx
+            for dy in range(row * 4, min(row * 4 + 4, frame.dots_h))
+            for dx in range(col * 2, min(col * 2 + 2, frame.dots_w))
+            if frame.ink[dy * frame.dots_w + dx]]
+
+
+def _ink_mean(frame, dots):
+    """The mean of a cell's inked dots in 8-bit sRGB, rounded to 8 bits."""
+    n = len(dots)
+    return tuple(int(round(sum(int(round(frame.colour[k][c])) for k in dots) / n))
+                 for c in range(3))
+
+
+def _nearest_tone(mean, tones):
+    """The ladder tone nearest `mean`, in 8-bit RGB."""
+    return min(tones, key=lambda tone: sum((m - t) ** 2 for m, t in zip(mean, tone)))
+
+
+def test_every_cell_takes_the_ladder_tone_nearest_its_ink():
+    print("\n#188: a cell's colour is the mean of its ink, snapped to its "
+          "owner's four-step ladder")
     from orcamon.core.geometry import (
-        BALL_BOND_RGB, GROUP_RGB, GROUP_TINT, View, element_color,
+        GROUP_RGB, GROUP_TINT, View, element_color,
     )
     from orcamon.tui import geometry_text
 
-    def ring_cells(frame):
-        """`[(cell, nearest ring dot of its owner, the cell's dots)]`."""
-        found = []
-        for row in range(frame.height):
-            for col in range(frame.width):
-                cell = row * frame.width + col
-                if not frame.cell_bits[cell]:
-                    continue
-                dots = []
-                for dy in range(row * 4, min(row * 4 + 4, frame.dots_h)):
-                    for dx in range(col * 2, min(col * 2 + 2, frame.dots_w)):
-                        k = dy * frame.dots_w + dx
-                        if frame.ink[k]:
-                            dots.append(k)
-                rings = [k for k in dots
-                         if frame.dots.kind[k] == geometry_text._RING
-                         and frame.dots.drawn_by[k] == frame.owner[k]]
-                if rings:
-                    found.append((cell, max(rings,
-                                            key=lambda k: frame.dots.ink_depth[k]),
-                                  dots))
-        return found
-
     atoms = geometry_fixture()
-    for elev, azim in ((20, -60), (0, 0), (60, 120)):
-        frame = geometry_text.render_dots(
-            atoms, 100, 40,
-            View(elev=elev, azim=azim, fog=False, show_labels=False))
-        cells = ring_cells(frame)
-        grey = [cell for cell, _ring, _dots in cells
-                if frame.cell_colour[cell] == BALL_BOND_RGB]
-        check(f"({elev}, {azim}): no cell holding a ring dot takes the bond "
-              f"stick's grey", cells and not grey, f"{len(grey)} of {len(cells)}")
-        wrong = [(cell, frame.cell_colour[cell], frame.colour[ring])
-                 for cell, ring, _dots in cells
-                 if frame.cell_colour[cell] != frame.colour[ring]]
-        check(f"({elev}, {azim}): every one carries its ring's colour",
-              not wrong, f"{wrong[:3]}")
-
     group = frozenset({10, 11, 12})
-    frame = geometry_text.render_dots(
-        atoms, 100, 40, View(show_labels=False, group=group, fog=False))
-    tinted = [(cell, ring) for cell, ring, _dots in ring_cells(frame)
-              if frame.owner[ring] in group]
-    wrong = [(cell, frame.cell_colour[cell], frame.colour[ring])
-             for cell, ring in tinted
-             if frame.cell_colour[cell] != frame.colour[ring]]
-    expected = {geometry_text._mix(element_color(atoms[i][0], frame.background),
-                                   GROUP_RGB, GROUP_TINT) for i in group}
-    check("with a group tint on, the tinted ring colour wins its cell",
-          tinted and not wrong
-          and all(frame.colour[ring] in expected for _cell, ring in tinted),
-          f"{len(tinted)} cells; {wrong[:3]}")
+    qm = set(range(40))
+    for representation in ("cpk", "vdw"):
+        for elev, azim in ((20, -60), (0, 0), (60, 120)):
+            for see_through, subset, tint in (
+                    (False, None, None),
+                    (False, qm, None),
+                    (False, qm, group),
+                    (True, qm, None),
+                    (True, qm, group)):
+                frame = geometry_text.render_dots(
+                    atoms, 100, 40,
+                    View(elev=elev, azim=azim, show_labels=False, fog=False,
+                         representation=representation, see_through=see_through,
+                         group=() if tint is None else tint), subset)
+                checked, wrong = 0, []
+                for cell in range(frame.width * frame.height):
+                    if not frame.cell_bits[cell]:
+                        continue
+                    dots = _cell_dot_indices(frame, cell)
+                    owners = {frame.owner[k] for k in dots}
+                    if len(owners) != 1:
+                        continue
+                    owner = next(iter(owners))
+                    # A cell inked only by bond sticks keeps the stick's own
+                    # colour; one holding a dot another atom drew keeps its
+                    # ghosted mix (#188).
+                    if all(frame.dots.kind[k] == geometry_text._STICK for k in dots):
+                        continue
+                    if any(frame.dots.drawn_by[k] != owner for k in dots):
+                        continue
+                    tones = _tones(element_color(atoms[owner][0], frame.background))
+                    if tint is not None and owner in tint:
+                        tones = tuple(geometry_text._mix(tone, GROUP_RGB, GROUP_TINT)
+                                      for tone in tones)
+                    want = _nearest_tone(_ink_mean(frame, dots), tones)
+                    got = frame.cell_colour[cell]
+                    if got is None or max(abs(a - b) for a, b in zip(got, want)) > 1e-9:
+                        wrong.append((cell, got, want))
+                    checked += 1
+                check(f"{representation} at ({elev}, {azim}), see-through "
+                      f"{'on' if see_through else 'off'}"
+                      f"{', a QM subset' if subset else ''}"
+                      f"{', with a group' if tint else ''}: every cell's colour "
+                      f"is the ladder tone nearest its ink's mean",
+                      checked and not wrong,
+                      f"{len(wrong)} of {checked}; first {wrong[:3]}")
 
-    # See-through gives the QM atom behind ownership of an environment stick's
-    # dot, but the stick keeps the nearest-dot rule, so the ghosted host still
-    # shows where it crosses a QM ring (user story 14).
+
+def test_a_ghost_cell_keeps_its_ghosted_mix():
+    print("\n#188: a cell holding a host stick's dot in front of a QM ball keeps "
+          "the unsnapped mean of its ink, so the ghost survives")
+    from orcamon.core.geometry import View, element_color
+    from orcamon.tui import geometry_text
+
     scene = [("C", -2.0, 0.0, 0.0),
              ("O", 2.0, -0.7, 0.0), ("O", 2.0, 0.7, 0.0)]
     frame = geometry_text.render_dots(
         scene, 50, 25, View(elev=0, azim=0, show_labels=False, fog=False,
                             see_through=True), {0})
     ghosts = []
-    for cell, ring, dots in ring_cells(frame):
-        nearest = max(dots, key=lambda k: frame.dots.ink_depth[k])
-        if (frame.dots.kind[nearest] == geometry_text._STICK
-                and frame.dots.drawn_by[nearest] in (1, 2)
-                and frame.owner[nearest] == 0):
-            ghosts.append((cell, nearest, ring, dots))
-    wrong = []
-    for cell, nearest, ring, dots in ghosts:
-        # The ghost carries the QM tone drawn under it (#187), and two stick
-        # dots at the same depth can sit over different tones, so the cell is
-        # one of its own ghost stick dots' mixes.
-        mixed = {frame.colour[k] for k in dots
+    for cell in range(frame.width * frame.height):
+        if not frame.cell_bits[cell]:
+            continue
+        dots = _cell_dot_indices(frame, cell)
+        ghost = [k for k in dots
                  if frame.dots.kind[k] == geometry_text._STICK
-                 and frame.dots.drawn_by[k] in (1, 2) and frame.owner[k] == 0}
-        if frame.cell_colour[cell] not in mixed:
-            wrong.append((cell, frame.cell_colour[cell], mixed))
-    keeps = [cell for cell, nearest, ring, _dots in ghosts
-             if frame.colour[nearest] != frame.colour[ring]]
-    check("a host stick crossing a QM ring keeps its ghost mix, not the ring's "
-          "colour", ghosts and len(keeps) == len(ghosts) and not wrong,
-          f"{len(ghosts)} cells; {wrong[:3]}")
+                 and frame.dots.drawn_by[k] in (1, 2) and frame.owner[k] == 0]
+        behind = [k for k in dots
+                  if frame.dots.kind[k] == geometry_text._RING
+                  and frame.dots.drawn_by[k] == 0 and frame.owner[k] == 0]
+        if ghost and behind:
+            ghosts.append((cell, dots))
+    wrong = [(cell, frame.cell_colour[cell], _ink_mean(frame, dots))
+             for cell, dots in ghosts
+             if frame.cell_colour[cell] != _ink_mean(frame, dots)]
+    check("a host stick crossing a QM ball keeps its cell's unsnapped mean",
+          ghosts and not wrong, f"{len(ghosts)} cells; {wrong[:3]}")
+    tones = _tones(element_color("C", frame.background))
+    snapped = [cell for cell, dots in ghosts
+               if frame.cell_colour[cell] != _nearest_tone(_ink_mean(frame, dots), tones)]
+    check("and that mix is not a ladder tone, so the ghost is not snapped away",
+          ghosts and len(snapped) == len(ghosts), f"{len(snapped)} of {len(ghosts)}")
+
+
+def test_a_stick_only_cell_keeps_the_sticks_colour():
+    print("\n#188: a cell whose ink is bond sticks only keeps the stick's own colour")
+    from orcamon.core.geometry import BALL_BOND_RGB, View, element_color
+    from orcamon.tui import geometry_text
+
+    pair = [("C", 0.0, -0.75, 0.0), ("O", 0.0, 0.75, 0.0)]
+    frame = geometry_text.render_dots(
+        pair, 40, 20, View(elev=0, azim=0, show_labels=False, fog=False))
+    sticks = []
+    for cell in range(frame.width * frame.height):
+        if not frame.cell_bits[cell]:
+            continue
+        dots = _cell_dot_indices(frame, cell)
+        if dots and all(frame.dots.kind[k] == geometry_text._STICK for k in dots):
+            sticks.append((cell, dots))
+    wrong = [(cell, frame.cell_colour[cell], _ink_mean(frame, dots))
+             for cell, dots in sticks
+             if frame.cell_colour[cell] != _ink_mean(frame, dots)]
+    check("a bond-only cell keeps the mean of its own stick dots",
+          sticks and not wrong, f"{len(sticks)} cells; {wrong[:3]}")
+    off_ladder = []
+    for cell, dots in sticks:
+        owner = frame.owner[next(k for k in dots if frame.owner[k] is not None)]
+        tones = _tones(element_color(pair[owner][0], frame.background))
+        if frame.cell_colour[cell] not in tones:
+            off_ladder.append(cell)
+    check("and it is the stick's grey, not a tone on its owner's ladder",
+          sticks and len(off_ladder) == len(sticks)
+          and frame.cell_colour[sticks[0][0]] == BALL_BOND_RGB,
+          f"{len(off_ladder)} of {len(sticks)}")
 
 
 def test_text_fog_mixes_by_depth_third():
@@ -10038,7 +10103,9 @@ TESTS = [
     "test_the_text_fill_picking_answers_the_atom_drawn",
     "test_the_text_fill_inks_the_dots_it_covers_wherever_the_atom_sits",
     "test_the_text_fill_respects_the_pick_and_the_group",
-    "test_an_atoms_ring_takes_its_cells_colour",
+    "test_every_cell_takes_the_ladder_tone_nearest_its_ink",
+    "test_a_ghost_cell_keeps_its_ghosted_mix",
+    "test_a_stick_only_cell_keeps_the_sticks_colour",
     "test_text_fog_mixes_by_depth_third",
     "test_text_draws_the_environment_as_the_pixel_pane_does",
     "test_text_colours_agree_with_the_pixel_pane",
