@@ -95,9 +95,12 @@ written input gets a `%neb` block whose `NEB_End_XYZFile` names `product.xyz`,
 PRODUCT's latest geometry written beside the draft, and PRODUCT must be a job
 of the same system with its atoms in the reactant's order, or the draft is
 refused and the first atom that differs is named. The `%neb` block and the
-end geometry come from `--neb-ts` alone. An end whose job is not a converged
-optimisation is warned about, not refused: relax it first, or say that ORCA's
-own pre-optimisation of the ends is wanted.
+end geometry come from `--neb-ts`; `--neb-images N` adds the path's image
+count, and `--neb-ts-guess FILE` copies the first record of an `.xyz` of the
+same system beside the draft as `tsguess.xyz` and names it on the block's
+`TS` line. Neither new flag works without `--neb-ts`. An end whose job is not
+a converged optimisation is warned about, not refused: relax it first, or say
+that ORCA's own pre-optimisation of the ends is wanted.
 
 To make a single point at another level from a finished job's geometry, add
 `--single-point` with `--keywords` naming only the level: the written input

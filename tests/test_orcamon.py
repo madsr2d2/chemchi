@@ -13623,6 +13623,219 @@ def test_check_reads_the_neb_end_file():
               f"{code} {doc} {err}")
 
 
+def test_derive_writes_an_neb_ts_image_count_and_guess():
+    print("\nderive --neb-ts: an image count and a TS guess (#170)")
+    import tempfile
+    from pathlib import Path
+
+    from orcamon.core.geometry import read_xyz
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        _neb_ts_fixture(root)
+        argv = ["--root", str(root), "--liveness", "mtime", "--no-cache"]
+
+        # The reaction workflow's guess: the reactant's own geometry, saved
+        # from `orcamon geom`.
+        code, out, err = _orcamon([*argv, "geom", "reactant"])
+        guess = root / "guess.xyz"
+        guess.write_text(out)
+        code, out, err = _orcamon([*argv, "derive", "reactant", "--neb-ts", "product",
+                                   "--neb-images", "8", "--neb-ts-guess", str(guess),
+                                   "--keywords", "! XTB NEB-TS Freq", "--no-focus",
+                                   "--draft", str(root / "asked")])
+        draft = root / "asked"
+        check("exit 0 writes job.inp, the geometries and the copied guess",
+              code == 0 and sorted(p.name for p in draft.iterdir())
+              == ["job.inp", "job.xyz", "product.xyz", "tsguess.xyz"],
+              f"{code} {(out + err)!r}")
+        written = (draft / "job.inp").read_text()
+        check("the %neb block holds the end file, NImages 8 and TS \"tsguess.xyz\"",
+              code == 0 and '%neb\n  NEB_End_XYZFile "product.xyz"\n  NImages 8\n'
+                            '  TS "tsguess.xyz"\nend\n* xyzfile 0 1 job.xyz' in written,
+              repr(written))
+        copied = read_xyz(draft / "tsguess.xyz")
+        check("tsguess.xyz holds the guess's first record",
+              copied is not None and len(copied) == 3
+              and round(copied[0][1], 6) == 0.1, f"{copied}")
+        code, out, err = _orcamon([*argv, "check", str(draft)])
+        check("check accepts the draft", code == 0 and "0 error(s)" in out,
+              f"{code} {out!r} {err!r}")
+        code, doc, err = _json([*argv, "derive", "reactant", "--neb-ts", "product",
+                                "--neb-images", "8", "--neb-ts-guess", str(guess),
+                                "--keywords", "! XTB NEB-TS Freq", "--no-focus",
+                                "--draft", str(root / "asked_json")])
+        check("the draft's JSON neb document is the same one as without the flags",
+              code == 0 and doc is not None
+              and doc["draft"]["neb"] == {"end_file": "product.xyz", "job": "product"},
+              f"{code} {doc} {err}")
+
+        # A hand-written guess: an empty comment line and trailing blank lines.
+        handwritten = root / "handwritten.xyz"
+        handwritten.write_text("3\n\nO 0.0 0.0 0.0\nH 0.96 0.0 0.0\nH -0.24 0.93 0.0\n\n\n")
+        code, out, err = _orcamon([*argv, "derive", "reactant", "--neb-ts", "product",
+                                   "--neb-ts-guess", str(handwritten),
+                                   "--keywords", "! XTB NEB-TS", "--no-focus",
+                                   "--draft", str(root / "hand")])
+        written = (root / "hand" / "job.inp").read_text()
+        check("a hand-written .xyz with an empty comment and trailing blanks is accepted",
+              code == 0 and 'TS "tsguess.xyz"' in written and "NImages" not in written
+              and (root / "hand" / "tsguess.xyz").is_file(), f"{code} {(out + err)!r}")
+
+        code, out, err = _orcamon([*argv, "derive", "reactant", "--neb-ts", "product",
+                                   "--neb-images", "6", "--keywords", "! XTB NEB-TS",
+                                   "--no-focus", "--draft", str(root / "images_only")])
+        written = (root / "images_only" / "job.inp").read_text()
+        check("--neb-images alone writes NImages and no TS line",
+              code == 0 and "NImages 6" in written and "  TS " not in written
+              and not (root / "images_only" / "tsguess.xyz").exists(),
+              f"{code} {(out + err)!r} {written!r}")
+
+
+def test_derive_neb_ts_refuses_a_bad_guess():
+    print("\nderive --neb-ts: a guess or image count it refuses (#170)")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        G = _neb_ts_fixture(root)
+        (root / "short.xyz").write_text("2\n\nO 0 0 0\nH 1.0 0 0\n")
+        (root / "scrambled.xyz").write_text(
+            "3\n\nH 0.0 0.0 0.0\nO 1.06 0.0 0.0\nH -0.14 0.93 0.0\n")
+        (root / "guess.txt").write_text("3\n\n" + G)
+        argv = ["--root", str(root), "--liveness", "mtime", "--no-cache"]
+        made = 0
+
+        def refuses(label, extra, message):
+            nonlocal made
+            made += 1
+            target = root / f"g{made}"
+            code, out, err = _orcamon([*argv, *extra, "--draft", str(target)])
+            check(label, code == 2 and not target.exists() and message in err,
+                  f"{code} {out!r} {err!r}")
+
+        refuses("a guess with another atom count is refused, naming both counts",
+                ["derive", "reactant", "--neb-ts", "product", "--neb-ts-guess",
+                 str(root / "short.xyz"), "--keywords", "! XTB NEB-TS", "--no-focus"],
+                "the guess has 2 atoms and the reactant reactant has 3")
+        refuses("a guess whose element order differs is refused",
+                ["derive", "reactant", "--neb-ts", "product", "--neb-ts-guess",
+                 str(root / "scrambled.xyz"), "--keywords", "! XTB NEB-TS", "--no-focus"],
+                "atom 0 is H there and O in the reactant")
+        refuses("a guess that does not exist is refused, naming the file",
+                ["derive", "reactant", "--neb-ts", "product", "--neb-ts-guess",
+                 str(root / "nowhere.xyz"), "--keywords", "! XTB NEB-TS", "--no-focus"],
+                "nowhere.xyz: the file does not exist or is not an XYZ file")
+        refuses("a guess that is not an .xyz is refused, naming the file",
+                ["derive", "reactant", "--neb-ts", "product", "--neb-ts-guess",
+                 str(root / "guess.txt"), "--keywords", "! XTB NEB-TS", "--no-focus"],
+                "guess.txt: the TS guess must be an .xyz file")
+        refuses("--neb-images 0 is refused",
+                ["derive", "reactant", "--neb-ts", "product", "--neb-images", "0",
+                 "--keywords", "! XTB NEB-TS", "--no-focus"],
+                "--neb-images must be 1 or more, got 0")
+        refuses("a negative image count is refused",
+                ["derive", "reactant", "--neb-ts", "product", "--neb-images", "-2",
+                 "--keywords", "! XTB NEB-TS", "--no-focus"],
+                "--neb-images must be 1 or more, got -2")
+        refuses("--neb-images without --neb-ts is refused, naming --neb-ts",
+                ["derive", "reactant", "--neb-images", "8", "--keywords", "! XTB Opt",
+                 "--no-focus"], "--neb-ts")
+        refuses("--neb-ts-guess without --neb-ts is refused, naming --neb-ts",
+                ["derive", "reactant", "--neb-ts-guess", str(root / "short.xyz"),
+                 "--keywords", "! XTB Opt", "--no-focus"], "--neb-ts")
+
+        # A --like template named `tsguess` would write its own geometry to the
+        # guess's name, so the draft would overwrite it.
+        named_guess = root / "named_guess"
+        named_guess.mkdir()
+        (named_guess / "tsguess.inp").write_text("! XTB NEB-TS\n* xyz 0 1\n" + G + "*\n")
+        okay = root / "okay.xyz"
+        okay.write_text("3\n\n" + G)
+        refuses("a --like template whose input is named tsguess is refused",
+                ["derive", "reactant", "--like", "named_guess/tsguess.inp",
+                 "--neb-ts", "product", "--neb-ts-guess", str(okay), "--no-focus"],
+                "would be tsguess.xyz too")
+
+
+def test_check_reads_the_neb_ts_guess():
+    print("\ncheck: the TS guess a %neb block names (#170)")
+    import tempfile
+    from pathlib import Path
+
+    G = "O 0.0 0.0 0.0\nH 0.96 0.0 0.0\nH -0.24 0.93 0.0\n"
+    SMALL = "O 0.0 0.0 0.0\nH 0.96 0.0 0.0\n"
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        cases = {
+            "missing": f'! B97-3c NEB-TS\n%neb\n  TS "g.xyz"\nend\n* xyz 0 1\n{G}*\n',
+            "count": f'! B97-3c NEB-TS\n%neb\n  TS "g.xyz"\nend\n* xyz 0 1\n{SMALL}*\n',
+            "elem": f'! B97-3c NEB-TS\n%neb\n  TS "g.xyz"\nend\n* xyz 0 1\n{G}*\n',
+            "ok": f'! B97-3c NEB-TS\n%neb\n  NImages 8\n  TS "g.xyz"\nend\n* xyz 0 1\n{G}*\n',
+            "ts_mode": ("! B97-3c OptTS Freq\n%geom\n  TS_Mode {B 0 1}\nend\n"
+                        f"* xyz 0 1\n{G}*\n"),
+            "no_neb": f"! B97-3c OptTS Freq\n* xyz 0 1\n{G}*\n",
+            "inline": ('! B97-3c NEB-TS\n%neb NEB_End_XYZFile "product.xyz" '
+                       f'TS "g.xyz" end\n* xyz 0 1\n{SMALL}*\n'),
+        }
+        for name, body in cases.items():
+            d = root / name
+            d.mkdir()
+            (d / "job.inp").write_text(body)
+        for name in ("count", "ok", "inline"):
+            (root / name / "g.xyz").write_text("3\n\n" + G)
+        (root / "elem" / "g.xyz").write_text(
+            "3\n\nH 0.0 0.0 0.0\nO 1.06 0.0 0.0\nH -0.14 0.93 0.0\n")
+        argv = ["--root", str(root), "--liveness", "mtime", "--no-cache"]
+
+        code, doc, err = _json([*argv, "check", "missing"])
+        check("a missing TS guess is an error and check exits 1",
+              code == 1 and doc is not None
+              and any(f["code"] == "neb_ts_guess" and "does not exist" in f["message"]
+                      for f in doc["errors"]), f"{code} {doc} {err}")
+
+        code, doc, err = _json([*argv, "check", "count"])
+        check("a TS guess of another atom count is an error naming both counts",
+              code == 1 and doc is not None
+              and any(f["code"] == "neb_ts_guess"
+                      and f["message"] == "g.xyz: the NEB TS guess has 3 atoms and "
+                                          "the input's geometry 2" for f in doc["errors"]),
+              f"{code} {doc} {err}")
+
+        code, doc, err = _json([*argv, "check", "elem"])
+        check("an element out of order is an error naming the first such atom",
+              code == 1 and doc is not None
+              and any(f["code"] == "neb_ts_guess"
+                      and f["message"] == "g.xyz: atom 0 is H there and O in the "
+                                          "input's geometry" for f in doc["errors"]),
+              f"{code} {doc} {err}")
+
+        code, doc, err = _json([*argv, "check", "ok"])
+        check("the same atoms in the same order give no TS-guess finding",
+              code == 0 and doc is not None
+              and not any(f["code"] == "neb_ts_guess"
+                          for f in doc["errors"] + doc["warnings"]),
+              f"{code} {doc} {err}")
+
+        for name in ("ts_mode", "no_neb"):
+            code, doc, err = _json([*argv, "check", name])
+            check(f"{name}: no TS-guess finding",
+                  code == 0 and doc is not None
+                  and not any(f["code"] == "neb_ts_guess"
+                              for f in doc["errors"] + doc["warnings"]),
+                  f"{code} {doc} {err}")
+
+        code, doc, err = _json([*argv, "check", "inline"])
+        check("a TS line beside the block's other settings is read too",
+              code == 1 and doc is not None
+              and any(f["code"] == "neb_ts_guess"
+                      and f["message"] == "g.xyz: the NEB TS guess has 3 atoms and "
+                                          "the input's geometry 2" for f in doc["errors"]),
+              f"{code} {doc} {err}")
+
+
 def test_derive_writes_a_single_point():
     print("\nderive --single-point: the level only, its run-type blocks dropped")
     with _Tree() as t:
@@ -21879,6 +22092,9 @@ TESTS = [
     "test_derive_neb_ts_refusals",
     "test_derive_neb_ts_warns_about_an_unconverged_end",
     "test_check_reads_the_neb_end_file",
+    "test_derive_writes_an_neb_ts_image_count_and_guess",
+    "test_derive_neb_ts_refuses_a_bad_guess",
+    "test_check_reads_the_neb_ts_guess",
     "test_derive_writes_a_single_point",
     "test_derive_writes_a_scan",
     "test_a_draft_scans_only_when_asked",

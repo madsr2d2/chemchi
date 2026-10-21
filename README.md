@@ -592,6 +592,12 @@ nothing is written. An end whose job is not a converged optimisation is
 warned about, not refused: ORCA's own pre-optimisation of the ends is the
 person's choice to add.
 
+Add `--neb-images N` to write the path's image count, and
+`--neb-ts-guess FILE` to give it a TS guess: the first record of an `.xyz` of
+the same system is copied beside the draft as `tsguess.xyz` and named on the
+`%neb` block's `TS` line. A guess of another size or atom order is refused
+before anything is written, and neither flag works without `--neb-ts`.
+
 `--replace` overwrites SRC's own seed in place instead, with `--keywords` and
 the geometry flags working the same; it cannot be combined with `--draft` and
 needs an explicit `--yes`. It refuses a job that may still be running and
@@ -1683,8 +1689,9 @@ usage: orcamon derive [-h] [--root DIR] [--liveness {auto,process,slurm,mtime}]
                       [--md-temp K] [--orca-cmd PATH] [--orca-input LINE]
                       [--keywords LINE] [--like JOB] [--inhess JOB]
                       [--scan-distance I J END N | --scan-angle A B C END N | --scan-dihedral A B C D END N]
-                      [--scan-from VALUE] [--neb-ts PRODUCT] [--irc] [--irc-steps N]
-                      [--irc-step-size X] [--single-point]
+                      [--scan-from VALUE] [--neb-ts PRODUCT] [--neb-images N]
+                      [--neb-ts-guess FILE] [--irc] [--irc-steps N] [--irc-step-size X]
+                      [--single-point]
                       [--qm-atoms SPEC | --add-qm SPEC | --remove-qm SPEC] [--no-focus]
                       [--cycle C] [--step S] [--point N] [--json]
                       JOB
@@ -1750,6 +1757,10 @@ options:
   --neb-ts PRODUCT      write an NEB-TS job from the source to PRODUCT, a job of the
                         same system: PRODUCT's latest geometry is written beside the
                         draft as product.xyz and the input gets a %neb block naming it
+  --neb-images N        with --neb-ts: the path's image count, written as NImages
+  --neb-ts-guess FILE   with --neb-ts: an .xyz of the same system as the TS guess; its
+                        first record is copied beside the draft as tsguess.xyz and named
+                        on the %neb block's TS line
   --irc                 write an %irc block: an IRC that runs --irc-steps steps each
                         direction from the source's Hessian
   --irc-steps N         with --irc: the steps each direction (default: 1)

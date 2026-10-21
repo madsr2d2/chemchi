@@ -13,7 +13,7 @@ from pathlib import Path
 
 from ...core import cresttoml, draft, runner, selection
 from ...core import commandjob
-from ...core.geometry import measure
+from ...core.geometry import measure, read_xyz
 from ...core.report import describe_point
 from ...core.resolve import ResolveError
 from ...core.status import PROGRAM_NAMES
@@ -95,6 +95,12 @@ def add_arguments(p) -> None:
                    help="write an NEB-TS job from the source to PRODUCT, a job of the same "
                         "system: PRODUCT's latest geometry is written beside the draft as "
                         "product.xyz and the input gets a %%neb block naming it")
+    p.add_argument("--neb-images", type=int, metavar="N",
+                   help="with --neb-ts: the path's image count, written as NImages")
+    p.add_argument("--neb-ts-guess", metavar="FILE",
+                   help="with --neb-ts: an .xyz of the same system as the TS guess; its "
+                        "first record is copied beside the draft as tsguess.xyz and named "
+                        "on the %%neb block's TS line")
     p.add_argument("--irc", action="store_true",
                    help="write an %%irc block: an IRC that runs --irc-steps steps each "
                         "direction from the source's Hessian")
@@ -261,7 +267,33 @@ def _end_is_relaxed(member) -> bool:
     return member.state.opt_converged
 
 
-def _neb_end(job, point, end_job, written_keywords, stem: str) -> tuple:
+def _neb_guess(path: str, job, atoms) -> list:
+    """The `--neb-ts-guess FILE` request: the first record of an `.xyz` file,
+    which must be the reactant's own system in its atom order, since the
+    product is already checked against the reactant. Every refusal is before
+    anything is written; a mismatch names the counts, or the first atom that
+    differs."""
+    file = Path(path).expanduser()
+    if file.suffix.lower() != ".xyz":
+        raise UsageError(f"--neb-ts-guess {path}: the TS guess must be an .xyz file")
+    guess = read_xyz(file)
+    if guess is None:
+        raise UsageError(f"--neb-ts-guess {path}: the file does not exist or is not "
+                         "an XYZ file")
+    if len(guess) != len(atoms):
+        raise UsageError(f"--neb-ts-guess {path}: the guess has {len(guess)} atoms and "
+                         f"the reactant {job.label} has {len(atoms)}: an NEB-TS runs "
+                         "between geometries of the same system")
+    for i, (there, here) in enumerate(zip(guess, atoms)):
+        if there[0] != here[0]:
+            raise UsageError(f"--neb-ts-guess {path}: atom {i} is {there[0]} there and "
+                             f"{here[0]} in the reactant: an NEB-TS needs the guess's "
+                             "atoms in the reactant's order")
+    return guess
+
+
+def _neb_end(job, point, end_job, written_keywords, stem: str,
+             images: int | None = None, guess_atoms=None) -> tuple:
     """The `--neb-ts PRODUCT` request (D19): the end geometry to write beside
     the draft, its file name and comment, and the document, the text line and
     the warnings it earns. `product.xyz` is the name the written `%neb` block
@@ -269,7 +301,9 @@ def _neb_end(job, point, end_job, written_keywords, stem: str) -> tuple:
     reactant's or a `--like` template's -- must not be `product`. The ends
     are warned about, not refused, when their job is not a converged
     optimisation: ORCA's own pre-optimisation of them is the person's choice
-    to add."""
+    to add. `images` writes the path's `NImages`, and `guess_atoms` is
+    written beside the draft as `tsguess.xyz`, which the block's `TS` line
+    names; None leaves each out."""
     if not draft.asks_for(written_keywords, "NEB"):
         raise UsageError("an NEB-TS job needs NEB on the ! line: "
                          "pass --keywords with one")
@@ -281,12 +315,20 @@ def _neb_end(job, point, end_job, written_keywords, stem: str) -> tuple:
                          f"{end_name} too: rename the input it is written from")
     doc = {"end_file": end_name, "job": end_job.label}
     lines = [f"NEB-TS     ends at {end_name}, the latest geometry of {end_job.label}"]
+    asked = []
+    if images is not None:
+        asked.append(f"{images} images")
+    if guess_atoms is not None:
+        asked.append(f"TS guess {draft.TS_GUESS_NAME}")
+    if asked:
+        lines.append("NEB-TS     " + ", ".join(asked))
     warnings = [f"the NEB's {which} {member.label} is not a converged optimisation: "
                 "an NEB-TS runs between two relaxed minima"
                 for which, member in (("reactant", job), ("product", end_job))
                 if not _end_is_relaxed(member)]
     return ((end_point.atoms, end_name,
-             f"{end_job.label} · {describe_point(end_point) or 'latest'} · the NEB end"),
+             f"{end_job.label} · {describe_point(end_point) or 'latest'} · the NEB end",
+             images, guess_atoms),
             doc, lines, warnings)
 
 
@@ -404,9 +446,19 @@ def _read_orca(args, opts: Common, job) -> _OrcaRequest:
             end_job = _load(opts, args.neb_ts)
         except ResolveError as exc:
             raise UsageError(str(exc)) from None
-        neb, neb_doc, neb_lines, neb_warnings = _neb_end(job, point, end_job,
-                                                         written_keywords,
-                                                         template.inp_path.stem)
+        if args.neb_images is not None and args.neb_images < 1:
+            raise UsageError(f"--neb-images must be 1 or more, got {args.neb_images}")
+        guess_atoms = None
+        if args.neb_ts_guess is not None:
+            guess_atoms = _neb_guess(args.neb_ts_guess, job, point.atoms)
+            if template.inp_path.stem + ".xyz" == draft.TS_GUESS_NAME:
+                raise UsageError(
+                    f"--neb-ts-guess: the draft's own geometry, "
+                    f"{template.inp_path.stem}.xyz, would be {draft.TS_GUESS_NAME} too: "
+                    "rename the input it is written from")
+        neb, neb_doc, neb_lines, neb_warnings = _neb_end(
+            job, point, end_job, written_keywords, template.inp_path.stem,
+            images=args.neb_images, guess_atoms=guess_atoms)
     scan = _scan_spec(args, point)
     if args.single_point:
         if args.replace:
@@ -759,8 +811,15 @@ def handler(args, job) -> Result:
     With `--crest RUNTYPE` (D7-D10) the new job is CREST's own input file
     instead: `job.toml` and `job.xyz`, with the person's method, solvent and
     runtype, and, with `--hold`, a `$constrain` file holding the chosen
-    atoms' shape."""
+    atoms' shape.
+
+    `--neb-images N` and `--neb-ts-guess FILE` add to that `%neb` block: the
+    image count and a TS guess, whose first record is copied beside the draft
+    as `tsguess.xyz`. Either flag without `--neb-ts` is refused."""
     opts = read_common(args)
+    if (args.neb_images is not None or args.neb_ts_guess is not None) \
+            and args.neb_ts is None:
+        raise UsageError("--neb-images and --neb-ts-guess work with --neb-ts")
     loader = _draft_loader(opts)
     if args.crest is not None:
         req = _read_crest(args, opts, job)

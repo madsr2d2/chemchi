@@ -32,6 +32,11 @@ from .orca_input import (
 # "product.xyz"`, in the letter case the input writes it.
 _NEB_END_RE = re.compile(r'^\s*NEB_End_XYZFile\s+"([^"\n]+)"', re.IGNORECASE | re.MULTILINE)
 
+# The TS guess a `%neb` block names: `TS "tsguess.xyz"`, on its own line or
+# beside the block's other settings. Read only from a `%neb` block, so a
+# `%geom` setting such as `TS_Mode {B ...}` is not mistaken for it.
+_NEB_TS_RE = re.compile(r'(?<![\w-])TS\s+"([^"\n]+)"', re.IGNORECASE)
+
 # The `%` names that open a multi-line block ORCA reads with its own `end`
 # (D18). A name the checker cannot place is never the reason for a finding: a
 # false error would make `run` refuse a valid job, so only these are examined.
@@ -159,6 +164,53 @@ def _unbalanced_blocks(text: str) -> list:
     return findings
 
 
+def _neb_block_lines(text: str) -> list:
+    """Every line inside a `%neb` block, from the opener to where its body
+    stops, so a `TS "FILE"` setting is read there and not when the same words
+    appear in another block. A `%compound` script ends the walk, as it does
+    for the block check."""
+    lines = _COMMENT_RE.sub("", text).splitlines()
+    body = []
+    i = 0
+    while i < len(lines):
+        m = _OPENING_RE.match(lines[i])
+        if m is not None:
+            name = m.group(1).lower()
+            if name == "compound":
+                break
+            if name == "neb":
+                _, stop = _block_end(lines, i)
+                body.extend(lines[i:stop])
+                i = stop
+                continue
+        i += 1
+    return body
+
+
+def _named_xyz_findings(job, name: str, atoms, code: str, missing: str,
+                        noun: str) -> list:
+    """The findings for a file the input names as its own system: it has to
+    exist and be XYZ, and -- where the input's geometry is read -- hold the
+    same atom count in the same element order. `missing` and `noun` word the
+    message for the setting that named it."""
+    path = Path(name)
+    if not path.is_absolute():
+        path = job.state.path / path
+    found = read_xyz(path)
+    if found is None:
+        return [Finding(code, f"{name}: {missing} does not exist or is not an XYZ file")]
+    if not atoms:
+        return []
+    if len(found) != len(atoms):
+        return [Finding(code, f"{name}: {noun} has {len(found)} atoms and "
+                               f"the input's geometry {len(atoms)}")]
+    for i, (there, here) in enumerate(zip(found, atoms)):
+        if there[0] != here[0]:
+            return [Finding(code, f"{name}: atom {i} is {there[0]} there and "
+                                   f"{here[0]} in the input's geometry")]
+    return []
+
+
 def _machine_memory_mb() -> int | None:
     """This machine's physical memory in MB, or None where `sysconf` cannot
     say (a platform without it, or a quantity it does not support)."""
@@ -214,29 +266,18 @@ def check_input(job) -> InputCheck:
 
     # D19: the path's other end, which ORCA reads as this input's own system.
     # The file has to exist; its atoms are compared with the input's geometry
-    # only where that geometry is read at all (`%coords` is not).
+    # only where that geometry is read at all (`%coords` is not). The NEB-TS
+    # TS guess is read the same way, from a `TS` line inside `%neb`.
     end = _NEB_END_RE.search(_COMMENT_RE.sub("", text))
     if end is not None:
-        name = end.group(1)
-        end_path = Path(name)
-        if not end_path.is_absolute():
-            end_path = job.state.path / end_path
-        end_atoms = read_xyz(end_path)
-        if end_atoms is None:
-            errors.append(Finding(
-                "neb_end_file", f"{name}: the NEB end file this input names does not "
-                                "exist or is not an XYZ file"))
-        elif atoms and len(end_atoms) != len(atoms):
-            errors.append(Finding(
-                "neb_end_file", f"{name}: the NEB end has {len(end_atoms)} atoms and "
-                                f"the input's geometry {len(atoms)}"))
-        elif atoms:
-            for i, (there, here) in enumerate(zip(end_atoms, atoms)):
-                if there[0] != here[0]:
-                    errors.append(Finding(
-                        "neb_end_file", f"{name}: atom {i} is {there[0]} there and "
-                                        f"{here[0]} in the input's geometry"))
-                    break
+        errors += _named_xyz_findings(
+            job, end.group(1), atoms, "neb_end_file",
+            "the NEB end file this input names", "the NEB end")
+    guess = _NEB_TS_RE.search("\n".join(_neb_block_lines(text)))
+    if guess is not None:
+        errors += _named_xyz_findings(
+            job, guess.group(1), atoms, "neb_ts_guess",
+            "the NEB TS guess this input names", "the NEB TS guess")
     seed_hessian_displacements = final_hessian_displacements = None
 
     charge = mult = electrons = None
