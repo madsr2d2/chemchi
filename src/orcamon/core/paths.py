@@ -431,6 +431,51 @@ def _docker_path(job) -> PathView | None:
     return _docker_pose_path(job)
 
 
+def _last_docker_guest(state) -> int | None:
+    """ORCA's number for the guest whose pose file is the LAST section's --
+    the one the one-guest, pose-by-pose reading follows."""
+    return next((g for g, guest in sorted(state.docker_guests.items())
+                 if guest.poses_file == state.docker_poses_file), None)
+
+
+def docker_guest_of(job, point) -> int | None:
+    """The guest structure the DOCKER job's geometry `point` came from, or
+    None when the point is not one of the DOCKER result's geometries.
+
+    A per-guest path point's guest is ORCA's own number, which is its index; a
+    pose of the pose-by-pose reading belongs to the section whose file it came
+    from. The docked complex -- the file the result's `Docked structures saved
+    to` line names, never a pose set -- is the guest `The lowest energy
+    structure was G` names, or the last section's guest when the output
+    printed no such line. `derive` reads the complex's charge from this
+    guest's section or its structure in the guest file."""
+    state = job.state
+    if not state.docker_poses_file:
+        return None
+    if getattr(point, "kind", None) == "docker":
+        return point.index if _docker_per_guest(state) else _last_docker_guest(state)
+    docked = state.result_geometry_file
+    if docked is None or getattr(point, "source", None) != docked:
+        return None
+    if docked in {guest.poses_file for guest in state.docker_guests.values()}:
+        return None
+    if state.docker_docked_guest is not None:
+        return state.docker_docked_guest
+    return _last_docker_guest(state)
+
+
+def docker_guest_charge(state, guest: int) -> tuple | None:
+    """The `Final charge and multiplicity` pair the DOCKER section of `guest`
+    printed, or None when the output printed none for it: each section prints
+    one pair, so the pairs belong to the sections -- and the guests that
+    opened them -- in the order both were printed."""
+    order = list(state.docker_guests)
+    if guest not in order:
+        return None
+    k = order.index(guest)
+    return state.docker_charges[k] if k < len(state.docker_charges) else None
+
+
 def _docker_pose_path(job) -> PathView | None:
     """An ORCA-DOCKER job's optimized pose set as a path (D3): one point per
     frame of the file the job's `All optimized structures saved to` line

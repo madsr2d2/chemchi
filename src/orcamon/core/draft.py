@@ -352,6 +352,23 @@ def _drop_scan(text: str) -> tuple[str, bool]:
     return _remove_empty_geom(text), dropped
 
 
+def _drop_docker(text: str) -> tuple[str, bool, list[str]]:
+    """`text` without the source's `%DOCKER` block, whether there was one, and
+    the files the block quoted. A draft of a geometry from the job's
+    DOCKER result does not dock again: the block goes whole, and the guest
+    file it named is not reported as missing, since the written input no
+    longer names it."""
+    names: list[str] = []
+    dropped = False
+    while True:
+        span = _block_span(text, _block_opener_re("docker").search(text))
+        if span is None:
+            return text, dropped, names
+        names += [m.group(1) for m in _QUOTED_RE.finditer(text[span[0]:span[1]])]
+        text = text[:span[0]] + text[span[1]:]
+        dropped = True
+
+
 def with_qm_atoms(text: str, atoms) -> str:
     """`text` with the atoms of its first uncommented `QMAtoms { }` list
     replaced by `atoms` (D5), written back as ORCA ranges.
@@ -486,7 +503,8 @@ def _copy_backup(path: Path, bak: Path) -> None:
 def write_draft(job: Job, atoms: list, directory, note: str,
                 keywords: str | None = None, inhess: Path | None = None,
                 qm_atoms=None, whole_system: bool = True,
-                charge: int | None = None, keep_header: bool = True,
+                charge: int | None = None, mult: int | None = None, docker=None,
+                keep_header: bool = True,
                 scan=None, irc=None, single_point: bool = False, neb=None,
                 source_text: str | None = None, own_note: str | None = None) -> Draft:
     """Make the draft job `directory` from `job` with the geometry `atoms`.
@@ -504,7 +522,14 @@ def write_draft(job: Job, atoms: list, directory, note: str,
     build's product replaces atoms and is the whole system of the new job
     even when it is smaller than the source's (D7). `charge` (D7) writes
     this charge on the `* xyzfile` line instead of the source's -- a build's
-    product can have another charge; None keeps the source's.
+    product can have another charge; None keeps the source's, and `mult` does
+    the same for the multiplicity. `docker`, a `(charge, mult, assumed)`
+    tuple, is what `derive` passes for a geometry from the source's DOCKER
+    result: the source's `%DOCKER` block is dropped and said aloud, the files
+    it quoted are not warned about, the `*` line gets this charge and
+    multiplicity, and `assumed` warns that the multiplicity was assumed
+    because the output printed no `Final charge and multiplicity` line; None
+    leaves the block and the line alone.
     `own_note` (D5) is the new job's own Note -- `--note TEXT` -- written one
     comment line per line of TEXT after the header's Provenance lines and
     before the first setting; None writes none. `keep_header=False` (D5) drops
@@ -555,6 +580,7 @@ def write_draft(job: Job, atoms: list, directory, note: str,
     if single_point:
         written_text = with_single_point(written_text)
     dropped_scan = False
+    dropped_docker = False
     if inhess is not None:
         written_text = with_inhess(written_text, os.path.relpath(inhess, directory.resolve()))
     if qm_atoms is not None:
@@ -565,6 +591,9 @@ def write_draft(job: Job, atoms: list, directory, note: str,
         # D18: a draft scans only when a `--scan-*` asks. A `--single-point`
         # draft has already dropped its `%geom` and says so in its own line.
         written_text, dropped_scan = _drop_scan(written_text)
+    docker_names: list[str] = []
+    if docker is not None:
+        written_text, dropped_docker, docker_names = _drop_docker(written_text)
     if irc is not None:
         hess, steps, step_size = irc
         written_text = with_irc(written_text, os.path.relpath(hess, directory.resolve()),
@@ -598,7 +627,7 @@ def write_draft(job: Job, atoms: list, directory, note: str,
     replaced_hess = _replaced_hessian(text, inhess)
     for quoted in _QUOTED_RE.finditer(text):
         name = quoted.group(1)
-        if name == replaced_hess or name in named:
+        if name == replaced_hess or name in named or name in docker_names:
             continue
         named.add(name)
         if Path(name).is_absolute() or not (job.state.path / name).is_file():
@@ -610,6 +639,18 @@ def write_draft(job: Job, atoms: list, directory, note: str,
     if dropped_scan:
         warnings.append("the source's Scan block was dropped: pass a --scan-* to scan")
 
+    # A geometry from the job's DOCKER result makes a job that does not dock
+    # again: its `%DOCKER` block goes, and the `*` line carries the complex's
+    # own charge and multiplicity.
+    if dropped_docker:
+        warnings.append("the source's %DOCKER block was dropped: a job seeded from "
+                        "a docked complex does not dock again")
+    if docker is not None and docker[2]:
+        warnings.append("the source's DOCKER output printed no Final charge and "
+                        "multiplicity line: the charge is the host's plus the guest "
+                        "file's for that structure, and the multiplicity is the "
+                        "host's and was assumed")
+
     # D7: a block the written `!` line no longer runs is kept, but said aloud.
     # Read off the WRITTEN text: a `--single-point` draft has already dropped
     # the run-type blocks, and warning about one it does not keep would mislead.
@@ -618,8 +659,9 @@ def write_draft(job: Job, atoms: list, directory, note: str,
 
     stem = job.inp_path.stem
     line_charge = m.group(2) if charge is None else charge
+    line_mult = m.group(3) if mult is None else mult
     content = (f"# orcamon draft: {note}\n" + written_text[:start]
-               + f"* xyzfile {line_charge} {m.group(3)} {stem}.xyz\n" + written_text[end:])
+               + f"* xyzfile {line_charge} {line_mult} {stem}.xyz\n" + written_text[end:])
     directory.mkdir()
     geometry = directory / f"{stem}.xyz"
     geometry.write_text(xyz_text(atoms, note))
