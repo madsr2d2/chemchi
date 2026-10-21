@@ -1530,8 +1530,8 @@ compare two geometries: the RMSD and the atoms that moved most
 example: orcamon compare opt/ts opt/product
 
 positional arguments:
-  A                     the first job
-  B                     the second job
+  A                     the first job or a structure file
+  B                     the second job or a structure file
 
 options:
   -h, --help            show this help message and exit
