@@ -68,10 +68,10 @@ multiplicity together, with your proposal first.
 ## Consent
 
 Ask once, before any job is written or started, and name every job and path
-with a rough cost: both CREST searches, the docking job, the EC optimisation,
-the coarse and the fine scan, `OptTS Freq`, the IRC, and both endpoint
-`Opt Freq` jobs. The same question asks for the IRC step count, recommending
-20.
+with a rough cost: both CREST searches, the docking job written with `orcamon
+dock`, the EC optimisation, the coarse and the fine scan, `OptTS Freq`, the
+IRC, and both endpoint `Opt Freq` jobs. The same question asks for the IRC
+step count, recommending 20.
 
 A yes covers exactly that list. Any deviation -- a wider fine window, the
 NEB-TS fallback with its scan-end optimisations -- is a new question with its
