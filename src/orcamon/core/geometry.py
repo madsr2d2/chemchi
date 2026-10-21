@@ -1,12 +1,12 @@
 """Molecule-drawing facts both geometry renderers share: which atoms are
-bonded, what colour an element is, how big its ball is, and where the camera
-points.
+bonded, what colour an element is, how big its ball is, how the balls are lit,
+and where the camera points.
 
 The pixel renderer (`tui/raster.py`) and the text one (`tui/geometry_text.py`)
 must agree on all of it, or rotating the same molecule in the two modes would
 show different bonds, colours or angles. Pure Python so the text renderer
 needs no numpy -- anything the text mode uses (camera, colours, radii, the
-`View`) lives here; the z-buffer and the sprites do not.
+lighting terms, the `View`) lives here; the z-buffer and the sprites do not.
 """
 from __future__ import annotations
 
@@ -113,6 +113,26 @@ SEE_THROUGH_ALPHA = 0.3               # the host layer's opacity when see-throug
 WIREFRAME_ATOM_RADIUS = 0.12          # the ball an unbonded wireframe atom keeps
 MIN_CONTRAST_LUMA = 120               # BT.601 luma an element needs on a light surface
 CONTRAST_OVERRIDES = {"H": (112, 112, 112), "C": (56, 56, 56)}  # §D12, the existing ones
+
+
+def _normalize(vector):
+    """`vector` scaled to unit length; the zero vector is returned as it is."""
+    length = math.sqrt(sum(component * component for component in vector))
+    return tuple(component / length for component in vector) if length else vector
+
+
+# The one light both panes' balls are lit by, in camera space (screen x to
+# the right, y up, z toward the viewer): a key light from the upper left and
+# slightly in front, the shading terms the pixel renderer applies per pixel,
+# and the viewer the specular highlight reflects toward. The text renderer
+# reads the same objects, so a ball cannot be lit two ways in the two modes.
+LIGHT = _normalize((-0.4, 0.55, 0.73))
+AMBIENT = 0.28
+DIFFUSE = 0.72
+SPECULAR = 0.45
+SHININESS = 40.0
+VIEWER = (0.0, 0.0, 1.0)
+HALF_VECTOR = _normalize(tuple(light + viewer for light, viewer in zip(LIGHT, VIEWER)))
 
 # VMD's names, the terms the person works in: CPK, vdW (spheres at the
 # van der Waals radius) and wireframe; the old four are gone (D4).

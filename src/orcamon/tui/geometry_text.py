@@ -47,11 +47,14 @@ from rich.style import Style
 from rich.text import Text
 
 from ..core.bondorders import DASHED, SOLID, lines as order_lines, order as order_value
+# The lighting terms are imported for #187, which shades every fill dot from
+# its own normal; until then the two-tone rule below keeps its own components.
 from ..core.geometry import (
-    BALL_BOND_RGB, BALL_SCALE, DEFAULT_VDW_RADIUS, ENV_DESATURATE, FOG, GROUP_RGB,
-    GROUP_TINT, HOST_FOG, HOST_FOG_POWER, LABEL_RGB, REPRESENTATIONS,
-    SEE_THROUGH_ALPHA, SELECTION_RGB, SELECTION_RING_SCALE, VDW_RADII, View,
-    atom_radius, bonds, camera_basis, camera_forward, element_color,
+    AMBIENT, BALL_BOND_RGB, BALL_SCALE, DEFAULT_VDW_RADIUS, DIFFUSE, ENV_DESATURATE,  # noqa: F401
+    FOG, GROUP_RGB, GROUP_TINT, HALF_VECTOR, HOST_FOG, HOST_FOG_POWER, LABEL_RGB,  # noqa: F401
+    LIGHT, REPRESENTATIONS, SEE_THROUGH_ALPHA, SELECTION_RGB, SELECTION_RING_SCALE,  # noqa: F401
+    SHININESS, SPECULAR, VDW_RADII, VIEWER, View, atom_radius, bonds, camera_basis,  # noqa: F401
+    camera_forward, element_color,
 )
 
 ATOM_DOT = "●"  # an atom below the level-of-detail threshold
@@ -118,18 +121,17 @@ FILL_DARK = 0.72
 # cells; below it the atom is filled in its ring's one colour. At zoom 1 the
 # 133-atom fixture's carbons are 4.7 dots at 100x40 and 9.4 at 300x80.
 SHADE_MIN_DOTS = 12.0
-# The pixel pane's light, in camera space: upper left, in front (`raster.LIGHT`).
-_LIGHT_X, _LIGHT_Y, _LIGHT_Z = -0.4, 0.55, 0.73
 
 
 def _fill_tone(rgb, dark, dx: int, dy: int, factor: float, radius: float):
     """The tone a fill dot is inked with.
 
     The dot's surface normal is `(dx, -dy, factor * R)` (screen y is down),
-    dotted with the pixel pane's light: the upper-left inside dots catch it
-    and keep the ring's brighter tone, the lower-right ones take the darker
-    one. The ring itself always keeps the brighter tone."""
-    if _LIGHT_X * dx + _LIGHT_Y * -dy + _LIGHT_Z * factor * radius >= 0.0:
+    dotted with the shared light (`core.geometry.LIGHT`): the upper-left
+    inside dots catch it and keep the ring's brighter tone, the lower-right
+    ones take the darker one. The ring itself always keeps the brighter
+    tone."""
+    if LIGHT[0] * dx + LIGHT[1] * -dy + LIGHT[2] * factor * radius >= 0.0:
         return rgb
     return dark
 
