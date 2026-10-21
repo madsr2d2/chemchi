@@ -4036,8 +4036,7 @@ def test_a_text_click_picks_from_the_dot_owner_map():
             ring = [k for k in owned_dots(0) if on_centre_row(k)
                     and 4 < math.hypot(k % frame.dots_w - centre[0],
                                        k // frame.dots_w - centre[1]) <= radius]
-            inside = [k for k in owned_dots(0, ink_only=False) if on_centre_row(k)
-                      and frame.ink[k] == 0
+            inside = [k for k in owned_dots(0) if on_centre_row(k)
                       and 2 < math.hypot(k % frame.dots_w - centre[0],
                                          k // frame.dots_w - centre[1]) < radius - 1]
             bond = [k for k in owned_dots(0) if on_centre_row(k)
@@ -23281,19 +23280,21 @@ def test_the_text_palette_never_swallows_a_colour():
                                    HOST_FOG * (1.0 / 6.0) ** HOST_FOG_POWER,
                                    HOST_FOG * 0.5 ** HOST_FOG_POWER,
                                    HOST_FOG * (5.0 / 6.0) ** HOST_FOG_POWER):
-                        rgb = geometry_text._mix(base, background, amount)
-                        index = EIGHT_BIT_PALETTE.match(
-                            tuple(int(round(c)) for c in rgb))
-                        style = geometry_text._style(rgb, background)
-                        checked += 1
-                        if index == background_index:
-                            if style.color.type != ColorType.TRUECOLOR:
-                                merged.append((name, element, amount, rgb))
-                        else:
-                            truecolour += 1
-                            if (style.color.type != ColorType.EIGHT_BIT
-                                    or style.color.number != index):
-                                merged.append((name, element, amount, rgb))
+                        lit = geometry_text._mix(base, background, amount)
+                        for rgb in (lit,
+                                    tuple(c * geometry_text.FILL_DARK for c in lit)):
+                            index = EIGHT_BIT_PALETTE.match(
+                                tuple(int(round(c)) for c in rgb))
+                            style = geometry_text._style(rgb, background)
+                            checked += 1
+                            if index == background_index:
+                                if style.color.type != ColorType.TRUECOLOR:
+                                    merged.append((name, element, amount, rgb))
+                            else:
+                                truecolour += 1
+                                if (style.color.type != ColorType.EIGHT_BIT
+                                        or style.color.number != index):
+                                    merged.append((name, element, amount, rgb))
             check("every colour and background pair keeps a visible colour "
                   f"({checked} pairs; {truecolour} quantise away from the surface)",
                   not merged, f"{len(merged)} merged; first {merged[:5]}")

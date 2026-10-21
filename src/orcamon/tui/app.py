@@ -2060,7 +2060,7 @@ class KittyGeometryImage(RotatableGeometryImage):
 
 
 class TextGeometry(RotatableGeometryImage):
-    """The molecule in braille and outline atoms (`geometry_text`), for
+    """The molecule in braille and filled atoms (`geometry_text`), for
     terminals the pixel paths cannot reach -- tmux, screen, mosh, anything
     that drops image escapes. Ordinary cells: a 256-colour frame is about
     12-27 KB, measured at 30 to 600 atoms.
