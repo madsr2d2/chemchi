@@ -2610,18 +2610,19 @@ def test_the_geometry_panes_share_one_home_for_their_visual_facts():
           and text_renderer.FOG is geometry.FOG)
 
     lighting = ("LIGHT", "AMBIENT", "DIFFUSE", "SPECULAR", "SHININESS",
-                "VIEWER", "HALF_VECTOR")
+                "HALF_VECTOR")
 
     def reads(module, name):
         return (hasattr(geometry, name)
                 and getattr(module, name, None) is getattr(geometry, name))
 
-    # The pixel renderer reads every term but the viewer (its stamp is lit
-    # and seen along +z without naming the eye); the text one imports the
-    # viewer for #187.
+    # Both renderers read every lighting term they name from the core. The
+    # viewer is named by neither: the pixel renderer's stamp is lit and seen
+    # along +z without naming the eye, and the text one consumes it only
+    # through HALF_VECTOR, which it imports from the core, so neither
+    # renderer needs an import kept alive for this test (#187).
     unshared = [name for name in lighting
-                if not reads(text_renderer, name)
-                or (name != "VIEWER" and not reads(raster, name))]
+                if not (reads(text_renderer, name) and reads(raster, name))]
     check("both panes read the shared lighting terms, not copies",
           not unshared, f"{unshared}")
 
