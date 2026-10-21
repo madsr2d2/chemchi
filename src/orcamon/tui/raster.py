@@ -16,29 +16,22 @@ with index arrays yields a copy and would silently change nothing).
 from __future__ import annotations
 
 import functools
-import math
 from dataclasses import dataclass
 
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
 from ..core.geometry import (
-    BALL_BOND_RGB, BALL_SCALE, DEFAULT_VDW_RADIUS, ENV_DESATURATE, FOG, GROUP_RGB,
-    GROUP_TINT, HOST_FOG, HOST_FOG_POWER, LABEL_RGB, SEE_THROUGH_ALPHA,
-    SELECTION_RGB, SELECTION_RING_SCALE, VDW_RADII, View, atom_radius, bonds,
-    camera_basis, camera_forward, element_color,
+    AMBIENT, BALL_BOND_RGB, BALL_SCALE, DEFAULT_VDW_RADIUS, DIFFUSE, ENV_DESATURATE,
+    FOG, GROUP_RGB, GROUP_TINT, HALF_VECTOR, HOST_FOG, HOST_FOG_POWER, LABEL_RGB,
+    LIGHT, SEE_THROUGH_ALPHA, SELECTION_RGB, SELECTION_RING_SCALE, SHININESS,
+    SPECULAR, VDW_RADII, View, atom_radius, bonds, camera_basis, camera_forward,
+    element_color,
 )
 from ..core.bondorders import DASHED, order as order_value, lines as order_lines
 
 
-def _normalize(v):
-    n = math.sqrt(sum(c * c for c in v))
-    return tuple(c / n for c in v) if n else v
-
-
 BACKGROUND = (30, 30, 30)             # "#1e1e1e", the default View.background
-LIGHT = _normalize((-0.4, 0.55, 0.73))  # camera space: upper left, in front
-AMBIENT, DIFFUSE, SPECULAR, SHININESS = 0.28, 0.72, 0.45, 40.0
 # Wireframe's QM sticks must stay THICKER than ENV_BOND_RADIUS. They were
 # 0.04 against the environment's 0.06, so wireframe drew the reactive centre
 # as the faintest thing in the pane -- the reverse of what the layer is for.
@@ -205,7 +198,7 @@ def _stamp(radius: int):
     nx, ny = xx / rr, -yy / rr                     # screen y is down
     lx, ly, lz = LIGHT
     diffuse = np.clip(nx * lx + ny * ly + nz * lz, 0.0, 1.0)
-    hx, hy, hz = _normalize((lx, ly, lz + 1.0))    # half-vector, viewer on +z
+    hx, hy, hz = HALF_VECTOR
     spec = np.clip(nx * hx + ny * hy + nz * hz, 0.0, 1.0) ** SHININESS
     return mask, nz, AMBIENT + DIFFUSE * diffuse, SPECULAR * spec
 
