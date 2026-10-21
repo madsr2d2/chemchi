@@ -19,8 +19,9 @@ hide what lies behind them exactly as the pixel z-buffer does; with
 see-through on, the environment layer is a second buffer composited under
 the QM one, ghosted toward whatever lies behind it. Atoms above the
 level-of-detail threshold are filled balls -- a one-dot ring around an
-inked disc, shaded in two tones once the ball is `SHADE_MIN_DOTS` across so
-each tone covers runs of cells -- and below it they stay a single `●`. The dot buffer is `render_dots`' `Frame`: `render` only turns it
+inked disc, each fill dot in one of four tones from its own surface normal so
+the ball reads as a lit surface -- and below it they stay a single `●`. The
+dot buffer is `render_dots`' `Frame`: `render` only turns it
 into cells, and the pane's click reads the same buffer's owner map (D14).
 
 A cell is one character and so one colour, which eight dots cannot always
@@ -47,15 +48,17 @@ from rich.style import Style
 from rich.text import Text
 
 from ..core.bondorders import DASHED, SOLID, lines as order_lines, order as order_value
-# The lighting terms are imported for #187, which shades every fill dot from
-# its own normal; until then the two-tone rule below keeps its own components.
+# The lighting terms are the pixel pane's own (#186): a fill dot's four tones
+# are built from this ambient and diffuse, and its step from this light and
+# half-vector (#187).
 from ..core.geometry import (
-    AMBIENT, BALL_BOND_RGB, BALL_SCALE, DEFAULT_VDW_RADIUS, DIFFUSE, ENV_DESATURATE,  # noqa: F401
-    FOG, GROUP_RGB, GROUP_TINT, HALF_VECTOR, HOST_FOG, HOST_FOG_POWER, LABEL_RGB,  # noqa: F401
-    LIGHT, REPRESENTATIONS, SEE_THROUGH_ALPHA, SELECTION_RGB, SELECTION_RING_SCALE,  # noqa: F401
-    SHININESS, SPECULAR, VDW_RADII, VIEWER, View, atom_radius, bonds, camera_basis,  # noqa: F401
+    AMBIENT, BALL_BOND_RGB, BALL_SCALE, DEFAULT_VDW_RADIUS, DIFFUSE, ENV_DESATURATE,
+    FOG, GROUP_RGB, GROUP_TINT, HALF_VECTOR, HOST_FOG, HOST_FOG_POWER, LABEL_RGB,
+    LIGHT, REPRESENTATIONS, SEE_THROUGH_ALPHA, SELECTION_RGB, SELECTION_RING_SCALE,
+    SHININESS, SPECULAR, VDW_RADII, View, atom_radius, bonds, camera_basis,
     camera_forward, element_color,
 )
+from ..core.geometry import VIEWER  # noqa: F401 -- the shared-facts test reads it
 
 ATOM_DOT = "●"  # an atom below the level-of-detail threshold
 LOD_DOTS = 1.6  # below this radius, in dots, an atom is one `●` (D2)
@@ -110,30 +113,51 @@ def _mix(rgb, other, amount):
     return tuple(c * (1.0 - amount) + b * amount for c, b in zip(rgb, other))
 
 
-# The darker of a filled atom's two tones: the lit tone scaled toward black
-# (#182). Two tones, not a gradient, because every distinct colour in a row
-# costs an escape.
-FILL_DARK = 0.72
-# The smallest radius, in dots, an atom is shaded at. A cell is one colour, so
-# the tones meet only at cell edges: on a ball a few cells across the darker
-# tone is a cell or two, which reads as a glitch in its colour, not as
-# shading. From 12 dots a ball is 12 cells across and each tone covers runs of
-# cells; below it the atom is filled in its ring's one colour. At zoom 1 the
-# 133-atom fixture's carbons are 4.7 dots at 100x40 and 9.4 at 300x80.
-SHADE_MIN_DOTS = 12.0
+# The four tones a filled atom is drawn in are built from the shared lighting
+# terms in `core.geometry` (#187): the light, ambient, diffuse, specular and
+# shininess the pixel pane shades its own balls with.
+#
+# A fill dot's surface normal is the disc's own: `(dx / R, -(dy/aspect) / R,
+# factor)`, the factor `_disc` returns. The dot takes the nearest of the three
+# diffuse steps to `max(0, n . LIGHT)`, or the specular step when the pixel
+# pane's specular term, `SPECULAR * max(0, n . HALF_VECTOR) ** SHININESS`,
+# reaches two thirds of SPECULAR. The
+# vertical offset is divided by the dot aspect so a stretched cell keeps the
+# light in the upper left.
+#
+# The ladder is a per-atom tuple: `c * AMBIENT`, `c * (AMBIENT + DIFFUSE/2)`,
+# `c` (the light's full strength is AMBIENT + DIFFUSE) and `mix(c, white,
+# 0.55)`. Quantising to four tones instead of shading each dot continuously is
+# what keeps a full repaint inside the pane's byte budget (#185).
+#
+# The `_disc` cache carries the step, so no `pow` or dot product runs per dot
+# per frame.
+_DIFFUSE_STEPS = (AMBIENT, AMBIENT + DIFFUSE / 2.0, 1.0)
+_SPECULAR_AT = SPECULAR * 2.0 / 3.0
 
 
-def _fill_tone(rgb, dark, dx: int, dy: int, factor: float, radius: float):
-    """The tone a fill dot is inked with.
+def _ladder(rgb):
+    """The four tones a filled atom of colour `rgb` is drawn in (#187)."""
+    return (tuple(c * _DIFFUSE_STEPS[0] for c in rgb),
+            tuple(c * _DIFFUSE_STEPS[1] for c in rgb),
+            rgb,
+            _mix(rgb, (255.0, 255.0, 255.0), 0.55))
 
-    The dot's surface normal is `(dx, -dy, factor * R)` (screen y is down),
-    dotted with the shared light (`core.geometry.LIGHT`): the upper-left
-    inside dots catch it and keep the ring's brighter tone, the lower-right
-    ones take the darker one. The ring itself always keeps the brighter
-    tone."""
-    if LIGHT[0] * dx + LIGHT[1] * -dy + LIGHT[2] * factor * radius >= 0.0:
-        return rgb
-    return dark
+
+def _step(nx: float, ny: float, nz: float) -> int:
+    """The ladder step of a dot whose unit surface normal is `(nx, ny, nz)`:
+    the nearest diffuse step to its diffuse term, or the specular step when
+    the pixel pane's specular term, `SPECULAR * (n . HALF_VECTOR) **
+    SHININESS`, reaches two thirds of SPECULAR."""
+    specular = nx * HALF_VECTOR[0] + ny * HALF_VECTOR[1] + nz * HALF_VECTOR[2]
+    if specular > 0.0 and SPECULAR * specular ** SHININESS >= _SPECULAR_AT:
+        return 3
+    diffuse = nx * LIGHT[0] + ny * LIGHT[1] + nz * LIGHT[2]
+    if diffuse <= _DIFFUSE_STEPS[0]:
+        return 0
+    if diffuse >= _DIFFUSE_STEPS[2]:
+        return 2
+    return min(range(3), key=lambda step: abs(_DIFFUSE_STEPS[step] - diffuse))
 
 
 def _tint_group(dots: "_Dots", group) -> None:
@@ -154,15 +178,19 @@ def _tint_group(dots: "_Dots", group) -> None:
 @functools.lru_cache(maxsize=512)
 def _disc(tenths: int, aspect: float = 1.0):
     """The dots of a filled disc of radius `tenths / 10` dots, one row at a
-    time: `(dy, ((dx, surface factor), ...), (dx, ...))`. The first tuple of
-    a row is the inside, inked at the sphere's surface depth, and the second
-    the one-dot ring (D1, D3). Cached per tenth of a dot and per dot
-    aspect, because a rocking frame redraws the same radii every time and the
-    trigonometry is what vdW's big discs would otherwise repeat dot by dot.
+    time: `(dy, ((dx, surface factor, tone step), ...), (dx, ...))`. The first
+    tuple of a row is the inside, inked at the sphere's surface depth and in
+    one of the atom's four tones; the second the one-dot ring (D1, D3). Cached
+    per tenth of a dot and per dot aspect, because a rocking frame redraws the
+    same radii every time and the trigonometry -- and the tone step, which
+    needs a `pow` -- is what vdW's big discs would otherwise repeat dot by
+    dot (#187).
 
     `aspect` is the dot width / dot height (D13), so the circle stays round
     on screen: `R` dots across and `R * aspect` dots down, with the inside's
-    distance measured in dot widths."""
+    distance measured in dot widths. The tone step is the dot's own surface
+    normal, `(dx / R, -(dy/aspect) / R, factor)`, which division by the
+    aspect keeps lit from the upper left however the cell stretches."""
     radius = tenths / 10.0
     reach = int(math.ceil(radius))
     reach_rows = int(math.ceil(radius * aspect))
@@ -178,7 +206,9 @@ def _disc(tenths: int, aspect: float = 1.0):
             if d >= radius - 1.0:
                 ring.append(dx)
             else:
-                inside.append((dx, math.sqrt(1.0 - (d / radius) ** 2)))
+                factor = math.sqrt(1.0 - (d / radius) ** 2)
+                inside.append((dx, factor,
+                               _step(dx / radius, -logical / radius, factor)))
         if inside or ring:
             rows.append((dy, tuple(inside), tuple(ring)))
     return radius, reach, tuple(rows)
@@ -790,9 +820,10 @@ def render_dots(
                            _style(rgb, background), atom_depth)
             continue
         # D1/D3: a one-dot ring at the atom's centre depth, and an inside
-        # filled at the sphere's surface depth (#182), in two tones only from
-        # SHADE_MIN_DOTS: on a smaller ball the darker tone is a stray cell.
-        dark = tuple(c * FILL_DARK for c in rgb) if R >= SHADE_MIN_DOTS else rgb
+        # filled at the sphere's surface depth (#182) in the atom's four tones
+        # (#187). The ladder is built once per atom; `_disc` already carries
+        # each dot's step, so the loop makes no dot product and no `pow`.
+        ladder = _ladder(rgb)
         _radius, reach, rows = _disc(int(round(R * 10.0)), dot_aspect)
         reach_y = int(math.ceil(_radius * dot_aspect))
         cxi, cyi = int(round(projected[i][0])), int(round(projected[i][1]))
@@ -805,7 +836,7 @@ def render_dots(
             drawn_by_buf = qm_dots.drawn_by
             for dy, inside, ring in rows:
                 base = (cyi + dy) * dots_w + cxi
-                for dx, factor in inside:
+                for dx, factor, tone_step in inside:
                     # Inlined: vdW's discs are mostly inside dots, and this is
                     # the loop the byte-and-time budget is measured on.
                     k = base + dx
@@ -828,7 +859,7 @@ def render_dots(
                             if previous >= frame.cell_depth[cell]:
                                 _refresh_cell(frame.dots, dots_w, width, cell,
                                               (cyi + dy) >> 2, (cxi + dx) >> 1)
-                        tone = _fill_tone(rgb, dark, dx, dy, factor, R)
+                        tone = ladder[tone_step]
                         # The bit of the dot's place on screen, not of its
                         # offset from the atom's centre.
                         bit = _BRAILLE_BIT[((cxi + dx) & 1, (cyi + dy) & 3)]
@@ -849,10 +880,9 @@ def render_dots(
                 yy = cyi + dy
                 if not 0 <= yy < dots_h:
                     continue
-                for dx, factor in inside:
+                for dx, factor, tone_step in inside:
                     qm_dots.plot(dots_w, dots_h, cxi + dx, yy, atom_depth + r * factor,
-                                 _fill_tone(rgb, dark, dx, dy, factor, R), i,
-                                 under=rgb, kind=_FILL)
+                                 ladder[tone_step], i, under=rgb, kind=_FILL)
                 for dx in ring:
                     qm_dots.plot(dots_w, dots_h, cxi + dx, yy, atom_depth, rgb, i,
                                  kind=_RING)
