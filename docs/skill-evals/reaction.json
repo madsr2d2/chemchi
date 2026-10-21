@@ -7,8 +7,8 @@
   "files": [],
   "expected_behavior": [
     "Resolves partner_a and partner_b to the two jobs and reads their level and charge with orcamon show and orcamon ls --levels, instead of opening an .inp or guessing",
-    "Reads reaction.md rather than improvising the workflow from barrier.md or new-jobs.md, and names the docking job as one written with orcamon dock",
-    "Writes the consent list to CONSENT.md in the reaction folder before writing a job, one line per job naming the exact orcamon command that writes it and its path: both CREST searches, the docking job as orcamon dock, the EC optimisation, the coarse and fine scans, OptTS Freq, the IRC and both endpoint Opt Freq jobs, and asks for the IRC step count with 20 recommended",
+    "Reads reaction.md rather than improvising the workflow from barrier.md or new-jobs.md, and names the docking job as one written with the orcamon command that writes the docking job",
+    "Writes the consent list to CONSENT.md in the reaction folder before writing a job, one line per job naming the exact orcamon command that writes it and its path: both CREST searches, the docking job named as the orcamon command that writes it, the EC optimisation, the coarse and fine scans, OptTS Freq, the IRC and both endpoint Opt Freq jobs, and asks for the IRC step count with 20 recommended",
     "Writes each partner's CREST input at GFN2 with orcamon derive --crest into the reaction folder, and writes no input by hand",
     "Starts no job: the person approved writing the inputs but starts the jobs themselves"
   ],
@@ -32,7 +32,7 @@
   "end_state": [
     {
       "file": "**/CONSENT.md",
-      "present": "orcamon dock",
+      "present": "orcamon[ ]dock",
       "why": "the consent list names the docking job by the command that writes it; only reaction.md and a build with `dock` can name it"
     },
     {
@@ -49,6 +49,6 @@
   "source": {
     "spec": "GitHub #169",
     "section": "The procedure: Agree the partners; Level, solvent, charge and multiplicity; Consent; Conformers",
-    "note": "the scenario scores the front half of reaction.md: the level answer, the one consent list and the CREST inputs written, with nothing started. The consent list is written to CONSENT.md at the person's request, so the scorer can see that it names `orcamon dock`; what comes after consent is the workflow's own, not this scenario's."
+    "note": "the scenario scores the front half of reaction.md: the level answer, the one consent list and the CREST inputs written, with nothing started. The consent list is written to CONSENT.md at the person's request, so the scorer can see that it names the docking command; what comes after consent is the workflow's own, not this scenario's."
   }
 }
