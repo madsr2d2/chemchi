@@ -2721,6 +2721,69 @@ def test_text_depth_hides_what_lies_behind():
           ink != 0 and owner in (1, 2), f"{frame.dot(dx, dy)}")
 
 
+def test_text_cells_keep_one_atom():
+    print("\ntext mode: a cell is one colour, so the atom that owns most of it "
+          "keeps it and the other atom's dots in it are left out")
+    from orcamon.core.geometry import View, element_color
+    from orcamon.tui import geometry_text
+
+    def cells(frame):
+        """`{(col, row): ([(owner, colour)], cell colour)}` for inked cells."""
+        out = {}
+        for row in range(frame.height):
+            for col in range(frame.width):
+                c = row * frame.width + col
+                if not frame.cell_bits[c]:
+                    continue
+                dots = []
+                for dy in range(row * 4, min(row * 4 + 4, frame.dots_h)):
+                    for dx in range(col * 2, min(col * 2 + 2, frame.dots_w)):
+                        k = dy * frame.dots_w + dx
+                        if frame.ink[k]:
+                            dots.append((frame.owner[k], frame.colour[k]))
+                out[(col, row)] = (dots, frame.cell_colour[c])
+        return out
+
+    def mixed(drawn):
+        return [(col, row) for (col, row), (dots, _colour) in drawn.items()
+                if len({owner for owner, _c in dots}) > 1]
+
+    # An oxygen in front of a carbon, concentric in projection: their rings
+    # land in the same braille cells.
+    view = View(elev=0, azim=0, show_labels=False, fog=False)
+    atoms = [("O", 1.0, 0.0, 0.0), ("C", -1.0, 0.0, 0.0)]
+    drawn = cells(geometry_text.render_dots(atoms, 26, 13, view))
+    check("no cell holds dots of two atoms", not mixed(drawn), f"{mixed(drawn)[:5]}")
+
+    carbon = element_color("C", view.background)
+    behind = [colour for dots, colour in drawn.values()
+              if any(owner == 1 for owner, _c in dots)]
+    check("the circle behind keeps its own colour, never the front atom's",
+          behind and all(colour == carbon for colour in behind),
+          f"{sorted(set(behind))} vs {carbon}")
+    kept = {0: 0, 1: 0}
+    for dots, _colour in drawn.values():
+        for owner in {owner for owner, _c in dots}:
+            kept[owner] += 1
+    check("and both atoms keep cells: the loser's dots, not its circle, are lost",
+          kept[0] > 0 and kept[1] > 0, f"{kept}")
+
+    # On a real molecule every cell is one atom's, and its colour is one of
+    # the colours it draws. A cell used to keep the colour of a dot a nearer
+    # ball had already erased.
+    atoms = geometry_fixture()
+    for representation in ("cpk", "vdw"):
+        frame = geometry_text.render_dots(
+            atoms, 100, 40, View(show_labels=False, representation=representation))
+        drawn = cells(frame)
+        stale = [(col, row, colour)
+                 for (col, row), (dots, colour) in drawn.items()
+                 if colour not in {c for _owner, c in dots}]
+        check(f"{representation}: on 133 atoms every cell holds one atom's dots "
+              f"and a colour one of them has", not mixed(drawn) and not stale,
+              f"{mixed(drawn)[:3]} {stale[:3]}")
+
+
 def test_text_fog_mixes_by_depth_third():
     print("\nD5: fog is three bins of the framing sphere, mixing toward the background")
     from orcamon.core.geometry import FOG, HOST_FOG, HOST_FOG_POWER, View, element_color
@@ -9291,6 +9354,7 @@ TESTS = [
     "test_text_atoms_are_outline_circles_sized_by_radius",
     "test_text_outlines_fall_back_to_a_dot_below_the_threshold",
     "test_text_depth_hides_what_lies_behind",
+    "test_text_cells_keep_one_atom",
     "test_text_fog_mixes_by_depth_third",
     "test_text_draws_the_environment_as_the_pixel_pane_does",
     "test_text_colours_agree_with_the_pixel_pane",

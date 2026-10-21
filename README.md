@@ -222,7 +222,8 @@ a job restarted some other way, where liveness cannot see it, can read
   full frame's size, and settles to a full-quality frame when it stops. The
   text pane draws the same molecule as depth-ordered outline circles, one per
   atom, sized by the pixel pane's own radius and drawn in the same colours,
-  with bonds as braille lines; a nearer atom hides what lies behind it, fog
+  with bonds as braille lines; a nearer atom hides what lies behind it, a
+  cell is one colour and goes to the atom that owns most of it, fog
   fades by depth in the same three steps, `v` offers the same CPK, vdW and
   wireframe, and `x` ghosts the environment the same way. The drawing is
   corrected for the terminal's cell shape, so the molecule keeps its
