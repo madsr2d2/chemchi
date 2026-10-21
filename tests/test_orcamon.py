@@ -14261,6 +14261,127 @@ def test_check_reads_the_neb_ts_guess():
               f"{code} {doc} {err}")
 
 
+def test_check_flags_a_docker_input():
+    print("\ncheck: a %DOCKER input's GFN method and its guest-first BIAS atoms (#172)")
+    import tempfile
+    from pathlib import Path
+
+    def xyz(n):
+        return f"{n}\nguest\n" + "".join(f"H {i} 0 0\n" for i in range(n))
+
+    def host(n):
+        return "".join(f"H {i} 0 0\n" for i in range(n))
+
+    def docker(bias="{B 0 0}"):
+        return f'%DOCKER\n  GUEST "guest.xyz"\n  BIAS {bias} end\nend\n'
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+
+        def write(name, keywords, bias="{B 0 0}", atoms=2, guest=2, extra=""):
+            d = root / name
+            d.mkdir()
+            (d / "job.inp").write_text(f"{keywords}\n" + docker(bias)
+                                       + extra + f"* xyz 0 1\n{host(atoms)}*\n")
+            if guest is not None:
+                (d / "guest.xyz").write_text(xyz(guest))
+
+        argv = ["--root", str(root), "--liveness", "mtime", "--no-cache"]
+
+        def findings(name):
+            return _json([*argv, "check", name])
+
+        def messages(doc, code):
+            return [f["message"] for f in doc["errors"] if f["code"] == code]
+
+        # The method a %DOCKER input needs.
+        write("no_method", "! r2SCAN-3c")
+        write("dock_only", "! DOCK(GFNFF)")
+        d = root / "no_docker"
+        d.mkdir()
+        (d / "job.inp").write_text("! r2SCAN-3c\n" + "* xyz 0 1\n" + host(2) + "*\n")
+        for name in ("no_method", "dock_only"):
+            code, doc, err = findings(name)
+            check(f"{name}: a %DOCKER input with no GFN method is an error "
+                  f"quoting ORCA's reason",
+                  code == 1 and doc is not None
+                  and any("DOCKER is currently only working with XTB or SURFF" in m
+                          for m in messages(doc, "docker_method")),
+                  f"{code} {doc} {err}")
+
+        code, doc, err = findings("no_docker")
+        check("no %DOCKER block: `! r2SCAN-3c` gets no method finding",
+              code == 0 and doc is not None and doc["errors"] == [],
+              f"{code} {doc} {err}")
+
+        forms = {
+            "xtb_alpb": "! XTB ALPB(water)",
+            "xtb_spaced": "!XTB alpb(water)",
+            "xtb_two_lines": "!xtb\n!alpb(water)",
+            "gfnff": "! GFN-FF",
+            "xtb_dock": "! XTB DOCK(GFNFF)",
+            "gfn2xtb": "! GFN2-XTB",
+            "xtb2_opt": "! XTB2 Opt",
+        }
+        for name, keywords in forms.items():
+            write(name, keywords)
+            code, doc, err = findings(name)
+            check(f"{name}: {keywords!r} names a GFN method",
+                  code == 0 and doc is not None and doc["errors"] == [],
+                  f"{code} {doc} {err}")
+
+        # A BIAS is guest atom first, each atom checked in its own molecule.
+        write("guest_range", "! XTB", "{B 5 0}", atoms=10, guest=2)
+        code, doc, err = findings("guest_range")
+        check("a guest atom past the guest's end names the guest side and its count",
+              code == 1 and doc is not None
+              and any("guest atom 5" in m and "2 atoms" in m
+                      for m in messages(doc, "docker_bias")),
+              f"{code} {doc} {err}")
+
+        write("guest_first_ok", "! XTB", "{B 5 2}", atoms=4, guest=6)
+        code, doc, err = findings("guest_first_ok")
+        check("a guest-first bias in range for both molecules gives no error",
+              code == 0 and doc is not None and doc["errors"] == [],
+              f"{code} {doc} {err}")
+
+        write("host_range", "! XTB", "{B 0 99}", atoms=2, guest=2)
+        code, doc, err = findings("host_range")
+        check("a host atom past the host's end names the host side",
+              code == 1 and doc is not None
+              and any("host atom 99" in m for m in messages(doc, "docker_bias")),
+              f"{code} {doc} {err}")
+
+        write("several", "! XTB", "{B 5 2} {B 1 3} {B 6 1} {B 3 4}",
+              atoms=4, guest=6)
+        code, doc, err = findings("several")
+        check("each {B} in one BIAS is checked: the bad guest 6 and host 4 are named",
+              code == 1 and doc is not None
+              and any("guest atom 6" in m for m in messages(doc, "docker_bias"))
+              and any("host atom 4" in m for m in messages(doc, "docker_bias")),
+              f"{code} {doc} {err}")
+
+        write("guest_missing", "! XTB", "{B 0 99}", atoms=2, guest=None)
+        code, doc, err = findings("guest_missing")
+        check("a missing guest file leaves the host side checked and does not crash",
+              code == 1 and doc is not None
+              and any("host atom 99" in m for m in messages(doc, "docker_bias"))
+              and not any("guest" in m for m in messages(doc, "docker_bias")),
+              f"{code} {doc} {err}")
+
+        # The input-wide atom check still reads everything outside %DOCKER.
+        write("geom_outside", "! XTB", "{B 0 0}", atoms=2, guest=2,
+              extra="%geom\n  TS_Mode {B 5 0}\nend\n")
+        code, doc, err = findings("geom_outside")
+        check("a {B} outside %DOCKER is still checked against the geometry",
+              code == 1 and doc is not None
+              and any(f["code"] == "index_range"
+                      and "atom 5 in `{B 5 0}`" in f["message"]
+                      for f in doc["errors"])
+              and not any(f["code"] == "docker_bias" for f in doc["errors"]),
+              f"{code} {doc} {err}")
+
+
 def test_derive_writes_a_single_point():
     print("\nderive --single-point: the level only, its run-type blocks dropped")
     with _Tree() as t:
@@ -22576,6 +22697,7 @@ TESTS = [
     "test_derive_writes_an_neb_ts_image_count_and_guess",
     "test_derive_neb_ts_refuses_a_bad_guess",
     "test_check_reads_the_neb_ts_guess",
+    "test_check_flags_a_docker_input",
     "test_derive_writes_a_single_point",
     "test_derive_writes_a_scan",
     "test_a_draft_scans_only_when_asked",

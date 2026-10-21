@@ -37,6 +37,14 @@ _NEB_END_RE = re.compile(r'^\s*NEB_End_XYZFile\s+"([^"\n]+)"', re.IGNORECASE | r
 # `%geom` setting such as `TS_Mode {B ...}` is not mistaken for it.
 _NEB_TS_RE = re.compile(r'(?<![\w-])TS\s+"([^"\n]+)"', re.IGNORECASE)
 
+# The guest ensemble a `%DOCKER` block docks: `GUEST "guest.xyz"`, on its own
+# line or beside the block's other settings. Only the first is read.
+_DOCKER_GUEST_RE = re.compile(r'\bGUEST\s+"([^"\n]+)"', re.IGNORECASE)
+# A bond bias: `BIAS {B i j}`. `i` is the guest's atom and `j` the host's,
+# each 0-based in its own molecule, so `check` reads these here rather than
+# through `atom_references`, which knows only the input's own geometry.
+_DOCKER_BIAS_RE = re.compile(r"\{\s*B\s+([^{}]*)\}", re.IGNORECASE)
+
 # The `%` names that open a multi-line block ORCA reads with its own `end`
 # (D18). A name the checker cannot place is never the reason for a finding: a
 # false error would make `run` refuse a valid job, so only these are examined.
@@ -164,27 +172,47 @@ def _unbalanced_blocks(text: str) -> list:
     return findings
 
 
+def _block_lines(text: str, name: str) -> list:
+    """Every `%name` block in the input: its lines from the opener to where
+    its body stops (exclusive), the opener's line index, and that stop. A
+    `%compound` script ends the walk, as it does for the block check."""
+    lines = _COMMENT_RE.sub("", text).splitlines()
+    found = []
+    i = 0
+    while i < len(lines):
+        m = _OPENING_RE.match(lines[i])
+        if m is not None:
+            block = m.group(1).lower()
+            if block == "compound":
+                break
+            if block == name:
+                _, stop = _block_end(lines, i)
+                found.append((lines[i:stop], i, stop))
+                i = stop
+                continue
+        i += 1
+    return found
+
+
 def _neb_block_lines(text: str) -> list:
     """Every line inside a `%neb` block, from the opener to where its body
     stops, so a `TS "FILE"` setting is read there and not when the same words
     appear in another block. A `%compound` script ends the walk, as it does
     for the block check."""
-    lines = _COMMENT_RE.sub("", text).splitlines()
-    body = []
-    i = 0
-    while i < len(lines):
-        m = _OPENING_RE.match(lines[i])
-        if m is not None:
-            name = m.group(1).lower()
-            if name == "compound":
-                break
-            if name == "neb":
-                _, stop = _block_end(lines, i)
-                body.extend(lines[i:stop])
-                i = stop
-                continue
-        i += 1
-    return body
+    return [line for body, _start, _stop in _block_lines(text, "neb") for line in body]
+
+
+def _blank_blocks(text: str, blocks: list) -> str:
+    """`text` with each of `blocks`' lines blanked: those atom numbers belong
+    to the block's own molecule and are checked there, so the input-wide atom
+    check does not read them against this input's geometry."""
+    lines = text.splitlines()
+    if not blocks:
+        return text
+    for _body, start, stop in blocks:
+        for i in range(start, min(stop, len(lines))):
+            lines[i] = ""
+    return "\n".join(lines)
 
 
 def _named_xyz_findings(job, name: str, atoms, code: str, missing: str,
@@ -211,6 +239,56 @@ def _named_xyz_findings(job, name: str, atoms, code: str, missing: str,
     return []
 
 
+def _names_a_gfn_method(keywords: list) -> bool:
+    """Whether a `!` token names a GFN method. A `DOCK(...)` token names
+    DOCKER's swarm surface rather than the method, so it does not count."""
+    for token in keywords:
+        upper = token.upper()
+        if upper.startswith("DOCK("):
+            continue
+        if "XTB" in upper or "GFN" in upper:
+            return True
+    return False
+
+
+def _docker_findings(job, blocks: list, atoms) -> list:
+    """The bond-bias atoms a `%DOCKER` input gets wrong: each `{B i j}` is
+    checked guest first, `i` against the first record of the guest file and
+    `j` against the input's geometry. An atom ORCA cannot place silently
+    applies no bias at all. A guest file that cannot be read leaves its side
+    unchecked; the host side is still read."""
+    findings: list[Finding] = []
+    for body, _start, _stop in blocks:
+        block = "\n".join(body)
+        guest = _DOCKER_GUEST_RE.search(block)
+        guest_atoms = None
+        if guest is not None:
+            path = Path(guest.group(1))
+            if not path.is_absolute():
+                path = job.state.path / path
+            guest_atoms = read_xyz(path)
+        for m in _DOCKER_BIAS_RE.finditer(block):
+            tokens = m.group(1).replace(",", " ").split()
+            if len(tokens) < 2:
+                continue
+            try:
+                guest_atom, host_atom = int(tokens[0]), int(tokens[1])
+            except ValueError:
+                continue
+            if guest_atoms is not None and not 0 <= guest_atom < len(guest_atoms):
+                findings.append(Finding(
+                    "docker_bias",
+                    f"{m.group(0)}: guest atom {guest_atom} is out of range: "
+                    f"{guest.group(1)} has {len(guest_atoms)} atoms "
+                    f"(0-{len(guest_atoms) - 1})"))
+            if atoms and not 0 <= host_atom < len(atoms):
+                findings.append(Finding(
+                    "docker_bias",
+                    f"{m.group(0)}: host atom {host_atom} is out of range: "
+                    f"the geometry has {len(atoms)} atoms (0-{len(atoms) - 1})"))
+    return findings
+
+
 def _machine_memory_mb() -> int | None:
     """This machine's physical memory in MB, or None where `sysconf` cannot
     say (a platform without it, or a quantity it does not support)."""
@@ -227,9 +305,11 @@ def check_input(job) -> InputCheck:
     names; any other form is skipped with a warning rather than guessed at.
     With a geometry, the elements are counted against the whole system's
     charge and multiplicity and every atom number the input names is checked
-    against its size. Independently of the geometry, the process and memory
-    requests are compared with this machine and an existing output is
-    reported: a re-run would overwrite it."""
+    against its size. A `%DOCKER` input must also name a GFN method on a `!`
+    line, and its `BIAS` atoms are read in their own molecule -- guest first,
+    host second -- not against the input's geometry. Independently of the
+    geometry, the process and memory requests are compared with this machine
+    and an existing output is reported: a re-run would overwrite it."""
     inp = job.input
     text = job.inp_path.read_text(errors="replace")
     errors: list[Finding] = []
@@ -278,6 +358,18 @@ def check_input(job) -> InputCheck:
         errors += _named_xyz_findings(
             job, guess.group(1), atoms, "neb_ts_guess",
             "the NEB TS guess this input names", "the NEB TS guess")
+
+    # A `%DOCKER` input: ORCA runs the docking only at a GFN level, and each
+    # bond-bias atom is read in its own molecule's numbering, so the
+    # input-wide atom check below reads everything outside the block.
+    docker = _block_lines(text, "docker")
+    if docker:
+        if not _names_a_gfn_method(inp.keywords):
+            errors.append(Finding(
+                "docker_method",
+                "no `!` line names a GFN method (an XTB or GFN keyword): "
+                "DOCKER is currently only working with XTB or SURFF"))
+        errors += _docker_findings(job, docker, atoms)
     seed_hessian_displacements = final_hessian_displacements = None
 
     charge = mult = electrons = None
@@ -327,7 +419,7 @@ def check_input(job) -> InputCheck:
             seed_hessian_displacements = 3 * n
         if "numfreq" in runs or ("freq" in runs and inp.multilayer):
             final_hessian_displacements = 6 * n
-        for name, indices in atom_references(text):
+        for name, indices in atom_references(_blank_blocks(text, docker)):
             first = next((i for i in indices if i >= n), None)
             if first is not None:
                 errors.append(Finding(
