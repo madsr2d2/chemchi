@@ -1637,7 +1637,10 @@ def test_derive_from_a_docker_input_with_no_result_is_unchanged():
     print("\nderive: a %DOCKER input with no result keeps its block and its charge")
     with _Tree() as t:
         _docker_input_without_a_result(t.root / "dock_draft")
-        code, out, err = t.run("derive", "dock_draft", "--keywords", "! r2SCAN-3c Opt",
+        # A GFN level: the draft keeps `%DOCKER`, and `check` (#172) errors on
+        # a DOCKER input whose `!` line names none, which would make `derive`
+        # exit 1 for a reason this test is not about.
+        code, out, err = t.run("derive", "dock_draft", "--keywords", "! XTB Opt",
                                "--no-focus", "--draft", str(t.root / "d_kept"))
         written = (t.root / "d_kept" / "job.inp").read_text()
         check("the draft keeps the %DOCKER block and the input's 0 1, and warns that the "
