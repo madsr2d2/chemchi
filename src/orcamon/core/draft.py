@@ -141,6 +141,17 @@ class Draft:
 
 
 @dataclass
+class Dock:
+    """A docking job's draft: the draft's own files and the guest ensemble
+    written beside them."""
+    directory: Path
+    input: Path
+    geometry: Path
+    guest_file: Path
+    warnings: list
+
+
+@dataclass
 class Replace:
     """An in-place replace (D15): the seed files that were written and the
     `.bak` files that hold what they were before."""
@@ -704,6 +715,55 @@ def write_new(atoms, directory, source: str, keywords: str, charge: int, mult: i
     input_path = directory / f"{stem}.inp"
     input_path.write_text(f"{header}{line}\n* xyzfile {charge} {mult} {stem}.xyz\n")
     return Draft(directory, input_path, geometry, [])
+
+
+def write_dock(host_atoms, host_comment: str, guest_frames, guest_comment: str,
+               keywords: str, charge: int, mult: int, host_atom: int, guest_atom: int,
+               ec_atoms, provenance: str, note: str,
+               directory, own_note: str | None = None) -> "Dock":
+    """Write an ORCA-DOCKER job from two jobs' geometries (D20).
+
+    The input names the host's geometry (`* xyzfile C M host.xyz`, with
+    `host.xyz` written beside it) and a `%DOCKER` block whose `GUEST
+    "guest.xyz"` names the multi-XYZ written from `guest_frames`, one record
+    per chosen guest point. `BIAS {B GUEST_ATOM HOST_ATOM} end` is guest atom
+    first, each 0-based in its own molecule. `keywords` is the whole `!` line
+    (`! XTB` or `! GFN-FF`, with `ALPB(NAME)` when asked); the draft carries no
+    `%pal` block. `provenance` is the `# orcamon dock:` line naming HOST and
+    GUEST, `note` the Note that says what the job is, and `ec_atoms` the pair
+    written into that Note as the complex's atom numbers. `own_note` is the
+    person's `--note TEXT`, one comment line per line, as the other writers
+    write it. Every refusal -- an empty note, a directory that exists, a
+    parent that does not -- comes before anything is created."""
+    directory = Path(directory)
+    keywords = keywords.strip()
+    if not keywords:
+        raise DraftError("the keywords line is empty")
+    if own_note is not None and not own_note.strip():
+        raise DraftError("the note is empty")
+    if directory.exists():
+        raise DraftError(f"{directory} exists: a draft never goes into an existing directory")
+    if not directory.parent.is_dir():
+        raise DraftError(f"{directory.parent} does not exist: a draft directory is made in an existing one")
+    header = _with_note(f"# orcamon dock: {provenance}\n", own_note)
+    header += (f"# {note}\n"
+               f"# EC atoms: {ec_atoms[0]} {ec_atoms[1]}\n")
+    line = keywords if keywords.startswith("!") else f"! {keywords}"
+    content = (header
+               + f"{line}\n"
+               + "%DOCKER\n"
+               + '  GUEST "guest.xyz"\n'
+               + f"  BIAS {{B {guest_atom} {host_atom}}} end\n"
+               + "END\n"
+               + f"* xyzfile {charge} {mult} host.xyz\n")
+    directory.mkdir()
+    geometry = directory / "host.xyz"
+    geometry.write_text(xyz_text(host_atoms, host_comment))
+    guest_file = directory / "guest.xyz"
+    guest_file.write_text("".join(xyz_text(atoms, guest_comment) for atoms in guest_frames))
+    input_path = directory / "job.inp"
+    input_path.write_text(content)
+    return Dock(directory, input_path, geometry, guest_file, [])
 
 
 def write_replace(job: Job, atoms: list, note: str,

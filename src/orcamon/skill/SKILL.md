@@ -204,6 +204,13 @@ geometry came from: read it before reasoning about a job's mechanism, atom
 roles or where its geometry came from, instead of opening the raw `.inp`
 yourself.
 
+`orcamon dock HOST GUEST --host-atom I --guest-atom J` writes an
+ORCA-DOCKER job from two jobs: the host's geometry, one record per chosen
+guest point (the `--guest-points` ensemble), and a `%DOCKER` block whose bond
+bias is guest atom first and host atom second. It prints the picked pair's
+atom numbers in the docked complex, and they are in the draft's Note; it
+starts nothing. Read [new-jobs.md](new-jobs.md) for the writer commands.
+
 Before changing anything:
 - ask the person before `--replace`, and pass `--yes` only after their explicit yes;
 - let `orcamon edit` and `orcamon select` compute coordinates and assemble atom lists;
