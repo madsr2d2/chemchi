@@ -18,8 +18,9 @@ and a nearer dot replaces a farther one, so an atom's filled disc and ring
 hide what lies behind them exactly as the pixel z-buffer does; with
 see-through on, the environment layer is a second buffer composited under
 the QM one, ghosted toward whatever lies behind it. Atoms above the
-level-of-detail threshold are shaded balls -- a one-dot ring around a disc
-inked in two tones -- and below it they stay a single `●`. The dot buffer is `render_dots`' `Frame`: `render` only turns it
+level-of-detail threshold are filled balls -- a one-dot ring around an
+inked disc, shaded in two tones once the ball is `SHADE_MIN_DOTS` across so
+each tone covers runs of cells -- and below it they stay a single `●`. The dot buffer is `render_dots`' `Frame`: `render` only turns it
 into cells, and the pane's click reads the same buffer's owner map (D14).
 
 A cell is one character and so one colour, which eight dots cannot always
@@ -110,6 +111,13 @@ def _mix(rgb, other, amount):
 # (#182). Two tones, not a gradient, because every distinct colour in a row
 # costs an escape.
 FILL_DARK = 0.72
+# The smallest radius, in dots, an atom is shaded at. A cell is one colour, so
+# the tones meet only at cell edges: on a ball a few cells across the darker
+# tone is a cell or two, which reads as a glitch in its colour, not as
+# shading. From 12 dots a ball is 12 cells across and each tone covers runs of
+# cells; below it the atom is filled in its ring's one colour. At zoom 1 the
+# 133-atom fixture's carbons are 4.7 dots at 100x40 and 9.4 at 300x80.
+SHADE_MIN_DOTS = 12.0
 # The pixel pane's light, in camera space: upper left, in front (`raster.LIGHT`).
 _LIGHT_X, _LIGHT_Y, _LIGHT_Z = -0.4, 0.55, 0.73
 
@@ -780,8 +788,9 @@ def render_dots(
                            _style(rgb, background), atom_depth)
             continue
         # D1/D3: a one-dot ring at the atom's centre depth, and an inside
-        # filled at the sphere's surface depth in two tones (#182).
-        dark = tuple(c * FILL_DARK for c in rgb)
+        # filled at the sphere's surface depth (#182), in two tones only from
+        # SHADE_MIN_DOTS: on a smaller ball the darker tone is a stray cell.
+        dark = tuple(c * FILL_DARK for c in rgb) if R >= SHADE_MIN_DOTS else rgb
         _radius, reach, rows = _disc(int(round(R * 10.0)), dot_aspect)
         reach_y = int(math.ceil(_radius * dot_aspect))
         cxi, cyi = int(round(projected[i][0])), int(round(projected[i][1]))
