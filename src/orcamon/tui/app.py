@@ -1822,6 +1822,15 @@ def _fg_escape(style: Style) -> str:
     return f"\x1b[38;2;{triplet.red};{triplet.green};{triplet.blue}m"
 
 
+def _bg_escape(rgb) -> str:
+    """The terminal escape that sets the cell background to `rgb`.
+
+    A direct span write sets only each run's foreground, and Textual ends its
+    own frame on an SGR reset, so without this every cell of a span would
+    land on the terminal's default background instead of the pane's (#184)."""
+    return "\x1b[48;2;%d;%d;%dm" % tuple(rgb)
+
+
 def _changed_spans(previous, rows) -> list[tuple[int, int, int]]:
     """One `(x, y, width)` span for each run of cells that differ between two
     frames' rows, and nothing where a row is unchanged.
@@ -2083,7 +2092,10 @@ class TextGeometry(RotatableGeometryImage):
     (#180): it builds the frame once, diffs its cells against the last
     painted picture, and writes one span per changed run to the terminal.
     An unchanged frame writes nothing. A repaint the cache cannot describe
-    -- a new job, a resize, a theme -- still goes through Textual whole.
+    -- a new job, a resize, a theme -- still goes through Textual whole, and
+    so does a paced frame while a pop-up or a widget on a higher layer is
+    over the pane: the direct write is only used while the pane is the
+    uncovered current screen (#184).
 
     The atoms are bound in `show_job`, which runs under the job's lock,
     rather than read in `render`, which Textual calls whenever it likes --
@@ -2118,6 +2130,10 @@ class TextGeometry(RotatableGeometryImage):
         self._rows: list | None = None
         self._frame_size: tuple[int, int] | None = None
         self._pending: tuple | None = None
+        # Whether the last paced or Textual pass found something painted over
+        # the pane (#184). Frames drawn while covered may never reach the
+        # terminal, so the first frame after the cover repaints whole.
+        self._cover_seen = False
         self._input = Coalescer(self, self.pacer.interval, self._on_change,
                                 steady=True)
 
@@ -2216,6 +2232,51 @@ class TextGeometry(RotatableGeometryImage):
         """Hand the pacer the wire's queue depth before a paced frame."""
         self.pacer.backlog(self.backlog_depth(self.app._driver))
 
+    def _uncovered(self) -> bool:
+        """Whether the pane's own cells are what the compositor paints there
+        (#184).
+
+        A direct span write bypasses Textual's compositor, so it may be used
+        only when the compositor would write the pane's cells anyway: the
+        pane is on the app's current screen, and no widget composited above
+        it -- a modal screen's dialog, a widget on a higher layer -- overlaps
+        its region. `visible_widgets` is in painting order, highest first
+        (the order `Screen.get_widget_at` reads), so a widget before the pane
+        that overlaps it would be painted over the spans."""
+        try:
+            if self.app.screen is not self.screen:
+                return False
+            visible = self.screen._compositor.visible_widgets
+            region, clip = visible[self]
+            mine = region.intersection(clip)
+            for widget, (other, other_clip) in visible.items():
+                if widget is self:
+                    return True
+                if other.intersection(other_clip).overlaps(mine):
+                    return False
+            return True
+        except Exception:
+            # No screen, no compositor, or a compositor mid-update: Textual's
+            # own repaint composites correctly, so anything unknown takes it.
+            return False
+
+    def _covered_now(self) -> bool:
+        """Whether something covers the pane, remembering that it did.
+
+        A frame drawn while a pop-up or a higher-layer widget covers the pane
+        may never reach the terminal, so the diff's `_rows` no longer
+        describes the screen: the first pass after the cover has gone drops
+        it and repaints the pane whole (#184)."""
+        if self._uncovered():
+            if self._cover_seen:
+                self._cover_seen = False
+                self._invalidate()
+                self.refresh()
+            return False
+        self._cover_seen = True
+        self._invalidate()
+        return True
+
     def _invalidate(self) -> None:
         """Drop the cached picture: the next pass paints the pane whole."""
         self._rows = None
@@ -2280,6 +2341,11 @@ class TextGeometry(RotatableGeometryImage):
         size = self.content_size
         if size.width <= 0 or size.height <= 0:
             return
+        if self._covered_now():
+            # Nothing this frame builds may be written where it belongs, and
+            # a direct write would draw over the cover: draw nothing, and
+            # repaint whole once the cover is gone.
+            return
         _frame, rows, text = self._draw_frame(size)
         if rows is None:
             return
@@ -2294,26 +2360,34 @@ class TextGeometry(RotatableGeometryImage):
         self._pending = (size, text, rows)
         self.render()
         if spans and not self._write_spans(rows, spans):
+            # Textual's own repaint, not the changed spans: there is no
+            # driver, or the pane stopped being uncovered between the checks.
+            # Textual composites correctly either way, and a cover's close
+            # leaves a whole repaint behind it.
             self._pending = (size, text, rows)
-            self.refresh(*(Region(x, y, width, 1) for x, y, width in spans))
+            self.refresh()
 
     def _write_spans(self, rows, spans) -> bool:
         """Write one span per changed run straight to the terminal.
 
-        Each run is a cursor move, the changed characters, and one foreground
-        escape per run of one colour; at most one more restores the cursor.
-        The pane's background is the screen's and does not change between
-        paced frames, so a span writes no background: the full paint already
-        set it, and a background escape per run would cost more than the
-        cell's own colour. Returns False when there is no driver to write to,
-        so the caller can fall back to Textual's own repaint."""
+        Each run is the pane's background once, then a cursor move, the
+        changed characters and one foreground escape per run of one colour;
+        at most one more restores the cursor. The background is written
+        because the full paint ends on a reset and a span's cells would
+        otherwise land on the terminal's default background (#184).
+
+        Direct writing bypasses the compositor, so it happens only while the
+        pane is the uncovered current screen (`_uncovered`). Returns False
+        when there is no driver to write to or something is painted over the
+        pane, so the caller can fall back to Textual's own repaint, which
+        composites correctly and covers the pane whole when a pop-up goes."""
         driver = self.app._driver
-        if driver is None:
+        if driver is None or not self._uncovered():
             return False
         origin = self.content_region
         default = _fg_escape(Style(
             color=_rgb_hex(Color.parse(self.app.theme_variables["foreground"]).rgb)))
-        pieces = []
+        pieces = [_bg_escape(tuple(self.background_colors[1].rgb))]
         # The terminal's foreground at the start of a write is whatever the
         # last write left, so the first cell always emits its own escape.
         colour = object()
@@ -2374,6 +2448,13 @@ class TextGeometry(RotatableGeometryImage):
             self._invalidate()
             self._pick_map = None
             return ""
+        if self._covered_now():
+            # Textual is compositing a repaint of the pane under a cover. The
+            # frame it gets is current, but it is not the terminal's own
+            # picture of the pane, so the diff keeps nothing; the first pass
+            # after the cover repaints the pane whole.
+            _frame, _rows, text = self._draw_frame(size)
+            return text
         if self._pending is not None and self._pending[0] == size:
             # The paced paint built this frame and asked for its changed
             # spans; Textual is rendering exactly that picture now.
