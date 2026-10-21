@@ -2,7 +2,7 @@
 
 A text frame used to be paced for the pixel pane's cost. Measured on a 120x45
 pane with synthetic molecules, building one costs about 5 ms at 30 atoms,
-10 ms at 150, 20 ms at 600 and 30 ms at 2000, and a truecolour frame is about
+10 ms at 150, 20 ms at 600 and 30 ms at 2000, and a 256-colour frame is about
 12-27 KB, so cells can be redrawn far more often than an image can be sent.
 
 `FramePacer` is told how long each frame took to build and answers the interval
@@ -34,7 +34,7 @@ from collections import deque
 class FramePacer:
     """The interval the text pane waits between animation frames."""
 
-    # 24 frames a second. At a 120x45 pane a truecolour frame is about 12 KB
+    # 24 frames a second. At a 120x45 pane a 256-colour frame is about 12 KB
     # (30 atoms) to 27 KB (600), so 24 fps is roughly 0.3-0.7 MB/s while
     # turning -- what a good ssh link carries, and the point where braille
     # motion reads as continuous rather than as steps.
