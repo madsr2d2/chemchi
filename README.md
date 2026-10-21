@@ -221,12 +221,14 @@ a job restarted some other way, where liveness cannot see it, can read
   pixel pane the animation moves through interim frames, a fraction of the
   full frame's size, and settles to a full-quality frame when it stops. The
   text pane draws the same molecule as depth-ordered shaded balls, one per
-  atom, filled (and shaded in two tones once zoomed in far enough for each
-  tone to cover several cells) and sized by the pixel pane's own radius, drawn
-  in the same colours, with bonds as braille lines; a nearer atom hides what lies behind it, a
-  cell is one colour and goes to the atom that owns most of it, fog
-  fades by depth in the same three steps, `v` offers the same CPK, vdW and
-  wireframe, and `x` ghosts the environment the same way. The drawing is
+  atom, filled at every size and shaded in three diffuse steps with a
+  specular highlight, each dot from its own surface normal, and sized by the
+  pixel pane's own radius, drawn in the same colours, with bonds as braille
+  lines; a nearer atom hides what lies behind it, a cell is one colour --
+  the mean of its ink snapped to its owner's ladder -- and goes to the atom
+  that owns most of it, so a rim blends its ring and its fill, fog fades by
+  depth in the same three steps, `v` offers the same CPK, vdW and wireframe,
+  and `x` ghosts the environment the same way. The drawing is
   corrected for the terminal's cell shape, so the molecule keeps its
   proportions in any font. It works in any terminal and costs a few KB a
   frame. Both panes draw the bond orders ORCA

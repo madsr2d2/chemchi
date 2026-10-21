@@ -2575,15 +2575,20 @@ def test_the_geometry_panes_share_one_home_for_their_visual_facts():
     names = sorted(
         "BALL_SCALE BALL_BOND_RGB LABEL_RGB SELECTION_RGB SELECTION_RING_SCALE "
         "GROUP_RGB GROUP_TINT ENV_DESATURATE FOG HOST_FOG HOST_FOG_POWER "
-        "SEE_THROUGH_ALPHA".split())
+        "SEE_THROUGH_ALPHA LIGHT AMBIENT DIFFUSE SPECULAR SHININESS VIEWER "
+        "HALF_VECTOR".split())
     source = Path(HERE).parent / "src" / "orcamon"
     assignments = []
     for path in sorted(source.rglob("*.py")):
         for line in path.read_text().splitlines():
-            found = re.match(r"([A-Z][A-Z0-9_]*) *=", line)
-            if found and found.group(1) in names:
-                assignments.append((found.group(1), path.name))
-    check("each of the twelve shared facts is assigned once in src/orcamon, in core/geometry.py",
+            # A tuple assignment is a copy too, so read every name on the
+            # left of the `=`, not just the first.
+            found = re.match(r"([A-Z][A-Z0-9_]*(?: *, *[A-Z][A-Z0-9_]*)*) *=", line)
+            if found:
+                for name in re.split(r" *, *", found.group(1)):
+                    if name in names:
+                        assignments.append((name, path.name))
+    check("each of the nineteen shared facts is assigned once in src/orcamon, in core/geometry.py",
           sorted(name for name, _ in assignments) == names
           and all(where == "geometry.py" for _, where in assignments),
           f"{assignments}")
@@ -2603,6 +2608,23 @@ def test_the_geometry_panes_share_one_home_for_their_visual_facts():
           and raster.atom_radius is geometry.atom_radius
           and text_renderer.ENV_DESATURATE is geometry.ENV_DESATURATE
           and text_renderer.FOG is geometry.FOG)
+
+    lighting = ("LIGHT", "AMBIENT", "DIFFUSE", "SPECULAR", "SHININESS",
+                "HALF_VECTOR")
+
+    def reads(module, name):
+        return (hasattr(geometry, name)
+                and getattr(module, name, None) is getattr(geometry, name))
+
+    # Both renderers read every lighting term they name from the core. The
+    # viewer is named by neither: the pixel renderer's stamp is lit and seen
+    # along +z without naming the eye, and the text one consumes it only
+    # through HALF_VECTOR, which it imports from the core, so neither
+    # renderer needs an import kept alive for this test (#187).
+    unshared = [name for name in lighting
+                if not (reads(text_renderer, name) and reads(raster, name))]
+    check("both panes read the shared lighting terms, not copies",
+          not unshared, f"{unshared}")
 
     for path in sorted(source.rglob("*.py")):
         body = path.read_text()
@@ -2786,20 +2808,32 @@ def test_text_cells_keep_one_atom():
     check("and both atoms keep cells: the loser's dots, not its circle, are lost",
           kept[0] > 0 and kept[1] > 0, f"{kept}")
 
-    # On a real molecule every cell is one atom's, and its colour is one of
-    # the colours it draws. A cell used to keep the colour of a dot a nearer
-    # ball had already erased.
+    # On a real molecule every cell is one atom's, and its colour is on that
+    # owner's four-step ladder (#188). A cell used to keep the colour of a dot
+    # a nearer ball had already erased.
     atoms = geometry_fixture()
     for representation in ("cpk", "vdw"):
         frame = geometry_text.render_dots(
-            atoms, 100, 40, View(show_labels=False, representation=representation))
+            atoms, 100, 40, View(show_labels=False, fog=False,
+                                 representation=representation))
         drawn = cells(frame)
-        stale = [(col, row, colour)
-                 for (col, row), (dots, colour) in drawn.items()
-                 if colour not in {c for _owner, c in dots}]
+        off = []
+        for (col, row), (dots, colour) in drawn.items():
+            owners = {owner for owner, _c in dots}
+            if len(owners) != 1:
+                continue
+            owner = next(iter(owners))
+            cell = row * frame.width + col
+            ks = _cell_dot_indices(frame, cell)
+            # A bond-only cell keeps the stick's grey (#188), off the ladder.
+            if all(frame.dots.kind[k] == geometry_text._STICK for k in ks):
+                continue
+            tones = _tones(element_color(atoms[owner][0], frame.background))
+            if _tone(colour, tones) is None:
+                off.append((col, row, colour))
         check(f"{representation}: on 133 atoms every cell holds one atom's dots "
-              f"and a colour one of them has", not mixed(drawn) and not stale,
-              f"{mixed(drawn)[:3]} {stale[:3]}")
+              f"and a colour on that atom's ladder", not mixed(drawn) and not off,
+              f"{mixed(drawn)[:3]} {off[:3]}")
 
 
 def _fill_disc(frame, atom, radius):
@@ -2853,74 +2887,240 @@ def test_the_text_fill_inks_every_dot_inside_a_ring():
               not uninked, f"{len(uninked)} uninked")
 
 
-def test_the_text_fill_is_two_shaded_tones():
-    print("\n#182: an atom's disc is shaded in two tones by the light from the upper left")
-    from orcamon.core.geometry import View, atom_radius, element_color
+def _tones(base):
+    """The four tones a filled atom's dots are drawn in (#187), built from the
+    lighting terms both panes read: three diffuse steps of the atom's own
+    colour and the specular step, the own colour mixed 0.55 toward white.
+
+    The test builds them from `core.geometry`'s shared ambient and diffuse
+    rather than from the renderer's own ladder, so a private copy of the
+    shading terms in the text pane fails here."""
+    from orcamon.core.geometry import AMBIENT, DIFFUSE
     from orcamon.tui import geometry_text
 
-    view = View(elev=0, azim=0, show_labels=False, fog=False)
-    frame = geometry_text.render_dots([("C", 0.0, 0.0, 0.0)], 40, 20, view)
-    radius = atom_radius("C", "cpk", False) * frame.scale
-    check("the lone atom is at least four dots across", radius >= 4.0, f"{radius:.1f}")
-    lit = element_color("C", view.background)
-    dark = tuple(c * geometry_text.FILL_DARK for c in lit)
-    inside, ring, (cx, cy) = _fill_disc(frame, 0, radius)
-    colours = {frame.colour[k] for k in inside}
-    check("the inside is exactly the two tones, the ring keeps the brighter one",
-          colours == {lit, dark}
-          and all(frame.colour[k] == lit for k in ring),
-          f"{colours} ring {set(frame.colour[k] for k in ring)}")
-    def rim(k):
-        return math.hypot(k % frame.dots_w - cx, k // frame.dots_w - cy) >= 0.9 * radius
-
-    upper = [k for k in inside if rim(k)
-             and k % frame.dots_w < cx and k // frame.dots_w < cy]
-    lower = [k for k in inside if rim(k)
-             and k % frame.dots_w > cx and k // frame.dots_w > cy]
-    check("upper-left inside dots take the lit tone and lower-right the darker one",
-          upper and lower
-          and all(frame.colour[k] == lit for k in upper)
-          and all(frame.colour[k] == dark for k in lower),
-          f"{len(upper)} upper {set(frame.colour[k] for k in upper)}, "
-          f"{len(lower)} lower {set(frame.colour[k] for k in lower)}")
+    full = tuple(base)
+    return (tuple(c * AMBIENT for c in full),
+            tuple(c * (AMBIENT + DIFFUSE / 2.0) for c in full),
+            full,
+            geometry_text._mix(full, (255.0, 255.0, 255.0), 0.55))
 
 
-def test_a_small_text_atom_is_filled_in_one_tone():
-    print("\nan atom too small for its tones to cover runs of cells is filled in "
-          "its ring's one colour; the two tones start at SHADE_MIN_DOTS")
-    from orcamon.core.geometry import View, atom_radius, element_color
+def _tone(colour, tones):
+    """Which ladder step `colour` is, or None when it is off the ladder."""
+    for step, tone in enumerate(tones):
+        if colour is not None and all(abs(c - t) <= 1e-9
+                                      for c, t in zip(colour, tone)):
+            return step
+    return None
+
+
+def _fill_dots(frame, atom, kind=None):
+    """The inked dots `atom` owns, of one kind when `kind` is given."""
+    return [k for k in range(len(frame.owner))
+            if frame.owner[k] == atom and frame.ink[k]
+            and (kind is None or frame.dots.kind[k] == kind)]
+
+
+def test_every_fill_dot_sits_on_its_atoms_four_step_ladder():
+    print("\n#187: every inked fill dot is one of its own atom's four tones")
+    from orcamon.core.geometry import View, element_color
     from orcamon.tui import geometry_text
 
-    # A cell is one colour, so the two tones meet only at cell edges: on a
-    # ball a few cells across the darker tone is a cell or two, which reads
-    # as a glitch in the colour rather than as shading.
     atoms = geometry_fixture()
-    for width, height in ((100, 40), (200, 60), (300, 80)):
-        frame = geometry_text.render_dots(atoms, width, height,
-                                          View(show_labels=False, fog=False))
-        two = sorted({frame.owner[k] for k in range(len(frame.owner))
-                      if frame.ink[k] and frame.dots.kind[k] == geometry_text._FILL
-                      and frame.colour[k] != element_color(atoms[frame.owner[k]][0],
-                                                           frame.background)})
-        check(f"at zoom 1 in a {width}x{height} pane every fill is its atom's "
-              f"one colour", not two, f"{len(two)} atoms shaded, first {two[:3]}")
+    for representation in ("cpk", "vdw"):
+        frame = geometry_text.render_dots(
+            atoms, 100, 40, View(show_labels=False, fog=False,
+                                 representation=representation))
+        off, seen = [], set()
+        for k in range(len(frame.owner)):
+            if not frame.ink[k] or frame.dots.kind[k] != geometry_text._FILL:
+                continue
+            base = element_color(atoms[frame.owner[k]][0], frame.background)
+            step = _tone(frame.colour[k], _tones(base))
+            if step is None:
+                off.append((frame.owner[k], frame.colour[k]))
+            else:
+                seen.add(step)
+        check(f"{representation}: every inked fill dot is on its owner's ladder",
+              not off, f"{len(off)} off; first {off[:2]}")
+        check(f"{representation}: the fixture's balls use all four tones",
+              seen == {0, 1, 2, 3}, f"{sorted(seen)}")
+
+
+def test_a_fill_dots_tone_follows_its_own_normal():
+    print("\n#187: on a lone ball each dot's tone follows its own surface normal, "
+          "so a ramp runs across the ball and the highlight sits upper left")
+    from orcamon.core.geometry import LIGHT, View, atom_radius, element_color
+    from orcamon.tui import geometry_text
 
     view = View(elev=0, azim=0, show_labels=False, fog=False)
-    lit = element_color("C", view.background)
-    for target, tones in ((geometry_text.SHADE_MIN_DOTS - 1.0, 1),
-                          (geometry_text.SHADE_MIN_DOTS + 1.0, 2)):
-        # A lone carbon framed at zoom 1 is far larger than either target, so
-        # zoom it out until its radius in dots is the target.
-        full = geometry_text.render_dots([("C", 0.0, 0.0, 0.0)], 60, 30, view)
-        zoom = target / (atom_radius("C", "cpk", False) * full.scale)
+    cells = (40, 20)
+    # A lone atom at zoom 1 is far larger than nine dots, so zoom out until
+    # its radius is twelve: a ball a person reads as a ball, not a speck.
+    full = geometry_text.render_dots([("C", 0.0, 0.0, 0.0)], *cells, view)
+    zoom = 12.0 / (atom_radius("C", "cpk", False) * full.scale)
+    frame = geometry_text.render_dots(
+        [("C", 0.0, 0.0, 0.0)], *cells,
+        View(elev=0, azim=0, zoom=zoom, show_labels=False, fog=False))
+    radius = atom_radius("C", "cpk", False) * frame.scale
+    check("the lone carbon is at least nine dots across", radius >= 9.0,
+          f"{radius:.1f}")
+    base = element_color("C", view.background)
+    tones = _tones(base)
+    _inside, ring, (cx, cy) = _fill_disc(frame, 0, radius)
+    fill = _fill_dots(frame, 0, geometry_text._FILL)
+    steps = {}
+    off = []
+    for k in fill:
+        steps[k] = _tone(frame.colour[k], tones)
+        if steps[k] is None:
+            off.append((k, frame.colour[k]))
+    check("every inside dot is on the lone atom's ladder", not off,
+          f"{len(off)} off; first {off[:2]}")
+    check("the ball uses three diffuse steps at least",
+          len({steps[k] for k in fill}) >= 3,
+          f"{sorted({steps[k] for k in fill if steps[k] is not None})}")
+    check("the ring keeps the atom's own colour, the ladder's top diffuse step",
+          ring and all(frame.colour[k] == base for k in ring)
+          and _tone(base, tones) == 2,
+          f"{set(frame.colour[k] for k in ring)}")
+
+    x_of = lambda k: k % frame.dots_w - cx
+    y_of = lambda k: k // frame.dots_w - cy
+    upper = [k for k in fill if x_of(k) <= -0.5 * radius and y_of(k) <= -0.5 * radius]
+    lower = [k for k in fill if x_of(k) >= 0.5 * radius and y_of(k) >= 0.5 * radius]
+    mean = lambda group: sum(steps[k] for k in group) / len(group)
+    check("the dots nearest the light are brighter than those away from it",
+          upper and lower and mean(upper) - mean(lower) >= 1.0,
+          f"{mean(upper):.2f} vs {mean(lower):.2f}")
+
+    # One band of equal distance from the centre: every dot there faces the
+    # viewer alike, so what is left is the angle from the light. The mean
+    # tone falls as a dot turns away from it.
+    lx, ly = LIGHT[0], -LIGHT[1]
+    band = [k for k in fill
+            if 0.45 * radius <= math.hypot(x_of(k), y_of(k)) <= 0.9 * radius]
+    angle = {}
+    for k in band:
+        cos = ((x_of(k) * lx + y_of(k) * ly)
+               / (math.hypot(x_of(k), y_of(k)) * math.hypot(lx, ly)))
+        angle[k] = math.degrees(math.acos(max(-1.0, min(1.0, cos))))
+    means = []
+    for low, high in ((0.0, 45.0), (45.0, 90.0), (90.0, 135.0), (135.0, 181.0)):
+        group = [k for k in band if low <= angle[k] < high]
+        means.append(sum(steps[k] for k in group) / len(group) if group else None)
+    check("the tones run in order across the ball, from the light away",
+          all(value is not None for value in means)
+          and all(a >= b - 0.15 for a, b in zip(means, means[1:]))
+          and means[0] - means[-1] >= 0.75, f"{means}")
+
+    specular = [k for k in fill if steps[k] == 3]
+    check("a bright highlight shows, and covers a minority of the fill",
+          specular and len(specular) < len(fill) / 4.0,
+          f"{len(specular)} of {len(fill)}")
+    check("and it sits in the upper left, where the light reflects",
+          specular and all(y_of(k) < 0 for k in specular)
+          and sum(x_of(k) for k in specular) / len(specular) < 0,
+          f"{len(specular)} specular dots")
+
+
+def test_a_ball_of_four_dots_is_still_shaded():
+    print("\n#187: there is no size threshold: the smallest filled ball is shaded too")
+    from orcamon.core.geometry import View, atom_radius, element_color
+    from orcamon.tui import geometry_text
+
+    view = View(elev=0, azim=0, show_labels=False, fog=False)
+    cells = (40, 20)
+    full = geometry_text.render_dots([("C", 0.0, 0.0, 0.0)], *cells, view)
+    zoom = 4.0 / (atom_radius("C", "cpk", False) * full.scale)
+    frame = geometry_text.render_dots(
+        [("C", 0.0, 0.0, 0.0)], *cells,
+        View(elev=0, azim=0, zoom=zoom, show_labels=False, fog=False))
+    radius = atom_radius("C", "cpk", False) * frame.scale
+    check("the lone ball is about four dots across", 3.5 <= radius <= 4.5,
+          f"{radius:.1f}")
+    tones = _tones(element_color("C", view.background))
+    steps = [_tone(frame.colour[k], tones)
+             for k in _fill_dots(frame, 0, geometry_text._FILL)]
+    check("its fill is drawn from more than one of its tones",
+          None not in steps and len(set(steps)) > 1, f"{steps}")
+
+
+def test_a_ball_at_the_panes_edge_is_shaded_too():
+    print("\n#187: an atom whose disc leaves the pane is shaded by the dot-buffer "
+          "path as well as by the inlined one")
+    from orcamon.core.geometry import View, element_color
+    from orcamon.tui import geometry_text
+
+    view = View(elev=0, azim=0, zoom=2.0, show_labels=False, fog=False)
+    frame = geometry_text.render_dots([("C", 0.0, 0.0, 0.0)], 8, 4, view)
+    tones = _tones(element_color("C", view.background))
+    steps = [_tone(frame.colour[k], tones)
+             for k in _fill_dots(frame, 0, geometry_text._FILL)]
+    check("the on-screen part of the ball is inked in its four tones",
+          None not in steps and len(set(steps)) > 1, f"{steps}")
+
+
+def test_a_fogged_ball_fades_and_is_still_shaded():
+    print("\n#187: a distant ball takes the fog and is still shaded from its own "
+          "fogged colour")
+    from orcamon.core.geometry import View
+    from orcamon.tui import geometry_text
+
+    atoms = [("C", -2.5, 0.0, 0.0), ("C", 2.5, 0.0, 0.0)]
+    frame = geometry_text.render_dots(
+        atoms, 80, 40, View(elev=20, azim=-60, show_labels=False, fog=True))
+    rings = {i: {frame.colour[k]
+                 for k in _fill_dots(frame, i, geometry_text._RING)}
+             for i in (0, 1)}
+    check("each ball's ring is one colour, its fogged own colour",
+          all(len(colours) == 1 for colours in rings.values()), f"{rings}")
+    distant = min((0, 1), key=lambda i: math.dist(
+        next(iter(rings[i])), frame.background))
+    base = next(iter(rings[distant]))
+    check("the far ball is faded further toward the background",
+          math.dist(base, frame.background)
+          < math.dist(next(iter(rings[1 - distant])), frame.background),
+          f"{base} vs {next(iter(rings[1 - distant]))}")
+    tones = _tones(base)
+    steps = [_tone(frame.colour[k], tones)
+             for k in _fill_dots(frame, distant, geometry_text._FILL)]
+    check("and its fill is still shaded from that fogged colour",
+          None not in steps and len(set(steps)) > 1, f"{steps}")
+
+
+def test_a_stretched_cell_keeps_the_light_upper_left():
+    print("\n#187: a pane whose dots are not square keeps the light upper left")
+    from orcamon.core.geometry import View, atom_radius, element_color
+    from orcamon.tui import geometry_text
+
+    for aspect in (0.6, 1.7):
+        view = View(elev=0, azim=0, show_labels=False, fog=False)
+        full = geometry_text.render_dots([("C", 0.0, 0.0, 0.0)], 40, 20, view,
+                                         dot_aspect=aspect)
+        zoom = 12.0 / (atom_radius("C", "cpk", False) * full.scale)
         frame = geometry_text.render_dots(
-            [("C", 0.0, 0.0, 0.0)], 60, 30,
-            View(elev=0, azim=0, zoom=zoom, show_labels=False, fog=False))
+            [("C", 0.0, 0.0, 0.0)], 40, 20,
+            View(elev=0, azim=0, zoom=zoom, show_labels=False, fog=False),
+            dot_aspect=aspect)
         radius = atom_radius("C", "cpk", False) * frame.scale
-        colours = {frame.colour[k] for k in range(len(frame.owner))
-                   if frame.ink[k] and frame.dots.kind[k] == geometry_text._FILL}
-        check(f"a lone carbon of radius {radius:.1f} dots is filled in {tones} "
-              f"tone(s)", len(colours) == tones and lit in colours, f"{colours}")
+        tones = _tones(element_color("C", view.background))
+        fill = _fill_dots(frame, 0, geometry_text._FILL)
+        steps = {k: _tone(frame.colour[k], tones) for k in fill}
+        cx = int(round(frame.projected[0][0]))
+        cy = int(round(frame.projected[0][1]))
+        x_of = lambda k: k % frame.dots_w - cx
+        y_of = lambda k: k // frame.dots_w - cy
+        upper = [k for k in fill if x_of(k) <= -0.5 * radius
+                 and y_of(k) <= -0.5 * radius * aspect]
+        lower = [k for k in fill if x_of(k) >= 0.5 * radius
+                 and y_of(k) >= 0.5 * radius * aspect]
+        mean = lambda group: sum(steps[k] for k in group) / len(group)
+        check(f"dot aspect {aspect}: its fill is on the ladder",
+              None not in steps.values(), f"{sorted(set(steps.values()))}")
+        check(f"dot aspect {aspect}: the light still falls on the upper left",
+              upper and lower and mean(upper) - mean(lower) >= 1.0,
+              f"{mean(upper):.2f} vs {mean(lower):.2f}")
 
 
 def test_the_text_fill_keeps_the_spheres_surface_depth():
@@ -3082,100 +3282,161 @@ def test_the_text_fill_respects_the_pick_and_the_group():
             continue
         element = atoms[frame.owner[k]][0]
         raw = element_color(element, frame.background)
-        lit = geometry_text._mix(raw, GROUP_RGB, GROUP_TINT)
-        dark = geometry_text._mix(
-            tuple(c * geometry_text.FILL_DARK for c in raw), GROUP_RGB, GROUP_TINT)
-        if frame.colour[k] not in (lit, dark):
+        # The tint mixes each of the atom's four tones, as it mixes every dot
+        # the group owns (#187).
+        tinted = tuple(geometry_text._mix(tone, GROUP_RGB, GROUP_TINT)
+                       for tone in _tones(raw))
+        if _tone(frame.colour[k], tinted) is None:
             wrong.append((frame.owner[k], frame.colour[k]))
     check("a group atom's fill dots carry the group tint", not wrong,
           f"{len(wrong)}; {wrong[:3]}")
 
 
-def test_an_atoms_ring_takes_its_cells_colour():
-    print("\n#183: an atom's ring takes its cell's colour over its own bond "
-          "stick and fill")
+def _cell_dot_indices(frame, cell):
+    """The inked dot indices of a cell."""
+    row, col = cell // frame.width, cell % frame.width
+    return [dy * frame.dots_w + dx
+            for dy in range(row * 4, min(row * 4 + 4, frame.dots_h))
+            for dx in range(col * 2, min(col * 2 + 2, frame.dots_w))
+            if frame.ink[dy * frame.dots_w + dx]]
+
+
+def _ink_mean(frame, dots):
+    """The mean of a cell's inked dots in 8-bit sRGB, rounded to 8 bits."""
+    n = len(dots)
+    return tuple(int(round(sum(int(round(frame.colour[k][c])) for k in dots) / n))
+                 for c in range(3))
+
+
+def _nearest_tone(mean, tones):
+    """The ladder tone nearest `mean`, in 8-bit RGB."""
+    return min(tones, key=lambda tone: sum((m - t) ** 2 for m, t in zip(mean, tone)))
+
+
+def test_every_cell_takes_the_ladder_tone_nearest_its_ink():
+    print("\n#188: a cell's colour is the mean of its ink, snapped to its "
+          "owner's four-step ladder")
     from orcamon.core.geometry import (
-        BALL_BOND_RGB, GROUP_RGB, GROUP_TINT, View, element_color,
+        GROUP_RGB, GROUP_TINT, View, element_color,
     )
     from orcamon.tui import geometry_text
 
-    def ring_cells(frame):
-        """`[(cell, nearest ring dot of its owner, the cell's dots)]`."""
-        found = []
-        for row in range(frame.height):
-            for col in range(frame.width):
-                cell = row * frame.width + col
-                if not frame.cell_bits[cell]:
-                    continue
-                dots = []
-                for dy in range(row * 4, min(row * 4 + 4, frame.dots_h)):
-                    for dx in range(col * 2, min(col * 2 + 2, frame.dots_w)):
-                        k = dy * frame.dots_w + dx
-                        if frame.ink[k]:
-                            dots.append(k)
-                rings = [k for k in dots
-                         if frame.dots.kind[k] == geometry_text._RING
-                         and frame.dots.drawn_by[k] == frame.owner[k]]
-                if rings:
-                    found.append((cell, max(rings,
-                                            key=lambda k: frame.dots.ink_depth[k]),
-                                  dots))
-        return found
-
     atoms = geometry_fixture()
-    for elev, azim in ((20, -60), (0, 0), (60, 120)):
-        frame = geometry_text.render_dots(
-            atoms, 100, 40,
-            View(elev=elev, azim=azim, fog=False, show_labels=False))
-        cells = ring_cells(frame)
-        grey = [cell for cell, _ring, _dots in cells
-                if frame.cell_colour[cell] == BALL_BOND_RGB]
-        check(f"({elev}, {azim}): no cell holding a ring dot takes the bond "
-              f"stick's grey", cells and not grey, f"{len(grey)} of {len(cells)}")
-        wrong = [(cell, frame.cell_colour[cell], frame.colour[ring])
-                 for cell, ring, _dots in cells
-                 if frame.cell_colour[cell] != frame.colour[ring]]
-        check(f"({elev}, {azim}): every one carries its ring's colour",
-              not wrong, f"{wrong[:3]}")
-
     group = frozenset({10, 11, 12})
-    frame = geometry_text.render_dots(
-        atoms, 100, 40, View(show_labels=False, group=group, fog=False))
-    tinted = [(cell, ring) for cell, ring, _dots in ring_cells(frame)
-              if frame.owner[ring] in group]
-    wrong = [(cell, frame.cell_colour[cell], frame.colour[ring])
-             for cell, ring in tinted
-             if frame.cell_colour[cell] != frame.colour[ring]]
-    expected = {geometry_text._mix(element_color(atoms[i][0], frame.background),
-                                   GROUP_RGB, GROUP_TINT) for i in group}
-    check("with a group tint on, the tinted ring colour wins its cell",
-          tinted and not wrong
-          and all(frame.colour[ring] in expected for _cell, ring in tinted),
-          f"{len(tinted)} cells; {wrong[:3]}")
+    qm = set(range(40))
+    for representation in ("cpk", "vdw"):
+        for elev, azim in ((20, -60), (0, 0), (60, 120)):
+            for see_through, subset, tint in (
+                    (False, None, None),
+                    (False, qm, None),
+                    (False, qm, group),
+                    (True, qm, None),
+                    (True, qm, group)):
+                frame = geometry_text.render_dots(
+                    atoms, 100, 40,
+                    View(elev=elev, azim=azim, show_labels=False, fog=False,
+                         representation=representation, see_through=see_through,
+                         group=() if tint is None else tint), subset)
+                checked, wrong = 0, []
+                for cell in range(frame.width * frame.height):
+                    if not frame.cell_bits[cell]:
+                        continue
+                    dots = _cell_dot_indices(frame, cell)
+                    owners = {frame.owner[k] for k in dots}
+                    if len(owners) != 1:
+                        continue
+                    owner = next(iter(owners))
+                    # A cell inked only by bond sticks keeps the stick's own
+                    # colour; one holding a dot another atom drew keeps its
+                    # ghosted mix (#188).
+                    if all(frame.dots.kind[k] == geometry_text._STICK for k in dots):
+                        continue
+                    if any(frame.dots.drawn_by[k] != owner for k in dots):
+                        continue
+                    tones = _tones(element_color(atoms[owner][0], frame.background))
+                    if tint is not None and owner in tint:
+                        tones = tuple(geometry_text._mix(tone, GROUP_RGB, GROUP_TINT)
+                                      for tone in tones)
+                    want = _nearest_tone(_ink_mean(frame, dots), tones)
+                    got = frame.cell_colour[cell]
+                    if got is None or max(abs(a - b) for a, b in zip(got, want)) > 1e-9:
+                        wrong.append((cell, got, want))
+                    checked += 1
+                check(f"{representation} at ({elev}, {azim}), see-through "
+                      f"{'on' if see_through else 'off'}"
+                      f"{', a QM subset' if subset else ''}"
+                      f"{', with a group' if tint else ''}: every cell's colour "
+                      f"is the ladder tone nearest its ink's mean",
+                      checked and not wrong,
+                      f"{len(wrong)} of {checked}; first {wrong[:3]}")
 
-    # See-through gives the QM atom behind ownership of an environment stick's
-    # dot, but the stick keeps the nearest-dot rule, so the ghosted host still
-    # shows where it crosses a QM ring (user story 14).
+
+def test_a_ghost_cell_keeps_its_ghosted_mix():
+    print("\n#188: a cell holding a host stick's dot in front of a QM ball keeps "
+          "the unsnapped mean of its ink, so the ghost survives")
+    from orcamon.core.geometry import View, element_color
+    from orcamon.tui import geometry_text
+
     scene = [("C", -2.0, 0.0, 0.0),
              ("O", 2.0, -0.7, 0.0), ("O", 2.0, 0.7, 0.0)]
     frame = geometry_text.render_dots(
         scene, 50, 25, View(elev=0, azim=0, show_labels=False, fog=False,
                             see_through=True), {0})
     ghosts = []
-    for cell, ring, dots in ring_cells(frame):
-        nearest = max(dots, key=lambda k: frame.dots.ink_depth[k])
-        if (frame.dots.kind[nearest] == geometry_text._STICK
-                and frame.dots.drawn_by[nearest] in (1, 2)
-                and frame.owner[nearest] == 0):
-            ghosts.append((cell, nearest, ring))
-    wrong = [(cell, frame.cell_colour[cell], frame.colour[nearest])
-             for cell, nearest, _ring in ghosts
-             if frame.cell_colour[cell] != frame.colour[nearest]]
-    keeps = [cell for cell, nearest, ring in ghosts
-             if frame.colour[nearest] != frame.colour[ring]]
-    check("a host stick crossing a QM ring keeps its ghost mix, not the ring's "
-          "colour", ghosts and len(keeps) == len(ghosts) and not wrong,
-          f"{len(ghosts)} cells; {wrong[:3]}")
+    for cell in range(frame.width * frame.height):
+        if not frame.cell_bits[cell]:
+            continue
+        dots = _cell_dot_indices(frame, cell)
+        ghost = [k for k in dots
+                 if frame.dots.kind[k] == geometry_text._STICK
+                 and frame.dots.drawn_by[k] in (1, 2) and frame.owner[k] == 0]
+        behind = [k for k in dots
+                  if frame.dots.kind[k] == geometry_text._RING
+                  and frame.dots.drawn_by[k] == 0 and frame.owner[k] == 0]
+        if ghost and behind:
+            ghosts.append((cell, dots))
+    wrong = [(cell, frame.cell_colour[cell], _ink_mean(frame, dots))
+             for cell, dots in ghosts
+             if frame.cell_colour[cell] != _ink_mean(frame, dots)]
+    check("a host stick crossing a QM ball keeps its cell's unsnapped mean",
+          ghosts and not wrong, f"{len(ghosts)} cells; {wrong[:3]}")
+    tones = _tones(element_color("C", frame.background))
+    snapped = [cell for cell, dots in ghosts
+               if frame.cell_colour[cell] != _nearest_tone(_ink_mean(frame, dots), tones)]
+    check("and that mix is not a ladder tone, so the ghost is not snapped away",
+          ghosts and len(snapped) == len(ghosts), f"{len(snapped)} of {len(ghosts)}")
+
+
+def test_a_stick_only_cell_keeps_the_sticks_colour():
+    print("\n#188: a cell whose ink is bond sticks only keeps the stick's own colour")
+    from orcamon.core.geometry import BALL_BOND_RGB, View, element_color
+    from orcamon.tui import geometry_text
+
+    pair = [("C", 0.0, -0.75, 0.0), ("O", 0.0, 0.75, 0.0)]
+    frame = geometry_text.render_dots(
+        pair, 40, 20, View(elev=0, azim=0, show_labels=False, fog=False))
+    sticks = []
+    for cell in range(frame.width * frame.height):
+        if not frame.cell_bits[cell]:
+            continue
+        dots = _cell_dot_indices(frame, cell)
+        if dots and all(frame.dots.kind[k] == geometry_text._STICK for k in dots):
+            sticks.append((cell, dots))
+    wrong = [(cell, frame.cell_colour[cell], _ink_mean(frame, dots))
+             for cell, dots in sticks
+             if frame.cell_colour[cell] != _ink_mean(frame, dots)]
+    check("a bond-only cell keeps the mean of its own stick dots",
+          sticks and not wrong, f"{len(sticks)} cells; {wrong[:3]}")
+    off_ladder = []
+    for cell, dots in sticks:
+        owner = frame.owner[next(k for k in dots if frame.owner[k] is not None)]
+        tones = _tones(element_color(pair[owner][0], frame.background))
+        if frame.cell_colour[cell] not in tones:
+            off_ladder.append(cell)
+    check("and it is the stick's grey, not a tone on its owner's ladder",
+          sticks and len(off_ladder) == len(sticks)
+          and frame.cell_colour[sticks[0][0]] == BALL_BOND_RGB,
+          f"{len(off_ladder)} of {len(sticks)}")
 
 
 def test_text_fog_mixes_by_depth_third():
@@ -3286,10 +3547,20 @@ def test_text_colours_agree_with_the_pixel_pane():
 
     text_rgbs = []
     for i in range(len(elements)):
-        colours = {frame.colour[k] for k in range(len(frame.owner))
-                   if frame.owner[k] == i and frame.ink[k]}
-        check(f"{elements[i]}: the text pane draws it in one colour", len(colours) == 1, f"{colours}")
-        text_rgbs.append(next(iter(colours)))
+        # Every ball is shaded in four tones now (#187), so the atom no longer
+        # has one colour. The colour the pixel pane's own centre shows is the
+        # atom's own colour -- the ladder's top diffuse step, which the ring
+        # draws -- and the fill's other tones must be that colour's ladder.
+        colours = {frame.colour[k] for k in _fill_dots(frame, i, geometry_text._RING)}
+        check(f"{elements[i]}: the text pane's ring draws it in one colour",
+              len(colours) == 1, f"{colours}")
+        own = next(iter(colours))
+        tones = _tones(own)
+        off = [_tone(frame.colour[k], tones)
+               for k in _fill_dots(frame, i, geometry_text._FILL)]
+        check(f"{elements[i]}: its shaded fill is on the same four-step ladder",
+              None not in off and len(set(off)) > 1, f"{sorted(set(off))}")
+        text_rgbs.append(own)
 
     rows, targets = [], []
     for i, rgb in enumerate(text_rgbs):
@@ -3526,11 +3797,14 @@ def test_text_see_through_ghosts_the_environment():
                                              fog=False, see_through=True), qm)
     _depth, ink, colour, owner = ghosted.dot(cx, cy)
     host = geometry_text._desaturate(element_color("O", view.background))
-    behind = element_color("C", view.background)
-    expected = tuple(SEE_THROUGH_ALPHA * h + (1 - SEE_THROUGH_ALPHA) * b
-                     for h, b in zip(host, behind))
+    # What lies behind is a dot of the QM atom, one of its four shaded tones
+    # (#187), so the ghost mix carries whichever tone is drawn under it.
+    expected = [tuple(SEE_THROUGH_ALPHA * h + (1 - SEE_THROUGH_ALPHA) * b
+                      for h, b in zip(host, tone))
+                for tone in _tones(element_color("C", view.background))]
     check("with x on the host dot is ghosted toward the QM colour behind it",
-          ink != 0 and max(abs(a - b) for a, b in zip(colour, expected)) <= 1,
+          ink != 0 and any(max(abs(a - b) for a, b in zip(colour, want)) <= 1
+                           for want in expected),
           f"{colour} vs {expected}")
     check("and the QM atom behind owns the dot, so a click picks it",
           owner == 0 and geometry_text.atom_at(ghosted, (cx // 2, cy // 4), (50, 25)) == 0,
@@ -3562,12 +3836,14 @@ def test_text_see_through_mix_is_the_pixel_rule():
     cx, cy = int(round(frame.projected[0][0])), int(round(frame.projected[0][1]))
     _depth, ink, colour, owner = frame.dot(cx, cy)
     host = geometry_text._desaturate(element_color("O", view.background))
-    behind = element_color("C", view.background)
-    expected = tuple(SEE_THROUGH_ALPHA * h + (1 - SEE_THROUGH_ALPHA) * b
-                     for h, b in zip(host, behind))
+    # The QM dot behind is one of the atom's four shaded tones (#187).
+    expected = [tuple(SEE_THROUGH_ALPHA * h + (1 - SEE_THROUGH_ALPHA) * b
+                      for h, b in zip(host, tone))
+                for tone in _tones(element_color("C", view.background))]
     check("a host dot over a QM atom is alpha part environment, the rest the QM colour",
           ink != 0 and owner == 0
-          and max(abs(a - b) for a, b in zip(colour, expected)) <= 1,
+          and any(max(abs(a - b) for a, b in zip(colour, want)) <= 1
+                  for want in expected),
           f"{colour} vs {expected}")
 
     far = None
@@ -3883,10 +4159,19 @@ def test_the_text_palette_is_one_shared_contrast_rule():
         centres.append(image[y, x])
     text_rgbs = []
     for i, element in enumerate(elements):
-        colours = {frame.colour[k] for k in range(len(frame.owner))
-                   if frame.owner[k] == i and frame.ink[k]}
-        check(f"{element} on a light surface: one text colour", len(colours) == 1, f"{colours}")
-        text_rgbs.append(next(iter(colours)))
+        # Shaded in four tones (#187): the ring draws the atom's own colour,
+        # the ladder's top diffuse step, and that is what the pixel centre
+        # shows.
+        colours = {frame.colour[k]
+                   for k in _fill_dots(frame, i, geometry_text._RING)}
+        check(f"{element} on a light surface: one ring colour", len(colours) == 1,
+              f"{colours}")
+        own = next(iter(colours))
+        off = [_tone(frame.colour[k], _tones(own))
+               for k in _fill_dots(frame, i, geometry_text._FILL)]
+        check(f"{element} on a light surface: its fill shares the four-step ladder",
+              None not in off, f"{sorted(step for step in off if step is not None)}")
+        text_rgbs.append(own)
     rows, targets = [], []
     for i, rgb in enumerate(text_rgbs):
         for channel, value in zip(rgb, centres[i]):
@@ -9808,14 +10093,20 @@ TESTS = [
     "test_text_depth_hides_what_lies_behind",
     "test_text_cells_keep_one_atom",
     "test_the_text_fill_inks_every_dot_inside_a_ring",
-    "test_the_text_fill_is_two_shaded_tones",
-    "test_a_small_text_atom_is_filled_in_one_tone",
+    "test_every_fill_dot_sits_on_its_atoms_four_step_ladder",
+    "test_a_fill_dots_tone_follows_its_own_normal",
+    "test_a_ball_of_four_dots_is_still_shaded",
+    "test_a_ball_at_the_panes_edge_is_shaded_too",
+    "test_a_fogged_ball_fades_and_is_still_shaded",
+    "test_a_stretched_cell_keeps_the_light_upper_left",
     "test_the_text_fill_keeps_the_spheres_surface_depth",
     "test_an_atom_crossing_the_edge_fills_its_on_screen_inside",
     "test_the_text_fill_picking_answers_the_atom_drawn",
     "test_the_text_fill_inks_the_dots_it_covers_wherever_the_atom_sits",
     "test_the_text_fill_respects_the_pick_and_the_group",
-    "test_an_atoms_ring_takes_its_cells_colour",
+    "test_every_cell_takes_the_ladder_tone_nearest_its_ink",
+    "test_a_ghost_cell_keeps_its_ghosted_mix",
+    "test_a_stick_only_cell_keeps_the_sticks_colour",
     "test_text_fog_mixes_by_depth_third",
     "test_text_draws_the_environment_as_the_pixel_pane_does",
     "test_text_colours_agree_with_the_pixel_pane",
