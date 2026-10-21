@@ -1301,6 +1301,26 @@ def _one_guest_docker_job(root):
     return root
 
 
+def test_show_and_ls_name_the_docked_guest_of_a_multi_guest_job():
+    print("\nORCA-DOCKER: show and ls name the docked guest, the number --point takes")
+    with _Tree() as t:
+        # The docked guest is guest 1; the last section ORCA printed is guest 3's.
+        _multi_guest_docker_job(t.root / "docker3", docked=1)
+        _multi_guest_docker_job(t.root / "running", complete=(1, 2), docked=None,
+                                finished=False)
+        code, out, err = t.run("show", "docker3")
+        check("show names the docked guest and its own interaction energy, not the last section's pose",
+              code == 0 and "guest 1 docked · interaction energy -5.00 kcal/mol" in out
+              and "(structure" not in out, out + err)
+        code, out, err = t.run("ls")
+        line = next((l for l in out.splitlines() if "docker3" in l), "")
+        check("ls names the docked guest", "docked guest 1" in line and "best pose" not in line,
+              out + err)
+        code, out, err = t.run("show", "running")
+        check("a running job says how many of its guests are docked so far",
+              "2 of 3 guests docked" in out and "(structure" not in out, out + err)
+
+
 def test_a_multi_guest_docker_job_is_one_point_per_guest():
     print("\nORCA-DOCKER: a job of several guests is one point per guest, its best pose")
     from orcamon.core.units import EH_TO_KJ_PER_MOL
@@ -22759,6 +22779,7 @@ TESTS = [
     "test_a_docker_job_shows_the_docked_complex",
     "test_a_docker_job_is_a_path_of_poses",
     "test_a_multi_guest_docker_job_is_one_point_per_guest",
+    "test_show_and_ls_name_the_docked_guest_of_a_multi_guest_job",
     "test_a_one_guest_docker_job_still_reads_pose_by_pose",
     "test_a_non_independent_docker_job_reads_pose_by_pose",
     "test_a_multi_guest_docker_job_without_a_lowest_line",

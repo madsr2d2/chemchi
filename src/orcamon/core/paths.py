@@ -613,6 +613,17 @@ def path_summary(state) -> tuple[str, str] | None:
         if progress is not None:
             return (f"CREST      {progress}", progress)
         return None
+    if _docker_per_guest(state) and state.docker_guests:
+        # One point per guest: name the docked guest, the number `--point`
+        # takes, never the last section's pose number.
+        docked = state.docker_guests.get(state.docker_docked_guest)
+        if docked is not None and docked.lowest_ie_kcal is not None:
+            g = state.docker_docked_guest
+            return (f"DOCKER     guest {g} docked · interaction energy "
+                    f"{docked.lowest_ie_kcal:.2f} kcal/mol", f"docked guest {g}")
+        done = sum(1 for guest in state.docker_guests.values() if guest.lowest_pose is not None)
+        n = state.docker_structures_read
+        return (f"DOCKER     {done} of {n} guests docked", f"{done}/{n} guests")
     if state.docker_lowest_structure is not None:
         n = state.docker_lowest_structure
         return (f"DOCKER     lowest interaction energy {state.docker_lowest_ie_kcal:.2f} "
