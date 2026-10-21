@@ -23654,6 +23654,39 @@ def test_an_overlay_over_the_rocking_text_pane_stays_and_leaves_no_stale_cell():
         asyncio.run(drive())
 
 
+def test_textuals_own_repaint_after_a_span_write_sends_the_current_picture():
+    print("\n#184: after the pane writes a paced frame's spans itself, a repaint "
+          "Textual makes from its own cache sends that frame, not an older one")
+    import asyncio
+
+    from test_monitor import geometry_fixture
+    from textual.color import Color
+
+    from orcamon.tui.app import TextGeometry
+
+    async def drive():
+        pane = TextGeometry()
+        pane._atoms = geometry_fixture()
+        app = _capture_app(pane)
+        async with app.run_test(headless=False, size=(100, 40)) as pilot:
+            await pilot.pause(0.3)
+            fg = tuple(Color.parse(app.theme_variables["foreground"]).rgb)
+            for _ in range(3):
+                pane.azim = (pane.azim + 5.0) % 360
+                pane._input.request()
+                await pilot.pause(0.2)
+            # A screen-level repaint -- a pop-up closing, a resume -- composites
+            # every widget from Textual's caches without asking the pane to
+            # render again.
+            app.screen.refresh()
+            await pilot.pause(0.3)
+            ok, detail = _terminal_matches(app, _Terminal(100, 40, fg), app._driver)
+            check("after paced span writes and a screen repaint from Textual's "
+                  "cache, every pane cell matches a fresh render", ok, detail)
+
+    asyncio.run(drive())
+
+
 def test_a_covered_text_pane_keeps_turning_where_it_shows():
     print("\n#184: a toast over a corner of the rocking text pane, or a small "
           "pop-up over it, leaves the rest of the pane turning")
@@ -23799,6 +23832,7 @@ TESTS = [
     "test_a_paced_span_keeps_the_panes_background",
     "test_a_rocking_pane_never_draws_over_a_pop_up",
     "test_an_overlay_over_the_rocking_text_pane_stays_and_leaves_no_stale_cell",
+    "test_textuals_own_repaint_after_a_span_write_sends_the_current_picture",
     "test_a_covered_text_pane_keeps_turning_where_it_shows",
     "test_the_text_pane_styles_its_runs_in_256_colours",
     "test_the_text_frame_fits_the_captured_repaint_budget",
