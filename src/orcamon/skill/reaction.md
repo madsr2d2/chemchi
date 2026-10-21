@@ -79,6 +79,12 @@ own cost.
 
 ## Conformers
 
+Every draft path below is inside the reaction folder (see Where it lands). A
+writer makes its draft folder only inside one that exists, so before the first
+draft make the folder and its two parents in the root, `mkdir -p
+PARTNER_A-PARTNER_B/crest PARTNER_A-PARTNER_B/scan`, and run the commands
+below from inside `PARTNER_A-PARTNER_B`.
+
 Search each partner's conformers at GFN2 with the project solvent:
 `orcamon derive --crest imtd-gc --method gfn2 --solvent SOLVENT --draft
 crest/PARTNER` for each. Start each with `orcamon run` and follow it with
