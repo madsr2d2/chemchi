@@ -28,8 +28,11 @@ A cell is one character and so one colour, which eight dots cannot always
 agree on. `_resolve_cells` settles it: the atom that owns most of a cell's
 inked dots keeps the cell and the other atoms' dots in it are left out, so
 a nearer atom never repaints the circle of the atom behind it in its own
-colour. The price is that the loser's ring has a gap where the two shared
-a cell.
+colour. The cell's colour is the mean of the ink it keeps, snapped to the
+nearest of its owner's four tones (#188), so a rim blends its ring and its
+fill; a cell inked only by bond sticks, or holding a see-through ghost's dot,
+keeps its unsnapped mean. The price is that the loser's ring has a gap where
+the two shared a cell.
 
 Pure Python plus Rich: no numpy. The bond search bins atoms into a grid of
 cells sized by the longest bond the geometry's elements can make, so it is
@@ -111,6 +114,28 @@ def _mix(rgb, other, amount):
     if amount <= 0.0:
         return rgb
     return tuple(c * (1.0 - amount) + b * amount for c, b in zip(rgb, other))
+
+
+# One packed ink tally per inked dot so the fill loop records it with a single
+# store, and a cell's tally is the sum of its dots' (#188). The per-dot colours
+# are 8-bit sRGB and a cell holds at most eight dots, so each channel's sum
+# fits in twelve bits; above the colour sums live two 4-bit counts -- the dots
+# that are not bond sticks, and the dots drawn by an atom other than their
+# owner -- which decide the two unsnapped cases without scanning the cell again.
+_PACK_BITS = 12
+_PACK_MASK = (1 << _PACK_BITS) - 1
+_NONSTICK_AT = 3 * _PACK_BITS
+_FOREIGN_AT = _NONSTICK_AT + 4
+_NONSTICK_BIT = 1 << _NONSTICK_AT
+_FOREIGN_BIT = 1 << _FOREIGN_AT
+_FLAG_MASK = 0xF
+
+
+def _pack(colour) -> int:
+    """A colour's 8-bit channels packed into one integer, for the ink sums."""
+    return (int(round(colour[0]))
+            | (int(round(colour[1])) << _PACK_BITS)
+            | (int(round(colour[2])) << (2 * _PACK_BITS)))
 
 
 # The four tones a filled atom is drawn in are built from the shared lighting
@@ -225,15 +250,19 @@ class _Dots:
     there is ink, its braille bit, colour, owner and what drew it.
 
     `cells` is None for an off-screen layer. A live layer (`cells` set) also
-    keeps the three per-cell arrays up to date on every plot, which is what
-    the one-buffer frame uses; the see-through path builds them once after
-    compositing instead. `drawn_by` is the atom whose ink a dot is: under
-    see-through the composite gives the QM atom behind ownership of an
-    environment stick's dot, but the stick still belongs to the environment
-    atom, and the ring rule must see that (#183)."""
+    keeps the per-cell arrays up to date on every plot: the braille bits and
+    the nearest ink's depth and colour, which is what the one-buffer frame
+    uses. Each inked dot also carries its packed ink tally, which
+    `_resolve_cells` sums once per cell (#188). The see-through path builds
+    the cells once after compositing instead. The number of inked dots is the
+    braille bits' count, since each dot has its own bit. `drawn_by` is the
+    atom whose ink a dot is: under see-through the composite gives the QM
+    atom behind ownership of an environment stick's dot, but the stick still
+    belongs to the environment atom, and the cell rule must see that
+    (#183)."""
 
     __slots__ = ("depth", "ink", "colour", "owner", "ink_depth", "under", "cells",
-                 "kind", "drawn_by")
+                 "kind", "drawn_by", "pack")
 
     def __init__(self, size: int, cells=None):
         self.depth = [-math.inf] * size
@@ -245,10 +274,13 @@ class _Dots:
         self.cells = cells
         self.kind = [0] * size
         self.drawn_by: list = [None] * size
+        # Each inked dot's packed 8-bit colour, so the many dots a nearer ball
+        # overwrites leave their cell's ink sums without being re-rounded.
+        self.pack = [0] * size
 
     def plot(self, dots_w: int, dots_h: int, dx: int, dy: int, depth: float,
              colour, owner, ink: bool = True, under=None, owns: bool = True,
-             kind: int = 0, drawn_by=None) -> None:
+             kind: int = 0, drawn_by=None, packed=None) -> None:
         if not (0 <= dx < dots_w and 0 <= dy < dots_h):
             return
         k = dy * dots_w + dx
@@ -259,12 +291,13 @@ class _Dots:
             self.owner[k] = owner
         bit = _BRAILLE_BIT[(dx & 1, dy & 3)]
         if ink:
-            self.ink[k] = bit
-            self.ink_depth[k] = depth
-            self.colour[k] = colour
-            self.under[k] = colour
-            self.kind[k] = kind
-            self.drawn_by[k] = owner if drawn_by is None else drawn_by
+            if packed is None:
+                packed = _pack(colour)
+            if kind != _STICK:
+                packed |= _NONSTICK_BIT
+            actual = owner if drawn_by is None else drawn_by
+            if actual != owner:
+                packed |= _FOREIGN_BIT
             if self.cells is not None:
                 bits, ink_depth, cell_colour = self.cells
                 width = dots_w // 2
@@ -272,6 +305,13 @@ class _Dots:
                 bits[cell] |= bit
                 if depth >= ink_depth[cell]:
                     ink_depth[cell], cell_colour[cell] = depth, colour
+            self.ink[k] = bit
+            self.ink_depth[k] = depth
+            self.colour[k] = colour
+            self.under[k] = colour
+            self.kind[k] = kind
+            self.drawn_by[k] = actual
+            self.pack[k] = packed
             return
         previous = self.ink_depth[k]
         self.ink[k] = 0
@@ -287,26 +327,37 @@ class _Dots:
             bits[cell] &= ~bit
             if previous >= ink_depth[cell]:
                 _refresh_cell(self, dots_w, width, cell, dy >> 2, dx >> 1)
+        self.pack[k] = 0
 
 
-def _resolve_cells(dots: _Dots, dots_w: int, width: int, height: int) -> None:
-    """One owner per cell: the atom that owns most of a cell's inked dots
-    keeps the cell, and the other atoms' dots in it are not drawn.
+
+def _resolve_cells(dots: _Dots, dots_w: int, width: int, height: int,
+                   ladders=None) -> None:
+    """One owner per cell, and the cell's colour from the mean of its ink.
 
     A braille cell is one character, so it carries one colour, and a cell
-    that holds two atoms' dots has to give one of them up. The nearest
-    atom's colour used to take the whole cell, which repainted the circle
-    of the atom behind it in the front atom's colour. Here the atom with
-    the most dots in the cell keeps it -- a tie goes to the nearer one --
-    so the loser loses those dots instead of its colour, and a cell never
-    paints one atom's dots in another atom's colour.
+    that holds two atoms' dots has to give one of them up. The atom with the
+    most dots in the cell keeps it -- a tie goes to the nearer one -- so the
+    loser loses those dots instead of its colour, and a cell never paints one
+    atom's dots in another atom's colour. That owner rule and its tie-break
+    are unchanged, so picking, the owner map and the loser's gap are unchanged
+    too.
 
-    One atom's dots can still differ in colour -- its ring, its fill and its
-    own CPK bond stick -- and its ring takes the cell's colour over its own
-    stick and fill, so a stick never repaints its own circle. A dot another
-    atom drew keeps the nearest-dot rule: under see-through the composite
-    gives the QM atom behind ownership of an environment stick's dot, and
-    that stick keeps the ghost mix it was given.
+    The colour is the mean of the kept dots' 8-bit sRGB colours, snapped to
+    the ladder tone nearest it (#188). `ladders[owner]` is that owner's four
+    tones, built once per atom per frame; a cell whose owner has no ladder --
+    an environment atom, which draws only sticks -- keeps its mean. Two cases
+    keep the unsnapped mean: a cell whose ink is only bond sticks (a bond has
+    no surface to shade), and a cell holding a dot drawn by an atom other
+    than its owner (the see-through ghost, whose mix must survive). The ring
+    used to take its cell over its own stick and fill (#183); the mean
+    supersedes that rule, since a ring cell lands on a ring-like tone without
+    a special case.
+
+    Each inked dot carries its packed ink tally, so a cell's tally is the sum
+    of its eight dots' tallies. A cell whose dots all belong to one atom is
+    settled from that sum without building the vote, so only the contested
+    cells pay for the owner rule.
 
     The losers keep their owner -- the owner map still says whose dot it is
     -- but lose their depth: nothing is drawn there any more, so they no
@@ -320,33 +371,55 @@ def _resolve_cells(dots: _Dots, dots_w: int, width: int, height: int) -> None:
             if not bits[cell]:
                 continue
             x0, y0 = col * 2, row * 4
-            drawn = []
-            counts = {}
-            nearest = {}
+            # One pass for the common cell, whose eight dots all belong to one
+            # atom: that atom owns it and the tally is the sum of the dots'
+            # packed tallies. Only a contested cell pays for the vote.
+            winner = None
+            contested = False
+            total = 0
             for dy in range(4):
                 base = (y0 + dy) * dots_w + x0
                 for dx in range(2):
                     k = base + dx
                     if not dots.ink[k]:
                         continue
+                    total += dots.pack[k]
                     owner = dots.owner[k]
-                    drawn.append(k)
-                    # The fill rides along with its atom's ring and stick
-                    # dots but does not vote: the one-owner rule still
-                    # counts the same dots it counted before the fill
-                    # existed, so a filled atom cannot win a cell from a
-                    # nearer bond just by having more interior ink.
-                    counts[owner] = counts.get(owner, 0) + (
-                        0 if dots.kind[k] == _FILL else 1)
-                    depth = dots.ink_depth[k]
-                    if depth > nearest.get(owner, -math.inf):
-                        nearest[owner] = depth
-            if not drawn:
+                    if winner is None:
+                        winner = owner
+                    elif owner != winner:
+                        contested = True
+                        break
+                if contested:
+                    break
+            if winner is None:
                 continue
-            if len(counts) < 2:
-                winner = next(iter(counts))
-                kept = drawn
-            else:
+            if contested:
+                drawn = []
+                counts = {}
+                nearest = {}
+                total = 0
+                for dy in range(4):
+                    base = (y0 + dy) * dots_w + x0
+                    for dx in range(2):
+                        k = base + dx
+                        if not dots.ink[k]:
+                            continue
+                        owner = dots.owner[k]
+                        drawn.append(k)
+                        total += dots.pack[k]
+                        # The fill rides along with its atom's ring and stick
+                        # dots but does not vote: the one-owner rule still
+                        # counts the same dots it counted before the fill
+                        # existed, so a filled atom cannot win a cell from a
+                        # nearer bond just by having more interior ink.
+                        counts[owner] = counts.get(owner, 0) + (
+                            0 if dots.kind[k] == _FILL else 1)
+                        depth = dots.ink_depth[k]
+                        if depth > nearest.get(owner, -math.inf):
+                            nearest[owner] = depth
+                if not drawn:
+                    continue
                 winner = max(counts, key=lambda owner: (counts[owner], nearest[owner]))
                 keep_bits = 0
                 keep_depth = -math.inf
@@ -356,30 +429,38 @@ def _resolve_cells(dots: _Dots, dots_w: int, width: int, height: int) -> None:
                         if dots.ink_depth[k] > keep_depth:
                             keep_depth = dots.ink_depth[k]
                     else:
+                        total -= dots.pack[k]
                         dots.ink[k] = 0
                         dots.colour[k] = None
                         dots.ink_depth[k] = -math.inf
                         dots.depth[k] = -math.inf
                         dots.kind[k] = 0
                         dots.drawn_by[k] = None
+                        dots.pack[k] = 0
                 bits[cell] = keep_bits
                 ink_depth[cell] = keep_depth
-                kept = [k for k in drawn if dots.ink[k]]
-            # The kept dots' nearest one is what the nearest-dot rule painted.
-            nearest_k = max(kept, key=lambda k: dots.ink_depth[k])
-            # The winner's own ring takes the cell over its own stick and fill
-            # (#183); another atom's dot -- an environment stick the composite
-            # gave the QM atom -- keeps the nearest-dot rule and its ghost.
-            ring = None
-            for k in kept:
-                if (dots.kind[k] == _RING and dots.drawn_by[k] == winner
-                        and (ring is None
-                             or dots.ink_depth[k] > dots.ink_depth[ring])):
-                    ring = k
-            if ring is not None and dots.drawn_by[nearest_k] == winner:
-                cell_colour[cell] = dots.colour[ring]
-            elif len(counts) >= 2:
-                cell_colour[cell] = dots.colour[nearest_k]
+            n = bits[cell].bit_count()
+            if not n:
+                cell_colour[cell] = None
+                continue
+            mean = (int(round((total & _PACK_MASK) / n)),
+                    int(round(((total >> _PACK_BITS) & _PACK_MASK) / n)),
+                    int(round(((total >> (2 * _PACK_BITS)) & _PACK_MASK) / n)))
+            ladder = (None if ladders is None or winner is None
+                      else ladders[winner])
+            nonstick = (total >> _NONSTICK_AT) & _FLAG_MASK
+            foreign = (total >> _FOREIGN_AT) & _FLAG_MASK
+            if ladder is None or not nonstick or foreign:
+                cell_colour[cell] = mean
+            else:
+                best, best_gap = ladder[0], None
+                for tone in ladder:
+                    gap = ((mean[0] - tone[0]) ** 2 + (mean[1] - tone[1]) ** 2
+                           + (mean[2] - tone[2]) ** 2)
+                    if best_gap is None or gap < best_gap:
+                        best, best_gap = tone, gap
+                cell_colour[cell] = best
+
 
 
 def _resolve_picks(dots: _Dots, dots_w: int, width: int, cells, ring_dots) -> None:
@@ -417,13 +498,16 @@ def _resolve_picks(dots: _Dots, dots_w: int, width: int, cells, ring_dots) -> No
                     dots.depth[k] = -math.inf
                     dots.kind[k] = 0
                     dots.drawn_by[k] = None
+                    dots.pack[k] = 0
         bits[cell] = keep
         ink_depth[cell] = math.inf if keep else -math.inf
         cell_colour[cell] = SELECTION_RGB if keep else None
 
 
 def _refresh_cell(dots: _Dots, dots_w: int, width: int, cell: int, row: int, col: int) -> None:
-    bits, ink_depth, cell_colour = dots.cells
+    """Recompute a cell's nearest ink after one of its dots changed. The
+    ink sums are kept incrementally by `plot` and the fill loop."""
+    bits, ink_depth, cell_colour = dots.cells[:3]
     best, colour = -math.inf, None
     base = row * 4 * dots_w + col * 2
     for ddy in range(4):
@@ -436,13 +520,12 @@ def _refresh_cell(dots: _Dots, dots_w: int, width: int, cell: int, row: int, col
 
 
 def _build_cells(dots: _Dots, dots_w: int, height: int, width: int):
-    """`(bits, ink depth, colour)` per cell from a composed layer, in one
-    pass over its dots: a cell's colour is its nearest inked dot's. A cell
-    that ends up holding two atoms' dots is settled afterwards, by
-    `_resolve_cells`."""
-    bits = [0] * (width * height)
-    ink_depth = [-math.inf] * (width * height)
-    colour = [None] * (width * height)
+    """`(bits, nearest ink depth, colour)` per cell from a composed layer, in
+    one pass over its dots, and each dot's packed tally stored on the dot.
+    `_resolve_cells` sums the tallies and settles the owner (#188)."""
+    size = width * height
+    cells = ([0] * size, [-math.inf] * size, [None] * size)
+    bits, ink_depth, colour = cells
     for dy in range(height * 4):
         base = dy * dots_w
         cell_row = (dy >> 2) * width
@@ -452,10 +535,17 @@ def _build_cells(dots: _Dots, dots_w: int, height: int, width: int):
             if not bit:
                 continue
             cell = cell_row + (dx >> 1)
+            packed = _pack(dots.colour[k])
+            if dots.kind[k] != _STICK:
+                packed |= _NONSTICK_BIT
+            if dots.drawn_by[k] != dots.owner[k]:
+                packed |= _FOREIGN_BIT
+            dots.pack[k] = packed
             bits[cell] |= bit
             if dots.ink_depth[k] >= ink_depth[cell]:
                 ink_depth[cell], colour[cell] = dots.ink_depth[k], dots.colour[k]
-    return bits, ink_depth, colour
+    return cells
+
 
 
 class FrameRenderable:
@@ -494,13 +584,13 @@ class Frame:
     (0 for a dot left out of its cell);
     `owner` is the atom that drew the dot -- its ring, its inside, or its
     half of a bond -- or None. `cell_bits`, `cell_depth` and `cell_colour`
-    are per cell: the braille bits, and the nearest inked dot's depth and
-    colour, which `_resolve_cells` leaves as the one atom that owns the
-    cell."""
+    are per cell: the braille bits, the nearest inked dot's depth, and the
+    mean of the cell's ink snapped to its owner's ladder, which
+    `_resolve_cells` settles."""
 
     __slots__ = ("width", "height", "dots_w", "dots_h", "scale", "projected",
-                 "dots", "cell_bits", "cell_depth", "cell_colour", "glyphs",
-                 "background")
+                 "dots", "cell_bits", "cell_depth", "cell_colour",
+                 "glyphs", "background")
 
     def __init__(self, width, height, dots_w, dots_h, scale, projected):
         self.width, self.height = width, height
@@ -510,8 +600,8 @@ class Frame:
         # The colour the picture is fogged toward, which decides the one
         # colour a 256-colour escape may not merge into (#181).
         self.background = (0, 0, 0)
-        cells = ([0] * (width * height), [-math.inf] * (width * height),
-                 [None] * (width * height))
+        size = width * height
+        cells = ([0] * size, [-math.inf] * size, [None] * size)
         self.dots = _Dots(dots_w * dots_h, cells)
         self.cell_bits, self.cell_depth, self.cell_colour = cells
         self.glyphs: dict[int, tuple[str, Style, float]] = {}
@@ -541,7 +631,7 @@ class Frame:
         return (self.depth[k], self.ink[k], self.colour[k], self.owner[k])
 
     def cell(self, col: int, row: int):
-        """`(braille bits, nearest inked colour, nearest ink depth)`."""
+        """`(braille bits, cell colour, nearest ink depth)`."""
         if not (0 <= col < self.width and 0 <= row < self.height):
             return (0, None, -math.inf)
         c = row * self.width + col
@@ -767,6 +857,9 @@ def render_dots(
         if visible[i] and visible[j]:
             has_bond[i] = True
             has_bond[j] = True
+    # Each filled atom's four tones, built once for the whole frame: the dots
+    # are drawn from it and the cells are snapped to it (#188).
+    ladders: list = [None] * n
 
     if representation != "vdw":
         for i, j in pairs:
@@ -821,9 +914,15 @@ def render_dots(
             continue
         # D1/D3: a one-dot ring at the atom's centre depth, and an inside
         # filled at the sphere's surface depth (#182) in the atom's four tones
-        # (#187). The ladder is built once per atom; `_disc` already carries
-        # each dot's step, so the loop makes no dot product and no `pow`.
+        # (#187). The ladder is built once per atom, and kept for the cell
+        # snap (#188); `_disc` already carries each dot's step, so the loop
+        # makes no dot product and no `pow`.
         ladder = _ladder(rgb)
+        ladders[i] = ladder
+        ladder_pack = tuple(_pack(tone) for tone in ladder)
+        # Fills are not sticks and are drawn by their owner, so their tally
+        # carries only the non-stick flag (#188).
+        tone_tally = tuple(packed | _NONSTICK_BIT for packed in ladder_pack)
         _radius, reach, rows = _disc(int(round(R * 10.0)), dot_aspect)
         reach_y = int(math.ceil(_radius * dot_aspect))
         cxi, cyi = int(round(projected[i][0])), int(round(projected[i][1]))
@@ -834,6 +933,8 @@ def render_dots(
             colour_buf = qm_dots.colour
             kind_buf = qm_dots.kind
             drawn_by_buf = qm_dots.drawn_by
+            pack_buf = qm_dots.pack
+            cell_bits, cell_depth = frame.cell_bits, frame.cell_depth
             for dy, inside, ring in rows:
                 base = (cyi + dy) * dots_w + cxi
                 for dx, factor, tone_step in inside:
@@ -848,7 +949,7 @@ def render_dots(
                         cell = ((cyi + dy) >> 2) * width + ((cxi + dx) >> 1)
                         if ink_depth[k] != -math.inf:
                             bits = ink_buf[k]
-                            frame.cell_bits[cell] &= ~bits
+                            cell_bits[cell] &= ~bits
                             previous = ink_depth[k]
                             ink_buf[k] = 0
                             ink_depth[k] = -math.inf
@@ -856,10 +957,11 @@ def render_dots(
                             # The dot is cleared before the cell is
                             # refreshed, or the cell keeps the colour of a
                             # dot it no longer draws.
-                            if previous >= frame.cell_depth[cell]:
+                            if previous >= cell_depth[cell]:
                                 _refresh_cell(frame.dots, dots_w, width, cell,
                                               (cyi + dy) >> 2, (cxi + dx) >> 1)
                         tone = ladder[tone_step]
+                        tally = tone_tally[tone_step]
                         # The bit of the dot's place on screen, not of its
                         # offset from the atom's centre.
                         bit = _BRAILLE_BIT[((cxi + dx) & 1, (cyi + dy) & 3)]
@@ -868,13 +970,14 @@ def render_dots(
                         colour_buf[k] = tone
                         qm_dots.under[k] = tone
                         kind_buf[k] = _FILL
-                        frame.cell_bits[cell] |= bit
-                        if z >= frame.cell_depth[cell]:
-                            frame.cell_depth[cell] = z
+                        pack_buf[k] = tally
+                        cell_bits[cell] |= bit
+                        if z >= cell_depth[cell]:
+                            cell_depth[cell] = z
                             frame.cell_colour[cell] = tone
                 for dx in ring:
                     qm_dots.plot(dots_w, dots_h, cxi + dx, cyi + dy, atom_depth, rgb, i,
-                                 kind=_RING)
+                                 kind=_RING, packed=ladder_pack[2])
         else:
             for dy, inside, ring in rows:
                 yy = cyi + dy
@@ -882,10 +985,11 @@ def render_dots(
                     continue
                 for dx, factor, tone_step in inside:
                     qm_dots.plot(dots_w, dots_h, cxi + dx, yy, atom_depth + r * factor,
-                                 ladder[tone_step], i, under=rgb, kind=_FILL)
+                                 ladder[tone_step], i, under=rgb, kind=_FILL,
+                                 packed=ladder_pack[tone_step])
                 for dx in ring:
                     qm_dots.plot(dots_w, dots_h, cxi + dx, yy, atom_depth, rgb, i,
-                                 kind=_RING)
+                                 kind=_RING, packed=ladder_pack[2])
 
     if see_through:
         frame.dots = _compose(dots_w, dots_h, qm_dots, env_dots, background)
@@ -894,15 +998,26 @@ def render_dots(
         # and before the picks, which draw over the frame untinted.
         _tint_group(frame.dots, group)
     if see_through or group:
-        frame.cell_bits, frame.cell_depth, frame.cell_colour = _build_cells(
-            frame.dots, dots_w, height, width)
-        frame.dots.cells = (frame.cell_bits, frame.cell_depth, frame.cell_colour)
+        cells = _build_cells(frame.dots, dots_w, height, width)
+        frame.cell_bits, frame.cell_depth, frame.cell_colour = cells
+        frame.dots.cells = cells
+    # The snap reads the tinted ladder for a group atom, exactly as
+    # `_tint_group` tints the dots it owns (#188).
+    if group:
+        cell_ladders = [None] * n
+        for i, ladder in enumerate(ladders):
+            if ladder is not None:
+                cell_ladders[i] = (tuple(_mix(tone, GROUP_RGB, GROUP_TINT)
+                                         for tone in ladder) if i in group else ladder)
+    else:
+        cell_ladders = ladders
 
-    # One owner per cell, before the labels and the picks: a cell is one
-    # character and carries one colour, so where two atoms' dots share it
-    # the loser loses those dots rather than having them repainted in the
-    # winner's colour.
-    _resolve_cells(frame.dots, dots_w, width, height)
+    # One owner per cell, and its colour from the mean of its ink snapped to
+    # the owner's ladder, before the labels and the picks: a cell is one
+    # character and carries one colour, so where two atoms' dots share it the
+    # loser loses those dots rather than having them repainted in the winner's
+    # colour.
+    _resolve_cells(frame.dots, dots_w, width, height, cell_ladders)
 
     # D9: `l` writes each visible, unpicked QM atom's NUMBER in LABEL_RGB,
     # centred on the atom. An atom with no drawn dot of its own left is
@@ -1039,16 +1154,23 @@ def _line(layer: _Dots, dots_w: int, dots_h: int, x0: int, y0: int, x1: int, y1:
     steps = max(abs(x1 - x0), abs(y1 - y0))
     err = dx + dy
     i = 0
+    seen = {}
     while True:
         if not dashed or i % 2 == 0:
             t = i / steps if steps else 0.0
             depth = z0 + (z1 - z0) * t
             if t <= 0.5:
-                layer.plot(dots_w, dots_h, x0, y0, depth, fogged(rgb_a, depth, qm),
-                           owner_a, kind=_STICK)
+                colour = fogged(rgb_a, depth, qm)
+                owner = owner_a
             else:
-                layer.plot(dots_w, dots_h, x0, y0, depth, fogged(rgb_b, depth, qm),
-                           owner_b, kind=_STICK)
+                colour = fogged(rgb_b, depth, qm)
+                owner = owner_b
+            packed = seen.get(colour)
+            if packed is None:
+                packed = _pack(colour)
+                seen[colour] = packed
+            layer.plot(dots_w, dots_h, x0, y0, depth, colour, owner,
+                       kind=_STICK, packed=packed)
         if x0 == x1 and y0 == y1:
             return
         e2 = 2 * err
