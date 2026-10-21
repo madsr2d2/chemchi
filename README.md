@@ -221,7 +221,8 @@ a job restarted some other way, where liveness cannot see it, can read
   pixel pane the animation moves through interim frames, a fraction of the
   full frame's size, and settles to a full-quality frame when it stops. The
   text pane draws the same molecule as depth-ordered shaded balls, one per
-  atom, filled in two tones and sized by the pixel pane's own radius, drawn
+  atom, filled (and shaded in two tones once zoomed in far enough for each
+  tone to cover several cells) and sized by the pixel pane's own radius, drawn
   in the same colours, with bonds as braille lines; a nearer atom hides what lies behind it, a
   cell is one colour and goes to the atom that owns most of it, fog
   fades by depth in the same three steps, `v` offers the same CPK, vdW and

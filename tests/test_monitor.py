@@ -2885,6 +2885,44 @@ def test_the_text_fill_is_two_shaded_tones():
           f"{len(lower)} lower {set(frame.colour[k] for k in lower)}")
 
 
+def test_a_small_text_atom_is_filled_in_one_tone():
+    print("\nan atom too small for its tones to cover runs of cells is filled in "
+          "its ring's one colour; the two tones start at SHADE_MIN_DOTS")
+    from orcamon.core.geometry import View, atom_radius, element_color
+    from orcamon.tui import geometry_text
+
+    # A cell is one colour, so the two tones meet only at cell edges: on a
+    # ball a few cells across the darker tone is a cell or two, which reads
+    # as a glitch in the colour rather than as shading.
+    atoms = geometry_fixture()
+    for width, height in ((100, 40), (200, 60), (300, 80)):
+        frame = geometry_text.render_dots(atoms, width, height,
+                                          View(show_labels=False, fog=False))
+        two = sorted({frame.owner[k] for k in range(len(frame.owner))
+                      if frame.ink[k] and frame.dots.kind[k] == geometry_text._FILL
+                      and frame.colour[k] != element_color(atoms[frame.owner[k]][0],
+                                                           frame.background)})
+        check(f"at zoom 1 in a {width}x{height} pane every fill is its atom's "
+              f"one colour", not two, f"{len(two)} atoms shaded, first {two[:3]}")
+
+    view = View(elev=0, azim=0, show_labels=False, fog=False)
+    lit = element_color("C", view.background)
+    for target, tones in ((geometry_text.SHADE_MIN_DOTS - 1.0, 1),
+                          (geometry_text.SHADE_MIN_DOTS + 1.0, 2)):
+        # A lone carbon framed at zoom 1 is far larger than either target, so
+        # zoom it out until its radius in dots is the target.
+        full = geometry_text.render_dots([("C", 0.0, 0.0, 0.0)], 60, 30, view)
+        zoom = target / (atom_radius("C", "cpk", False) * full.scale)
+        frame = geometry_text.render_dots(
+            [("C", 0.0, 0.0, 0.0)], 60, 30,
+            View(elev=0, azim=0, zoom=zoom, show_labels=False, fog=False))
+        radius = atom_radius("C", "cpk", False) * frame.scale
+        colours = {frame.colour[k] for k in range(len(frame.owner))
+                   if frame.ink[k] and frame.dots.kind[k] == geometry_text._FILL}
+        check(f"a lone carbon of radius {radius:.1f} dots is filled in {tones} "
+              f"tone(s)", len(colours) == tones and lit in colours, f"{colours}")
+
+
 def test_the_text_fill_keeps_the_spheres_surface_depth():
     print("\n#182: a fill dot's depth is the sphere's surface there")
     from orcamon.core.geometry import View, atom_radius
@@ -9771,6 +9809,7 @@ TESTS = [
     "test_text_cells_keep_one_atom",
     "test_the_text_fill_inks_every_dot_inside_a_ring",
     "test_the_text_fill_is_two_shaded_tones",
+    "test_a_small_text_atom_is_filled_in_one_tone",
     "test_the_text_fill_keeps_the_spheres_surface_depth",
     "test_an_atom_crossing_the_edge_fills_its_on_screen_inside",
     "test_the_text_fill_picking_answers_the_atom_drawn",
