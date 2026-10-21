@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from ...core import draft
-from ...core.geometry import read_molfile, read_xyz
+from ...core.geometry import read_structure, structure_suffix
 from ..constants import EXIT_USAGE
 from ._shared import (
     Command, Common, NEW_DIR_HELP, Result, _draft_exit, _draft_loader, draft_target, no_focus,
@@ -72,11 +72,10 @@ def handler(args) -> Result:
     TEXT, after its own Provenance line (D5)."""
     flags = _read(args)
 
-    suffix = Path(flags.file).suffix.lower()
-    if suffix not in (".xyz", ".mol", ".sdf"):
-        return Result(code=EXIT_USAGE, error=f"{flags.file}: orcamon new reads .xyz, .mol and .sdf files")
     source = Path(flags.file)
-    atoms = read_xyz(source) if suffix == ".xyz" else read_molfile(source)
+    if structure_suffix(source) is None:
+        return Result(code=EXIT_USAGE, error=f"{flags.file}: orcamon new reads .xyz, .mol and .sdf files")
+    atoms = read_structure(source)
     if not atoms:
         return Result(code=EXIT_USAGE, error=f"no atoms in {flags.file}")
     try:

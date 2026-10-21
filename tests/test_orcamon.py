@@ -2987,10 +2987,120 @@ def test_compare_reports_the_rmsd_and_movers():
               code == 0 and "atom 0" not in out and "atom 1" in out,
               f"{code} {out!r} {err!r}")
 
+        b_atoms = [("O", 0.0, 0.0, 0.0), ("H", 1.0, 1.0, 0.0), ("H", 0.0, 1.0, 0.0)]
+
+        def write_xyz(path, atoms):
+            path.write_text(f"{len(atoms)}\nfile side\n"
+                            + "".join(f"{el} {x} {y} {z}\n" for el, x, y, z in atoms))
+            return path
+
+        def molfile(atoms, second=None):
+            def record(atoms):
+                lines = ["file side", "  orcamon", "",
+                         f"{len(atoms):3d}{0:3d}  0  0  0  0  0  0  0  0999 V2000"]
+                lines += [f"{x:10.4f}{y:10.4f}{z:10.4f} {el:<3} 0  0  0  0  0  0  0  0  0  0  0  0"
+                          for el, x, y, z in atoms]
+                lines.append("M  END")
+                return "\n".join(lines)
+            text = record(atoms) + "\n$$$$\n"
+            return text + (record(second) + "\n$$$$\n" if second is not None else "")
+
+        b_xyz = write_xyz(root / "b.xyz", b_atoms)
+
+        code_jj, job_text, err_jj = _orcamon([*argv, "compare", "a", "b"])
+        code_af, af_text, err_af = _orcamon([*argv, "compare", "a", str(b_xyz)])
+        code_fa, fa_text, err_fa = _orcamon([*argv, "compare", str(b_xyz), "a"])
+        check("a structure file as either side reports the job's RMSD and movers",
+              code_jj == code_af == code_fa == 0
+              and af_text.splitlines()[1:] == job_text.splitlines()[1:]
+              and fa_text.splitlines()[1:] == job_text.splitlines()[1:],
+              f"{code_jj}/{code_af}/{code_fa} {job_text!r} {af_text!r} {fa_text!r} "
+              f"{err_jj!r} {err_af!r} {err_fa!r}")
+        header = af_text.splitlines()[0] if af_text else ""
+        check("the header names the file once, with no cycle/step parenthetical",
+              header.endswith(f" vs {b_xyz}")
+              and af_text.count(str(b_xyz)) == 1 and f"{b_xyz} (" not in af_text,
+              f"{af_text!r}")
+
+        code_jj, job_doc, err_jj = _json([*argv, "compare", "a", "b"])
+        code_af, af_doc, err_af = _json([*argv, "compare", "a", str(b_xyz)])
+        check("--json keeps the document's keys and gives a file side a file's point",
+              code_jj == code_af == 0 and af_doc is not None
+              and set(af_doc) == {"schema", "a", "b", "rmsd", "max", "atoms"}
+              and af_doc["schema"] == 1
+              and af_doc["a"] == job_doc["a"]
+              and af_doc["b"] == {"label": str(b_xyz),
+                                  "point": {"scan_step": None, "cycle": 0,
+                                            "energy_eh": None, "energy_label": None,
+                                            "source": str(b_xyz)}}
+              and af_doc["rmsd"] == job_doc["rmsd"] and af_doc["max"] == job_doc["max"]
+              and af_doc["atoms"] == job_doc["atoms"],
+              f"{code_jj}/{code_af} {af_doc} {job_doc} {err_jj!r} {err_af!r}")
+
+        code_ff, ff_text, err_ff = _orcamon([*argv, "compare", str(b_xyz), str(b_xyz)])
+        check("compare FILE FILE works with two .xyz sides",
+              code_ff == 0 and "RMSD 0.0000 Å" in ff_text
+              and ff_text.splitlines()[0] == f"{b_xyz} vs {b_xyz}",
+              f"{code_ff} {ff_text!r} {err_ff!r}")
+
+        b_mol = root / "b.mol"
+        b_mol.write_text(molfile(b_atoms))
+        b_sdf = root / "b.sdf"
+        b_sdf.write_text(molfile(b_atoms, second=[("O", 0.0, 0.0, 0.0),
+                                                  ("H", 1.0, 0.0, 0.0)]))
+        code_mol, mol_doc, err_mol = _json([*argv, "compare", "a", str(b_mol)])
+        code_sdf, sdf_doc, err_sdf = _json([*argv, "compare", "a", str(b_sdf)])
+        check("a V2000 .mol or .sdf side is read, taking the sdf's first record",
+              code_mol == code_sdf == 0 and mol_doc is not None and sdf_doc is not None
+              and mol_doc["rmsd"] == job_doc["rmsd"] == sdf_doc["rmsd"]
+              and mol_doc["b"]["point"]["source"] == str(b_mol)
+              and sdf_doc["b"]["point"]["source"] == str(b_sdf)
+              and len(sdf_doc["atoms"]) == 3 and sdf_doc["max"] == 1.0,
+              f"{code_mol}/{code_sdf} {mol_doc} {sdf_doc} {err_mol!r} {err_sdf!r}")
+
         geo_job(root, "c", [("O", 0.0, 0.0, 0.0), ("H", 1.0, 0.0, 0.0)])
         code, out, err = _orcamon([*argv, "compare", "a", "c"])
         check("a mismatched atom count is refused, with both counts",
               code == 2 and "3 atoms" in err and "2 atoms" in err, f"{code} {out!r} {err!r}")
+
+        c_xyz = write_xyz(root / "c.xyz", [("O", 0.0, 0.0, 0.0), ("H", 1.0, 0.0, 0.0)])
+        code, out, err = _orcamon([*argv, "compare", "a", str(c_xyz)])
+        check("a mismatched atom count names the file as the mismatched side",
+              code == 2 and "3 atoms" in err and "2 atoms" in err
+              and str(c_xyz) in err and "a has 3 atoms" in err,
+              f"{code} {out!r} {err!r}")
+
+        wrong = []
+        for flag in ("--a-cycle", "--a-step", "--a-point",
+                     "--b-cycle", "--b-step", "--b-point"):
+            sides = [str(b_xyz), "b"] if flag.startswith("--a-") else ["a", str(b_xyz)]
+            code, out, err = _orcamon([*argv, "compare", *sides, flag, "0"])
+            if not (code == 2 and flag in err and str(b_xyz) in err):
+                wrong.append((flag, code, out, err))
+        check("a file side refuses every cycle/step/point selection, naming the flag and the file",
+              not wrong, f"{wrong}")
+
+        code, out, err = _orcamon([*argv, "compare", "a", str(b_xyz), "--a-cycle", "9"])
+        check("a selection on a job side still resolves through the job",
+              code == 2 and "cycle 9" in err and "structure file" not in err,
+              f"{code} {out!r} {err!r}")
+
+        garbage = root / "garbage.xyz"
+        garbage.write_text("not an xyz file\n")
+        code, out, err = _orcamon([*argv, "compare", "a", str(garbage)])
+        check("an unreadable structure file keeps today's resolution error",
+              code == 2 and err == f"orcamon: {garbage.resolve()} is not a job's input or log\n",
+              f"{code} {out!r} {err!r}")
+
+        txt = write_xyz(root / "b.txt", b_atoms)
+        code, out, err = _orcamon([*argv, "compare", "a", str(txt)])
+        check("only the structure suffixes are read: a readable .txt is not a file side",
+              code == 2 and err == f"orcamon: {txt.resolve()} is not a job's input or log\n",
+              f"{code} {out!r} {err!r}")
+
+        code, out, err = _orcamon(["compare", "--help"])
+        check("compare --help says either side may be a job or a structure file",
+              code == 0 and out.count("structure file") == 2, f"{code} {out!r} {err!r}")
 
         code, out, err = _orcamon([*argv, "compare", "a", "b", "--a-cycle", "9"])
         check("a side can name a geometry the job does not hold",

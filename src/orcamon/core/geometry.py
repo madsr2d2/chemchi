@@ -610,6 +610,18 @@ class FileGeometry:
     key: None = None
 
 
+# The structure-file suffixes a job is written from (`new`) and a geometry is
+# read from (`compare`): one rule, so the two commands cannot drift.
+STRUCTURE_SUFFIXES = (".xyz", ".mol", ".sdf")
+
+
+def structure_suffix(path: Path) -> str | None:
+    """The structure-file suffix `path` carries, lowercased, or None when it
+    is not one of `STRUCTURE_SUFFIXES`."""
+    suffix = Path(path).suffix.lower()
+    return suffix if suffix in STRUCTURE_SUFFIXES else None
+
+
 def read_xyz(path: Path) -> list | None:
     """The first frame of an XYZ file as (element, x, y, z) tuples, or None
     when the file is missing or is not XYZ. Tolerant of what ORCA writes:
@@ -652,6 +664,17 @@ def read_molfile(path: Path) -> list | None:
     except (OSError, ValueError, IndexError):
         return None
     return atoms or None
+
+
+def read_structure(path: Path) -> list | None:
+    """The atoms of a structure file, read the way `orcamon new` reads its
+    FILE: an `.xyz`'s first frame, or a V2000 `.mol`/`.sdf`'s first record.
+    None when the suffix is not a structure file's, or the file is missing,
+    unreadable or holds no atoms."""
+    suffix = structure_suffix(path)
+    if suffix is None:
+        return None
+    return read_xyz(path) if suffix == ".xyz" else read_molfile(path)
 
 
 def xyz_atom_count(path: Path) -> int | None:

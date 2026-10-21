@@ -2,8 +2,13 @@
 Everything about this command lives here."""
 from __future__ import annotations
 
+from dataclasses import dataclass
+from pathlib import Path
+
 from ...core import geometry
+from ...core.job import Job
 from ...core.report import describe_point
+from ...core.resolve import ResolveError
 from ..constants import EXIT_JOB_BAD, EXIT_OK, EXIT_USAGE, POINT_HELP
 from ._shared import (
     Address, BAD, Command, Result, UsageError, _load, _point_doc, _requested_point,
@@ -32,9 +37,56 @@ def _side_point(job, side: str, where: Address):
         raise UsageError(f"{side}: {exc}") from None
 
 
+@dataclass(frozen=True)
+class _Side:
+    """One side of `compare`: the label it is reported by, the geometry it
+    contributes, and the job when it is one (a structure file has none, so it
+    is never failed or stopped and is named by its path alone)."""
+    label: str
+    point: object
+    job: Job | None = None
+
+
+def _address_flag(where: Address, side: str) -> str | None:
+    """The first `--SIDE-cycle/-step/-point` the address set, or None."""
+    for name in ("cycle", "step", "point"):
+        if getattr(where, name) is not None:
+            return f"--{side}-{name}"
+    return None
+
+
+def _load_side(opts, arg: str, side: str, where: Address) -> _Side:
+    """A side as a Job, resolved exactly as every command resolves one, or --
+    when that names no job -- as a structure file read the way `new` reads its
+    FILE: as given, absolute or relative to the working directory, never
+    through `--root`. The job is tried first, so a job argument resolves as it
+    always has, and an argument that is neither keeps that error verbatim."""
+    try:
+        job = _load(opts, arg)
+    except ResolveError:
+        atoms = geometry.read_structure(Path(arg))
+        if not atoms:
+            raise
+        flag = _address_flag(where, side)
+        if flag is not None:
+            raise UsageError(f"{flag} cannot be used with {arg}: a structure file has "
+                             f"no cycle, step or point to select") from None
+        return _Side(arg, geometry.FileGeometry(atoms, arg))
+    return _Side(job.label, _side_point(job, side, where), job)
+
+
+def _title(side: _Side) -> str:
+    """A side in the text header: a job names the point it contributes, a
+    structure file is its path once -- it has no cycle or step to name, and
+    repeating the path as a parenthetical would say it twice."""
+    if side.job is None:
+        return side.label
+    return f"{side.label} ({describe_point(side.point) or 'latest'})"
+
+
 def add_arguments(p) -> None:
-    p.add_argument("a", metavar="A", help="the first job")
-    p.add_argument("b", metavar="B", help="the second job")
+    p.add_argument("a", metavar="A", help="the first job or a structure file")
+    p.add_argument("b", metavar="B", help="the second job or a structure file")
     geometry_address(p, prefix="a-", help_map=_A_HELP)
     geometry_address(p, prefix="b-", help_map=_B_HELP)
     p.add_argument("--top", type=int, default=8, metavar="K",
@@ -45,15 +97,16 @@ def add_arguments(p) -> None:
 def handler(args) -> Result:
     """The RMSD and the atoms that moved most between two geometries (D8).
 
-    Each side is a Job, optionally with its own geometry selection; the two
-    must have the same atom count, because no atom mapping is attempted -- a
-    mismatch is refused rather than reported as a meaningless number, and no
-    alignment is done. The magnitudes are angstroms."""
+    Each side is a Job, optionally with its own geometry selection, or a
+    structure file (an .xyz, or a V2000 .mol/.sdf's first record) read as
+    given; the two must have the same atom count, because no atom mapping is
+    attempted -- a mismatch is refused rather than reported as a meaningless
+    number, and no alignment is done. The magnitudes are angstroms."""
     opts, top_n = read_common(args), args.top
     a_arg, b_arg, a_where, b_where = args.a, args.b, read_address(args, "a"), read_address(args, "b")
 
-    a, b = _load(opts, a_arg), _load(opts, b_arg)
-    a_point, b_point = _side_point(a, "a", a_where), _side_point(b, "b", b_where)
+    a, b = _load_side(opts, a_arg, "a", a_where), _load_side(opts, b_arg, "b", b_where)
+    a_point, b_point = a.point, b.point
     if len(a_point.atoms) != len(b_point.atoms):
         return Result(code=EXIT_USAGE, error=(
             f"{a.label} has {len(a_point.atoms)} atoms and {b.label} has "
@@ -63,8 +116,10 @@ def handler(args) -> Result:
     total = geometry.rmsd(a_point.atoms, b_point.atoms)
     top = moves[:max(0, top_n)]
     # Like `geom` and `measure`: a comparison of a failed or stopped job still
-    # prints, but the exit says that job is not at rest.
-    code = EXIT_JOB_BAD if a.status.value in BAD or b.status.value in BAD else EXIT_OK
+    # prints, but the exit says that job is not at rest. A structure file has
+    # no status and is never the reason for exit 1.
+    bad = any(side.job is not None and side.job.status.value in BAD for side in (a, b))
+    code = EXIT_JOB_BAD if bad else EXIT_OK
     doc = {
         "a": {"label": a.label, "point": _point_doc(a_point)},
         "b": {"label": b.label, "point": _point_doc(b_point)},
@@ -73,8 +128,7 @@ def handler(args) -> Result:
         "atoms": [{"atom": i, "element": el, "displacement": round(d, 4)}
                   for i, el, d in top],
     }
-    lines = [f"{a.label} ({describe_point(a_point) or 'latest'}) "
-             f"vs {b.label} ({describe_point(b_point) or 'latest'})"]
+    lines = [f"{_title(a)} vs {_title(b)}"]
     if moves:
         i, el, d = moves[0]
         lines.append(f"RMSD {total:.4f} Å · max {d:.4f} Å at atom {i} {el}")
