@@ -22950,20 +22950,26 @@ def _capture_job(root, name, atoms):
 
 class _Terminal:
     """The smallest terminal the text pane's stream needs: what each cell
-    shows, and its foreground.
+    shows, its foreground, and its background.
 
-    It handles cursor moves (`ESC[row;colH`), SGR foreground and reset, and
-    text; blank cells keep the app's default foreground. Everything else the
-    stream carries -- background colours, mouse modes, the OSC terminal
-    theme -- changes nothing a cell's character or foreground can show."""
+    It handles cursor moves (`ESC[row;colH`), SGR foreground, background and
+    reset, and text; an untouched cell keeps the terminal's default colours.
+    Everything else the stream carries -- mouse modes, the OSC terminal
+    theme -- changes nothing a cell can show. Textual paints the pane's
+    background on every cell, and a span that writes only a foreground
+    leaves the cell on the terminal's default background, so the background
+    is part of what a replay has to see (#184)."""
 
-    def __init__(self, width, height, default_fg):
+    def __init__(self, width, height, default_fg, default_bg=(0, 0, 0)):
         self.width, self.height = width, height
         self.default_fg = tuple(default_fg)
+        self.default_bg = tuple(default_bg)
         self.chars = [[" "] * width for _ in range(height)]
         self.colours = [[self.default_fg] * width for _ in range(height)]
+        self.background = [[self.default_bg] * width for _ in range(height)]
         self.row = self.col = 0
         self.current = self.default_fg
+        self.current_bg = self.default_bg
 
     def feed(self, data: str) -> None:
         from rich._palettes import EIGHT_BIT_PALETTE
@@ -22992,6 +22998,7 @@ class _Terminal:
             elif 0 <= self.row < self.height and 0 <= self.col < self.width:
                 self.chars[self.row][self.col] = ch
                 self.colours[self.row][self.col] = self.current
+                self.background[self.row][self.col] = self.current_bg
                 self.col += 1
             i += 1
 
@@ -23015,8 +23022,11 @@ class _Terminal:
             code = codes[k]
             if code == 0:
                 self.current = self.default_fg
+                self.current_bg = self.default_bg
             elif code == 39:
                 self.current = self.default_fg
+            elif code == 49:
+                self.current_bg = self.default_bg
             elif code == 38 and k + 1 < len(codes):
                 if codes[k + 1] == 5 and k + 2 < len(codes):
                     self.current = tuple(palette[codes[k + 2]])
@@ -23024,11 +23034,15 @@ class _Terminal:
                 elif codes[k + 1] == 2 and k + 4 < len(codes):
                     self.current = tuple(codes[k + 2:k + 5])
                     k += 4
-            elif code in (48, 58) and k + 1 < len(codes):
-                if codes[k + 1] == 5:
+            elif code == 48 and k + 1 < len(codes):
+                if codes[k + 1] == 5 and k + 2 < len(codes):
+                    self.current_bg = tuple(palette[codes[k + 2]])
                     k += 2
-                elif codes[k + 1] == 2:
+                elif codes[k + 1] == 2 and k + 4 < len(codes):
+                    self.current_bg = tuple(codes[k + 2:k + 5])
                     k += 4
+            elif code == 58 and k + 1 < len(codes):
+                k += 2 if codes[k + 1] == 5 else 4
             k += 1
 
 
@@ -23059,12 +23073,19 @@ def _expected_cell(cell, default_fg):
 
 
 def _terminal_matches(app, terminal, driver):
-    """Replay every byte recorded so far and compare the pane's cells."""
+    """Replay every byte recorded so far and compare the pane's cells.
+
+    A cell matches when the terminal shows the character, the foreground and
+    the background a fresh render of the pane's current view gives it. The
+    background is the pane's own (`background_colors`), which the full paint
+    sets on every cell; a span that leaves a cell on the terminal's default
+    background is a stale background (#184)."""
     from textual.color import Color
 
     terminal.feed("".join(driver.data))
     pane = app.query_one("#geometry")
     default_fg = tuple(Color.parse(app.theme_variables["foreground"]).rgb)
+    background = tuple(pane.background_colors[1].rgb)
     rows = _frame_rows(pane)
     if rows is None:
         return True, "the pane draws nothing"
@@ -23072,9 +23093,11 @@ def _terminal_matches(app, terminal, driver):
     for y, row in enumerate(rows):
         for x, cell in enumerate(row):
             ch, fg = _expected_cell(cell, default_fg)
-            if terminal.chars[y][x] != ch or terminal.colours[y][x] != fg:
+            if (terminal.chars[y][x] != ch or terminal.colours[y][x] != fg
+                    or terminal.background[y][x] != background):
                 wrong.append((x, y, terminal.chars[y][x], ch,
-                              terminal.colours[y][x], fg))
+                              terminal.colours[y][x], fg,
+                              terminal.background[y][x], background))
     return not wrong, (f"{len(wrong)} wrong; first {wrong[:3]}" if wrong else "")
 
 
@@ -23493,6 +23516,144 @@ def test_a_still_text_pane_writes_nothing():
         asyncio.run(drive(Path(tmp)))
 
 
+def test_a_paced_span_keeps_the_panes_background():
+    print("\n#184: a paced span writes the pane's own background")
+    import asyncio
+    import tempfile
+
+    from test_monitor import geometry_fixture
+
+    from orcamon.tui.app import TextGeometry
+
+    async def drive():
+        pane = TextGeometry()
+        pane._atoms = geometry_fixture()
+        app = _capture_app(pane)
+        async with app.run_test(headless=False, size=(100, 40)) as pilot:
+            await pilot.pause(0.3)
+            terminal = _Terminal(100, 40, (224, 224, 224), default_bg=(1, 2, 3))
+            terminal.feed("".join(app._driver.data))
+            before = [row[:] for row in terminal.background]
+            app._driver.data.clear()
+            pane.azim = (pane.azim + 1.0) % 360
+            pane._input.request()
+            await pilot.pause(0.3)
+            terminal.feed("".join(app._driver.data))
+            changed = [(x, y, before[y][x], terminal.background[y][x])
+                       for y in range(40) for x in range(100)
+                       if before[y][x] != terminal.background[y][x]]
+            check("a paced turn leaves every cell's background as the full "
+                  "paint set it", not changed,
+                  f"{len(changed)} cells now have the terminal's default "
+                  f"background; first {changed[:3]}")
+
+    with tempfile.TemporaryDirectory():
+        asyncio.run(drive())
+
+
+def test_a_rocking_pane_never_draws_over_a_pop_up():
+    print("\n#184: a rocking pane writes nothing into a modal screen's cells")
+    import asyncio
+    import tempfile
+
+    from test_monitor import geometry_fixture
+    from textual.screen import ModalScreen
+    from textual.widgets import Static
+
+    from orcamon.tui.app import TextGeometry
+
+    class Cover(ModalScreen):
+        DEFAULT_CSS = "Cover { align: center middle; } #box { width: 60; height: 20; }"
+
+        def compose(self):
+            yield Static("X" * 60 * 20, id="box")
+
+    async def drive():
+        pane = TextGeometry()
+        pane._atoms = geometry_fixture()
+        app = _capture_app(pane)
+        async with app.run_test(headless=False, size=(100, 40)) as pilot:
+            await pilot.pause(0.3)
+            pane.action_toggle_rock()
+            await pilot.pause(0.3)
+            app.push_screen(Cover())
+            await pilot.pause(0.3)
+            term = _Terminal(100, 40, (224, 224, 224))
+            term.feed("".join(app._driver.data))
+            box = [(x, y) for y in range(40) for x in range(100)
+                   if term.chars[y][x] == "X"]
+            app._driver.data.clear()
+            await pilot.pause(1.0)
+            written = "".join(app._driver.data)
+            term.feed(written)
+            lost = [(x, y, term.chars[y][x]) for x, y in box
+                    if term.chars[y][x] != "X"]
+            check("the pop-up shows (its X cells were painted)", len(box) > 500,
+                  f"{len(box)}")
+            check("one second of rocking under the pop-up leaves every pop-up "
+                  "cell intact", not lost,
+                  f"{len(lost)} of {len(box)} pop-up cells overwritten; "
+                  f"{len(written)} bytes written while covered; first {lost[:3]}")
+            app.pop_screen()
+            pane.action_toggle_rock()
+            await pilot.pause(0.2)
+
+    with tempfile.TemporaryDirectory():
+        asyncio.run(drive())
+
+
+def test_an_overlay_over_the_rocking_text_pane_stays_and_leaves_no_stale_cell():
+    print("\n#184: a widget on a higher layer over the rocking text pane keeps "
+          "its cells, and removing it leaves no stale pane cell")
+    import asyncio
+    import tempfile
+
+    from test_monitor import geometry_fixture
+    from textual.color import Color
+    from textual.widgets import Static
+
+    from orcamon.tui.app import TextGeometry
+
+    async def drive():
+        pane = TextGeometry()
+        pane._atoms = geometry_fixture()
+        app = _capture_app(pane)
+        async with app.run_test(headless=False, size=(100, 40)) as pilot:
+            await pilot.pause(0.3)
+            app.screen.styles.layers = ("base", "top")
+            fg = tuple(Color.parse(app.theme_variables["foreground"]).rgb)
+            pane.action_toggle_rock()
+            await pilot.pause(0.3)
+            note = Static("Q" * 30 + "\n" + "Q" * 30)
+            note.styles.layer = "top"
+            note.styles.width = 30
+            note.styles.height = 2
+            note.styles.offset = (35, 15)
+            await app.screen.mount(note)
+            await pilot.pause(0.3)
+            term = _Terminal(100, 40, fg)
+            term.feed("".join(app._driver.data))
+            mark = len(app._driver.data)
+            shown = [(x, y) for y in range(40) for x in range(100)
+                     if term.chars[y][x] == "Q"]
+            await pilot.pause(0.6)
+            term.feed("".join(app._driver.data[mark:]))
+            lost = [(x, y) for x, y in shown if term.chars[y][x] != "Q"]
+            check("the overlay shows", len(shown) >= 50, f"{len(shown)}")
+            check("0.6 s of rocking leaves the overlay's cells intact", not lost,
+                  f"{len(lost)} of {len(shown)} overwritten")
+            pane.action_toggle_rock()
+            await pilot.pause(0.3)
+            await note.remove()
+            await pilot.pause(0.4)
+            ok, detail = _terminal_matches(app, _Terminal(100, 40, fg), app._driver)
+            check("after the overlay is removed from the still pane, every pane "
+                  "cell matches a fresh render", ok, detail)
+
+    with tempfile.TemporaryDirectory():
+        asyncio.run(drive())
+
+
 TESTS = [
     "test_the_core_needs_only_the_standard_library",
     "test_the_jobs_list_modules_stay_terminal_free",
@@ -23567,6 +23728,9 @@ TESTS = [
     "test_the_text_pane_sends_only_the_cells_that_changed",
     "test_the_text_pane_terminal_model_never_keeps_a_stale_cell",
     "test_a_still_text_pane_writes_nothing",
+    "test_a_paced_span_keeps_the_panes_background",
+    "test_a_rocking_pane_never_draws_over_a_pop_up",
+    "test_an_overlay_over_the_rocking_text_pane_stays_and_leaves_no_stale_cell",
     "test_the_text_pane_styles_its_runs_in_256_colours",
     "test_the_text_frame_fits_the_captured_repaint_budget",
     "test_a_full_text_frame_grows_with_the_pane",
