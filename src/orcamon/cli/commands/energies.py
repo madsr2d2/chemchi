@@ -29,8 +29,10 @@ def _energies_path(job, state, view, label: str | None, last: int | None) -> Res
     header names. A CREST ensemble's dE is from its lowest conformer -- a
     screen's from its lowest structure -- and a DOCKER pose set's from its
     lowest pose, with ORCA's interaction energy in the `Einter_kcal_mol`
-    monitor. A DOCKER pose set's label line is not printed either: `label`
-    names the run's final energy, which only one row is."""
+    monitor. A DOCKER job that docked several guests independently is one row
+    per guest, its best complex, with its dE from the best guest. A DOCKER
+    pose set's label line is not printed either: `label` names the run's
+    final energy, which only one row is."""
     rows = view.points[-last:] if last else view.points
     doc = {"job": job.label, "mode": view.kind, "truncated": False,
            "rows": [{"point": p.index, "label": p.label, "energy_eh": p.energy,
@@ -49,7 +51,9 @@ def _energies_path(job, state, view, label: str | None, last: int | None) -> Res
         lines.append(line)
     footer = {"irc": "dE from the TS", "neb": "dE from image 0",
               "ensemble": "dE from the lowest conformer",
-              "docker": "dE from the lowest pose; Einter is ORCA's interaction "
+              "docker": "dE from the best guest; Einter is ORCA's interaction "
+                        "energy in kcal/mol" if view.per_guest else
+                        "dE from the lowest pose; Einter is ORCA's interaction "
                         "energy in kcal/mol"}[view.kind]
     if (view.kind == "ensemble" and view.points
             and view.points[0].label.startswith("structure")):
@@ -57,7 +61,8 @@ def _energies_path(job, state, view, label: str | None, last: int | None) -> Res
         footer = "dE from the lowest structure"
     lines.append(footer)
     if view.kind == "docker" and view.docked is not None:
-        lines.append(f"{view.docked_file} is structure {view.docked}")
+        noun = "guest" if view.per_guest else "structure"
+        lines.append(f"{view.docked_file} is {noun} {view.docked}")
     if label and view.kind not in ("ensemble", "docker"):
         lines.append(f"energies are the {label} total")
     return Result(doc=doc, lines=lines, code=_job_exit(job))

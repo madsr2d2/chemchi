@@ -92,6 +92,20 @@ _RESULT_FILE_RE = re.compile(
 _DOCKER_POSES_RE = re.compile(r"All optimized structures saved to\s*:?\s*(\S+)")
 _DOCKER_LOWEST_RE = re.compile(
     r"LOWEST INTERACTION ENERGY:\s*(-?\d+\.\d+)\s*kcal/mol\s*\(structure\s+(\d+)\)")
+# A DOCKER job whose guest file holds more than one structure docks each one
+# independently, one section per guest, and ends by naming the guest whose
+# complex the docked-complex file holds:
+#     Number of structures read from file  3
+#     Docking approach                     independent
+#     ... one section per guest, each with its own `All optimized structures
+#     saved to` line and its own `LOWEST INTERACTION ENERGY` line ...
+#     The lowest energy structure was 3, with energy -15.404034.
+# The guest a per-guest section belongs to is the number in its pose file's
+# name (`job.docker.struc3.all.optimized.xyz`).
+_DOCKER_STRUCTURES_RE = re.compile(r"Number of structures read from file\s+(\d+)")
+_DOCKER_APPROACH_RE = re.compile(r"Docking approach\s+(\S+)")
+_DOCKER_DOCKED_GUEST_RE = re.compile(r"The lowest energy structure was\s+(\d+),")
+_DOCKER_GUEST_RE = re.compile(r"struc(\d+)")
 # TODO: SCF non-convergence. No output in hand shows ORCA's exact wording for
 # an SCF that fails to converge (none exists in the tree this was written
 # against), and a marker guessed from memory would silently never fire. Add
@@ -216,6 +230,8 @@ _RARE_MARKERS_RE = re.compile(
     r"|FORWARD IRC|BACKWARD IRC|STOPPING IRC RUN|trajectory in|dE\(kcal/mol\)"
     r"|E\(0\)|Current trajectory will be written|Numerical calculation"
     r"|Number of link atoms|LOWEST INTERACTION ENERGY"
+    r"|Number of structures read from file|Docking approach"
+    r"|The lowest energy structure was"
     r"|THERMOCHEMISTRY AT|Zero point energy|Total Enthalpy|Total enthalpy"
     r"|Final entropy term|Final Gibbs free energy"
     r"|for xtb has been set|\* xtb version"
@@ -372,6 +388,18 @@ class NebRow:
 
 
 @dataclass
+class DockerGuest:
+    """One guest structure of an ORCA-DOCKER job that docks several: the
+    optimized pose file ORCA wrote for it, and the guest's section's `LOWEST
+    INTERACTION ENERGY` line -- that pose's interaction energy in kcal/mol
+    and ORCA's number for the pose inside the guest's own file. Both are None
+    until the section prints its line (or when it never does)."""
+    poses_file: str
+    lowest_ie_kcal: float | None = None
+    lowest_pose: int | None = None
+
+
+@dataclass
 class Thermochemistry:
     """One temperature's thermochemistry as ORCA prints it, in Eh: the
     temperature (K), the zero-point energy, the total enthalpy, the Gibbs free
@@ -449,6 +477,19 @@ class JobState:
     docker_poses_file: str | None = None
     docker_lowest_ie_kcal: float | None = None
     docker_lowest_structure: int | None = None
+    # A DOCKER job that docked SEVERAL guest structures: how many the guest
+    # file held, the docking approach it named, and one DockerGuest per guest
+    # section, keyed by ORCA's guest number. `docker_docked_guest` is the
+    # guest `The lowest energy structure was G` names as the one the
+    # docked-complex file holds. The fields above keep reading the LAST
+    # section, which is the one-guest reading.
+    docker_structures_read: int | None = None
+    docker_approach: str | None = None
+    docker_guests: dict = field(default_factory=dict)
+    docker_docked_guest: int | None = None
+    # The guest whose section is open -- the one the next LOWEST line belongs
+    # to -- or None between sections.
+    _docker_guest: int | None = None
     final_energy: float | None = None
     final_energy_label: str | None = None
     # ORCA's thermochemistry, one entry per temperature the job computed, in
@@ -707,6 +748,16 @@ class JobState:
 
         self._feed_blocks(line, line.strip())
 
+    def _open_docker_guest(self, poses_file: str) -> None:
+        """Open the per-guest section a pose file belongs to, so that the
+        section's `LOWEST INTERACTION ENERGY` line lights up that guest. The
+        guest number is the one in the file's name; a name without one takes
+        the next position, so `--point G` is always ORCA's guest number."""
+        m = _DOCKER_GUEST_RE.search(poses_file)
+        guest = int(m.group(1)) if m else len(self.docker_guests) + 1
+        self.docker_guests[guest] = DockerGuest(poses_file)
+        self._docker_guest = guest
+
     def _feed_marker(self, line: str) -> None:
         """The one-off and per-cycle markers, reached only when the prefilter
         says one of their literals is present."""
@@ -760,11 +811,29 @@ class JobState:
         m = _DOCKER_POSES_RE.search(line)
         if m:
             self.docker_poses_file = m.group(1)
+            self._open_docker_guest(m.group(1))
 
         m = _DOCKER_LOWEST_RE.search(line)
         if m:
             self.docker_lowest_ie_kcal = float(m.group(1))
             self.docker_lowest_structure = int(m.group(2))
+            guest = self.docker_guests.get(self._docker_guest)
+            if guest is not None and guest.lowest_pose is None:
+                guest.lowest_ie_kcal = float(m.group(1))
+                guest.lowest_pose = int(m.group(2))
+            self._docker_guest = None
+
+        m = _DOCKER_STRUCTURES_RE.search(line)
+        if m:
+            self.docker_structures_read = int(m.group(1))
+
+        m = _DOCKER_APPROACH_RE.search(line)
+        if m:
+            self.docker_approach = m.group(1)
+
+        m = _DOCKER_DOCKED_GUEST_RE.search(line)
+        if m:
+            self.docker_docked_guest = int(m.group(1))
 
         m = _LINK_ATOMS_RE.match(line.strip())
         if m:
