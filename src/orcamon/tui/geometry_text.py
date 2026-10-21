@@ -8,10 +8,11 @@ carries text.
 
 Same camera as the pixel renderer (`core.geometry.camera_basis`, the one
 matplotlib's `view_init` uses), the same bond rule, the same radii, colours,
-contrast rule and fog amounts (`core.geometry`) and the same framing sphere,
-so switching mode does not change what is bonded, which way is up or how the
-molecule sits in the pane. Orthographic, framed on the circumscribed sphere
-like the pixel frame, so no rotation pushes an atom out of the pane.
+contrast rule, fog amounts, light and shading terms (`core.geometry`) and
+the same framing sphere, so switching mode does not change what is bonded,
+which way is up, how the molecule sits in the pane or how its balls are
+lit. Orthographic, framed on the circumscribed sphere like the pixel frame,
+so no rotation pushes an atom out of the pane.
 
 Each cell is a 2x4 grid of braille dots. A dot carries a depth and a colour,
 and a nearer dot replaces a farther one, so an atom's filled disc and ring
@@ -19,20 +20,21 @@ hide what lies behind them exactly as the pixel z-buffer does; with
 see-through on, the environment layer is a second buffer composited under
 the QM one, ghosted toward whatever lies behind it. Atoms above the
 level-of-detail threshold are filled balls -- a one-dot ring around an
-inked disc, each fill dot in one of four tones from its own surface normal so
-the ball reads as a lit surface -- and below it they stay a single `●`. The
-dot buffer is `render_dots`' `Frame`: `render` only turns it
-into cells, and the pane's click reads the same buffer's owner map (D14).
+inked disc, shaded in three diffuse steps with a specular highlight, each
+dot from its own surface normal so the ball reads as a lit surface -- and
+below it they stay a single `●`. The dot buffer is `render_dots`' `Frame`:
+`render` only turns it into cells, and the pane's click reads the same
+buffer's owner map (D14).
 
 A cell is one character and so one colour, which eight dots cannot always
 agree on. `_resolve_cells` settles it: the atom that owns most of a cell's
 inked dots keeps the cell and the other atoms' dots in it are left out, so
 a nearer atom never repaints the circle of the atom behind it in its own
-colour. The cell's colour is the mean of the ink it keeps, snapped to the
-nearest of its owner's four tones (#188), so a rim blends its ring and its
-fill; a cell inked only by bond sticks, or holding a see-through ghost's dot,
-keeps its unsnapped mean. The price is that the loser's ring has a gap where
-the two shared a cell.
+colour. The cell's colour is the mean of the ink it keeps, snapped to its
+owner's ladder of three diffuse steps and a specular highlight (#188), so a
+rim blends its ring and its fill; a cell inked only by bond sticks, or
+holding a see-through ghost's dot, keeps its unsnapped mean. The price is
+that the loser's ring has a gap where the two shared a cell.
 
 Pure Python plus Rich: no numpy. The bond search bins atoms into a grid of
 cells sized by the longest bond the geometry's elements can make, so it is
@@ -239,9 +241,9 @@ def _disc(tenths: int, aspect: float = 1.0):
     return radius, reach, tuple(rows)
 
 
-# What drew a dot: an atom's ring, the fill inside it, or a bond stick
-# (#183). The ring takes its cell's colour over its own atom's fill and
-# stick, and over nothing else.
+# What drew a dot: an atom's ring, the fill inside it, or a bond stick.
+# A fill dot rides along with its atom's ring and stick but does not vote
+# in the one-owner count.
 _RING, _FILL, _STICK = 1, 2, 3
 
 
@@ -250,16 +252,16 @@ class _Dots:
     there is ink, its braille bit, colour, owner and what drew it.
 
     `cells` is None for an off-screen layer. A live layer (`cells` set) also
-    keeps the per-cell arrays up to date on every plot: the braille bits and
-    the nearest ink's depth and colour, which is what the one-buffer frame
-    uses. Each inked dot also carries its packed ink tally, which
-    `_resolve_cells` sums once per cell (#188). The see-through path builds
-    the cells once after compositing instead. The number of inked dots is the
-    braille bits' count, since each dot has its own bit. `drawn_by` is the
-    atom whose ink a dot is: under see-through the composite gives the QM
-    atom behind ownership of an environment stick's dot, but the stick still
-    belongs to the environment atom, and the cell rule must see that
-    (#183)."""
+    keeps the per-cell arrays up to date on every plot: the braille bits, the
+    nearest ink's depth, and a colour that `_resolve_cells` replaces with the
+    mean of the ink (#188), which is what the one-buffer frame uses. Each
+    inked dot also carries its packed ink tally, which `_resolve_cells` sums
+    once per cell (#188). The see-through path builds the cells once after
+    compositing instead. The number of inked dots is the braille bits' count,
+    since each dot has its own bit. `drawn_by` is the atom whose ink a dot is:
+    under see-through the composite gives the QM atom behind ownership of an
+    environment stick's dot, but the stick still belongs to the environment
+    atom, and the cell rule must see that (#183)."""
 
     __slots__ = ("depth", "ink", "colour", "owner", "ink_depth", "under", "cells",
                  "kind", "drawn_by", "pack")
@@ -344,9 +346,9 @@ def _resolve_cells(dots: _Dots, dots_w: int, width: int, height: int,
     too.
 
     The colour is the mean of the kept dots' 8-bit sRGB colours, snapped to
-    the ladder tone nearest it (#188). `ladders[owner]` is that owner's four
-    tones, built once per atom per frame; a cell whose owner has no ladder --
-    an environment atom, which draws only sticks -- keeps its mean. Two cases
+    the nearest ladder tone (#188). `ladders[owner]` is that owner's ladder,
+    built once per atom per frame; a cell whose owner has no ladder -- an
+    environment atom, which draws only sticks -- keeps its mean. Two cases
     keep the unsnapped mean: a cell whose ink is only bond sticks (a bond has
     no surface to shade), and a cell holding a dot drawn by an atom other
     than its owner (the see-through ghost, whose mix must survive). The ring
@@ -505,8 +507,10 @@ def _resolve_picks(dots: _Dots, dots_w: int, width: int, cells, ring_dots) -> No
 
 
 def _refresh_cell(dots: _Dots, dots_w: int, width: int, cell: int, row: int, col: int) -> None:
-    """Recompute a cell's nearest ink after one of its dots changed. The
-    ink sums are kept incrementally by `plot` and the fill loop."""
+    """Recompute a cell's nearest ink after one of its dots changed, so a
+    cell does not keep the depth or colour of a dot it no longer draws. The
+    colour set here is provisional: `_resolve_cells` settles the mean of the
+    ink (#188)."""
     bits, ink_depth, cell_colour = dots.cells[:3]
     best, colour = -math.inf, None
     base = row * 4 * dots_w + col * 2
@@ -520,9 +524,10 @@ def _refresh_cell(dots: _Dots, dots_w: int, width: int, cell: int, row: int, col
 
 
 def _build_cells(dots: _Dots, dots_w: int, height: int, width: int):
-    """`(bits, nearest ink depth, colour)` per cell from a composed layer, in
-    one pass over its dots, and each dot's packed tally stored on the dot.
-    `_resolve_cells` sums the tallies and settles the owner (#188)."""
+    """`(bits, nearest ink depth, nearest dot's colour)` per cell from a
+    composed layer, in one pass over its dots, and each dot's packed tally
+    stored on the dot. The colour is provisional: `_resolve_cells` sums the
+    tallies and settles the mean and the owner (#188)."""
     size = width * height
     cells = ([0] * size, [-math.inf] * size, [None] * size)
     bits, ink_depth, colour = cells
@@ -631,7 +636,9 @@ class Frame:
         return (self.depth[k], self.ink[k], self.colour[k], self.owner[k])
 
     def cell(self, col: int, row: int):
-        """`(braille bits, cell colour, nearest ink depth)`."""
+        """`(braille bits, cell colour, nearest ink depth)`: the colour is the
+        mean of the cell's inked dots snapped to its owner's ladder, and the
+        depth is the nearest inked dot's."""
         if not (0 <= col < self.width and 0 <= row < self.height):
             return (0, None, -math.inf)
         c = row * self.width + col
