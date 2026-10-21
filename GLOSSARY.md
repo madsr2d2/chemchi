@@ -279,6 +279,29 @@ _Avoid_: live result, partial ensemble
 
 ## Reactions and barriers
 
+**Encounter complex (EC)**:
+The associated complex ORCA-DOCKER returns at GFN level from the partners'
+lowest conformers, under a bias toward the reacting pair. Its project-level
+optimisation is the **optimised EC**, the minimum that seeds the coarse scan
+and that the Reactant complex is compared with. The EC is not a result, and
+neither is the Reactant complex, which is the minimum an IRC reaches.
+_Avoid_: reactant complex, docking pose, RC
+
+**Coarse scan**:
+The cheap relaxed scan, at GFN level, of the reacting pair's distance from the
+optimised EC to the bond length; its maximum places the fine scan.
+_Avoid_: pre-scan, low-level scan
+
+**Fine scan**:
+The relaxed scan at the project level over a window around the coarse
+maximum; its maximum seeds the TS search.
+_Avoid_: high-level scan, refinement scan
+
+**Reaction folder**:
+The folder a reaction run writes, named for the two partners, holding the
+conformer searches, the EC, the scans and the TS.
+_Avoid_: project folder, run folder
+
 **Reactant complex (RC)**:
 The minimum an IRC reaches in one direction from a transition state: the
 species the forward reaction starts from. It is the person who says which

@@ -48,6 +48,11 @@ the TS folder, with `--keywords` naming IRC at the TS's own level; the step
 count (`--irc-steps`) and the initial displacement (`--irc-step-size`) come
 from the answers. Start it only when the person says so, then `orcamon wait`.
 
+When `reaction.md` hands a TS over, this section is already answered: the
+path is IRC first, the step count is chosen, and the IRC and both endpoint
+optimisations are already consented. Ask only for the single-point level;
+`reaction.md`'s consent then covers the three single points as well.
+
 ## Build the endpoints
 
 From the path's two endpoint geometries, write an `opt freq` job for each with
