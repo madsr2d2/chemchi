@@ -255,6 +255,44 @@ def _resolve_cells(dots: _Dots, dots_w: int, width: int, height: int) -> None:
             cell_colour[cell] = keep_colour
 
 
+def _resolve_picks(dots: _Dots, dots_w: int, width: int, cells, ring_dots) -> None:
+    """A pick's ring owns every cell it touches: the cell keeps the ring's
+    own dots and no others, in SELECTION_RGB.
+
+    The ring is drawn last and at infinite depth, so it already wins its
+    cells; but a cell also holds whatever the ring crosses -- an atom's
+    ring, a bond, a filled ball -- and those dots were then painted in the
+    pick's cyan, which turned the ring into a wash over the picture. Here
+    they are left out, as `_resolve_cells` leaves out the atom that loses a
+    cell, so the cyan draws a clean ring.
+
+    The dots left out keep their owner, so the pane's click still answers
+    the atom under the ring, and lose their depth, so they neither occlude
+    nor win the pick.
+    """
+    bits, ink_depth, cell_colour = dots.cells
+    for cell in cells:
+        col, row = cell % width, cell // width
+        x0, y0 = col * 2, row * 4
+        keep = 0
+        for dy in range(4):
+            base = (y0 + dy) * dots_w + x0
+            for dx in range(2):
+                k = base + dx
+                if not dots.ink[k]:
+                    continue
+                if k in ring_dots:
+                    keep |= dots.ink[k]
+                else:
+                    dots.ink[k] = 0
+                    dots.colour[k] = None
+                    dots.ink_depth[k] = -math.inf
+                    dots.depth[k] = -math.inf
+        bits[cell] = keep
+        ink_depth[cell] = math.inf if keep else -math.inf
+        cell_colour[cell] = SELECTION_RGB if keep else None
+
+
 def _refresh_cell(dots: _Dots, dots_w: int, width: int, cell: int, row: int, col: int) -> None:
     bits, ink_depth, cell_colour = dots.cells
     best, colour = -math.inf, None
@@ -692,11 +730,15 @@ def render_dots(
     # D11: a pick is a SELECTION_RGB ring at SELECTION_RING_SCALE x the CPK
     # ball radius, never under 2.5 dots, and its number in LABEL_RGB -- with
     # no occlusion, layer or `show_hydrogens` test. Drawn last, at infinite
-    # depth, so it wins a cell shared with a group dot. Its dots keep the
+    # depth, so it wins a cell shared with a group dot, and `_resolve_picks`
+    # then leaves every other dot in those cells out, so the cyan draws a
+    # clean ring instead of painting what it crosses. Its dots keep the
     # owner map: `owns=False` paints the ring over the frame without taking
     # a dot, as `raster.render` copies `owner_out` before `_draw_selection`.
     # After the labels, as the pixel pane draws its selection after
     # `_draw_labels`, so no neighbour's label writes over a pick's number.
+    pick_cells: set[int] = set()
+    pick_dots: set[int] = set()
     for i in range(n):
         if i not in picked:
             continue
@@ -708,11 +750,17 @@ def render_dots(
         cxi, cyi = int(round(projected[i][0])), int(round(projected[i][1]))
         for dy, _inside, ring in rows:
             for dx in ring:
-                frame.dots.plot(dots_w, dots_h, cxi + dx, cyi + dy, math.inf,
+                x, y = cxi + dx, cyi + dy
+                frame.dots.plot(dots_w, dots_h, x, y, math.inf,
                                 SELECTION_RGB, i, owns=False)
+                if 0 <= x < dots_w and 0 <= y < dots_h:
+                    pick_dots.add(y * dots_w + x)
+                    pick_cells.add((y >> 2) * width + (x >> 1))
         row, col = int(projected[i][1]) // 4, int(projected[i][0]) // 2
         _put_glyph(frame, width, height, row, col, str(i),
                    _style(LABEL_RGB), math.inf)
+    if pick_cells:
+        _resolve_picks(frame.dots, dots_w, width, pick_cells, pick_dots)
 
     return frame
 
