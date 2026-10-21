@@ -2963,6 +2963,55 @@ def test_the_text_fill_picking_answers_the_atom_drawn():
                   f"{len(bad)}; first {bad[:3]}")
 
 
+def test_the_text_fill_inks_the_dots_it_covers_wherever_the_atom_sits():
+    print("\n#182: a filled atom's dots carry the braille bit of where they are on "
+          "screen, and every cell draws exactly the dots inked in it, with "
+          "see-through off as well as on")
+    from orcamon.core.geometry import View
+    from orcamon.tui import geometry_text
+
+    def wrong_cells(frame):
+        """Cells whose braille bits are not exactly their inked dots' bits,
+        and dots whose bit is not the one their position on screen has."""
+        bad_cells, bad_dots = [], []
+        for row in range(frame.height):
+            for col in range(frame.width):
+                bits = 0
+                for dy in range(row * 4, row * 4 + 4):
+                    for dx in range(col * 2, col * 2 + 2):
+                        k = dy * frame.dots_w + dx
+                        if frame.ink[k]:
+                            if frame.ink[k] != geometry_text._BRAILLE_BIT[(dx & 1, dy & 3)]:
+                                bad_dots.append((dx, dy))
+                            bits |= frame.ink[k]
+                if bits != frame.cell_bits[row * frame.width + col]:
+                    bad_cells.append((col, row))
+        return bad_cells, bad_dots
+
+    # One atom, nudged so its centre falls on every dot column parity and
+    # every row within a cell: the fill's bits are those of the screen.
+    for shift in range(8):
+        atoms = [("C", 0.05 * shift, 0.02 * shift, 0.0)]
+        frame = geometry_text.render_dots(
+            atoms, 20, 10, View(elev=0, azim=0, zoom=0.3, show_labels=False, fog=False))
+        cells, dots = wrong_cells(frame)
+        check(f"a lone filled atom, centre shifted {shift}: every dot and cell is right",
+              not cells and not dots, f"cells {cells[:3]} dots {dots[:3]}")
+
+    atoms = geometry_fixture()
+    qm = set(range(40))
+    for representation in ("cpk", "vdw"):
+        for see_through, subset in ((False, None), (False, qm), (True, qm)):
+            frame = geometry_text.render_dots(
+                atoms, 100, 40, View(show_labels=False, representation=representation,
+                                     see_through=see_through), subset)
+            cells, dots = wrong_cells(frame)
+            check(f"{representation}, see-through {'on' if see_through else 'off'}, "
+                  f"{'a QM subset' if subset else 'all QM'}: every cell draws exactly "
+                  f"its inked dots", not cells and not dots,
+                  f"{len(cells)} cells, {len(dots)} dots; first {cells[:2]} {dots[:2]}")
+
+
 def test_the_text_fill_respects_the_pick_and_the_group():
     print("\n#182: a pick's ring and number stay readable over a fill, and a "
           "group's fill carries its tint")
@@ -9725,6 +9774,7 @@ TESTS = [
     "test_the_text_fill_keeps_the_spheres_surface_depth",
     "test_an_atom_crossing_the_edge_fills_its_on_screen_inside",
     "test_the_text_fill_picking_answers_the_atom_drawn",
+    "test_the_text_fill_inks_the_dots_it_covers_wherever_the_atom_sits",
     "test_the_text_fill_respects_the_pick_and_the_group",
     "test_an_atoms_ring_takes_its_cells_colour",
     "test_text_fog_mixes_by_depth_third",

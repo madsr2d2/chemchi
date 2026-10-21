@@ -818,7 +818,9 @@ def render_dots(
                                 _refresh_cell(frame.dots, dots_w, width, cell,
                                               (cyi + dy) >> 2, (cxi + dx) >> 1)
                         tone = _fill_tone(rgb, dark, dx, dy, factor, R)
-                        bit = _BRAILLE_BIT[(dx & 1, dy & 3)]
+                        # The bit of the dot's place on screen, not of its
+                        # offset from the atom's centre.
+                        bit = _BRAILLE_BIT[((cxi + dx) & 1, (cyi + dy) & 3)]
                         ink_buf[k] = bit
                         ink_depth[k] = z
                         colour_buf[k] = tone
