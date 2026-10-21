@@ -90,6 +90,8 @@ MARKER_CASES = [
      lambda s: s.docker_approach == "independent"),
     ("The lowest energy structure was 3, with energy -15.404034.",
      lambda s: s.docker_docked_guest == 3),
+    ("Final charge and multiplicity .... (-1 , 1)",
+     lambda s: s.docker_charges == [(-1, 1)]),
     ("Docked structures saved to    job.docker.xyz",
      lambda s: s.result_geometry_file == "job.docker.xyz"),
     ("       The optimization did not converge but reached the maximum ",

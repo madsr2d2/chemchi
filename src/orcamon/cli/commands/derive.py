@@ -8,12 +8,13 @@ from __future__ import annotations
 
 import math
 import os
+import re
 from dataclasses import dataclass
 from pathlib import Path
 
-from ...core import cresttoml, draft, runner, selection
+from ...core import cresttoml, draft, paths, runner, selection
 from ...core import commandjob
-from ...core.geometry import measure, read_xyz
+from ...core.geometry import measure, read_xyz, read_xyz_frames
 from ...core.report import describe_point
 from ...core.resolve import ResolveError
 from ...core.status import PROGRAM_NAMES
@@ -146,6 +147,7 @@ class _OrcaRequest:
     after: frozenset | None
     qm_doc: dict | None
     qm_lines: list
+    docker: tuple | None
     draft: str | None
     replace: bool
     no_focus: bool
@@ -237,6 +239,63 @@ def _total_charge(job) -> tuple:
     if job.input.multilayer:
         return job.input.layers.get("total", (None, None))
     return job.input.charge, job.input.mult
+
+
+# The guest file an ORCA input's `%DOCKER` block names: `GUEST "guest.xyz"`,
+# quoted or bare.
+_DOCKER_GUEST_FILE_RE = re.compile(r'(?:^|[ \t])GUEST[ \t]+(?:"([^"\n]+)"|(\S+))',
+                                   re.IGNORECASE | re.MULTILINE)
+# A guest structure's comment line: its charge and multiplicity are its first
+# two integers (`-1 1`), which is what ORCA reads. A line that does not begin
+# with two is ORCA's default, 0.
+_GUEST_COMMENT_CM_RE = re.compile(r"^\s*(-?\d+)\s+(-?\d+)(?:\s|$)")
+
+
+def _guest_file_charge(job, text: str, guest: int) -> int:
+    """The charge the guest file's comment line carries for structure `guest`
+    (1 is the first): the first of its two leading integers, or 0 when the
+    line does not begin with two, the structure is not in the file, or the
+    file cannot be read -- ORCA's own default."""
+    m = _DOCKER_GUEST_FILE_RE.search(text)
+    if m is None:
+        return 0
+    frames = read_xyz_frames(job.state.path / (m.group(1) or m.group(2)))
+    if not 1 <= guest <= len(frames):
+        return 0
+    cm = _GUEST_COMMENT_CM_RE.match(frames[guest - 1][0])
+    return 0 if cm is None else int(cm.group(1))
+
+
+def _docker_complex_qm(job, point) -> tuple | None:
+    """The docked complex's `(charge, mult, assumed)` for a geometry `derive`
+    takes from the job's DOCKER result -- a pose, a guest's point or the docked
+    complex -- or None when the geometry is not the result's, the input has no
+    `%DOCKER` block, or the source's own charge is not known.
+
+    The charge and multiplicity are the `Final charge and multiplicity` line
+    ORCA printed for the guest the point came from. An output without one
+    leaves the charge as the host's plus the guest file's comment-line charge
+    for that structure, with the host's multiplicity, and `assumed` says the
+    multiplicity was assumed."""
+    state = job.state
+    if state.program != "orca" or job.input is None:
+        return None
+    guest = paths.docker_guest_of(job, point)
+    if guest is None:
+        return None
+    try:
+        text = job.inp_path.read_text(errors="replace")
+    except OSError:
+        return None
+    if re.search(r"^[ \t]*%DOCKER\b", text, re.IGNORECASE | re.MULTILINE) is None:
+        return None
+    pair = paths.docker_guest_charge(state, guest)
+    if pair is not None:
+        return pair[0], pair[1], False
+    charge, mult = _total_charge(job)
+    if charge is None or mult is None:
+        return None
+    return charge + _guest_file_charge(job, text, guest), mult, True
 
 
 def _neb_ends_match(reactant, atoms, end_job, end_atoms) -> None:
@@ -332,10 +391,12 @@ def _neb_end(job, point, end_job, written_keywords, stem: str,
             doc, lines, warnings)
 
 
-def _same_system(template, job, atoms) -> None:
+def _same_system(template, job, atoms, source_qm=None) -> None:
     """Refuse a `--like` template that is not the same system as the source
     (D3): the template's size, element order and total charge and
-    multiplicity must match the source geometry's."""
+    multiplicity must match the source geometry's. `source_qm` is the
+    geometry's own charge and multiplicity where that differs from the
+    source input's -- a docked complex's."""
     head = f"--like {template.label}"
     n = template.system_atoms()
     if n is None:
@@ -353,7 +414,7 @@ def _same_system(template, job, atoms) -> None:
                 raise UsageError(f"{head}: atom {i} is {there[0]} there and {here[0]} here: "
                                  "--like takes the input of a job of the same system")
     tc, tm = _total_charge(template)
-    sc, sm = _total_charge(job)
+    sc, sm = _total_charge(job) if source_qm is None else source_qm
     if None not in (tc, tm, sc, sm) and (tc, tm) != (sc, sm):
         raise UsageError(f"{head}: its total charge and multiplicity are {tc} {tm} "
                          f"and the source's {sc} {sm}")
@@ -395,6 +456,7 @@ def _read_orca(args, opts: Common, job) -> _OrcaRequest:
     if args.inhess:
         inhess, inhess_doc = _seed_hessian(opts, args.inhess)
     point = _requested_point(job, read_address(args))
+    docker = _docker_complex_qm(job, point)
     template = job
     if args.like is not None:
         if args.replace:
@@ -404,7 +466,8 @@ def _read_orca(args, opts: Common, job) -> _OrcaRequest:
         except ResolveError as exc:
             raise UsageError(str(exc)) from None
         _orca_only(template, "derive --like")
-        _same_system(template, job, point.atoms)
+        _same_system(template, job, point.atoms,
+                     None if docker is None else docker[:2])
     source_text = None
     if template is job and job.state.program != "orca":
         charge = job.input.charge if job.input is not None else None
@@ -548,8 +611,9 @@ def _read_orca(args, opts: Common, job) -> _OrcaRequest:
                         irc_doc=irc_doc, irc_lines=irc_lines, scan=scan, scan_tuple=scan_tuple,
                         scan_lines=scan_lines, neb=neb, neb_doc=neb_doc, neb_lines=neb_lines,
                         neb_warnings=neb_warnings, after=after, qm_doc=qm_doc, qm_lines=qm_lines,
-                        draft=args.draft, replace=args.replace, no_focus=args.no_focus,
-                        yes=args.yes, source_text=source_text, own_note=args.note)
+                        docker=docker, draft=args.draft, replace=args.replace,
+                        no_focus=args.no_focus, yes=args.yes, source_text=source_text,
+                        own_note=args.note)
 
 
 def _work_orca(job, req: _OrcaRequest, loader) -> _Outcome:
@@ -604,11 +668,14 @@ def _work_orca(job, req: _OrcaRequest, loader) -> _Outcome:
     if template is not job:
         note += f" · input of {template.label}"
     try:
-        written = draft.write_draft(template, point.atoms, Path(req.draft), note,
-                                    keywords=req.keywords, inhess=req.inhess, qm_atoms=req.after,
-                                    keep_header=template is job, scan=req.scan_tuple, irc=req.irc,
-                                    single_point=req.single_point, neb=req.neb,
-                                    source_text=req.source_text, own_note=req.own_note)
+        written = draft.write_draft(
+            template, point.atoms, Path(req.draft), note,
+            keywords=req.keywords, inhess=req.inhess, qm_atoms=req.after,
+            keep_header=template is job, scan=req.scan_tuple, irc=req.irc,
+            single_point=req.single_point, neb=req.neb,
+            charge=None if req.docker is None else req.docker[0],
+            mult=None if req.docker is None else req.docker[1], docker=req.docker,
+            source_text=req.source_text, own_note=req.own_note)
     except draft.DraftError as exc:
         raise UsageError(str(exc)) from None
     focus = None if req.no_focus else draft.FocusIntent()
@@ -702,10 +769,13 @@ def _read_crest(args, opts, job) -> _CrestRequest:
             raise UsageError(str(exc).replace("--orca PATH", "--orca-cmd PATH")) from None
         orca_template = cresttoml.orca_template_text(args.orca_input)
     point = _requested_point(job, read_address(args))
-    charge = args.charge if args.charge is not None else (
-        job.input.charge if job.input is not None else None)
-    mult = args.mult if args.mult is not None else (
-        job.input.mult if job.input is not None else None)
+    docker = _docker_complex_qm(job, point)
+    source_charge, source_mult = (
+        docker[:2] if docker is not None
+        else (job.input.charge, job.input.mult) if job.input is not None
+        else (None, None))
+    charge = args.charge if args.charge is not None else source_charge
+    mult = args.mult if args.mult is not None else source_mult
     if charge is None or mult is None:
         raise UsageError("the source's charge and multiplicity are not known: "
                          "give --charge and --mult")

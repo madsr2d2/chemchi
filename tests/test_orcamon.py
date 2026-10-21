@@ -1453,6 +1453,200 @@ def test_a_multi_guest_docker_job_with_no_complete_guest_has_no_points():
               code in (0, 1) and out.strip().split("\n")[0] == "no energies yet", out + err)
 
 
+# _charged_docker_job's guests. Each guest is a different structure, so each
+# docked complex is its own molecule: guest 1 and guest 3 are two oxygens
+# (neutral, 40 electrons with the host's four carbons) and guest 2 is O and N,
+# whose complex has 39 electrons and so is the closed-shell anion of this
+# fixture's `(-1 , 1)` line. Guest G's guest atoms sit at z = 10 * G; guest 2
+# is the lowest-energy complex, so `job.docker.xyz` holds it first.
+_CHARGED_GUESTS = {
+    1: ("0 1", (0, 1), "O 0.0 0.0 10.0\nO 0.0 0.0 11.4\n"),
+    2: ("-1 1", (-1, 1), "O 0.0 0.0 20.0\nN 0.0 0.0 21.4\n"),
+    3: ("0 1", (0, 1), "O 0.0 0.0 30.0\nO 0.0 0.0 31.4\n"),
+}
+_CHARGED_EOPT = {1: -10.0050000000, 2: -10.0100000000, 3: -10.0000000000}
+_HOST_ATOMS = ("C 0.0 0.0 0.0\nC 1.5 0.0 0.0\nC 3.0 0.0 0.0\nC 4.5 0.0 0.0\n")
+
+
+def _charged_docker_job(root):
+    """An ORCA-DOCKER job of three guests that docked independently, each with
+    its own `Guest`/`Final charge and multiplicity` lines: guest 1 (0 , 1),
+    guest 2 (-1 , 1) and guest 3 (0 , 1). Guest 2's complex is the lowest, so
+    `The lowest energy structure was 2` and `job.docker.xyz` holds it first."""
+    root.mkdir(parents=True)
+    (root / "job.inp").write_text(
+        "! XTB ALPB(water)\n%DOCKER\n  GUEST \"guest.xyz\"\n  FIXHOST TRUE\n"
+        "  DOCKLEVEL COMPLETE\nEND\n* xyzfile 0 1 host.xyz\n")
+    (root / "host.xyz").write_text("4\nhost\n" + _HOST_ATOMS)
+    (root / "guest.xyz").write_text("".join(
+        "2\n" + _CHARGED_GUESTS[g][0] + "\n" + _CHARGED_GUESTS[g][2]
+        for g in sorted(_CHARGED_GUESTS)))
+    log = ["Number of structures read from file  3",
+           "Docking approach                     independent"]
+    for g in sorted(_CHARGED_GUESTS):
+        charge, mult = _CHARGED_GUESTS[g][1]
+        best = _CHARGED_EOPT[g]
+        log += [
+            f"Guest charge and multiplicity .... ({charge} , {mult})",
+            f"Final charge and multiplicity .... ({charge} , {mult})",
+        ]
+        (root / f"job.docker.struc{g}.all.optimized.xyz").write_text(
+            "6\n"
+            f"1 Eopt={best + 0.005:.10f} (Eh) Einter=-1.000000 (kcal/mol)\n"
+            + _HOST_ATOMS + _CHARGED_GUESTS[g][2]
+            + "6\n"
+            f"2 Eopt={best:.10f} (Eh) Einter=-5.000000 (kcal/mol)\n"
+            + _HOST_ATOMS + _CHARGED_GUESTS[g][2])
+        log += [
+            f"All optimized structures saved to  :      "
+            f"job.docker.struc{g}.all.optimized.xyz",
+            "LOWEST INTERACTION ENERGY: -5.000000 kcal/mol (structure 2)",
+        ]
+    log.append(f"The lowest energy structure was 2, with energy {_CHARGED_EOPT[2]:.6f}.")
+    (root / "job.docker.xyz").write_text("".join(
+        f"6\n{_CHARGED_EOPT[g]:.10f}\n" + _HOST_ATOMS + _CHARGED_GUESTS[g][2]
+        for g in sorted(_CHARGED_GUESTS, key=lambda g: _CHARGED_EOPT[g])))
+    log.append("Docked structures saved to    job.docker.xyz")
+    log.append(_DONE)
+    (root / "job.out").write_text("\n".join(log) + "\n")
+    return root
+
+
+def _docker_input_without_a_result(root):
+    """A hand-written `%DOCKER` input of the kind `orcamon dock` drafts, with
+    no output at all: its only geometry is the host's."""
+    root.mkdir(parents=True)
+    (root / "job.inp").write_text(
+        "! XTB ALPB(water)\n%DOCKER\n  GUEST \"guest.xyz\"\n  FIXHOST TRUE\n"
+        "  DOCKLEVEL COMPLETE\nEND\n* xyzfile 0 1 host.xyz\n")
+    (root / "host.xyz").write_text("4\nhost\n" + _HOST_ATOMS)
+    (root / "guest.xyz").write_text("2\n0 1\nO 0.0 0.0 5.0\nO 0.0 0.0 6.4\n")
+    return root
+
+
+def test_derive_from_a_docker_result_drops_the_block_and_writes_its_charge():
+    print("\nderive: a geometry from a DOCKER result drops %DOCKER and carries the complex's charge")
+    with _Tree() as t:
+        _charged_docker_job(t.root / "docker3")
+
+        for point, charge in (("1", "0 1"), ("2", "-1 1"), (None, "-1 1")):
+            name = f"dock_draft_{point or 'latest'}"
+            args = ["derive", "docker3"]
+            if point is not None:
+                args += ["--point", point]
+            args += ["--keywords", "! r2SCAN-3c Opt", "--no-focus",
+                     "--draft", str(t.root / name)]
+            code, out, err = t.run(*args)
+            written = (t.root / name / "job.inp").read_text()
+            check(f"point {point or 'the docked guest'}: exit 0 with a clean check, no "
+                  f"%DOCKER block, and the * line says {charge}",
+                  code == 0 and "0 error(s)" in out and "DOCKER" not in written
+                  and f"* xyzfile {charge} job.xyz" in written,
+                  f"{code} {written!r} {out}{err}")
+            check(f"point {point or 'the docked guest'}: the draft says the block was dropped "
+                  "and never that the guest file is missing",
+                  "the source's %DOCKER block was dropped" in out
+                  and "guest.xyz" not in out,
+                  out)
+
+        code, doc, err = t.json("derive", "docker3", "--keywords", "! r2SCAN-3c Opt",
+                                "--no-focus", "--draft", str(t.root / "dock_draft_json"))
+        check("--json keeps derive's key set and the draft's",
+              code == 0 and doc is not None
+              and set(doc) == {"schema", "job", "point", "scan", "draft"}
+              and set(doc["draft"]) == {"directory", "input", "warnings", "inhess",
+                                        "qm_atoms", "check", "focus_queued"},
+              f"{code} {doc} {err}")
+        check("--json reports the clean check of the charged draft",
+              code == 0 and doc is not None and doc["draft"]["check"]["errors"] == [],
+              f"{code} {doc} {err}")
+
+
+def test_derive_from_a_docker_result_without_a_final_charge_line():
+    print("\nderive: a DOCKER output with no Final charge line uses the guest file's comment")
+    with _Tree() as t:
+        _docker_job(t.root / "docker")
+        code, out, err = t.run("derive", "docker", "--point", "2", "--keywords",
+                               "! r2SCAN-3c Opt", "--no-focus",
+                               "--draft", str(t.root / "d_plain"))
+        written = (t.root / "d_plain" / "job.inp").read_text()
+        check("a comment that opens with no charge pair gives the host's 0 1, "
+              "with no %DOCKER block",
+              code == 0 and "* xyzfile 0 1 job.xyz" in written and "DOCKER" not in written,
+              f"{code} {written!r} {out}{err}")
+        check("the draft warns that the multiplicity was assumed, and not that the "
+              "guest file is missing",
+              "was assumed" in out and "guest.xyz" not in out, out)
+
+        # The same fixture whose guest file's comment line opens with -1 1.
+        _docker_job(t.root / "docker_anion")
+        (t.root / "docker_anion" / "guest.xyz").write_text(
+            "2\n-1 1\nO 0.0 0.0 5.0\nO 0.0 0.0 6.4\n")
+        code, out, err = t.run("derive", "docker_anion", "--point", "2", "--keywords",
+                               "! r2SCAN-3c Opt", "--no-focus",
+                               "--draft", str(t.root / "d_anion"))
+        written = (t.root / "d_anion" / "job.inp").read_text()
+        check("a comment that opens with -1 1 gives the host's 0 1 plus -1: -1 1, "
+              "with no %DOCKER block",
+              code in (0, 1) and "* xyzfile -1 1 job.xyz" in written
+              and "DOCKER" not in written,
+              f"{code} {written!r} {out}{err}")
+
+
+def test_derive_every_mode_carries_the_docker_complex_charge():
+    print("\nderive: every mode writing a charge from a DOCKER geometry uses the complex's")
+    with _Tree() as t:
+        _charged_docker_job(t.root / "docker3")
+
+        code, out, err = t.run("derive", "docker3", "--point", "2",
+                               "--scan-distance", "4", "5", "2.0", "5", "--keywords",
+                               "! r2SCAN-3c Opt", "--no-focus",
+                               "--draft", str(t.root / "d_scan"))
+        written = (t.root / "d_scan" / "job.inp").read_text()
+        check("a --scan-distance draft carries -1 1 and no %DOCKER block",
+              code == 0 and "* xyzfile -1 1 job.xyz" in written and "DOCKER" not in written,
+              f"{code} {written!r} {out}{err}")
+
+        code, out, err = t.run("derive", "docker3", "--point", "2", "--single-point",
+                               "--keywords", "! r2SCAN-3c", "--no-focus",
+                               "--draft", str(t.root / "d_sp"))
+        written = (t.root / "d_sp" / "job.inp").read_text()
+        check("a --single-point draft carries -1 1 and no %DOCKER block",
+              code == 0 and "* xyzfile -1 1 job.xyz" in written and "DOCKER" not in written,
+              f"{code} {written!r} {out}{err}")
+
+        code, out, err = t.run("derive", "docker3", "--point", "2", "--crest", "imtd-gc",
+                               "--method", "gfn2", "--no-focus",
+                               "--draft", str(t.root / "d_crest"))
+        toml = (t.root / "d_crest" / "job.toml").read_text()
+        check("a --crest job takes the complex's charge and multiplicity",
+              code == 0 and "chrg = -1" in toml and "uhf = 0" in toml,
+              f"{code} {toml!r} {out}{err}")
+
+        # 39 electrons: charge 0 with multiplicity 2 is the pair `check` accepts.
+        code, out, err = t.run("derive", "docker3", "--point", "2", "--crest", "imtd-gc",
+                               "--method", "gfn2", "--charge", "0", "--mult", "2",
+                               "--no-focus", "--draft", str(t.root / "d_crest_given"))
+        toml = (t.root / "d_crest_given" / "job.toml").read_text()
+        check("an explicit --charge and --mult win over the complex's",
+              code == 0 and "chrg = 0" in toml and "uhf = 1" in toml,
+              f"{code} {toml!r} {out}{err}")
+
+
+def test_derive_from_a_docker_input_with_no_result_is_unchanged():
+    print("\nderive: a %DOCKER input with no result keeps its block and its charge")
+    with _Tree() as t:
+        _docker_input_without_a_result(t.root / "dock_draft")
+        code, out, err = t.run("derive", "dock_draft", "--keywords", "! r2SCAN-3c Opt",
+                               "--no-focus", "--draft", str(t.root / "d_kept"))
+        written = (t.root / "d_kept" / "job.inp").read_text()
+        check("the draft keeps the %DOCKER block and the input's 0 1, and warns that the "
+              "guest file is beside the source",
+              code == 0 and "%DOCKER" in written and '* xyzfile 0 1 job.xyz' in written
+              and "the input names guest.xyz" in out,
+              f"{code} {written!r} {out}{err}")
+
+
 def test_a_multilayer_job_uses_the_whole_system():
     print("\na multilayer job whose log printed only a QM block is resolved whole by the CLI")
     import tempfile
@@ -22207,6 +22401,10 @@ TESTS = [
     "test_a_multi_guest_docker_job_without_a_lowest_line",
     "test_a_running_multi_guest_docker_job_lists_the_guests_it_has",
     "test_a_multi_guest_docker_job_with_no_complete_guest_has_no_points",
+    "test_derive_from_a_docker_result_drops_the_block_and_writes_its_charge",
+    "test_derive_from_a_docker_result_without_a_final_charge_line",
+    "test_derive_every_mode_carries_the_docker_complex_charge",
+    "test_derive_from_a_docker_input_with_no_result_is_unchanged",
     "test_a_multilayer_job_uses_the_whole_system",
     "test_the_pane_draws_a_multilayer_job_whole",
     "test_the_pane_animates_a_multilayer_mode_whole",

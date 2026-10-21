@@ -106,6 +106,16 @@ _DOCKER_STRUCTURES_RE = re.compile(r"Number of structures read from file\s+(\d+)
 _DOCKER_APPROACH_RE = re.compile(r"Docking approach\s+(\S+)")
 _DOCKER_DOCKED_GUEST_RE = re.compile(r"The lowest energy structure was\s+(\d+),")
 _DOCKER_GUEST_RE = re.compile(r"struc(\d+)")
+# The charge and multiplicity every DOCKER section prints for the guest it
+# docks -- read from the guest file's comment line -- which is the total the
+# docked complex has:
+#     Guest charge and multiplicity .... (-1 , 1)
+#     Final charge and multiplicity .... (-1 , 1)
+# Each section prints its own pair, so the pairs are kept in the order printed
+# and belong to the sections in that same order: `paths.docker_guest_charge`
+# reads the pair at the guest's section's position.
+_DOCKER_FINAL_CHARGE_RE = re.compile(
+    r"Final charge and multiplicity[.\s]*\(\s*(-?\d+)\s*,\s*(\d+)\s*\)")
 # TODO: SCF non-convergence. No output in hand shows ORCA's exact wording for
 # an SCF that fails to converge (none exists in the tree this was written
 # against), and a marker guessed from memory would silently never fire. Add
@@ -231,7 +241,7 @@ _RARE_MARKERS_RE = re.compile(
     r"|E\(0\)|Current trajectory will be written|Numerical calculation"
     r"|Number of link atoms|LOWEST INTERACTION ENERGY"
     r"|Number of structures read from file|Docking approach"
-    r"|The lowest energy structure was"
+    r"|The lowest energy structure was|Final charge and multiplicity"
     r"|THERMOCHEMISTRY AT|Zero point energy|Total Enthalpy|Total enthalpy"
     r"|Final entropy term|Final Gibbs free energy"
     r"|for xtb has been set|\* xtb version"
@@ -490,6 +500,10 @@ class JobState:
     # The guest whose section is open -- the one the next LOWEST line belongs
     # to -- or None between sections.
     _docker_guest: int | None = None
+    # Every `Final charge and multiplicity` pair a DOCKER output printed, in
+    # printed order: each section prints one, so the pairs belong to the
+    # sections (and their guests) in that same order.
+    docker_charges: list = field(default_factory=list)
     final_energy: float | None = None
     final_energy_label: str | None = None
     # ORCA's thermochemistry, one entry per temperature the job computed, in
@@ -834,6 +848,10 @@ class JobState:
         m = _DOCKER_DOCKED_GUEST_RE.search(line)
         if m:
             self.docker_docked_guest = int(m.group(1))
+
+        m = _DOCKER_FINAL_CHARGE_RE.search(line)
+        if m:
+            self.docker_charges.append((int(m.group(1)), int(m.group(2))))
 
         m = _LINK_ATOMS_RE.match(line.strip())
         if m:
