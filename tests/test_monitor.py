@@ -2723,10 +2723,12 @@ def test_text_depth_hides_what_lies_behind():
     inside_dots = [k for k in range(len(frame.owner))
                    if math.hypot(k % frame.dots_w - centre[0],
                                  k // frame.dots_w - centre[1]) < inside_ring]
-    check("a bond running behind a near atom sets no dot inside its ring",
-          frame.dot(dx, dy)[1] == 0 and inside_dots
-          and all(frame.ink[k] == 0 for k in inside_dots),
-          f"{frame.dot(dx, dy)}, {sum(1 for k in inside_dots if frame.ink[k])} inked")
+    check("a bond running behind a near atom sets no bond-stick dot inside its ring",
+          inside_dots and all(frame.ink[k] for k in inside_dots)
+          and all(frame.dots.kind[k] != geometry_text._STICK for k in inside_dots),
+          f"{frame.dot(dx, dy)}, "
+          f"{sum(1 for k in inside_dots if frame.dots.kind[k] == geometry_text._STICK)} "
+          f"stick dots")
 
     front = [("C", 1.0, 0.0, 0.0),
              ("C", 2.0, 0.0, 0.7), ("C", 2.0, 0.0, -0.7)]
@@ -2798,6 +2800,208 @@ def test_text_cells_keep_one_atom():
         check(f"{representation}: on 133 atoms every cell holds one atom's dots "
               f"and a colour one of them has", not mixed(drawn) and not stale,
               f"{mixed(drawn)[:3]} {stale[:3]}")
+
+
+def _fill_disc(frame, atom, radius):
+    """`(inside, ring)` dots the atom owns, split at its rounded ring radius."""
+    cx = int(round(frame.projected[atom][0]))
+    cy = int(round(frame.projected[atom][1]))
+    inside, ring = [], []
+    for k in range(len(frame.owner)):
+        if frame.owner[k] != atom:
+            continue
+        d = math.hypot(k % frame.dots_w - cx, k // frame.dots_w - cy)
+        if d < radius - 1:
+            inside.append(k)
+        elif d <= radius:
+            ring.append(k)
+    return inside, ring, (cx, cy)
+
+
+def test_the_text_fill_inks_every_dot_inside_a_ring():
+    print("\n#182: a filled atom inks every dot it owns inside its ring")
+    from orcamon.core.geometry import View, atom_radius, bonds
+    from orcamon.tui import geometry_text
+
+    view = View(elev=0, azim=0, show_labels=False)
+    frame = geometry_text.render_dots([("C", 0.0, 0.0, 0.0)], 40, 20, view)
+    radius = atom_radius("C", "cpk", False) * frame.scale
+    inside, ring, _centre = _fill_disc(frame, 0, radius)
+    check("a lone atom's inside dots are all inked",
+          inside and all(frame.ink[k] for k in inside),
+          f"{sum(1 for k in inside if frame.ink[k])} of {len(inside)}")
+
+    atoms = geometry_fixture()
+    bonded = set()
+    for i, j in bonds(atoms):
+        bonded.add(i)
+        bonded.add(j)
+    for representation in ("cpk", "vdw"):
+        frame = geometry_text.render_dots(
+            atoms, 100, 40, View(show_labels=False, representation=representation))
+        uninked = []
+        for i, (element, *_rest) in enumerate(atoms):
+            r = atom_radius(element, representation, i in bonded)
+            if r is None:
+                continue
+            inside, _ring, _centre = _fill_disc(frame, i, r * frame.scale)
+            # A dot the one-owner rule left out of its cell keeps its owner
+            # but loses its depth; the fill inks every dot the atom keeps.
+            uninked.extend(k for k in inside
+                           if frame.depth[k] != -math.inf and not frame.ink[k])
+        check(f"{representation}: every owned dot inside every ring is inked",
+              not uninked, f"{len(uninked)} uninked")
+
+
+def test_the_text_fill_is_two_shaded_tones():
+    print("\n#182: an atom's disc is shaded in two tones by the light from the upper left")
+    from orcamon.core.geometry import View, atom_radius, element_color
+    from orcamon.tui import geometry_text
+
+    view = View(elev=0, azim=0, show_labels=False, fog=False)
+    frame = geometry_text.render_dots([("C", 0.0, 0.0, 0.0)], 40, 20, view)
+    radius = atom_radius("C", "cpk", False) * frame.scale
+    check("the lone atom is at least four dots across", radius >= 4.0, f"{radius:.1f}")
+    lit = element_color("C", view.background)
+    dark = tuple(c * geometry_text.FILL_DARK for c in lit)
+    inside, ring, (cx, cy) = _fill_disc(frame, 0, radius)
+    colours = {frame.colour[k] for k in inside}
+    check("the inside is exactly the two tones, the ring keeps the brighter one",
+          colours == {lit, dark}
+          and all(frame.colour[k] == lit for k in ring),
+          f"{colours} ring {set(frame.colour[k] for k in ring)}")
+    def rim(k):
+        return math.hypot(k % frame.dots_w - cx, k // frame.dots_w - cy) >= 0.9 * radius
+
+    upper = [k for k in inside if rim(k)
+             and k % frame.dots_w < cx and k // frame.dots_w < cy]
+    lower = [k for k in inside if rim(k)
+             and k % frame.dots_w > cx and k // frame.dots_w > cy]
+    check("upper-left inside dots take the lit tone and lower-right the darker one",
+          upper and lower
+          and all(frame.colour[k] == lit for k in upper)
+          and all(frame.colour[k] == dark for k in lower),
+          f"{len(upper)} upper {set(frame.colour[k] for k in upper)}, "
+          f"{len(lower)} lower {set(frame.colour[k] for k in lower)}")
+
+
+def test_the_text_fill_keeps_the_spheres_surface_depth():
+    print("\n#182: a fill dot's depth is the sphere's surface there")
+    from orcamon.core.geometry import View, atom_radius
+    from orcamon.tui import geometry_text
+
+    view = View(elev=0, azim=0, show_labels=False, fog=False)
+    frame = geometry_text.render_dots([("C", 0.0, 0.0, 0.0)], 40, 20, view)
+    r = atom_radius("C", "cpk", False)
+    radius = round(r * frame.scale * 10.0) / 10.0
+    atom_depth = frame.projected[0][2]
+    inside, _ring, (cx, cy) = _fill_disc(frame, 0, radius)
+    wrong = []
+    for k in inside:
+        d = math.hypot(k % frame.dots_w - cx, k // frame.dots_w - cy)
+        expected = atom_depth + r * math.sqrt(max(0.0, 1.0 - (d / radius) ** 2))
+        if abs(frame.depth[k] - expected) > 1e-6:
+            wrong.append((frame.depth[k], expected))
+    check("every fill dot keeps the surface depth, so occlusion still holds",
+          inside and not wrong, f"{len(wrong)} wrong; {wrong[:3]}")
+
+
+def test_an_atom_crossing_the_edge_fills_its_on_screen_inside():
+    print("\n#182: an atom crossing the pane's border fills the part on screen")
+    from orcamon.core.geometry import View, atom_radius
+    from orcamon.tui import geometry_text
+
+    view = View(elev=0, azim=0, show_labels=False, fog=False, zoom=2.0)
+    frame = geometry_text.render_dots([("C", 0.0, 0.0, 0.0)], 8, 4, view)
+    r = atom_radius("C", "cpk", False)
+    radius = r * frame.scale
+    cx = int(round(frame.projected[0][0]))
+    cy = int(round(frame.projected[0][1]))
+    on_screen = [k for k in range(len(frame.owner))
+                 if frame.owner[k] == 0
+                 and math.hypot(k % frame.dots_w - cx, k // frame.dots_w - cy)
+                 < radius - 1]
+    check("the disc does cross the pane's edge", on_screen, f"{len(on_screen)} dots")
+    check("and the on-screen part of its inside is inked",
+          all(frame.ink[k] for k in on_screen),
+          f"{sum(1 for k in on_screen if frame.ink[k])} of {len(on_screen)}")
+
+
+def test_the_text_fill_picking_answers_the_atom_drawn():
+    print("\n#182: with filled atoms, every click answers an atom the cell draws")
+    from orcamon.core.geometry import View
+    from orcamon.tui import geometry_text
+
+    atoms = geometry_fixture()
+    for representation in ("cpk", "vdw"):
+        for elev, azim in ((20, -60), (0, 0), (60, 120)):
+            frame = geometry_text.render_dots(
+                atoms, 100, 40, View(elev=elev, azim=azim, show_labels=False,
+                                     representation=representation))
+            bad = []
+            for row in range(frame.height):
+                for col in range(frame.width):
+                    cell = row * frame.width + col
+                    if not frame.cell_bits[cell]:
+                        continue
+                    x0, y0 = col * 2, row * 4
+                    centre = [(x0, y0 + 1), (x0 + 1, y0 + 1),
+                              (x0, y0 + 2), (x0 + 1, y0 + 2)]
+                    if not any(frame.ink[dy * frame.dots_w + dx]
+                               for dx, dy in centre):
+                        continue
+                    picked = geometry_text.atom_at(frame, (col, row),
+                                                   (frame.width, frame.height))
+                    drawn = {frame.owner[dy * frame.dots_w + dx]
+                             for dy in range(y0, y0 + 4)
+                             for dx in range(x0, x0 + 2)
+                             if frame.ink[dy * frame.dots_w + dx]}
+                    if picked not in drawn:
+                        bad.append((col, row, picked, drawn))
+            check(f"{representation} at ({elev}, {azim}): every inked centre dot picks "
+                  f"an atom the cell draws", not bad,
+                  f"{len(bad)}; first {bad[:3]}")
+
+
+def test_the_text_fill_respects_the_pick_and_the_group():
+    print("\n#182: a pick's ring and number stay readable over a fill, and a "
+          "group's fill carries its tint")
+    from orcamon.core.geometry import (
+        GROUP_RGB, GROUP_TINT, LABEL_RGB, SELECTION_RGB, View, element_color,
+    )
+    from orcamon.tui import geometry_text
+
+    atoms = geometry_fixture()
+    picked = geometry_text.render_dots(
+        atoms, 100, 40, View(show_labels=False, selected=(3,)))
+    ring_cells = [cell for cell in range(picked.width * picked.height)
+                  if picked.cell_depth[cell] == math.inf and picked.cell_bits[cell]]
+    check("every cell of the pick's ring is SELECTION_RGB",
+          ring_cells and all(picked.cell_colour[cell] == SELECTION_RGB
+                             for cell in ring_cells),
+          f"{len(ring_cells)} cells")
+    label_style = geometry_text._style(LABEL_RGB, picked.background)
+    numbered = [glyph for glyph in picked.glyphs.values() if glyph[0] == "3"]
+    check("and its number is in LABEL_RGB",
+          numbered and any(glyph[1] == label_style for glyph in numbered),
+          f"{numbered[:1]}")
+
+    group = frozenset({10, 11, 12})
+    frame = geometry_text.render_dots(
+        atoms, 100, 40, View(show_labels=False, group=group, fog=False))
+    wrong = []
+    for k in range(len(frame.owner)):
+        if frame.owner[k] not in group or not frame.ink[k] or frame.dots.kind[k] != geometry_text._FILL:
+            continue
+        element = atoms[frame.owner[k]][0]
+        raw = element_color(element, frame.background)
+        lit = geometry_text._mix(raw, GROUP_RGB, GROUP_TINT)
+        dark = geometry_text._mix(
+            tuple(c * geometry_text.FILL_DARK for c in raw), GROUP_RGB, GROUP_TINT)
+        if frame.colour[k] not in (lit, dark):
+            wrong.append((frame.owner[k], frame.colour[k]))
+    check("a group atom's fill dots carry the group tint", not wrong,
+          f"{len(wrong)}; {wrong[:3]}")
 
 
 def test_text_fog_mixes_by_depth_third():
@@ -2983,7 +3187,7 @@ def test_text_colours_agree_with_the_pixel_pane():
 
 def test_vdw_draws_no_bond_sticks_in_text():
     print("\nD7: vdW is drawn in text, with no bond sticks, framed like the pixel pane")
-    from orcamon.core.geometry import View, atom_radius
+    from orcamon.core.geometry import BALL_BOND_RGB, View, atom_radius
     from orcamon.tui import geometry_text
 
     atoms = [("C", 0.0, -0.9, 0.0), ("C", 0.0, 0.9, 0.0)]
@@ -2995,8 +3199,8 @@ def test_vdw_draws_no_bond_sticks_in_text():
     mid = (int((cpk.projected[0][0] + cpk.projected[1][0]) / 2),
            int((cpk.projected[0][1] + cpk.projected[1][1]) / 2))
     check("CPK draws the bond at the midpoint between two discs", cpk.dot(*mid)[1] != 0)
-    check("vdW draws no bond there, only the atoms' rings and inside",
-          vdw.dot(*mid)[1] == 0 and vdw.dot(*mid)[3] in (0, 1))
+    check("vdW draws no bond there, only the atoms' discs",
+          vdw.dot(*mid)[2] != BALL_BOND_RGB and vdw.dot(*mid)[3] in (0, 1))
 
     frame = geometry_text.render_dots(
         geometry_fixture(), 50, 25,
@@ -3037,7 +3241,7 @@ def test_vdw_keeps_the_environment_in_text():
     x1, y1 = int(round(vdw.projected[1][0])), int(round(vdw.projected[1][1]))
     middle = vdw.dot((x0 + x1) // 2, (y0 + y1) // 2)
     check("the QM C-O pair draws no stick of its own",
-          middle[1] == 0 and middle[3] in (0, 1), f"{middle}")
+          middle[2] != BALL_BOND_RGB and middle[3] in (0, 1), f"{middle}")
 
     env_rgb = geometry_text._desaturate(element_color("C", View().background))
     colours = {vdw.colour[k] for k in range(len(vdw.owner))
@@ -9429,6 +9633,12 @@ TESTS = [
     "test_text_outlines_fall_back_to_a_dot_below_the_threshold",
     "test_text_depth_hides_what_lies_behind",
     "test_text_cells_keep_one_atom",
+    "test_the_text_fill_inks_every_dot_inside_a_ring",
+    "test_the_text_fill_is_two_shaded_tones",
+    "test_the_text_fill_keeps_the_spheres_surface_depth",
+    "test_an_atom_crossing_the_edge_fills_its_on_screen_inside",
+    "test_the_text_fill_picking_answers_the_atom_drawn",
+    "test_the_text_fill_respects_the_pick_and_the_group",
     "test_text_fog_mixes_by_depth_third",
     "test_text_draws_the_environment_as_the_pixel_pane_does",
     "test_text_colours_agree_with_the_pixel_pane",
