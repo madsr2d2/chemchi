@@ -261,8 +261,12 @@ def _resolve_cells(dots: _Dots, dots_w: int, width: int, height: int) -> None:
     so the loser loses those dots instead of its colour, and a cell never
     paints one atom's dots in another atom's colour.
 
-    One atom's dots can still differ in colour -- its ring and its own CPK
-    bond stick -- and then the nearest of them takes the cell, as before.
+    One atom's dots can still differ in colour -- its ring, its fill and its
+    own CPK bond stick -- and its ring takes the cell's colour over its own
+    stick and fill, so a stick never repaints its own circle. A dot another
+    atom drew keeps the nearest-dot rule: under see-through the composite
+    gives the QM atom behind ownership of an environment stick's dot, and
+    that stick keeps the ghost mix it was given.
 
     The losers keep their owner -- the owner map still says whose dot it is
     -- but lose their depth: nothing is drawn there any more, so they no
@@ -297,28 +301,45 @@ def _resolve_cells(dots: _Dots, dots_w: int, width: int, height: int) -> None:
                     depth = dots.ink_depth[k]
                     if depth > nearest.get(owner, -math.inf):
                         nearest[owner] = depth
-            if len(counts) < 2:
+            if not drawn:
                 continue
-            winner = max(counts, key=lambda owner: (counts[owner], nearest[owner]))
-            keep_bits = 0
-            keep_depth = -math.inf
-            keep_colour = None
-            for k in drawn:
-                if dots.owner[k] == winner:
-                    keep_bits |= dots.ink[k]
-                    if dots.ink_depth[k] > keep_depth:
-                        keep_depth = dots.ink_depth[k]
-                        keep_colour = dots.colour[k]
-                else:
-                    dots.ink[k] = 0
-                    dots.colour[k] = None
-                    dots.ink_depth[k] = -math.inf
-                    dots.depth[k] = -math.inf
-                    dots.kind[k] = 0
-                    dots.drawn_by[k] = None
-            bits[cell] = keep_bits
-            ink_depth[cell] = keep_depth
-            cell_colour[cell] = keep_colour
+            if len(counts) < 2:
+                winner = next(iter(counts))
+                kept = drawn
+            else:
+                winner = max(counts, key=lambda owner: (counts[owner], nearest[owner]))
+                keep_bits = 0
+                keep_depth = -math.inf
+                for k in drawn:
+                    if dots.owner[k] == winner:
+                        keep_bits |= dots.ink[k]
+                        if dots.ink_depth[k] > keep_depth:
+                            keep_depth = dots.ink_depth[k]
+                    else:
+                        dots.ink[k] = 0
+                        dots.colour[k] = None
+                        dots.ink_depth[k] = -math.inf
+                        dots.depth[k] = -math.inf
+                        dots.kind[k] = 0
+                        dots.drawn_by[k] = None
+                bits[cell] = keep_bits
+                ink_depth[cell] = keep_depth
+                kept = [k for k in drawn if dots.ink[k]]
+            # The kept dots' nearest one is what the nearest-dot rule painted.
+            nearest_k = max(kept, key=lambda k: dots.ink_depth[k])
+            # The winner's own ring takes the cell over its own stick and fill
+            # (#183); another atom's dot -- an environment stick the composite
+            # gave the QM atom -- keeps the nearest-dot rule and its ghost.
+            ring = None
+            for k in kept:
+                if (dots.kind[k] == _RING and dots.drawn_by[k] == winner
+                        and (ring is None
+                             or dots.ink_depth[k] > dots.ink_depth[ring])):
+                    ring = k
+            if ring is not None and dots.drawn_by[nearest_k] == winner:
+                cell_colour[cell] = dots.colour[ring]
+            elif len(counts) >= 2:
+                cell_colour[cell] = dots.colour[nearest_k]
 
 
 def _resolve_picks(dots: _Dots, dots_w: int, width: int, cells, ring_dots) -> None:
@@ -770,6 +791,7 @@ def render_dots(
             ink_buf, ink_depth = qm_dots.ink, qm_dots.ink_depth
             colour_buf = qm_dots.colour
             kind_buf = qm_dots.kind
+            drawn_by_buf = qm_dots.drawn_by
             for dy, inside, ring in rows:
                 base = (cyi + dy) * dots_w + cxi
                 for dx, factor in inside:
@@ -780,6 +802,7 @@ def render_dots(
                     if z > depth_buf[k]:
                         depth_buf[k] = z
                         owner_buf[k] = i
+                        drawn_by_buf[k] = i
                         cell = ((cyi + dy) >> 2) * width + ((cxi + dx) >> 1)
                         if ink_depth[k] != -math.inf:
                             bits = ink_buf[k]
