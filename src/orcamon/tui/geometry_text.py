@@ -22,6 +22,13 @@ level-of-detail threshold are one-dot outline circles; below it they stay a
 single `●`. The dot buffer is `render_dots`' `Frame`: `render` only turns it
 into cells, and the pane's click reads the same buffer's owner map (D14).
 
+A cell is one character and so one colour, which eight dots cannot always
+agree on. `_resolve_cells` settles it: the atom that owns most of a cell's
+inked dots keeps the cell and the other atoms' dots in it are left out, so
+a nearer atom never repaints the circle of the atom behind it in its own
+colour. The price is that the loser's ring has a gap where the two shared
+a cell.
+
 Pure Python plus Rich: no numpy. The bond search bins atoms into a grid of
 cells sized by the longest bond the geometry's elements can make, so it is
 linear in the atom count rather than quadratic -- 300 atoms is ~2,000
@@ -184,6 +191,70 @@ class _Dots:
                 _refresh_cell(self, dots_w, width, cell, dy >> 2, dx >> 1)
 
 
+def _resolve_cells(dots: _Dots, dots_w: int, width: int, height: int) -> None:
+    """One owner per cell: the atom that owns most of a cell's inked dots
+    keeps the cell, and the other atoms' dots in it are not drawn.
+
+    A braille cell is one character, so it carries one colour, and a cell
+    that holds two atoms' dots has to give one of them up. The nearest
+    atom's colour used to take the whole cell, which repainted the circle
+    of the atom behind it in the front atom's colour. Here the atom with
+    the most dots in the cell keeps it -- a tie goes to the nearer one --
+    so the loser loses those dots instead of its colour, and a cell never
+    paints one atom's dots in another atom's colour.
+
+    One atom's dots can still differ in colour -- its ring and its own CPK
+    bond stick -- and then the nearest of them takes the cell, as before.
+
+    The losers keep their owner -- the owner map still says whose dot it is
+    -- but lose their depth: nothing is drawn there any more, so they no
+    longer occlude and the picker no longer names them.
+    """
+    bits, ink_depth, cell_colour = dots.cells
+    for row in range(height):
+        row_base = row * width
+        for col in range(width):
+            cell = row_base + col
+            if not bits[cell]:
+                continue
+            x0, y0 = col * 2, row * 4
+            drawn = []
+            counts = {}
+            nearest = {}
+            for dy in range(4):
+                base = (y0 + dy) * dots_w + x0
+                for dx in range(2):
+                    k = base + dx
+                    if not dots.ink[k]:
+                        continue
+                    owner = dots.owner[k]
+                    drawn.append(k)
+                    counts[owner] = counts.get(owner, 0) + 1
+                    depth = dots.ink_depth[k]
+                    if depth > nearest.get(owner, -math.inf):
+                        nearest[owner] = depth
+            if len(counts) < 2:
+                continue
+            winner = max(counts, key=lambda owner: (counts[owner], nearest[owner]))
+            keep_bits = 0
+            keep_depth = -math.inf
+            keep_colour = None
+            for k in drawn:
+                if dots.owner[k] == winner:
+                    keep_bits |= dots.ink[k]
+                    if dots.ink_depth[k] > keep_depth:
+                        keep_depth = dots.ink_depth[k]
+                        keep_colour = dots.colour[k]
+                else:
+                    dots.ink[k] = 0
+                    dots.colour[k] = None
+                    dots.ink_depth[k] = -math.inf
+                    dots.depth[k] = -math.inf
+            bits[cell] = keep_bits
+            ink_depth[cell] = keep_depth
+            cell_colour[cell] = keep_colour
+
+
 def _refresh_cell(dots: _Dots, dots_w: int, width: int, cell: int, row: int, col: int) -> None:
     bits, ink_depth, cell_colour = dots.cells
     best, colour = -math.inf, None
@@ -199,7 +270,9 @@ def _refresh_cell(dots: _Dots, dots_w: int, width: int, cell: int, row: int, col
 
 def _build_cells(dots: _Dots, dots_w: int, height: int, width: int):
     """`(bits, ink depth, colour)` per cell from a composed layer, in one
-    pass over its dots: a cell's colour is its nearest inked dot's (D4)."""
+    pass over its dots: a cell's colour is its nearest inked dot's. A cell
+    that ends up holding two atoms' dots is settled afterwards, by
+    `_resolve_cells`."""
     bits = [0] * (width * height)
     ink_depth = [-math.inf] * (width * height)
     colour = [None] * (width * height)
@@ -223,10 +296,12 @@ class Frame:
 
     `depth`, `ink`, `colour` and `owner` are per braille dot, row-major,
     `dots_w` dots across and `dots_h` down. `ink` is the dot's braille bit
-    (0 for an atom's invisible inside); `owner` is the atom that drew the dot
-    -- its ring, its inside, or its half of a bond -- or None. `cell_bits`,
-    `cell_depth` and `cell_colour` are per cell: the braille bits, and the
-    nearest inked dot's depth and colour (D4)."""
+    (0 for an atom's invisible inside, and for a dot left out of its cell);
+    `owner` is the atom that drew the dot -- its ring, its inside, or its
+    half of a bond -- or None. `cell_bits`, `cell_depth` and `cell_colour`
+    are per cell: the braille bits, and the nearest inked dot's depth and
+    colour, which `_resolve_cells` leaves as the one atom that owns the
+    cell."""
 
     __slots__ = ("width", "height", "dots_w", "dots_h", "scale", "projected",
                  "dots", "cell_bits", "cell_depth", "cell_colour", "glyphs")
@@ -306,11 +381,12 @@ def atom_at(frame: Frame | None, cell: tuple[int, int],
 
     The front of the cell's four CENTRE dots decides first -- the two middle
     rows of the 2x4 braille grid -- so the atom actually drawn under the
-    click wins where two rings overlap. When that dot belongs to no atom, the
-    cell's eight dots vote: the most frequent atom first, ties to the lower
-    index, as `raster.atom_at` votes over a cell's pixel block. A cell outside
-    the pane, or one whose dots belong to no atom, is None and the caller
-    falls back to `core.geometry.pick_atom`."""
+    click wins where two rings overlap. A dot that `_resolve_cells` left out
+    of its cell has no depth, so it is never the front one. When that dot
+    belongs to no atom, the cell's eight dots vote: the most frequent atom
+    first, ties to the lower index, as `raster.atom_at` votes over a cell's
+    pixel block. A cell outside the pane, or one whose dots belong to no
+    atom, is None and the caller falls back to `core.geometry.pick_atom`."""
     if frame is None:
         return None
     cols, rows = cells
@@ -544,13 +620,17 @@ def render_dots(
                             bits = ink_buf[k]
                             cell = ((cyi + dy) >> 2) * width + ((cxi + dx) >> 1)
                             frame.cell_bits[cell] &= ~bits
-                            if ink_depth[k] >= frame.cell_depth[cell]:
-                                _refresh_cell(frame.dots, dots_w, width, cell,
-                                              (cyi + dy) >> 2, (cxi + dx) >> 1)
+                            previous = ink_depth[k]
                             ink_buf[k] = 0
                             ink_depth[k] = -math.inf
                             colour_buf[k] = None
                             qm_dots.under[k] = rgb
+                            # The dot is cleared before the cell is
+                            # refreshed, or the cell keeps the colour of a
+                            # dot it no longer draws.
+                            if previous >= frame.cell_depth[cell]:
+                                _refresh_cell(frame.dots, dots_w, width, cell,
+                                              (cyi + dy) >> 2, (cxi + dx) >> 1)
                         else:
                             qm_dots.under[k] = rgb
                 for dx in ring:
@@ -576,6 +656,12 @@ def render_dots(
         frame.cell_bits, frame.cell_depth, frame.cell_colour = _build_cells(
             frame.dots, dots_w, height, width)
         frame.dots.cells = (frame.cell_bits, frame.cell_depth, frame.cell_colour)
+
+    # One owner per cell, before the labels and the picks: a cell is one
+    # character and carries one colour, so where two atoms' dots share it
+    # the loser loses those dots rather than having them repainted in the
+    # winner's colour.
+    _resolve_cells(frame.dots, dots_w, width, height)
 
     # D9: `l` writes each visible, unpicked QM atom's NUMBER in LABEL_RGB,
     # centred on the atom. An atom with no drawn dot of its own left is
