@@ -2575,15 +2575,20 @@ def test_the_geometry_panes_share_one_home_for_their_visual_facts():
     names = sorted(
         "BALL_SCALE BALL_BOND_RGB LABEL_RGB SELECTION_RGB SELECTION_RING_SCALE "
         "GROUP_RGB GROUP_TINT ENV_DESATURATE FOG HOST_FOG HOST_FOG_POWER "
-        "SEE_THROUGH_ALPHA".split())
+        "SEE_THROUGH_ALPHA LIGHT AMBIENT DIFFUSE SPECULAR SHININESS VIEWER "
+        "HALF_VECTOR".split())
     source = Path(HERE).parent / "src" / "orcamon"
     assignments = []
     for path in sorted(source.rglob("*.py")):
         for line in path.read_text().splitlines():
-            found = re.match(r"([A-Z][A-Z0-9_]*) *=", line)
-            if found and found.group(1) in names:
-                assignments.append((found.group(1), path.name))
-    check("each of the twelve shared facts is assigned once in src/orcamon, in core/geometry.py",
+            # A tuple assignment is a copy too, so read every name on the
+            # left of the `=`, not just the first.
+            found = re.match(r"([A-Z][A-Z0-9_]*(?: *, *[A-Z][A-Z0-9_]*)*) *=", line)
+            if found:
+                for name in re.split(r" *, *", found.group(1)):
+                    if name in names:
+                        assignments.append((name, path.name))
+    check("each of the nineteen shared facts is assigned once in src/orcamon, in core/geometry.py",
           sorted(name for name, _ in assignments) == names
           and all(where == "geometry.py" for _, where in assignments),
           f"{assignments}")
@@ -2603,6 +2608,22 @@ def test_the_geometry_panes_share_one_home_for_their_visual_facts():
           and raster.atom_radius is geometry.atom_radius
           and text_renderer.ENV_DESATURATE is geometry.ENV_DESATURATE
           and text_renderer.FOG is geometry.FOG)
+
+    lighting = ("LIGHT", "AMBIENT", "DIFFUSE", "SPECULAR", "SHININESS",
+                "VIEWER", "HALF_VECTOR")
+
+    def reads(module, name):
+        return (hasattr(geometry, name)
+                and getattr(module, name, None) is getattr(geometry, name))
+
+    # The pixel renderer reads every term but the viewer (its stamp is lit
+    # and seen along +z without naming the eye); the text one imports the
+    # viewer for #187.
+    unshared = [name for name in lighting
+                if not reads(text_renderer, name)
+                or (name != "VIEWER" and not reads(raster, name))]
+    check("both panes read the shared lighting terms, not copies",
+          not unshared, f"{unshared}")
 
     for path in sorted(source.rglob("*.py")):
         body = path.read_text()
