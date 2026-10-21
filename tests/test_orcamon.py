@@ -252,6 +252,52 @@ def test_the_frame_pacer_stays_terminal_free():
           "; ".join(refused) or (lines[-1] if lines else ""))
 
 
+def test_the_wire_backlog_reader_answers_the_writers_queue_depth():
+    print("\n#179: the pane reads Textual's terminal writer queue depth, and 0 "
+          "when there is no queue to read")
+    from pathlib import Path
+
+    from orcamon.tui.app import _driver_backlog
+
+    class Queue:
+        def __init__(self, depth=None, error=None):
+            self.depth, self.error = depth, error
+
+        def qsize(self):
+            if self.error is not None:
+                raise self.error
+            return self.depth
+
+    class Thread:
+        def __init__(self, queue):
+            if queue is not None:
+                self._queue = queue
+
+    class Driver:
+        def __init__(self, thread=None):
+            if thread is not None:
+                self._writer_thread = thread
+
+    check("a stand-in driver's queue size is answered",
+          _driver_backlog(Driver(Thread(Queue(3)))) == 3,
+          f"{_driver_backlog(Driver(Thread(Queue(3))))}")
+    check("a driver with no writer thread answers 0",
+          _driver_backlog(Driver()) == 0, f"{_driver_backlog(Driver())}")
+    check("a thread with no queue answers 0",
+          _driver_backlog(Driver(Thread(None))) == 0,
+          f"{_driver_backlog(Driver(Thread(None)))}")
+    check("a qsize that raises answers 0",
+          _driver_backlog(Driver(Thread(Queue(error=RuntimeError("gone"))))) == 0,
+          f"{_driver_backlog(Driver(Thread(Queue(error=RuntimeError('gone')))))}")
+    check("anything at all answers 0 rather than raise",
+          _driver_backlog(object()) == 0, f"{_driver_backlog(object())}")
+
+    source = (Path(__file__).parent.parent / "src" / "orcamon" / "tui"
+              / "app.py").read_text()
+    check("the writer queue is read in exactly one place",
+          source.count("_writer_thread") == 1, f"{source.count('_writer_thread')}")
+
+
 # --- the synthetic tree ------------------------------------------------------
 #
 # One of each kind of job an agent asks about. Built fresh per run in a
@@ -22762,11 +22808,91 @@ def test_a_held_arrow_key_turns_the_text_pane_at_the_pacers_rate():
         asyncio.run(drive(root))
 
 
+def test_a_backlogged_wire_slows_the_text_pane():
+    print("\n#179: a text pane whose writer queue stays full slows to the rate "
+          "the link carries, and recovers when it drains")
+    import asyncio
+    import math
+    import tempfile
+    import time as _time
+    from pathlib import Path
+
+    from orcamon.tui.app import (
+        ROCK_AMPLITUDE_DEG, ROCK_PERIOD_S, MonitorApp,
+    )
+
+    async def drive(root):
+        app = MonitorApp(root, liveness="mtime", graphics="text", notify_mode="off")
+        async with app.run_test(size=(140, 45)) as pilot:
+            pane = app.query_one("#geometry")
+            deadline = _time.monotonic() + 5
+            while ((not app.jobs or not all(job.parsed for job in app.jobs)
+                    or pane.session.job is None) and _time.monotonic() < deadline):
+                await pilot.pause(0.05)
+            pane.focus()
+            await pilot.pause(0.1)
+            pane.backlog_depth = lambda driver: 3
+
+            samples = []
+            original = pane.render
+
+            def render():
+                # The phase is what the tick set for this frame; record the
+                # pane's own clock beside it, so the frame's own time is what
+                # the phase is checked against.
+                samples.append((_time.monotonic(), pane._rock_offset))
+                return original()
+
+            pane.render = render
+            await pilot.press("o")
+            end = _time.monotonic() + 1.5
+            while pane.pacer.interval() <= 0.1 and _time.monotonic() < end:
+                await pilot.pause(0.02)
+            interval = pane.pacer.interval()
+            check("with a queued frame every time, the interval passes 0.1 s "
+                  "within 1.5 s", interval > 0.1, f"{interval:.3f}")
+            check("and it never exceeds one second", interval <= 1.0,
+                  f"{interval:.3f}")
+            mark = len(samples)
+            await pilot.pause(2.0)
+            drawn = len(samples) - mark
+            check("the slow link draws fewer than 8 frames in the next 2 s",
+                  drawn < 8, f"{drawn}")
+
+            peak = 0.0
+            for when, offset in samples:
+                phase = (when - pane._rock_t0) / ROCK_PERIOD_S
+                peak = max(peak, abs(offset - ROCK_AMPLITUDE_DEG
+                                     * math.sin(2.0 * math.pi * phase)))
+            check("every drawn frame's offset is the sine for its own time, so the "
+                  "rock never slows down", peak < 0.5, f"{peak:.3f} deg")
+
+            pane.backlog_depth = lambda driver: 0
+            end = _time.monotonic() + 6.0
+            while pane.pacer.interval() > 1.0 / 24 + 1e-9 and _time.monotonic() < end:
+                await pilot.pause(0.02)
+            check("with the queue drained the interval is back at the ceiling",
+                  pane.pacer.interval() <= 1.0 / 24 + 1e-9,
+                  f"{pane.pacer.interval():.4f}")
+            mark = len(samples)
+            await pilot.pause(2.0)
+            rate = (len(samples) - mark) / 2.0
+            check("and the pane rocks at 15 or more frames a second again",
+                  rate >= 15, f"{rate:.1f}")
+            await pilot.press("o")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        _water_job(root, "water")
+        asyncio.run(drive(root))
+
+
 TESTS = [
     "test_the_core_needs_only_the_standard_library",
     "test_the_jobs_list_modules_stay_terminal_free",
     "test_the_edit_session_stays_terminal_free",
     "test_the_frame_pacer_stays_terminal_free",
+    "test_the_wire_backlog_reader_answers_the_writers_queue_depth",
     "test_a_job_argument_names_one_job",
     "test_a_numerical_hessian_job_reports_progress",
     "test_only_orca_inputs_are_jobs",
@@ -22886,6 +23012,7 @@ TESTS = [
     "test_p_stops_a_running_mode_and_rock",
     "test_the_text_pane_rocks_and_animates_at_the_pacers_rate",
     "test_a_held_arrow_key_turns_the_text_pane_at_the_pacers_rate",
+    "test_a_backlogged_wire_slows_the_text_pane",
     "test_p_carries_the_job_and_a_later_job_arrives",
     "test_p_leaves_no_pixels_behind",
     "test_p_focus_follows_the_pane_not_the_switch",

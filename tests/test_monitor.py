@@ -9357,10 +9357,65 @@ def test_the_frame_pacer_answers_the_interval_plain_numbers_show():
           abs(recovered - ceiling) < 1e-9, f"{recovered}")
 
 
+def test_the_frame_pacer_paces_by_the_wire_backlog():
+    print("\nthe text pane's pacer slows down while Textual's writer queue is "
+          "behind (#179)")
+    from orcamon.tui.pacer import FramePacer
+
+    ceiling = 1.0 / 24
+
+    def paced(count, seconds, backlog):
+        """A fresh pacer fed `count` frames, each preceded by `backlog`."""
+        pacer = FramePacer()
+        for _ in range(count):
+            pacer.backlog(backlog)
+            pacer.feed(seconds)
+        return pacer
+
+    one = FramePacer()
+    one.backlog(3)
+    one.feed(0.005)
+    check("(a) one frame with backlog 3 waits longer than eight 5 ms builds alone",
+          one.interval() > paced(8, 0.005, 0).interval(), f"{one.interval()}")
+
+    depth = FramePacer()
+    highest = 0.0
+    for _ in range(20):
+        depth.backlog(3)
+        depth.feed(0.005)
+        highest = max(highest, depth.interval())
+    check("(b) twenty backlogged frames reach 1.0 s and never exceed it",
+          abs(depth.interval() - 1.0) < 1e-9 and highest <= 1.0,
+          f"{depth.interval()} {highest}")
+
+    drained = FramePacer()
+    for _ in range(20):
+        drained.backlog(3)
+    frames = 0
+    while abs(drained.interval() - ceiling) > 1e-9 and frames < 12:
+        drained.backlog(0)
+        frames += 1
+    check("(c) from 1.0 s, at most 12 drained frames bring back 1/24 s",
+          frames <= 12 and abs(drained.interval() - ceiling) < 1e-9,
+          f"{frames} {drained.interval()}")
+
+    stray = FramePacer()
+    stray.backlog(3)
+    for _ in range(8):
+        stray.backlog(0)
+    check("(d) one queued frame and eight drained ones answer 1/24 s",
+          abs(stray.interval() - ceiling) < 1e-9, f"{stray.interval()}")
+
+    slow = paced(8, 0.200, 0)
+    check("(e) eight 200 ms builds with a drained queue still answer 0.100 s",
+          abs(slow.interval() - 0.100) < 1e-9, f"{slow.interval()}")
+
+
 # Every test this script runs, in order. The entry point runs only this list,
 # so a test left out of it never runs.
 TESTS = [
     "test_the_frame_pacer_answers_the_interval_plain_numbers_show",
+    "test_the_frame_pacer_paces_by_the_wire_backlog",
     "test_a_multilayer_energy_is_the_total",
     "test_the_parser_reads_thermochemistry_per_temperature",
     "test_a_scan_is_keyed_by_step_and_cycle",

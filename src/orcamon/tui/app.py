@@ -1798,6 +1798,22 @@ def _pane_cell_pixels() -> tuple[int, int] | None:
     return graphics_probe.cell_pixels(fd)
 
 
+def _driver_backlog(driver) -> int:
+    """How many frames are still queued in Textual's terminal writer.
+
+    Textual writes each frame into a 30-deep writer queue; a `put` on a full
+    queue blocks, and that blocks the UI thread. The depth is the only
+    observable of a link that is behind, so the pacer reads it through this
+    duck-typed callable -- no Textual import, no attribute that must exist.
+    A headless or Windows driver, a thread with no queue, or a read that
+    raises all answer 0: there is no backlog to pace.
+    """
+    try:
+        return driver._writer_thread._queue.qsize()
+    except Exception:
+        return 0
+
+
 class KittyGeometryImage(RotatableGeometryImage):
     """Real pixel image via the raw Kitty graphics protocol, ABSOLUTE
     placement -- transmitted straight to the terminal driver's own output
@@ -2011,6 +2027,11 @@ class TextGeometry(RotatableGeometryImage):
     feeds it to its `pacer`, and one animation tick, rescheduled from the
     pacer's answer, drives the rocking and the mode together. Both read their
     phase from elapsed time, so the rate never changes an animation's speed.
+    Before each paced frame it also hands the pacer the terminal writer
+    queue's depth (#179), so a link that cannot carry 24 frames a second
+    settles at the rate it can instead of filling the queue and stalling the
+    UI thread; the depth comes through the replaceable `backlog_depth`
+    callable, as the cell size comes through `cell_pixels`.
 
     The atoms are bound in `show_job`, which runs under the job's lock,
     rather than read in `render`, which Textual calls whenever it likes --
@@ -2019,6 +2040,9 @@ class TextGeometry(RotatableGeometryImage):
     SUPPORTED = REPRESENTATIONS
     # The cell-size source: no argument, `(width, height)` in pixels or None.
     cell_pixels = staticmethod(_pane_cell_pixels)
+    # The wire-backlog source: the driver, and the depth of its writer queue
+    # (0 when there is no queue). Replaced on the instance by the tests.
+    backlog_depth = staticmethod(_driver_backlog)
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -2057,9 +2081,10 @@ class TextGeometry(RotatableGeometryImage):
                 2.0 * math.pi * (now - self._rock_t0) / ROCK_PERIOD_S)
         if self._mode_timer is not None:
             self._mode_s = vibrations.phase_sine(now - self._mode_t0)
+        self._pace()
         self.refresh()
         # Rescheduled after the frame with the interval the recent builds
-        # answer, so a change in frame cost changes the rate.
+        # and the wire answer, so a change in either changes the rate.
         self._schedule_tick()
 
     def action_toggle_rock(self) -> None:
@@ -2113,7 +2138,12 @@ class TextGeometry(RotatableGeometryImage):
         self._stop_rock()
 
     def _rock_redraw(self) -> None:
+        self._pace()
         self.refresh()
+
+    def _pace(self) -> None:
+        """Hand the pacer the wire's queue depth before a paced frame."""
+        self.pacer.backlog(self.backlog_depth(self.app._driver))
 
     def show_job(self, job: Job | None, point=None) -> None:
         if self.session.show(job, point).job_changed:
@@ -2130,6 +2160,7 @@ class TextGeometry(RotatableGeometryImage):
             self.refresh()
 
     def _on_change(self) -> None:
+        self._pace()
         self.refresh()
 
     def _pick_from_map(self, stored: tuple, cell: tuple[int, int],
