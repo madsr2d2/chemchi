@@ -107,7 +107,11 @@ interaction energy in kcal/mol, and names the structure the docked-complex
 file holds. `--point N` is structure N for `geom`, `measure`,
 `connectivity`, `derive` and `focus`: the number in ORCA's `LOWEST
 INTERACTION ENERGY … (structure N)` line, which is not the pose's
-position in the file. Use these rather than reading the pose files
+position in the file. A job whose guest file held several structures docks
+each one independently, and there `energies` gives one point per guest --
+that guest's best pose -- labelled `guest G`, with its dE from the best
+guest; `--point G` is guest G, and the text names the guest whose complex
+the docked-complex file holds. Use these rather than reading the pose files
 yourself.
 
 On a relaxed scan, `orcamon energies JOB` ends with the largest energy

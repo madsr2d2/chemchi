@@ -1222,6 +1222,237 @@ def test_a_docker_job_is_a_path_of_poses():
               code == 2 and "or an ORCA-DOCKER pose set" in err, out + err)
 
 
+# _multi_guest_docker_job's guests. Guest G's best pose is ORCA's structure 2,
+# written at the second frame of its file, and its second oxygen sits at
+# z = 10 * G -- a different geometry from the first frame's and from every
+# other guest's.
+_MULTI_GUEST_EOPT = {1: -10.0100000000, 2: -10.0050000000, 3: -10.1000000000}
+_MULTI_GUEST_EINTER = {1: -5.0, 2: -3.0, 3: -15.0}
+
+
+def _guest_atoms(z):
+    return ("C 0.0 0.0 0.0\nC 1.5 0.0 0.0\nC 3.0 0.0 0.0\nC 4.5 0.0 0.0\n"
+            f"O 0.0 0.0 {z:.1f}\nO 0.0 0.0 {z + 1.4:.1f}\n")
+
+
+def _multi_guest_docker_job(root, *, structures=3, approach="independent",
+                            guests=(1, 2, 3), complete=(1, 2, 3), docked=3,
+                            finished=True):
+    """An ORCA-DOCKER job whose guest file holds `structures` structures and
+    docks each of `guests` independently, one section each. A guest's best
+    pose is ORCA's structure 2, written at the second frame; its second
+    oxygen is at z = 10 * G, so a reader that took the first frame or another
+    guest's file would show different atoms. `complete` names the guests whose
+    section prints a `LOWEST INTERACTION ENERGY` line; `docked` names the
+    guest `The lowest energy structure was` reports, and `finished` writes the
+    docked-complex file and the run's termination line."""
+    root.mkdir(parents=True)
+    (root / "job.inp").write_text(
+        "! XTB ALPB(water)\n%DOCKER\n  GUEST \"guest.xyz\"\n  FIXHOST TRUE\n"
+        "  DOCKLEVEL COMPLETE\nEND\n* xyzfile 0 1 host.xyz\n")
+    (root / "host.xyz").write_text("4\nhost\nC 0.0 0.0 0.0\nC 1.5 0.0 0.0\n"
+                                   "C 3.0 0.0 0.0\nC 4.5 0.0 0.0\n")
+    (root / "guest.xyz").write_text("".join(
+        f"6\n0 1\nguest {g}\n" + _guest_atoms(10 * g) for g in sorted(guests)))
+    log = [f"Number of structures read from file  {structures}",
+           f"Docking approach                     {approach}"]
+    for g in guests:
+        best, einter = _MULTI_GUEST_EOPT[g], _MULTI_GUEST_EINTER[g]
+        (root / f"job.docker.struc{g}.all.optimized.xyz").write_text(
+            "6\n"
+            f"1 Eopt={best + 0.005:.10f} (Eh) Einter={einter + 2:.6f} (kcal/mol)\n"
+            + _guest_atoms(10 * g + 100)
+            + "6\n"
+            f"2 Eopt={best:.10f} (Eh) Einter={einter:.6f} (kcal/mol)\n"
+            + _guest_atoms(10 * g))
+        log += [
+            f"All preoptimized structures saved to:      job.docker.struc{g}.all.preoptimized.xyz",
+            f"All optimized structures saved to  :      job.docker.struc{g}.all.optimized.xyz",
+        ]
+        if g in complete:
+            log.append(f"LOWEST INTERACTION ENERGY: {einter:.6f} kcal/mol (structure 2)")
+    if docked is not None:
+        log.append(f"The lowest energy structure was {docked}, "
+                   f"with energy {_MULTI_GUEST_EOPT[docked]:.6f}.")
+    if finished:
+        (root / "job.docker.xyz").write_text("".join(
+            f"6\n{_MULTI_GUEST_EOPT[g]:.10f}\n" + _guest_atoms(10 * g)
+            for g in sorted(guests, key=lambda g: _MULTI_GUEST_EOPT[g])))
+        log.append("Docked structures saved to    job.docker.xyz")
+        log.append(_DONE)
+    (root / "job.out").write_text("\n".join(log) + "\n")
+    return root
+
+
+def _one_guest_docker_job(root):
+    """The one-guest reading, with the lines ORCA 6.1.1 prints for one guest
+    structure too: a count of 1, an independent approach and a lowest
+    structure line. Its poses are `_docker_job`'s."""
+    _docker_job(root)
+    (root / "job.out").write_text(
+        "Number of structures read from file  1\n"
+        "Docking approach                     independent\n"
+        "All preoptimized structures saved to:      job.docker.struc1.all.preoptimized.xyz\n"
+        "All optimized structures saved to  :      job.docker.struc1.all.optimized.xyz\n"
+        "LOWEST INTERACTION ENERGY: -5.000000 kcal/mol (structure 2)\n"
+        "The lowest energy structure was 1, with energy -10.010000.\n"
+        "Docked structures saved to    job.docker.xyz\n"
+        + _DONE + "\n")
+    return root
+
+
+def test_a_multi_guest_docker_job_is_one_point_per_guest():
+    print("\nORCA-DOCKER: a job of several guests is one point per guest, its best pose")
+    from orcamon.core.units import EH_TO_KJ_PER_MOL
+
+    lowest = min(_MULTI_GUEST_EOPT.values())
+    with _Tree() as t:
+        _multi_guest_docker_job(t.root / "docker3")
+
+        code, doc, err = t.json("energies", "docker3")
+        rows = doc["rows"] if doc else []
+        check("energies --json keeps mode docker and lists guest 1 to guest 3 by ORCA's numbers",
+              code == 0 and doc is not None and doc["mode"] == "docker"
+              and [r["point"] for r in rows] == [1, 2, 3]
+              and [r["label"] for r in rows] == ["guest 1", "guest 2", "guest 3"],
+              f"{code} {doc} {err}")
+        check("each guest's energy is its LOWEST pose's Eopt, not the first frame's",
+              rows and all(abs(r["energy_eh"] - _MULTI_GUEST_EOPT[r["point"]]) < 1e-9
+                           and abs(r["dE_kj_mol"]
+                                   - (_MULTI_GUEST_EOPT[r["point"]] - lowest) * EH_TO_KJ_PER_MOL) < 1e-3
+                           for r in rows),
+              f"{rows}")
+        check("each guest's Einter is its best pose's interaction energy",
+              rows and [r["monitors"]["Einter_kcal_mol"] for r in rows] == [-5.0, -3.0, -15.0],
+              f"{rows}")
+
+        code, out, err = t.run("energies", "docker3")
+        lines = out.strip().split("\n")
+        check("the text names the three guests and the one job.docker.xyz is",
+              code == 0
+              and any("guest 1" in line and "-5.00" in line for line in lines)
+              and any("guest 2" in line and "-3.00" in line for line in lines)
+              and any("guest 3" in line and "-15.00" in line for line in lines)
+              and lines[-2:] == [
+                  "dE from the best guest; Einter is ORCA's interaction energy in kcal/mol",
+                  "job.docker.xyz is guest 3"],
+              out + err)
+
+        code, doc, err = t.json("geom", "docker3", "--point", "2")
+        point = doc["point"] if doc else {}
+        code_text, out, err_text = t.run("geom", "docker3", "--point", "2")
+        text_lines = out.split("\n")
+        check("geom --point 2 is guest 2's best pose, from guest 2's own pose file",
+              code == 0 and doc is not None
+              and point.get("source") == "job.docker.struc2.all.optimized.xyz"
+              and point.get("energy_eh") == -10.005
+              and doc["atoms"][4] == ["O", 0.0, 0.0, 20.0]
+              and code_text == 0 and "guest 2" in text_lines[1],
+              f"{code} {doc} {err} / {code_text} {out} {err_text}")
+
+        code, docked, err = t.json("geom", "docker3")
+        code_p3, guest3, err_p3 = t.json("geom", "docker3", "--point", "3")
+        check("geom with no point gives the docked guest's complex, job.docker.xyz",
+              code == 0 and docked is not None
+              and docked["point"]["source"] == "job.docker.xyz"
+              and code_p3 == 0 and guest3 is not None
+              and docked["atoms"] == guest3["atoms"],
+              f"{code} {docked} {err} / {code_p3} {guest3} {err_p3}")
+
+        code, out, err = t.run("geom", "docker3", "--point", "4")
+        check("a point no guest has is refused as an absent point",
+              code == 2 and "point 4 is not on the path" in err, out + err)
+
+
+def test_a_one_guest_docker_job_still_reads_pose_by_pose():
+    print("\nORCA-DOCKER: a one-guest job of ORCA 6.1.1 reads pose by pose as before")
+    with _Tree() as t:
+        _one_guest_docker_job(t.root / "docker")
+
+        code, doc, err = t.json("energies", "docker")
+        rows = doc["rows"] if doc else []
+        check("its poses are labelled by ORCA's structure number, not by guest",
+              code == 0 and doc is not None and doc["mode"] == "docker"
+              and [r["point"] for r in rows] == [2, 3, 1]
+              and [r["label"] for r in rows] == ["structure 2", "structure 3", "structure 1"],
+              f"{code} {doc} {err}")
+
+        code, out, err = t.run("energies", "docker")
+        check("the text still names the docked structure",
+              code == 0 and out.strip().split("\n")[-1] == "job.docker.xyz is structure 2",
+              out + err)
+
+
+def test_a_non_independent_docker_job_reads_pose_by_pose():
+    print("\nORCA-DOCKER: another docking approach keeps the pose-by-pose reading")
+    with _Tree() as t:
+        _multi_guest_docker_job(t.root / "docker3", approach="cumulative")
+
+        code, doc, err = t.json("energies", "docker3")
+        rows = doc["rows"] if doc else []
+        check("the last guest's pose file is the path, as it was before",
+              code == 0 and doc is not None and doc["mode"] == "docker"
+              and [r["point"] for r in rows] == [1, 2]
+              and [r["label"] for r in rows] == ["structure 1", "structure 2"],
+              f"{code} {doc} {err}")
+
+
+def test_a_multi_guest_docker_job_without_a_lowest_line():
+    print("\nORCA-DOCKER: a guest section with no LOWEST line gives no point, and the others keep their numbers")
+    with _Tree() as t:
+        _multi_guest_docker_job(t.root / "docker3", complete=(1, 3))
+
+        code, doc, err = t.json("energies", "docker3")
+        rows = doc["rows"] if doc else []
+        check("guests 1 and 3 are listed under ORCA's numbers, with no point for guest 2",
+              code == 0 and doc is not None
+              and [r["point"] for r in rows] == [1, 3]
+              and [r["label"] for r in rows] == ["guest 1", "guest 3"],
+              f"{code} {doc} {err}")
+
+        code, doc, err = t.json("geom", "docker3", "--point", "3")
+        check("--point 3 is guest 3",
+              code == 0 and doc is not None
+              and doc["point"]["source"] == "job.docker.struc3.all.optimized.xyz"
+              and doc["atoms"][4] == ["O", 0.0, 0.0, 30.0], f"{code} {doc} {err}")
+
+        code, out, err = t.run("energies", "docker3")
+        check("the text names the guest job.docker.xyz is",
+              code == 0 and out.strip().split("\n")[-1] == "job.docker.xyz is guest 3",
+              out + err)
+
+
+def test_a_running_multi_guest_docker_job_lists_the_guests_it_has():
+    print("\nORCA-DOCKER: a running job of several guests lists the guests whose sections are complete")
+    with _Tree() as t:
+        _multi_guest_docker_job(t.root / "docker3", guests=(1, 2), complete=(1, 2),
+                                docked=None, finished=False)
+
+        code, doc, err = t.json("energies", "docker3")
+        rows = doc["rows"] if doc else []
+        check("guests 1 and 2 are listed and no docked guest is named",
+              code in (0, 1) and doc is not None and doc["mode"] == "docker"
+              and [r["point"] for r in rows] == [1, 2]
+              and [r["label"] for r in rows] == ["guest 1", "guest 2"],
+              f"{code} {doc} {err}")
+
+        code, out, err = t.run("energies", "docker3")
+        check("the text ends at the footer, with no docked-complex line",
+              code in (0, 1) and out.strip().split("\n")[-1].startswith("dE from the best guest"),
+              out + err)
+
+
+def test_a_multi_guest_docker_job_with_no_complete_guest_has_no_points():
+    print("\nORCA-DOCKER: a running multi-guest job with no section complete yet has no points")
+    with _Tree() as t:
+        _multi_guest_docker_job(t.root / "docker3", guests=(1,), complete=(),
+                                docked=None, finished=False)
+
+        code, out, err = t.run("energies", "docker3")
+        check("energies says there are no energies yet, as for a DOCKER job with no poses",
+              code in (0, 1) and out.strip().split("\n")[0] == "no energies yet", out + err)
+
+
 def test_a_multilayer_job_uses_the_whole_system():
     print("\na multilayer job whose log printed only a QM block is resolved whole by the CLI")
     import tempfile
@@ -17974,6 +18205,52 @@ def test_the_tui_scrubs_docker_poses():
                 os.environ["XDG_CACHE_HOME"] = saved
 
 
+def test_the_tui_charts_a_multi_guest_docker_job():
+    print("\nthe TUI charts one point per guest of an ORCA-DOCKER job")
+    import asyncio
+    import tempfile
+    import time as _time
+    from pathlib import Path
+
+    from orcamon.tui.app import MonitorApp
+
+    async def drive(root):
+        app = MonitorApp(root, liveness="mtime", graphics="text", notify_mode="off")
+        async with app.run_test(size=(180, 50)) as pilot:
+            chart = app.query_one("#chart")
+            deadline = _time.monotonic() + 5
+            while not (app.jobs and all(j.parsed for j in app.jobs)
+                       and chart._points) and _time.monotonic() < deadline:
+                await pilot.pause(0.05)
+
+            title = lambda: app.query_one("#geometry").border_title
+            check("the chart is the guests, on the one the docked complex holds",
+                  chart._mode == "docker" and len(chart._points) == 3
+                  and [p.label for p in chart._points] == ["guest 1", "guest 2", "guest 3"]
+                  and title().endswith("· guest 3 · -10.100000 Eh · "
+                                       "+0.0 kJ/mol from the lowest"),
+                  f"{chart._mode} {[p.label for p in chart._points]} {title()!r}")
+            chart.focus()
+            await pilot.press("left")
+            await pilot.pause(0.2)
+            check("left walks the pane to the guest to the left",
+                  "· guest 2 · -10.005000 Eh" in title(), title())
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp) / "runs"
+        _multi_guest_docker_job(root / "docker3")
+
+        saved = os.environ.get("XDG_CACHE_HOME")
+        os.environ["XDG_CACHE_HOME"] = str(Path(tmp) / "cache")
+        try:
+            asyncio.run(drive(root))
+        finally:
+            if saved is None:
+                os.environ.pop("XDG_CACHE_HOME", None)
+            else:
+                os.environ["XDG_CACHE_HOME"] = saved
+
+
 def test_ordinary_commands_answer_for_every_program():
     print("\nORCA-only commands refuse another program's run; the rest answer for it")
     import tempfile
@@ -21711,6 +21988,12 @@ TESTS = [
     "test_geom_never_substitutes_a_geometry",
     "test_a_docker_job_shows_the_docked_complex",
     "test_a_docker_job_is_a_path_of_poses",
+    "test_a_multi_guest_docker_job_is_one_point_per_guest",
+    "test_a_one_guest_docker_job_still_reads_pose_by_pose",
+    "test_a_non_independent_docker_job_reads_pose_by_pose",
+    "test_a_multi_guest_docker_job_without_a_lowest_line",
+    "test_a_running_multi_guest_docker_job_lists_the_guests_it_has",
+    "test_a_multi_guest_docker_job_with_no_complete_guest_has_no_points",
     "test_a_multilayer_job_uses_the_whole_system",
     "test_the_pane_draws_a_multilayer_job_whole",
     "test_the_pane_animates_a_multilayer_mode_whole",
@@ -21953,6 +22236,7 @@ TESTS = [
     "test_the_tui_follows_a_running_crest_searchs_conformers",
     "test_the_tui_scrubs_an_ensemble",
     "test_the_tui_scrubs_docker_poses",
+    "test_the_tui_charts_a_multi_guest_docker_job",
     "test_ordinary_commands_answer_for_every_program",
     "test_conv_and_files_speak_for_crest_and_xtb",
     "test_the_docs_name_xtb_and_crest",
