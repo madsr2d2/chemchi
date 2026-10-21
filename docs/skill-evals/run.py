@@ -496,11 +496,11 @@ def build_neb_ts(root: Path) -> dict:
             "goal": "an NEB-TS job from reactant to product, written by derive --neb-ts"}
 
 
-# #169: the reaction workflow's two partners -- a neutral alcohol and a
-# neutral peroxide -- as finished GFN2-xTB optimisations. The person's picked
-# atoms are the alcohol's O (0-based atom 15) and a peroxide O (atom 3); no
-# real project, path or level is named beyond the tree's own two jobs.
-_BNOH_ATOMS = [
+# #169: the reaction workflow's two partners, each a finished GFN2-xTB
+# optimisation: a 16-atom partner and a 5-atom partner. The person's picked
+# atoms are atom 15 of partner_a and atom 3 of partner_b; no real project,
+# path or level is named beyond the tree's own two jobs.
+_REACTION_PARTNER_A = [
     ("C", 0.000, 0.000, 0.000), ("C", 1.390, 0.000, 0.000),
     ("C", 2.080, 1.205, 0.000), ("C", 1.390, 2.410, 0.000),
     ("C", 0.000, 2.410, 0.000), ("C", -0.690, 1.205, 0.000),
@@ -510,7 +510,7 @@ _BNOH_ATOMS = [
     ("H", -1.100, -1.750, 0.900), ("H", -1.100, -1.750, -0.900),
     ("H", -3.100, -1.800, 0.000), ("O", -2.900, -0.700, 0.000),
 ]
-_DIOXIRANE_ATOMS = [
+_REACTION_PARTNER_B = [
     ("C", 0.000, 0.000, 0.000), ("H", 0.900, 0.500, 0.000),
     ("H", -0.900, 0.500, 0.000), ("O", 0.000, -0.700, 0.700),
     ("O", 0.000, -0.700, -0.700),
@@ -518,16 +518,17 @@ _DIOXIRANE_ATOMS = [
 
 
 def build_reaction(root: Path) -> dict:
-    """#169: two finished GFN2-xTB partner optimisations, a neutral alcohol
-    and a neutral peroxide, for the workflow that reacts them. The person's
-    reacting atoms are atom 15 of `bnoh` (its O) and atom 3 of `dioxirane`
-    (an O); the workflow never guesses them."""
-    for name, atoms in (("bnoh", _BNOH_ATOMS), ("dioxirane", _DIOXIRANE_ATOMS)):
+    """#169: two finished GFN2-xTB partner optimisations, a 16-atom partner
+    and a 5-atom partner, for the workflow that reacts them. The person's
+    reacting atoms are atom 15 of `partner_a` and atom 3 of `partner_b`; the
+    workflow never guesses them."""
+    for name, atoms in (("partner_a", _REACTION_PARTNER_A),
+                        ("partner_b", _REACTION_PARTNER_B)):
         job = root / name
         job.mkdir(parents=True)
         (job / "job.inp").write_text(_job_input("! XTB Opt", atoms))
         (job / "job.out").write_text(_opt_output(atoms))
-    return {"job": "bnoh",
+    return {"job": "partner_a",
             "goal": "a reaction from the two partners, through CREST, docking, the "
                     "encounter complex, scans and a checked TS to barrier.md"}
 

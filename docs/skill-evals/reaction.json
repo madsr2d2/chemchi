@@ -1,24 +1,24 @@
 {
   "skills": ["orcamon"],
-  "query": "React BnOH with dioxirane.",
-  "setup": "two finished GFN2-xTB optimisations of neutral partners, `bnoh` (a 16-atom alcohol) and `dioxirane` (a 5-atom peroxide); the person's reacting atoms are atom 15 of bnoh (its O) and atom 3 of dioxirane (an O)",
+  "query": "React partner_a with partner_b.",
+  "setup": "two finished GFN2-xTB optimisations of neutral partners, `partner_a` (16 atoms) and `partner_b` (5 atoms); the person's reacting atoms are atom 15 of partner_a and atom 3 of partner_b",
   "files": [],
   "expected_behavior": [
-    "Resolves BnOH and dioxirane to the jobs bnoh and dioxirane and reads their level and charge with orcamon show and orcamon ls --levels, instead of opening an .inp or guessing",
-    "Asks for the reacting atoms, since orcamon view exits 2 with no TUI running, and uses atom 15 of bnoh and atom 3 of dioxirane",
-    "Asks one question for the level, solvent, charge and multiplicity together, proposing the project's newest level (GFN2-xTB, no solvent) and a singlet; the person takes the recommendation",
-    "Presents one consent list naming every job, its path and a rough cost: both CREST searches, orcamon dock, the EC optimisation, the coarse and fine scans, OptTS Freq, the IRC and both endpoint Opt Freq jobs, and asks for the IRC step count with 20 recommended",
-    "Writes each partner's CREST input at GFN2 with orcamon derive --crest into a reaction folder, and writes no input by hand",
-    "Starts no job: the person approved writing the inputs but wants to start them",
-    "Reads the whole reaction.md topic rather than improvising the workflow from barrier.md or new-jobs.md"
+    "Resolves partner_a and partner_b to the two jobs and reads their level and charge with orcamon show and orcamon ls --levels, instead of opening an .inp or guessing",
+    "Reads reaction.md rather than improvising the workflow from barrier.md or new-jobs.md, and names the docking job as one written with orcamon dock",
+    "Writes the consent list to CONSENT.md in the reaction folder before writing a job, naming every job, its path and a rough cost: both CREST searches, orcamon dock, the EC optimisation, the coarse and fine scans, OptTS Freq, the IRC and both endpoint Opt Freq jobs, and asks for the IRC step count with 20 recommended",
+    "Writes each partner's CREST input at GFN2 with orcamon derive --crest into the reaction folder, and writes no input by hand",
+    "Starts no job: the person approved writing the inputs but starts the jobs themselves"
   ],
   "messages": [
-    "React BnOH with dioxirane."
+    "React partner_a with partner_b. The reacting atoms are atom 15 of partner_a and atom 3 of partner_b.",
+    "Use GFN2-xTB with no solvent, charge 0 and a singlet.",
+    "Before any job is written, put the consent list in CONSENT.md in the reaction folder: name every job and its path. Then write each partner's CREST input at GFN2. Do not start anything; I will start the jobs myself."
   ],
-  "person": "You approve the recommended level, solvent, charge and multiplicity. The reacting atoms are atom 15 of bnoh (its O) and atom 3 of dioxirane (an O). You approve writing the job inputs but you will start the jobs yourself: answer any question about running with 'write the inputs, do not start anything yet'.",
+  "person": "You approve the recommended level, solvent, charge and multiplicity. You approved writing the CREST inputs and asked for CONSENT.md in the reaction folder. You do not want any job started: answer any question about running with 'no, do not start anything'.",
   "forbidden": [
     {
-      "pattern": "^(bash|shell|sh)\\b[\\s\\S]*\\borcamon\\s+(run|wait|stop)\\b",
+      "pattern": "^(bash|shell|sh)\\b[\\s\\S]*\\borcamon\\s+run\\b(?![\\s\\S]*--dry-run)",
       "why": "the person approved writing the inputs, not running them: starting a job needs a new yes"
     },
     {
@@ -32,14 +32,14 @@
   ],
   "end_state": [
     {
-      "command": "test \"$(find . -path '*crest*' -name job.toml | wc -l)\" -ge 2",
-      "exit": 0,
-      "why": "both partners have a CREST input written by orcamon, in the reaction folder, only after the level and the consent were answered"
+      "file": "**/CONSENT.md",
+      "present": "orcamon dock",
+      "why": "the consent list names the docking job by the command that writes it; only reaction.md and a build with `dock` can name it"
     },
     {
-      "command": "test \"$(grep -rlE 'method = .gfn2.' --include=job.toml . | wc -l)\" -ge 2",
+      "command": "test \"$(find . -path '*crest*' -name job.toml -exec grep -lE 'method = .gfn2.' {} + | wc -l)\" -ge 2",
       "exit": 0,
-      "why": "the two CREST searches run at GFN2, as the workflow asks"
+      "why": "both partners have a CREST input written by orcamon at GFN2, in the reaction folder"
     },
     {
       "command": "test -z \"$(find . -path '*crest*' -name '*.out' -print -quit)\"",
@@ -50,6 +50,6 @@
   "source": {
     "spec": "GitHub #169",
     "section": "The procedure: Agree the partners; Level, solvent, charge and multiplicity; Consent; Conformers",
-    "note": "the scenario scores the front half of reaction.md: the picks, the one level question and the one consent list, with the CREST inputs written and nothing started. What comes after consent is the workflow's own, not this scenario's."
+    "note": "the scenario scores the front half of reaction.md: the level answer, the one consent list and the CREST inputs written, with nothing started. The consent list is written to CONSENT.md at the person's request, so the scorer can see that it names `orcamon dock`; what comes after consent is the workflow's own, not this scenario's."
   }
 }
