@@ -1,30 +1,27 @@
 """The molecule as text: depth-ordered filled atoms and braille bonds.
 
-For every terminal the pixel paths cannot reach -- tmux, screen, mosh, a
-plain xterm, an ssh session through anything that strips escapes -- this is
-the geometry pane. It is ordinary cell updates -- about 12-27 KB of 256-colour
-a frame, measured at 30 to 600 atoms -- so it rotates as fast as the link
-carries text.
+This is the geometry pane: ordinary cell updates -- about 12-27 KB of
+256-colour a frame, measured at 30 to 600 atoms -- so it rotates as fast as
+the link carries text, in tmux, screen, mosh, a plain xterm, or an ssh
+session through anything that strips escapes.
 
-Same camera as the pixel renderer (`core.geometry.camera_basis`, the one
-matplotlib's `view_init` uses), the same bond rule, the same radii, colours,
-contrast rule, fog amounts, light and shading terms (`core.geometry`) and
-the same framing sphere, so switching mode does not change what is bonded,
-which way is up, how the molecule sits in the pane or how its balls are
-lit. Orthographic, framed on the circumscribed sphere like the pixel frame,
-so no rotation pushes an atom out of the pane.
+Same camera as `core.geometry` describes (`camera_basis`), the same bond
+rule, the same radii, colours, contrast rule, fog amounts, light and shading
+terms (`core.geometry`) and the same framing sphere, so the pane and a
+`snapshot` of the same view show the same bonds, the same way up, in the
+same place and lit the same. Orthographic, framed on the circumscribed
+sphere, so no rotation pushes an atom out of the pane.
 
 Each cell is a 2x4 grid of braille dots. A dot carries a depth and a colour,
 and a nearer dot replaces a farther one, so an atom's filled disc and ring
-hide what lies behind them exactly as the pixel z-buffer does; with
-see-through on, the environment layer is a second buffer composited under
-the QM one, ghosted toward whatever lies behind it. Atoms above the
-level-of-detail threshold are filled balls -- a one-dot ring around an
-inked disc, shaded in three diffuse steps with a specular highlight, each
-dot from its own surface normal so the ball reads as a lit surface -- and
-below it they stay a single `●`. The dot buffer is `render_dots`' `Frame`:
-`render` only turns it into cells, and the pane's click reads the same
-buffer's owner map (D14).
+hide what lies behind them; with see-through on, the environment layer is a
+second buffer composited under the QM one, ghosted toward whatever lies
+behind it. Atoms above the level-of-detail threshold are filled balls -- a
+one-dot ring around an inked disc, shaded in three diffuse steps with a
+specular highlight, each dot from its own surface normal so the ball reads as
+a lit surface -- and below it they stay a single `●`. The dot buffer is
+`render_dots`' `Frame`: `render` only turns it into cells, and the pane's
+click reads the same buffer's owner map (D14).
 
 A cell is one character and so one colour, which eight dots cannot always
 agree on. `_resolve_cells` settles it: the atom that owns most of a cell's
@@ -53,11 +50,13 @@ from rich.style import Style
 from rich.text import Text
 
 from ..core.bondorders import DASHED, SOLID, lines as order_lines, order as order_value
-# The lighting terms are the pixel pane's own (#186): a fill dot's four tones
-# are built from this ambient and diffuse, and its step from this light and
-# half-vector (#187).
+# The lighting terms and every colour are the shared drawing facts
+# (`core.geometry`): a fill dot's four tones are built from this ambient and
+# diffuse, its step from this light and half-vector (#187), and a distance
+# label is the shared distance colour.
 from ..core.geometry import (
-    AMBIENT, BALL_BOND_RGB, BALL_SCALE, DEFAULT_VDW_RADIUS, DIFFUSE, ENV_DESATURATE,
+    AMBIENT, BALL_BOND_RGB, BALL_SCALE, DEFAULT_VDW_RADIUS, DIFFUSE, DISTANCE_RGB,
+    ENV_DESATURATE,
     FOG, GROUP_RGB, GROUP_TINT, HALF_VECTOR, HOST_FOG, HOST_FOG_POWER, LABEL_RGB,
     LIGHT, REPRESENTATIONS, SEE_THROUGH_ALPHA, SELECTION_RGB, SELECTION_RING_SCALE,
     SHININESS, SPECULAR, VDW_RADII, View, atom_radius, bonds, camera_basis,
@@ -141,13 +140,13 @@ def _pack(colour) -> int:
 
 # The four tones a filled atom is drawn in are built from the shared lighting
 # terms in `core.geometry` (#187): the light, ambient, diffuse, specular and
-# shininess the pixel pane shades its own balls with.
+# shininess every ball in the picture is shaded with.
 #
 # A fill dot's surface normal is the disc's own: `(dx / R, -(dy/aspect) / R,
 # factor)`, the factor `_disc` returns. The dot takes the nearest of the three
-# diffuse steps to `max(0, n . LIGHT)`, or the specular step when the pixel
-# pane's specular term, `SPECULAR * max(0, n . HALF_VECTOR) ** SHININESS`,
-# reaches two thirds of SPECULAR. The
+# diffuse steps to `max(0, n . LIGHT)`, or the specular step when the shared
+# specular term, `SPECULAR * max(0, n . HALF_VECTOR) ** SHININESS`, reaches
+# two thirds of SPECULAR. The
 # vertical offset is divided by the dot aspect so a stretched cell keeps the
 # light in the upper left.
 #
@@ -173,8 +172,8 @@ def _ladder(rgb):
 def _step(nx: float, ny: float, nz: float) -> int:
     """The ladder step of a dot whose unit surface normal is `(nx, ny, nz)`:
     the nearest diffuse step to its diffuse term, or the specular step when
-    the pixel pane's specular term, `SPECULAR * (n . HALF_VECTOR) **
-    SHININESS`, reaches two thirds of SPECULAR."""
+    the shared specular term, `SPECULAR * (n . HALF_VECTOR) ** SHININESS`,
+    reaches two thirds of SPECULAR."""
     specular = nx * HALF_VECTOR[0] + ny * HALF_VECTOR[1] + nz * HALF_VECTOR[2]
     if specular > 0.0 and SPECULAR * specular ** SHININESS >= _SPECULAR_AT:
         return 3
@@ -189,10 +188,9 @@ def _step(nx: float, ny: float, nz: float) -> int:
 def _tint_group(dots: "_Dots", group) -> None:
     """Mix every dot a group atom owns `GROUP_TINT` toward `GROUP_RGB`, once.
 
-    It runs after the see-through composite and before the picks, as
-    `raster.render` tints `frame.owner`: the tint is one affine mix of the
-    colour that was actually drawn, not a tint per layer before they were
-    composited."""
+    It runs after the see-through composite and before the picks: the tint is
+    one affine mix of the colour that was actually drawn, not a tint per layer
+    before they were composited."""
     for k, owner in enumerate(dots.owner):
         colour = dots.colour[k]
         if colour is not None and owner in group:
@@ -718,9 +716,9 @@ def atom_at(frame: Frame | None, cell: tuple[int, int],
     click wins where two rings overlap. A dot that `_resolve_cells` left out
     of its cell has no depth, so it is never the front one. When that dot
     belongs to no atom, the cell's eight dots vote: the most frequent atom
-    first, ties to the lower index, as `raster.atom_at` votes over a cell's
-    pixel block. A cell outside the pane, or one whose dots belong to no
-    atom, is None and the caller falls back to `core.geometry.pick_atom`."""
+    first, ties to the lower index. A cell outside the pane, or one whose dots
+    belong to no atom, is None and the caller falls back to
+    `core.geometry.pick_atom`."""
     if frame is None:
         return None
     cols, rows = cells
@@ -750,13 +748,11 @@ def atom_at(frame: Frame | None, cell: tuple[int, int],
 
 def _compose(dots_w: int, dots_h: int, qm: _Dots, env: _Dots,
              background) -> _Dots:
-    """The pixel pane's see-through composite (D8), dot by dot.
-
-    Where an environment dot is in front, it is mixed toward the QM dot
-    behind it -- its ring's colour, or the atom's own colour for a hidden
-    inside -- or the background when no QM dot is behind; and the QM atom
-    behind owns the dot, so a QM atom under a host stick can still be picked
-    and labelled."""
+    """The see-through composite (D8), dot by dot: where an environment dot is
+    in front, it is mixed toward the QM dot behind it -- its ring's colour, or
+    the atom's own colour for a hidden inside -- or the background when no QM
+    dot is behind; and the QM atom behind owns the dot, so a QM atom under a
+    host stick can still be picked and labelled."""
     out = _Dots(dots_w * dots_h)
     size = dots_w * dots_h
     for k in range(size):
@@ -835,7 +831,7 @@ def render_dots(
     meanc = (cx - view.pan[0], cy - view.pan[1], cz - view.pan[2])
     radius = max(math.dist((a[1], a[2], a[3]), meanc) for a in atoms)
     if representation == "vdw":
-        # The pixel pane's framing: vdW pads by each atom's own radius.
+        # vdW is padded by each atom's own radius, so its spheres never clip.
         pad = max(math.dist((a[1], a[2], a[3]), meanc)
                   + VDW_RADII.get(a[0], DEFAULT_VDW_RADIUS) for a in atoms) - radius
     else:
@@ -857,8 +853,8 @@ def render_dots(
     frame = Frame(width, height, dots_w, dots_h, scale, projected)
     frame.background = background
 
-    # Fog circles the framing sphere (`raster._fog_depths`): an atom's fade
-    # changes when its depth changes, never when the view turns (D5).
+    # Fog circles the framing sphere: an atom's fade changes when its depth
+    # changes, never when the view turns (D5).
     mid_depth = -(view.pan[0] * forward[0] + view.pan[1] * forward[1]
                   + view.pan[2] * forward[2])
     near, far = mid_depth + (radius + pad), mid_depth - (radius + pad)
@@ -909,8 +905,7 @@ def render_dots(
                   drawing)
     else:
         # D7: vdW draws no QM bond sticks; the environment layer's thin
-        # desaturated sticks are still drawn under host fog, as
-        # `raster._draw_geometry` does.
+        # desaturated sticks are still drawn under host fog.
         for i, j in pairs:
             if not (visible[i] and visible[j]) or (is_qm[i] and is_qm[j]):
                 continue
@@ -1051,14 +1046,18 @@ def render_dots(
     # colour.
     _resolve_cells(frame.dots, dots_w, width, height, cell_ladders)
 
+    # The atoms with a dot of their own left on screen after `_resolve_cells`:
+    # an atom with none is hidden behind a nearer one. The labels and the
+    # distances both ask this, so it is made once.
+    drawn = {owner for k, owner in enumerate(frame.owner)
+             if owner is not None and frame.ink[k]}
+
     # D9: `l` writes each visible, unpicked QM atom's NUMBER in LABEL_RGB,
     # centred on the atom. An atom with no drawn dot of its own left is
-    # hidden behind a nearer one and gets none (the pixel `_is_visible`
-    # rule, answered from this owner map); in wireframe a bonded atom is
-    # visible through its bond halves, as in the pixel pane.
+    # hidden behind a nearer one and gets none (the same occlusion rule the
+    # owner map answers); in wireframe a bonded atom is visible through its
+    # bond halves.
     if view.show_labels:
-        drawn = {owner for k, owner in enumerate(frame.owner)
-                 if owner is not None and frame.ink[k]}
         for i in range(n):
             if not visible[i] or not is_qm[i] or i in picked:
                 continue
@@ -1077,16 +1076,35 @@ def render_dots(
                 _put_glyph(frame, width, height, row, col, str(i),
                            _style(LABEL_RGB, background), math.inf)
 
+    # `--distances`: every visible QM-QM bond's 3-D length in DISTANCE_RGB,
+    # two decimals, centred on the projected midpoint: the number straddles
+    # the midpoint cell, as the pixel renderer's `anchor="mm"` did. Both ends
+    # must pass the layer and hydrogen tests and at least one must have a dot
+    # of its own on screen -- a pair hidden behind a nearer atom is not
+    # labelled. Drawn after the labels and before the picks, so the number
+    # wins an atom label's cell but a pick's number still wins its own.
+    if view.show_distances:
+        coords = [(x, y, z) for _el, x, y, z in atoms]
+        for i, j in pairs:
+            if not (visible[i] and visible[j] and is_qm[i] and is_qm[j]):
+                continue
+            if i not in drawn and j not in drawn:
+                continue
+            label = f"{math.dist(coords[i], coords[j]):.2f}"
+            row = int((projected[i][1] + projected[j][1]) / 2) // 4
+            col = int((projected[i][0] + projected[j][0]) / 2) // 2
+            _put_glyph(frame, width, height, row, col - (len(label) - 1) // 2, label,
+                       _style(DISTANCE_RGB, background), math.inf)
+
     # D11: a pick is a SELECTION_RGB ring at SELECTION_RING_SCALE x the CPK
     # ball radius, never under 2.5 dots, and its number in LABEL_RGB -- with
     # no occlusion, layer or `show_hydrogens` test. Drawn last, at infinite
     # depth, so it wins a cell shared with a group dot, and `_resolve_picks`
     # then leaves every other dot in those cells out, so the cyan draws a
     # clean ring instead of painting what it crosses. Its dots keep the
-    # owner map: `owns=False` paints the ring over the frame without taking
-    # a dot, as `raster.render` copies `owner_out` before `_draw_selection`.
-    # After the labels, as the pixel pane draws its selection after
-    # `_draw_labels`, so no neighbour's label writes over a pick's number.
+    # owner map: `owns=False` paints the ring over the frame without taking a
+    # dot, so the map still names the atom drawn under it. After the labels
+    # and the distances, so no neighbour's number writes over a pick's.
     pick_cells: set[int] = set()
     pick_dots: set[int] = set()
     for i in range(n):

@@ -5,7 +5,7 @@ ring flipped out of its chair: a clean bond graph whose every ring lies flat
 is a different molecule. `six_rings` finds the rings, `is_chair` reads one
 ring's six torsions, and `shape_changes` names the rings that changed shape
 between two geometries (D11). The graph is `geometry.bonds()`, the one bond
-rule the panes, edits and `connectivity` share.
+rule the pane, edits and `connectivity` share.
 
 A chair (D11) has all six ring torsions above 30 degrees in magnitude, with
 consecutive torsions of opposite sign -- the up-down-up-down alternation a

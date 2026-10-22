@@ -15,7 +15,6 @@ dependencies = []
 
 [project.optional-dependencies]
 tui = ["textual>=8", "textual-plotext>=1", "plotext>=5"]
-images = ["numpy>=1.26", "pillow>=10.1"]
 procs = ["psutil>=5"]
 build = ["rdkit>=2024.3"]
 dev = ["ruff>=0.6", "pre-commit>=3"]
