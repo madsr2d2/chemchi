@@ -2295,12 +2295,6 @@ def summary_renderable(lines: list[Line], palette: dict[str, str]) -> Group:
     return Group(*items)
 
 
-def _status_style(job: Job, palette: dict[str, str]) -> str:
-    if job.status is Status.FINISHED and job.flags:
-        return themed(FINISHED_WITH_FLAGS_STYLE, palette)
-    return themed(STATUS_STYLE[job.status], palette)
-
-
 def _job_on_disk(job: Job) -> bool:
     """The cheap test that a job has been deleted (ADR-0002).
 
@@ -2818,8 +2812,9 @@ class MonitorApp(App):
         # What each pane is currently SHOWING. Every widget update dirties the
         # widget and a dirty widget is a repaint, which over ssh is the whole
         # cost of a tick on which nothing actually changed -- so each of these
-        # exists to let an unchanged pane be left alone entirely.
-        self._rendered_rows: dict[str, tuple] = {}
+        # exists to let an unchanged pane be left alone entirely. The job rows'
+        # facts and repaint marks are the JobsList's now (D5); only the folder
+        # cells still memoise here (#202 moves them too).
         self._rendered_folders: dict[str, str] = {}
         self._rendered_text: dict[str, str] = {}
         self._detail = Coalescer(self, COALESCE_S, self.update_detail)
@@ -3026,9 +3021,10 @@ class MonitorApp(App):
         """Every colour this app wrote came from the old palette, so forget
         what was rendered and render again (D7): the status cells, the folder
         counts, the summary, the chart's selected dot and the geometry pane's
-        own frame. The chart's signature is cleared so the next `show_job`
-        redraws instead of skipping."""
-        self._rendered_rows.clear()
+        own frame. The list's facts are unthemed but unchanged, so it is told
+        to count every one as changed; the chart's signature is cleared so the
+        next `show_job` redraws instead of skipping."""
+        self.jobs_list.mark_all_changed()
         self._rendered_folders.clear()
         self._rendered_text.clear()
         self.query_one("#chart", ConvergencePlot)._signature = None
@@ -3645,17 +3641,18 @@ class MonitorApp(App):
         folder row's Delete names and removes (delete)."""
         return self.jobs_list.jobs_under(folder, parsed_only)
 
-    def _row_cells(self, row: jobtree.Row, jobs: dict[str, Job]) -> tuple:
-        """The status cell of one tree row (D5): a job's cached short status,
-        or the folder's count of its most severe kind."""
+    def _row_cells(self, row: jobtree.Row, facts: dict[str, tuple[str, str]]) -> tuple:
+        """The status cell of one tree row (D5): a job's unthemed fact, themed
+        here, or the folder's count of its most severe kind. A job row the
+        list holds no fact for is not parsed yet and keeps reading READING."""
         if row.job is None:
             return (_folder_status(row, self._jobs_under(row.folder),
                                    theme_palette(self)),)
-        job = jobs[row.job]
-        if job.parsed and job.label in self._rendered_rows:
-            status = self._rendered_rows[job.label][0]
-            return (Text(status, style=_status_style(job, theme_palette(self))),)
-        return (Text(READING, style=READING_STYLE),)
+        fact = facts.get(row.job)
+        if fact is None:
+            return (Text(READING, style=READING_STYLE),)
+        text, style = fact
+        return (Text(text, style=themed(style, theme_palette(self))),)
 
     def _cursor_key(self) -> str | None:
         """The key of the row under the cursor, for keeping it across a
@@ -3723,23 +3720,26 @@ class MonitorApp(App):
         (D7, D8, search, sort).
 
         `clear()` keeps the two columns (`columns=False` is its default).
-        A job a fold hides keeps its cells in `_rendered_rows`, so opening
-        the folder shows current data without a rescan; the cursor returns
-        to the row it was on, or to the folder that now hides it. While a
-        search or a sort is active the rows are the flat list and the cursor
-        follows the selected job, or the first row when it is absent. A sort
-        that starts or reverses (`to_top`) instead shows row 0 at the top and
-        follows its job (sort); a search and a sort's leaving keep the
-        selection-preserving path."""
+        A job a fold hides keeps its fact in the list's memo, so opening the
+        folder shows current data without a rescan; the cursor returns to the
+        row it was on, or to the folder that now hides it. While a search or
+        a sort is active the rows are the flat list and the cursor follows the
+        selected job, or the first row when it is absent. A sort that starts or
+        reverses (`to_top`) instead shows row 0 at the top and follows its job
+        (sort); a search and a sort's leaving keep the selection-preserving
+        path."""
         table = self.query_one("#job_table", JobTree)
         remembered = self._cursor_key()
         table.clear()
         self._update_headers(table)
         rows = self.jobs_list.rows(self._job_col_width())
+        facts = self.jobs_list.facts()
+        # Every row is about to be painted from its fact, so any mark the
+        # list holds -- a fold's revealed rows included -- is now spent.
+        self.jobs_list.take_changed()
         self._rendered_folders = {}
-        jobs = {job.label: job for job in self.jobs}
         for row in rows:
-            cells = self._row_cells(row, jobs)
+            cells = self._row_cells(row, facts)
             if row.job is None:
                 self._rendered_folders[row.key] = cells[0].plain
             table.add_row(row.text, *cells, key=row.key)
@@ -3801,10 +3801,6 @@ class MonitorApp(App):
         job's own folder itself (D10)."""
         selected_removed = self.selected_label in removed
         successor = self._successor_label(removed) if selected_removed else None
-        for label in removed:
-            # The repaint cache is the widget's own; the list drops the Job's
-            # one record (and its report and offset) itself.
-            self._rendered_rows.pop(label, None)
         self.jobs_list.apply_discovery(new, removed)
         if selected_removed:
             self.selected_label = successor
@@ -3863,28 +3859,20 @@ class MonitorApp(App):
             # The app is closing: the scan worker's last batch crossed the
             # teardown, and there is no table left to paint.
             return
-        for job in self.jobs:
-            if not job.parsed:
-                continue  # still showing READING from add_row
-            # D5: the list carries the short status; the summary has the
-            # cycles, the negative eigenvalues and the wall time.
-            cells = (jobtree.status_short(job.status.value, bool(job.flags)),)
-            # This was rewritten every tick regardless of whether anything had
-            # moved -- on this tree that is 15 jobs x 1 cell with, typically,
-            # zero jobs whose data had actually changed, and each update_cell
-            # repaints the whole table.
-            changed = self._rendered_rows.get(job.label) != cells
-            # Recorded for every job, but written only when its row is shown
-            # (D7): a fold hides rows, not the data a later open needs.
-            self._rendered_rows[job.label] = cells
-            if not changed or job.label not in self.jobs_list.shown_keys:
-                continue
-            table.update_cell(
-                job.label,
-                "status",
-                Text(cells[0], style=_status_style(job, theme_palette(self))),
-                update_width=False,
-            )
+        # The list records each changed Job's fact as it applies the batch and
+        # hands out the rows to rewrite. On a tick that changed nothing the set
+        # is empty and no cell is written: every widget update dirties the
+        # widget, and a repaint is the whole cost of a quiet tick over ssh.
+        facts = self.jobs_list.facts()
+        palette = theme_palette(self)
+        for label in self.jobs_list.take_changed():
+            fact = facts.get(label)
+            if fact is None:
+                continue  # a fold hides the row, or the Job is not parsed yet
+            text, style = fact
+            table.update_cell(label, "status",
+                              Text(text, style=themed(style, palette)),
+                              update_width=False)
         # A job that started and gained its log now names a different file
         # (D9): its row shows a stale tree path until the tree is rebuilt.
         recorded = self._tree_files
