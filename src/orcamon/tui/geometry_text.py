@@ -1077,9 +1077,11 @@ def render_dots(
                            _style(LABEL_RGB, background), math.inf)
 
     # `--distances`: every visible QM-QM bond's 3-D length in DISTANCE_RGB,
-    # two decimals, at the cell holding the projected midpoint. Both ends must
-    # pass the layer and hydrogen tests and at least one must have a dot of its
-    # own on screen. Drawn after the labels and before the picks, so the number
+    # two decimals, centred on the projected midpoint: the number straddles
+    # the midpoint cell, as the pixel renderer's `anchor="mm"` did. Both ends
+    # must pass the layer and hydrogen tests and at least one must have a dot
+    # of its own on screen -- a pair hidden behind a nearer atom is not
+    # labelled. Drawn after the labels and before the picks, so the number
     # wins an atom label's cell but a pick's number still wins its own.
     if view.show_distances:
         coords = [(x, y, z) for _el, x, y, z in atoms]
@@ -1088,10 +1090,10 @@ def render_dots(
                 continue
             if i not in drawn and j not in drawn:
                 continue
-            distance = math.dist(coords[i], coords[j])
+            label = f"{math.dist(coords[i], coords[j]):.2f}"
             row = int((projected[i][1] + projected[j][1]) / 2) // 4
             col = int((projected[i][0] + projected[j][0]) / 2) // 2
-            _put_glyph(frame, width, height, row, col, f"{distance:.2f}",
+            _put_glyph(frame, width, height, row, col - (len(label) - 1) // 2, label,
                        _style(DISTANCE_RGB, background), math.inf)
 
     # D11: a pick is a SELECTION_RGB ring at SELECTION_RING_SCALE x the CPK

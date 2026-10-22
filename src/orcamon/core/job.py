@@ -33,7 +33,7 @@ class Job:
         self.wall_time_s: float | None = None
         self.input: JobInput | None = None
         # The QM region the input names (D2), kept as the same object while
-        # the input is unchanged so the panes can compare by identity.
+        # the input is unchanged so the pane can compare by identity.
         self.input_qm: set | None = None
         self._input_mtime: tuple | None = None
         # ((path, mtime_ns, size), count) of the input's *xyzfile, so a
@@ -275,8 +275,8 @@ class Job:
                 self.file_geometry, self._file_stamp = FileGeometry(atoms, source), stamp
                 return
         if self.input is not None and self.input.coords_atoms:
-            # Kept as the same object until the input changes: the pixel
-            # panes decide whether to redraw by identity.
+            # Kept as the same object until the input changes: the pane
+            # decides whether to redraw by identity.
             stamp = ("inline", self._input_mtime)
             if stamp != self._file_stamp or self.file_geometry is None:
                 self.file_geometry = FileGeometry(list(self.input.coords_atoms), "input geometry")
