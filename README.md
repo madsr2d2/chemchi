@@ -741,11 +741,15 @@ the usual output.
 
 `orcamon compare A B` gives the RMSD (Å, no alignment) between two geometries,
 the largest per-atom displacement and the atoms that moved most, by ORCA's atom
-numbers. Each side is a job with its own geometry selection (`--a-cycle`,
+numbers. Either side is a job with its own geometry selection (`--a-cycle`,
 `--a-step`, `--a-point` and the `b` equivalents; each defaults to that side's
-latest), so two jobs or two geometries of one job can be compared. It refuses
-two geometries of different atom counts rather than mapping atoms. `--top K`
-bounds the movers (default 8); `--json` gives `{a, b, rmsd, max, atoms}`.
+latest), or a structure file — a `.xyz`, or a V2000 `.mol` or `.sdf` (its first
+record) — read as given, from the working directory and never through
+`--root`. A file side takes no geometry selection: giving it one is refused,
+naming the flag and the file. It refuses two geometries of different atom
+counts rather than mapping atoms; when a file is the mismatched side the
+refusal names the file. `--top K` bounds the movers (default 8); `--json`
+gives `{a, b, rmsd, max, atoms}`.
 
 ## Selecting groups of atoms
 
