@@ -51,15 +51,18 @@ would call: the process environment's `XTBEXE`, or the file's, with
 `<root>/.orcamon.env` as its source, or `XTBEXE unset`. It is information, not
 an attention flag: it never marks the job needs-a-look.
 
-`orcamon snapshot JOB -o view.png` renders the geometry to a PNG for a person
-to look at (needs the `images` extra). It is for showing someone a structure,
-not for answering a question about it.
+`orcamon snapshot JOB` renders the geometry as text for a person to look at
+(needs the `tui` extra): it prints the structure — braille dots and filled
+atoms — to standard output, so it lands in the transcript where they are
+reading. `-o view.txt` saves it as plain text with no escape sequences, for a
+commit, a mail or a diff. It is for showing someone a structure, not for
+answering a question about it; their TUI's geometry pane shows the same
+renderer live.
 
 `orcamon freqs JOB --mode N` names the atoms that move most in mode N — ORCA's
 mode number, imaginary or real — each with its displacement relative to the
 largest (`--top K`, default 8). Use it to say in words what a mode does.
-`orcamon snapshot JOB --mode N -o file.png` draws any of those modes for a
-person.
+`orcamon snapshot JOB --mode N` draws any of those modes for a person.
 
 `orcamon measure JOB I J [K [L]]` gives the distance (2 atoms, Å), angle (3)
 or dihedral (4, degrees, IUPAC sign) between atoms by ORCA's 0-based numbers

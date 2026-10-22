@@ -65,9 +65,9 @@ Taken from `README.md` and `orcamon --help` at `40e9097`.
 | Checks | `check` (electron count against multiplicity, every atom number the input uses, CPUs and memory, an output a run would overwrite); `connectivity` (bonds formed and broken by a run) |
 | Running | `run` starts ORCA locally after the checks, detached, refusing on a cluster login node; `stop` ends one job's process tree; neither submits to or cancels from a queue |
 | Remote | `HOST:PATH` on every read command and the TUI: a mirror of only the files orcamon reads, synced by a short standard-library script over the person's own ssh, nothing installed remotely; write commands refuse on a remote root |
-| Human tier | Textual TUI over ssh: every job live, convergence charts, geometry (pixel via herdr or Kitty graphics, braille text elsewhere), normal-mode animation, notifications (bell, OSC 9/777, `--on-event` hook) |
+| Human tier | Textual TUI over ssh: every job live, convergence charts, the geometry in shaded braille text (no graphics protocol), normal-mode animation, notifications (bell, OSC 9/777, `--on-event` hook) |
 | Agent tier | Standard-library-only core; shipped skill (`orcamon skill install`, `--check` detects staleness), whose command reference is generated from argparse and whose examples are run by the tests |
-| Install | From a clone: `uv tool install` / `pipx`; extras `tui`, `images`, `procs`; Python 3.10+. Not on PyPI |
+| Install | From a clone: `uv tool install` / `pipx`; extras `tui`, `procs`, `build`; Python 3.11+. Not on PyPI |
 | Not in scope | Choosing methods or basis sets, planning workflows, queue submission (today), property JSON, orbitals, spectra, a web UI, an MCP server |
 
 ## 3. The ecosystem, by what each tool is for
@@ -252,8 +252,9 @@ Ranked by how confident the claim is.
 
 ### 5.1 Rendering: MolTUI against orcamon
 
-Read from source (MolTUI `image_renderer.py` and `app.py`; orcamon `tui/raster.py`
-and `tui/geometry_text.py`) in the first survey. **Neither was run for this
+Read from source (MolTUI `image_renderer.py` and `app.py`; orcamon
+`tui/geometry_text.py`) in the first survey and by the later survey that
+deleted orcamon's own pixel path (ADR-0014). **Neither was run for this
 comparison**, so statements about how the output looks are inferred from the
 code.
 
@@ -272,51 +273,40 @@ The result is lit, depth-occluded spheres in any truecolor terminal, with no
 graphics protocol, so it survives tmux, mosh and any ssh path. The limit is
 that shading is per-cell colour, since a cell averages its dots into one.
 
-**orcamon has two renderers.** The pixel path (Kitty or herdr graphics,
-`raster.py`) is richer than MolTUI's: fog, depth-based silhouette halos,
-separate QM and environment layers, a see-through mode, and labels and
-distances drawn into the frame. The text path (`geometry_text.py`) is not a
-rasteriser: bonds are braille lines, atoms are element letters, with no
-shading or occlusion. It is pure Python with no numpy.
+**orcamon has one renderer, in text.** `geometry_text.py` is not a rasteriser:
+a cell is a braille character over a 2x4 dot grid, so occlusion is a dot's
+depth, not a z-buffer over pixels. Atoms above the level-of-detail threshold
+are filled discs -- a ring around an inked inside, shaded in four tones built
+from the same ambient, diffuse and specular terms the pane's light gives --
+with bonds as braille lines and every cell in 256 colours. It carries fog,
+separate QM and environment layers, a see-through mode, silhouette rings, the
+picks' rings and labels, and distance labels, all in pure Python with no
+numpy. It is the whole product: there is no pixel mode to switch to, and
+`orcamon snapshot` renders through the same module.
 
 | | MolTUI | orcamon |
 |---|---|---|
-| Look in tmux, mosh, plain terminals | Shaded spheres via braille plus truecolor | Braille bond lines plus letters, flat |
-| Needs a graphics protocol for the good picture | No | Yes (Kitty or herdr) |
-| Occlusion in the text path | Yes (z-buffer hit mask) | No |
-| Specular highlights, adjustable lighting | Yes | Fixed lighting, pixel path only |
-| Fog, silhouette halos, see-through | No | Yes, pixel path only |
-| QM and environment layers | No | Yes, both paths |
-| Picked atoms, shared with an agent | No | Yes, both paths |
+| Look in tmux, mosh, plain terminals | Shaded spheres via braille plus truecolor | Shaded braille dots plus filled atoms, 256 colours |
+| Needs a graphics protocol | No | No |
+| Occlusion in the text path | Yes (z-buffer hit mask) | Yes (a dot's depth) |
+| Specular highlights, adjustable lighting | Yes | Yes, four fixed tones from one light |
+| Fog, see-through | No | Yes |
+| QM and environment layers | No | Yes |
+| Picked atoms, shared with an agent | No | Yes |
 | Edit preview | No | Yes |
-| Dependencies for the viewer | numpy | Text path none; pixel path numpy and PIL |
+| Dependencies for the viewer | numpy | none beyond the TUI's own |
 | Source of the geometry | A file you open (XYZ, Molden, `.hess`, and others) | The running job's own log |
 | Orbitals, periodic cells | Yes | No |
 
-**What this means for orcamon.** The text pane is the weak point, and it is
-the one that matters, because ssh and tmux are where orcamon is meant to
-run. `raster.render` already produces a z-buffered, lit RGB frame. Two
-changes would give a shaded text mode:
-
-1. Expose the hit mask. It is `frame.zbuf != -inf` and stays internal to
-   `render` today, which returns only the PIL image.
-2. Render a frame at `2*cols` by `4*rows` pixels and reduce it to braille
-   cells as MolTUI does: dot mask for the shape, mean colour for the
-   foreground.
-
-It would need numpy, so it would sit behind the `images` extra with the
-current pure-Python path kept as the standard-library fallback. Fog, halos
-and the QM/environment layers would carry over. Open questions that only a
-prototype answers:
-
-- **Thin features.** At 2x4 dots per cell, the environment layer's thin
-  sticks (0.06 radius against 0.10 for QM bonds) may vanish. MolTUI renders
-  at `ssaa=1` in the TUI, so a bond there is a dot or two wide.
-- **Labels and rings.** The element letters in today's text pane say which
-  atom is which, and picked atoms are ringed and labelled. A braille image
-  needs an overlay of label cells, as MolTUI does for atom numbers.
-- **Colour depth.** 24-bit colour is assumed. A 256-colour fallback and a
-  probe for support would be needed.
+**What this means for orcamon.** The text pane was once the weak point
+against MolTUI's truecolor image, and it no longer is: the shaded braille
+renderer runs in any terminal, needs no graphics protocol, and costs a few
+tens of KB and 16-33 ms a frame at 100x40 cells (ADR-0014 carries the
+measured figures against the deleted pixel path). Its limits are the ones a
+cell alphabet has: a cell is one character and one colour, so two atoms that
+share a cell lose the dots of one, and 256-colour entries stand in for the
+exact colours. What it does not have, and does not plan, is a rasteriser
+under a second name.
 
 ## 6. Risks
 
@@ -328,7 +318,6 @@ prototype answers:
 | A viewer gains an agent channel | MolTUI or a ChimeraX/PyMOL MCP could add "read the selection". | They would still lack the live job, the flags and the guarded edits; keep those ahead. |
 | Output format drift in new ORCA versions | Certain over time. orcamon parses text markers. | `python -m orcamon.validate ROOT` over real trees on each new ORCA release; fixtures from ORCA's own output in `test_monitor.py`. |
 | The agent side is Claude Code shaped | The skill installs to `.claude/skills`; other agents read skills differently or not at all. | Skills are spreading across agents (opencode already drives orcamon here); add other install targets on request, and a thin MCP wrapper (7.4). |
-| The pixel pane leans on herdr or Kitty | Inside tmux, the usual place, the pane is text. | The shaded braille mode (5.1). |
 | The tool is known by one user | Real. 0.1.0, not on PyPI, no release. | Publish (7.3). |
 | Name collisions | `orcamon` is **not registered on PyPI** (checked 2026-10-01 and 2026-10-02: 404). GitHub has unrelated `orcamonitor` and `orcamonsta` repositories. | Reserve the name when publishing. |
 
@@ -403,9 +392,9 @@ suggestion for the next planning round.
 
 ### 7.5 Learn from MolTUI, and interoperate instead of competing
 
-14. **Prototype a shaded braille text mode** from the existing rasteriser
-    (section 5.1), as a third `--graphics` option, and compare it with the
-    current text pane on the same geometry before deciding.
+14. **Keep the shaded braille renderer the only one** (section 5.1): the
+    prototype it came from is now the product, recorded in ADR-0014, and a
+    second renderer is a new decision with its own record.
 15. **Hand off to MolTUI for rich viewing**: a documented one-line command, or
     a helper that points it at the job's `.hess`, `.gbw` or written XYZ.
 16. **Emit what workflow engines can consume.** `show --json` already does;
