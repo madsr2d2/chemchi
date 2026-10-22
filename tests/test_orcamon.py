@@ -19425,6 +19425,43 @@ def test_the_docs_name_group_moves():
           "missing: " + ", ".join(term for term in terms if term not in body))
 
 
+def test_the_docs_name_compares_file_side():
+    print("\nthe README and the shipped skill name a structure file as a compare side")
+    import re
+    from pathlib import Path
+
+    from orcamon.cli import skill
+
+    readme = (Path(__file__).resolve().parents[1] / "README.md").read_text(encoding="utf-8")
+    # The passage after the command's first mention, up to the next paragraph:
+    # the README's own compare entry, not any later use of the word.
+    passage = readme.partition("`orcamon compare A B`")[2].split("\n\n", 1)[0]
+    terms = ["structure file", ".xyz", "V2000", ".mol", ".sdf",
+             "takes no geometry selection", "names the file"]
+    check("the README's compare passage names the file case, the no-selection rule "
+          "and the mismatch refusal naming the file",
+          all(term in passage for term in terms),
+          "missing: " + ", ".join(term for term in terms if term not in passage))
+    check("the README no longer says every compare side must be a job",
+          not re.search(r"each side is a job", readme, re.I),
+          "the README still says each side is a job")
+
+    monitoring = skill.files()["monitoring.md"]
+    passage = monitoring.partition("`orcamon compare A B`")[2].split("\n\n", 1)[0]
+    check("the skill's monitoring topic names the file case, the no-selection rule "
+          "and the mismatch refusal",
+          all(term in passage for term in terms),
+          "missing: " + ", ".join(term for term in terms if term not in passage))
+    check("the skill no longer says every compare side must be a job",
+          not re.search(r"each side is a job", monitoring, re.I),
+          "monitoring.md still says each side is a job")
+
+    crest = skill.files()["crest.md"]
+    check("the skill's crest topic names comparing the job with crest_best.xyz directly",
+          "compare DIR crest_best.xyz" in crest and "rather than needing a diff" in crest,
+          "the crest_best.xyz note does not name the direct comparison")
+
+
 def test_the_docs_name_the_job_workflow():
     print("\nthe README and the shipped skill describe the new job workflow")
     from pathlib import Path
@@ -24183,6 +24220,7 @@ TESTS = [
     "test_the_readme_help_matches_the_parser",
     "test_the_docs_name_group_selection",
     "test_the_docs_name_group_moves",
+    "test_the_docs_name_compares_file_side",
     "test_the_docs_name_the_job_workflow",
     "test_the_docs_name_the_polish",
     "test_the_docs_name_g",
