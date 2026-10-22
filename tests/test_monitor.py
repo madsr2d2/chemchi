@@ -9278,11 +9278,12 @@ def test_the_frame_pacer_answers_the_interval_plain_numbers_show():
 
 
 def test_the_frame_pacer_paces_by_the_wire_backlog():
-    print("\nthe text pane's pacer slows down while Textual's writer queue is "
-          "behind (#179)")
+    print("\nthe text pane's pacer slows only for a wire that is really behind, "
+          "and comes back at once")
     from orcamon.tui.pacer import FramePacer
 
     ceiling = 1.0 / 24
+    cap = FramePacer.WIRE_MAX_S
 
     def paced(count, seconds, backlog):
         """A fresh pacer fed `count` frames, each preceded by `backlog`."""
@@ -9304,30 +9305,46 @@ def test_the_frame_pacer_paces_by_the_wire_backlog():
         depth.backlog(3)
         depth.feed(0.005)
         highest = max(highest, depth.interval())
-    check("(b) twenty backlogged frames reach 1.0 s and never exceed it",
-          abs(depth.interval() - 1.0) < 1e-9 and highest <= 1.0,
+    check("(b) twenty backlogged frames reach the 0.25 s cap and never exceed it",
+          abs(depth.interval() - cap) < 1e-9 and highest <= cap,
           f"{depth.interval()} {highest}")
 
     drained = FramePacer()
     for _ in range(20):
         drained.backlog(3)
     frames = 0
-    while abs(drained.interval() - ceiling) > 1e-9 and frames < 12:
+    while abs(drained.interval() - ceiling) > 1e-9 and frames < 6:
         drained.backlog(0)
         frames += 1
-    check("(c) from 1.0 s, at most 12 drained frames bring back 1/24 s",
-          frames <= 12 and abs(drained.interval() - ceiling) < 1e-9,
+    check("(c) from the cap, three drained frames bring back 1/24 s",
+          frames <= 3 and abs(drained.interval() - ceiling) < 1e-9,
           f"{frames} {drained.interval()}")
 
-    stray = FramePacer()
-    stray.backlog(3)
+    in_flight = FramePacer()
     for _ in range(8):
-        stray.backlog(0)
-    check("(d) one queued frame and eight drained ones answer 1/24 s",
-          abs(stray.interval() - ceiling) < 1e-9, f"{stray.interval()}")
+        in_flight.backlog(1)
+        in_flight.feed(0.005)
+    check("(d) a queue one frame deep is the frame in flight: eight of them "
+          "leave the ceiling alone", abs(in_flight.interval() - ceiling) < 1e-9,
+          f"{in_flight.interval()}")
+
+    marginal = FramePacer()
+    for _ in range(10):
+        marginal.backlog(3)
+        marginal.backlog(0)
+    check("(e) a wire behind every second frame (ten times) stays at the "
+          "ceiling instead of ratcheting up",
+          abs(marginal.interval() - ceiling) < 1e-9, f"{marginal.interval()}")
+
+    idle = FramePacer()
+    for _ in range(20):
+        idle.backlog(3)
+    idle.backlog(0, idle=FramePacer.IDLE_S)
+    check("(f) the burst after an idle gap starts from the ceiling",
+          abs(idle.interval() - ceiling) < 1e-9, f"{idle.interval()}")
 
     slow = paced(8, 0.200, 0)
-    check("(e) eight 200 ms builds with a drained queue still answer 0.100 s",
+    check("(g) eight 200 ms builds with a drained queue still answer 0.100 s",
           abs(slow.interval() - 0.100) < 1e-9, f"{slow.interval()}")
 
 

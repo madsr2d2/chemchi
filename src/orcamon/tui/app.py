@@ -1841,6 +1841,10 @@ class TextGeometry(RotatableGeometryImage):
         # the pane (#184). Frames drawn while covered may never reach the
         # terminal, so the first frame after the cover repaints whole.
         self._cover_seen = False
+        # When the previous paced frame was drawn, so `_pace` can tell the
+        # pacer how long the pane has been idle -- long enough to forget the
+        # wire's backlog, so the next burst starts at full speed.
+        self._last_pace: float | None = None
         self._input = Coalescer(self, self.pacer.interval, self._on_change,
                                 steady=True)
 
@@ -1936,8 +1940,12 @@ class TextGeometry(RotatableGeometryImage):
         self._paced_paint()
 
     def _pace(self) -> None:
-        """Hand the pacer the wire's queue depth before a paced frame."""
-        self.pacer.backlog(self.backlog_depth(self.app._driver))
+        """Hand the pacer the wire's queue depth, and how long the pane has
+        been idle, before a paced frame."""
+        now = time.monotonic()
+        idle = 0.0 if self._last_pace is None else now - self._last_pace
+        self._last_pace = now
+        self.pacer.backlog(self.backlog_depth(self.app._driver), idle)
 
     def _uncovered(self) -> bool:
         """Whether the pane's own cells are what the compositor paints there

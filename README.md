@@ -295,9 +295,9 @@ a job restarted some other way, where liveness cannot see it, can read
   frames a second, fewer on a big system where a frame takes longer to build
   and fewer again when the link is behind its frames: the pane reads the
   depth of Textual's terminal writer queue and slows down while it is full,
-  down to one frame a second,
-  so a slow link settles at the rate it can carry instead of stalling the
-  UI thread behind a backlog.
+  down to four frames a second, and it is back at full speed three frames
+  after the queue drains, so a slow link settles at the rate it can carry
+  instead of stalling the UI thread behind a backlog.
   The job list is a tree of folders and files: each job is the file it is
   read from — its log once it has one (`job.out`), else its input or job file
   (`job.inp`, `job.toml`) — under its directory's folder. The tree opens on
