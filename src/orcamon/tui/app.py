@@ -3524,9 +3524,12 @@ class MonitorApp(App):
             if self.use_cache:
                 # Before the first read of each job, resume from its cache
                 # entry: a finished job then costs a stat, not a parse. Done
-                # before ordering, so the order sees what is really left.
+                # before ordering, so the order sees what is really left. The
+                # snapshot names every job in the list, with None until a
+                # restore or a save records an offset, so it is the None that
+                # marks a job not yet tried -- not the label's absence.
                 for job in jobs:
-                    if not job.parsed and job.label not in offsets:
+                    if not job.parsed and offsets.get(job.label) is None:
                         restored = cache.restore(job.state)
                         offsets[job.label] = job.state.offset if restored else -1
             removed = any(not _job_on_disk(job) for job in jobs)

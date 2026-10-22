@@ -4013,6 +4013,55 @@ def test_the_tui_saves_its_cache_early():
                 os.environ["XDG_CACHE_HOME"] = saved
 
 
+def test_the_tui_starts_from_the_cache():
+    print("\nthe TUI's first scan resumes each job from its cache entry, not from byte 0")
+    import asyncio
+    import time as _time
+    from pathlib import Path
+
+    from orcamon.core import cache
+    from orcamon.core.parser import new_state, update_job
+
+    saved = os.environ.get("XDG_CACHE_HOME")
+    with tempfile.TemporaryDirectory(prefix="orcamon_tui_restore_") as tmp:
+        base = Path(tmp)
+        os.environ["XDG_CACHE_HOME"] = str(base / "cache")
+        try:
+            root = base / "tree"
+            root.mkdir()
+            water = _water_job(root)
+            # A valid entry for the whole output, marked with a cycle count the
+            # output cannot produce: a job that shows it was restored, one that
+            # shows the output's own two cycles was parsed again from zero --
+            # on a real tree, minutes of a busy scan thread at every start.
+            state = new_state(water)
+            update_job(state)
+            check("the parsed fixture has its own two cycles", state.cycle == 2, f"{state.cycle}")
+            state.cycle = 99
+            check("and its entry is written", cache.save(state))
+
+            async def drive():
+                from orcamon.tui.app import MonitorApp
+
+                app = MonitorApp(root, liveness="mtime", notify_mode="off")
+                async with app.run_test(size=(120, 40)) as pilot:
+                    deadline = _time.monotonic() + 5
+                    while not (app.jobs and all(job.parsed for job in app.jobs)) \
+                            and _time.monotonic() < deadline:
+                        await pilot.pause(0.05)
+                    job = app.jobs[0]
+                    check("the TUI resumes the job from its cache entry",
+                          job.parsed and job.state.cycle == 99,
+                          f"parsed={job.parsed} cycle={job.state.cycle}")
+
+            asyncio.run(drive())
+        finally:
+            if saved is None:
+                os.environ.pop("XDG_CACHE_HOME", None)
+            else:
+                os.environ["XDG_CACHE_HOME"] = saved
+
+
 def test_events_announce_changes_not_the_first_scan():
     print("\nevents: a change is announced, the first sighting is not")
     from dataclasses import replace
@@ -22754,6 +22803,7 @@ TESTS = [
     "test_a_cached_state_equals_a_fresh_parse",
     "test_the_cli_uses_the_cache_and_can_refuse_it",
     "test_the_tui_saves_its_cache_early",
+    "test_the_tui_starts_from_the_cache",
     "test_events_announce_changes_not_the_first_scan",
     "test_notifications_reach_the_terminal_through_tmux",
     "test_the_tui_starts_one_text_pane",
