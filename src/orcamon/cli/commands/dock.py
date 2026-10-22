@@ -9,7 +9,6 @@ from pathlib import Path
 from ...core import draft
 from ...core.paths import PathPoint
 from ...core.report import describe_point
-from ..constants import EXIT_USAGE
 from ._shared import (
     Address, Command, Result, UsageError, _draft_exit, _draft_loader, _load, _point_doc,
     _requested_point, draft_target, no_focus, output, read_common,
