@@ -425,6 +425,27 @@ def _job_input(keywords: str, atoms=None) -> str:
     return f"{keywords}\n* xyz 0 1\n{rows}\n*\n"
 
 
+# #191: the seed a finished optimisation was started from, as a structure file
+# on disk, with the O-H bond at 1.5 A; the last cycle `_opt_output` prints has
+# it at 1.0 A, so a job-vs-file compare is 0.2887 A with atom 1 (H) the mover.
+_COMPARE_SEED = [("O", 0.0, 0.0, 0.0), ("H", 1.5, 0.0, 0.0), ("H", -0.24, 0.93, 0.0)]
+
+
+def build_compare(root: Path) -> dict:
+    """#191: a finished GFN2-xTB optimisation and the `seed.xyz` beside it.
+    Comparing the job with the file is the seed check a diff of the two XYZ
+    files used to be."""
+    job = root / "opt"
+    job.mkdir(parents=True)
+    (job / "job.inp").write_text(_job_input("! XTB Opt", _COMPARE_SEED))
+    (job / "job.out").write_text(_opt_output())
+    _write_xyz(root / "seed.xyz", _COMPARE_SEED,
+               "the geometry the optimisation was started from")
+    return {"job": "opt",
+            "goal": "the RMSD between the job's last cycle and seed.xyz, and the "
+                    "atoms that moved most"}
+
+
 def build_wrapper_env(root: Path) -> dict:
     """#112: a root with NO `.orcamon.env`, a finished xtb-level job to
     optimise from, and the wrapper script the person's first message names
@@ -854,6 +875,8 @@ def build_tidy_midway(root: Path) -> dict:
 # the whole run (see `start_live_jobs`).
 BUILDERS = {
     "scan_endpoint": build_scan_endpoint,
+    # #191: a finished optimisation and the structure file it was seeded from.
+    "compare": build_compare,
     "wrapper_env": build_wrapper_env,
     # #115: a scan whose input has a Note and a Provenance line.
     "draft_note": build_draft_note,
