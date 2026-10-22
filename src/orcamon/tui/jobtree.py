@@ -6,13 +6,15 @@ The trie and the row layout live here, free of Textual and numpy, so
 `build_rows` turns `(label, tree_path)` entries and the set of open folders
 into them, `folders` lists what can be folded, and `ancestors` says which
 folds a job needs to be shown. A job is the file it is read from, under its
-directory's folder. A search flattens the tree: `matches` is the label-or-file
-predicate, `match_rank` puts the query's contiguous matches above its
-subsequence-only ones, and `build_flat_rows` the matching rows, with
-`build_view` choosing between the flat list and the tree. A sort also
-flattens it: `status_rank` orders the statuses, `sort_entries` orders the
-matching jobs, and `build_view` carries the `(column, reverse)` choice.
-`row_path` names the filesystem path one row stands for, for a Delete.
+directory's folder. A folder row shows only its most severe kind and its
+count: `folder_rollup` decides both, unthemed. A search flattens the tree:
+`matches` is the label-or-file predicate, `match_rank` puts the query's
+contiguous matches above its subsequence-only ones, and `build_flat_rows` the
+matching rows, with `build_view` choosing between the flat list and the tree.
+A sort also flattens it: `status_rank` orders the statuses, `sort_entries`
+orders the matching jobs, and `build_view` carries the `(column, reverse)`
+choice. `row_path` names the filesystem path one row stands for, for a
+Delete.
 """
 from __future__ import annotations
 
@@ -70,6 +72,38 @@ class Row:
     folder: str | None
     is_open: bool
     holds_file: bool = False
+
+
+# D5, D9: the kinds a folder row can show, most severe first. `flagged` is not
+# a Status: it is a job carrying an Attention flag that no kind above counts,
+# i.e. a finished one (or a never-started one).
+FOLDER_KINDS = ("failed", "running", "queued", "flagged")
+
+# The statuses the kinds above `flagged` already count, as `Status` values: a
+# flag on one of them is never counted a second time.
+_FOLDER_COUNTED = frozenset(("failed", "stopped", "running", "stalled?",
+                             "quiet", "queued"))
+
+
+def folder_rollup(row: Row, statuses: list[tuple[str, bool]]) -> tuple[str, int] | None:
+    """A folder row's status (D5, D9): the most severe kind among the jobs
+    below it and that kind's count, in `FOLDER_KINDS` order, or None when
+    nothing needs a look, or while the row is open directly over a file row
+    that carries the status (D10). `statuses` are each job's status value and
+    whether it carries an Attention flag, as `status_short` takes them; the
+    caller themes the kind and words it."""
+    if row.is_open and row.holds_file:
+        return None
+    failed = sum(status in ("failed", "stopped") for status, _ in statuses)
+    running = sum(status in ("running", "stalled?", "quiet")
+                  for status, _ in statuses)
+    queued = sum(status == "queued" for status, _ in statuses)
+    flagged = sum(flag and status not in _FOLDER_COUNTED
+                  for status, flag in statuses)
+    for kind, count in zip(FOLDER_KINDS, (failed, running, queued, flagged)):
+        if count:
+            return kind, count
+    return None
 
 
 @dataclass

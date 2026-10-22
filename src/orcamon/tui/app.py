@@ -1841,6 +1841,10 @@ class TextGeometry(RotatableGeometryImage):
         # the pane (#184). Frames drawn while covered may never reach the
         # terminal, so the first frame after the cover repaints whole.
         self._cover_seen = False
+        # When the previous paced frame was drawn, so `_pace` can tell the
+        # pacer how long the pane has been idle -- long enough to forget the
+        # wire's backlog, so the next burst starts at full speed.
+        self._last_pace: float | None = None
         self._input = Coalescer(self, self.pacer.interval, self._on_change,
                                 steady=True)
 
@@ -1936,8 +1940,12 @@ class TextGeometry(RotatableGeometryImage):
         self._paced_paint()
 
     def _pace(self) -> None:
-        """Hand the pacer the wire's queue depth before a paced frame."""
-        self.pacer.backlog(self.backlog_depth(self.app._driver))
+        """Hand the pacer the wire's queue depth, and how long the pane has
+        been idle, before a paced frame."""
+        now = time.monotonic()
+        idle = 0.0 if self._last_pace is None else now - self._last_pace
+        self._last_pace = now
+        self.pacer.backlog(self.backlog_depth(self.app._driver), idle)
 
     def _uncovered(self) -> bool:
         """Whether the pane's own cells are what the compositor paints there
@@ -2324,30 +2332,29 @@ def _job_on_disk(job: Job) -> bool:
         return False
 
 
-def _folder_status(jobs, palette: dict[str, str]) -> Text:
-    """A folder row's status cell (D5): only its most severe kind and its
-    count -- failed or stopped before running, stalled? or quiet, before
-    queue, before flag -- and empty when nothing needs a look. `jobs` are the
-    parsed jobs under the folder; the caller filters them."""
-    failed = sum(job.status in (Status.FAILED, Status.STOPPED) for job in jobs)
-    running = sum(job.status in (Status.RUNNING, Status.STALLED, Status.QUIET)
-                  for job in jobs)
-    queued = sum(job.status is Status.QUEUED for job in jobs)
-    flagged = sum(
-        bool(job.flags) and job.status not in (
-            Status.RUNNING, Status.STALLED, Status.QUIET,
-            Status.QUEUED, Status.FAILED, Status.STOPPED)
-        for job in jobs
-    )
-    if failed:
-        return Text(f"{failed} fail", style=themed(STATUS_STYLE[Status.FAILED], palette))
-    if running:
-        return Text(f"{running} run", style=themed(STATUS_STYLE[Status.RUNNING], palette))
-    if queued:
-        return Text(f"{queued} queue", style=themed(STATUS_STYLE[Status.QUEUED], palette))
-    if flagged:
-        return Text(f"{flagged} flag", style=themed(FINISHED_WITH_FLAGS_STYLE, palette))
-    return Text("")
+# D5, D9: how each kind `jobtree.folder_rollup` yields is worded and styled in
+# a folder row's status cell. The precedence itself stays in the pure tree.
+FOLDER_CELL = {
+    "failed": ("fail", STATUS_STYLE[Status.FAILED]),
+    "running": ("run", STATUS_STYLE[Status.RUNNING]),
+    "queued": ("queue", STATUS_STYLE[Status.QUEUED]),
+    "flagged": ("flag", FINISHED_WITH_FLAGS_STYLE),
+}
+
+
+def _folder_status(row: jobtree.Row, jobs, palette: dict[str, str]) -> Text:
+    """A folder row's status cell (D5, D9): the pure rollup's kind and count,
+    worded and themed here; empty when the rollup yields nothing, which
+    includes the row shown open directly over a file row that carries the
+    status (D10). `jobs` are the parsed jobs under the folder; the caller
+    filters them."""
+    rollup = jobtree.folder_rollup(
+        row, [(job.status.value, bool(job.flags)) for job in jobs])
+    if rollup is None:
+        return Text("")
+    kind, count = rollup
+    word, style = FOLDER_CELL[kind]
+    return Text(f"{count} {word}", style=themed(style, palette))
 
 
 def _files_under(directory: Path) -> int:
@@ -2462,7 +2469,7 @@ class JobTree(DataTable):
             self.app.cycle_sort(key)
 
     def _current(self) -> jobtree.Row | None:
-        rows = self.app._rows
+        rows = self.app.jobs_list.visible_rows
         index = self.cursor_coordinate.row
         return rows[index] if 0 <= index < len(rows) else None
 
@@ -2484,7 +2491,7 @@ class JobTree(DataTable):
             return
         # Not folded open (or a plain job): step out to the nearest folder
         # row above, which is this row's parent.
-        rows = self.app._rows
+        rows = self.app.jobs_list.visible_rows
         for index in range(self.cursor_coordinate.row - 1, -1, -1):
             if rows[index].folder is not None and rows[index].depth < row.depth:
                 self.move_cursor(row=index)
@@ -2900,14 +2907,6 @@ class MonitorApp(App):
     @open_folders.setter
     def open_folders(self, folders: set[str]) -> None:
         self.jobs_list.open_folders = folders
-
-    @property
-    def _rows(self) -> list[jobtree.Row]:
-        return self.jobs_list._rows
-
-    @property
-    def _shown_keys(self) -> set[str]:
-        return self.jobs_list._shown_keys
 
     @property
     def _tree_paths(self) -> dict[str, str]:
@@ -3661,10 +3660,8 @@ class MonitorApp(App):
         """The status cell of one tree row (D5): a job's cached short status,
         or the folder's count of its most severe kind."""
         if row.job is None:
-            if row.is_open and row.holds_file:
-                # D10: the file row below carries the status.
-                return (Text(""),)
-            return (_folder_status(self._jobs_under(row.folder), theme_palette(self)),)
+            return (_folder_status(row, self._jobs_under(row.folder),
+                                   theme_palette(self)),)
         job = jobs[row.job]
         if job.parsed and job.label in self._rendered_rows:
             status = self._rendered_rows[job.label][0]
@@ -3712,8 +3709,9 @@ class MonitorApp(App):
                 return
             except RowDoesNotExist:
                 pass
-        if self._rows and self._rows[0].job is not None:
-            self.selected_label = self._rows[0].job
+        rows = self.jobs_list.visible_rows
+        if rows and rows[0].job is not None:
+            self.selected_label = rows[0].job
             table.move_cursor(row=0)
             self.update_detail()
 
@@ -3748,19 +3746,19 @@ class MonitorApp(App):
         remembered = self._cursor_key()
         table.clear()
         self._update_headers(table)
-        self.jobs_list.rows(self._job_col_width())
+        rows = self.jobs_list.rows(self._job_col_width())
         self._rendered_folders = {}
         jobs = {job.label: job for job in self.jobs}
-        for row in self._rows:
+        for row in rows:
             cells = self._row_cells(row, jobs)
             if row.job is None:
                 self._rendered_folders[row.key] = cells[0].plain
             table.add_row(row.text, *cells, key=row.key)
-        if to_top and self._rows:
+        if to_top and rows:
             table.move_cursor(row=0)
             table.scroll_y = 0
-            if self._rows[0].job is not None:
-                self.selected_label = self._rows[0].job
+            if rows[0].job is not None:
+                self.selected_label = rows[0].job
                 self.update_detail()
         elif self.search_query or self.sort_column:
             self._restore_selection(table)
@@ -3790,13 +3788,11 @@ class MonitorApp(App):
     def _refresh_folder_rows(self, table: JobTree) -> None:
         """Keep each shown folder row's count of what needs a look below it
         current, writing only a cell whose text changed (D9)."""
-        for row in self._rows:
+        for row in self.jobs_list.visible_rows:
             if row.job is not None:
                 continue
-            if row.is_open and row.holds_file:
-                status = Text("")  # D10: the file row below carries the status
-            else:
-                status = _folder_status(self._jobs_under(row.folder), theme_palette(self))
+            status = _folder_status(row, self._jobs_under(row.folder),
+                                    theme_palette(self))
             if self._rendered_folders.get(row.key) == status.plain:
                 continue
             self._rendered_folders[row.key] = status.plain
@@ -3812,7 +3808,8 @@ class MonitorApp(App):
         """Apply a discovery pair on the main thread (ADR-0002). A removed job
         takes its row and its one list record with it; when it was the selected
         job, the selection moves to its neighbour so the panes never keep
-        drawing a job that is not there."""
+        drawing a job that is not there. The list opens a newly discovered
+        job's own folder itself (D10)."""
         selected_removed = self.selected_label in removed
         successor = self._successor_label(removed) if selected_removed else None
         for label in removed:
@@ -3822,13 +3819,6 @@ class MonitorApp(App):
         self.jobs_list.apply_discovery(new, removed)
         if selected_removed:
             self.selected_label = successor
-        if new:
-            # D10: a job discovered later opens its own folder at once.
-            entries = self._tree_entries()
-            for job in new:
-                own = jobtree.own_folder(job.label, entries)
-                if own is not None:
-                    self.open_folders.add(own)
         self._rebuild_rows()
         if removed:
             if successor is not None:
@@ -3898,7 +3888,7 @@ class MonitorApp(App):
             # Recorded for every job, but written only when its row is shown
             # (D7): a fold hides rows, not the data a later open needs.
             self._rendered_rows[job.label] = cells
-            if not changed or job.label not in self._shown_keys:
+            if not changed or job.label not in self.jobs_list.shown_keys:
                 continue
             table.update_cell(
                 job.label,
