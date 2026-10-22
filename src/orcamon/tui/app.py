@@ -3809,7 +3809,8 @@ class MonitorApp(App):
         """Apply a discovery pair on the main thread (ADR-0002). A removed job
         takes its row and its one list record with it; when it was the selected
         job, the selection moves to its neighbour so the panes never keep
-        drawing a job that is not there."""
+        drawing a job that is not there. The list opens a newly discovered
+        job's own folder itself (D10)."""
         selected_removed = self.selected_label in removed
         successor = self._successor_label(removed) if selected_removed else None
         for label in removed:
@@ -3819,13 +3820,6 @@ class MonitorApp(App):
         self.jobs_list.apply_discovery(new, removed)
         if selected_removed:
             self.selected_label = successor
-        if new:
-            # D10: a job discovered later opens its own folder at once.
-            entries = self._tree_entries()
-            for job in new:
-                own = jobtree.own_folder(job.label, entries)
-                if own is not None:
-                    self.open_folders.add(own)
         self._rebuild_rows()
         if removed:
             if successor is not None:
