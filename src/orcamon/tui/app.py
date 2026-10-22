@@ -2336,14 +2336,11 @@ FOLDER_CELL = {
 }
 
 
-def _folder_status(row: jobtree.Row, jobs, palette: dict[str, str]) -> Text:
-    """A folder row's status cell (D5, D9): the pure rollup's kind and count,
-    worded and themed here; empty when the rollup yields nothing, which
-    includes the row shown open directly over a file row that carries the
-    status (D10). `jobs` are the parsed jobs under the folder; the caller
-    filters them."""
-    rollup = jobtree.folder_rollup(
-        row, [(job.status.value, bool(job.flags)) for job in jobs])
+def _folder_cell(rollup: tuple[str, int] | None, palette: dict[str, str]) -> Text:
+    """A folder row's status cell (D5, D9): the list's unthemed rollup -- the
+    pure tree's most severe kind and its count -- worded and themed here;
+    empty when the rollup shows nothing, which includes the row shown open
+    directly over a file row that carries the status (D10)."""
     if rollup is None:
         return Text("")
     kind, count = rollup
@@ -2820,10 +2817,9 @@ class MonitorApp(App):
         # What each pane is currently SHOWING. Every widget update dirties the
         # widget and a dirty widget is a repaint, which over ssh is the whole
         # cost of a tick on which nothing actually changed -- so each of these
-        # exists to let an unchanged pane be left alone entirely. The job rows'
-        # facts and repaint marks are the JobsList's now (D5); only the folder
-        # cells still memoise here (#202 moves them too).
-        self._rendered_folders: dict[str, str] = {}
+        # exists to let an unchanged pane be left alone entirely. The job and
+        # folder rows' facts and repaint marks are the JobsList's (D5, D9);
+        # only the summary, chart and geometry text still memoise here.
         self._rendered_text: dict[str, str] = {}
         self._detail = Coalescer(self, COALESCE_S, self.update_detail)
         # Held for the duration of a scan. Ticks are 3s apart but a scan can
@@ -3030,10 +3026,10 @@ class MonitorApp(App):
         what was rendered and render again (D7): the status cells, the folder
         counts, the summary, the chart's selected dot and the geometry pane's
         own frame. The list's facts are unthemed but unchanged, so it is told
-        to count every one as changed; the chart's signature is cleared so the
-        next `show_job` redraws instead of skipping."""
+        to count every one -- the folder counts included -- as changed; the
+        chart's signature is cleared so the next `show_job` redraws instead of
+        skipping."""
         self.jobs_list.mark_all_changed()
-        self._rendered_folders.clear()
         self._rendered_text.clear()
         self.query_one("#chart", ConvergencePlot)._signature = None
         self._apply_scan()
@@ -3652,13 +3648,14 @@ class MonitorApp(App):
         folder row's Delete names and removes (delete)."""
         return self.jobs_list.jobs_under(folder, parsed_only)
 
-    def _row_cells(self, row: jobtree.Row, facts: dict[str, tuple[str, str]]) -> tuple:
-        """The status cell of one tree row (D5): a job's unthemed fact, themed
-        here, or the folder's count of its most severe kind. A job row the
-        list holds no fact for is not parsed yet and keeps reading READING."""
+    def _row_cells(self, row: jobtree.Row,
+                   facts: dict[str, tuple[str, str]],
+                   folders: dict[str, tuple[str, int] | None]) -> tuple:
+        """The status cell of one tree row (D5, D9): a job's unthemed fact, or
+        a folder's unthemed rollup, themed here. A job row the list holds no
+        fact for is not parsed yet and keeps reading READING."""
         if row.job is None:
-            return (_folder_status(row, self._jobs_under(row.folder),
-                                   theme_palette(self)),)
+            return (_folder_cell(folders.get(row.key), theme_palette(self)),)
         fact = facts.get(row.job)
         if fact is None:
             return (Text(READING, style=READING_STYLE),)
@@ -3745,15 +3742,13 @@ class MonitorApp(App):
         self._update_headers(table)
         rows = self.jobs_list.rows(self._job_col_width())
         facts = self.jobs_list.facts()
+        folders = self.jobs_list.folder_facts()
         # Every row is about to be painted from its fact, so any mark the
         # list holds -- a fold's revealed rows included -- is now spent.
         self.jobs_list.take_changed()
-        self._rendered_folders = {}
         for row in rows:
-            cells = self._row_cells(row, facts)
-            if row.job is None:
-                self._rendered_folders[row.key] = cells[0].plain
-            table.add_row(row.text, *cells, key=row.key)
+            table.add_row(row.text, *self._row_cells(row, facts, folders),
+                          key=row.key)
         if to_top and rows:
             table.move_cursor(row=0)
             table.scroll_y = 0
@@ -3784,19 +3779,6 @@ class MonitorApp(App):
     def close_all_folders(self) -> None:
         if self.jobs_list.close_all_folders():
             self._rebuild_rows()
-
-    def _refresh_folder_rows(self, table: JobTree) -> None:
-        """Keep each shown folder row's count of what needs a look below it
-        current, writing only a cell whose text changed (D9)."""
-        for row in self.jobs_list.visible_rows:
-            if row.job is not None:
-                continue
-            status = _folder_status(row, self._jobs_under(row.folder),
-                                    theme_palette(self))
-            if self._rendered_folders.get(row.key) == status.plain:
-                continue
-            self._rendered_folders[row.key] = status.plain
-            table.update_cell(row.key, "status", status, update_width=False)
 
     def _successor_label(self, removed: set) -> str | None:
         """The job row the cursor moves to when the selected job is removed
@@ -3870,18 +3852,26 @@ class MonitorApp(App):
             # The app is closing: the scan worker's last batch crossed the
             # teardown, and there is no table left to paint.
             return
-        # The list records each changed Job's fact as it applies the batch and
-        # hands out the rows to rewrite. On a tick that changed nothing the set
-        # is empty and no cell is written: every widget update dirties the
-        # widget, and a repaint is the whole cost of a quiet tick over ssh.
+        # The list records each changed row's fact as it applies the batch --
+        # a job's status, a folder's count -- and hands out the rows to
+        # rewrite. On a tick that changed nothing the set is empty and no cell
+        # is written: every widget update dirties the widget, and a repaint is
+        # the whole cost of a quiet tick over ssh.
         facts = self.jobs_list.facts()
+        folders = self.jobs_list.folder_facts()
         palette = theme_palette(self)
-        for label in self.jobs_list.take_changed():
-            fact = facts.get(label)
+        for key in self.jobs_list.take_changed():
+            if key.startswith("dir:"):
+                if key not in folders:
+                    continue  # a fold hides the folder row
+                table.update_cell(key, "status", _folder_cell(folders[key], palette),
+                                  update_width=False)
+                continue
+            fact = facts.get(key)
             if fact is None:
                 continue  # a fold hides the row, or the Job is not parsed yet
             text, style = fact
-            table.update_cell(label, "status",
+            table.update_cell(key, "status",
                               Text(text, style=themed(style, palette)),
                               update_width=False)
         # A job that started and gained its log now names a different file
@@ -3889,7 +3879,6 @@ class MonitorApp(App):
         recorded = self._tree_files
         if any(job.shown_file != recorded.get(job.label) for job in self.jobs):
             self._rebuild_rows()
-        self._refresh_folder_rows(table)
         self.update_detail()
         if final and self._pending_events:
             announced, self._pending_events = self._pending_events, []
