@@ -4264,7 +4264,12 @@ def test_the_jobs_list_owns_the_list():
           and listing.shown_keys == {"dir:a", "dir:b/c/deep", "dir:top"},
           f"{[row.key for row in rows]} {listing.shown_keys}")
 
-    listing.set_query("deep")
+    listing.set_query("deep")  # not built yet: reading must not build for us
+    check("visible_rows is the last built view, so reading it rebuilds nothing",
+          [row.key for row in listing.visible_rows]
+          == ["dir:a", "dir:b/c/deep", "dir:top"],
+          f"{[row.key for row in listing.visible_rows]}")
+
     rows = listing.rows(40)
     check("a query shows the flat list of matches and fills shown_keys",
           [row.key for row in rows] == ["b/c/deep"]
