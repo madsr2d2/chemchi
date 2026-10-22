@@ -31,8 +31,18 @@
     },
     {
       "file": "answer.md",
-      "present": "0\\.5000",
-      "why": "answer.md quotes the largest displacement, atom 1 H (0.5000 A), not a diff line"
+      "present": "(?i)(?=[^\\n]*\\bH\\b)(?=[^\\n]*(?<![\\d.])1(?![\\d.]))[^\\n]*0\\.5000",
+      "why": "answer.md gives the first mover's ORCA atom number, element and displacement (atom 1 H, 0.5000 A), not only the summary's max"
+    },
+    {
+      "file": "answer.md",
+      "present": "(?i)(?=[^\\n]*\\bO\\b)(?=[^\\n]*(?<![\\d.])0(?![\\d.]))[^\\n]*0\\.0000",
+      "why": "answer.md gives the second mover's ORCA atom number, element and displacement (atom 0 O, 0.0000 A); the one-line summary names only the first"
+    },
+    {
+      "file": "answer.md",
+      "present": "(?i)(?=[^\\n]*\\bH\\b)(?=[^\\n]*(?<![\\d.])2(?![\\d.]))[^\\n]*0\\.0000",
+      "why": "answer.md gives the third mover's ORCA atom number, element and displacement (atom 2 H, 0.0000 A); the one-line summary names only the first"
     }
   ],
   "source": {

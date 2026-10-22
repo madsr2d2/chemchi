@@ -3058,6 +3058,12 @@ def test_compare_reports_the_rmsd_and_movers():
               and len(sdf_doc["atoms"]) == 3 and sdf_doc["max"] == 1.0,
               f"{code_mol}/{code_sdf} {mol_doc} {sdf_doc} {err_mol!r} {err_sdf!r}")
 
+        code_mm, mm_text, err_mm = _orcamon([*argv, "compare", str(b_mol), str(b_sdf)])
+        check("compare FILE FILE works with two V2000 molfile sides",
+              code_mm == 0 and mm_text.splitlines()[0] == f"{b_mol} vs {b_sdf}"
+              and mm_text.splitlines()[1:] == ff_text.splitlines()[1:],
+              f"{code_mm} {mm_text!r} {err_mm!r} {ff_text!r}")
+
         geo_job(root, "c", [("O", 0.0, 0.0, 0.0), ("H", 1.0, 0.0, 0.0)])
         code, out, err = _orcamon([*argv, "compare", "a", "c"])
         check("a mismatched atom count is refused, with both counts",
@@ -19457,9 +19463,14 @@ def test_the_docs_name_compares_file_side():
           "monitoring.md still says each side is a job")
 
     crest = skill.files()["crest.md"]
-    check("the skill's crest topic names comparing the job with crest_best.xyz directly",
-          "compare DIR crest_best.xyz" in crest and "rather than needing a diff" in crest,
-          "the crest_best.xyz note does not name the direct comparison")
+    check("the skill's crest topic compares a copied crest_best.xyz with the job, "
+          "not the job's own file",
+          "compare DIR path/to/crest_best.xyz" in crest
+          and "copied from elsewhere" in crest
+          and "rather than needing a diff" in crest
+          and "geom DIR --point 1" in crest
+          and "compare DIR crest_best.xyz" not in crest,
+          "the crest_best.xyz note does not name the comparison for a copy")
 
 
 def test_the_docs_name_the_job_workflow():
