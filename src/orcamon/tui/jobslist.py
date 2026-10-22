@@ -2,10 +2,12 @@
 D10, search, sort).
 
 `JobsList` owns the Job list, the Search query, the Sort choice, the folds,
-the selected Label and the derived `jobtree` rows. The Tree and the Flat list
-are its two shapes. It imports no terminal library and does no theming: the
-application paints its rows, themes them and keeps chronology. `rows(width)`
-takes the job-column width rather than storing pane geometry.
+the selected Label, the derived `jobtree` rows, the unthemed status fact each
+job row shows and the repaint memo of what the pane has yet to rewrite. The
+Tree and the Flat list are its two shapes. It imports no terminal library and
+does no theming: the application paints its rows, themes the facts and keeps
+chronology. `rows(width)` takes the job-column width rather than storing pane
+geometry.
 """
 from __future__ import annotations
 
@@ -14,28 +16,40 @@ from dataclasses import dataclass
 from . import jobtree
 from ..core.events import events
 from ..core.job import Job
+from ..core.report import FINISHED_WITH_FLAGS_STYLE, STATUS_STYLE
+from ..core.status import Status
 
 
 @dataclass
 class JobRecord:
     """One Job's place in the list (D8, D9): the identity its rows are drawn
-    from, the short status facts the list shows, and the last JobReport and
-    cache offset the Scans hand over as data. One record per Job, so removing a
-    Job is deleting its one record."""
+    from, and the last JobReport and cache offset the Scans hand over as data.
+    One record per Job, so removing a Job is deleting its one record."""
     label: str
     shown_file: str
     tree_path: str | None = None
-    status: str = ""
-    flagged: bool = False
     report: object | None = None
     offset: int | None = None
+
+
+def _shown_fact(status_value: str, flagged: bool) -> tuple[str, str]:
+    """The unthemed status fact a Job row shows (D5): the short status text
+    `jobtree.status_short` words, and the style word the application turns
+    into a themed cell. A finished Job carrying Attention flags takes the
+    warning style rather than success, the rule `core.report.status_style`
+    applies to a report; the application only maps the words to the palette."""
+    style = (FINISHED_WITH_FLAGS_STYLE
+             if status_value == Status.FINISHED.value and flagged
+             else STATUS_STYLE[Status(status_value)])
+    return jobtree.status_short(status_value, flagged), style
 
 
 class JobsList:
     """The Job list and the view state that fixes each one's place in it.
 
-    It is the single owner of Search, Sort, folds, selection and the derived
-    rows; the application reads the rows out, paints them and themes them.
+    It is the single owner of Search, Sort, folds, selection, the derived
+    rows and the status fact each visible row shows; the application turns a
+    fact into a themed cell and writes only the rows the list marks changed.
     """
 
     def __init__(self) -> None:
@@ -54,9 +68,24 @@ class JobsList:
         self.selected: str | None = None
         self._rows: list[jobtree.Row] = []
         self._shown_keys: set[str] = set()
-        # Each Job's place in the list is one record (D8, D9): its tree path,
-        # shown file and short status facts. `entries` rebuilds them, so
-        # removing a Job deletes one record rather than popping several maps.
+        # The repaint memo (D5): the status value and Attention flag each Job
+        # row shows, keyed by Label. It is recorded when a scan result is
+        # applied rather than read from the live Job on paint, so a Job the
+        # scan has parsed but not applied yet keeps showing READING. It lives
+        # beside `records` because `entries` rebuilds those wholesale, and
+        # survives folds, so a folder reopened shows current data without a
+        # rescan; `remove` drops it with the Job's one record (ADR-0002).
+        self._facts: dict[str, tuple[str, bool]] = {}
+        # The Labels whose fact changed since the caller last took the set:
+        # an applied scan marks a changed fact, and a build marks each row a
+        # fold, search or sort newly revealed.
+        self._changed: set[str] = set()
+        # The job rows the last `rows(width)` showed, so a later build can
+        # mark the ones it revealed.
+        self._shown_jobs: set[str] = set()
+        # Each Job's place in the list is one record (D8, D9): its tree path
+        # and shown file. `entries` rebuilds them, so removing a Job deletes
+        # one record rather than popping several maps.
         self.records: dict[str, JobRecord] = {}
 
     def set_jobs(self, jobs: list[Job]) -> None:
@@ -68,10 +97,12 @@ class JobsList:
 
     def remove(self, label: str) -> bool:
         """Drop one Job and its one record (ADR-0002). Deleting the record
-        takes its tree path, shown file, status, report and offset with it, so
-        no parallel per-Job maps are popped in step. Returns whether the Job
-        was there."""
+        takes its tree path, shown file, report and offset with it, and its
+        cached fact, so no stale status can be repainted for a Job that is
+        gone. Returns whether the Job was there."""
         self.records.pop(label, None)
+        self._facts.pop(label, None)
+        self._changed.discard(label)
         kept = [job for job in self.jobs if job.label != label]
         changed = len(kept) != len(self.jobs)
         self.jobs = kept
@@ -109,15 +140,43 @@ class JobsList:
         """Apply a batch of `(Label, JobReport)` scan results on the main
         thread, diffing each Job's previous report against the new one to
         return the events to announce. The cache offset crosses separately in
-        `set_offsets`; the module never writes disk."""
+        `set_offsets`; the module never writes disk.
+
+        Also records the status fact each refreshed Job's row now shows, read
+        from the live Job the scan has just updated -- the record is not
+        rebuilt here -- and marks the rows whose fact changed. A Job the scan
+        has not parsed yet keeps no fact, so its row still reads READING."""
         raised = []
+        jobs = {job.label: job for job in self.jobs}
         for label, report in batch:
             record = self.records.get(label)
             if record is None:
                 continue
             raised += events(record.report, report)
             record.report = report
+            job = jobs.get(label)
+            if job is None or not job.parsed:
+                continue
+            fact = (job.status.value, bool(job.flags))
+            if self._facts.get(label) != fact:
+                self._facts[label] = fact
+                self._changed.add(label)
         return raised
+
+    def take_changed(self) -> set[str]:
+        """The Labels whose fact changed since the last call, consuming the
+        marks: a scan that moved a status, a fold that revealed a row, or a
+        theme change that forced every fact out again. Reading `rows()` does
+        not consume them, so a caller that only inspects the list cannot eat
+        the pane's repaint."""
+        changed, self._changed = self._changed, set()
+        return changed
+
+    def mark_all_changed(self) -> None:
+        """Count every held fact as changed on the next hand-out, for a caller
+        that must repaint the pane without a rescan: a theme change re-themes
+        cells whose fact is unchanged (D7)."""
+        self._changed |= set(self._facts)
 
     def set_offsets(self, offsets: dict) -> None:
         """Record the cache offset each Job was last written at or restored
@@ -194,7 +253,7 @@ class JobsList:
         directory are labelled `<dir>/<stem>` and their files hang under the
         one folder; two entries that would share a tree path get the stem in
         brackets. Also rebuilds one record per Job, holding its path, shown
-        file and short status facts."""
+        file and the last report and offset the scans handed over."""
         entries: list[tuple[str, str]] = []
         seen: set[str] = set()
         records: dict[str, JobRecord] = {}
@@ -216,7 +275,6 @@ class JobsList:
             old = self.records.get(job.label)
             records[job.label] = JobRecord(
                 label=job.label, shown_file=job.shown_file, tree_path=tree_path,
-                status=job.status.value, flagged=bool(job.flags),
                 report=None if old is None else old.report,
                 offset=None if old is None else old.offset)
         self.records = records
@@ -231,25 +289,40 @@ class JobsList:
         return {label: record.tree_path for label, record in self.records.items()
                 if record.tree_path is not None}
 
-    def status_fact(self, label: str) -> tuple[str, bool] | None:
-        """A Job's status value and whether it carries an attention flag,
-        unthemed; None when the Label is not in the list (D5)."""
-        record = self.records.get(label)
-        return None if record is None else (record.status, record.flagged)
+    def status_fact(self, label: str) -> tuple[str, str] | None:
+        """The unthemed status fact a Job's row shows (D5): its short status
+        text and the style word the application themes. None when the list
+        holds no fact for the Label -- the Job is not parsed yet, or it has
+        been removed."""
+        fact = self._facts.get(label)
+        return None if fact is None else _shown_fact(*fact)
+
+    def facts(self) -> dict[str, tuple[str, str]]:
+        """The unthemed status fact each visible job row shows, keyed by Label
+        (D5): `status_fact` for the rows the last `rows(width)` built. A
+        visible row the list holds no fact for (its Job is not parsed yet) is
+        absent, so the application keeps showing READING there."""
+        return {row.job: self.status_fact(row.job) for row in self._rows
+                if row.job is not None and row.job in self._facts}
 
     def rows(self, width: int) -> list[jobtree.Row]:
         """The visible list's rows (search, sort): the tree only when neither
         a search nor a sort is active; the flat list otherwise. Stores them
         and the set of keys they show, and returns them for the caller to
-        paint. `width` is the job-column width."""
+        paint. `width` is the job-column width. A job row the build newly
+        reveals -- the first time it shows, or after a fold, search or sort
+        hid it -- is marked changed, so the pane repaints it."""
         entries = self.entries()
-        statuses = {label: (record.status, record.flagged)
-                    for label, record in self.records.items()}
+        statuses = dict(self._facts)
         sort = None if self.sort_column is None else (self.sort_column, self.sort_reverse)
         self._rows = jobtree.build_view(
             entries, self.open_folders, self.query, self.shown_files(),
             width, sort, statuses)
         self._shown_keys = {row.key for row in self._rows}
+        shown_jobs = {row.job for row in self._rows if row.job is not None}
+        self._changed |= {label for label in shown_jobs - self._shown_jobs
+                          if label in self._facts}
+        self._shown_jobs = shown_jobs
         return self._rows
 
     @property
