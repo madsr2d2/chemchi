@@ -12,6 +12,7 @@ Every case runs on a temporary tree of synthetic outputs, never on real jobs:
 orcamon is a general tool, and a test that read someone's jobs would pass or
 fail on whatever happened to be running.
 """
+import contextlib
 import os
 import subprocess
 import sys
@@ -647,13 +648,36 @@ class _AliveProbe:
         return Liveness(False, self.name)
 
 
+# `orcamon check` compares an input's `%pal nprocs` and `%maxcore` with this
+# machine, so a test that asserts a check result must declare the machine it
+# is checked against rather than inherit the host's (#197). These values are
+# large enough for every fixture's largest request (PAL8 x 4000 MB = 32,000
+# MB), and still below the sentinel a test uses to make the warning fire.
+_MACHINE_CPUS = 16
+_MACHINE_MEMORY_MB = 32_768
+
+
+@contextlib.contextmanager
+def _declared_machine():
+    """Patch `check`'s machine probes to the tests' declared machine (#197)."""
+    from orcamon.core import inputcheck
+
+    real = (inputcheck._machine_cpus, inputcheck._machine_memory_mb)
+    inputcheck._machine_cpus = lambda: _MACHINE_CPUS
+    inputcheck._machine_memory_mb = lambda: _MACHINE_MEMORY_MB
+    try:
+        yield
+    finally:
+        inputcheck._machine_cpus, inputcheck._machine_memory_mb = real
+
+
 def _orcamon(argv):
     """`orcamon ARGV` in-process: (exit code, stdout, stderr)."""
-    import contextlib
     import io
     from orcamon import cli
     out, err = io.StringIO(), io.StringIO()
-    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+    with _declared_machine(), contextlib.redirect_stdout(out), \
+            contextlib.redirect_stderr(err):
         code = cli.main(list(argv))
     return code, out.getvalue(), err.getvalue()
 
@@ -21776,7 +21800,15 @@ def test_a_backlogged_wire_slows_the_text_pane():
 # returns early for a headless driver; nothing else about it is special.
 
 def _capture_app(pane):
-    """An app with `pane` as its only widget and a driver that records bytes."""
+    """An app with `pane` as its only widget and a driver that records bytes.
+
+    The captured stream asserts 256-colour text plus the truecolour exception
+    that keeps a colour from vanishing into the pane, so the app is built with
+    a truecolour console rather than the one `rich` infers from `TERM` and
+    `COLORTERM` (#197): a terminal with no `TERM` is taken as 16-colour and a
+    dumb one falls back to truecolour but can downgrade the exception, either
+    of which would change the bytes these tests compare."""
+    from textual import constants
     from textual.app import App
     from textual.drivers.headless_driver import HeadlessDriver
 
@@ -21807,7 +21839,15 @@ def _capture_app(pane):
         def compose(self):
             yield pane
 
-    return PaneApp()
+    # `App.__init__` builds its console from this constant, so pinning it
+    # here, at construction, is the seam; the previous value is restored so
+    # the pin covers these tests and no other.
+    previous = constants.COLOR_SYSTEM
+    constants.COLOR_SYSTEM = "truecolor"
+    try:
+        return PaneApp()
+    finally:
+        constants.COLOR_SYSTEM = previous
 
 
 def _capture_job(root, name, atoms):
