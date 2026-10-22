@@ -1,12 +1,12 @@
-"""Molecule-drawing facts both geometry renderers share: which atoms are
-bonded, what colour an element is, how big its ball is, how the balls are lit,
-and where the camera points.
+"""Molecule-drawing facts: which atoms are bonded, what colour an element is,
+how big its ball is, how the balls are lit, where the camera points, and what
+one view of a molecule is.
 
-The pixel renderer (`tui/raster.py`) and the text one (`tui/geometry_text.py`)
-must agree on all of it, or rotating the same molecule in the two modes would
-show different bonds, colours or angles. Pure Python so the text renderer
-needs no numpy -- anything the text mode uses (camera, colours, radii, the
-lighting terms, the `View`) lives here; the z-buffer and the sprites do not.
+This is the drawing vocabulary the geometry renderer (`tui/geometry_text.py`)
+and the `snapshot` command share. Pure Python, so the renderer needs no third
+party package for any of it: the camera, the colours, the radii, the lighting
+terms and the `View` live here, and `screen_positions` is the projection every
+click and every drawing goes through.
 """
 from __future__ import annotations
 
@@ -18,7 +18,7 @@ from pathlib import Path
 # Jmol/CPK colours, so a structure drawn here reads the same as in a real
 # viewer. Carbon is mid grey rather than the near-black it used to be: on the
 # fixed dark background a shaded sphere needs its own tone to read through,
-# and both renderers read it from here.
+# and the renderer reads it from here.
 ELEMENT_COLORS = {
     "H": "#FFFFFF", "C": "#909090", "N": "#3050F8", "O": "#FF0D0D",
     "F": "#90E050", "P": "#FF8000", "S": "#FFFF30", "Cl": "#1FF01F",
@@ -95,9 +95,9 @@ VDW_RADII = {
 }
 DEFAULT_VDW_RADIUS = 1.70
 
-# The geometry panes' shared visual facts (P2): one assignment, read by the
-# pixel renderer (`tui/raster.py`) and the text one (`tui/geometry_text.py`),
-# so the two panes can never drift into different colours, radii or fog.
+# The geometry pane's shared visual facts: one assignment each, read by the
+# text renderer (`tui/geometry_text.py`) and by `orcamon snapshot`, so the pane
+# and a saved structure cannot drift into different colours, radii or fog.
 BALL_SCALE = 0.28                     # ball radius = BALL_SCALE * vdW radius
 BALL_BOND_RGB = (184, 184, 184)       # CPK bonds: light grey
 LABEL_RGB = (255, 255, 255)
@@ -106,10 +106,11 @@ SELECTION_RING_SCALE = 1.4            # a pick's ring, as a multiple of the ball
 GROUP_RGB = (230, 60, 230)
 GROUP_TINT = 0.55
 ENV_DESATURATE = 0.5                  # mix environment colours halfway to grey
-FOG = 0.6                             # how far the farthest pixel fades to the view's background
-HOST_FOG = 0.85                       # how far the farthest host pixel fades to the view's background
+FOG = 0.6                             # how far the farthest dot fades to the view's background
+HOST_FOG = 0.85                       # how far the farthest host dot fades to the view's background
 HOST_FOG_POWER = 2.0                  # the host fade grows as t**2, so the near host stays bright
 SEE_THROUGH_ALPHA = 0.3               # the host layer's opacity when see-through ghosts it
+DISTANCE_RGB = (255, 224, 102)        # the label `--distances` draws on a QM-QM bond
 WIREFRAME_ATOM_RADIUS = 0.12          # the ball an unbonded wireframe atom keeps
 MIN_CONTRAST_LUMA = 120               # BT.601 luma an element needs on a light surface
 CONTRAST_OVERRIDES = {"H": (112, 112, 112), "C": (56, 56, 56)}  # §D12, the existing ones
@@ -121,11 +122,11 @@ def _normalize(vector):
     return tuple(component / length for component in vector) if length else vector
 
 
-# The one light both panes' balls are lit by, in camera space (screen x to
-# the right, y up, z toward the viewer): a key light from the upper left and
-# slightly in front, the shading terms the pixel renderer applies per pixel,
-# and the viewer the specular highlight reflects toward. The text renderer
-# reads the same objects, so a ball cannot be lit two ways in the two modes.
+# The one light the pane's balls are lit by, in camera space (screen x to the
+# right, y up, z toward the viewer): a key light from the upper left and
+# slightly in front, the shading terms the renderer applies per dot, and the
+# viewer the specular highlight reflects toward. One home, so a ball cannot be
+# lit two ways in the pane and in a snapshot.
 LIGHT = _normalize((-0.4, 0.55, 0.73))
 AMBIENT = 0.28
 DIFFUSE = 0.72
@@ -141,7 +142,7 @@ REPRESENTATION_NAMES = {"cpk": "CPK", "vdw": "vdW", "wireframe": "wireframe"}
 
 # D5: a selection holds 1-4 distinct atoms; 2 measure a distance, 3 an angle
 # and 4 a dihedral. The number is ORCA's 0-based atom number, the one the
-# panes label, `geom` prints in line order and ORCA's own `%geom` takes.
+# pane labels, `geom` prints in line order and ORCA's own `%geom` takes.
 MAX_PICKED = 4
 
 # D8: a click picks the atom whose projected centre is nearest the clicked
@@ -152,11 +153,11 @@ PICK_RADIUS_CELLS = 1.5
 
 @dataclass
 class View:
-    """One view description, shared by both renderers.
+    """One view description, the geometry renderer's and `orcamon snapshot`'s
+    only input besides the atoms.
 
-    Kept as plain fields (no methods) so the text widget, the pixel widget
-    and the `snapshot` command all describe a view the same way, and so a
-    new option is added in one place.
+    Kept as plain fields (no methods) so both describe a view the same way,
+    and so a new option is added in one place.
     """
 
     elev: float = 20.0
@@ -173,11 +174,11 @@ class View:
     # whatever the other options say (D7).
     selected: tuple = ()
     # D13: the person's group, an unordered set of ORCA's 0-based numbers.
-    # Both renderers draw it tinted; unlike the picks it is never ringed.
+    # The renderer draws it tinted; unlike the picks it is never ringed.
     group: frozenset = frozenset()
-    # D8: the pane's background as (r, g, b), the theme's `surface`; the pixel
-    # renderer paints and fogs toward it and the text renderer darkens its
-    # element greys on a light one.
+    # D8: the pane's background as (r, g, b), the theme's `surface`; the
+    # renderer paints and fogs toward it and darkens its element greys on a
+    # light one.
     background: tuple = (30, 30, 30)
 
 
@@ -190,20 +191,20 @@ def luma(rgb) -> float:
 
 def is_light(background) -> bool:
     """Whether a pane background is a light surface: its BT.601 luma is
-    above 128 (the midpoint of the range). Both renderers ask this, so a
-    theme never makes them disagree about which palette is in use."""
+    above 128 (the midpoint of the range). The renderer asks this, so a
+    theme never changes which palette is in use by accident."""
     return luma(background) > 128.0
 
 
 def element_color(element: str, background=(30, 30, 30)) -> tuple[int, int, int]:
-    """The colour both panes draw `element` in on `background` (D12), as an
+    """The colour the pane draws `element` in on `background` (D12), as an
     `(r, g, b)` triple.
 
     On a dark surface it is the Jmol/CPK colour, unchanged. On a light one H
     and C keep their existing overrides and every other element is mixed
     toward black until its BT.601 luma differs from the surface by at least
     `MIN_CONTRAST_LUMA`, or left alone when it already does. One function so
-    the pixel and text panes can never draw an element in two colours."""
+    the pane and a snapshot can never draw an element in two colours."""
     colour = ELEMENT_COLORS.get(element, DEFAULT_ELEMENT_COLOR)
     rgb = (int(colour[1:3], 16), int(colour[3:5], 16), int(colour[5:7], 16))
     if not is_light(background):
@@ -221,9 +222,8 @@ def atom_radius(element: str, representation: str, bonded: bool = False):
     """An atom's drawn radius in angstrom (D1), or None when the
     representation draws no ball for it. CPK is `BALL_SCALE` x the vdW
     radius, vdW the full radius, and wireframe no ball for a bonded atom --
-    only `WIREFRAME_ATOM_RADIUS` for an unbonded one (D2). The text pane
-    projects it into dot space and the pixel pane into pixels, so one rule
-    sizes both."""
+    only `WIREFRAME_ATOM_RADIUS` for an unbonded one (D2). The pane projects
+    it into dot space, so one rule sizes it."""
     if representation == "wireframe":
         return None if bonded else WIREFRAME_ATOM_RADIUS
     if representation == "vdw":
@@ -284,7 +284,7 @@ def bonds(atoms: list) -> list[tuple[int, int]]:
     radius (`COVALENT_RADII`). An element missing from the table takes part in
     no bond.
 
-    The panes, `snapshot`, selection, edits, `connectivity` and `check` all
+    The pane, `snapshot`, selection, edits, `connectivity` and `check` all
     call this, so what is drawn as bonded is exactly what every walk and edit
     sees. The search bins the atoms into a grid of cells sized by the longest
     bond the geometry's elements can make (`2 * BOND_TOLERANCE * max radius`)
@@ -416,7 +416,7 @@ def _dihedral_degrees(p0, p1, p2, p3) -> float:
 def measure(atoms, indices) -> tuple[str, float]:
     """The distance (2 atoms, angstrom), angle (3 atoms) or dihedral (4
     atoms, degrees) between ORCA's 0-based atom numbers -- the numbers the
-    panes label.
+    pane labels.
 
     A dihedral is signed by the IUPAC rule (D6); see `_dihedral_degrees`.
     A count outside 2-4, an atom the geometry does not have and two names for
@@ -459,7 +459,7 @@ def describe_measurement(atoms, indices) -> str:
 def displacements(a_atoms, b_atoms) -> list:
     """Per-atom Cartesian displacement between two equal-length geometries,
     largest first and ties by atom number: `(atom, element, angstrom)` for
-    each atom, atom the ORCA 0-based number the panes label.
+    each atom, atom the ORCA 0-based number the pane labels.
 
     No alignment is done: the displacement is the plain distance between the
     two positions. `ValueError` when the counts differ, never a silent atom
@@ -510,21 +510,18 @@ def parse_atom_list(text, n) -> tuple[int, ...]:
 
 def screen_positions(atoms: list, view: View, frame: tuple[int, int],
                      dot_aspect: float = 1.0) -> list[tuple[float, float, float]]:
-    """Every atom's screen `(x, y, depth)` in `frame` pixels, the projection
-    `tui.raster.project` draws with, without numpy: a click has to be picked
-    against the same picture the panes draw, and the text pane may not import
-    numpy.
+    """Every atom's screen `(x, y, depth)` in `frame` dots, in pure Python:
+    the one projection the renderer draws with, so a click is picked against
+    the picture the pane shows.
 
-    It must stay equal to `tui.raster.project`, which
-    `test_a_click_picks_the_atom_under_it` holds: the framing sphere is
-    centred on `mean + pan` with radius the farthest atom, vdW adds
-    each atom's own radius to that extent, and a larger depth is nearer
-    the viewer.
+    The framing sphere is centred on `mean + pan` with radius the farthest
+    atom; vdW adds each atom's own radius to that extent; a larger depth is
+    nearer the viewer.
 
-    `dot_aspect` is the text pane's dot width / dot height (D13), so `frame`
-    is its dot frame and `y` is stretched to keep the picture's true shape
-    when a terminal cell is not exactly 2:1. The pixel pane's square pixels
-    leave the default 1.0 exactly as they were."""
+    `dot_aspect` is the pane's dot width / dot height (D13), so `frame` is its
+    dot frame and `y` is stretched to keep the picture's true shape when a
+    terminal cell is not exactly 2:1. The default 1.0 draws a square dot
+    grid, which is also the framing the drawing falls back to."""
     if not atoms:
         return []
     n = len(atoms)
@@ -555,15 +552,15 @@ def pick_atom(atoms: list, view: View, frame: tuple[int, int],
               cells: tuple[int, int], click: tuple[int, int],
               dot_aspect: float = 1.0) -> int | None:
     """The atom under a click in a pane, as ORCA's 0-based number (D8), or
-    None: no atoms, a size with no cells or pixels in it, or nothing within
+    None: no atoms, a size with no cells or dots in it, or nothing within
     PICK_RADIUS_CELLS.
 
-    `click` is the cell the person clicked, `frame` the pane's pixel frame
+    `click` is the cell the person clicked, `frame` the pane's dot frame
     (`screen_positions`) and `cells` its width and height in cells. Ties on
     distance go to the atom nearest the viewer. A hidden hydrogen cannot be
-    clicked: the panes do not draw it.
+    clicked: the pane does not draw it.
 
-    `dot_aspect` is the text pane's dot width / dot height (D13), the same
+    `dot_aspect` is the pane's dot width / dot height (D13), the same
     aspect the drawing used. A cell then stands `2 / dot_aspect` times as
     tall as it is wide rather than exactly twice, so the nearest centre is
     measured on the picture the pane actually draws."""
@@ -596,7 +593,7 @@ def toggle_selection(selection: tuple, atom: int) -> tuple:
 @dataclass
 class FileGeometry:
     """A geometry read from a FILE rather than printed in the log, and where
-    from. It stands in for a GeometryPoint wherever the panes and `geom` take
+    from. It stands in for a GeometryPoint wherever the pane and `geom` take
     one, with no cycle and no energy, so nothing presents it as a printed
     optimization step: `source` is what the pane title and the XYZ comment
     say it is."""

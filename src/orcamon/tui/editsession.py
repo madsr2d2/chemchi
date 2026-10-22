@@ -222,7 +222,7 @@ class EditSession:
         return Outcome(changed=True)
 
     def set_group(self, atoms, keep_undo: bool = False) -> Outcome:
-        """Show `atoms` as the group (D1): tinted in both renderers, never
+        """Show `atoms` as the group (D1): tinted by the renderer, never
         ringed. Every change empties the undo stack except those `[`/`]`/`M`
         make, which keep it so `[` undoes them exactly (D5). A new group
         discards nothing: a group-move edit stops being live while the group

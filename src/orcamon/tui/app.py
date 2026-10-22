@@ -6,6 +6,7 @@ import os
 import re
 import shlex
 import signal
+import struct
 import sys
 import threading
 import time
@@ -54,12 +55,9 @@ from ..core.report import (
 )
 from ..core.status import QUIET_AFTER_S, TERMINAL, Status, may_still_run
 from ..core.units import EH_TO_KJ_PER_MOL
-from . import geometry_text, graphics_probe, jobtree, kitty, notify, settings
+from . import geometry_text, jobtree, notify, settings
 from .editsession import EditSession, Outcome
 from .jobslist import JobsList
-
-# `geometry_render` (numpy, PIL -- the `images` extra) is imported inside
-# the pixel widget's render path, never here, so the TUI starts without it.
 
 REFRESH_SECONDS = 3.0
 
@@ -110,9 +108,8 @@ ROTATE_STEP_DEG = 5.0
 # Window over which repeated input is folded into one action. Long enough to
 # swallow a held key's repeat rate, short enough that a single press still
 # feels immediate -- which it is, because the first press of a burst is acted
-# on at once (see Coalescer). The pixel panes, whose frames are image
-# transmissions, and the jobs list use this fixed window; the text pane takes
-# its window from its frame pacer instead.
+# on at once (see Coalescer). The jobs list uses this fixed window; the
+# geometry pane takes its window from its frame pacer instead.
 COALESCE_S = 0.12
 
 # How often the TUI looks for an agent's `orcamon focus` request, and how long
@@ -122,33 +119,29 @@ COALESCE_S = 0.12
 FOCUS_CHECK_S = 0.5
 FOCUS_WAIT_S = 10.0
 
-# Linear size of a pixel pane's interim preview frame, as a fraction of the
-# pane. At a typical pane this is ~330x315 and ~10 KB of palette PNG.
-PREVIEW_SCALE = 0.35
-
 
 class Coalescer:
     """Leading-edge-then-trailing debounce for repeated input.
 
     Acts on the first event immediately, then folds everything arriving within
     `delay` into a single trailing action. Holding an arrow key otherwise
-    queued one full geometry render -- and one image transmission -- per key
-    repeat, which over ssh arrives faster than it can drain; Textual's output
-    queue is bounded, so a backlog there stalls the writer thread and with it
-    the UI. `owner` is any Textual MessagePump (a widget or the app), whose
-    set_timer keeps the trailing call on the main thread.
+    queued one full geometry render per key repeat, which over ssh arrives
+    faster than it can drain; Textual's output queue is bounded, so a backlog
+    there stalls the writer thread and with it the UI. `owner` is any Textual
+    MessagePump (a widget or the app), whose set_timer keeps the trailing call
+    on the main thread.
 
     `delay` is a number of seconds, or a callable answering one, which is read
-    afresh at each request -- the text pane ties its window to its frame pacer,
-    so the window follows the rate the pane is drawing at.
+    afresh at each request -- the geometry pane ties its window to its frame
+    pacer, so the window follows the rate the pane is drawing at.
 
     By default every request restarts the trailing timer a whole window from
     itself, so input arriving faster than the window fires on every second
     request at best. `steady=True` instead lets a pending trailing call stand
     and times it a window after the last call: a held key then fires once per
-    window, and the trailing call still acts on the newest state. The text
-    pane, which draws at up to its pacer's rate, takes it; the pixel panes and
-    the jobs list keep the default."""
+    window, and the trailing call still acts on the newest state. The geometry
+    pane, which draws at up to its pacer's rate, takes it; the jobs list keeps
+    the default."""
 
     def __init__(self, owner, delay, action, steady: bool = False) -> None:
         self._owner = owner
@@ -680,19 +673,12 @@ def popup(title: str, keys: str) -> Vertical:
 
 
 class OverlayScreen(ModalScreen):
-    """A prompt drawn over the app, with the pixel image hidden while it is
-    open (D6).
-
-    The pixel pane draws the molecule in a layer above Textual's cells, so a
-    prompt left the person unable to see what they type. Every pop-up derives
-    from this and the app counts them, because a prompt's dismiss callback
-    still runs while its screen is mounted (Textual's `Screen.dismiss`), and a
-    callback that opens the next prompt must not uncover the pane in between.
+    """A prompt drawn over the app (D6).
 
     Every pop-up's content sits in the one frame `popup()` builds (D2), so
-    the base class styles it once here. Textual dispatches `on_mount` and
-    `on_unmount` along the MRO, so a subclass that defines one must NOT call
-    the base's itself (that ran the cover count twice)."""
+    the base class styles it once here. A pane the prompt covers is handled
+    by Textual's compositor, which paints the pop-up above the pane's own
+    cells and repaints the pane whole once it closes."""
 
     DEFAULT_CSS = """
     OverlayScreen {
@@ -709,12 +695,6 @@ class OverlayScreen(ModalScreen):
         padding: 0 1;
     }
     """
-
-    def on_mount(self) -> None:
-        self.app.cover_graphics(True)
-
-    def on_unmount(self) -> None:
-        self.app.cover_graphics(False)
 
 
 class AtomPrompt(OverlayScreen):
@@ -838,51 +818,28 @@ def is_multilayer(job: Job | None) -> bool:
 
 
 class RotatableGeometryImage(Widget):
-    """Shared elev/azim state, key bindings, and stale-completion guarding
-    for both geometry-image backends.
-
-    @work(thread=True, exclusive=True) only stops a push that has not yet
-    STARTED; a push already running in its own thread completes regardless,
-    so two pushes (a rotation and the 3s periodic refresh, or two rotations
-    in quick succession) can run concurrently and finish in either order --
-    an older, slower one finishing after a newer one visibly reverts the
-    display to a stale angle. `_next_seq`/`_is_stale`, checked immediately
-    before the actual write and while holding `_write_lock` (so the check
-    and the write are one atomic step relative to any other push for this
-    widget), fix that without needing true thread cancellation."""
+    """Shared elev/azim state, key bindings, and the drawing hooks for the
+    geometry pane: the camera and view options, the edit session and its
+    actions, the picks and the group, the label, bond and order helpers, and
+    the click. `TextGeometry` supplies the drawing itself."""
 
     can_focus = True
     BINDINGS = GEOMETRY_BINDINGS
-    # Which representations this backend can tell apart: both panes offer
-    # VMD's three (P1, D7).
+    # Which representations this pane can tell apart: VMD's three (P1, D7).
     SUPPORTED = REPRESENTATIONS
     # None means hydrogens are always shown; an integer means shown up to that
     # many atoms until the person says otherwise.
     HYDROGENS_BY_DEFAULT_UP_TO: int | None = None
-    # The pixel panes' rocking and mode frames per second: their frames are
-    # image transmissions of tens of KB each. The text pane does not use it;
-    # it paces itself with its frame pacer.
+    # An animation's frames per second: the pane couples it to its own frame
+    # pacer, so this is the base class's default only.
     ROCK_FPS = 5
-    # A full-quality push costs ~100-200ms over the ssh-relayed link this
-    # pane exists for -- measured as data-transfer time, not fixed overhead
-    # (a preview-sized frame round-trips in single-digit ms). Rather than
-    # pick one size that has to compromise between "responsive to rotate"
-    # and "sharp at rest", every change fires an immediate small preview and
-    # schedules one full-quality frame once input goes quiet. The text pane
-    # repaints cells instead.
-    #
-    # The preview is kept even though a palette PNG makes a full frame
-    # cheap: a preview costs one cheap render and about 10 KB, and a full
-    # frame is ~35 KB at 940x900, against 129 KB as truecolour PNG.
-    SETTLE_DELAY_S = 0.35
 
     def __init__(self, *args, session: EditSession | None = None, **kwargs):
         super().__init__(*args, **kwargs)
         self.elev = 20.0
         self.azim = -60.0
         self.show_distances = False
-        # Atom labels: the atom's index number, in both panes. Off shows the
-        # bare structure.
+        # Atom labels: the atom's index number. Off shows the bare structure.
         self.show_labels = False
         self.representation = "cpk"
         self.fog = True
@@ -914,20 +871,13 @@ class RotatableGeometryImage(Widget):
         # and the atoms drawn -- and the edit state built on it (D7, D12): the
         # picks, the group and its undo, the pending QM-region change and the
         # pending edits. The widget asks the session what to do and keeps no
-        # copy. `P` hands the other backend the object itself, so the state
-        # survives the switch; a pane built without one makes its own.
+        # copy. A pane built without one makes its own.
         self.session = EditSession() if session is None else session
-        self._request_seq = 0
-        self._write_lock = threading.Lock()
-        # The last frame's pick map, `(atoms, view, map)`, or None (D5,
-        # D14): a click reads the atom drawn under it from it. The pixel
-        # backends store an owner array, the text one its dot buffer; both
-        # are set only while no mode animates, because every animated frame
-        # displaces the atoms the map describes.
+        # The last frame's pick map, `(atoms, view, Frame)`, or None (D5,
+        # D14): a click reads the atom drawn under it from it. It is set only
+        # while no mode animates, because every animated frame displaces the
+        # atoms the map describes.
         self._pick_map: tuple | None = None
-        # True while a pop-up is open over the pane (D6): no push or self-heal
-        # may place the image the person has to read past.
-        self._covered = False
         self._bond_cache: tuple[list, list] | None = None  # (atoms, bonds)
         # The bond orders last read, `(job, point, BondOrders | None, label)`,
         # cached per (job, point) beside `_bond_cache` (D16).
@@ -943,33 +893,14 @@ class RotatableGeometryImage(Widget):
         self.see_through = is_multilayer(job)
         self.show_labels = False
 
-    def adopt_view(self, other: "RotatableGeometryImage") -> None:
-        """Take over what the person set on `other` (#154): every pane-owned
-        field `view()` reads except the background, which is the theme's, and
-        the principal-axis cycle. A running mode and the rocking are not
-        taken: the switch stops them, and the new pane starts without them.
-        """
-        self.elev = other.elev
-        self.azim = other.azim
-        self.zoom = other.zoom
-        self.pan = other.pan
-        self.representation = other.representation
-        self.fog = other.fog
-        self.show_labels = other.show_labels
-        self.show_distances = other.show_distances
-        self.see_through = other.see_through
-        self._hydrogens = other._hydrogens
-        self._axis_step = other._axis_step
-        self._axis_job = other._axis_job
-
     def render(self) -> str:
         return ""
 
     def view(self) -> View:
         """The shared view description every render call takes."""
         try:
-            # D8: the pane's background is the theme's surface, so both
-            # renderers paint and fog toward it and text mode picks its greys.
+            # D8: the pane's background is the theme's surface, so the
+            # renderer paints and fogs toward it and picks its greys from it.
             background = Color.parse(self.app.theme_variables["surface"]).rgb
         except Exception:
             # No app or no surface yet: the historical dark grey.
@@ -998,8 +929,8 @@ class RotatableGeometryImage(Widget):
         superseded geometry's id can come back on a new one and be served the
         old bonds -- out of range, if the new structure is smaller, which
         kills the render worker. Holding the list keeps its address taken.
-        The tuple is read and replaced whole because the pixel panes call
-        this from worker threads."""
+        The tuple is read and replaced whole, so a reader never sees half of
+        a new one."""
         cached = self._bond_cache
         if cached is None or cached[0] is not atoms:
             cached = (atoms, bonds(atoms))
@@ -1053,33 +984,6 @@ class RotatableGeometryImage(Widget):
         if self.session.point is None and borrowed is not None:
             return borrowed, describe_point(start) or "cycle 1"
         return None, None
-
-    def _next_seq(self) -> int:
-        self._request_seq += 1
-        return self._request_seq
-
-    def _is_stale(self, seq: int) -> bool:
-        return seq != self._request_seq
-
-    def set_covered(self, covered: bool) -> None:
-        """Hide the image while a pop-up is open and show it again after (D6).
-
-        Only a CHANGE acts: `MonitorApp.cover_graphics` counts overlays, so a
-        second prompt opening over the first must not delete an already-hidden
-        image again."""
-        if covered == self._covered:
-            return
-        self._covered = covered
-        if covered:
-            self._hide_image()
-        else:
-            self._show_image()
-
-    def _hide_image(self) -> None:
-        """Nothing to hide in the text pane: its cells are Textual's own."""
-
-    def _show_image(self) -> None:
-        """Nothing to restore: the text pane repaints with the app."""
 
     def action_rotate_left(self) -> None:
         self.azim = (self.azim - ROTATE_STEP_DEG) % 360
@@ -1324,7 +1228,7 @@ class RotatableGeometryImage(Widget):
         screen changes -- several animation frames a second must not each ask
         the resolver, which reads a file from disk to find the job's
         alternate structures. The job, the mode number and the atom list are
-        held by identity, the way the panes compare a geometry, so a recycled
+        held by identity, the way the pane compares a geometry, so a recycled
         `id` cannot pass for the geometry the answer was made for."""
         cached = self._mode_resolved
         if (cached is not None and cached[0] is job
@@ -1342,8 +1246,8 @@ class RotatableGeometryImage(Widget):
         A mode drawn on another structure replaces `atoms` whole; the
         renderer keeps `job.state.qm_atom_indices` for the host/guest split,
         which is the same global index set on either structure."""
-        # Read once: the worker threads that draw the pixel panes run beside
-        # the keys that change the mode, and the answer is cached under it.
+        # Read once: a paced frame is drawn beside the keys that change the
+        # mode, and the answer is cached under it.
         index = self.mode_index
         if index is None or job is None:
             return atoms
@@ -1384,7 +1288,7 @@ class RotatableGeometryImage(Widget):
         self.app.update_detail()
 
     def set_group(self, atoms, keep_undo: bool = False) -> None:
-        """Show `atoms` as the group (D1): tinted in both renderers, never
+        """Show `atoms` as the group (D1): tinted by the renderer, never
         ringed. The session owns the rule -- every change empties the undo
         stack except those `[`/`]`/`M` make, and the edits stay with only the
         newest group move stopping live (D4, D5); the pane redraws."""
@@ -1688,43 +1592,24 @@ class RotatableGeometryImage(Widget):
         self.app.show_draft(written.input, facts.picked, group=facts.group)
 
     def _pick_frame(self, width, height):
-        """The pixel frame a click is picked in: the text pane draws braille
-        dots, 2 across and 4 down per cell."""
+        """The dot frame a click is picked in: a cell is 2 dots across and 4
+        down."""
         return (2 * width, 4 * height)
 
     def _pick_aspect(self) -> float:
         """The dot width / dot height a nearest-centre fallback is picked
-        with (D13). The pixel panes draw square pixels, so theirs is 1.0."""
+        with (D13): a square dot grid unless the pane overrides it."""
         return 1.0
-
-    def _shown_map(self, atoms: list, view: View, owner: list) -> tuple | None:
-        """The pick map for a frame `_push` just wrote (D5), or None while a
-        mode animates: every animated frame displaces the atoms, so no stored
-        map describes what is on screen. `selected` and `group` are dropped
-        from the view because picking rings and tinting pixels without
-        changing any pixel's owner."""
-        if self.mode_index is not None:
-            return None
-        return (atoms, replace(view, selected=(), group=frozenset()), owner[0])
-
-    def _pick_from_map(self, stored: tuple, cell: tuple[int, int],
-                       cells: tuple[int, int]) -> int | None:
-        """The atom a stored pick map puts under `cell`, or None. The pixel
-        backends store an owner array; numpy lives with the pixel renderer,
-        and the text pane overrides this so a click never imports it."""
-        from . import raster
-
-        return raster.atom_at(stored[2], len(stored[0]), cell, cells)
 
     def on_click(self, event: Click) -> None:
         """A click in the pane toggles the atom under it (D8); one that lands
         on nothing does nothing.
 
-        The panes decide from the owner map of the frame on screen (D5,
+        The pane decides from the owner map of the frame on screen (D5,
         D14): the atom drawn under the click, the front one where two rings
-        or spheres overlap, or the atom a bond half touches. When the map is
-        missing or does not describe the atoms and view on screen now -- a
-        mode animates, the molecule rocks, a new frame is still rendering --
+        overlap, or the atom a bond half touches. When the map is missing or
+        does not describe the atoms and view on screen now -- a mode
+        animates, the molecule rocks, a new frame is still rendering --
         today's nearest-centre `pick_atom` decides."""
         offset = event.get_content_offset(self)
         if offset is None:
@@ -1787,6 +1672,27 @@ class RotatableGeometryImage(Widget):
         raise NotImplementedError
 
 
+def _cell_pixels(fd: int) -> tuple[int, int] | None:
+    """The pixel size of one terminal cell, from TIOCGWINSZ on `fd`, or None
+    when the size cannot be read (no ioctl, no tty, or no pixel fields)."""
+    try:
+        import fcntl
+        import termios
+    except ImportError:
+        return None
+    try:
+        rows, cols, x_px, y_px = struct.unpack(
+            "HHHH", fcntl.ioctl(fd, termios.TIOCGWINSZ, b"\0" * 8))
+    except (OSError, ValueError):
+        return None
+    if not (rows and cols and x_px and y_px):
+        return None
+    width, height = x_px // cols, y_px // rows
+    if width <= 0 or height <= 0:
+        return None
+    return width, height
+
+
 def _pane_cell_pixels() -> tuple[int, int] | None:
     """The pixel size of one cell, from the terminal Textual writes to:
     TIOCGWINSZ on `sys.__stderr__`, the stream its Linux driver writes.
@@ -1798,7 +1704,7 @@ def _pane_cell_pixels() -> tuple[int, int] | None:
         fd = stream.fileno()
     except (AttributeError, OSError, ValueError):
         return None
-    return graphics_probe.cell_pixels(fd)
+    return _cell_pixels(fd)
 
 
 def _rgb_hex(rgb) -> str:
@@ -1869,214 +1775,15 @@ def _driver_backlog(driver) -> int:
         return 0
 
 
-class KittyGeometryImage(RotatableGeometryImage):
-    """Real pixel image via the raw Kitty graphics protocol, ABSOLUTE
-    placement -- transmitted straight to the terminal driver's own output
-    queue, positioned by moving the cursor first. Confirmed to render
-    correctly over plain ssh with no herdr in the way; textual-image's
-    TGPImage only implements the placeholder/diacritic placement method,
-    which is broken on WezTerm (see its own source comment) -- that is why
-    this exists instead of just using the library.
-
-    The frame is drawn at the pane's own pixel extent -- its content region
-    in cells times the pixel size of a cell -- so the terminal does not
-    scale it. The cell size comes from `cell_pixels`, one callable attribute
-    whose default reads TIOCGWINSZ on the stream Textual writes; a test
-    replaces it on the instance. With no size the frame assumes a 10x20 cell,
-    which keeps the aspect without a real measurement.
-
-    The image is drawn in a layer above Textual's cells, but raw escape
-    sequences injected into the ordinary character grid are not immune to
-    Textual's own repaints -- Textual can and will overwrite this region on
-    any repaint nearby (focus change, row selection, the periodic refresh),
-    so the placement has to be re-asserted on every tick as a self-heal.
-
-    Re-asserting it does NOT mean re-sending the pixels, which is what this
-    used to do: ~58 KB of base64 every 3 seconds whether or not the picture
-    had changed, about 155 kbit/s of ssh traffic for a screen sitting still.
-    The Kitty protocol separates transmission from placement, so the pixels go
-    once and each self-heal is a ~50-byte `a=p` re-placement of an image the
-    terminal already holds. RETRANSMIT_EVERY bounds the one risk in that --
-    if the terminal ever drops the stored image, place-only would leave the
-    pane blank -- to one minute, at 1/20th of the old traffic."""
-
-    IMAGE_ID = 1
-    RETRANSMIT_EVERY = 20  # self-heal ticks between full re-transmissions
-    # The cell-size source: no argument, `(width, height)` in pixels or None.
-    cell_pixels = staticmethod(_pane_cell_pixels)
-
-    def __init__(self, *args, **kwargs):
-        super().__init__(*args, **kwargs)
-        self._settle_timer = None
-        self._last_atoms: list | None = None
-        # The pixel size of the frame last written, or None before the first.
-        self._frame_size: tuple[int, int] | None = None
-        # Region the currently-stored image was rendered for. Placing it into
-        # a different one would scale the wrong pixels into the wrong box.
-        self._placed_region: tuple[int, int, int, int] | None = None
-        self._heals_since_transmit = 0
-
-    def on_resize(self) -> None:
-        self._input.request()
-
-    def _pick_frame(self, width, height):
-        # A click is picked in the frame on screen; before one is written,
-        # the fallback is the frame an unknown cell size would render.
-        return self._frame_size or (width * 10, height * 20)
-
-    def _hide_image(self) -> None:
-        # Taking a sequence number under the write lock makes every push
-        # still in flight stale, so none can place an image after this delete.
-        with self._write_lock:
-            self._next_seq()
-            self._write(kitty.delete(self.IMAGE_ID))
-            # The next heal must transmit rather than re-place the pixels the
-            # terminal no longer displays.
-            self._placed_region = None
-
-    def _show_image(self) -> None:
-        self._push(self._next_seq(), quality="full")
-
-    def on_unmount(self) -> None:
-        self._stop_modes()
-        self._stop_rock()
-        self._input.cancel()
-        if self._settle_timer is not None:
-            self._settle_timer.stop()
-        # Taking a sequence number under the write lock makes every push
-        # still in flight stale, so none can place an image after this delete.
-        with self._write_lock:
-            self._next_seq()
-            self._write(kitty.delete(self.IMAGE_ID))
-
-    def show_job(self, job: Job | None, point=None) -> None:
-        shown = self.session.show(job, point)
-        if shown.job_changed:
-            # D4: a new job opens in its type's display defaults. The session
-            # has already cleared the picks, the group, its undo and a
-            # pending QM-region change (D5, D14, D6).
-            self._stop_modes()
-            self._apply_display_defaults(job)
-        if shown.shown_changed:
-            self._last_atoms = None
-            self._input.request()
-            return
-        # Same job, same cycle: the periodic refresh. The parser installs a
-        # new list object for each geometry block it accepts, so identity
-        # answers "did the picture change?" -- and when it did not, all that
-        # is owed is the self-heal placement.
-        atoms = self.session.atoms_for(job, point)
-        if atoms is not self._last_atoms:
-            self._last_atoms = atoms
-            self._push(self._next_seq(), quality="full")
-            return
-        self._heal()
-
-    def _heal(self) -> None:
-        if self._covered:
-            # A pop-up is over the pane (D6): placing the hidden image would
-            # draw it over the prompt again. `_show_image` pushes a full frame
-            # when the last overlay closes.
-            return
-        region = self.content_region
-        if region.width <= 0 or region.height <= 0:
-            return
-        self._heals_since_transmit += 1
-        if (
-            self._placed_region != (region.x, region.y, region.width, region.height)
-            or self._heals_since_transmit >= self.RETRANSMIT_EVERY
-        ):
-            self._push(self._next_seq(), quality="full")
-            return
-        self._write(self._placement(region))
-
-    def _placement(self, region) -> str:
-        return kitty.place(self.IMAGE_ID, region.x, region.y, region.width, region.height)
-
-    def _on_change(self) -> None:
-        """Interaction: a small frame now, the full one once input settles,
-        on the delay the shared pane owns."""
-        if self._settle_timer is not None:
-            self._settle_timer.stop()
-        self._push(self._next_seq(), quality="preview")
-        self._settle_timer = self.set_timer(self.SETTLE_DELAY_S, self._push_settled)
-
-    def _push_settled(self) -> None:
-        self._settle_timer = None
-        self._push(self._next_seq(), quality="full")
-
-    def _write(self, data: str) -> None:
-        driver = self.app._driver
-        if driver is not None:
-            driver.write(data)
-
-    @work(thread=True, exclusive=True)
-    def _push(self, seq: int, quality: str = "full") -> None:
-        # Bind the selection ONCE. This body runs in a worker thread while the
-        # main thread can still be reassigning `_job`/`_point` underneath it,
-        # so reading them more than once could pair one job's atoms with
-        # another job's QM indices -- or, if the selection cleared in between,
-        # dereference None and kill the worker.
-        job, point = self.session.job, self.session.point
-        atoms = self.session.atoms_for(job, point)
-        if not atoms:
-            with self._write_lock:
-                if not self._is_stale(seq) and not self._covered:
-                    self._write(kitty.delete(self.IMAGE_ID))
-            return
-        region = self.content_region
-        if region.width <= 0 or region.height <= 0:
-            return
-        atoms_drawn = atoms
-        atoms = self._apply_mode(atoms, job)
-
-        from . import geometry_render
-
-        cells = self.cell_pixels()
-        if cells is None:
-            size = (region.width * 10, region.height * 20)
-        else:
-            size = (region.width * cells[0], region.height * cells[1])
-        if quality == "preview":
-            size = (max(1, int(size[0] * PREVIEW_SCALE)), max(1, int(size[1] * PREVIEW_SCALE)))
-        # Bound once, so the map stored below describes exactly the frame that
-        # was rendered even if the main thread changes the view meanwhile.
-        view = self.view()
-        owner: list = []
-        orders, _label = self._orders_for(job, point)
-        image = geometry_render.render(
-            atoms, view, qm_atom_indices=self.session.qm_region(job),
-            size_px=size, bond_list=self._bonds_for(atoms), bond_orders=orders,
-            owner_out=owner,
-        )
-        sequence = kitty.transmit(
-            geometry_render.frame_png(image), self.IMAGE_ID,
-            region.x, region.y, region.width, region.height,
-        )
-
-        with self._write_lock:
-            if self._is_stale(seq) or self._covered:
-                # A pop-up is over the pane (D6): the frame may not be placed
-                # until the last overlay closes.
-                return
-            self._write(sequence)
-            # `a=T` stores under IMAGE_ID as well as displaying, so later
-            # self-heals can re-place these pixels instead of resending them.
-            self._placed_region = (region.x, region.y, region.width, region.height)
-            self._heals_since_transmit = 0
-            self._frame_size = size
-            self._pick_map = self._shown_map(atoms_drawn, view, owner)
-
-
 class TextGeometry(RotatableGeometryImage):
-    """The molecule in braille and filled atoms (`geometry_text`), for
-    terminals the pixel paths cannot reach -- tmux, screen, mosh, anything
-    that drops image escapes. Ordinary cells: a 256-colour frame is about
-    12-27 KB, measured at 30 to 600 atoms.
+    """The molecule in braille and filled atoms (`geometry_text`): the
+    geometry pane. Ordinary cells, so it draws anywhere -- tmux, screen,
+    mosh, a plain ssh session -- and a 256-colour frame is about 12-27 KB,
+    measured at 30 to 600 atoms.
 
     A terminal cell is not always exactly 2:1, so the pane reads its pixel
-    size from `cell_pixels` (the same source the pixel pane uses) and draws
-    with the cell's dot width / dot height (D13); with no answer, 1.0.
+    size from `cell_pixels` and draws with the cell's dot width / dot height
+    (D13); with no answer, 1.0.
 
     The pane paces its own frames (#167): `render` times its own build and
     feeds it to its `pacer`, and one animation tick, rescheduled from the
@@ -2112,8 +1819,8 @@ class TextGeometry(RotatableGeometryImage):
         super().__init__(*args, **kwargs)
         self._atoms: list = []
         self._qm: set | None = None
-        # One pacer per pane, imported here so the pixel backends and the
-        # shared base class never see it.
+        # One pacer per pane, imported here so the app's other modules never
+        # pay for it.
         from .pacer import FramePacer
         self.pacer = FramePacer()
         # The one animation tick: a pending one-shot timer while the rock or a
@@ -2444,8 +2151,8 @@ class TextGeometry(RotatableGeometryImage):
 
     def _pick_from_map(self, stored: tuple, cell: tuple[int, int],
                        cells: tuple[int, int]) -> int | None:
-        """The text pane's own owner map (D14), read with no numpy. A map
-        drawn for another pane size -- a resize the next frame has not
+        """The pane's own owner map (D14), read from the dot buffer it drew.
+        A map drawn for another pane size -- a resize the next frame has not
         painted yet -- does not describe the cells the click is in, so it
         decides nothing and the caller falls back."""
         frame = stored[2]
@@ -2504,7 +2211,7 @@ class TextGeometry(RotatableGeometryImage):
 def pickable_themes(app: App) -> list[str]:
     """The themes the picker offers (D3): every built-in theme except the two
     ANSI ones, whose surface and text are the terminal's own colours, so the
-    chart and the pixel pane have no colour of their own to draw with."""
+    chart and the geometry pane have no colour of their own to draw with."""
     return sorted(name for name in app.available_themes
                   if not name.startswith("ansi-"))
 
@@ -2824,7 +2531,6 @@ KEY_PANEL = {
         ("S", ("toggle_summary",), "summary"),
         ("C", ("toggle_chart",), "chart"),
         ("T", ("pick_theme",), "theme"),
-        ("P", ("toggle_graphics",), "pixels / text"),
         ("tab ⇧tab", ("focus_next", "focus_previous"), "next / prev"),
         ("b", ("agent_back",), "back"),
         ("q", ("quit",), "quit"),
@@ -3039,7 +2745,6 @@ class MonitorApp(App):
         ("S", "toggle_summary", "Summary"),
         ("C", "toggle_chart", "Chart"),
         ("T", "pick_theme", "Theme"),
-        ("P", "toggle_graphics", "Pixels / text"),
         ("less_than_sign", "shrink_side", "Narrow side"),
         ("greater_than_sign", "grow_side", "Widen side"),
         ("tab", "focus_next", "Next pane"),
@@ -3063,7 +2768,6 @@ class MonitorApp(App):
     def __init__(
         self, root: Path, liveness: str = "auto", quiet_after: float = QUIET_AFTER_S,
         exclude: tuple[str, ...] = (), use_cache: bool = True,
-        graphics: str = "text", graphics_note: str | None = None,
         notify_mode: str = "all", on_event: str | None = None,
         mirror: remote.Mirror | None = None,
     ):
@@ -3085,10 +2789,6 @@ class MonitorApp(App):
         self._sync_error = None
         self.exclude = tuple(exclude)
         self.use_cache = use_cache
-        # Chosen BEFORE the app starts (see `run`): asking the terminal what
-        # it supports needs it in raw mode, which Textual then owns.
-        self.graphics = graphics
-        self.graphics_note = graphics_note
         self.notify_mode = notify_mode
         self._hook = notify.Hook(on_event)
         self._last_discover = time.monotonic()
@@ -3116,11 +2816,6 @@ class MonitorApp(App):
         self.jobs_list = JobsList()
         self.maximized = False
         self.side_width = SIDE_WIDTH_DEFAULT
-        # How many overlays are open (D6): the geometry image is hidden while
-        # any is, so `s`, `e`, `w` and `?` are readable over it. A count, not
-        # a flag, because a prompt's dismiss callback runs while it is still
-        # mounted and may open the next prompt before this one unmounts.
-        self._overlays = 0
         # What each pane is currently SHOWING. Every widget update dirties the
         # widget and a dirty widget is a repaint, which over ssh is the whole
         # cost of a tick on which nothing actually changed -- so each of these
@@ -3229,8 +2924,7 @@ class MonitorApp(App):
                 yield JobTree(id="job_table")
                 yield Static(id="summary")
                 yield ConvergencePlot(id="chart")
-            widget = KittyGeometryImage if self.graphics == "kitty" else TextGeometry
-            yield widget(id="geometry")
+            yield TextGeometry(id="geometry")
 
     def _set_status_line(self, text: str) -> None:
         """Show the root or the mirror's sync state on the jobs pane's bottom
@@ -3270,10 +2964,6 @@ class MonitorApp(App):
         self._rebuild_rows()
 
         self.query_one("#geometry").border_title = self._geometry_title()
-        # D3: with the backend's name no longer in the title, its note (the
-        # images extra is what forces text) is said once, here.
-        if self.graphics_note:
-            self.notify(f"graphics: {self.graphics_note}", timeout=8)
         self.query_one("#summary", Static).border_title = "summary"
         self.query_one("#chart", ConvergencePlot).border_title = "convergence"
 
@@ -3353,17 +3043,6 @@ class MonitorApp(App):
         self.query_one("#chart", ConvergencePlot)._signature = None
         self._apply_scan()
         self.query_one("#geometry")._input.request()
-
-    def cover_graphics(self, covered: bool) -> None:
-        """Hide the geometry image while any pop-up is open (D6), and show it
-        again once the last one closes. An overlay mounting or unmounting
-        before the geometry pane exists is ignored."""
-        self._overlays = max(0, self._overlays + (1 if covered else -1))
-        try:
-            geometry = self.query_one("#geometry")
-        except NoMatches:
-            return
-        geometry.set_covered(self._overlays > 0)
 
     def action_refresh_now(self) -> None:
         self._force_discover = True
@@ -3691,7 +3370,7 @@ class MonitorApp(App):
 
     def _geometry_title(self) -> str:
         """D3: the title names the view -- representation, fog, see-through,
-        the mode -- and not the graphics backend that draws it."""
+        the mode -- and nothing about how it is drawn."""
         try:
             geometry = self.query_one("#geometry")
         except NoMatches:
@@ -3760,45 +3439,6 @@ class MonitorApp(App):
     def action_show_keys(self) -> None:
         """`?`: the key panel (D10)."""
         self.push_screen(KeysPanel())
-
-    async def action_toggle_graphics(self) -> None:
-        """`P`: draw the same molecule in the other geometry backend (#154).
-
-        The new pane takes over the old pane's `EditSession` object, so the
-        picks, the group, the pending QM-region change and the pending edits
-        stay, and it takes over the view; a running mode or rock stops. The
-        new pane is mounted where the old one was, keeps its id, and gets
-        focus only when the old pane had it. The mode lives in `graphics`
-        until the TUI exits: nothing is written to the settings.
-
-        Reaching pixels needs the `images` extra. The question is asked of
-        `graphics_probe` at the moment of the key, not remembered from
-        startup, so an install that loses the extra mid-session is refused
-        too; the pane stays in text and the warning names the install. Text
-        is always available, so pixels to text never asks."""
-        old = self.query_one("#geometry")
-        if self.graphics == "kitty":
-            pane_class, mode = TextGeometry, "text"
-        else:
-            if not graphics_probe.images_available():
-                self.notify("pixels need the images extra: "
-                            "pip install 'orcamon[images]'",
-                            severity="warning", timeout=8)
-                return
-            pane_class, mode = KittyGeometryImage, "kitty"
-        had_focus = old.has_focus
-        new = pane_class(id="geometry", session=old.session)
-        new.adopt_view(old)
-        # Into the old pane's own row, beside the side column: `App.mount`
-        # would put it on the screen, below that row. The geometry is the
-        # row's last child, so appending puts it back where it was.
-        parent = old.parent
-        await old.remove()
-        await parent.mount(new)
-        self.graphics = mode
-        if had_focus:
-            new.focus()
-        self.update_detail()
 
     def action_pick_theme(self) -> None:
         """`T`: choose the colour scheme, previewed as the highlight moves
@@ -4567,14 +4207,12 @@ class MonitorApp(App):
 def run(root: Path, args=None) -> None:
     """Watch every ORCA job (every `<stem>.inp`) under `root`. `args` is the
     parsed `orcamon tui` command line, when there is one."""
-    graphics, note = graphics_probe.choose(getattr(args, "graphics", "auto"))
     app = MonitorApp(
         root,
         liveness=getattr(args, "liveness", "auto"),
         quiet_after=getattr(args, "quiet_after", QUIET_AFTER_S),
         exclude=tuple(getattr(args, "exclude", ()) or ()),
         use_cache=not getattr(args, "no_cache", False),
-        graphics=graphics, graphics_note=note,
         notify_mode=getattr(args, "notify", "all"),
         on_event=getattr(args, "on_event", None),
         mirror=getattr(args, "mirror", None),

@@ -23,15 +23,14 @@ structured output (the property JSON) instead.
 From a clone of this repository:
 
 ```
-uv tool install '.[tui,images]'    # or: pipx install '.[tui,images]'
-pip install .                      # an agents-only server: standard library only
+uv tool install '.[tui]'    # or: pipx install '.[tui]'
+pip install .              # an agents-only server: standard library only
 ```
 
 | extra | brings | for |
 |---|---|---|
 | (none) | nothing: the core and CLI are standard library only | every `orcamon <command>` |
 | `tui` | textual, textual-plotext, plotext | `orcamon tui` |
-| `images` | numpy, pillow | the pixel geometry pane (without it the pane is text) |
 | `procs` | psutil | liveness on a platform without `/proc` |
 | `build` | rdkit | `orcamon build` (replace picked atoms with a fragment) |
 
@@ -194,57 +193,43 @@ a job restarted some other way, where liveness cannot see it, can read
   and empty while a job's own folder is open, since the file row below it
   carries the status.
 
-- **Geometry**: `--graphics auto|kitty|text`. `auto` picks text under herdr,
-  then text inside tmux or screen; otherwise it asks the terminal whether it
-  speaks the Kitty graphics protocol and uses kitty or text accordingly.
-  `P` switches the pane between pixels and text at runtime, whichever pane
-  has focus: it keeps the picks, the group, the pending edits and the view,
-  a running mode or the rocking molecule stops, and nothing is saved --
-  `--graphics` still sets the mode the TUI starts in. Going from text to
-  pixels needs the `images` extra; without it the pane stays in text and
-  says how to install it.
-  Pixels under herdr need herdr >= 0.9.2 and an explicit `--graphics kitty`:
-  on herdr 0.9.0 and 0.9.1 `auto` gives text and pixels are unsupported. The
-  pixel pane is z-buffered: near atoms hide far ones, spheres are lit, and
-  distant atoms fade; the low-level
-  (environment) layer fades harder with depth, so its near parts stay bright,
-  a nearer object casts a dark halo on what is behind it, wider the larger
-  the depth gap, and `x` shows the QM region through the environment.
-  `v` cycles the representation -- CPK, vdW and wireframe -- and `h` hides
-  hydrogens. Every job opens in CPK with fog on and the atom labels off, and
-  a multilayer job (QM/MM, QM/XTB, ONIOM) also opens with see-through on;
-  `v`, `f`, `x` and `l` change that until the next job. The pane's border
-  title names the representation and what is on -- `geometry (CPK · fog ·
-  see-through)` -- not the graphics mode. `i` animates the job's imaginary
-  normal modes, most negative first, and `I` steps through its real modes,
-  lowest frequency first, in the text pane as well as the pixel one. In the
-  pixel pane the animation moves through interim frames, a fraction of the
-  full frame's size, and settles to a full-quality frame when it stops. The
-  text pane draws the same molecule as depth-ordered shaded balls, one per
-  atom, filled at every size and shaded in three diffuse steps with a
-  specular highlight, each dot from its own surface normal, and sized by the
-  pixel pane's own radius, drawn in the same colours, with bonds as braille
-  lines; a nearer atom hides what lies behind it, a cell is one colour --
-  the mean of its ink snapped to its owner's ladder -- and goes to the atom
-  that owns most of it, so a rim blends its ring and its fill, fog fades by
-  depth in the same three steps, `v` offers the same CPK, vdW and wireframe,
-  and `x` ghosts the environment the same way. The drawing is
-  corrected for the terminal's cell shape, so the molecule keeps its
-  proportions in any font. It works in any terminal and costs a few KB a
-  frame. Both panes draw the bond orders ORCA
-  and xtb print -- dashed for a weak bond, two lines for a double, three for
-  a triple -- for the geometry on screen; while following a job whose newest
-  point has no orders block, the first printed geometry's block is drawn and
-  the title says so (`orders: cycle 1`).
-- **Theme**: `T` opens a theme picker of the 19 themes the chart and the pixel
-  pane can draw with: the two ANSI ones are left out, because they draw with
-  the terminal's own colours. Moving the highlight previews a theme, Enter
+- **Geometry**: one pane, in text. Each cell is a braille character over a 2x4
+  dot grid, so near atoms hide far ones, the atoms are shaded and distant
+  atoms fade; the low-level (environment) layer fades harder with depth, so
+  its near parts stay bright, and `x` shows the QM region through the
+  environment. It is ordinary cell updates -- a few tens of KB a frame -- so
+  it needs no graphics protocol and works in any terminal, inside tmux and
+  over ssh. `v` cycles the representation -- CPK, vdW and wireframe -- and
+  `h` hides hydrogens. Every job opens in CPK with fog on and the atom labels
+  off, and a multilayer job (QM/MM, QM/XTB, ONIOM) also opens with
+  see-through on; `v`, `f`, `x` and `l` change that until the next job. The
+  pane's border title names the representation and what is on --
+  `geometry (CPK · fog · see-through)` -- and never how it is drawn. `i`
+  animates the job's imaginary normal modes, most negative first, and `I`
+  steps through its real modes, lowest frequency first; `o` rocks the
+  molecule. The pane paces its own frames, reads the depth of Textual's
+  terminal writer queue and slows down while it is full, so a slow link
+  settles at the rate it can carry. Atoms above the level-of-detail
+  threshold are depth-ordered shaded balls, filled at every size and shaded
+  in three diffuse steps with a specular highlight, each dot from its own
+  surface normal, with bonds as braille lines; a cell is one colour -- the
+  mean of its ink snapped to its owner's ladder -- and goes to the atom that
+  owns most of it, so a rim blends its ring and its fill, and fog fades by
+  depth in three steps. The drawing is corrected for the terminal's cell
+  shape, so the molecule keeps its proportions in any font. The pane draws
+  the bond orders ORCA and xtb print -- dashed for a weak bond, two lines for
+  a double, three for a triple -- for the geometry on screen; while following
+  a job whose newest point has no orders block, the first printed geometry's
+  block is drawn and the title says so (`orders: cycle 1`).
+- **Theme**: `T` opens a theme picker of the 19 themes the chart and the
+  geometry pane can draw with: the two ANSI ones are left out, because they
+  draw with the terminal's own colours. Moving the highlight previews a theme, Enter
   keeps the previewed one and Escape puts back the one the picker opened on.
   Until a theme is chosen the TUI opens on `tokyo-night`. The choice is kept in
   `~/.config/orcamon/settings.json`
   (`$XDG_CONFIG_HOME/orcamon/settings.json` when the variable is set) and
   applied at the next start; an unknown saved name is ignored. Statuses, the
-  summary, the chart's selected point, the pixel panes' background and the
+  summary, the chart's selected point, the geometry pane's background and the
   molecule's greys on a light theme all follow it; a status colour that would
   read too faintly on the theme's background is darkened or lightened until it
   stays readable.
@@ -304,13 +289,12 @@ a job restarted some other way, where liveness cannot see it, can read
   the group.
   `h` toggles hydrogens, `p` steps through face-on principal-axis views,
   and `0` resets the camera. `o` rocks the molecule gently (+/-15 degrees
-  over 6 s) to show it in the round; it is off by default, because in the
-  pixel pane a steady 5 frames a second of interim frames is noticeable over
-  a slow ssh link, even though each is a fraction of the settled frame's
-  size. The text pane rocks at up to about 24 frames a second, fewer on a
-  big system where a frame takes longer to build and fewer again when the
-  link is behind its frames: the pane reads the depth of Textual's terminal
-  writer queue and slows down while it is full, down to one frame a second,
+  over 6 s) to show it in the round; it is off by default, because a steady
+  rock is noticeable over a slow ssh link. The pane rocks at up to about 24
+  frames a second, fewer on a big system where a frame takes longer to build
+  and fewer again when the link is behind its frames: the pane reads the
+  depth of Textual's terminal writer queue and slows down while it is full,
+  down to one frame a second,
   so a slow link settles at the rate it can carry instead of stalling the
   UI thread behind a backlog.
   The job list is a tree of folders and files: each job is the file it is
@@ -461,17 +445,20 @@ its Note, what its author wrote about the job, and its Provenance lines, the
 drafts or new jobs its geometry came from — so an agent reads them without
 opening the raw input.
 
-## Saving a picture
+## Saving a structure
 
-`orcamon snapshot JOB -o view.png` renders a job's latest geometry (or the
-file it wrote, or its input geometry, when the log prints none or only a
-multilayer job's QM subsystem) to a PNG -- the same renderer the
-pixel panes use, with the same `--representation`, `--no-fog`,
-`--see-through`, `--no-labels` and `--distances` options, the
-`--elev`/`--azim` view, and `--mode N`/`--phase DEG` to draw one phase of
-any normal mode, imaginary or real. It needs the
-`images` extra, and is how a person shares a structure or checks the pane
-without a terminal.
+`orcamon snapshot JOB` renders a job's latest geometry (or the file it wrote,
+or its input geometry, when the log prints none or only a multilayer job's QM
+subsystem) as text -- the same renderer the TUI's geometry pane draws with.
+With no output flag the structure goes to standard output, which is how an
+agent puts it into a transcript; `-o view.txt` saves it instead and prints a
+one-line summary. `--size COLSxROWS` (default `100x40`) is in cells. On a
+terminal the output is 256 colours; a redirected stream or a saved file is
+plain braille, dots and numbers with no escape sequences, so it can be
+grepped, mailed or diffed. It keeps every view option -- `--representation`,
+`--no-labels`, `--no-fog`, `--see-through`, `--distances`, the
+`--elev`/`--azim` view, `--point`, and `--mode N`/`--phase DEG` to draw one
+phase of any normal mode, imaginary or real -- and needs the `tui` extra.
 
 `orcamon freqs JOB --mode N` lists the atoms mode N moves most, by ORCA's
 atom number, with `--json`.
@@ -1100,7 +1087,7 @@ terminal or multiplexer pane can go away without a clean exit).
 
 ```
 python3 -m venv .venv
-.venv/bin/pip install -e '.[tui,images,procs,build]'
+.venv/bin/pip install -e '.[tui,procs,build]'
 HERDR_ENV=0 .venv/bin/python tests/test_monitor.py    # ~3 s, last line "0 failure(s)"
 HERDR_ENV=0 .venv/bin/python tests/test_orcamon.py    # ~40 s, last line "0 failure(s)"
 ```
@@ -1114,7 +1101,7 @@ directories, so a run never touches your own TUI.
 - **`test_monitor.py`** feeds the parser snippets of ORCA's own output. It
   holds the multilayer energy (the QM/QM2 total, not the QM1 region), scans
   keyed by step and cycle, the chunk parser against the line-by-line one,
-  status and attention flags, and the palette-PNG frame.
+  status and attention flags, and the text renderer (dots, cells, shading).
 - **`test_orcamon.py`** runs every command, the report contract, the cache,
   the SLURM probe, a headless TUI and the shipped skill against a synthetic
   tree. After changing a command or a flag, reinstall the skill wherever it
@@ -1194,7 +1181,7 @@ positional arguments:
     view                what the person's orcamon TUI shows: job, geometry, picked atoms
     focus               show a job in the person's orcamon TUI: a geometry, picked
                         atoms, a mode
-    snapshot            render a job's geometry to a PNG (needs the images extra)
+    snapshot            render a job's geometry as text (needs the tui extra)
     freqs               imaginary and lowest real vibrational frequencies, or the atoms
                         one mode moves
     input               what the input asks for: run types, method, charge and
@@ -1226,8 +1213,7 @@ options:
 ```
 usage: orcamon tui [-h] [--root DIR] [--liveness {auto,process,slurm,mtime}]
                    [--quiet-after S] [--no-cache] [--exclude GLOB]
-                   [--graphics {auto,kitty,text}] [--notify {off,bell,osc,all}]
-                   [--on-event CMD]
+                   [--notify {off,bell,osc,all}] [--on-event CMD]
                    [ROOT]
 
 the terminal UI: every job under ROOT, live
@@ -1248,10 +1234,6 @@ options:
   --no-cache            parse every output from scratch; neither read nor write the
                         state cache
   --exclude GLOB        skip jobs and directories matching GLOB (repeatable)
-  --graphics {auto,kitty,text}
-                        geometry pane: kitty pixels or text; auto picks text under herdr
-                        (pixels need --graphics kitty and herdr >= 0.9.2) and inside
-                        tmux or screen, else asks the terminal (default: auto)
   --notify {off,bell,osc,all}
                         how finished/failed/stopped/stalled jobs and new flags are
                         announced: terminal bell, OSC 9/777 desktop notification, or
@@ -2234,15 +2216,16 @@ options:
 
 ```
 usage: orcamon snapshot [-h] [--root DIR] [--liveness {auto,process,slurm,mtime}]
-                        [--quiet-after S] [--no-cache] -o FILE
-                        [--representation {cpk,vdw,wireframe}] [--size WxH] [--elev DEG]
-                        [--azim DEG] [--no-labels] [--no-fog] [--see-through]
-                        [--point N] [--mode N] [--phase DEG] [--distances]
+                        [--quiet-after S] [--no-cache] [-o FILE]
+                        [--representation {cpk,vdw,wireframe}] [--size COLSxROWS]
+                        [--elev DEG] [--azim DEG] [--no-labels] [--no-fog]
+                        [--see-through] [--point N] [--mode N] [--phase DEG]
+                        [--distances]
                         JOB
 
-render a job's geometry to a PNG (needs the images extra)
+render a job's geometry as text (needs the tui extra)
 
-example: orcamon snapshot opt/ts -o ts.png
+example: orcamon snapshot opt/ts -o view.txt
 
 positional arguments:
   JOB                   a job directory, a .inp/.out file, or (part of) a job's label
@@ -2257,10 +2240,10 @@ options:
   --no-cache            parse every output from scratch; neither read nor write the
                         state cache
   -o FILE, --output FILE
-                        where to write the PNG
+                        write plain text to FILE instead of standard output
   --representation {cpk,vdw,wireframe}
                         how to draw the high-level region (default: cpk)
-  --size WxH            image size in pixels (default: 900x750)
+  --size COLSxROWS      structure size in cells (default: 100x40)
   --elev DEG            elevation angle (default: 20)
   --azim DEG            azimuth angle (default: -60)
   --no-labels           omit the atom index labels
