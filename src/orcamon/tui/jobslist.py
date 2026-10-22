@@ -253,7 +253,16 @@ class JobsList:
         return self._rows
 
     @property
+    def visible_rows(self) -> list[jobtree.Row]:
+        """The rows the last `rows(width)` built, i.e. what the pane shows.
+        Reading them does not build again: `successor` and the cursor restore
+        both depend on the last view standing until the caller rebuilds."""
+        return self._rows
+
+    @property
     def shown_keys(self) -> set[str]:
+        """The keys of the rows the last `rows(width)` built, so a caller can
+        tell a revealed row from one a fold hides."""
         return self._shown_keys
 
     def jobs_under(self, folder: str, parsed_only: bool = True) -> list[Job]:
