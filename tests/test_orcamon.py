@@ -6267,7 +6267,7 @@ def test_the_tui_searches_the_job_list():
                 return cond()
 
             await until(lambda: app.jobs and all(j.parsed for j in app.jobs)
-                        and app._rows)
+                        and app.jobs_list.visible_rows)
             await pilot.pause(0.3)
             table.focus()
             await pilot.pause(0.1)
@@ -6384,7 +6384,7 @@ def test_the_tui_sorts_the_job_list():
                 return cond()
 
             await until(lambda: app.jobs and all(j.parsed for j in app.jobs)
-                        and app._rows)
+                        and app.jobs_list.visible_rows)
             await pilot.pause(0.3)
             table.focus()
             await pilot.pause(0.1)
@@ -6558,7 +6558,7 @@ def test_the_sort_keys_cycle_the_job_list():
                 return cond()
 
             await until(lambda: app.jobs and all(j.parsed for j in app.jobs)
-                        and app._rows)
+                        and app.jobs_list.visible_rows)
             await pilot.pause(0.3)
             table.focus()
             await pilot.pause(0.1)
@@ -6737,7 +6737,7 @@ def test_the_tui_sort_starts_at_the_top():
                 return cond()
 
             await until(lambda: app.jobs and all(j.parsed for j in app.jobs)
-                        and app._rows)
+                        and app.jobs_list.visible_rows)
             await pilot.pause(0.3)
             table.focus()
             await pilot.pause(0.1)
@@ -7057,7 +7057,8 @@ def test_the_side_column_resizes():
                 await pilot.pause(0.05)
             await pilot.pause(0.2)
             table.focus()
-            folder = lambda: [r for r in app._rows if r.folder == "long_label_directory"][0]
+            folder = lambda: [r for r in app.jobs_list.visible_rows
+                              if r.folder == "long_label_directory"][0]
 
             check("the side column starts at 36 with a 21-cell job column, so the "
                   "long folder name is cut",
