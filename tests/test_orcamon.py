@@ -1701,7 +1701,6 @@ def test_derive_every_mode_carries_the_docker_complex_charge():
 def test_dock_writes_a_checked_docker_job():
     print("\ndock: a host, a guest ensemble and a guest-first bias, checked and not run")
     from orcamon.core.geometry import read_xyz, read_xyz_frames
-    from test_monitor import CREST_CONFORMERS_XYZ, CREST_DONE_LOG
 
     with _Tree() as t:
         _dock_host(t.root / "host")
@@ -22085,7 +22084,6 @@ def test_the_text_frame_fits_the_captured_repaint_budget():
     import asyncio
     import math
     import tempfile
-    from pathlib import Path
 
     from test_monitor import geometry_fixture
 
@@ -22131,7 +22129,7 @@ def test_the_text_frame_fits_the_captured_repaint_budget():
         check("one captured full frame is at most 25,600 bytes in vdW",
               vdw <= 25_600, f"{vdw}")
 
-    with tempfile.TemporaryDirectory() as tmp:
+    with tempfile.TemporaryDirectory():
         asyncio.run(drive())
 
 
@@ -22139,7 +22137,6 @@ def test_a_full_text_frame_grows_with_the_pane():
     print("\n#181: a full text frame's bytes grow with the pane (user story 5)")
     import asyncio
     import tempfile
-    from pathlib import Path
 
     from test_monitor import geometry_fixture
 
@@ -22163,7 +22160,7 @@ def test_a_full_text_frame_grows_with_the_pane():
         check("80x24 is smaller than 94x45, which is smaller than 120x50",
               small < middle < large, f"{small} {middle} {large}")
 
-    with tempfile.TemporaryDirectory() as tmp:
+    with tempfile.TemporaryDirectory():
         asyncio.run(drive())
 
 
@@ -22172,7 +22169,6 @@ def test_the_text_palette_never_swallows_a_colour():
           "is the background's keeps truecolour")
     import asyncio
     import tempfile
-    from pathlib import Path
 
     from rich._palettes import EIGHT_BIT_PALETTE
     from rich.color import ColorType
@@ -22222,7 +22218,7 @@ def test_the_text_palette_never_swallows_a_colour():
                   f"({checked} pairs; {truecolour} quantise away from the surface)",
                   not merged, f"{len(merged)} merged; first {merged[:5]}")
 
-    with tempfile.TemporaryDirectory() as tmp:
+    with tempfile.TemporaryDirectory():
         asyncio.run(drive())
 
 
@@ -22307,7 +22303,6 @@ def test_the_text_pane_terminal_model_never_keeps_a_stale_cell():
           "a pop-up")
     import asyncio
     import tempfile
-    import time as _time
     from pathlib import Path
 
     from test_monitor import geometry_fixture
