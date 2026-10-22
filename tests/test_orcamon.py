@@ -2084,10 +2084,12 @@ def test_snapshot_prints_a_text_structure():
 
     with _Tree() as t:
         code, out, err = t.run("snapshot", "opt_done")
-        lines = out.split("\n")
+        lines = out.splitlines()
         check("exit 0, and the structure is the only thing on stdout, 100x40 cells",
               code == 0 and len(lines) == 40 and all(len(line) == 100 for line in lines),
               f"{code} {len(lines)} lines, {[len(line) for line in lines][:3]} {err}")
+        check("and it ends with exactly one newline, so a prompt starts on its own line",
+              out.endswith("\n") and not out.endswith("\n\n"), repr(out[-3:]))
         check("redirected, it is plain: no SGR sequence anywhere in the bytes",
               "\x1b" not in out)
         check("the structure is braille, and no summary line is appended",
@@ -2101,19 +2103,22 @@ def test_snapshot_prints_a_text_structure():
               code == 0 and out.strip() == f"{target}: 60x20, 3 atoms, cycle 3",
               f"{code} {out!r} {err}")
         body = target.read_text(encoding="utf-8")
-        saved = body.split("\n")
+        saved = body.splitlines()
         check("the saved file is plain text at the size asked for, no SGR",
               "\x1b" not in body and len(saved) == 20
               and all(len(line) == 60 for line in saved),
               f"{len(saved)} lines, {[len(line) for line in saved][:3]}")
+        check("and the file ends with one newline, so git diff shows no missing one",
+              body.endswith("\n") and not body.endswith("\n\n"), repr(body[-3:]))
 
         code, out, err = t.run("snapshot", "opt_done", "--size", "12")
         check("a bad --size is a usage error worded in cells",
               code == 2 and "use COLSxROWS (e.g. 100x40)" in err, err)
-        for too_big in ("100000x100000", "0x100"):
+        for too_big in ("100000x100000", "0x100", "257x40"):
             code, out, err = t.run("snapshot", "opt_done", "--size", too_big)
             check(f"--size {too_big} is a usage error in cells, not a MemoryError",
-                  code == 2 and "cells" in err and "Traceback" not in err, err)
+                  code == 2 and "cells" in err and "Traceback" not in err
+                  and "each side must be 1 to 256 cells" in err, err)
 
         code, out, err = t.run("snapshot", "opt_done", "--representation", "licorice")
         check("an unknown representation is refused by argparse",
@@ -2122,10 +2127,10 @@ def test_snapshot_prints_a_text_structure():
         cpk = t.run("snapshot", "opt_done")[1]
         space = t.run("snapshot", "opt_done", "--representation", "vdw")[1]
         check("--representation vdw draws a different structure",
-              space != cpk and len(space.split("\n")) == 40, f"{space[:40]!r}")
+              space != cpk and len(space.splitlines()) == 40, f"{space[:40]!r}")
         see = t.run("snapshot", "opt_done", "--see-through")
         check("--see-through renders too",
-              see[0] == 0 and len(see[1].split("\n")) == 40, f"{see[0]} {see[2]}")
+              see[0] == 0 and len(see[1].splitlines()) == 40, f"{see[0]} {see[2]}")
         measured = t.run("snapshot", "opt_done", "--distances")[1]
         check("--distances adds the bond lengths", measured != cpk)
 
@@ -4320,6 +4325,44 @@ def test_a_text_click_falls_back_when_the_map_cannot_decide():
         asyncio.run(drive(root))
 
 
+def test_the_pane_and_snapshot_need_no_numpy_or_pillow():
+    """The pane and the snapshot are pure Python plus Rich.
+
+    No command's output can show that a module failed to import numpy: on a
+    machine that has it installed the test would pass whatever the source
+    said, and on one that lacks it the failure changes shape with the
+    environment. Import purity is therefore pinned in the source, the
+    exception CLAUDE.md allows (the same reason the stdlib-only probe reads
+    imports). `build/core.py` imports numpy on purpose -- it is the RDKit
+    extra's own scientific stack, not the pane's -- so `build/` is left out.
+    """
+    print("\nthe pane and the snapshot import no numpy and no Pillow")
+    import re
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1]
+    forbidden = re.compile(r"^[ \t]*(?:import|from)[ \t]+(numpy|PIL)\b", re.MULTILINE)
+    files = sorted((root / "src" / "orcamon" / "tui").glob("*.py"))
+    files.append(root / "src" / "orcamon" / "cli" / "commands" / "snapshot.py")
+    check("the scan covers the pane's modules and the snapshot handler",
+          len(files) >= 5
+          and any(path.name == "geometry_text.py" for path in files)
+          and any(path.name == "snapshot.py" for path in files),
+          f"{[path.name for path in files]}")
+    found = [(path.name, match.group(0).strip())
+             for path in files
+             for match in forbidden.finditer(path.read_text(encoding="utf-8"))]
+    check("no module of the pane or the snapshot imports numpy or Pillow",
+          not found, f"{found}")
+
+    metadata = (root / "pyproject.toml").read_text(encoding="utf-8")
+    check("pyproject has no images extra and requires neither numpy nor pillow",
+          "images =" not in metadata
+          and "numpy" not in metadata.lower()
+          and "pillow" not in metadata.lower(),
+          f"{[line for line in metadata.splitlines() if 'numpy' in line.lower() or 'pillow' in line.lower()]}")
+
+
 def test_the_text_pane_draws_with_the_cells_dot_aspect():
     print("\nD13: the text pane reads the terminal's cell and hands its dot aspect "
           "to the render")
@@ -4376,7 +4419,7 @@ def test_the_text_pane_draws_with_the_cells_dot_aspect():
         asyncio.run(drive(root))
 
 
-def test_v_cycles_the_same_representations_in_both_panes():
+def test_v_cycles_the_three_representations():
     print("\nD7: v cycles CPK -> vdW -> wireframe -> CPK in the pane")
     import asyncio
     import tempfile
@@ -4423,7 +4466,7 @@ def _hydrogen_job(root, name, count):
     return _atoms_job(root, name, atoms)
 
 
-def test_both_panes_open_with_every_hydrogen_shown():
+def test_the_pane_opens_with_every_hydrogen_shown():
     print("\nD10: the pane hides no hydrogen at any size")
     import asyncio
     import tempfile
@@ -11551,7 +11594,7 @@ def test_g_moves_atoms_between_the_layers():
 
 
 def test_every_popup_shares_one_frame():
-    print("\nevery pop-up shares one 96 x 24 frame, and closing it gives the picture back (D2)")
+    print("\nevery pop-up shares one 96 x 24 frame (D2)")
     import asyncio
     import tempfile
     import time as _time
@@ -11604,18 +11647,12 @@ def test_every_popup_shares_one_frame():
                             "? opens the shared 96 x 24 frame titled keys")
                 await pilot.press("escape")
                 await pilot.pause(0.2)
-                check("closing ? clears the overlay count and gives the picture back",
-                      app._overlays == 0 and geometry._covered is False,
-                      f"{app._overlays} {geometry._covered}")
 
                 await pilot.press("T")
                 await popup(ThemePicker, "theme",
                             "T opens the shared 96 x 24 frame titled theme")
                 await pilot.press("escape")
                 await pilot.pause(0.2)
-                check("closing the theme picker with escape gives the picture back",
-                      app._overlays == 0 and geometry._covered is False,
-                      f"{app._overlays} {geometry._covered}")
 
                 await pilot.press("T")
                 await pilot.pause(0.2)
@@ -11623,10 +11660,9 @@ def test_every_popup_shares_one_frame():
                 await pilot.pause(0.2)
                 await pilot.press("enter")
                 await pilot.pause(0.2)
-                check("keeping a theme counts the picker out and gives the picture back (D2)",
-                      app._overlays == 0 and geometry._covered is False
-                      and not isinstance(app.screen, ThemePicker),
-                      f"{app._overlays} {geometry._covered} {type(app.screen).__name__}")
+                check("keeping a theme closes the picker (D2)",
+                      not isinstance(app.screen, ThemePicker),
+                      f"{type(app.screen).__name__}")
 
                 geometry.focus()
                 await pilot.press("s")
@@ -11634,9 +11670,6 @@ def test_every_popup_shares_one_frame():
                             "s opens the shared 96 x 24 frame titled pick atoms")
                 await pilot.press("escape")
                 await pilot.pause(0.2)
-                check("closing the atom prompt gives the picture back",
-                      app._overlays == 0 and geometry._covered is False,
-                      f"{app._overlays} {geometry._covered}")
 
                 await pilot.press("s")
                 for _ in range(5):
@@ -11649,9 +11682,6 @@ def test_every_popup_shares_one_frame():
                             "e opens the shared 96 x 24 frame titled set value")
                 await pilot.press("escape")
                 await pilot.pause(0.2)
-                check("closing the value prompt gives the picture back",
-                      app._overlays == 0 and geometry._covered is False,
-                      f"{app._overlays} {geometry._covered}")
 
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -22533,6 +22563,7 @@ TESTS = [
     "test_events_announce_changes_not_the_first_scan",
     "test_notifications_reach_the_terminal_through_tmux",
     "test_the_tui_starts_one_text_pane",
+    "test_the_pane_and_snapshot_need_no_numpy_or_pillow",
     "test_a_text_click_picks_from_the_dot_owner_map",
     "test_a_pick_ring_leaves_the_nearer_atoms_cells_to_it",
     "test_a_text_click_falls_back_when_the_map_cannot_decide",
@@ -22549,8 +22580,8 @@ TESTS = [
     "test_the_text_frame_fits_the_captured_repaint_budget",
     "test_a_full_text_frame_grows_with_the_pane",
     "test_the_text_palette_never_swallows_a_colour",
-    "test_v_cycles_the_same_representations_in_both_panes",
-    "test_both_panes_open_with_every_hydrogen_shown",
+    "test_v_cycles_the_three_representations",
+    "test_the_pane_opens_with_every_hydrogen_shown",
     "test_the_pane_draws_bond_orders_from_the_shown_point",
     "test_the_order_cache_notices_a_late_block",
     "test_the_cell_size_comes_from_the_winsize",

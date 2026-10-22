@@ -2019,7 +2019,7 @@ def test_a_light_background_redraws_the_molecule():
           atom_colour(dark_frame, 1) == (255, 255, 255))
 
 
-def test_the_geometry_panes_share_one_home_for_their_visual_facts():
+def test_the_geometry_pane_has_one_home_for_its_visual_facts():
     print("\nP2: the pane's radii, colours, tints and fog live once, in the core")
     import re
     from orcamon.core import geometry
@@ -2338,7 +2338,7 @@ def test_the_text_fill_inks_every_dot_inside_a_ring():
 
 def _tones(base):
     """The four tones a filled atom's dots are drawn in (#187), built from the
-    lighting terms both panes read: three diffuse steps of the atom's own
+    lighting terms the pane reads: three diffuse steps of the atom's own
     colour and the specular step, the own colour mixed 0.55 toward white.
 
     The test builds them from `core.geometry`'s shared ambient and diffuse
@@ -2994,7 +2994,7 @@ def test_text_draws_the_environment_as_thin_desaturated_bonds():
 
 
 def test_vdw_draws_no_bond_sticks_in_text():
-    print("\nD7: vdW is drawn in text, with no bond sticks, framed like the pixel pane")
+    print("\nD7: vdW is drawn in text, with no bond sticks, framed so its spheres never clip")
     from orcamon.core.geometry import BALL_BOND_RGB, View, atom_radius
     from orcamon.tui import geometry_text
 
@@ -3194,28 +3194,34 @@ def test_text_labels_are_the_visible_unpicked_qm_atoms_numbers():
 
 
 def test_distance_labels_are_the_qm_qm_bond_lengths():
-    print("\ndistances: each visible QM-QM bond's length, two decimals, at its midpoint")
+    print("\ndistances: each visible QM-QM bond's length, two decimals, centred on "
+          "its midpoint")
     from orcamon.core.geometry import DISTANCE_RGB, View
     from orcamon.tui import geometry_text
 
     cells = (60, 30)
 
-    def written(frame, i, j):
-        """The glyphs from the pair's midpoint cell on, or None."""
-        col = int((frame.projected[i][0] + frame.projected[j][0]) / 2) // 2
-        row = int((frame.projected[i][1] + frame.projected[j][1]) / 2) // 4
+    def midpoint(frame, i, j):
+        """The cell holding the pair's projected midpoint."""
+        return (int((frame.projected[i][0] + frame.projected[j][0]) / 2) // 2,
+                int((frame.projected[i][1] + frame.projected[j][1]) / 2) // 4)
+
+    def written(frame, i, j, length):
+        """The glyphs of a `length`-character label centred on the pair's
+        midpoint cell, from the cell the centring starts at."""
+        col, row = midpoint(frame, i, j)
+        start = col - (length - 1) // 2
         out = []
-        for offset in range(5):
-            glyph = frame.glyphs.get(row * cells[0] + col + offset)
+        for offset in range(length):
+            glyph = frame.glyphs.get(row * cells[0] + start + offset)
             if glyph is None:
                 break
             out.append(glyph)
         return out
 
     def label(frame, i, j):
-        glyphs = written(frame, i, j)
-        digits = "".join(chars for chars, _style, _depth in glyphs)[:4]
-        return digits, glyphs
+        glyphs = written(frame, i, j, 4)
+        return "".join(chars for chars, _style, _depth in glyphs)[:4], glyphs
 
     atoms = [("O", 0.0, 0.0, 0.0), ("H", 0.0, 0.96, 0.0),      # the QM pair
              ("C", 5.0, 0.0, 0.0), ("C", 5.0, 1.4, 0.0)]        # an environment pair
@@ -3229,6 +3235,15 @@ def test_distance_labels_are_the_qm_qm_bond_lengths():
     check("in the shared distance colour",
           glyphs and all(style == geometry_text._style(DISTANCE_RGB, view.background)
                          for _chars, style, _depth in glyphs))
+    col, row = midpoint(measured, 0, 1)
+    start = col - (len("0.96") - 1) // 2
+    check("the number straddles the midpoint: it starts left of it, and the "
+          "midpoint cell holds its middle character",
+          start == col - 1
+          and measured.glyphs[col + row * cells[0]][0] == "0.96"[col - start]
+          and set(measured.glyphs) == {row * cells[0] + start + offset
+                                       for offset in range(len("0.96"))},
+          f"midpoint {col}, start {start}, glyphs {measured.glyphs}")
     env = geometry_text.render_dots(
         [("O", 0.0, 0.0, 0.0), ("C", 5.0, 0.0, 0.0), ("C", 5.0, 1.4, 0.0)],
         *cells, View(elev=0, azim=0, show_labels=False, fog=False,
@@ -3239,7 +3254,7 @@ def test_distance_labels_are_the_qm_qm_bond_lengths():
 
     silent = geometry_text.render_dots(atoms, *cells, view, {0, 1})
     check("without show_distances nothing is written at the same cell",
-          not written(silent, 0, 1), f"{written(silent, 0, 1)}")
+          not written(silent, 0, 1, 4), f"{written(silent, 0, 1, 4)}")
 
     pair = [("H", 0.0, 0.0, 0.0), ("H", 0.0, 0.70, 0.0)]
     shown = geometry_text.render_dots(
@@ -3255,9 +3270,24 @@ def test_distance_labels_are_the_qm_qm_bond_lengths():
           not any(chars.isdigit() for chars, _style, _depth in hidden.glyphs.values()),
           f"{hidden.glyphs}")
 
+    # Occlusion: a much nearer, larger vdW ball covers atoms behind it.
+    def vdw(pair_atoms):
+        return geometry_text.render_dots(
+            pair_atoms, *cells, View(elev=0, azim=0, show_labels=False, fog=False,
+                                     see_through=False, show_distances=True,
+                                     representation="vdw"))
+
+    covered = vdw([("K", 4.0, 0.0, 0.0), ("C", 0.0, -0.7, 0.0), ("C", 0.0, 0.7, 0.0)])
+    check("a pair with both ends hidden behind a nearer atom draws no distance",
+          not any(chars.isdigit() for chars, _style, _depth in covered.glyphs.values()),
+          f"{covered.glyphs}")
+    one_shown = vdw([("K", 4.0, 0.0, 0.0), ("C", 0.0, 0.0, 0.0), ("C", 0.0, 1.7, 0.0)])
+    check("with one end visible the same pair draws it",
+          label(one_shown, 1, 2)[0] == "1.70", f"{one_shown.glyphs}")
+
 
 def test_a_pick_is_ringed_and_labelled_in_text():
-    print("\nD11: a pick is a cyan ring at the pixel pane's scale with its number at the centre")
+    print("\nD11: a pick is a cyan ring at the shared ring scale, with its number at the centre")
     import math as _math
     from orcamon.core.geometry import (
         BALL_SCALE, DEFAULT_VDW_RADIUS, LABEL_RGB, SELECTION_RGB,
@@ -6018,7 +6048,7 @@ def test_a_job_that_prints_no_geometry_shows_the_one_it_wrote():
         check("and counted in the summary", build_report(job).n_atoms == 6)
         first = job.file_geometry
         job.refresh(gone)
-        check("an unchanged file is the same object, so the pixel panes do not redraw",
+        check("an unchanged file is the same object, so the pane does not redraw",
               job.file_geometry is first)
 
         os.remove(d / "job.solvator.xyz")
@@ -9232,7 +9262,7 @@ TESTS = [
     "test_the_selection_is_ringed_and_labelled",
     "test_a_group_is_drawn_tinted",
     "test_a_light_background_redraws_the_molecule",
-    "test_the_geometry_panes_share_one_home_for_their_visual_facts",
+    "test_the_geometry_pane_has_one_home_for_its_visual_facts",
     "test_text_atoms_are_outline_circles_sized_by_radius",
     "test_text_outlines_fall_back_to_a_dot_below_the_threshold",
     "test_text_depth_hides_what_lies_behind",

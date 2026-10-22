@@ -28,7 +28,7 @@ from .units import EH_TO_KJ_PER_MOL, KCAL_TO_KJ
 @dataclass(eq=False)
 class PathPoint:
     """One point of an IRC or NEB path. Stands in for a GeometryPoint in the
-    panes and in `geom`, with no cycle: `label` is what it is called."""
+    pane and in `geom`, with no cycle: `label` is what it is called."""
 
     kind: str                 # "irc" | "neb"
     index: int                # IRC: signed (backward < 0, TS 0, forward > 0); NEB: the image
