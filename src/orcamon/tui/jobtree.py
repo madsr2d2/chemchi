@@ -7,7 +7,9 @@ The trie and the row layout live here, free of Textual and numpy, so
 into them, `folders` lists what can be folded, and `ancestors` says which
 folds a job needs to be shown. A job is the file it is read from, under its
 directory's folder. A folder row shows only its most severe kind and its
-count: `folder_rollup` decides both, unthemed. A search flattens the tree:
+count: `folder_rollup` decides both, unthemed, and `folder_rollups` gives it
+for every folder of a tree, the ones a fold hides included. A search flattens
+the tree:
 `matches` is the label-or-file predicate, `match_rank` puts the query's
 contiguous matches above its subsequence-only ones, and `build_flat_rows` the
 matching rows, with `build_view` choosing between the flat list and the tree.
@@ -163,6 +165,43 @@ def folders(entries: list[tuple[str, str]]) -> list[str]:
 
     walk(_tree(entries))
     return order
+
+
+def _jobs_below(node: _Node) -> list[str]:
+    """Every job label below `node`: its own when it is a file leaf, and the
+    leaves' below it otherwise."""
+    if node.job is not None:
+        return [node.job]
+    return [label for child in node.children.values() for label in _jobs_below(child)]
+
+
+def folder_rollups(
+    entries: list[tuple[str, str]],
+    open_folders: set[str],
+    statuses: dict[str, tuple[str, bool]],
+) -> dict[str, tuple[str, int] | None]:
+    """Every folder row's rollup, keyed by the folder path its row is keyed by
+    (D5, D9, D10): `folder_rollup` for each folder of the tree, whether a fold
+    shows it or not, so a caller can memoise a hidden folder's count and a
+    reopened row shows what it now has. `statuses` maps a job's label to its
+    status value and Attention flag, as `folder_rollup` takes them; a job they
+    do not name -- one the scan has not parsed yet -- counts as nothing."""
+    rollups: dict[str, tuple[str, int] | None] = {}
+
+    def walk(node: _Node) -> None:
+        for child in node.children.values():
+            if child.children:
+                row = Row("dir:" + child.path, "", 0, None, child.path,
+                          child.path in open_folders,
+                          any(not below.children
+                              for below in child.children.values()))
+                rollups[child.path] = folder_rollup(
+                    row, [statuses[label] for label in _jobs_below(child)
+                          if label in statuses])
+            walk(child)
+
+    walk(_tree(entries))
+    return rollups
 
 
 def _cut(text: str, width: int) -> str:
