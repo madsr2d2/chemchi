@@ -42,7 +42,7 @@ from orcamon.core.parser import IrcRow, JobState, NebRow  # noqa: E402
 from orcamon.core.report import (  # noqa: E402
     REPORT_SCHEMA, STEP_ROWS, JobReport, build_report, geometry_shown, render_markup,
     render_plain, render_steps_markup, render_steps_plain, render_summary_markup,
-    render_summary_plain, status_style, steps_rows, summary_lines,
+    render_summary_plain, scan_profile, status_style, steps_rows, summary_lines,
 )
 from orcamon.core.job import Job  # noqa: E402
 from orcamon.core.liveness import Liveness  # noqa: E402
@@ -753,6 +753,45 @@ There will be   2 constrained geometry optimizations.
     atoms, shown = geometry_shown(_Job(state), step2)
     check("step 2's cycle 1 draws step 2's geometry, not step 1's",
           shown is step2 and atoms[0][1] == 21.0, f"x0 = {atoms[0][1]}")
+
+
+def test_a_scan_step_stays_on_the_profile_between_its_cycles():
+    print("\na scan step stays on the profile while its next cycle is printing")
+    state = JobState(path=Path("/nonexistent"))
+    _feed(state, """
+There is 1 parameter to be scanned.
+There will be   2 constrained geometry optimizations.
+""")
+    counts = []
+    for step in (1, 2):
+        _feed(state, f"""
+         *************************************************************
+         *               RELAXED SURFACE SCAN STEP   {step}               *
+         *                                                           *
+         *                 Bond (130, 128)  :   {1.3 + step / 10:.8f}           *
+         *************************************************************
+""")
+        for cycle in (1, 2, 3):
+            _cycle(state, cycle)
+            _geometry(state, 3, x=10 * step + cycle)
+            # The coordinate block opens the new cycle's point, which has no
+            # energy yet. The chart's profile must keep the step's last point
+            # rather than letting the step fall out of it.
+            counts.append(len(scan_profile(state)))
+            if (step, cycle) == (2, 3):
+                check("step 2 is still plotted while its third cycle has no "
+                      "energy yet, against its last energized geometry",
+                      [p.scan_step for p in scan_profile(state)] == [1, 2]
+                      and state.scan_points[2].key == (2, 2),
+                      f"{[(p.scan_step, p.key) for p in scan_profile(state)]}")
+            state.feed_line(f"FINAL SINGLE POINT ENERGY     -{100 + step + cycle / 10:.6f}")
+            counts.append(len(scan_profile(state)))
+    check("the number of profile points never falls -- the chart never steps "
+          "back while a cycle is being printed", counts == sorted(counts),
+          f"{counts}")
+    check("each step's profile point is its newest geometry with an energy",
+          state.scan_points[1].key == (1, 3) and state.scan_points[2].key == (2, 3),
+          f"{state.scan_points[1].key} {state.scan_points[2].key}")
 
 
 def test_a_missing_geometry_is_labelled_not_borrowed_silently():
@@ -9227,6 +9266,7 @@ TESTS = [
     "test_a_multilayer_energy_is_the_total",
     "test_the_parser_reads_thermochemistry_per_temperature",
     "test_a_scan_is_keyed_by_step_and_cycle",
+    "test_a_scan_step_stays_on_the_profile_between_its_cycles",
     "test_a_missing_geometry_is_labelled_not_borrowed_silently",
     "test_every_imaginary_frequency_is_kept",
     "test_a_numerical_hessian_reports_its_progress",

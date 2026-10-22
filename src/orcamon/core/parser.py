@@ -567,9 +567,11 @@ class JobState:
     # scrub back through an optimization or scan instead of only ever showing
     # the latest. Bounded, so a long scan keeps its most recent cycles...
     points: deque = field(default_factory=lambda: deque(maxlen=HISTORY_LEN))
-    # ...and, separately and unbounded, the latest point of every scan step:
-    # the scan's profile, which is what the chart shows by default, survives
-    # however many cycles the steps take between them.
+    # ...and, separately and unbounded, the newest point of every scan step
+    # that has printed an ENERGY: the scan's profile, which is what the chart
+    # shows by default, survives however many cycles the steps take between
+    # them. A new cycle's point joins it only when its energy is printed, so
+    # a step in progress is never missing from the profile between cycles.
     scan_points: dict = field(default_factory=dict)
     # 0-based indices of the high-level ("QM1") layer within `atoms`, for a
     # multilayer (QM/MM, QM/XTB, ONIOM) job -- None for an ordinary job with
@@ -654,8 +656,6 @@ class JobState:
             return self.points[-1]
         point = GeometryPoint(scan_step=self.scan_step, cycle=self.cycle)
         self.points.append(point)
-        if self.scan_step is not None:
-            self.scan_points[self.scan_step] = point
         return point
 
     def reset_for_restart(self) -> None:
@@ -869,6 +869,13 @@ class JobState:
                 self.final_energy, self.final_energy_label = energy, label
                 point = self.current_point()
                 point.energy, point.energy_label = energy, label
+                if point.scan_step is not None:
+                    # The profile takes the step's newest point only now that
+                    # it has an energy. Promoting the point when its geometry
+                    # block opened it (before ORCA prints the energy) made the
+                    # step vanish from the chart between cycles, so the scan
+                    # appeared to step backwards.
+                    self.scan_points[point.scan_step] = point
 
         self._feed_thermochemistry(line)
 
