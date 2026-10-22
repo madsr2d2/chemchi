@@ -205,7 +205,7 @@ The pane of the TUI that draws the selected job's molecule, and the only one: te
 _Avoid_: geometry view, viewer, canvas
 
 **Text pane**:
-The geometry pane's renderer: each cell is one braille character over a 2x4 dot grid, and a filled atom above the level-of-detail threshold is a shaded disc in four tones. It is the whole rendering -- there is no pixel mode to switch to.
+The geometry pane's renderer: each cell is one braille character over a 2x4 dot grid, and a filled atom is a shaded disc in four tones, however small it is drawn -- one under a dot across is that dot. It is the whole rendering -- there is no pixel mode to switch to.
 _Avoid_: braille pane, terminal renderer, text mode
 
 **Braille cell**:

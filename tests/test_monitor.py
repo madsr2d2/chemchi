@@ -2121,8 +2121,7 @@ def test_the_geometry_pane_has_one_home_for_its_visual_facts():
 
 
 def test_text_atoms_are_outline_circles_sized_by_radius():
-    print("\nD1: an atom above the detail threshold is a ring sized by its radius, "
-          "and zoom doubles it")
+    print("\nD1: an atom is a ring sized by its radius, and zoom doubles it")
     from orcamon.core.geometry import View, atom_radius
     from orcamon.tui import geometry_text
 
@@ -2131,8 +2130,8 @@ def test_text_atoms_are_outline_circles_sized_by_radius():
     # doubles -- at zoom 1 the frame already fills the pane.
     view = View(elev=0, azim=0, zoom=0.5, show_labels=False)
     frame = geometry_text.render_dots(atoms, 20, 10, view)
-    check("both atoms are above the level-of-detail threshold",
-          min(atom_radius(atom[0], "cpk", False) * frame.scale for atom in atoms) >= geometry_text.LOD_DOTS)
+    check("both atoms are wide enough to measure a ring",
+          min(atom_radius(atom[0], "cpk", False) * frame.scale for atom in atoms) >= 1.5)
 
     def owned(i):
         return [k for k in range(len(frame.owner)) if frame.owner[k] == i]
@@ -2163,28 +2162,38 @@ def test_text_atoms_are_outline_circles_sized_by_radius():
           f"C {r1:.1f} -> {zoomed_radius(0):.1f}, H {r2:.1f} -> {zoomed_radius(1):.1f}")
 
 
-def test_text_outlines_fall_back_to_a_dot_below_the_threshold():
-    print("\nD2: below 1.6 dots an atom is one ●, and wireframe keeps only what it should")
+def test_text_draws_every_atom_as_braille_however_small():
+    print("\nD2: an atom of any size is braille dots, never a glyph")
     from orcamon.core.geometry import View, atom_radius
     from orcamon.tui import geometry_text
 
     lone = [("C", 0.0, 0.0, 0.0)]
     view = View(elev=0, azim=0, show_labels=False)
     frame = geometry_text.render_dots(lone, 2, 1, view)
+    text = frame.to_text().plain
     radius = atom_radius("C", "cpk", False) * frame.scale
-    text = geometry_text.render(lone, 2, 1, view).plain
-    check("an atom whose projected R is under 1.6 dots draws one ● and no braille ring",
-          radius < geometry_text.LOD_DOTS and text.count(geometry_text.ATOM_DOT) == 1
-          and not any(0x2800 < ord(ch) <= 0x28FF for ch in text),
-          f"R {radius:.2f}, {text!r}")
+    owned = sum(1 for owner in frame.owner if owner == 0)
+    check("a small atom is a ring of its own dots and no glyph",
+          radius < 1.6 and "●" not in text and owned > 1
+          and any(0x2800 < ord(ch) <= 0x28FF for ch in text),
+          f"R {radius:.2f}, {owned} dots, {text!r}")
+
+    tiny_view = View(elev=0, azim=0, zoom=0.25, show_labels=False)
+    tiny = geometry_text.render_dots(lone, 2, 1, tiny_view)
+    tiny_text = tiny.to_text().plain
+    tiny_radius = atom_radius("C", "cpk", False) * tiny.scale
+    check("an atom under one dot is that one dot, in its own colour, no glyph",
+          tiny_radius < 1.0 and "●" not in tiny_text
+          and sum(1 for owner in tiny.owner if owner == 0) == 1
+          and sum(1 for ch in tiny_text if 0x2800 < ord(ch) <= 0x28FF) == 1,
+          f"R {tiny_radius:.2f}, {tiny_text!r}")
 
     wire = [("C", 0.0, -1.5, 0.0), ("C", 0.0, 0.0, 0.0), ("C", 0.0, 3.5, 0.0)]
     bare = geometry_text.render(wire, 20, 10,
                                 View(elev=0, azim=0, representation="wireframe",
                                      show_labels=False)).plain
-    check("wireframe: a bonded atom draws only its bonds; an unbonded one keeps its ●",
-          bare.count(geometry_text.ATOM_DOT) == 1
-          and any(0x2800 < ord(ch) <= 0x28FF for ch in bare),
+    check("wireframe: a bonded atom draws only its bonds; an unbonded one a dot",
+          "●" not in bare and any(0x2800 < ord(ch) <= 0x28FF for ch in bare),
           repr(bare))
 
 
@@ -3011,7 +3020,7 @@ def test_text_draws_the_environment_as_thin_desaturated_bonds():
     zero_screen = (int(frame.projected[0][0]), int(frame.projected[0][1]))
     lone_screen = (int(frame.projected[5][0]), int(frame.projected[5][1]))
     lone_cell = (lone_screen[1] // 4) * 30 + lone_screen[0] // 2
-    check("an unbonded environment atom draws nothing, not even a ●",
+    check("an unbonded environment atom draws nothing, not even a dot",
           not any(frame.owner[k] in (0, 5) for k in range(len(frame.owner)))
           and lone_cell not in frame.glyphs)
 
@@ -3761,16 +3770,16 @@ def test_picking_follows_the_dot_aspect():
     from orcamon.core.geometry import View, pick_atom, screen_positions
     from orcamon.tui import geometry_text
 
-    # World z is screen y at elev 0, azim 0, and a hydrogen is below the LOD
-    # threshold here, so the whole atom is one `●` cell.
+    # World z is screen y at elev 0, azim 0, and these hydrogens are about a
+    # dot and a half across here, so each is a couple of braille dots.
     atoms = [("H", 0.0, 0.0, 6.4), ("H", 0.0, 0.0, -6.4)]
     view = View(elev=0, azim=0, show_labels=False)
     frame, cells = (64, 100), (32, 25)
     click = (16, 3)  # the cell the aspect-1.2 position is drawn in
     drawn = geometry_text.render_dots(atoms, cells[0], cells[1], view, dot_aspect=1.2)
-    glyph = drawn.glyphs.get(click[1] * cells[0] + click[0])
-    check("at dot_aspect 1.2 this dot-sized atom is drawn in the clicked cell",
-          glyph is not None and glyph[0] == geometry_text.ATOM_DOT, f"{drawn.glyphs}")
+    check("at dot_aspect 1.2 this small atom's own dots are in the clicked cell",
+          geometry_text.atom_at(drawn, click, cells) == 0,
+          f"{[drawn.dot(dx, dy) for dx, dy in ((32, 15), (32, 14))]}")
     check("at dot_aspect 1.2 the fallback picks the atom drawn under the click",
           pick_atom(atoms, view, frame, cells, click, dot_aspect=1.2) == 0)
     check("at the default aspect the same click picks nothing: only the corrected "
@@ -9304,7 +9313,7 @@ TESTS = [
     "test_a_light_background_redraws_the_molecule",
     "test_the_geometry_pane_has_one_home_for_its_visual_facts",
     "test_text_atoms_are_outline_circles_sized_by_radius",
-    "test_text_outlines_fall_back_to_a_dot_below_the_threshold",
+    "test_text_draws_every_atom_as_braille_however_small",
     "test_text_depth_hides_what_lies_behind",
     "test_text_cells_keep_one_atom",
     "test_the_text_fill_inks_every_dot_inside_a_ring",

@@ -275,10 +275,10 @@ that shading is per-cell colour, since a cell averages its dots into one.
 
 **orcamon has one renderer, in text.** `geometry_text.py` is not a rasteriser:
 a cell is a braille character over a 2x4 dot grid, so occlusion is a dot's
-depth, not a z-buffer over pixels. Atoms above the level-of-detail threshold
-are filled discs -- a ring around an inked inside, shaded in four tones built
-from the same ambient, diffuse and specular terms the pane's light gives --
-with bonds as braille lines and every cell in 256 colours. It carries fog,
+depth, not a z-buffer over pixels. Atoms are filled discs, however small: a
+ring around an inked inside, shaded in four tones built from the same
+ambient, diffuse and specular terms the pane's light gives, with bonds as
+braille lines and every cell in 256 colours. It carries fog,
 separate QM and environment layers, a see-through mode, silhouette rings, the
 picks' rings and labels, and distance labels, all in pure Python with no
 numpy. It is the whole product: there is no pixel mode to switch to, and

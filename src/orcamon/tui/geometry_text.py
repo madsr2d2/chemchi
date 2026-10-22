@@ -16,12 +16,13 @@ Each cell is a 2x4 grid of braille dots. A dot carries a depth and a colour,
 and a nearer dot replaces a farther one, so an atom's filled disc and ring
 hide what lies behind them; with see-through on, the environment layer is a
 second buffer composited under the QM one, ghosted toward whatever lies
-behind it. Atoms above the level-of-detail threshold are filled balls -- a
-one-dot ring around an inked disc, shaded in three diffuse steps with a
-specular highlight, each dot from its own surface normal so the ball reads as
-a lit surface -- and below it they stay a single `●`. The dot buffer is
-`render_dots`' `Frame`: `render` only turns it into cells, and the pane's
-click reads the same buffer's owner map (D14).
+behind it. Every atom is a filled ball -- a one-dot ring around an inked
+disc, shaded in three diffuse steps with a specular highlight, each dot from
+its own surface normal so the ball reads as a lit surface -- however small it
+is drawn: an atom under a dot across is that one dot, never a glyph, so the
+pane draws no character that is not a label. The dot buffer is `render_dots`'
+`Frame`: `render` only turns it into cells, and the pane's click reads the
+same buffer's owner map (D14).
 
 A cell is one character and so one colour, which eight dots cannot always
 agree on. `_resolve_cells` settles it: the atom that owns most of a cell's
@@ -63,8 +64,6 @@ from ..core.geometry import (
     camera_forward, element_color,
 )
 
-ATOM_DOT = "●"  # an atom below the level-of-detail threshold
-LOD_DOTS = 1.6  # below this radius, in dots, an atom is one `●` (D2)
 PICK_RING_MIN_DOTS = 2.5  # a pick's ring never shrinks below this (D11)
 
 # Braille: each cell is a 2x4 dot grid, dot (x, y) -> bit.
@@ -82,8 +81,8 @@ def _style(colour, background) -> Style:
     palette, so a run costs `38;5;N` rather than a truecolour triplet. The
     exception is a colour whose nearest entry is the background's own: that
     colour would vanish into the pane, so it keeps its truecolour. Every dot,
-    label, pick ring and `●` style goes through here, which is why this is
-    the module's only `Style` construction site."""
+    label and pick ring style goes through here, which is why this is the
+    module's only `Style` construction site."""
     background_key = _hex(background)
     key = (_hex(colour), background_key)
     style = _STYLES.get(key)
@@ -214,7 +213,9 @@ def _disc(tenths: int, aspect: float = 1.0):
     on screen: `R` dots across and `R * aspect` dots down, with the inside's
     distance measured in dot widths. The tone step is the dot's own surface
     normal, `(dx / R, -(dy/aspect) / R, factor)`, which division by the
-    aspect keeps lit from the upper left however the cell stretches."""
+    aspect keeps lit from the upper left however the cell stretches. A radius
+    under one dot has no inside at all -- every dot it can reach is ring -- so
+    the smallest disc is a single dot at the atom's centre."""
     radius = tenths / 10.0
     reach = int(math.ceil(radius))
     reach_rows = int(math.ceil(radius * aspect))
@@ -929,12 +930,6 @@ def render_dots(
             continue
         R = r * scale
         rgb = fogged(element_rgb(element), atom_depth, True)
-        if R < LOD_DOTS:
-            row, col = int(projected[i][1]) // 4, int(projected[i][0]) // 2
-            if 0 <= row < height:
-                _put_glyph(frame, width, height, row, col, ATOM_DOT,
-                           _style(rgb, background), atom_depth)
-            continue
         # D1/D3: a one-dot ring at the atom's centre depth, and an inside
         # filled at the sphere's surface depth (#182) in the atom's four tones
         # (#187). The ladder is built once per atom, and kept for the cell
@@ -1056,20 +1051,12 @@ def render_dots(
     # centred on the atom. An atom with no drawn dot of its own left is
     # hidden behind a nearer one and gets none (the same occlusion rule the
     # owner map answers); in wireframe a bonded atom is visible through its
-    # bond halves.
+    # bond halves, and an atom under a dot across keeps the one dot it is.
     if view.show_labels:
         for i in range(n):
             if not visible[i] or not is_qm[i] or i in picked:
                 continue
-            element = atoms[i][0]
-            r = atom_radius(element, representation, has_bond[i])
-            if r is not None and r * scale < LOD_DOTS:
-                row, col = int(projected[i][1]) // 4, int(projected[i][0]) // 2
-                if 0 <= row < height:
-                    cell = row * width + col
-                    if frame.cell_bits[cell] and frame.cell_depth[cell] > projected[i][2]:
-                        continue
-            elif i not in drawn:
+            if i not in drawn:
                 continue
             row, col = int(projected[i][1]) // 4, int(projected[i][0]) // 2
             if 0 <= row < height:

@@ -209,18 +209,19 @@ a job restarted some other way, where liveness cannot see it, can read
   steps through its real modes, lowest frequency first; `o` rocks the
   molecule. The pane paces its own frames, reads the depth of Textual's
   terminal writer queue and slows down while it is full, so a slow link
-  settles at the rate it can carry. Atoms above the level-of-detail
-  threshold are depth-ordered shaded balls, filled at every size and shaded
-  in three diffuse steps with a specular highlight, each dot from its own
-  surface normal, with bonds as braille lines; a cell is one colour -- the
-  mean of its ink snapped to its owner's ladder -- and goes to the atom that
-  owns most of it, so a rim blends its ring and its fill, and fog fades by
-  depth in three steps. The drawing is corrected for the terminal's cell
-  shape, so the molecule keeps its proportions in any font. The pane draws
-  the bond orders ORCA and xtb print -- dashed for a weak bond, two lines for
-  a double, three for a triple -- for the geometry on screen; while following
-  a job whose newest point has no orders block, the first printed geometry's
-  block is drawn and the title says so (`orders: cycle 1`).
+  settles at the rate it can carry. Atoms are depth-ordered shaded balls,
+  filled at every size and shaded in three diffuse steps with a specular
+  highlight, each dot from its own surface normal -- one under a dot across
+  is a single braille dot -- with bonds as braille lines; a cell is one
+  colour -- the mean of its ink snapped to its owner's ladder -- and goes to
+  the atom that owns most of it, so a rim blends its ring and its fill, and
+  fog fades by depth in three steps. The drawing is corrected for the
+  terminal's cell shape, so the molecule keeps its proportions in any font.
+  The pane draws the bond orders ORCA and xtb print -- dashed for a weak
+  bond, two lines for a double, three for a triple -- for the geometry on
+  screen; while following a job whose newest point has no orders block, the
+  first printed geometry's block is drawn and the title says so
+  (`orders: cycle 1`).
 - **Theme**: `T` opens a theme picker of the 19 themes the chart and the
   geometry pane can draw with: the two ANSI ones are left out, because they
   draw with the terminal's own colours. Moving the highlight previews a theme, Enter
