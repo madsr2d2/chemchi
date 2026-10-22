@@ -4400,9 +4400,10 @@ def test_a_text_click_falls_back_when_the_map_cannot_decide():
             hx = int(round(frame.projected[0][0]))
             hy = int(round(frame.projected[0][1]))
             cell = (hx // 2, hy // 4)
-            check("the hydrogen is a dot, below the level-of-detail threshold",
-                  frame.dot(hx, hy)[2] is None
-                  and 0.28 * 1.1 * frame.scale < 1.6, f"R {0.28 * 1.1 * frame.scale:.2f}")
+            check("the hydrogen is a small atom drawn as its own braille dot",
+                  frame.dot(hx, hy)[1] != 0
+                  and frame.owner[hy * frame.dots_w + hx] == 0,
+                  f"R {0.28 * 1.1 * frame.scale:.2f}")
             dx = pane.content_region.x - pane.region.x
             dy = pane.content_region.y - pane.region.y
             await pilot.click("#geometry", offset=(cell[0] + dx, cell[1] - 1 + dy))
