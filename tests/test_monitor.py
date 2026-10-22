@@ -4354,6 +4354,17 @@ def test_the_jobs_list_owns_the_list():
           "a/ok" not in listing.records
           and "w/extra" in [one.label for one in listing.jobs],
           f"{list(listing.records)} {[one.label for one in listing.jobs]}")
+    listing.close_all_folders()
+    check("apply_discovery opens a newly discovered Job's own folder at once (D10)",
+          listing.apply_discovery([job("v/fresh")], set()) is True
+          and listing.open_folders == {"v/fresh"}, f"{listing.open_folders}")
+    # Two Jobs in one directory at the root share the root itself, so their
+    # tree paths name a file with no folder row above it.
+    check("a newly discovered top-level Job has no own folder to open (D10)",
+          listing.apply_discovery(
+              [Job(root / "shared", "job", root, label="s1"),
+               Job(root / "shared", "job", root, label="s2")], set()) is False
+          and listing.open_folders == {"v/fresh"}, f"{listing.open_folders}")
     check("apply_scan ignores a result for a Label not in the list",
           listing.apply_scan([("ghost", object())]) == [], "")
 
