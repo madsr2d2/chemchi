@@ -2461,7 +2461,7 @@ class JobTree(DataTable):
             self.app.cycle_sort(key)
 
     def _current(self) -> jobtree.Row | None:
-        rows = self.app._rows
+        rows = self.app.jobs_list.visible_rows
         index = self.cursor_coordinate.row
         return rows[index] if 0 <= index < len(rows) else None
 
@@ -2483,7 +2483,7 @@ class JobTree(DataTable):
             return
         # Not folded open (or a plain job): step out to the nearest folder
         # row above, which is this row's parent.
-        rows = self.app._rows
+        rows = self.app.jobs_list.visible_rows
         for index in range(self.cursor_coordinate.row - 1, -1, -1):
             if rows[index].folder is not None and rows[index].depth < row.depth:
                 self.move_cursor(row=index)
@@ -2899,14 +2899,6 @@ class MonitorApp(App):
     @open_folders.setter
     def open_folders(self, folders: set[str]) -> None:
         self.jobs_list.open_folders = folders
-
-    @property
-    def _rows(self) -> list[jobtree.Row]:
-        return self.jobs_list._rows
-
-    @property
-    def _shown_keys(self) -> set[str]:
-        return self.jobs_list._shown_keys
 
     @property
     def _tree_paths(self) -> dict[str, str]:
@@ -3706,8 +3698,9 @@ class MonitorApp(App):
                 return
             except RowDoesNotExist:
                 pass
-        if self._rows and self._rows[0].job is not None:
-            self.selected_label = self._rows[0].job
+        rows = self.jobs_list.visible_rows
+        if rows and rows[0].job is not None:
+            self.selected_label = rows[0].job
             table.move_cursor(row=0)
             self.update_detail()
 
@@ -3742,19 +3735,19 @@ class MonitorApp(App):
         remembered = self._cursor_key()
         table.clear()
         self._update_headers(table)
-        self.jobs_list.rows(self._job_col_width())
+        rows = self.jobs_list.rows(self._job_col_width())
         self._rendered_folders = {}
         jobs = {job.label: job for job in self.jobs}
-        for row in self._rows:
+        for row in rows:
             cells = self._row_cells(row, jobs)
             if row.job is None:
                 self._rendered_folders[row.key] = cells[0].plain
             table.add_row(row.text, *cells, key=row.key)
-        if to_top and self._rows:
+        if to_top and rows:
             table.move_cursor(row=0)
             table.scroll_y = 0
-            if self._rows[0].job is not None:
-                self.selected_label = self._rows[0].job
+            if rows[0].job is not None:
+                self.selected_label = rows[0].job
                 self.update_detail()
         elif self.search_query or self.sort_column:
             self._restore_selection(table)
@@ -3784,7 +3777,7 @@ class MonitorApp(App):
     def _refresh_folder_rows(self, table: JobTree) -> None:
         """Keep each shown folder row's count of what needs a look below it
         current, writing only a cell whose text changed (D9)."""
-        for row in self._rows:
+        for row in self.jobs_list.visible_rows:
             if row.job is not None:
                 continue
             status = _folder_status(row, self._jobs_under(row.folder),
@@ -3804,7 +3797,8 @@ class MonitorApp(App):
         """Apply a discovery pair on the main thread (ADR-0002). A removed job
         takes its row and its one list record with it; when it was the selected
         job, the selection moves to its neighbour so the panes never keep
-        drawing a job that is not there."""
+        drawing a job that is not there. The list opens a newly discovered
+        job's own folder itself (D10)."""
         selected_removed = self.selected_label in removed
         successor = self._successor_label(removed) if selected_removed else None
         for label in removed:
@@ -3814,13 +3808,6 @@ class MonitorApp(App):
         self.jobs_list.apply_discovery(new, removed)
         if selected_removed:
             self.selected_label = successor
-        if new:
-            # D10: a job discovered later opens its own folder at once.
-            entries = self._tree_entries()
-            for job in new:
-                own = jobtree.own_folder(job.label, entries)
-                if own is not None:
-                    self.open_folders.add(own)
         self._rebuild_rows()
         if removed:
             if successor is not None:
@@ -3890,7 +3877,7 @@ class MonitorApp(App):
             # Recorded for every job, but written only when its row is shown
             # (D7): a fold hides rows, not the data a later open needs.
             self._rendered_rows[job.label] = cells
-            if not changed or job.label not in self._shown_keys:
+            if not changed or job.label not in self.jobs_list.shown_keys:
                 continue
             table.update_cell(
                 job.label,
