@@ -2324,30 +2324,29 @@ def _job_on_disk(job: Job) -> bool:
         return False
 
 
-def _folder_status(jobs, palette: dict[str, str]) -> Text:
-    """A folder row's status cell (D5): only its most severe kind and its
-    count -- failed or stopped before running, stalled? or quiet, before
-    queue, before flag -- and empty when nothing needs a look. `jobs` are the
-    parsed jobs under the folder; the caller filters them."""
-    failed = sum(job.status in (Status.FAILED, Status.STOPPED) for job in jobs)
-    running = sum(job.status in (Status.RUNNING, Status.STALLED, Status.QUIET)
-                  for job in jobs)
-    queued = sum(job.status is Status.QUEUED for job in jobs)
-    flagged = sum(
-        bool(job.flags) and job.status not in (
-            Status.RUNNING, Status.STALLED, Status.QUIET,
-            Status.QUEUED, Status.FAILED, Status.STOPPED)
-        for job in jobs
-    )
-    if failed:
-        return Text(f"{failed} fail", style=themed(STATUS_STYLE[Status.FAILED], palette))
-    if running:
-        return Text(f"{running} run", style=themed(STATUS_STYLE[Status.RUNNING], palette))
-    if queued:
-        return Text(f"{queued} queue", style=themed(STATUS_STYLE[Status.QUEUED], palette))
-    if flagged:
-        return Text(f"{flagged} flag", style=themed(FINISHED_WITH_FLAGS_STYLE, palette))
-    return Text("")
+# D5, D9: how each kind `jobtree.folder_rollup` yields is worded and styled in
+# a folder row's status cell. The precedence itself stays in the pure tree.
+FOLDER_CELL = {
+    "failed": ("fail", STATUS_STYLE[Status.FAILED]),
+    "running": ("run", STATUS_STYLE[Status.RUNNING]),
+    "queued": ("queue", STATUS_STYLE[Status.QUEUED]),
+    "flagged": ("flag", FINISHED_WITH_FLAGS_STYLE),
+}
+
+
+def _folder_status(row: jobtree.Row, jobs, palette: dict[str, str]) -> Text:
+    """A folder row's status cell (D5, D9): the pure rollup's kind and count,
+    worded and themed here; empty when the rollup yields nothing, which
+    includes the row shown open directly over a file row that carries the
+    status (D10). `jobs` are the parsed jobs under the folder; the caller
+    filters them."""
+    rollup = jobtree.folder_rollup(
+        row, [(job.status.value, bool(job.flags)) for job in jobs])
+    if rollup is None:
+        return Text("")
+    kind, count = rollup
+    word, style = FOLDER_CELL[kind]
+    return Text(f"{count} {word}", style=themed(style, palette))
 
 
 def _files_under(directory: Path) -> int:
@@ -3650,10 +3649,8 @@ class MonitorApp(App):
         """The status cell of one tree row (D5): a job's cached short status,
         or the folder's count of its most severe kind."""
         if row.job is None:
-            if row.is_open and row.holds_file:
-                # D10: the file row below carries the status.
-                return (Text(""),)
-            return (_folder_status(self._jobs_under(row.folder), theme_palette(self)),)
+            return (_folder_status(row, self._jobs_under(row.folder),
+                                   theme_palette(self)),)
         job = jobs[row.job]
         if job.parsed and job.label in self._rendered_rows:
             status = self._rendered_rows[job.label][0]
@@ -3783,10 +3780,8 @@ class MonitorApp(App):
         for row in self.jobs_list.visible_rows:
             if row.job is not None:
                 continue
-            if row.is_open and row.holds_file:
-                status = Text("")  # D10: the file row below carries the status
-            else:
-                status = _folder_status(self._jobs_under(row.folder), theme_palette(self))
+            status = _folder_status(row, self._jobs_under(row.folder),
+                                    theme_palette(self))
             if self._rendered_folders.get(row.key) == status.plain:
                 continue
             self._rendered_folders[row.key] = status.plain
