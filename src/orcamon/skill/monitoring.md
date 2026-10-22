@@ -71,11 +71,16 @@ than one call per pair: one line each, and a JSON `measurements` list.
 
 `orcamon compare A B` gives the RMSD between two geometries (Å, no alignment),
 the largest per-atom displacement and the atoms that moved most (`--top K`,
-default 8), by ORCA's atom numbers. Each side is a job with its own geometry
+default 8), by ORCA's atom numbers. Either side is a job with its own geometry
 selection (`--a-cycle`/`--a-step`/`--a-point` and the `b` equivalents, default
-each side's latest). Use it to see how far a product moved from its reactant,
-or one cycle from another, rather than measuring pairs by hand. It refuses two
-geometries of different atom counts (it does not map atoms).
+each side's latest), or a structure file — a `.xyz`, or a V2000 `.mol`/`.sdf`
+(its first record) — read as given, from the working directory. A file side
+takes no geometry selection: giving it one is refused, naming the flag and the
+file. Use it to see how far a product moved from its reactant, one cycle from
+another, or whether a structure file on disk is the geometry a job ran, rather
+than measuring pairs by hand or diffing coordinates. It refuses two geometries
+of different atom counts (it does not map atoms); when a file is the
+mismatched side the refusal names the file.
 
 `orcamon geom` takes a cycle, or a scan step and its cycle. ORCA does not
 print coordinates for every cycle. When the one asked for was not printed,
