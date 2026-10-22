@@ -21715,7 +21715,7 @@ def test_a_held_arrow_key_turns_the_text_pane_at_the_pacers_rate():
 
 def test_a_backlogged_wire_slows_the_text_pane():
     print("\n#179: a text pane whose writer queue stays full slows to the rate "
-          "the link carries, and recovers when it drains")
+          "the link carries, no further than the cap, and recovers at once")
     import asyncio
     import math
     import tempfile
@@ -21725,6 +21725,9 @@ def test_a_backlogged_wire_slows_the_text_pane():
     from orcamon.tui.app import (
         ROCK_AMPLITUDE_DEG, ROCK_PERIOD_S, MonitorApp,
     )
+    from orcamon.tui.pacer import FramePacer
+
+    ceiling = 1.0 / FramePacer.CEILING_FPS
 
     async def drive(root):
         app = MonitorApp(root, liveness="mtime", notify_mode="off")
@@ -21750,19 +21753,19 @@ def test_a_backlogged_wire_slows_the_text_pane():
 
             pane.render = render
             await pilot.press("o")
-            end = _time.monotonic() + 1.5
-            while pane.pacer.interval() <= 0.1 and _time.monotonic() < end:
+            end = _time.monotonic() + 3.0
+            while (pane.pacer.interval() < FramePacer.WIRE_MAX_S - 1e-9
+                   and _time.monotonic() < end):
                 await pilot.pause(0.02)
             interval = pane.pacer.interval()
-            check("with a queued frame every time, the interval passes 0.1 s "
-                  "within 1.5 s", interval > 0.1, f"{interval:.3f}")
-            check("and it never exceeds one second", interval <= 1.0,
-                  f"{interval:.3f}")
+            check("with a queued frame every time, the interval reaches the "
+                  "0.25 s cap within 3 s",
+                  abs(interval - FramePacer.WIRE_MAX_S) < 1e-9, f"{interval:.3f}")
             mark = len(samples)
             await pilot.pause(2.0)
             drawn = len(samples) - mark
-            check("the slow link draws fewer than 8 frames in the next 2 s",
-                  drawn < 8, f"{drawn}")
+            check("the slow link draws at most the cap's nine frames in 2 s",
+                  drawn <= 9, f"{drawn}")
 
             peak = 0.0
             for when, offset in samples:
@@ -21773,11 +21776,11 @@ def test_a_backlogged_wire_slows_the_text_pane():
                   "rock never slows down", peak < 0.5, f"{peak:.3f} deg")
 
             pane.backlog_depth = lambda driver: 0
-            end = _time.monotonic() + 6.0
-            while pane.pacer.interval() > 1.0 / 24 + 1e-9 and _time.monotonic() < end:
+            end = _time.monotonic() + 3.0
+            while pane.pacer.interval() > ceiling + 1e-9 and _time.monotonic() < end:
                 await pilot.pause(0.02)
             check("with the queue drained the interval is back at the ceiling",
-                  pane.pacer.interval() <= 1.0 / 24 + 1e-9,
+                  pane.pacer.interval() <= ceiling + 1e-9,
                   f"{pane.pacer.interval():.4f}")
             mark = len(samples)
             await pilot.pause(2.0)
@@ -21785,6 +21788,62 @@ def test_a_backlogged_wire_slows_the_text_pane():
             check("and the pane rocks at 15 or more frames a second again",
                   rate >= 15, f"{rate:.1f}")
             await pilot.press("o")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        _water_job(root, "water")
+        asyncio.run(drive(root))
+
+
+def test_a_burst_starts_from_the_ceiling_after_an_idle_gap():
+    print("\na rotation held after a pause starts at the ceiling, not at the "
+          "interval the last burst left behind")
+    import asyncio
+    import tempfile
+    import time as _time
+    from pathlib import Path
+
+    from orcamon.tui.app import MonitorApp
+    from orcamon.tui.pacer import FramePacer
+
+    ceiling = 1.0 / FramePacer.CEILING_FPS
+
+    async def drive(root):
+        app = MonitorApp(root, liveness="mtime", notify_mode="off")
+        async with app.run_test(size=(140, 45)) as pilot:
+            pane = app.query_one("#geometry")
+            deadline = _time.monotonic() + 5
+            while ((not app.jobs or not all(job.parsed for job in app.jobs)
+                    or pane.session.job is None) and _time.monotonic() < deadline):
+                await pilot.pause(0.05)
+            pane.focus()
+            await pilot.pause(0.1)
+            # A wire that was behind leaves the pacer at its cap.
+            pane.backlog_depth = lambda driver: 6
+            for _ in range(20):
+                pane._pace()
+            check("twenty queued frames leave the pacer at the cap",
+                  abs(pane.pacer.interval() - FramePacer.WIRE_MAX_S) < 1e-9,
+                  f"{pane.pacer.interval():.3f}")
+
+            idles = []
+            original = pane.pacer.backlog
+
+            def record(depth, idle=0.0):
+                idles.append(idle)
+                return original(depth, idle)
+
+            pane.pacer.backlog = record
+            pane._pace()
+            await pilot.pause(FramePacer.IDLE_S + 0.2)
+            pane._pace()
+            pane.pacer.backlog = original
+            check("a paced frame after a gap tells the pacer how long the pane "
+                  "was idle", len(idles) == 2 and idles[1] >= FramePacer.IDLE_S,
+                  f"{[round(i, 2) for i in idles]}")
+            check("so the first press of the next burst answers the ceiling",
+                  abs(pane.pacer.interval() - ceiling) < 1e-9,
+                  f"{pane.pacer.interval():.3f}")
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
@@ -22825,6 +22884,7 @@ TESTS = [
     "test_the_text_pane_rocks_and_animates_at_the_pacers_rate",
     "test_a_held_arrow_key_turns_the_text_pane_at_the_pacers_rate",
     "test_a_backlogged_wire_slows_the_text_pane",
+    "test_a_burst_starts_from_the_ceiling_after_an_idle_gap",
     "test_the_theme_picker_previews_and_remembers",
     "test_statuses_take_the_theme_colours",
     "test_every_theme_is_readable",
