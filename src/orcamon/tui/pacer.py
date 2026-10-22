@@ -22,11 +22,19 @@ The build is not the only thing that can be behind. Textual writes each frame
 into a 30-deep terminal writer queue whose `put` blocks when it is full, so on a
 link that cannot carry the frames the UI thread itself blocks behind the
 backlog. `backlog` records the depth of that queue before each paced frame: a
-queued frame multiplies the wire interval by `WIRE_GROW`, a drained one by
-`WIRE_SHRINK`, held between the ceiling and `WIRE_MAX_S`. The interval is the
-longer of the build rule and the wire interval, so a fast local terminal that
-never queues keeps 24 frames a second while a slow link settles at the rate it
-can carry -- down to one frame a second, never slower, so the pane still turns.
+queue two frames deep multiplies the wire interval by `WIRE_GROW`, a drained one
+by `WIRE_SHRINK`, held between the ceiling and `WIRE_MAX_S`. The interval is the
+longer of the build rule and the wire interval, so a fast terminal that never
+queues keeps 24 frames a second while a slow one settles at the rate it can
+carry -- down to four frames a second, never slower, so the pane still turns.
+
+Growing is slow and recovering is quick on purpose. The pair used to be 1.5 and
+0.75 with a one-second cap, which is a ratchet rather than a governor: one
+brief hitch took the pane to a frame a second, and a dozen drained frames were
+needed to bring it back, so a held key that crossed a marginal link froze and
+recovered over and over. `IDLE_S` also forgets the wire after a gap between
+frames, because a burst that ended while the link was behind used to leave its
+long interval for the next burst's first press to wait out.
 """
 from __future__ import annotations
 
@@ -51,12 +59,25 @@ class FramePacer:
     # follows a sustained change within eight frames -- a third of a second at
     # the ceiling.
     WINDOW = 8
-    # One queued frame among eight drained ones leaves the ceiling in place,
-    # and 12 drained frames bring a one-second interval back to it.
-    WIRE_GROW = 1.5
-    WIRE_SHRINK = 0.75
-    # The slowest the wire may make the pane: one frame a second still turns.
-    WIRE_MAX_S = 1.0
+    # A depth of two means the wire is behind: the frame before last has still
+    # not reached the terminal. A depth of one is the frame the writer thread
+    # is sending, which every frame shows for a moment, so it is not congestion
+    # and must not slow the pane.
+    WIRE_DEPTH = 2
+    # Eight queued frames take the interval to the cap, and every drained frame
+    # halves it, so a wire that fell behind for a moment is back at the ceiling
+    # in three drained frames. The old 1.5 / 0.75 pair took twelve, which held
+    # the pane in a sawtooth: a second of near-still rotation, then a slow
+    # recovery, over and over.
+    WIRE_GROW = 1.25
+    WIRE_SHRINK = 0.5
+    # The slowest the wire may make the pane: four frames a second still reads
+    # as a slow turn rather than as a stop.
+    WIRE_MAX_S = 0.25
+    # A longer gap between paced frames is an idle pane, and its terminal has
+    # had time to draw everything it was given: the next burst starts from the
+    # ceiling instead of waiting out the interval the last one left.
+    IDLE_S = 0.5
 
     def __init__(self) -> None:
         self._frames: deque[float] = deque(maxlen=self.WINDOW)
@@ -69,16 +90,23 @@ class FramePacer:
         """Record one frame's build time, in seconds."""
         self._frames.append(max(0.0, seconds))
 
-    def backlog(self, depth: int) -> None:
+    def backlog(self, depth: int, idle: float = 0.0) -> None:
         """Record the terminal writer queue's depth before a frame.
 
-        A non-empty queue means the terminal is behind, so the wire interval
-        grows; a drained one means it has caught up, so the interval shrinks
-        toward the ceiling. It is capped at `WIRE_MAX_S`, a link that carries
-        one frame a second still turns, and never falls below the ceiling.
+        `idle` is how long the pane went between the previous paced frame and
+        this one. After `IDLE_S` the wire has drawn everything it was given, so
+        the interval starts again from the ceiling.
+
+        Two or more queued frames mean the terminal is behind, so the wire
+        interval grows; a drained queue -- or the single frame the writer is
+        sending -- means it is keeping up, so the interval shrinks toward the
+        ceiling. It is capped at `WIRE_MAX_S`, and never falls below the
+        ceiling.
         """
         ceiling = 1.0 / self.CEILING_FPS
-        if depth > 0:
+        if idle >= self.IDLE_S:
+            self._wire = ceiling
+        elif depth >= self.WIRE_DEPTH:
             self._wire = min(self.WIRE_MAX_S, self._wire * self.WIRE_GROW)
         else:
             self._wire = max(ceiling, self._wire * self.WIRE_SHRINK)

@@ -49,7 +49,7 @@ class JobsList:
         self.sort_reverse = False
         # The tree's folds (D7, D8): which folder rows are open. The app sets
         # the starting folds -- the selected job's branch -- and after that
-        # only the person, a focus and `E`/`W` change them.
+        # only the person, a focus, discovery and `E`/`W` change them.
         self.open_folders: set[str] = set()
         self.selected: str | None = None
         self._rows: list[jobtree.Row] = []
@@ -83,13 +83,27 @@ class JobsList:
         records the main thread owns."""
         return {label: record.offset for label, record in self.records.items()}
 
-    def apply_discovery(self, new: list, removed: set) -> None:
+    def apply_discovery(self, new: list, removed: set) -> bool:
         """Apply a discovery pair on the main thread (ADR-0002): each removed
-        Label loses its one record, and the new Jobs join the list."""
+        Label loses its one record, and the new Jobs join the list. A Job
+        discovered later has its own folder opened here at once (D10), so it
+        shows without the person folding anything; a top-level Job has no own
+        folder to open. Deciding this from the list's own entries keeps the
+        folds changed only by the list. Returns whether a fold changed, so the
+        caller rebuilds."""
         for label in removed:
             self.remove(label)
         for job in new:
             self.add(job)
+        if not new:
+            return False
+        entries = self.entries()
+        changed = False
+        for job in new:
+            own = jobtree.own_folder(job.label, entries)
+            if own is not None and self.open_folder(own):
+                changed = True
+        return changed
 
     def apply_scan(self, batch) -> list:
         """Apply a batch of `(Label, JobReport)` scan results on the main
@@ -239,7 +253,16 @@ class JobsList:
         return self._rows
 
     @property
+    def visible_rows(self) -> list[jobtree.Row]:
+        """The rows the last `rows(width)` built, i.e. what the pane shows.
+        Reading them does not build again: `successor` and the cursor restore
+        both depend on the last view standing until the caller rebuilds."""
+        return self._rows
+
+    @property
     def shown_keys(self) -> set[str]:
+        """The keys of the rows the last `rows(width)` built, so a caller can
+        tell a revealed row from one a fold hides."""
         return self._shown_keys
 
     def jobs_under(self, folder: str, parsed_only: bool = True) -> list[Job]:

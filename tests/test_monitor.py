@@ -4264,7 +4264,12 @@ def test_the_jobs_list_owns_the_list():
           and listing.shown_keys == {"dir:a", "dir:b/c/deep", "dir:top"},
           f"{[row.key for row in rows]} {listing.shown_keys}")
 
-    listing.set_query("deep")
+    listing.set_query("deep")  # not built yet: reading must not build for us
+    check("visible_rows is the last built view, so reading it rebuilds nothing",
+          [row.key for row in listing.visible_rows]
+          == ["dir:a", "dir:b/c/deep", "dir:top"],
+          f"{[row.key for row in listing.visible_rows]}")
+
     rows = listing.rows(40)
     check("a query shows the flat list of matches and fills shown_keys",
           [row.key for row in rows] == ["b/c/deep"]
@@ -4354,6 +4359,17 @@ def test_the_jobs_list_owns_the_list():
           "a/ok" not in listing.records
           and "w/extra" in [one.label for one in listing.jobs],
           f"{list(listing.records)} {[one.label for one in listing.jobs]}")
+    listing.close_all_folders()
+    check("apply_discovery opens a newly discovered Job's own folder at once (D10)",
+          listing.apply_discovery([job("v/fresh")], set()) is True
+          and listing.open_folders == {"v/fresh"}, f"{listing.open_folders}")
+    # Two Jobs in one directory at the root share the root itself, so their
+    # tree paths name a file with no folder row above it.
+    check("a newly discovered top-level Job has no own folder to open (D10)",
+          listing.apply_discovery(
+              [Job(root / "shared", "job", root, label="s1"),
+               Job(root / "shared", "job", root, label="s2")], set()) is False
+          and listing.open_folders == {"v/fresh"}, f"{listing.open_folders}")
     check("apply_scan ignores a result for a Label not in the list",
           listing.apply_scan([("ghost", object())]) == [], "")
 
@@ -5291,6 +5307,54 @@ def test_a_status_reads_in_five_letters():
           and flagged == "fin !"
           and all(len(text) <= 7 for text in [*short, flagged]),
           f"{short} {flagged!r}")
+
+
+def test_a_folder_row_counts_its_worst_kind():
+    print("\na folder row shows only its worst kind below it and that kind's "
+          "count, or nothing (D5, D9)")
+    from orcamon.tui import jobtree
+
+    folder = jobtree.Row("dir:a", "a/", 0, None, "a", False)
+    rollup = lambda *pairs: jobtree.folder_rollup(folder, list(pairs))
+
+    check("failed or stopped is the worst kind, counted together",
+          rollup(("failed", False), ("stopped", False), ("running", False))
+          == ("failed", 2), f"{rollup(('failed', False), ('stopped', False))}")
+
+    check("running, stalled? and quiet are one kind, counted together",
+          rollup(("running", False), ("stalled?", False), ("quiet", False),
+                 ("queued", False)) == ("running", 3),
+          f"{rollup(('running', False), ('stalled?', False), ('quiet', False))}")
+
+    check("queued comes after every running kind",
+          rollup(("queued", False), ("queued", False), ("not run", False))
+          == ("queued", 2), f"{rollup(('queued', False), ('queued', False))}")
+
+    check("a flag on a job the kinds above do not count is the last kind",
+          rollup(("finished", True), ("not run", True), ("finished", False))
+          == ("flagged", 2),
+          f"{rollup(('finished', True), ('not run', True))}")
+
+    check("a flag on a job an earlier kind already counts is not counted again",
+          rollup(("failed", True), ("running", True), ("queued", True))
+          == ("failed", 1)
+          and rollup(("stalled?", True), ("queued", True)) == ("running", 1),
+          f"{rollup(('failed', True), ('running', True))} "
+          f"{rollup(('stalled?', True), ('queued', True))}")
+
+    check("nothing that needs a look is no kind at all",
+          rollup(("finished", False), ("not run", False)) is None
+          and rollup() is None,
+          f"{rollup(('finished', False))} {rollup()}")
+
+    open_over_a_file = jobtree.Row("dir:a/b", "b/", 0, None, "a/b", True, True)
+    check("a row open directly over a file row carries nothing (D10)",
+          jobtree.folder_rollup(open_over_a_file, [("failed", False)])
+          is None, f"{jobtree.folder_rollup(open_over_a_file, [('failed', False)])}")
+    check("a closed folder holding a file still counts what is below it (D10)",
+          jobtree.folder_rollup(
+              jobtree.Row("dir:a", "a/", 0, None, "a", False, True),
+              [("failed", False)]) == ("failed", 1), "")
 
 
 def test_every_marker_reaches_its_parser():
@@ -9214,11 +9278,12 @@ def test_the_frame_pacer_answers_the_interval_plain_numbers_show():
 
 
 def test_the_frame_pacer_paces_by_the_wire_backlog():
-    print("\nthe text pane's pacer slows down while Textual's writer queue is "
-          "behind (#179)")
+    print("\nthe text pane's pacer slows only for a wire that is really behind, "
+          "and comes back at once")
     from orcamon.tui.pacer import FramePacer
 
     ceiling = 1.0 / 24
+    cap = FramePacer.WIRE_MAX_S
 
     def paced(count, seconds, backlog):
         """A fresh pacer fed `count` frames, each preceded by `backlog`."""
@@ -9240,30 +9305,46 @@ def test_the_frame_pacer_paces_by_the_wire_backlog():
         depth.backlog(3)
         depth.feed(0.005)
         highest = max(highest, depth.interval())
-    check("(b) twenty backlogged frames reach 1.0 s and never exceed it",
-          abs(depth.interval() - 1.0) < 1e-9 and highest <= 1.0,
+    check("(b) twenty backlogged frames reach the 0.25 s cap and never exceed it",
+          abs(depth.interval() - cap) < 1e-9 and highest <= cap,
           f"{depth.interval()} {highest}")
 
     drained = FramePacer()
     for _ in range(20):
         drained.backlog(3)
     frames = 0
-    while abs(drained.interval() - ceiling) > 1e-9 and frames < 12:
+    while abs(drained.interval() - ceiling) > 1e-9 and frames < 6:
         drained.backlog(0)
         frames += 1
-    check("(c) from 1.0 s, at most 12 drained frames bring back 1/24 s",
-          frames <= 12 and abs(drained.interval() - ceiling) < 1e-9,
+    check("(c) from the cap, three drained frames bring back 1/24 s",
+          frames <= 3 and abs(drained.interval() - ceiling) < 1e-9,
           f"{frames} {drained.interval()}")
 
-    stray = FramePacer()
-    stray.backlog(3)
+    in_flight = FramePacer()
     for _ in range(8):
-        stray.backlog(0)
-    check("(d) one queued frame and eight drained ones answer 1/24 s",
-          abs(stray.interval() - ceiling) < 1e-9, f"{stray.interval()}")
+        in_flight.backlog(1)
+        in_flight.feed(0.005)
+    check("(d) a queue one frame deep is the frame in flight: eight of them "
+          "leave the ceiling alone", abs(in_flight.interval() - ceiling) < 1e-9,
+          f"{in_flight.interval()}")
+
+    marginal = FramePacer()
+    for _ in range(10):
+        marginal.backlog(3)
+        marginal.backlog(0)
+    check("(e) a wire behind every second frame (ten times) stays at the "
+          "ceiling instead of ratcheting up",
+          abs(marginal.interval() - ceiling) < 1e-9, f"{marginal.interval()}")
+
+    idle = FramePacer()
+    for _ in range(20):
+        idle.backlog(3)
+    idle.backlog(0, idle=FramePacer.IDLE_S)
+    check("(f) the burst after an idle gap starts from the ceiling",
+          abs(idle.interval() - ceiling) < 1e-9, f"{idle.interval()}")
 
     slow = paced(8, 0.200, 0)
-    check("(e) eight 200 ms builds with a drained queue still answer 0.100 s",
+    check("(g) eight 200 ms builds with a drained queue still answer 0.100 s",
           abs(slow.interval() - 0.100) < 1e-9, f"{slow.interval()}")
 
 
@@ -9378,6 +9459,7 @@ TESTS = [
     "test_write_target_names_every_edit_and_the_session_selection",
     "test_twenty_edits_have_no_cap_and_write_in_order",
     "test_a_status_reads_in_five_letters",
+    "test_a_folder_row_counts_its_worst_kind",
     "test_every_marker_reaches_its_parser",
     "test_the_phase_is_read_from_the_last_banner",
     "test_irc_rows_are_parsed",
