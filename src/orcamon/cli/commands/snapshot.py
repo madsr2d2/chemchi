@@ -9,7 +9,7 @@ import re
 import sys
 from dataclasses import dataclass
 
-from ...core import bondorders, vibrations
+from ...core import vibrations
 from ...core.geometry import REPRESENTATIONS, View
 from ...core.report import describe_point
 from ..constants import EXIT_USAGE
@@ -21,10 +21,12 @@ NAME = "snapshot"
 HELP = "render a job's geometry as text (needs the tui extra)"
 EXAMPLE = "orcamon snapshot opt/ts -o view.txt"
 
-# Text is cheap, but a frame is still built cell by cell: an unchecked
-# `--size 100000x100000` asks for 10^10 cells and dies out of memory instead
-# of saying the size is a usage error. 4096 a side is the sanity cap.
-SNAPSHOT_MAX_SIDE = 4096
+# The cap is about the dot count, not the cells: `render_dots` builds 2*cols
+# by 4*rows dots in nine Python lists, so an unchecked `--size
+# 100000x100000` dies out of memory instead of saying the size is a usage
+# error. 256 a side is 512x1024 dots (~524k, some 50 MB), far beyond any pane
+# and still safe; 4096 a side would be ~134M dots and gigabytes.
+SNAPSHOT_MAX_SIDE = 256
 
 
 def add_arguments(p) -> None:
@@ -87,8 +89,8 @@ def _read(args) -> _Flags:
 
 
 def _coloured(text, cols: int) -> str:
-    """`text` as the terminal receives it: 256-colour SGR, no wrapping, and
-    no newline beyond the structure's own lines."""
+    """`text` as the terminal receives it: 256-colour SGR and no wrapping.
+    The handler appends the one closing newline to either form."""
     from rich.console import Console
 
     stream = io.StringIO()
@@ -125,7 +127,6 @@ def handler(args, job) -> Result:
         raise UsageError(f"bad --size {flags.size!r}: each side must be 1 to {SNAPSHOT_MAX_SIDE} cells")
     atoms = point.atoms
     qm_atom_indices = job.qm_region()
-    orders = None if flags.mode is not None else bondorders.for_point(job, point)
     if flags.mode is not None:
         if state.frequencies is None:
             raise UsageError("this job has no frequency block (no Freq or NumFreq step)")
@@ -154,17 +155,16 @@ def handler(args, job) -> Result:
                 fog=not flags.no_fog, see_through=flags.see_through,
                 show_distances=flags.distances, show_labels=not flags.no_labels)
     rendered = geometry_text.render(atoms, size[0], size[1], view,
-                                    qm_atom_indices=qm_atom_indices,
-                                    bond_orders=orders)
+                                    qm_atom_indices=qm_atom_indices)
     code = _job_exit(job)
     if flags.output is None:
-        structure = rendered.plain
+        structure = rendered.plain + "\n"
         if sys.stdout.isatty():
-            structure = _coloured(rendered, size[0])
+            structure = _coloured(rendered, size[0]) + "\n"
         return Result(text=structure, code=code, capped=False)
     try:
         with open(flags.output, "w", encoding="utf-8") as f:
-            f.write(rendered.plain)
+            f.write(rendered.plain + "\n")
     except OSError as exc:
         raise UsageError(f"cannot write {flags.output}: {exc}")
     source = describe_point(point) or "latest geometry"

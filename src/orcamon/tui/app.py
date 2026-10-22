@@ -673,20 +673,12 @@ def popup(title: str, keys: str) -> Vertical:
 
 
 class OverlayScreen(ModalScreen):
-    """A prompt drawn over the app, with the geometry pane aware it is covered
-    while it is open (D6).
-
-    A prompt left the person unable to see what they type, and a pane that
-    kept drawing under it could write over the prompt or leave the screen
-    behind it stale. Every pop-up derives from this and the app counts them,
-    because a prompt's dismiss callback still runs while its screen is
-    mounted (Textual's `Screen.dismiss`), and a callback that opens the next
-    prompt must not uncover the pane in between.
+    """A prompt drawn over the app (D6).
 
     Every pop-up's content sits in the one frame `popup()` builds (D2), so
-    the base class styles it once here. Textual dispatches `on_mount` and
-    `on_unmount` along the MRO, so a subclass that defines one must NOT call
-    the base's itself (that ran the cover count twice)."""
+    the base class styles it once here. A pane the prompt covers is handled
+    by Textual's compositor, which paints the pop-up above the pane's own
+    cells and repaints the pane whole once it closes."""
 
     DEFAULT_CSS = """
     OverlayScreen {
@@ -703,12 +695,6 @@ class OverlayScreen(ModalScreen):
         padding: 0 1;
     }
     """
-
-    def on_mount(self) -> None:
-        self.app.cover_graphics(True)
-
-    def on_unmount(self) -> None:
-        self.app.cover_graphics(False)
 
 
 class AtomPrompt(OverlayScreen):
@@ -892,9 +878,6 @@ class RotatableGeometryImage(Widget):
         # while no mode animates, because every animated frame displaces the
         # atoms the map describes.
         self._pick_map: tuple | None = None
-        # True while a pop-up is open over the pane (D6): a frame drawn then
-        # may never reach the terminal, and must not draw over the prompt.
-        self._covered = False
         self._bond_cache: tuple[list, list] | None = None  # (atoms, bonds)
         # The bond orders last read, `(job, point, BondOrders | None, label)`,
         # cached per (job, point) beside `_bond_cache` (D16).
@@ -1001,26 +984,6 @@ class RotatableGeometryImage(Widget):
         if self.session.point is None and borrowed is not None:
             return borrowed, describe_point(start) or "cycle 1"
         return None, None
-
-    def set_covered(self, covered: bool) -> None:
-        """Note that a pop-up is over the pane, and that it has gone (D6).
-
-        Only a CHANGE acts: `MonitorApp.cover_graphics` counts overlays, so a
-        second prompt opening over the first must not hide or show the pane
-        twice."""
-        if covered == self._covered:
-            return
-        self._covered = covered
-        if covered:
-            self._hide_image()
-        else:
-            self._show_image()
-
-    def _hide_image(self) -> None:
-        """Nothing to hide: the pane's cells are Textual's own."""
-
-    def _show_image(self) -> None:
-        """Nothing to restore: the pane repaints with the app."""
 
     def action_rotate_left(self) -> None:
         self.azim = (self.azim - ROTATE_STEP_DEG) % 360
@@ -1265,7 +1228,7 @@ class RotatableGeometryImage(Widget):
         screen changes -- several animation frames a second must not each ask
         the resolver, which reads a file from disk to find the job's
         alternate structures. The job, the mode number and the atom list are
-        held by identity, the way the panes compare a geometry, so a recycled
+        held by identity, the way the pane compares a geometry, so a recycled
         `id` cannot pass for the geometry the answer was made for."""
         cached = self._mode_resolved
         if (cached is not None and cached[0] is job
@@ -1325,7 +1288,7 @@ class RotatableGeometryImage(Widget):
         self.app.update_detail()
 
     def set_group(self, atoms, keep_undo: bool = False) -> None:
-        """Show `atoms` as the group (D1): tinted in both renderers, never
+        """Show `atoms` as the group (D1): tinted by the renderer, never
         ringed. The session owns the rule -- every change empties the undo
         stack except those `[`/`]`/`M` make, and the edits stay with only the
         newest group move stopping live (D4, D5); the pane redraws."""
@@ -2853,11 +2816,6 @@ class MonitorApp(App):
         self.jobs_list = JobsList()
         self.maximized = False
         self.side_width = SIDE_WIDTH_DEFAULT
-        # How many overlays are open (D6): the geometry image is hidden while
-        # any is, so `s`, `e`, `w` and `?` are readable over it. A count, not
-        # a flag, because a prompt's dismiss callback runs while it is still
-        # mounted and may open the next prompt before this one unmounts.
-        self._overlays = 0
         # What each pane is currently SHOWING. Every widget update dirties the
         # widget and a dirty widget is a repaint, which over ssh is the whole
         # cost of a tick on which nothing actually changed -- so each of these
@@ -3085,17 +3043,6 @@ class MonitorApp(App):
         self.query_one("#chart", ConvergencePlot)._signature = None
         self._apply_scan()
         self.query_one("#geometry")._input.request()
-
-    def cover_graphics(self, covered: bool) -> None:
-        """Tell the geometry pane a pop-up is open over it (D6), and that the
-        last one has closed. An overlay mounting or unmounting before the
-        geometry pane exists is ignored."""
-        self._overlays = max(0, self._overlays + (1 if covered else -1))
-        try:
-            geometry = self.query_one("#geometry")
-        except NoMatches:
-            return
-        geometry.set_covered(self._overlays > 0)
 
     def action_refresh_now(self) -> None:
         self._force_discover = True
