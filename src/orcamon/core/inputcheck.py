@@ -298,6 +298,11 @@ def _machine_memory_mb() -> int | None:
         return None
 
 
+def _machine_cpus() -> int | None:
+    """This machine's CPU count, or None where `os.cpu_count` cannot say."""
+    return os.cpu_count()
+
+
 def check_input(job) -> InputCheck:
     """Every finding `check` reads off a loaded job's input and machine.
 
@@ -487,7 +492,7 @@ def check_input(job) -> InputCheck:
         warnings.append(Finding("scan_hessian",
                                 "a relaxed scan keeps Calc_Hess or Recalc_Hess: a scan is "
                                 "driven by the model Hessian, so remove them"))
-    cpus = os.cpu_count()
+    cpus = _machine_cpus()
     if inp.nprocs is not None and cpus is not None and inp.nprocs > cpus:
         warnings.append(Finding("nprocs", f"nprocs {inp.nprocs} is more than "
                                           f"this machine's {cpus} CPUs"))
