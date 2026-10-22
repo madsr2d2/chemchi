@@ -459,7 +459,7 @@ def describe_measurement(atoms, indices) -> str:
 def displacements(a_atoms, b_atoms) -> list:
     """Per-atom Cartesian displacement between two equal-length geometries,
     largest first and ties by atom number: `(atom, element, angstrom)` for
-    each atom, atom the ORCA 0-based number the panes label.
+    each atom, atom the ORCA 0-based number the pane labels.
 
     No alignment is done: the displacement is the plain distance between the
     two positions. `ValueError` when the counts differ, never a silent atom
@@ -552,7 +552,7 @@ def pick_atom(atoms: list, view: View, frame: tuple[int, int],
               cells: tuple[int, int], click: tuple[int, int],
               dot_aspect: float = 1.0) -> int | None:
     """The atom under a click in a pane, as ORCA's 0-based number (D8), or
-    None: no atoms, a size with no cells or pixels in it, or nothing within
+    None: no atoms, a size with no cells or dots in it, or nothing within
     PICK_RADIUS_CELLS.
 
     `click` is the cell the person clicked, `frame` the pane's dot frame
