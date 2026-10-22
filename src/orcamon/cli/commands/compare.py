@@ -7,6 +7,7 @@ from pathlib import Path
 
 from ...core import geometry
 from ...core.job import Job
+from ...core.parser import GeometryPoint
 from ...core.report import describe_point
 from ...core.resolve import ResolveError
 from ..constants import EXIT_JOB_BAD, EXIT_OK, EXIT_USAGE, POINT_HELP
@@ -43,7 +44,7 @@ class _Side:
     contributes, and the job when it is one (a structure file has none, so it
     is never failed or stopped and is named by its path alone)."""
     label: str
-    point: object
+    point: GeometryPoint | geometry.FileGeometry
     job: Job | None = None
 
 

@@ -10,9 +10,15 @@ One ORCA, xtb or CREST calculation found under the monitored root.
 _Avoid_: run, calculation
 
 **Label**:
-The path of a job's directory relative to the root, e.g. `calc/opt1`; how a
-job is named in the list.
+The path a job or a `compare` side is named by: a job's directory relative to
+the root (`calc/opt1`), or a structure file's path as given; how a job is named
+in the list.
 _Avoid_: name, id, key
+
+**Structure file**:
+A file holding one geometry that `new` and `compare` read from the path as
+given: an `.xyz` (its first frame), or a V2000 `.mol`/`.sdf` (its first record).
+_Avoid_: geometry file, input file
 
 **Stem**:
 The base name of a job's input, without extension (`opt1` from `opt1.inp`);
