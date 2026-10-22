@@ -22,10 +22,6 @@ def add_arguments(p) -> None:
                    help="directory to watch, or HOST:PATH on another machine (default: --root)")
     p.add_argument("--exclude", action="append", default=[], metavar="GLOB",
                    help="skip jobs and directories matching GLOB (repeatable)")
-    p.add_argument("--graphics", choices=("auto", "kitty", "text"), default="auto",
-                   help="geometry pane: kitty pixels or text; auto picks text under herdr "
-                        "(pixels need --graphics kitty and herdr >= 0.9.2) and inside tmux "
-                        "or screen, else asks the terminal (default: auto)")
     p.add_argument("--notify", choices=("off", "bell", "osc", "all"), default="all",
                    help="how finished/failed/stopped/stalled jobs and new flags are announced: "
                         "terminal bell, OSC 9/777 desktop notification, or both. Inside tmux "

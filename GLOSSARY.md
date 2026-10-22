@@ -194,6 +194,18 @@ _Avoid_: gone, missing
 
 ## Modes and geometry
 
+**Geometry pane**:
+The pane of the TUI that draws the selected job's molecule, and the only one: text, in 256 colours, drawn from the shared drawing facts and the `View`. A click on it picks an atom.
+_Avoid_: geometry view, viewer, canvas
+
+**Text pane**:
+The geometry pane's renderer: each cell is one braille character over a 2x4 dot grid, and a filled atom above the level-of-detail threshold is a shaded disc in four tones. It is the whole rendering -- there is no pixel mode to switch to.
+_Avoid_: braille pane, terminal renderer, text mode
+
+**Braille cell**:
+One terminal cell of the geometry pane: a 2x4 grid of dots, drawn as one braille character, that carries one depth and one colour. A dot is the pane's smallest drawn thing, and a nearer dot replaces a farther one.
+_Avoid_: character cell, glyph, pixel
+
 **Geometry energy**:
 The electronic energy of one geometry of a job -- an optimization cycle, a
 scan step, a conformer, an IRC point or an NEB image -- as opposed to the job's
