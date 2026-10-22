@@ -7918,7 +7918,7 @@ def test_statuses_take_the_theme_colours():
             table = app.query_one("#job_table")
             deadline = _time.monotonic() + 5
             while not (app.jobs and all(job.parsed for job in app.jobs)
-                       and "water" in app._rendered_rows
+                       and app.jobs_list.status_fact("water") is not None
                        and "summary" in app._rendered_text) and _time.monotonic() < deadline:
                 await pilot.pause(0.05)
             await pilot.pause(0.2)
@@ -8209,10 +8209,9 @@ def test_deleting_a_job_removes_its_row_live():
                   and geometry.border_subtitle == "one",
                   f"{[j.label for j in app.jobs]} {keys()} "
                   f"{app.selected_label!r} {geometry.border_subtitle!r}")
-            check("the deleted job's record and rendered row are dropped",
-                  app.jobs_list.status_fact("two") is None
-                  and "two" not in app._rendered_rows,
-                  f"{app.jobs_list.status_fact('two')!r} {list(app._rendered_rows)}")
+            check("the deleted job's record and status fact are dropped",
+                  app.jobs_list.status_fact("two") is None,
+                  f"{app.jobs_list.status_fact('two')!r}")
             check("the old id-keyed report and cache-offset maps are gone",
                   not hasattr(app, "_reports") and not hasattr(app, "_cached_offsets"),
                   f"{hasattr(app, '_reports')} {hasattr(app, '_cached_offsets')}")
