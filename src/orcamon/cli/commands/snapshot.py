@@ -1,13 +1,15 @@
-"""`orcamon snapshot`: render a job's geometry to a PNG. Everything about this
-command lives here. The renderer is the `images` extra, imported inside the
+"""`orcamon snapshot`: render a job's geometry as text. Everything about this
+command lives here. The renderer is the `tui` extra, imported inside the
 handler so the module needs only the standard library."""
 from __future__ import annotations
 
+import io
 import math
 import re
+import sys
 from dataclasses import dataclass
 
-from ...core import vibrations
+from ...core import bondorders, vibrations
 from ...core.geometry import REPRESENTATIONS, View
 from ...core.report import describe_point
 from ..constants import EXIT_USAGE
@@ -16,22 +18,23 @@ from ._shared import (
 )
 
 NAME = "snapshot"
-HELP = "render a job's geometry to a PNG (needs the images extra)"
-EXAMPLE = "orcamon snapshot opt/ts -o ts.png"
+HELP = "render a job's geometry as text (needs the tui extra)"
+EXAMPLE = "orcamon snapshot opt/ts -o view.txt"
 
-# The renderer holds about 40 bytes of buffer per pixel, so an unchecked
-# `--size 100000x100000` asked for some 400 GB and died in a MemoryError
-# traceback instead of a usage error. 4096 a side is ~670 MB at worst.
+# Text is cheap, but a frame is still built cell by cell: an unchecked
+# `--size 100000x100000` asks for 10^10 cells and dies out of memory instead
+# of saying the size is a usage error. 4096 a side is the sanity cap.
 SNAPSHOT_MAX_SIDE = 4096
 
 
 def add_arguments(p) -> None:
     job_argument(p)
-    p.add_argument("-o", "--output", required=True, metavar="FILE", help="where to write the PNG")
+    p.add_argument("-o", "--output", metavar="FILE",
+                   help="write plain text to FILE instead of standard output")
     p.add_argument("--representation", choices=REPRESENTATIONS, default="cpk",
                    help="how to draw the high-level region (default: %(default)s)")
-    p.add_argument("--size", default="900x750", metavar="WxH",
-                   help="image size in pixels (default: %(default)s)")
+    p.add_argument("--size", default="100x40", metavar="COLSxROWS",
+                   help="structure size in cells (default: %(default)s)")
     p.add_argument("--elev", type=float, default=20, metavar="DEG",
                    help="elevation angle (default: %(default)s)")
     p.add_argument("--azim", type=float, default=-60, metavar="DEG",
@@ -56,7 +59,7 @@ class _Flags:
     mode: int | None
     phase: float
     size: str
-    output: str
+    output: str | None
     representation: str
     elev: float
     azim: float
@@ -83,10 +86,24 @@ def _read(args) -> _Flags:
     )
 
 
+def _coloured(text, cols: int) -> str:
+    """`text` as the terminal receives it: 256-colour SGR, no wrapping, and
+    no newline beyond the structure's own lines."""
+    from rich.console import Console
+
+    stream = io.StringIO()
+    Console(file=stream, color_system="256", force_terminal=True, width=cols,
+            highlight=False).print(text, end="", soft_wrap=True)
+    return stream.getvalue()
+
+
 def handler(args, job) -> Result:
-    """Render a job's latest geometry (or the geometry file it wrote) to a
-    PNG, using the same renderer the TUI's pixel panes use. With --mode, the
-    geometry is displaced along one mode's own pattern instead."""
+    """Render a job's latest geometry (or the geometry file it wrote) as text,
+    with the same renderer the TUI's geometry pane draws with. With `-o`, the
+    structure goes to that file in plain text and a one-line summary to
+    standard output; without it, the structure itself is standard output,
+    coloured only when that stream is a terminal. With --mode, the geometry is
+    displaced along one mode's own pattern instead."""
     flags = _read(args)
 
     state = job.state
@@ -102,12 +119,13 @@ def handler(args, job) -> Result:
             raise UsageError("no geometry to draw")
     match = re.fullmatch(r"(\d+)x(\d+)", flags.size)
     if not match:
-        raise UsageError(f"bad --size {flags.size!r}: use WxH (e.g. 900x750)")
+        raise UsageError(f"bad --size {flags.size!r}: use COLSxROWS (e.g. 100x40)")
     size = (int(match.group(1)), int(match.group(2)))
     if not all(1 <= side <= SNAPSHOT_MAX_SIDE for side in size):
-        raise UsageError(f"bad --size {flags.size!r}: each side must be 1 to {SNAPSHOT_MAX_SIDE} pixels")
+        raise UsageError(f"bad --size {flags.size!r}: each side must be 1 to {SNAPSHOT_MAX_SIDE} cells")
     atoms = point.atoms
     qm_atom_indices = job.qm_region()
+    orders = None if flags.mode is not None else bondorders.for_point(job, point)
     if flags.mode is not None:
         if state.frequencies is None:
             raise UsageError("this job has no frequency block (no Freq or NumFreq step)")
@@ -125,28 +143,34 @@ def handler(args, job) -> Result:
             raise UsageError(f"no geometry in this job holds mode {flags.mode} "
                              f"({len(mode.vector) // 3} atoms)")
         atoms = vibrations.displaced(atoms, offs, math.sin(math.radians(flags.phase)))
-    # The renderer is the `images` extra, and the CLI must run without it, so
+    # The renderer is the `tui` extra, and the CLI must run without it, so
     # the import is here and not at module level.
     try:
-        from ...tui import geometry_render
+        from ...tui import geometry_text
     except ImportError:
         return Result(code=EXIT_USAGE, error_prefixed=False,
-                      error="snapshot needs the images extra: pip install 'orcamon[images]'")
+                      error="snapshot needs the tui extra: pip install 'orcamon[tui]'")
     view = View(elev=flags.elev, azim=flags.azim, representation=flags.representation,
                 fog=not flags.no_fog, see_through=flags.see_through,
                 show_distances=flags.distances, show_labels=not flags.no_labels)
-    image = geometry_render.render(
-        atoms, view, qm_atom_indices=qm_atom_indices, size_px=size,
-    )
+    rendered = geometry_text.render(atoms, size[0], size[1], view,
+                                    qm_atom_indices=qm_atom_indices,
+                                    bond_orders=orders)
+    code = _job_exit(job)
+    if flags.output is None:
+        structure = rendered.plain
+        if sys.stdout.isatty():
+            structure = _coloured(rendered, size[0])
+        return Result(text=structure, code=code, capped=False)
     try:
-        with open(flags.output, "wb") as f:
-            f.write(geometry_render.frame_png(image))
+        with open(flags.output, "w", encoding="utf-8") as f:
+            f.write(rendered.plain)
     except OSError as exc:
         raise UsageError(f"cannot write {flags.output}: {exc}")
     source = describe_point(point) or "latest geometry"
     mode_text = f", mode {flags.mode} at {flags.phase:g} deg" if flags.mode is not None else ""
     return Result(lines=[f"{flags.output}: {size[0]}x{size[1]}, {len(atoms)} atoms, "
-                         f"{source}{mode_text}"], code=_job_exit(job), capped=False)
+                         f"{source}{mode_text}"], code=code, capped=False)
 
 
 COMMAND = Command(NAME, HELP, EXAMPLE, add_arguments, handler, takes_job=True)

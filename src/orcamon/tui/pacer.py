@@ -1,6 +1,6 @@
-"""How long the text pane waits between frames while something animates.
+"""How long the geometry pane waits between frames while something animates.
 
-A text frame used to be paced for the pixel pane's cost. Measured on a 120x45
+A frame used to be paced for the pixel path's cost. Measured on a 120x45
 pane with synthetic molecules, building one costs about 5 ms at 30 atoms,
 10 ms at 150, 20 ms at 600 and 30 ms at 2000, and a 256-colour frame is about
 12-27 KB, so cells can be redrawn far more often than an image can be sent.
