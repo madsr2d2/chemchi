@@ -26,8 +26,7 @@ lives in `test_monitor.py` and `test_orcamon.py` imports it.
 
 - **The core and the CLI are standard library only** at module level
   (`test_the_core_needs_only_the_standard_library` imports them with the TUI's
-  dependencies refused). numpy, PIL and Textual belong to `tui/`; RDKit belongs
-  to `build/`.
+  dependencies refused). Textual belongs to `tui/`; RDKit belongs to `build/`.
 - **A TUI task starts in the module that owns the behaviour**: the
   application is `tui/app.py` (chronology, painting, the workers), the jobs
   list is `tui/jobslist.py` (its state and its rows), the row layout is

@@ -5,8 +5,8 @@ The contract orcamon's command-line tier holds.
 
 `test_monitor.py` holds the parser to ORCA's output; this holds what orcamon
 does with it: the dependency rule, job resolution, every command's output and
-exit status, the report contract, the cache, notifications, graphics
-selection, the scheduler probe, and the agent skill that ships with it.
+exit status, the report contract, the cache, notifications, the one
+geometry pane, the scheduler probe, and the agent skill that ships with it.
 
 Every case runs on a temporary tree of synthetic outputs, never on real jobs:
 orcamon is a general tool, and a test that read someone's jobs would pass or
@@ -43,16 +43,15 @@ os.environ["XDG_CONFIG_HOME"] = _CONFIG_HOME.name
 _CACHE_HOME = tempfile.TemporaryDirectory(prefix="orcamon_cache_")
 os.environ["XDG_CACHE_HOME"] = _CACHE_HOME.name
 
-# The pixel pane asks the terminal on stderr for its cell size (TIOCGWINSZ).
-# A run in a terminal must not: the frames the tests check would follow the
-# person's font. A test that needs a cell size injects one on the pane. The
-# text pane reads the same size for its dot aspect, so it is stubbed too.
+# The geometry pane asks the terminal on stderr for its cell size
+# (TIOCGWINSZ). A run in a terminal must not: the frames the tests check would
+# follow the person's font. A test that needs a cell size injects one on the
+# pane.
 try:
     from orcamon.tui import app as _tui_app
 except ImportError:  # without the TUI's dependencies no pane is started
     pass
 else:
-    _tui_app.KittyGeometryImage.cell_pixels = staticmethod(lambda: None)
     _tui_app.TextGeometry.cell_pixels = staticmethod(lambda: None)
 
 FAILURES = []
@@ -65,7 +64,7 @@ def check(label, ok, detail=""):
         FAILURES.append(label)
 
 
-# The modules only the TUI and its pixel graphics may import. A core or CLI
+# The modules only the TUI may import. A core or CLI
 # module importing any of them would make `pip install orcamon` on an
 # agents-only server fail at the first command.
 _FORBIDDEN = ("textual", "rich", "plotext", "textual_plotext", "matplotlib",
@@ -1920,9 +1919,9 @@ def test_a_multilayer_job_uses_the_whole_system():
         check("connectivity compares the printed blocks (D9)",
               code == 0 and "no bond formed or broken" in out, f"{code} {(out + err)!r}")
 
-        target = Path(tmp) / "x.png"
+        target = Path(tmp) / "x.txt"
         code, out, err = _orcamon([*argv, "snapshot", "multi", "-o", str(target), "--size",
-                                   "120x100"])
+                                   "60x20"])
         check("snapshot draws the whole system too",
               code == 0 and "8 atoms, input geometry, start.xyz" in out,
               f"{code} {(out + err)!r}")
@@ -1942,7 +1941,7 @@ def test_the_pane_draws_a_multilayer_job_whole():
 
         async def drive():
             from orcamon.tui.app import MonitorApp
-            app = MonitorApp(root, liveness="mtime", graphics="text", notify_mode="off")
+            app = MonitorApp(root, liveness="mtime", notify_mode="off")
             async with app.run_test(size=(180, 50)) as pilot:
                 deadline = _time.monotonic() + 5
                 while not (app.jobs and all(j.parsed for j in app.jobs)) \
@@ -1972,7 +1971,7 @@ def test_the_pane_animates_a_multilayer_mode_whole():
 
         async def drive():
             from orcamon.tui.app import MonitorApp
-            app = MonitorApp(root, liveness="mtime", graphics="text", notify_mode="off")
+            app = MonitorApp(root, liveness="mtime", notify_mode="off")
             async with app.run_test(size=(180, 50)) as pilot:
                 geometry = app.query_one("#geometry")
                 table = app.query_one("#job_table")
@@ -2033,7 +2032,7 @@ def test_the_pane_resolves_a_mode_once_per_geometry():
 
         async def drive():
             from orcamon.tui.app import MonitorApp
-            app = MonitorApp(root, liveness="mtime", graphics="text", notify_mode="off")
+            app = MonitorApp(root, liveness="mtime", notify_mode="off")
             async with app.run_test(size=(180, 50)) as pilot:
                 geometry = app.query_one("#geometry")
                 table = app.query_one("#job_table")
@@ -2077,53 +2076,75 @@ def test_the_pane_resolves_a_mode_once_per_geometry():
             vibrations.resolve_mode = real
 
 
-def test_snapshot_writes_a_png():
-    print("\nsnapshot: renders a job's geometry to a PNG, or exits 2 with no geometry")
-    from PIL import Image
+def test_snapshot_prints_a_text_structure():
+    print("\nsnapshot: text on stdout by default, plain in a file, colour on a tty")
+    import json
+    import pty
+    import re
 
     with _Tree() as t:
-        target = t.root.parent / "x.png"
-        code, out, err = t.run("snapshot", "opt_done", "-o", str(target), "--size", "120x100")
-        check("exit 0, and the file is a PNG at the size asked for",
-              code == 0 and target.read_bytes()[:4] == b"\x89PNG"
-              and Image.open(target).size == (120, 100), f"{code} {out} {err}")
-        check("and the one line names the file, size, atom count and source",
-              out.strip() == f"{target}: 120x100, 3 atoms, cycle 3", out)
+        code, out, err = t.run("snapshot", "opt_done")
+        lines = out.splitlines()
+        check("exit 0, and the structure is the only thing on stdout, 100x40 cells",
+              code == 0 and len(lines) == 40 and all(len(line) == 100 for line in lines),
+              f"{code} {len(lines)} lines, {[len(line) for line in lines][:3]} {err}")
+        check("and it ends with exactly one newline, so a prompt starts on its own line",
+              out.endswith("\n") and not out.endswith("\n\n"), repr(out[-3:]))
+        check("redirected, it is plain: no SGR sequence anywhere in the bytes",
+              "\x1b" not in out)
+        check("the structure is braille, and no summary line is appended",
+              "atoms" not in out
+              and any(0x2800 < ord(ch) <= 0x28ff for ch in out),
+              f"{out[:80]!r}")
+
+        target = t.root.parent / "view.txt"
+        code, out, err = t.run("snapshot", "opt_done", "-o", str(target), "--size", "60x20")
+        check("with -o it writes the file and keeps the one-line summary",
+              code == 0 and out.strip() == f"{target}: 60x20, 3 atoms, cycle 3",
+              f"{code} {out!r} {err}")
+        body = target.read_text(encoding="utf-8")
+        saved = body.splitlines()
+        check("the saved file is plain text at the size asked for, no SGR",
+              "\x1b" not in body and len(saved) == 20
+              and all(len(line) == 60 for line in saved),
+              f"{len(saved)} lines, {[len(line) for line in saved][:3]}")
+        check("and the file ends with one newline, so git diff shows no missing one",
+              body.endswith("\n") and not body.endswith("\n\n"), repr(body[-3:]))
+
+        code, out, err = t.run("snapshot", "opt_done", "--size", "12")
+        check("a bad --size is a usage error worded in cells",
+              code == 2 and "use COLSxROWS (e.g. 100x40)" in err, err)
+        for too_big in ("100000x100000", "0x100", "257x40"):
+            code, out, err = t.run("snapshot", "opt_done", "--size", too_big)
+            check(f"--size {too_big} is a usage error in cells, not a MemoryError",
+                  code == 2 and "cells" in err and "Traceback" not in err
+                  and "each side must be 1 to 256 cells" in err, err)
+
+        code, out, err = t.run("snapshot", "opt_done", "--representation", "licorice")
+        check("an unknown representation is refused by argparse",
+              code == 2 and "invalid choice: 'licorice'" in err, f"{code} {err}")
+
+        cpk = t.run("snapshot", "opt_done")[1]
+        space = t.run("snapshot", "opt_done", "--representation", "vdw")[1]
+        check("--representation vdw draws a different structure",
+              space != cpk and len(space.splitlines()) == 40, f"{space[:40]!r}")
+        see = t.run("snapshot", "opt_done", "--see-through")
+        check("--see-through renders too",
+              see[0] == 0 and len(see[1].splitlines()) == 40, f"{see[0]} {see[2]}")
+        measured = t.run("snapshot", "opt_done", "--distances")[1]
+        check("--distances adds the bond lengths", measured != cpk)
 
         nothing = t.root / "nothing"
         nothing.mkdir()
         (nothing / "job.inp").write_text("! XTB SP\n* xyzfile 0 1 missing.xyz\n")
-        empty = t.root.parent / "empty.png"
+        empty = t.root.parent / "empty.txt"
         code, out, err = t.run("snapshot", "nothing", "-o", str(empty))
         check("a job with no geometry anywhere exits 2 and says so",
-              code == 2 and "no geometry to draw" in err and not empty.exists(), f"{code} {out} {err}")
-
-        code, out, err = t.run("snapshot", "opt_done", "-o", str(target), "--size", "12")
-        check("a bad --size is a usage error", code == 2 and "--size" in err, err)
-        for too_big in ("100000x100000", "0x100"):
-            code, out, err = t.run("snapshot", "opt_done", "-o", str(target), "--size", too_big)
-            check(f"--size {too_big} is a usage error, not a MemoryError",
-                  code == 2 and "--size" in err and "Traceback" not in err, err)
-
-        space = t.root.parent / "space.png"
-        code, out, err = t.run("snapshot", "opt_done", "-o", str(space), "--size", "120x100",
-                               "--representation", "vdw")
-        check("--representation vdw renders too",
-              code == 0 and space.read_bytes()[:4] == b"\x89PNG", f"{code} {out} {err}")
-        code, out, err = t.run("snapshot", "opt_done", "-o", str(space), "--size", "120x100",
-                               "--representation", "licorice")
-        check("--representation licorice is refused: the choices are cpk, vdw and wireframe",
-              code == 2 and "invalid choice: 'licorice'" in err, f"{code} {out} {err}")
-
-        see = t.root.parent / "see.png"
-        code, out, err = t.run("snapshot", "opt_done", "-o", str(see), "--size", "120x100",
-                               "--see-through")
-        check("--see-through renders too", code == 0 and see.read_bytes()[:4] == b"\x89PNG",
+              code == 2 and "no geometry to draw" in err and not empty.exists(),
               f"{code} {out} {err}")
 
         # A frequency job with one imaginary mode (ORCA mode 0) whose 9
-        # printed values cover the three drawn atoms, so --mode can draw a
-        # phase displaced along that mode's own pattern.
+        # printed values cover the three drawn atoms.
         modes_job = t.root / "mode_ts"
         modes_job.mkdir()
         (modes_job / "job.inp").write_text(_OPT_FREQ)
@@ -2133,21 +2154,83 @@ def test_snapshot_writes_a_png():
             _opt(2, [-80.00, -80.10]) + _CONVERGED + "\n"
             + _freqs([-100.0, 10.0, 20.0, 30.0, 40.0, 50.0, 60.0, 70.0, 80.0])
             + _normal_modes(vectors) + _DONE + "\n")
-        mode_png = t.root.parent / "mode.png"
-        code, out, err = t.run("snapshot", "mode_ts", "-o", str(mode_png),
-                               "--mode", "0", "--size", "120x100")
-        check("--mode renders a phase of the imaginary mode and says which",
-              code == 0 and mode_png.read_bytes()[:4] == b"\x89PNG"
-              and out.strip().endswith("3 atoms, cycle 2, mode 0 at 90 deg"), f"{code} {out} {err}")
-        code, out, err = t.run("snapshot", "mode_ts", "-o", str(mode_png), "--mode", "999")
+        mode_view = t.root.parent / "mode.txt"
+        code, out, err = t.run("snapshot", "mode_ts", "-o", str(mode_view),
+                               "--mode", "0", "--size", "60x20")
+        check("--mode draws a phase of the imaginary mode and says which",
+              code == 0 and mode_view.exists()
+              and out.strip().endswith("3 atoms, cycle 2, mode 0 at 90 deg"),
+              f"{code} {out} {err}")
+        code, out, err = t.run("snapshot", "mode_ts", "-o", str(mode_view), "--mode", "999")
         check("a mode the job does not have exits 2 naming the ones it does",
               code == 2 and "available: [0]" in err, err)
-        code, out, err = t.run("snapshot", "opt_done", "-o", str(mode_png), "--mode", "0")
+        code, out, err = t.run("snapshot", "opt_done", "-o", str(mode_view), "--mode", "0")
         check("a job with a frequency block but no imaginary mode exits 2",
               code == 2 and "available: none" in err, err)
-        code, out, err = t.run("snapshot", "opt_maxiter", "-o", str(mode_png), "--mode", "0")
+        code, out, err = t.run("snapshot", "opt_maxiter", "-o", str(mode_view), "--mode", "0")
         check("a job with no frequency block exits 2 naming the cause",
               code == 2 and "no frequency block" in err, err)
+
+        # The renderer is the `tui` extra: with rich unimportable, the handler
+        # says what to install instead of failing somewhere inside it.
+        src = os.path.join(os.path.dirname(HERE), "src")
+        probe = textwrap.dedent("""
+            import sys
+            class Refuse:
+                def find_spec(self, name, path=None, target=None):
+                    if name.split(".")[0] == "rich":
+                        raise ImportError("no rich")
+                    return None
+            sys.meta_path.insert(0, Refuse())
+            from orcamon import cli
+            args = %s
+            code = cli.main(args)
+            print("EXIT", code)
+        """) % json.dumps(["--root", str(t.root), "--liveness", "mtime",
+                           "--no-cache", "snapshot", "opt_done"])
+        done = subprocess.run(
+            [sys.executable, "-c", probe], capture_output=True, text=True, cwd=HERE,
+            env={**os.environ,
+                 "PYTHONPATH": os.pathsep.join(
+                     filter(None, [src, os.environ.get("PYTHONPATH")]))})
+        check("without the tui extra it names the install line and exits 2",
+              "snapshot needs the tui extra: pip install 'orcamon[tui]'"
+              in done.stdout + done.stderr and "EXIT 2" in done.stdout,
+              f"{done.returncode} {(done.stdout + done.stderr)!r}")
+
+        # On a terminal, the same structure in 256 colours.
+        plain = t.run("snapshot", "opt_done")[1]
+        master, slave = pty.openpty()
+        try:
+            child = subprocess.Popen(
+                [sys.executable, "-m", "orcamon", "--root", str(t.root),
+                 "--liveness", "mtime", "snapshot", "opt_done"],
+                stdin=slave, stdout=slave, stderr=subprocess.PIPE,
+                env={**{k: v for k, v in os.environ.items()
+                        if not k.startswith("TEXTUAL_")},
+                     "HERDR_ENV": "0", "TERM": "xterm-256color", "COLUMNS": "120",
+                     "PYTHONPATH": os.pathsep.join(
+                         filter(None, [src, os.environ.get("PYTHONPATH")]))})
+        finally:
+            os.close(slave)
+        chunks = []
+        while True:
+            try:
+                data = os.read(master, 65536)
+            except OSError:
+                break
+            if not data:
+                break
+            chunks.append(data)
+        os.close(master)
+        child.wait(timeout=60)
+        coloured = b"".join(chunks).decode("utf-8", "replace")
+        stripped = re.sub(r"\x1b\[[0-9;]*m", "", coloured).replace("\r\n", "\n")
+        check("on a tty it emits 256-colour SGR", "\x1b[38;5;" in coloured,
+              coloured[:80].encode())
+        check("and the same characters as the plain output",
+              child.returncode == 0 and stripped == plain,
+              f"{child.returncode} {stripped[:60]!r} vs {plain[:60]!r}")
 
 
 def test_a_path_is_listed_and_drawn():
@@ -2199,13 +2282,13 @@ def test_a_path_is_listed_and_drawn():
         check("a job with no path refuses --point",
               code == 2 and "--point needs an IRC, an NEB or a finished CREST ensemble" in err, err)
 
-        png = root / "p.png"
-        code, out, err = _orcamon([*argv, "snapshot", "irc", "--point", "-2", "-o", str(png)])
+        view = root / "p.txt"
+        code, out, err = _orcamon([*argv, "snapshot", "irc", "--point", "-2", "-o", str(view)])
         check("snapshot --point draws that point and names it",
-              code == 0 and png.exists() and "IRC backward 1" in out, f"{code} {out} {err}")
+              code == 0 and view.exists() and "IRC backward 1" in out, f"{code} {out} {err}")
 
         code, out, err = _orcamon([*argv, "snapshot", "irc", "--point", "0", "--mode", "6",
-                                   "-o", str(root / "q.png")])
+                                   "-o", str(root / "q.txt")])
         check("snapshot --point refuses --mode", code == 2, f"{code} {out} {err}")
 
 
@@ -2249,7 +2332,7 @@ def test_an_neb_is_listed_and_drawn():
 
         async def drive():
             from orcamon.tui.app import MonitorApp
-            app = MonitorApp(root, liveness="mtime", graphics="text", notify_mode="off")
+            app = MonitorApp(root, liveness="mtime", notify_mode="off")
             async with app.run_test(size=(180, 50)) as pilot:
                 chart = app.query_one("#chart")
                 deadline = _time.monotonic() + 5
@@ -2282,15 +2365,15 @@ def test_any_mode_is_drawn_and_described():
             + _freqs(_MODE_FREQS) + _normal_modes(_MODE_VECTORS) + _DONE + "\n")
         argv = ["--root", str(root), "--liveness", "mtime", "--no-cache"]
 
-        png = root / "p.png"
+        view = root / "p.txt"
         code, out, err = _orcamon([*argv, "snapshot", "modes_all", "--mode", "5",
-                                   "-o", str(png), "--size", "120x100"])
+                                   "-o", str(view), "--size", "60x20"])
         check("a real mode is drawn like an imaginary one, and named",
-              code == 0 and png.read_bytes()[:4] == b"\x89PNG"
+              code == 0 and view.exists()
               and out.strip().endswith("3 atoms, cycle 2, mode 5 at 90 deg"),
               f"{code} {out} {err}")
         code, out, err = _orcamon([*argv, "snapshot", "modes_all", "--mode", "0",
-                                   "-o", str(root / "q.png")])
+                                   "-o", str(root / "q.txt")])
         check("a zero-frequency mode is refused, with what the job does have",
               code == 2 and "available: [3] imaginary; real: 5 modes, 4-8" in err, err)
 
@@ -2401,27 +2484,19 @@ def test_a_multilayer_mode_is_resolved_whole_by_every_command():
         check("freqs --mode ranks the whole system's atoms, not the QM block's",
               code == 0 and "drawn on 8 atoms" in out, f"{code} {out} {err}")
 
-        png = Path(tmp) / "m.png"
-        try:
-            import PIL  # noqa: F401
-            have_images = True
-        except ImportError:
-            have_images = False
-        if have_images:
-            code, out, err = _orcamon([*argv, "snapshot", "multi", "--mode", "23",
-                                       "-o", str(png), "--size", "120x100"])
-            check("snapshot --mode draws the same whole system, and names it",
-                  code == 0 and ", 8 atoms, input geometry, start.xyz, " in out,
-                  f"{code} {out} {err}")
-        else:
-            print("  skip  no images extra: snapshot --mode not rendered")
+        view = Path(tmp) / "m.txt"
+        code, out, err = _orcamon([*argv, "snapshot", "multi", "--mode", "23",
+                                   "-o", str(view), "--size", "60x20"])
+        check("snapshot --mode draws the same whole system, and names it",
+              code == 0 and ", 8 atoms, input geometry, start.xyz, " in out,
+              f"{code} {out} {err}")
 
         code, doc, err = _json([*argv, "displace", "multi", "--mode", "23"])
         check("displace --mode moves that same whole system",
               code == 0 and doc is not None and len(doc["atoms"]) == 8,
               f"{code} {doc} {err}")
 
-        for name, extra in (("freqs", []), ("snapshot", ["-o", str(png)]),
+        for name, extra in (("freqs", []), ("snapshot", ["-o", str(view)]),
                             ("displace", [])):
             code, out, err = _orcamon([*argv, name, "loose", "--mode", "14", *extra])
             check(f"{name} refuses a mode no structure holds with the same message",
@@ -3711,7 +3786,7 @@ def test_the_tui_saves_its_cache_early():
 
 
         async def main(root):
-            app = MonitorApp(Path(root), liveness="mtime", graphics="text",
+            app = MonitorApp(Path(root), liveness="mtime",
                              notify_mode="off")
             async with app.run_test(size=(120, 40)) as pilot:
                 deadline = time.monotonic() + 10
@@ -3739,7 +3814,7 @@ def test_the_tui_saves_its_cache_early():
             async def drive():
                 from orcamon.tui.app import MonitorApp
 
-                app = MonitorApp(root, liveness="mtime", graphics="text", notify_mode="off")
+                app = MonitorApp(root, liveness="mtime", notify_mode="off")
                 async with app.run_test(size=(120, 40)) as pilot:
                     deadline = _time.monotonic() + 5
                     while not (app.jobs and all(job.parsed for job in app.jobs)) \
@@ -3852,66 +3927,56 @@ def test_notifications_reach_the_terminal_through_tmux():
           == "\x1b]9;xyz\x07\x1b]777;notify;orcamon;xyz\x07")
 
 
-def test_the_geometry_pane_degrades_to_text():
-    print("\ngraphics: auto picks text in a multiplexer or under herdr; the probe and the "
-          "text renderer")
-    import random
-    import time as _time
-    from orcamon.tui import geometry_text, graphics_probe as gp
+def test_the_tui_starts_one_text_pane():
+    print("\nthe TUI has one geometry pane, text; --graphics and P are gone")
+    import asyncio
+    import inspect
+    import tempfile
+    from pathlib import Path
 
-    calls = []
+    from orcamon.tui import app as tui_app
 
-    def answering(answer):
-        def probe():
-            calls.append(answer)
-            return answer
-        return probe
+    check("the pixel widget and the graphics chooser are gone",
+          not hasattr(tui_app, "KittyGeometryImage")
+          and not hasattr(tui_app, "graphics_probe"))
+    check("MonitorApp takes no graphics argument",
+          "graphics" not in inspect.signature(tui_app.MonitorApp.__init__).parameters)
+    check("the images-extra hint is gone from the app",
+          "images extra" not in inspect.getsource(tui_app.MonitorApp))
+    check("no binding or key-panel row names the toggle",
+          not any(action == "toggle_graphics"
+                  for _key, action, _text in tui_app.MonitorApp.BINDINGS)
+          and not any(action == "toggle_graphics"
+                      for group in tui_app.KEY_PANEL.values()
+                      for _keys, actions, _text in group for action in actions))
+    check("P is unbound in the app and in the geometry pane",
+          all(key != "P" for key, _action, _text in tui_app.MonitorApp.BINDINGS)
+          and all(key != "P" for key, _action, _text in tui_app.GEOMETRY_BINDINGS))
 
-    def auto(env, images=True, kitty=True):
-        return gp.choose("auto", environ=env, have_images=images,
-                         kitty_probe=answering(kitty))
-    check("auto inside tmux is text", auto({"TMUX": "/tmp/x"}) == ("text", None))
-    check("and inside screen", auto({"STY": "1.pts"}) == ("text", None))
-    calls.clear()
-    check("auto under herdr is text, with the note, and never asks the terminal",
-          auto({"HERDR_ENV": "1"}) == ("text", "text under herdr; --graphics kitty for pixels")
-          and calls == [], f"{calls!r}")
-    calls.clear()
-    check("herdr plus a multiplexer is text without the note, and no probe",
-          auto({"HERDR_ENV": "1", "TMUX": "/tmp/x"}) == ("text", None)
-          and auto({"HERDR_ENV": "1", "STY": "1.pts"}) == ("text", None)
-          and calls == [], f"{calls!r}")
-    calls.clear()
-    check("herdr without the images extra gives the images note, and no probe",
-          auto({"HERDR_ENV": "1"}, images=False) == ("text", "images extra not installed")
-          and calls == [], f"{calls!r}")
-    calls.clear()
-    check("outside herdr the terminal is asked", auto({"HERDR_ENV": "0"}) == ("kitty", None)
-          and auto({}) == ("kitty", None) and calls == [True, True], f"{calls!r}")
-    check("outside herdr a terminal that says no is text",
-          auto({}, kitty=False) == ("text", None))
-    check("no images extra means text, with the reason",
-          auto({}, images=False) == ("text", "images extra not installed"))
-    check("--graphics kitty forces it", gp.choose("kitty", environ={"TMUX": "x"}, have_images=True)
-          == ("kitty", None))
-    check("--graphics kitty under herdr is still kitty",
-          gp.choose("kitty", environ={"HERDR_ENV": "1"}, have_images=True) == ("kitty", None))
-    check("--graphics text is text", gp.choose("text", environ={"HERDR_ENV": "1"},
-                                               have_images=True) == ("text", None))
-    check("GRAPHICS_MODES names exactly the three modes",
-          gp.GRAPHICS_MODES == ("auto", "kitty", "text"), f"{gp.GRAPHICS_MODES}")
-    code, out, err = _orcamon(["tui", "--graphics", "herdr"])
-    check("--graphics herdr is an argparse error",
-          code == 2 and "invalid choice: 'herdr'" in err, f"{code} {err!r}")
+    code, out, err = _orcamon(["tui", "--graphics", "text"])
+    check("--graphics text is refused by the parser, so a stale script fails once",
+          code == 2 and "unrecognized arguments: --graphics" in err,
+          f"{code} {err!r}")
     code, out, err = _orcamon(["tui", "--help"])
-    check("the help lists exactly auto, kitty and text",
-          code == 0 and "--graphics {auto,kitty,text}" in out, f"{out!r}")
+    check("and the help no longer lists --graphics",
+          code == 0 and "--graphics" not in out, f"{out!r}")
 
-    check("probe: a Kitty OK before DA1 is kitty",
-          gp.parse_probe_reply(b"\x1b_Gi=31;OK\x1b\\\x1b[?62;22c") is True)
-    check("probe: DA1 alone is not", gp.parse_probe_reply(b"\x1b[?62;22c") is False)
-    check("probe: nothing yet is undecided", gp.parse_probe_reply(b"") is None
-          and gp.parse_probe_reply(b"\x1b_Gi=31;OK\x1b\\") is None)
+    with tempfile.TemporaryDirectory() as tmp:
+        async def drive():
+            from orcamon.tui.app import MonitorApp, TextGeometry
+            app = MonitorApp(Path(tmp), liveness="mtime", notify_mode="off")
+            async with app.run_test(size=(120, 40)):
+                geometry = app.query_one("#geometry")
+                check("the composed pane is the text pane",
+                      isinstance(geometry, TextGeometry), f"{type(geometry)}")
+                check("the pane's border names the view and no backend",
+                      "text" not in geometry.border_title
+                      and "kitty" not in geometry.border_title
+                      and geometry.border_title.startswith("geometry ("),
+                      f"{geometry.border_title!r}")
+        asyncio.run(drive())
+
+    from orcamon.tui import geometry_text
 
     water = [("O", 0.0, 0.0, 0.0), ("H", 0.96, 0.0, 0.0), ("H", -0.24, 0.93, 0.0)]
     text = geometry_text.render(water, 20, 10).plain
@@ -3931,13 +3996,6 @@ def test_the_geometry_pane_degrades_to_text():
           and any(0x2800 < ord(c) <= 0x28FF for c in bare), repr(bare))
     check("H-H is never a bond", sorted(geometry_text.bonds(water)) == [(0, 1), (0, 2)],
           f"{geometry_text.bonds(water)}")
-    random.seed(7)
-    big = [(random.choice("CCCNOH"), random.uniform(0, 12), random.uniform(0, 12), random.uniform(0, 12))
-           for _ in range(300)]
-    started = _time.perf_counter()
-    geometry_text.render(big, 80, 30)
-    elapsed = (_time.perf_counter() - started) * 1000
-    check("300 atoms in under 50 ms", elapsed < 50, f"{elapsed:.1f} ms")
 
 
 def _atoms_job(root, name, atoms):
@@ -3979,7 +4037,7 @@ def test_a_text_click_picks_from_the_dot_owner_map():
     from orcamon.tui.app import MonitorApp
 
     async def drive(root):
-        app = MonitorApp(root, liveness="mtime", graphics="text", notify_mode="off")
+        app = MonitorApp(root, liveness="mtime", notify_mode="off")
         async with app.run_test(size=(150, 44)) as pilot:
             pane = app.query_one("#geometry")
             deadline = _time.monotonic() + 5
@@ -4121,7 +4179,7 @@ def test_a_pick_ring_leaves_the_nearer_atoms_cells_to_it():
     from orcamon.tui.app import MonitorApp
 
     async def drive(root):
-        app = MonitorApp(root, liveness="mtime", graphics="text", notify_mode="off")
+        app = MonitorApp(root, liveness="mtime", notify_mode="off")
         async with app.run_test(size=(150, 44)) as pilot:
             pane = app.query_one("#geometry")
             deadline = _time.monotonic() + 5
@@ -4182,7 +4240,7 @@ def test_a_text_click_falls_back_when_the_map_cannot_decide():
     from orcamon.tui.app import MonitorApp
 
     async def drive(root):
-        app = MonitorApp(root, liveness="mtime", graphics="text", notify_mode="off")
+        app = MonitorApp(root, liveness="mtime", notify_mode="off")
         async with app.run_test(size=(150, 44)) as pilot:
             pane = app.query_one("#geometry")
             deadline = _time.monotonic() + 5
@@ -4267,55 +4325,42 @@ def test_a_text_click_falls_back_when_the_map_cannot_decide():
         asyncio.run(drive(root))
 
 
-def test_the_text_click_path_never_imports_numpy():
-    print("\nthe text pane's click needs no numpy and no raster module")
-    import asyncio
-    import math
-    import sys
-    import tempfile
-    import time as _time
+def test_the_pane_and_snapshot_need_no_numpy_or_pillow():
+    """The pane and the snapshot are pure Python plus Rich.
+
+    No command's output can show that a module failed to import numpy: on a
+    machine that has it installed the test would pass whatever the source
+    said, and on one that lacks it the failure changes shape with the
+    environment. Import purity is therefore pinned in the source, the
+    exception CLAUDE.md allows (the same reason the stdlib-only probe reads
+    imports). `build/core.py` imports numpy on purpose -- it is the RDKit
+    extra's own scientific stack, not the pane's -- so `build/` is left out.
+    """
+    print("\nthe pane and the snapshot import no numpy and no Pillow")
+    import re
     from pathlib import Path
 
-    from orcamon.tui.app import MonitorApp
+    root = Path(__file__).resolve().parents[1]
+    forbidden = re.compile(r"^[ \t]*(?:import|from)[ \t]+(numpy|PIL)\b", re.MULTILINE)
+    files = sorted((root / "src" / "orcamon" / "tui").glob("*.py"))
+    files.append(root / "src" / "orcamon" / "cli" / "commands" / "snapshot.py")
+    check("the scan covers the pane's modules and the snapshot handler",
+          len(files) >= 5
+          and any(path.name == "geometry_text.py" for path in files)
+          and any(path.name == "snapshot.py" for path in files),
+          f"{[path.name for path in files]}")
+    found = [(path.name, match.group(0).strip())
+             for path in files
+             for match in forbidden.finditer(path.read_text(encoding="utf-8"))]
+    check("no module of the pane or the snapshot imports numpy or Pillow",
+          not found, f"{found}")
 
-    async def drive(root):
-        app = MonitorApp(root, liveness="mtime", graphics="text", notify_mode="off")
-        async with app.run_test(size=(120, 40)) as pilot:
-            pane = app.query_one("#geometry")
-            deadline = _time.monotonic() + 5
-            while ((not app.jobs or not all(job.parsed for job in app.jobs)
-                    or pane.session.job is None or pane._pick_map is None)
-                   and _time.monotonic() < deadline):
-                await pilot.pause(0.05)
-            atoms, view, frame = pane._pick_map
-            centre = frame.projected[0]
-            radius = 0.28 * 1.70 * frame.scale
-            dot = next(k for k in range(len(frame.owner))
-                       if frame.owner[k] == 0 and frame.ink[k]
-                       and (k // frame.dots_w) % 4 in (1, 2)
-                       and 4 < math.hypot(k % frame.dots_w - centre[0],
-                                          k // frame.dots_w - centre[1]) <= radius)
-            cell = (dot % frame.dots_w // 2, dot // frame.dots_w // 4)
-            saved = {name: sys.modules.pop(name) for name in ("numpy", "orcamon.tui.raster")
-                     if name in sys.modules}
-            sys.modules["numpy"] = None
-            try:
-                pane.on_click(_click_event(pane, cell[0], cell[1]))
-            finally:
-                sys.modules.pop("numpy", None)
-                sys.modules.update(saved)
-            check("the click picked from the owner map with numpy unimportable",
-                  pane.session.picks == (0,), f"{pane.session.picks}")
-            source = (Path(__file__).parent.parent / "src" / "orcamon" / "tui"
-                      / "geometry_text.py").read_text()
-            check("geometry_text.py imports neither numpy nor raster",
-                  "import numpy" not in source and "from numpy" not in source
-                  and "import raster" not in source and "from . import raster" not in source)
-
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        _atoms_job(root, "one", [("C", 0.0, 0.0, 0.0)])
-        asyncio.run(drive(root))
+    metadata = (root / "pyproject.toml").read_text(encoding="utf-8")
+    check("pyproject has no images extra and requires neither numpy nor pillow",
+          "images =" not in metadata
+          and "numpy" not in metadata.lower()
+          and "pillow" not in metadata.lower(),
+          f"{[line for line in metadata.splitlines() if 'numpy' in line.lower() or 'pillow' in line.lower()]}")
 
 
 def test_the_text_pane_draws_with_the_cells_dot_aspect():
@@ -4330,7 +4375,7 @@ def test_the_text_pane_draws_with_the_cells_dot_aspect():
     from orcamon.tui.app import MonitorApp
 
     async def drive(root):
-        app = MonitorApp(root, liveness="mtime", graphics="text", notify_mode="off")
+        app = MonitorApp(root, liveness="mtime", notify_mode="off")
         async with app.run_test(size=(120, 40)) as pilot:
             pane = app.query_one("#geometry")
             deadline = _time.monotonic() + 5
@@ -4374,23 +4419,22 @@ def test_the_text_pane_draws_with_the_cells_dot_aspect():
         asyncio.run(drive(root))
 
 
-def test_v_cycles_the_same_representations_in_both_panes():
-    print("\nD7: v cycles CPK -> vdW -> wireframe -> CPK in text, and both panes offer "
-          "the same three")
+def test_v_cycles_the_three_representations():
+    print("\nD7: v cycles CPK -> vdW -> wireframe -> CPK in the pane")
     import asyncio
     import tempfile
     import time as _time
     from pathlib import Path
 
     from orcamon.core.geometry import REPRESENTATIONS
-    from orcamon.tui.app import KittyGeometryImage, MonitorApp, TextGeometry
+    from orcamon.tui.app import MonitorApp, TextGeometry
 
-    check("both panes offer VMD's three representations",
-          TextGeometry.SUPPORTED == REPRESENTATIONS == KittyGeometryImage.SUPPORTED,
-          f"{TextGeometry.SUPPORTED} {KittyGeometryImage.SUPPORTED}")
+    check("the pane offers VMD's three representations",
+          TextGeometry.SUPPORTED == REPRESENTATIONS,
+          f"{TextGeometry.SUPPORTED}")
 
     async def drive(root):
-        app = MonitorApp(root, liveness="mtime", graphics="text", notify_mode="off")
+        app = MonitorApp(root, liveness="mtime", notify_mode="off")
         async with app.run_test(size=(120, 40)) as pilot:
             pane = app.query_one("#geometry")
             deadline = _time.monotonic() + 5
@@ -4403,7 +4447,7 @@ def test_v_cycles_the_same_representations_in_both_panes():
                 await pilot.press("v")
                 await pilot.pause(0.2)
                 seen.append(pane.representation)
-            check("v in text steps CPK -> vdW -> wireframe -> CPK",
+            check("v steps CPK -> vdW -> wireframe -> CPK",
                   seen == ["vdw", "wireframe", "cpk"], f"{seen}")
 
     with tempfile.TemporaryDirectory() as tmp:
@@ -4422,21 +4466,20 @@ def _hydrogen_job(root, name, count):
     return _atoms_job(root, name, atoms)
 
 
-def test_both_panes_open_with_every_hydrogen_shown():
-    print("\nD10: neither pane hides hydrogens at any size")
+def test_the_pane_opens_with_every_hydrogen_shown():
+    print("\nD10: the pane hides no hydrogen at any size")
     import asyncio
     import tempfile
     import time as _time
     from pathlib import Path
 
-    from orcamon.tui.app import KittyGeometryImage, MonitorApp, TextGeometry
+    from orcamon.tui.app import MonitorApp, TextGeometry
 
-    check("neither pane overrides the shared hydrogens default",
-          TextGeometry.HYDROGENS_BY_DEFAULT_UP_TO is None
-          and KittyGeometryImage.HYDROGENS_BY_DEFAULT_UP_TO is None)
+    check("the pane keeps the shared hydrogens default",
+          TextGeometry.HYDROGENS_BY_DEFAULT_UP_TO is None)
 
-    async def drive(root, graphics):
-        app = MonitorApp(root, liveness="mtime", graphics=graphics, notify_mode="off")
+    async def drive(root):
+        app = MonitorApp(root, liveness="mtime", notify_mode="off")
         async with app.run_test(size=(120, 40)) as pilot:
             pane = app.query_one("#geometry")
             shown = {}
@@ -4446,23 +4489,19 @@ def test_both_panes_open_with_every_hydrogen_shown():
                 while (pane.session.job is None or pane.session.job.label != label) \
                         and _time.monotonic() < deadline:
                     await pilot.pause(0.05)
-                if graphics == "text":
-                    while pane._pick_map is None and _time.monotonic() < deadline:
-                        await pilot.pause(0.05)
                 shown[label] = pane._show_hydrogens()
-            return shown, pane
+            return shown
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         _hydrogen_job(root, "h61", 61)
         _hydrogen_job(root, "h133", 133)
-        for graphics in ("text", "kitty"):
-            shown, pane = asyncio.run(drive(root, graphics))
-            check(f"the {graphics} pane shows hydrogens at 61 and 133 atoms",
-                  shown == {"h61": True, "h133": True}, f"{shown}")
+        shown = asyncio.run(drive(root))
+    check("the pane shows hydrogens at 61 and 133 atoms",
+          shown == {"h61": True, "h133": True}, f"{shown}")
 
     async def text_frame(root):
-        app = MonitorApp(root, liveness="mtime", graphics="text", notify_mode="off")
+        app = MonitorApp(root, liveness="mtime", notify_mode="off")
         async with app.run_test(size=(120, 40)) as pilot:
             pane = app.query_one("#geometry")
             app._select_label("h133")
@@ -4490,7 +4529,7 @@ def test_both_panes_open_with_every_hydrogen_shown():
         from test_monitor import geometry_fixture
         _atoms_job(root, "h133", geometry_fixture())
         shown, hidden = asyncio.run(text_frame(root))
-        check("the text pane draws the hydrogens of a 133-atom job, and h drops them",
+        check("the pane draws the hydrogens of a 133-atom job, and h drops them",
               shown > 0 and hidden == 0, f"{shown} shown, {hidden} hidden")
 
 
@@ -4553,13 +4592,13 @@ def test_the_pane_draws_bond_orders_from_the_shown_point():
 
     from orcamon.core import bondorders as bondorders_module
     from orcamon.tui import geometry_text
-    from orcamon.tui.app import KittyGeometryImage, MonitorApp, RotatableGeometryImage
+    from orcamon.tui.app import MonitorApp, RotatableGeometryImage, TextGeometry
 
-    check("both panes read their orders through the shared pane method",
-          KittyGeometryImage._orders_for is RotatableGeometryImage._orders_for)
+    check("the pane reads its orders through the shared pane method",
+          TextGeometry._orders_for is RotatableGeometryImage._orders_for)
 
     async def drive(root):
-        app = MonitorApp(root, liveness="mtime", graphics="text", notify_mode="off")
+        app = MonitorApp(root, liveness="mtime", notify_mode="off")
         async with app.run_test(size=(140, 40)) as pilot:
             pane = app.query_one("#geometry")
             deadline = _time.monotonic() + 5
@@ -4761,17 +4800,17 @@ def test_the_cell_size_comes_from_the_winsize():
     import tempfile
     import termios
 
-    from orcamon.tui import graphics_probe as gp
+    from orcamon.tui.app import _cell_pixels
 
     def size(fd, rows, cols, x_px, y_px):
         fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, x_px, y_px))
-        return gp.cell_pixels(fd)
+        return _cell_pixels(fd)
 
     master, slave = pty.openpty()
     try:
         check("175x49 cells at 2975x1911 px is a 17x39 cell",
               size(slave, 49, 175, 2975, 1911) == (17, 39),
-              f"{gp.cell_pixels(slave)}")
+              f"{_cell_pixels(slave)}")
         check("zero pixel fields give no size, which reaches the fallback",
               size(slave, 49, 175, 0, 0) is None)
         check("fewer pixels than cells gives no zero-sized cell",
@@ -4781,37 +4820,14 @@ def test_the_cell_size_comes_from_the_winsize():
         os.close(master)
 
     with tempfile.TemporaryFile() as plain:
-        check("a regular file has no winsize", gp.cell_pixels(plain.fileno()) is None)
+        check("a regular file has no winsize", _cell_pixels(plain.fileno()) is None)
 
     saved = sys.modules["fcntl"]
     sys.modules["fcntl"] = None
     try:
-        check("without fcntl there is no size", gp.cell_pixels(0) is None)
+        check("without fcntl there is no size", _cell_pixels(0) is None)
     finally:
         sys.modules["fcntl"] = saved
-
-
-def test_the_images_extra_needs_no_matplotlib():
-    print("\nthe pixel panes need numpy and Pillow, not matplotlib")
-    import importlib.util
-    from orcamon.tui import graphics_probe
-
-    real_find_spec = importlib.util.find_spec
-    hidden = {"matplotlib"}
-
-    def hiding_find_spec(name, *args, **kwargs):
-        if name in hidden:
-            return None
-        return real_find_spec(name, *args, **kwargs)
-
-    importlib.util.find_spec = hiding_find_spec
-    try:
-        check("with matplotlib hidden the images extra is still available",
-              graphics_probe.images_available() is True)
-        hidden = {"PIL"}
-        check("with PIL hidden it is not", graphics_probe.images_available() is False)
-    finally:
-        importlib.util.find_spec = real_find_spec
 
 
 def _text_dot_colour(frame, atom):
@@ -4889,7 +4905,7 @@ def test_the_tui_runs_headless():
             _opt(2, [-80.00, -80.10]) + _CONVERGED + "\n"
             + _freqs([-100.0, 10.0, 20.0, 30.0, 40.0, 50.0, 60.0, 70.0, 80.0])
             + _normal_modes(vectors) + _DONE + "\n")
-        app = MonitorApp(t.root, liveness="test", graphics="text", notify_mode="off",
+        app = MonitorApp(t.root, liveness="test", notify_mode="off",
                          on_event=f'echo "$ORCAMON_JOB $ORCAMON_STATUS" >> "{hook_file}"')
         async with app.run_test(size=(180, 50)) as pilot:
             deadline = _time.monotonic() + 5
@@ -5037,7 +5053,7 @@ def test_the_tui_scrubs_a_path():
     from test_monitor import _irc_tree
 
     async def drive(root):
-        app = MonitorApp(root, liveness="mtime", graphics="text", notify_mode="off")
+        app = MonitorApp(root, liveness="mtime", notify_mode="off")
         async with app.run_test(size=(180, 50)) as pilot:
             chart = app.query_one("#chart")
             deadline = _time.monotonic() + 5
@@ -5086,7 +5102,7 @@ def test_the_chart_arrows_follow_the_plotted_x():
     from orcamon.tui.app import MonitorApp
 
     async def drive(root):
-        app = MonitorApp(root, liveness="mtime", graphics="text", notify_mode="off")
+        app = MonitorApp(root, liveness="mtime", notify_mode="off")
         async with app.run_test(size=(180, 50)) as pilot:
             chart = app.query_one("#chart")
             deadline = _time.monotonic() + 5
@@ -5151,7 +5167,7 @@ def test_the_border_carries_the_drawn_scans_geometry_energy():
     from orcamon.tui.app import MonitorApp
 
     async def drive(root):
-        app = MonitorApp(root, liveness="mtime", graphics="text", notify_mode="off")
+        app = MonitorApp(root, liveness="mtime", notify_mode="off")
         async with app.run_test(size=(180, 50)) as pilot:
             chart = app.query_one("#chart")
             deadline = _time.monotonic() + 5
@@ -5214,7 +5230,7 @@ def test_the_border_quotes_a_borrowed_cycles_geometry_energy():
     from orcamon.tui.app import MonitorApp
 
     async def drive(root):
-        app = MonitorApp(root, liveness="mtime", graphics="text", notify_mode="off")
+        app = MonitorApp(root, liveness="mtime", notify_mode="off")
         async with app.run_test(size=(180, 50)) as pilot:
             chart = app.query_one("#chart")
             deadline = _time.monotonic() + 5
@@ -5265,7 +5281,7 @@ def test_a_full_history_names_its_oldest_geometry_kept():
     energies = [-80.0 - 0.001 * k for k in range(1, n + 1)]
 
     async def drive(root):
-        app = MonitorApp(root, liveness="mtime", graphics="text", notify_mode="off")
+        app = MonitorApp(root, liveness="mtime", notify_mode="off")
         async with app.run_test(size=(220, 50)) as pilot:
             chart = app.query_one("#chart")
             deadline = _time.monotonic() + 20
@@ -5308,7 +5324,7 @@ def test_the_border_leaves_the_energy_out_until_it_is_printed():
     from orcamon.tui.app import MonitorApp
 
     async def drive(root):
-        app = MonitorApp(root, liveness="mtime", graphics="text", notify_mode="off")
+        app = MonitorApp(root, liveness="mtime", notify_mode="off")
         async with app.run_test(size=(180, 50)) as pilot:
             chart = app.query_one("#chart")
             deadline = _time.monotonic() + 5
@@ -5348,7 +5364,7 @@ def test_the_border_carries_a_single_points_geometry_energy():
     from orcamon.tui.app import MonitorApp
 
     async def drive(root):
-        app = MonitorApp(root, liveness="mtime", graphics="text", notify_mode="off")
+        app = MonitorApp(root, liveness="mtime", notify_mode="off")
         async with app.run_test(size=(180, 50)) as pilot:
             chart = app.query_one("#chart")
             deadline = _time.monotonic() + 5
@@ -5386,7 +5402,7 @@ def test_the_border_keeps_the_base_geometrys_energy_under_a_draft():
     from orcamon.tui.app import MonitorApp
 
     async def drive(root):
-        app = MonitorApp(root, liveness="mtime", graphics="text", notify_mode="off")
+        app = MonitorApp(root, liveness="mtime", notify_mode="off")
         async with app.run_test(size=(180, 50)) as pilot:
             pane = app.query_one("#geometry")
             deadline = _time.monotonic() + 5
@@ -5451,7 +5467,7 @@ def test_the_pane_carries_a_multilayer_cycles_energy():
     from orcamon.tui.app import MonitorApp
 
     async def drive(root):
-        app = MonitorApp(root, liveness="mtime", graphics="text", notify_mode="off")
+        app = MonitorApp(root, liveness="mtime", notify_mode="off")
         async with app.run_test(size=(180, 50)) as pilot:
             chart = app.query_one("#chart")
             deadline = _time.monotonic() + 5
@@ -5497,7 +5513,7 @@ def test_the_border_carries_an_irc_points_geometry_energy():
     from test_monitor import _IRC_OUT, _irc_tree
 
     async def drive(root, assert_ts, scrub=True):
-        app = MonitorApp(root, liveness="mtime", graphics="text", notify_mode="off")
+        app = MonitorApp(root, liveness="mtime", notify_mode="off")
         async with app.run_test(size=(180, 50)) as pilot:
             chart = app.query_one("#chart")
             deadline = _time.monotonic() + 5
@@ -5562,7 +5578,7 @@ def test_the_border_carries_a_path_points_geometry_energy():
     )
 
     async def drive(root, key, want):
-        app = MonitorApp(root, liveness="mtime", graphics="text", notify_mode="off")
+        app = MonitorApp(root, liveness="mtime", notify_mode="off")
         async with app.run_test(size=(180, 50)) as pilot:
             chart = app.query_one("#chart")
             deadline = _time.monotonic() + 5
@@ -5620,7 +5636,7 @@ def test_the_view_document_publishes_the_geometry_energy():
     from test_monitor import _irc_tree
 
     async def scan(root):
-        app = MonitorApp(root, liveness="mtime", graphics="text", notify_mode="off")
+        app = MonitorApp(root, liveness="mtime", notify_mode="off")
         async with app.run_test(size=(180, 50)) as pilot:
             chart = app.query_one("#chart")
             deadline = _time.monotonic() + 5
@@ -5648,7 +5664,7 @@ def test_the_view_document_publishes_the_geometry_energy():
                   and geom.get("dE_from") == "the first geometry", geom)
 
     async def irc(root):
-        app = MonitorApp(root, liveness="mtime", graphics="text", notify_mode="off")
+        app = MonitorApp(root, liveness="mtime", notify_mode="off")
         async with app.run_test(size=(180, 50)) as pilot:
             chart = app.query_one("#chart")
             deadline = _time.monotonic() + 5
@@ -5695,7 +5711,7 @@ def test_the_view_document_publishes_null_for_an_unknown_energy():
     from orcamon.tui.app import MonitorApp
 
     async def drive(root, expect):
-        app = MonitorApp(root, liveness="mtime", graphics="text", notify_mode="off")
+        app = MonitorApp(root, liveness="mtime", notify_mode="off")
         async with app.run_test(size=(180, 50)) as pilot:
             chart = app.query_one("#chart")
             deadline = _time.monotonic() + 5
@@ -5799,7 +5815,7 @@ def test_the_tui_cycles_real_modes():
     from test_monitor import _MODE_FREQS, _MODE_VECTORS
 
     async def drive(root):
-        app = MonitorApp(root, liveness="mtime", graphics="text", notify_mode="off")
+        app = MonitorApp(root, liveness="mtime", notify_mode="off")
         async with app.run_test(size=(180, 50)) as pilot:
             geometry = app.query_one("#geometry")
             deadline = _time.monotonic() + 5
@@ -5872,7 +5888,7 @@ def test_the_tui_selects_atoms_by_number():
     from orcamon.tui.app import MonitorApp
 
     async def drive(root):
-        app = MonitorApp(root, liveness="mtime", graphics="text", notify_mode="off")
+        app = MonitorApp(root, liveness="mtime", notify_mode="off")
         async with app.run_test(size=(180, 50)) as pilot:
             geometry = app.query_one("#geometry")
             deadline = _time.monotonic() + 5
@@ -5964,7 +5980,7 @@ def test_the_job_tree_folds():
     closed_all = ["dir:a", "dir:b/c/deep", "dir:top"]
 
     async def drive(root):
-        app = MonitorApp(root, liveness="mtime", graphics="text", notify_mode="off")
+        app = MonitorApp(root, liveness="mtime", notify_mode="off")
         async with app.run_test(size=(180, 50)) as pilot:
             table = app.query_one("#job_table")
             table.focus()
@@ -6098,7 +6114,7 @@ def test_the_tui_searches_the_job_list():
     async def drive(root):
         from orcamon.core import steer
 
-        app = MonitorApp(root, liveness="mtime", graphics="text", notify_mode="off")
+        app = MonitorApp(root, liveness="mtime", notify_mode="off")
         async with app.run_test(size=(180, 50)) as pilot:
             table = app.query_one("#job_table")
             field = app.query_one("#search")
@@ -6216,7 +6232,7 @@ def test_the_tui_sorts_the_job_list():
         return out
 
     async def drive(root):
-        app = MonitorApp(root, liveness="mtime", graphics="text", notify_mode="off")
+        app = MonitorApp(root, liveness="mtime", notify_mode="off")
         async with app.run_test(size=(180, 50)) as pilot:
             table = app.query_one("#job_table")
             field = app.query_one("#search")
@@ -6391,7 +6407,7 @@ def test_the_sort_keys_cycle_the_job_list():
         return out
 
     async def drive(root):
-        app = MonitorApp(root, liveness="mtime", graphics="text", notify_mode="off")
+        app = MonitorApp(root, liveness="mtime", notify_mode="off")
         async with app.run_test(size=(180, 50)) as pilot:
             table = app.query_one("#job_table")
 
@@ -6568,7 +6584,7 @@ def test_the_tui_sort_starts_at_the_top():
     async def drive(root):
         from orcamon.core import steer
 
-        app = MonitorApp(root, liveness="mtime", graphics="text", notify_mode="off")
+        app = MonitorApp(root, liveness="mtime", notify_mode="off")
         async with app.run_test(size=(120, 40)) as pilot:
             table = app.query_one("#job_table")
             field = app.query_one("#search")
@@ -6689,7 +6705,7 @@ def test_the_job_list_is_name_and_status():
     from orcamon.tui.app import MonitorApp
 
     async def drive(root):
-        app = MonitorApp(root, liveness="mtime", graphics="text", notify_mode="off")
+        app = MonitorApp(root, liveness="mtime", notify_mode="off")
         async with app.run_test(size=(180, 50)) as pilot:
             table = app.query_one("#job_table")
             table.focus()
@@ -6761,7 +6777,7 @@ def test_the_job_list_names_files():
     )
 
     async def drive(root):
-        app = MonitorApp(root, liveness="mtime", graphics="text", notify_mode="off")
+        app = MonitorApp(root, liveness="mtime", notify_mode="off")
         async with app.run_test(size=(160, 48)) as pilot:
             table = app.query_one("#job_table")
             deadline = _time.monotonic() + 5
@@ -6821,7 +6837,7 @@ def test_the_geometry_gets_the_screen():
     from orcamon.tui.app import MonitorApp
 
     async def drive(root):
-        app = MonitorApp(root, liveness="mtime", graphics="text", notify_mode="off")
+        app = MonitorApp(root, liveness="mtime", notify_mode="off")
         async with app.run_test(size=(200, 55)) as pilot:
             side = app.query_one("#side")
             table = app.query_one("#job_table")
@@ -6891,7 +6907,7 @@ def test_the_side_column_resizes():
     from orcamon.tui.app import SIDE_WIDTH_MIN, MonitorApp
 
     async def drive(root):
-        app = MonitorApp(root, liveness="mtime", graphics="text", notify_mode="off")
+        app = MonitorApp(root, liveness="mtime", notify_mode="off")
         async with app.run_test(size=(200, 55)) as pilot:
             side = app.query_one("#side")
             table = app.query_one("#job_table")
@@ -6960,7 +6976,7 @@ def test_the_jobs_panel_scrollbars():
     from orcamon.tui.app import MonitorApp
 
     async def drive(root):
-        app = MonitorApp(root, liveness="mtime", graphics="text", notify_mode="off")
+        app = MonitorApp(root, liveness="mtime", notify_mode="off")
         async with app.run_test(size=(120, 40)) as pilot:
             table = app.query_one("#job_table")
             deadline = _time.monotonic() + 5
@@ -7005,7 +7021,7 @@ def test_the_job_table_fits_its_pane():
     from orcamon.tui.app import SIDE_WIDTH_DEFAULT, SIDE_WIDTH_MAX, MonitorApp
 
     async def drive(root):
-        app = MonitorApp(root, liveness="mtime", graphics="text", notify_mode="off")
+        app = MonitorApp(root, liveness="mtime", notify_mode="off")
         async with app.run_test(size=(120, 40)) as pilot:
             table = app.query_one("#job_table")
             deadline = _time.monotonic() + 5
@@ -7081,7 +7097,7 @@ def test_the_header_names_orcamon_and_the_root():
     from orcamon.tui.app import MonitorApp
 
     async def drive(root):
-        app = MonitorApp(root, liveness="mtime", graphics="text", notify_mode="off")
+        app = MonitorApp(root, liveness="mtime", notify_mode="off")
         async with app.run_test(size=(180, 50)) as pilot:
             await pilot.pause(0.1)
             check("the header reads orcamon, with the root below it (D9)",
@@ -7103,7 +7119,7 @@ def test_the_header_bar_is_gone():
     from orcamon.tui.app import MonitorApp
 
     async def drive(root):
-        app = MonitorApp(root, liveness="mtime", graphics="text", notify_mode="off")
+        app = MonitorApp(root, liveness="mtime", notify_mode="off")
         async with app.run_test(size=(180, 50)) as pilot:
             await pilot.pause(0.1)
             table = app.query_one("#job_table")
@@ -7128,7 +7144,7 @@ def test_the_geometry_pane_names_its_job():
     from orcamon.tui.app import MonitorApp
 
     async def drive(root):
-        app = MonitorApp(root, liveness="mtime", graphics="text", notify_mode="off")
+        app = MonitorApp(root, liveness="mtime", notify_mode="off")
         async with app.run_test(size=(180, 50)) as pilot:
             table = app.query_one("#job_table")
             geometry = app.query_one("#geometry")
@@ -7171,7 +7187,7 @@ def test_the_pane_draws_an_input_qm_region():
     from orcamon.tui.app import MonitorApp
 
     async def drive(root):
-        app = MonitorApp(root, liveness="mtime", graphics="text", notify_mode="off")
+        app = MonitorApp(root, liveness="mtime", notify_mode="off")
         async with app.run_test(size=(180, 50)) as pilot:
             pane = app.query_one("#geometry")
             deadline = _time.monotonic() + 5
@@ -7236,11 +7252,9 @@ def test_the_geometry_title_names_the_view_only():
 
     from orcamon.tui.app import MonitorApp
 
-    async def drive(root, graphics, note=None):
+    async def drive(root):
         seen = []
-        app = MonitorApp(root, liveness="mtime", graphics=graphics,
-                         graphics_note=note, notify_mode="off")
-        # Patched before the app mounts: the note is announced in `on_mount`.
+        app = MonitorApp(root, liveness="mtime", notify_mode="off")
         real = app.notify
         app.notify = lambda message, **kw: (seen.append(str(message)), real(message, **kw))[1]
         async with app.run_test(size=(180, 50)) as pilot:
@@ -7251,7 +7265,7 @@ def test_the_geometry_title_names_the_view_only():
                 await pilot.pause(0.05)
             title = geometry.border_title
             inside = title[title.index("(") + 1:title.index(")")] if "(" in title else title
-            check(f"the {graphics} pane's title names the view and not the backend",
+            check("the pane's title names the view, and nothing says how it is drawn",
                   title.startswith("geometry (CPK · fog")
                   and not any(name in inside for name in ("text", "kitty", "herdr")),
                   f"{title!r}")
@@ -7260,11 +7274,9 @@ def test_the_geometry_title_names_the_view_only():
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         _water_job(root)
-        asyncio.run(drive(root, "text"))
-        asyncio.run(drive(root, "kitty"))
-        seen = asyncio.run(drive(root, "text", note="images extra not installed"))
-    check("a graphics note is shown once as a notification",
-          "graphics: images extra not installed" in seen, f"{seen!r}")
+        seen = asyncio.run(drive(root))
+    check("and no graphics note is announced at startup",
+          not any("graphics" in message for message in seen), f"{seen!r}")
 
 
 def test_each_job_opens_in_its_defaults():
@@ -7279,7 +7291,7 @@ def test_each_job_opens_in_its_defaults():
     from orcamon.tui.app import MonitorApp
 
     async def drive(root):
-        app = MonitorApp(root, liveness="mtime", graphics="text", notify_mode="off")
+        app = MonitorApp(root, liveness="mtime", notify_mode="off")
         async with app.run_test(size=(180, 50)) as pilot:
             pane = app.query_one("#geometry")
             deadline = _time.monotonic() + 5
@@ -7362,7 +7374,7 @@ def test_the_chart_marks_the_point_it_selected():
     from orcamon.tui.app import POINT_MARKER, MonitorApp
 
     async def drive(root):
-        app = MonitorApp(root, liveness="mtime", graphics="text", notify_mode="off")
+        app = MonitorApp(root, liveness="mtime", notify_mode="off")
         async with app.run_test(size=(180, 50)) as pilot:
             chart = app.query_one("#chart")
             deadline = _time.monotonic() + 5
@@ -7414,7 +7426,7 @@ def test_question_mark_lists_every_key():
     )
 
     async def drive(root):
-        app = MonitorApp(root, liveness="mtime", graphics="text", notify_mode="off")
+        app = MonitorApp(root, liveness="mtime", notify_mode="off")
         async with app.run_test(size=(180, 50)) as pilot:
             geometry = app.query_one("#geometry")
             deadline = _time.monotonic() + 5
@@ -7476,7 +7488,7 @@ def test_the_key_panel_is_compact_and_complete():
     )
 
     async def drive(root):
-        app = MonitorApp(root, liveness="mtime", graphics="text", notify_mode="off")
+        app = MonitorApp(root, liveness="mtime", notify_mode="off")
         async with app.run_test(size=(180, 50)) as pilot:
             await pilot.pause(0.2)
             await pilot.press("question_mark")
@@ -7517,7 +7529,7 @@ def test_the_keys_fit_a_narrow_pane():
     from orcamon.tui.app import KeysPanel, MonitorApp
 
     async def drive(root):
-        app = MonitorApp(root, liveness="mtime", graphics="text", notify_mode="off")
+        app = MonitorApp(root, liveness="mtime", notify_mode="off")
         async with app.run_test(size=(80, 24)) as pilot:
             geometry = app.query_one("#geometry")
             deadline = _time.monotonic() + 5
@@ -7560,7 +7572,7 @@ def test_the_keys_need_no_ctrl_or_alt():
     )
 
     async def drive(root):
-        app = MonitorApp(root, liveness="mtime", graphics="text", notify_mode="off")
+        app = MonitorApp(root, liveness="mtime", notify_mode="off")
         async with app.run_test(size=(180, 50)) as pilot:
             geometry = app.query_one("#geometry")
             deadline = _time.monotonic() + 5
@@ -7676,7 +7688,7 @@ def test_the_theme_picker_previews_and_remembers():
 
     try:
         async def drive(root):
-            app = MonitorApp(root, liveness="mtime", graphics="text", notify_mode="off")
+            app = MonitorApp(root, liveness="mtime", notify_mode="off")
             async with app.run_test(size=(180, 50)) as pilot:
                 await pilot.pause(0.2)
                 check("a fresh app starts on tokyo-night when nothing is saved (D6)",
@@ -7716,17 +7728,17 @@ def test_the_theme_picker_previews_and_remembers():
             _water_job(root, "water")
             asyncio.run(drive(root))
 
-            app = MonitorApp(root, liveness="mtime", graphics="text", notify_mode="off")
+            app = MonitorApp(root, liveness="mtime", notify_mode="off")
             check("a new app applies the saved theme at start (D6)",
                   app.theme == "atom-one-dark", app.theme)
 
             config.write_text(json.dumps({"theme": "no-such-theme"}))
-            app = MonitorApp(root, liveness="mtime", graphics="text", notify_mode="off")
+            app = MonitorApp(root, liveness="mtime", notify_mode="off")
             check("an unknown saved name is ignored (D6)",
                   app.theme == "tokyo-night", app.theme)
 
             config.write_text("not json")
-            app = MonitorApp(root, liveness="mtime", graphics="text", notify_mode="off")
+            app = MonitorApp(root, liveness="mtime", notify_mode="off")
             check("a malformed settings file is ignored like no settings (D6)",
                   app.theme == "tokyo-night", app.theme)
     finally:
@@ -7760,7 +7772,7 @@ def test_statuses_take_the_theme_colours():
           themed_markup(escaped, {"green": "#A3BE8C"}))
 
     async def drive(root):
-        app = MonitorApp(root, liveness="mtime", graphics="text", notify_mode="off")
+        app = MonitorApp(root, liveness="mtime", notify_mode="off")
         async with app.run_test(size=(180, 50)) as pilot:
             table = app.query_one("#job_table")
             deadline = _time.monotonic() + 5
@@ -7845,7 +7857,7 @@ def test_every_theme_is_readable():
 
     try:
         async def drive(root):
-            app = MonitorApp(root, liveness="mtime", graphics="text", notify_mode="off")
+            app = MonitorApp(root, liveness="mtime", notify_mode="off")
             names = pickable_themes(app)
             check("the picker offers the 19 themes that are not ANSI (D3)",
                   len(names) == 19 and not any(name.startswith("ansi-") for name in names),
@@ -7874,7 +7886,7 @@ def test_every_theme_is_readable():
             asyncio.run(drive(root))
 
             config.write_text(json.dumps({"theme": "ansi-dark"}))
-            app = MonitorApp(root, liveness="mtime", graphics="text", notify_mode="off")
+            app = MonitorApp(root, liveness="mtime", notify_mode="off")
             check("a saved ANSI theme is ignored and tokyo-night stays (D3)",
                   app.theme == "tokyo-night", app.theme)
     finally:
@@ -7894,7 +7906,7 @@ def test_the_command_palette_is_off():
           MonitorApp.ENABLE_COMMAND_PALETTE is False)
 
     async def drive(root):
-        app = MonitorApp(root, liveness="test", graphics="text")
+        app = MonitorApp(root, liveness="test")
         async with app.run_test(size=(180, 50)):
             check("Textual copies the class flag onto the instance",
                   app.use_command_palette is False, f"{app.use_command_palette}")
@@ -7911,7 +7923,7 @@ def test_the_tui_survives_a_missing_geometry_pane():
     from orcamon.tui.app import MonitorApp
 
     async def drive(root):
-        app = MonitorApp(root, liveness="test", graphics="text", notify_mode="off")
+        app = MonitorApp(root, liveness="test", notify_mode="off")
         async with app.run_test(size=(180, 50)) as pilot:
             deadline = _time.monotonic() + 5
             while not (app.jobs and all(j.parsed for j in app.jobs)) and _time.monotonic() < deadline:
@@ -7960,7 +7972,7 @@ def test_a_fold_keeps_the_last_job_selected():
     from orcamon.tui.app import MonitorApp
 
     async def drive(root):
-        app = MonitorApp(root, liveness="mtime", graphics="text", notify_mode="off")
+        app = MonitorApp(root, liveness="mtime", notify_mode="off")
         async with app.run_test(size=(180, 50)) as pilot:
             table = app.query_one("#job_table")
             table.focus()
@@ -8022,7 +8034,7 @@ def test_deleting_a_job_removes_its_row_live():
     from orcamon.tui.app import MonitorApp
 
     async def drive(root):
-        app = MonitorApp(root, liveness="mtime", graphics="text", notify_mode="off")
+        app = MonitorApp(root, liveness="mtime", notify_mode="off")
         async with app.run_test(size=(180, 50)) as pilot:
             table = app.query_one("#job_table")
             geometry = app.query_one("#geometry")
@@ -8124,7 +8136,7 @@ def test_the_tui_deletes_a_file_row():
         return directory
 
     async def drive(root):
-        app = MonitorApp(root, liveness="mtime", graphics="text", notify_mode="off")
+        app = MonitorApp(root, liveness="mtime", notify_mode="off")
         async with app.run_test(size=(180, 50)) as pilot:
             table = app.query_one("#job_table")
             search = app.query_one("#search")
@@ -8257,7 +8269,7 @@ def test_the_tui_deletes_a_folder_row():
         return directory
 
     async def drive(root):
-        app = MonitorApp(root, liveness="mtime", graphics="text", notify_mode="off")
+        app = MonitorApp(root, liveness="mtime", notify_mode="off")
         async with app.run_test(size=(180, 50)) as pilot:
             table = app.query_one("#job_table")
 
@@ -8356,7 +8368,7 @@ def test_the_tui_refuses_to_delete_a_running_job():
         return directory
 
     async def drive(root):
-        app = MonitorApp(root, liveness="test", graphics="text", notify_mode="off")
+        app = MonitorApp(root, liveness="test", notify_mode="off")
         async with app.run_test(size=(180, 50)) as pilot:
             table = app.query_one("#job_table")
 
@@ -8462,7 +8474,7 @@ def test_the_tui_refuses_to_delete_a_gone_row():
 
     async def drive(root, kind):
         seen = []
-        app = MonitorApp(root, liveness="mtime", graphics="text", notify_mode="off")
+        app = MonitorApp(root, liveness="mtime", notify_mode="off")
         real = app.notify
         app.notify = lambda message, **kw: (seen.append(str(message)), real(message, **kw))[1]
         async with app.run_test(size=(180, 50)) as pilot:
@@ -8539,7 +8551,7 @@ def test_the_tui_refuses_to_delete_on_a_remote_root():
     async def drive(t):
         seen = []
         t.mirror.root.mkdir(parents=True, exist_ok=True)
-        app = MonitorApp(t.mirror.root, liveness="mtime", graphics="text",
+        app = MonitorApp(t.mirror.root, liveness="mtime",
                          notify_mode="off", mirror=t.mirror)
         real = app.notify
         app.notify = lambda message, **kw: (seen.append(str(message)), real(message, **kw))[1]
@@ -8611,7 +8623,7 @@ def test_the_tui_deletes_through_a_link_only_the_link():
     from orcamon.tui.app import DeletePrompt, MonitorApp
 
     async def drive(root, outside, kind):
-        app = MonitorApp(root, liveness="mtime", graphics="text", notify_mode="off")
+        app = MonitorApp(root, liveness="mtime", notify_mode="off")
         async with app.run_test(size=(180, 50)) as pilot:
             table = app.query_one("#job_table")
 
@@ -8698,7 +8710,7 @@ def test_the_tui_reports_a_partial_delete_failure():
 
     async def drive(root):
         seen = []
-        app = MonitorApp(root, liveness="mtime", graphics="text", notify_mode="off")
+        app = MonitorApp(root, liveness="mtime", notify_mode="off")
         real = app.notify
         app.notify = lambda message, **kw: (seen.append(str(message)), real(message, **kw))[1]
         async with app.run_test(size=(180, 50)) as pilot:
@@ -8797,7 +8809,7 @@ def test_the_tui_previews_an_edit():
                       "that holds the jobs")
 
     async def drive(root):
-        app = MonitorApp(root, liveness="mtime", graphics="text", notify_mode="off")
+        app = MonitorApp(root, liveness="mtime", notify_mode="off")
         async with app.run_test(size=(180, 50)) as pilot:
             geometry = app.query_one("#geometry")
             deadline = _time.monotonic() + 5
@@ -8958,7 +8970,7 @@ def test_the_tui_holds_several_edits():
     from orcamon.tui.app import MonitorApp
 
     async def drive(root, tmp):
-        app = MonitorApp(root, liveness="mtime", graphics="text", notify_mode="off")
+        app = MonitorApp(root, liveness="mtime", notify_mode="off")
         async with app.run_test(size=(180, 50)) as pilot:
             pane = app.query_one("#geometry")
             deadline = _time.monotonic() + 5
@@ -9134,7 +9146,7 @@ def test_the_tui_counts_the_composites_new_bonds_in_the_title():
     from orcamon.tui.app import MonitorApp
 
     async def drive(root):
-        app = MonitorApp(root, liveness="mtime", graphics="text", notify_mode="off")
+        app = MonitorApp(root, liveness="mtime", notify_mode="off")
         async with app.run_test(size=(180, 50)) as pilot:
             pane = app.query_one("#geometry")
             deadline = _time.monotonic() + 5
@@ -9225,7 +9237,7 @@ def test_the_tui_writes_several_edits_as_one_draft():
     from orcamon.tui.app import MonitorApp
 
     async def drive(root):
-        app = MonitorApp(root, liveness="mtime", graphics="text", notify_mode="off")
+        app = MonitorApp(root, liveness="mtime", notify_mode="off")
         async with app.run_test(size=(180, 50)) as pilot:
             pane = app.query_one("#geometry")
             deadline = _time.monotonic() + 5
@@ -9324,7 +9336,7 @@ def test_the_tui_refuses_i_and_I_while_edits_are_pending():
     from orcamon.tui.app import MonitorApp
 
     async def drive(root):
-        app = MonitorApp(root, liveness="mtime", graphics="text", notify_mode="off")
+        app = MonitorApp(root, liveness="mtime", notify_mode="off")
         async with app.run_test(size=(180, 50)) as pilot:
             pane = app.query_one("#geometry")
             deadline = _time.monotonic() + 5
@@ -9470,7 +9482,7 @@ def test_the_tui_warns_about_a_new_bond():
     from orcamon.tui.app import MonitorApp
 
     async def drive(root):
-        app = MonitorApp(root, liveness="mtime", graphics="text", notify_mode="off")
+        app = MonitorApp(root, liveness="mtime", notify_mode="off")
         async with app.run_test(size=(180, 50)) as pilot:
             pane = app.query_one("#geometry")
             deadline = _time.monotonic() + 5
@@ -9517,7 +9529,7 @@ def test_a_typed_value_lands_on_the_geometry_shown():
     from orcamon.tui.app import MonitorApp
 
     async def drive(root):
-        app = MonitorApp(root, liveness="mtime", graphics="text", notify_mode="off")
+        app = MonitorApp(root, liveness="mtime", notify_mode="off")
         async with app.run_test(size=(180, 50)) as pilot:
             geometry = app.query_one("#geometry")
             deadline = _time.monotonic() + 5
@@ -9583,7 +9595,7 @@ def test_a_step_computes_the_bonds_once():
     from orcamon.tui.app import MonitorApp
 
     async def drive(root):
-        app = MonitorApp(root, liveness="mtime", graphics="text", notify_mode="off")
+        app = MonitorApp(root, liveness="mtime", notify_mode="off")
         async with app.run_test(size=(180, 50)) as pilot:
             geometry = app.query_one("#geometry")
             deadline = _time.monotonic() + 5
@@ -9654,7 +9666,7 @@ def test_the_tui_writes_a_draft_job():
     from orcamon.tui.app import MonitorApp, ValuePrompt
 
     async def drive(root, tmp):
-        app = MonitorApp(root, liveness="mtime", graphics="text", notify_mode="off")
+        app = MonitorApp(root, liveness="mtime", notify_mode="off")
         async with app.run_test(size=(180, 50)) as pilot:
             geometry = app.query_one("#geometry")
             deadline = _time.monotonic() + 5
@@ -9810,7 +9822,7 @@ def test_the_tui_drops_a_scans_block():
     from orcamon.tui.app import MonitorApp
 
     async def drive(root):
-        app = MonitorApp(root, liveness="mtime", graphics="text", notify_mode="off")
+        app = MonitorApp(root, liveness="mtime", notify_mode="off")
         async with app.run_test(size=(180, 50)) as pilot:
             geometry = app.query_one("#geometry")
             deadline = _time.monotonic() + 5
@@ -9875,7 +9887,7 @@ def test_w_asks_for_the_keywords():
     from orcamon.tui.app import MonitorApp, ValuePrompt
 
     async def drive(root):
-        app = MonitorApp(root, liveness="mtime", graphics="text", notify_mode="off")
+        app = MonitorApp(root, liveness="mtime", notify_mode="off")
         async with app.run_test(size=(180, 50)) as pilot:
             geometry = app.query_one("#geometry")
             deadline = _time.monotonic() + 5
@@ -9960,7 +9972,7 @@ def test_the_tui_tells_the_agent_what_it_shows():
         return steer.read_json(steer.view_path())
 
     async def drive(root, file):
-        app = MonitorApp(root, liveness="mtime", graphics="text", notify_mode="off")
+        app = MonitorApp(root, liveness="mtime", notify_mode="off")
         async with app.run_test(size=(180, 50)) as pilot:
             geometry = app.query_one("#geometry")
             deadline = _time.monotonic() + 5
@@ -10074,7 +10086,7 @@ def test_the_tui_publishes_its_scan_cost():
         return steer.read_json(steer.scan_path())
 
     async def drive(root):
-        app = MonitorApp(root, liveness="mtime", graphics="text", notify_mode="off")
+        app = MonitorApp(root, liveness="mtime", notify_mode="off")
         async with app.run_test(size=(180, 50)) as pilot:
             deadline = _time.monotonic() + 5
             doc = None
@@ -10365,7 +10377,7 @@ def test_view_shows_a_pending_qm_change():
     atoms_text = "".join(f"{el} {x} {y} {z}\n" for el, x, y, z in SELECT_ATOMS)
 
     async def drive(root):
-        app = MonitorApp(root, liveness="mtime", graphics="text", notify_mode="off")
+        app = MonitorApp(root, liveness="mtime", notify_mode="off")
         async with app.run_test(size=(180, 50)) as pilot:
             pane = app.query_one("#geometry")
             deadline = _time.monotonic() + 5
@@ -10467,7 +10479,7 @@ def test_the_tui_publishes_the_numbering_it_shows():
     from orcamon.tui.app import MonitorApp
 
     async def drive(root, file):
-        app = MonitorApp(root, liveness="mtime", graphics="text", notify_mode="off")
+        app = MonitorApp(root, liveness="mtime", notify_mode="off")
         async with app.run_test(size=(180, 50)) as pilot:
             geometry = app.query_one("#geometry")
             deadline = _time.monotonic() + 5
@@ -10548,7 +10560,7 @@ def test_the_tui_publishes_an_edit_command():
             "the bond angle of these atoms is 1-0-2, now 104.5°")
 
     async def drive(root, file):
-        app = MonitorApp(root, liveness="mtime", graphics="text", notify_mode="off")
+        app = MonitorApp(root, liveness="mtime", notify_mode="off")
         async with app.run_test(size=(180, 50)) as pilot:
             geometry = app.query_one("#geometry")
             deadline = _time.monotonic() + 5
@@ -10744,7 +10756,7 @@ def test_the_tui_takes_the_agents_focus():
     from test_monitor import _MODE_FREQS, _MODE_VECTORS, _irc_tree
 
     async def drive(root):
-        app = MonitorApp(root, liveness="mtime", graphics="text", notify_mode="off")
+        app = MonitorApp(root, liveness="mtime", notify_mode="off")
         async with app.run_test(size=(180, 50)) as pilot:
             geometry = app.query_one("#geometry")
             cli = lambda *a: _orcamon(["--root", str(root), "--liveness", "mtime",
@@ -10850,7 +10862,7 @@ def test_b_does_not_leave_the_agents_mode_running():
     from test_monitor import _MODE_FREQS, _MODE_VECTORS
 
     async def drive(root):
-        app = MonitorApp(root, liveness="mtime", graphics="text", notify_mode="off")
+        app = MonitorApp(root, liveness="mtime", notify_mode="off")
         async with app.run_test(size=(180, 50)) as pilot:
             geometry = app.query_one("#geometry")
             cli = lambda *a: _orcamon(["--root", str(root), "--liveness", "mtime",
@@ -10932,7 +10944,7 @@ def test_the_tui_picks_atoms_by_click():
     from orcamon.tui.app import MonitorApp
 
     async def drive(root):
-        app = MonitorApp(root, liveness="mtime", graphics="text", notify_mode="off")
+        app = MonitorApp(root, liveness="mtime", notify_mode="off")
         async with app.run_test(size=(180, 50)) as pilot:
             geometry = app.query_one("#geometry")
             deadline = _time.monotonic() + 5
@@ -11017,7 +11029,7 @@ def test_the_group_keys_reach_the_session():
     from orcamon.tui.app import MonitorApp
 
     async def drive(root):
-        app = MonitorApp(root, liveness="mtime", graphics="text", notify_mode="off")
+        app = MonitorApp(root, liveness="mtime", notify_mode="off")
         async with app.run_test(size=(180, 50)) as pilot:
             geometry = app.query_one("#geometry")
             deadline = _time.monotonic() + 5
@@ -11150,7 +11162,7 @@ def test_the_tui_shares_its_group_with_an_agent():
     from orcamon.tui.app import MonitorApp
 
     async def drive(root):
-        app = MonitorApp(root, liveness="mtime", graphics="text", notify_mode="off")
+        app = MonitorApp(root, liveness="mtime", notify_mode="off")
         async with app.run_test(size=(180, 50)) as pilot:
             geometry = app.query_one("#geometry")
             cli = lambda *a: _orcamon(["--root", str(root), "--liveness", "mtime",
@@ -11281,7 +11293,7 @@ def test_the_tui_previews_a_group_move():
     from orcamon.tui.app import MonitorApp, ValuePrompt
 
     async def drive(root):
-        app = MonitorApp(root, liveness="mtime", graphics="text", notify_mode="off")
+        app = MonitorApp(root, liveness="mtime", notify_mode="off")
         async with app.run_test(size=(180, 50)) as pilot:
             geometry = app.query_one("#geometry")
             deadline = _time.monotonic() + 5
@@ -11439,13 +11451,13 @@ def test_g_moves_atoms_between_the_layers():
 
     from test_monitor import SELECT_ATOMS
 
-    from orcamon.tui import geometry_render, geometry_text
+    from orcamon.tui import geometry_text
     from orcamon.tui.app import MonitorApp, ValuePrompt
 
     atoms_text = "".join(f"{el} {x} {y} {z}\n" for el, x, y, z in SELECT_ATOMS)
 
     async def drive(root):
-        app = MonitorApp(root, liveness="mtime", graphics="text", notify_mode="off")
+        app = MonitorApp(root, liveness="mtime", notify_mode="off")
         async with app.run_test(size=(180, 50)) as pilot:
             pane = app.query_one("#geometry")
             deadline = _time.monotonic() + 5
@@ -11569,143 +11581,20 @@ def test_g_moves_atoms_between_the_layers():
                   sorted(os.listdir(root / "qmx")) == ["job.inp"],
                   f"{sorted(os.listdir(root / 'qmx'))}")
 
-    async def drive_pixels(root):
-        # The same job through the pixel renderer (SP3): the module's render
-        # call is the only place the pane hands the QM split to kitty.
-        app = MonitorApp(root, liveness="mtime", graphics="kitty", notify_mode="off")
-        recorded = []
-        real_render = geometry_render.render
-
-        def recording(*args, **kwargs):
-            recorded.append(kwargs.get("qm_atom_indices"))
-            return real_render(*args, **kwargs)
-
-        geometry_render.render = recording
-        try:
-            async with app.run_test(size=(180, 50)) as pilot:
-                pane = app.query_one("#geometry")
-                deadline = _time.monotonic() + 5
-                while not (app.jobs and all(j.parsed for j in app.jobs)) and _time.monotonic() < deadline:
-                    await pilot.pause(0.05)
-                qmx_job = next(j for j in app.jobs if j.label == "qmx")
-                app._select_label(qmx_job.label)
-                deadline = _time.monotonic() + 3
-                while pane.session.job is not qmx_job and _time.monotonic() < deadline:
-                    await pilot.pause(0.05)
-
-                pane.set_group(frozenset({7, 8, 9}))
-                pane.focus()
-                await pilot.press("G")
-                await pilot.pause(0.2)
-                # One more redraw after the pending change, then wait for the
-                # render workers to go quiet, so no stale frame can land once
-                # the check reads the last one.
-                pane._input.request()
-                frontier = len(recorded)
-                deadline = _time.monotonic() + 2
-                while _time.monotonic() < deadline:
-                    await pilot.pause(0.1)
-                    if len(recorded) > frontier:
-                        frontier = len(recorded)
-                        deadline = _time.monotonic() + 0.5
-                check("G's pending layer change reaches the kitty renderer",
-                      recorded and recorded[-1] == {0, 1, 2, 3, 7, 8, 9},
-                      f"{recorded[-1] if recorded else None}")
-        finally:
-            geometry_render.render = real_render
-
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         qmx = root / "qmx"
         qmx.mkdir(parents=True)
+        atoms_text = "".join(f"{el} {x} {y} {z}\n" for el, x, y, z in SELECT_ATOMS)
         (qmx / "job.inp").write_text(
             "! QM/XTB B97-3c\n%qmmm\n  QMAtoms {0:3} end\n  Charge_Total 0\n"
             "  Mult_Total 1\nend\n* xyz 0 1\n" + atoms_text + "*\n")
         _water_job(root, "water")
         asyncio.run(drive(root))
-        asyncio.run(drive_pixels(root))
-
-
-def test_a_pop_up_is_never_under_the_picture():
-    print("\na pop-up hides the pixel image while it is open (D6)")
-    import asyncio
-    import tempfile
-    import time as _time
-    from pathlib import Path
-
-    from orcamon.tui import kitty
-    from orcamon.tui.app import MonitorApp
-
-    async def drive(root):
-        app = MonitorApp(root, liveness="mtime", graphics="kitty", notify_mode="off")
-        async with app.run_test(size=(180, 50)) as pilot:
-            geometry = app.query_one("#geometry")
-            writes = []
-            real_write = geometry._write
-            geometry._write = lambda data: (writes.append(data), real_write(data))[1]
-            delete = kitty.delete(geometry.IMAGE_ID)
-
-            def transmitted(data):
-                return "a=T" in data
-
-            def placed(data):
-                return "a=p" in data
-
-            async def until(cond, seconds):
-                deadline = _time.monotonic() + seconds
-                while not cond() and _time.monotonic() < deadline:
-                    await pilot.pause(0.05)
-                return cond()
-
-            await until(lambda: any(transmitted(w) for w in writes), 5)
-            geometry.focus()
-
-            before = len(writes)
-            await pilot.press("s")
-            await pilot.pause(0.2)
-            check("s hides the image while the atom prompt is open",
-                  geometry._covered is True and delete in writes[before:],
-                  f"{geometry._covered} "
-                  f"{[w == delete for w in writes[before:]]}")
-
-            before = len(writes)
-            app.refresh_all()
-            await pilot.pause(1.0)
-            added = writes[before:]
-            check("with the prompt open a refresh places neither frame nor pixels",
-                  not any(transmitted(w) or placed(w) for w in added),
-                  f"{[(transmitted(w), placed(w)) for w in added]}")
-
-            before = len(writes)
-            await pilot.press("escape")
-            check("escape closes the prompt and the full frame comes back",
-                  await until(lambda: geometry._covered is False
-                              and any(transmitted(w) for w in writes[before:]), 3),
-                  f"{geometry._covered} "
-                  f"{[transmitted(w) for w in writes[before:]]}")
-
-            geometry.focus()
-            await pilot.press("s")
-            await pilot.press(*"1 0 2")
-            await pilot.press("enter")
-            await pilot.pause(0.2)
-            await pilot.press("e")
-            await pilot.pause(0.2)
-            covered = geometry._covered is True
-            await pilot.press("escape")
-            await pilot.pause(0.2)
-            check("the value prompt covers the pane too, and escape uncovers it",
-                  covered and geometry._covered is False,
-                  f"{covered} {geometry._covered}")
-
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        _water_job(root, "water")
-        asyncio.run(drive(root))
 
 
 def test_every_popup_shares_one_frame():
-    print("\nevery pop-up shares one 96 x 24 frame, and closing it gives the picture back (D2)")
+    print("\nevery pop-up shares one 96 x 24 frame (D2)")
     import asyncio
     import tempfile
     import time as _time
@@ -11722,7 +11611,7 @@ def test_every_popup_shares_one_frame():
 
     try:
         async def drive(root):
-            app = MonitorApp(root, liveness="mtime", graphics="text", notify_mode="off")
+            app = MonitorApp(root, liveness="mtime", notify_mode="off")
             async with app.run_test(size=(180, 50)) as pilot:
                 geometry = app.query_one("#geometry")
                 deadline = _time.monotonic() + 5
@@ -11758,18 +11647,12 @@ def test_every_popup_shares_one_frame():
                             "? opens the shared 96 x 24 frame titled keys")
                 await pilot.press("escape")
                 await pilot.pause(0.2)
-                check("closing ? clears the overlay count and gives the picture back",
-                      app._overlays == 0 and geometry._covered is False,
-                      f"{app._overlays} {geometry._covered}")
 
                 await pilot.press("T")
                 await popup(ThemePicker, "theme",
                             "T opens the shared 96 x 24 frame titled theme")
                 await pilot.press("escape")
                 await pilot.pause(0.2)
-                check("closing the theme picker with escape gives the picture back",
-                      app._overlays == 0 and geometry._covered is False,
-                      f"{app._overlays} {geometry._covered}")
 
                 await pilot.press("T")
                 await pilot.pause(0.2)
@@ -11777,10 +11660,9 @@ def test_every_popup_shares_one_frame():
                 await pilot.pause(0.2)
                 await pilot.press("enter")
                 await pilot.pause(0.2)
-                check("keeping a theme counts the picker out and gives the picture back (D2)",
-                      app._overlays == 0 and geometry._covered is False
-                      and not isinstance(app.screen, ThemePicker),
-                      f"{app._overlays} {geometry._covered} {type(app.screen).__name__}")
+                check("keeping a theme closes the picker (D2)",
+                      not isinstance(app.screen, ThemePicker),
+                      f"{type(app.screen).__name__}")
 
                 geometry.focus()
                 await pilot.press("s")
@@ -11788,9 +11670,6 @@ def test_every_popup_shares_one_frame():
                             "s opens the shared 96 x 24 frame titled pick atoms")
                 await pilot.press("escape")
                 await pilot.pause(0.2)
-                check("closing the atom prompt gives the picture back",
-                      app._overlays == 0 and geometry._covered is False,
-                      f"{app._overlays} {geometry._covered}")
 
                 await pilot.press("s")
                 for _ in range(5):
@@ -11803,50 +11682,11 @@ def test_every_popup_shares_one_frame():
                             "e opens the shared 96 x 24 frame titled set value")
                 await pilot.press("escape")
                 await pilot.pause(0.2)
-                check("closing the value prompt gives the picture back",
-                      app._overlays == 0 and geometry._covered is False,
-                      f"{app._overlays} {geometry._covered}")
-
-        async def drive_kitty(root):
-            app = MonitorApp(root, liveness="mtime", graphics="kitty", notify_mode="off")
-            async with app.run_test(size=(180, 50)) as pilot:
-                geometry = app.query_one("#geometry")
-                writes = []
-                real_write = geometry._write
-                geometry._write = lambda data: (writes.append(data), real_write(data))[1]
-                deadline = _time.monotonic() + 5
-                while not (app.jobs and all(j.parsed for j in app.jobs)
-                           and geometry.session.job is not None
-                           and geometry.session.job.label == "water"
-                           and any("a=T" in w for w in writes)) and _time.monotonic() < deadline:
-                    await pilot.pause(0.05)
-                geometry.focus()
-
-                before = len(writes)
-                await pilot.press("T")
-                await pilot.pause(0.2)
-                await pilot.press("down")
-                await pilot.pause(0.2)
-                await pilot.press("enter")
-                deadline = _time.monotonic() + 5
-                while (not any("a=T" in w for w in writes[before:])
-                       and _time.monotonic() < deadline):
-                    await pilot.pause(0.05)
-                added = writes[before:]
-                deleted = max((i for i, w in enumerate(added) if "a=d" in w), default=-1)
-                transmitted = max((i for i, w in enumerate(added) if "a=T" in w),
-                                  default=-1)
-                markers = [('d' if 'a=d' in w else 'T' if 'a=T' in w else 'p')
-                           for w in added]
-                check("after T, down, enter the pane transmits a frame after the delete (D2)",
-                      deleted >= 0 and transmitted > deleted,
-                      f"{markers}")
 
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             _water_job(root, "water")
             asyncio.run(drive(root))
-            asyncio.run(drive_kitty(root))
     finally:
         if previous is None:
             config.unlink(missing_ok=True)
@@ -11864,7 +11704,7 @@ def test_escape_backs_out_one_step():
     from orcamon.tui.app import GEOMETRY_BINDINGS, MonitorApp
 
     async def drive(root):
-        app = MonitorApp(root, liveness="mtime", graphics="text", notify_mode="off")
+        app = MonitorApp(root, liveness="mtime", notify_mode="off")
         async with app.run_test(size=(180, 50)) as pilot:
             geometry = app.query_one("#geometry")
             deadline = _time.monotonic() + 5
@@ -11934,7 +11774,7 @@ def test_escape_removes_one_edit_and_says_what_remains():
     from orcamon.tui.app import MonitorApp
 
     async def drive(root):
-        app = MonitorApp(root, liveness="mtime", graphics="text", notify_mode="off")
+        app = MonitorApp(root, liveness="mtime", notify_mode="off")
         async with app.run_test(size=(180, 50)) as pilot:
             pane = app.query_one("#geometry")
             deadline = _time.monotonic() + 5
@@ -12063,7 +11903,7 @@ def test_the_tui_lists_the_pending_edits():
     from orcamon.tui.app import KeysPanel, MonitorApp, PendingEditsPanel
 
     async def drive(root):
-        app = MonitorApp(root, liveness="mtime", graphics="text", notify_mode="off")
+        app = MonitorApp(root, liveness="mtime", notify_mode="off")
         async with app.run_test(size=(180, 50)) as pilot:
             pane = app.query_one("#geometry")
             deadline = _time.monotonic() + 5
@@ -12192,7 +12032,7 @@ def test_the_view_document_lists_every_pending_edit():
     published = {}
 
     async def drive(root):
-        app = MonitorApp(root, liveness="mtime", graphics="text", notify_mode="off")
+        app = MonitorApp(root, liveness="mtime", notify_mode="off")
         async with app.run_test(size=(180, 50)) as pilot:
             pane = app.query_one("#geometry")
             deadline = _time.monotonic() + 5
@@ -12303,7 +12143,7 @@ def test_escape_stops_an_animation():
     from orcamon.tui.app import MonitorApp
 
     async def drive(root):
-        app = MonitorApp(root, liveness="mtime", graphics="text", notify_mode="off")
+        app = MonitorApp(root, liveness="mtime", notify_mode="off")
         async with app.run_test(size=(180, 50)) as pilot:
             geometry = app.query_one("#geometry")
             deadline = _time.monotonic() + 5
@@ -12366,413 +12206,6 @@ def test_escape_stops_an_animation():
         asyncio.run(drive(root))
 
 
-def test_an_animation_sends_interim_frames_and_settles():
-    print("\nan animation hands the terminal interim frames while it runs and one "
-          "settled frame when it stops (#130)")
-    import asyncio
-    import io
-    import tempfile
-    import time as _time
-    from pathlib import Path
-
-    from PIL import Image
-
-    from orcamon.tui import kitty
-    from orcamon.tui.app import MonitorApp, PREVIEW_SCALE
-
-    # The frames are measured at the pane's transmission boundary: the raw PNG
-    # kitty hands to `kitty.transmit`. The budget is the payload observed at
-    # this pane size with room for a mode phase, so a running animation that
-    # fell back to a settled frame would breach it.
-    KITTY_BUDGET = 8 * 1024
-
-    def check_running(label, seq, interim):
-        """Every frame handed over while the animation runs is an interim one:
-        the saving is that a running animation never sends a full-size frame."""
-        check(f"{label}: every frame handed over while it runs is interim",
-              bool(seq) and all(size == interim for _, size in seq),
-              f"{[size for _, size in seq]}")
-
-    def check_settled(label, seq, full, interim, budget):
-        """From the stop to rest: exactly one settled frame, at full size and
-        last, every interim frame before it within its payload budget, and the
-        settled frame the more expensive one."""
-        sizes = [size for _, size in seq]
-        payloads = [n for n, _ in seq]
-        check(f"{label}: one settled frame at full size closes the run",
-              bool(sizes) and sizes[-1] == full and sizes.count(full) == 1
-              and all(size == interim for size in sizes[:-1]),
-              f"{sizes}")
-        interim_bytes = [n for n, size in seq if size == interim]
-        check(f"{label}: every interim frame's payload is within its budget",
-              all(n <= budget for n in interim_bytes),
-              f"{payloads}")
-        check(f"{label}: the settled frame carries more than an interim one",
-              bool(interim_bytes) and payloads[-1] > max(interim_bytes),
-              f"{payloads}")
-
-    def check_ends_settled(label, seq, full, interim, budget):
-        """A stop whose change already pushes a full frame of its own (a new
-        job selection): the frames must end on the settled one -- an interim
-        frame is never left on screen -- and no interim frame exceeds its
-        budget."""
-        sizes = [size for _, size in seq]
-        payloads = [n for n, _ in seq]
-        check(f"{label}: the frames end on a settled one, never an interim one",
-              bool(sizes) and sizes[-1] == full
-              and all(size in (interim, full) for size in sizes),
-              f"{sizes}")
-        check(f"{label}: every interim frame's payload is within its budget",
-              all(n <= budget for n, size in seq if size == interim),
-              f"{payloads}")
-
-    async def show_the_mode_job(app, pilot):
-        geometry = app.query_one("#geometry")
-        deadline = _time.monotonic() + 5
-        while not (app.jobs and all(j.parsed for j in app.jobs)
-                   and geometry.session.job is not None) and _time.monotonic() < deadline:
-            await pilot.pause(0.05)
-        mode_job = next(j for j in app.jobs if j.label == "mode_ts")
-        app._select_label(mode_job.label)
-        deadline = _time.monotonic() + 2
-        while geometry.session.job is not mode_job and _time.monotonic() < deadline:
-            await pilot.pause(0.05)
-        # The selection has an interim-then-settle run of its own; wait for it
-        # to finish so the recordings below are the animation's only.
-        await pilot.pause(1.0)
-        geometry.focus()
-        return geometry
-
-    async def drive_kitty(root):
-        app = MonitorApp(root, liveness="mtime", graphics="kitty", notify_mode="off")
-        frames = []
-        real = kitty.transmit
-
-        def recording(png, *args, **kwargs):
-            frames.append((len(png), Image.open(io.BytesIO(png)).size))
-            return real(png, *args, **kwargs)
-
-        kitty.transmit = recording
-        try:
-            async with app.run_test(size=(180, 50)) as pilot:
-                geometry = await show_the_mode_job(app, pilot)
-                # No test asks the terminal for a cell size (see the top of
-                # this file), so the pane renders its fallback frame.
-                cols, rows = geometry.content_size
-                full = (cols * 10, rows * 20)
-                interim = (max(1, int(full[0] * PREVIEW_SCALE)),
-                           max(1, int(full[1] * PREVIEW_SCALE)))
-
-                n = len(frames)
-                await pilot.press("i")
-                await pilot.pause(1.0)
-                check_running("kitty mode", frames[n:], interim)
-                n = len(frames)
-                await pilot.press("i")  # past the last imaginary mode: clear_mode
-                await pilot.pause(1.0)
-                check_settled("kitty mode stopped", frames[n:], full, interim, KITTY_BUDGET)
-
-                n = len(frames)
-                await pilot.press("o")
-                await pilot.pause(1.0)
-                check_running("kitty rocking", frames[n:], interim)
-                n = len(frames)
-                await pilot.press("o")
-                await pilot.pause(1.0)
-                check_settled("kitty rocking off", frames[n:], full, interim, KITTY_BUDGET)
-
-                n = len(frames)
-                await pilot.press("o")
-                await pilot.pause(1.0)
-                await pilot.press("escape")
-                await pilot.pause(1.0)
-                check_settled("kitty rocking escaped", frames[n:], full, interim, KITTY_BUDGET)
-
-                # A new job selection stops a running mode and its own push is
-                # the settled frame: the run ends on a full frame, never an
-                # interim one left on screen.
-                n = len(frames)
-                await pilot.press("i")
-                await pilot.pause(1.0)
-                check_running("kitty mode before a new job", frames[n:], interim)
-                n = len(frames)
-                app._select_label("water")
-                deadline = _time.monotonic() + 2
-                while (geometry.session.job is None
-                       or geometry.session.job.label != "water") and _time.monotonic() < deadline:
-                    await pilot.pause(0.05)
-                await pilot.pause(1.0)
-                check_ends_settled("kitty new job", frames[n:], full, interim, KITTY_BUDGET)
-
-                # The self-heal re-places whatever pixels the terminal holds,
-                # so once an animation has stopped the pane must have stored
-                # the settled frame: a refresh places it and transmits nothing.
-                writes = []
-                real_write = geometry._write
-                geometry._write = lambda data: (writes.append(data), real_write(data))[1]
-                try:
-                    n = len(frames)
-                    app.refresh_all()
-                    deadline = _time.monotonic() + 3.0
-                    while not any("a=p" in w for w in writes) and _time.monotonic() < deadline:
-                        await pilot.pause(0.1)
-                    check("kitty's self-heal re-places the settled frame, not an interim one",
-                          any("a=p" in w for w in writes) and len(frames) == n
-                          and frames[n - 1][1] == full,
-                          f"{len(frames) - n} transmitted, last placed from "
-                          f"{frames[n - 1][1] if n else None}")
-                finally:
-                    geometry._write = real_write
-                before_unmount = len(frames)
-            check("kitty unmount sends no frame", len(frames) == before_unmount,
-                  f"{len(frames) - before_unmount}")
-        finally:
-            kitty.transmit = real
-
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp) / "tree"
-        root.mkdir()
-        _water_job(root, "water")
-        # A job with an imaginary mode, written the way
-        # `test_escape_stops_an_animation` writes `mode_ts`.
-        mode_dir = root / "mode_ts"
-        mode_dir.mkdir()
-        (mode_dir / "job.inp").write_text(_OPT_FREQ)
-        vectors = {0: [0.1, 0.0, 0.0, 0.0, -0.2, 0.0, 0.0, 0.0, 0.3]}
-        vectors.update({i: [0.0] * 9 for i in range(1, 9)})
-        (mode_dir / "job.out").write_text(
-            _opt(2, [-80.00, -80.10]) + _CONVERGED + "\n"
-            + _freqs([-100.0, 10.0, 20.0, 30.0, 40.0, 50.0, 60.0, 70.0, 80.0])
-            + _normal_modes(vectors) + _DONE + "\n")
-        asyncio.run(drive_kitty(root))
-
-
-def test_the_pixel_pane_draws_at_the_panes_pixel_extent():
-    print("\nthe pixel pane renders at its own pixel extent, from the cell size")
-    import asyncio
-    import base64
-    import io
-    import re
-    import tempfile
-    import time as _time
-    from pathlib import Path
-
-    from PIL import Image
-
-    from orcamon.tui.app import MonitorApp, PREVIEW_SCALE
-
-    def frames_written(writes):
-        """(width, height, first controls) for every `a=T` frame, in order."""
-        frames = []
-        for data in writes:
-            chunks, controls = None, None
-            for ctl, payload in re.findall(r"\x1b_G([^;]*);([^\x1b]*)\x1b\\", data):
-                if "a=T" in ctl:
-                    chunks, controls = [payload], ctl
-                elif chunks is not None:
-                    chunks.append(payload)
-                if chunks is not None and "m=0" in ctl:
-                    png = base64.b64decode("".join(chunks))
-                    frames.append((*Image.open(io.BytesIO(png)).size, controls))
-                    chunks = None
-        return frames
-
-    async def drive(root):
-        app = MonitorApp(root, liveness="mtime", graphics="kitty", notify_mode="off")
-        async with app.run_test(size=(180, 50)) as pilot:
-            geometry = app.query_one("#geometry")
-            writes = []
-            real_write = geometry._write
-            geometry._write = lambda data: (writes.append(data), real_write(data))[1]
-
-            async def until(cond, seconds=5):
-                end = _time.monotonic() + seconds
-                while not cond() and _time.monotonic() < end:
-                    await pilot.pause(0.05)
-                return cond()
-
-            await until(lambda: app.jobs and all(j.parsed for j in app.jobs)
-                        and geometry.session.job is not None)
-            geometry.focus()
-            cols, rows = geometry.content_size
-            region = geometry.content_region
-
-            geometry.cell_pixels = lambda: (17, 39)
-            geometry._input.request()
-            full_size = (cols * 17, rows * 39)
-            await until(lambda: geometry._pick_frame(cols, rows) == full_size)
-            full = frames_written(writes)[-1]
-            check("a full frame's PNG is the content region times a 17x39 cell",
-                  full[:2] == full_size, f"{full[:2]} vs {full_size}")
-            check("the a=T escape covers the pane's content region in cells",
-                  f"c={region.width}" in full[2] and f"r={region.height}" in full[2]
-                  and (region.width, region.height) == (cols, rows),
-                  f"{full[2]!r} region {region.width}x{region.height}")
-
-            before = len(frames_written(writes))
-            await pilot.press("right")
-            await until(lambda: len(frames_written(writes)) > before)
-            preview = frames_written(writes)[before]
-            preview_size = (max(1, int(full_size[0] * PREVIEW_SCALE)),
-                            max(1, int(full_size[1] * PREVIEW_SCALE)))
-            check("a rotation's first frame is a preview at PREVIEW_SCALE of the pane",
-                  preview[:2] == preview_size
-                  and f"c={region.width}" in preview[2] and f"r={region.height}" in preview[2],
-                  f"{preview} vs {preview_size}")
-            await until(lambda: geometry._pick_frame(cols, rows) == full_size)
-
-            geometry.cell_pixels = lambda: None
-            fallback_size = (cols * 10, rows * 20)
-            geometry._input.request()
-            await until(lambda: geometry._pick_frame(cols, rows) == fallback_size)
-            fallback = frames_written(writes)[-1]
-            check("with no cell size the full frame is cols x rows times a 10x20 cell",
-                  fallback[:2] == fallback_size, f"{fallback[:2]} vs {fallback_size}")
-
-            geometry.cell_pixels = lambda: (8, 16)
-            before = len(frames_written(writes))
-            await pilot.resize_terminal(150, 40)
-            new_cols, new_rows = geometry.content_size
-            resized_size = (new_cols * 8, new_rows * 16)
-            await until(lambda: any(frame[:2] == resized_size
-                                    for frame in frames_written(writes)[before:]))
-            resized = [frame for frame in frames_written(writes)[before:]
-                       if frame[:2] == resized_size][-1]
-            check("after a resize the next full frame uses the new cell size",
-                  resized[:2] == resized_size
-                  and f"c={new_cols}" in resized[2] and f"r={new_rows}" in resized[2],
-                  f"{resized[:2]} vs {resized_size}")
-
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        _water_job(root, "water")
-        asyncio.run(drive(root))
-
-
-def test_a_pixel_pane_picks_the_front_atom():
-    print("\na click on a pixel pane picks the atom drawn under it (D5)")
-    import asyncio
-    import base64
-    import io
-    import re
-    import tempfile
-    import time as _time
-    from dataclasses import replace
-    from pathlib import Path
-
-    from PIL import Image
-
-    from orcamon.core.geometry import pick_atom, screen_positions
-    from orcamon.tui import raster
-    from orcamon.tui.app import MonitorApp
-
-    def frames_written(writes):
-        """(width, height) for every `a=T` frame written, in order."""
-        frames = []
-        for data in writes:
-            chunks = None
-            for controls, payload in re.findall(r"\x1b_G([^;]*);([^\x1b]*)\x1b\\", data):
-                if "a=T" in controls:
-                    chunks = [payload]
-                elif chunks is not None:
-                    chunks.append(payload)
-                if chunks is not None and "m=0" in controls:
-                    png = base64.b64decode("".join(chunks))
-                    frames.append(Image.open(io.BytesIO(png)).size)
-                    chunks = None
-        return frames
-
-    async def drive(root):
-        app = MonitorApp(root, liveness="mtime", graphics="kitty", notify_mode="off")
-        async with app.run_test(size=(180, 50)) as pilot:
-            geometry = app.query_one("#geometry")
-            writes = []
-            real_write = geometry._write
-            geometry._write = lambda data: (writes.append(data), real_write(data))[1]
-            deadline = _time.monotonic() + 5
-            while not (app.jobs and all(j.parsed for j in app.jobs)
-                       and geometry.session.job is not None
-                       and geometry.session.job.label == "pair") and _time.monotonic() < deadline:
-                await pilot.pause(0.05)
-            geometry.focus()
-
-            def current():
-                pick_map = geometry._pick_map
-                return (pick_map is not None
-                        and pick_map[0] is geometry.session.atoms_for(geometry.session.job, geometry.session.point)
-                        and pick_map[1] == replace(geometry.view(), selected=()))
-
-            async def until(cond, seconds=5):
-                end = _time.monotonic() + seconds
-                while not cond() and _time.monotonic() < end:
-                    await pilot.pause(0.05)
-                return cond()
-
-            async def round(cells, label):
-                """One click pair at an injected cell size (None: the fallback)."""
-                geometry.cell_pixels = (lambda: None) if cells is None else (lambda: cells)
-                geometry.elev = 0.0
-                geometry.azim = 0.0
-                geometry._input.request()
-                cols, rows = geometry.content_size
-                cw, ch = (10, 20) if cells is None else cells
-                expected = (cols * cw, rows * ch)
-                await until(lambda: geometry._pick_frame(cols, rows) == expected
-                            and current())
-                W, H = geometry._pick_frame(cols, rows)
-                check(f"{label}: _pick_frame is the size of the full frame written",
-                      (W, H) == frames_written(writes)[-1] == expected,
-                      f"{W}x{H} vs {frames_written(writes)[-1]} vs {expected}")
-
-                atoms = geometry.session.atoms_for(geometry.session.job, geometry.session.point)
-                viewed = replace(geometry.view(), selected=())
-                positions = screen_positions(atoms, viewed, (W, H))
-                # `pilot.click` offsets are to the pane's OUTER region; adding
-                # the content region's own offset (the round border) lands the
-                # click in a content cell.
-                dx = geometry.content_region.x - geometry.region.x
-                dy = geometry.content_region.y - geometry.region.y
-
-                async def click(x, y):
-                    cell = (int(x / W * cols), int(y / H * rows))
-                    await pilot.click("#geometry", offset=(cell[0] + dx, cell[1] + dy))
-                    await pilot.pause(0.25)
-                    return cell
-
-                # C sits behind O, whose ball covers C's projected centre.
-                back_cell = await click(positions[1][0], positions[1][1])
-                check(f"{label}: a click where the back atom hides picks the front atom (D5)",
-                      geometry.session.picks == (0,)
-                      and pick_atom(atoms, viewed, (W, H), (cols, rows), back_cell) == 1,
-                      f"{geometry.session.picks} {back_cell}")
-
-                await pilot.press("escape")
-                await until(lambda: geometry._pick_frame(cols, rows) == expected)
-                _sx, _sy, _depth, scale = raster.project(atoms, viewed, (W, H))
-                # 0.8 of O's ball radius to its LEFT: inside the drawn ball,
-                # more than PICK_RADIUS_CELLS away from every projected centre.
-                edge_x = float(positions[0][0]) - 0.8 * raster.BALL_SCALE * 1.52 * scale
-                edge_cell = await click(edge_x, positions[0][1])
-                check(f"{label}: a click on a ball's edge still picks it where pick_atom "
-                      "misses (D5)",
-                      geometry.session.picks == (0,)
-                      and pick_atom(atoms, viewed, (W, H), (cols, rows), edge_cell) is None,
-                      f"{geometry.session.picks} {edge_cell} {edge_x:.1f}")
-                await pilot.press("escape")
-                await until(lambda: geometry._pick_frame(cols, rows) == expected)
-
-            await round((17, 39), "injected cell size")
-            await round(None, "fallback cell size")
-
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        job = root / "pair"
-        job.mkdir()
-        (job / "job.inp").write_text(
-            "! B97-3c\n* xyz 0 1\nO 1.0 0.0 0.0\nC -1.0 0.3 0.0\n*\n")
-        asyncio.run(drive(root))
-
-
 class _StandInTerminal:
     """A stand-in for the terminal in orcamon's tests: the other end of a
     pseudo-terminal the real `orcamon tui` runs on.
@@ -12830,7 +12263,7 @@ class _StandInTerminal:
                            [os.path.join(os.path.dirname(HERE), "src"),
                             *filter(None, [os.environ.get("PYTHONPATH")])]))
             self._tui = subprocess.Popen(
-                [sys.executable, "-m", "orcamon", "tui", str(root), "--graphics", "text",
+                [sys.executable, "-m", "orcamon", "tui", str(root),
                  "--notify", "off", "--liveness", "mtime", "--no-cache"],
                 stdin=slave, stdout=slave, stderr=slave, env=env, start_new_session=True)
         except BaseException:
@@ -12950,16 +12383,11 @@ class _StandInTerminal:
         return self._tui.poll()
 
     def close(self):
-        from orcamon.core import steer
-
         self._tui.terminate()
         try:
             self._tui.wait(timeout=5)
         except subprocess.TimeoutExpired:
             self._tui.kill()
-            self._tui.wait()
-        os.close(self._fd)
-        steer.view_path(self._tui.pid).unlink(missing_ok=True)
 
 
 def test_clicks_land_whatever_the_terminal_reports():
@@ -17812,7 +17240,7 @@ def test_the_tui_watches_a_remote_root():
 
     async def drive(t):
         t.mirror.root.mkdir(parents=True, exist_ok=True)
-        app = MonitorApp(t.mirror.root, liveness="mtime", graphics="text",
+        app = MonitorApp(t.mirror.root, liveness="mtime",
                          notify_mode="off", mirror=t.mirror)
         async with app.run_test(size=(180, 50)) as pilot:
             deadline = _time.monotonic() + 15
@@ -18789,7 +18217,7 @@ def test_the_tui_shows_a_running_crest_search_provisional():
     from test_monitor import CREST_KILLED_LOG, CREST_RUNNING_LOG, WATER_XYZ
 
     async def drive(root, liveness):
-        app = MonitorApp(root, liveness=liveness, graphics="text", notify_mode="off")
+        app = MonitorApp(root, liveness=liveness, notify_mode="off")
         async with app.run_test(size=(180, 50)) as pilot:
             chart = app.query_one("#chart")
             deadline = _time.monotonic() + 5
@@ -18850,7 +18278,7 @@ def test_the_tui_follows_a_running_crest_searchs_conformers():
     )
 
     async def drive(root):
-        app = MonitorApp(root, liveness="mtime", graphics="text", notify_mode="off")
+        app = MonitorApp(root, liveness="mtime", notify_mode="off")
         async with app.run_test(size=(180, 50)) as pilot:
             chart = app.query_one("#chart")
             deadline = _time.monotonic() + 5
@@ -18955,7 +18383,7 @@ def test_the_tui_scrubs_an_ensemble():
     from test_monitor import CREST_CONFORMERS_XYZ, CREST_DONE_LOG
 
     async def drive(root):
-        app = MonitorApp(root, liveness="mtime", graphics="text", notify_mode="off")
+        app = MonitorApp(root, liveness="mtime", notify_mode="off")
         async with app.run_test(size=(180, 50)) as pilot:
             chart = app.query_one("#chart")
             deadline = _time.monotonic() + 5
@@ -19004,7 +18432,7 @@ def test_the_tui_scrubs_docker_poses():
     from orcamon.tui.app import MonitorApp
 
     async def drive(root):
-        app = MonitorApp(root, liveness="mtime", graphics="text", notify_mode="off")
+        app = MonitorApp(root, liveness="mtime", notify_mode="off")
         async with app.run_test(size=(180, 50)) as pilot:
             chart = app.query_one("#chart")
             deadline = _time.monotonic() + 5
@@ -19050,7 +18478,7 @@ def test_the_tui_charts_a_multi_guest_docker_job():
     from orcamon.tui.app import MonitorApp
 
     async def drive(root):
-        app = MonitorApp(root, liveness="mtime", graphics="text", notify_mode="off")
+        app = MonitorApp(root, liveness="mtime", notify_mode="off")
         async with app.run_test(size=(180, 50)) as pilot:
             chart = app.query_one("#chart")
             deadline = _time.monotonic() + 5
@@ -19774,7 +19202,7 @@ def test_view_hands_over_a_build():
     from orcamon.tui.app import MonitorApp
 
     async def drive(root, file):
-        app = MonitorApp(root, liveness="mtime", graphics="text", notify_mode="off")
+        app = MonitorApp(root, liveness="mtime", notify_mode="off")
         async with app.run_test(size=(180, 50)) as pilot:
             geometry = app.query_one("#geometry")
             deadline = _time.monotonic() + 5
@@ -21916,686 +21344,6 @@ BUILDERS["live_finished"] = build_live_finished
               f"pids={pids_naming(str(scratch))} {(out or '')[-1500:]}")
 
 
-def test_p_switches_the_geometry_pane_both_ways():
-    print("\nP switches #geometry between text and pixels from any focus (#154)")
-    import asyncio
-    import tempfile
-    import time as _time
-    from pathlib import Path
-
-    from textual.widgets import Static
-
-    from orcamon.tui.app import (
-        AtomPrompt, KittyGeometryImage, KeysPanel, MonitorApp, TextGeometry,
-    )
-
-    async def drive(root, settings_file):
-        settings_file.parent.mkdir(parents=True, exist_ok=True)
-        settings_file.write_bytes(b'{"theme": "tokyo-night"}')
-        before = settings_file.read_bytes()
-        app = MonitorApp(root, liveness="mtime", graphics="text", notify_mode="off")
-        async with app.run_test(size=(140, 45)) as pilot:
-            pane = app.query_one("#geometry")
-            deadline = _time.monotonic() + 5
-            while ((not app.jobs or not all(job.parsed for job in app.jobs)
-                    or pane.session.job is None) and _time.monotonic() < deadline):
-                await pilot.pause(0.05)
-            check("the app starts in the text pane",
-                  isinstance(pane, TextGeometry) and app.graphics == "text",
-                  f"{type(pane).__name__} {app.graphics}")
-
-            pane.focus()
-            await pilot.pause(0.1)
-            await pilot.press("P")
-            await pilot.pause(0.3)
-            check("P with the geometry pane focused replaces it with the pixel pane",
-                  isinstance(app.query_one("#geometry"), KittyGeometryImage)
-                  and app.graphics == "kitty",
-                  f"{type(app.query_one('#geometry')).__name__} {app.graphics}")
-            await pilot.press("P")
-            await pilot.pause(0.3)
-            check("P again puts the text pane back",
-                  isinstance(app.query_one("#geometry"), TextGeometry)
-                  and app.graphics == "text",
-                  f"{type(app.query_one('#geometry')).__name__} {app.graphics}")
-
-            app.query_one("#job_table").focus()
-            await pilot.press("P")
-            await pilot.pause(0.3)
-            check("P from the jobs list switches the pane it does not focus",
-                  isinstance(app.query_one("#geometry"), KittyGeometryImage)
-                  and app.graphics == "kitty",
-                  f"{type(app.query_one('#geometry')).__name__} {app.graphics}")
-            await pilot.press("P")
-            await pilot.pause(0.3)
-            check("and P from the jobs list switches it back",
-                  isinstance(app.query_one("#geometry"), TextGeometry)
-                  and app.graphics == "text",
-                  f"{type(app.query_one('#geometry')).__name__} {app.graphics}")
-
-            await pilot.press("question_mark")
-            await pilot.pause(0.2)
-            panel = app.screen
-            text = "\n".join(str(widget.content) for widget in panel.query(Static))
-            check("the ? key panel names P and what it switches",
-                  isinstance(panel, KeysPanel) and "P" in text
-                  and "pixels / text" in text, f"{type(panel).__name__} {text!r}")
-
-            before_pane = app.query_one("#geometry")
-            await pilot.press("P")
-            await pilot.pause(0.2)
-            check("P with the key panel open changes nothing",
-                  app.query_one("#geometry") is before_pane
-                  and app.graphics == "text" and isinstance(app.screen, KeysPanel),
-                  f"{app.graphics} {type(app.screen).__name__}")
-            await pilot.press("escape")
-            await pilot.pause(0.2)
-
-            search = app.query_one("#search")
-            search.focus()
-            await pilot.pause(0.2)
-            await pilot.press("P")
-            await pilot.pause(0.2)
-            check("P typed into the search field is a letter, not a switch",
-                  search.value == "P"
-                  and isinstance(app.query_one("#geometry"), TextGeometry)
-                  and app.graphics == "text",
-                  f"{search.value!r} {app.graphics}")
-            search.value = ""
-
-            pane = app.query_one("#geometry")
-            pane.focus()
-            await pilot.pause(0.1)
-            await pilot.press("s")
-            await pilot.pause(0.2)
-            prompt_open = isinstance(app.screen, AtomPrompt)
-            await pilot.press("P")
-            await pilot.pause(0.2)
-            check("P with the atom prompt open changes nothing",
-                  prompt_open and app.query_one("#geometry") is pane
-                  and app.graphics == "text",
-                  f"{prompt_open} {app.graphics} {type(app.screen).__name__}")
-            await pilot.press("escape")
-            await pilot.pause(0.2)
-
-            await pilot.press("P")
-            await pilot.pause(0.3)
-            await pilot.press("P")
-            await pilot.pause(0.3)
-            after = settings_file.read_bytes()
-        check("nothing is saved: the settings file is byte-identical after two switches",
-              after == before, f"{after!r} != {before!r}")
-
-    saved = Path(os.environ["XDG_CONFIG_HOME"]) / "orcamon" / "settings.json"
-    existed = saved.exists()
-    old_bytes = saved.read_bytes() if existed else None
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        _water_job(root, "water")
-        try:
-            asyncio.run(drive(root, saved))
-        finally:
-            if existed:
-                saved.write_bytes(old_bytes)
-            else:
-                saved.unlink(missing_ok=True)
-
-
-def test_p_keeps_the_edit_session_and_view():
-    print("\nP carries the EditSession object, its picks, group, edits and QM change (#154)")
-    import asyncio
-    import tempfile
-    import time as _time
-    from pathlib import Path
-
-    from orcamon.tui.app import KittyGeometryImage, MonitorApp, TextGeometry
-
-    async def drive(root):
-        app = MonitorApp(root, liveness="mtime", graphics="text", notify_mode="off")
-        async with app.run_test(size=(180, 50)) as pilot:
-            pane = app.query_one("#geometry")
-            deadline = _time.monotonic() + 5
-            while ((not app.jobs or not all(job.parsed for job in app.jobs)
-                    or pane.session.job is None) and _time.monotonic() < deadline):
-                await pilot.pause(0.05)
-            qm_job = next(job for job in app.jobs if job.label == "qm")
-            app._select_label(qm_job.label)
-            deadline = _time.monotonic() + 3
-            while pane.session.job is not qm_job and _time.monotonic() < deadline:
-                await pilot.pause(0.05)
-
-            pane.focus()
-            await pilot.pause(0.1)
-            pane.set_selection((7, 8))
-            pane.set_group(frozenset({0, 1, 2}))
-            await pilot.press("e")
-            await pilot.pause(0.2)
-            app.screen.query_one("#value").value = "1.0"
-            await pilot.press("enter")
-            await pilot.pause(0.2)
-            await pilot.press("G")
-            await pilot.pause(0.2)
-
-            old = pane
-            session = old.session
-            edits = list(session.edits)
-            change = session.qm_change
-            view = old.view()
-            check("before P the pane holds picks, a group, a pending edit and a pending QM change",
-                  session.picks == (7, 8) and session.group == frozenset({0, 1, 2})
-                  and len(session.edits) == 1 and change is not None,
-                  f"{session.picks} {session.group} {session.edits} {change}")
-
-            await pilot.press("P")
-            await pilot.pause(0.3)
-            new = app.query_one("#geometry")
-            check("P replaces the pane with a pixel pane sharing the same EditSession object",
-                  isinstance(new, KittyGeometryImage) and new is not old
-                  and new.session is session,
-                  f"{type(new).__name__} {new.session is session}")
-            check("the new pane shows the same picks and group",
-                  new.view().selected == view.selected
-                  and new.view().group == view.group,
-                  f"{new.view().selected} {new.view().group}")
-            check("the pending edit and the pending QM-region change are unchanged",
-                  session.edits == edits and session.qm_change == change,
-                  f"{session.edits} {session.qm_change}")
-
-            await pilot.press("P")
-            await pilot.pause(0.3)
-            back = app.query_one("#geometry")
-            check("P back to text keeps the session, picks, group, edits and QM change",
-                  isinstance(back, TextGeometry) and back.session is session
-                  and back.view().selected == view.selected
-                  and back.view().group == view.group
-                  and session.edits == edits and session.qm_change == change,
-                  f"{type(back).__name__} {back.view().selected} {session.edits} "
-                  f"{session.qm_change}")
-
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        _select_jobs(root)
-        asyncio.run(drive(root))
-
-
-def test_p_keeps_the_view_and_the_principal_axis_cycle():
-    print("\nP carries every view field and the next p continues the axis cycle (#154)")
-    import asyncio
-    import tempfile
-    import time as _time
-    from pathlib import Path
-
-    from orcamon.tui.app import MonitorApp
-
-    async def drive_switch(root):
-        app = MonitorApp(root, liveness="mtime", graphics="text", notify_mode="off")
-        async with app.run_test(size=(140, 45)) as pilot:
-            pane = app.query_one("#geometry")
-            deadline = _time.monotonic() + 5
-            while ((not app.jobs or not all(job.parsed for job in app.jobs)
-                    or pane.session.job is None) and _time.monotonic() < deadline):
-                await pilot.pause(0.05)
-            pane.focus()
-            await pilot.pause(0.1)
-            for key in ("left", "up"):
-                await pilot.press(key)
-            for key in ("plus", "shift+right", "v", "f", "l", "x", "h"):
-                await pilot.press(key)
-            await pilot.pause(0.3)
-            changed = (pane.elev, pane.azim) != (20.0, -60.0) and pane.zoom != 1.0
-            check("the view is away from its defaults before P",
-                  changed and pane.pan != (0.0, 0.0, 0.0)
-                  and pane.representation == "vdw" and pane.fog is False
-                  and pane.show_labels is True and pane.see_through is True
-                  and pane._show_hydrogens() is False,
-                  f"{pane.view()}")
-
-            await pilot.press("p")
-            await pilot.pause(0.2)
-            view = pane.view()
-            title = pane.border_title
-            step = pane._axis_step
-            first = (pane.elev, pane.azim)
-            await pilot.press("P")
-            await pilot.pause(0.3)
-            new = app.query_one("#geometry")
-            check("after P every field of the new pane's view equals the old pane's",
-                  new.view() == view, f"{new.view()} != {view}")
-            check("the border title is the same string before and after",
-                  new.border_title == title, f"{new.border_title!r} != {title!r}")
-            await pilot.press("p")
-            await pilot.pause(0.2)
-            check("the next p continues the axis cycle",
-                  new._axis_step == step + 1, f"{step} -> {new._axis_step}")
-            return first, (new.elev, new.azim)
-
-    async def drive_cycle(root):
-        app = MonitorApp(root, liveness="mtime", graphics="text", notify_mode="off")
-        async with app.run_test(size=(140, 45)) as pilot:
-            pane = app.query_one("#geometry")
-            deadline = _time.monotonic() + 5
-            while ((not app.jobs or not all(job.parsed for job in app.jobs)
-                    or pane.session.job is None) and _time.monotonic() < deadline):
-                await pilot.pause(0.05)
-            pane.focus()
-            await pilot.pause(0.1)
-            await pilot.press("p")
-            await pilot.pause(0.2)
-            first = (pane.elev, pane.azim)
-            await pilot.press("p")
-            await pilot.pause(0.2)
-            return first, (pane.elev, pane.azim)
-
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        _water_job(root, "water")
-        first, second = asyncio.run(drive_switch(root))
-        plain_first, plain_second = asyncio.run(drive_cycle(root))
-        check("with no switch, p then p gives the cycle's own two views",
-              first == plain_first and second == plain_second,
-              f"{first} {second} vs {plain_first} {plain_second}")
-
-
-def test_p_stops_a_running_mode_and_rock():
-    print("\nP stops a mode animation or the rock and leaves none of it on the new pane (#154)")
-    import asyncio
-    import tempfile
-    import time as _time
-    from pathlib import Path
-
-    from test_monitor import _MODE_FREQS, _MODE_VECTORS
-
-    from orcamon.tui.app import KittyGeometryImage, MonitorApp, TextGeometry
-
-    async def drive(root):
-        app = MonitorApp(root, liveness="mtime", graphics="text", notify_mode="off")
-        async with app.run_test(size=(140, 45)) as pilot:
-            pane = app.query_one("#geometry")
-            deadline = _time.monotonic() + 5
-            while ((not app.jobs or not all(job.parsed for job in app.jobs)
-                    or pane.session.job is None) and _time.monotonic() < deadline):
-                await pilot.pause(0.05)
-            pane.focus()
-            await pilot.pause(0.1)
-            await pilot.press("i")
-            await pilot.pause(0.3)
-            check("i runs an imaginary mode before P",
-                  pane.mode_index is not None and "cm-1" in pane.border_title,
-                  f"{pane.mode_index} {pane.border_title!r}")
-            await pilot.press("P")
-            await pilot.pause(0.3)
-            pixel = app.query_one("#geometry")
-            check("P stops the mode: no mode, no timer, no title mark, and no pixels lost",
-                  isinstance(pixel, KittyGeometryImage) and pixel.mode_index is None
-                  and pixel._mode_timer is None and pixel.mode_label == ""
-                  and "cm-1" not in pixel.border_title,
-                  f"{pixel.mode_index} {pixel._mode_timer} {pixel.border_title!r}")
-            await pilot.press("i")
-            await pilot.pause(0.3)
-            check("i in the new pane restarts the mode",
-                  pixel.mode_index is not None and "cm-1" in pixel.border_title,
-                  f"{pixel.mode_index} {pixel.border_title!r}")
-            await pilot.press("i")
-            await pilot.pause(0.2)
-
-            await pilot.press("o")
-            await pilot.pause(0.5)
-            left = pixel.azim
-            check("o rocks the pixel pane: the drawn azimuth moves, the stored one stays",
-                  pixel._rock_timer is not None and pixel.view().azim != pixel.azim,
-                  f"{pixel.view().azim} {pixel.azim}")
-            await pilot.press("P")
-            await pilot.pause(0.3)
-            text = app.query_one("#geometry")
-            check("P stops the rock, drops its offset and keeps the azimuth the person left",
-                  isinstance(text, TextGeometry) and text._rock_timer is None
-                  and text._rock_offset == 0.0 and text.azim == left
-                  and text.view().azim == left,
-                  f"{text._rock_timer} {text._rock_offset} {text.azim} {left}")
-            await pilot.press("o")
-            await pilot.pause(0.3)
-            check("o in the switched pane starts rocking again",
-                  text._rock_timer is not None, f"{text._rock_timer}")
-
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        job_dir = root / "modes_all"
-        job_dir.mkdir()
-        (job_dir / "job.inp").write_text(_OPT_FREQ)
-        (job_dir / "job.out").write_text(
-            _opt(2, [-80.00, -80.10]) + _CONVERGED + "\n"
-            + _freqs(_MODE_FREQS) + _normal_modes(_MODE_VECTORS) + _DONE + "\n")
-        asyncio.run(drive(root))
-
-
-def test_p_carries_the_job_and_a_later_job_arrives():
-    print("\nP keeps the shown job and point, and a job picked later opens with its defaults (#154)")
-    import asyncio
-    import tempfile
-    import time as _time
-    from pathlib import Path
-
-    from orcamon.tui.app import MonitorApp
-
-    async def drive(root):
-        app = MonitorApp(root, liveness="mtime", graphics="text", notify_mode="off")
-        async with app.run_test(size=(140, 45)) as pilot:
-            pane = app.query_one("#geometry")
-            deadline = _time.monotonic() + 5
-            while ((not app.jobs or not all(job.parsed for job in app.jobs)
-                    or pane.session.job is None) and _time.monotonic() < deadline):
-                await pilot.pause(0.05)
-            water = next(job for job in app.jobs if job.label == "water")
-            app._select_label(water.label)
-            deadline = _time.monotonic() + 6
-            while pane.session.job is not water and _time.monotonic() < deadline:
-                await pilot.pause(0.05)
-            pane.focus()
-            await pilot.pause(0.1)
-            for key in ("v", "f", "x", "l"):
-                await pilot.press(key)
-            await pilot.pause(0.3)
-            view = pane.view()
-            job, point = pane.session.job, pane.session.point
-            await pilot.press("P")
-            await pilot.pause(0.3)
-            new = app.query_one("#geometry")
-            check("right after P the new pane shows the same job and point",
-                  new.session.job is job and new.session.point is point,
-                  f"{new.session.job} {new.session.point}")
-            check("the person's display choices survive the switch",
-                  (new.representation, new.fog, new.see_through, new.show_labels)
-                  == (view.representation, view.fog, view.see_through, view.show_labels),
-                  f"{new.representation} {new.fog} {new.see_through} {new.show_labels}")
-
-            other = next(job for job in app.jobs if job.label == "second")
-            app._select_label(other.label)
-            deadline = _time.monotonic() + 6
-            while not (new.session.job is other and new.representation == "cpk"
-                       and new.fog is True and new.show_labels is False
-                       and new.see_through is False) and _time.monotonic() < deadline:
-                await pilot.pause(0.05)
-            check("a job selected after the switch opens in the new pane with its defaults",
-                  new.session.job is other and new.representation == "cpk"
-                  and new.fog is True and new.show_labels is False
-                  and new.see_through is False,
-                  f"{new.session.job.label if new.session.job else None} "
-                  f"{new.representation} {new.fog} "
-                  f"{new.show_labels} {new.see_through}")
-
-    async def drive_empty(root):
-        app = MonitorApp(root, liveness="mtime", graphics="text", notify_mode="off")
-        async with app.run_test(size=(100, 30)) as pilot:
-            await pilot.pause(0.3)
-            await pilot.press("P")
-            await pilot.pause(0.3)
-            switched = app.query_one("#geometry")
-            await pilot.press("P")
-            await pilot.pause(0.3)
-            check("P on an empty tree switches without an error, both ways",
-                  app.graphics == "text"
-                  and type(switched).__name__ == "KittyGeometryImage"
-                  and type(app.query_one("#geometry")).__name__ == "TextGeometry",
-                  f"{app.graphics} {type(switched).__name__}")
-
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        _water_job(root, "water")
-        _water_job(root, "second")
-        asyncio.run(drive(root))
-    with tempfile.TemporaryDirectory() as tmp:
-        asyncio.run(drive_empty(Path(tmp)))
-
-
-def test_p_leaves_no_pixels_behind():
-    print("\nP deletes the pixel image and nothing transmits or places one after it (#154)")
-    import asyncio
-    import tempfile
-    import time as _time
-    from pathlib import Path
-
-    from orcamon.tui import kitty
-    from orcamon.tui.app import KittyGeometryImage, MonitorApp
-
-    recorded = []
-    real_write = KittyGeometryImage._write
-
-    def recording(self, data):
-        recorded.append(data)
-        return real_write(self, data)
-
-    async def drive(root):
-        app = MonitorApp(root, liveness="mtime", graphics="kitty", notify_mode="off")
-        async with app.run_test(size=(140, 45)) as pilot:
-            pane = app.query_one("#geometry")
-            deadline = _time.monotonic() + 5
-            while ((not app.jobs or not all(job.parsed for job in app.jobs)
-                    or pane.session.job is None
-                    or not any("a=T" in data for data in recorded))
-                   and _time.monotonic() < deadline):
-                await pilot.pause(0.05)
-            check("a frame is on screen before P", any("a=T" in data for data in recorded),
-                  f"{len(recorded)} writes")
-
-            frontier = len(recorded)
-            await pilot.press("P")
-            await pilot.pause(pane.SETTLE_DELAY_S + 0.5)
-            after = recorded[frontier:]
-            delete = kitty.delete(pane.IMAGE_ID)
-            index = after.index(delete) if delete in after else -1
-            tail = after[index + 1:] if index >= 0 else after
-            stray = [data for data in tail
-                     if "\x1b_Ga=T" in data or "\x1b_Ga=p" in data]
-            check("P writes the image delete, and nothing transmits or places after it",
-                  index >= 0 and not stray,
-                  f"{len(after)} writes, delete at {index}, stray {len(stray)}: {stray[:1]}")
-
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        _water_job(root, "water")
-        KittyGeometryImage._write = recording
-        try:
-            asyncio.run(drive(root))
-        finally:
-            KittyGeometryImage._write = real_write
-
-
-def test_p_focus_follows_the_pane_not_the_switch():
-    print("\nP gives the new pane focus only when the old one had it, and m still works (#154)")
-    import asyncio
-    import tempfile
-    import time as _time
-    from pathlib import Path
-
-    from orcamon.tui.app import MonitorApp
-
-    async def drive(root):
-        app = MonitorApp(root, liveness="mtime", graphics="text", notify_mode="off")
-        async with app.run_test(size=(200, 55)) as pilot:
-            pane = app.query_one("#geometry")
-            table = app.query_one("#job_table")
-            side = app.query_one("#side")
-            deadline = _time.monotonic() + 5
-            while ((not app.jobs or not all(job.parsed for job in app.jobs)
-                    or pane.session.job is None) and _time.monotonic() < deadline):
-                await pilot.pause(0.05)
-            parent, region, side_region = pane.parent, pane.region, side.region
-            pane.focus()
-            await pilot.pause(0.1)
-            await pilot.press("P")
-            await pilot.pause(0.3)
-            new = app.query_one("#geometry")
-            check("with the geometry pane focused, the new pane has the focus",
-                  new.has_focus and not table.has_focus, f"{new.has_focus} {table.has_focus}")
-            # The new pane is mounted where the old one was: beside the side
-            # column in the same row, at the same size, not on the screen.
-            check("text -> pixels: the pane keeps its place beside the side column",
-                  new.parent is parent and new.region == region
-                  and side.region == side_region,
-                  f"{new.parent} {new.region} != {region}; side {side.region}")
-
-            table.focus()
-            await pilot.press("P")
-            await pilot.pause(0.3)
-            newer = app.query_one("#geometry")
-            check("with the jobs list focused, P leaves the focus there",
-                  table.has_focus and not newer.has_focus,
-                  f"{table.has_focus} {newer.has_focus}")
-            check("pixels -> text: the pane keeps its place beside the side column",
-                  newer.parent is parent and newer.region == region
-                  and side.region == side_region,
-                  f"{newer.parent} {newer.region} != {region}; side {side.region}")
-
-            newer.focus()
-            await pilot.press("m")
-            await pilot.pause(0.3)
-            maximized = (app.maximized and side.display is False
-                         and newer.region.width == 200 and newer.region.height == 55)
-            await pilot.press("P")
-            await pilot.pause(0.3)
-            after = app.query_one("#geometry")
-            still = (app.maximized and side.display is False
-                     and after.region.width == 200 and after.region.height == 55
-                     and after.has_focus)
-            await pilot.press("m")
-            await pilot.pause(0.3)
-            restored = side.display is True and not app.maximized
-            check("with m on, the switched pane still fills the screen, and m puts the side back",
-                  maximized and still and restored,
-                  f"{maximized} {still} {restored} {after.region}")
-
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        _water_job(root, "water")
-        asyncio.run(drive(root))
-
-def test_p_refuses_pixels_without_the_images_extra():
-    print("\nP without numpy and Pillow keeps the text pane and names the install (#154)")
-    import asyncio
-    import tempfile
-    import time as _time
-    from pathlib import Path
-
-    from orcamon.tui import graphics_probe
-    from orcamon.tui.app import MonitorApp, TextGeometry
-
-    async def drive(root):
-        app = MonitorApp(root, liveness="mtime", graphics="text", notify_mode="off")
-        async with app.run_test(size=(140, 45)) as pilot:
-            pane = app.query_one("#geometry")
-            deadline = _time.monotonic() + 5
-            while ((not app.jobs or not all(job.parsed for job in app.jobs)
-                    or pane.session.job is None) and _time.monotonic() < deadline):
-                await pilot.pause(0.05)
-            pane.focus()
-            await pilot.pause(0.1)
-            pane.set_selection((0, 1))
-            for key in ("v", "f", "l"):
-                await pilot.press(key)
-            await pilot.pause(0.3)
-            view = pane.view()
-            seen = []
-            real_notify = app.notify
-            app.notify = lambda message, **kw: (
-                seen.append((str(message), kw)), real_notify(message, **kw))[1]
-
-            await pilot.press("P")
-            await pilot.pause(0.3)
-            check("P without the images extra leaves the same text pane and mode",
-                  app.query_one("#geometry") is pane
-                  and isinstance(pane, TextGeometry) and app.graphics == "text",
-                  f"{type(app.query_one('#geometry')).__name__} {app.graphics}")
-            check("the refusal is a warning naming the pip install",
-                  any("pip install 'orcamon[images]'" in message
-                      and options.get("severity") == "warning"
-                      for message, options in seen),
-                  f"{seen!r}")
-            check("the refusal leaves the picks and the view untouched",
-                  pane.session.picks == view.selected and pane.view() == view,
-                  f"{pane.session.picks} {pane.view()} vs {view}")
-
-    real_available = graphics_probe.images_available
-    graphics_probe.images_available = lambda: False
-    try:
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            _water_job(root, "water")
-            asyncio.run(drive(root))
-    finally:
-        graphics_probe.images_available = real_available
-
-
-def test_p_never_asks_for_the_extra_going_to_text():
-    print("\npixels to text never asks the images check, and with the extra text reaches pixels (#154)")
-    import asyncio
-    import tempfile
-    import time as _time
-    from pathlib import Path
-
-    from orcamon.tui import graphics_probe
-    from orcamon.tui.app import KittyGeometryImage, MonitorApp, TextGeometry
-
-    async def drive_to_text(root):
-        app = MonitorApp(root, liveness="mtime", graphics="kitty", notify_mode="off")
-        async with app.run_test(size=(140, 45)) as pilot:
-            pane = app.query_one("#geometry")
-            deadline = _time.monotonic() + 5
-            while ((not app.jobs or not all(job.parsed for job in app.jobs)
-                    or pane.session.job is None) and _time.monotonic() < deadline):
-                await pilot.pause(0.05)
-            seen = []
-            real_notify = app.notify
-            app.notify = lambda message, **kw: (
-                seen.append(str(message)), real_notify(message, **kw))[1]
-            await pilot.press("P")
-            await pilot.pause(0.4)
-            check("from pixels, P switches to text without asking the images check",
-                  isinstance(app.query_one("#geometry"), TextGeometry)
-                  and app.graphics == "text",
-                  f"{type(app.query_one('#geometry')).__name__} {app.graphics}")
-            check("and no refusal notification is shown",
-                  not any("pip install" in message for message in seen),
-                  f"{seen!r}")
-
-    async def drive_to_pixels(root):
-        app = MonitorApp(root, liveness="mtime", graphics="text", notify_mode="off")
-        async with app.run_test(size=(140, 45)) as pilot:
-            pane = app.query_one("#geometry")
-            deadline = _time.monotonic() + 5
-            while ((not app.jobs or not all(job.parsed for job in app.jobs)
-                    or pane.session.job is None) and _time.monotonic() < deadline):
-                await pilot.pause(0.05)
-            await pilot.press("P")
-            await pilot.pause(0.4)
-            check("with the extra available, P from text reaches pixels",
-                  isinstance(app.query_one("#geometry"), KittyGeometryImage)
-                  and app.graphics == "kitty",
-                  f"{type(app.query_one('#geometry')).__name__} {app.graphics}")
-
-    real_available = graphics_probe.images_available
-
-    def raises():
-        raise AssertionError("P asked the images check going from pixels to text")
-
-    graphics_probe.images_available = raises
-    try:
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            _water_job(root, "water")
-            asyncio.run(drive_to_text(root))
-    finally:
-        graphics_probe.images_available = real_available
-
-    graphics_probe.images_available = lambda: True
-    try:
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            _water_job(root, "water")
-            asyncio.run(drive_to_pixels(root))
-    finally:
-        graphics_probe.images_available = real_available
-
-
 def _frame_counter(pane):
     """Count a pane's frames by wrapping its `render` on the instance.
 
@@ -22624,7 +21372,7 @@ def test_the_text_pane_rocks_and_animates_at_the_pacers_rate():
     from test_monitor import _MODE_FREQS, _MODE_VECTORS
 
     from orcamon.tui import geometry_text
-    from orcamon.tui.app import MonitorApp, TextGeometry
+    from orcamon.tui.app import MonitorApp
 
     def rate(frames, since, seconds):
         return (len(frames) - since) / seconds
@@ -22637,7 +21385,7 @@ def test_the_text_pane_rocks_and_animates_at_the_pacers_rate():
         return len(frames) - mark
 
     async def drive(root):
-        app = MonitorApp(root, liveness="mtime", graphics="text", notify_mode="off")
+        app = MonitorApp(root, liveness="mtime", notify_mode="off")
         async with app.run_test(size=(140, 45)) as pilot:
             pane = app.query_one("#geometry")
             deadline = _time.monotonic() + 5
@@ -22710,31 +21458,6 @@ def test_the_text_pane_rocks_and_animates_at_the_pacers_rate():
             check("the i cycle's end stops the mode and draws nothing after",
                   drawn == 0, f"{drawn}")
 
-            await pilot.press("i")
-            await pilot.pause(0.3)
-            await pilot.press("P")
-            drawn = await quiet(pilot, frames)
-            check("P stops a running mode on the text pane and draws nothing after",
-                  drawn == 0 and not isinstance(app.query_one("#geometry"), TextGeometry),
-                  f"{drawn} {type(app.query_one('#geometry')).__name__}")
-
-            await pilot.press("P")
-            await pilot.pause(0.3)
-            again = app.query_one("#geometry")
-            check("P back lands in a text pane", isinstance(again, TextGeometry),
-                  f"{type(again).__name__}")
-            again.focus()
-            frames = _frame_counter(again)
-            await pilot.press("o")
-            since = len(frames)
-            await pilot.pause(2.0)
-            switched = rate(frames, since, 2.0)
-            check("the new text pane rocks at at least 15 frames a second",
-                  switched >= 15, f"{switched:.1f}")
-            await pilot.press("P")
-            drawn = await quiet(pilot, frames)
-            check("P stops a running rock on the text pane and draws nothing after",
-                  drawn == 0, f"{drawn}")
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
@@ -22759,7 +21482,7 @@ def test_a_held_arrow_key_turns_the_text_pane_at_the_pacers_rate():
     from orcamon.tui.app import ROTATE_STEP_DEG, MonitorApp
 
     async def drive(root):
-        app = MonitorApp(root, liveness="mtime", graphics="text", notify_mode="off")
+        app = MonitorApp(root, liveness="mtime", notify_mode="off")
         async with app.run_test(size=(140, 45)) as pilot:
             pane = app.query_one("#geometry")
             deadline = _time.monotonic() + 5
@@ -22821,7 +21544,7 @@ def test_a_backlogged_wire_slows_the_text_pane():
     )
 
     async def drive(root):
-        app = MonitorApp(root, liveness="mtime", graphics="text", notify_mode="off")
+        app = MonitorApp(root, liveness="mtime", notify_mode="off")
         async with app.run_test(size=(140, 45)) as pilot:
             pane = app.query_one("#geometry")
             deadline = _time.monotonic() + 5
@@ -23808,7 +22531,7 @@ TESTS = [
     "test_the_pane_draws_a_multilayer_job_whole",
     "test_the_pane_animates_a_multilayer_mode_whole",
     "test_the_pane_resolves_a_mode_once_per_geometry",
-    "test_snapshot_writes_a_png",
+    "test_snapshot_prints_a_text_structure",
     "test_a_path_is_listed_and_drawn",
     "test_an_neb_is_listed_and_drawn",
     "test_any_mode_is_drawn_and_described",
@@ -23839,11 +22562,11 @@ TESTS = [
     "test_the_tui_saves_its_cache_early",
     "test_events_announce_changes_not_the_first_scan",
     "test_notifications_reach_the_terminal_through_tmux",
-    "test_the_geometry_pane_degrades_to_text",
+    "test_the_tui_starts_one_text_pane",
+    "test_the_pane_and_snapshot_need_no_numpy_or_pillow",
     "test_a_text_click_picks_from_the_dot_owner_map",
     "test_a_pick_ring_leaves_the_nearer_atoms_cells_to_it",
     "test_a_text_click_falls_back_when_the_map_cannot_decide",
-    "test_the_text_click_path_never_imports_numpy",
     "test_the_text_pane_draws_with_the_cells_dot_aspect",
     "test_the_text_pane_sends_only_the_cells_that_changed",
     "test_the_text_pane_terminal_model_never_keeps_a_stale_cell",
@@ -23857,12 +22580,11 @@ TESTS = [
     "test_the_text_frame_fits_the_captured_repaint_budget",
     "test_a_full_text_frame_grows_with_the_pane",
     "test_the_text_palette_never_swallows_a_colour",
-    "test_v_cycles_the_same_representations_in_both_panes",
-    "test_both_panes_open_with_every_hydrogen_shown",
+    "test_v_cycles_the_three_representations",
+    "test_the_pane_opens_with_every_hydrogen_shown",
     "test_the_pane_draws_bond_orders_from_the_shown_point",
     "test_the_order_cache_notices_a_late_block",
     "test_the_cell_size_comes_from_the_winsize",
-    "test_the_images_extra_needs_no_matplotlib",
     "test_text_fog_mixes_only_the_far_third",
     "test_text_fog_holds_still_under_rotation",
     "test_the_tui_runs_headless",
@@ -23905,18 +22627,9 @@ TESTS = [
     "test_the_key_panel_is_compact_and_complete",
     "test_the_keys_fit_a_narrow_pane",
     "test_the_keys_need_no_ctrl_or_alt",
-    "test_p_switches_the_geometry_pane_both_ways",
-    "test_p_keeps_the_edit_session_and_view",
-    "test_p_keeps_the_view_and_the_principal_axis_cycle",
-    "test_p_stops_a_running_mode_and_rock",
     "test_the_text_pane_rocks_and_animates_at_the_pacers_rate",
     "test_a_held_arrow_key_turns_the_text_pane_at_the_pacers_rate",
     "test_a_backlogged_wire_slows_the_text_pane",
-    "test_p_carries_the_job_and_a_later_job_arrives",
-    "test_p_leaves_no_pixels_behind",
-    "test_p_focus_follows_the_pane_not_the_switch",
-    "test_p_refuses_pixels_without_the_images_extra",
-    "test_p_never_asks_for_the_extra_going_to_text",
     "test_the_theme_picker_previews_and_remembers",
     "test_statuses_take_the_theme_colours",
     "test_every_theme_is_readable",
@@ -23958,16 +22671,12 @@ TESTS = [
     "test_the_tui_shares_its_group_with_an_agent",
     "test_the_tui_previews_a_group_move",
     "test_g_moves_atoms_between_the_layers",
-    "test_a_pop_up_is_never_under_the_picture",
     "test_every_popup_shares_one_frame",
     "test_escape_backs_out_one_step",
     "test_escape_removes_one_edit_and_says_what_remains",
     "test_the_tui_lists_the_pending_edits",
     "test_the_view_document_lists_every_pending_edit",
     "test_escape_stops_an_animation",
-    "test_an_animation_sends_interim_frames_and_settles",
-    "test_the_pixel_pane_draws_at_the_panes_pixel_extent",
-    "test_a_pixel_pane_picks_the_front_atom",
     "test_clicks_land_whatever_the_terminal_reports",
     "test_edit_writes_a_checked_geometry",
     "test_edit_sets_an_angle",
