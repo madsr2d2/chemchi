@@ -4234,6 +4234,8 @@ def test_the_jobs_list_owns_the_list():
     print("\nthe JobsList owns the Job list, Search, Sort, folds and selection, "
           "and derives the rows from a job-column width (search, sort, D7, "
           "D8, D10)")
+    from types import SimpleNamespace
+
     from orcamon.tui.jobslist import JobsList
     from orcamon.tui import jobtree
 
@@ -4246,10 +4248,18 @@ def test_the_jobs_list_owns_the_list():
         one.flags = []
         return one
 
+    def report(one):
+        return SimpleNamespace(label=one.label, status=one.status.value,
+                               attention=[], flag_codes=[])
+
     jobs = [job("a/bad", status=Status.FAILED), job("a/ok"),
             job("b/c/deep"), job("top")]
     listing = JobsList()
     listing.set_jobs(jobs)
+    listing.entries()
+    # The status sort reads the fact each row shows, recorded when a scan is
+    # applied (#201); the first apply is also the first hand-out.
+    listing.apply_scan([(one.label, report(one)) for one in jobs])
 
     check("entries() names each job's tree path",
           listing.entries() == [("a/bad", "a/bad/job.inp"),
@@ -4333,8 +4343,9 @@ def test_the_jobs_list_owns_the_list():
           == ["a/bad", "a/ok"], "")
 
     listing.entries()
-    check("a record carries each job's shown file, tree path and status fact",
-          listing.status_fact("a/bad") == ("failed", False)
+    check("a record carries each job's shown file and tree path, and the list "
+          "its status fact",
+          listing.status_fact("a/bad") == ("fail", "bold red")
           and listing.shown_files().get("a/bad") == "job.inp"
           and listing.tree_paths().get("a/bad") == "a/bad/job.inp",
           f"{listing.status_fact('a/bad')} {listing.tree_paths()}")
@@ -4372,6 +4383,133 @@ def test_the_jobs_list_owns_the_list():
           and listing.open_folders == {"v/fresh"}, f"{listing.open_folders}")
     check("apply_scan ignores a result for a Label not in the list",
           listing.apply_scan([("ghost", object())]) == [], "")
+
+
+def test_the_jobs_list_owns_the_status_facts():
+    print("\nthe JobsList hands out the unthemed status fact each visible job "
+          "row shows and the rows whose fact changed since its last hand-out "
+          "(#201)")
+    from types import SimpleNamespace
+
+    from orcamon.core.report import FINISHED_WITH_FLAGS_STYLE
+    from orcamon.core.status import Flag
+    from orcamon.tui.jobslist import JobsList
+
+    root = Path("/tmp/opencode/jobslist-facts")
+
+    def job(label, status=Status.FINISHED, flags=()):
+        one = Job(root / label, "job", root, label=label)
+        one.parsed = True
+        one.status = status
+        one.flags = list(flags)
+        return one
+
+    def report(one):
+        return SimpleNamespace(label=one.label, status=one.status.value,
+                               attention=[], flag_codes=[])
+
+    def scan(listing, ones):
+        listing.entries()
+        listing.apply_scan([(one.label, report(one)) for one in ones])
+
+    jobs = [job("a/bad", status=Status.FAILED), job("a/ok"),
+            job("a/flag", flags=[Flag("conv", "not converged")]), job("top")]
+    listing = JobsList()
+    listing.set_jobs(jobs)
+    scan(listing, jobs)
+    listing.take_changed()  # the first facts are the first hand-out
+
+    listing.open_all_folders()
+    listing.rows(40)
+    check("each visible job row hands out its short status text and the "
+          "unthemed style the application themes",
+          listing.facts() == {"a/bad": ("fail", "bold red"),
+                              "a/ok": ("fin", "bold green"),
+                              "a/flag": ("fin !", FINISHED_WITH_FLAGS_STYLE),
+                              "top": ("fin", "bold green")},
+          f"{listing.facts()}")
+    check("status_fact names one job's fact, or None when it has none",
+          listing.status_fact("a/flag") == ("fin !", FINISHED_WITH_FLAGS_STYLE)
+          and listing.status_fact("gone") is None,
+          f"{listing.status_fact('a/flag')!r} {listing.status_fact('gone')!r}")
+    check("the first time a row shows, it counts as changed",
+          listing.take_changed() == {"a/bad", "a/ok", "a/flag", "top"},
+          "the first hand-out is empty; showing marks all four")
+
+    scan(listing, jobs)
+    unchanged = listing.take_changed()
+    check("a scan that changed no fact marks no row",
+          unchanged == set(), f"{unchanged}")
+    listing.rows(40)
+    reread = listing.take_changed()
+    check("reading the same rows again marks nothing",
+          reread == set(), f"{reread}")
+
+    jobs[1].status = Status.FAILED
+    listing.apply_scan([("a/ok", report(jobs[1]))])
+    moved = listing.take_changed()
+    check("a scan that moves one job's status marks exactly that row",
+          moved == {"a/ok"}, f"{moved}")
+    check("the moved row shows its new short status",
+          listing.facts()["a/ok"] == ("fail", "bold red"),
+          f"{listing.facts().get('a/ok')!r}")
+
+    jobs[2].flags = []
+    listing.apply_scan([("a/flag", report(jobs[2]))])
+    unflagged = listing.take_changed()
+    check("a job that loses its Attention flag marks its row and drops the mark",
+          unflagged == {"a/flag"}
+          and listing.facts()["a/flag"] == ("fin", "bold green"),
+          f"{unflagged} {listing.facts().get('a/flag')!r}")
+
+    listing.close_all_folders()
+    listing.rows(40)
+    hidden = listing.take_changed()
+    check("a fold that hides every job row marks nothing",
+          hidden == set(), f"{hidden}")
+    listing.open_folder("a")
+    listing.open_folder("a/bad")
+    listing.rows(40)
+    revealed = listing.take_changed()
+    check("a fold that reveals a row marks the revealed row",
+          revealed == {"a/bad"}, f"{revealed}")
+
+    listing.close_all_folders()
+    listing.rows(40)
+    listing.take_changed()
+    jobs[3].status = Status.FAILED
+    listing.apply_scan([("top", report(jobs[3]))])
+    listing.take_changed()  # the app skips a hidden row; its fact stays
+    listing.open_folder("top")
+    listing.rows(40)
+    check("a hidden job keeps its last fact, so opening it shows current data "
+          "without a rescan",
+          listing.facts()["top"] == ("fail", "bold red"),
+          f"{listing.facts().get('top')!r}")
+
+    late = job("a/late")
+    late.parsed = False
+    listing.add(late)
+    listing.entries()
+    listing.apply_scan([("a/late", report(late))])
+    listing.open_all_folders()
+    listing.rows(40)
+    check("an unparsed job has no fact, so its row keeps reading READING",
+          listing.status_fact("a/late") is None
+          and "a/late" not in listing.facts(),
+          f"{listing.status_fact('a/late')!r} {sorted(listing.facts())}")
+
+    listing.remove("a/bad")
+    after_remove = listing.take_changed()
+    check("removing a job drops its fact with its one record",
+          listing.status_fact("a/bad") is None
+          and "a/bad" not in after_remove,
+          f"{listing.status_fact('a/bad')!r} {after_remove}")
+
+    listing.mark_all_changed()
+    again = listing.take_changed()
+    check("a theme change makes every held fact count as handed out again",
+          again == {"a/ok", "a/flag", "top"}, f"{again}")
 
 
 def test_the_edit_session_shows_a_job_and_a_point():
@@ -9443,6 +9581,7 @@ TESTS = [
     "test_the_job_list_ranks_substring_matches",
     "test_the_flat_list_shows_the_tail_of_a_long_label",
     "test_the_jobs_list_owns_the_list",
+    "test_the_jobs_list_owns_the_status_facts",
     "test_the_edit_session_shows_a_job_and_a_point",
     "test_the_edit_session_owns_the_edit_state",
     "test_the_edit_session_walks_the_group",
