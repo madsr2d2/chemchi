@@ -5293,6 +5293,54 @@ def test_a_status_reads_in_five_letters():
           f"{short} {flagged!r}")
 
 
+def test_a_folder_row_counts_its_worst_kind():
+    print("\na folder row shows only its worst kind below it and that kind's "
+          "count, or nothing (D5, D9)")
+    from orcamon.tui import jobtree
+
+    folder = jobtree.Row("dir:a", "a/", 0, None, "a", False)
+    rollup = lambda *pairs: jobtree.folder_rollup(folder, list(pairs))
+
+    check("failed or stopped is the worst kind, counted together",
+          rollup(("failed", False), ("stopped", False), ("running", False))
+          == ("failed", 2), f"{rollup(('failed', False), ('stopped', False))}")
+
+    check("running, stalled? and quiet are one kind, counted together",
+          rollup(("running", False), ("stalled?", False), ("quiet", False),
+                 ("queued", False)) == ("running", 3),
+          f"{rollup(('running', False), ('stalled?', False), ('quiet', False))}")
+
+    check("queued comes after every running kind",
+          rollup(("queued", False), ("queued", False), ("not run", False))
+          == ("queued", 2), f"{rollup(('queued', False), ('queued', False))}")
+
+    check("a flag on a job the kinds above do not count is the last kind",
+          rollup(("finished", True), ("not run", True), ("finished", False))
+          == ("flagged", 2),
+          f"{rollup(('finished', True), ('not run', True))}")
+
+    check("a flag on a job an earlier kind already counts is not counted again",
+          rollup(("failed", True), ("running", True), ("queued", True))
+          == ("failed", 1)
+          and rollup(("stalled?", True), ("queued", True)) == ("running", 1),
+          f"{rollup(('failed', True), ('running', True))} "
+          f"{rollup(('stalled?', True), ('queued', True))}")
+
+    check("nothing that needs a look is no kind at all",
+          rollup(("finished", False), ("not run", False)) is None
+          and rollup() is None,
+          f"{rollup(('finished', False))} {rollup()}")
+
+    open_over_a_file = jobtree.Row("dir:a/b", "b/", 0, None, "a/b", True, True)
+    check("a row open directly over a file row carries nothing (D10)",
+          jobtree.folder_rollup(open_over_a_file, [("failed", False)])
+          is None, f"{jobtree.folder_rollup(open_over_a_file, [('failed', False)])}")
+    check("a closed folder holding a file still counts what is below it (D10)",
+          jobtree.folder_rollup(
+              jobtree.Row("dir:a", "a/", 0, None, "a", False, True),
+              [("failed", False)]) == ("failed", 1), "")
+
+
 def test_every_marker_reaches_its_parser():
     print("\nevery marker line reaches its parser past the prefilter")
     check("validate.MARKER_CASES all read", validate.check_markers() == 0)
@@ -9378,6 +9426,7 @@ TESTS = [
     "test_write_target_names_every_edit_and_the_session_selection",
     "test_twenty_edits_have_no_cap_and_write_in_order",
     "test_a_status_reads_in_five_letters",
+    "test_a_folder_row_counts_its_worst_kind",
     "test_every_marker_reaches_its_parser",
     "test_the_phase_is_read_from_the_last_banner",
     "test_irc_rows_are_parsed",
