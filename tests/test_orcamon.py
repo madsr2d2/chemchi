@@ -634,14 +634,26 @@ def _tree(base):
 
 
 class _AliveProbe:
-    """Test liveness: every directory in ALIVE has a running ORCA."""
+    """Test liveness: every directory in ALIVE has a running ORCA.
+
+    STARTS maps a directory to the epoch second its run started, or None for
+    a live run whose start the probe cannot see. A live directory missing from
+    the map keeps the old `now - 60 s` start."""
     name = "test"
     ALIVE: set = set()
+    STARTS: dict = {}
 
     def snapshot(self, job_dirs=None):
         from orcamon.core.liveness import Liveness
         import time as _time
-        return {d.resolve(): Liveness(True, self.name, since=_time.time() - 60) for d in self.ALIVE}
+        now = _time.time()
+        starts = {}
+        for d in self.ALIVE:
+            key = d.resolve()
+            starts[key] = Liveness(
+                True, self.name,
+                since=self.STARTS.get(key, self.STARTS.get(d, now - 60)))
+        return starts
 
     def default(self, job_dir):
         from orcamon.core.liveness import Liveness
@@ -708,6 +720,7 @@ class _Tree:
         self.dirs = _tree(self.root)
         liveness.PROBES["test"] = _AliveProbe
         _AliveProbe.ALIVE = {self.dirs["scan_running"]}
+        _AliveProbe.STARTS = {}
         self.args = ["--root", str(self.root), "--liveness", "test"]
         return self
 
@@ -7625,7 +7638,7 @@ def test_summary_rows_wrap_under_their_value():
         console.print(summary_renderable(summary_lines(build_report(job)), {}))
         shown = stream.getvalue().splitlines()
 
-    labels = ("status", "run", "level", "system", "QM", "frozen",
+    labels = ("job", "status", "run", "level", "system", "QM", "frozen",
               "coords", "procs")
     check("a labelled row starts on its label's line",
           any(line.startswith("system   6 atoms") for line in shown), f"{shown}")
@@ -9381,6 +9394,13 @@ def test_the_tui_previews_an_edit():
             root.mkdir()
             _water_job(root, "water")
             _water_job(root, "water2")
+            # water's files are the newest, so the startup opening stays on
+            # it and this test follows the Job it edits; what it asserts is
+            # unchanged.
+            stamp = _time.time()
+            for name, age in (("water", 0), ("water2", 60)):
+                for path in (root / name).glob("*"):
+                    os.utime(path, (stamp - age, stamp - age))
             asyncio.run(drive(root))
         finally:
             if saved is None:
@@ -9526,7 +9546,11 @@ def test_the_tui_holds_several_edits():
             seen.clear()
             app.selected_label = "water2"
             app.update_detail()
-            await pilot.pause(0.3)
+            # The Job may need its full read again before the pane can drop
+            # the edits, so wait for the notice rather than a fixed pause.
+            await _until(lambda: any("4 edits discarded" in str(message)
+                                     for message in seen), 5, pilot)
+            await pilot.pause(0.2)
             check("another geometry drops every edit and names the count",
                   not pane.session.edits
                   and "4 edits discarded: the pane no longer shows the geometry "
@@ -9541,7 +9565,8 @@ def test_the_tui_holds_several_edits():
             seen.clear()
             app.selected_label = "water2"
             app.update_detail()
-            await pilot.pause(0.3)
+            await _until(lambda: not pane.session.edits, 5, pilot)
+            await pilot.pause(0.2)
             check("one edit keeps today's drop notice",
                   not pane.session.edits
                   and "draft discarded: the pane no longer shows the geometry "
@@ -17250,6 +17275,7 @@ class _Remote:
         self.dirs = _tree(self.root)
         liveness.PROBES["test"] = _AliveProbe
         _AliveProbe.ALIVE = {self.dirs["scan_running"]}
+        _AliveProbe.STARTS = {}
         self.spec = f"fakehost:{self.root}"
         self.mirror = remote.Mirror(remote.parse_spec(self.spec))
         return self
@@ -23784,6 +23810,11 @@ def test_the_scan_reads_in_full_only_the_opened_and_running_jobs():
                       f"entry={entry.exists()}")
 
     with _Tree() as t:
+        # scan_running's log is the newest file, so the startup opening's
+        # first pick is the Job the rule settles on; nothing else is read in
+        # full. What the test asserts is unchanged.
+        _age_tree(t.root, 3600)
+        _stamp(t.dirs["scan_running"] / "job.out", 10)
         asyncio.run(drive(t))
 
 
@@ -24025,7 +24056,10 @@ def test_unknown_liveness_reads_a_fresh_job_in_full_and_leaves_a_quiet_one():
         (d / "job.inp").write_text(_OPT_FREQ)
         (d / "job.out").write_text(text)
         if age is not None:
+            # Both files are old, so a quiet Job cannot be the startup
+            # opening's newest file and be read in full for it.
             stamp = _time.time() - age
+            os.utime(d / "job.inp", (stamp, stamp))
             os.utime(d / "job.out", (stamp, stamp))
 
     saved = os.environ.get("XDG_CACHE_HOME")
@@ -24376,8 +24410,12 @@ def _held_first_pass():
     real = app_module.build_report
 
     def held(job):
-        reached.set()
-        release.wait(30)
+        # Hold the scan worker at its first read; the panes also build a
+        # report on the main thread, and that one must not block the UI.
+        if (threading.current_thread() is not threading.main_thread()
+                and not reached.is_set()):
+            reached.set()
+            release.wait(60)
         return real(job)
 
     app_module.build_report = held
@@ -24424,14 +24462,11 @@ def test_the_tui_opens_on_the_newest_file_job():
                   app.selected_label == newest and _cursor_row_key(app) == newest,
                   f"{app.selected_label!r} {_cursor_row_key(app)!r}")
             job = app.selected_job()
-            # The summary's rows carry the chosen Job's own facts (its report
-            # is unique in the tree); the Job's Label is on the geometry
-            # pane's border and its own row (D2).
             summary = _summary_text(app)
             check(f"the panes show {newest} read in full",
                   job is not None and job.parsed
                   and app.query_one("#geometry").border_subtitle == newest
-                  and marker in summary,
+                  and newest in summary and marker in summary,
                   f"parsed={None if job is None else job.parsed} summary={summary!r}")
 
     with _Tree() as t:
@@ -24457,7 +24492,7 @@ def test_the_tui_scrolls_the_opening_row_into_view():
 
     async def drive(root):
         app = MonitorApp(root, liveness="mtime", notify_mode="off")
-        async with app.run_test(size=(120, 24)) as pilot:
+        async with app.run_test(size=(120, 30)) as pilot:
             await _until(lambda: bool(app.jobs) and all(
                 job.status_known for job in app.jobs), 10, pilot)
             await pilot.pause(0.3)
@@ -24503,6 +24538,324 @@ def test_the_tui_starts_on_an_empty_root():
 
     with tempfile.TemporaryDirectory() as tmp:
         asyncio.run(drive(Path(tmp)))
+
+
+def _follows_pass_tree(t):
+    """The follows-the-pass fixture (#217): scan_running live with the
+    default start, every file an hour old and only ts/final's log 10 s old."""
+    _AliveProbe.ALIVE = {t.dirs["scan_running"]}
+    _AliveProbe.STARTS = {}
+    _age_tree(t.root, 3600)
+    _stamp(t.dirs["ts/final"] / "job.out", 10)
+
+
+async def _first_pass_over(app, pilot, seconds=10):
+    """Wait for the first full pass to give every Job a status."""
+    return await _until(
+        lambda: bool(app.jobs) and all(job.status_known for job in app.jobs),
+        seconds, pilot)
+
+
+def test_the_opening_follows_the_first_pass():
+    print("\nthe start: the opening follows the first full pass until it retires "
+          "(#212, #217)")
+    import asyncio
+
+    from orcamon.tui.app import JobTree, MonitorApp
+
+    async def drive(t):
+        _follows_pass_tree(t)
+        app = MonitorApp(t.root, liveness="test", notify_mode="off")
+        async with app.run_test(size=(180, 50)) as pilot:
+            with _held_first_pass() as (reached, release):
+                await _until(lambda: bool(app.jobs) and reached.is_set(), 10, pilot)
+                check("while the pass is held, the selection and cursor are still "
+                      "on the newest-file Job",
+                      app.selected_label == "ts/final"
+                      and _cursor_row_key(app) == "ts/final",
+                      f"{app.selected_label!r} {_cursor_row_key(app)!r}")
+                check("and only its branch is open",
+                      _open_folders(app) == {"ts/final"}, f"{_open_folders(app)}")
+                release.set()
+            seen = await _until(
+                lambda: app.selected_label == "scan_running"
+                and all(job.status_known for job in app.jobs), 10, pilot)
+            await pilot.pause(0.3)
+            check("after the first pass the selection and cursor moved to the "
+                  "latest-started running Job",
+                  seen and _cursor_row_key(app) == "scan_running",
+                  f"{app.selected_label!r} {_cursor_row_key(app)!r}")
+            table = app.query_one("#job_table", JobTree)
+            row = table.cursor_coordinate.row
+            offset = table.scroll_offset.y
+            visible = table.scrollable_content_region.height
+            check("its row is scrolled into view",
+                  offset <= row < offset + visible,
+                  f"row={row} offset={offset} visible={visible}")
+            check("the earlier choice's branch closed and only its own is open",
+                  _open_folders(app) == {"scan_running"}, f"{_open_folders(app)}")
+            job = app.selected_job()
+            check("the panes show it, read in full",
+                  app.query_one("#geometry").border_subtitle == "scan_running"
+                  and "scan_running" in _summary_text(app)
+                  and job is not None and job.parsed,
+                  f"{app.query_one('#geometry').border_subtitle!r} "
+                  f"parsed={None if job is None else job.parsed}")
+
+    with _Tree() as t:
+        asyncio.run(drive(t))
+
+
+def test_the_opening_follows_the_latest_start():
+    print("\nthe start: a known start beats an unknown one, and all unknown "
+          "starts fall back to the newest file (#212, #217)")
+    import asyncio
+    import time as _time
+
+    from orcamon.tui.app import MonitorApp
+
+    async def drive(t, expect):
+        app = MonitorApp(t.root, liveness="test", notify_mode="off")
+        async with app.run_test(size=(180, 50)) as pilot:
+            seen = await _until(
+                lambda: app.selected_label == expect
+                and all(job.status_known for job in app.jobs), 10, pilot)
+            await pilot.pause(0.2)
+            check(f"after the first pass the selection and cursor are {expect}",
+                  seen and _cursor_row_key(app) == expect,
+                  f"{app.selected_label!r} {_cursor_row_key(app)!r}")
+
+    from test_monitor import SYNTHETIC_OUTPUT
+
+    running_log = SYNTHETIC_OUTPUT.split("VIBRATIONAL FREQUENCIES")[0]
+
+    with _Tree() as t:
+        now = _time.time()
+        # The fixture's scan log ends with ORCA's termination line, so it reads
+        # finished however live it is: cut it to the running prefix.
+        (t.dirs["scan_profile"] / "job.out").write_text(running_log)
+        _age_tree(t.root, 3600)
+        _stamp(t.dirs["opt_maxiter"] / "job.out", 10)
+        _AliveProbe.ALIVE = {t.dirs["scan_running"], t.dirs["scan_profile"],
+                             t.dirs["opt_maxiter"]}
+        _AliveProbe.STARTS = {
+            t.dirs["scan_running"].resolve(): now - 300,
+            t.dirs["scan_profile"].resolve(): now - 100,
+            t.dirs["opt_maxiter"].resolve(): None,
+        }
+        asyncio.run(drive(t, "scan_profile"))
+
+    with _Tree() as t:
+        (t.dirs["scan_profile"] / "job.out").write_text(running_log)
+        _age_tree(t.root, 3600)
+        _stamp(t.dirs["scan_running"] / "job.out", 40)
+        _stamp(t.dirs["scan_profile"] / "job.out", 20)
+        _stamp(t.dirs["opt_done"] / "job.out", 5)  # not live: must not win
+        _AliveProbe.ALIVE = {t.dirs["scan_running"], t.dirs["scan_profile"]}
+        _AliveProbe.STARTS = {t.dirs["scan_running"].resolve(): None,
+                              t.dirs["scan_profile"].resolve(): None}
+        asyncio.run(drive(t, "scan_profile"))
+
+
+def test_a_person_key_stands_against_the_opening():
+    print("\nthe start: a key or a header click before the pass ends stands, "
+          "and the rule never moves the cursor again (#212, #217)")
+    import asyncio
+
+    from orcamon.tui.app import MonitorApp
+
+    async def drive(t, act):
+        _follows_pass_tree(t)
+        app = MonitorApp(t.root, liveness="test", notify_mode="off")
+        async with app.run_test(size=(180, 50)) as pilot:
+            with _held_first_pass() as (reached, release):
+                await _until(lambda: bool(app.jobs) and reached.is_set(), 10, pilot)
+                await act(app, pilot)
+                noted = (app.selected_label, _cursor_row_key(app))
+                release.set()
+            await _first_pass_over(app, pilot)
+            await pilot.pause(0.3)
+            check("the person's choice stands after the pass",
+                  (app.selected_label, _cursor_row_key(app)) == noted,
+                  f"{(app.selected_label, _cursor_row_key(app))} != {noted}")
+            check("and the rule did not move it to scan_running",
+                  app.selected_label != "scan_running", f"{app.selected_label!r}")
+
+    async def press_j(_app, pilot):
+        await pilot.press("j")
+        await pilot.pause(0.1)
+
+    async def press_tab(_app, pilot):
+        await pilot.press("tab")
+        await pilot.pause(0.1)
+
+    async def click_summary(_app, pilot):
+        await pilot.click("#summary")
+        await pilot.pause(0.2)
+
+    async def click_job_header(app, pilot):
+        table = app.query_one("#job_table")
+        region = table._get_column_region(0)
+        dx = table.content_region.x - table.region.x
+        dy = table.content_region.y - table.region.y
+        await pilot.click("#job_table",
+                          offset=(region.x + region.width // 2 + dx, dy))
+        await pilot.pause(0.3)
+        check("the header click started a Sort", app.sort_column == "job",
+              f"{app.sort_column!r}")
+
+    with _Tree() as t:
+        asyncio.run(drive(t, press_j))
+    with _Tree() as t:
+        asyncio.run(drive(t, press_tab))
+    with _Tree() as t:
+        asyncio.run(drive(t, click_summary))
+    with _Tree() as t:
+        asyncio.run(drive(t, click_job_header))
+
+
+def test_a_waiting_focus_wins_over_the_opening():
+    print("\nthe start: an agent focus waiting at startup or taken during the "
+          "first pass wins and retires the rule (#212, #217)")
+    import asyncio
+    import time as _time
+
+    from orcamon.core import steer
+    from orcamon.tui.app import MonitorApp
+
+    async def drive(t, during_pass):
+        request = {
+            "schema": steer.STEER_SCHEMA, "id": "opening-focus",
+            "file": str((t.dirs["opt_done"] / "job.inp").resolve()),
+            "point": None, "step": None, "cycle": None, "mode": None,
+            "atoms": [], "group": None, "requested_unix_s": _time.time(),
+        }
+        steer.focus_path(os.getpid()).unlink(missing_ok=True)
+        if not during_pass:
+            steer.write_json(steer.focus_path(os.getpid()), request)
+        app = MonitorApp(t.root, liveness="test", notify_mode="off")
+        async with app.run_test(size=(180, 50)) as pilot:
+            if during_pass:
+                with _held_first_pass() as (reached, release):
+                    await _until(lambda: bool(app.jobs) and reached.is_set(), 10, pilot)
+                    steer.write_json(steer.focus_path(os.getpid()), request)
+                    taken = await _until(
+                        lambda: not steer.focus_path(os.getpid()).exists(), 5, pilot)
+                    check("the request is claimed during the pass", taken, "")
+                    release.set()
+            seen = await _until(
+                lambda: app.selected_label == "opt_done"
+                and all(job.status_known for job in app.jobs), 10, pilot)
+            await pilot.pause(0.2)
+            check("the focus's Job is shown, and the cursor is on it",
+                  seen and _cursor_row_key(app) == "opt_done",
+                  f"{app.selected_label!r} {_cursor_row_key(app)!r}")
+            steer.focus_path(os.getpid()).unlink(missing_ok=True)
+
+    with _Tree() as t:
+        _follows_pass_tree(t)
+        asyncio.run(drive(t, False))
+    with _Tree() as t:
+        _follows_pass_tree(t)
+        asyncio.run(drive(t, True))
+
+
+def test_a_job_that_starts_later_does_not_pull_the_cursor():
+    print("\nthe start: a Job that starts running after the first pass does not "
+          "move the cursor (#212, #217)")
+    import asyncio
+    import time as _time
+
+    from orcamon.tui.app import MonitorApp
+
+    async def drive(t):
+        _follows_pass_tree(t)
+        app = MonitorApp(t.root, liveness="test", notify_mode="off")
+        async with app.run_test(size=(180, 50)) as pilot:
+            await _first_pass_over(app, pilot)
+            # Name the Job the test measures from on any branch: this rule is
+            # #217's, while what this case pins is that a later start does not
+            # pull the cursor.
+            app._select_label("scan_running")
+            await pilot.pause(0.2)
+            now = _time.time()
+            # It starts running now; its log was terminated, so cut it back to
+            # a run still in progress.
+            out = t.dirs["opt_maxiter"] / "job.out"
+            out.write_text(out.read_text().replace(_DONE, ""))
+            _stamp(out, 1)
+            _AliveProbe.ALIVE = {t.dirs["scan_running"], t.dirs["opt_maxiter"]}
+            _AliveProbe.STARTS = {t.dirs["scan_running"].resolve(): now - 600,
+                                  t.dirs["opt_maxiter"].resolve(): now - 10}
+            app.refresh_all()
+            seen = await _until(
+                lambda: (app.jobs_list.status_fact("opt_maxiter") or ("", ""))[1]
+                == "running", 10, pilot)
+            await pilot.pause(0.3)
+            check("the later-started running Job is seen running",
+                  seen, f"{app.jobs_list.status_fact('opt_maxiter')!r}")
+            check("and it does not pull the cursor from scan_running",
+                  app.selected_label == "scan_running" and _cursor_row_key(app) == "scan_running",
+                  f"{app.selected_label!r} {_cursor_row_key(app)!r}")
+
+    with _Tree() as t:
+        asyncio.run(drive(t))
+
+
+def test_the_opening_follows_the_first_pass_on_a_remote_root():
+    print("\nthe start: a remote root's empty-mirror pass does not retire the "
+          "rule; the pass after its first sync lands (#212, #217)")
+    import asyncio
+
+    from orcamon.tui.app import MonitorApp
+
+    async def drive(t):
+        t.mirror.root.mkdir(parents=True, exist_ok=True)
+        app = MonitorApp(t.mirror.root, liveness="mtime",
+                         notify_mode="off", mirror=t.mirror)
+        async with app.run_test(size=(180, 50)) as pilot:
+            seen = await _until(
+                lambda: app.selected_label == "scan_running"
+                and app.jobs and all(job.status_known for job in app.jobs), 15, pilot)
+            await pilot.pause(0.3)
+            check("the selection and cursor are on the running Job the newest "
+                  "log names",
+                  seen and _cursor_row_key(app) == "scan_running",
+                  f"{app.selected_label!r} {_cursor_row_key(app)!r}")
+            job = next((one for one in app.jobs if one.label == "scan_running"), None)
+            check("and that Job's status is running",
+                  job is not None and job.status.value == "running",
+                  None if job is None else job.status.value)
+
+    with _Remote() as t:
+        _age_tree(t.root, 3600)
+        _stamp(t.dirs["scan_running"] / "job.out", 5)
+        _stamp(t.dirs["not_yet"] / "job.inp", 1)
+        asyncio.run(drive(t))
+
+
+def test_a_warm_start_opens_on_the_same_job():
+    print("\nthe start: a warm start from the cache ends the first pass on the "
+          "same Job a cold one does (#212, #217)")
+    import asyncio
+
+    from orcamon.tui.app import MonitorApp
+
+    async def drive(t):
+        _follows_pass_tree(t)
+        app = MonitorApp(t.root, liveness="test", notify_mode="off")
+        async with app.run_test(size=(180, 50)) as pilot:
+            await _until(lambda: app.selected_label == "scan_running"
+                         and all(job.status_known for job in app.jobs), 10, pilot)
+            await pilot.pause(0.2)
+            return app.selected_label
+
+    with _Tree() as t:
+        cold = asyncio.run(drive(t))
+        warm = asyncio.run(drive(t))
+        check("cold and warm both end the first pass on scan_running",
+              cold == "scan_running" and warm == "scan_running",
+              f"cold={cold!r} warm={warm!r}")
 
 
 def test_a_released_job_keeps_naming_its_log():
@@ -25090,6 +25443,13 @@ TESTS = [
     "test_the_tui_opens_on_the_newest_file_job",
     "test_the_tui_scrolls_the_opening_row_into_view",
     "test_the_tui_starts_on_an_empty_root",
+    "test_the_opening_follows_the_first_pass",
+    "test_the_opening_follows_the_latest_start",
+    "test_a_person_key_stands_against_the_opening",
+    "test_a_waiting_focus_wins_over_the_opening",
+    "test_a_job_that_starts_later_does_not_pull_the_cursor",
+    "test_the_opening_follows_the_first_pass_on_a_remote_root",
+    "test_a_warm_start_opens_on_the_same_job",
     "test_a_released_job_keeps_naming_its_log",
     "test_a_row_carries_no_flag_marker",
     "test_a_folder_counts_no_flags",

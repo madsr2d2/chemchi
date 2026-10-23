@@ -2897,6 +2897,11 @@ class MonitorApp(App):
         self._back: tuple | None = None
         # A `b` whose Job is being read: applied when the read lands.
         self._pending_back: tuple | None = None
+        # The startup opening rule (#212, #217): while it is armed the
+        # selection follows `JobsList.opening` as the first full pass lands.
+        # The person's first key, mouse press or agent focus retires it, and
+        # so does the end of the first full pass that held a Job.
+        self._opening_armed = True
 
     # Thin forwards to the JobsList, so existing call sites (and the headless
     # TUI tests that read them) keep working unchanged while the list gains
@@ -3051,7 +3056,25 @@ class MonitorApp(App):
                     self._clear_status_message()
             else:
                 self._key_serial = self._status_serial
+                # Any key at all is the person acting, in any pane (#212,
+                # #217): once they have pressed one, the startup opening rule
+                # never moves the cursor again. The rule's own moves raise no
+                # key.
+                self._opening_armed = False
         await super().on_event(event)
+
+    def on_mouse_down(self, event) -> None:
+        """Any mouse button press retires the startup opening rule (#212,
+        #217): a click on a row, a header or a pane is the person acting."""
+        self._opening_armed = False
+
+    def on_mouse_scroll_down(self, event) -> None:
+        """Any wheel scroll retires the startup opening rule (#212, #217)."""
+        self._opening_armed = False
+
+    def on_mouse_scroll_up(self, event) -> None:
+        """Any wheel scroll retires the startup opening rule (#212, #217)."""
+        self._opening_armed = False
 
     def on_mount(self) -> None:
         # A TUI that died without cleaning up leaves view and focus files
@@ -3271,6 +3294,8 @@ class MonitorApp(App):
         search, and give the table the focus; with none, do nothing (sort)."""
         if self.sort_column is None:
             return
+        # Leaving a Sort is the person acting (#212, #217).
+        self._opening_armed = False
         self.jobs_list.clear_sort()
         self._rebuild_rows()
         self.query_one("#job_table", JobTree).focus()
@@ -3281,6 +3306,9 @@ class MonitorApp(App):
         to the tree (sort). A sort that starts or reverses shows the top of
         the list -- the cursor, the scroll and the selected job move to the
         first row; leaving the sort keeps the selected job."""
+        # A Sort -- by `s`/`a` or a header click -- is the person acting
+        # (#212, #217).
+        self._opening_armed = False
         self._rebuild_rows(to_top=self.jobs_list.cycle_sort(column))
 
     def delete_selected(self, row: jobtree.Row | None) -> None:
@@ -3390,6 +3418,8 @@ class MonitorApp(App):
         if event.input.value == self.search_query:
             return
         self.search_query = event.input.value
+        # A Search is the person acting (#212, #217).
+        self._opening_armed = False
         self._rebuild_rows()
 
     def _select_label(self, label: str) -> None:
@@ -3447,6 +3477,20 @@ class MonitorApp(App):
         self.update_detail()
         self._ensure_read(self.selected_job())
 
+    def _follow_opening(self) -> None:
+        """Ask `JobsList.opening` again and move the opening to its answer
+        while the startup rule is armed (#212, #217): the selection, the
+        starting folds, the cursor and the panes follow, and the Job newly
+        opened is read in full. The rule's own moves are not the person
+        acting; a person's key, mouse press or agent focus has already
+        retired the rule."""
+        if not self._opening_armed:
+            return
+        label = self.jobs_list.opening(self._opening_facts())
+        if label is None or label == self.selected_label:
+            return
+        self._open_at(label)
+
     def _ensure_read(self, job: Job | None) -> None:
         """Ask for a scan when the opened Job has no full state: opening it
         reads it in full (#204, #207), on the scan worker as ever."""
@@ -3467,6 +3511,10 @@ class MonitorApp(App):
                 return
             doc["_since"] = time.monotonic()
             self._pending_focus = doc
+            # An agent focus wins over the startup opening rule and retires it
+            # (#212, #217): one waiting at startup or arriving during the
+            # first pass.
+            self._opening_armed = False
         path = Path(str(doc.get("file", ""))).resolve()
         if not path.is_relative_to(self.root):
             self._finish_focus(doc, False, f"{path} is outside the TUI's root {self.root}")
@@ -3725,10 +3773,11 @@ class MonitorApp(App):
                 self.call_from_thread(self._apply_discovery, new, gone)
             elif gone:
                 self.call_from_thread(self._apply_discovery, [], gone)
-            if start_walk:
-                # The list was empty when the pass began: read the Jobs the
-                # walk just found in this pass, so the rows have their
-                # statuses at once rather than a tick later.
+            if full:
+                # A full walk's Jobs are read in this pass, so the rows have
+                # their statuses at once rather than a tick later: the start
+                # walk's list was empty, and a forced walk (`r`, a sync) may
+                # have found Jobs the pass had not captured (`start_walk`).
                 jobs = list(self.jobs)
             snapshot = self.probe.snapshot([job.state.path for job in jobs])
             now = time.time()
@@ -3822,7 +3871,7 @@ class MonitorApp(App):
             self._publish_scan(started, full, discover_s, read)
         finally:
             self._scan_lock.release()
-        self.call_from_thread(self._apply_scan, batch, cheap_batch, True)
+        self.call_from_thread(self._apply_scan, batch, cheap_batch, True, full)
         self.call_from_thread(self._apply_offsets, dict(offsets))
 
     def _publish_scan(self, started: float, full: bool, discover_s: float | None,
@@ -4033,22 +4082,29 @@ class MonitorApp(App):
             self._restore_cursor(table, remembered)
 
     def open_folder(self, folder: str) -> None:
+        # A fold -- `l`/`h`, `E`/`W`, `⏎`, a click on a folder row -- is the
+        # person acting (#212, #217).
+        self._opening_armed = False
         if self.jobs_list.open_folder(folder):
             self._rebuild_rows()
 
     def close_folder(self, folder: str) -> None:
+        self._opening_armed = False
         if self.jobs_list.close_folder(folder):
             self._rebuild_rows()
 
     def toggle_folder(self, folder: str) -> None:
+        self._opening_armed = False
         if self.jobs_list.toggle_folder(folder):
             self._rebuild_rows()
 
     def open_all_folders(self) -> None:
+        self._opening_armed = False
         if self.jobs_list.open_all_folders():
             self._rebuild_rows()
 
     def close_all_folders(self) -> None:
+        self._opening_armed = False
         if self.jobs_list.close_all_folders():
             self._rebuild_rows()
 
@@ -4077,6 +4133,7 @@ class MonitorApp(App):
             label = self.jobs_list.opening(self._opening_facts())
             if label is not None:
                 self._open_at(label)
+        self._follow_opening()
         self._rebuild_rows()
         if first:
             self.update_detail()
@@ -4120,7 +4177,8 @@ class MonitorApp(App):
                 job.lock.release()
         self._last_cache_save = time.monotonic()
 
-    def _apply_scan(self, batch=(), cheap=(), final: bool = False) -> None:
+    def _apply_scan(self, batch=(), cheap=(), final: bool = False,
+                    full: bool = False) -> None:
         """Apply a batch of scan results on the main thread and repaint the
         status cells. `batch` is the Jobs a pass read in full; `cheap` names
         the Jobs it gave the cheap status (#204). The JobsList returns the
@@ -4165,11 +4223,18 @@ class MonitorApp(App):
         recorded = self._tree_files
         if any(job.shown_file != recorded.get(job.label) for job in self.jobs):
             self._rebuild_rows()
+        self._follow_opening()
         self.update_detail()
         self._finish_pending_back()
         if final and self._pending_events:
             announced, self._pending_events = self._pending_events, []
             self._announce(announced)
+        if final and full and self.jobs:
+            # The first full pass that held a Job has ended (#212, #217): the
+            # rule retires for the rest of the session. A remote root's first
+            # pass runs over the still-empty mirror and holds none, so the
+            # rule lives on to the pass after the sync brings Jobs.
+            self._opening_armed = False
 
     def _apply_offsets(self, offsets: dict) -> None:
         """Record the cache offset each Job was last written at or restored
