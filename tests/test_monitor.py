@@ -6322,7 +6322,6 @@ def test_the_summary_rows():
     )
 
     finished_plain = [
-        "job      computational/x/ts/optts_bridge",
         "status   finished · 1:16:38",
         "run      OptTS + Freq · TightOpt",
         "level    QM/XTB · B97-3c / def2-mTZVP",
@@ -6335,7 +6334,6 @@ def test_the_summary_rows():
         "! 2 imaginary frequencies (a TS wants 1)",
     ]
     running_plain = [
-        "job      a/b/c",
         "status   running · 0:12:03 · output <1 min ago",
         "run      Opt",
         "level    B97-3c",
@@ -6343,7 +6341,7 @@ def test_the_summary_rows():
         "progress cycle 6/200",
         "energy   -76.100000 Eh",
     ]
-    check("a finished multilayer job renders its 11 rows exactly",
+    check("a finished multilayer job renders its 10 rows exactly",
           render_summary_plain(finished).split("\n") == finished_plain,
           render_summary_plain(finished))
     check("a running job renders its 6 rows exactly",
@@ -6355,8 +6353,7 @@ def test_the_summary_rows():
     for report, _ in both:
         markup = render_summary_markup(report).split("\n")
         stripped.append([Text.from_markup(line).plain for line in markup])
-        # The label's own row is first (#212); the status row follows it.
-        status_styles.append([str(span.style) for span in Text.from_markup(markup[1]).spans])
+        status_styles.append([str(span.style) for span in Text.from_markup(markup[0]).spans])
     check("and the markup strips back to the plain rows, with the status styled",
           stripped == [plain for _, plain in both]
           and all(status_style(report) in styles
@@ -6701,8 +6698,7 @@ def test_the_summary_shows_the_input():
         (d / "job.inp").write_text(DIMER_QMXTB_INP)
         job = Job(d, "job", d.parent)
         job.refresh(gone)
-        expected = (f"job      {d.name}\n"
-                    "status   not run · -\n"
+        expected = ("status   not run · -\n"
                     "run      Opt\n"
                     "level    QM/XTB · B97-3c\n"
                     "system   6 atoms · charge 0 · singlet\n"
@@ -8957,8 +8953,7 @@ def test_a_crest_job_shows_its_threads():
         job.refresh(Liveness(None, "mtime"))
         shown = render_summary_plain(build_report(job))
         check("the job.toml's threads reach the summary's threads row",
-              shown == ("job      .\n"
-                        "status   not run · -\n"
+              shown == ("status   not run · -\n"
                         "run      CREST · Opt\n"
                         "level    GFN-FF\n"
                         "system   3 atoms · charge 0 · singlet\n"
@@ -9218,7 +9213,6 @@ def test_an_xtb_and_a_crest_report():
 
     check("its summary says xtb in the run row",
           render_summary_plain(opt).split("\n") == [
-              "job      x",
               "status   finished · 0:01:02",
               "run      xtb · Opt + Freq · VeryTightOpt",
               "level    GFN2-xTB",
@@ -9251,7 +9245,6 @@ def test_an_xtb_and_a_crest_report():
 
     check("its summary names CREST and the ensemble",
           render_summary_plain(done).split("\n") == [
-              "job      x",
               "status   finished · 1:02:03",
               "run      CREST · Conformers + NCI",
               "level    GFN2-xTB",

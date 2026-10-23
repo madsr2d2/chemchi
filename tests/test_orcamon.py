@@ -7638,7 +7638,7 @@ def test_summary_rows_wrap_under_their_value():
         console.print(summary_renderable(summary_lines(build_report(job)), {}))
         shown = stream.getvalue().splitlines()
 
-    labels = ("job", "status", "run", "level", "system", "QM", "frozen",
+    labels = ("status", "run", "level", "system", "QM", "frozen",
               "coords", "procs")
     check("a labelled row starts on its label's line",
           any(line.startswith("system   6 atoms") for line in shown), f"{shown}")
@@ -24442,9 +24442,9 @@ def test_the_tui_opens_on_the_newest_file_job():
           "(#212, #216)")
     import asyncio
 
-    from orcamon.tui.app import MonitorApp
+    from orcamon.tui.app import READING, MonitorApp
 
-    async def drive(t, newest, marker):
+    async def drive(t, newest):
         app = MonitorApp(t.root, liveness="test", notify_mode="off")
         async with app.run_test(size=(180, 50)) as pilot:
             with _held_first_pass() as (reached, release):
@@ -24464,22 +24464,23 @@ def test_the_tui_opens_on_the_newest_file_job():
             job = app.selected_job()
             summary = _summary_text(app)
             check(f"the panes show {newest} read in full",
-                  job is not None and job.parsed
-                  and app.query_one("#geometry").border_subtitle == newest
-                  and newest in summary and marker in summary,
+                  app.query_one("#geometry").border_subtitle == newest
+                  and READING not in summary
+                  and job is not None and job.parsed,
+                  f"subtitle={app.query_one('#geometry').border_subtitle!r} "
                   f"parsed={None if job is None else job.parsed} summary={summary!r}")
 
     with _Tree() as t:
         _AliveProbe.ALIVE = set()
         _age_tree(t.root, 3600)
         _stamp(t.dirs["ts/final"] / "job.out", 10)
-        asyncio.run(drive(t, "ts/final", "OptTS + Freq"))
+        asyncio.run(drive(t, "ts/final"))
 
     with _Tree() as t:
         _AliveProbe.ALIVE = set()
         _age_tree(t.root, 3600)
         _stamp(t.dirs["not_yet"] / "job.inp", 10)
-        asyncio.run(drive(t, "not_yet", "not run"))
+        asyncio.run(drive(t, "not_yet"))
 
 
 def test_the_tui_scrolls_the_opening_row_into_view():
@@ -24492,7 +24493,7 @@ def test_the_tui_scrolls_the_opening_row_into_view():
 
     async def drive(root):
         app = MonitorApp(root, liveness="mtime", notify_mode="off")
-        async with app.run_test(size=(120, 30)) as pilot:
+        async with app.run_test(size=(120, 24)) as pilot:
             await _until(lambda: bool(app.jobs) and all(
                 job.status_known for job in app.jobs), 10, pilot)
             await pilot.pause(0.3)
@@ -24561,7 +24562,7 @@ def test_the_opening_follows_the_first_pass():
           "(#212, #217)")
     import asyncio
 
-    from orcamon.tui.app import JobTree, MonitorApp
+    from orcamon.tui.app import READING, JobTree, MonitorApp
 
     async def drive(t):
         _follows_pass_tree(t)
@@ -24595,12 +24596,14 @@ def test_the_opening_follows_the_first_pass():
             check("the earlier choice's branch closed and only its own is open",
                   _open_folders(app) == {"scan_running"}, f"{_open_folders(app)}")
             job = app.selected_job()
+            summary = _summary_text(app)
             check("the panes show it, read in full",
                   app.query_one("#geometry").border_subtitle == "scan_running"
-                  and "scan_running" in _summary_text(app)
+                  and READING not in summary
                   and job is not None and job.parsed,
                   f"{app.query_one('#geometry').border_subtitle!r} "
-                  f"parsed={None if job is None else job.parsed}")
+                  f"parsed={None if job is None else job.parsed} "
+                  f"summary={summary!r}")
 
     with _Tree() as t:
         asyncio.run(drive(t))
