@@ -24722,7 +24722,8 @@ def test_a_scroll_of_the_jobs_list_stands_against_the_opening():
           "jobs list before the pass ends is the person acting (#212, #217)")
     import asyncio
 
-    from textual.events import MouseDown, MouseScrollUp, MouseUp
+    from textual.events import (MouseDown, MouseScrollLeft, MouseScrollRight,
+                                MouseScrollUp, MouseUp)
     from textual.pilot import _get_mouse_message_arguments
     from textual.scrollbar import ScrollBar
 
@@ -24773,10 +24774,23 @@ def test_a_scroll_of_the_jobs_list_stands_against_the_opening():
         await from_the_terminal(app, pilot, [MouseDown, MouseUp], app.screen, hit)
         await pilot.pause(0.2)
 
+    def wheel_sideways(cls):
+        async def act(app, pilot):
+            # A tilt wheel or a sideways swipe: the terminal reports it as
+            # wheel button 6 or 7, which Textual reads as a sideways scroll.
+            await from_the_terminal(app, pilot, [cls], app.query_one("#job_table"),
+                                    (3, 3))
+            await pilot.pause(0.2)
+        return act
+
     with _Tree() as t:
         asyncio.run(drive(t, wheel_up))
     with _Tree() as t:
         asyncio.run(drive(t, press_scrollbar))
+    with _Tree() as t:
+        asyncio.run(drive(t, wheel_sideways(MouseScrollLeft)))
+    with _Tree() as t:
+        asyncio.run(drive(t, wheel_sideways(MouseScrollRight)))
 
 
 def test_a_waiting_focus_wins_over_the_opening():

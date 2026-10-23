@@ -25,7 +25,8 @@ from textual.color import Color
 from textual.containers import Horizontal, ScrollableContainer, Vertical
 from textual.css.query import NoMatches
 from textual.driver import Driver
-from textual.events import Click, Key, MouseDown, MouseScrollDown, MouseScrollUp
+from textual.events import (Click, Key, MouseDown, MouseScrollDown, MouseScrollLeft,
+                            MouseScrollRight, MouseScrollUp)
 from textual.geometry import Region
 from textual.screen import ModalScreen
 from textual.widget import Widget
@@ -3065,11 +3066,12 @@ class MonitorApp(App):
                 # never moves the cursor again. The rule's own moves raise no
                 # key.
                 self._opening_armed = False
-        elif isinstance(event, (MouseDown, MouseScrollDown, MouseScrollUp)):
-            # Any mouse button press or wheel scroll is the person acting too
-            # (#212, #217). Taken here, before the event is forwarded: a pane
-            # the wheel scrolled, or its scrollbar, stops the event before it
-            # could bubble back to a handler on the App.
+        elif isinstance(event, (MouseDown, MouseScrollDown, MouseScrollUp,
+                                MouseScrollLeft, MouseScrollRight)):
+            # Any mouse button press or wheel scroll, on either axis, is the
+            # person acting too (#212, #217). Taken here, before the event is
+            # forwarded: a pane the wheel scrolled, or its scrollbar, stops
+            # the event before it could bubble back to a handler on the App.
             self._opening_armed = False
         await super().on_event(event)
 
