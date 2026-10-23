@@ -58,7 +58,6 @@ the key names (`_eh`, `_kj_mol`, `_s`), and `attention` is a list of
 | status | means | look next |
 |---|---|---|
 | `running` | alive (or output still fresh when liveness is unknown) | `orcamon conv JOB` |
-| `stalled?` | alive, but the RMS gradient has stopped improving | `orcamon conv JOB`, `orcamon energies JOB` |
 | `quiet` | liveness unknown and no output for a while; could be a long silent step | `orcamon tail JOB` |
 | `queued` | the scheduler has it pending | nothing yet |
 | `finished` | ORCA terminated normally. It does NOT mean the result is good: read the flags | the flags |
@@ -78,7 +77,6 @@ ask them before reporting it stopped.
 |---|---|---|
 | `failed` | ORCA error, first error line quoted | `orcamon errors JOB` |
 | `stopped` | ended without a termination line | `orcamon tail JOB` |
-| `stalled` | gradient not improving | `orcamon conv JOB --last 30` |
 | `quiet` | no output for a long time | `orcamon tail JOB` |
 | `opt_not_converged` | hit MaxIter (a scan names the step) | `orcamon conv JOB`, `orcamon energies JOB` |
 | `scan_incomplete` | a relaxed scan terminated normally before its last step | `orcamon energies JOB`, `orcamon tail JOB` |
