@@ -43,16 +43,24 @@ def handler(args, job) -> Result:
         if rows is None:
             raise UsageError(f"no geometry in this job holds mode {mode_index} "
                              f"({len(mode.vector) // 3} atoms)")
+        share, why = vibrations.share(job, mode, len(resolution.atoms))
         doc = {"job": job.label, "mode": {
             "index": mode.index, "cm1": mode.cm1,
             "atoms": [{"atom": atom, "element": element, "relative": round(relative, 4)}
                       for atom, element, relative in rows],
+            "share": None if share is None else {
+                "qm_region": round(share.qm_region, 4), "host": round(share.host, 4)},
         }}
         lines = [f"mode {mode.index}  {mode.cm1:.2f} cm-1 "
                  f"({'imaginary' if mode.cm1 < 0 else 'real'}), drawn on {len(resolution.atoms)} atoms",
                  f"{'atom':>6}  {'el':<2}  {'relative':>8}"]
         lines += [f"{atom:>6}  {element:<2}  {relative:>8.2f}"
                   for atom, element, relative in rows]
+        if share is not None:
+            qm_pct = round(share.qm_region * 100)
+            lines.append(f"share  QM region {qm_pct} % · host {100 - qm_pct} %")
+        elif why is not None:
+            lines.append(f"share  not known: {why}")
         lines.append("relative: each atom's displacement in this mode over the largest one's")
         return Result(doc=doc, lines=lines, code=_job_exit(job))
     if top_asked is not None:

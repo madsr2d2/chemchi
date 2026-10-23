@@ -128,6 +128,14 @@ last recognized banner in its output, else `null`. schema 6 added
 line, and `null` when neither can be read. schema 7 removed the `stalled?`
 status value and the `stalled` flag code, with the key set unchanged.
 
+`freqs --mode --json` carries `mode.share`, a multilayer mode's host share:
+`{"qm_region": q, "host": h}`, each region's part of the mode's total squared
+displacement as a fraction rounded to four decimals. It is `null` when the
+job is not multilayer (whose text output has no share line), when its QM atoms
+are not known, or when the log printed the mode on the QM region only -- the
+host's part is then unknown, not zero. The text line reads
+`share  QM region 85 % · host 15 %` with the percentages rounded.
+
 `ls --levels --json` gives `{"schema", "root", "levels": [...]}`, each level
 with `method`, `jobs`, `newest_age_s` and `newest_job`.
 
