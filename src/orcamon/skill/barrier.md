@@ -6,6 +6,7 @@
 - Gate the transition state
 - Choose the path
 - Build the endpoints
+- On a multilayer host
 - The single-point level
 - Consent, run and gate
 - Report
@@ -68,6 +69,17 @@ which the product (PC): their answer names them, whatever the IRC's sign.
 On the quick path, once the barrier is quoted, the temporary one-step IRC
 directory is deleted (ADR-0007), so the tree is the TS with its two endpoints.
 The full IRC of the IRC-first path is a result and is kept.
+
+## On a multilayer host
+
+On a multilayer system the endpoints come from `ts-multilevel.md`'s minima
+chain, not from an IRC written for this step: the RC is the minimum that
+seeded the scan, and the PC is the other minimum from the minima pipeline.
+When there is no PC, report the forward barrier and say there is no reverse
+barrier. The IRC is offered here, not required, and a barrier without one is
+labelled "not IRC-confirmed". Each single point keeps the job's own layers and
+solvent and upgrades only the QM region's method, so RC and TS stay
+comparable.
 
 ## The single-point level
 

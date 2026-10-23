@@ -150,8 +150,13 @@ before running the wider scan.
 
 Write a project-level `OptTS Freq` from the fine maximum with `orcamon derive
 scan/fine --step N --keywords`, into `ts`, then add `%geom TS_Active_Atoms
-{EC_I EC_J} end` and `Calc_Hess true` to the draft, as `ts-search.md` does
+{EC_I EC_J} end` and `Calc_Hess true` to the draft, as `ts-multilevel.md` does
 for `%geom` options that have no flag. Start it and wait.
+
+For a **multilayer** system this single `OptTS` is not the procedure: offer
+`ts-multilevel.md` at this step, which takes the whole chain from the xtb
+endpoints through its one round and the full `OptTS Freq`. Offer it; this
+file does not start it.
 
 Gate the result: exactly one imaginary mode, one negative eigenvalue in the
 Hessian, and the mode is the picked pair's motion. Show the mode animated with
