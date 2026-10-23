@@ -50,7 +50,7 @@ from ..core.liveness import lookup, make_probe, resolved
 from ..core.parser import HISTORY_LEN
 from ..core import bondorders
 from ..core.report import (
-    FINISHED_WITH_FLAGS_STYLE, STATUS_STYLE, Line, build_report, describe_point,
+    STATUS_STYLE, Line, build_report, describe_point,
     geometry_shown, render_summary_markup, status_style_for, summary_lines,
 )
 from ..core.status import QUIET_AFTER_S, TERMINAL, Status, may_still_run
@@ -2346,7 +2346,6 @@ FOLDER_STYLE = {
     "failed": STATUS_STYLE[Status.FAILED],
     "running": STATUS_STYLE[Status.RUNNING],
     "queued": STATUS_STYLE[Status.QUEUED],
-    "flagged": FINISHED_WITH_FLAGS_STYLE,
 }
 
 
@@ -3848,8 +3847,8 @@ class MonitorApp(App):
         fact = facts.get(row.job)
         if fact is None:
             return (Text(READING, style=READING_STYLE),)
-        text, status_value, flagged = fact
-        style = status_style_for(Status(status_value), flagged)
+        text, status_value, _no_flag = fact
+        style = status_style_for(Status(status_value), False)
         return (Text(text, style=themed(style, theme_palette(self))),)
 
     def _cursor_key(self) -> str | None:
@@ -4063,8 +4062,8 @@ class MonitorApp(App):
             fact = facts.get(key)
             if fact is None:
                 continue  # a fold hides the row, or the Job is not parsed yet
-            text, status_value, flagged = fact
-            style = status_style_for(Status(status_value), flagged)
+            text, status_value, _no_flag = fact
+            style = status_style_for(Status(status_value), False)
             table.update_cell(key, "status",
                               Text(text, style=themed(style, palette)),
                               update_width=False)

@@ -33,13 +33,15 @@ class JobRecord:
     offset: int | None = None
 
 
-def _shown_fact(status_value: str, flagged: bool) -> tuple[str, str, bool]:
-    """The unthemed status fact a Job row shows (D5): the short status text
-    `jobtree.status_short` words, the status value, and whether the Job
-    carries Attention flags. The application chooses the style from the
-    value and the flag through `core.report.status_style_for`, the same rule
-    a report's status takes."""
-    return jobtree.status_short(status_value, flagged), status_value, flagged
+def _shown_fact(status_value: str) -> tuple[str, str, bool]:
+    """The unthemed status fact a Job row shows (D5, #209): the short status
+    text `jobtree.status_short` words, and the status value. Rows carry no
+    Attention-flag marker, so the third element -- the flag the application
+    once styled with -- is always False; a Job's flags show in its summary
+    when it is opened. The application chooses the plain style from the value
+    through `core.report.status_style_for`, the same rule a report's status
+    takes."""
+    return jobtree.status_short(status_value), status_value, False
 
 
 class JobsList:
@@ -67,14 +69,14 @@ class JobsList:
         self.selected: str | None = None
         self._rows: list[jobtree.Row] = []
         self._shown_keys: set[str] = set()
-        # The repaint memo (D5): the status value and Attention flag each Job
-        # row shows, keyed by Label. It is recorded when a scan result is
-        # applied rather than read from the live Job on paint, so a Job the
-        # scan has parsed but not applied yet keeps showing READING. It lives
+        # The repaint memo (D5, #209): the status value each Job row shows,
+        # keyed by Label. It is recorded when a scan result is applied rather
+        # than read from the live Job on paint, so a Job the scan has parsed
+        # but not applied yet keeps showing READING. It lives
         # beside `records` because `entries` rebuilds those wholesale, and
         # survives folds, so a folder reopened shows current data without a
         # rescan; `remove` drops it with the Job's one record (ADR-0002).
-        self._facts: dict[str, tuple[str, bool]] = {}
+        self._facts: dict[str, str] = {}
         # Every folder row's rollup (D5, D9): its most severe kind and that
         # kind's count, or None for a cell that shows nothing (D10), keyed by
         # folder path. It is the same memo as the job facts, recorded for the
@@ -154,6 +156,11 @@ class JobsList:
         they raise no event, because a job event comes from a full read, but
         their rows carry the status all the same.
 
+        A status event is raised for every Job read in full; a flag event
+        only for the opened Job (#209), whose summary shows its flags. A
+        running Job that gains a flag while it is not opened raises nothing
+        until it changes status.
+
         Also records the status fact each refreshed Job's row now shows, read
         from the live Job the scan has just updated -- the record is not
         rebuilt here -- and marks the rows whose fact changed. A Job no scan
@@ -164,7 +171,9 @@ class JobsList:
             record = self.records.get(label)
             if record is None:
                 continue
-            raised += events(record.report, report)
+            for event in events(record.report, report):
+                if event.kind != "flag" or label == self.selected:
+                    raised.append(event)
             record.report = report
             self._record_fact(label, jobs.get(label))
         for label in cheap:
@@ -176,10 +185,11 @@ class JobsList:
 
     def _record_fact(self, label: str, job) -> None:
         """Record and mark the status fact one Job's row now shows, if the
-        Job is known to this list and has a status at all."""
+        Job is known to this list and has a status at all. The fact is the
+        status alone (#209): flags do not change a row."""
         if job is None or not job.status_known:
             return
-        fact = (job.status.value, bool(job.flags))
+        fact = job.status.value
         if self._facts.get(label) != fact:
             self._facts[label] = fact
             self._changed.add(label)
@@ -335,12 +345,12 @@ class JobsList:
                 if record.tree_path is not None}
 
     def status_fact(self, label: str) -> tuple[str, str, bool] | None:
-        """The unthemed status fact a Job's row shows (D5): its short status
-        text, its status value and whether it is flagged, which the
-        application styles. None when the list holds no fact for the Label --
-        the Job is not parsed yet, or it has been removed."""
+        """The unthemed status fact a Job's row shows (D5, #209): its short
+        status text, its status value and a flag that is always False, which
+        the application styles. None when the list holds no fact for the
+        Label -- the Job is not parsed yet, or it has been removed."""
         fact = self._facts.get(label)
-        return None if fact is None else _shown_fact(*fact)
+        return None if fact is None else _shown_fact(fact)
 
     def facts(self) -> dict[str, tuple[str, str, bool]]:
         """The unthemed status fact each visible job row shows, keyed by Label

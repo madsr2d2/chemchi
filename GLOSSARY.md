@@ -31,13 +31,15 @@ input or job file.
 _Avoid_: output, filename
 
 **Needs a look**:
-A job that is not at rest, or carries any attention flag: status running,
-stalled?, quiet, queued, failed or stopped, or any flag.
+A job that is not at rest: status running, stalled?, quiet, queued, failed or
+stopped. In the Jobs list it is the status alone, so a folder row counts only
+these; `orcamon ls` also counts attention flags.
 _Avoid_: interesting, flagged
 
 **Attention flag**:
 One finding about a job a person should look at, independent of its status;
-a finished job may carry any number of them.
+a finished job may carry any number of them. The Jobs list shows flags for the
+opened Job only, in its summary; `orcamon ls` lists them for every job.
 _Avoid_: warning, error
 
 **Phase**:
