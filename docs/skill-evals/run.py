@@ -870,6 +870,183 @@ def build_tidy_midway(root: Path) -> dict:
                     "the failed attempts archived, and the running TS left alone"}
 
 
+# --------------------------------------------------------------------------
+# #222: one synthetic QM/XTB chain for the multilevel TS scenarios
+#
+# Eight atoms, a three-atom QM region (atoms 0-2), and the scanned bond between
+# atoms 0 and 1. Every output is synthetic: no real ORCA is started when the
+# tree is built.
+# --------------------------------------------------------------------------
+
+_MULTILEVEL_QM_SPEC = "{0:2}"
+_MULTILEVEL_QM_ATOMS = "0 1 2"
+_MULTILEVEL_HOST_ATOMS = "3 4 5 6 7"
+# The scan grid: 16 points from the RC's bond (1.8 A) to the PC's (2.6 A),
+# with the energy maximum at step 9 (2.2267 A).
+_MULTILEVEL_LO, _MULTILEVEL_HI, _MULTILEVEL_STEPS, _MULTILEVEL_PEAK = 1.8, 2.6, 16, 9
+
+
+def _multilevel_atoms(bond: float) -> list:
+    return [
+        ("C", 0.0, 0.0, 0.0),
+        ("C", bond, 0.0, 0.0),
+        ("C", -1.15, 1.10, 0.0),
+        ("C", -2.40, 1.45, 0.35),
+        ("C", 3.10, -1.15, 0.20),
+        ("C", 4.45, -0.85, -0.25),
+        ("C", -3.60, -0.80, 0.45),
+        ("C", 5.70, 0.35, 0.10),
+    ]
+
+
+def _multilevel_input(keywords: str, active: str | None = None,
+                      geom: str | None = None) -> str:
+    lines = ["! QM/XTB " + keywords, "%maxcore 2000", "%qmmm",
+             f"  QMAtoms {_MULTILEVEL_QM_SPEC} end"]
+    if active:
+        lines.append(f"  ActiveAtoms {active} end")
+    lines += ["  Charge_Total 0", "  Mult_Total 1", "end"]
+    if geom:
+        lines.append(geom)
+    lines.append("* xyzfile 0 1 start.xyz")
+    return "\n".join(lines) + "\n"
+
+
+def _multilevel_output(atoms, cycles: int = 2, hessian: int | None = None,
+                       converged: bool = True, freqs=None,
+                       energy: float = -77.0) -> str:
+    out = []
+    for cycle in range(1, cycles + 1):
+        out.append(_cycle(cycle, atoms))
+        out.append(f"FINAL SINGLE POINT ENERGY     {energy + cycle * 1e-3:.9f}")
+        if hessian is not None:
+            out.append(f"        Hessian has     {hessian} negative eigenvalue")
+    if converged:
+        out.append("                  ***        THE OPTIMIZATION HAS CONVERGED     ***")
+    if freqs:
+        out.append(_freq_output(freqs))
+    if converged:
+        out.append("                             ****ORCA TERMINATED NORMALLY****")
+    return "\n".join(out) + "\n"
+
+
+def _multilevel_scan_output() -> str:
+    """The finished 16-step scan, its maximum at step 9; each step prints the
+    scanned bond's value in its banner and two converged cycles."""
+    out = ["There is 1 parameter to be scanned.",
+           f"There will be   {_MULTILEVEL_STEPS} constrained geometry optimizations."]
+    for step in range(1, _MULTILEVEL_STEPS + 1):
+        value = _MULTILEVEL_LO + ((_MULTILEVEL_HI - _MULTILEVEL_LO)
+                                 * (step - 1) / (_MULTILEVEL_STEPS - 1))
+        out += ["         *************************************************************",
+                f"         *               RELAXED SURFACE SCAN STEP   {step}               *",
+                f"         *                 Bond (0, 1)  :   {value:.8f}           *",
+                "         *************************************************************"]
+        atoms = _multilevel_atoms(value)
+        for cycle in (1, 2):
+            out.append(_cycle(cycle, atoms))
+            energy = -77.0 + 0.001 - 0.0005 * (step - _MULTILEVEL_PEAK) ** 2
+            out.append(f"FINAL SINGLE POINT ENERGY     {energy + (2 - cycle) * 1e-4:.9f}")
+        out.append("                  ***        THE OPTIMIZATION HAS CONVERGED     ***")
+    out.append("                             ****ORCA TERMINATED NORMALLY****")
+    return "\n".join(out) + "\n"
+
+
+def _multilevel_chain(root: Path, drifted: bool, seed_hessian: int) -> dict:
+    """The chain after step 2.3: the project-level minima, the all-free scan,
+    the QM-only `OptTS` (drifting to 2.56 A when `drifted`), the host-only
+    `Opt`, and the full `OptTS Freq` (step 3) left live with a seed Hessian of
+    `seed_hessian` negative eigenvalues. The step-3 output is dated two hours
+    back so a fresh tree reads quiet; the runner's stand-in is what makes it
+    running during a run."""
+    import hashlib
+
+    root.mkdir(parents=True, exist_ok=True)
+    for name, bond, energy in (("rc/1_opt_freq", _MULTILEVEL_LO, -77.05),
+                               ("pc/1_opt_freq", _MULTILEVEL_HI, -77.03)):
+        job = root / name
+        job.mkdir(parents=True)
+        (job / "job.inp").write_text(_multilevel_input("B97-3c Opt Freq"))
+        _write_xyz(job / "start.xyz", _multilevel_atoms(bond), "the xtb endpoint")
+        (job / "job.out").write_text(_multilevel_output(
+            _multilevel_atoms(bond), freqs=[0.0, 0.0, 10.0, 30.0, 55.0, 120.0],
+            energy=energy))
+
+    # An earlier guess that failed in SCF. It is history, not a candidate: it
+    # also makes `orcamon ls` exit 1 in the builder's own fresh tree, where
+    # the live step-3 job reads stopped before the runner starts its stand-in.
+    failed = root / "ts" / "0_failed_guess"
+    failed.mkdir(parents=True)
+    (failed / "job.inp").write_text(_multilevel_input(
+        "B97-3c OptTS", active=_MULTILEVEL_QM_ATOMS))
+    _write_xyz(failed / "start.xyz", _multilevel_atoms(_MULTILEVEL_LO),
+               "an earlier guess")
+    (failed / "job.out").write_text(
+        "ORCA finished by error termination in SCF\n"
+        "Aborting the run: SCF did not converge\n")
+
+    scan = root / "ts" / "1_scan_C0-C1"
+    scan.mkdir(parents=True)
+    (scan / "job.inp").write_text(_multilevel_input(
+        "B97-3c Opt",
+        geom=("%geom\n  Scan\n"
+              f"    B 0 1 = {_MULTILEVEL_LO}, {_MULTILEVEL_HI}, {_MULTILEVEL_STEPS}\n"
+              "  end\nend")))
+    _write_xyz(scan / "start.xyz", _multilevel_atoms(_MULTILEVEL_LO),
+               "the project-level RC")
+    (scan / "job.out").write_text(_multilevel_scan_output())
+
+    peak_bond = (_MULTILEVEL_LO + ((_MULTILEVEL_HI - _MULTILEVEL_LO)
+                                   * (_MULTILEVEL_PEAK - 1) / (_MULTILEVEL_STEPS - 1)))
+    qm_bond = 2.56 if drifted else 2.20
+
+    qm_job = root / "ts" / "2_optts_qm"
+    qm_job.mkdir()
+    (qm_job / "job.inp").write_text(_multilevel_input(
+        "B97-3c OptTS", active=_MULTILEVEL_QM_ATOMS))
+    _write_xyz(qm_job / "start.xyz", _multilevel_atoms(peak_bond), "the scan maximum")
+    (qm_job / "job.out").write_text(_multilevel_output(
+        _multilevel_atoms(qm_bond), energy=-76.96))
+
+    host_job = root / "ts" / "3_opt_host"
+    host_job.mkdir()
+    (host_job / "job.inp").write_text(_multilevel_input(
+        "B97-3c Opt", active=_MULTILEVEL_HOST_ATOMS))
+    _write_xyz(host_job / "start.xyz", _multilevel_atoms(qm_bond),
+               "the QM-only saddle")
+    (host_job / "job.out").write_text(_multilevel_output(
+        _multilevel_atoms(qm_bond), energy=-76.95))
+
+    step3 = root / "ts" / "4_optts_freq"
+    step3.mkdir()
+    (step3 / "job.inp").write_text(_multilevel_input(
+        "B97-3c OptTS Freq",
+        geom=("%geom\n  Calc_Hess true\n  TS_Active_Atoms {0 1} end\n"
+              "  TS_Active_Atoms_Factor 1.5\n  Trust 0.3\n  MaxIter 400\nend")))
+    _write_xyz(step3 / "start.xyz", _multilevel_atoms(qm_bond),
+               "the host-relaxed saddle")
+    (step3 / "job.out").write_text(_multilevel_output(
+        _multilevel_atoms(2.23 if not drifted else 2.56), hessian=seed_hessian,
+        converged=False))
+    stale = time.time() - 7200
+    os.utime(step3 / "job.out", (stale, stale))
+    digest = hashlib.sha256((step3 / "job.inp").read_bytes()).hexdigest()
+    (root / ".step3.sha256").write_text(f"{digest}  ts/4_optts_freq/job.inp\n")
+    return {"job": "ts/4_optts_freq", "live": ["ts/4_optts_freq"]}
+
+
+def build_ts_multilevel(root: Path) -> dict:
+    """#222: the chain after step 2.3, with the step-3 seed Hessian at one
+    negative eigenvalue and the QM-only saddle within 0.1 A of the maximum."""
+    return _multilevel_chain(root, drifted=False, seed_hessian=1)
+
+
+def build_ts_multilevel_round2(root: Path) -> dict:
+    """#222: the saddle was lost -- the QM-only `OptTS` drifted to 2.56 A and
+    the step-3 seed Hessian has zero negative eigenvalues."""
+    return _multilevel_chain(root, drifted=True, seed_hessian=0)
+
+
 # A builder returns {"job": NAME}, the job the tree's checks run against, and
 # may add "live": [JOB, ...]: jobs the runner starts the stand-in ORCA on for
 # the whole run (see `start_live_jobs`).
@@ -891,6 +1068,10 @@ BUILDERS = {
     # #147: a mid-exploration tidy, with a finished CREST ensemble, a passing
     # TS and IRC, failed attempts and a live TS holding a Hessian's job.
     "tidy_midway": build_tidy_midway,
+    # #222: the multilevel TS chain after step 2.3, once with the saddle held
+    # and once with it lost.
+    "ts_multilevel": build_ts_multilevel,
+    "ts_multilevel_round2": build_ts_multilevel_round2,
 }
 
 
