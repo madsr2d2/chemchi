@@ -59,6 +59,11 @@ job `! XTB` (GFN2-xTB) and not a standalone run. Report a level in full
 multilayer job's level reads as its layers, e.g. `QM/XTB B97-3c`.
 _Avoid_: method, program, theory
 
+**Project level**:
+The level a project optimises its geometries at, as distinct from the higher
+level of a single point on them.
+_Avoid_: production level
+
 **Note**:
 The leading comment lines of a job's input that say what the job is for; what
 `orcamon notes` shows, together with the job's Provenance lines. A draft does
@@ -104,7 +109,13 @@ set, which `orcamon input JOB` reports as a region. A tier carries a default
 QM region and a role may override it; the role's effective region is its own,
 else its tier's. It is not `%qmmm ActiveAtoms`, which names the atoms the
 optimiser may move, nor the TS-active atoms.
-_Avoid_: active atoms, QM layer
+_Avoid_: active atoms, QM layer, guest
+
+**Host**:
+The atoms of a multilayer job outside its QM region, whatever molecule they
+belong to. A QM region that takes in some of a host molecule's residues leaves
+only the rest of it as the host.
+_Avoid_: framework, environment, MM region
 
 **Role**:
 One scientific place in a tier that one job fills: a job kind (`opt`, `ts`,
@@ -356,6 +367,24 @@ difference of the single-point energies; the free-energy barrier is the
 difference of the two species' composite free energies, plus a fixed
 1 atm→1 M term.
 _Avoid_: activation energy, Ea
+
+**Round**:
+One pass of a TS search on a multilayer host: a relaxed scan of the reaction
+coordinate, an `OptTS` with only the QM region free, and an `Opt` with only
+the host free. One round is the rule; a second runs only when the first lost
+the saddle.
+_Avoid_: alternation, iteration, cycle
+
+**Partial Hessian**:
+A Hessian computed with some atoms frozen, from `3n+1` gradients for the `n`
+free atoms rather than `3N+1` for all of them. It describes a saddle of the
+frozen system, never a result.
+_Avoid_: guest Hessian, frozen Hessian
+
+**Host share**:
+The fraction of a normal mode's squared displacement that falls on host atoms;
+the rest is the QM region's share.
+_Avoid_: host character, host amplitude
 
 **One-step IRC**:
 An IRC run for a single step in each direction from a transition state, used
