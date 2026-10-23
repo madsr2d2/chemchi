@@ -16,6 +16,7 @@
 - Verifying the pass
 - The role map
 - A worked answer
+- A multilayer TS branch
 - What not to do
 
 A project's root grows deep while a reaction is explored: failed attempts,
@@ -214,6 +215,8 @@ Send to the exploration archive, when they are inside the scope and ended:
 - failed or crashed jobs;
 - frequency checks whose verdict is already recorded;
 - superseded attempts and old keepers;
+- an earlier TS round, archived with `_round1` in every name while the round
+  that produced the keeper and each keeper's parent stay outside the archive;
 - finished scratch scans.
 
 A scan or check that is the parent of a keeper is lineage: archive it like the
@@ -399,6 +402,34 @@ provisional `ts`; the `ts` cannot become final until its own parent, `rc`, is
 final and the person says so. If the `rc` keeper is later replaced, the `ts`
 keeper is marked stale until it is re-derived from the new `rc` or the person
 says the old seed stands.
+
+## A multilayer TS branch
+
+A second worked answer, this time for the branch a multilevel TS hunt leaves
+(`ts-multilevel.md`). The paths are the project's own; only the roles and
+gates are fixed, and the labels below name the role, not a directory.
+
+```
+Roles
+  role          kind        parent        gate
+  rc            opt_freq    -             no imaginary mode outside ±50 cm-1
+  ts_scan       scan        rc            a maximum inside the grid
+  ts_optts_qm   optts       ts_scan       the saddle's mode, QM region free
+  ts_opt_host   opt         ts_optts_qm   the host relaxed, QM region held
+  ts_final      ts          ts_opt_host   the full system, one imaginary mode led by the TS-active atoms
+  rc_sp         energy      rc            the single point at the chosen level
+  ts_sp         energy      ts_final      the same, so RC and TS are comparable
+  pc            opt_freq    -             the other minimum, when there is one
+  pc_sp         energy      pc            the reverse barrier's endpoint
+```
+
+The all-free scan, the QM-only `OptTS` and the host-only `Opt` are one round;
+the round that holds is the parent chain of `ts_final`, and the scan that
+produced it stays outside the archive. An earlier round -- the one whose
+saddle was lost -- is archived with `_round1` in every name, never deleted,
+and so is every superseded candidate of a host relaxation (see
+`host-relax.md`). Every keeper's parent job stays outside the archive, so the
+chain is unbroken; a pass moves the earlier round, never a keeper's parent.
 
 ## What not to do
 
