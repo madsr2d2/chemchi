@@ -234,10 +234,18 @@ a job restarted some other way, where liveness cannot see it, can read
   molecule's greys on a light theme all follow it; a status colour that would
   read too faintly on the theme's background is darkened or lightened until it
   stays readable.
-- **Notifications**: `--notify off|bell|osc|all` (default `all`) announces a
-  job that finishes, fails, stops, stalls or goes quiet, and any new flag.
+- **The status line**: the jobs pane's bottom border holds the root (or a
+  remote root's sync state) at rest. A refusal, a consequence or a warning
+  takes it over, one message at a time, styled by severity; the next key
+  that raises no message, or five seconds, returns it to its resting
+  content. With the geometry pane maximized (`m`) the message moves to that
+  pane's bottom border. The TUI raises no toasts.
+- **Notifications**: `--notify off|bell|osc|all` (default `off`) announces a
+  job that finishes, fails, stops, stalls or goes quiet, and a new flag.
   It uses the terminal bell and OSC 9 / OSC 777 desktop notifications.
   **Inside tmux the OSC sequences need `set -g allow-passthrough on`.**
+  Off by default, and the TUI raises no toasts: a job event never takes the
+  status line.
   `--on-event CMD` runs a command per event with `ORCAMON_EVENT`,
   `ORCAMON_JOB`, `ORCAMON_STATUS` and `ORCAMON_MESSAGE` set: ntfy, mail,
   a webhook.
@@ -1239,7 +1247,7 @@ options:
                         how finished/failed/stopped/stalled jobs and new flags are
                         announced: terminal bell, OSC 9/777 desktop notification, or
                         both. Inside tmux the OSC needs `set -g allow-passthrough on`
-                        (default: all)
+                        (default: off)
   --on-event CMD        run CMD through the shell per event, with ORCAMON_EVENT,
                         ORCAMON_JOB, ORCAMON_STATUS and ORCAMON_MESSAGE set (e.g. to
                         push to a phone)
