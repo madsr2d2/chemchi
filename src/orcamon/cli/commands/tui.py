@@ -22,10 +22,10 @@ def add_arguments(p) -> None:
                    help="directory to watch, or HOST:PATH on another machine (default: --root)")
     p.add_argument("--exclude", action="append", default=[], metavar="GLOB",
                    help="skip jobs and directories matching GLOB (repeatable)")
-    p.add_argument("--notify", choices=("off", "bell", "osc", "all"), default="all",
+    p.add_argument("--notify", choices=("off", "bell", "osc", "all"), default="off",
                    help="how finished/failed/stopped/stalled jobs and new flags are announced: "
                         "terminal bell, OSC 9/777 desktop notification, or both. Inside tmux "
-                        "the OSC needs `set -g allow-passthrough on` (default: all)")
+                        "the OSC needs `set -g allow-passthrough on` (default: off)")
     p.add_argument("--on-event", metavar="CMD",
                    help="run CMD through the shell per event, with ORCAMON_EVENT, ORCAMON_JOB, "
                         "ORCAMON_STATUS and ORCAMON_MESSAGE set (e.g. to push to a phone)")

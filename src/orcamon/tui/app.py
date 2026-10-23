@@ -86,6 +86,19 @@ CACHE_SAVE_S = 60.0
 READING = "reading…"
 READING_STYLE = "dim italic"
 
+# How long a notice the status line carries stays up before the line returns
+# to its resting content, unless the next key that raises no notice clears it
+# first. Tests shorten it.
+STATUS_MESSAGE_S = 5.0
+
+# The status line's style per severity. Information is the line's own; a
+# warning and an error have to be told apart at a glance.
+STATUS_STYLES = {
+    "information": "",
+    "warning": "bold yellow",
+    "error": "bold red",
+}
+
 # D5: the list has a name and a short status; the summary carries the rest.
 STATUS_COL_WIDTH = 7
 
@@ -1580,14 +1593,14 @@ class RotatableGeometryImage(Widget):
         outcome = finish_draft(written,
                                lambda path: load_written(path, self.app.root), None)
         found = outcome.findings
-        self.notify(f"draft written: {outcome.job.label} · {len(found.errors)} error(s), "
-                    f"{len(found.warnings)} warning(s)",
-                    severity="error" if found.errors else "information")
-        for warning in written.warnings:
-            self.notify(warning, severity="warning")
-        for finding in found.warnings:
-            if finding.code in ("qm_parity", "qm_boundary_cut", "qm_boundary_h"):
-                self.notify(finding.message, severity="warning")
+        # One line for the result (#204, #206): the per-warning notices are
+        # dropped because `orcamon check` lists them; the first error is
+        # named, since it is what made the draft unusable.
+        notice = (f"draft written: {outcome.job.label} · {len(found.errors)} error(s), "
+                  f"{len(found.warnings)} warning(s)")
+        if found.errors:
+            notice += f" · {found.errors[0].message}"
+        self.notify(notice, severity="error" if found.errors else "information")
         self._after_session(self.session.written())
         self.app.show_draft(written.input, facts.picked, group=facts.group)
 
@@ -2766,7 +2779,7 @@ class MonitorApp(App):
     def __init__(
         self, root: Path, liveness: str = "auto", quiet_after: float = QUIET_AFTER_S,
         exclude: tuple[str, ...] = (), use_cache: bool = True,
-        notify_mode: str = "all", on_event: str | None = None,
+        notify_mode: str = "off", on_event: str | None = None,
         mirror: remote.Mirror | None = None,
     ):
         super().__init__()
@@ -2781,14 +2794,26 @@ class MonitorApp(App):
         self.root = root.resolve()
         # The mirror when ROOT is a remote root (D1): the TUI syncs it on a
         # timer and on `r`, off the main thread, and reads its liveness from
-        # the remote's last sync. `_sync_error` is the previous sync's error,
-        # so a persistent failure is announced once, not every 15 s.
+        # the remote's last sync.
         self.mirror = mirror
-        self._sync_error = None
         self.exclude = tuple(exclude)
         self.use_cache = use_cache
         self.notify_mode = notify_mode
         self._hook = notify.Hook(on_event)
+        # The status line (#204, #206): the line's resting content (the root,
+        # or a remote root's sync state), the one notice on it now, and the
+        # timer that clears it. The line raises no toasts; `notify` writes
+        # here, so every existing notice reaches it.
+        self._resting_line = ""
+        self._status_message: tuple[str, str] | None = None
+        self._status_timer = None
+        # Counts notices and keys, so a key that raises one keeps it: the
+        # bubbled key event sees whether the same key added a notice.
+        self._status_serial = 0
+        self._key_serial = 0
+        # The job the geometry pane names on its bottom border, which a
+        # notice replaces only while the pane is maximized.
+        self._geometry_label = ""
         self._last_discover = time.monotonic()
         self._force_discover = False
         # The events the JobsList raised during a scan, announced once when the
@@ -2909,15 +2934,99 @@ class MonitorApp(App):
             yield TextGeometry(id="geometry")
 
     def _set_status_line(self, text: str) -> None:
-        """Show the root or the mirror's sync state on the jobs pane's bottom
-        border (D1), where the header's subtitle used to be. Before the pane
-        is composed there is nothing to write it on; `sub_title` still holds
-        it for anything that reads the app."""
+        """Set the line's resting content (D1): the root, or a remote root's
+        sync state. It shows whenever no notice stands on the line. Before the
+        pane is composed there is nothing to write it on; `sub_title` still
+        holds it for anything that reads the app."""
+        self._resting_line = text
         self.sub_title = text
+        if self._status_message is None:
+            self._paint_status_line()
+
+    def notify(
+        self, message: str, *, title: str = "",
+        severity: str = "information", timeout: float | None = None,
+        markup: bool = True,
+    ) -> None:
+        """Show one notice on the status line, and raise no toast (#204,
+        #206).
+
+        Every notice the application raises already goes through here, so
+        Textual's own as well: the message replaces the one on the line, is
+        styled by its severity, and clears after `STATUS_MESSAGE_S` or on the
+        next key that raises no notice. Textual's notification registry is
+        never touched, so no toast can mount."""
+        text = f"{title}: {message}" if title else str(message)
+        if self._thread_id != threading.get_ident():
+            self.call_from_thread(self._show_status_message, text, severity)
+            return
+        self._show_status_message(text, severity)
+
+    def _show_status_message(self, text: str, severity: str) -> None:
+        self._status_message = (text, severity)
+        self._status_serial += 1
+        if self._status_timer is not None:
+            self._status_timer.stop()
+        self._status_timer = self.set_timer(STATUS_MESSAGE_S,
+                                            self._clear_status_message)
+        self._paint_status_line()
+
+    def _clear_status_message(self) -> None:
+        if self._status_message is None:
+            return
+        self._status_message = None
+        if self._status_timer is not None:
+            self._status_timer.stop()
+            self._status_timer = None
+        self._paint_status_line()
+
+    def _status_content(self, text: str, severity: str) -> Text:
+        """A notice as the border shows it: its text with its severity's
+        style, never as markup the text might contain."""
+        return Text(text, style=STATUS_STYLES.get(severity, ""))
+
+    def _paint_status_line(self) -> None:
+        """Put the notice, or the resting content, on the border that is
+        showing: the jobs pane's bottom border, or -- the geometry pane
+        maximized with `m` -- the geometry pane's, so a refusal is never
+        silent."""
         try:
-            self.query_one("#job_table", JobTree).border_subtitle = text
+            table = self.query_one("#job_table", JobTree)
         except NoMatches:
-            pass
+            table = None
+        try:
+            geometry = self.query_one("#geometry")
+        except NoMatches:
+            geometry = None
+        if self._status_message is not None and self.maximized and geometry is not None:
+            self._write_border(geometry, self._status_content(*self._status_message))
+        else:
+            if geometry is not None:
+                self._write_border(geometry, self._geometry_label)
+            if self._status_message is not None and table is not None:
+                self._write_border(table, self._status_content(*self._status_message))
+        if self._status_message is None and table is not None:
+            self._write_border(table, self._resting_line)
+
+    def _write_border(self, widget, content) -> None:
+        """Write a bottom border only when it differs, so a quiet tick does
+        not dirty the pane."""
+        markup = content.markup if isinstance(content, Text) else content
+        if widget.border_subtitle != markup:
+            widget.border_subtitle = content
+
+    async def on_event(self, event) -> None:
+        """A key that raises no notice clears the one on the line (#204,
+        #206). The first, unforwarded key records the notice count; the same
+        key's bubbled copy clears only when no notice was raised meanwhile,
+        so a refusal's own key leaves its refusal up."""
+        if isinstance(event, Key):
+            if event.is_forwarded:
+                if self._status_serial == self._key_serial:
+                    self._clear_status_message()
+            else:
+                self._key_serial = self._status_serial
+        await super().on_event(event)
 
     def on_mount(self) -> None:
         # A TUI that died without cleaning up leaves view and focus files
@@ -3410,6 +3519,7 @@ class MonitorApp(App):
             self.query_one("#geometry").focus()
         else:
             self.query_one("#job_table", JobTree).focus()
+        self._paint_status_line()
 
     def action_toggle_summary(self) -> None:
         """`S`: hide the summary so the job list grows into its rows (D6)."""
@@ -3468,15 +3578,14 @@ class MonitorApp(App):
         """Show the last sync's outcome on the status line, and bring the
         table in line when the sync moved anything."""
         if error is not None:
+            # The status line already says the sync failed; a second notice
+            # would say it twice (#204, #206).
             self._set_status_line(f"{self.mirror.spec} · sync failed: {error}")
-            if self._sync_error is None:
-                self.notify(error, title="remote sync failed", severity="error")
         else:
             self._set_status_line(f"{self.mirror.spec} · synced {time.strftime('%H:%M:%S')}")
             if changed:
                 self._force_discover = True
                 self.refresh_all()
-        self._sync_error = error
 
     @work(thread=True, exclusive=True)
     def _scan(self, offsets: dict) -> None:
@@ -3799,17 +3908,18 @@ class MonitorApp(App):
                 self.update_detail()
 
     def _announce(self, raised: list) -> None:
-        """Tell the person: the terminal's own notification (bell, OSC 9/777
-        -- through ssh, and through tmux with passthrough on), the
-        `--on-event` hook, and a toast in the app itself."""
+        """Tell the person about a job event: the terminal's own notification
+        (bell, OSC 9/777 -- through ssh, and through tmux with passthrough on)
+        and the `--on-event` hook. A job event raises no notice on the status
+        line and no toast (#204, #206): the person asked for these with
+        `--notify` and `--on-event`, and the lines are for refusals and
+        consequences."""
         driver = self._driver
         for event in raised:
             seq = notify.sequences(event, self.notify_mode)
             if seq and driver is not None:
                 driver.write(seq)
             self._hook(event)
-            severity = "error" if event.status in ("failed", "stopped") else "warning" if event.kind == "flag" else "information"
-            self.notify(event.text, severity=severity, timeout=8)
     def save_cache(self, offsets: dict | None = None,
                    lock_timeout: float | None = None) -> None:
         """Write every job whose output was read since its last save. From
@@ -4165,6 +4275,11 @@ class MonitorApp(App):
         if geometry.border_title != title:
             geometry.border_title = title
         label = job.label if job is not None else ""
+        self._geometry_label = label
+        # A maximized pane carries the status line's notice on its bottom
+        # border until the notice clears (#206).
+        if self._status_message is not None and self.maximized:
+            return
         if geometry.border_subtitle != label:
             geometry.border_subtitle = label
 
@@ -4178,7 +4293,7 @@ def run(root: Path, args=None) -> None:
         quiet_after=getattr(args, "quiet_after", QUIET_AFTER_S),
         exclude=tuple(getattr(args, "exclude", ()) or ()),
         use_cache=not getattr(args, "no_cache", False),
-        notify_mode=getattr(args, "notify", "all"),
+        notify_mode=getattr(args, "notify", "off"),
         on_event=getattr(args, "on_event", None),
         mirror=getattr(args, "mirror", None),
     )

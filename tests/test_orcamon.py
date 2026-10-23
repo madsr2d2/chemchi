@@ -11888,8 +11888,13 @@ def test_g_moves_atoms_between_the_layers():
             text = written.read_text() if written.is_file() else "no input"
             check("w writes the pending QM change as a draft with the new QMAtoms",
                   written.is_file() and "QMAtoms {0:3 7:9}" in text, text)
-            check("the draft's QM boundary finding is notified as a warning",
-                  any("the QM boundary cuts 3 C-4 S" in message for message in seen),
+            draft_notices = [message for message in seen
+                             if message.startswith("draft written: qmx_qm · ")]
+            check("the draft's findings arrive as one notice naming the counts",
+                  len(draft_notices) == 1
+                  and "0 error(s), 2 warning(s)" in draft_notices[0]
+                  and not any("the QM boundary cuts 3 C-4 S" in message
+                              for message in seen),
                   f"{seen!r}")
             check("w clears the pending QM change",
                   pane.session.qm_change is None, f"{pane.session.qm_change}")
@@ -23287,6 +23292,206 @@ def test_the_cheap_status_survives_a_cut_inside_a_character_or_line():
               got is Status.FINISHED, f"{got}")
 
 
+# --- The status line replaces toasts (#204, #206) ---------------------------
+
+async def _wait_for_jobs(app, pilot, seconds=8):
+    """Let the first scan finish (only the opened Job may stay unparsed while
+    its read is held)."""
+    import time as _time
+    deadline = _time.monotonic() + seconds
+    while _time.monotonic() < deadline and not (
+            app.jobs and all(job.parsed or job.status_known for job in app.jobs)):
+        await pilot.pause(0.05)
+
+
+async def _select(app, pilot, label, seconds=5):
+    import time as _time
+    app._select_label(label)
+    deadline = _time.monotonic() + seconds
+    while _time.monotonic() < deadline and (app.selected_job() is None
+                                            or app.selected_job().label != label):
+        await pilot.pause(0.05)
+
+
+def test_the_status_line_carries_each_notice_and_no_toast():
+    print("\nthe status line: a refusal, a replacement, a style, and a clear")
+    import asyncio
+    import time as _time
+
+    import orcamon.tui.app as tui_app
+    from orcamon.tui.app import MonitorApp
+
+    async def drive(root):
+        app = MonitorApp(root, liveness="test", notify_mode="off")
+        async with app.run_test(size=(180, 50)) as pilot:
+            await _wait_for_jobs(app, pilot)
+            await _select(app, pilot, "opt_maxiter")
+            table = app.query_one("#job_table")
+            geometry = app.query_one("#geometry")
+            check("the line rests on the root and no notification is registered",
+                  table.border_subtitle == str(root.resolve())
+                  and not app._notifications,
+                  f"{table.border_subtitle!r} {app._notifications}")
+
+            geometry.focus()
+            await pilot.press("i")
+            await pilot.pause(0.2)
+            check("a refusal goes to the jobs pane's status line",
+                  "this job computes no frequencies (no Freq or NumFreq step)"
+                  in (table.border_subtitle or ""), f"{table.border_subtitle!r}")
+            check("and no toast is registered",
+                  not app._notifications, f"{app._notifications}")
+
+            app.notify("the first notice")
+            await pilot.pause(0.1)
+            first = table.border_subtitle
+            app.notify("the second notice", severity="error")
+            await pilot.pause(0.1)
+            second = table.border_subtitle
+            check("a second notice replaces the first",
+                  "the second notice" in (second or "")
+                  and "the first notice" not in (second or ""),
+                  f"{first!r} -> {second!r}")
+            check("severity has a style: the error is red, the information is not",
+                  "red" in (second or "") and "red" not in (first or ""),
+                  f"{first!r} {second!r}")
+
+            table.focus()
+            await pilot.press("down")
+            await pilot.pause(0.2)
+            check("the next key that raises no notice returns the resting content",
+                  table.border_subtitle == str(root.resolve()),
+                  f"{table.border_subtitle!r}")
+
+            # With no key, the line clears after STATUS_MESSAGE_S.
+            saved = tui_app.STATUS_MESSAGE_S
+            tui_app.STATUS_MESSAGE_S = 0.15
+            try:
+                app.notify("a passing notice")
+                await pilot.pause(0.05)
+                check("the notice is up first",
+                      "a passing notice" in (table.border_subtitle or ""),
+                      f"{table.border_subtitle!r}")
+                await pilot.pause(0.4)
+                check("and clears after STATUS_MESSAGE_S with no key",
+                      table.border_subtitle == str(root.resolve()),
+                      f"{table.border_subtitle!r}")
+            finally:
+                tui_app.STATUS_MESSAGE_S = saved
+
+    with _Tree() as t:
+        asyncio.run(drive(t.root))
+
+
+def test_a_maximized_pane_carries_the_status_line():
+    print("\nthe status line with the geometry maximized")
+    import asyncio
+
+    import orcamon.tui.app as tui_app
+    from orcamon.tui.app import MonitorApp
+
+    async def drive(root):
+        app = MonitorApp(root, liveness="test", notify_mode="off")
+        async with app.run_test(size=(180, 50)) as pilot:
+            await _wait_for_jobs(app, pilot)
+            await _select(app, pilot, "opt_maxiter")
+            geometry = app.query_one("#geometry")
+            await pilot.press("m")
+            await pilot.pause(0.2)
+            await pilot.press("i")
+            await pilot.pause(0.2)
+            check("a refusal is never silent: it shows on the geometry pane's border",
+                  "this job computes no frequencies (no Freq or NumFreq step)"
+                  in (geometry.border_subtitle or ""),
+                  f"{geometry.border_subtitle!r}")
+
+            saved = tui_app.STATUS_MESSAGE_S
+            tui_app.STATUS_MESSAGE_S = 0.15
+            try:
+                app.notify("another notice")
+                await pilot.pause(0.05)
+                check("the geometry pane carries the notice while maximized",
+                      "another notice" in (geometry.border_subtitle or ""),
+                      f"{geometry.border_subtitle!r}")
+                await pilot.pause(0.4)
+                check("and the border's own text comes back when it clears",
+                      geometry.border_subtitle == "opt_maxiter",
+                      f"{geometry.border_subtitle!r}")
+            finally:
+                tui_app.STATUS_MESSAGE_S = saved
+
+    with _Tree() as t:
+        asyncio.run(drive(t.root))
+
+
+def test_a_job_event_raises_no_notice():
+    print("\na job event reaches the bell and the hook, and takes no status line")
+    import asyncio
+    import time as _time
+    from pathlib import Path
+
+    from orcamon.tui.app import MonitorApp
+
+    async def drive(t, hook_file):
+        app = MonitorApp(t.root, liveness="test", notify_mode="bell",
+                         on_event=f'echo "$ORCAMON_JOB $ORCAMON_STATUS" >> "{hook_file}"')
+        async with app.run_test(size=(180, 50)) as pilot:
+            await _wait_for_jobs(app, pilot)
+            written = []
+            driver = app._driver
+            real_write = driver.write
+            driver.write = lambda data: (written.append(data), real_write(data))[1]
+
+            with open(t.dirs["scan_running"] / "job.out", "a") as f:
+                f.write(_DONE + "\n")
+            _AliveProbe.ALIVE = set()
+            await pilot.press("r")
+            deadline = _time.monotonic() + 5
+            while _time.monotonic() < deadline and not hook_file.exists():
+                await pilot.pause(0.1)
+            await pilot.pause(0.3)
+            fired = hook_file.read_text() if hook_file.exists() else ""
+            check("the --on-event hook receives the event",
+                  "scan_running finished" in fired, repr(fired))
+            check("the driver is written the bell",
+                  any("\a" in data for data in written), f"{written!r}")
+            check("no notification is registered and the line does not move",
+                  not app._notifications
+                  and app.sub_title == str(t.root.resolve())
+                  and app.query_one("#job_table").border_subtitle
+                  == str(t.root.resolve()),
+                  f"{app._notifications!r} {app.sub_title!r}")
+
+    with _Tree() as t:
+        asyncio.run(drive(t, t.root.parent / "event_hook.log"))
+
+
+def test_notifications_are_off_by_default():
+    print("\nthe TUI notifies only when asked: --notify defaults to off")
+    import argparse
+    import inspect
+    from pathlib import Path
+
+    from orcamon.cli.commands import tui
+    from orcamon.tui.app import MonitorApp
+
+    parser = argparse.ArgumentParser()
+    tui.add_arguments(parser)
+    check("--notify defaults to off and keeps its choices",
+          parser.parse_args([]).notify == "off"
+          and parser.parse_args(["--notify", "bell"]).notify == "bell",
+          f"{parser.parse_args([]).notify}")
+    check("MonitorApp's notify_mode defaults to off",
+          inspect.signature(MonitorApp.__init__).parameters["notify_mode"].default
+          == "off")
+
+    readme = (Path(__file__).resolve().parents[1] / "README.md").read_text(encoding="utf-8")
+    paragraph = readme.split("- **Notifications**:", 1)[-1].split("\n- ", 1)[0]
+    check("the README's Notifications paragraph says off by default, no toasts",
+          "default `off`" in paragraph and "no toasts" in paragraph,
+          paragraph[:300])
+
+
 TESTS = [
     "test_the_core_needs_only_the_standard_library",
     "test_the_jobs_list_modules_stay_terminal_free",
@@ -23353,6 +23558,10 @@ TESTS = [
     "test_the_cheap_status_pins_its_documented_exceptions",
     "test_the_cheap_status_memoises_by_inode_size_and_mtime",
     "test_the_cheap_status_survives_a_cut_inside_a_character_or_line",
+    "test_the_status_line_carries_each_notice_and_no_toast",
+    "test_a_maximized_pane_carries_the_status_line",
+    "test_a_job_event_raises_no_notice",
+    "test_notifications_are_off_by_default",
     "test_the_cli_uses_the_cache_and_can_refuse_it",
     "test_the_tui_saves_its_cache_early",
     "test_the_tui_starts_from_the_cache",
