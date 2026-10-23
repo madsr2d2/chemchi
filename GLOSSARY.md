@@ -168,7 +168,9 @@ row's rollup, the most severe status kind among the jobs below it and that
 kind's count, which the application words and styles. It also holds each
 Job's Label and Shown file, the folder that holds it, the folders folded open,
 the active Search, Sort and selection, and the mark naming the rows the pane
-has yet to repaint. The Tree and the Flat list are its two shapes.
+has yet to repaint. The Tree and the Flat list are its two shapes. It opens
+on the latest-started running Job, else the Job with the newest input or log,
+and follows the first full pass's answer until the person acts.
 _Avoid_: view model, table, widget
 
 **Tree**:

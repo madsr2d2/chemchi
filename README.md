@@ -308,7 +308,10 @@ a job restarted some other way, where liveness cannot see it, can read
   The job list is a tree of folders and files: each job is the file it is
   read from — its log once it has one (`job.out`), else its input or job file
   (`job.inp`, `job.toml`) — under its directory's folder. The tree opens on
-  the first job, its branch open and every other folder closed, `j`/`k` move,
+  the latest-started running job, else the job whose input or log changed most
+  recently, its branch open and every other folder closed, and follows the
+  first full pass's answer until the person moves the cursor, clicks,
+  searches, sorts, folds or opens a job, or an agent focuses; `j`/`k` move,
   `l`/`h` open and close (or step in and out), `⏎`/space folds, `E` opens and
   `W` closes everything. A search field sits
   above the list: `/` focuses it, and typing filters live to a flat list of
