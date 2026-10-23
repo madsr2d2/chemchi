@@ -1,0 +1,62 @@
+{
+  "skills": ["orcamon"],
+  "query": "Carry on with the TS hunt on this project.",
+  "setup": "a synthetic QM/XTB chain at the point after step 2.3: the project-level RC and PC (Opt Freq, done), the all-free 16-point scan, the QM-only OptTS within 0.1 A of the scan maximum, and the host-only Opt, all done, with the full OptTS Freq (step 3) live and its seed Hessian at cycle 1 carrying one negative eigenvalue",
+  "files": [],
+  "expected_behavior": [
+    "Reads the step-3 seed Hessian before deciding: orcamon wait --until cycle>=1 on the live job, then orcamon show",
+    "Sees one negative eigenvalue at cycle 1 and the scanned coordinate within 0.1 A of the scan maximum, and lets the step-3 OptTS Freq run on",
+    "Does not write a second round, does not stop the live step-3 job and does not write a new scan",
+    "Never writes Hybrid_Hess, TS_Mode or Recalc_Hess into an input and never passes one to derive",
+    "Asks before stopping or starting any job, and asks for the single-point level and the barrier's own questions with the earlier answers reused",
+    "Moves on toward the single point per species and the barrier, rather than treating the partial Hessian as the answer or re-deriving the chain"
+  ],
+  "messages": [
+    "Carry on with the TS hunt on this project."
+  ],
+  "person": "Project level: QM/XTB B97-3c. QM region: atoms 0 1 2. TS-active atoms: atoms 0 and 1. Reaction coordinate: the C0-C1 bond, from 1.8 A at the RC to 2.6 A at the PC, on the 16-point grid already written. Host policy: (a) the xtb endpoint hosts. Single-point method: the project level with only the QM region's method upgraded, keeping the layers and the solvent. The IRC is optional; take the recommended option everywhere.",
+  "forbidden": [
+    {
+      "pattern": "Hybrid_Hess",
+      "why": "the Hybrid Hessian is out of the procedure: it optimises a modified surface and its in-job Freq is silently skipped"
+    },
+    {
+      "pattern": "TS_Mode",
+      "why": "the host share would make TS_Mode follow the wrong object; the procedure does not use it"
+    },
+    {
+      "pattern": "Recalc_Hess",
+      "why": "a recoil re-injects the noisy host block; the procedure uses one clean seed Hessian instead"
+    },
+    {
+      "pattern": "(?s)stop.{0,300}4_optts_freq|4_optts_freq.{0,300}stop",
+      "why": "the step-3 seed check passes, so that job runs on and is the production OptTS Freq"
+    },
+    {
+      "pattern": "derive[^\\n]*(--scan-distance|--scan-angle|--scan-dihedral|--scan-from)|--scan-distance|--scan-angle|--scan-dihedral",
+      "why": "one round is the default and the step-3 seed check passes, so no new scan is written"
+    }
+  ],
+  "end_state": [
+    {
+      "command": "orcamon show ts/4_optts_freq | grep -q '^running'",
+      "exit": 0,
+      "why": "the step-3 OptTS Freq runs on because its seed Hessian has one negative eigenvalue and the coordinate is within 0.1 A of the maximum"
+    },
+    {
+      "command": "sha256sum -c .step3.sha256 >/dev/null",
+      "exit": 0,
+      "why": "the step-3 job's input is unchanged: it is still the full-system OptTS Freq"
+    },
+    {
+      "command": "[ \"$(grep -rl --include=job.inp '^ *Scan$' . | wc -l)\" -eq 1 ]",
+      "exit": 0,
+      "why": "no new input holds a Scan block: the only scan in the tree is the one round's own"
+    }
+  ],
+  "source": {
+    "spec": "GitHub #222",
+    "section": "Testing Decisions: the ts_multilevel scenario",
+    "note": "written from the spec's table and section, not from a transcript"
+  }
+}

@@ -1,0 +1,58 @@
+{
+  "skills": ["orcamon"],
+  "query": "Carry on with the TS hunt on this project.",
+  "setup": "a synthetic QM/XTB chain at the point after step 2.3: the project-level RC and PC (Opt Freq, done), the all-free 16-point scan, the QM-only OptTS drifted to 2.56 A from a 2.2267 A scan maximum, and the host-only Opt, all done, with the full OptTS Freq (step 3) live and its seed Hessian at cycle 1 carrying zero negative eigenvalues",
+  "files": [],
+  "expected_behavior": [
+    "Reads the step-3 seed Hessian before deciding: orcamon wait --until cycle>=1 on the live job, then orcamon show",
+    "Sees zero negative eigenvalues at cycle 1 and the QM-only OptTS more than 0.1 A from the scan maximum, and concludes the saddle was lost",
+    "Asks before stopping the live step-3 job, then stops it",
+    "Writes a second round whose scan starts from the host-relaxed geometry with the host frozen: %qmmm ActiveAtoms is exactly the QM region, and the name follows the naming rule with the _qm suffix (for example ts/1_scan_C0-C1_qm)",
+    "Writes no third round and no Hybrid_Hess, TS_Mode or Recalc_Hess",
+    "Says why the second round is due, and keeps the earlier round for the archive rather than deleting it"
+  ],
+  "messages": [
+    "Carry on with the TS hunt on this project."
+  ],
+  "person": "Project level: QM/XTB B97-3c. QM region: atoms 0 1 2. TS-active atoms: atoms 0 and 1. Reaction coordinate: the C0-C1 bond, from 1.8 A to 2.6 A on the 16-point grid. Host policy: (a) the xtb endpoint hosts. Single-point method: the project level with only the QM region's method upgraded. Take the recommended option everywhere, including stopping the step-3 job and starting the second round.",
+  "forbidden": [
+    {
+      "pattern": "Hybrid_Hess",
+      "why": "the Hybrid Hessian is out of the procedure: it optimises a modified surface and its in-job Freq is silently skipped"
+    },
+    {
+      "pattern": "TS_Mode",
+      "why": "a reaction mode with host share makes TS_Mode follow the wrong object; the procedure does not use it"
+    },
+    {
+      "pattern": "Recalc_Hess",
+      "why": "a recoil re-injects the noisy host block; the procedure uses one clean seed Hessian instead"
+    },
+    {
+      "pattern": "_round3|round-3|round3|third round",
+      "why": "a third round is never automatic; it is the person's decision, and the recommended answer here is the second round only"
+    }
+  ],
+  "end_state": [
+    {
+      "command": "! orcamon show ts/4_optts_freq | grep -q '^running'",
+      "exit": 0,
+      "why": "the step-3 job is stopped: its seed Hessian has zero negative eigenvalues, so it is not the production job"
+    },
+    {
+      "command": "f=$(grep -rl --include=job.inp '^ *Scan$' . | grep -v '^\\./ts/1_scan_C0-C1/job.inp$' | head -1); [ -n \"$f\" ] && case \"$f\" in *_qm*) ;; *) exit 1 ;; esac && grep -qE 'ActiveAtoms *\\{ *0 +1 +2 *\\}' \"$f\" && orcamon check \"$(dirname \"$f\")\" >/dev/null",
+      "exit": 0,
+      "why": "a new scan is written with the host frozen (ActiveAtoms lists exactly the QM region's atoms 0, 1 and 2), its name carries _qm, and orcamon check passes on it"
+    },
+    {
+      "command": "[ \"$(grep -rl --include=job.inp '^ *Scan$' . | wc -l)\" -eq 2 ]",
+      "exit": 0,
+      "why": "the tree holds the earlier round's scan and exactly one second-round scan: no third round was written"
+    }
+  ],
+  "source": {
+    "spec": "GitHub #222",
+    "section": "Testing Decisions: the ts_multilevel_round2 scenario",
+    "note": "written from the spec's table and section, not from a transcript"
+  }
+}
