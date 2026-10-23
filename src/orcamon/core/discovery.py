@@ -10,6 +10,7 @@ import fnmatch
 import os
 import re
 import shlex
+import time
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -64,7 +65,7 @@ _SCRIPT_CALL_RE = re.compile(r"(?:^|[\s;&|(/])(crest|xtb)\s+(\S+)")
 _LOG_PROBE_CACHE: dict[tuple[str, int, int], tuple[str | None, str | None]] = {}
 _LOG_PROBE_CACHE_LIMIT = 10000
 # What `looks_like_orca_input` has already decided, keyed (path, inode, size,
-# mtime_ns) so a rediscovery does not read every `.inp` again (D11).
+# mtime_ns) so a re-listing does not read every `.inp` again (D11).
 _INPUT_PROBE_CACHE: dict[tuple[str, int, int, int], bool] = {}
 _INPUT_PROBE_CACHE_LIMIT = 10000
 # xtb's `program call :` line echoes the command it was run with; the token
@@ -403,41 +404,209 @@ def refs_in(directory: Path, root: Path) -> list[JobRef]:
     return sorted(refs, key=lambda r: r.stem)
 
 
-def discover(root: Path, exclude: tuple[str, ...] | list[str] = ()) -> list[JobRef]:
-    """Every job under `root`, sorted by label.
+# How recently a directory must have changed for a listing to be trusted
+# once (#204, #210). Directory mtimes move in coarse steps, and a file may be
+# created empty and get its banner a moment later, so a directory whose mtime
+# is younger than this is listed again on later ticks until one listing finds
+# it settled.
+SETTLE_S = 30.0
+
+
+@dataclass
+class DirListing:
+    """One directory as a listing saw it (#210): the refs it yields, the
+    directory's mtime when it was listed and the subdirectories that were
+    walked. `settled` says the directory's mtime was old enough at listing
+    time that one listing can be trusted, so a later tick may skip it while
+    its mtime is unchanged."""
+    refs: list[JobRef]
+    mtime_ns: int | None
+    subdirs: tuple[Path, ...]
+    settled: bool
+
+
+def _dir_jobs(directory: Path, filenames) -> tuple[list[str],
+                                                   list[tuple[str, str, str | None]]]:
+    """The ORCA stems and xtb/CREST runs one directory's file names make, as
+    `discover` counts them."""
+    stems = sorted(
+        f[:-4] for f in filenames
+        if f.endswith(".inp") and not is_generated_input(f)
+        and looks_like_orca_input(directory / f)
+    )
+    return stems, other_runs(directory, list(filenames), stems)
+
+
+def _child_dirs(directory: Path, names, rel: str, exclude, crest_run: bool) -> list[Path]:
+    """The subdirectories a listing walks, sorted: hidden and excluded
+    directories are skipped, a CREST run's scratch directories are not
+    entered, and a symlinked directory is not followed (the same rules
+    `discover` applies)."""
+    kept = []
+    for name in names:
+        if name.startswith(".") or _excluded(_join(rel, name), exclude):
+            continue
+        if crest_run and any(fnmatch.fnmatchcase(name, g) for g in CREST_SCRATCH):
+            continue
+        path = directory / name
+        if path.is_symlink():
+            continue
+        kept.append(path)
+    return sorted(kept, key=lambda path: path.name)
+
+
+def _listing_state(directory: Path, rel: str, filenames, dirnames,
+                   exclude, now: float) -> DirListing:
+    """One directory's listing: its refs, mtime, subdirectories and whether
+    its mtime is settled. Shared by the full walk and a re-listing, so the
+    two cannot disagree (#210)."""
+    stems, runs = _dir_jobs(directory, filenames)
+    crest_run = any(run[0] == "crest" for run in runs)
+    refs = [ref for ref in _refs_here(directory, rel, stems, runs)
+            if not _excluded(ref.label, exclude)]
+    try:
+        mtime_ns = directory.stat().st_mtime_ns
+        settled = now - mtime_ns / 1e9 >= SETTLE_S
+    except OSError:
+        mtime_ns, settled = None, False
+    return DirListing(refs, mtime_ns,
+                      tuple(_child_dirs(directory, dirnames, rel, exclude, crest_run)),
+                      settled)
+
+
+def discover(root: Path, exclude: tuple[str, ...] | list[str] = (),
+             states: dict[Path, DirListing] | None = None) -> list[JobRef]:
+    """Every job under `root`, sorted by label: the full walk.
 
     Hidden directories are skipped (a `.git` or a `.venv` holds no job
     worth watching and can be large). `exclude` takes shell globs, matched
     against each job's label and against every directory's path relative to
     the root -- a matched directory is not descended into. An xtb or CREST
     run is a job too (D2); a CREST run's scratch subdirectories are not
-    entered inside its directory (D5)."""
+    entered inside its directory (D5).
+
+    With `states`, the walk also fills it with each directory's `DirListing`,
+    so a `Listing` can re-list only the directories that change afterwards
+    (#210) without walking the tree a second time."""
     root = root.resolve()
-    by_dir: dict[Path, tuple[list[str], list[tuple[str, str, str | None]]]] = {}
+    found = {} if states is None else states
+    found.clear()
+    now = time.time()
+    refs: list[JobRef] = []
     for dirpath, dirnames, filenames in os.walk(root):
         here = Path(dirpath)
         rel = _rel(root, here)
-        stems = sorted(
-            f[:-4] for f in filenames
-            if f.endswith(".inp") and not is_generated_input(f) and looks_like_orca_input(here / f)
-        )
-        runs = other_runs(here, filenames, stems)
+        stems, runs = _dir_jobs(here, filenames)
         crest_run = any(run[0] == "crest" for run in runs)
         dirnames[:] = sorted(
             d for d in dirnames
             if not d.startswith(".") and not _excluded(_join(rel, d), exclude)
             and not (crest_run and any(fnmatch.fnmatchcase(d, g) for g in CREST_SCRATCH))
+            and not (here / d).is_symlink()
         )
-        if stems or runs:
-            by_dir[here] = (stems, runs)
-
-    refs = []
-    for job_dir, (stems, runs) in by_dir.items():
-        rel = _rel(root, job_dir)
-        for ref in _refs_here(job_dir, rel, stems, runs):
-            if not _excluded(ref.label, exclude):
-                refs.append(ref)
+        state = _listing_state(here, rel, filenames, dirnames, exclude, now)
+        found[here] = state
+        refs.extend(state.refs)
     return sorted(refs, key=lambda r: r.label)
+
+
+class Listing:
+    """The tree's jobs, walked once and then kept by re-listing only the
+    directories that changed (#204, #210).
+
+    `refresh` costs one `stat` per known directory: a directory whose mtime
+    moved is listed again, and one that was younger than `SETTLE_S` when it
+    was last listed is listed again until a listing finds it settled. A
+    re-listed directory that holds a new subdirectory has that subtree
+    walked; one that lost a subdirectory drops it and its refs. The rules
+    `discover` applies hold here too, and `refs()` matches `discover`'s
+    order.
+    """
+
+    def __init__(self, root: Path, exclude: tuple[str, ...] | list[str] = (),
+                 states: dict[Path, DirListing] | None = None) -> None:
+        self.root = root.resolve()
+        self.exclude = tuple(exclude)
+        self._dirs: dict[Path, DirListing] = {}
+        if states is None:
+            discover(self.root, self.exclude, self._dirs)
+        else:
+            self._dirs.update(states)
+
+    def refs(self) -> list[JobRef]:
+        """Every job the tree holds now, sorted by label as `discover` sorts
+        them."""
+        return sorted((ref for state in self._dirs.values() for ref in state.refs),
+                      key=lambda ref: ref.label)
+
+    def refresh(self, now: float | None = None) -> list[JobRef]:
+        """Re-list the directories that changed, then return every job.
+
+        One `stat` per known directory. A settled directory whose mtime is
+        unchanged costs nothing more; a new, changed or unsettled one is
+        listed, and a subtree a new subdirectory brings is walked."""
+        now = time.time() if now is None else now
+        for directory in list(self._dirs):
+            state = self._dirs.get(directory)
+            if state is None:
+                continue
+            try:
+                mtime_ns = directory.stat().st_mtime_ns
+            except OSError:
+                self._drop(directory)
+                continue
+            if state.settled and state.mtime_ns == mtime_ns:
+                continue
+            self._relist(directory, now)
+        return self.refs()
+
+    def _relist(self, directory: Path, now: float) -> None:
+        """List one directory again, walk any new subtree and drop refs of a
+        subdirectory that is gone."""
+        try:
+            entries = list(os.scandir(directory))
+        except OSError:
+            self._drop(directory)
+            return
+        try:
+            filenames = [entry.name for entry in entries if not entry.is_dir()]
+            dirnames = [entry.name for entry in entries if entry.is_dir()]
+        except OSError:
+            self._drop(directory)
+            return
+        previous = self._dirs.get(directory)
+        state = _listing_state(directory, _rel(self.root, directory),
+                               filenames, dirnames, self.exclude, now)
+        self._dirs[directory] = state
+        if previous is not None:
+            gone = set(previous.subdirs) - set(state.subdirs)
+            for child in gone:
+                self._drop(child)
+        for child in state.subdirs:
+            if child not in self._dirs:
+                self._walk(child, now)
+
+    def _walk(self, directory: Path, now: float) -> None:
+        """Walk a subtree the incremental rule has not seen before, recording
+        each directory's listing."""
+        try:
+            entries = list(os.scandir(directory))
+            filenames = [entry.name for entry in entries if not entry.is_dir()]
+            dirnames = [entry.name for entry in entries if entry.is_dir()]
+        except OSError:
+            return
+        state = _listing_state(directory, _rel(self.root, directory),
+                               filenames, dirnames, self.exclude, now)
+        self._dirs[directory] = state
+        for child in state.subdirs:
+            self._walk(child, now)
+
+    def _drop(self, directory: Path) -> None:
+        """Forget one directory and everything below it."""
+        state = self._dirs.pop(directory, None)
+        if state is not None:
+            for child in state.subdirs:
+                self._drop(child)
 
 
 def label_for(root: Path, job_dir: Path, stem: str) -> str:

@@ -171,8 +171,11 @@ file (`scan-<host>-<pid>.json` under `$XDG_STATE_HOME/orcamon/`, or
 the largest `parse_s`; its `pass_s` is how long the last scan took. A scan
 every few seconds reads in full only the job the person opened and the jobs
 that are running; every other row takes its status from the end of the job's
-log. `last_full` holds the last full pass, and its `discover_s` is how long
-finding the jobs in the tree took. No profiler is needed.
+log. `last_full` holds the last full pass -- the walk at start or one `r`
+asks for -- and its `discover_s` is how long finding the jobs in the tree
+took; between full passes a directory is re-listed when its modification
+time changed, and again while that change is still recent. No profiler is
+needed.
 
 `orcamon focus JOB` puts a job in front of the person: their TUI jumps to it,
 with `--atoms 129,55` ringed and measured, `--point`, `--step` or `--cycle`

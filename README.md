@@ -247,8 +247,10 @@ a job restarted some other way, where liveness cannot see it, can read
   `--on-event CMD` runs a command per event with `ORCAMON_EVENT`,
   `ORCAMON_JOB`, `ORCAMON_STATUS` and `ORCAMON_MESSAGE` set: ntfy, mail,
   a webhook.
-- New jobs appear within 30 s (`r` forces a rescan). A job whose
-  directory disappears is shown as `gone`.
+- New jobs appear within a tick or two: a directory whose modification time
+  changed is re-listed, and one that changed moments ago is looked at again
+  on later ticks (`r` walks the whole tree). A job whose directory
+  disappears is shown as `gone`.
 - Keys: `q` quit, `r` refresh, `m` maximize the geometry, `<`/`>` narrow or
   widen the side column, `tab`/`shift+tab` move between the panes, `b`
   returns to where you were before the agent's last `orcamon focus`, and `?`
@@ -424,16 +426,16 @@ the agent, never input to ORCA.
 The TUI also writes `scan-<host>-<pid>.json` beside its view file after each
 scan pass, so "why is the TUI slow?" can be answered without a profiler. Its
 keys are `schema` (1), `pid`, `root`, `updated_unix_s`, `pass_s` (the whole
-pass, in seconds), `full` (whether the pass is the first one, which follows
-the discovery at start, or one that rediscovered the tree), `discover_s`
-(that discovery's seconds, `null` when the pass is not a full one; a
-rediscovery is part of `pass_s`, the discovery at start is not), `jobs`, one
+pass, in seconds), `full` (whether the pass is a full one: the walk at
+start, or one `r` asked for), `discover_s` (that walk's seconds, `null` when
+the pass is not a full one; a walk `r` asked for is part of `pass_s`, the
+walk at start is not), `jobs`, one
 `{"job": LABEL, "parse_s": SECONDS}` for every job the pass read in full,
 slowest first (a job given only the cheap status is absent), and `last_full`,
 the `updated_unix_s`, `pass_s`, `discover_s` and `jobs` of the last full
 pass: a pass runs every few seconds and reads in full only the opened job and
-the jobs that are running, so the last full pass is where a slow discovery or
-a slow finished job shows. The TUI
+the jobs that are running, so the last full pass is where a slow walk or a
+slow finished job shows. The TUI
 removes its own
 scan file when it exits, and a starting TUI removes the scan files of dead
 pids as it does their view files.

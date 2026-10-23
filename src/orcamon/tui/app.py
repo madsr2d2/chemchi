@@ -36,7 +36,7 @@ from textual_plotext import PlotextPlot
 
 from ..core import cache, cheap, paths, remote, selection, steer, vibrations
 from ..core.crestlog import crest_progress
-from ..core.discovery import discover
+from ..core.discovery import Listing, discover
 from ..core.draft import (
     DraftError, default_draft_dir, finish_draft, keyword_line, load_written, write_draft,
 )
@@ -65,12 +65,6 @@ REFRESH_SECONDS = 3.0
 # (D7). `r` syncs at once; the periodic sync is started as a worker, so the
 # screen never blocks on ssh.
 REMOTE_SYNC_S = 15.0
-
-# How often the tree is walked again for jobs submitted since launch, and
-# finished jobs re-checked for a re-run. Discovery is ~0.03 s on a local tree,
-# but on Lustre or NFS an rglob is metadata-heavy, which is why this is not
-# every tick. `r` forces it.
-REDISCOVER_SECONDS = 30.0
 
 # How often a scan in progress pushes what it has so far to the table. The
 # first scan reads every job.out end to end -- 667 MB and ~5 s on this tree --
@@ -2319,16 +2313,15 @@ def summary_renderable(lines: list[Line], palette: dict[str, str]) -> Group:
 def _job_on_disk(job: Job) -> bool:
     """The cheap test that a job has been deleted (ADR-0002).
 
-    Checked every tick; a miss makes the scan run the full discovery at once
-    rather than waiting for REDISCOVER_SECONDS, so the row leaves the pane
-    within a tick. The directory catches a whole job removed, for every
-    program. ORCA's input is checked too, because discovery keys an ORCA job
-    on its `<stem>.inp` exactly, so an absent input means the job has been
-    removed -- caught even while its directory survives. An xtb or CREST run
-    is keyed on a set of possible files (job file, log, fixed files, a
+    Checked every tick; a miss drops the row at once (ADR-0002), so it
+    leaves the pane within a tick. The directory catches a whole job removed,
+    for every program. ORCA's input is checked too, because discovery keys an
+    ORCA job on its `<stem>.inp` exactly, so an absent input means the job has
+    been removed -- caught even while its directory survives. An xtb or CREST
+    run is keyed on a set of possible files (job file, log, fixed files, a
     launcher), so no single absent file implies removal; only the directory is
-    authoritative there, and a deleted run whose directory survives waits for
-    the regular rediscovery."""
+    authoritative there, and a deleted run whose directory survives is caught
+    when its parent directory is re-listed."""
     try:
         if not job.state.path.is_dir():
             return False
@@ -2813,7 +2806,12 @@ class MonitorApp(App):
         # The job the geometry pane names on its bottom border, which a
         # notice replaces only while the pane is maximized.
         self._geometry_label = ""
-        self._last_discover = time.monotonic()
+        # The tree's directories as the last listing saw them (#204, #210):
+        # the scan worker walks the whole root once, then re-lists the
+        # directories whose mtime changed, and any still young enough to be
+        # settling. `_force_discover` asks for the whole walk again (`r`, a
+        # remote sync that moved anything, a focus naming an unknown Job).
+        self._listing: Listing | None = None
         self._force_discover = False
         # The events the JobsList raised during a scan, announced once when the
         # scan finishes rather than at each progress apply. The list's own
@@ -3039,10 +3037,9 @@ class MonitorApp(App):
             steer.remove_stale()
         except OSError:
             pass
-        discover_started = time.monotonic()
-        refs = discover(self.root, self.exclude)
-        self._startup_discover_s = time.monotonic() - discover_started
-        self.jobs = [Job.from_ref(ref, self.root) for ref in refs]
+        # The walk that fills the list runs on the scan worker (#204, #210),
+        # so the app draws at once and the first rows appear when it ends.
+        self.jobs = []
 
         table = self.query_one("#job_table", JobTree)
         table.border_title = "jobs"
@@ -3050,13 +3047,6 @@ class MonitorApp(App):
         table.zebra_stripes = True
         table.add_column("job", width=self._job_col_width(), key="job")
         table.add_column("status", width=STATUS_COL_WIDTH, key="status")
-        if self.jobs:
-            self.selected_label = self.jobs[0].label
-            # The tree opens on the selected job: its branch open, every
-            # other folder closed (D2, D10).
-            entries = self._tree_entries()
-            self.jobs_list.set_folds(
-                set(jobtree.ancestors(self.jobs[0].label, entries)))
         self._rebuild_rows()
 
         self.query_one("#geometry").border_title = self._geometry_title()
@@ -3069,7 +3059,7 @@ class MonitorApp(App):
         self.set_interval(FOCUS_CHECK_S, self._check_focus)
         if self.mirror is not None:
             # The first sync fills the empty mirror the scan above ran on;
-            # `_synced` asks for a rediscovery when it brought anything.
+            # `_synced` asks for a whole walk when it brought anything.
             self._set_status_line(f"{self.mirror.spec} · connecting")
             self._sync()
             self.set_interval(REMOTE_SYNC_S, self._sync)
@@ -3611,7 +3601,7 @@ class MonitorApp(App):
 
     def _mirror_progress(self) -> None:
         # More bytes are in the mirror while the first sync of a big tree
-        # still runs: rediscover so the jobs just arrived get rows.
+        # still runs: walk again so the jobs just arrived get rows.
         self._force_discover = True
         self.refresh_all()
 
@@ -3655,16 +3645,28 @@ class MonitorApp(App):
         read: list[tuple[str, float]] = []
         try:
             jobs = list(self.jobs)
-            removed = any(not _job_on_disk(job) for job in jobs)
-            full = (self._force_discover or removed
-                    or time.monotonic() - self._last_discover >= REDISCOVER_SECONDS)
-            if full:
+            # ADR-0002: the per-Job stat drops a Job removed from disk within
+            # a tick, without asking the walk to decide it.
+            gone_now = {job.label for job in jobs if not _job_on_disk(job)}
+            if gone_now:
+                self.call_from_thread(self._apply_discovery, [], gone_now)
+                jobs = [job for job in jobs if job.label not in gone_now]
+            full = False
+            if self._listing is None:
+                # The one full walk at start (#204, #210), off the UI thread.
                 self._force_discover = False
-                discover_started = time.monotonic()
-                new, gone = self._rediscover()
-                discover_s = time.monotonic() - discover_started
-                if new or gone:
-                    self.call_from_thread(self._apply_discovery, new, gone)
+                refs, self._startup_discover_s = self._full_discovery()
+            elif self._force_discover:
+                self._force_discover = False
+                refs, discover_s = self._full_discovery()
+                full = True
+            else:
+                refs = self._listing.refresh()
+            new, gone = self._new_and_gone(refs)
+            if new:
+                self.call_from_thread(self._apply_discovery, new, gone)
+            elif gone:
+                self.call_from_thread(self._apply_discovery, [], gone)
             snapshot = self.probe.snapshot([job.state.path for job in jobs])
             now = time.time()
             selected = self.selected_job()
@@ -3752,11 +3754,16 @@ class MonitorApp(App):
                 # pane closing in the 60 s before the timer's first save.
                 self.save_cache(offsets)
                 self._first_save_done = True
-            # The first pass follows the discovery at start, so it is reported
-            # as a full pass with that discovery's time.
+            # The walk at start runs inside a pass that had no Jobs to read
+            # (the pass snapshotted the list before the walk), so the first
+            # pass that had those Jobs is reported as a full pass with the
+            # walk's time (#210).
             startup, self._startup_discover_s = self._startup_discover_s, None
             if startup is not None and not full:
-                full, discover_s = True, startup
+                if jobs:
+                    full, discover_s = True, startup
+                else:
+                    self._startup_discover_s = startup
             self._publish_scan(started, full, discover_s, read)
         finally:
             self._scan_lock.release()
@@ -3768,10 +3775,10 @@ class MonitorApp(App):
         """Publish what this scan pass cost, so an agent can answer "why is
         the TUI slow?" without a profiler: the pass's wall time, the
         discovery's, and every job it read with its parse time, slowest
-        first. A job the pass skipped is absent. `last_full` repeats those
-        four values of the last full pass -- the first pass, or one that
-        rediscovered the tree -- since only a full pass has a discovery and
-        the finished jobs, and the next pass follows seconds later. Written
+        first. A job the pass skipped is absent. A full pass is the walk at
+        start or one `r` asked for (#210): `last_full` repeats those four
+        values of the last one, since only a full pass has a walk and the
+        finished jobs, and the next pass follows seconds later. Written
         atomically beside the view file, by this TUI alone, after each pass
         (D3). A pass still unwinding as the TUI exits writes nothing:
         `on_unmount` has already removed the file, and a stale one would name
@@ -3805,13 +3812,24 @@ class MonitorApp(App):
             # A read-only state directory must not stop the TUI.
             pass
 
-    def _rediscover(self) -> tuple[list, set]:
-        """Find jobs that appeared since launch and those whose directory or
-        input is no longer on disk (ADR-0002). Runs in the scan thread and
-        returns the new Jobs and the removed Labels as plain data; the main
-        thread applies them to the list, which is mutated only there."""
-        self._last_discover = time.monotonic()
-        refs = discover(self.root, self.exclude)
+    def _full_discovery(self) -> tuple[list, float]:
+        """Walk the whole tree once, timing it, and keep the listing the
+        later ticks re-list from (#204, #210). Runs on the scan thread; the
+        walk's states are handed to `Listing` so the tree is not walked a
+        second time."""
+        states: dict = {}
+        started = time.monotonic()
+        refs = discover(self.root, self.exclude, states)
+        self._listing = Listing(self.root, self.exclude, states)
+        return refs, time.monotonic() - started
+
+    def _new_and_gone(self, refs: list) -> tuple[list, set]:
+        """Find jobs that appeared since the last listing and those whose
+        directory or input is no longer there (ADR-0002). `refs` is the
+        listing's current jobs -- the full walk at start or on `r`, else the
+        re-listing of the directories that changed. Runs in the scan thread
+        and returns the new Jobs and the removed Labels as plain data; the
+        main thread applies them to the list, which is mutated only there."""
         known = {job.label for job in self.jobs}
         current = {ref.label for ref in refs}
         by_label = {job.label: job for job in self.jobs}
@@ -3983,10 +4001,21 @@ class MonitorApp(App):
         job's own folder itself (D10)."""
         selected_removed = self.selected_label in removed
         successor = self._successor_label(removed) if selected_removed else None
+        first = self.selected_label is None and (bool(new) or bool(self.jobs))
         self.jobs_list.apply_discovery(new, removed)
         if selected_removed:
             self.selected_label = successor
+        if first and self.jobs:
+            # The first Jobs arrive from the worker's walk (#204, #210): the
+            # tree opens on the first one's branch, as it did when the walk
+            # ran in `on_mount`.
+            self.selected_label = self.jobs[0].label
+            entries = self._tree_entries()
+            self.jobs_list.set_folds(
+                set(jobtree.ancestors(self.jobs[0].label, entries)))
         self._rebuild_rows()
+        if first:
+            self.update_detail()
         if removed:
             if successor is not None:
                 self._select_label(successor)
