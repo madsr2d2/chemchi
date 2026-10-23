@@ -2857,11 +2857,9 @@ class MonitorApp(App):
         # Set on the way out, so a scan still unwinding does not write its
         # cost file back after `on_unmount` removed it (D3).
         self._exiting = False
-        # How long the discovery at start took, until the first scan pass
-        # reports it; and the last full pass's part of the scan file, which
-        # every later pass repeats, because a pass 3 s later would otherwise
-        # replace the only record of a discovery and of the finished jobs.
-        self._startup_discover_s: float | None = None
+        # The last full pass's part of the scan file, which every later pass
+        # repeats, because a pass 3 s later would otherwise replace the only
+        # record of a discovery and of the finished jobs.
         self._last_full_scan: dict | None = None
         # The agent's last `orcamon focus` (D1), published for the agent to
         # read back in the view file.
@@ -3652,10 +3650,12 @@ class MonitorApp(App):
                 self.call_from_thread(self._apply_discovery, [], gone_now)
                 jobs = [job for job in jobs if job.label not in gone_now]
             full = False
-            if self._listing is None:
+            start_walk = self._listing is None
+            if start_walk:
                 # The one full walk at start (#204, #210), off the UI thread.
                 self._force_discover = False
-                refs, self._startup_discover_s = self._full_discovery()
+                refs, discover_s = self._full_discovery()
+                full = True
             elif self._force_discover:
                 self._force_discover = False
                 refs, discover_s = self._full_discovery()
@@ -3667,6 +3667,11 @@ class MonitorApp(App):
                 self.call_from_thread(self._apply_discovery, new, gone)
             elif gone:
                 self.call_from_thread(self._apply_discovery, [], gone)
+            if start_walk:
+                # The list was empty when the pass began: read the Jobs the
+                # walk just found in this pass, so the rows have their
+                # statuses at once rather than a tick later.
+                jobs = list(self.jobs)
             snapshot = self.probe.snapshot([job.state.path for job in jobs])
             now = time.time()
             selected = self.selected_job()
@@ -3685,9 +3690,11 @@ class MonitorApp(App):
             for job in order:
                 liveness = live[job.label]
                 # A finished, failed or stopped Job only changes if it is
-                # re-run, and `update_job` notices a replaced file whenever it
-                # is next read -- so between full passes it is not read.
-                if not full and job.parsed and job.status in TERMINAL:
+                # re-run, so between full passes it is not read -- unless its
+                # process is back or its log moved, which is a re-run.
+                if (not full and job.parsed and job.status in TERMINAL
+                        and not (liveness.alive or liveness.queued)
+                        and not job.log_moved()):
                     continue
                 # The last full read left it running, stalled? or queued: read
                 # it once more after its process goes, so it reaches its final
@@ -3708,6 +3715,10 @@ class MonitorApp(App):
                                           and liveness.alive is None):
                         needs_full = True
                 if not needs_full:
+                    if job.parsed:
+                        # Left while quiet or not run: the full state goes
+                        # now, as for any Job the person moved away from.
+                        self._release(job, offsets)
                     job.set_cheap(answer.status, liveness, answer.has_out)
                     cheap_batch.append(job.label)
                     continue
@@ -3739,11 +3750,7 @@ class MonitorApp(App):
                 if (liveness.alive or liveness.queued
                         or job.status in (Status.RUNNING, Status.STALLED, Status.QUEUED)):
                     continue
-                with job.lock:
-                    if self.use_cache:
-                        cache.save(job.state)
-                    job.release()
-                offsets[job.label] = None
+                self._release(job, offsets)
                 cheap_batch.append(job.label)
             if self.use_cache and time.monotonic() - self._last_cache_save >= CACHE_SAVE_S:
                 self.save_cache(offsets)
@@ -3754,16 +3761,6 @@ class MonitorApp(App):
                 # pane closing in the 60 s before the timer's first save.
                 self.save_cache(offsets)
                 self._first_save_done = True
-            # The walk at start runs inside a pass that had no Jobs to read
-            # (the pass snapshotted the list before the walk), so the first
-            # pass that had those Jobs is reported as a full pass with the
-            # walk's time (#210).
-            startup, self._startup_discover_s = self._startup_discover_s, None
-            if startup is not None and not full:
-                if jobs:
-                    full, discover_s = True, startup
-                else:
-                    self._startup_discover_s = startup
             self._publish_scan(started, full, discover_s, read)
         finally:
             self._scan_lock.release()
@@ -3812,6 +3809,15 @@ class MonitorApp(App):
         except OSError:
             # A read-only state directory must not stop the TUI.
             pass
+
+    def _release(self, job: Job, offsets: dict) -> None:
+        """Drop a Job's full state after writing its cache entry, so the next
+        full read resumes from it (#204, #208). Scan thread."""
+        with job.lock:
+            if self.use_cache:
+                cache.save(job.state)
+            job.release()
+        offsets[job.label] = None
 
     def _full_discovery(self) -> tuple[list, float]:
         """Walk the whole tree once, timing it, and keep the listing the
