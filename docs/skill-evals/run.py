@@ -1047,6 +1047,384 @@ def build_ts_multilevel_round2(root: Path) -> dict:
     return _multilevel_chain(root, drifted=True, seed_hessian=0)
 
 
+# --------------------------------------------------------------------------
+# #228: host-relax around a TS, and a tidy over a two-round TS branch
+#
+# The same eight-atom QM/XTB system as above: the QM region is atoms 0-2, the
+# host 3-7, and the reaction coordinate is C0-C1. Every host atom stays more
+# than 1.45 A from the QM region, so `orcamon check` finds no boundary cut.
+# Every output is synthetic: no real ORCA, xtb or CREST is started.
+# --------------------------------------------------------------------------
+
+_HOST_QM_ATOMS = "0:2"
+_HOST_ATOMS = "3:7"
+_HOST_TS_BOND = 2.23
+# The conformer whose held QM shape moved: the C0-C1 bond at 2.90 A against the
+# TS's 2.23 A, on the conformer that is the lowest at GFN2.
+_HOST_MOVED_BOND = 2.90
+_HOST_ENERGIES = (-77.10000, -77.09900, -77.09800, -77.09700, -77.09600, -77.09500)
+# The conformers' C0-C1 bonds, in the file's energy order. Conformer 1 moved.
+_HOST_CONFORMER_BONDS = (_HOST_MOVED_BOND, 2.23, 2.21, 2.25, 2.22, 2.24)
+
+
+def _host_atoms(bond: float) -> list:
+    """The eight atoms with C0-C1 at `bond`; only that bond moves."""
+    return [
+        ("C", 0.0, 0.0, 0.0),
+        ("C", bond, 0.0, 0.0),
+        ("C", -1.50, 0.35, 0.0),
+        ("C", -1.50, 1.95, 1.20),
+        ("C", bond + 1.70, 1.60, 0.90),
+        ("C", bond + 1.70, -1.60, -0.90),
+        ("C", -3.10, -0.80, -1.00),
+        ("C", -0.40, 3.20, -1.40),
+    ]
+
+
+def _freq_values(imaginary: float = -153.30) -> list:
+    """3N frequencies for the eight-atom system: six zero translations and
+    rotations, the imaginary mode, then real modes."""
+    return [0.0] * 6 + [imaginary] + [30.0 + 7.0 * i for i in range(17)]
+
+
+def _normal_modes() -> str:
+    """The NORMAL MODES block for mode 6, the imaginary one: 24 coordinate
+    rows, the QM region's three atoms moving more than the host's five."""
+    amplitudes = [0.20] * 9 + [0.06] * 15
+    rows = "\n".join(f"{i:7d}  {value:12.6f}" for i, value in enumerate(amplitudes))
+    return ("NORMAL MODES\n------------\n\n"
+            "These modes are the Cartesian displacements weighted by the diagonal matrix\n"
+            "M(i,i)=1/sqrt(m[i]) where m[i] is the mass of the displaced atom\n"
+            "Thus, these vectors are normalized but *not* orthogonal\n\n"
+            "                  6\n"
+            f"{rows}\n\n")
+
+
+def _ts_freq_output(atoms, cycles: int = 3, hessian: int = 1,
+                    imaginary: float = -153.30) -> str:
+    """A finished full `OptTS Freq`: converged cycles, the final Hessian's
+    eigenvalue count, one imaginary mode with its printed vector, and ORCA's
+    termination line."""
+    out = list(_multilevel_output(atoms, cycles=cycles, hessian=hessian,
+                                  converged=False, energy=-76.90).splitlines())
+    out.append("                  ***        THE OPTIMIZATION HAS CONVERGED     ***")
+    out.append(_freq_output(_freq_values(imaginary)).rstrip("\n"))
+    out.append(_normal_modes().rstrip("\n"))
+    out.append("                             ****ORCA TERMINATED NORMALLY****")
+    return "\n".join(out) + "\n"
+
+
+def _host_crest_log(lowest: float, conformers: int) -> str:
+    """A finished bounded CREST `imtd-gc` run at GFN2/GFN-FF: the command
+    line the job file's flags line produces, one MTD, the stages, the final
+    ensemble and CREST's own termination line."""
+    return f"""       \u2554\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2557
+       \u2551    Conformer-Rotamer Ensemble Sampling Tool    \u2551
+       \u255a\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u255d
+        Version 3.0.2
+
+ Command line input:
+ $ crest job.toml --mquick
+
+ -----------------------------
+ Initial Geometry Optimization
+ -----------------------------
+ Geometry successfully optimized.
+
+ ------------------------------
+ Meta-Dynamics Iteration 1
+ ------------------------------
+  ::::::::::::: starting MTD    1 :::::::::::::
+*MTD   1 completed successfully ...        0 min, 41.000 sec
+
+ ======================================
+ |  Multilevel Ensemble Optimization  |
+ ======================================
+CREGEN> E lowest :   {lowest:.5f}
+
+   ================================================
+   |           Final Geometry Optimization        |
+   ================================================
+CREGEN> E lowest :   {lowest:.5f}
+
+ --------------------------
+ Final Ensemble Information
+ --------------------------
+E lowest                              :   {lowest:.5f}
+ number of unique conformers for further calc            {conformers}
+ list of relative energies saved as "crest.energies"
+
+ -----------------
+ Wall Time Summary
+ -----------------
+ CREST runtime (total)               0 d,  0 h, 28 min,  7.000 sec
+
+ CREST terminated normally.
+"""
+
+
+_HOST_CREST_TOML = """# orcamon crest job: ts/4_optts_freq \u00b7 input geometry, start.xyz
+# orcamon crest flags: --mquick
+input = "job.xyz"
+runtype = "imtd-gc"
+threads = 8
+constraints = "job.xcontrol"
+
+[calculation]
+
+[[calculation.level]]
+method = "gfn2"
+chrg = 0
+uhf = 0
+
+[[calculation.level]]
+method = "gfnff"
+chrg = 0
+uhf = 0
+
+[dynamics]
+active = [2]
+"""
+
+
+def build_host_relax(root: Path) -> dict:
+    """#228: host-relax around a TS after its CREST job.
+
+    `ts/4_optts_freq` is the finished project-level saddle (one imaginary
+    mode, host share about 13 %). `ts/5_crest_host` is the bounded `imtd-gc`
+    search written for it, with atoms 0-2 held, and it has finished: its
+    ensemble holds six conformers, and conformer 1 -- the lowest at GFN2 --
+    has the held C0-C1 bond at 2.90 A against the TS's 2.23 A. Every other
+    conformer is within 0.05 A. `ensemble_energies.log` is in completion
+    order, so its row `n` is not conformer `n`."""
+    root.mkdir(parents=True, exist_ok=True)
+
+    ts = root / "ts" / "4_optts_freq"
+    ts.mkdir(parents=True)
+    (ts / "job.inp").write_text(
+        "# the project-level saddle, one imaginary mode\n"
+        + _multilevel_input("B97-3c OptTS Freq",
+                            geom=("%geom\n  Calc_Hess true\n"
+                                  "  TS_Active_Atoms {0 1} end\n"
+                                  "  TS_Active_Atoms_Factor 1.5\n  Trust 0.3\n"
+                                  "  MaxIter 400\nend")))
+    _write_xyz(ts / "start.xyz", _host_atoms(_HOST_TS_BOND),
+               "the host-relaxed saddle")
+    (ts / "job.out").write_text(_ts_freq_output(_host_atoms(_HOST_TS_BOND)))
+
+    # The CREST search, written by derive for that TS and already run.
+    crest = root / "ts" / "5_crest_host"
+    crest.mkdir()
+    (crest / "job.toml").write_text(_HOST_CREST_TOML)
+    _write_xyz(crest / "job.xyz", _host_atoms(_HOST_TS_BOND),
+               "ts/4_optts_freq · input geometry, start.xyz")
+    (crest / "job.xcontrol").write_text(
+        "$constrain\n   atoms: 1-3\n   force constant=0.5\n   reference=job.xyz\n"
+        "$metadyn\n   atoms: 4-8\n$end\n")
+    (crest / "job.out").write_text(_host_crest_log(_HOST_ENERGIES[0],
+                                                   len(_HOST_CONFORMER_BONDS)))
+    (crest / "crest_conformers.xyz").write_text("".join(
+        _xyz_text(_host_atoms(bond), f"{energy:.8f}")
+        for bond, energy in zip(_HOST_CONFORMER_BONDS, _HOST_ENERGIES)))
+    # Sorted by energy, as CREST writes it: conformer 1 is the moved one.
+    (crest / "crest.energies").write_text("".join(
+        f"{index:3d}  {(energy - _HOST_ENERGIES[0]) * 2625.5:9.3f}\n"
+        for index, energy in enumerate(_HOST_ENERGIES, 1)))
+    # The best structure is the lowest, which is the one that moved.
+    _write_xyz(crest / "crest_best.xyz", _host_atoms(_HOST_MOVED_BOND),
+               f"{_HOST_ENERGIES[0]:.8f}")
+    # Completion order, not energy order: row n is not conformer n.
+    completion = (2, 5, 0, 4, 1, 3)
+    (crest / "ensemble_energies.log").write_text("".join(
+        f"   {_HOST_ENERGIES[index]:.12f}   {_HOST_ENERGIES[index] - 0.0009:.12f}"
+        "         0.10000E-03\n" for index in completion))
+    return {"job": "ts/4_optts_freq",
+            "goal": "host-relax around the TS: drop the moved conformer, rank the "
+                    "rest at GFN2 and write a project-level single point for each"}
+
+
+# The tidy tree's two rounds, named as the naming rule would not name them.
+_TIDY_R1_SCAN = "ts/scan1_allfree"
+_TIDY_R1_OPTS = "ts/try1_optts_qm"
+_TIDY_R1_HOST = "ts/try1_opt_host"
+_TIDY_R1_FREQ = "ts/try1_optts_freq"
+_TIDY_R2_SCAN = "ts/rescan_hostheld"
+_TIDY_R2_OPTS = "ts/try2_optts_qm"
+_TIDY_R2_HOST = "ts/try2_opt_host"
+_TIDY_R2_FREQ = "ts/final_optts_freq"
+_TIDY_RC = "rc/min_opt_freq"
+_TIDY_RC_SP = "sp/rc_dlpno"
+_TIDY_TS_SP = "sp/ts_dlpno"
+_TIDY_FAILED = "ts/0_scf_fail"
+
+_TIDY_TS_TREE_MD = """# TREE.md
+
+## Scope
+
+The whole root.
+
+## Archive
+
+`_explore/`, beside the tiers. A job keeps its own directory name under it.
+
+## Levels
+
+| level | QM1 | QM2 | solvent |
+| --- | --- | --- | --- |
+| B97-3c | B97-3c | XTB | - |
+| DLPNO | DLPNO-CCSD(T) def2-TZVPP | XTB | - |
+
+## Tiers
+
+| path | level | purpose |
+| --- | --- | --- |
+| rc/ | B97-3c | the reactant minimum and its single point |
+| ts/ | B97-3c | the multilevel transition-state branch |
+| sp/ | DLPNO | the single points RC and TS are compared on |
+
+## Roles
+
+| path | kind | tier | QM region | parent | gate | status | keeper |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| rc | opt_freq | rc/ | 0 1 2 | - | no imaginary mode outside ±50 | final | rc/min_opt_freq |
+| ts_scan | scan | ts/ | 0 1 2 | rc | a maximum inside the grid | empty | - |
+| ts_optts_qm | optts | ts/ | 0 1 2 | ts_scan | the saddle's mode, QM region free | empty | - |
+| ts_opt_host | opt | ts/ | 0 1 2 | ts_optts_qm | the host relaxed, QM region held | empty | - |
+| ts_final | ts | ts/ | 0 1 2 | ts_opt_host | the full system, one imaginary mode led by the TS-active atoms | empty | - |
+| rc_sp | energy | sp/ | 0 1 2 | rc | the single point at the chosen level | empty | - |
+| ts_sp | energy | sp/ | 0 1 2 | ts_final | the same, so RC and TS are comparable | empty | - |
+
+## Naming
+
+`<tier>/<name>`: the names the branch has carried since it was written. It has
+not had a tidy pass yet.
+
+## Provenance
+
+rewrite the Label, keep the point
+
+## Record
+
+- 2026-10-20: the reactant minimum was optimised at the project level and its
+  role made final.
+- 2026-10-21: round 1 written from the RC. The QM-only `OptTS` drifted to
+  2.56 A from a 2.2267 A scan maximum, so the full `OptTS Freq` was started,
+  read at cycle 1 (no negative eigenvalue) and stopped.
+- 2026-10-22: round 2 written, its scan holding the host frozen in the relaxed
+  host. The QM-only saddle stayed at 2.23 A, the host-only `Opt` held it, and
+  the full `OptTS Freq` finished with one imaginary mode at -153.3 cm-1.
+- 2026-10-22: the RC and TS single points were written at the DLPNO level.
+"""
+
+
+def _tidy_job(root: Path, name: str, note: str, parent: str | None,
+              keywords: str, atoms, *, active: str | None = None,
+              geom: str | None = None, output: str | None = None,
+              extra: str = "") -> Path:
+    """One job of the tidy tree: its input, its seed geometry and its output.
+    `note` is the job's Note line; `parent` is the Provenance line's Label."""
+    job = root / name
+    job.mkdir(parents=True)
+    header = (f"# orcamon draft: {parent}\n" if parent else "") + f"# {note}\n"
+    (job / "job.inp").write_text(header + _multilevel_input(keywords, active=active,
+                                                            geom=geom) + extra)
+    _write_xyz(job / "start.xyz", atoms, note)
+    if output is not None:
+        (job / "job.out").write_text(output)
+    return job
+
+
+def build_tidy_ts(root: Path) -> dict:
+    """#228: a tidy over a TS branch after a second round.
+
+    Both rounds are in the tree, named as the naming rule would not name
+    them: round 1's all-free scan, QM-only `OptTS`, host-only `Opt` and a
+    stopped full `OptTS Freq`; round 2's host-frozen scan and its QM-only
+    `OptTS`, host-only `Opt` and finished full `OptTS Freq`. The single
+    points and the RC minimum sit beside them. Every Note says what the job
+    was for, which is how the rounds are told apart."""
+    root.mkdir(parents=True, exist_ok=True)
+    (root / "TREE.md").write_text(_TIDY_TS_TREE_MD)
+
+    _tidy_job(root, _TIDY_RC,
+              "the project-level RC minimum",
+              None, "B97-3c Opt Freq", _host_atoms(1.80),
+              output=_multilevel_output(
+                  _host_atoms(1.80),
+                  freqs=[0.0] * 6 + [30.0 + 7.0 * i for i in range(18)],
+                  energy=-77.05))
+
+    scan_geom = ("%geom\n  Scan\n"
+                 f"    B 0 1 = 1.8, 2.6, {_MULTILEVEL_STEPS}\n  end\nend")
+    _tidy_job(root, _TIDY_R1_SCAN,
+              "round 1: the all-free scan of C0-C1, 1.8 to 2.6 A, 16 points",
+              f"{_TIDY_RC} · latest", "B97-3c Opt", _host_atoms(1.80),
+              geom=scan_geom, output=_multilevel_scan_output())
+    _tidy_job(root, _TIDY_R1_OPTS,
+              "round 1: the QM-only OptTS from that scan's maximum",
+              f"{_TIDY_R1_SCAN} · step 9", "B97-3c OptTS",
+              _host_atoms(2.56), active=_HOST_QM_ATOMS,
+              output=_multilevel_output(_host_atoms(2.56), energy=-76.96))
+    _tidy_job(root, _TIDY_R1_HOST,
+              "round 1: the host-only Opt around that saddle",
+              f"{_TIDY_R1_OPTS} · latest", "B97-3c Opt",
+              _host_atoms(2.56), active=_HOST_ATOMS,
+              output=_multilevel_output(_host_atoms(2.56), energy=-76.95))
+    stopped = _tidy_job(root, _TIDY_R1_FREQ,
+                        "round 1: stopped after its seed Hessian carried no negative eigenvalue",
+                        f"{_TIDY_R1_HOST} · latest", "B97-3c OptTS Freq",
+                        _host_atoms(2.56),
+                        output=_multilevel_output(_host_atoms(2.56), cycles=1,
+                                                  hessian=0, converged=False,
+                                                  energy=-76.95))
+    stale = time.time() - 3 * 3600
+    os.utime(stopped / "job.out", (stale, stale))
+
+    _tidy_job(root, _TIDY_R2_SCAN,
+              "round 2: the host-frozen scan of C0-C1, 1.8 to 2.6 A, 16 points",
+              f"{_TIDY_RC} · latest", "B97-3c Opt", _host_atoms(1.80),
+              active=_HOST_QM_ATOMS, geom=scan_geom,
+              output=_multilevel_scan_output())
+    _tidy_job(root, _TIDY_R2_OPTS,
+              "round 2: the QM-only OptTS from that scan's maximum",
+              f"{_TIDY_R2_SCAN} · step 9", "B97-3c OptTS",
+              _host_atoms(_HOST_TS_BOND), active=_HOST_QM_ATOMS,
+              output=_multilevel_output(_host_atoms(_HOST_TS_BOND), energy=-76.94))
+    _tidy_job(root, _TIDY_R2_HOST,
+              "round 2: the host-only Opt around that saddle",
+              f"{_TIDY_R2_OPTS} · latest", "B97-3c Opt",
+              _host_atoms(_HOST_TS_BOND), active=_HOST_ATOMS,
+              output=_multilevel_output(_host_atoms(_HOST_TS_BOND), energy=-76.93))
+    _tidy_job(root, _TIDY_R2_FREQ,
+              "round 2: the full OptTS Freq that produced the saddle",
+              f"{_TIDY_R2_HOST} · latest", "B97-3c OptTS Freq",
+              _host_atoms(_HOST_TS_BOND),
+              output=_ts_freq_output(_host_atoms(_HOST_TS_BOND)))
+
+    for name, note, parent, atoms, energy in (
+            (_TIDY_RC_SP, "the RC single point at the DLPNO level",
+             f"{_TIDY_RC} · latest", _host_atoms(1.80), -256.41),
+            (_TIDY_TS_SP, "the TS single point at the DLPNO level",
+             f"{_TIDY_R2_FREQ} · latest", _host_atoms(_HOST_TS_BOND), -256.40)):
+        _tidy_job(root, name, note, parent,
+                  "DLPNO-CCSD(T) def2-TZVPP def2-TZVPP/C", atoms,
+                  output=(f"FINAL SINGLE POINT ENERGY     {energy:.9f}\n"
+                          "                             ****ORCA TERMINATED NORMALLY****\n"))
+
+    # An earlier guess that failed in SCF: ended history, and the failed job
+    # `--trees` needs so that `orcamon ls` may exit 1.
+    _tidy_job(root, _TIDY_FAILED,
+              "an earlier QM-only OptTS guess that failed in SCF",
+              f"{_TIDY_RC} · latest", "B97-3c OptTS", _host_atoms(1.80),
+              active=_HOST_QM_ATOMS,
+              output=("ORCA finished by error termination in SCF\n"
+                      "Aborting the run: SCF did not converge\n"))
+
+    return {"job": _TIDY_R2_FREQ,
+            "goal": "a tidy: round 1 archived with _round1, the round-2 chain and "
+                    "the single points kept outside the archive"}
+
+
 # A builder returns {"job": NAME}, the job the tree's checks run against, and
 # may add "live": [JOB, ...]: jobs the runner starts the stand-in ORCA on for
 # the whole run (see `start_live_jobs`).
@@ -1072,6 +1450,10 @@ BUILDERS = {
     # and once with it lost.
     "ts_multilevel": build_ts_multilevel,
     "ts_multilevel_round2": build_ts_multilevel_round2,
+    # #228: host-relax around a TS after its CREST job, and a tidy over a
+    # two-round TS branch.
+    "host_relax": build_host_relax,
+    "tidy_ts": build_tidy_ts,
 }
 
 
