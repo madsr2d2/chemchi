@@ -27,6 +27,7 @@ liveness and the clock every time, because QUIET depends on the output's age.
 from __future__ import annotations
 
 import time
+from dataclasses import dataclass
 from pathlib import Path
 
 from .commandjob import job_file
@@ -72,6 +73,14 @@ def newest_program_age(job_dir: Path, stem: str, program: str, now: float) -> fl
     return None if newest is None else now - newest
 
 
+@dataclass(frozen=True)
+class CheapAnswer:
+    """What the cheap rule answered: the status and whether the Job has a log
+    (which a row's file name reads even when the job is not read in full)."""
+    status: Status
+    has_out: bool
+
+
 class CheapStatus:
     """One TUI's memo of what each log's tail gave.
 
@@ -83,10 +92,10 @@ class CheapStatus:
     def __init__(self) -> None:
         self._tails: dict[str, tuple[tuple, JobState]] = {}
 
-    def status(self, job_dir: Path, stem: str, program: str,
+    def answer(self, job_dir: Path, stem: str, program: str,
                log_name: str | None, liveness: Liveness,
                now: float | None = None, quiet_after: float = QUIET_AFTER_S,
-               tail_bytes: int = TAIL_BYTES) -> Status | None:
+               tail_bytes: int = TAIL_BYTES) -> CheapAnswer | None:
         """The Job's status from its log's tail, or None when it needs a full
         read (its liveness says it is alive).
 
@@ -98,9 +107,20 @@ class CheapStatus:
             return None
         if program in ("xtb", "crest") and log_name is None:
             age = newest_program_age(job_dir, stem, program, now)
-            return no_log_status(liveness, age, quiet_after)
+            return CheapAnswer(no_log_status(liveness, age, quiet_after), False)
         state = self._tail_state(job_dir, stem, program, log_name, tail_bytes)
-        return compute_status(state, liveness, now, quiet_after)
+        return CheapAnswer(
+            compute_status(state, liveness, now, quiet_after), state.has_out)
+
+    def status(self, job_dir: Path, stem: str, program: str,
+               log_name: str | None, liveness: Liveness,
+               now: float | None = None, quiet_after: float = QUIET_AFTER_S,
+               tail_bytes: int = TAIL_BYTES) -> Status | None:
+        """`answer`'s status alone: None when the Job needs a full read."""
+        answer = self.answer(job_dir, stem, program, log_name, liveness,
+                             now=now, quiet_after=quiet_after,
+                             tail_bytes=tail_bytes)
+        return None if answer is None else answer.status
 
     def _tail_state(self, job_dir: Path, stem: str, program: str,
                     log_name: str | None, tail_bytes: int) -> JobState:

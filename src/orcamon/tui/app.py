@@ -34,7 +34,7 @@ from textual.widgets.data_table import CellDoesNotExist, ColumnKey, RowDoesNotEx
 from textual.widgets.option_list import Option
 from textual_plotext import PlotextPlot
 
-from ..core import cache, paths, remote, selection, steer, vibrations
+from ..core import cache, cheap, paths, remote, selection, steer, vibrations
 from ..core.crestlog import crest_progress
 from ..core.discovery import discover
 from ..core.draft import (
@@ -46,7 +46,7 @@ from ..core.geometry import (
     toggle_selection, view_along,
 )
 from ..core.job import Job
-from ..core.liveness import lookup, make_probe
+from ..core.liveness import lookup, make_probe, resolved
 from ..core.parser import HISTORY_LEN
 from ..core import bondorders
 from ..core.report import (
@@ -2833,6 +2833,9 @@ class MonitorApp(App):
         else:
             self.probe = make_probe(liveness, quiet_after=quiet_after)
         self.quiet_after = quiet_after
+        # The cheap status's tail memo (#204, #205): one entry per log, so a
+        # row whose output is unchanged costs a stat per tick.
+        self._cheap = cheap.CheapStatus()
         # The jobs list owns the Job list, Search, Sort, the folds, the
         # selection and the derived rows (search, sort, D7, D8, D10); the
         # application is a thin adapter that paints its rows and themes them.
@@ -2872,6 +2875,8 @@ class MonitorApp(App):
         # Where `b` returns to: (label, selection, mode index) as they were
         # before the agent's last focus (D1). One level only, by decision.
         self._back: tuple | None = None
+        # A `b` whose Job is being read: applied when the read lands.
+        self._pending_back: tuple | None = None
 
     # Thin forwards to the JobsList, so existing call sites (and the headless
     # TUI tests that read them) keep working unchanged while the list gains
@@ -3159,17 +3164,45 @@ class MonitorApp(App):
             return
         job = self.selected_job()
         if job is None or geometry.session.job is not job:
-            # The scan held the job's lock, so the pane skipped the render;
-            # keep `_back` and let the next press retry.
-            self.notify("the job is being read; press b again")
+            # The Job left behind may have been released (#204), so it is
+            # being read again: keep `_back` and apply it when the read lands.
+            # `b` again also retries it.
+            self._pending_back = self._back
+            self._ensure_read(job)
             return
         self._back = None
+        self._pending_back = None
+        self._apply_back(selection, mode, group)
+
+    def _apply_back(self, selection, mode, group) -> None:
+        try:
+            geometry = self.query_one("#geometry")
+        except NoMatches:
+            return
         geometry.set_selection(selection)
         geometry.set_group(group)
         if mode is not None:
             geometry.show_mode(mode)
         else:
             geometry.clear_mode()
+
+    def _finish_pending_back(self) -> None:
+        """Apply a `b` that had to wait for its Job's full read (#204)."""
+        if self._pending_back is None:
+            return
+        label = self._pending_back[0]
+        job = self.selected_job()
+        try:
+            geometry = self.query_one("#geometry")
+        except NoMatches:
+            return
+        if (job is None or job.label != label or not job.parsed
+                or geometry.session.job is not job):
+            return
+        _label, selection, mode, group = self._pending_back
+        self._pending_back = None
+        self._back = None
+        self._apply_back(selection, mode, group)
 
     def drafts_refused(self) -> str | None:
         """Why this pane refuses to preview or write an edit, or None (D11):
@@ -3367,6 +3400,13 @@ class MonitorApp(App):
             pass
         self.selected_label = label
         self.update_detail()
+        self._ensure_read(self.selected_job())
+
+    def _ensure_read(self, job: Job | None) -> None:
+        """Ask for a scan when the opened Job has no full state: opening it
+        reads it in full (#204, #207), on the scan worker as ever."""
+        if job is not None and not job.parsed and not self._scan_lock.locked():
+            self.refresh_all()
 
     def _check_focus(self) -> None:
         """Take an agent's `orcamon focus` request, if one waits, and show it
@@ -3387,7 +3427,9 @@ class MonitorApp(App):
             self._finish_focus(doc, False, f"{path} is outside the TUI's root {self.root}")
             return
         job = next((j for j in self.jobs if j.file.resolve() == path), None)
-        if job is None or not job.parsed:
+        # A Job the scan has given only the cheap status is found all the
+        # same: selecting it makes it the opened Job, which is read in full.
+        if job is None or not job.status_known:
             if time.monotonic() - doc["_since"] >= FOCUS_WAIT_S:
                 self._finish_focus(doc, False, f"{path} not found under {self.root} within 10 s")
                 return
@@ -3614,17 +3656,6 @@ class MonitorApp(App):
         read: list[tuple[str, float]] = []
         try:
             jobs = list(self.jobs)
-            if self.use_cache:
-                # Before the first read of each job, resume from its cache
-                # entry: a finished job then costs a stat, not a parse. Done
-                # before ordering, so the order sees what is really left. The
-                # snapshot names every job in the list, with None until a
-                # restore or a save records an offset, so it is the None that
-                # marks a job not yet tried -- not the label's absence.
-                for job in jobs:
-                    if not job.parsed and offsets.get(job.label) is None:
-                        restored = cache.restore(job.state)
-                        offsets[job.label] = job.state.offset if restored else -1
             removed = any(not _job_on_disk(job) for job in jobs)
             full = (self._force_discover or removed
                     or time.monotonic() - self._last_discover >= REDISCOVER_SECONDS)
@@ -3636,45 +3667,101 @@ class MonitorApp(App):
                 if new or gone:
                     self.call_from_thread(self._apply_discovery, new, gone)
             snapshot = self.probe.snapshot([job.state.path for job in jobs])
+            now = time.time()
             selected = self.selected_job()
+
+            def liveness_of(job) -> object:
+                return resolved(
+                    lookup(snapshot, self.probe, job.state.path, job.state.stem,
+                           program=job.state.program),
+                    job.state.path, job.state.stem, job.state.program)
+
+            live = {job.label: liveness_of(job) for job in jobs}
             order = sorted(jobs, key=lambda j: (j is not selected, j.pending_bytes()))
             last_apply = time.monotonic()
             batch = []
+            cheap_batch = []
             for job in order:
-                # A finished, failed or stopped job only changes if it is
+                liveness = live[job.label]
+                # A finished, failed or stopped Job only changes if it is
                 # re-run, and `update_job` notices a replaced file whenever it
-                # is next read -- so between rediscoveries it is not stat'ed.
+                # is next read -- so between full passes it is not read.
                 if not full and job.parsed and job.status in TERMINAL:
                     continue
+                # The last full read left it running, stalled? or queued: read
+                # it once more after its process goes, so it reaches its final
+                # status and raises its job event through a full read.
+                was_live = job.parsed and job.status in (
+                    Status.RUNNING, Status.STALLED, Status.QUEUED)
+                needs_full = (job is selected or bool(liveness.alive)
+                              or liveness.queued or was_live)
+                answer = None
+                if not needs_full:
+                    answer = self._cheap.answer(
+                        job.state.path, job.state.stem, job.state.program,
+                        job.state.log_name, liveness, now=now,
+                        quiet_after=self.quiet_after)
+                    # Running under unknown liveness: only the full read's
+                    # last fifteen cycles can tell running from stalled?.
+                    if answer is None or (answer.status is Status.RUNNING
+                                          and liveness.alive is None):
+                        needs_full = True
+                if not needs_full:
+                    job.set_cheap(answer.status, liveness, answer.has_out)
+                    cheap_batch.append(job.label)
+                    continue
+                if self.use_cache and offsets.get(job.label) is None:
+                    # Resume the read from the Job's cache entry where one is
+                    # valid. The snapshot names only Jobs a pass has tried, so
+                    # a restore is attempted once per Job.
+                    restored = cache.restore(job.state)
+                    offsets[job.label] = job.state.offset if restored else -1
                 job_started = time.monotonic()
-                job.refresh(lookup(snapshot, self.probe, job.state.path, job.state.stem,
-                                   program=job.state.program),
-                            quiet_after=self.quiet_after)
+                job.refresh(liveness, now=now, quiet_after=self.quiet_after)
                 report = build_report(job)
                 read.append((job.label, time.monotonic() - job_started))
                 batch.append((job.label, report))
                 if time.monotonic() - last_apply >= PROGRESS_APPLY_S:
-                    self.call_from_thread(self._apply_scan, list(batch))
-                    batch = []
+                    self.call_from_thread(self._apply_scan, list(batch),
+                                          list(cheap_batch))
+                    batch, cheap_batch = [], []
                     last_apply = time.monotonic()
+            # A Job the person has moved away from, and whose process is gone,
+            # keeps no full state (#204, #208): its cache entry keeps what was
+            # read, and the row shows the cheap status from now on.
+            for job in jobs:
+                liveness = live[job.label]
+                # The selection can move while a pass runs: read the live
+                # label, so a Job the person has just opened is not released.
+                if not job.parsed or job.label == self.selected_label:
+                    continue
+                if (liveness.alive or liveness.queued
+                        or job.status in (Status.RUNNING, Status.STALLED, Status.QUEUED)):
+                    continue
+                with job.lock:
+                    if self.use_cache:
+                        cache.save(job.state)
+                    job.release()
+                offsets[job.label] = None
+                cheap_batch.append(job.label)
             if self.use_cache and time.monotonic() - self._last_cache_save >= CACHE_SAVE_S:
                 self.save_cache(offsets)
             if (self.use_cache and not self._first_save_done
-                    and jobs and all(job.parsed for job in jobs)):
-                # D10: the first scan that read every job is the expensive
-                # one; write it now rather than risk a pane closing in the
-                # 60 s before the timer's first save.
+                    and jobs and all(job.status_known for job in jobs)):
+                # D10: the first scan that gave every Job its status is the
+                # expensive one; write what it read now rather than risk a
+                # pane closing in the 60 s before the timer's first save.
                 self.save_cache(offsets)
                 self._first_save_done = True
-            # The first pass follows the discovery at start and reads every
-            # job, so it is reported as a full pass with that discovery's time.
+            # The first pass follows the discovery at start, so it is reported
+            # as a full pass with that discovery's time.
             startup, self._startup_discover_s = self._startup_discover_s, None
             if startup is not None and not full:
                 full, discover_s = True, startup
             self._publish_scan(started, full, discover_s, read)
         finally:
             self._scan_lock.release()
-        self.call_from_thread(self._apply_scan, batch, True)
+        self.call_from_thread(self._apply_scan, batch, cheap_batch, True)
         self.call_from_thread(self._apply_offsets, dict(offsets))
 
     def _publish_scan(self, started: float, full: bool, discover_s: float | None,
@@ -3941,11 +4028,13 @@ class MonitorApp(App):
                 job.lock.release()
         self._last_cache_save = time.monotonic()
 
-    def _apply_scan(self, batch=(), final: bool = False) -> None:
+    def _apply_scan(self, batch=(), cheap=(), final: bool = False) -> None:
         """Apply a batch of scan results on the main thread and repaint the
-        status cells. The JobsList returns the events the batch raised; they
-        are announced once, when `final` says the scan is done."""
-        raised = self.jobs_list.apply_scan(batch)
+        status cells. `batch` is the Jobs a pass read in full; `cheap` names
+        the Jobs it gave the cheap status (#204). The JobsList returns the
+        events the full reads raised; they are announced once, when `final`
+        says the scan is done."""
+        raised = self.jobs_list.apply_scan(batch, cheap)
         if raised:
             self._pending_events.extend(raised)
         if self._closed:
@@ -3985,6 +4074,7 @@ class MonitorApp(App):
         if any(job.shown_file != recorded.get(job.label) for job in self.jobs):
             self._rebuild_rows()
         self.update_detail()
+        self._finish_pending_back()
         if final and self._pending_events:
             announced, self._pending_events = self._pending_events, []
             self._announce(announced)
@@ -4018,7 +4108,11 @@ class MonitorApp(App):
         # the panes off the last job (D8).
         if (key is not None and not jobtree.is_folder_key(key)
                 and key == self._cursor_key()):
-            self.selected_label = key
+            if self.selected_label != key:
+                self.selected_label = key
+                job = self.selected_job()
+                if job is not None and not job.parsed:
+                    self._ensure_read(job)
         # Coalesced: scrolling the job list with a held arrow key would
         # otherwise rebuild the summary, the convergence table, the whole
         # output tail and the chart once per key repeat.
@@ -4029,10 +4123,28 @@ class MonitorApp(App):
         if job is None:
             self._render_detail(None)
             return
-        if not job.parsed:
-            # First read still going: show that, and leave the half-built
-            # state alone. The scan's next apply comes back here.
+        if not job.status_known:
+            # No scan has a status for it yet: show that, and leave the
+            # half-built state alone. The scan's next apply comes back here.
             self._render_detail(None, placeholder=f"[b]{job.label}[/b]\n[dim]{READING}[/dim]")
+            return
+        if not job.parsed:
+            # The cheap status is known while the full read is still going
+            # (#204, #208): show the Job's identity and status at once, and
+            # fill the rest when the scan's read finishes. A pane that already
+            # draws this Job keeps its geometry and picks; a new one clears
+            # what the last Job left, edits included.
+            try:
+                geometry = self.query_one("#geometry")
+                summary = self.query_one("#summary", Static)
+            except NoMatches:
+                return
+            if geometry.session.job is job:
+                self._show_text(summary, f"[b]{job.label}[/b]\n{job.status.value}")
+            else:
+                self._render_detail(
+                    None, placeholder=f"[b]{job.label}[/b]\n{job.status.value}")
+            self._ensure_read(job)
             return
         # A tick's re-read of this job is in progress: skip rather than wait
         # (the UI thread must never block on the scan). The scan re-renders

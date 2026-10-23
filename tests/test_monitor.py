@@ -4244,6 +4244,7 @@ def test_the_jobs_list_owns_the_list():
     def job(label, status=Status.FINISHED):
         one = Job(root / label, "job", root, label=label)
         one.parsed = True
+        one.status_known = True
         one.status = status
         one.flags = []
         return one
@@ -4333,11 +4334,11 @@ def test_the_jobs_list_owns_the_list():
     check("selecting the last job and removing it falls back to the previous",
           listing.successor({"top"}) == "b/c/deep", "")
 
-    check("jobs_under counts the parsed jobs under a folder path",
+    check("jobs_under counts the Jobs with a status under a folder path",
           [one.label for one in listing.jobs_under("a")] == ["a/bad", "a/ok"],
           f"{[one.label for one in listing.jobs_under('a')]}")
-    listing.jobs[0].parsed = False
-    check("jobs_under can include unparsed jobs when asked",
+    listing.jobs[0].status_known = False
+    check("jobs_under can include a Job with no status when asked",
           [one.label for one in listing.jobs_under("a")] == ["a/ok"]
           and [one.label for one in listing.jobs_under("a", parsed_only=False)]
           == ["a/bad", "a/ok"], "")
@@ -4399,6 +4400,7 @@ def test_the_jobs_list_owns_the_status_facts():
     def job(label, status=Status.FINISHED, flags=()):
         one = Job(root / label, "job", root, label=label)
         one.parsed = True
+        one.status_known = True
         one.status = status
         one.flags = list(flags)
         return one
@@ -4492,13 +4494,13 @@ def test_the_jobs_list_owns_the_status_facts():
           f"{listing.facts().get('top')!r}")
 
     late = job("a/late")
-    late.parsed = False
+    late.status_known = False
     listing.add(late)
     listing.entries()
     listing.apply_scan([("a/late", report(late))])
     listing.open_all_folders()
     listing.rows(40)
-    check("an unparsed job has no fact, so its row keeps reading READING",
+    check("a Job with no status has no fact, so its row keeps reading READING",
           listing.status_fact("a/late") is None
           and "a/late" not in listing.facts(),
           f"{listing.status_fact('a/late')!r} {sorted(listing.facts())}")
@@ -4530,6 +4532,7 @@ def test_the_jobs_list_owns_the_folder_facts():
     def job(label, status=Status.FINISHED, flags=()):
         one = Job(root / label, "job", root, label=label)
         one.parsed = True
+        one.status_known = True
         one.status = status
         one.flags = list(flags)
         return one

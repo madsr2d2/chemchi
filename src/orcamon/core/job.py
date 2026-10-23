@@ -183,17 +183,20 @@ class Job:
             self.parsed = True
             self.status_known = True
 
-    def set_cheap(self, status: Status, liveness: Liveness) -> None:
+    def set_cheap(self, status: Status, liveness: Liveness,
+                  has_out: bool = False) -> None:
         """Take the cheap status (#204): a row's fact, and what the delete
         refusal reads, without a full read.
 
-        The Job keeps no full state, so `parsed` stays False and there are no
-        attention flags: those need the output, and only the opened Job and a
-        running one are read for them."""
+        `has_out` is the cheap rule's answer to whether a log is there, which
+        a row's Shown file reads. The Job keeps no full state, so `parsed`
+        stays False and there are no attention flags: those need the output,
+        and only the opened Job and a running one are read for them."""
         self.liveness = liveness
         self.status = status
         self.flags = []
         self.wall_time_s = None
+        self.state.has_out = has_out
         self.parsed = False
         self.status_known = True
 

@@ -144,16 +144,20 @@ class JobsList:
             if own is not None:
                 self.open_folder(own)
 
-    def apply_scan(self, batch) -> list:
+    def apply_scan(self, batch, cheap=()) -> list:
         """Apply a batch of `(Label, JobReport)` scan results on the main
         thread, diffing each Job's previous report against the new one to
         return the events to announce. The cache offset crosses separately in
         `set_offsets`; the module never writes disk.
 
+        `cheap` names the Jobs the same pass gave the cheap status (#204):
+        they raise no event, because a job event comes from a full read, but
+        their rows carry the status all the same.
+
         Also records the status fact each refreshed Job's row now shows, read
         from the live Job the scan has just updated -- the record is not
-        rebuilt here -- and marks the rows whose fact changed. A Job the scan
-        has not parsed yet keeps no fact, so its row still reads READING."""
+        rebuilt here -- and marks the rows whose fact changed. A Job no scan
+        has given a status yet keeps no fact, so its row still reads READING."""
         raised = []
         jobs = {job.label: job for job in self.jobs}
         for label, report in batch:
@@ -162,17 +166,23 @@ class JobsList:
                 continue
             raised += events(record.report, report)
             record.report = report
-            job = jobs.get(label)
-            if job is None or not job.parsed:
-                continue
-            fact = (job.status.value, bool(job.flags))
-            if self._facts.get(label) != fact:
-                self._facts[label] = fact
-                self._changed.add(label)
+            self._record_fact(label, jobs.get(label))
+        for label in cheap:
+            self._record_fact(label, jobs.get(label))
         # The jobs below a folder decide its rollup, so a batch that moved a
         # status changes folder rows too -- including one a fold hides.
         self._record_folder_facts()
         return raised
+
+    def _record_fact(self, label: str, job) -> None:
+        """Record and mark the status fact one Job's row now shows, if the
+        Job is known to this list and has a status at all."""
+        if job is None or not job.status_known:
+            return
+        fact = (job.status.value, bool(job.flags))
+        if self._facts.get(label) != fact:
+            self._facts[label] = fact
+            self._changed.add(label)
 
     def take_changed(self) -> set[str]:
         """The row keys whose fact changed since the last call, consuming the
@@ -405,7 +415,7 @@ class JobsList:
         folder row's Delete names and removes (delete)."""
         under = []
         for job in self.jobs:
-            if not (job.parsed or not parsed_only):
+            if not (job.status_known or not parsed_only):
                 continue
             record = self.records.get(job.label)
             if record is not None and record.tree_path is not None \
