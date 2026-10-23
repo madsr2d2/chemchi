@@ -170,7 +170,9 @@ Job's Label and Shown file, the folder that holds it, the folders folded open,
 the active Search, Sort and selection, and the mark naming the rows the pane
 has yet to repaint. The Tree and the Flat list are its two shapes. It opens
 on the latest-started running Job, else the Job with the newest input or log,
-and follows the first full pass's answer until the person acts.
+and follows each pass's answer until the first full pass ends -- on a
+remote root, the first pass that starts after the first sync -- or the
+person acts.
 _Avoid_: view model, table, widget
 
 **Tree**:

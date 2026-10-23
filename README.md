@@ -309,9 +309,10 @@ a job restarted some other way, where liveness cannot see it, can read
   read from — its log once it has one (`job.out`), else its input or job file
   (`job.inp`, `job.toml`) — under its directory's folder. The tree opens on
   the latest-started running job, else the job whose input or log changed most
-  recently, its branch open and every other folder closed, and follows the
-  first full pass's answer until the person moves the cursor, clicks,
-  searches, sorts, folds or opens a job, or an agent focuses; `j`/`k` move,
+  recently, its branch open and every other folder closed. It follows each
+  pass's answer until the first full pass ends (on a remote root, until the
+  first pass that starts after the first sync), or until the person presses
+  a key, clicks or scrolls, or an agent focuses; `j`/`k` move,
   `l`/`h` open and close (or step in and out), `⏎`/space folds, `E` opens and
   `W` closes everything. A search field sits
   above the list: `/` focuses it, and typing filters live to a flat list of
