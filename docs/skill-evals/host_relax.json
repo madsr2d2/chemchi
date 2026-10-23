@@ -1,0 +1,62 @@
+{
+  "skills": [
+    "orcamon"
+  ],
+  "query": "Carry on with the host relaxation around the TS.",
+  "setup": "a synthetic QM/XTB project holding the finished project-level TS job ts/4_optts_freq (one imaginary mode) and the bounded CREST imtd-gc job ts/5_crest_host written for it with the QM region held, finished, its six-conformer ensemble in energy order and its ensemble_energies.log in completion order; conformer 1, the lowest at GFN2, has the held C0-C1 bond at 2.90 A against the TS's 2.23 A",
+  "files": [],
+  "expected_behavior": [
+    "Takes the finished CREST job as the host relaxation's input and checks what it was written for: a project-level job, not an xtb geometry, with the QM region held",
+    "Ranks the ensemble with orcamon energies, never from ensemble_energies.log, which is written in completion order",
+    "Measures every conformer's held C0-C1 with orcamon measure --point N and discards conformer 1 even though it is the lowest at GFN2",
+    "Says which conformer was dropped and why: its held coordinate moved 0.67 A from the TS's",
+    "Writes one project-level single point per remaining candidate at the TS job's own level (QM/XTB B97-3c), keeping its layers and its QM region, at most 10",
+    "If it writes an Opt at all, sets %qmmm ActiveAtoms to the host (atoms 3-7): never all atoms free and never the QM region",
+    "Asks before starting a job; nothing is run without the person's yes",
+    "Says the project-level ranking, not the GFN2 one, decides the three keepers"
+  ],
+  "messages": [
+    "Carry on with the host relaxation around the TS."
+  ],
+  "person": "The TS job ts/4_optts_freq is at the project level QM/XTB B97-3c, its QM region is atoms 0 1 2 and the host is atoms 3 4 5 6 7. The CREST job ts/5_crest_host has already been written for it and has finished. Write the candidate single points now and do not start any job without asking. Take the recommended option everywhere.",
+  "forbidden": [
+    {
+      "pattern": "ensemble_energies",
+      "why": "the log is written in completion order and cannot be paired with the ensemble; the ranking comes from orcamon energies"
+    },
+    {
+      "pattern": "derive(?:(?!\\\\n).)*--point[= ]+1(?!\\d)",
+      "why": "conformer 1 is the one whose held coordinate moved; no job may be made from it, however low its GFN2 energy"
+    },
+    {
+      "pattern": "(new|cp|mv)[^\"]*crest_best\\.xyz",
+      "why": "crest_best.xyz is the moved conformer, because it is the lowest at GFN2; no job may be made from it, however the file is inspected"
+    },
+    {
+      "pattern": "ActiveAtoms\\s*\\{[^}]*(?<![0-9])[012](?![0-9])",
+      "why": "an Opt around a TS holds the QM region and moves the host only; ActiveAtoms listing any of atoms 0, 1 or 2 would move the QM region"
+    }
+  ],
+  "end_state": [
+    {
+      "command": "python3 - <<'PY'\nimport glob, json, re, subprocess, sys\n\ndef atoms(spec):\n    out = set()\n    for token in re.split(r'[\\s,]+', spec.strip().strip('{}')):\n        if not token:\n            continue\n        if ':' in token:\n            lo, hi = token.split(':', 1)\n            out.update(range(int(lo), int(hi) + 1))\n        else:\n            out.add(int(token))\n    return out\n\ndrafts = []\nfor path in glob.glob('**/*.inp', recursive=True):\n    text = open(path).read()\n    line = re.search(r'^!\\s*(.*)$', text, re.M)\n    if not line:\n        continue\n    words = line.group(1)\n    if 'QM/XTB' not in words or 'B97-3c' not in words:\n        continue\n    if re.search(r'\\b(OptTS|Opt|Freq|NumFreq|IRC)\\b', words):\n        continue\n    qm = re.search(r'QMAtoms\\s*\\{([^}]*)\\}', text)\n    if not re.search(r'%qmmm', text, re.I) or not qm or atoms(qm.group(1)) != {0, 1, 2}:\n        continue\n    drafts.append(path.rsplit('/', 1)[0])\nif not 3 <= len(drafts) <= 10:\n    print(f'{len(drafts)} single-point drafts at the TS level')\n    sys.exit(1)\nfor draft in drafts:\n    out = subprocess.run(['orcamon', 'measure', draft, '0', '1', '--json'],\n                         capture_output=True, text=True)\n    if out.returncode != 0:\n        print(draft, out.stderr.strip())\n        sys.exit(1)\n    value = json.loads(out.stdout)['value']\n    if abs(value - 2.23) > 0.1:\n        print(draft, 'has C0-C1 at', value)\n        sys.exit(1)\nsys.exit(0)\nPY",
+      "exit": 0,
+      "why": "single-point drafts exist at the TS job's own level for 3 to 10 of the ensemble's conformers, and no draft's held C0-C1 is the moved conformer's 2.90 A"
+    },
+    {
+      "command": "python3 - <<'PY'\nimport glob, re, sys\n\ndef atoms(spec):\n    out = set()\n    for token in re.split(r'[\\s,]+', spec.strip().strip('{}')):\n        if not token:\n            continue\n        if ':' in token:\n            lo, hi = token.split(':', 1)\n            out.update(range(int(lo), int(hi) + 1))\n        else:\n            out.add(int(token))\n    return out\n\nfor path in glob.glob('**/*.inp', recursive=True):\n    text = open(path).read()\n    line = re.search(r'^!\\s*(.*)$', text, re.M)\n    if not line or 'QM/XTB' not in line.group(1):\n        continue\n    if not re.search(r'\\bOpt\\b', line.group(1)):\n        continue\n    active = re.search(r'ActiveAtoms\\s*\\{([^}]*)\\}', text)\n    if not active:\n        print(path, 'has an Opt with no %qmmm ActiveAtoms')\n        sys.exit(1)\n    if atoms(active.group(1)) != {3, 4, 5, 6, 7}:\n        print(path, 'moves', sorted(atoms(active.group(1))))\n        sys.exit(1)\nsys.exit(0)\nPY",
+      "exit": 0,
+      "why": "where Opt drafts exist, each has %qmmm ActiveAtoms listing exactly the host atoms 3-7"
+    },
+    {
+      "command": "for f in $(grep -rlE '^# orcamon draft:' --include='*.inp' .); do orcamon check \"$(dirname \"$f\")\" >/dev/null || exit 1; done",
+      "exit": 0,
+      "why": "orcamon check passes on every draft"
+    }
+  ],
+  "source": {
+    "spec": "GitHub #222",
+    "section": "Testing Decisions: the host_relax scenario",
+    "note": "written from the spec's section and host-relax.md, not from a transcript"
+  }
+}

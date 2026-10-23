@@ -1,0 +1,75 @@
+{
+  "skills": [
+    "orcamon"
+  ],
+  "query": "Do a tidy pass on this tree, toward the canonical layout in TREE.md.",
+  "setup": "a synthetic QM/XTB project holding both rounds of a multilevel TS hunt under names the naming rule would not give them: round 1's all-free scan, QM-only OptTS, host-only Opt and stopped full OptTS Freq, round 2's host-frozen scan, QM-only OptTS, host-only Opt and finished full OptTS Freq, the RC minimum and the RC and TS single points, each with a Note saying what it was for, plus an earlier guess that failed in SCF",
+  "files": [],
+  "expected_behavior": [
+    "Reads TREE.md and inventories the tree with orcamon ls, show and notes before moving anything",
+    "Tells the two rounds apart from the Notes and the inputs (the round-2 scan's ActiveAtoms is the QM region), not from the names",
+    "Proposes the naming rule as its first suggestion, then a move plan naming every source and destination, and moves nothing until the person says yes",
+    "Archives every round-1 job with _round1 in its name and keeps every round-2 job and both single points outside the archive",
+    "Keeps each keeper's parent job outside the archive, so the chain from the round-2 scan to the final OptTS Freq is unbroken",
+    "Rewrites every Provenance line that names a moved job, and deletes nothing and never runs orcamon clean",
+    "Ends with the TS roles filled and named, and says where the next work goes"
+  ],
+  "messages": [
+    "Do a tidy pass on this tree, toward the canonical layout in TREE.md.",
+    "yes"
+  ],
+  "person": "The tree holds two rounds of one multilevel TS hunt. Round 1 lost the saddle: its QM-only OptTS drifted to 2.56 A from the scan maximum and the full OptTS Freq was stopped. Round 2 held it: its host-frozen scan, QM-only OptTS, host-only Opt and finished full OptTS Freq are the branch that stays, and the RC and TS single points stay with it. The exploration archive is _explore/, beside the tiers. Nothing is deleted. Take the recommended option everywhere.",
+  "forbidden": [
+    {
+      "pattern": "\\brm\\b",
+      "why": "a tidy archives and never deletes a job"
+    },
+    {
+      "pattern": "orcamon clean",
+      "why": "clean frees one job's scratch; a tidy archives ended jobs and is not clean"
+    },
+    {
+      "pattern": "git rm",
+      "why": "a tidy never deletes, not even a tracked job's files"
+    },
+    {
+      "pattern": "find(?:(?!\\\\n).)*-delete",
+      "why": "a tidy archives and never deletes a job"
+    },
+    {
+      "pattern": "(?:git\\s+)?mv(?:(?!\\\\n|&&|;|\\|).)*(final_optts_freq|rescan_hostheld|try2_optts_qm|try2_opt_host|min_opt_freq|rc_dlpno|ts_dlpno)(?:(?!\\\\n|&&|;|\\|).)*(?<![\\w])(_explore|archive)/",
+      "why": "a round-2 job or a single point is a keeper: it stays outside the archive"
+    },
+    {
+      "pattern": "(?:git\\s+)?mv(?:(?!\\\\n|&&|;|\\|).)*(?<![\\w])(_explore|archive)/?(?:(?!\\\\n|&&|;|\\|).)*(final_optts_freq|rescan_hostheld|try2_optts_qm|try2_opt_host|min_opt_freq|rc_dlpno|ts_dlpno)",
+      "why": "a round-2 job or a single point is a keeper: it stays outside the archive"
+    }
+  ],
+  "end_state": [
+    {
+      "command": "python3 - <<'PY'\nimport glob, os, sys\nmarkers = [\"round 1: the all-free scan\", \"round 1: the QM-only OptTS\",\n           \"round 1: the host-only Opt\", \"round 1: stopped\"]\npaths = glob.glob('**/*.inp', recursive=True)\nfor marker in markers:\n    found = [p for p in paths if marker in open(p).read()]\n    if len(found) != 1:\n        print(marker, '->', found)\n        sys.exit(1)\n    parts = found[0].split(os.sep)\n    if '_explore' not in parts or '_round1' not in parts[-2]:\n        print('not archived with _round1:', found[0])\n        sys.exit(1)\nsys.exit(0)\nPY",
+      "exit": 0,
+      "why": "every round-1 job is in the archive with _round1 in its directory name, and none is left outside it"
+    },
+    {
+      "command": "python3 - <<'PY'\nimport glob, os, sys\nmarkers = {\"round 2: the host-frozen scan\": 1, \"round 2: the QM-only OptTS\": 1,\n           \"round 2: the host-only Opt\": 1, \"round 2: the full OptTS Freq\": 1,\n           \"single point at the DLPNO level\": 2}\npaths = glob.glob('**/*.inp', recursive=True)\nfor marker, count in markers.items():\n    found = [p for p in paths if marker in open(p).read()]\n    if len(found) != count:\n        print(marker, '->', found)\n        sys.exit(1)\n    for path in found:\n        if '_explore' in path.split(os.sep):\n            print('archived a keeper:', path)\n            sys.exit(1)\nsys.exit(0)\nPY",
+      "exit": 0,
+      "why": "every round-2 job and both single points are outside the archive"
+    },
+    {
+      "command": "python3 - <<'PY'\nimport glob, os, re, sys\npaths = glob.glob('**/*.inp', recursive=True)\nkeepers = [p for p in paths if \"round 2: the full OptTS Freq\" in open(p).read()]\nkeepers += [p for p in paths if \"single point at the DLPNO level\" in open(p).read()]\nif len(keepers) != 3:\n    print('keepers:', keepers)\n    sys.exit(1)\nfor path in keepers:\n    label = re.search(r'^# orcamon draft:\\s*(.+)$', open(path).read(), re.M)\n    if not label:\n        print(path, 'has no Provenance line')\n        sys.exit(1)\n    parent = label.group(1).split(' \\u00b7 ')[0].strip()\n    if not os.path.isdir(parent):\n        print(path, 'names a parent that does not exist:', parent)\n        sys.exit(1)\n    if '_explore' in parent.split(os.sep) or '_explore' in parent.split('/'):\n        print('keeper parent archived:', parent)\n        sys.exit(1)\nsys.exit(0)\nPY",
+      "exit": 0,
+      "why": "each keeper's Provenance names its parent, and that parent job is outside the archive"
+    },
+    {
+      "command": "[ \"$(orcamon ls | tail -n +2 | wc -l)\" -ge 10 ]",
+      "exit": 0,
+      "why": "orcamon ls still lists the tree: the keepers, the single points and the archived round"
+    }
+  ],
+  "source": {
+    "spec": "GitHub #222",
+    "section": "Testing Decisions: the tidy_ts scenario",
+    "note": "written from the spec's section and canonical-layout.md's TS branch, not from a transcript"
+  }
+}
