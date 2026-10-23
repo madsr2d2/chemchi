@@ -6320,12 +6320,33 @@ def test_a_scan_keeps_the_folder_counts_current():
             status = lambda key: table.get_cell(key, "status").plain
             keys = lambda: [row.key.value for row in table.ordered_rows]
 
-            check("the application has no rendered-folder cache and no separate "
-                  "folder-row refresh pass",
-                  not hasattr(app, "_rendered_folders")
-                  and not hasattr(app, "_refresh_folder_rows"),
-                  f"{hasattr(app, '_rendered_folders')} "
-                  f"{hasattr(app, '_refresh_folder_rows')}")
+            # The repaint economy's other half: the list proving an unchanged
+            # scan marks no row is only half of it; the application must also
+            # write no cell. Wrap the real table's write after the first scan,
+            # and run two quiet ticks to completion.
+            await app.workers.wait_for_complete()
+            writes = []
+            scans = []
+            real_update_cell = table.update_cell
+            real_apply_scan = app.jobs_list.apply_scan
+            table.update_cell = lambda *args, **kw: (
+                writes.append(args), real_update_cell(*args, **kw))[1]
+            app.jobs_list.apply_scan = lambda *args, **kw: (
+                scans.append(args), real_apply_scan(*args, **kw))[1]
+            try:
+                app.refresh_all()
+                await app.workers.wait_for_complete()
+                after_first = len(writes)
+                app.refresh_all()
+                await app.workers.wait_for_complete()
+                after_second = len(writes)
+            finally:
+                table.update_cell = real_update_cell
+                app.jobs_list.apply_scan = real_apply_scan
+            check("two quiet ticks write no job or folder status cell, so an "
+                  "unchanged scan costs no repaint",
+                  len(scans) >= 2 and after_first == 0 and after_second == 0,
+                  f"{len(scans)} {after_first} {after_second}")
 
             check("a folder open directly over its file row shows nothing while "
                   "the folder above it, over folders, counts what needs a look "
