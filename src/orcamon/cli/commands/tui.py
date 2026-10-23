@@ -23,7 +23,7 @@ def add_arguments(p) -> None:
     p.add_argument("--exclude", action="append", default=[], metavar="GLOB",
                    help="skip jobs and directories matching GLOB (repeatable)")
     p.add_argument("--notify", choices=("off", "bell", "osc", "all"), default="off",
-                   help="how finished/failed/stopped/stalled jobs and new flags are announced: "
+                   help="how finished/failed/stopped/quiet jobs and new flags are announced: "
                         "terminal bell, OSC 9/777 desktop notification, or both. Inside tmux "
                         "the OSC needs `set -g allow-passthrough on` (default: off)")
     p.add_argument("--on-event", metavar="CMD",

@@ -29,7 +29,6 @@ from pathlib import Path
 # opened Job in its summary.
 STATUS_SHORT = {
     "running": "run",
-    "stalled?": "run?",
     "quiet": "quiet",
     "queued": "queue",
     "finished": "fin",
@@ -47,7 +46,7 @@ def status_short(status_value: str) -> str:
 # The order the `status` header sorts by (sort): running at the very top, then
 # the statuses that need a look, then the rest. Equal ranks fall back to the
 # label, so the order is stable.
-STATUS_ORDER = ("running", "stalled?", "quiet", "failed", "stopped", "queued",
+STATUS_ORDER = ("running", "quiet", "failed", "stopped", "queued",
                 "finished", "not run")
 _STATUS_RANK = {name: i for i, name in enumerate(STATUS_ORDER)}
 
@@ -132,7 +131,7 @@ def _folder_rollup(is_open: bool, holds_file: bool,
     if is_open and holds_file:
         return None
     failed = sum(status in ("failed", "stopped") for status in statuses)
-    running = sum(status in ("running", "stalled?", "quiet")
+    running = sum(status in ("running", "quiet")
                   for status in statuses)
     queued = sum(status == "queued" for status in statuses)
     for kind, count in zip(FOLDER_KINDS, (failed, running, queued)):

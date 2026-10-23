@@ -6,8 +6,6 @@ from collections import deque
 from dataclasses import dataclass, field, fields
 from pathlib import Path
 
-STALL_WINDOW = 15
-STALL_IMPROVEMENT_FLOOR = 0.10
 TAIL_LINES = 300
 HISTORY_LEN = 500
 # Bytes read per pass over a job.out. Reading a whole file at once held the
@@ -250,7 +248,7 @@ _CONV_HINT_RE = re.compile(r"gradient|step|Energy change")
 
 # The stage a running job is in, read from the LAST of these banners it has
 # printed: a long SCF, a DLPNO triples pass or a Hessian writes nothing else
-# for minutes, and a job then looks stalled between its sparse progress lines.
+# for minutes, and a job then falls silent between its sparse progress lines.
 # Each literal is one ORCA 6.1.1 actually prints (verified against the
 # project's own outputs); the label is what `show`/`wait` report.
 _PHASE_MARKERS = (
@@ -1210,26 +1208,6 @@ class JobState:
             setattr(step, conv_attr, conv)
         self.convergence_history.append(step)
         self._pending_step = {}
-
-    def possibly_stalled(self) -> bool:
-        history = self.convergence_history
-        if len(history) < STALL_WINDOW:
-            return False
-        # Index the deque from its end rather than copying all HISTORY_LEN
-        # entries out just to slice the last STALL_WINDOW of them.
-        recent = [history[i] for i in range(len(history) - STALL_WINDOW, len(history))]
-        grads = [s.rms_grad for s in recent if s.rms_grad is not None]
-        if len(grads) < STALL_WINDOW:
-            return False
-        if any(s.rms_grad_conv and s.max_grad_conv for s in recent):
-            return False
-        half = STALL_WINDOW // 2
-        best_early = min(grads[:half])
-        best_late = min(grads[half:])
-        if best_early <= 0:
-            return False
-        improvement = (best_early - best_late) / best_early
-        return improvement < STALL_IMPROVEMENT_FLOOR
 
 
 def update_job(state: JobState) -> None:

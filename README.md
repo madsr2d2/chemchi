@@ -114,7 +114,7 @@ absent value is `null`. `show --json` carries the full report under
 
 `ls --json` gives `{"schema", "root", "jobs": [...]}`, the same keys
 without `crash_lines` and `criteria`. The report has its own `schema`,
-currently 6, and changing the report's key set bumps it; schema 2 added
+currently 7, and changing the report's key set bumps it; schema 2 added
 `program` (`"orca"`, `"xtb"` or `"crest"`) and `conformers` (a CREST run's
 final unique conformer count, else `null`). schema 3 added
 `hessian_done` and `hessian_total`: a numerical Hessian's
@@ -126,7 +126,8 @@ schema 5 added `phase`, a running job's current stage (`"SCF"`,
 last recognized banner in its output, else `null`. schema 6 added
 `xtbexe_set`, true when a run's output carries ORCA's line that it set
 `XTBEXE` for xtb, false when the output shows an xtb call without that
-line, and `null` when neither can be read.
+line, and `null` when neither can be read. schema 7 removed the `stalled?`
+status value and the `stalled` flag code, with the key set unchanged.
 
 `ls --levels --json` gives `{"schema", "root", "levels": [...]}`, each level
 with `method`, `jobs`, `newest_age_s` and `newest_job`.
@@ -1245,7 +1246,7 @@ options:
                         state cache
   --exclude GLOB        skip jobs and directories matching GLOB (repeatable)
   --notify {off,bell,osc,all}
-                        how finished/failed/stopped/stalled jobs and new flags are
+                        how finished/failed/stopped/quiet jobs and new flags are
                         announced: terminal bell, OSC 9/777 desktop notification, or
                         both. Inside tmux the OSC needs `set -g allow-passthrough on`
                         (default: off)

@@ -40,16 +40,12 @@ def main(argv: list[str] | None = None) -> int:
               f"n_imaginary: {state.n_imaginary}  wall_time_s: {state.wall_time_s}")
         print(f"  normal_completion: {state.normal_completion}  opt_converged: {state.opt_converged}  "
               f"opt_maxiter_reached: {state.opt_maxiter_reached}  "
-              f"qm2_errors: {state.qm2_error_count}  possibly_stalled: {state.possibly_stalled()}")
+              f"qm2_errors: {state.qm2_error_count}")
         print()
 
     print("running orca* cwds detected on this machine:")
     for cwd, started in running_cwds.items():
         print(f"  {cwd}  (started {started:.0f})")
-
-    print("\n--- synthetic stall-heuristic check ---")
-    print("plateaued RMS gradient over 20 cycles:", feed_synthetic_cycles(plateaued=True).possibly_stalled())
-    print("steadily improving RMS gradient over 20 cycles:", feed_synthetic_cycles(plateaued=False).possibly_stalled())
 
     print("\n--- prefilter coverage ---")
     return 1 if check_markers() else 0
@@ -194,19 +190,6 @@ def check_markers() -> int:
     label = "all read" if not failures else f"{failures} NOT READ"
     print(f"marker lines reaching their parser ({len(MARKER_CASES)} cases): {label}")
     return failures
-
-
-def feed_synthetic_cycles(plateaued: bool) -> JobState:
-    state = JobState(path=Path("/nonexistent"), stem="job")
-    for cycle in range(1, 21):
-        rms_grad = 4.5e-4 if plateaued else 1.0e-2 / cycle
-        state.feed_line(f"         *                GEOMETRY OPTIMIZATION CYCLE  {cycle}            *")
-        state.feed_line("          Energy change      -0.0000038757            0.0000050000      NO")
-        state.feed_line(f"          RMS gradient        {rms_grad:.10f}            0.0001000000      NO")
-        state.feed_line("          MAX gradient        0.0025000000            0.0003000000      NO")
-        state.feed_line("          RMS step            0.0020825435            0.0020000000      NO")
-        state.feed_line("          MAX step            0.0192646101            0.0040000000      NO")
-    return state
 
 
 if __name__ == "__main__":

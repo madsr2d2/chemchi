@@ -156,7 +156,7 @@ _SEARCH_SPEEDS = frozenset({"Quick", "SQuick", "MQuick"})
 # not either: quiet is what a run becomes when nothing can tell whether it
 # still runs, so a killed one stays quiet for ever, and the pane would go on
 # saying "running" beside a status that does not.
-_LIVE_STATUSES = frozenset({Status.RUNNING, Status.STALLED})
+_LIVE_STATUSES = frozenset({Status.RUNNING})
 
 
 def _crest_search_is_live(job) -> bool:

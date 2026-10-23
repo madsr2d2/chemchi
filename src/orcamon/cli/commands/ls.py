@@ -47,7 +47,7 @@ def _energy_cell(r: JobReport) -> str:
 
 
 _STATUS_ORDER = {s.value: i for i, s in enumerate(
-    (Status.FAILED, Status.STOPPED, Status.STALLED, Status.QUIET, Status.RUNNING,
+    (Status.FAILED, Status.STOPPED, Status.QUIET, Status.RUNNING,
      Status.QUEUED, Status.FINISHED, Status.NOT_RUN))}
 
 
