@@ -8,11 +8,12 @@ import threading
 import time
 from pathlib import Path
 
+from .cheap import newest_program_age
 from .commandjob import job_file, read_job_file
 from .crestlog import crest_input
-from .discovery import JobRef, program_files, relative_label
+from .discovery import JobRef, relative_label
 from .geometry import FileGeometry, read_xyz, xyz_atom_count
-from .liveness import Liveness, recorded_alive
+from .liveness import Liveness, resolved
 from .orca_input import JobInput, input_qm_atoms, read_input
 from .parser import JobState, new_state, update_job
 from .paths import frames
@@ -47,9 +48,14 @@ class Job:
         # `paths.live_path`'s, keyed on the ensemble file's stamp.
         self.path_view: tuple | None = None
         self.live_view: tuple | None = None
-        # False until the first read of job.out has finished: until then the
-        # state is partial, and "not run" would be a lie about the job.
+        # False until a full read of job.out has finished: until then the
+        # state is not a full state. A Job that has only the cheap status is
+        # not parsed; `status_known` says it has a status fact all the same.
         self.parsed = False
+        # True once a scan has given this Job a status -- from a full read or
+        # from the cheap rule (#204). The row, the delete refusal and a focus
+        # all need nothing more.
+        self.status_known = False
         # Held by the scan thread while it mutates `state`. The UI never waits
         # on it -- it skips a render instead (see MonitorApp.update_detail),
         # because iterating a deque another thread is appending to raises.
@@ -152,13 +158,10 @@ class Job:
                     self.input = xtb_input(command_state)
                 else:
                     self.input = crest_input(command_state)
-            # A probe that cannot tell (None, not queued) leaves the pid `run`
-            # recorded as the only evidence: a definite probe answer wins (D8).
-            if liveness.alive is None and not liveness.queued:
-                recorded = recorded_alive(self.state.path, self.state.stem,
-                                          self.state.program)
-                if recorded is not None:
-                    liveness = Liveness(recorded, "pidfile")
+            # A probe that cannot tell leaves the pid `run` recorded as the
+            # only evidence: a definite probe answer wins (D8).
+            liveness = resolved(liveness, self.state.path, self.state.stem,
+                                self.state.program)
             self.liveness = liveness
             no_log = self.state.program != "orca" and self.state.log_name is None
             if no_log:
@@ -178,6 +181,43 @@ class Job:
                     f"{PROGRAM_NAMES[self.state.program]}'s termination line"))
             self._update_file_geometry()
             self.parsed = True
+            self.status_known = True
+
+    def set_cheap(self, status: Status, liveness: Liveness) -> None:
+        """Take the cheap status (#204): a row's fact, and what the delete
+        refusal reads, without a full read.
+
+        The Job keeps no full state, so `parsed` stays False and there are no
+        attention flags: those need the output, and only the opened Job and a
+        running one are read for them."""
+        self.liveness = liveness
+        self.status = status
+        self.flags = []
+        self.wall_time_s = None
+        self.parsed = False
+        self.status_known = True
+
+    def release(self) -> None:
+        """Drop the full state of a Job that is neither opened nor running
+        (#204), keeping its identity and its status.
+
+        The caller writes the cache entry first, so the next full read resumes
+        from it rather than parsing the output from zero. The state object is
+        replaced, not emptied, so nothing derived from the old contents can
+        outlive it."""
+        self.state = new_state(self.state.path, self.state.stem,
+                               self.state.program, self.state.log_name)
+        self.input = None
+        self._input_mtime = None
+        self.input_qm = None
+        self._xyz_count = None
+        self.file_geometry = None
+        self._file_stamp = None
+        self.path_view = None
+        self.live_view = None
+        self.flags = []
+        self.wall_time_s = None
+        self.parsed = False
 
     def _attach_xtb_frames(self, name: str) -> None:
         """Give an xtb optimisation's cycles the frames of its own
@@ -212,24 +252,8 @@ class Job:
 
         Files no newer than the job's own job file belong to an earlier run: a
         job file written after them has not run (D4)."""
-        job_mtime = None
-        if self.state.log_name is None:
-            try:
-                job_mtime = job_file(
-                    self.state.path, self.state.stem, self.state.program).stat().st_mtime
-            except OSError:
-                pass
-        newest = None
-        for path in program_files(self.state.path, self.state.program, self._namespace()):
-            try:
-                mtime = path.stat().st_mtime
-            except OSError:
-                continue
-            if job_mtime is not None and mtime <= job_mtime:
-                continue
-            if newest is None or mtime > newest:
-                newest = mtime
-        return None if newest is None else now - newest
+        return newest_program_age(self.state.path, self.state.stem,
+                                  self.state.program, now)
 
     def _update_file_geometry(self) -> None:
         """A geometry for a job whose log prints no coordinates.

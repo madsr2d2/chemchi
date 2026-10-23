@@ -2,7 +2,7 @@
 
 Status answers one question -- where is the job in its life -- and answers it
 from evidence, first match wins. It used to answer a second question as well,
-and got it wrong: "ORCA TERMINATED NORMALLY" was shown as a green
+and got it wrong: ORCA's normal-termination line was shown as a green
 "converged", so an optimization that hit MaxIter, then ran the frequencies it
 was asked for and found nine imaginary modes, read as a success. ORCA
 terminating normally says the PROGRAM finished; whether the CHEMISTRY did is

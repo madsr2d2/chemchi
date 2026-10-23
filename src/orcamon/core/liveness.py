@@ -374,15 +374,17 @@ def _parse_start(text: str) -> float | None:
         return None  # "N/A", "Unknown" for a pending job
 
 
-# xtb's own success line. `abnormal termination of xtb` contains it as a
-# substring, so the lookbehind rejects the "ab" prefix (XC9).
-_XTB_NORMAL_RE = re.compile(rb"(?<!ab)normal termination of xtb")
-
-
 def _looks_finished(job_dir: Path) -> bool:
     """Whether every output in the directory ends with one of the three
     programs' termination lines -- cheap enough to ask of a handful of
-    candidate directories."""
+    candidate directories.
+
+    The termination lines are the parsers' own: a marker is spelled once, in
+    the module that reads its program's log."""
+    from .crestlog import _SUCCESS_RE
+    from .parser import _NORMAL_DONE_RE
+    from .xtblog import _NORMAL_END_RE
+
     outs = list(job_dir.glob("*.out"))
     if not outs:
         return False
@@ -390,12 +392,13 @@ def _looks_finished(job_dir: Path) -> bool:
         try:
             with open(out, "rb") as f:
                 f.seek(max(0, out.stat().st_size - 4096))
-                tail = f.read()
+                tail = f.read().decode("utf-8", errors="replace")
         except OSError:
             return False
-        if (b"ORCA TERMINATED NORMALLY" not in tail
-                and b"CREST terminated normally." not in tail
-                and _XTB_NORMAL_RE.search(tail) is None):
+        lines = tail.splitlines()
+        if not (any(_NORMAL_DONE_RE.search(line) for line in lines)
+                or any(_SUCCESS_RE.match(line) for line in lines)
+                or any(_NORMAL_END_RE.match(line) for line in lines)):
             return False
     return True
 
@@ -444,6 +447,21 @@ def lookup(snapshot: dict[Path, Liveness], probe: LivenessProbe, job_dir: Path,
     # A driver named the job it runs: this directory's other jobs are not it.
     if program == "orca" and stem is not None and entry.stems is not None and stem not in entry.stems:
         return Liveness(False, entry.source)
+    return entry
+
+
+def resolved(entry: Liveness, job_dir: Path, stem: str,
+             program: str = "orca") -> Liveness:
+    """A probe entry with the pidfile's word applied where the probe cannot
+    tell (D8): a definite probe answer wins, and a probe that says None (not
+    queued) leaves the pid `run` recorded as the only evidence.
+
+    This is the one resolution `Job.refresh` and the cheap status both use,
+    so the two cannot disagree about which jobs are alive."""
+    if entry.alive is None and not entry.queued:
+        recorded = recorded_alive(job_dir, stem, program)
+        if recorded is not None:
+            return Liveness(recorded, "pidfile")
     return entry
 
 
