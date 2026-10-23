@@ -23482,6 +23482,44 @@ def test_a_job_event_raises_no_notice():
         asyncio.run(drive(t, t.root.parent / "event_hook.log"))
 
 
+def test_a_failed_remote_sync_takes_the_status_line_once():
+    print("\na remote sync's failure is on the status line and is not said twice")
+    import asyncio
+    import time as _time
+
+    from orcamon.core import remote
+    from orcamon.tui.app import MonitorApp
+
+    async def drive(t):
+        t.mirror.root.mkdir(parents=True, exist_ok=True)
+        app = MonitorApp(t.mirror.root, liveness="mtime", notify_mode="off",
+                         mirror=t.mirror)
+        async with app.run_test(size=(180, 50)) as pilot:
+            deadline = _time.monotonic() + 15
+            while _time.monotonic() < deadline and "· synced " not in app.sub_title:
+                await pilot.pause(0.05)
+            check("the first sync lands on the status line",
+                  "· synced " in app.sub_title, app.sub_title)
+
+            def fail(*_args, **_kwargs):
+                raise remote.RemoteError("connection lost")
+
+            t.mirror.sync = fail
+            app._sync()
+            wanted = f"{t.spec} · sync failed: connection lost"
+            shown = lambda: (app.sub_title == wanted
+                             and app.query_one("#job_table").border_subtitle == wanted)
+            deadline = _time.monotonic() + 8
+            while _time.monotonic() < deadline and not shown():
+                await pilot.pause(0.05)
+            check("the status line carries the failure", shown(), app.sub_title)
+            check("and no notification repeats it",
+                  not app._notifications, f"{app._notifications}")
+
+    with _Remote() as t:
+        asyncio.run(drive(t))
+
+
 def test_notifications_are_off_by_default():
     print("\nthe TUI notifies only when asked: --notify defaults to off")
     import argparse
@@ -23550,6 +23588,13 @@ def test_the_scan_reads_in_full_only_the_opened_and_running_jobs():
                   all(app.jobs_list.status_fact(job.label) is not None
                       for job in app.jobs),
                   f"{[(j.label, app.jobs_list.status_fact(j.label)) for j in app.jobs]}")
+            from orcamon.core import steer
+            doc = steer.read_json(steer.scan_path())
+            check("the scan-cost file's jobs are the Jobs read in full",
+                  doc is not None
+                  and {j["job"] for j in doc["jobs"]} <= {opened, "scan_running"}
+                  and "scan_running" in {j["job"] for j in doc["jobs"]},
+                  f"{doc if doc is None else doc.get('jobs')}")
             for job in app.jobs:
                 if not _has_a_log(job):
                     continue
@@ -23786,6 +23831,182 @@ def test_unknown_liveness_reads_a_fresh_job_in_full_and_leaves_a_quiet_one():
                 os.environ["XDG_CACHE_HOME"] = saved
 
 
+# --- Opening a Job: status at once, fill on read, release on leaving (#208) -
+
+def _summary_text(app):
+    """The summary as the person reads it: render the Static's content."""
+    import io
+    from rich.console import Console
+
+    buf = io.StringIO()
+    Console(width=90, file=buf).print(app.query_one("#summary").content)
+    return buf.getvalue()
+
+
+def test_opening_a_job_shows_its_status_at_once_and_fills_on_read():
+    print("\nthe opened Job: its cheap status at once, the full read when it lands")
+    import asyncio
+    import time as _time
+
+    from orcamon.tui.app import MonitorApp
+
+    async def drive(t):
+        app = MonitorApp(t.root, liveness="test", notify_mode="off")
+        async with app.run_test(size=(180, 50)) as pilot:
+            await _settle(app, pilot)
+            done = next(job for job in app.jobs if job.label == "opt_done")
+            check("opt_done is not read in full before it is opened", not done.parsed)
+
+            # Hold the lock the scan worker takes to read the Job: the full
+            # read is in flight, and nothing public can hold it otherwise.
+            with done.lock:
+                app._select_label("opt_done")
+                await pilot.pause(0.2)
+                summary = _summary_text(app)
+                check("the summary shows the Job's Label and its cheap status at once",
+                      "opt_done" in summary and "finished" in summary,
+                      f"{summary!r}")
+                await pilot.press("m")
+                await pilot.pause(0.1)
+                handled = app.maximized
+                await pilot.press("m")
+                await pilot.pause(0.1)
+                check("a key press is still handled while the read is held",
+                      handled and not app.maximized, f"{handled} {app.maximized}")
+
+            def all_filled():
+                return (done.parsed and "cycle 3" in _summary_text(app)
+                        and app.query_one("#chart")._points
+                        and app.query_one("#geometry").session.job is done)
+
+            filled = await _until(all_filled, 8, pilot)
+            check("when the read lands the summary, chart and geometry fill", filled,
+                  f"parsed={done.parsed} {_summary_text(app)!r} "
+                  f"{app.query_one('#chart')._points} "
+                  f"{app.query_one('#geometry').session.job}")
+
+            maxiter = next(job for job in app.jobs if job.label == "opt_maxiter")
+            with maxiter.lock:
+                app._select_label("opt_maxiter")
+                await pilot.pause(0.2)
+                check("another Job shows its cheap status while held",
+                      "opt_maxiter" in _summary_text(app)
+                      and "finished" in _summary_text(app),
+                      f"{_summary_text(app)!r}")
+            filled = await _until(
+                lambda: maxiter.parsed
+                and "without converging" in _summary_text(app), 8, pilot)
+            check("its full read fills the summary with its flag message", filled,
+                  f"parsed={maxiter.parsed} {_summary_text(app)!r}")
+
+    with _Tree() as t:
+        asyncio.run(drive(t))
+
+
+def test_moving_away_releases_a_job_and_reopening_resumes_its_cache():
+    print("\nthe opened Job: released on leaving, resumed from its cache on return")
+    import asyncio
+    import pickle
+    import time as _time
+
+    from orcamon.core import cache
+    from orcamon.tui.app import MonitorApp
+
+    async def drive(t):
+        app = MonitorApp(t.root, liveness="test", notify_mode="off")
+        async with app.run_test(size=(180, 50)) as pilot:
+            await _settle(app, pilot)
+            done = next(job for job in app.jobs if job.label == "opt_done")
+            app._select_label("opt_done")
+            await _until(lambda: done.parsed, 8, pilot)
+            check("opt_done is read in full when opened", done.parsed)
+
+            app._select_label("scan_done")
+            released = await _until(lambda: not done.parsed, 8, pilot)
+            check("moving away releases its full state", released,
+                  f"parsed={done.parsed}")
+            entry = cache.entry_path(done.out_path)
+            check("the release wrote its cache entry first", entry.exists(), f"{entry}")
+
+            # A cycle the output cannot produce: 99 only comes from the entry.
+            with open(entry, "rb") as f:
+                _key, state = pickle.load(f)
+            state.cycle = 99
+            check("the entry is planted with cycle 99", cache.save(state))
+
+            app._select_label("opt_done")
+            resumed = await _until(
+                lambda: done.parsed and done.state.cycle == 99, 8, pilot)
+            check("reopening resumes from the entry, not from zero", resumed,
+                  f"parsed={done.parsed} cycle={done.state.cycle}")
+
+    with _Tree() as t:
+        asyncio.run(drive(t))
+
+
+def test_the_full_states_follow_the_opened_and_running_jobs():
+    print("\nthe TUI's memory: a full state only for the opened and running Jobs")
+    import asyncio
+
+    from orcamon.tui.app import MonitorApp
+
+    async def drive(t):
+        app = MonitorApp(t.root, liveness="test", notify_mode="off")
+        async with app.run_test(size=(180, 50)) as pilot:
+            await _settle(app, pilot)
+            labels = [job.label for job in app.jobs]
+            for i, label in enumerate(labels):
+                app._select_label(label)
+                job = next(one for one in app.jobs if one.label == label)
+                await _until(lambda: job.parsed, 8, pilot)
+                if i:
+                    previous = next(one for one in app.jobs
+                                    if one.label == labels[i - 1])
+                    if previous.label != "scan_running":
+                        await _until(lambda: not previous.parsed, 8, pilot)
+            held = {job.label for job in app.jobs if job.parsed}
+            check("exactly the opened Job and the running one hold a full state",
+                  held == {app.selected_label, "scan_running"},
+                  f"{sorted(held)}")
+
+    with _Tree() as t:
+        asyncio.run(drive(t))
+
+
+def test_a_running_job_is_never_released_and_still_raises_its_event():
+    print("\nthe TUI's memory: a running Job keeps its state and its events")
+    import asyncio
+    import time as _time
+
+    from orcamon.tui.app import MonitorApp
+
+    async def drive(t, hook_file):
+        app = MonitorApp(t.root, liveness="test", notify_mode="off",
+                         on_event=f'echo "$ORCAMON_JOB $ORCAMON_STATUS" >> "{hook_file}"')
+        async with app.run_test(size=(180, 50)) as pilot:
+            await _settle(app, pilot)
+            running = next(job for job in app.jobs if job.label == "scan_running")
+            app._select_label("scan_running")
+            await _until(lambda: running.parsed, 8, pilot)
+            app._select_label("opt_done")
+            await pilot.pause(1.0)
+            check("moving away does not release the running Job", running.parsed,
+                  f"parsed={running.parsed}")
+
+            with open(t.dirs["scan_running"] / "job.out", "a") as f:
+                f.write(_DONE + "\n")
+            _AliveProbe.ALIVE = set()
+            deadline = _time.monotonic() + 8
+            while _time.monotonic() < deadline and not hook_file.exists():
+                await pilot.pause(0.1)
+            fired = hook_file.read_text() if hook_file.exists() else ""
+            check("it still raises its status event when it finishes",
+                  "scan_running finished" in fired, repr(fired))
+
+    with _Tree() as t:
+        asyncio.run(drive(t, t.root.parent / "running_hook.log"))
+
+
 TESTS = [
     "test_the_core_needs_only_the_standard_library",
     "test_the_jobs_list_modules_stay_terminal_free",
@@ -23855,6 +24076,7 @@ TESTS = [
     "test_the_status_line_carries_each_notice_and_no_toast",
     "test_a_maximized_pane_carries_the_status_line",
     "test_a_job_event_raises_no_notice",
+    "test_a_failed_remote_sync_takes_the_status_line_once",
     "test_notifications_are_off_by_default",
     "test_the_scan_reads_in_full_only_the_opened_and_running_jobs",
     "test_a_parser_change_re_reads_only_the_opened_and_running_jobs",
@@ -23862,6 +24084,10 @@ TESTS = [
     "test_a_finishing_running_job_raises_its_event",
     "test_a_stall_is_still_seen_on_a_running_job",
     "test_unknown_liveness_reads_a_fresh_job_in_full_and_leaves_a_quiet_one",
+    "test_opening_a_job_shows_its_status_at_once_and_fills_on_read",
+    "test_moving_away_releases_a_job_and_reopening_resumes_its_cache",
+    "test_the_full_states_follow_the_opened_and_running_jobs",
+    "test_a_running_job_is_never_released_and_still_raises_its_event",
     "test_the_cli_uses_the_cache_and_can_refuse_it",
     "test_the_tui_saves_its_cache_early",
     "test_the_tui_starts_from_the_cache",
