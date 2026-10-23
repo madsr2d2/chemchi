@@ -4131,11 +4131,10 @@ def test_the_job_list_sorts():
     ]
     files = {label: "job.out" for label, _ in E}
     statuses = {
-        "run_b": ("running", False), "run_a": ("running", False),
-        "stalled": ("stalled?", False), "quiet": ("quiet", False),
-        "failed": ("failed", False), "stopped": ("stopped", False),
-        "queued": ("queued", False), "fin_flag": ("finished", True),
-        "finished": ("finished", False), "not_run": ("not run", False),
+        "run_b": "running", "run_a": "running", "stalled": "stalled?",
+        "quiet": "quiet", "failed": "failed", "stopped": "stopped",
+        "queued": "queued", "fin_flag": "finished", "finished": "finished",
+        "not_run": "not run",
     }
     order = lambda sort: [r.key for r in
                           jobtree.build_view(E, set(), "", files, sort=sort,
@@ -4154,16 +4153,13 @@ def test_the_job_list_sorts():
           and order(("job", True)) == sorted(files, reverse=True),
           f"{order(('job', False))} {order(('job', True))}")
 
-    check("the status rank puts a flagged finish above a clean one and "
-          "running at the top",
+    check("the status rank puts running at the top and ranks by status alone",
           jobtree.status_rank("running") == 0
-          and jobtree.status_rank("finished", True)
-          < jobtree.status_rank("finished", False)
+          and jobtree.status_rank("finished") < jobtree.status_rank("not run")
           and jobtree.status_rank("not run")
-          == max(jobtree.status_rank(value, flag)
-                 for value, flag in statuses.values()),
-          f"{jobtree.status_rank('finished', True)} "
-          f"{jobtree.status_rank('finished', False)}")
+          == max(jobtree.status_rank(value) for value in statuses.values()),
+          f"{jobtree.status_rank('finished')} "
+          f"{jobtree.status_rank('not run')}")
 
     query = lambda sort: [r.key for r in
                           jobtree.build_view(E, set(), "e", files, sort=sort,
@@ -4423,20 +4419,20 @@ def test_the_jobs_list_owns_the_status_facts():
     listing.open_all_folders()
     listing.rows(40)
     check("each visible job row hands out its short status text, the status "
-          "value the application styles and whether it is flagged",
+          "value the application styles and a flag that is always False (#209)",
           listing.facts() == {"a/bad": ("fail", "failed", False),
                               "a/ok": ("fin", "finished", False),
-                              "a/flag": ("fin !", "finished", True),
+                              "a/flag": ("fin", "finished", False),
                               "top": ("fin", "finished", False)},
           f"{listing.facts()}")
     check("status_fact names one job's fact, or None when it has none",
-          listing.status_fact("a/flag") == ("fin !", "finished", True)
+          listing.status_fact("a/flag") == ("fin", "finished", False)
           and listing.status_fact("gone") is None,
           f"{listing.status_fact('a/flag')!r} {listing.status_fact('gone')!r}")
     check("the first build marks every row with a fact, and every folder whose "
           "opening emptied its count (D10)",
           listing.take_changed() == {"a/bad", "a/ok", "a/flag", "top", "dir:a",
-                                     "dir:a/bad", "dir:a/flag"},
+                                     "dir:a/bad"},
           "the first hand-out is empty; showing marks every row with a fact")
 
     scan(listing, jobs)
@@ -4461,8 +4457,9 @@ def test_the_jobs_list_owns_the_status_facts():
     jobs[2].flags = []
     listing.apply_scan([("a/flag", report(jobs[2]))])
     unflagged = listing.take_changed()
-    check("a job that loses its Attention flag marks its row and drops the mark",
-          unflagged == {"a/flag"}
+    check("a job that loses its Attention flag marks no row: the fact is its "
+          "status alone (#209)",
+          unflagged == set()
           and listing.facts()["a/flag"] == ("fin", "finished", False),
           f"{unflagged} {listing.facts().get('a/flag')!r}")
 
@@ -5578,13 +5575,11 @@ def test_a_status_reads_in_five_letters():
 
     order = (Status.RUNNING, Status.STALLED, Status.QUIET, Status.QUEUED,
              Status.FINISHED, Status.FAILED, Status.STOPPED, Status.NOT_RUN)
-    short = [jobtree.status_short(status.value, False) for status in order]
-    flagged = jobtree.status_short("finished", True)
-    check("every status maps to its D5 word, flags append ' !', and none overflows",
+    short = [jobtree.status_short(status.value) for status in order]
+    check("every status maps to its D5 word and none overflows",
           short == ["run", "run?", "quiet", "queue", "fin", "fail", "stop", "—"]
-          and flagged == "fin !"
-          and all(len(text) <= 7 for text in [*short, flagged]),
-          f"{short} {flagged!r}")
+          and all(len(text) <= 7 for text in short),
+          f"{short}")
 
 
 def test_a_folder_row_counts_its_worst_kind():
@@ -5596,56 +5591,47 @@ def test_a_folder_row_counts_its_worst_kind():
     rollup = lambda *pairs: jobtree.folder_rollup(folder, list(pairs))
 
     check("failed or stopped is the worst kind, counted together",
-          rollup(("failed", False), ("stopped", False), ("running", False))
-          == ("failed", 2), f"{rollup(('failed', False), ('stopped', False))}")
+          rollup("failed", "stopped", "running") == ("failed", 2),
+          f"{rollup('failed', 'stopped')}")
 
     check("running, stalled? and quiet are one kind, counted together",
-          rollup(("running", False), ("stalled?", False), ("quiet", False),
-                 ("queued", False)) == ("running", 3),
-          f"{rollup(('running', False), ('stalled?', False), ('quiet', False))}")
+          rollup("running", "stalled?", "quiet", "queued") == ("running", 3),
+          f"{rollup('running', 'stalled?', 'quiet')}")
 
     check("queued comes after every running kind",
-          rollup(("queued", False), ("queued", False), ("not run", False))
-          == ("queued", 2), f"{rollup(('queued', False), ('queued', False))}")
+          rollup("queued", "queued", "not run") == ("queued", 2),
+          f"{rollup('queued', 'queued')}")
 
-    check("a flag on a job the kinds above do not count is the last kind",
-          rollup(("finished", True), ("not run", True), ("finished", False))
-          == ("flagged", 2),
-          f"{rollup(('finished', True), ('not run', True))}")
-
-    check("a flag on a job an earlier kind already counts is not counted again",
-          rollup(("failed", True), ("running", True), ("queued", True))
-          == ("failed", 1)
-          and rollup(("stalled?", True), ("queued", True)) == ("running", 1),
-          f"{rollup(('failed', True), ('running', True))} "
-          f"{rollup(('stalled?', True), ('queued', True))}")
+    check("a finished or never-started job is no kind, whatever it carries "
+          "in its flags (#209)",
+          rollup("finished", "not run", "finished") is None,
+          f"{rollup('finished', 'not run')}")
 
     check("nothing that needs a look is no kind at all",
-          rollup(("finished", False), ("not run", False)) is None
-          and rollup() is None,
-          f"{rollup(('finished', False))} {rollup()}")
+          rollup("finished", "not run") is None and rollup() is None,
+          f"{rollup('finished')} {rollup()}")
 
     open_over_a_file = jobtree.Row("dir:a/b", "b/", 0, None, "a/b", True, True)
     check("a row open directly over a file row carries nothing (D10)",
-          jobtree.folder_rollup(open_over_a_file, [("failed", False)])
-          is None, f"{jobtree.folder_rollup(open_over_a_file, [('failed', False)])}")
+          jobtree.folder_rollup(open_over_a_file, ["failed"]) is None,
+          f"{jobtree.folder_rollup(open_over_a_file, ['failed'])}")
     check("a closed folder holding a file still counts what is below it (D10)",
           jobtree.folder_rollup(
               jobtree.Row("dir:a", "a/", 0, None, "a", False, True),
-              [("failed", False)]) == ("failed", 1), "")
+              ["failed"]) == ("failed", 1), "")
 
     # Every folder row's rollup, as the list memoises them: a folder a fold
     # hides needs one too, so the reopened row shows the count it now has.
     entries = [("a/one", "a/one/job.inp"), ("a/two", "a/two/job.inp"),
                ("b/p/deep", "b/p/deep/job.inp"), ("b/q/late", "b/q/late/job.inp")]
-    statuses = {"a/one": ("failed", False), "a/two": ("finished", False),
-                "b/p/deep": ("running", False), "b/q/late": ("finished", True)}
+    statuses = {"a/one": "failed", "a/two": "finished",
+                "b/p/deep": "running", "b/q/late": "finished"}
     check("every folder row, open or hidden under a closed one, has its rollup "
           "keyed by its merged folder path",
           jobtree.folder_rollups(entries, set(), statuses)
           == {"a": ("failed", 1), "a/one": ("failed", 1), "a/two": None,
               "b": ("running", 1), "b/p/deep": ("running", 1),
-              "b/q/late": ("flagged", 1)},
+              "b/q/late": None},
           f"{jobtree.folder_rollups(entries, set(), statuses)}")
     check("only a folder open directly over a file row empties; open over "
           "folders it keeps counting (D10)",
@@ -5653,20 +5639,19 @@ def test_a_folder_row_counts_its_worst_kind():
           and jobtree.folder_rollups(entries, {"a/one", "b"}, statuses)
           == {"a": ("failed", 1), "a/one": None, "a/two": None,
               "b": ("running", 1), "b/p/deep": ("running", 1),
-              "b/q/late": ("flagged", 1)},
+              "b/q/late": None},
           f"{jobtree.folder_rollups(entries, {'a/one', 'b'}, statuses)}")
     check("a job with no fact -- not parsed yet -- counts as nothing",
-          jobtree.folder_rollups(entries, set(), {"a/one": ("failed", False)})
+          jobtree.folder_rollups(entries, set(), {"a/one": "failed"})
           == {"a": ("failed", 1), "a/one": ("failed", 1), "a/two": None,
               "b": None, "b/p/deep": None, "b/q/late": None},
-          f"{jobtree.folder_rollups(entries, set(), {'a/one': ('failed', False)})}")
+          f"{jobtree.folder_rollups(entries, set(), {'a/one': 'failed'})}")
     check("each rollup is worded as its count and its kind's word, and an "
           "empty cell stays empty (D5, D9, D10)",
           [jobtree.folder_text(("failed", 2)), jobtree.folder_text(("running", 1)),
-           jobtree.folder_text(("queued", 3)), jobtree.folder_text(("flagged", 1)),
-           jobtree.folder_text(None)]
-          == ["2 fail", "1 run", "3 queue", "1 flag", ""],
-          f"{[jobtree.folder_text(f) for f in (('failed', 2), ('running', 1), ('queued', 3), ('flagged', 1), None)]}")
+           jobtree.folder_text(("queued", 3)), jobtree.folder_text(None)]
+          == ["2 fail", "1 run", "3 queue", ""],
+          f"{[jobtree.folder_text(f) for f in (('failed', 2), ('running', 1), ('queued', 3), None)]}")
 
 
 def test_every_marker_reaches_its_parser():

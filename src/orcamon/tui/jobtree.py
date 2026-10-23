@@ -23,9 +23,10 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from pathlib import Path
 
-# D5: a job's status in the list, short enough for its 7-cell column; ` !`
-# marks one carrying attention flags. The text is unthemed: the status value
-# crosses beside it for the application to style.
+# D5: a job's status in the list, short enough for its 7-cell column. The text
+# is unthemed: the status value crosses beside it for the application to
+# style. Rows carry no Attention-flag marker (#209): flags are shown for the
+# opened Job in its summary.
 STATUS_SHORT = {
     "running": "run",
     "stalled?": "run?",
@@ -38,9 +39,9 @@ STATUS_SHORT = {
 }
 
 
-def status_short(status_value: str, flagged: bool) -> str:
-    """The list's status cell for a job (D5)."""
-    return STATUS_SHORT[status_value] + (" !" if flagged else "")
+def status_short(status_value: str) -> str:
+    """The list's status cell for a job (D5, #209)."""
+    return STATUS_SHORT[status_value]
 
 
 # The order the `status` header sorts by (sort): running at the very top, then
@@ -48,15 +49,13 @@ def status_short(status_value: str, flagged: bool) -> str:
 # label, so the order is stable.
 STATUS_ORDER = ("running", "stalled?", "quiet", "failed", "stopped", "queued",
                 "finished", "not run")
-_STATUS_RANK = {name: 2 * i for i, name in enumerate(STATUS_ORDER)}
+_STATUS_RANK = {name: i for i, name in enumerate(STATUS_ORDER)}
 
 
-def status_rank(status_value: str, flagged: bool = False) -> int:
-    """A job's place under the `status` sort (sort): running first, then what
-    needs a look, then the rest; a finished job carrying a flag sits just
-    above a clean one. The doubled scale leaves that gap."""
-    rank = _STATUS_RANK[status_value]
-    return rank - 1 if flagged and status_value == "finished" else rank
+def status_rank(status_value: str) -> int:
+    """A job's place under the `status` sort (sort, #209): running first,
+    then what needs a look, then the rest; a row's rank is its status alone."""
+    return _STATUS_RANK[status_value]
 
 
 @dataclass(frozen=True)
@@ -96,10 +95,9 @@ def folder_path(key: str) -> str:
     return key[len(FOLDER_KEY_PREFIX):]
 
 
-# D5, D9: the kinds a folder row can show, most severe first. `flagged` is not
-# a Status: it is a job carrying an Attention flag that no kind above counts,
-# i.e. a finished one (or a never-started one).
-FOLDER_KINDS = ("failed", "running", "queued", "flagged")
+# D5, D9: the kinds a folder row can show, most severe first. They are the
+# statuses that need a look (#209): a folder counts no Attention flag.
+FOLDER_KINDS = ("failed", "running", "queued")
 
 # D5, D9: the plain word a folder row's cell shows beside its count, one per
 # kind. The application maps the kind to a style; the text stays unthemed.
@@ -107,7 +105,6 @@ FOLDER_SHORT = {
     "failed": "fail",
     "running": "run",
     "queued": "queue",
-    "flagged": "flag",
 }
 
 
@@ -119,35 +116,26 @@ def folder_text(rollup: tuple[str, int] | None) -> str:
     kind, count = rollup
     return f"{count} {FOLDER_SHORT[kind]}"
 
-# The statuses the kinds above `flagged` already count, as `Status` values: a
-# flag on one of them is never counted a second time.
-_FOLDER_COUNTED = frozenset(("failed", "stopped", "running", "stalled?",
-                             "quiet", "queued"))
-
-
-def folder_rollup(row: Row, statuses: list[tuple[str, bool]]) -> tuple[str, int] | None:
+def folder_rollup(row: Row, statuses: list[str]) -> tuple[str, int] | None:
     """A folder row's status (D5, D9): the most severe kind among the jobs
     below it and that kind's count, in `FOLDER_KINDS` order, or None when
     nothing needs a look, or while the row is open directly over a file row
-    that carries the status (D10). `statuses` are each job's status value and
-    whether it carries an Attention flag, as `status_short` takes them; the
-    caller themes the kind and words it with `folder_text`."""
+    that carries the status (D10). `statuses` are each job's status value
+    (#209); the caller themes the kind and words it with `folder_text`."""
     return _folder_rollup(row.is_open, row.holds_file, statuses)
 
 
 def _folder_rollup(is_open: bool, holds_file: bool,
-                   statuses: list[tuple[str, bool]]) -> tuple[str, int] | None:
+                   statuses: list[str]) -> tuple[str, int] | None:
     """`folder_rollup` from the two row flags, so `folder_rollups` can roll a
     folder it has not built a filler `Row` for."""
     if is_open and holds_file:
         return None
-    failed = sum(status in ("failed", "stopped") for status, _ in statuses)
+    failed = sum(status in ("failed", "stopped") for status in statuses)
     running = sum(status in ("running", "stalled?", "quiet")
-                  for status, _ in statuses)
-    queued = sum(status == "queued" for status, _ in statuses)
-    flagged = sum(flag and status not in _FOLDER_COUNTED
-                  for status, flag in statuses)
-    for kind, count in zip(FOLDER_KINDS, (failed, running, queued, flagged)):
+                  for status in statuses)
+    queued = sum(status == "queued" for status in statuses)
+    for kind, count in zip(FOLDER_KINDS, (failed, running, queued)):
         if count:
             return kind, count
     return None
@@ -223,14 +211,14 @@ def _jobs_below(node: _Node) -> list[str]:
 def folder_rollups(
     entries: list[tuple[str, str]],
     open_folders: set[str],
-    statuses: dict[str, tuple[str, bool]],
+    statuses: dict[str, str],
 ) -> dict[str, tuple[str, int] | None]:
     """Every folder row's rollup, keyed by the folder path its row is keyed by
     (D5, D9, D10): `folder_rollup` for each folder of the tree, whether a fold
     shows it or not, so a caller can memoise a hidden folder's count and a
     reopened row shows what it now has. `statuses` maps a job's label to its
-    status value and Attention flag, as `folder_rollup` takes them; a job they
-    do not name -- one the scan has not parsed yet -- counts as nothing."""
+    status value, as `folder_rollup` takes it; a job they do not name -- one
+    the scan has not parsed yet -- counts as nothing."""
     rollups: dict[str, tuple[str, int] | None] = {}
 
     def walk(node: _Node) -> None:
@@ -325,13 +313,13 @@ def sort_entries(
     entries: list[tuple[str, str]],
     query: str,
     shown_files: dict[str, str],
-    statuses: dict[str, tuple[str, bool]],
+    statuses: dict[str, str],
     sort: tuple[str, bool] | None,
 ) -> list[tuple[str, str]]:
     """The flat list's entries in order: the search's matches, substring
     matches before subsequence-only ones when no sort is active, and ordered
     by the active `(column, reverse)` sort when one is. `statuses` maps a
-    label to `(its status, flagged)`; an unknown label sorts as `not run`."""
+    label to its status; an unknown label sorts as `not run` (sort, #209)."""
     chosen = [entry for entry in entries
               if not query or matches(entry[0], shown_files.get(entry[0], ""), query)]
     if sort is None:
@@ -341,8 +329,8 @@ def sort_entries(
     if column == "job":
         key = lambda entry: entry[0]
     else:
-        key = lambda entry: (
-            status_rank(*statuses.get(entry[0], ("not run", False))), entry[0])
+        key = lambda entry: (status_rank(statuses.get(entry[0], "not run")),
+                             entry[0])
     return sorted(chosen, key=key, reverse=reverse)
 
 
@@ -359,7 +347,7 @@ def build_flat_rows(entries: list[tuple[str, str]], query: str,
 def build_view(entries: list[tuple[str, str]], open_folders: set[str],
                query: str, shown_files: dict[str, str], width: int = 40,
                sort: tuple[str, bool] | None = None,
-               statuses: dict[str, tuple[str, bool]] | None = None) -> list[Row]:
+               statuses: dict[str, str] | None = None) -> list[Row]:
     """The rows the jobs pane shows (search, sort): the tree only when neither
     a search nor a sort is active; the flat list otherwise, ordered by `sort`
     when one is."""

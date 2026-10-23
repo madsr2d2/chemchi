@@ -173,8 +173,7 @@ a job restarted some other way, where liveness cannot see it, can read
   a numerical Hessian is being built, a `hessian` row shows `x/N gradients`
   and disappears when the frequency block prints the result.
 
-  The status column is short; a job with attention flags gets ` !` after
-  its status, so `fin !` is a finished job with a flag:
+  The status column is short:
 
   | short | status |
   |---|---|
@@ -189,9 +188,8 @@ a job restarted some other way, where liveness cannot see it, can read
 
   A folder row shows only its most severe kind and its count: `{n} fail`
   (failed or stopped) before `{n} run` (running, stalled? or quiet) before
-  `{n} queue` before `{n} flag`; empty when no job under it needs a look,
-  and empty while a job's own folder is open, since the file row below it
-  carries the status.
+  `{n} queue`; empty when no job under it needs a look, and empty while a
+  job's own folder is open, since the file row below it carries the status.
 
 - **Geometry**: one pane, in text. Each cell is a braille character over a 2x4
   dot grid, so near atoms hide far ones, the atoms are shaded and distant

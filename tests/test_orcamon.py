@@ -7059,7 +7059,7 @@ def test_the_job_list_is_name_and_status():
             check("the list's columns are the name and the short status (D5)",
                   columns == ["job", "status"]
                   and str(table.get_cell("top", "status")) == "fin"
-                  and str(table.get_cell("a/bad", "status")) == "fail !",
+                  and str(table.get_cell("a/bad", "status")) == "fail",
                   f"{columns} {table.get_cell('top', 'status')!r} "
                   f"{table.get_cell('a/bad', 'status')!r}")
             check("a folder shows only its most severe kind and its count (D5)",
@@ -24007,6 +24007,154 @@ def test_a_running_job_is_never_released_and_still_raises_its_event():
         asyncio.run(drive(t, t.root.parent / "running_hook.log"))
 
 
+# --- Rows, rollups and the status Sort follow statuses only (#204, #209) ---
+
+def test_a_row_carries_no_flag_marker():
+    print("\nthe rows: a finished Job with a flag keeps the plain finished style")
+    import asyncio
+
+    from orcamon.core.report import STATUS_STYLE, status_style_for
+    from orcamon.core.status import Status
+    from orcamon.tui.app import MonitorApp, theme_palette, themed
+
+    async def drive(t):
+        app = MonitorApp(t.root, liveness="test", notify_mode="off")
+        async with app.run_test(size=(180, 50)) as pilot:
+            await _settle(app, pilot)
+            app._select_label("opt_maxiter")
+            maxiter = next(job for job in app.jobs if job.label == "opt_maxiter")
+            filled = await _until(
+                lambda: maxiter.parsed and any(f.code == "opt_not_converged"
+                                               for f in maxiter.flags), 8, pilot)
+            fact = app.jobs_list.status_fact("opt_maxiter")
+            check("the opened Job really carries its flag", filled,
+                  f"parsed={maxiter.parsed} flags={maxiter.flags}")
+            check("its row's status fact is the plain finished fact",
+                  fact == ("fin", "finished", False), f"{fact}")
+            table = app.query_one("#job_table")
+            cell_style = str(table.get_cell("opt_maxiter", "status").style).lower()
+            plain = themed(status_style_for(Status.FINISHED, False),
+                           theme_palette(app)).lower()
+            check("and its cell takes the plain finished style, not a flag style",
+                  cell_style == plain,
+                  f"{cell_style!r} != {plain!r}")
+
+    with _Tree() as t:
+        asyncio.run(drive(t))
+
+
+def test_a_folder_counts_no_flags():
+    print("\nthe folder rows: a flagged Job adds no kind to its folder's count")
+    import asyncio
+
+    from orcamon.tui.app import MonitorApp
+
+    async def drive(t):
+        app = MonitorApp(t.root, liveness="test", notify_mode="off")
+        async with app.run_test(size=(180, 50)) as pilot:
+            await _settle(app, pilot)
+            app.jobs_list.open_all_folders()
+            app._rebuild_rows()
+            await pilot.pause(0.3)
+            visible = {row.key for row in app.jobs_list.visible_rows}
+            check("both folders are rows on screen, so neither is a missing cell",
+                  {"dir:opt_maxiter", "dir:scan_done"} <= visible,
+                  f"{sorted(key for key in visible if key.startswith('dir:'))}")
+            check("unopened, neither folder shows a kind or a count",
+                  app.jobs_list.folder_facts().get("dir:opt_maxiter") is None
+                  and app.jobs_list.folder_facts().get("dir:scan_done") is None,
+                  f"{app.jobs_list.folder_facts()}")
+            app._select_label("opt_maxiter")
+            maxiter = next(job for job in app.jobs if job.label == "opt_maxiter")
+            await _until(lambda: maxiter.parsed, 8, pilot)
+            check("opened, a flagged finished Job still adds no kind to its folder",
+                  app.jobs_list.folder_fact("opt_maxiter") is None
+                  and app.jobs_list.folder_fact("scan_done") is None,
+                  f"{app.jobs_list.folder_fact('opt_maxiter')!r} "
+                  f"{app.jobs_list.folder_fact('scan_done')!r}")
+
+    with _Tree() as t:
+        asyncio.run(drive(t))
+
+
+def test_the_status_sort_ranks_by_status_alone():
+    print("\nthe status Sort: a flagged finish ties with a clean one, then Label order")
+    import asyncio
+
+    from orcamon.tui.app import MonitorApp
+
+    async def drive(t):
+        app = MonitorApp(t.root, liveness="test", notify_mode="off")
+        async with app.run_test(size=(180, 50)) as pilot:
+            await _settle(app, pilot)
+            app._select_label("opt_maxiter")
+            maxiter = next(job for job in app.jobs if job.label == "opt_maxiter")
+            await _until(lambda: maxiter.parsed, 8, pilot)
+            await pilot.press("s")
+            await pilot.pause(0.3)
+            keys = [row.key for row in app.jobs_list.visible_rows]
+            check("the status sort is active", app.sort_column == "status",
+                  f"{app.sort_column!r}")
+            check("opt_done sorts before the flagged opt_maxiter by Label",
+                  "opt_done" in keys and "opt_maxiter" in keys
+                  and keys.index("opt_done") < keys.index("opt_maxiter"),
+                  f"{keys}")
+
+    with _Tree() as t:
+        asyncio.run(drive(t))
+
+
+def test_a_flag_event_comes_only_from_the_opened_job():
+    print("\nthe job events: a flag event only for the opened Job (#209)")
+    import asyncio
+    import time as _time
+
+    from orcamon.tui.app import MonitorApp
+
+    async def drive(t, hook_file):
+        other = t.root / "zz_run"
+        other.mkdir()
+        (other / "job.inp").write_text(_OPT_FREQ)
+        (other / "job.out").write_text(_opt(2, [-80.0, -80.1]))
+        _AliveProbe.ALIVE = {t.dirs["scan_running"], other.resolve()}
+
+        app = MonitorApp(t.root, liveness="test", notify_mode="off",
+                         on_event=f'echo "$ORCAMON_EVENT $ORCAMON_JOB $ORCAMON_STATUS" >> "{hook_file}"')
+        async with app.run_test(size=(180, 50)) as pilot:
+            await _settle(app, pilot)
+            app._select_label("scan_running")
+            opened = next(job for job in app.jobs if job.label == "scan_running")
+            unopened = next(job for job in app.jobs if job.label == "zz_run")
+            await _until(lambda: opened.parsed and unopened.parsed, 8, pilot)
+            check("both Jobs are read in full because both are alive",
+                  opened.parsed and unopened.parsed,
+                  f"{opened.parsed} {unopened.parsed}")
+
+            for path in (opened.out_path, unopened.out_path):
+                with open(path, "a") as f:
+                    f.write("There was an error in the QM2 calculation\n")
+
+            def both_flagged():
+                return (any(f.code == "qm2_errors" for f in opened.flags)
+                        and any(f.code == "qm2_errors" for f in unopened.flags))
+
+            await _until(both_flagged, 8, pilot)
+            await _until(lambda: hook_file.exists()
+                         and "scan_running" in hook_file.read_text(), 8, pilot)
+            await pilot.pause(0.5)
+            fired = hook_file.read_text() if hook_file.exists() else ""
+            check("both full reads saw the new flag", both_flagged(),
+                  f"{[f.code for f in opened.flags]} "
+                  f"{[f.code for f in unopened.flags]}")
+            check("the opened Job's flag reaches the --on-event hook",
+                  "flag scan_running running" in fired, repr(fired))
+            check("the unopened running Job's flag raises no flag event",
+                  "zz_run" not in fired, repr(fired))
+
+    with _Tree() as t:
+        asyncio.run(drive(t, t.root.parent / "flag_hook.log"))
+
+
 TESTS = [
     "test_the_core_needs_only_the_standard_library",
     "test_the_jobs_list_modules_stay_terminal_free",
@@ -24088,6 +24236,10 @@ TESTS = [
     "test_moving_away_releases_a_job_and_reopening_resumes_its_cache",
     "test_the_full_states_follow_the_opened_and_running_jobs",
     "test_a_running_job_is_never_released_and_still_raises_its_event",
+    "test_a_row_carries_no_flag_marker",
+    "test_a_folder_counts_no_flags",
+    "test_the_status_sort_ranks_by_status_alone",
+    "test_a_flag_event_comes_only_from_the_opened_job",
     "test_the_cli_uses_the_cache_and_can_refuse_it",
     "test_the_tui_saves_its_cache_early",
     "test_the_tui_starts_from_the_cache",
