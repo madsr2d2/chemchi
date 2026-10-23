@@ -22946,6 +22946,347 @@ def test_a_covered_text_pane_keeps_turning_where_it_shows():
     asyncio.run(drive())
 
 
+# --- The cheap status (#204, #205): a Job's status from its log's tail -------
+
+def _cheap_answer(directory, text, *, program="orca", log_name="job.out", stem="job",
+                  alive=False, queued=False, age=0.0, now=None, quiet_after=1800.0,
+                  tail_bytes=None, source="test"):
+    """One cheap-status answer for a synthetic log at a controlled age."""
+    import time as _time
+    from pathlib import Path
+
+    from orcamon.core.cheap import TAIL_BYTES, CheapStatus
+    from orcamon.core.liveness import Liveness
+
+    now = _time.time() if now is None else now
+    tail_bytes = TAIL_BYTES if tail_bytes is None else tail_bytes
+    directory = Path(directory)
+    directory.mkdir(parents=True, exist_ok=True)
+    if text is not None:
+        path = directory / (log_name or f"{stem}.out")
+        path.write_text(text)
+        if age is not None:
+            stamp = now - age
+            os.utime(path, (stamp, stamp))
+    return CheapStatus().status(
+        directory, stem, program, log_name,
+        Liveness(alive, source, queued=queued), now=now,
+        quiet_after=quiet_after, tail_bytes=tail_bytes)
+
+
+def _cheap_texts():
+    """The synthetic outputs the cheap-status cases feed, one per program and
+    status. The markers are the programs' own."""
+    from test_monitor import (
+        CREST_DONE_LOG, CREST_HEAD, CREST_KILLED_LOG, SYNTHETIC_OUTPUT,
+        XTB_ERROR_LOG, XTB_OPT_LOG,
+    )
+
+    return {
+        "orca": {
+            "finished": SYNTHETIC_OUTPUT,
+            "failed": _ERROR_OUT,
+            "stopped": "step one\nstep two\n",
+        },
+        "xtb": {
+            "finished": XTB_OPT_LOG,
+            "failed": XTB_ERROR_LOG,
+            "stopped": " CYCLE    1\n * total energy  :    -1.0 Eh\n",
+        },
+        "crest": {
+            "finished": CREST_DONE_LOG,
+            "failed": CREST_HEAD + " CREST terminated abnormally.\n",
+            "stopped": CREST_KILLED_LOG,
+        },
+    }
+
+
+def test_the_cheap_status_reads_each_programs_tail():
+    print("\nthe cheap status: each program and each status a tail can answer")
+    import tempfile
+    from pathlib import Path
+
+    from orcamon.core.status import Status
+
+    texts = _cheap_texts()
+    cases = []
+    for program, by_status in texts.items():
+        for word, status in (("finished", Status.FINISHED), ("failed", Status.FAILED),
+                             ("stopped", Status.STOPPED)):
+            cases.append((f"{program} {word}", program, by_status[word], {},
+                          status))
+        # A re-submitted job with an old output; a job whose output is fresh
+        # but whose liveness cannot tell; one that went quiet.
+        cases.append((f"{program} queued", program, by_status["stopped"],
+                      {"queued": True}, Status.QUEUED))
+        cases.append((f"{program} quiet", program, by_status["stopped"],
+                      {"alive": None, "age": 4000.0}, Status.QUIET))
+        cases.append((f"{program} running under unknown liveness", program,
+                      by_status["stopped"], {"alive": None, "age": 10.0},
+                      Status.RUNNING))
+    with tempfile.TemporaryDirectory() as tmp:
+        base = Path(tmp)
+        for i, (name, program, text, kwargs, expected) in enumerate(cases):
+            got = _cheap_answer(base / str(i), text, program=program, **kwargs)
+            check(f"{name} reads {expected.value}",
+                  got is expected, f"{got}")
+
+        # An ORCA job with no log has not run (the input is its identity).
+        got = _cheap_answer(base / "notrun", None, program="orca", log_name=None)
+        check("an ORCA job with no log reads not run", got is Status.NOT_RUN, f"{got}")
+
+        # An xtb or CREST run with no log stands on its process and its files.
+        for program in ("xtb", "crest"):
+            # The plain program stem means no namespace, so the fixed names
+            # are the plain ones a run writes.
+            directory = base / f"{program}_files"
+            directory.mkdir()
+            (directory / "mol.xyz").write_text("1\n\nH 0 0 0\n")
+            written = "xtbopt.xyz" if program == "xtb" else "crest_best.xyz"
+            (directory / written).write_text("1\n\nH 0 0 0\n")
+            got = _cheap_answer(directory, None, program=program, stem=program,
+                                log_name=None)
+            check(f"a {program} run with files and a dead process reads stopped",
+                  got is Status.STOPPED, f"{got}")
+            import time as _time
+            now = _time.time()
+            import os as _os
+            stamp = now - 10.0
+            for name in ("mol.xyz", written):
+                _os.utime(directory / name, (stamp, stamp))
+            got = _cheap_answer(directory, None, program=program, stem=program,
+                                log_name=None, alive=None, age=None, now=now)
+            check(f"a {program} run with fresh files and unknown liveness reads running",
+                  got is Status.RUNNING, f"{got}")
+            stamp = now - 4000.0
+            for name in ("mol.xyz", written):
+                _os.utime(directory / name, (stamp, stamp))
+            got = _cheap_answer(directory, None, program=program, stem=program,
+                                log_name=None, alive=None, age=None, now=now)
+            check(f"a {program} run with stale files and unknown liveness reads quiet",
+                  got is Status.QUIET, f"{got}")
+            empty = base / f"{program}_empty"
+            empty.mkdir()
+            got = _cheap_answer(empty, None, program=program, stem=program,
+                                log_name=None)
+            check(f"a {program} run that left no file reads not run",
+                  got is Status.NOT_RUN, f"{got}")
+
+
+def test_the_cheap_status_agrees_with_a_full_read():
+    print("\nthe cheap status: every fixture reads as its full read does")
+    import tempfile
+    import time as _time
+    from pathlib import Path
+
+    from orcamon.core.cheap import CheapStatus
+    from orcamon.core.discovery import discover
+    from orcamon.core.job import Job
+    from orcamon.core.liveness import lookup
+    from orcamon.core.status import Status
+
+    documented = {
+        # A crash marker before the tail, a normal termination inside it.
+        (Status.FINISHED, Status.FAILED): "a crash marker before the tail",
+        # A CREST interrupt before the tail, its abnormal line inside it.
+        (Status.FAILED, Status.STOPPED): "a CREST interrupt before the tail",
+    }
+
+    def pairs(root, alive_dirs, tail_bytes, now):
+        probe = _AliveProbe()
+        _AliveProbe.ALIVE = {path.resolve() for path in alive_dirs}
+        snapshot = probe.snapshot()
+        cheap = CheapStatus()
+        out = []
+        for ref in discover(root):
+            job = Job.from_ref(ref, root)
+            liveness = lookup(snapshot, probe, ref.path, ref.stem, program=ref.program)
+            job.refresh(liveness, now=now, quiet_after=1800.0)
+            tail = cheap.status(ref.path, ref.stem, ref.program, ref.log,
+                                liveness, now=now, quiet_after=1800.0,
+                                tail_bytes=tail_bytes)
+            out.append((ref.label, job.status, tail, liveness))
+        return out
+
+    with tempfile.TemporaryDirectory() as tmp:
+        base = Path(tmp)
+        tree = base / "tree"
+        tree.mkdir()
+        dirs = _tree(tree)
+        runs = base / "runs"
+        runs.mkdir()
+        _runs_tree(runs)
+        now = _time.time()
+        for root, alive in ((tree, [dirs["scan_running"]]), (runs, [])):
+            for tail_bytes, word in ((None, "default tail"), (256, "256-byte tail")):
+                from orcamon.core.cheap import TAIL_BYTES
+                at = TAIL_BYTES if tail_bytes is None else tail_bytes
+                for label, full, cheap, liveness in pairs(root, alive, at, now):
+                    if cheap is None:
+                        check(f"{label} ({word}): only an alive job needs a full read",
+                              liveness.alive is True, f"{liveness}")
+                    else:
+                        check(f"{label} ({word}): {cheap.value} matches its full read "
+                              f"or is a documented exception",
+                              cheap is full or (cheap, full) in documented,
+                              f"{cheap} vs {full}")
+
+
+def test_the_cheap_status_pins_its_documented_exceptions():
+    print("\nthe cheap status: where it may differ from a full read, pinned")
+    import tempfile
+    import time as _time
+    from pathlib import Path
+
+    from orcamon.core.cheap import CheapStatus
+    from orcamon.core.job import Job
+    from orcamon.core.liveness import Liveness
+    from orcamon.core.status import Status
+
+    tail = 256
+    filler = "an ordinary line before the tail\n" * 60
+
+    def full_status(directory, stem, program, log_name, liveness, now):
+        job = Job(directory, stem, directory.parent, label=stem, program=program,
+                  log=log_name)
+        job.refresh(liveness, now=now, quiet_after=1800.0)
+        return job.status
+
+    with tempfile.TemporaryDirectory() as tmp:
+        base = Path(tmp)
+        now = _time.time()
+
+        # An ORCA crash marker before the tail, a normal termination in it.
+        d = base / "orca"
+        d.mkdir()
+        (d / "job.out").write_text(
+            filler + "ORCA finished by error termination in SCF\n" + filler
+            + "****ORCA TERMINATED NORMALLY****\n")
+        dead = Liveness(False, "test")
+        cheap = CheapStatus().status(d, "job", "orca", "job.out", dead, now=now,
+                                     quiet_after=1800.0, tail_bytes=tail)
+        full = full_status(d, "job", "orca", "job.out", dead, now)
+        check("an ORCA crash before the tail reads finished cheaply and failed in full",
+              cheap is Status.FINISHED and full is Status.FAILED,
+              f"cheap {cheap} full {full}")
+
+        # A CREST interrupt before the tail, its abnormal line inside it.
+        d = base / "crest"
+        d.mkdir()
+        (d / "crest.out").write_text(
+            filler + " recieved SIGTERM, trying to terminate CREST...\n"
+            + filler + " CREST terminated abnormally.\n")
+        cheap = CheapStatus().status(d, "crest", "crest", "crest.out", dead,
+                                     now=now, quiet_after=1800.0, tail_bytes=tail)
+        full = full_status(d, "crest", "crest", "crest.out", dead, now)
+        check("a CREST interrupt before the tail reads failed cheaply and stopped in full",
+              cheap is Status.FAILED and full is Status.STOPPED,
+              f"cheap {cheap} full {full}")
+
+        # A live job is never given a cheap status: stalled? needs the cycles.
+        d = base / "alive"
+        d.mkdir()
+        (d / "job.out").write_text(filler + "****ORCA TERMINATED NORMALLY****\n")
+        cheap = CheapStatus().status(
+            d, "job", "orca", "job.out", Liveness(True, "test"), now=now,
+            quiet_after=1800.0, tail_bytes=tail)
+        check("a Job the liveness says is alive needs a full read",
+              cheap is None, f"{cheap}")
+
+
+def test_the_cheap_status_memoises_by_inode_size_and_mtime():
+    print("\nthe cheap status: an unchanged log gives its memoised answer")
+    import time as _time
+
+    from orcamon.core.cheap import CheapStatus
+    from orcamon.core.liveness import Liveness
+    from orcamon.core.status import Status
+
+    normal = "****ORCA TERMINATED NORMALLY****\n"
+    failed = "ORCA finished by error termination in SCF\n"
+
+    def padded(line, size):
+        return "\n" * (size - len(line)) + line
+
+    def answer(cheap, directory, now):
+        return cheap.status(directory, "job", "orca", "job.out",
+                            Liveness(False, "test"), now=now, quiet_after=1800.0)
+
+    with tempfile.TemporaryDirectory() as tmp:
+        from pathlib import Path
+        d = Path(tmp)
+        now = _time.time()
+        path = d / "job.out"
+        cheap = CheapStatus()
+        stamp = now - 100.0
+        path.write_text(padded(normal, 200))
+        os.utime(path, (stamp, stamp))
+        check("a normal termination reads finished",
+              answer(cheap, d, now) is Status.FINISHED)
+        before = path.stat()
+
+        # Same inode, size and mtime: the new content is not read.
+        path.write_text(padded(failed, 200))
+        os.utime(path, (before.st_mtime, before.st_mtime))
+        after = path.stat()
+        check("the overwrite kept the inode, size and mtime",
+              (after.st_ino, after.st_size, after.st_mtime)
+              == (before.st_ino, before.st_size, before.st_mtime),
+              f"{before} {after}")
+        check("an unchanged log gives the memoised finished",
+              answer(cheap, d, now) is Status.FINISHED)
+
+        # A different size: a fresh read.
+        path.write_text(padded(failed, 210))
+        os.utime(path, (before.st_mtime, before.st_mtime))
+        check("a changed size gives a fresh answer",
+              answer(cheap, d, now) is Status.FAILED)
+
+        # A different mtime at the size just read: a fresh read.
+        path.write_text(padded(normal, 210))
+        os.utime(path, (before.st_mtime + 10.0, before.st_mtime + 10.0))
+        check("a changed mtime gives a fresh answer",
+              answer(cheap, d, now) is Status.FINISHED)
+
+        # A different inode at the same size and mtime: a fresh read.
+        moved = d / "replacement"
+        moved.write_text(padded(failed, 210))
+        os.replace(moved, path)
+        os.utime(path, (before.st_mtime + 10.0, before.st_mtime + 10.0))
+        check("a replaced file (a new inode) gives a fresh answer",
+              answer(cheap, d, now) is Status.FAILED)
+
+
+def test_the_cheap_status_survives_a_cut_inside_a_character_or_line():
+    print("\nthe cheap status: a tail starting mid-character and mid-line")
+    import tempfile
+    import time as _time
+    from pathlib import Path
+
+    from orcamon.core.cheap import CheapStatus
+    from orcamon.core.liveness import Liveness
+    from orcamon.core.status import Status
+
+    with tempfile.TemporaryDirectory() as tmp:
+        d = Path(tmp)
+        now = _time.time()
+        # A one-line comment of two-byte characters, then the termination. A
+        # tail of `size - 101` bytes starts on the second byte of one of
+        # those characters, at the start of a line.
+        text = "é" * 120 + "\nthe run ended with a normal termination\n"
+        (d / "job.out").write_text(text + "****ORCA TERMINATED NORMALLY****\n")
+        size = (d / "job.out").stat().st_size
+        tail = size - 101
+        start = size - tail
+        raw = (d / "job.out").read_bytes()
+        check("this tail starts in the middle of a multi-byte character",
+              start > 0 and raw[start] & 0xC0 == 0x80, f"{raw[start - 1:start + 1]!r}")
+        got = CheapStatus().status(d, "job", "orca", "job.out", Liveness(False, "test"),
+                                   now=now, quiet_after=1800.0, tail_bytes=tail)
+        check("the complete termination line after the cut still reads finished",
+              got is Status.FINISHED, f"{got}")
+
+
 TESTS = [
     "test_the_core_needs_only_the_standard_library",
     "test_the_jobs_list_modules_stay_terminal_free",
@@ -23007,6 +23348,11 @@ TESTS = [
     "test_input_names_one_frozen_atom",
     "test_notes_prints_the_leading_comments",
     "test_a_cached_state_equals_a_fresh_parse",
+    "test_the_cheap_status_reads_each_programs_tail",
+    "test_the_cheap_status_agrees_with_a_full_read",
+    "test_the_cheap_status_pins_its_documented_exceptions",
+    "test_the_cheap_status_memoises_by_inode_size_and_mtime",
+    "test_the_cheap_status_survives_a_cut_inside_a_character_or_line",
     "test_the_cli_uses_the_cache_and_can_refuse_it",
     "test_the_tui_saves_its_cache_early",
     "test_the_tui_starts_from_the_cache",
