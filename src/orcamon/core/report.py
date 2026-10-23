@@ -503,12 +503,13 @@ def summary_lines(report: JobReport) -> list[Line]:
     the Hessian line and liveness are left out. The resources row (`procs`,
     or `threads` for xtb/CREST) is shown whenever the input set them.
 
-    The label is not a row: the geometry pane's bottom border and the job
-    list carry it (D3)."""
+    The label is its own first row, so the pane names the Job it summarises
+    (#212); the geometry pane's bottom border and the job list carry it too
+    (D3)."""
     def row(label: str, segs: list[Segment]) -> Line:
         return (label.strip(), [(f"{label:<9}", None), *segs])
 
-    lines: list[Line] = []
+    lines: list[Line] = [row("job", [(report.label, "bold")])]
     status = Status(report.status)
 
     segs: list[Segment] = [(report.status, status_style(report)),
