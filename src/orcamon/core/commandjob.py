@@ -61,7 +61,11 @@ def read_job_file(path: Path, program: str) -> list[str] | None:
     it is not `<program> <non-flag token> ...`."""
     if path.suffix == ".toml":
         if program == "crest" and cresttoml.read(path) is not None:
-            return ["crest", path.name]
+            # The TOML is CREST's own input file; a `# orcamon crest flags:`
+            # comment carries the bounded-search flag it is run with (D13).
+            # A malformed line is `check`'s error, so `run` refuses it.
+            tokens, problem = cresttoml.read_flags(path)
+            return ["crest", path.name] + ([] if problem else tokens)
         return None
     try:
         if path.stat().st_size > JOB_FILE_PROBE_BYTES:

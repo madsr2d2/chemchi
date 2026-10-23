@@ -1703,8 +1703,9 @@ usage: orcamon derive [-h] [--root DIR] [--liveness {auto,process,slurm,mtime}]
                       [--hold SPEC] [--hold-force K]
                       [--method {gfn2,gfn1,gfn0,gfnff,orca}] [--solvent NAME]
                       [--threads N] [--charge C] [--mult M] [--md-length PS]
-                      [--md-temp K] [--orca-cmd PATH] [--orca-input LINE]
-                      [--keywords LINE] [--like JOB] [--inhess JOB]
+                      [--md-temp K] [--md-method {gfn2,gfn1,gfn0,gfnff}]
+                      [--quick-mode {quick,squick,mquick}] [--orca-cmd PATH]
+                      [--orca-input LINE] [--keywords LINE] [--like JOB] [--inhess JOB]
                       [--scan-distance I J END N | --scan-angle A B C END N | --scan-dihedral A B C D END N]
                       [--scan-from VALUE] [--neb-ts PRODUCT] [--neb-images N]
                       [--neb-ts-guess FILE] [--irc] [--irc-steps N] [--irc-step-size X]
@@ -1751,6 +1752,13 @@ options:
   --mult M              with --crest: override the source's multiplicity
   --md-length PS        with --crest dynamics: the simulation length in ps (required)
   --md-temp K           with --crest dynamics: the temperature in K (default: 298.15)
+  --md-method {gfn2,gfn1,gfn0,gfnff}
+                        with --crest imtd-gc, nci-mtd or entropy: the GFN method the
+                        dynamics runs at, as a second level; the ensemble optimisation
+                        stays at --method
+  --quick-mode {quick,squick,mquick}
+                        with --crest imtd-gc: a bounded search, passed to CREST as
+                        --quick, --squick or --mquick and recorded in job.toml
   --orca-cmd PATH       with --method orca: the ORCA binary (default: $ORCAMON_ORCA, or
                         the env file, else orca on PATH)
   --orca-input LINE     with --method orca: the ORCA ! line, written to

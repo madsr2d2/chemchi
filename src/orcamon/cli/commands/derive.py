@@ -65,6 +65,13 @@ def add_arguments(p) -> None:
                    help="with --crest dynamics: the simulation length in ps (required)")
     p.add_argument("--md-temp", type=float, metavar="K",
                    help="with --crest dynamics: the temperature in K (default: 298.15)")
+    p.add_argument("--md-method", choices=("gfn2", "gfn1", "gfn0", "gfnff"),
+                   help="with --crest imtd-gc, nci-mtd or entropy: the GFN method the "
+                        "dynamics runs at, as a second level; the ensemble optimisation "
+                        "stays at --method")
+    p.add_argument("--quick-mode", choices=("quick", "squick", "mquick"),
+                   help="with --crest imtd-gc: a bounded search, passed to CREST as "
+                        "--quick, --squick or --mquick and recorded in job.toml")
     p.add_argument("--orca-cmd", metavar="PATH",
                    help="with --method orca: the ORCA binary "
                         "(default: $ORCAMON_ORCA, or the env file, else orca on PATH)")
@@ -171,6 +178,8 @@ class _CrestRequest:
     md_temp: float
     orca_cmd: str | None
     orca_template: str | None
+    md_method: str | None
+    quick_mode: str | None
     draft: str
     no_focus: bool
 
@@ -432,6 +441,10 @@ def _read_orca(args, opts: Common, job) -> _OrcaRequest:
                   or args.orca_input is not None)
     if args.hold is not None or args.hold_force is not None:
         raise UsageError("--hold works with --crest")
+    if args.md_method is not None:
+        raise UsageError("--md-method works with --crest imtd-gc, nci-mtd or entropy")
+    if args.quick_mode is not None:
+        raise UsageError("--quick-mode works with --crest imtd-gc")
     if crest_only:
         raise UsageError("--method, --solvent, --threads, --charge, --mult, "
                          "--md-length, --md-temp and the --orca options work with --crest")
@@ -736,6 +749,22 @@ def _read_crest(args, opts, job) -> _CrestRequest:
     if args.method is None:
         raise UsageError("--crest needs --method: gfn2, gfn1, gfn0, gfnff or orca, "
                          "as the person chooses")
+    if args.md_method is not None:
+        if rt == "dynamics":
+            raise UsageError("--md-method sets the dynamics level: --crest dynamics "
+                             "already writes one, so set its level with --method")
+        if rt not in ("imtd-gc", "nci-mtd", "entropy"):
+            raise UsageError("--md-method works with --crest imtd-gc, nci-mtd or "
+                             "entropy: the runtypes with dynamics and an ensemble "
+                             "optimisation")
+        if args.method == "orca":
+            raise UsageError("--md-method takes a GFN dynamics level; --method orca "
+                             "gives an ORCA optimisation level, which is not supported")
+        if args.md_method == args.method:
+            raise UsageError("--md-method must differ from --method: the dynamics "
+                             "level and the optimisation level are two levels")
+    if args.quick_mode is not None and rt != "imtd-gc":
+        raise UsageError("--quick-mode works with --crest imtd-gc")
     if (args.md_length is not None or args.md_temp is not None) and rt != "dynamics":
         raise UsageError("--md-length and --md-temp work with --crest dynamics")
     if rt == "dynamics" and args.md_length is None:
@@ -795,7 +824,9 @@ def _read_crest(args, opts, job) -> _CrestRequest:
     return _CrestRequest(point=point, rt=rt, method=args.method, solvent=args.solvent,
                          charge=charge, mult=mult, hold=hold, force=force, threads=threads,
                          md_length=args.md_length, md_temp=md_temp, orca_cmd=orca_cmd,
-                         orca_template=orca_template, draft=args.draft, no_focus=args.no_focus)
+                         orca_template=orca_template, md_method=args.md_method,
+                         quick_mode=args.quick_mode, draft=args.draft,
+                         no_focus=args.no_focus)
 
 
 def _work_crest(job, req: _CrestRequest, loader) -> _Outcome:
@@ -806,7 +837,8 @@ def _work_crest(job, req: _CrestRequest, loader) -> _Outcome:
             req.point.atoms, Path(req.draft), req.rt, req.method, note, req.charge, req.mult,
             req.threads, solvent=req.solvent, hold=req.hold, force=req.force,
             md_length_ps=req.md_length, md_temp_k=req.md_temp,
-            orca_cmd=req.orca_cmd, orca_template=req.orca_template)
+            orca_cmd=req.orca_cmd, orca_template=req.orca_template,
+            md_method=req.md_method, quick_mode=req.quick_mode)
     except draft.DraftError as exc:
         raise UsageError(str(exc)) from None
     focus = None if req.no_focus else draft.FocusIntent()
