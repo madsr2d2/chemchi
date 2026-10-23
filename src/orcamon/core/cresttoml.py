@@ -99,6 +99,13 @@ ENSEMBLE_FILES = {
 # A CREST TOML is small; anything larger is not probed.
 PROBE_BYTES = 64 * 1024
 
+# The one comment line a CREST TOML may carry to record a command-line flag:
+# CREST's TOML has no bounded-search key and refuses unknown ones, so the job
+# file records the flag it will be run with (D13). Only a bounded search is
+# accepted; `run` passes the tokens and CREST's log echoes its command line.
+FLAGS_PREFIX = "# orcamon crest flags:"
+CREST_FLAGS = ("--quick", "--squick", "--mquick")
+
 # The file `derive --method orca` writes the ORCA input into (D9).
 ORCA_TEMPLATE = "job.orcatemplate"
 # A level's keys that make it call ORCA; CREST lets `method` be omitted then.
@@ -152,6 +159,41 @@ def read(path: Path) -> dict | None:
         _READ_CACHE.clear()
     _READ_CACHE[key] = doc
     return doc
+
+
+def flags(text: str) -> tuple[list[str], str | None]:
+    """The tokens of a CREST job's one `# orcamon crest flags:` line, and
+    what is wrong with it (None when it is valid or there is no such line).
+
+    A job may carry one such line, holding exactly one of `--quick`,
+    `--squick`, `--mquick`: CREST's TOML has no key for a bounded search and
+    refuses unknown keys, so the job file says what `run` will pass and the
+    run itself says it in CREST's echoed command line."""
+    lines = [line.strip() for line in text.splitlines()
+             if line.strip().startswith(FLAGS_PREFIX)]
+    if not lines:
+        return [], None
+    if len(lines) > 1:
+        return [], (f"{len(lines)} '{FLAGS_PREFIX}' lines: a CREST job takes one")
+    tokens = lines[0][len(FLAGS_PREFIX):].split()
+    if len(tokens) != 1:
+        return [], (f"'{FLAGS_PREFIX}' names {len(tokens)} tokens: give exactly one "
+                    f"of {', '.join(CREST_FLAGS)}")
+    if tokens[0] not in CREST_FLAGS:
+        return [], (f"{tokens[0]}: not a CREST bounded-search flag; give one of "
+                    f"{', '.join(CREST_FLAGS)}")
+    return tokens, None
+
+
+def read_flags(path: Path) -> tuple[list[str], str | None]:
+    """`flags` of a file's text, or `([], None)` when it cannot be read."""
+    try:
+        if path.stat().st_size > PROBE_BYTES:
+            return [], None
+        text = path.read_text(errors="replace")
+    except OSError:
+        return [], None
+    return flags(text)
 
 
 def read_template(path: Path) -> str | None:
@@ -317,7 +359,8 @@ def write_crest_job(atoms, directory, runtype: str, method: str, note: str,
                     charge: int, mult: int, threads: int, solvent: str | None = None,
                     hold=None, force: float = 0.5, md_length_ps: float | None = None,
                     md_temp_k: float | None = None, orca_cmd: str | None = None,
-                    orca_template: str | None = None) -> Draft:
+                    orca_template: str | None = None, md_method: str | None = None,
+                    quick_mode: str | None = None) -> Draft:
     """Write a NEW CREST job from `atoms` (D7-D10).
 
     The job is CREST's own TOML input file: `job.toml` names the coordinate
@@ -327,8 +370,12 @@ def write_crest_job(atoms, directory, runtype: str, method: str, note: str,
     block holding the group's shape with `force`, plus, for the runtypes that
     search conformers, `$metadyn` over every other atom. With `method="orca"`
     the level also names `orca_cmd` and `orca_template`, and the template's
-    text is written to `job.orcatemplate` beside it. Every refusal comes
-    before anything is created, as in `write_draft`."""
+    text is written to `job.orcatemplate` beside it. `md_method` writes a
+    second level (same charge, multiplicity and solvent) and
+    `[dynamics] active = [2]`, so CREST samples at that level and optimises
+    the ensemble at the first; `quick_mode` writes CREST's bounded-search flag
+    as the one `# orcamon crest flags:` comment line the job file carries.
+    Every refusal comes before anything is created, as in `write_draft`."""
     from .commandjob import xtb_ranges
     from .draft import Draft, DraftError, xyz_text
 
@@ -344,6 +391,10 @@ def write_crest_job(atoms, directory, runtype: str, method: str, note: str,
 
     lines = [
         f"# orcamon crest job: {note}",
+    ]
+    if quick_mode is not None:
+        lines.append(f"{FLAGS_PREFIX} --{quick_mode}")
+    lines += [
         'input = "job.xyz"',
         f'runtype = "{runtype}"',
         f"threads = {threads}",
@@ -357,6 +408,12 @@ def write_crest_job(atoms, directory, runtype: str, method: str, note: str,
         lines.append(f"orca_template = {json.dumps(ORCA_TEMPLATE)}")
     if solvent is not None:
         lines.append(f"alpb = {json.dumps(solvent)}")
+    if md_method is not None:
+        lines += ["", "[[calculation.level]]",
+                  f'method = "{md_method}"', f"chrg = {charge}", f"uhf = {mult - 1}"]
+        if solvent is not None:
+            lines.append(f"alpb = {json.dumps(solvent)}")
+        lines += ["", "[dynamics]", "active = [2]"]
     if runtype == "dynamics":
         lines += ["", "[dynamics]",
                   f"length_ps = {repr(float(md_length_ps))}",
@@ -410,6 +467,10 @@ def check_crest_job(job) -> InputCheck:
 
     errors: list[Finding] = []
     warnings: list[Finding] = []
+
+    _, flags_problem = read_flags(job.state.path / f"{stem}.toml")
+    if flags_problem is not None:
+        errors.append(Finding("crest_flags", flags_problem))
 
     coordinate = doc["input"]
     structure = job.state.path / coordinate

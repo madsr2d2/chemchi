@@ -20924,6 +20924,162 @@ def test_derive_writes_a_crest_job():
               f"{code} {doc} {err}")
 
 
+def test_derive_crest_dynamics_level_and_bounded_search():
+    print("\nderive --crest: --md-method writes a second level; --quick-mode reaches CREST")
+    import shutil
+    import tempfile
+    import tomllib
+    from pathlib import Path
+
+    from test_monitor import DIOL_XYZ
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        (root / "diol.xyz").write_text(DIOL_XYZ)
+        argv = ["--root", str(root), "--liveness", "mtime", "--no-cache"]
+        fake = _fake_program(root / "crest_bin", "crest")
+        _orcamon([*argv, "new", str(root / "diol.xyz"), "--charge", "0", "--mult", "1",
+                  "--draft", str(root / "diol"), "--no-focus"])
+
+        def toml_of(path):
+            file = Path(path) / "job.toml"
+            return tomllib.loads(file.read_text()) if file.is_file() else {}
+
+        for rt in ("imtd-gc", "nci-mtd", "entropy"):
+            target = root / f"md_{rt}"
+            code, out, err = _orcamon([
+                *argv, "derive", "diol", "--crest", rt, "--method", "gfn2",
+                "--md-method", "gfnff", "--solvent", "water",
+                "--draft", str(target), "--no-focus"])
+            doc = toml_of(target)
+            tables = doc.get("calculation", {}).get("level", [])
+            check(f"{rt}: two levels, gfn2 then gfnff, with the same charge, uhf and solvent",
+                  code == 0
+                  and [table.get("method") for table in tables] == ["gfn2", "gfnff"]
+                  and all(table.get("chrg") == 0 and table.get("uhf") == 0
+                          and table.get("alpb") == "water" for table in tables)
+                  and doc.get("dynamics", {}).get("active") == [2],
+                  f"{code} {out!r} {err!r} {tables!r} {doc.get('dynamics')!r}")
+
+        target = root / "md_hold"
+        code, out, err = _orcamon([
+            *argv, "derive", "diol", "--crest", "imtd-gc", "--method", "gfn2",
+            "--md-method", "gfnff", "--hold", "0:3", "--draft", str(target),
+            "--no-focus"])
+        check_code, check_out, check_err = _orcamon([*argv, "check", "md_hold"])
+        check("a two-level job with --hold checks clean: the constraints apply to both",
+              code == 0 and check_code == 0 and "0 error(s)" in check_out,
+              f"{code} {out!r} {err!r} / {check_code} {check_out!r} {check_err!r}")
+
+        def run(name):
+            return _orcamon([*argv, "run", name, "--crest", str(fake), "--settle", "2",
+                             "--no-focus"])
+
+        seen = {}
+        for mode in ("quick", "squick", "mquick"):
+            target = root / f"q_{mode}"
+            code, out, err = _orcamon([
+                *argv, "derive", "diol", "--crest", "imtd-gc", "--method", "gfn2",
+                "--quick-mode", mode, "--draft", str(target), "--no-focus"])
+            job_toml = target / "job.toml"
+            text = job_toml.read_text() if job_toml.is_file() else ""
+            (job_toml.write_text(text + "# FAKE_DONE\n") if job_toml.is_file() else None)
+            code2, out2, err2 = run(f"q_{mode}")
+            log = (target / "job.out").read_text() if (target / "job.out").is_file() else ""
+            seen[mode] = (code, f"# orcamon crest flags: --{mode}" in text,
+                          code2, f" $ crest job.toml --{mode}\n" in log, err2)
+        check("--quick-mode records the flag in job.toml and run passes it to CREST",
+              all(code == 0 and recorded and run_code == 0 and passed
+                  for code, recorded, run_code, passed, _ in seen.values()),
+              f"{seen}")
+
+        target = root / "plain"
+        _orcamon([*argv, "derive", "diol", "--crest", "imtd-gc", "--method", "gfn2",
+                  "--draft", str(target), "--no-focus"])
+        text = (target / "job.toml").read_text()
+        check("without --quick-mode there is no flags line",
+              "# orcamon crest flags" not in text, f"{text!r}")
+        (target / "job.toml").write_text(text + "# FAKE_DONE\n")
+        code, out, err = run("plain")
+        log = (target / "job.out").read_text()
+        check("and the stand-in sees exactly job.toml",
+              code == 0 and " $ crest job.toml\n" in log, f"{code} {out!r} {err!r} {log!r}")
+
+        def hand_written(name, extra):
+            directory = root / name
+            shutil.copytree(target, directory)
+            (directory / "job.out").unlink()
+            toml = directory / "job.toml"
+            toml.write_text("\n".join(line for line in toml.read_text().splitlines()
+                                      if not line.startswith("# FAKE_DONE"))
+                            + "\n# FAKE_DONE\n" + extra)
+            return directory
+
+        hand_written("hand", "# orcamon crest flags: --squick\n")
+        code, out, err = run("hand")
+        log = (root / "hand" / "job.out").read_text()
+        check("a hand-written flags line reaches the stand-in too",
+              code == 0 and " $ crest job.toml --squick\n" in log,
+              f"{code} {out!r} {err!r} {log!r}")
+
+        bad = {
+            "two_lines": "# orcamon crest flags: --quick\n# orcamon crest flags: --squick\n",
+            "no_token": "# orcamon crest flags:\n",
+            "two_tokens": "# orcamon crest flags: --quick --mquick\n",
+            "other_token": "# orcamon crest flags: --gfn2\n",
+        }
+        refused = []
+        for name, extra in bad.items():
+            hand_written(name, extra)
+            check_code, check_out, check_err = _orcamon([*argv, "check", name])
+            run_code, run_out, run_err = run(name)
+            ls_code, ls_doc, ls_err = _json([*argv, "ls"])
+            listed = next((j for j in (ls_doc or {}).get("jobs", [])
+                           if j["label"] == name), None)
+            refused.append((name, check_code, (name / "job.out").exists()
+                            if isinstance(name, Path) else (root / name / "job.out").exists(),
+                            run_code, run_err, listed))
+        check("every malformed flags line is a check error, so run starts nothing",
+              all(check_code != 0 and not ran and run_code != 0 and "error" in run_err
+                  and listed is not None and listed.get("program") == "crest"
+                  for _, check_code, ran, run_code, run_err, listed in refused),
+              f"{refused}")
+
+        code, doc, err = _json([*argv, "show", "md_imtd-gc", "--json"])
+        job = (doc or {}).get("job", {})
+        check("show --json reads both levels' methods in order",
+              code == 0 and "GFN2-xTB" in job.get("method", "")
+              and job["method"].index("GFN2-xTB") < job["method"].index("GFN-FF")
+              and job.get("run_types") == ["Conformers"],
+              f"{code} {doc} {err}")
+
+        refusals = [
+            (["--crest", "imtd-gc", "--method", "gfn2", "--md-method", "gfn2"],
+             "--md-method must differ from --method"),
+            (["--crest", "dynamics", "--method", "gfnff", "--md-length", "1",
+              "--md-method", "gfnff"], "--md-method sets the dynamics level"),
+            (["--crest", "ancopt", "--method", "gfn2", "--md-method", "gfnff"],
+             "--md-method works with --crest"),
+            (["--crest", "imtd-gc", "--method", "orca", "--orca-cmd", str(fake),
+              "--orca-input", "! x", "--md-method", "gfnff"],
+             "--md-method takes a GFN dynamics level"),
+            (["--crest", "ancopt", "--method", "gfn2", "--quick-mode", "quick"],
+             "--quick-mode works with --crest imtd-gc"),
+            (["--md-method", "gfnff"], "--md-method works with --crest"),
+            (["--quick-mode", "quick"], "--quick-mode works with --crest"),
+        ]
+        messages = []
+        for i, (flags, message) in enumerate(refusals):
+            target = root / f"r{i}"
+            code, out, err = _orcamon([*argv, "derive", "diol", *flags,
+                                       "--draft", str(target), "--no-focus"])
+            messages.append((code, target.exists(), message in err, err.strip()))
+        check("every refusal exits 2 naming its option and creates nothing",
+              all(code == 2 and not exists and said
+                  for code, exists, said, _ in messages),
+              f"{messages}")
+
+
 def test_input_describes_a_crest_toml():
     print("\ninput: a CREST TOML job says what it asks CREST to do")
     import tempfile
@@ -26058,6 +26214,7 @@ TESTS = [
     "test_check_reads_a_crest_toml",
     "test_check_warns_about_crest_run_state",
     "test_derive_writes_a_crest_job",
+    "test_derive_crest_dynamics_level_and_bounded_search",
     "test_input_describes_a_crest_toml",
     "test_input_reads_the_log_and_every_line",
     "test_the_runner_starts_and_stops_xtb_and_crest",
