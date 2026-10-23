@@ -68,7 +68,7 @@ class Job:
                    program=ref.program, log=ref.log)
 
     def set_log(self, log: str | None) -> None:
-        """Point the job at the log a rediscovery found for it.
+        """Point the job at the log a re-listing found for it.
 
         A run's log may only be found after the job was built (it was
         launched since), so the state is reset to its own fresh contents --

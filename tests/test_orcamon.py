@@ -24155,6 +24155,321 @@ def test_a_flag_event_comes_only_from_the_opened_job():
         asyncio.run(drive(t, t.root.parent / "flag_hook.log"))
 
 
+# --- Discovery walks once, then re-lists changed directories (#204, #210) ---
+
+def _count_passes(app):
+    """A list that grows on each completed scan pass, so a test can wait for
+    one tick without `wait_for_complete`, which raises when Textual cancels
+    an exclusive worker a later tick superseded."""
+    passes: list = []
+    real_publish = app._publish_scan
+
+    def publish(*args, **kwargs):
+        result = real_publish(*args, **kwargs)
+        passes.append((args, kwargs))
+        return result
+
+    app._publish_scan = publish
+    return passes
+
+
+def test_the_walk_does_not_hold_the_screen():
+    print("\nthe walk at start runs off the UI thread and the rows appear when it ends")
+    import asyncio
+    import time as _time
+
+    import orcamon.tui.app as app_module
+    from orcamon.tui.app import MonitorApp
+
+    real_discover = app_module.discover
+
+    def slow_discover(*args, **kwargs):
+        _time.sleep(3)
+        return real_discover(*args, **kwargs)
+
+    async def drive(t):
+        entered = _time.monotonic()
+        app = MonitorApp(t.root, liveness="test", notify_mode="off")
+        async with app.run_test(size=(180, 50)) as pilot:
+            elapsed = _time.monotonic() - entered
+            check("run_test is entered well under the 3 s walk", elapsed < 2.0,
+                  f"{elapsed:.2f}s")
+            await pilot.press("m")
+            await pilot.pause(0.1)
+            handled = app.maximized
+            await pilot.press("m")
+            await pilot.pause(0.1)
+            check("a key press is handled while the walk still runs",
+                  handled and not app.maximized,
+                  f"{handled} {app.maximized}")
+            appeared = await _until(
+                lambda: any(job.label == "opt_done" for job in app.jobs), 10, pilot)
+            check("the rows appear when the walk returns", appeared,
+                  f"{[job.label for job in app.jobs]}")
+
+    app_module.discover = slow_discover
+    try:
+        with _Tree() as t:
+            asyncio.run(drive(t))
+    finally:
+        app_module.discover = real_discover
+
+
+def test_new_jobs_appear_within_two_ticks():
+    print("\nnew Jobs appear within two ticks without `r`")
+    import asyncio
+    import tempfile
+    from pathlib import Path
+
+    from orcamon.tui.app import MonitorApp
+
+    async def drive(t):
+        app = MonitorApp(t.root, liveness="test", notify_mode="off")
+        async with app.run_test(size=(180, 50)) as pilot:
+            await _settle(app, pilot)
+            passes = _count_passes(app)
+
+            async def ticks(count=2):
+                for _ in range(count):
+                    before = len(passes)
+                    app.refresh_all()
+                    await _until(lambda: len(passes) > before, 8, pilot)
+
+            nested = t.root / "added" / "nested"
+            nested.mkdir(parents=True)
+            (nested / "job.inp").write_text(_OPT_FREQ)
+            await ticks()
+            check("a Job directory two levels below an existing folder gets a row",
+                  "added/nested" in [job.label for job in app.jobs]
+                  and app.jobs_list.status_fact("added/nested") is not None,
+                  f"{[job.label for job in app.jobs]} "
+                  f"{app.jobs_list.status_fact('added/nested')}")
+
+            (t.dirs["opt_done"] / "freq.inp").write_text("! B97-3c Freq\n* xyz 0 1\n*\n")
+            await ticks()
+            check("a new stem in an existing Job directory gets a row",
+                  "opt_done/freq" in [job.label for job in app.jobs],
+                  f"{[job.label for job in app.jobs]}")
+
+    with _Tree() as t:
+        asyncio.run(drive(t))
+
+    saved_cache = os.environ.get("XDG_CACHE_HOME")
+    saved_state = os.environ.get("XDG_STATE_HOME")
+    with tempfile.TemporaryDirectory() as tmp:
+        base = Path(tmp)
+        os.environ["XDG_CACHE_HOME"] = str(base / "cache")
+        os.environ["XDG_STATE_HOME"] = str(base / "state")
+        try:
+            root = base / "empty"
+            root.mkdir()
+
+            async def drive_empty():
+                app = MonitorApp(root, liveness="mtime", notify_mode="off")
+                async with app.run_test(size=(180, 50)) as pilot:
+                    await _until(lambda: app._listing is not None
+                                 and not app._scan_lock.locked(), 5, pilot)
+                    check("the tree starts with no Job row",
+                          app.jobs == [] and "new" not in [
+                              job.label for job in app.jobs], f"{app.jobs}")
+                    passes = _count_passes(app)
+                    new = root / "new"
+                    new.mkdir()
+                    (new / "job.inp").write_text(_OPT_FREQ)
+                    for _ in range(2):
+                        before = len(passes)
+                        app.refresh_all()
+                        await _until(lambda: len(passes) > before, 8, pilot)
+                    check("a Job added to an empty tree gets a row within two ticks",
+                          "new" in [job.label for job in app.jobs]
+                          and app.jobs_list.status_fact("new") is not None,
+                          f"{[job.label for job in app.jobs]} "
+                          f"{app.jobs_list.status_fact('new')}")
+
+            asyncio.run(drive_empty())
+        finally:
+            for key, value in (("XDG_CACHE_HOME", saved_cache),
+                               ("XDG_STATE_HOME", saved_state)):
+                if value is None:
+                    os.environ.pop(key, None)
+                else:
+                    os.environ[key] = value
+
+
+def test_the_relisting_matches_a_full_walk():
+    print("\nthe re-listing of changed directories matches discover at every step")
+    import shutil
+    import tempfile
+    from pathlib import Path
+
+    from orcamon.core.discovery import Listing, discover
+    from test_monitor import CREST_CONFORMERS_XYZ, CREST_DONE_LOG, XTB_OPT_LOG
+
+    inp = "! B97-3c SP\n* xyz 0 1\nH 0 0 0\n*\n"
+    exclude = ("skip_*",)
+
+    def refs(ones):
+        return [(ref.label, ref.program, ref.log) for ref in ones]
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp) / "tree"
+        (root / "a").mkdir(parents=True)
+        (root / "a" / "job.inp").write_text(inp)
+        (root / "crest").mkdir()
+        (root / "crest" / "crest.out").write_text(CREST_DONE_LOG)
+        (root / "crest" / "crest_conformers.xyz").write_text(CREST_CONFORMERS_XYZ)
+
+        states: dict = {}
+        discover(root, exclude, states)
+        listing = Listing(root, exclude, states)
+
+        def compare(step):
+            got = refs(listing.refresh())
+            want = refs(discover(root, exclude))
+            check(f"after {step}, the incremental refs equal discover's",
+                  got == want, f"{got} != {want}")
+
+        (root / "deep" / "nest").mkdir(parents=True)
+        (root / "deep" / "nest" / "job.inp").write_text(inp)
+        compare("adding a nested Job directory")
+
+        (root / "a" / "freq.inp").write_text("! B97-3c Freq\n* xyz 0 1\n*\n")
+        compare("adding a stem to an existing directory")
+
+        (root / "b").mkdir()
+        (root / "b" / "run.log").write_text(XTB_OPT_LOG)
+        compare("adding an xtb log to a directory")
+
+        (root / ".hidden").mkdir()
+        (root / ".hidden" / "job.inp").write_text(inp)
+        compare("adding a hidden directory holding a Job")
+
+        (root / "skip_one").mkdir()
+        (root / "skip_one" / "job.inp").write_text(inp)
+        compare("adding a directory matching an exclude glob")
+
+        (root / "crest" / "MDFILES").mkdir()
+        (root / "crest" / "MDFILES" / "job.inp").write_text(inp)
+        compare("adding a CREST scratch directory inside a CREST run")
+
+        (root / "c").mkdir()
+        (root / "c" / "xtb.out").write_text("")
+        compare("creating an empty xtb log")
+        (root / "c" / "xtb.out").write_text(XTB_OPT_LOG)
+        compare("writing the empty xtb log's banner")
+
+        (root / "a" / "freq.inp").unlink()
+        compare("removing a stem")
+
+        shutil.rmtree(root / "b")
+        compare("removing a Job directory")
+
+
+def test_a_settled_directory_is_not_listed_again():
+    print("\nthe settle rule: a young directory is listed again, a settled one is not")
+    import os as _os
+    import tempfile
+    import time as _time
+    from pathlib import Path
+
+    from orcamon.core.discovery import Listing, discover
+
+    inp = "! B97-3c SP\n* xyz 0 1\nH 0 0 0\n*\n"
+
+    def found(refs):
+        return [ref.label for ref in refs]
+
+    def listing_of(root):
+        states: dict = {}
+        discover(root, (), states)
+        return Listing(root, (), states)
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp) / "young"
+        (root / "d").mkdir(parents=True)
+        (root / "d" / "job.inp").write_text(inp)
+        listing = listing_of(root)
+        recorded = (root / "d").stat().st_mtime_ns
+        (root / "d" / "freq.inp").write_text(inp)
+        _os.utime(root / "d", ns=(recorded, recorded))
+        got = found(listing.refresh())
+        check("a directory listed while younger than SETTLE_S is listed again, "
+              "so a change inside its mtime step is found",
+              "d/freq" in got, f"{got}")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp) / "settled"
+        (root / "d").mkdir(parents=True)
+        (root / "d" / "job.inp").write_text(inp)
+        old = _time.time() - 100
+        _os.utime(root / "d", (old, old))
+        _os.utime(root, (old, old))
+        listing = listing_of(root)
+        recorded = (root / "d").stat().st_mtime_ns
+        (root / "d" / "freq.inp").write_text(inp)
+        _os.utime(root / "d", ns=(recorded, recorded))
+        got = found(listing.refresh())
+        want = [ref.label for ref in discover(root)]
+        check("a settled, unchanged directory is not listed again",
+              "d/freq" not in got and "d/freq" in want,
+              f"{got} {want}")
+
+
+def test_no_periodic_whole_tree_walk():
+    print("\nno periodic whole-tree walk: only `r` reports a full pass")
+    import asyncio
+    import tempfile
+    from pathlib import Path
+
+    from orcamon.core import steer
+    from orcamon.tui.app import MonitorApp
+
+    def scan_doc():
+        return steer.read_json(steer.scan_path())
+
+    saved = os.environ.get("XDG_STATE_HOME")
+    with tempfile.TemporaryDirectory() as tmp:
+        os.environ["XDG_STATE_HOME"] = str(Path(tmp) / "state")
+        try:
+            async def drive(t):
+                app = MonitorApp(t.root, liveness="test", notify_mode="off")
+                async with app.run_test(size=(180, 50)) as pilot:
+                    await _settle(app, pilot)
+                    first = await _until(
+                        lambda: (lambda doc: doc is not None and doc["full"]
+                                 and isinstance(doc["discover_s"], (int, float)))(scan_doc()),
+                        8, pilot)
+                    check("the walk at start is reported as a full pass", first,
+                          f"{scan_doc()}")
+                    passes = _count_passes(app)
+                    for tick in range(3):
+                        before = len(passes)
+                        app.refresh_all()
+                        await _until(lambda: len(passes) > before, 8, pilot)
+                        doc = scan_doc()
+                        check(f"tick {tick + 1} is not a full pass and has no "
+                              f"discover_s",
+                              doc is not None and doc["full"] is False
+                              and doc["discover_s"] is None, f"{doc}")
+                    before = len(passes)
+                    await pilot.press("r")
+                    await _until(lambda: len(passes) > before, 8, pilot)
+                    after = await _until(
+                        lambda: (lambda doc: doc is not None and doc["full"]
+                                 and isinstance(doc["discover_s"], (int, float)))(scan_doc()),
+                        8, pilot)
+                    check("`r` reports a full pass with a discover_s", after,
+                          f"{scan_doc()}")
+
+            with _Tree() as t:
+                asyncio.run(drive(t))
+        finally:
+            if saved is None:
+                os.environ.pop("XDG_STATE_HOME", None)
+            else:
+                os.environ["XDG_STATE_HOME"] = saved
+
+
 TESTS = [
     "test_the_core_needs_only_the_standard_library",
     "test_the_jobs_list_modules_stay_terminal_free",
@@ -24240,6 +24555,11 @@ TESTS = [
     "test_a_folder_counts_no_flags",
     "test_the_status_sort_ranks_by_status_alone",
     "test_a_flag_event_comes_only_from_the_opened_job",
+    "test_the_walk_does_not_hold_the_screen",
+    "test_new_jobs_appear_within_two_ticks",
+    "test_the_relisting_matches_a_full_walk",
+    "test_a_settled_directory_is_not_listed_again",
+    "test_no_periodic_whole_tree_walk",
     "test_the_cli_uses_the_cache_and_can_refuse_it",
     "test_the_tui_saves_its_cache_early",
     "test_the_tui_starts_from_the_cache",
