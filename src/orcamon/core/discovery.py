@@ -486,8 +486,8 @@ def discover(root: Path, exclude: tuple[str, ...] | list[str] = (),
     entered inside its directory (D5).
 
     With `states`, the walk also fills it with each directory's `DirListing`,
-    so a `Listing` can re-list only the directories that change afterwards
-    (#210) without walking the tree a second time."""
+    so a `Listing` can keep the tree afterwards without walking it a second
+    time (#210)."""
     root = root.resolve()
     found = {} if states is None else states
     found.clear()
@@ -511,8 +511,8 @@ def discover(root: Path, exclude: tuple[str, ...] | list[str] = (),
 
 
 class Listing:
-    """The tree's jobs, walked once and then kept by re-listing only the
-    directories that changed (#204, #210).
+    """The tree's jobs, walked once and then kept by re-listing the
+    directories that changed, plus any still settling (#204, #210).
 
     `refresh` costs one `stat` per known directory: a directory whose mtime
     moved is listed again, and one that was younger than `SETTLE_S` when it

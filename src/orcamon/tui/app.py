@@ -3775,10 +3775,11 @@ class MonitorApp(App):
         """Publish what this scan pass cost, so an agent can answer "why is
         the TUI slow?" without a profiler: the pass's wall time, the
         discovery's, and every job it read with its parse time, slowest
-        first. A job the pass skipped is absent. A full pass is the walk at
-        start or one `r` asked for (#210): `last_full` repeats those four
-        values of the last one, since only a full pass has a walk and the
-        finished jobs, and the next pass follows seconds later. Written
+        first. A job the pass skipped is absent. A full pass is a whole walk
+        -- at start, on `r`, on a sync that moved anything, or on a focus's
+        rescan (#210): `last_full` repeats those four values of the last one,
+        since only a full pass has a walk and the finished jobs, and the next
+        pass follows seconds later. Written
         atomically beside the view file, by this TUI alone, after each pass
         (D3). A pass still unwinding as the TUI exits writes nothing:
         `on_unmount` has already removed the file, and a stale one would name
