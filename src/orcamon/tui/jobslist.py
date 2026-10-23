@@ -16,8 +16,6 @@ from dataclasses import dataclass
 from . import jobtree
 from ..core.events import events
 from ..core.job import Job
-from ..core.report import FINISHED_WITH_FLAGS_STYLE, STATUS_STYLE
-from ..core.status import Status
 
 # Nothing recorded for a folder yet, as distinct from a recorded empty cell.
 _NOT_RECORDED = object()
@@ -35,16 +33,13 @@ class JobRecord:
     offset: int | None = None
 
 
-def _shown_fact(status_value: str, flagged: bool) -> tuple[str, str]:
+def _shown_fact(status_value: str, flagged: bool) -> tuple[str, str, bool]:
     """The unthemed status fact a Job row shows (D5): the short status text
-    `jobtree.status_short` words, and the style word the application turns
-    into a themed cell. A finished Job carrying Attention flags takes the
-    warning style rather than success, the rule `core.report.status_style`
-    applies to a report; the application only maps the words to the palette."""
-    style = (FINISHED_WITH_FLAGS_STYLE
-             if status_value == Status.FINISHED.value and flagged
-             else STATUS_STYLE[Status(status_value)])
-    return jobtree.status_short(status_value, flagged), style
+    `jobtree.status_short` words, the status value, and whether the Job
+    carries Attention flags. The application chooses the style from the
+    value and the flag through `core.report.status_style_for`, the same rule
+    a report's status takes."""
+    return jobtree.status_short(status_value, flagged), status_value, flagged
 
 
 class JobsList:
@@ -130,27 +125,24 @@ class JobsList:
         records the main thread owns."""
         return {label: record.offset for label, record in self.records.items()}
 
-    def apply_discovery(self, new: list, removed: set) -> bool:
+    def apply_discovery(self, new: list, removed: set) -> None:
         """Apply a discovery pair on the main thread (ADR-0002): each removed
         Label loses its one record, and the new Jobs join the list. A Job
         discovered later has its own folder opened here at once (D10), so it
         shows without the person folding anything; a top-level Job has no own
         folder to open. Deciding this from the list's own entries keeps the
-        folds changed only by the list. Returns whether a fold changed, so the
-        caller rebuilds."""
+        folds changed only by the list; the caller rebuilds the rows."""
         for label in removed:
             self.remove(label)
         for job in new:
             self.add(job)
         if not new:
-            return False
+            return
         entries = self.entries()
-        changed = False
         for job in new:
             own = jobtree.own_folder(job.label, entries)
-            if own is not None and self.open_folder(own):
-                changed = True
-        return changed
+            if own is not None:
+                self.open_folder(own)
 
     def apply_scan(self, batch) -> list:
         """Apply a batch of `(Label, JobReport)` scan results on the main
@@ -197,7 +189,7 @@ class JobsList:
         cells whose fact is unchanged (D7). A folder showing nothing has no
         colour to re-theme, so only the folders holding a count are marked."""
         self._changed |= set(self._facts)
-        self._changed |= {"dir:" + folder
+        self._changed |= {jobtree.folder_key(folder)
                           for folder, fact in self._folder_facts.items()
                           if fact is not None}
 
@@ -216,9 +208,9 @@ class JobsList:
             if previous == fact:
                 continue
             if fact is not None or previous is not _NOT_RECORDED:
-                self._changed.add("dir:" + folder)
+                self._changed.add(jobtree.folder_key(folder))
         for folder in set(self._folder_facts) - set(rollups):
-            self._changed.discard("dir:" + folder)
+            self._changed.discard(jobtree.folder_key(folder))
         self._folder_facts = rollups
 
     def set_offsets(self, offsets: dict) -> None:
@@ -332,15 +324,15 @@ class JobsList:
         return {label: record.tree_path for label, record in self.records.items()
                 if record.tree_path is not None}
 
-    def status_fact(self, label: str) -> tuple[str, str] | None:
+    def status_fact(self, label: str) -> tuple[str, str, bool] | None:
         """The unthemed status fact a Job's row shows (D5): its short status
-        text and the style word the application themes. None when the list
-        holds no fact for the Label -- the Job is not parsed yet, or it has
-        been removed."""
+        text, its status value and whether it is flagged, which the
+        application styles. None when the list holds no fact for the Label --
+        the Job is not parsed yet, or it has been removed."""
         fact = self._facts.get(label)
         return None if fact is None else _shown_fact(*fact)
 
-    def facts(self) -> dict[str, tuple[str, str]]:
+    def facts(self) -> dict[str, tuple[str, str, bool]]:
         """The unthemed status fact each visible job row shows, keyed by Label
         (D5): `status_fact` for the rows the last `rows(width)` built. A
         visible row the list holds no fact for (its Job is not parsed yet) is

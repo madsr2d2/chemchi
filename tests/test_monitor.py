@@ -4345,7 +4345,7 @@ def test_the_jobs_list_owns_the_list():
     listing.entries()
     check("a record carries each job's shown file and tree path, and the list "
           "its status fact",
-          listing.status_fact("a/bad") == ("fail", "bold red")
+          listing.status_fact("a/bad") == ("fail", "failed", False)
           and listing.shown_files().get("a/bad") == "job.inp"
           and listing.tree_paths().get("a/bad") == "a/bad/job.inp",
           f"{listing.status_fact('a/bad')} {listing.tree_paths()}")
@@ -4371,16 +4371,16 @@ def test_the_jobs_list_owns_the_list():
           and "w/extra" in [one.label for one in listing.jobs],
           f"{list(listing.records)} {[one.label for one in listing.jobs]}")
     listing.close_all_folders()
+    listing.apply_discovery([job("v/fresh")], set())
     check("apply_discovery opens a newly discovered Job's own folder at once (D10)",
-          listing.apply_discovery([job("v/fresh")], set()) is True
-          and listing.open_folders == {"v/fresh"}, f"{listing.open_folders}")
+          listing.open_folders == {"v/fresh"}, f"{listing.open_folders}")
     # Two Jobs in one directory at the root share the root itself, so their
     # tree paths name a file with no folder row above it.
+    listing.apply_discovery(
+        [Job(root / "shared", "job", root, label="s1"),
+         Job(root / "shared", "job", root, label="s2")], set())
     check("a newly discovered top-level Job has no own folder to open (D10)",
-          listing.apply_discovery(
-              [Job(root / "shared", "job", root, label="s1"),
-               Job(root / "shared", "job", root, label="s2")], set()) is False
-          and listing.open_folders == {"v/fresh"}, f"{listing.open_folders}")
+          listing.open_folders == {"v/fresh"}, f"{listing.open_folders}")
     check("apply_scan ignores a result for a Label not in the list",
           listing.apply_scan([("ghost", object())]) == [], "")
 
@@ -4391,7 +4391,6 @@ def test_the_jobs_list_owns_the_status_facts():
           "(#201)")
     from types import SimpleNamespace
 
-    from orcamon.core.report import FINISHED_WITH_FLAGS_STYLE
     from orcamon.core.status import Flag
     from orcamon.tui.jobslist import JobsList
 
@@ -4421,15 +4420,15 @@ def test_the_jobs_list_owns_the_status_facts():
 
     listing.open_all_folders()
     listing.rows(40)
-    check("each visible job row hands out its short status text and the "
-          "unthemed style the application themes",
-          listing.facts() == {"a/bad": ("fail", "bold red"),
-                              "a/ok": ("fin", "bold green"),
-                              "a/flag": ("fin !", FINISHED_WITH_FLAGS_STYLE),
-                              "top": ("fin", "bold green")},
+    check("each visible job row hands out its short status text, the status "
+          "value the application styles and whether it is flagged",
+          listing.facts() == {"a/bad": ("fail", "failed", False),
+                              "a/ok": ("fin", "finished", False),
+                              "a/flag": ("fin !", "finished", True),
+                              "top": ("fin", "finished", False)},
           f"{listing.facts()}")
     check("status_fact names one job's fact, or None when it has none",
-          listing.status_fact("a/flag") == ("fin !", FINISHED_WITH_FLAGS_STYLE)
+          listing.status_fact("a/flag") == ("fin !", "finished", True)
           and listing.status_fact("gone") is None,
           f"{listing.status_fact('a/flag')!r} {listing.status_fact('gone')!r}")
     check("the first build marks every row with a fact, and every folder whose "
@@ -4454,7 +4453,7 @@ def test_the_jobs_list_owns_the_status_facts():
           "that counts it",
           moved == {"a/ok", "dir:a"}, f"{moved}")
     check("the moved row shows its new short status",
-          listing.facts()["a/ok"] == ("fail", "bold red"),
+          listing.facts()["a/ok"] == ("fail", "failed", False),
           f"{listing.facts().get('a/ok')!r}")
 
     jobs[2].flags = []
@@ -4462,7 +4461,7 @@ def test_the_jobs_list_owns_the_status_facts():
     unflagged = listing.take_changed()
     check("a job that loses its Attention flag marks its row and drops the mark",
           unflagged == {"a/flag"}
-          and listing.facts()["a/flag"] == ("fin", "bold green"),
+          and listing.facts()["a/flag"] == ("fin", "finished", False),
           f"{unflagged} {listing.facts().get('a/flag')!r}")
 
     listing.close_all_folders()
@@ -4489,7 +4488,7 @@ def test_the_jobs_list_owns_the_status_facts():
     listing.rows(40)
     check("a hidden job keeps its last fact, so opening it shows current data "
           "without a rescan",
-          listing.facts()["top"] == ("fail", "bold red"),
+          listing.facts()["top"] == ("fail", "failed", False),
           f"{listing.facts().get('top')!r}")
 
     late = job("a/late")
@@ -5658,6 +5657,13 @@ def test_a_folder_row_counts_its_worst_kind():
           == {"a": ("failed", 1), "a/one": ("failed", 1), "a/two": None,
               "b": None, "b/p/deep": None, "b/q/late": None},
           f"{jobtree.folder_rollups(entries, set(), {'a/one': ('failed', False)})}")
+    check("each rollup is worded as its count and its kind's word, and an "
+          "empty cell stays empty (D5, D9, D10)",
+          [jobtree.folder_text(("failed", 2)), jobtree.folder_text(("running", 1)),
+           jobtree.folder_text(("queued", 3)), jobtree.folder_text(("flagged", 1)),
+           jobtree.folder_text(None)]
+          == ["2 fail", "1 run", "3 queue", "1 flag", ""],
+          f"{[jobtree.folder_text(f) for f in (('failed', 2), ('running', 1), ('queued', 3), ('flagged', 1), None)]}")
 
 
 def test_every_marker_reaches_its_parser():

@@ -51,7 +51,7 @@ from ..core.parser import HISTORY_LEN
 from ..core import bondorders
 from ..core.report import (
     FINISHED_WITH_FLAGS_STYLE, STATUS_STYLE, Line, build_report, describe_point,
-    geometry_shown, render_summary_markup, summary_lines,
+    geometry_shown, render_summary_markup, status_style_for, summary_lines,
 )
 from ..core.status import QUIET_AFTER_S, TERMINAL, Status, may_still_run
 from ..core.units import EH_TO_KJ_PER_MOL
@@ -2326,26 +2326,26 @@ def _job_on_disk(job: Job) -> bool:
         return False
 
 
-# D5, D9: how each kind `jobtree.folder_rollup` yields is worded and styled in
-# a folder row's status cell. The precedence itself stays in the pure tree.
-FOLDER_CELL = {
-    "failed": ("fail", STATUS_STYLE[Status.FAILED]),
-    "running": ("run", STATUS_STYLE[Status.RUNNING]),
-    "queued": ("queue", STATUS_STYLE[Status.QUEUED]),
-    "flagged": ("flag", FINISHED_WITH_FLAGS_STYLE),
+# D5, D9: the style each kind `jobtree.folder_rollup` yields takes in a folder
+# row's status cell. The precedence and the plain wording stay in the pure
+# tree, so the application only maps a kind to the palette.
+FOLDER_STYLE = {
+    "failed": STATUS_STYLE[Status.FAILED],
+    "running": STATUS_STYLE[Status.RUNNING],
+    "queued": STATUS_STYLE[Status.QUEUED],
+    "flagged": FINISHED_WITH_FLAGS_STYLE,
 }
 
 
 def _folder_cell(rollup: tuple[str, int] | None, palette: dict[str, str]) -> Text:
     """A folder row's status cell (D5, D9): the list's unthemed rollup -- the
-    pure tree's most severe kind and its count -- worded and themed here;
-    empty when the rollup shows nothing, which includes the row shown open
-    directly over a file row that carries the status (D10)."""
+    pure tree's most severe kind and its count -- worded by the pure tree and
+    themed here; empty when the rollup shows nothing, which includes the row
+    shown open directly over a file row that carries the status (D10)."""
     if rollup is None:
         return Text("")
-    kind, count = rollup
-    word, style = FOLDER_CELL[kind]
-    return Text(f"{count} {word}", style=themed(style, palette))
+    return Text(jobtree.folder_text(rollup),
+                style=themed(FOLDER_STYLE[rollup[0]], palette))
 
 
 def _files_under(directory: Path) -> int:
@@ -2892,14 +2892,6 @@ class MonitorApp(App):
         self.jobs_list.sort_reverse = reverse
 
     @property
-    def open_folders(self) -> set[str]:
-        return self.jobs_list.open_folders
-
-    @open_folders.setter
-    def open_folders(self, folders: set[str]) -> None:
-        self.jobs_list.open_folders = folders
-
-    @property
     def _tree_paths(self) -> dict[str, str]:
         return self.jobs_list.tree_paths()
 
@@ -2950,7 +2942,8 @@ class MonitorApp(App):
             # The tree opens on the selected job: its branch open, every
             # other folder closed (D2, D10).
             entries = self._tree_entries()
-            self.open_folders = set(jobtree.ancestors(self.jobs[0].label, entries))
+            self.jobs_list.set_folds(
+                set(jobtree.ancestors(self.jobs[0].label, entries)))
         self._rebuild_rows()
 
         self.query_one("#geometry").border_title = self._geometry_title()
@@ -3649,17 +3642,18 @@ class MonitorApp(App):
         return self.jobs_list.jobs_under(folder, parsed_only)
 
     def _row_cells(self, row: jobtree.Row,
-                   facts: dict[str, tuple[str, str]],
+                   facts: dict[str, tuple[str, str, bool]],
                    folders: dict[str, tuple[str, int] | None]) -> tuple:
         """The status cell of one tree row (D5, D9): a job's unthemed fact, or
-        a folder's unthemed rollup, themed here. A job row the list holds no
+        a folder's unthemed rollup, styled here. A job row the list holds no
         fact for is not parsed yet and keeps reading READING."""
         if row.job is None:
             return (_folder_cell(folders.get(row.key), theme_palette(self)),)
         fact = facts.get(row.job)
         if fact is None:
             return (Text(READING, style=READING_STYLE),)
-        text, style = fact
+        text, status_value, flagged = fact
+        style = status_style_for(Status(status_value), flagged)
         return (Text(text, style=themed(style, theme_palette(self))),)
 
     def _cursor_key(self) -> str | None:
@@ -3681,12 +3675,12 @@ class MonitorApp(App):
         if remembered is None:
             return
         entries = self._tree_entries()
-        if remembered.startswith("dir:"):
-            above = jobtree.folder_ancestors(remembered[4:], entries)
+        if jobtree.is_folder_key(remembered):
+            above = jobtree.folder_ancestors(jobtree.folder_path(remembered), entries)
         else:
             above = jobtree.ancestors(remembered, entries)
         targets = [remembered]
-        targets += ["dir:" + ancestor for ancestor in reversed(above)]
+        targets += [jobtree.folder_key(ancestor) for ancestor in reversed(above)]
         for key in targets:
             try:
                 table.move_cursor(row=table.get_row_index(key))
@@ -3861,7 +3855,7 @@ class MonitorApp(App):
         folders = self.jobs_list.folder_facts()
         palette = theme_palette(self)
         for key in self.jobs_list.take_changed():
-            if key.startswith("dir:"):
+            if jobtree.is_folder_key(key):
                 if key not in folders:
                     continue  # a fold hides the folder row
                 table.update_cell(key, "status", _folder_cell(folders[key], palette),
@@ -3870,7 +3864,8 @@ class MonitorApp(App):
             fact = facts.get(key)
             if fact is None:
                 continue  # a fold hides the row, or the Job is not parsed yet
-            text, style = fact
+            text, status_value, flagged = fact
+            style = status_style_for(Status(status_value), flagged)
             table.update_cell(key, "status",
                               Text(text, style=themed(style, palette)),
                               update_width=False)
@@ -3911,7 +3906,7 @@ class MonitorApp(App):
         # for that row before `_restore_cursor` has moved the cursor back --
         # without this, a fold with a job at row 0 would select it and drag
         # the panes off the last job (D8).
-        if (key is not None and not key.startswith("dir:")
+        if (key is not None and not jobtree.is_folder_key(key)
                 and key == self._cursor_key()):
             self.selected_label = key
         # Coalesced: scrolling the job list with a held arrow key would
