@@ -2899,9 +2899,13 @@ class MonitorApp(App):
         self._pending_back: tuple | None = None
         # The startup opening rule (#212, #217): while it is armed the
         # selection follows `JobsList.opening` as the first full pass lands.
-        # The person's first key, mouse press or agent focus retires it, and
-        # so does the end of the first full pass that held a Job.
+        # The person's first key, mouse press or agent focus retires it. On
+        # a local root the end of the first full pass that held a Job retires
+        # it too; on a remote root, the end of the first pass that starts
+        # after the first sync has ended (#212, #220), which
+        # `_first_sync_ended` records.
         self._opening_armed = True
+        self._first_sync_ended = False
 
     # Thin forwards to the JobsList, so existing call sites (and the headless
     # TUI tests that read them) keep working unchanged while the list gains
@@ -3704,7 +3708,11 @@ class MonitorApp(App):
 
     def _synced(self, error: str | None, changed: bool) -> None:
         """Show the last sync's outcome on the status line, and bring the
-        table in line when the sync moved anything."""
+        table in line when the sync moved anything. The first sync's ending --
+        success or failure -- lets the next pass retire the startup opening
+        rule (#212, #220): a pass already running when it ends must not
+        count, so the scan worker reads this when a pass starts."""
+        self._first_sync_ended = True
         if error is not None:
             # The status line already says the sync failed; a second notice
             # would say it twice (#204, #206).
@@ -3738,6 +3746,11 @@ class MonitorApp(App):
         if not self._scan_lock.acquire(blocking=False):
             return  # a previous scan is still going; this tick can be skipped
         started = time.monotonic()
+        # Whether this pass may end the startup opening rule on a remote root
+        # (#212, #220): decided here, when the pass starts, so a pass already
+        # running when the first sync ends does not count. It crosses to the
+        # main thread with this pass's final apply.
+        after_first_sync = self._first_sync_ended
         discover_s: float | None = None
         read: list[tuple[str, float]] = []
         try:
@@ -3864,7 +3877,8 @@ class MonitorApp(App):
             self._publish_scan(started, full, discover_s, read)
         finally:
             self._scan_lock.release()
-        self.call_from_thread(self._apply_scan, batch, cheap_batch, True, full)
+        self.call_from_thread(self._apply_scan, batch, cheap_batch, True, full,
+                              after_first_sync)
         self.call_from_thread(self._apply_offsets, dict(offsets))
 
     def _publish_scan(self, started: float, full: bool, discover_s: float | None,
@@ -4171,12 +4185,13 @@ class MonitorApp(App):
         self._last_cache_save = time.monotonic()
 
     def _apply_scan(self, batch=(), cheap=(), final: bool = False,
-                    full: bool = False) -> None:
+                    full: bool = False, after_first_sync: bool = False) -> None:
         """Apply a batch of scan results on the main thread and repaint the
         status cells. `batch` is the Jobs a pass read in full; `cheap` names
         the Jobs it gave the cheap status (#204). The JobsList returns the
         events the full reads raised; they are announced once, when `final`
-        says the scan is done."""
+        says the scan is done. `after_first_sync` is the pass-start fact that
+        lets a remote root end the startup opening rule (#212, #220)."""
         raised = self.jobs_list.apply_scan(batch, cheap)
         if raised:
             self._pending_events.extend(raised)
@@ -4222,12 +4237,20 @@ class MonitorApp(App):
         if final and self._pending_events:
             announced, self._pending_events = self._pending_events, []
             self._announce(announced)
-        if final and full and self.jobs:
-            # The first full pass that held a Job has ended (#212, #217): the
-            # rule retires for the rest of the session. A remote root's first
-            # pass runs over the still-empty mirror and holds none, so the
-            # rule lives on to the pass after the sync brings Jobs.
-            self._opening_armed = False
+        if final:
+            # The startup opening rule retires for the rest of the session
+            # (#212, #217, #220). A local root retires it at the end of the
+            # first full pass that held a Job. A remote root retires it at
+            # the end of the first pass that starts after the first sync has
+            # ended, whether that sync succeeded or failed: a pass over a
+            # still-empty, partly synced or stale mirror must not end it, or
+            # a Job the sync brings later would never win. `after_first_sync`
+            # is decided on the scan worker when the pass starts, so a pass
+            # already running when the sync ends does not count.
+            retired = (after_first_sync if self.mirror is not None
+                       else full and bool(self.jobs))
+            if retired:
+                self._opening_armed = False
 
     def _apply_offsets(self, offsets: dict) -> None:
         """Record the cache offset each Job was last written at or restored
