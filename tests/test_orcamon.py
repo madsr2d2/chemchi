@@ -2426,7 +2426,8 @@ def test_any_mode_is_drawn_and_described():
                   "index": 3, "cm1": -150.0,
                   "atoms": [{"atom": 2, "element": "H", "relative": 1.0},
                             {"atom": 1, "element": "H", "relative": 0.6667},
-                            {"atom": 0, "element": "O", "relative": 0.3333}]},
+                            {"atom": 0, "element": "O", "relative": 0.3333}],
+                  "share": None},
               f"{code} {doc} {err}")
         code, out, err = _orcamon([*argv, "freqs", "modes_all", "--mode", "5", "--top", "1"])
         lines = out.strip().split("\n")
@@ -2467,6 +2468,112 @@ def _multilayer_mode_job(root, stem, n_freqs, n_atoms, moving):
         "\n"
         + _freqs(freqs) + _normal_modes(vectors) + _DONE + "\n")
     return d
+
+
+def _multilayer_share_job(root, stem, vector, qm_spec="{5:7}", qm_line="5 6 7",
+                          n_atoms=8):
+    """A QM/XTB frequency job whose mode 0 is `vector` (coordinate-major, as
+    ORCA prints it) and whose log printed only a three-atom QM block."""
+    d = root / stem
+    d.mkdir(parents=True)
+    (d / "job.inp").write_text(
+        "! QM/XTB r2SCAN-3c Opt Freq PAL8\n%maxcore 4000\n%qmmm\n"
+        f"  QMAtoms {qm_spec} end\n  Charge_Total 0\n  Mult_Total 1\nend\n"
+        "* xyzfile 0 1 start.xyz\n")
+    (d / "start.xyz").write_text(
+        f"{n_atoms}\nstart\n" + "".join(f"C {i * 1.5:.1f} 0.0 0.0\n" for i in range(n_atoms)))
+    # ORCA prints one frequency per mode, three per atom: the fixture gives
+    # the block exactly as many as the printed mode has coordinates.
+    n_freqs = len(vector)
+    (d / "job.out").write_text(
+        f"QM1 Subsystem                    ...  {qm_line}\n"
+        "CARTESIAN COORDINATES (ANGSTROEM)\n---------------------------------\n"
+        "  O      0.000000    0.000000    0.000000\n"
+        "  H      0.960000    0.000000    0.000000\n"
+        "  H     -0.240000    0.930000    0.000000\n"
+        "\n" + _freqs([-500.0] + [float(i) for i in range(1, n_freqs)])
+        + _normal_modes({0: vector}) + _DONE + "\n")
+    return d
+
+
+def test_freqs_mode_reports_the_host_share():
+    print("\nfreqs --mode gives a multilayer mode's squared displacement by region")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp) / "tree"
+        n_atoms, qm = 8, {5, 6, 7}
+        # QM atoms 5, 6 and 7 move (1, 0, 0); the five host atoms (0.3, 0, 0).
+        # Squared: the QM region holds 3.00 of 3.45; by plain length it would
+        # hold 3.0 of 4.5, so the two definitions differ by more than 10 points.
+        vector = [0.0] * (3 * n_atoms)
+        for atom in qm:
+            vector[3 * atom] = 1.0
+        for atom in range(n_atoms):
+            if atom not in qm:
+                vector[3 * atom] = 0.3
+        squares = [vector[3 * i] ** 2 + vector[3 * i + 1] ** 2 + vector[3 * i + 2] ** 2
+                   for i in range(n_atoms)]
+        total = sum(squares)
+        qm_expected = sum(s for i, s in enumerate(squares) if i in qm) / total
+        plain_total = sum(abs(vector[3 * i]) for i in range(n_atoms))
+        plain_qm = sum(abs(vector[3 * i]) for i in qm) / plain_total
+        check("the fixture separates the squared share from the plain-length one",
+              abs(qm_expected - plain_qm) > 0.10,
+              f"squared {qm_expected:.4f} plain {plain_qm:.4f}")
+        _multilayer_share_job(root, "multi_share", vector)
+        # A mode printed only on the QM block: three atoms of the eight-atom
+        # system, the shape ORCA prints for a partial Hessian.
+        _multilayer_share_job(root, "qm_only", [0.1] * 9)
+        # Every atom in the QM region: one region holds the whole mode.
+        _multilayer_share_job(root, "all_qm", [0.2] * (3 * n_atoms),
+                              qm_spec="{0:7}", qm_line="0 1 2 3 4 5 6 7")
+        _displace_job(root)
+
+        argv = ["--root", str(root), "--liveness", "mtime", "--no-cache"]
+        code, out, err = _orcamon([*argv, "freqs", "multi_share", "--mode", "0"])
+        line = f"share  QM region {round(qm_expected * 100)} % · host {100 - round(qm_expected * 100)} %"
+        check("the text line gives each region's rounded percentage",
+              code == 0 and line in out, f"{code} {out} {err}")
+
+        code, doc, err = _json([*argv, "freqs", "multi_share", "--mode", "0"])
+        share = (doc or {}).get("mode", {}).get("share") or {}
+        check("--json gives the fractions, summing to one",
+              code == 0 and abs(share.get("qm_region", -1) - qm_expected) < 1e-4
+              and abs(share.get("qm_region", 0) + share.get("host", 0) - 1) < 1e-4,
+              f"{code} {doc} {err}")
+
+        code, out_top, err = _orcamon([*argv, "freqs", "multi_share", "--mode", "0",
+                                       "--top", "1"])
+        code2, doc_top, err2 = _json([*argv, "freqs", "multi_share", "--mode", "0", "--top", "1"])
+        check("--top changes the atoms listed, not the share",
+              code == code2 == 0 and line in out_top
+              and (doc_top or {}).get("mode", {}).get("share") == doc["mode"]["share"]
+              and len(doc_top["mode"]["atoms"]) == 1,
+              f"{out_top} {doc_top} {err} {err2}")
+
+        code, out, err = _orcamon([*argv, "freqs", "all_qm", "--mode", "0"])
+        code2, doc, err2 = _json([*argv, "freqs", "all_qm", "--mode", "0"])
+        check("a QM region that is every atom takes the whole share",
+              code == code2 == 0 and "share  QM region 100 % · host 0 %" in out
+              and doc["mode"]["share"] == {"qm_region": 1.0, "host": 0.0},
+              f"{out} {doc} {err} {err2}")
+
+        code, out, err = _orcamon([*argv, "freqs", "modes_all", "--mode", "3"])
+        code2, doc, err2 = _json([*argv, "freqs", "modes_all", "--mode", "3"])
+        check("a single-level job has a null share and no share line",
+              code == code2 == 0 and "share" not in out
+              and doc["mode"]["share"] is None
+              and out.strip().endswith("over the largest one's"),
+              f"{out} {doc} {err} {err2}")
+
+        code, out, err = _orcamon([*argv, "freqs", "qm_only", "--mode", "0"])
+        code2, doc, err2 = _json([*argv, "freqs", "qm_only", "--mode", "0"])
+        check("a mode printed on the QM block alone has a null share and says why",
+              code == code2 == 0 and doc["mode"]["share"] is None
+              and "share  not known: the mode is printed on the QM region only" in out,
+              f"{out} {doc} {err} {err2}")
 
 
 def test_an_addressed_cycle_is_never_replaced_by_the_input_geometry():
@@ -25630,6 +25737,7 @@ TESTS = [
     "test_an_neb_is_listed_and_drawn",
     "test_any_mode_is_drawn_and_described",
     "test_a_multilayer_mode_is_resolved_whole_by_every_command",
+    "test_freqs_mode_reports_the_host_share",
     "test_an_addressed_cycle_is_never_replaced_by_the_input_geometry",
     "test_displace_names_a_missing_mode_before_a_missing_geometry",
     "test_displace_writes_a_displaced_geometry",

@@ -223,6 +223,48 @@ def participation(atoms: list, qm_atom_indices, mode, top=None) -> list | None:
     return rows[:top] if top is not None else rows
 
 
+@dataclass(frozen=True)
+class Share:
+    """Each region's part of a mode's total squared displacement."""
+    qm_region: float
+    host: float
+
+
+def share(job, mode, n_atoms: int) -> tuple:
+    """The mode's squared-displacement split between the QM region and the host.
+
+    Returns `(Share, None)` when the split is known, `(None, reason)` when the
+    job is multilayer but the split cannot be taken -- its QM atoms are not
+    known, or the printed mode covers only the QM region -- and `(None, None)`
+    when the job is not multilayer at all, where no share is reported.
+
+    The sum is over the printed vector's rows, `x² + y² + z²` per atom, and
+    it counts every atom the mode covers, not a `--top` selection."""
+    qm = job.qm_region()
+    if not qm:
+        if job.input is not None and job.input.multilayer:
+            return None, "the job's QM atoms are not known"
+        return None, None
+    n_mode_atoms = len(mode.vector) // 3
+    if n_mode_atoms != n_atoms:
+        if len(qm) == n_mode_atoms and max(qm) < n_atoms:
+            return None, "the mode is printed on the QM region only"
+        return None, (f"the mode covers {n_mode_atoms} of the system's {n_atoms} "
+                      "atoms")
+    total = 0.0
+    qm_total = 0.0
+    for atom in range(n_mode_atoms):
+        x, y, z = mode.vector[3 * atom], mode.vector[3 * atom + 1], mode.vector[3 * atom + 2]
+        squared = x * x + y * y + z * z
+        total += squared
+        if atom in qm:
+            qm_total += squared
+    if total == 0.0:
+        return None, "the mode moves nothing"
+    qm_fraction = qm_total / total
+    return Share(qm_fraction, 1.0 - qm_fraction), None
+
+
 def displaced(atoms: list, mode_offsets: list, sine: float) -> list:
     """`atoms` moved `sine` of the way along the offsets."""
     return [(el, x + sine * dx, y + sine * dy, z + sine * dz)
