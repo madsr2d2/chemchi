@@ -169,9 +169,10 @@ When the person asks why the TUI is slow, read the newest live TUI's scan
 file (`scan-<host>-<pid>.json` under `$XDG_STATE_HOME/orcamon/`, or
 `~/.local/state/orcamon/` when that variable is unset) and name the jobs with
 the largest `parse_s`; its `pass_s` is how long the last scan took. A scan
-every few seconds reads only the unfinished jobs: `last_full` holds the last
-scan that read every job, and its `discover_s` is how long finding the jobs
-in the tree took. No profiler is needed.
+every few seconds reads in full only the job the person opened and the jobs
+that are running; every other row takes its status from the end of the job's
+log. `last_full` holds the last full pass, and its `discover_s` is how long
+finding the jobs in the tree took. No profiler is needed.
 
 `orcamon focus JOB` puts a job in front of the person: their TUI jumps to it,
 with `--atoms 129,55` ringed and measured, `--point`, `--step` or `--cycle`

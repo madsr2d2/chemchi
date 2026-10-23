@@ -427,14 +427,15 @@ The TUI also writes `scan-<host>-<pid>.json` beside its view file after each
 scan pass, so "why is the TUI slow?" can be answered without a profiler. Its
 keys are `schema` (1), `pid`, `root`, `updated_unix_s`, `pass_s` (the whole
 pass, in seconds), `full` (whether the pass is the first one, which follows
-the discovery at start and reads every job, or one that rediscovered the
-tree), `discover_s` (that discovery's seconds, `null` when the pass is not a
-full one; a rediscovery is part of `pass_s`, the discovery at start is not),
-`jobs`, one `{"job": LABEL, "parse_s": SECONDS}` for every job the pass read,
-slowest first (a job the pass skipped is absent), and `last_full`, the
-`updated_unix_s`, `pass_s`, `discover_s` and `jobs` of the last full pass: a
-pass runs every few seconds and reads only the unfinished jobs, so the last
-full pass is where a slow discovery or a slow finished job shows. The TUI
+the discovery at start, or one that rediscovered the tree), `discover_s`
+(that discovery's seconds, `null` when the pass is not a full one; a
+rediscovery is part of `pass_s`, the discovery at start is not), `jobs`, one
+`{"job": LABEL, "parse_s": SECONDS}` for every job the pass read in full,
+slowest first (a job given only the cheap status is absent), and `last_full`,
+the `updated_unix_s`, `pass_s`, `discover_s` and `jobs` of the last full
+pass: a pass runs every few seconds and reads in full only the opened job and
+the jobs that are running, so the last full pass is where a slow discovery or
+a slow finished job shows. The TUI
 removes its own
 scan file when it exits, and a starting TUI removes the scan files of dead
 pids as it does their view files.

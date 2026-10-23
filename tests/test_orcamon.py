@@ -1967,7 +1967,7 @@ def test_the_pane_draws_a_multilayer_job_whole():
             app = MonitorApp(root, liveness="mtime", notify_mode="off")
             async with app.run_test(size=(180, 50)) as pilot:
                 deadline = _time.monotonic() + 5
-                while not (app.jobs and all(j.parsed for j in app.jobs)) \
+                while not (app.jobs and all(j.status_known for j in app.jobs)) \
                         and _time.monotonic() < deadline:
                     await pilot.pause(0.05)
                 await pilot.pause(0.2)
@@ -1999,7 +1999,7 @@ def test_the_pane_animates_a_multilayer_mode_whole():
                 geometry = app.query_one("#geometry")
                 table = app.query_one("#job_table")
                 deadline = _time.monotonic() + 5
-                while not (app.jobs and all(j.parsed for j in app.jobs)) \
+                while not (app.jobs and all(j.status_known for j in app.jobs)) \
                         and _time.monotonic() < deadline:
                     await pilot.pause(0.05)
                 # The tree opens on the first job (loose); open multi's folded
@@ -2060,7 +2060,7 @@ def test_the_pane_resolves_a_mode_once_per_geometry():
                 geometry = app.query_one("#geometry")
                 table = app.query_one("#job_table")
                 deadline = _time.monotonic() + 5
-                while not (app.jobs and all(j.parsed for j in app.jobs)) \
+                while not (app.jobs and all(j.status_known for j in app.jobs)) \
                         and _time.monotonic() < deadline:
                     await pilot.pause(0.05)
                 table.focus()
@@ -2359,7 +2359,7 @@ def test_an_neb_is_listed_and_drawn():
             async with app.run_test(size=(180, 50)) as pilot:
                 chart = app.query_one("#chart")
                 deadline = _time.monotonic() + 5
-                while not (app.jobs and all(j.parsed for j in app.jobs)
+                while not (app.jobs and all(j.status_known for j in app.jobs)
                            and chart._points) and _time.monotonic() < deadline:
                     await pilot.pause(0.05)
                 title = app.query_one("#geometry").border_title
@@ -3956,7 +3956,7 @@ def test_the_tui_saves_its_cache_early():
                 app = MonitorApp(root, liveness="mtime", notify_mode="off")
                 async with app.run_test(size=(120, 40)) as pilot:
                     deadline = _time.monotonic() + 5
-                    while not (app.jobs and all(job.parsed for job in app.jobs)) \
+                    while not (app.jobs and all(job.status_known for job in app.jobs)) \
                             and _time.monotonic() < deadline:
                         await pilot.pause(0.05)
                     # The first full scan writes the entry itself: neither the
@@ -4046,7 +4046,7 @@ def test_the_tui_starts_from_the_cache():
                 app = MonitorApp(root, liveness="mtime", notify_mode="off")
                 async with app.run_test(size=(120, 40)) as pilot:
                     deadline = _time.monotonic() + 5
-                    while not (app.jobs and all(job.parsed for job in app.jobs)) \
+                    while not (app.jobs and all(job.status_known for job in app.jobs)) \
                             and _time.monotonic() < deadline:
                         await pilot.pause(0.05)
                     job = app.jobs[0]
@@ -4229,7 +4229,7 @@ def test_a_text_click_picks_from_the_dot_owner_map():
         async with app.run_test(size=(150, 44)) as pilot:
             pane = app.query_one("#geometry")
             deadline = _time.monotonic() + 5
-            while ((not app.jobs or not all(job.parsed for job in app.jobs)
+            while ((not app.jobs or not all(job.status_known for job in app.jobs)
                     or pane.session.job is None or pane._pick_map is None)
                    and _time.monotonic() < deadline):
                 await pilot.pause(0.05)
@@ -4371,7 +4371,7 @@ def test_a_pick_ring_leaves_the_nearer_atoms_cells_to_it():
         async with app.run_test(size=(150, 44)) as pilot:
             pane = app.query_one("#geometry")
             deadline = _time.monotonic() + 5
-            while ((not app.jobs or not all(job.parsed for job in app.jobs)
+            while ((not app.jobs or not all(job.status_known for job in app.jobs)
                     or pane.session.job is None or pane._pick_map is None)
                    and _time.monotonic() < deadline):
                 await pilot.pause(0.05)
@@ -4432,7 +4432,7 @@ def test_a_text_click_falls_back_when_the_map_cannot_decide():
         async with app.run_test(size=(150, 44)) as pilot:
             pane = app.query_one("#geometry")
             deadline = _time.monotonic() + 5
-            while ((not app.jobs or not all(job.parsed for job in app.jobs)
+            while ((not app.jobs or not all(job.status_known for job in app.jobs)
                     or pane.session.job is None or pane._pick_map is None)
                    and _time.monotonic() < deadline):
                 await pilot.pause(0.05)
@@ -4568,7 +4568,7 @@ def test_the_text_pane_draws_with_the_cells_dot_aspect():
         async with app.run_test(size=(120, 40)) as pilot:
             pane = app.query_one("#geometry")
             deadline = _time.monotonic() + 5
-            while ((not app.jobs or not all(job.parsed for job in app.jobs)
+            while ((not app.jobs or not all(job.status_known for job in app.jobs)
                     or pane.session.job is None or pane._pick_map is None)
                    and _time.monotonic() < deadline):
                 await pilot.pause(0.05)
@@ -4627,7 +4627,7 @@ def test_v_cycles_the_three_representations():
         async with app.run_test(size=(120, 40)) as pilot:
             pane = app.query_one("#geometry")
             deadline = _time.monotonic() + 5
-            while ((not app.jobs or not all(job.parsed for job in app.jobs)
+            while ((not app.jobs or not all(job.status_known for job in app.jobs)
                     or pane.session.job is None) and _time.monotonic() < deadline):
                 await pilot.pause(0.05)
             pane.focus()
@@ -4791,7 +4791,7 @@ def test_the_pane_draws_bond_orders_from_the_shown_point():
         async with app.run_test(size=(140, 40)) as pilot:
             pane = app.query_one("#geometry")
             deadline = _time.monotonic() + 5
-            while ((not app.jobs or not all(job.parsed for job in app.jobs)
+            while ((not app.jobs or not all(job.status_known for job in app.jobs)
                     or pane.session.job is None or pane._pick_map is None)
                    and _time.monotonic() < deadline):
                 await pilot.pause(0.05)
@@ -5098,7 +5098,7 @@ def test_the_tui_runs_headless():
                          on_event=f'echo "$ORCAMON_JOB $ORCAMON_STATUS" >> "{hook_file}"')
         async with app.run_test(size=(180, 50)) as pilot:
             deadline = _time.monotonic() + 5
-            while not (app.jobs and all(j.parsed for j in app.jobs)) and _time.monotonic() < deadline:
+            while not (app.jobs and all(j.status_known for j in app.jobs)) and _time.monotonic() < deadline:
                 await pilot.pause(0.05)
             await pilot.press("down")
             await pilot.pause(0.3)
@@ -5246,7 +5246,7 @@ def test_the_tui_scrubs_a_path():
         async with app.run_test(size=(180, 50)) as pilot:
             chart = app.query_one("#chart")
             deadline = _time.monotonic() + 5
-            while not (app.jobs and all(j.parsed for j in app.jobs)
+            while not (app.jobs and all(j.status_known for j in app.jobs)
                        and chart._points) and _time.monotonic() < deadline:
                 await pilot.pause(0.05)
 
@@ -5295,7 +5295,7 @@ def test_the_chart_arrows_follow_the_plotted_x():
         async with app.run_test(size=(180, 50)) as pilot:
             chart = app.query_one("#chart")
             deadline = _time.monotonic() + 5
-            while not (app.jobs and all(j.parsed for j in app.jobs)
+            while not (app.jobs and all(j.status_known for j in app.jobs)
                        and chart._points) and _time.monotonic() < deadline:
                 await pilot.pause(0.05)
 
@@ -5360,7 +5360,7 @@ def test_the_border_carries_the_drawn_scans_geometry_energy():
         async with app.run_test(size=(180, 50)) as pilot:
             chart = app.query_one("#chart")
             deadline = _time.monotonic() + 5
-            while not (app.jobs and all(j.parsed for j in app.jobs)
+            while not (app.jobs and all(j.status_known for j in app.jobs)
                        and chart._points) and _time.monotonic() < deadline:
                 await pilot.pause(0.05)
             title = lambda: app.query_one("#geometry").border_title
@@ -5423,7 +5423,7 @@ def test_the_border_quotes_a_borrowed_cycles_geometry_energy():
         async with app.run_test(size=(180, 50)) as pilot:
             chart = app.query_one("#chart")
             deadline = _time.monotonic() + 5
-            while not (app.jobs and all(j.parsed for j in app.jobs)
+            while not (app.jobs and all(j.status_known for j in app.jobs)
                        and len(chart._points) == 4) and _time.monotonic() < deadline:
                 await pilot.pause(0.05)
             title = lambda: app.query_one("#geometry").border_title
@@ -5474,7 +5474,7 @@ def test_a_full_history_names_its_oldest_geometry_kept():
         async with app.run_test(size=(220, 50)) as pilot:
             chart = app.query_one("#chart")
             deadline = _time.monotonic() + 20
-            while not (app.jobs and all(j.parsed for j in app.jobs)
+            while not (app.jobs and all(j.status_known for j in app.jobs)
                        and chart._points) and _time.monotonic() < deadline:
                 await pilot.pause(0.05)
             await pilot.pause(0.3)
@@ -5517,7 +5517,7 @@ def test_the_border_leaves_the_energy_out_until_it_is_printed():
         async with app.run_test(size=(180, 50)) as pilot:
             chart = app.query_one("#chart")
             deadline = _time.monotonic() + 5
-            while not (app.jobs and all(j.parsed for j in app.jobs)
+            while not (app.jobs and all(j.status_known for j in app.jobs)
                        and chart._points) and _time.monotonic() < deadline:
                 await pilot.pause(0.05)
             titles = []
@@ -5557,7 +5557,7 @@ def test_the_border_carries_a_single_points_geometry_energy():
         async with app.run_test(size=(180, 50)) as pilot:
             chart = app.query_one("#chart")
             deadline = _time.monotonic() + 5
-            while not (app.jobs and all(j.parsed for j in app.jobs)
+            while not (app.jobs and all(j.status_known for j in app.jobs)
                        and chart._mode == "scf") and _time.monotonic() < deadline:
                 await pilot.pause(0.05)
             title = app.query_one("#geometry").border_title
@@ -5595,7 +5595,7 @@ def test_the_border_keeps_the_base_geometrys_energy_under_a_draft():
         async with app.run_test(size=(180, 50)) as pilot:
             pane = app.query_one("#geometry")
             deadline = _time.monotonic() + 5
-            while not (app.jobs and all(j.parsed for j in app.jobs)
+            while not (app.jobs and all(j.status_known for j in app.jobs)
                        and pane.session.job is not None) and _time.monotonic() < deadline:
                 await pilot.pause(0.05)
             pane.set_selection((0, 1))
@@ -5660,7 +5660,7 @@ def test_the_pane_carries_a_multilayer_cycles_energy():
         async with app.run_test(size=(180, 50)) as pilot:
             chart = app.query_one("#chart")
             deadline = _time.monotonic() + 5
-            while not (app.jobs and all(j.parsed for j in app.jobs)
+            while not (app.jobs and all(j.status_known for j in app.jobs)
                        and len(chart._points) == 3) and _time.monotonic() < deadline:
                 await pilot.pause(0.05)
             title = lambda: app.query_one("#geometry").border_title
@@ -5706,7 +5706,7 @@ def test_the_border_carries_an_irc_points_geometry_energy():
         async with app.run_test(size=(180, 50)) as pilot:
             chart = app.query_one("#chart")
             deadline = _time.monotonic() + 5
-            while not (app.jobs and all(j.parsed for j in app.jobs)
+            while not (app.jobs and all(j.status_known for j in app.jobs)
                        and chart._points) and _time.monotonic() < deadline:
                 await pilot.pause(0.05)
             title = lambda: app.query_one("#geometry").border_title
@@ -5771,7 +5771,7 @@ def test_the_border_carries_a_path_points_geometry_energy():
         async with app.run_test(size=(180, 50)) as pilot:
             chart = app.query_one("#chart")
             deadline = _time.monotonic() + 5
-            while not (app.jobs and all(j.parsed for j in app.jobs)
+            while not (app.jobs and all(j.status_known for j in app.jobs)
                        and chart._points) and _time.monotonic() < deadline:
                 await pilot.pause(0.05)
             chart.focus()
@@ -5829,7 +5829,7 @@ def test_the_view_document_publishes_the_geometry_energy():
         async with app.run_test(size=(180, 50)) as pilot:
             chart = app.query_one("#chart")
             deadline = _time.monotonic() + 5
-            while not (app.jobs and all(j.parsed for j in app.jobs)
+            while not (app.jobs and all(j.status_known for j in app.jobs)
                        and chart._points) and _time.monotonic() < deadline:
                 await pilot.pause(0.05)
             chart.focus()
@@ -5857,7 +5857,7 @@ def test_the_view_document_publishes_the_geometry_energy():
         async with app.run_test(size=(180, 50)) as pilot:
             chart = app.query_one("#chart")
             deadline = _time.monotonic() + 5
-            while not (app.jobs and all(j.parsed for j in app.jobs)
+            while not (app.jobs and all(j.status_known for j in app.jobs)
                        and chart._points) and _time.monotonic() < deadline:
                 await pilot.pause(0.05)
             geom = (steer.current_view() or {}).get("geometry") or {}
@@ -5904,7 +5904,7 @@ def test_the_view_document_publishes_null_for_an_unknown_energy():
         async with app.run_test(size=(180, 50)) as pilot:
             chart = app.query_one("#chart")
             deadline = _time.monotonic() + 5
-            while not (app.jobs and all(j.parsed for j in app.jobs)
+            while not (app.jobs and all(j.status_known for j in app.jobs)
                        and chart._mode is not None) and _time.monotonic() < deadline:
                 await pilot.pause(0.05)
             await pilot.pause(0.2)
@@ -6008,7 +6008,7 @@ def test_the_tui_cycles_real_modes():
         async with app.run_test(size=(180, 50)) as pilot:
             geometry = app.query_one("#geometry")
             deadline = _time.monotonic() + 5
-            while not (app.jobs and all(j.parsed for j in app.jobs)
+            while not (app.jobs and all(j.status_known for j in app.jobs)
                        and geometry.session.job is app.jobs[0]) and _time.monotonic() < deadline:
                 await pilot.pause(0.05)
             geometry.focus()
@@ -6081,7 +6081,7 @@ def test_the_tui_selects_atoms_by_number():
         async with app.run_test(size=(180, 50)) as pilot:
             geometry = app.query_one("#geometry")
             deadline = _time.monotonic() + 5
-            while not (app.jobs and all(j.parsed for j in app.jobs)
+            while not (app.jobs and all(j.status_known for j in app.jobs)
                        and geometry.session.job is not None
                        and geometry.session.job.label == "water") and _time.monotonic() < deadline:
                 await pilot.pause(0.05)
@@ -6174,7 +6174,7 @@ def test_the_job_tree_folds():
             table = app.query_one("#job_table")
             table.focus()
             deadline = _time.monotonic() + 5
-            while (not (app.jobs and all(j.parsed for j in app.jobs))
+            while (not (app.jobs and all(j.status_known for j in app.jobs))
                    and _time.monotonic() < deadline):
                 await pilot.pause(0.05)
             # D2's folds are decided at the first scan after which every job
@@ -6314,7 +6314,7 @@ def test_a_scan_keeps_the_folder_counts_current():
                     await pilot.pause(0.05)
                 return cond()
 
-            await until(lambda: app.jobs and all(j.parsed for j in app.jobs)
+            await until(lambda: app.jobs and all(j.status_known for j in app.jobs)
                         and app.jobs_list.visible_rows)
             await pilot.pause(0.3)
             status = lambda key: table.get_cell(key, "status").plain
@@ -6462,7 +6462,7 @@ def test_the_tui_searches_the_job_list():
                     await pilot.pause(0.05)
                 return cond()
 
-            await until(lambda: app.jobs and all(j.parsed for j in app.jobs)
+            await until(lambda: app.jobs and all(j.status_known for j in app.jobs)
                         and app.jobs_list.visible_rows)
             await pilot.pause(0.3)
             table.focus()
@@ -6579,7 +6579,7 @@ def test_the_tui_sorts_the_job_list():
                     await pilot.pause(0.05)
                 return cond()
 
-            await until(lambda: app.jobs and all(j.parsed for j in app.jobs)
+            await until(lambda: app.jobs and all(j.status_known for j in app.jobs)
                         and app.jobs_list.visible_rows)
             await pilot.pause(0.3)
             table.focus()
@@ -6753,7 +6753,7 @@ def test_the_sort_keys_cycle_the_job_list():
                     await pilot.pause(0.05)
                 return cond()
 
-            await until(lambda: app.jobs and all(j.parsed for j in app.jobs)
+            await until(lambda: app.jobs and all(j.status_known for j in app.jobs)
                         and app.jobs_list.visible_rows)
             await pilot.pause(0.3)
             table.focus()
@@ -6932,7 +6932,7 @@ def test_the_tui_sort_starts_at_the_top():
                     await pilot.pause(0.05)
                 return cond()
 
-            await until(lambda: app.jobs and all(j.parsed for j in app.jobs)
+            await until(lambda: app.jobs and all(j.status_known for j in app.jobs)
                         and app.jobs_list.visible_rows)
             await pilot.pause(0.3)
             table.focus()
@@ -7046,7 +7046,7 @@ def test_the_job_list_is_name_and_status():
             table = app.query_one("#job_table")
             table.focus()
             deadline = _time.monotonic() + 5
-            while (not (app.jobs and all(j.parsed for j in app.jobs))
+            while (not (app.jobs and all(j.status_known for j in app.jobs))
                    and _time.monotonic() < deadline):
                 await pilot.pause(0.05)
             await pilot.pause(0.3)
@@ -7117,7 +7117,7 @@ def test_the_job_list_names_files():
         async with app.run_test(size=(160, 48)) as pilot:
             table = app.query_one("#job_table")
             deadline = _time.monotonic() + 5
-            while (not (app.jobs and all(j.parsed for j in app.jobs))
+            while (not (app.jobs and all(j.status_known for j in app.jobs))
                    and _time.monotonic() < deadline):
                 await pilot.pause(0.05)
             await pilot.pause(0.3)
@@ -7181,7 +7181,7 @@ def test_the_geometry_gets_the_screen():
             chart = app.query_one("#chart")
             geometry = app.query_one("#geometry")
             deadline = _time.monotonic() + 5
-            while (not (app.jobs and all(j.parsed for j in app.jobs))
+            while (not (app.jobs and all(j.status_known for j in app.jobs))
                    and _time.monotonic() < deadline):
                 await pilot.pause(0.05)
             await pilot.pause(0.2)
@@ -7248,7 +7248,7 @@ def test_the_side_column_resizes():
             side = app.query_one("#side")
             table = app.query_one("#job_table")
             deadline = _time.monotonic() + 5
-            while (not (app.jobs and all(j.parsed for j in app.jobs))
+            while (not (app.jobs and all(j.status_known for j in app.jobs))
                    and _time.monotonic() < deadline):
                 await pilot.pause(0.05)
             await pilot.pause(0.2)
@@ -7317,7 +7317,7 @@ def test_the_jobs_panel_scrollbars():
         async with app.run_test(size=(120, 40)) as pilot:
             table = app.query_one("#job_table")
             deadline = _time.monotonic() + 5
-            while not (app.jobs and all(job.parsed for job in app.jobs)) \
+            while not (app.jobs and all(job.status_known for job in app.jobs)) \
                     and _time.monotonic() < deadline:
                 await pilot.pause(0.05)
             await pilot.pause(0.2)
@@ -7362,7 +7362,7 @@ def test_the_job_table_fits_its_pane():
         async with app.run_test(size=(120, 40)) as pilot:
             table = app.query_one("#job_table")
             deadline = _time.monotonic() + 5
-            while not (app.jobs and all(job.parsed for job in app.jobs)) \
+            while not (app.jobs and all(job.status_known for job in app.jobs)) \
                     and _time.monotonic() < deadline:
                 await pilot.pause(0.05)
             await pilot.pause(0.3)
@@ -7486,7 +7486,7 @@ def test_the_geometry_pane_names_its_job():
             table = app.query_one("#job_table")
             geometry = app.query_one("#geometry")
             deadline = _time.monotonic() + 5
-            while (not (app.jobs and all(j.parsed for j in app.jobs))
+            while (not (app.jobs and all(j.status_known for j in app.jobs))
                    or geometry.session.job is None
                    or geometry.session.job.label != "water") and _time.monotonic() < deadline:
                 await pilot.pause(0.05)
@@ -7528,7 +7528,7 @@ def test_the_pane_draws_an_input_qm_region():
         async with app.run_test(size=(180, 50)) as pilot:
             pane = app.query_one("#geometry")
             deadline = _time.monotonic() + 5
-            while not (app.jobs and all(j.parsed for j in app.jobs)) and _time.monotonic() < deadline:
+            while not (app.jobs and all(j.status_known for j in app.jobs)) and _time.monotonic() < deadline:
                 await pilot.pause(0.05)
             job = next(j for j in app.jobs if j.label == "dimer")
             app._select_label(job.label)
@@ -7597,7 +7597,7 @@ def test_the_geometry_title_names_the_view_only():
         async with app.run_test(size=(180, 50)) as pilot:
             geometry = app.query_one("#geometry")
             deadline = _time.monotonic() + 5
-            while (not (app.jobs and all(j.parsed for j in app.jobs))
+            while (not (app.jobs and all(j.status_known for j in app.jobs))
                    or geometry.session.job is None) and _time.monotonic() < deadline:
                 await pilot.pause(0.05)
             title = geometry.border_title
@@ -7632,7 +7632,7 @@ def test_each_job_opens_in_its_defaults():
         async with app.run_test(size=(180, 50)) as pilot:
             pane = app.query_one("#geometry")
             deadline = _time.monotonic() + 5
-            while not (app.jobs and all(j.parsed for j in app.jobs)) and _time.monotonic() < deadline:
+            while not (app.jobs and all(j.status_known for j in app.jobs)) and _time.monotonic() < deadline:
                 await pilot.pause(0.05)
             qmx_job = next(j for j in app.jobs if j.label == "qmx")
             water_job = next(j for j in app.jobs if j.label == "water")
@@ -7715,7 +7715,7 @@ def test_the_chart_marks_the_point_it_selected():
         async with app.run_test(size=(180, 50)) as pilot:
             chart = app.query_one("#chart")
             deadline = _time.monotonic() + 5
-            while not (app.jobs and all(j.parsed for j in app.jobs)
+            while not (app.jobs and all(j.status_known for j in app.jobs)
                        and len(chart._points) > 1) and _time.monotonic() < deadline:
                 await pilot.pause(0.05)
 
@@ -7767,7 +7767,7 @@ def test_question_mark_lists_every_key():
         async with app.run_test(size=(180, 50)) as pilot:
             geometry = app.query_one("#geometry")
             deadline = _time.monotonic() + 5
-            while not (app.jobs and all(j.parsed for j in app.jobs)
+            while not (app.jobs and all(j.status_known for j in app.jobs)
                        and geometry.session.job is not None
                        and geometry.session.job.label == "water") and _time.monotonic() < deadline:
                 await pilot.pause(0.05)
@@ -7870,7 +7870,7 @@ def test_the_keys_fit_a_narrow_pane():
         async with app.run_test(size=(80, 24)) as pilot:
             geometry = app.query_one("#geometry")
             deadline = _time.monotonic() + 5
-            while not (app.jobs and all(j.parsed for j in app.jobs)
+            while not (app.jobs and all(j.status_known for j in app.jobs)
                        and geometry.session.job is not None
                        and geometry.session.job.label == "water") and _time.monotonic() < deadline:
                 await pilot.pause(0.05)
@@ -7913,7 +7913,7 @@ def test_the_keys_need_no_ctrl_or_alt():
         async with app.run_test(size=(180, 50)) as pilot:
             geometry = app.query_one("#geometry")
             deadline = _time.monotonic() + 5
-            while not (app.jobs and all(j.parsed for j in app.jobs)
+            while not (app.jobs and all(j.status_known for j in app.jobs)
                        and geometry.session.job is not None
                        and geometry.session.job.label == "water") and _time.monotonic() < deadline:
                 await pilot.pause(0.05)
@@ -8113,7 +8113,7 @@ def test_statuses_take_the_theme_colours():
         async with app.run_test(size=(180, 50)) as pilot:
             table = app.query_one("#job_table")
             deadline = _time.monotonic() + 5
-            while not (app.jobs and all(job.parsed for job in app.jobs)
+            while not (app.jobs and all(job.status_known for job in app.jobs)
                        and app.jobs_list.status_fact("water") is not None
                        and "summary" in app._rendered_text) and _time.monotonic() < deadline:
                 await pilot.pause(0.05)
@@ -8263,7 +8263,7 @@ def test_the_tui_survives_a_missing_geometry_pane():
         app = MonitorApp(root, liveness="test", notify_mode="off")
         async with app.run_test(size=(180, 50)) as pilot:
             deadline = _time.monotonic() + 5
-            while not (app.jobs and all(j.parsed for j in app.jobs)) and _time.monotonic() < deadline:
+            while not (app.jobs and all(j.status_known for j in app.jobs)) and _time.monotonic() < deadline:
                 await pilot.pause(0.05)
             await app.query_one("#geometry").remove()
             await pilot.pause(0.1)
@@ -8314,7 +8314,7 @@ def test_a_fold_keeps_the_last_job_selected():
             table = app.query_one("#job_table")
             table.focus()
             deadline = _time.monotonic() + 5
-            while (not (app.jobs and all(j.parsed for j in app.jobs))
+            while (not (app.jobs and all(j.status_known for j in app.jobs))
                    and _time.monotonic() < deadline):
                 await pilot.pause(0.05)
             await pilot.pause(0.3)
@@ -8382,7 +8382,7 @@ def test_deleting_a_job_removes_its_row_live():
                     await pilot.pause(0.05)
                 return cond()
 
-            await until(lambda: app.jobs and all(j.parsed for j in app.jobs))
+            await until(lambda: app.jobs and all(j.status_known for j in app.jobs))
             await pilot.pause(0.3)
             keys = lambda: [row.key.value for row in table.ordered_rows]
 
@@ -8483,7 +8483,7 @@ def test_the_tui_deletes_a_file_row():
                     await pilot.pause(0.05)
                 return cond()
 
-            await until(lambda: app.jobs and all(j.parsed for j in app.jobs))
+            await until(lambda: app.jobs and all(j.status_known for j in app.jobs))
             await pilot.pause(0.3)
             keys = lambda: [row.key.value for row in table.ordered_rows]
             labels = lambda: [job.label for job in app.jobs]
@@ -8615,7 +8615,7 @@ def test_the_tui_deletes_a_folder_row():
                     await pilot.pause(0.05)
                 return cond()
 
-            await until(lambda: app.jobs and all(j.parsed for j in app.jobs))
+            await until(lambda: app.jobs and all(j.status_known for j in app.jobs))
             await pilot.pause(0.3)
             keys = lambda: [row.key.value for row in table.ordered_rows]
             labels = lambda: [job.label for job in app.jobs]
@@ -8714,7 +8714,7 @@ def test_the_tui_refuses_to_delete_a_running_job():
                     await pilot.pause(0.05)
                 return cond()
 
-            await until(lambda: app.jobs and all(j.parsed for j in app.jobs))
+            await until(lambda: app.jobs and all(j.status_known for j in app.jobs))
             await pilot.pause(0.3)
             payload = lambda: "\n".join(
                 str(widget.content) for widget in app.screen.query(Static))
@@ -8822,7 +8822,7 @@ def test_the_tui_refuses_to_delete_a_gone_row():
                     await pilot.pause(0.05)
                 return cond()
 
-            await until(lambda: app.jobs and all(j.parsed for j in app.jobs))
+            await until(lambda: app.jobs and all(j.status_known for j in app.jobs))
             await pilot.pause(0.2)
             if kind == "folder":
                 table.move_cursor(row=table.get_row_index("dir:grp"))
@@ -8900,7 +8900,7 @@ def test_the_tui_refuses_to_delete_on_a_remote_root():
                     await pilot.pause(0.05)
                 return cond()
 
-            await until(lambda: app.jobs and all(j.parsed for j in app.jobs))
+            await until(lambda: app.jobs and all(j.status_known for j in app.jobs))
             await pilot.pause(0.2)
             table.focus()
             await pilot.pause(0.1)
@@ -8969,7 +8969,7 @@ def test_the_tui_deletes_through_a_link_only_the_link():
                     await pilot.pause(0.05)
                 return cond()
 
-            await until(lambda: app.jobs and all(j.parsed for j in app.jobs))
+            await until(lambda: app.jobs and all(j.status_known for j in app.jobs))
             await pilot.pause(0.2)
             table.focus()
             if kind == "file":
@@ -9058,7 +9058,7 @@ def test_the_tui_reports_a_partial_delete_failure():
                     await pilot.pause(0.05)
                 return cond()
 
-            await until(lambda: app.jobs and all(j.parsed for j in app.jobs))
+            await until(lambda: app.jobs and all(j.status_known for j in app.jobs))
             await pilot.pause(0.2)
             table.focus()
 
@@ -9149,7 +9149,7 @@ def test_the_tui_previews_an_edit():
         async with app.run_test(size=(180, 50)) as pilot:
             geometry = app.query_one("#geometry")
             deadline = _time.monotonic() + 5
-            while not (app.jobs and all(j.parsed for j in app.jobs)
+            while not (app.jobs and all(j.status_known for j in app.jobs)
                        and geometry.session.job is not None
                        and geometry.session.job.label == "water") and _time.monotonic() < deadline:
                 await pilot.pause(0.05)
@@ -9310,7 +9310,7 @@ def test_the_tui_holds_several_edits():
         async with app.run_test(size=(180, 50)) as pilot:
             pane = app.query_one("#geometry")
             deadline = _time.monotonic() + 5
-            while not (app.jobs and all(j.parsed for j in app.jobs)
+            while not (app.jobs and all(j.status_known for j in app.jobs)
                        and pane.session.job is not None
                        and pane.session.job.label == "water") and _time.monotonic() < deadline:
                 await pilot.pause(0.05)
@@ -9486,7 +9486,7 @@ def test_the_tui_counts_the_composites_new_bonds_in_the_title():
         async with app.run_test(size=(180, 50)) as pilot:
             pane = app.query_one("#geometry")
             deadline = _time.monotonic() + 5
-            while not (app.jobs and all(j.parsed for j in app.jobs)
+            while not (app.jobs and all(j.status_known for j in app.jobs)
                        and pane.session.job is not None) and _time.monotonic() < deadline:
                 await pilot.pause(0.05)
             title = lambda: pane.border_title
@@ -9577,7 +9577,7 @@ def test_the_tui_writes_several_edits_as_one_draft():
         async with app.run_test(size=(180, 50)) as pilot:
             pane = app.query_one("#geometry")
             deadline = _time.monotonic() + 5
-            while not (app.jobs and all(j.parsed for j in app.jobs)
+            while not (app.jobs and all(j.status_known for j in app.jobs)
                        and pane.session.job is not None
                        and pane.session.job.label == "water") and _time.monotonic() < deadline:
                 await pilot.pause(0.05)
@@ -9636,7 +9636,9 @@ def test_the_tui_writes_several_edits_as_one_draft():
             deadline = _time.monotonic() + 10
             while (app.selected_label != "water_edit1"
                    or pane.session.job is None
-                   or pane.session.job.label != "water_edit1") and _time.monotonic() < deadline:
+                   or pane.session.job.label != "water_edit1"
+                   or pane.session.picks != (1, 0, 2)) \
+                    and _time.monotonic() < deadline:
                 await pilot.pause(0.05)
             check("the written job is shown with the session's picks and group",
                   app.selected_label == "water_edit1"
@@ -9676,7 +9678,7 @@ def test_the_tui_refuses_i_and_I_while_edits_are_pending():
         async with app.run_test(size=(180, 50)) as pilot:
             pane = app.query_one("#geometry")
             deadline = _time.monotonic() + 5
-            while not (app.jobs and all(j.parsed for j in app.jobs)
+            while not (app.jobs and all(j.status_known for j in app.jobs)
                        and pane.session.job is not None
                        and pane.session.job.label == "modes_all") and _time.monotonic() < deadline:
                 await pilot.pause(0.05)
@@ -9822,7 +9824,7 @@ def test_the_tui_warns_about_a_new_bond():
         async with app.run_test(size=(180, 50)) as pilot:
             pane = app.query_one("#geometry")
             deadline = _time.monotonic() + 5
-            while not (app.jobs and all(j.parsed for j in app.jobs)
+            while not (app.jobs and all(j.status_known for j in app.jobs)
                        and pane.session.job is not None) and _time.monotonic() < deadline:
                 await pilot.pause(0.05)
             seen = []
@@ -9869,7 +9871,7 @@ def test_a_typed_value_lands_on_the_geometry_shown():
         async with app.run_test(size=(180, 50)) as pilot:
             geometry = app.query_one("#geometry")
             deadline = _time.monotonic() + 5
-            while not (app.jobs and all(j.parsed for j in app.jobs)
+            while not (app.jobs and all(j.status_known for j in app.jobs)
                        and geometry.session.job is not None
                        and geometry.session.job.label == "water") and _time.monotonic() < deadline:
                 await pilot.pause(0.05)
@@ -9935,7 +9937,7 @@ def test_a_step_computes_the_bonds_once():
         async with app.run_test(size=(180, 50)) as pilot:
             geometry = app.query_one("#geometry")
             deadline = _time.monotonic() + 5
-            while not (app.jobs and all(j.parsed for j in app.jobs)
+            while not (app.jobs and all(j.status_known for j in app.jobs)
                        and geometry.session.job is not None
                        and geometry.session.job.label == "water") and _time.monotonic() < deadline:
                 await pilot.pause(0.05)
@@ -10006,7 +10008,7 @@ def test_the_tui_writes_a_draft_job():
         async with app.run_test(size=(180, 50)) as pilot:
             geometry = app.query_one("#geometry")
             deadline = _time.monotonic() + 5
-            while not (app.jobs and all(j.parsed for j in app.jobs)
+            while not (app.jobs and all(j.status_known for j in app.jobs)
                        and geometry.session.job is not None
                        and geometry.session.job.label == "water") and _time.monotonic() < deadline:
                 await pilot.pause(0.05)
@@ -10162,7 +10164,7 @@ def test_the_tui_drops_a_scans_block():
         async with app.run_test(size=(180, 50)) as pilot:
             geometry = app.query_one("#geometry")
             deadline = _time.monotonic() + 5
-            while not (app.jobs and all(j.parsed for j in app.jobs)
+            while not (app.jobs and all(j.status_known for j in app.jobs)
                        and geometry.session.job is not None
                        and geometry.session.job.label == "scan") and _time.monotonic() < deadline:
                 await pilot.pause(0.05)
@@ -10227,7 +10229,7 @@ def test_w_asks_for_the_keywords():
         async with app.run_test(size=(180, 50)) as pilot:
             geometry = app.query_one("#geometry")
             deadline = _time.monotonic() + 5
-            while not (app.jobs and all(j.parsed for j in app.jobs)
+            while not (app.jobs and all(j.status_known for j in app.jobs)
                        and geometry.session.job is not None
                        and geometry.session.job.label == "water") and _time.monotonic() < deadline:
                 await pilot.pause(0.05)
@@ -10312,7 +10314,7 @@ def test_the_tui_tells_the_agent_what_it_shows():
         async with app.run_test(size=(180, 50)) as pilot:
             geometry = app.query_one("#geometry")
             deadline = _time.monotonic() + 5
-            while not (app.jobs and all(j.parsed for j in app.jobs)
+            while not (app.jobs and all(j.status_known for j in app.jobs)
                        and geometry.session.job is not None
                        and geometry.session.job.label == "water") and _time.monotonic() < deadline:
                 await pilot.pause(0.05)
@@ -10429,7 +10431,7 @@ def test_the_tui_publishes_its_scan_cost():
             while _time.monotonic() < deadline:
                 doc = scan_doc()
                 if (doc is not None and doc.get("full")
-                        and all(job.parsed for job in app.jobs)):
+                        and all(job.status_known for job in app.jobs)):
                     break
                 await pilot.pause(0.05)
             check("the first pass writes the file with its keys, both jobs, slowest first",
@@ -10717,7 +10719,7 @@ def test_view_shows_a_pending_qm_change():
         async with app.run_test(size=(180, 50)) as pilot:
             pane = app.query_one("#geometry")
             deadline = _time.monotonic() + 5
-            while (not (app.jobs and all(j.parsed for j in app.jobs))
+            while (not (app.jobs and all(j.status_known for j in app.jobs))
                    and _time.monotonic() < deadline):
                 await pilot.pause(0.05)
             qmx_job = next(j for j in app.jobs if j.label == "qmx")
@@ -10819,7 +10821,7 @@ def test_the_tui_publishes_the_numbering_it_shows():
         async with app.run_test(size=(180, 50)) as pilot:
             geometry = app.query_one("#geometry")
             deadline = _time.monotonic() + 5
-            while not (app.jobs and all(j.parsed for j in app.jobs)
+            while not (app.jobs and all(j.status_known for j in app.jobs)
                        and geometry.session.job is not None
                        and geometry.session.job.label == "water") and _time.monotonic() < deadline:
                 await pilot.pause(0.05)
@@ -10900,7 +10902,7 @@ def test_the_tui_publishes_an_edit_command():
         async with app.run_test(size=(180, 50)) as pilot:
             geometry = app.query_one("#geometry")
             deadline = _time.monotonic() + 5
-            while not (app.jobs and all(j.parsed for j in app.jobs)
+            while not (app.jobs and all(j.status_known for j in app.jobs)
                        and geometry.session.job is not None
                        and geometry.session.job.label == "water") and _time.monotonic() < deadline:
                 await pilot.pause(0.05)
@@ -11106,7 +11108,7 @@ def test_the_tui_takes_the_agents_focus():
                 return cond()
 
             deadline = _time.monotonic() + 5
-            while not (app.jobs and all(j.parsed for j in app.jobs)
+            while not (app.jobs and all(j.status_known for j in app.jobs)
                        and geometry.session.job is not None
                        and geometry.session.job.label == "irc") and _time.monotonic() < deadline:
                 await pilot.pause(0.05)
@@ -11212,7 +11214,7 @@ def test_b_does_not_leave_the_agents_mode_running():
                 return cond()
 
             deadline = _time.monotonic() + 5
-            while not (app.jobs and all(j.parsed for j in app.jobs)
+            while not (app.jobs and all(j.status_known for j in app.jobs)
                        and geometry.session.job is not None
                        and geometry.session.job.label == "modes_all") and _time.monotonic() < deadline:
                 await pilot.pause(0.05)
@@ -11284,7 +11286,7 @@ def test_the_tui_picks_atoms_by_click():
         async with app.run_test(size=(180, 50)) as pilot:
             geometry = app.query_one("#geometry")
             deadline = _time.monotonic() + 5
-            while not (app.jobs and all(j.parsed for j in app.jobs)
+            while not (app.jobs and all(j.status_known for j in app.jobs)
                        and geometry.session.job is not None
                        and geometry.session.job.label == "water") and _time.monotonic() < deadline:
                 await pilot.pause(0.05)
@@ -11369,7 +11371,7 @@ def test_the_group_keys_reach_the_session():
         async with app.run_test(size=(180, 50)) as pilot:
             geometry = app.query_one("#geometry")
             deadline = _time.monotonic() + 5
-            while not (app.jobs and all(j.parsed for j in app.jobs)
+            while not (app.jobs and all(j.status_known for j in app.jobs)
                        and geometry.session.job is not None
                        and geometry.session.job.label == "water") and _time.monotonic() < deadline:
                 await pilot.pause(0.05)
@@ -11512,7 +11514,7 @@ def test_the_tui_shares_its_group_with_an_agent():
                 return cond()
 
             deadline = _time.monotonic() + 5
-            while not (app.jobs and all(j.parsed for j in app.jobs)
+            while not (app.jobs and all(j.status_known for j in app.jobs)
                        and geometry.session.job is not None
                        and geometry.session.job.label == "water") and _time.monotonic() < deadline:
                 await pilot.pause(0.05)
@@ -11633,7 +11635,7 @@ def test_the_tui_previews_a_group_move():
         async with app.run_test(size=(180, 50)) as pilot:
             geometry = app.query_one("#geometry")
             deadline = _time.monotonic() + 5
-            while not (app.jobs and all(j.parsed for j in app.jobs)
+            while not (app.jobs and all(j.status_known for j in app.jobs)
                        and geometry.session.job is not None
                        and geometry.session.job.label == "mv") and _time.monotonic() < deadline:
                 await pilot.pause(0.05)
@@ -11797,7 +11799,7 @@ def test_g_moves_atoms_between_the_layers():
         async with app.run_test(size=(180, 50)) as pilot:
             pane = app.query_one("#geometry")
             deadline = _time.monotonic() + 5
-            while not (app.jobs and all(j.parsed for j in app.jobs)) and _time.monotonic() < deadline:
+            while not (app.jobs and all(j.status_known for j in app.jobs)) and _time.monotonic() < deadline:
                 await pilot.pause(0.05)
             qmx_job = next(j for j in app.jobs if j.label == "qmx")
             app._select_label(qmx_job.label)
@@ -11956,7 +11958,7 @@ def test_every_popup_shares_one_frame():
             async with app.run_test(size=(180, 50)) as pilot:
                 geometry = app.query_one("#geometry")
                 deadline = _time.monotonic() + 5
-                while not (app.jobs and all(j.parsed for j in app.jobs)
+                while not (app.jobs and all(j.status_known for j in app.jobs)
                            and geometry.session.job is not None
                            and geometry.session.job.label == "water") and _time.monotonic() < deadline:
                     await pilot.pause(0.05)
@@ -12049,7 +12051,7 @@ def test_escape_backs_out_one_step():
         async with app.run_test(size=(180, 50)) as pilot:
             geometry = app.query_one("#geometry")
             deadline = _time.monotonic() + 5
-            while not (app.jobs and all(j.parsed for j in app.jobs)
+            while not (app.jobs and all(j.status_known for j in app.jobs)
                        and geometry.session.job is not None
                        and geometry.session.job.label == "water") and _time.monotonic() < deadline:
                 await pilot.pause(0.05)
@@ -12119,7 +12121,7 @@ def test_escape_removes_one_edit_and_says_what_remains():
         async with app.run_test(size=(180, 50)) as pilot:
             pane = app.query_one("#geometry")
             deadline = _time.monotonic() + 5
-            while not (app.jobs and all(j.parsed for j in app.jobs)
+            while not (app.jobs and all(j.status_known for j in app.jobs)
                        and pane.session.job is not None
                        and pane.session.job.label == "water") and _time.monotonic() < deadline:
                 await pilot.pause(0.05)
@@ -12248,7 +12250,7 @@ def test_the_tui_lists_the_pending_edits():
         async with app.run_test(size=(180, 50)) as pilot:
             pane = app.query_one("#geometry")
             deadline = _time.monotonic() + 5
-            while not (app.jobs and all(j.parsed for j in app.jobs)
+            while not (app.jobs and all(j.status_known for j in app.jobs)
                        and pane.session.job is not None
                        and pane.session.job.label == "water") and _time.monotonic() < deadline:
                 await pilot.pause(0.05)
@@ -12377,7 +12379,7 @@ def test_the_view_document_lists_every_pending_edit():
         async with app.run_test(size=(180, 50)) as pilot:
             pane = app.query_one("#geometry")
             deadline = _time.monotonic() + 5
-            while not (app.jobs and all(j.parsed for j in app.jobs)
+            while not (app.jobs and all(j.status_known for j in app.jobs)
                        and pane.session.job is not None
                        and pane.session.job.label == "water") and _time.monotonic() < deadline:
                 await pilot.pause(0.05)
@@ -12488,7 +12490,7 @@ def test_escape_stops_an_animation():
         async with app.run_test(size=(180, 50)) as pilot:
             geometry = app.query_one("#geometry")
             deadline = _time.monotonic() + 5
-            while not (app.jobs and all(j.parsed for j in app.jobs)) and _time.monotonic() < deadline:
+            while not (app.jobs and all(j.status_known for j in app.jobs)) and _time.monotonic() < deadline:
                 await pilot.pause(0.05)
             mode_job = next(j for j in app.jobs if j.label == "mode_ts")
             app._select_label(mode_job.label)
@@ -17585,12 +17587,12 @@ def test_the_tui_watches_a_remote_root():
                          notify_mode="off", mirror=t.mirror)
         async with app.run_test(size=(180, 50)) as pilot:
             deadline = _time.monotonic() + 15
-            while (not (app.jobs and all(job.parsed for job in app.jobs))
+            while (not (app.jobs and all(job.status_known for job in app.jobs))
                    and _time.monotonic() < deadline):
                 await pilot.pause(0.05)
             check("the first sync fills the table with every job, parsed",
                   {job.label for job in app.jobs} == labels
-                  and all(job.parsed for job in app.jobs),
+                  and all(job.status_known for job in app.jobs),
                   f"{sorted(job.label for job in app.jobs)}")
 
             check("the header says the mirror synced",
@@ -18562,7 +18564,7 @@ def test_the_tui_shows_a_running_crest_search_provisional():
         async with app.run_test(size=(180, 50)) as pilot:
             chart = app.query_one("#chart")
             deadline = _time.monotonic() + 5
-            while not (app.jobs and all(j.parsed for j in app.jobs)
+            while not (app.jobs and all(j.status_known for j in app.jobs)
                        and chart._mode == "live") and _time.monotonic() < deadline:
                 await pilot.pause(0.05)
             await pilot.pause(0.2)
@@ -18623,7 +18625,7 @@ def test_the_tui_follows_a_running_crest_searchs_conformers():
         async with app.run_test(size=(180, 50)) as pilot:
             chart = app.query_one("#chart")
             deadline = _time.monotonic() + 5
-            while not (app.jobs and all(j.parsed for j in app.jobs)
+            while not (app.jobs and all(j.status_known for j in app.jobs)
                        and chart._mode == "live" and len(chart._points) == 3) \
                     and _time.monotonic() < deadline:
                 await pilot.pause(0.05)
@@ -18728,7 +18730,7 @@ def test_the_tui_scrubs_an_ensemble():
         async with app.run_test(size=(180, 50)) as pilot:
             chart = app.query_one("#chart")
             deadline = _time.monotonic() + 5
-            while not (app.jobs and all(j.parsed for j in app.jobs)
+            while not (app.jobs and all(j.status_known for j in app.jobs)
                        and chart._points) and _time.monotonic() < deadline:
                 await pilot.pause(0.05)
 
@@ -18777,7 +18779,7 @@ def test_the_tui_scrubs_docker_poses():
         async with app.run_test(size=(180, 50)) as pilot:
             chart = app.query_one("#chart")
             deadline = _time.monotonic() + 5
-            while not (app.jobs and all(j.parsed for j in app.jobs)
+            while not (app.jobs and all(j.status_known for j in app.jobs)
                        and chart._points) and _time.monotonic() < deadline:
                 await pilot.pause(0.05)
 
@@ -18823,7 +18825,7 @@ def test_the_tui_charts_a_multi_guest_docker_job():
         async with app.run_test(size=(180, 50)) as pilot:
             chart = app.query_one("#chart")
             deadline = _time.monotonic() + 5
-            while not (app.jobs and all(j.parsed for j in app.jobs)
+            while not (app.jobs and all(j.status_known for j in app.jobs)
                        and chart._points) and _time.monotonic() < deadline:
                 await pilot.pause(0.05)
 
@@ -19589,7 +19591,7 @@ def test_view_hands_over_a_build():
         async with app.run_test(size=(180, 50)) as pilot:
             geometry = app.query_one("#geometry")
             deadline = _time.monotonic() + 5
-            while not (app.jobs and all(j.parsed for j in app.jobs)
+            while not (app.jobs and all(j.status_known for j in app.jobs)
                        and geometry.session.job is not None
                        and geometry.session.job.label == "water") and _time.monotonic() < deadline:
                 await pilot.pause(0.05)
@@ -21772,7 +21774,7 @@ def test_the_text_pane_rocks_and_animates_at_the_pacers_rate():
         async with app.run_test(size=(140, 45)) as pilot:
             pane = app.query_one("#geometry")
             deadline = _time.monotonic() + 5
-            while ((not app.jobs or not all(job.parsed for job in app.jobs)
+            while ((not app.jobs or not all(job.status_known for job in app.jobs)
                     or pane.session.job is None) and _time.monotonic() < deadline):
                 await pilot.pause(0.05)
             pane.focus()
@@ -21869,7 +21871,7 @@ def test_a_held_arrow_key_turns_the_text_pane_at_the_pacers_rate():
         async with app.run_test(size=(140, 45)) as pilot:
             pane = app.query_one("#geometry")
             deadline = _time.monotonic() + 5
-            while ((not app.jobs or not all(job.parsed for job in app.jobs)
+            while ((not app.jobs or not all(job.status_known for job in app.jobs)
                     or pane.session.job is None) and _time.monotonic() < deadline):
                 await pilot.pause(0.05)
             pane.focus()
@@ -21934,7 +21936,7 @@ def test_a_backlogged_wire_slows_the_text_pane():
         async with app.run_test(size=(140, 45)) as pilot:
             pane = app.query_one("#geometry")
             deadline = _time.monotonic() + 5
-            while ((not app.jobs or not all(job.parsed for job in app.jobs)
+            while ((not app.jobs or not all(job.status_known for job in app.jobs)
                     or pane.session.job is None) and _time.monotonic() < deadline):
                 await pilot.pause(0.05)
             pane.focus()
@@ -22013,7 +22015,7 @@ def test_a_burst_starts_from_the_ceiling_after_an_idle_gap():
         async with app.run_test(size=(140, 45)) as pilot:
             pane = app.query_one("#geometry")
             deadline = _time.monotonic() + 5
-            while ((not app.jobs or not all(job.parsed for job in app.jobs)
+            while ((not app.jobs or not all(job.status_known for job in app.jobs)
                     or pane.session.job is None) and _time.monotonic() < deadline):
                 await pilot.pause(0.05)
             pane.focus()
@@ -23313,6 +23315,18 @@ async def _select(app, pilot, label, seconds=5):
         await pilot.pause(0.05)
 
 
+async def _wait_parsed(app, pilot, label, seconds=5):
+    """Wait for the opened Job's full read, which is what its summary and
+    geometry fill from (#204, #207)."""
+    import time as _time
+    deadline = _time.monotonic() + seconds
+    while _time.monotonic() < deadline:
+        job = next((one for one in app.jobs if one.label == label), None)
+        if job is not None and job.parsed:
+            return
+        await pilot.pause(0.05)
+
+
 def test_the_status_line_carries_each_notice_and_no_toast():
     print("\nthe status line: a refusal, a replacement, a style, and a clear")
     import asyncio
@@ -23326,6 +23340,7 @@ def test_the_status_line_carries_each_notice_and_no_toast():
         async with app.run_test(size=(180, 50)) as pilot:
             await _wait_for_jobs(app, pilot)
             await _select(app, pilot, "opt_maxiter")
+            await _wait_parsed(app, pilot, "opt_maxiter")
             table = app.query_one("#job_table")
             geometry = app.query_one("#geometry")
             check("the line rests on the root and no notification is registered",
@@ -23395,6 +23410,7 @@ def test_a_maximized_pane_carries_the_status_line():
         async with app.run_test(size=(180, 50)) as pilot:
             await _wait_for_jobs(app, pilot)
             await _select(app, pilot, "opt_maxiter")
+            await _wait_parsed(app, pilot, "opt_maxiter")
             geometry = app.query_one("#geometry")
             await pilot.press("m")
             await pilot.pause(0.2)
@@ -23492,6 +23508,284 @@ def test_notifications_are_off_by_default():
           paragraph[:300])
 
 
+# --- The scan reads in full only the opened Job and running Jobs (#204, #207)
+
+async def _settle(app, pilot, seconds=10):
+    """Wait for the first scan to give every Job a status."""
+    import time as _time
+    deadline = _time.monotonic() + seconds
+    while _time.monotonic() < deadline and not (
+            app.jobs and all(job.status_known for job in app.jobs)):
+        await pilot.pause(0.05)
+
+
+async def _until(cond, seconds, pilot):
+    import time as _time
+    deadline = _time.monotonic() + seconds
+    while not cond() and _time.monotonic() < deadline:
+        await pilot.pause(0.05)
+    return cond()
+
+
+def _has_a_log(job) -> bool:
+    path = job.out_path
+    return path is not None and path.is_file()
+
+
+def test_the_scan_reads_in_full_only_the_opened_and_running_jobs():
+    print("\nthe scan: only the opened Job and the running one are read in full")
+    import asyncio
+
+    from orcamon.core import cache
+    from orcamon.tui.app import MonitorApp
+
+    async def drive(t):
+        app = MonitorApp(t.root, liveness="test", notify_mode="off")
+        async with app.run_test(size=(180, 50)) as pilot:
+            await _settle(app, pilot)
+            running = next(job for job in app.jobs if job.label == "scan_running")
+            await _until(lambda: cache.entry_path(running.out_path).exists(), 10, pilot)
+            opened = app.selected_label
+            check("every row has a status fact",
+                  all(app.jobs_list.status_fact(job.label) is not None
+                      for job in app.jobs),
+                  f"{[(j.label, app.jobs_list.status_fact(j.label)) for j in app.jobs]}")
+            for job in app.jobs:
+                if not _has_a_log(job):
+                    continue
+                entry = cache.entry_path(job.out_path)
+                expected = job.label in (opened, "scan_running")
+                check(f"{job.label} has a cache entry only if opened or running",
+                      entry.exists() is expected,
+                      f"opened={opened} running={job.label == 'scan_running'} "
+                      f"entry={entry.exists()}")
+
+    with _Tree() as t:
+        asyncio.run(drive(t))
+
+
+def test_a_parser_change_re_reads_only_the_opened_and_running_jobs():
+    print("\nthe scan: a stale parser key costs the opened and running Jobs only")
+    import asyncio
+
+    from orcamon.core import cache
+    from orcamon.core.discovery import discover
+    from orcamon.core.parser import update_job
+    from orcamon.core.job import Job
+    from orcamon.tui.app import MonitorApp
+
+    with _Tree() as t:
+        # Plant a valid entry under a key the running code does not use, for
+        # every Job with a log: a parser change leaves these behind.
+        real_key = cache.CACHE_KEY
+        try:
+            cache.CACHE_KEY = "a different parser"
+            planted = []
+            for ref in discover(t.root):
+                job = Job.from_ref(ref, t.root)
+                if not _has_a_log(job):
+                    continue
+                update_job(job.state)
+                check(f"an entry is planted for {job.label}", cache.save(job.state))
+                planted.append(job.label)
+        finally:
+            cache.CACHE_KEY = real_key
+
+        async def drive(t):
+            app = MonitorApp(t.root, liveness="test", notify_mode="off")
+            async with app.run_test(size=(180, 50)) as pilot:
+                await _settle(app, pilot)
+                running = next(job for job in app.jobs if job.label == "scan_running")
+                entry = cache.entry_path(running.out_path)
+
+                def rewritten():
+                    import pickle
+                    try:
+                        with open(entry, "rb") as f:
+                            return pickle.load(f)[0] == cache.CACHE_KEY
+                    except Exception:
+                        return False
+
+                await _until(rewritten, 10, pilot)
+                opened = app.selected_label
+                for label in planted:
+                    job = next(one for one in app.jobs if one.label == label)
+                    import pickle
+                    with open(cache.entry_path(job.out_path), "rb") as f:
+                        key, _state = pickle.load(f)
+                    expected = label in (opened, "scan_running")
+                    check(f"{label}'s entry carries the current key only if re-read",
+                          (key == cache.CACHE_KEY) is expected,
+                          f"opened={opened} key={key[:16]}")
+
+        asyncio.run(drive(t))
+
+
+def test_the_rows_agree_with_ls():
+    print("\nthe Jobs list's rows carry the status `orcamon ls` reports")
+    import asyncio
+    import tempfile
+    from pathlib import Path
+
+    from orcamon.tui.app import MonitorApp
+
+    def ls_statuses(root, liveness):
+        code, doc, err = _json(["--root", str(root), "--liveness", liveness,
+                                "--no-cache", "ls", "--json"])
+        return code, {job["label"]: job["status"] for job in (doc or {}).get("jobs", [])}, err
+
+    async def drive(root, liveness):
+        app = MonitorApp(root, liveness=liveness, notify_mode="off")
+        async with app.run_test(size=(180, 50)) as pilot:
+            await _settle(app, pilot)
+            code, wanted, err = ls_statuses(root, liveness)
+            # `ls` exits 1 when a job is failed; the statuses are what this
+            # check reads.
+            check(f"ls answers for {root.name}", bool(wanted), f"{code} {err}")
+            for job in app.jobs:
+                fact = app.jobs_list.status_fact(job.label)
+                check(f"{job.label}: the row and ls agree",
+                      fact is not None and fact[1] == wanted.get(job.label),
+                      f"{fact} vs {wanted.get(job.label)}")
+            return {job.label for job in app.jobs}, set(wanted)
+
+    with _Tree() as t:
+        labels, listed = asyncio.run(drive(t.root, "test"))
+        check("_tree: the list and ls hold the same Jobs", labels == listed,
+              f"{labels ^ listed}")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp) / "runs"
+        root.mkdir()
+        _runs_tree(root)
+        labels, listed = asyncio.run(drive(root, "mtime"))
+        check("_runs_tree: the list and ls hold the same Jobs", labels == listed,
+              f"{labels ^ listed}")
+
+
+def test_a_finishing_running_job_raises_its_event():
+    print("\nthe scan: a running Job read in full raises its event when it finishes")
+    import asyncio
+    import time as _time
+
+    from orcamon.tui.app import MonitorApp
+
+    async def drive(t, hook_file):
+        app = MonitorApp(t.root, liveness="test", notify_mode="off",
+                         on_event=f'echo "$ORCAMON_JOB $ORCAMON_STATUS" >> "{hook_file}"')
+        async with app.run_test(size=(180, 50)) as pilot:
+            await _settle(app, pilot)
+            check("the never-opened running Job shows run first",
+                  app.jobs_list.status_fact("scan_running")[1] == "running",
+                  f"{app.jobs_list.status_fact('scan_running')}")
+            with open(t.dirs["scan_running"] / "job.out", "a") as f:
+                f.write(_DONE + "\n")
+            _AliveProbe.ALIVE = set()
+            deadline = _time.monotonic() + 8
+            while _time.monotonic() < deadline and not (
+                    app.jobs_list.status_fact("scan_running")[1] == "finished"
+                    and hook_file.exists()):
+                await pilot.pause(0.1)
+            check("its row reads finished within a tick",
+                  app.jobs_list.status_fact("scan_running")[1] == "finished",
+                  f"{app.jobs_list.status_fact('scan_running')}")
+            fired = hook_file.read_text() if hook_file.exists() else ""
+            check("the --on-event hook receives its status event",
+                  "scan_running finished" in fired, repr(fired))
+
+    with _Tree() as t:
+        asyncio.run(drive(t, t.root.parent / "finish_hook.log"))
+
+
+def test_a_stall_is_still_seen_on_a_running_job():
+    print("\nthe scan: a never-opened running Job still reads stalled?")
+    import asyncio
+
+    from orcamon.tui.app import MonitorApp
+
+    with _Tree() as t:
+        stall = t.root / "zz_stall"
+        stall.mkdir()
+        (stall / "job.inp").write_text(_OPT_FREQ)
+        out = ["Max. no of cycles        MaxIter  .... 3"]
+        for n in range(1, 21):
+            out.append(_CYCLE.format(n=n))
+            out.append(_coords(n / 10))
+            out.append(f"FINAL SINGLE POINT ENERGY     {-76.0 - n * 1e-6:.9f}")
+            out.append(_TABLE.format(g=4.5e-4, c="NO"))
+        (stall / "job.out").write_text("\n".join(out) + "\n")
+        _AliveProbe.ALIVE = {t.dirs["scan_running"], stall.resolve()}
+
+        async def drive():
+            app = MonitorApp(t.root, liveness="test", notify_mode="off")
+            async with app.run_test(size=(180, 50)) as pilot:
+                await _settle(app, pilot)
+                await _until(lambda: app.jobs_list.status_fact("zz_stall") is not None
+                             and app.jobs_list.status_fact("zz_stall")[1] == "stalled?", 8, pilot)
+                check("the never-opened Job reads stalled?",
+                      app.jobs_list.status_fact("zz_stall")[1] == "stalled?",
+                      f"{app.jobs_list.status_fact('zz_stall')}")
+
+        asyncio.run(drive())
+
+
+def test_unknown_liveness_reads_a_fresh_job_in_full_and_leaves_a_quiet_one():
+    print("\nthe scan: unknown liveness full-reads a fresh Job, not a quiet one")
+    import asyncio
+    import tempfile
+    import time as _time
+    from pathlib import Path
+
+    from orcamon.core import cache
+    from orcamon.tui.app import MonitorApp
+
+    def writable(root, name, text, age=None):
+        d = root / name
+        d.mkdir()
+        (d / "job.inp").write_text(_OPT_FREQ)
+        (d / "job.out").write_text(text)
+        if age is not None:
+            stamp = _time.time() - age
+            os.utime(d / "job.out", (stamp, stamp))
+
+    saved = os.environ.get("XDG_CACHE_HOME")
+    with tempfile.TemporaryDirectory() as tmp:
+        os.environ["XDG_CACHE_HOME"] = str(Path(tmp) / "cache")
+        try:
+            root = Path(tmp) / "tree"
+            root.mkdir()
+            writable(root, "a_open", _opt(2, [-1.0, -1.1]) + _CONVERGED + "\n" + _DONE + "\n")
+            writable(root, "b_fresh", "a cycle that is still going\n", age=10)
+            writable(root, "c_old", "a cycle that went quiet\n", age=4000)
+
+            async def drive():
+                app = MonitorApp(root, liveness="mtime", notify_mode="off")
+                async with app.run_test(size=(180, 50)) as pilot:
+                    await _settle(app, pilot)
+                    fresh = next(j for j in app.jobs if j.label == "b_fresh")
+                    old = next(j for j in app.jobs if j.label == "c_old")
+                    await _until(
+                        lambda: cache.entry_path(fresh.out_path).exists(), 10, pilot)
+                    await pilot.pause(0.3)
+                    check("the fresh Job is running and was read in full",
+                          app.jobs_list.status_fact("b_fresh")[1] == "running"
+                          and cache.entry_path(fresh.out_path).exists(),
+                          f"{app.jobs_list.status_fact('b_fresh')} "
+                          f"{cache.entry_path(fresh.out_path).exists()}")
+                    check("the quiet Job shows quiet with no full read and no entry",
+                          app.jobs_list.status_fact("c_old")[1] == "quiet"
+                          and not cache.entry_path(old.out_path).exists(),
+                          f"{app.jobs_list.status_fact('c_old')} "
+                          f"{cache.entry_path(old.out_path).exists()}")
+
+            asyncio.run(drive())
+        finally:
+            if saved is None:
+                os.environ.pop("XDG_CACHE_HOME", None)
+            else:
+                os.environ["XDG_CACHE_HOME"] = saved
+
+
 TESTS = [
     "test_the_core_needs_only_the_standard_library",
     "test_the_jobs_list_modules_stay_terminal_free",
@@ -23562,6 +23856,12 @@ TESTS = [
     "test_a_maximized_pane_carries_the_status_line",
     "test_a_job_event_raises_no_notice",
     "test_notifications_are_off_by_default",
+    "test_the_scan_reads_in_full_only_the_opened_and_running_jobs",
+    "test_a_parser_change_re_reads_only_the_opened_and_running_jobs",
+    "test_the_rows_agree_with_ls",
+    "test_a_finishing_running_job_raises_its_event",
+    "test_a_stall_is_still_seen_on_a_running_job",
+    "test_unknown_liveness_reads_a_fresh_job_in_full_and_leaves_a_quiet_one",
     "test_the_cli_uses_the_cache_and_can_refuse_it",
     "test_the_tui_saves_its_cache_early",
     "test_the_tui_starts_from_the_cache",
