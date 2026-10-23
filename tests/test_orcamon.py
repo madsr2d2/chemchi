@@ -24899,6 +24899,163 @@ def test_the_opening_follows_the_first_pass_on_a_remote_root():
         asyncio.run(drive(t))
 
 
+def test_a_remote_first_sync_in_several_calls_keeps_the_opening():
+    print("\na remote root whose first sync takes several calls (a tree over "
+          "SYNC_CALL_BYTES): the opening still ends on the running Job (#212)")
+    import asyncio
+    import functools
+
+    from orcamon.tui.app import MonitorApp
+
+    async def drive(t):
+        t.mirror.root.mkdir(parents=True, exist_ok=True)
+        # The real budget is 64 MB per call; a small one makes this small tree
+        # sync the way a large tree does, a few files per call, in path order.
+        t.mirror.sync = functools.partial(t.mirror.sync, budget=3000)
+        app = MonitorApp(t.mirror.root, liveness="mtime",
+                         notify_mode="off", mirror=t.mirror)
+        async with app.run_test(size=(180, 50)) as pilot:
+            await _until(
+                lambda: app.mirror.state() is not None
+                and app.mirror.state().get("complete")
+                and app.jobs and all(job.status_known for job in app.jobs)
+                and any(j.label == "scan_running" and j.status.value == "running"
+                        for j in app.jobs), 20, pilot)
+            await pilot.pause(1.5)
+            check("after the sync completes the selection is the running Job",
+                  app.selected_label == "scan_running", f"{app.selected_label!r}")
+
+    with _Remote() as t:
+        _age_tree(t.root, 3600)
+        _stamp(t.dirs["scan_running"] / "job.out", 5)
+        _stamp(t.dirs["not_yet"] / "job.inp", 1)
+        asyncio.run(drive(t))
+
+
+def test_a_remote_warm_start_follows_the_sync_not_the_stale_mirror():
+    print("\na remote root opened again over the mirror an earlier session left: "
+          "the opening follows the first sync, not the stale mirror (#212)")
+    import asyncio
+
+    from orcamon.tui.app import MonitorApp
+
+    async def drive(t, expect):
+        t.mirror.root.mkdir(parents=True, exist_ok=True)
+        app = MonitorApp(t.mirror.root, liveness="mtime",
+                         notify_mode="off", mirror=t.mirror)
+        async with app.run_test(size=(180, 50)) as pilot:
+            await _until(
+                lambda: app.mirror.state() is not None
+                and app.mirror.state().get("complete")
+                and app.jobs and all(job.status_known for job in app.jobs)
+                and any(j.label == expect and j.status.value == "running"
+                        for j in app.jobs), 20, pilot)
+            await pilot.pause(1.5)
+            return app.selected_label
+
+    with _Remote() as t:
+        _age_tree(t.root, 3600)
+        _stamp(t.dirs["scan_running"] / "job.out", 5)
+        first = asyncio.run(drive(t, "scan_running"))
+        check("the first session opens on scan_running", first == "scan_running",
+              f"{first!r}")
+        # Between the sessions scan_running went quiet on the remote and
+        # opt_maxiter started: its log is in progress and fresh.
+        _stamp(t.dirs["scan_running"] / "job.out", 3600)
+        out = t.dirs["opt_maxiter"] / "job.out"
+        out.write_text(out.read_text().replace(_DONE, ""))
+        _stamp(out, 1)
+        second = asyncio.run(drive(t, "opt_maxiter"))
+        check("the second session opens on the Job running now, opt_maxiter",
+              second == "opt_maxiter", f"{second!r}")
+
+
+def test_a_failed_first_sync_opens_on_the_mirror_and_retires_the_opening():
+    print("\nthe start: a remote root whose first sync fails opens on the "
+          "mirror's Job, and a pass after the failure still ends the rule "
+          "(#212, #220)")
+    import asyncio
+    import time as _time
+    from pathlib import Path
+
+    from orcamon.core import steer
+    from orcamon.tui.app import MonitorApp
+
+    async def first(t):
+        t.mirror.root.mkdir(parents=True, exist_ok=True)
+        app = MonitorApp(t.mirror.root, liveness="mtime",
+                         notify_mode="off", mirror=t.mirror)
+        async with app.run_test(size=(180, 50)) as pilot:
+            seen = await _until(
+                lambda: app.mirror.state() is not None
+                and app.mirror.state().get("complete")
+                and app.selected_label == "scan_running"
+                and app.jobs and all(job.status_known for job in app.jobs),
+                20, pilot)
+            check("the first session leaves a complete mirror on scan_running",
+                  seen, f"{app.selected_label!r}")
+
+    async def failing(t):
+        t.mirror.root.mkdir(parents=True, exist_ok=True)
+        app = MonitorApp(t.mirror.root, liveness="mtime",
+                         notify_mode="off", mirror=t.mirror)
+        async with app.run_test(size=(180, 50)) as pilot:
+            opened = await _until(
+                lambda: app.selected_label == "scan_running"
+                and app.jobs and all(job.status_known for job in app.jobs),
+                20, pilot)
+            check("the TUI opens on the Job the mirror's opening names, "
+                  "scan_running",
+                  opened and _cursor_row_key(app) == "scan_running",
+                  f"{app.selected_label!r} {_cursor_row_key(app)!r}")
+            failed = await _until(
+                lambda: "· sync failed" in app.sub_title, 20, pilot)
+            check("the failed sync is on the status line and raises nothing",
+                  failed and bool(app.jobs), app.sub_title)
+
+            def scan_stamp():
+                doc = steer.read_json(steer.scan_path())
+                return None if doc is None else doc.get("updated_unix_s")
+
+            # Two passes that end after the failure: the second one certainly
+            # started after the first sync ended, so the rule has retired by
+            # its end. A Job made newly running in the mirror must then not
+            # pull the cursor; an armed rule would move to it.
+            stamp = scan_stamp()
+            seen_passes, deadline = 0, _time.monotonic() + 30
+            while seen_passes < 2 and _time.monotonic() < deadline:
+                await pilot.pause(0.1)
+                now_stamp = scan_stamp()
+                if now_stamp is not None and (stamp is None or now_stamp > stamp):
+                    seen_passes += 1
+                    stamp = now_stamp
+            check("two passes end after the failed sync", seen_passes >= 2,
+                  f"{seen_passes}")
+            out = t.mirror.root / "opt_maxiter" / "job.out"
+            out.write_text(out.read_text().replace(_DONE, ""))
+            _stamp(out, 1)
+            seen = await _until(
+                lambda: (app.jobs_list.status_fact("opt_maxiter") or ("", ""))[1]
+                == "running", 20, pilot)
+            await pilot.pause(0.3)
+            check("a mirror Job made newly running does not pull the retired "
+                  "cursor",
+                  seen and app.selected_label == "scan_running"
+                  and _cursor_row_key(app) == "scan_running",
+                  f"{app.selected_label!r} {_cursor_row_key(app)!r}")
+
+    with _Remote() as t:
+        _age_tree(t.root, 3600)
+        _stamp(t.dirs["scan_running"] / "job.out", 5)
+        _stamp(t.dirs["not_yet"] / "job.inp", 1)
+        asyncio.run(first(t))
+        ssh = Path(os.environ["ORCAMON_SSH"]).with_name("ssh-fail")
+        ssh.write_text("#!/bin/sh\nexit 1\n")
+        ssh.chmod(0o755)
+        os.environ["ORCAMON_SSH"] = str(ssh)
+        asyncio.run(failing(t))
+
+
 def test_a_warm_start_opens_on_the_same_job():
     print("\nthe start: a warm start from the cache ends the first pass on the "
           "same Job a cold one does (#212, #217)")
@@ -25515,6 +25672,9 @@ TESTS = [
     "test_a_waiting_focus_wins_over_the_opening",
     "test_a_job_that_starts_later_does_not_pull_the_cursor",
     "test_the_opening_follows_the_first_pass_on_a_remote_root",
+    "test_a_remote_first_sync_in_several_calls_keeps_the_opening",
+    "test_a_remote_warm_start_follows_the_sync_not_the_stale_mirror",
+    "test_a_failed_first_sync_opens_on_the_mirror_and_retires_the_opening",
     "test_a_warm_start_opens_on_the_same_job",
     "test_a_released_job_keeps_naming_its_log",
     "test_a_row_carries_no_flag_marker",
