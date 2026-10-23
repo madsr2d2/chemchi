@@ -23330,7 +23330,6 @@ async def _wait_parsed(app, pilot, label, seconds=5):
 def test_the_status_line_carries_each_notice_and_no_toast():
     print("\nthe status line: a refusal, a replacement, a style, and a clear")
     import asyncio
-    import time as _time
 
     import orcamon.tui.app as tui_app
     from orcamon.tui.app import MonitorApp
@@ -23444,7 +23443,6 @@ def test_a_job_event_raises_no_notice():
     print("\na job event reaches the bell and the hook, and takes no status line")
     import asyncio
     import time as _time
-    from pathlib import Path
 
     from orcamon.tui.app import MonitorApp
 
@@ -23846,7 +23844,6 @@ def _summary_text(app):
 def test_opening_a_job_shows_its_status_at_once_and_fills_on_read():
     print("\nthe opened Job: its cheap status at once, the full read when it lands")
     import asyncio
-    import time as _time
 
     from orcamon.tui.app import MonitorApp
 
@@ -23907,7 +23904,6 @@ def test_moving_away_releases_a_job_and_reopening_resumes_its_cache():
     print("\nthe opened Job: released on leaving, resumed from its cache on return")
     import asyncio
     import pickle
-    import time as _time
 
     from orcamon.core import cache
     from orcamon.tui.app import MonitorApp
@@ -24013,7 +24009,7 @@ def test_a_row_carries_no_flag_marker():
     print("\nthe rows: a finished Job with a flag keeps the plain finished style")
     import asyncio
 
-    from orcamon.core.report import STATUS_STYLE, status_style_for
+    from orcamon.core.report import status_style_for
     from orcamon.core.status import Status
     from orcamon.tui.app import MonitorApp, theme_palette, themed
 
@@ -24107,7 +24103,6 @@ def test_the_status_sort_ranks_by_status_alone():
 def test_a_flag_event_comes_only_from_the_opened_job():
     print("\nthe job events: a flag event only for the opened Job (#209)")
     import asyncio
-    import time as _time
 
     from orcamon.tui.app import MonitorApp
 
