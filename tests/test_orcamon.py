@@ -6290,6 +6290,153 @@ def test_the_job_tree_folds():
                 os.environ["XDG_STATE_HOME"] = saved
 
 
+def test_a_scan_keeps_the_folder_counts_current():
+    print("\na scan, a Search and a later discovery and removal keep every "
+          "folder row's count current without a rescan, and a theme change "
+          "re-colours it (D5, D9, D10)")
+    import asyncio
+    import shutil
+    import tempfile
+    import time as _time
+    from pathlib import Path
+
+    from orcamon.tui.app import MonitorApp, theme_palette
+
+    async def drive(root):
+        app = MonitorApp(root, liveness="mtime", notify_mode="off")
+        async with app.run_test(size=(180, 50)) as pilot:
+            table = app.query_one("#job_table")
+            table.focus()
+
+            async def until(cond, seconds=6.0):
+                deadline = _time.monotonic() + seconds
+                while not cond() and _time.monotonic() < deadline:
+                    await pilot.pause(0.05)
+                return cond()
+
+            await until(lambda: app.jobs and all(j.parsed for j in app.jobs)
+                        and app.jobs_list.visible_rows)
+            await pilot.pause(0.3)
+            status = lambda key: table.get_cell(key, "status").plain
+            keys = lambda: [row.key.value for row in table.ordered_rows]
+
+            # The repaint economy's other half: the list proving an unchanged
+            # scan marks no row is only half of it; the application must also
+            # write no cell. Wrap the real table's write after the first scan,
+            # and run two quiet ticks to completion.
+            await app.workers.wait_for_complete()
+            writes = []
+            scans = []
+            real_update_cell = table.update_cell
+            real_apply_scan = app.jobs_list.apply_scan
+            table.update_cell = lambda *args, **kw: (
+                writes.append(args), real_update_cell(*args, **kw))[1]
+            app.jobs_list.apply_scan = lambda *args, **kw: (
+                scans.append(args), real_apply_scan(*args, **kw))[1]
+            try:
+                app.refresh_all()
+                await app.workers.wait_for_complete()
+                after_first = len(writes)
+                app.refresh_all()
+                await app.workers.wait_for_complete()
+                after_second = len(writes)
+            finally:
+                table.update_cell = real_update_cell
+                app.jobs_list.apply_scan = real_apply_scan
+            check("two quiet ticks write no job or folder status cell, so an "
+                  "unchanged scan costs no repaint",
+                  len(scans) >= 2 and after_first == 0 and after_second == 0,
+                  f"{len(scans)} {after_first} {after_second}")
+
+            check("a folder open directly over its file row shows nothing while "
+                  "the folder above it, over folders, counts what needs a look "
+                  "(D5, D9, D10)",
+                  "dir:group/one" in keys() and status("dir:group/one") == ""
+                  and status("dir:group") == "",
+                  f"{keys()} {status('dir:group/one')!r} "
+                  f"{status('dir:group')!r}")
+
+            await pilot.press("W")
+            await pilot.pause(0.2)
+            check("a closed folder whose jobs are all finished shows nothing (D5)",
+                  keys() == ["dir:group"] and status("dir:group") == "",
+                  f"{keys()} {status('dir:group')!r}")
+
+            (root / "group" / "one" / "job.out").write_text(_ERROR_OUT)
+            await pilot.press("r")
+            await until(lambda: status("dir:group") == "1 fail")
+            check("a scan that makes a job fail raises the counts of the folders "
+                  "above it without a rescan",
+                  status("dir:group") == "1 fail", f"{status('dir:group')!r}")
+
+            def failed_job(name):
+                directory = root / name
+                directory.mkdir(parents=True)
+                (directory / "job.inp").write_text(_OPT_FREQ)
+                (directory / "job.out").write_text(_ERROR_OUT)
+
+            failed_job("group/three")
+            await pilot.press("r")
+            await until(lambda: any(j.label == "group/three" for j in app.jobs))
+            await until(lambda: status("dir:group") == "2 fail")
+            check("a job discovered later raises the count of the folder above "
+                  "it without a rescan",
+                  status("dir:group") == "2 fail", f"{status('dir:group')!r}")
+
+            await pilot.press("slash")
+            await pilot.press(*"three")
+            await pilot.pause(0.3)
+            await pilot.press("escape")
+            await pilot.pause(0.3)
+            check("a Search's flat list gives the tree back with the folder's count "
+                  "unchanged",
+                  status("dir:group") == "2 fail", f"{status('dir:group')!r}")
+
+            await pilot.press("s")
+            await pilot.pause(0.3)
+            check("the status sort's flat list carries no folder rows (sort)",
+                  not any(key.startswith("dir:") for key in keys()), f"{keys()}")
+            await pilot.press("escape")
+            await pilot.pause(0.3)
+            check("leaving the Sort gives the tree back with the folder's count "
+                  "unchanged",
+                  "dir:group" in keys() and status("dir:group") == "2 fail",
+                  f"{keys()} {status('dir:group')!r}")
+
+            shutil.rmtree(root / "group" / "one")
+            await pilot.press("r")
+            await until(lambda: "group/one" not in [j.label for j in app.jobs])
+            await until(lambda: status("dir:group") == "1 fail")
+            check("a removal lowers the count of the folder above it without a "
+                  "rescan", status("dir:group") == "1 fail",
+                  f"{status('dir:group')!r}")
+
+            before = str(table.get_cell("dir:group", "status").style).lower()
+            app.theme = "nord"
+            await pilot.pause()
+            await pilot.pause()
+            after = str(table.get_cell("dir:group", "status").style).lower()
+            check("a theme change re-colours the folder counts too (D7)",
+                  before != after
+                  and theme_palette(app)["red"].lstrip("#").lower() in after,
+                  f"{before!r} {after!r}")
+
+    saved = os.environ.get("XDG_STATE_HOME")
+    with tempfile.TemporaryDirectory() as tmp:
+        os.environ["XDG_STATE_HOME"] = tmp
+        try:
+            root = Path(tmp) / "tree"
+            root.mkdir()
+            for name in ("group/one", "group/two"):
+                _water_job(root, name)
+            asyncio.run(drive(root))
+        finally:
+            if saved is None:
+                os.environ.pop("XDG_STATE_HOME", None)
+            else:
+                os.environ["XDG_STATE_HOME"] = saved
+
+
 def test_the_tui_searches_the_job_list():
     print("\n/ focuses a search field that filters the job list live to a flat "
           "list, and esc clears it (search)")
@@ -22908,6 +23055,7 @@ TESTS = [
     "test_the_tui_cycles_real_modes",
     "test_the_tui_selects_atoms_by_number",
     "test_the_job_tree_folds",
+    "test_a_scan_keeps_the_folder_counts_current",
     "test_the_tui_searches_the_job_list",
     "test_the_tui_sorts_the_job_list",
     "test_the_sort_keys_cycle_the_job_list",

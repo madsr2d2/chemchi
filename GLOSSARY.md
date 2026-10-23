@@ -159,9 +159,14 @@ _Avoid_: trash, bin, cleaned tree
 
 **Jobs list**:
 The state that fixes a Job's place in the list apart from the terminal
-drawing it: its Label and Shown file, the folder that holds it, the folders
-folded open, and the active Search, Sort and selection. The Tree and the Flat
-list are its two shapes.
+drawing it, and the owner of what each row shows: a Job row's status fact --
+the short status text, its status value and whether it carries Attention
+flags, which the application styles with one shared rule -- and a folder
+row's rollup, the most severe status kind among the jobs below it and that
+kind's count, which the application words and styles. It also holds each
+Job's Label and Shown file, the folder that holds it, the folders folded open,
+the active Search, Sort and selection, and the mark naming the rows the pane
+has yet to repaint. The Tree and the Flat list are its two shapes.
 _Avoid_: view model, table, widget
 
 **Tree**:
