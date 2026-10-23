@@ -24717,6 +24717,68 @@ def test_a_person_key_stands_against_the_opening():
         asyncio.run(drive(t, click_job_header))
 
 
+def test_a_scroll_of_the_jobs_list_stands_against_the_opening():
+    print("\nthe start: a wheel scroll or a scrollbar press that scrolls the "
+          "jobs list before the pass ends is the person acting (#212, #217)")
+    import asyncio
+
+    from textual.events import MouseDown, MouseScrollUp, MouseUp
+    from textual.pilot import _get_mouse_message_arguments
+    from textual.scrollbar import ScrollBar
+
+    from orcamon.tui.app import JobTree, MonitorApp
+
+    async def from_the_terminal(app, pilot, events, target, offset):
+        # As a terminal's mouse report arrives: through the driver to the
+        # App, which forwards it to the screen. Textual's pilot hands mouse
+        # events to the screen directly and skips the App, so it cannot show
+        # what the App sees of a real wheel or press.
+        args = _get_mouse_message_arguments(target, offset)
+        for cls in events:
+            app._driver.process_message(cls(**args))
+            await pilot.pause(0.05)
+
+    async def drive(t, act):
+        _follows_pass_tree(t)
+        app = MonitorApp(t.root, liveness="test", notify_mode="off")
+        # Short enough that the jobs list overflows: the pane scrolls, and
+        # Textual stops a mouse event that scrolled it before the App's own
+        # handlers see it.
+        async with app.run_test(size=(120, 22)) as pilot:
+            with _held_first_pass() as (reached, release):
+                await _until(lambda: bool(app.jobs) and reached.is_set(), 10, pilot)
+                await act(app, pilot)
+                noted = app.selected_label
+                release.set()
+            await _first_pass_over(app, pilot)
+            await pilot.pause(0.3)
+            check("the rule did not move the selection after the scroll",
+                  app.selected_label == noted and noted != "scan_running",
+                  f"noted={noted!r} now={app.selected_label!r}")
+
+    async def wheel_up(app, pilot):
+        table = app.query_one("#job_table", JobTree)
+        before = table.scroll_offset.y
+        await from_the_terminal(app, pilot, [MouseScrollUp], table, (3, 3))
+        await pilot.pause(0.3)
+        check("the wheel scrolled the jobs list",
+              table.scroll_offset.y != before, f"{before} -> {table.scroll_offset.y}")
+
+    async def press_scrollbar(app, pilot):
+        table = app.query_one("#job_table", JobTree)
+        hit = next(((x, y) for x in range(table.region.x, table.region.right)
+                    for y in range(table.region.y, table.region.bottom)
+                    if isinstance(app.get_widget_at(x, y)[0], ScrollBar)), None)
+        check("the jobs list shows a scrollbar", hit is not None)
+        await from_the_terminal(app, pilot, [MouseDown, MouseUp], app.screen, hit)
+        await pilot.pause(0.2)
+
+    with _Tree() as t:
+        asyncio.run(drive(t, wheel_up))
+    with _Tree() as t:
+        asyncio.run(drive(t, press_scrollbar))
+
+
 def test_a_waiting_focus_wins_over_the_opening():
     print("\nthe start: an agent focus waiting at startup or taken during the "
           "first pass wins and retires the rule (#212, #217)")
@@ -25449,6 +25511,7 @@ TESTS = [
     "test_the_opening_follows_the_first_pass",
     "test_the_opening_follows_the_latest_start",
     "test_a_person_key_stands_against_the_opening",
+    "test_a_scroll_of_the_jobs_list_stands_against_the_opening",
     "test_a_waiting_focus_wins_over_the_opening",
     "test_a_job_that_starts_later_does_not_pull_the_cursor",
     "test_the_opening_follows_the_first_pass_on_a_remote_root",
