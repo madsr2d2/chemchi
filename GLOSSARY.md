@@ -31,7 +31,7 @@ input or job file.
 _Avoid_: output, filename
 
 **Needs a look**:
-A job that is not at rest: status running, stalled?, quiet, queued, failed or
+A job that is not at rest: status running, quiet, queued, failed or
 stopped. In the Jobs list it is the status alone, so a folder row counts only
 these; `orcamon ls` also counts attention flags.
 _Avoid_: interesting, flagged
@@ -45,7 +45,7 @@ _Avoid_: warning, error
 **Phase**:
 The stage a running job is in, read from the last recognized banner in its
 output -- `SCF`, `Optimization`, `Hessian`, `IRC` or the `DLPNO triples`;
-`show` and `wait` report it so a long silent stage does not look stalled, and
+`show` and `wait` report it so a long silent stage does not look hung, and
 omit it when no banner can be read.
 _Avoid_: stage, step
 

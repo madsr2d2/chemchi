@@ -61,13 +61,12 @@ was not followed by a reinstall, or a missing file.
 | `queued` | the scheduler has it pending |
 | `failed` | ORCA printed an error |
 | `finished` | ORCA terminated normally; the flags say whether the result is good |
-| `stalled?` | alive, and the RMS gradient has stopped improving |
 | `running` | alive, or output still fresh when liveness is unknown |
 | `quiet` | liveness unknown and no output for `--quiet-after` seconds |
 | `stopped` | gone without a termination line: killed, a time limit, a lost node |
 
-Flag codes are part of the JSON contract: `failed`, `stopped`, `stalled`,
-`quiet`, `opt_not_converged`, `scan_incomplete`, `irc_not_converged`,
+Flag codes are part of the JSON contract: `failed`, `stopped`, `quiet`,
+`opt_not_converged`, `scan_incomplete`, `irc_not_converged`,
 `ts_hessian`, `ts_imaginary`, `minimum_imaginary`, `qm2_errors`,
 `hessian_incomplete`, `no_log`.
 A numerical frequency calculation that did not finish raises
@@ -179,7 +178,6 @@ a job restarted some other way, where liveness cannot see it, can read
   | short | status |
   |---|---|
   | `run` | running |
-  | `run?` | stalled? |
   | `quiet` | quiet |
   | `queue` | queued |
   | `fin` | finished |
@@ -188,7 +186,7 @@ a job restarted some other way, where liveness cannot see it, can read
   | `—` | not run |
 
   A folder row shows only its most severe kind and its count: `{n} fail`
-  (failed or stopped) before `{n} run` (running, stalled? or quiet) before
+  (failed or stopped) before `{n} run` (running or quiet) before
   `{n} queue`; empty when no job under it needs a look, and empty while a
   job's own folder is open, since the file row below it carries the status.
 
@@ -240,7 +238,7 @@ a job restarted some other way, where liveness cannot see it, can read
   content. With the geometry pane maximized (`m`) the message moves to that
   pane's bottom border. The TUI raises no toasts.
 - **Notifications**: `--notify off|bell|osc|all` (default `off`) announces a
-  job that finishes, fails, stops, stalls or goes quiet, and a new flag.
+  job that finishes, fails, stops or goes quiet, and a new flag.
   It uses the terminal bell and OSC 9 / OSC 777 desktop notifications.
   **Inside tmux the OSC sequences need `set -g allow-passthrough on`.**
   Off by default, and the TUI raises no toasts: a job event never takes the
@@ -330,7 +328,7 @@ a job restarted some other way, where liveness cannot see it, can read
   (the popup names the exact path and, for a folder, its file and job counts).
   `⏎` removes it permanently and `esc` cancels, and the row leaves the list at
   once before a rescan runs. A job that may still be running — running,
-  stalled?, quiet or queued, or with a live driver — is never deleted: its row,
+  quiet or queued, or with a live driver — is never deleted: its row,
   or a folder holding one, opens a warning with no confirm. A row whose file is
   already gone says so and rescans. On a remote root `d` refuses, since deleting
   would only change the local mirror until the next sync restores it. A symlink
