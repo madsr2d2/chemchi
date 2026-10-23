@@ -302,6 +302,45 @@ class JobsList:
         self.selected = label
         return changed
 
+    def opening(self, facts) -> str | None:
+        """The Job the TUI opens on (#212, #215): the latest-started running
+        Job when some running Job has a known start, else the newest-file
+        running Job when only unknown-start Jobs run, else the Job with the
+        newest file among all of them. None for an empty list.
+
+        `facts` is one `(label, status, start, newest_file)` per Job in the
+        list's order: its status value (None while no status is known), its
+        liveness start time in epoch seconds (None when unknown) and the
+        latest modification time across its input or job file and its log
+        (None when it has neither). The query is pure: it touches no terminal
+        and no filesystem, so the caller gathers and stats the facts.
+
+        "Running" is the `running` status only. Start times are compared to
+        the whole second; a tie goes to the newer file, and a further tie to
+        the Job earlier in the list's order. A Job with no newest-file time
+        ranks after every Job that has one. A running Job with an unknown
+        start is never ranked against a known start: its log is always about
+        "now", so its file time would always win."""
+        rows = list(facts)
+        running = [i for i, row in enumerate(rows) if row[1] == "running"]
+        started = [(i, rows[i]) for i in running if rows[i][2] is not None]
+        if started:
+            best = max(started, key=lambda item: (
+                int(item[1][2]),
+                item[1][3] is not None,
+                item[1][3] if item[1][3] is not None else 0.0,
+                -item[0]))
+            return best[1][0]
+        candidates = running if running else list(range(len(rows)))
+        best = None
+        for i in candidates:
+            row = rows[i]
+            if best is None:
+                best = row
+            elif row[3] is not None and (best[3] is None or row[3] > best[3]):
+                best = row
+        return None if best is None else best[0]
+
     def entries(self) -> list[tuple[str, str]]:
         """Every job as `(label, tree_path)` for `jobtree` (D8): the file it
         is read from under its directory's folder. Two jobs that share a

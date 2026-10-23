@@ -4651,6 +4651,57 @@ def test_the_jobs_list_owns_the_folder_facts():
           f"{again}")
 
 
+def test_the_jobs_list_names_the_job_to_open_on():
+    print("\nthe JobsList names the Job the TUI opens on: the latest-started "
+          "running Job, else the newest file (#212, #215)")
+    from orcamon.tui.jobslist import JobsList
+
+    listing = JobsList()
+
+    def opening(facts):
+        return listing.opening([(label, status, start, newest)
+                                for label, status, start, newest in facts])
+
+    check("nothing runs: the newest-file Job wins",
+          opening([("a", None, None, 10.0), ("b", None, None, 30.0),
+                   ("c", None, None, 20.0)]) == "b", "")
+
+    check("several run: the latest start wins, and a quiet and a queued Job "
+          "with a later start and a newer file are ignored",
+          opening([("a", "running", 100.0, 10.0),
+                   ("quiet", "quiet", 900.0, 900.0),
+                   ("b", "running", 300.0, 20.0),
+                   ("queued", "queued", 800.0, 800.0)]) == "b", "")
+
+    check("a running Job with a known start beats a running Job with an "
+          "unknown start whose file is newer",
+          opening([("unknown", "running", None, 900.0),
+                   ("known", "running", 100.0, 10.0)]) == "known", "")
+
+    check("when every running Job's start is unknown, the newest file wins",
+          opening([("a", "running", None, 20.0),
+                   ("b", "running", None, 40.0)]) == "b", "")
+
+    check("two running Jobs at the same second: the newer file wins",
+          opening([("a", "running", 100.0, 10.0),
+                   ("b", "running", 100.0, 20.0)]) == "b", "")
+    check("starts 0.4 s apart within one second tie on their whole second, "
+          "and the newer file wins",
+          opening([("a", "running", 100.0, 10.0),
+                   ("b", "running", 100.4, 20.0)]) == "b", "")
+    check("a same-second tie with the same file time goes to the earlier Job",
+          opening([("a", "running", 100.0, 10.0),
+                   ("b", "running", 100.9, 10.0)]) == "a", "")
+
+    check("nothing runs: a Job with a newest-file time beats one with None",
+          opening([("a", None, None, None),
+                   ("b", None, None, 10.0)]) == "b", "")
+    check("nothing runs and no Job has a file time: the first Job in order",
+          opening([("a", None, None, None),
+                   ("b", None, None, None)]) == "a", "")
+    check("an empty list names nothing", opening([]) is None, "")
+
+
 def test_the_edit_session_shows_a_job_and_a_point():
     print("\nthe EditSession owns the shown job and path point, with no terminal "
           "(#75)")
@@ -9748,6 +9799,7 @@ TESTS = [
     "test_the_jobs_list_owns_the_list",
     "test_the_jobs_list_owns_the_status_facts",
     "test_the_jobs_list_owns_the_folder_facts",
+    "test_the_jobs_list_names_the_job_to_open_on",
     "test_the_edit_session_shows_a_job_and_a_point",
     "test_the_edit_session_owns_the_edit_state",
     "test_the_edit_session_walks_the_group",
