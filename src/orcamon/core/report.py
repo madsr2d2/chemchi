@@ -280,11 +280,17 @@ def escape_markup(text: str) -> str:
     return _MARKUP_TAG_RE.sub(lambda m: f"{m.group(1)}{m.group(1)}\\{m.group(2)}", text)
 
 
-def status_style(report: JobReport) -> str:
-    status = Status(report.status)
-    if status is Status.FINISHED and report.attention:
+def status_style_for(status: Status, flagged: bool) -> str:
+    """The style a status takes, given whether its job carries Attention
+    flags: a finished job with something to look at is not shown in success
+    green. One rule for the report and the jobs pane (D5)."""
+    if status is Status.FINISHED and flagged:
         return FINISHED_WITH_FLAGS_STYLE
     return STATUS_STYLE[status]
+
+
+def status_style(report: JobReport) -> str:
+    return status_style_for(Status(report.status), bool(report.attention))
 
 
 def report_lines(report: JobReport) -> list[Line]:

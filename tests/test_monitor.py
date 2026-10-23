@@ -4345,7 +4345,7 @@ def test_the_jobs_list_owns_the_list():
     listing.entries()
     check("a record carries each job's shown file and tree path, and the list "
           "its status fact",
-          listing.status_fact("a/bad") == ("fail", "bold red")
+          listing.status_fact("a/bad") == ("fail", "failed", False)
           and listing.shown_files().get("a/bad") == "job.inp"
           and listing.tree_paths().get("a/bad") == "a/bad/job.inp",
           f"{listing.status_fact('a/bad')} {listing.tree_paths()}")
@@ -4371,16 +4371,16 @@ def test_the_jobs_list_owns_the_list():
           and "w/extra" in [one.label for one in listing.jobs],
           f"{list(listing.records)} {[one.label for one in listing.jobs]}")
     listing.close_all_folders()
+    listing.apply_discovery([job("v/fresh")], set())
     check("apply_discovery opens a newly discovered Job's own folder at once (D10)",
-          listing.apply_discovery([job("v/fresh")], set()) is True
-          and listing.open_folders == {"v/fresh"}, f"{listing.open_folders}")
+          listing.open_folders == {"v/fresh"}, f"{listing.open_folders}")
     # Two Jobs in one directory at the root share the root itself, so their
     # tree paths name a file with no folder row above it.
+    listing.apply_discovery(
+        [Job(root / "shared", "job", root, label="s1"),
+         Job(root / "shared", "job", root, label="s2")], set())
     check("a newly discovered top-level Job has no own folder to open (D10)",
-          listing.apply_discovery(
-              [Job(root / "shared", "job", root, label="s1"),
-               Job(root / "shared", "job", root, label="s2")], set()) is False
-          and listing.open_folders == {"v/fresh"}, f"{listing.open_folders}")
+          listing.open_folders == {"v/fresh"}, f"{listing.open_folders}")
     check("apply_scan ignores a result for a Label not in the list",
           listing.apply_scan([("ghost", object())]) == [], "")
 
@@ -4391,7 +4391,6 @@ def test_the_jobs_list_owns_the_status_facts():
           "(#201)")
     from types import SimpleNamespace
 
-    from orcamon.core.report import FINISHED_WITH_FLAGS_STYLE
     from orcamon.core.status import Flag
     from orcamon.tui.jobslist import JobsList
 
@@ -4421,20 +4420,22 @@ def test_the_jobs_list_owns_the_status_facts():
 
     listing.open_all_folders()
     listing.rows(40)
-    check("each visible job row hands out its short status text and the "
-          "unthemed style the application themes",
-          listing.facts() == {"a/bad": ("fail", "bold red"),
-                              "a/ok": ("fin", "bold green"),
-                              "a/flag": ("fin !", FINISHED_WITH_FLAGS_STYLE),
-                              "top": ("fin", "bold green")},
+    check("each visible job row hands out its short status text, the status "
+          "value the application styles and whether it is flagged",
+          listing.facts() == {"a/bad": ("fail", "failed", False),
+                              "a/ok": ("fin", "finished", False),
+                              "a/flag": ("fin !", "finished", True),
+                              "top": ("fin", "finished", False)},
           f"{listing.facts()}")
     check("status_fact names one job's fact, or None when it has none",
-          listing.status_fact("a/flag") == ("fin !", FINISHED_WITH_FLAGS_STYLE)
+          listing.status_fact("a/flag") == ("fin !", "finished", True)
           and listing.status_fact("gone") is None,
           f"{listing.status_fact('a/flag')!r} {listing.status_fact('gone')!r}")
-    check("the first time a row shows, it counts as changed",
-          listing.take_changed() == {"a/bad", "a/ok", "a/flag", "top"},
-          "the first hand-out is empty; showing marks all four")
+    check("the first build marks every row with a fact, and every folder whose "
+          "opening emptied its count (D10)",
+          listing.take_changed() == {"a/bad", "a/ok", "a/flag", "top", "dir:a",
+                                     "dir:a/bad", "dir:a/flag"},
+          "the first hand-out is empty; showing marks every row with a fact")
 
     scan(listing, jobs)
     unchanged = listing.take_changed()
@@ -4448,10 +4449,11 @@ def test_the_jobs_list_owns_the_status_facts():
     jobs[1].status = Status.FAILED
     listing.apply_scan([("a/ok", report(jobs[1]))])
     moved = listing.take_changed()
-    check("a scan that moves one job's status marks exactly that row",
-          moved == {"a/ok"}, f"{moved}")
+    check("a scan that moves one job's status marks that row and the folder "
+          "that counts it",
+          moved == {"a/ok", "dir:a"}, f"{moved}")
     check("the moved row shows its new short status",
-          listing.facts()["a/ok"] == ("fail", "bold red"),
+          listing.facts()["a/ok"] == ("fail", "failed", False),
           f"{listing.facts().get('a/ok')!r}")
 
     jobs[2].flags = []
@@ -4459,20 +4461,22 @@ def test_the_jobs_list_owns_the_status_facts():
     unflagged = listing.take_changed()
     check("a job that loses its Attention flag marks its row and drops the mark",
           unflagged == {"a/flag"}
-          and listing.facts()["a/flag"] == ("fin", "bold green"),
+          and listing.facts()["a/flag"] == ("fin", "finished", False),
           f"{unflagged} {listing.facts().get('a/flag')!r}")
 
     listing.close_all_folders()
     listing.rows(40)
     hidden = listing.take_changed()
-    check("a fold that hides every job row marks nothing",
-          hidden == set(), f"{hidden}")
+    check("a fold that hides every job row marks only the folders whose "
+          "opening had emptied them (D10)",
+          hidden == {"dir:a/bad", "dir:a/ok"}, f"{hidden}")
     listing.open_folder("a")
     listing.open_folder("a/bad")
     listing.rows(40)
     revealed = listing.take_changed()
-    check("a fold that reveals a row marks the revealed row",
-          revealed == {"a/bad"}, f"{revealed}")
+    check("a fold that reveals rows marks the revealed job row and the folder "
+          "rows it brings on screen",
+          revealed == {"a/bad", "dir:a/bad", "dir:a/ok"}, f"{revealed}")
 
     listing.close_all_folders()
     listing.rows(40)
@@ -4484,7 +4488,7 @@ def test_the_jobs_list_owns_the_status_facts():
     listing.rows(40)
     check("a hidden job keeps its last fact, so opening it shows current data "
           "without a rescan",
-          listing.facts()["top"] == ("fail", "bold red"),
+          listing.facts()["top"] == ("fail", "failed", False),
           f"{listing.facts().get('top')!r}")
 
     late = job("a/late")
@@ -4508,8 +4512,141 @@ def test_the_jobs_list_owns_the_status_facts():
 
     listing.mark_all_changed()
     again = listing.take_changed()
-    check("a theme change makes every held fact count as handed out again",
-          again == {"a/ok", "a/flag", "top"}, f"{again}")
+    check("a theme change makes every held job fact and folder count count as "
+          "handed out again",
+          again == {"a/ok", "a/flag", "top", "dir:a"}, f"{again}")
+
+
+def test_the_jobs_list_owns_the_folder_facts():
+    print("\nthe JobsList hands out every visible folder row's rollup and marks "
+          "the folders whose kind or count changed since its last hand-out "
+          "(#202, D5, D9, D10)")
+    from types import SimpleNamespace
+
+    from orcamon.tui.jobslist import JobsList
+
+    root = Path("/tmp/opencode/jobslist-folder-facts")
+
+    def job(label, status=Status.FINISHED, flags=()):
+        one = Job(root / label, "job", root, label=label)
+        one.parsed = True
+        one.status = status
+        one.flags = list(flags)
+        return one
+
+    def report(one):
+        return SimpleNamespace(label=one.label, status=one.status.value,
+                               attention=[], flag_codes=[])
+
+    def scan(listing, ones):
+        listing.entries()
+        listing.apply_scan([(one.label, report(one)) for one in ones])
+
+    jobs = [job("a/one", status=Status.FAILED), job("a/two"),
+            job("a/three"), job("top")]
+    listing = JobsList()
+    listing.set_jobs(jobs)
+    scan(listing, jobs)
+    recorded = listing.take_changed()
+    check("the first recording marks every job row and each folder with a count; "
+          "a folder showing nothing marks nothing",
+          recorded == {"a/one", "a/two", "a/three", "top", "dir:a", "dir:a/one"},
+          f"{recorded}")
+
+    listing.rows(40)
+    first = listing.take_changed()
+    check("a folder row hands out the rollup's kind and count, not its cell "
+          "text, and only the rows on screen are handed out",
+          first == {"dir:a"}
+          and listing.folder_facts() == {"dir:a": ("failed", 1),
+                                         "dir:top": None},
+          f"{first} {listing.folder_facts()}")
+    check("a folder a fold hides keeps its recorded rollup",
+          listing.folder_fact("a/one") == ("failed", 1)
+          and listing.folder_fact("a/two") is None,
+          f"{listing.folder_fact('a/one')!r} {listing.folder_fact('a/two')!r}")
+
+    scan(listing, jobs)
+    unchanged = listing.take_changed()
+    check("a scan that changed no status or count marks no row",
+          unchanged == set(), f"{unchanged}")
+
+    listing.open_folder("a")
+    listing.rows(40)
+    opened = listing.take_changed()
+    check("a fold that reveals a folder row with a count marks it, one showing "
+          "nothing marks nothing",
+          opened == {"dir:a/one"}
+          and listing.folder_facts() == {"dir:a": ("failed", 1),
+                                         "dir:a/one": ("failed", 1),
+                                         "dir:a/two": None, "dir:a/three": None,
+                                         "dir:top": None},
+          f"{opened} {listing.folder_facts()}")
+
+    listing.open_folder("a/one")
+    listing.rows(40)
+    emptied = listing.take_changed()
+    check("a folder open directly over a file row rolls up to nothing, while a "
+          "folder open over folders keeps counting (D10)",
+          emptied == {"a/one", "dir:a/one"}
+          and listing.folder_fact("a/one") is None
+          and listing.folder_fact("a") == ("failed", 1),
+          f"{emptied} {listing.folder_fact('a/one')!r} "
+          f"{listing.folder_fact('a')!r}")
+
+    jobs[1].status = Status.FAILED
+    listing.apply_scan([("a/two", report(jobs[1]))])
+    counted = listing.take_changed()
+    check("a scan that changes what a folder counts marks that folder, and one "
+          "that starts counting marks too",
+          counted == {"a/two", "dir:a", "dir:a/two"}
+          and listing.folder_fact("a") == ("failed", 2),
+          f"{counted} {listing.folder_fact('a')!r}")
+
+    listing.close_folder("a/one")
+    listing.rows(40)
+    restored = listing.take_changed()
+    check("closing the folder over a file row brings its count back (D10)",
+          restored == {"dir:a/one"}
+          and listing.folder_fact("a/one") == ("failed", 1),
+          f"{restored} {listing.folder_fact('a/one')!r}")
+
+    listing.close_folder("a")
+    listing.rows(40)
+    hidden_rows = listing.take_changed()
+    check("a fold that hides folder rows without changing a count marks nothing",
+          hidden_rows == set(), f"{hidden_rows}")
+
+    jobs[0].status = Status.RUNNING
+    listing.apply_scan([("a/one", report(jobs[0]))])
+    hidden = listing.take_changed()
+    check("a scan records a hidden folder's new rollup and marks the folder a "
+          "later fold will show",
+          hidden == {"a/one", "dir:a", "dir:a/one"}
+          and listing.folder_fact("a/one") == ("running", 1),
+          f"{hidden} {listing.folder_fact('a/one')!r}")
+
+    listing.open_folder("a")
+    listing.rows(40)
+    check("opening the folders shows the counts they recorded without a "
+          "rescan",
+          listing.take_changed() == {"dir:a/one", "dir:a/two"}
+          and listing.folder_facts().get("dir:a/one") == ("running", 1),
+          f"{listing.folder_facts()}")
+
+    listing.apply_discovery([], {"a/two"})
+    listing.rows(40)
+    removed = listing.take_changed()
+    check("a removal recomputes the folders above the Job it drops",
+          removed == {"dir:a"} and listing.folder_fact("a") == ("running", 1),
+          f"{removed} {listing.folder_fact('a')!r}")
+
+    listing.mark_all_changed()
+    again = listing.take_changed()
+    check("a theme change makes every job fact and every folder count count as "
+          "handed out again",
+          again == {"a/one", "a/three", "top", "dir:a", "dir:a/one"},
+          f"{again}")
 
 
 def test_the_edit_session_shows_a_job_and_a_point():
@@ -5493,6 +5630,40 @@ def test_a_folder_row_counts_its_worst_kind():
           jobtree.folder_rollup(
               jobtree.Row("dir:a", "a/", 0, None, "a", False, True),
               [("failed", False)]) == ("failed", 1), "")
+
+    # Every folder row's rollup, as the list memoises them: a folder a fold
+    # hides needs one too, so the reopened row shows the count it now has.
+    entries = [("a/one", "a/one/job.inp"), ("a/two", "a/two/job.inp"),
+               ("b/p/deep", "b/p/deep/job.inp"), ("b/q/late", "b/q/late/job.inp")]
+    statuses = {"a/one": ("failed", False), "a/two": ("finished", False),
+                "b/p/deep": ("running", False), "b/q/late": ("finished", True)}
+    check("every folder row, open or hidden under a closed one, has its rollup "
+          "keyed by its merged folder path",
+          jobtree.folder_rollups(entries, set(), statuses)
+          == {"a": ("failed", 1), "a/one": ("failed", 1), "a/two": None,
+              "b": ("running", 1), "b/p/deep": ("running", 1),
+              "b/q/late": ("flagged", 1)},
+          f"{jobtree.folder_rollups(entries, set(), statuses)}")
+    check("only a folder open directly over a file row empties; open over "
+          "folders it keeps counting (D10)",
+          jobtree.folder_rollups(entries, {"a"}, statuses)["a"] == ("failed", 1)
+          and jobtree.folder_rollups(entries, {"a/one", "b"}, statuses)
+          == {"a": ("failed", 1), "a/one": None, "a/two": None,
+              "b": ("running", 1), "b/p/deep": ("running", 1),
+              "b/q/late": ("flagged", 1)},
+          f"{jobtree.folder_rollups(entries, {'a/one', 'b'}, statuses)}")
+    check("a job with no fact -- not parsed yet -- counts as nothing",
+          jobtree.folder_rollups(entries, set(), {"a/one": ("failed", False)})
+          == {"a": ("failed", 1), "a/one": ("failed", 1), "a/two": None,
+              "b": None, "b/p/deep": None, "b/q/late": None},
+          f"{jobtree.folder_rollups(entries, set(), {'a/one': ('failed', False)})}")
+    check("each rollup is worded as its count and its kind's word, and an "
+          "empty cell stays empty (D5, D9, D10)",
+          [jobtree.folder_text(("failed", 2)), jobtree.folder_text(("running", 1)),
+           jobtree.folder_text(("queued", 3)), jobtree.folder_text(("flagged", 1)),
+           jobtree.folder_text(None)]
+          == ["2 fail", "1 run", "3 queue", "1 flag", ""],
+          f"{[jobtree.folder_text(f) for f in (('failed', 2), ('running', 1), ('queued', 3), ('flagged', 1), None)]}")
 
 
 def test_every_marker_reaches_its_parser():
@@ -9582,6 +9753,7 @@ TESTS = [
     "test_the_flat_list_shows_the_tail_of_a_long_label",
     "test_the_jobs_list_owns_the_list",
     "test_the_jobs_list_owns_the_status_facts",
+    "test_the_jobs_list_owns_the_folder_facts",
     "test_the_edit_session_shows_a_job_and_a_point",
     "test_the_edit_session_owns_the_edit_state",
     "test_the_edit_session_walks_the_group",

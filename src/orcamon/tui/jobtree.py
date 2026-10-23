@@ -7,7 +7,9 @@ The trie and the row layout live here, free of Textual and numpy, so
 into them, `folders` lists what can be folded, and `ancestors` says which
 folds a job needs to be shown. A job is the file it is read from, under its
 directory's folder. A folder row shows only its most severe kind and its
-count: `folder_rollup` decides both, unthemed. A search flattens the tree:
+count: `folder_rollup` decides both, unthemed, and `folder_rollups` gives it
+for every folder of a tree, the ones a fold hides included. A search flattens
+the tree:
 `matches` is the label-or-file predicate, `match_rank` puts the query's
 contiguous matches above its subsequence-only ones, and `build_flat_rows` the
 matching rows, with `build_view` choosing between the flat list and the tree.
@@ -22,7 +24,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 # D5: a job's status in the list, short enough for its 7-cell column; ` !`
-# marks one carrying attention flags. The styles stay `_status_style`'s.
+# marks one carrying attention flags. The text is unthemed: the status value
+# crosses beside it for the application to style.
 STATUS_SHORT = {
     "running": "run",
     "stalled?": "run?",
@@ -74,10 +77,47 @@ class Row:
     holds_file: bool = False
 
 
+FOLDER_KEY_PREFIX = "dir:"
+
+
+def folder_key(path: str) -> str:
+    """The row key of the folder at `path`: the one place the prefix is built,
+    so the list and the application agree with the pure tree's rows."""
+    return FOLDER_KEY_PREFIX + path
+
+
+def is_folder_key(key: str) -> bool:
+    """Whether a row key names a folder row rather than a job row."""
+    return key.startswith(FOLDER_KEY_PREFIX)
+
+
+def folder_path(key: str) -> str:
+    """The folder path a folder row's key names."""
+    return key[len(FOLDER_KEY_PREFIX):]
+
+
 # D5, D9: the kinds a folder row can show, most severe first. `flagged` is not
 # a Status: it is a job carrying an Attention flag that no kind above counts,
 # i.e. a finished one (or a never-started one).
 FOLDER_KINDS = ("failed", "running", "queued", "flagged")
+
+# D5, D9: the plain word a folder row's cell shows beside its count, one per
+# kind. The application maps the kind to a style; the text stays unthemed.
+FOLDER_SHORT = {
+    "failed": "fail",
+    "running": "run",
+    "queued": "queue",
+    "flagged": "flag",
+}
+
+
+def folder_text(rollup: tuple[str, int] | None) -> str:
+    """A folder row's plain status text (D5, D9): its count and the word for
+    its most severe kind, or the empty cell when it shows nothing (D10)."""
+    if rollup is None:
+        return ""
+    kind, count = rollup
+    return f"{count} {FOLDER_SHORT[kind]}"
 
 # The statuses the kinds above `flagged` already count, as `Status` values: a
 # flag on one of them is never counted a second time.
@@ -91,8 +131,15 @@ def folder_rollup(row: Row, statuses: list[tuple[str, bool]]) -> tuple[str, int]
     nothing needs a look, or while the row is open directly over a file row
     that carries the status (D10). `statuses` are each job's status value and
     whether it carries an Attention flag, as `status_short` takes them; the
-    caller themes the kind and words it."""
-    if row.is_open and row.holds_file:
+    caller themes the kind and words it with `folder_text`."""
+    return _folder_rollup(row.is_open, row.holds_file, statuses)
+
+
+def _folder_rollup(is_open: bool, holds_file: bool,
+                   statuses: list[tuple[str, bool]]) -> tuple[str, int] | None:
+    """`folder_rollup` from the two row flags, so `folder_rollups` can roll a
+    folder it has not built a filler `Row` for."""
+    if is_open and holds_file:
         return None
     failed = sum(status in ("failed", "stopped") for status, _ in statuses)
     running = sum(status in ("running", "stalled?", "quiet")
@@ -165,6 +212,41 @@ def folders(entries: list[tuple[str, str]]) -> list[str]:
     return order
 
 
+def _jobs_below(node: _Node) -> list[str]:
+    """Every job label below `node`: its own when it is a file leaf, and the
+    leaves' below it otherwise."""
+    if node.job is not None:
+        return [node.job]
+    return [label for child in node.children.values() for label in _jobs_below(child)]
+
+
+def folder_rollups(
+    entries: list[tuple[str, str]],
+    open_folders: set[str],
+    statuses: dict[str, tuple[str, bool]],
+) -> dict[str, tuple[str, int] | None]:
+    """Every folder row's rollup, keyed by the folder path its row is keyed by
+    (D5, D9, D10): `folder_rollup` for each folder of the tree, whether a fold
+    shows it or not, so a caller can memoise a hidden folder's count and a
+    reopened row shows what it now has. `statuses` maps a job's label to its
+    status value and Attention flag, as `folder_rollup` takes them; a job they
+    do not name -- one the scan has not parsed yet -- counts as nothing."""
+    rollups: dict[str, tuple[str, int] | None] = {}
+
+    def walk(node: _Node) -> None:
+        for child in node.children.values():
+            if child.children:
+                rollups[child.path] = _folder_rollup(
+                    child.path in open_folders,
+                    any(not below.children for below in child.children.values()),
+                    [statuses[label] for label in _jobs_below(child)
+                     if label in statuses])
+            walk(child)
+
+    walk(_tree(entries))
+    return rollups
+
+
 def _cut(text: str, width: int) -> str:
     """D7: a text too long for the column is cut and ends in `…`."""
     return text[: width - 1] + "…" if len(text) > width else text
@@ -193,7 +275,7 @@ def build_rows(entries: list[tuple[str, str]], open_folders: set[str],
             return
         is_open = node.path in open_folders
         marker = "▾ " if is_open else "▸ "
-        rows.append(Row("dir:" + node.path,
+        rows.append(Row(folder_key(node.path),
                         _cut("  " * depth + marker + node.name + "/", width),
                         depth, None, node.path, is_open,
                         any(not child.children for child in node.children.values())))
