@@ -25,7 +25,7 @@ from textual.color import Color
 from textual.containers import Horizontal, ScrollableContainer, Vertical
 from textual.css.query import NoMatches
 from textual.driver import Driver
-from textual.events import Click, Key
+from textual.events import Click, Key, MouseDown, MouseScrollDown, MouseScrollUp
 from textual.geometry import Region
 from textual.screen import ModalScreen
 from textual.widget import Widget
@@ -3061,20 +3061,13 @@ class MonitorApp(App):
                 # never moves the cursor again. The rule's own moves raise no
                 # key.
                 self._opening_armed = False
+        elif isinstance(event, (MouseDown, MouseScrollDown, MouseScrollUp)):
+            # Any mouse button press or wheel scroll is the person acting too
+            # (#212, #217). Taken here, before the event is forwarded: a pane
+            # the wheel scrolled, or its scrollbar, stops the event before it
+            # could bubble back to a handler on the App.
+            self._opening_armed = False
         await super().on_event(event)
-
-    def on_mouse_down(self, event) -> None:
-        """Any mouse button press retires the startup opening rule (#212,
-        #217): a click on a row, a header or a pane is the person acting."""
-        self._opening_armed = False
-
-    def on_mouse_scroll_down(self, event) -> None:
-        """Any wheel scroll retires the startup opening rule (#212, #217)."""
-        self._opening_armed = False
-
-    def on_mouse_scroll_up(self, event) -> None:
-        """Any wheel scroll retires the startup opening rule (#212, #217)."""
-        self._opening_armed = False
 
     def on_mount(self) -> None:
         # A TUI that died without cleaning up leaves view and focus files
