@@ -4124,14 +4124,14 @@ def test_the_job_list_sorts():
 
     E = [
         ("run_b", "run_b/job.out"), ("quiet", "quiet/job.out"),
-        ("stalled", "stalled/job.out"), ("failed", "failed/job.out"),
+        ("plateau", "plateau/job.out"), ("failed", "failed/job.out"),
         ("stopped", "stopped/job.out"), ("queued", "queued/job.out"),
         ("fin_flag", "fin_flag/job.out"), ("finished", "finished/job.out"),
         ("not_run", "not_run/job.out"), ("run_a", "run_a/job.out"),
     ]
     files = {label: "job.out" for label, _ in E}
     statuses = {
-        "run_b": "running", "run_a": "running", "stalled": "stalled?",
+        "run_b": "running", "run_a": "running", "plateau": "running",
         "quiet": "quiet", "failed": "failed", "stopped": "stopped",
         "queued": "queued", "fin_flag": "finished", "finished": "finished",
         "not_run": "not run",
@@ -4139,10 +4139,12 @@ def test_the_job_list_sorts():
     order = lambda sort: [r.key for r in
                           jobtree.build_view(E, set(), "", files, sort=sort,
                                              statuses=statuses)]
-    expected = ["run_a", "run_b", "stalled", "quiet", "failed", "stopped",
+    expected = ["plateau", "run_a", "run_b", "quiet", "failed", "stopped",
                 "queued", "fin_flag", "finished", "not_run"]
     check("a status sort runs running first, ties by label, and ends at not run",
           order(("status", False)) == expected, f"{order(('status', False))}")
+    check("the order has no stalled? slot", "stalled?" not in jobtree.STATUS_ORDER,
+          f"{jobtree.STATUS_ORDER}")
 
     check("a reversed status sort flips the whole order",
           order(("status", True)) == list(reversed(expected)),
@@ -4165,12 +4167,12 @@ def test_the_job_list_sorts():
                           jobtree.build_view(E, set(), "e", files, sort=sort,
                                              statuses=statuses)]
     check("a search and a sort compose: the matches come back ordered",
-          query(None) == ["quiet", "stalled", "failed", "stopped", "queued",
+          query(None) == ["quiet", "plateau", "failed", "stopped", "queued",
                           "finished"]
           and query(("job", False))
-          == ["failed", "finished", "queued", "quiet", "stalled", "stopped"]
+          == ["failed", "finished", "plateau", "queued", "quiet", "stopped"]
           and query(("status", False))
-          == ["stalled", "quiet", "failed", "stopped", "queued", "finished"],
+          == ["plateau", "quiet", "failed", "stopped", "queued", "finished"],
           f"{query(None)} {query(('job', False))} {query(('status', False))}")
 
     check("with no query and no sort the view is the tree, unchanged",
@@ -5573,13 +5575,15 @@ def test_a_status_reads_in_five_letters():
     print("\nthe job list's status is short enough for its column (D5)")
     from orcamon.tui import jobtree
 
-    order = (Status.RUNNING, Status.STALLED, Status.QUIET, Status.QUEUED,
+    order = (Status.RUNNING, Status.QUIET, Status.QUEUED,
              Status.FINISHED, Status.FAILED, Status.STOPPED, Status.NOT_RUN)
     short = [jobtree.status_short(status.value) for status in order]
     check("every status maps to its D5 word and none overflows",
-          short == ["run", "run?", "quiet", "queue", "fin", "fail", "stop", "—"]
+          short == ["run", "quiet", "queue", "fin", "fail", "stop", "—"]
           and all(len(text) <= 7 for text in short),
           f"{short}")
+    check("the table has no stalled? row", "stalled?" not in jobtree.STATUS_SHORT,
+          f"{sorted(jobtree.STATUS_SHORT)}")
 
 
 def test_a_folder_row_counts_its_worst_kind():
@@ -5594,9 +5598,9 @@ def test_a_folder_row_counts_its_worst_kind():
           rollup("failed", "stopped", "running") == ("failed", 2),
           f"{rollup('failed', 'stopped')}")
 
-    check("running, stalled? and quiet are one kind, counted together",
-          rollup("running", "stalled?", "quiet", "queued") == ("running", 3),
-          f"{rollup('running', 'stalled?', 'quiet')}")
+    check("running and quiet are one kind, counted together",
+          rollup("running", "quiet", "queued") == ("running", 2),
+          f"{rollup('running', 'quiet')}")
 
     check("queued comes after every running kind",
           rollup("queued", "queued", "not run") == ("queued", 2),
@@ -6023,6 +6027,10 @@ def test_status_names_the_outcome():
     state = _fed("ORCA finished by error termination in SCF\n")
     check("an ORCA error marker is FAILED", compute_status(state, gone, now) is Status.FAILED)
     check("even while a process is still there", compute_status(state, alive, now) is Status.FAILED)
+    live_done = _fed(f"some output\n{_TERMINATED}")
+    check("a normal termination is FINISHED even while the process is still there",
+          compute_status(live_done, alive, now) is Status.FINISHED,
+          f"{compute_status(live_done, alive, now)}")
     state = _fed("some output\n", mtime_age=_OLD)
     check("unknown liveness and old output is QUIET", compute_status(state, unknown, now) is Status.QUIET)
     state = _fed("some output\n", mtime_age=10)
@@ -6067,10 +6075,8 @@ def test_attention_flags():
 
     state = JobState(path=Path("/nonexistent"))
     _plateau(state)
-    check("stalled", _codes(state, opt, alive) == ["stalled"], f"{_codes(state, opt, alive)}")
-    state = JobState(path=Path("/nonexistent"))
-    _plateau(state, rms=None)
-    check("an improving gradient is not stalled", _codes(state, opt, alive) == [])
+    check("a plateaued live Job carries no flags",
+          _codes(state, opt, alive) == [], f"{_codes(state, opt, alive)}")
 
     check("quiet", _codes(_fed("x\n", mtime_age=_OLD), opt, unknown) == ["quiet"])
     check("not quiet while fresh", _codes(_fed("x\n", mtime_age=5), opt, unknown) == [])
@@ -6386,7 +6392,7 @@ def test_report_keys_are_stable():
     check(f"the key set of schema {REPORT_SCHEMA} is unchanged (change it deliberately: "
           "bump REPORT_SCHEMA and edit this set)", keys == expected,
           f"added {sorted(keys - expected)}, removed {sorted(expected - keys)}")
-    check("and the schema is in the document", REPORT_SCHEMA == 6)
+    check("and the schema is in the document", REPORT_SCHEMA == 7)
 
 
 def test_the_last_result_file_orca_names_wins():

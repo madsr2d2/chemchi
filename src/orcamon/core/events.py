@@ -11,7 +11,7 @@ from .status import Status
 # Statuses a person wants to hear a job has reached.
 NOTIFY_STATUSES = frozenset({
     Status.FINISHED.value, Status.FAILED.value, Status.STOPPED.value,
-    Status.STALLED.value, Status.QUIET.value,
+    Status.QUIET.value,
 })
 
 

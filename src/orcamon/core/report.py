@@ -25,7 +25,7 @@ from .units import EH_TO_KJ_PER_MOL, format_age, format_wall_time
 
 # The JSON contract's version. `test_report_keys_are_stable` pins the key set;
 # changing it means bumping this and editing that test, deliberately.
-REPORT_SCHEMA = 6
+REPORT_SCHEMA = 7
 
 # Rich markup style per status. Strings, not Rich objects: the core imports
 # nothing outside the standard library, and the TUI hands these to Rich.
@@ -34,7 +34,6 @@ STATUS_STYLE = {
     Status.QUEUED: "cyan",
     Status.FAILED: "bold red",
     Status.FINISHED: "bold green",
-    Status.STALLED: "bold yellow",
     Status.RUNNING: "bold cyan",
     Status.QUIET: "yellow",
     Status.STOPPED: "bold red",
@@ -465,7 +464,7 @@ _DROPPED_LEVEL_RE = re.compile(r"(\w*scf|(def|final)?grid\d+|nofinalgrid)", re.I
 # An ended job's output age is not news; a live job's is how the person
 # tells a running job from a quiet one.
 _ENDED_STATUSES = (Status.FINISHED, Status.FAILED, Status.STOPPED, Status.NOT_RUN)
-_LIVE_STATUSES = (Status.RUNNING, Status.STALLED, Status.QUIET, Status.QUEUED)
+_LIVE_STATUSES = (Status.RUNNING, Status.QUIET, Status.QUEUED)
 
 
 def _run_text(run_types: list[str]) -> str:

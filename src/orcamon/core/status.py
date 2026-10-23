@@ -26,7 +26,7 @@ from typing import TYPE_CHECKING
 from . import runner  # runner imports only liveness, so this is cycle-free
 from .liveness import Liveness
 from .orca_input import JobInput
-from .parser import STALL_WINDOW, JobState
+from .parser import JobState
 from .units import format_age
 
 if TYPE_CHECKING:
@@ -49,7 +49,6 @@ class Status(Enum):
     QUEUED = "queued"
     FAILED = "failed"
     FINISHED = "finished"
-    STALLED = "stalled?"
     RUNNING = "running"
     QUIET = "quiet"
     STOPPED = "stopped"
@@ -87,7 +86,7 @@ def compute_status(
     if state.normal_completion:
         return Status.FINISHED
     if alive:
-        return Status.STALLED if state.possibly_stalled() else Status.RUNNING
+        return Status.RUNNING
     if queued:
         return Status.QUEUED  # re-submitted over an old output
     if alive is None:
@@ -131,7 +130,7 @@ class Flag:
 # Flag codes are part of the JSON contract (`orcamon ... --json`), in the order
 # they are reported.
 FLAG_CODES = (
-    "failed", "stopped", "stalled", "quiet", "opt_not_converged", "scan_incomplete",
+    "failed", "stopped", "quiet", "opt_not_converged", "scan_incomplete",
     "irc_not_converged", "ts_hessian", "ts_imaginary", "minimum_imaginary", "qm2_errors",
     "hessian_incomplete", "no_log",
 )
@@ -161,8 +160,6 @@ def attention(
         flags.append(Flag("failed", f"{PROGRAM_NAMES[state.program]} error: {first}"))
     if status is Status.STOPPED:
         flags.append(Flag("stopped", "ended without a termination line"))
-    if status is Status.STALLED:
-        flags.append(Flag("stalled", f"RMS gradient has not improved over the last {STALL_WINDOW} cycles"))
     if status is Status.QUIET:
         age = output_age(state, now)
         flags.append(Flag("quiet", f"no output for {format_age(age or 0)}"))
@@ -220,10 +217,9 @@ def _imag(n: int) -> str:
 
 def may_still_run(job: "Job") -> bool:
     """Whether a job may still be running, so its files must not be deleted or
-    rewritten (D18): a live-looking status -- running, stalled?, quiet or
-    queued -- or a live driver pid even when the status looks terminal, because
-    a finished job's process tree can linger. `quiet` counts: liveness could
-    not tell, and touching the files a live ORCA is reading is worse than
-    waiting."""
-    return (job.status in (Status.RUNNING, Status.STALLED, Status.QUIET, Status.QUEUED)
+    rewritten (D18): a live-looking status -- running, quiet or queued -- or a
+    live driver pid even when the status looks terminal, because a finished
+    job's process tree can linger. `quiet` counts: liveness could not tell, and
+    touching the files a live ORCA is reading is worse than waiting."""
+    return (job.status in (Status.RUNNING, Status.QUIET, Status.QUEUED)
             or bool(runner.driver_pids(job.state.path, job.state.stem)))

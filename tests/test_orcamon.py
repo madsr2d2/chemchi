@@ -982,8 +982,8 @@ def test_a_numerical_hessian_job_reports_progress():
         (d / "job.out").write_text(_NUMFREQ_OUT)
         code, doc, err = _json(["--root", str(t.root), "--liveness", "mtime", "--no-cache",
                                 "show", "numfreq_running", "--json"])
-        check("the job's report carries the count, the total and report schema 6",
-              code == 0 and doc.get("schema") == 1 and doc["job"]["schema"] == 6
+        check("the job's report carries the count, the total and report schema 7",
+              code == 0 and doc.get("schema") == 1 and doc["job"]["schema"] == 7
               and doc["job"]["hessian_done"] == 3 and doc["job"]["hessian_total"] == 5,
               err or str(doc.get("job", {}).get("hessian_done")))
         code, out, err = _orcamon(["--root", str(t.root), "--liveness", "mtime", "--no-cache",
@@ -3509,9 +3509,9 @@ def test_show_and_wait_report_the_phase():
               code == 0 and "phase      DLPNO triples" in out, f"{code} {out!r} {err!r}")
 
         code, doc, err = t.json("show", "phase_job")
-        check("show --json carries the phase, and the report's schema is 6 since schema 5 added it",
+        check("show --json carries the phase, and the report's schema is 7",
               code == 0 and doc is not None and doc["job"]["phase"] == "DLPNO triples"
-              and doc["job"]["schema"] == 6,
+              and doc["job"]["schema"] == 7,
               f"{code} {doc} {err}")
 
         code, out, err = t.run("wait", "phase_job", "--until", "done",
@@ -4092,6 +4092,39 @@ def test_events_announce_changes_not_the_first_scan():
     check("a new flag on its own raises a flag event",
           [(e.kind, e.text) for e in raised] == [("flag", "ts_anion: 1 QM2 error")], f"{raised}")
     check("reaching running is not news", events(replace(base, status="queued"), base) == [])
+
+
+def test_a_plateau_raises_no_event():
+    print("\nevents: a live Job grown into a gradient plateau raises nothing")
+    from pathlib import Path
+
+    from orcamon.core.events import events
+    from orcamon.core.liveness import Liveness
+    from orcamon.core.parser import JobState
+    from orcamon.core.report import build_report
+    from test_monitor import _cycle, _feed, _report_job
+
+    alive = Liveness(True, "test")
+
+    def report(cycles):
+        state = JobState(path=Path("/nonexistent"), stem="job")
+        for n in range(1, cycles + 1):
+            _cycle(state, n)
+            _feed(state, """
+          Energy change      -0.0000038757            0.0000050000      NO
+          RMS gradient        0.0004500000            0.0001000000      NO
+          MAX gradient        0.0025000000            0.0003000000      NO
+          RMS step            0.0020825435            0.0020000000      NO
+          MAX step            0.0192646101            0.0040000000      NO
+""")
+        return build_report(_report_job(state, "! B97-3c Opt Freq\n* xyz 0 1\n*\n", alive))
+
+    early, plateau = report(10), report(20)
+    check("fewer than fifteen cycles and the plateau both read running",
+          early.status == "running" and plateau.status == "running",
+          f"{early.status} {plateau.status}")
+    check("the grown log raises no event", events(early, plateau) == [],
+          f"{events(early, plateau)}")
 
 
 def test_notifications_reach_the_terminal_through_tmux():
@@ -23190,7 +23223,8 @@ def test_the_cheap_status_pins_its_documented_exceptions():
               cheap is Status.FAILED and full is Status.STOPPED,
               f"cheap {cheap} full {full}")
 
-        # A live job is never given a cheap status: stalled? needs the cycles.
+        # A live job is never given a cheap status: its Phase, convergence
+        # and summary need the full read.
         d = base / "alive"
         d.mkdir()
         (d / "job.out").write_text(filler + "****ORCA TERMINATED NORMALLY****\n")
@@ -23740,34 +23774,91 @@ def test_a_finishing_running_job_raises_its_event():
         asyncio.run(drive(t, t.root.parent / "finish_hook.log"))
 
 
-def test_a_stall_is_still_seen_on_a_running_job():
-    print("\nthe scan: a never-opened running Job still reads stalled?")
+def test_a_plateaued_live_job_reads_running_through_the_cli():
+    print("\nthe CLI: a plateaued live Job is running, with no stalled value or flag")
+    with _Tree() as t:
+        plateau = t.root / "plateau"
+        plateau.mkdir()
+        (plateau / "job.inp").write_text(_OPT_FREQ)
+        out = ["Max. no of cycles        MaxIter  .... 3"]
+        for n in range(1, 21):
+            out += [_CYCLE.format(n=n), _coords(n / 10),
+                    f"FINAL SINGLE POINT ENERGY     {-76.0 - n * 1e-6:.9f}",
+                    _TABLE.format(g=4.5e-4, c="NO")]
+        (plateau / "job.out").write_text("\n".join(out) + "\n")
+        _AliveProbe.ALIVE = {t.dirs["scan_running"], plateau.resolve()}
+
+        code, doc, err = t.json("show", "plateau")
+        report = (doc or {}).get("job") or {}
+        check("show --json reports running, no stalled flag and schema 7",
+              code == 0 and report.get("status") == "running"
+              and "stalled" not in [f["code"] for f in report.get("attention", [])]
+              and report.get("schema") == 7,
+              f"{code} {report.get('status')} {report.get('attention')} "
+              f"{report.get('schema')} {err}")
+
+        code, out, err = t.run("show", "plateau")
+        check("show's text says running and no line says stalled",
+              code == 0 and "running" in out and "stalled" not in out, out + err)
+
+        code, doc, err = t.json("ls")
+        jobs = {job["label"]: job for job in (doc or {}).get("jobs", [])}
+        check("ls --json lists the plateaued Job as running, with schema 7",
+              code in (0, 1) and jobs.get("plateau", {}).get("status") == "running"
+              and jobs.get("plateau", {}).get("schema") == 7,
+              f"{code} {jobs.get('plateau')} {err}")
+
+        code, out, err = t.run("ls")
+        check("ls's text contains no stalled", code in (0, 1) and "stalled" not in out,
+              out + err)
+
+        code, out, err = t.run("wait", "plateau", "--until", "attention",
+                               "--interval", "0.1", "--timeout", "1")
+        check("wait --until attention times out with 4, reporting the Job running",
+              code == 4 and "running" in out and "stalled" not in out,
+              f"{code} {out} {err}")
+
+        for wanted in ("stalled", "stalled?"):
+            code, out, err = t.run("ls", "--status", wanted)
+            allowed = (out + err).partition("one of")[2]
+            check(f"ls --status {wanted!r} is refused, naming the remaining statuses",
+                  code == 2 and allowed and "stalled" not in allowed
+                  and "running" in allowed,
+                  f"{code} {out} {err}")
+
+        code, out, err = t.run("ls", "--status", "running")
+        check("ls --status running lists the plateaued Job",
+              code == 0 and "plateau" in out, out + err)
+
+
+def test_a_plateaued_live_job_reads_running():
+    print("\nthe scan: a never-opened plateaued live Job reads running")
     import asyncio
 
     from orcamon.tui.app import MonitorApp
 
     with _Tree() as t:
-        stall = t.root / "zz_stall"
-        stall.mkdir()
-        (stall / "job.inp").write_text(_OPT_FREQ)
+        plateau = t.root / "zz_plateau"
+        plateau.mkdir()
+        (plateau / "job.inp").write_text(_OPT_FREQ)
         out = ["Max. no of cycles        MaxIter  .... 3"]
         for n in range(1, 21):
             out.append(_CYCLE.format(n=n))
             out.append(_coords(n / 10))
             out.append(f"FINAL SINGLE POINT ENERGY     {-76.0 - n * 1e-6:.9f}")
             out.append(_TABLE.format(g=4.5e-4, c="NO"))
-        (stall / "job.out").write_text("\n".join(out) + "\n")
-        _AliveProbe.ALIVE = {t.dirs["scan_running"], stall.resolve()}
+        (plateau / "job.out").write_text("\n".join(out) + "\n")
+        _AliveProbe.ALIVE = {t.dirs["scan_running"], plateau.resolve()}
 
         async def drive():
             app = MonitorApp(t.root, liveness="test", notify_mode="off")
             async with app.run_test(size=(180, 50)) as pilot:
                 await _settle(app, pilot)
-                await _until(lambda: app.jobs_list.status_fact("zz_stall") is not None
-                             and app.jobs_list.status_fact("zz_stall")[1] == "stalled?", 8, pilot)
-                check("the never-opened Job reads stalled?",
-                      app.jobs_list.status_fact("zz_stall")[1] == "stalled?",
-                      f"{app.jobs_list.status_fact('zz_stall')}")
+                await _until(lambda: app.jobs_list.status_fact("zz_plateau") is not None
+                             and app.jobs_list.status_fact("zz_plateau")[1] == "running", 8, pilot)
+                check("the never-opened Job reads running",
+                      app.jobs_list.status_fact("zz_plateau")[1] == "running",
+                      f"{app.jobs_list.status_fact('zz_plateau')}")
 
         asyncio.run(drive())
 
@@ -24678,7 +24769,8 @@ TESTS = [
     "test_a_parser_change_re_reads_only_the_opened_and_running_jobs",
     "test_the_rows_agree_with_ls",
     "test_a_finishing_running_job_raises_its_event",
-    "test_a_stall_is_still_seen_on_a_running_job",
+    "test_a_plateaued_live_job_reads_running",
+    "test_a_plateaued_live_job_reads_running_through_the_cli",
     "test_unknown_liveness_reads_a_fresh_job_in_full_and_leaves_a_quiet_one",
     "test_opening_a_job_shows_its_status_at_once_and_fills_on_read",
     "test_moving_away_releases_a_job_and_reopening_resumes_its_cache",
@@ -24701,6 +24793,7 @@ TESTS = [
     "test_the_tui_saves_its_cache_early",
     "test_the_tui_starts_from_the_cache",
     "test_events_announce_changes_not_the_first_scan",
+    "test_a_plateau_raises_no_event",
     "test_notifications_reach_the_terminal_through_tmux",
     "test_the_tui_starts_one_text_pane",
     "test_the_pane_and_snapshot_need_no_numpy_or_pillow",

@@ -3696,11 +3696,11 @@ class MonitorApp(App):
                         and not (liveness.alive or liveness.queued)
                         and not job.log_moved()):
                     continue
-                # The last full read left it running, stalled? or queued: read
-                # it once more after its process goes, so it reaches its final
-                # status and raises its job event through a full read.
+                # The last full read left it running or queued: read it once
+                # more after its process goes, so it reaches its final status
+                # and raises its job event through a full read.
                 was_live = job.parsed and job.status in (
-                    Status.RUNNING, Status.STALLED, Status.QUEUED)
+                    Status.RUNNING, Status.QUEUED)
                 needs_full = (job is selected or bool(liveness.alive)
                               or liveness.queued or was_live)
                 answer = None
@@ -3709,8 +3709,8 @@ class MonitorApp(App):
                         job.state.path, job.state.stem, job.state.program,
                         job.state.log_name, liveness, now=now,
                         quiet_after=self.quiet_after)
-                    # Running under unknown liveness: only the full read's
-                    # last fifteen cycles can tell running from stalled?.
+                    # Running under unknown liveness: the full read has the
+                    # Phase, convergence and summary a running Job shows.
                     if answer is None or (answer.status is Status.RUNNING
                                           and liveness.alive is None):
                         needs_full = True
@@ -3748,7 +3748,7 @@ class MonitorApp(App):
                 if not job.parsed or job.label == self.selected_label:
                     continue
                 if (liveness.alive or liveness.queued
-                        or job.status in (Status.RUNNING, Status.STALLED, Status.QUEUED)):
+                        or job.status in (Status.RUNNING, Status.QUEUED)):
                     continue
                 self._release(job, offsets)
                 cheap_batch.append(job.label)

@@ -17,8 +17,8 @@ Where it may differ from a full read, by decision (#204):
   abnormal-termination line after it reads failed here and stopped from a
   full read (the full read knows the interrupt stopped the run, not crashed
   it);
-- a job the liveness says is alive gets no cheap status at all: ``stalled?``
-  needs the last fifteen optimization cycles, so a live job is read in full.
+- a job the liveness says is alive gets no cheap status at all: its Phase,
+  convergence and summary need the full read.
 
 What the tail gave is memoised by the log's identity, so an unchanged log
 costs one `stat` per call. The status itself is recomputed from the memo, the
