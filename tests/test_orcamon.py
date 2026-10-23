@@ -6114,9 +6114,16 @@ def test_the_tui_selects_atoms_by_number():
         async with app.run_test(size=(180, 50)) as pilot:
             geometry = app.query_one("#geometry")
             deadline = _time.monotonic() + 5
-            while not (app.jobs and all(j.status_known for j in app.jobs)
-                       and geometry.session.job is not None
-                       and geometry.session.job.label == "water") and _time.monotonic() < deadline:
+            while not (app.jobs and all(j.status_known for j in app.jobs)) \
+                    and _time.monotonic() < deadline:
+                await pilot.pause(0.05)
+            # The opening is the newest-file Job now, so name the Job this
+            # test edits; what the test asserts is unchanged.
+            app._select_label("water")
+            deadline = _time.monotonic() + 5
+            while not (geometry.session.job is not None
+                       and geometry.session.job.label == "water") \
+                    and _time.monotonic() < deadline:
                 await pilot.pause(0.05)
             geometry.focus()
             title = lambda: geometry.border_title
@@ -7375,7 +7382,11 @@ def test_the_jobs_panel_scrollbars():
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         for i in range(40):
-            _water_job(root, f"j{i:02d}")
+            d = _water_job(root, f"j{i:02d}")
+            # File systems may stamp two writes in the same tick: order the
+            # jobs explicitly, so the newest-file Job is also the last row.
+            _stamp(d / "job.inp", 7200 - i)
+            _stamp(d / "job.out", 3600 - i)
         asyncio.run(drive(root))
 
 
@@ -7454,7 +7465,11 @@ def test_the_job_table_fits_its_pane():
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         for i in range(40):
-            _water_job(root, f"j{i:02d}")
+            d = _water_job(root, f"j{i:02d}")
+            # File systems may stamp two writes in the same tick: order the
+            # jobs explicitly, so the newest-file Job is also the last row.
+            _stamp(d / "job.inp", 7200 - i)
+            _stamp(d / "job.out", 3600 - i)
         asyncio.run(drive(root))
 
 
@@ -7520,7 +7535,13 @@ def test_the_geometry_pane_names_its_job():
             geometry = app.query_one("#geometry")
             deadline = _time.monotonic() + 5
             while (not (app.jobs and all(j.status_known for j in app.jobs))
-                   or geometry.session.job is None
+                   and _time.monotonic() < deadline):
+                await pilot.pause(0.05)
+            # The opening is the newest-file Job now, so name the Job this
+            # test follows; what the test asserts is unchanged.
+            app._select_label("water")
+            deadline = _time.monotonic() + 2
+            while (geometry.session.job is None
                    or geometry.session.job.label != "water") and _time.monotonic() < deadline:
                 await pilot.pause(0.05)
             first = geometry.border_subtitle == "water"
@@ -7800,9 +7821,16 @@ def test_question_mark_lists_every_key():
         async with app.run_test(size=(180, 50)) as pilot:
             geometry = app.query_one("#geometry")
             deadline = _time.monotonic() + 5
-            while not (app.jobs and all(j.status_known for j in app.jobs)
-                       and geometry.session.job is not None
-                       and geometry.session.job.label == "water") and _time.monotonic() < deadline:
+            while not (app.jobs and all(j.status_known for j in app.jobs)) \
+                    and _time.monotonic() < deadline:
+                await pilot.pause(0.05)
+            # The opening is the newest-file Job now, so name the Job this
+            # test edits; what the test asserts is unchanged.
+            app._select_label("water")
+            deadline = _time.monotonic() + 5
+            while not (geometry.session.job is not None
+                       and geometry.session.job.label == "water") \
+                    and _time.monotonic() < deadline:
                 await pilot.pause(0.05)
             groups = (
                 ("jobs", JobTree.BINDINGS),
@@ -7903,9 +7931,16 @@ def test_the_keys_fit_a_narrow_pane():
         async with app.run_test(size=(80, 24)) as pilot:
             geometry = app.query_one("#geometry")
             deadline = _time.monotonic() + 5
-            while not (app.jobs and all(j.status_known for j in app.jobs)
-                       and geometry.session.job is not None
-                       and geometry.session.job.label == "water") and _time.monotonic() < deadline:
+            while not (app.jobs and all(j.status_known for j in app.jobs)) \
+                    and _time.monotonic() < deadline:
+                await pilot.pause(0.05)
+            # The opening is the newest-file Job now, so name the Job this
+            # test edits; what the test asserts is unchanged.
+            app._select_label("water")
+            deadline = _time.monotonic() + 5
+            while not (geometry.session.job is not None
+                       and geometry.session.job.label == "water") \
+                    and _time.monotonic() < deadline:
                 await pilot.pause(0.05)
             await pilot.press("question_mark")
             deadline = _time.monotonic() + 2
@@ -7946,9 +7981,16 @@ def test_the_keys_need_no_ctrl_or_alt():
         async with app.run_test(size=(180, 50)) as pilot:
             geometry = app.query_one("#geometry")
             deadline = _time.monotonic() + 5
-            while not (app.jobs and all(j.status_known for j in app.jobs)
-                       and geometry.session.job is not None
-                       and geometry.session.job.label == "water") and _time.monotonic() < deadline:
+            while not (app.jobs and all(j.status_known for j in app.jobs)) \
+                    and _time.monotonic() < deadline:
+                await pilot.pause(0.05)
+            # The opening is the newest-file Job now, so name the Job this
+            # test edits; what the test asserts is unchanged.
+            app._select_label("water")
+            deadline = _time.monotonic() + 5
+            while not (geometry.session.job is not None
+                       and geometry.session.job.label == "water") \
+                    and _time.monotonic() < deadline:
                 await pilot.pause(0.05)
             title = lambda: geometry.border_title
 
@@ -8383,6 +8425,12 @@ def test_a_fold_keeps_the_last_job_selected():
             _water_job(root, "aa")
             _water_job(root, "b/x")
             _water_job(root, "b/y")
+            # The root Job's files are the newest, so the list opens on it and
+            # every folder starts closed, as this test's folds expect; what it
+            # asserts is unchanged.
+            stamp = _time.time()
+            for n, path in enumerate([root / "job.inp", root / "job.out"]):
+                os.utime(path, (stamp - n, stamp - n))
             asyncio.run(drive(root))
         finally:
             if saved is None:
@@ -8476,6 +8524,13 @@ def test_deleting_a_job_removes_its_row_live():
             root.mkdir()
             for name in ("one", "two", "three"):
                 _water_job(root, name)
+            # The first Job's files are the newest, so the list opens on
+            # "one" as this test's neighbour rule expects; what it asserts is
+            # unchanged.
+            stamp = _time.time()
+            for n, name in enumerate(("one", "two", "three")):
+                for path in (root / name).glob("*"):
+                    os.utime(path, (stamp - n, stamp - n))
             asyncio.run(drive(root))
         finally:
             if saved is None:
@@ -9182,9 +9237,16 @@ def test_the_tui_previews_an_edit():
         async with app.run_test(size=(180, 50)) as pilot:
             geometry = app.query_one("#geometry")
             deadline = _time.monotonic() + 5
-            while not (app.jobs and all(j.status_known for j in app.jobs)
-                       and geometry.session.job is not None
-                       and geometry.session.job.label == "water") and _time.monotonic() < deadline:
+            while not (app.jobs and all(j.status_known for j in app.jobs)) \
+                    and _time.monotonic() < deadline:
+                await pilot.pause(0.05)
+            # The opening is the newest-file Job now, so name the Job this
+            # test edits; what the test asserts is unchanged.
+            app._select_label("water")
+            deadline = _time.monotonic() + 5
+            while not (geometry.session.job is not None
+                       and geometry.session.job.label == "water") \
+                    and _time.monotonic() < deadline:
                 await pilot.pause(0.05)
 
             seen = []
@@ -9904,9 +9966,16 @@ def test_a_typed_value_lands_on_the_geometry_shown():
         async with app.run_test(size=(180, 50)) as pilot:
             geometry = app.query_one("#geometry")
             deadline = _time.monotonic() + 5
-            while not (app.jobs and all(j.status_known for j in app.jobs)
-                       and geometry.session.job is not None
-                       and geometry.session.job.label == "water") and _time.monotonic() < deadline:
+            while not (app.jobs and all(j.status_known for j in app.jobs)) \
+                    and _time.monotonic() < deadline:
+                await pilot.pause(0.05)
+            # The opening is the newest-file Job now, so name the Job this
+            # test edits; what the test asserts is unchanged.
+            app._select_label("water")
+            deadline = _time.monotonic() + 5
+            while not (geometry.session.job is not None
+                       and geometry.session.job.label == "water") \
+                    and _time.monotonic() < deadline:
                 await pilot.pause(0.05)
 
             geometry.focus()
@@ -9970,9 +10039,16 @@ def test_a_step_computes_the_bonds_once():
         async with app.run_test(size=(180, 50)) as pilot:
             geometry = app.query_one("#geometry")
             deadline = _time.monotonic() + 5
-            while not (app.jobs and all(j.status_known for j in app.jobs)
-                       and geometry.session.job is not None
-                       and geometry.session.job.label == "water") and _time.monotonic() < deadline:
+            while not (app.jobs and all(j.status_known for j in app.jobs)) \
+                    and _time.monotonic() < deadline:
+                await pilot.pause(0.05)
+            # The opening is the newest-file Job now, so name the Job this
+            # test edits; what the test asserts is unchanged.
+            app._select_label("water")
+            deadline = _time.monotonic() + 5
+            while not (geometry.session.job is not None
+                       and geometry.session.job.label == "water") \
+                    and _time.monotonic() < deadline:
                 await pilot.pause(0.05)
 
             geometry.focus()
@@ -10041,9 +10117,16 @@ def test_the_tui_writes_a_draft_job():
         async with app.run_test(size=(180, 50)) as pilot:
             geometry = app.query_one("#geometry")
             deadline = _time.monotonic() + 5
-            while not (app.jobs and all(j.status_known for j in app.jobs)
-                       and geometry.session.job is not None
-                       and geometry.session.job.label == "water") and _time.monotonic() < deadline:
+            while not (app.jobs and all(j.status_known for j in app.jobs)) \
+                    and _time.monotonic() < deadline:
+                await pilot.pause(0.05)
+            # The opening is the newest-file Job now, so name the Job this
+            # test edits; what the test asserts is unchanged.
+            app._select_label("water")
+            deadline = _time.monotonic() + 5
+            while not (geometry.session.job is not None
+                       and geometry.session.job.label == "water") \
+                    and _time.monotonic() < deadline:
                 await pilot.pause(0.05)
 
             seen = []
@@ -10262,9 +10345,16 @@ def test_w_asks_for_the_keywords():
         async with app.run_test(size=(180, 50)) as pilot:
             geometry = app.query_one("#geometry")
             deadline = _time.monotonic() + 5
-            while not (app.jobs and all(j.status_known for j in app.jobs)
-                       and geometry.session.job is not None
-                       and geometry.session.job.label == "water") and _time.monotonic() < deadline:
+            while not (app.jobs and all(j.status_known for j in app.jobs)) \
+                    and _time.monotonic() < deadline:
+                await pilot.pause(0.05)
+            # The opening is the newest-file Job now, so name the Job this
+            # test edits; what the test asserts is unchanged.
+            app._select_label("water")
+            deadline = _time.monotonic() + 5
+            while not (geometry.session.job is not None
+                       and geometry.session.job.label == "water") \
+                    and _time.monotonic() < deadline:
                 await pilot.pause(0.05)
 
             geometry.focus()
@@ -10347,9 +10437,16 @@ def test_the_tui_tells_the_agent_what_it_shows():
         async with app.run_test(size=(180, 50)) as pilot:
             geometry = app.query_one("#geometry")
             deadline = _time.monotonic() + 5
-            while not (app.jobs and all(j.status_known for j in app.jobs)
-                       and geometry.session.job is not None
-                       and geometry.session.job.label == "water") and _time.monotonic() < deadline:
+            while not (app.jobs and all(j.status_known for j in app.jobs)) \
+                    and _time.monotonic() < deadline:
+                await pilot.pause(0.05)
+            # The opening is the newest-file Job now, so name the Job this
+            # test edits; what the test asserts is unchanged.
+            app._select_label("water")
+            deadline = _time.monotonic() + 5
+            while not (geometry.session.job is not None
+                       and geometry.session.job.label == "water") \
+                    and _time.monotonic() < deadline:
                 await pilot.pause(0.05)
 
             check("the TUI clears a dead pid's files when it starts",
@@ -10854,9 +10951,16 @@ def test_the_tui_publishes_the_numbering_it_shows():
         async with app.run_test(size=(180, 50)) as pilot:
             geometry = app.query_one("#geometry")
             deadline = _time.monotonic() + 5
-            while not (app.jobs and all(j.status_known for j in app.jobs)
-                       and geometry.session.job is not None
-                       and geometry.session.job.label == "water") and _time.monotonic() < deadline:
+            while not (app.jobs and all(j.status_known for j in app.jobs)) \
+                    and _time.monotonic() < deadline:
+                await pilot.pause(0.05)
+            # The opening is the newest-file Job now, so name the Job this
+            # test edits; what the test asserts is unchanged.
+            app._select_label("water")
+            deadline = _time.monotonic() + 5
+            while not (geometry.session.job is not None
+                       and geometry.session.job.label == "water") \
+                    and _time.monotonic() < deadline:
                 await pilot.pause(0.05)
 
             doc = lambda: steer.read_json(steer.view_path())
@@ -10935,9 +11039,16 @@ def test_the_tui_publishes_an_edit_command():
         async with app.run_test(size=(180, 50)) as pilot:
             geometry = app.query_one("#geometry")
             deadline = _time.monotonic() + 5
-            while not (app.jobs and all(j.status_known for j in app.jobs)
-                       and geometry.session.job is not None
-                       and geometry.session.job.label == "water") and _time.monotonic() < deadline:
+            while not (app.jobs and all(j.status_known for j in app.jobs)) \
+                    and _time.monotonic() < deadline:
+                await pilot.pause(0.05)
+            # The opening is the newest-file Job now, so name the Job this
+            # test edits; what the test asserts is unchanged.
+            app._select_label("water")
+            deadline = _time.monotonic() + 5
+            while not (geometry.session.job is not None
+                       and geometry.session.job.label == "water") \
+                    and _time.monotonic() < deadline:
                 await pilot.pause(0.05)
 
             doc = lambda: steer.read_json(steer.view_path())
@@ -11319,9 +11430,16 @@ def test_the_tui_picks_atoms_by_click():
         async with app.run_test(size=(180, 50)) as pilot:
             geometry = app.query_one("#geometry")
             deadline = _time.monotonic() + 5
-            while not (app.jobs and all(j.status_known for j in app.jobs)
-                       and geometry.session.job is not None
-                       and geometry.session.job.label == "water") and _time.monotonic() < deadline:
+            while not (app.jobs and all(j.status_known for j in app.jobs)) \
+                    and _time.monotonic() < deadline:
+                await pilot.pause(0.05)
+            # The opening is the newest-file Job now, so name the Job this
+            # test edits; what the test asserts is unchanged.
+            app._select_label("water")
+            deadline = _time.monotonic() + 5
+            while not (geometry.session.job is not None
+                       and geometry.session.job.label == "water") \
+                    and _time.monotonic() < deadline:
                 await pilot.pause(0.05)
             title = lambda: geometry.border_title
             while geometry._pick_map is None and _time.monotonic() < deadline:
@@ -11404,9 +11522,16 @@ def test_the_group_keys_reach_the_session():
         async with app.run_test(size=(180, 50)) as pilot:
             geometry = app.query_one("#geometry")
             deadline = _time.monotonic() + 5
-            while not (app.jobs and all(j.status_known for j in app.jobs)
-                       and geometry.session.job is not None
-                       and geometry.session.job.label == "water") and _time.monotonic() < deadline:
+            while not (app.jobs and all(j.status_known for j in app.jobs)) \
+                    and _time.monotonic() < deadline:
+                await pilot.pause(0.05)
+            # The opening is the newest-file Job now, so name the Job this
+            # test edits; what the test asserts is unchanged.
+            app._select_label("water")
+            deadline = _time.monotonic() + 5
+            while not (geometry.session.job is not None
+                       and geometry.session.job.label == "water") \
+                    and _time.monotonic() < deadline:
                 await pilot.pause(0.05)
             seen = []
             real = app.notify
@@ -12084,9 +12209,16 @@ def test_escape_backs_out_one_step():
         async with app.run_test(size=(180, 50)) as pilot:
             geometry = app.query_one("#geometry")
             deadline = _time.monotonic() + 5
-            while not (app.jobs and all(j.status_known for j in app.jobs)
-                       and geometry.session.job is not None
-                       and geometry.session.job.label == "water") and _time.monotonic() < deadline:
+            while not (app.jobs and all(j.status_known for j in app.jobs)) \
+                    and _time.monotonic() < deadline:
+                await pilot.pause(0.05)
+            # The opening is the newest-file Job now, so name the Job this
+            # test edits; what the test asserts is unchanged.
+            app._select_label("water")
+            deadline = _time.monotonic() + 5
+            while not (geometry.session.job is not None
+                       and geometry.session.job.label == "water") \
+                    and _time.monotonic() < deadline:
                 await pilot.pause(0.05)
             title = lambda: geometry.border_title
             geometry.focus()
@@ -12816,9 +12948,16 @@ def test_clicks_land_whatever_the_terminal_reports():
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
-        # Enough Jobs to fill the jobs list of the taller terminal.
+        # Enough Jobs to fill the jobs list of the taller terminal. The first
+        # Job's input is the newest, so the list opens on row 0 as this test
+        # clicks from the top; what it asserts is unchanged.
+        import time as _time
+
+        stamp = _time.time()
         for n in range(48):
-            (root / f"job_{n:02d}.inp").write_text("! HF def2-SVP\n* xyz 0 1\nH 0 0 0\nH 0 0 0.74\n*\n")
+            path = root / f"job_{n:02d}.inp"
+            path.write_text("! HF def2-SVP\n* xyz 0 1\nH 0 0 0\nH 0 0 0.74\n*\n")
+            os.utime(path, (stamp - n, stamp - n))
 
         plain, cells = session(root)
         start, clicked, keyed, clicked_taller, status = plain
@@ -19624,9 +19763,16 @@ def test_view_hands_over_a_build():
         async with app.run_test(size=(180, 50)) as pilot:
             geometry = app.query_one("#geometry")
             deadline = _time.monotonic() + 5
-            while not (app.jobs and all(j.status_known for j in app.jobs)
-                       and geometry.session.job is not None
-                       and geometry.session.job.label == "water") and _time.monotonic() < deadline:
+            while not (app.jobs and all(j.status_known for j in app.jobs)) \
+                    and _time.monotonic() < deadline:
+                await pilot.pause(0.05)
+            # The opening is the newest-file Job now, so name the Job this
+            # test edits; what the test asserts is unchanged.
+            app._select_label("water")
+            deadline = _time.monotonic() + 5
+            while not (geometry.session.job is not None
+                       and geometry.session.job.label == "water") \
+                    and _time.monotonic() < deadline:
                 await pilot.pause(0.05)
 
             doc = lambda: steer.read_json(steer.view_path())
@@ -24197,6 +24343,168 @@ def test_the_rows_have_their_statuses_from_the_first_pass():
         app_module.REFRESH_SECONDS = real
 
 
+def _age_tree(root, seconds_ago):
+    """Set every file under `root` to `seconds_ago` seconds before now."""
+    import time as _time
+    from pathlib import Path
+
+    stamp = _time.time() - seconds_ago
+    for path in Path(root).rglob("*"):
+        if path.is_file():
+            os.utime(path, (stamp, stamp))
+
+
+def _stamp(path, seconds_ago):
+    """Set one file's modification time `seconds_ago` seconds before now."""
+    import time as _time
+
+    stamp = _time.time() - seconds_ago
+    os.utime(path, (stamp, stamp))
+
+
+@contextlib.contextmanager
+def _held_first_pass():
+    """Hold the first full pass open at its first read, so a test can inspect
+    the opening the rows appeared with. Yields (reached, release): `reached`
+    is set when the pass is held, and `release` lets it finish."""
+    import threading
+
+    from orcamon.tui import app as app_module
+
+    reached = threading.Event()
+    release = threading.Event()
+    real = app_module.build_report
+
+    def held(job):
+        reached.set()
+        release.wait(30)
+        return real(job)
+
+    app_module.build_report = held
+    try:
+        yield reached, release
+    finally:
+        release.set()
+        app_module.build_report = real
+
+
+def _open_folders(app) -> set:
+    return set(app.jobs_list.open_folders)
+
+
+def _cursor_row_key(app) -> str:
+    from orcamon.tui.app import JobTree
+
+    table = app.query_one("#job_table", JobTree)
+    return table.coordinate_to_cell_key(table.cursor_coordinate).row_key.value
+
+
+def test_the_tui_opens_on_the_newest_file_job():
+    print("\nthe start: the tree opens on the Job with the newest input or log "
+          "(#212, #216)")
+    import asyncio
+
+    from orcamon.tui.app import MonitorApp
+
+    async def drive(t, newest, marker):
+        app = MonitorApp(t.root, liveness="test", notify_mode="off")
+        async with app.run_test(size=(180, 50)) as pilot:
+            with _held_first_pass() as (reached, release):
+                await _until(lambda: bool(app.jobs) and reached.is_set(), 10, pilot)
+                check(f"when the rows appear, the selection is {newest}",
+                      app.selected_label == newest, f"{app.selected_label!r}")
+                check(f"the cursor's row is {newest}", _cursor_row_key(app) == newest,
+                      _cursor_row_key(app))
+                check("only that Job's branch is open",
+                      _open_folders(app) == {newest}, f"{_open_folders(app)}")
+                release.set()
+            await _settle(app, pilot)
+            await pilot.pause(0.2)
+            check(f"once every Job has a status it is still {newest}",
+                  app.selected_label == newest and _cursor_row_key(app) == newest,
+                  f"{app.selected_label!r} {_cursor_row_key(app)!r}")
+            job = app.selected_job()
+            # The summary's rows carry the chosen Job's own facts (its report
+            # is unique in the tree); the Job's Label is on the geometry
+            # pane's border and its own row (D2).
+            summary = _summary_text(app)
+            check(f"the panes show {newest} read in full",
+                  job is not None and job.parsed
+                  and app.query_one("#geometry").border_subtitle == newest
+                  and marker in summary,
+                  f"parsed={None if job is None else job.parsed} summary={summary!r}")
+
+    with _Tree() as t:
+        _AliveProbe.ALIVE = set()
+        _age_tree(t.root, 3600)
+        _stamp(t.dirs["ts/final"] / "job.out", 10)
+        asyncio.run(drive(t, "ts/final", "OptTS + Freq"))
+
+    with _Tree() as t:
+        _AliveProbe.ALIVE = set()
+        _age_tree(t.root, 3600)
+        _stamp(t.dirs["not_yet"] / "job.inp", 10)
+        asyncio.run(drive(t, "not_yet", "not run"))
+
+
+def test_the_tui_scrolls_the_opening_row_into_view():
+    print("\nthe start: the chosen row is scrolled into view (#212, #216)")
+    import asyncio
+    import tempfile
+    from pathlib import Path
+
+    from orcamon.tui.app import JobTree, MonitorApp
+
+    async def drive(root):
+        app = MonitorApp(root, liveness="mtime", notify_mode="off")
+        async with app.run_test(size=(120, 24)) as pilot:
+            await _until(lambda: bool(app.jobs) and all(
+                job.status_known for job in app.jobs), 10, pilot)
+            await pilot.pause(0.3)
+            table = app.query_one("#job_table", JobTree)
+            row = table.cursor_coordinate.row
+            offset = table.scroll_offset.y
+            visible = table.scrollable_content_region.height
+            check("the selected Label is the newest-file Job, which sorts last",
+                  app.selected_label == "j39", f"{app.selected_label!r}")
+            check("its row is in view: scroll_offset.y <= row < offset + visible rows",
+                  offset <= row < offset + visible,
+                  f"row={row} offset={offset} visible={visible}")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        for i in range(40):
+            d = _water_job(root, f"j{i:02d}")
+            # File systems may stamp two writes in the same tick: order the
+            # jobs explicitly, so the newest-file Job is also the last row.
+            _stamp(d / "job.inp", 7200 - i)
+            _stamp(d / "job.out", 3600 - i)
+        asyncio.run(drive(root))
+
+
+def test_the_tui_starts_on_an_empty_root():
+    print("\nthe start: an empty root opens with no selection and no error "
+          "(#212, #216)")
+    import asyncio
+    import tempfile
+    from pathlib import Path
+
+    from orcamon.tui.app import JobTree, MonitorApp
+
+    async def drive(root):
+        app = MonitorApp(root, liveness="mtime", notify_mode="off")
+        async with app.run_test(size=(120, 40)) as pilot:
+            await _until(lambda: app._last_full_scan is not None, 10, pilot)
+            await pilot.pause(0.2)
+            table = app.query_one("#job_table", JobTree)
+            check("the first pass leaves no selection",
+                  app.selected_label is None, f"{app.selected_label!r}")
+            check("the table has no rows", table.row_count == 0, f"{table.row_count}")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        asyncio.run(drive(Path(tmp)))
+
+
 def test_a_released_job_keeps_naming_its_log():
     print("\nthe TUI's memory: a released Job's row still names its log")
     import asyncio
@@ -24779,6 +25087,9 @@ TESTS = [
     "test_an_opened_finished_job_that_is_rerun_reads_running",
     "test_a_job_left_while_quiet_is_released_with_its_entry",
     "test_the_rows_have_their_statuses_from_the_first_pass",
+    "test_the_tui_opens_on_the_newest_file_job",
+    "test_the_tui_scrolls_the_opening_row_into_view",
+    "test_the_tui_starts_on_an_empty_root",
     "test_a_released_job_keeps_naming_its_log",
     "test_a_row_carries_no_flag_marker",
     "test_a_folder_counts_no_flags",

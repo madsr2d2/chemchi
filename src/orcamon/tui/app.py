@@ -35,6 +35,7 @@ from textual.widgets.option_list import Option
 from textual_plotext import PlotextPlot
 
 from ..core import cache, cheap, paths, remote, selection, steer, vibrations
+from ..core.commandjob import job_file
 from ..core.crestlog import crest_progress
 from ..core.discovery import Listing, discover
 from ..core.draft import (
@@ -2342,6 +2343,30 @@ FOLDER_STYLE = {
 }
 
 
+def _newest_file_time(job: Job) -> float | None:
+    """The latest modification time across a Job's input and its log, or None
+    when it has neither (#212, #216).
+
+    The input is the `.inp` for ORCA and the job file for an xtb or CREST run
+    when one exists; the log is the file the Job's state names. A missing file
+    is skipped, so a Job with no log still counts its fresh input (story 4)."""
+    paths = []
+    if job.state.program == "orca":
+        paths.append(job.inp_path)
+    else:
+        paths.append(job_file(job.state.path, job.state.stem, job.state.program))
+    out_path = job.out_path
+    if out_path is not None:
+        paths.append(out_path)
+    times = []
+    for path in paths:
+        try:
+            times.append(path.stat().st_mtime)
+        except OSError:
+            continue
+    return max(times) if times else None
+
+
 def _folder_cell(rollup: tuple[str, int] | None, palette: dict[str, str]) -> Text:
     """A folder row's status cell (D5, D9): the list's unthemed rollup -- the
     pure tree's most severe kind and its count -- worded by the pure tree and
@@ -3389,6 +3414,39 @@ class MonitorApp(App):
         self.update_detail()
         self._ensure_read(self.selected_job())
 
+    def _opening_facts(self) -> list[tuple[str, str | None, float | None, float | None]]:
+        """The facts `JobsList.opening` ranks (#215, #216), in the list's
+        order: each Job's status value (None until a scan knows it), its
+        liveness start time (None when the source cannot give one) and its
+        newest-file time (None with no input or log to stat). The list stays
+        terminal- and filesystem-free: the stat happens here."""
+        facts = []
+        for job in self.jobs:
+            liveness = job.liveness
+            facts.append((
+                job.label,
+                job.status.value if job.status_known else None,
+                None if liveness is None else liveness.since,
+                _newest_file_time(job),
+            ))
+        return facts
+
+    def _open_at(self, label: str) -> None:
+        """Open the list on `label` (#212, #216): select it, make its folders
+        the only ones open, put the cursor on its row scrolled into view, and
+        show it in the panes, reading it in full as any opened Job is."""
+        self.selected_label = label
+        self.jobs_list.set_folds(
+            set(jobtree.ancestors(label, self._tree_entries())))
+        self._rebuild_rows()
+        table = self.query_one("#job_table", JobTree)
+        try:
+            table.move_cursor(row=table.get_row_index(label))
+        except RowDoesNotExist:
+            pass
+        self.update_detail()
+        self._ensure_read(self.selected_job())
+
     def _ensure_read(self, job: Job | None) -> None:
         """Ask for a scan when the opened Job has no full state: opening it
         reads it in full (#204, #207), on the scan worker as ever."""
@@ -4014,12 +4072,11 @@ class MonitorApp(App):
             self.selected_label = successor
         if first and self.jobs:
             # The first Jobs arrive from the worker's walk (#204, #210): the
-            # tree opens on the first one's branch, as it did when the walk
-            # ran in `on_mount`.
-            self.selected_label = self.jobs[0].label
-            entries = self._tree_entries()
-            self.jobs_list.set_folds(
-                set(jobtree.ancestors(self.jobs[0].label, entries)))
+            # tree opens on the Job the list names (#212, #216) -- with no
+            # status known yet, the one with the newest input or log.
+            label = self.jobs_list.opening(self._opening_facts())
+            if label is not None:
+                self._open_at(label)
         self._rebuild_rows()
         if first:
             self.update_detail()
