@@ -208,8 +208,12 @@ class Job:
         from it rather than parsing the output from zero. The state object is
         replaced, not emptied, so nothing derived from the old contents can
         outlive it."""
+        has_out = self.state.has_out
         self.state = new_state(self.state.path, self.state.stem,
                                self.state.program, self.state.log_name)
+        # Whether a log is there is the row's fact (its Shown file), not
+        # part of the full state: keeping it keeps the row as it was.
+        self.state.has_out = has_out
         self.input = None
         self._input_mtime = None
         self.input_qm = None
@@ -384,6 +388,22 @@ class Job:
         """The QM region to draw: the output's QM atoms once it has printed
         them, else the QMAtoms the input names (D2)."""
         return self.state.qm_atom_indices if self.state.qm_atom_indices else self.input_qm
+
+    def log_moved(self) -> bool:
+        """Whether the log changed since it was last read: it grew, shrank
+        or was replaced -- what a re-run does to a finished Job's log. False
+        when there is no log."""
+        out_path = self.out_path
+        if out_path is None:
+            return False
+        try:
+            st = out_path.stat()
+        except OSError:
+            return False
+        # The mtime and inode the last read recorded, not the offset: a log
+        # that ends inside a line keeps its offset short of its size for good.
+        return (st.st_mtime != self.state.mtime or st.st_size < self.state.offset
+                or (self.state.inode is not None and st.st_ino != self.state.inode))
 
     def pending_bytes(self) -> int:
         """How much of this job's log it has still to read -- the order key

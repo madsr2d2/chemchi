@@ -24003,6 +24003,144 @@ def test_a_running_job_is_never_released_and_still_raises_its_event():
         asyncio.run(drive(t, t.root.parent / "running_hook.log"))
 
 
+def test_an_opened_finished_job_that_is_rerun_reads_running():
+    print("\nthe TUI's memory: a finished Job read in full is seen re-run")
+    import asyncio
+
+    from orcamon.core.status import may_still_run
+    from orcamon.tui.app import MonitorApp
+
+    async def drive(t):
+        app = MonitorApp(t.root, liveness="test", notify_mode="off")
+        async with app.run_test(size=(180, 50)) as pilot:
+            await _settle(app, pilot)
+            done = next(job for job in app.jobs if job.label == "opt_done")
+            app._select_label("opt_done")
+            await _until(lambda: done.parsed, 8, pilot)
+            check("opt_done is read in full and finished",
+                  done.parsed and app.jobs_list.status_fact("opt_done")[1] == "finished",
+                  f"{app.jobs_list.status_fact('opt_done')}")
+
+            # Re-run in place: its ORCA alive again, its log rewritten.
+            (t.dirs["opt_done"] / "job.out").write_text(_opt(1, [-76.10]) + "\n")
+            _AliveProbe.ALIVE = {t.dirs["scan_running"], t.dirs["opt_done"].resolve()}
+
+            def running() -> bool:
+                app.refresh_all()
+                fact = app.jobs_list.status_fact("opt_done")
+                return fact is not None and fact[1] == "running"
+            seen = await _until(running, 8, pilot)
+            check("its row reads running once the re-run starts", seen,
+                  f"{app.jobs_list.status_fact('opt_done')}")
+            check("and the delete refusal sees it may still run", may_still_run(done))
+
+    with _Tree() as t:
+        asyncio.run(drive(t))
+
+
+def test_a_job_left_while_quiet_is_released_with_its_entry():
+    print("\nthe TUI's memory: a Job left while quiet is released, its entry written")
+    import asyncio
+    import time as _time
+
+    from orcamon.core import cache
+    from orcamon.tui.app import MonitorApp
+
+    async def drive(t):
+        # Liveness from file ages, as on a login node: a stopped Job is quiet.
+        app = MonitorApp(t.root, liveness="mtime", notify_mode="off")
+        async with app.run_test(size=(180, 50)) as pilot:
+            await _settle(app, pilot)
+            quiet = next(job for job in app.jobs if job.label == "zz_quiet")
+            app._select_label("zz_quiet")
+            await _until(lambda: quiet.parsed, 8, pilot)
+            check("the quiet Job is read in full when opened",
+                  quiet.parsed and quiet.status.value == "quiet",
+                  f"parsed={quiet.parsed} status={quiet.status.value}")
+
+            app._select_label("opt_done")
+            entry = cache.entry_path(quiet.out_path)
+
+            def released() -> bool:
+                app.refresh_all()
+                return entry.exists() and quiet.state.offset == 0
+            # The memory a full state holds has no observable but the state
+            # itself: a released Job's fresh state has read nothing.
+            ok = await _until(released, 8, pilot)
+            check("moving away writes its cache entry and drops its full state", ok,
+                  f"entry={entry.exists()} offset={quiet.state.offset}")
+
+    with _Tree() as t:
+        quiet_dir = t.root / "zz_quiet"
+        quiet_dir.mkdir()
+        (quiet_dir / "job.inp").write_text(_OPT_FREQ)
+        out = quiet_dir / "job.out"
+        out.write_text(_opt(3, [-1.0, -1.1, -1.2], converged=False) + "\n")
+        stamp = _time.time() - 4000
+        os.utime(out, (stamp, stamp))
+        asyncio.run(drive(t))
+
+
+def test_the_rows_have_their_statuses_from_the_first_pass():
+    print("\nthe start: the walk's own pass gives every row its status")
+    import asyncio
+
+    from orcamon.tui import app as app_module
+    from orcamon.tui.app import MonitorApp
+
+    async def drive(t):
+        app = MonitorApp(t.root, liveness="test", notify_mode="off")
+        async with app.run_test(size=(180, 50)) as pilot:
+            await _settle(app, pilot)
+            check("every Job has a status with no tick after the first pass",
+                  app.jobs and all(job.status_known for job in app.jobs),
+                  f"{[(job.label, job.status_known) for job in app.jobs]}")
+
+    # No second tick within the test: only the pass that walked can answer.
+    real = app_module.REFRESH_SECONDS
+    app_module.REFRESH_SECONDS = 3600.0
+    try:
+        with _Tree() as t:
+            asyncio.run(drive(t))
+    finally:
+        app_module.REFRESH_SECONDS = real
+
+
+def test_a_released_job_keeps_naming_its_log():
+    print("\nthe TUI's memory: a released Job's row still names its log")
+    import asyncio
+
+    from orcamon.tui import app as app_module
+    from orcamon.tui.app import MonitorApp
+
+    async def drive(t):
+        app = MonitorApp(t.root, liveness="test", notify_mode="off")
+        async with app.run_test(size=(180, 50)) as pilot:
+            await _settle(app, pilot)
+            done = next(job for job in app.jobs if job.label == "opt_done")
+            app._select_label("opt_done")
+            await _until(lambda: done.parsed, 8, pilot)
+            check("the opened Job's row names its log",
+                  app.jobs_list.shown_files().get("opt_done") == "job.out",
+                  f"{app.jobs_list.shown_files().get('opt_done')!r}")
+            # Opening opt_maxiter asks for the one pass that releases opt_done.
+            app._select_label("opt_maxiter")
+            await _until(lambda: not done.parsed, 8, pilot)
+            await pilot.pause(0.3)
+            check("after the release its row still names its log",
+                  app.jobs_list.shown_files().get("opt_done") == "job.out",
+                  f"{app.jobs_list.shown_files().get('opt_done')!r}")
+
+    # No tick between the release and the look, so a later cheap status
+    # cannot put the log name back.
+    real = app_module.REFRESH_SECONDS
+    app_module.REFRESH_SECONDS = 3600.0
+    try:
+        with _Tree() as t:
+            asyncio.run(drive(t))
+    finally:
+        app_module.REFRESH_SECONDS = real
+
 # --- Rows, rollups and the status Sort follow statuses only (#204, #209) ---
 
 def test_a_row_carries_no_flag_marker():
@@ -24546,6 +24684,10 @@ TESTS = [
     "test_moving_away_releases_a_job_and_reopening_resumes_its_cache",
     "test_the_full_states_follow_the_opened_and_running_jobs",
     "test_a_running_job_is_never_released_and_still_raises_its_event",
+    "test_an_opened_finished_job_that_is_rerun_reads_running",
+    "test_a_job_left_while_quiet_is_released_with_its_entry",
+    "test_the_rows_have_their_statuses_from_the_first_pass",
+    "test_a_released_job_keeps_naming_its_log",
     "test_a_row_carries_no_flag_marker",
     "test_a_folder_counts_no_flags",
     "test_the_status_sort_ranks_by_status_alone",
