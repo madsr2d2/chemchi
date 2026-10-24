@@ -61,6 +61,9 @@ TS_RUN_TYPES = frozenset({"optts", "scants", "neb-ts", "zoom-neb-ts"})
 OPT_RUN_TYPES = frozenset({
     "opt", "copt", "zopt", "gdiis-opt", "looseopt", "normalopt", "tightopt", "verytightopt",
 })
+# The run types that ASK for frequencies: a job with one of them owes a
+# frequency result, whether or not it also optimizes.
+FREQ_RUN_TYPES = frozenset({"freq", "numfreq", "anfreq"})
 
 
 def output_age(state: JobState, now: float | None = None) -> float | None:
@@ -131,8 +134,8 @@ class Flag:
 # they are reported.
 FLAG_CODES = (
     "failed", "stopped", "quiet", "opt_not_converged", "scan_incomplete",
-    "irc_not_converged", "ts_hessian", "ts_imaginary", "minimum_imaginary", "qm2_errors",
-    "hessian_incomplete", "no_log",
+    "irc_not_converged", "ts_hessian", "ts_imaginary", "minimum_imaginary", "freq_missing",
+    "qm2_errors", "hessian_incomplete", "no_log",
 )
 
 
@@ -202,6 +205,20 @@ def attention(
             flags.append(Flag("ts_imaginary", f"{_imag(n)} (a TS wants 1)"))
         elif is_opt and not is_ts and n >= 1:
             flags.append(Flag("minimum_imaginary", f"{_imag(n)} after a minimum search"))
+
+    # A job that asked for frequencies owes a FINAL frequency block. One
+    # computed mid-optimization was a Hessian for that step, so `freqs_final`
+    # stays False and the debt stands. What the job did print is often the
+    # optimizer's negative-eigenvalue count, which reads like a TS result and
+    # is not one -- hence this flag's wording. `hessian_incomplete` says the
+    # same thing more specifically, so it wins where it fires.
+    if (status is Status.FINISHED and state.program == "orca"
+            and runs & FREQ_RUN_TYPES and not state.freqs_final
+            and not state.numerical_incomplete):
+        flags.append(Flag(
+            "freq_missing",
+            "asked for Freq but has no frequencies; the negative-eigenvalue count is "
+            "the optimizer's, not a frequency result"))
 
     if state.qm2_error_count:
         flags.append(Flag("qm2_errors", _plural(state.qm2_error_count, "QM2 error")))
