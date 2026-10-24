@@ -2231,13 +2231,13 @@ options:
 ```
 usage: orcamon focus [-h] [--root DIR] [--liveness {auto,process,slurm,mtime}]
                      [--quiet-after S] [--no-cache] [--atoms I,J,…] [--group SPEC]
-                     [--point N] [--step S] [--cycle C] [--mode N] [--timeout S]
-                     [--json]
+                     [--point N] [--step S] [--cycle C] [--mode N] [--beside JOB]
+                     [--beside-atoms J,…] [--timeout S] [--json]
                      JOB
 
 show a job in the person's orcamon TUI: a geometry, picked atoms, a mode
 
-example: orcamon focus opt/ts --atoms 12,15
+example: orcamon focus opt/ts --atoms 12,15 --beside opt/rc --beside-atoms 3
 
 positional arguments:
   JOB                   a job directory, a .inp/.out file, or (part of) a job's label
@@ -2262,6 +2262,9 @@ options:
   --step S              scan step (its last cycle unless --cycle)
   --cycle C             optimization cycle (within --step for a scan)
   --mode N              animate this normal mode (ORCA's mode number)
+  --beside JOB          show a second job in the same pane, side by side: the pair view
+  --beside-atoms J,…    the second job's own atoms to ring and measure: its own 0-based
+                        numbers, comma-separated
   --timeout S           seconds to wait for the TUI to take it; 0 queues it and returns
                         (default: 5.0)
   --json                print one JSON document instead of text

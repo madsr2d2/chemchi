@@ -10047,6 +10047,147 @@ def test_an_unreadable_input_is_an_error_not_a_raise():
 
 # Every test this script runs, in order. The entry point runs only this list,
 # so a test left out of it never runs.
+def test_the_pair_session_keeps_one_map_from_drawn_atom_to_job():
+    print("\nthe pair state is one value: the two jobs' atoms in one list, and a "
+          "total map from every drawn atom to its own job and number (#243)")
+    from orcamon.core.report import geometry_shown
+    from orcamon.tui.editsession import EditSession
+
+    first = _session_job(cycles=1)
+    second = _session_job(stem="other", cycles=1)
+    first_atoms = [("O", 0.0, 0.0, 0.0), ("H", 0.96, 0.0, 0.0)]
+    second_atoms = [("C", 0.0, 0.0, 0.0), ("H", 1.09, 0.0, 0.0),
+                    ("H", -0.36, 1.03, 0.0)]
+
+    session = EditSession()
+    session.show(first, None)
+    session.set_picks((1,))
+    session.set_group({0, 1})
+    outcome = session.show_pair(first, None, "first", first_atoms,
+                                second, "second", second_atoms,
+                                first_picks=(1,), second_picks=(2,))
+
+    check("showing a pair reports the change and draws exactly the two jobs' atoms",
+          outcome.changed and outcome.shown_changed
+          and [atom[0] for atom in session.atoms] == ["O", "H", "C", "H", "H"]
+          and session.atoms[:len(first_atoms)] == first_atoms
+          and session.atoms[len(first_atoms):] == second_atoms,
+          f"{outcome} {session.atoms}")
+    pair = session.pair
+    check("every drawn atom maps to exactly one (job, number), and the number is "
+          "inside that job's atom count",
+          pair is not None and len(pair.owners) == len(pair.atoms)
+          and all(pair.owners[index] == (("first", index) if index < len(first_atoms)
+                                         else ("second", index - len(first_atoms)))
+                  for index in range(len(pair.atoms)))
+          and [number for _label, number in pair.owners]
+          == [0, 1, 0, 1, 2],
+          f"{None if pair is None else pair.owners}")
+    check("the label map numbers each atom in its own job, not in the drawn list",
+          pair is not None
+          and pair.label_map() == {0: 0, 1: 1, 2: 0, 3: 1, 4: 2},
+          f"{None if pair is None else pair.label_map()}")
+    check("the picks are the two requests' own numbers, drawn indices in pick order",
+          session.picks == (1, len(first_atoms) + 2), f"{session.picks}")
+    check("the old group is gone, the pair draws no QM split, and the first job's "
+          "atoms come first",
+          session.group == frozenset() and session.qm_region(first) is None
+          and session.atoms_for(first, None) is session.pair.atoms,
+          f"{session.group} {session.qm_region(first)}")
+
+    # Thread-safety, pinned rather than shown: a drawing worker reads the
+    # session from its own thread, so it must never see the new pair beside
+    # the old picks or group. A test cannot schedule that interleaving, so it
+    # pins the order in `show_pair`: the old state clears before the one
+    # `PairState` is assigned, the way `show` orders a new job.
+    source = (Path(__file__).resolve().parents[1]
+              / "src" / "orcamon" / "tui" / "editsession.py").read_text()
+    body = source[source.index("    def show_pair("):source.index("    def clear_pair(")]
+    check("show_pair clears the old picks and group before it assigns the pair",
+          body.index("self.picks = ()") < body.index("self.pair = PairState(")
+          and body.index("self.group = frozenset()") < body.index("self.pair = PairState("),
+          "the pair is assigned before the old state is cleared")
+
+    check("the same job and point leave the pair alone",
+          session.show(first, None).shown_changed is False
+          and session.pair is not None, f"{session.pair}")
+    check("another point of the same job leaves the pair",
+          session.show(first, first.state.points[0]).shown_changed
+          and session.pair is None and session.picks == (),
+          f"{session.pair} {session.picks}")
+
+    session.show_pair(first, None, "first", first_atoms, second, "second",
+                      second_atoms, first_picks=(0,), second_picks=(1,))
+    outcome = session.clear_pair()
+    check("leaving the pair keeps the first job drawn as the single job it is",
+          outcome.changed and session.pair is None and session.picks == ()
+          and session.atoms == geometry_shown(first, None)[0],
+          f"{outcome} {session.atoms}")
+
+
+def test_the_pair_session_refuses_every_write_with_one_notice():
+    print("\nthe pair view refuses every edit, group action, QM-region change and "
+          "w with the one picks-only outcome (#243)")
+    from orcamon.core import edit as geometry_edit
+    from orcamon.tui.editsession import EditSession, PendingEdit
+
+    expected = "picks only: the pair view is read-only apart from the picks"
+    first = _session_job(atoms=[("C", 0.0, 0.0, 0.0), ("C", 3.0, 0.0, 0.0)],
+                         cycles=1)
+    second = _session_job(stem="other", cycles=1)
+    base = first.state.points[-1].atoms
+    picks = (0, 1)
+    result = geometry_edit.set_value(base, picks, 2.5)
+    edit = PendingEdit(job=first, base=base, picked=picks, target=2.5,
+                       result=result, action=geometry_edit.set_text(picks, result),
+                       where="latest")
+
+    session = EditSession()
+    session.show_pair(first, None, "first", base, second, "second",
+                      [("C", 0.0, 0.0, 0.0)], first_picks=(0,), second_picks=())
+    session.edits.append(edit)
+    session.qm_change = (frozenset(), frozenset({0}))
+
+    calls = [
+        ("set_group", lambda: session.set_group({0})),
+        ("set_qm_change", lambda: session.set_qm_change((frozenset(), frozenset({0, 1})))),
+        ("set_preview", lambda: session.set_preview(None)),
+        ("value_prompt", session.value_prompt),
+        ("move_prompt", session.move_prompt),
+        ("preview_value", lambda: session.preview_value(1.0)),
+        ("preview_move", lambda: session.preview_move(1.0)),
+        ("step", lambda: session.step(1.0)),
+        ("grow", lambda: session.grow([])),
+        ("molecule", lambda: session.molecule([])),
+        ("shrink", lambda: session.shrink([])),
+        ("move_picks", session.move_picks),
+        ("cycle_qm", session.cycle_qm),
+        ("write_target", session.write_target),
+        ("written", session.written),
+    ]
+    outcomes = [(name, call()) for name, call in calls]
+    check("every write returns the same refusal, and changes nothing",
+          all(outcome.refusal == expected and not outcome.changed
+              and outcome.edits_dropped == 0 and outcome.info is None
+              for _name, outcome in outcomes),
+          f"{[(name, outcome.refusal) for name, outcome in outcomes if outcome.refusal != expected]}")
+    check("and the session still holds exactly the state it was given",
+          session.pair is not None and session.picks == (0,)
+          and session.group == frozenset() and len(session.edits) == 1
+          and session.qm_change == (frozenset(), frozenset({0})),
+          f"{session.picks} {session.group} {len(session.edits)} {session.qm_change}")
+
+    check("the picks themselves are not a refusal: set_picks still works",
+          session.set_picks((1,)).changed and session.picks == (1,),
+          f"{session.picks}")
+    check("escape clears the picks first and keeps the pair",
+          session.back_out().backed_out == "picks" and session.picks == ()
+          and session.pair is not None, f"{session.pair} {session.picks}")
+    check("an escape with no picks leaves the pair, keeping the pending edits",
+          session.back_out().backed_out == "pair" and session.pair is None
+          and len(session.edits) == 1, f"{session.pair} {len(session.edits)}")
+
+
 TESTS = [
     "test_the_frame_pacer_answers_the_interval_plain_numbers_show",
     "test_the_frame_pacer_paces_by_the_wire_backlog",
@@ -10247,6 +10388,8 @@ TESTS = [
     "test_a_job_with_no_input_shows_nothing",
     "test_the_input_text_is_bounded_to_one_mib",
     "test_an_unreadable_input_is_an_error_not_a_raise",
+    "test_the_pair_session_keeps_one_map_from_drawn_atom_to_job",
+    "test_the_pair_session_refuses_every_write_with_one_notice",
 ]
 
 
