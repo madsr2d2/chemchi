@@ -47,7 +47,7 @@ from ..core.geometry import (
     describe_measurement, measure, parse_atom_list, pick_atom, principal_axes,
     toggle_selection, view_along,
 )
-from ..core.job import Job
+from ..core.job import InputText, Job
 from ..core.liveness import lookup, make_probe, resolved
 from ..core.parser import HISTORY_LEN
 from ..core import bondorders
@@ -2563,6 +2563,7 @@ KEY_PANEL = {
         ("tab ⇧tab", ("focus_next", "focus_previous"), "next / prev"),
         ("b", ("agent_back",), "back"),
         ("q", ("quit",), "quit"),
+        ("I", ("show_input",), "input"),
     ),
     "geometry · view": (
         ("←→↑↓", ("rotate_left", "rotate_right", "rotate_up", "rotate_down"), "rotate / tilt"),
@@ -2651,6 +2652,59 @@ class KeysPanel(OverlayScreen):
         self.dismiss(None)
 
     def key_question_mark(self, event: Key) -> None:
+        event.stop()
+        self.dismiss(None)
+
+
+def input_renderable(shown: InputText) -> Text:
+    """The pop-up's text as drawn: the file's own text, never markup; a file
+    the core cut at 1 MiB ends with its truncation line, drawn dim (#232)."""
+    if not shown.truncated:
+        return Text(shown.text)
+    body, _, cut = shown.text.rpartition("\n")
+    return Text.assemble((body + "\n", ""), (cut, "dim"))
+
+
+class InputPanel(OverlayScreen):
+    """`I`: the selected job's input file, read-only, in the shared frame
+    (#232).
+
+    The text is the snapshot the core took when the key opened the panel, so
+    it does not follow refreshes. It sits unwrapped in a container that
+    scrolls both ways, so a long `!` or geometry line keeps its columns, and
+    the file's own line breaks are the only ones shown. `I` and `esc` both
+    stop the key and dismiss, as the keys panel's keys do, so neither reaches
+    the panes behind."""
+
+    DEFAULT_CSS = """
+    InputPanel ScrollableContainer {
+        width: 1fr;
+        height: 1fr;
+        overflow: auto auto;
+    }
+    InputPanel #input-text {
+        width: auto;
+        text-wrap: nowrap;
+    }
+    """
+
+    def __init__(self, shown: InputText) -> None:
+        super().__init__()
+        self._shown = shown
+
+    def compose(self) -> ComposeResult:
+        with popup(self._shown.title, "I · esc close"):
+            with ScrollableContainer():
+                yield Static(input_renderable(self._shown), id="input-text",
+                             markup=False)
+
+    def key_upper_i(self, event: Key) -> None:
+        # Stop the key, as `KeysPanel.key_question_mark` does: otherwise it
+        # bubbles on to the app's `I` binding and opens the panel again.
+        event.stop()
+        self.dismiss(None)
+
+    def key_escape(self, event: Key) -> None:
         event.stop()
         self.dismiss(None)
 
@@ -2780,6 +2834,7 @@ class MonitorApp(App):
         ("shift+tab", "focus_previous", "Previous pane"),
         ("b", "agent_back", "Back"),
         ("question_mark", "show_keys", "Keys"),
+        ("I", "show_input", "Input"),
     ]
 
     def get_driver_class(self) -> type[Driver]:
@@ -3667,6 +3722,35 @@ class MonitorApp(App):
     def action_show_keys(self) -> None:
         """`?`: the key panel (D10)."""
         self.push_screen(KeysPanel())
+
+    def action_show_input(self) -> None:
+        """`I`: the selected job's input file, read-only, in the shared pop-up
+        frame (#232).
+
+        The job is the row under the jobs list's cursor, so a folder row never
+        opens the last job's file. The core picks the file and the TUI decides
+        nothing about which one to read. With another pop-up on top the key
+        opens nothing, so pop-ups never stack."""
+        if isinstance(self.screen, OverlayScreen):
+            return
+        table = self.query_one("#job_table", JobTree)
+        rows = self.jobs_list.visible_rows
+        index = table.cursor_coordinate.row
+        row = rows[index] if 0 <= index < len(rows) else None
+        label = row.job if row is not None else None
+        job = next((one for one in self.jobs if one.label == label), None)
+        if job is None:
+            self.notify("no job selected")
+            return
+        shown = job.input_text()
+        if shown is None:
+            self.notify("this job has no input file")
+            return
+        if shown.error is not None:
+            self.notify(f"cannot read {shown.title}: {shown.error}",
+                        severity="warning")
+            return
+        self.push_screen(InputPanel(shown))
 
     def action_pick_theme(self) -> None:
         """`T`: choose the colour scheme, previewed as the highlight moves

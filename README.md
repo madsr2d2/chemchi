@@ -260,14 +260,15 @@ a job restarted some other way, where liveness cannot see it, can read
   disappears is shown as `gone`.
 - Keys: `q` quit, `r` refresh, `m` maximize the geometry, `<`/`>` narrow or
   widen the side column, `tab`/`shift+tab` move between the panes, `b`
-  returns to where you were before the agent's last `orcamon focus`, and `?`
-  lists every key. Every pop-up — `?`, the theme picker, the atom prompt and
-  the value prompts — shares one frame and names on its bottom border the keys
-  that close it. In the chart, left/right scrub through geometries, `end`
-  follows the newest, and `a` shows all cycles of a scan. In the geometry
-  pane, arrows rotate and tilt, Shift+arrows pan, `+`/`-`/`=` zoom unless
-  the newest edit is live (then they step it), `l` toggles the atom labels, off by
-  default (the atoms' index numbers, in both panes), `v`
+  returns to where you were before the agent's last `orcamon focus`, `I`
+  shows the selected job's input file, read-only; `I` or `esc` closes it, and
+  `?` lists every key. Every pop-up — `?`, the theme picker, the atom prompt,
+  the value prompts and the input pop-up — shares one frame and names on its
+  bottom border the keys that close it. In the chart, left/right scrub through
+  geometries, `end` follows the newest, and `a` shows all cycles of a scan. In
+  the geometry pane, arrows rotate and tilt, Shift+arrows pan, `+`/`-`/`=`
+  zoom unless the newest edit is live (then they step it), `l` toggles the
+  atom labels, off by default (the atoms' index numbers, in both panes), `v`
   cycles the representation, `f` toggles fog, `x` shows the QM region through
   the environment, `i` animates the job's imaginary normal
   modes, `n` steps through its real modes, lowest frequency first, `s` picks
