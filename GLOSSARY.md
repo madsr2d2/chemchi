@@ -71,8 +71,9 @@ not inherit its source's note, and its own is what `--note TEXT` gives.
 _Avoid_: comment, header
 
 **Provenance line**:
-A leading `# orcamon` line -- `draft:`, `new:`, `replace:` in an ORCA input,
-`crest job:` in a job file -- that names the job a new job was made from by its
+A leading `# orcamon` line -- `draft:`, `new:` (of a structure file, or
+`new: smiles …` of a SMILES), `replace:` in an ORCA input, `crest job:` in a
+job file -- that names the job a new job was made from by its
 Label, followed by the geometry it used: the point (`· cycle N`,
 `· structure N`, `· latest`). A draft carries its ancestors' lines, newest
 first, so its lineage survives a deleted parent. When a person reorganises the

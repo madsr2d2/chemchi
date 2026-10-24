@@ -25,6 +25,7 @@ from rdkit import Chem
 from rdkit.Chem import AllChem, rdDetermineBonds, rdMolAlign, rdMolDescriptors
 
 from . import BuildError
+from .embed import embed_and_relax
 
 
 @dataclass
@@ -98,6 +99,7 @@ def _fragment(fragment: str, picks: int) -> tuple[Chem.Mol, list[int], dict[int,
 def _conformers(mol: Chem.Mol, dummies: list[int], seed: int, count: int) -> Chem.Mol:
     """The fragment with every dummy turned into a methyl stand-in, embedded
     and MMFF-optimised: the shapes that will be fitted onto the sites (D5).
+    The settings are this command's own: 500 iterations, and never UFF.
     """
     proxy = Chem.RWMol(mol)
     for idx in dummies:
@@ -105,12 +107,11 @@ def _conformers(mol: Chem.Mol, dummies: list[int], seed: int, count: int) -> Che
         atom.SetAtomicNum(6)
         atom.SetAtomMapNum(0)
     mol = Chem.AddHs(proxy.GetMol())
-    params = AllChem.ETKDGv3()
-    params.randomSeed = seed
-    ids = AllChem.EmbedMultipleConfs(mol, count, params)
-    AllChem.MMFFOptimizeMoleculeConfs(mol, maxIters=500)
-    if not ids:
-        raise BuildError("the fragment could not be given 3D coordinates")
+    try:
+        mol, _field, _warnings = embed_and_relax(mol, conformers=count, seed=seed,
+                                                 max_iters=500, allow_uff=False)
+    except BuildError:
+        raise BuildError("the fragment could not be given 3D coordinates") from None
     return mol
 
 
