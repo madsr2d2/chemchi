@@ -6165,7 +6165,7 @@ def test_view_text_ignores_the_geometry_energy_keys():
 
 
 def test_the_tui_cycles_real_modes():
-    print("\nthe TUI's I cycles the real modes, lowest frequency first; i keeps the imaginary ones")
+    print("\nthe TUI's n cycles the real modes, lowest frequency first; i keeps the imaginary ones")
     import asyncio
     import tempfile
     import time as _time
@@ -6187,12 +6187,17 @@ def test_the_tui_cycles_real_modes():
 
             await pilot.press("I")
             await pilot.pause(0.2)
-            check("I starts the real cycle at its lowest mode and the title names it",
+            check("I no longer cycles the real modes: n is their key",
+                  geometry.mode_index is None, f"{geometry.mode_index} {title()!r}")
+
+            await pilot.press("n")
+            await pilot.pause(0.2)
+            check("n starts the real cycle at its lowest mode and the title names it",
                   geometry.mode_index == 5 and "mode 5 50.0 cm-1 (real 1/5)" in title(),
                   f"{geometry.mode_index} {title()!r}")
-            await pilot.press("I")
+            await pilot.press("n")
             await pilot.pause(0.2)
-            check("I steps on to the next real mode and counts the position",
+            check("n steps on to the next real mode and counts the position",
                   geometry.mode_index == 4 and "(real 2/5)" in title(),
                   f"{geometry.mode_index} {title()!r}")
             await pilot.press("i")
@@ -6200,23 +6205,23 @@ def test_the_tui_cycles_real_modes():
             check("i on a real mode starts the imaginary cycle at its first",
                   geometry.mode_index == 3 and "mode 3 -150.0 cm-1 (1/1)" in title(),
                   f"{geometry.mode_index} {title()!r}")
-            await pilot.press("I")
+            await pilot.press("n")
             await pilot.pause(0.2)
-            check("I on an imaginary mode starts the real cycle at its lowest again",
+            check("n on an imaginary mode starts the real cycle at its lowest again",
                   geometry.mode_index == 5, f"{geometry.mode_index} {title()!r}")
             for _ in range(4):
-                await pilot.press("I")
+                await pilot.press("n")
                 await pilot.pause(0.2)
             check("the real cycle reaches the highest mode and says so",
                   geometry.mode_index == 8 and "mode 8 400.0 cm-1 (real 5/5)" in title(),
                   f"{geometry.mode_index} {title()!r}")
-            await pilot.press("I")
+            await pilot.press("n")
             await pilot.pause(0.2)
-            check("and I past the last turns the animation off, title and all",
+            check("and n past the last turns the animation off, title and all",
                   geometry.mode_index is None and "cm-1" not in title(),
                   f"{geometry.mode_index} {title()!r}")
 
-            await pilot.press("I")
+            await pilot.press("n")
             geometry._mode_s = 1.0
             drawn = geometry._apply_mode(list(app.selected_job().state.atoms),
                                          app.selected_job())
@@ -9908,8 +9913,8 @@ def test_the_tui_writes_several_edits_as_one_draft():
                 os.environ["XDG_STATE_HOME"] = saved
 
 
-def test_the_tui_refuses_i_and_I_while_edits_are_pending():
-    print("\ni and I refuse while edits are pending; focus drops them with the "
+def test_the_tui_refuses_i_and_n_while_edits_are_pending():
+    print("\ni and n refuse while edits are pending; focus drops them with the "
           "notice; a bare G change still lets the modes run (#121)")
     import asyncio
     import tempfile
@@ -9961,9 +9966,9 @@ def test_the_tui_refuses_i_and_I_while_edits_are_pending():
                   and "w writes them, esc removes them" in seen,
                   f"{pane.session.edits} {pane.mode_index} {seen!r}")
 
-            await pilot.press("I")
+            await pilot.press("n")
             await pilot.pause(0.2)
-            check("I refuses the same way",
+            check("n refuses the same way",
                   len(pane.session.edits) == 2
                   and pane.mode_index is None
                   and seen.count("w writes them, esc removes them") == 2,
@@ -10005,9 +10010,9 @@ def test_the_tui_refuses_i_and_I_while_edits_are_pending():
                   pane.mode_index is not None, f"{pane.mode_index}")
             await pilot.press("escape")
             await pilot.pause(0.2)
-            await pilot.press("I")
+            await pilot.press("n")
             await pilot.pause(0.2)
-            check("and I animates the real modes",
+            check("and n animates the real modes",
                   pane.mode_index is not None, f"{pane.mode_index}")
             await pilot.press("escape")
             await pilot.pause(0.2)
@@ -10027,9 +10032,9 @@ def test_the_tui_refuses_i_and_I_while_edits_are_pending():
                   f"{pane.mode_index} {pane.session.qm_change}")
             pane.clear_mode()
             await pilot.pause(0.2)
-            await pilot.press("I")
+            await pilot.press("n")
             await pilot.pause(0.2)
-            check("I does the same",
+            check("n does the same",
                   pane.mode_index is not None
                   and pane.session.qm_change == change,
                   f"{pane.mode_index} {pane.session.qm_change}")
@@ -26103,7 +26108,7 @@ TESTS = [
     "test_the_tui_holds_several_edits",
     "test_the_tui_counts_the_composites_new_bonds_in_the_title",
     "test_the_tui_writes_several_edits_as_one_draft",
-    "test_the_tui_refuses_i_and_I_while_edits_are_pending",
+    "test_the_tui_refuses_i_and_n_while_edits_are_pending",
     "test_the_tui_warns_about_a_new_bond",
     "test_a_typed_value_lands_on_the_geometry_shown",
     "test_a_step_computes_the_bonds_once",

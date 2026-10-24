@@ -210,7 +210,7 @@ a job restarted some other way, where liveness cannot see it, can read
   see-through on; `v`, `f`, `x` and `l` change that until the next job. The
   pane's border title names the representation and what is on --
   `geometry (CPK · fog · see-through)` -- and never how it is drawn. `i`
-  animates the job's imaginary normal modes, most negative first, and `I`
+  animates the job's imaginary normal modes, most negative first, and `n`
   steps through its real modes, lowest frequency first; `o` rocks the
   molecule. The pane paces its own frames, reads the depth of Textual's
   terminal writer queue and slows down while it is full, so a slow link
@@ -270,7 +270,7 @@ a job restarted some other way, where liveness cannot see it, can read
   default (the atoms' index numbers, in both panes), `v`
   cycles the representation, `f` toggles fog, `x` shows the QM region through
   the environment, `i` animates the job's imaginary normal
-  modes, `I` steps through its real modes, lowest frequency first, `s` picks
+  modes, `n` steps through its real modes, lowest frequency first, `s` picks
   atoms by number (up to four, as the labels show them; the pane title gives
   their distance, angle or dihedral, and picked atoms are ringed and labelled,
   environment atoms and hidden hydrogens included); ctrl+click adds or removes

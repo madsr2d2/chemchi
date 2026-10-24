@@ -615,7 +615,7 @@ GEOMETRY_BINDINGS = [
     ("f", "toggle_fog", "Fog"),
     ("x", "toggle_see_through", "See-through"),
     ("i", "cycle_modes", "Modes"),
-    ("I", "cycle_real_modes", "Real modes"),
+    ("n", "cycle_real_modes", "Real modes"),
     ("s", "select_atoms", "Select atoms"),
     ("v", "next_representation", "View"),
     ("h", "toggle_hydrogens", "Hydrogens"),
@@ -1130,7 +1130,7 @@ class RotatableGeometryImage(Widget):
         self._cycle_through(modes, "")
 
     def action_cycle_real_modes(self) -> None:
-        """`I`: off -> the lowest real mode -> ... -> the highest -> off.
+        """`n`: off -> the lowest real mode -> ... -> the highest -> off.
 
         Like `i`, it refuses while edits are pending (D9). Real modes come
         from the FINAL Hessian only, lowest frequency first; a job whose
@@ -1167,10 +1167,10 @@ class RotatableGeometryImage(Widget):
         """Start the mode at `position` in `modes`: the animation and the
         title label naming its place in the cycle. The structure it is drawn
         on is the resolver's answer, made on the first frame. Shared by the
-        `i`/`I` cycle and `show_mode`, so a mode the agent names is labelled
+        `i`/`n` cycle and `show_mode`, so a mode the agent names is labelled
         exactly as one reached by hand. A mode animation drops the pending
         edits with the notice a change of geometry gives, because it would
-        draw over them (D9); `i`/`I` refuse instead, so their cycle never
+        draw over them (D9); `i`/`n` refuse instead, so their cycle never
         reaches this with edits pending."""
         dropped = len(self.session.edits)
         if dropped:
@@ -1200,7 +1200,7 @@ class RotatableGeometryImage(Widget):
         return False
 
     def clear_mode(self) -> None:
-        """Stop animating a mode, as the `i` and `I` cycles do after their
+        """Stop animating a mode, as the `i` and `n` cycles do after their
         last one."""
         self._stop_modes()
         self._input.request()
@@ -2576,7 +2576,7 @@ KEY_PANEL = {
         ("h", ("toggle_hydrogens",), "hydrogens"),
         ("f", ("toggle_fog",), "fog"),
         ("x", ("toggle_see_through",), "see-through"),
-        ("i I", ("cycle_modes", "cycle_real_modes"), "modes / real modes"),
+        ("i n", ("cycle_modes", "cycle_real_modes"), "imaginary / real modes"),
     ),
     "geometry · picks": (
         ("s", ("select_atoms",), "pick atoms"),
@@ -2619,7 +2619,7 @@ class KeysPanel(OverlayScreen):
     KeysPanel Horizontal > Vertical {
         width: auto;
         height: auto;
-        padding: 0 1;
+        padding: 0 1 0 0;
     }
     KeysPanel Horizontal > Vertical > Static {
         width: auto;
