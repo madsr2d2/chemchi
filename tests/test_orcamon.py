@@ -25262,10 +25262,7 @@ def test_the_tui_scrolls_the_opening_row_into_view():
 
     async def drive(root):
         app = MonitorApp(root, liveness="mtime", notify_mode="off")
-        # 30 rows, not 24: these fixtures are `Opt Freq` jobs with no
-        # frequency result, so they carry `freq_missing`, whose message wraps
-        # in the summary and leaves the list no rows at all at 24.
-        async with app.run_test(size=(120, 30)) as pilot:
+        async with app.run_test(size=(120, 24)) as pilot:
             await _until(lambda: bool(app.jobs) and all(
                 job.status_known for job in app.jobs), 10, pilot)
             await pilot.pause(0.3)
@@ -25283,6 +25280,11 @@ def test_the_tui_scrolls_the_opening_row_into_view():
         root = Path(tmp)
         for i in range(40):
             d = _water_job(root, f"j{i:02d}")
+            # This test is about the row, not about a flag: the fixture asks
+            # for no frequencies, so no attention message wraps in the
+            # summary and squeezes the list at 24 rows.
+            (d / "job.inp").write_text(
+                "! B97-3c Opt PAL4\n%maxcore 2000\n* xyz 0 1\nO 0 0 0\n*\n")
             # File systems may stamp two writes in the same tick: order the
             # jobs explicitly, so the newest-file Job is also the last row.
             _stamp(d / "job.inp", 7200 - i)
