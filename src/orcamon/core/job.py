@@ -6,6 +6,7 @@ from __future__ import annotations
 import shlex
 import threading
 import time
+from dataclasses import dataclass
 from pathlib import Path
 
 from .cheap import newest_program_age
@@ -21,6 +22,26 @@ from .status import (
     PROGRAM_NAMES, QUIET_AFTER_S, Flag, Status, attention, compute_status, no_log_status,
 )
 from .xtblog import xtb_input
+
+# The most of an input file the pop-up reads, and the line a cut file ends
+# with. A file of exactly this size is whole.
+INPUT_TEXT_LIMIT = 1024 * 1024
+INPUT_TRUNCATED_LINE = "\n… truncated at 1 MiB"
+
+
+@dataclass(frozen=True)
+class InputText:
+    """What an input pop-up shows: the title, the text and how it was got.
+
+    `error` is a short reason (the `OSError`'s `strerror`) when the file
+    exists but cannot be read; `text` is then empty and `truncated` false.
+    `truncated` says the text was cut at `INPUT_TEXT_LIMIT` bytes and ends
+    with `INPUT_TRUNCATED_LINE`."""
+
+    title: str
+    text: str
+    truncated: bool = False
+    error: str | None = None
 
 
 class Job:
@@ -122,6 +143,48 @@ class Job:
         if self.file_geometry is not None and " " not in self.file_geometry.source:
             return self.file_geometry.source
         return "-"
+
+    def input_text(self) -> InputText | None:
+        """The job's input file as a pop-up shows it, or None when the job has
+        no input to show.
+
+        ORCA's input is `<stem>.inp`; an xtb or CREST run's is the job file
+        `job_file` picks (`<stem>.xtb`, or a CREST `<stem>.toml` when it reads
+        as one and `<stem>.crest` otherwise). Only a CREST run with no job
+        file on disk falls back to the TOML CREST echoed into its log, titled
+        `<log name> (echoed TOML)`; a file on disk always wins.
+
+        At most `INPUT_TEXT_LIMIT` bytes are read; a longer file's text ends
+        with `INPUT_TRUNCATED_LINE` and `truncated` is true. Bytes decode as
+        UTF-8 with replacement, so a binary file never raises. A file that
+        exists but cannot be read gives its reason in `error`, never an
+        exception."""
+        if self.state.program == "orca":
+            path = self.inp_path
+        elif self.state.program == "xtb":
+            path = self.state.path / f"{self.state.stem}.xtb"
+        else:
+            path = job_file(self.state.path, self.state.stem, "crest")
+            if not path.is_file():
+                echo = self.state.toml_text
+                log_name = self.state.log_name
+                if not echo or log_name is None:
+                    return None
+                return InputText(f"{log_name} (echoed TOML)", echo)
+        title = path.name
+        try:
+            size = path.stat().st_size
+            with path.open("rb") as f:
+                data = f.read(INPUT_TEXT_LIMIT)
+        except FileNotFoundError:
+            return None
+        except OSError as exc:
+            return InputText(title, "", error=exc.strerror or str(exc))
+        truncated = size > INPUT_TEXT_LIMIT
+        text = data.decode("utf-8", errors="replace")
+        if truncated:
+            text += INPUT_TRUNCATED_LINE
+        return InputText(title, text, truncated)
 
     def refresh(
         self, liveness: Liveness, now: float | None = None, quiet_after: float = QUIET_AFTER_S,
