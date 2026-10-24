@@ -67,12 +67,17 @@ was not followed by a reinstall, or a missing file.
 
 Flag codes are part of the JSON contract: `failed`, `stopped`, `quiet`,
 `opt_not_converged`, `scan_incomplete`, `irc_not_converged`,
-`ts_hessian`, `ts_imaginary`, `minimum_imaginary`, `qm2_errors`,
+`ts_hessian`, `ts_imaginary`, `minimum_imaginary`, `freq_missing`, `qm2_errors`,
 `hessian_incomplete`, `no_log`.
+A finished job that asked for frequencies but produced no final frequency
+block raises `freq_missing`: the negative-eigenvalue count it printed is the
+optimizer's, not a frequency result.
 A numerical frequency calculation that did not finish raises
 `hessian_incomplete`: no frequencies were produced.
 Imaginary modes are counted without a cutoff. Frequencies from a Hessian
-computed mid-optimization are shown with their cycle and raise no flag.
+computed mid-optimization are shown with their cycle and raise no
+`ts_imaginary` or `minimum_imaginary` flag; a finished job left with only
+such a block raises `freq_missing`.
 
 An xtb or CREST run found without a log carries `no_log`: it has no
 termination line to read, so its status comes from its process and the age
