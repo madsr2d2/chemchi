@@ -44,6 +44,17 @@ lives in `test_monitor.py` and `test_orcamon.py` imports it.
   `XDG_CACHE_HOME`, `XDG_STATE_HOME` and `XDG_CONFIG_HOME` to scratch
   directories, so they never read the person's cache or settings, or steer
   the person's TUI.
+- **No part of ORCA, xtb or CREST ships, and nothing fetches one.** No binary,
+  no vendored module, no downloader, in the package, the tests, a container
+  recipe or an install helper: the ORCA licence (§3a) forbids making the
+  software available to third parties, and orcamon stays clean by execing the
+  copy the person installed.
+- **A real ORCA output never enters the repository.** No fixture, example,
+  README sample, skill file or committed dataset taken from a real job: the
+  licence calls that DATA and requires any software using it to carry its
+  conditions (§1e, §3e). No ORCA manual text is copied either, since §1c puts
+  the documentation inside the licence. `transcripts/` holds real logs and
+  stays private.
 - **Never start, stop or signal a real ORCA job** unless the person asked for
   that job.
 - **The skill is package data** (`src/orcamon/skill/`): every file in it is
