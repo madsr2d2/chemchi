@@ -63,8 +63,8 @@ The three answers compute three different barriers:
 - **(b) CREST-relaxed RC and PC hosts.** Relax both endpoint hosts first, then
   the chain runs with the relaxed RC's host, and the TS follows it.
 - **(c) (b) plus host-relax around the TS.** Run `host-relax.md` around the TS
-  as well and report both barriers with the host RMSD between the two TS
-  hosts. It is offered, never the default, and it is labelled as not yet
+  as well -- its winner then gets the full `OptTS Freq` of step 3 -- and
+  report both barriers with the host RMSD between the two TS hosts. It is offered, never the default, and it is labelled as not yet
   exercised with this procedure.
 
 ## The chain
@@ -86,8 +86,8 @@ actually lost (see *The second round*).
 **2.1 Relaxed scan of the reaction coordinate.** Write it from the
 project-level RC, at the project level, **all atoms free**: from the RC's
 value of the coordinate to the PC's, 16 points by default. When the
-project-level PC has not converged, end the scan at the xtb PC's value and
-say so; the same rule applies to the PC.
+project-level PC has not converged, end the scan at the xtb PC's value of
+the coordinate instead, and say so.
 
 **2.2 `OptTS` from the scan maximum, only the QM region free.** Set
 `%qmmm ActiveAtoms` to the QM region, so the host is held while the saddle is
@@ -128,9 +128,10 @@ cycle 1: `orcamon wait --until cycle>=1`, then `orcamon show`.
 - **One negative eigenvalue, and the scanned coordinate within 0.1 Å of the
   scan maximum.** The job runs on, and it is step 3.
 - **Zero negative eigenvalues, or step 2.2 drifted more than 0.1 Å from the
-  scan maximum.** Stop the job and run a second round. Its scan holds the host
-  frozen in the relaxed host: `%qmmm ActiveAtoms` is the QM region, and the
-  scan coordinate is written `_qm`.
+  scan maximum.** Stop the job and run a second round. Its scan starts from
+  the step-2.3 host-relaxed geometry and holds the host frozen there:
+  `%qmmm ActiveAtoms` is the QM region, and the scan job's name ends `_qm`
+  (`<n>_scan_<coordinate>_qm`).
 
 A third round is never automatic: ask the person before one.
 

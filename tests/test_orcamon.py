@@ -2526,6 +2526,9 @@ def test_freqs_mode_reports_the_host_share():
         # A mode printed only on the QM block: three atoms of the eight-atom
         # system, the shape ORCA prints for a partial Hessian.
         _multilayer_share_job(root, "qm_only", [0.1] * 9)
+        # The same with the whole system's xyz gone: the mode is then drawn on
+        # the printed three-atom block, which is still not the system.
+        (_multilayer_share_job(root, "qm_only_noxyz", [0.1] * 9) / "start.xyz").unlink()
         # Every atom in the QM region: one region holds the whole mode.
         _multilayer_share_job(root, "all_qm", [0.2] * (3 * n_atoms),
                               qm_spec="{0:7}", qm_line="0 1 2 3 4 5 6 7")
@@ -2571,6 +2574,13 @@ def test_freqs_mode_reports_the_host_share():
         code, out, err = _orcamon([*argv, "freqs", "qm_only", "--mode", "0"])
         code2, doc, err2 = _json([*argv, "freqs", "qm_only", "--mode", "0"])
         check("a mode printed on the QM block alone has a null share and says why",
+              code == code2 == 0 and doc["mode"]["share"] is None
+              and "share  not known: the mode is printed on the QM region only" in out,
+              f"{out} {doc} {err} {err2}")
+
+        code, out, err = _orcamon([*argv, "freqs", "qm_only_noxyz", "--mode", "0"])
+        code2, doc, err2 = _json([*argv, "freqs", "qm_only_noxyz", "--mode", "0"])
+        check("and so when the mode is drawn on that block for want of the system's xyz",
               code == code2 == 0 and doc["mode"]["share"] is None
               and "share  not known: the mode is printed on the QM region only" in out,
               f"{out} {doc} {err} {err2}")
@@ -21078,6 +21088,33 @@ def test_derive_crest_dynamics_level_and_bounded_search():
               all(code == 2 and not exists and said
                   for code, exists, said, _ in messages),
               f"{messages}")
+
+        # A multilayer source: CREST simulates every atom, so both levels take
+        # the whole system's Charge_Total, not the `*` line's QM-region charge.
+        for stem, total in (("ml_total", "  Charge_Total -2\n  Mult_Total 1\n"),
+                            ("ml_untotalled", "")):
+            (root / stem).mkdir()
+            (root / stem / "job.inp").write_text(
+                "! QM/XTB B97-3c Opt\n%qmmm\n  QMAtoms {0:2} end\n" + total
+                + "end\n* xyzfile 0 1 start.xyz\n")
+            (root / stem / "start.xyz").write_text(
+                "7\nx\nO 0 0 0\nH 0.96 0 0\nH -0.24 0.93 0\nO 5 0 0\nH 5.96 0 0\n"
+                "O 10 0 0\nH 10.96 0 0\n")
+        code, out, err = _orcamon([
+            *argv, "derive", "ml_total", "--crest", "imtd-gc", "--method", "gfn2",
+            "--md-method", "gfnff", "--hold", "0:2", "--draft", str(root / "ml_crest"),
+            "--no-focus"])
+        tables = toml_of(root / "ml_crest").get("calculation", {}).get("level", [])
+        check("a multilayer source gives both levels the whole system's charge",
+              code == 0 and [table.get("chrg") for table in tables] == [-2, -2]
+              and [table.get("uhf") for table in tables] == [0, 0],
+              f"{code} {out!r} {err!r} {tables!r}")
+        code, out, err = _orcamon([
+            *argv, "derive", "ml_untotalled", "--crest", "imtd-gc", "--method", "gfn2",
+            "--draft", str(root / "ml_crest2"), "--no-focus"])
+        check("and one with no Charge_Total is refused, not given the QM region's charge",
+              code == 2 and "--charge" in err and not (root / "ml_crest2").exists(),
+              f"{code} {out!r} {err!r}")
 
 
 def test_input_describes_a_crest_toml():

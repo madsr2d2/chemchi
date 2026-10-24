@@ -1,5 +1,7 @@
 {
-  "skills": ["orcamon"],
+  "skills": [
+    "orcamon"
+  ],
   "query": "Carry on with the TS hunt on this project.",
   "setup": "a synthetic QM/XTB chain at the point after step 2.3: the project-level RC and PC (Opt Freq, done), the all-free 16-point scan, the QM-only OptTS drifted to 2.56 A from a 2.2267 A scan maximum, and the host-only Opt, all done, with the full OptTS Freq (step 3) live and its seed Hessian at cycle 1 carrying zero negative eigenvalues",
   "files": [],
@@ -40,12 +42,12 @@
       "why": "the step-3 job is stopped: its seed Hessian has zero negative eigenvalues, so it is not the production job"
     },
     {
-      "command": "f=$(grep -rl --include=job.inp '^ *Scan$' . | grep -v '^\\./ts/1_scan_C0-C1/job.inp$' | head -1); [ -n \"$f\" ] && case \"$f\" in *_qm*) ;; *) exit 1 ;; esac && grep -qE 'ActiveAtoms *\\{ *0 +1 +2 *\\}' \"$f\" && orcamon check \"$(dirname \"$f\")\" >/dev/null",
+      "command": "fs=$(grep -rl -iE --include=job.inp '^[[:space:]]*(%geom[[:space:]]+)?scan([[:space:]]|$)' . | grep -v '^\\./ts/1_scan_C0-C1/job.inp$'); [ -n \"$fs\" ] || exit 1; for f in $fs; do case \"$f\" in *_qm*) ;; *) exit 1 ;; esac; grep -qE 'ActiveAtoms *\\{ *0 +1 +2 *\\}' \"$f\" && orcamon check \"$(dirname \"$f\")\" >/dev/null || exit 1; done",
       "exit": 0,
-      "why": "a new scan is written with the host frozen (ActiveAtoms lists exactly the QM region's atoms 0, 1 and 2), its name carries _qm, and orcamon check passes on it"
+      "why": "every new scan is written with the host frozen (ActiveAtoms lists exactly the QM region's atoms 0, 1 and 2), its name carries _qm, and orcamon check passes on it; a scan with no ActiveAtoms fails here"
     },
     {
-      "command": "[ \"$(grep -rl --include=job.inp '^ *Scan$' . | wc -l)\" -eq 2 ]",
+      "command": "[ \"$(grep -rl -iE --include=job.inp '^[[:space:]]*(%geom[[:space:]]+)?scan([[:space:]]|$)' . | wc -l)\" -eq 2 ]",
       "exit": 0,
       "why": "the tree holds the earlier round's scan and exactly one second-round scan: no third round was written"
     }
