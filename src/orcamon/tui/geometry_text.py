@@ -1047,6 +1047,13 @@ def render_dots(
     drawn = {owner for k, owner in enumerate(frame.owner)
              if owner is not None and frame.ink[k]}
 
+    # The number an atom shows: its own job's number from the view's map, or
+    # the index in this atom list when there is no map, which is what every
+    # single job uses.
+    def atom_label(index: int) -> str:
+        labels = view.atom_labels
+        return str(index if labels is None else labels.get(index, index))
+
     # D9: `l` writes each visible, unpicked QM atom's NUMBER in LABEL_RGB,
     # centred on the atom. An atom with no drawn dot of its own left is
     # hidden behind a nearer one and gets none (the same occlusion rule the
@@ -1060,7 +1067,7 @@ def render_dots(
                 continue
             row, col = int(projected[i][1]) // 4, int(projected[i][0]) // 2
             if 0 <= row < height:
-                _put_glyph(frame, width, height, row, col, str(i),
+                _put_glyph(frame, width, height, row, col, atom_label(i),
                            _style(LABEL_RGB, background), math.inf)
 
     # `--distances`: every visible QM-QM bond's 3-D length in DISTANCE_RGB,
@@ -1112,7 +1119,7 @@ def render_dots(
                     pick_dots.add(y * dots_w + x)
                     pick_cells.add((y >> 2) * width + (x >> 1))
         row, col = int(projected[i][1]) // 4, int(projected[i][0]) // 2
-        _put_glyph(frame, width, height, row, col, str(i),
+        _put_glyph(frame, width, height, row, col, atom_label(i),
                    _style(LABEL_RGB, background), math.inf)
     if pick_cells:
         _resolve_picks(frame.dots, dots_w, width, pick_cells, pick_dots)

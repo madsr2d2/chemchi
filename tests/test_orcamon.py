@@ -26357,6 +26357,762 @@ def test_no_periodic_whole_tree_walk():
                 os.environ["XDG_STATE_HOME"] = saved
 
 
+def _pair_partners(root, source):
+    """A pair-view tree: finished jobs `water` and `other`, and `partner_b`,
+    a `new FILE` draft that never ran. Returns `new`'s result."""
+    _water_job(root, "water")
+    _water_job(root, "other")
+    source.write_text("3\npartner B\nC 0.0 0.0 0.0\nH 1.09 0.0 0.0\n"
+                      "H -0.36 1.03 0.0\n")
+    return _orcamon(["new", str(source), "--charge", "0", "--mult", "1",
+                     "--draft", str(root / "partner_b"), "--no-focus"])
+
+
+def _pair_fake_view(root):
+    """A live TUI's view document for a `focus` test that answers by hand."""
+    import time as _time
+
+    from orcamon.core import steer
+
+    return {"schema": steer.STEER_SCHEMA, "pid": os.getpid(),
+            "host": steer.host_name(), "root": str(root.resolve()),
+            "updated_unix_s": _time.time(), "job": None, "geometry": None,
+            "mode": None, "selection": [], "measurement": None,
+            "as_xyz": None, "focus": None}
+
+
+def test_the_pair_layout_turns_the_picks_face_to_face():
+    print("\n#243: the pair layout turns each first pick toward the other, "
+          "leaves 4 A between the molecules, and changes no input")
+    import math
+
+    from orcamon.tui import pairview
+
+    first = [("O", 0.0, 0.0, 0.0), ("H", 0.96, 0.2, 0.1),
+             ("H", -0.3, 0.9, 0.2)]
+    second = [("C", 0.5, -0.4, 1.1), ("H", 1.4, 0.2, 1.5),
+              ("O", -1.2, 0.3, 2.0)]
+    first_before, second_before = [tuple(atom) for atom in first], [tuple(atom) for atom in second]
+
+    def centroid(atoms):
+        return tuple(sum(atom[axis] for atom in atoms) / len(atoms)
+                     for axis in (1, 2, 3))
+
+    def direction(atoms, index):
+        centre = centroid(atoms)
+        return tuple(atoms[index][axis] - centre[axis - 1] for axis in (1, 2, 3))
+
+    def nearest(a, b):
+        return min(math.dist(x[1:], y[1:]) for x in a for y in b)
+
+    laid_first, laid_second = pairview.layout(first, 2, second, 1)
+    a_dir, b_dir = direction(laid_first, 2), direction(laid_second, 1)
+    unit = math.sqrt(direction(first, 2)[0] ** 2 + direction(first, 2)[1] ** 2
+                     + direction(first, 2)[2] ** 2)
+    check("the first job's first pick lies on +x from its centroid, the second's "
+          "on -x",
+          a_dir[0] > 0 and abs(a_dir[1]) < 1e-9 and abs(a_dir[2]) < 1e-9
+          and abs(a_dir[0] - unit) < 1e-9
+          and b_dir[0] < 0 and abs(b_dir[1]) < 1e-9 and abs(b_dir[2]) < 1e-9,
+          f"{a_dir} {b_dir} {unit}")
+    check("the nearest inter-molecule pair is 4.0 A apart",
+          abs(nearest(laid_first, laid_second) - 4.0) < 1e-6,
+          f"{nearest(laid_first, laid_second)}")
+    check("the input coordinate lists are unchanged",
+          first == first_before and second == second_before,
+          f"{first} {second}")
+
+    first_only, second_only = pairview.layout(first, None, second, None)
+    shifts = {round(b[1] - a[1], 9) for a, b in zip(first_only, first)}
+    second_shifts = {round(b[1] - a[1], 9) for a, b in zip(second_only, second)}
+    check("with no picks nothing is turned: the shift is the only change",
+          first_only == first and len(shifts) == 1 and shifts == {0.0}
+          and len(second_shifts) == 1
+          and all(a[2:] == b[2:] for a, b in zip(second, second_only))
+          and abs(nearest(first_only, second_only) - 4.0) < 1e-6,
+          f"{first_only} {second_only} {shifts} {second_shifts}")
+
+    centred = [("C", 0.0, 0.0, 0.0), ("H", 2.0, 0.0, 0.0), ("C", -2.0, 0.0, 0.0)]
+    turned, _ = pairview.layout(centred, 0, [], None)
+    check("a pick at its molecule's centroid is not turned: coordinates "
+          "relative to the centroid are unchanged",
+          turned == centred, f"{turned}")
+
+    code, output = _terminal_free_probe(("orcamon.tui.pairview",))
+    check("the layout module imports with the terminal and graphics libraries "
+          "refused", code == 0 and output.strip().endswith("OK"),
+          output.strip()[-300:])
+
+
+def test_focus_beside_shows_the_pair_in_one_view():
+    print("\n#243: focus A --beside B shows both partners, each atom in its own "
+          "numbering, and the view document says so")
+    import asyncio
+    import math
+    import tempfile
+    import time as _time
+    from pathlib import Path
+
+    from orcamon.core import steer
+    from orcamon.tui.app import MonitorApp
+
+    async def drive(root):
+        app = MonitorApp(root, liveness="mtime", notify_mode="off")
+        async with app.run_test(size=(180, 50)) as pilot:
+            geometry = app.query_one("#geometry")
+            cli = lambda *a: _orcamon(["--root", str(root), "--liveness", "mtime",
+                                       "--no-cache", *a])
+
+            async def until(cond, seconds):
+                deadline = _time.monotonic() + seconds
+                while not cond() and _time.monotonic() < deadline:
+                    await pilot.pause(0.1)
+                return cond()
+
+            deadline = _time.monotonic() + 5
+            while not (app.jobs and all(job.status_known for job in app.jobs)) \
+                    and _time.monotonic() < deadline:
+                await pilot.pause(0.05)
+
+            code, out, err = cli("focus", "water", "--beside", "partner_b",
+                                 "--atoms", "0,1", "--beside-atoms", "2",
+                                 "--timeout", "0")
+            check("focus takes the pair and the pane draws both jobs",
+                  code == 0 and await until(
+                      lambda: geometry.session.pair is not None
+                      and geometry.session.pair.labels == ("water", "partner_b")
+                      and len(geometry.session.pair.atoms) == 6, 5),
+                  f"{code} {out!r} {err!r} {geometry.session.pair}")
+
+            pair = geometry.session.pair
+            check("the second job is the never-run new draft",
+                  pair is not None
+                  and (root / "partner_b" / "job.out").exists() is False
+                  and pair.files[1] == str((root / "partner_b" / "job.inp").resolve()),
+                  f"{None if pair is None else pair.files}")
+            first_count = pair.first_count if pair is not None else 0
+            nearest = min(math.dist(a[1:], b[1:])
+                          for a in pair.atoms[:first_count]
+                          for b in pair.atoms[first_count:])
+            check("the two molecules are drawn side by side, 4 A apart",
+                  abs(nearest - 4.0) < 1e-6, f"{nearest}")
+            check("the title names both jobs", "water | partner_b" in geometry.border_title,
+                  f"{geometry.border_title!r}")
+
+            doc = steer.read_json(steer.view_path()) or {}
+            check("the view document's beside block names the second job",
+                  doc.get("beside") == {
+                      "label": "partner_b",
+                      "file": str((root / "partner_b" / "job.inp").resolve()),
+                      "atoms_shown": 3}, f"{doc.get('beside')}")
+            check("picks give each atom its own job and numbering, in pick order",
+                  doc.get("picks") == [
+                      {"job": "water", "atom": 0, "element": "O"},
+                      {"job": "water", "atom": 1, "element": "H"},
+                      {"job": "partner_b", "atom": 2, "element": "H"}],
+                  f"{doc.get('picks')}")
+            check("selection, selection_atoms and measurement are the first "
+                  "job's picks only",
+                  doc.get("selection") == [0, 1]
+                  and doc.get("selection_atoms") == [
+                      {"atom": 0, "element": "O"}, {"atom": 1, "element": "H"}]
+                  and doc.get("measurement", {}).get("kind") == "distance"
+                  and abs(doc["measurement"]["value"] - 0.96) < 1e-6
+                  and doc.get("atoms_shown") == 3,
+                  f"{doc.get('selection')} {doc.get('selection_atoms')} "
+                  f"{doc.get('measurement')} {doc.get('atoms_shown')}")
+            check("every as_* value is null in the pair view",
+                  all(doc.get(key) is None for key in
+                      ("as_xyz", "as_select", "as_measure", "as_edit", "as_build",
+                       "as_derive")), f"{doc}")
+
+            code, text, err = cli("view")
+            lines = text.strip().split("\n")
+            check("view prints the pair and each pick with its job",
+                  code == 0 and "pair       water | partner_b" in lines
+                  and "selection  water:0 (O) · water:1 (H) · partner_b:2 (H)" in lines,
+                  f"{code} {lines} {err!r}")
+
+            code, out, err = cli("focus", "water", "--beside", "partner_b",
+                                 "--timeout", "0")
+            check("a pair with no picks shows both partners and an empty picks list",
+                  code == 0 and await until(
+                      lambda: (steer.read_json(steer.view_path()) or {}).get("beside")
+                      is not None
+                      and (steer.read_json(steer.view_path()) or {}).get("picks") == [], 5),
+                  f"{code} {out!r} {err!r} "
+                  f"{steer.read_json(steer.view_path())}")
+            snapshot_before = [tuple(atom) for atom in geometry.session.pair.atoms]
+
+            code, out, err = cli("focus", "water", "--beside", "partner_b",
+                                 "--atoms", "2,0", "--beside-atoms", "1",
+                                 "--timeout", "0")
+            def first_pick_faces_plus_x():
+                pair = geometry.session.pair
+                if pair is None or pair.atoms == snapshot_before:
+                    return False
+                first = pair.atoms[:pair.first_count]
+                centre = tuple(sum(atom[axis] for atom in first) / len(first)
+                               for axis in (1, 2, 3))
+                pick = first[2]
+                return (pick[1] - centre[0] > 0
+                        and abs(pick[2] - centre[1]) < 1e-9
+                        and abs(pick[3] - centre[2]) < 1e-9)
+
+            turned = await until(first_pick_faces_plus_x, 5)
+            pair = geometry.session.pair
+            check("the first pick is the order given: atom 2 of 2,0 is the one "
+                  "turned toward +x",
+                  code == 0 and turned and pair is not None
+                  and pair.owners[2] == ("water", 2),
+                  f"{code} {None if pair is None else pair.atoms} {out!r} {err!r}")
+
+    saved = os.environ.get("XDG_STATE_HOME")
+    with tempfile.TemporaryDirectory() as tmp:
+        os.environ["XDG_STATE_HOME"] = tmp
+        try:
+            root = Path(tmp) / "tree"
+            root.mkdir()
+            code, out, err = _pair_partners(root, Path(tmp) / "partner_b.xyz")
+            check("the fixture writes a new FILE draft that never ran",
+                  code == 0 and (root / "partner_b" / "job.inp").is_file()
+                  and not (root / "partner_b" / "job.out").exists(),
+                  f"{code} {out!r} {err!r}")
+            asyncio.run(drive(root))
+        finally:
+            if saved is None:
+                os.environ.pop("XDG_STATE_HOME", None)
+            else:
+                os.environ["XDG_STATE_HOME"] = saved
+
+
+def test_focus_beside_refuses_bad_requests_before_the_tui():
+    print("\n#243: focus refuses a bad pair before the TUI sees it")
+    import tempfile
+    import time as _time
+    from pathlib import Path
+
+    from orcamon.core import steer
+
+    saved = os.environ.get("XDG_STATE_HOME")
+    with tempfile.TemporaryDirectory() as tmp:
+        os.environ["XDG_STATE_HOME"] = tmp
+        try:
+            root = Path(tmp) / "tree"
+            root.mkdir()
+            code, out, err = _pair_partners(root, Path(tmp) / "partner_b.xyz")
+            cli = lambda *a: _orcamon(["--root", str(root), "--liveness", "mtime",
+                                       "--no-cache", *a])
+            fake = _pair_fake_view(root)
+            steer.write_json(steer.view_path(), fake)
+            request = steer.focus_path(os.getpid())
+
+            def refused(label, *argv, message):
+                request.unlink(missing_ok=True)
+                code, out, err = cli(*argv)
+                check(label, code == 2 and message in err and not request.exists(),
+                      f"{code} {out!r} {err!r} {request.exists()}")
+
+            refused("--beside-atoms without --beside is a usage error",
+                    "focus", "partner_b", "--beside-atoms", "0",
+                    message="--beside-atoms needs --beside")
+            refused("--mode with --beside is a usage error",
+                    "focus", "water", "--beside", "partner_b", "--mode", "0",
+                    message="--mode cannot be combined with --beside")
+            refused("--group with --beside is a usage error",
+                    "focus", "water", "--beside", "partner_b", "--group", "0",
+                    message="--group cannot be combined with --beside")
+            refused("--beside naming JOB itself is a usage error",
+                    "focus", "water", "--beside", "water",
+                    message="--beside names water itself")
+            refused("an out-of-range --beside-atoms is refused",
+                    "focus", "water", "--beside", "partner_b",
+                    "--beside-atoms", "9",
+                    message="atom 9 is out of range")
+            refused("more than four picks in total is refused",
+                    "focus", "water", "--beside", "partner_b",
+                    "--atoms", "0,1,2", "--beside-atoms", "0,1",
+                    message="at most 4 picked atoms in the pair view")
+
+            request.unlink(missing_ok=True)
+            fake["updated_unix_s"] = _time.time()
+            steer.write_json(steer.view_path(), fake)
+            code, out, err = cli("focus", "water", "--beside", "partner_b",
+                                 "--atoms", "2,0", "--beside-atoms", "1",
+                                 "--timeout", "0")
+            taken = steer.take_focus(os.getpid())
+            check("a valid pair request keeps the given pick order and carries "
+                  "the second job with its own atoms",
+                  code == 0 and taken is not None
+                  and taken.get("atoms") == [2, 0]
+                  and taken.get("beside") == {
+                      "file": str((root / "partner_b" / "job.inp").resolve()),
+                      "atoms": [1]}
+                  and taken.get("schema") == steer.STEER_SCHEMA == 1,
+                  f"{code} {out!r} {err!r} {taken}")
+        finally:
+            if saved is None:
+                os.environ.pop("XDG_STATE_HOME", None)
+            else:
+                os.environ["XDG_STATE_HOME"] = saved
+
+
+def test_focus_beside_needs_the_tuis_echo():
+    print("\n#243: a TUI that does not echo beside makes focus --beside exit 2")
+    import tempfile
+    import threading
+    import time as _time
+    from pathlib import Path
+
+    from orcamon.core import steer
+
+    saved = os.environ.get("XDG_STATE_HOME")
+    with tempfile.TemporaryDirectory() as tmp:
+        os.environ["XDG_STATE_HOME"] = tmp
+        try:
+            root = Path(tmp) / "tree"
+            root.mkdir()
+            _pair_partners(root, Path(tmp) / "partner_b.xyz")
+            cli = lambda *a: _orcamon(["--root", str(root), "--liveness", "mtime",
+                                       "--no-cache", *a])
+            fake = _pair_fake_view(root)
+            taken = []
+
+            def answer(echo):
+                def run():
+                    deadline = _time.monotonic() + 3
+                    while (not steer.focus_path(os.getpid()).exists()
+                           and _time.monotonic() < deadline):
+                        _time.sleep(0.02)
+                    request = steer.take_focus(os.getpid())
+                    taken.append(request)
+                    answer_doc = {"id": request["id"], "ok": True,
+                                  "message": "showing water | partner_b"}
+                    if echo:
+                        answer_doc["beside"] = "partner_b"
+                    fake["focus"] = answer_doc
+                    fake["updated_unix_s"] = _time.time()
+                    steer.write_json(steer.view_path(), fake)
+                threading.Thread(target=run).start()
+
+            steer.write_json(steer.view_path(), fake)
+            answer(False)
+            code, out, err = cli("focus", "water", "--beside", "partner_b",
+                                 "--timeout", "3")
+            check("an answer without beside is refused with the restart message",
+                  code == 2
+                  and "this TUI cannot show a pair; restart it" in err,
+                  f"{code} {out!r} {err!r}")
+
+            answer(True)
+            code, out, err = cli("focus", "water", "--beside", "partner_b",
+                                 "--timeout", "3")
+            check("an answer that echoes beside reports what the TUI showed",
+                  code == 0 and "showing water | partner_b" in out,
+                  f"{code} {out!r} {err!r}")
+
+            steer.write_json(steer.view_path(), fake)
+            code, out, err = cli("focus", "water", "--timeout", "0")
+            request = steer.take_focus(os.getpid())
+            check("a single-job request has no beside key at all, so an older "
+                  "TUI sees exactly today's request",
+                  code == 0 and request is not None and "beside" not in request,
+                  f"{code} {out!r} {err!r} {request}")
+        finally:
+            if saved is None:
+                os.environ.pop("XDG_STATE_HOME", None)
+            else:
+                os.environ["XDG_STATE_HOME"] = saved
+
+
+def _pair_tree_snapshot(root):
+    return {str(path.relative_to(root)): path.read_bytes()
+            for path in sorted(root.rglob("*")) if path.is_file()}
+
+
+def test_the_pair_view_is_read_only_apart_from_the_picks():
+    print("\n#243: w and the edit keys refuse with the picks-only notice in the "
+          "pair view, the files stay byte-identical, and s takes a3 b5")
+    import asyncio
+    import tempfile
+    import time as _time
+    from pathlib import Path
+
+    from orcamon.core import steer
+    from orcamon.tui.app import MonitorApp
+
+    expected = "picks only: the pair view is read-only apart from the picks"
+
+    async def drive(root):
+        app = MonitorApp(root, liveness="mtime", notify_mode="off")
+        async with app.run_test(size=(180, 50)) as pilot:
+            geometry = app.query_one("#geometry")
+            cli = lambda *a: _orcamon(["--root", str(root), "--liveness", "mtime",
+                                       "--no-cache", *a])
+
+            async def until(cond, seconds):
+                deadline = _time.monotonic() + seconds
+                while not cond() and _time.monotonic() < deadline:
+                    await pilot.pause(0.1)
+                return cond()
+
+            deadline = _time.monotonic() + 5
+            while not (app.jobs and all(job.status_known for job in app.jobs)) \
+                    and _time.monotonic() < deadline:
+                await pilot.pause(0.05)
+            code, out, err = cli("focus", "water", "--beside", "partner_b",
+                                 "--atoms", "0,1", "--beside-atoms", "2",
+                                 "--timeout", "0")
+            check("the pair is up before the keys are pressed",
+                  code == 0 and await until(
+                      lambda: geometry.session.pair is not None, 5),
+                  f"{code} {out!r} {err!r}")
+            before = _pair_tree_snapshot(root)
+
+            geometry.focus()
+            for key, label in (("w", "w"), ("e", "e"), ("right_square_bracket", "]"),
+                               ("G", "G")):
+                await pilot.press(key)
+                await pilot.pause(0.2)
+                notice = (app._status_message or ("", ""))[0]
+                check(f"{label} refuses with the picks-only notice",
+                      notice == expected, f"{key} {app._status_message}")
+            check("nothing was written: every file under the root is byte-identical",
+                  _pair_tree_snapshot(root) == before, "the tree changed")
+
+            await pilot.press("s")
+            await pilot.press(*(["backspace"] * 12))
+            await pilot.press(*"a0 b1")
+            await pilot.press("enter")
+            await pilot.pause(0.3)
+            pair = geometry.session.pair
+            check("s with a0 b1 picks one atom on each molecule, in its own numbering",
+                  pair is not None
+                  and geometry.session.picks == (0, pair.first_count + 1)
+                  and (steer.read_json(steer.view_path()) or {}).get("picks") == [
+                      {"job": "water", "atom": 0, "element": "O"},
+                      {"job": "partner_b", "atom": 1, "element": "H"}],
+                  f"{None if pair is None else geometry.session.picks} "
+                  f"{steer.read_json(steer.view_path())}")
+
+            await pilot.press("s")
+            await pilot.press(*(["backspace"] * 12))
+            await pilot.press("3")
+            await pilot.press("enter")
+            await pilot.pause(0.3)
+            notice = (app._status_message or ("", ""))[0]
+            check("a bare number is refused, saying how to name it, and the picks stay",
+                  "name each atom with its molecule, a3 b5" in notice
+                  and geometry.session.picks == (0, pair.first_count + 1),
+                  f"{notice} {geometry.session.picks}")
+
+    saved = os.environ.get("XDG_STATE_HOME")
+    with tempfile.TemporaryDirectory() as tmp:
+        os.environ["XDG_STATE_HOME"] = tmp
+        try:
+            root = Path(tmp) / "tree"
+            root.mkdir()
+            _pair_partners(root, Path(tmp) / "partner_b.xyz")
+            asyncio.run(drive(root))
+        finally:
+            if saved is None:
+                os.environ.pop("XDG_STATE_HOME", None)
+            else:
+                os.environ["XDG_STATE_HOME"] = saved
+
+
+def test_the_pair_view_leaves_on_every_way_it_should():
+    print("\n#243: escape, b, a jobs-list selection and a plain focus all leave "
+          "the pair, and a second pair replaces it")
+    import asyncio
+    import tempfile
+    import time as _time
+    from pathlib import Path
+
+    from orcamon.core import steer
+    from orcamon.tui.app import MonitorApp
+
+    async def drive(root):
+        app = MonitorApp(root, liveness="mtime", notify_mode="off")
+        async with app.run_test(size=(180, 50)) as pilot:
+            geometry = app.query_one("#geometry")
+            cli = lambda *a: _orcamon(["--root", str(root), "--liveness", "mtime",
+                                       "--no-cache", *a])
+
+            async def until(cond, seconds):
+                deadline = _time.monotonic() + seconds
+                while not cond() and _time.monotonic() < deadline:
+                    await pilot.pause(0.1)
+                return cond()
+
+            async def pair_up(*argv):
+                code, out, err = cli("focus", "water", "--beside", "partner_b",
+                                     "--timeout", "0", *argv)
+                ok = code == 0 and await until(
+                    lambda: geometry.session.pair is not None, 5)
+                return ok, f"{code} {out!r} {err!r}"
+
+            deadline = _time.monotonic() + 5
+            while not (app.jobs and all(job.status_known for job in app.jobs)) \
+                    and _time.monotonic() < deadline:
+                await pilot.pause(0.05)
+
+            ok, detail = await pair_up("--atoms", "0,1", "--beside-atoms", "2")
+            geometry.focus()
+            await pilot.press("escape")
+            await pilot.pause(0.3)
+            check("escape with picks clears them and keeps the pair",
+                  ok and geometry.session.picks == ()
+                  and geometry.session.pair is not None, f"{detail} {geometry.session}")
+            await pilot.press("escape")
+            await pilot.pause(0.3)
+            check("a second escape leaves the pair, and the view says beside null",
+                  geometry.session.pair is None
+                  and (steer.read_json(steer.view_path()) or {}).get("beside") is None,
+                  f"{geometry.session.pair} {steer.read_json(steer.view_path())}")
+
+            ok, detail = await pair_up("--atoms", "0", "--beside-atoms", "1")
+            await pilot.press("b")
+            await pilot.pause(0.5)
+            check("b leaves the pair too", ok and geometry.session.pair is None,
+                  f"{detail} {geometry.session.pair}")
+
+            ok, detail = await pair_up("--atoms", "0", "--beside-atoms", "1")
+            app.open_all_folders()
+            await pilot.pause(0.3)
+            table = app.query_one("#job_table")
+            table.focus()
+            table.move_cursor(row=table.get_row_index("other"))
+            check("selecting a job in the jobs list leaves the pair",
+                  ok and await until(lambda: geometry.session.pair is None, 3)
+                  and app.selected_label == "other",
+                  f"{detail} {geometry.session.pair} {app.selected_label}")
+
+            ok, detail = await pair_up("--atoms", "0", "--beside-atoms", "1")
+            code, out, err = cli("focus", "water", "--timeout", "0")
+            check("a plain focus arriving during the pair leaves it",
+                  ok and code == 0
+                  and await until(lambda: geometry.session.pair is None, 5),
+                  f"{detail} {code} {out!r} {err!r} {geometry.session.pair}")
+
+            ok, detail = await pair_up("--atoms", "2,0", "--beside-atoms", "1")
+            ok2, detail2 = await pair_up("--atoms", "0", "--beside-atoms", "2")
+            # Water has 3 atoms, so partner_b's atom 2 is drawn at index 3 + 2.
+            replaced = await until(lambda: geometry.session.picks == (0, 5), 5)
+            check("a second pair replaces the first with its own fresh picks",
+                  ok and ok2 and replaced
+                  and geometry.session.pair is not None
+                  and geometry.session.pair.labels == ("water", "partner_b"),
+                  f"{detail} {detail2} {geometry.session.picks} "
+                  f"{None if geometry.session.pair is None else geometry.session.pair.labels}")
+
+            geometry.focus()
+            await pilot.press("w")
+            await pilot.pause(0.3)
+            check("back in the pair, edits are refused again",
+                  (app._status_message or ("", ""))[0].startswith("picks only"),
+                  f"{app._status_message}")
+
+    saved = os.environ.get("XDG_STATE_HOME")
+    with tempfile.TemporaryDirectory() as tmp:
+        os.environ["XDG_STATE_HOME"] = tmp
+        try:
+            root = Path(tmp) / "tree"
+            root.mkdir()
+            _pair_partners(root, Path(tmp) / "partner_b.xyz")
+            asyncio.run(drive(root))
+        finally:
+            if saved is None:
+                os.environ.pop("XDG_STATE_HOME", None)
+            else:
+                os.environ["XDG_STATE_HOME"] = saved
+
+
+def test_the_pair_view_keeps_pending_work_and_the_snapshot():
+    print("\n#243: the pair view keeps A's pending edits without drawing them, "
+          "draws A's own geometry, and holds its snapshot, and B stays read")
+    import asyncio
+    import math
+    import tempfile
+    import time as _time
+    from pathlib import Path
+
+    from orcamon.core.report import geometry_shown
+    from orcamon.tui.app import MonitorApp
+
+    async def drive(root):
+        app = MonitorApp(root, liveness="mtime", notify_mode="off")
+        async with app.run_test(size=(180, 50)) as pilot:
+            geometry = app.query_one("#geometry")
+            cli = lambda *a: _orcamon(["--root", str(root), "--liveness", "mtime",
+                                       "--no-cache", *a])
+
+            async def until(cond, seconds):
+                deadline = _time.monotonic() + seconds
+                while not cond() and _time.monotonic() < deadline:
+                    await pilot.pause(0.1)
+                return cond()
+
+            async def scan():
+                deadline = _time.monotonic() + 5
+                while app._scan_lock.locked() and _time.monotonic() < deadline:
+                    await pilot.pause(0.05)
+                app.refresh_all()
+                await pilot.pause(0.3)
+                deadline = _time.monotonic() + 5
+                while app._scan_lock.locked() and _time.monotonic() < deadline:
+                    await pilot.pause(0.05)
+                await pilot.pause(0.3)
+
+            deadline = _time.monotonic() + 5
+            while not (app.jobs and all(job.status_known for job in app.jobs)) \
+                    and _time.monotonic() < deadline:
+                await pilot.pause(0.05)
+
+            cli("focus", "water", "--atoms", "0,1", "--timeout", "0")
+            await until(lambda: geometry.session.picks == (0, 1), 5)
+            geometry.focus()
+            await pilot.press("e")
+            await pilot.press(*(["backspace"] * 12))
+            await pilot.press(*"1.200")
+            await pilot.press("enter")
+            await pilot.pause(0.3)
+            edits = [edit.action for edit in geometry.session.edits]
+            check("a pending edit is made on A before the pair",
+                  len(edits) == 1, f"{edits}")
+
+            code, out, err = cli("focus", "water", "--beside", "partner_b",
+                                 "--atoms", "0,1", "--beside-atoms", "2",
+                                 "--timeout", "0")
+            shown = await until(lambda: geometry.session.pair is not None, 5)
+            pair = geometry.session.pair
+            own = geometry_shown(next(j for j in app.jobs if j.label == "water"),
+                                 None)[0]
+
+            def shape(atoms):
+                return sorted(math.dist(a[1:], b[1:])
+                              for index, a in enumerate(atoms)
+                              for b in atoms[index + 1:])
+
+            check("the pair keeps A's pending edit list, undrawn, and draws A's "
+                  "own geometry, not the edit's composite",
+                  code == 0 and shown and pair is not None
+                  and [edit.action for edit in geometry.session.edits] == edits
+                  and max(abs(a - b) for a, b in
+                          zip(shape(pair.atoms[:pair.first_count]), shape(own))) < 1e-9
+                  and abs(math.dist(pair.atoms[0][1:], pair.atoms[1][1:]) - 0.96) < 1e-6,
+                  f"{code} {out!r} {err!r} {edits} "
+                  f"{None if pair is None else pair.atoms[:pair.first_count]} {own}")
+
+            partner = next(j for j in app.jobs if j.label == "partner_b")
+            await scan()
+            await scan()
+            snapshot = [tuple(atom) for atom in pair.atoms]
+            (root / "partner_b" / "job.xyz").write_text(
+                "3\nrewritten\nC 5.0 5.0 5.0\nH 6.09 5.0 5.0\nH 4.64 6.03 5.0\n")
+            await scan()
+            check("the second job stays read in full while the pair lasts",
+                  partner.parsed, f"{partner.parsed}")
+            check("and rewriting B's xyz does not move the drawing until the next "
+                  "focus",
+                  [tuple(atom) for atom in geometry.session.pair.atoms] == snapshot,
+                  f"{geometry.session.pair.atoms}")
+
+            geometry.focus()
+            await pilot.press("escape")
+            await pilot.pause(0.3)
+            await pilot.press("escape")
+            await pilot.pause(0.3)
+            check("escape leaves the pair and A's pending edits are still the same list",
+                  geometry.session.pair is None
+                  and [edit.action for edit in geometry.session.edits] == edits,
+                  f"{geometry.session.pair} {[e.action for e in geometry.session.edits]}")
+
+            await scan()
+            await scan()
+            check("after leaving the pair, the scan releases B's full state again",
+                  await until(lambda: not partner.parsed, 5), f"{partner.parsed}")
+
+    saved = os.environ.get("XDG_STATE_HOME")
+    with tempfile.TemporaryDirectory() as tmp:
+        os.environ["XDG_STATE_HOME"] = tmp
+        try:
+            root = Path(tmp) / "tree"
+            root.mkdir()
+            _pair_partners(root, Path(tmp) / "partner_b.xyz")
+            asyncio.run(drive(root))
+        finally:
+            if saved is None:
+                os.environ.pop("XDG_STATE_HOME", None)
+            else:
+                os.environ["XDG_STATE_HOME"] = saved
+
+
+def test_view_prints_the_pair():
+    print("\n#243: view prints the pair line and each pick with its own job")
+    import tempfile
+    import time as _time
+
+    from orcamon.core import steer
+
+    saved = os.environ.get("XDG_STATE_HOME")
+    with tempfile.TemporaryDirectory() as tmp:
+        os.environ["XDG_STATE_HOME"] = tmp
+        try:
+            doc = {
+                "schema": 1, "pid": os.getpid(), "host": steer.host_name(),
+                "root": "/r", "updated_unix_s": _time.time(),
+                "job": {"label": "A", "file": "/r/A/job.inp"},
+                "geometry": {"shown": "latest", "following": True, "args": []},
+                "atoms_shown": 4, "mode": None,
+                "selection": [1], "selection_atoms": [{"atom": 1, "element": "O"}],
+                "measurement": None,
+                "beside": {"label": "B", "file": "/r/B/job.inp", "atoms_shown": 2},
+                "picks": [{"job": "A", "atom": 1, "element": "O"},
+                          {"job": "B", "atom": 0, "element": "C"}],
+                "as_xyz": None, "as_select": None, "as_measure": None,
+                "as_edit": None, "as_build": None, "as_derive": None,
+                "focus": None,
+            }
+            steer.write_json(steer.view_path(), doc)
+            code, out, err = _orcamon(["view"])
+            lines = out.strip().split("\n")
+            check("view prints the pair line and the picks with their jobs",
+                  code == 0 and "pair       A | B" in lines
+                  and "selection  A:1 (O) · B:0 (C)" in lines
+                  and not any(line.startswith("as ") for line in lines),
+                  f"{code} {lines} {err!r}")
+        finally:
+            if saved is None:
+                os.environ.pop("XDG_STATE_HOME", None)
+            else:
+                os.environ["XDG_STATE_HOME"] = saved
+
+
+def test_the_docs_name_the_pair_view():
+    print("\n#243: the glossary defines the pair view, CLAUDE.md names its "
+          "layout module and state, and the README focus block carries --beside")
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1]
+    glossary = (root / "GLOSSARY.md").read_text()
+    claude = (root / "CLAUDE.md").read_text()
+    readme = (root / "README.md").read_text()
+    words = " ".join(glossary.split())
+    check("GLOSSARY.md defines the pair view as two jobs in one pane, each in "
+          "its own numbering, read-only apart from the picks",
+          "**Pair view**:" in glossary
+          and "Two jobs drawn in the one geometry pane for picking, each in its "
+              "own numbering; read-only apart from the picks." in words,
+          "the entry or its words are missing")
+    check("CLAUDE.md's TUI ownership line names tui/pairview.py and the pair state",
+          "tui/pairview.py" in claude and "the pair state" in claude,
+          "the ownership line is missing them")
+    check("the README's focus block carries both pair flags",
+          "--beside JOB" in readme and "--beside-atoms J,…" in readme,
+          "the focus block is stale")
+
+
 TESTS = [
     "test_the_core_needs_only_the_standard_library",
     "test_the_jobs_list_modules_stay_terminal_free",
@@ -26733,6 +27489,16 @@ TESTS = [
     "test_a_newer_job_file_has_not_run",
     "test_a_finished_screen_reads_as_one",
     "test_the_docs_describe_running_xtb_and_crest",
+    "test_the_pair_layout_turns_the_picks_face_to_face",
+    "test_focus_beside_shows_the_pair_in_one_view",
+    "test_focus_beside_refuses_bad_requests_before_the_tui",
+    "test_focus_beside_needs_the_tuis_echo",
+    "test_the_pair_view_is_read_only_apart_from_the_picks",
+    "test_the_pair_view_leaves_on_every_way_it_should",
+    "test_the_pair_view_keeps_pending_work_and_the_snapshot",
+    "test_view_prints_the_pair",
+    "test_the_docs_name_the_pair_view",
+
 ]
 
 

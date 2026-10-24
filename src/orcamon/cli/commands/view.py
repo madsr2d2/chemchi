@@ -41,6 +41,11 @@ def handler(args) -> Result:
         return Result(doc=json_doc, lines=lines, code=EXIT_OK)
     lines.append(f"{'job':<11}{job['label']}")
     lines.append(f"{'file':<11}{job['file']}")
+    # #243: the pair view names both jobs, and its picks carry each atom's
+    # own job, because the two molecules have separate numberings.
+    beside = doc.get("beside")
+    if beside:
+        lines.append(f"{'pair':<11}{job['label']} | {beside.get('label', '?')}")
     geometry = doc.get("geometry") or {}
     shown = geometry.get("shown", "latest")
     following = geometry.get("following")
@@ -53,7 +58,12 @@ def handler(args) -> Result:
         lines.append(f"{'mode':<11}{mode['index']} ({mode['cm1']:.1f} cm-1)")
     picks = doc.get("selection") or []
     measurement = doc.get("measurement")
-    if measurement is not None:
+    if beside:
+        picked = " · ".join(
+            f"{one.get('job', '?')}:{one.get('atom', '?')} ({one.get('element') or '?'})"
+            for one in doc.get("picks") or [])
+        picked = picked or "none"
+    elif measurement is not None:
         picked = measurement_text(measurement["kind"], picks, measurement["value"])
     elif picks:
         picked = " ".join(str(i) for i in picks)

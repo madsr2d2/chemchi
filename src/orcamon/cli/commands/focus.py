@@ -7,16 +7,16 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from ...core import selection, steer
-from ...core.geometry import parse_atom_list
+from ...core.geometry import MAX_PICKED, parse_atom_list
 from ..constants import EXIT_OK, EXIT_TIMEOUT, EXIT_USAGE
 from ._shared import (
-    Address, Command, Result, UsageError, _requested_point, geometry_address, job_argument, no_tui,
-    output, read_address,
+    Address, Command, Result, UsageError, _load, _requested_point, geometry_address,
+    job_argument, no_tui, output, read_address, read_common,
 )
 
 NAME = "focus"
 HELP = "show a job in the person's orcamon TUI: a geometry, picked atoms, a mode"
-EXAMPLE = "orcamon focus opt/ts --atoms 12,15"
+EXAMPLE = "orcamon focus opt/ts --atoms 12,15 --beside opt/rc --beside-atoms 3"
 
 FOCUS_POLL_S = 0.1
 
@@ -30,6 +30,11 @@ def add_arguments(p) -> None:
                         "e.g. 0:12,15")
     geometry_address(p, order=("point", "step", "cycle"))
     p.add_argument("--mode", type=int, metavar="N", help="animate this normal mode (ORCA's mode number)")
+    p.add_argument("--beside", metavar="JOB",
+                   help="show a second job in the same pane, side by side: the pair view")
+    p.add_argument("--beside-atoms", metavar="J,…",
+                   help="the second job's own atoms to ring and measure: its own "
+                        "0-based numbers, comma-separated")
     p.add_argument("--timeout", type=float, default=5.0, metavar="S",
                    help="seconds to wait for the TUI to take it; 0 queues it and returns "
                         "(default: %(default)s)")
@@ -43,6 +48,8 @@ class _Flags:
     atoms: str | None
     group: str | None
     mode: int | None
+    beside: str | None
+    beside_atoms: str | None
     timeout: float
 
 
@@ -52,6 +59,8 @@ def _read(args) -> _Flags:
         atoms=args.atoms,
         group=args.group,
         mode=args.mode,
+        beside=args.beside,
+        beside_atoms=args.beside_atoms,
         timeout=args.timeout,
     )
 
@@ -61,8 +70,25 @@ def handler(args, job) -> Result:
     atoms ringed and measured and a mode animated, and waits up to --timeout
     for it to take the request (D1, D9). The geometry, the atoms and the mode
     are checked against the job first, so a bad request never reaches the
-    person's screen."""
+    person's screen.
+
+    With `--beside`, the second job and its own atoms are checked the same
+    way and the one pane shows both (#243); the request waits for the TUI to
+    echo the pair back, because a TUI from before the pair view would
+    silently show only the first job. `--mode` and `--group` cannot be
+    combined with it, and neither job may be named twice."""
     flags = _read(args)
+
+    # The pair view's flag combinations are refused before the TUI is even
+    # looked for: they are wrong with or without one running.
+    if flags.beside_atoms is not None and flags.beside is None:
+        raise UsageError("--beside-atoms needs --beside")
+    if flags.beside is not None and flags.group is not None:
+        raise UsageError("--group cannot be combined with --beside: "
+                         "the pair view draws one job's picks")
+    if flags.beside is not None and flags.mode is not None:
+        raise UsageError("--mode cannot be combined with --beside: "
+                         "the pair view animates no mode")
 
     view = steer.current_view()
     if view is None:
@@ -93,8 +119,29 @@ def handler(args, job) -> Result:
     if not file.is_relative_to(tui_root):
         raise UsageError(f"the TUI (pid {pid}) watches {tui_root}; {file} is outside it")
 
+    beside = None
+    if flags.beside is not None:
+        other = _load(read_common(args), flags.beside)
+        other_file = other.file.resolve()
+        if other_file == file:
+            raise UsageError(f"--beside names {job.label} itself: the pair view needs two jobs")
+        other_point = _requested_point(other, Address())
+        try:
+            beside_atoms = parse_atom_list(flags.beside_atoms or "",
+                                           len(other_point.atoms))
+        except ValueError as exc:
+            raise UsageError(str(exc)) from None
+        if len(atoms) + len(beside_atoms) > MAX_PICKED:
+            raise UsageError(
+                f"at most {MAX_PICKED} picked atoms in the pair view: "
+                f"{len(atoms)} on {job.label} and {len(beside_atoms)} on {other.label}")
+        if not other_file.is_relative_to(tui_root):
+            raise UsageError(f"the TUI (pid {pid}) watches {tui_root}; {other_file} is outside it")
+        beside = {"file": str(other_file), "atoms": list(beside_atoms)}
+
     request_id = steer.write_focus(view, file, atoms=atoms, point=flags.where.point, step=flags.where.step,
-                                   cycle=flags.where.cycle, mode=flags.mode, group=group)
+                                   cycle=flags.where.cycle, mode=flags.mode, group=group,
+                                   beside=beside)
     document = {"tui_pid": pid, "request": request_id, "taken": False, "ok": None, "message": None}
     if flags.timeout <= 0:
         return Result(doc=document,
@@ -117,6 +164,12 @@ def handler(args, job) -> Result:
                       error=f"the TUI (pid {pid}) has not taken the request within "
                             f"{flags.timeout:g} s; it stays queued")
     document.update(taken=True, ok=bool(taken.get("ok")), message=taken.get("message"))
+    if beside is not None and not taken.get("beside"):
+        # A TUI from before the pair view ignores the request's `beside` and
+        # answers for the first job alone; saying so is better than showing
+        # one partner as though it were the pair.
+        return Result(doc=document, code=EXIT_USAGE, capped=False, error_in_json=False,
+                      error="this TUI cannot show a pair; restart it")
     if document["ok"]:
         return Result(doc=document, lines=[f"{document['message']} in the TUI (pid {pid})"],
                       code=EXIT_OK, capped=False)
