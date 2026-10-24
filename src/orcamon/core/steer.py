@@ -135,21 +135,29 @@ def current_view() -> dict | None:
 
 
 def write_focus(view, file, atoms=(), point=None, step=None, cycle=None, mode=None,
-                group=None) -> str:
+                group=None, beside=None) -> str:
     """Write one focus request for `view`'s TUI and return its id (D3, D9).
 
     The request's keys, its id's form and the steering schema number live
     here, beside `take_focus`, which reads the request back. The caller has
     already checked that `file` is inside the TUI's root, and the whole
     request is written atomically, so the TUI's reader never sees half of it.
+
+    `beside` is the pair view's second job (#243): `{"file": ..., "atoms":
+    [...]}`, its own picks in its own numbering, or None for a single job.
+    The key is written only when there is a pair, so a single-job request
+    keeps exactly the keys it always had and an older TUI sees nothing new.
     """
     request_id = f"{time.time_ns()}-{os.getpid()}"
-    write_json(focus_path(view["pid"]), {
+    doc = {
         "schema": STEER_SCHEMA, "id": request_id, "file": str(file),
         "point": point, "step": step, "cycle": cycle,
         "mode": mode, "atoms": list(atoms), "group": group,
         "requested_unix_s": time.time(),
-    })
+    }
+    if beside is not None:
+        doc["beside"] = beside
+    write_json(focus_path(view["pid"]), doc)
     return request_id
 
 

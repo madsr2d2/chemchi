@@ -30,11 +30,12 @@ lives in `test_monitor.py` and `test_orcamon.py` imports it.
 - **A TUI task starts in the module that owns the behaviour**: the
   application is `tui/app.py` (chronology, painting, the workers), the jobs
   list is `tui/jobslist.py` (its state and its rows), the row layout is
-  `tui/jobtree.py` (the pure, terminal-free row builder), and the geometry
+  `tui/jobtree.py` (the pure, terminal-free row builder), the geometry
   pane's edit session is `tui/editsession.py` (the shown geometry, the picks,
   the group, the pending QM-region change, the pending edits, the back-out
-  order and what `w` writes: terminal-free, so it is tested with no
-  terminal).
+  order, the pair state and what `w` writes: terminal-free, so it is tested
+  with no terminal), and the pair view's layout is `tui/pairview.py` (the two
+  molecules' turn and their 4 Å shift: terminal-free too).
 - **orcamon is a general ORCA tool.** No project's paths, job names or
   chemistry go into the package or the shipped skill
   (`test_the_skill_is_general`), and every imaginary frequency is shown.
