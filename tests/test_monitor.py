@@ -44,7 +44,7 @@ from orcamon.core.report import (  # noqa: E402
     render_plain, render_steps_markup, render_steps_plain, render_summary_markup,
     render_summary_plain, scan_profile, status_style, steps_rows, summary_lines,
 )
-from orcamon.core.job import Job  # noqa: E402
+from orcamon.core.job import InputText, Job  # noqa: E402
 from orcamon.core.liveness import Liveness  # noqa: E402
 from orcamon.core.status import QUIET_AFTER_S, Status, attention, compute_status  # noqa: E402
 
@@ -9702,6 +9702,261 @@ def test_the_frame_pacer_paces_by_the_wire_backlog():
           abs(slow.interval() - 0.100) < 1e-9, f"{slow.interval()}")
 
 
+def test_an_orca_job_shows_its_input_file():
+    print("\na job's input_text is its ORCA input file and its exact text")
+    import tempfile
+
+    text = "! B97-3c SP\n%pal nprocs 4 end\n* xyz 0 1\nO 0.0 0.0 0.0\n*\n"
+    with tempfile.TemporaryDirectory() as tmp:
+        d = Path(tmp) / "opt"
+        d.mkdir()
+        (d / "opt.inp").write_text(text)
+        job = Job(d, "opt", d.parent)
+
+        shown = job.input_text()
+        check("an ORCA job gives opt.inp and the file's exact text",
+              shown is not None and shown.title == "opt.inp"
+              and shown.text == text and shown.truncated is False
+              and shown.error is None,
+              f"{shown}")
+
+
+def test_a_crest_toml_job_shows_its_toml():
+    print("\na CREST job's input_text is its own TOML input")
+    import tempfile
+
+    toml = ('# t\n'
+            'input = "job.xyz"\n'
+            'runtype = "ancopt"\n'
+            'threads = 4\n'
+            '\n'
+            '[calculation]\n'
+            '\n'
+            '[[calculation.level]]\n'
+            'method = "gfnff"\n'
+            'chrg = 0\n'
+            'uhf = 0\n'
+            'alpb = "water"\n')
+    with tempfile.TemporaryDirectory() as tmp:
+        d = Path(tmp) / "job"
+        d.mkdir()
+        (d / "job.toml").write_text(toml)
+        job = Job(d, "job", d.parent, program="crest")
+
+        shown = job.input_text()
+        check("a CREST TOML job gives job.toml and its exact text",
+              shown is not None and shown.title == "job.toml"
+              and shown.text == toml and shown.truncated is False
+              and shown.error is None,
+              f"{shown}")
+
+
+def test_a_crest_command_file_shows_its_line():
+    print("\na one-line .crest job's input_text is that line")
+    import tempfile
+
+    line = "crest job.xyz --gfn2 --alpb water -T 8\n"
+    with tempfile.TemporaryDirectory() as tmp:
+        d = Path(tmp) / "job"
+        d.mkdir()
+        (d / "job.crest").write_text(line)
+        job = Job(d, "job", d.parent, program="crest")
+
+        shown = job.input_text()
+        check("a CREST job with no TOML gives job.crest and its line",
+              shown is not None and shown.title == "job.crest"
+              and shown.text == line and shown.truncated is False
+              and shown.error is None,
+              f"{shown}")
+
+
+def test_an_xtb_job_shows_its_command_line():
+    print("\nan xtb run's input_text is its .xtb command line")
+    import tempfile
+
+    line = "xtb mol.xyz --ohess vtight --alpb water\n"
+    with tempfile.TemporaryDirectory() as tmp:
+        d = Path(tmp) / "mol"
+        d.mkdir()
+        (d / "mol.xtb").write_text(line)
+        job = Job(d, "mol", d.parent, program="xtb")
+
+        shown = job.input_text()
+        check("an xtb job gives mol.xtb and its line",
+              shown is not None and shown.title == "mol.xtb"
+              and shown.text == line and shown.truncated is False
+              and shown.error is None,
+              f"{shown}")
+
+
+def test_a_crest_run_with_no_job_file_shows_the_echoed_toml():
+    print("\na CREST run with no job file falls back to the TOML in its log")
+    import tempfile
+
+    echoed = ('input = "job.xyz"\n'
+              'runtype = "ancopt"\n'
+              'threads = 4\n'
+              'constraints = "job.xcontrol"\n'
+              '\n'
+              '[calculation]\n'
+              '\n'
+              '[[calculation.level]]\n'
+              'method = "gfnff"\n'
+              'chrg = 0\n'
+              'uhf = 0\n'
+              'alpb = "water"\n')
+    with tempfile.TemporaryDirectory() as tmp:
+        d = Path(tmp) / "job"
+        d.mkdir()
+        (d / "crest.out").write_text(CREST_TOML_OPT_LOG)
+        job = Job(d, "job", d.parent, label="job", program="crest", log="crest.out")
+        job.refresh(Liveness(False, "process"))
+
+        shown = job.input_text()
+        check("the echo is shown, titled as the log's copy",
+              shown is not None and shown.title == "crest.out (echoed TOML)"
+              and shown.text == echoed and shown.truncated is False
+              and shown.error is None,
+              f"{shown}")
+
+
+def test_a_crest_job_file_wins_over_the_echo():
+    print("\na CREST job's file on disk wins over the TOML its log echoes")
+    import tempfile
+
+    disk = ('# the file on disk\n'
+            'input = "job.xyz"\n'
+            'runtype = "ancopt"\n'
+            'threads = 2\n')
+    with tempfile.TemporaryDirectory() as tmp:
+        d = Path(tmp) / "job"
+        d.mkdir()
+        (d / "job.toml").write_text(disk)
+        (d / "crest.out").write_text(CREST_TOML_OPT_LOG)
+        job = Job(d, "job", d.parent, label="job", program="crest", log="crest.out")
+        job.refresh(Liveness(False, "process"))
+
+        shown = job.input_text()
+        check("the disk TOML's text and plain title are shown",
+              job.state.toml_text is not None and job.state.toml_text != disk
+              and shown is not None and shown.title == "job.toml"
+              and shown.text == disk and shown.truncated is False
+              and shown.error is None,
+              f"{job.state.toml_text!r} {shown}")
+
+
+def test_a_non_crest_toml_falls_back_to_the_echo():
+    print("\na CREST run whose .toml is not a job file falls back to the echo")
+    import tempfile
+
+    echoed = ('input = "job.xyz"\n'
+              'runtype = "ancopt"\n'
+              'threads = 4\n'
+              'constraints = "job.xcontrol"\n'
+              '\n'
+              '[calculation]\n'
+              '\n'
+              '[[calculation.level]]\n'
+              'method = "gfnff"\n'
+              'chrg = 0\n'
+              'uhf = 0\n'
+              'alpb = "water"\n')
+    with tempfile.TemporaryDirectory() as tmp:
+        d = Path(tmp) / "job"
+        d.mkdir()
+        (d / "job.toml").write_text("[tool.x]\na = 1\n")
+        (d / "crest.out").write_text(CREST_TOML_OPT_LOG)
+        job = Job(d, "job", d.parent, label="job", program="crest", log="crest.out")
+        job.refresh(Liveness(False, "process"))
+
+        shown = job.input_text()
+        check("the .toml is no job file, so the echo is shown",
+              shown is not None and shown.title == "crest.out (echoed TOML)"
+              and shown.text == echoed and shown.truncated is False
+              and shown.error is None,
+              f"{shown}")
+
+
+def test_a_job_with_no_input_shows_nothing():
+    print("\ninput_text is None for every job with no input file to show")
+    import tempfile
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        orca = root / "orca"
+        orca.mkdir()
+        (orca / "opt.out").write_text("SCF SETTINGS\n")
+        check("an ORCA job with no .inp beside its .out gives None",
+              Job(orca, "opt", root).input_text() is None,
+              f"{Job(orca, 'opt', root).input_text()}")
+
+        xtb = root / "xtb"
+        xtb.mkdir()
+        (xtb / "mol.out").write_text(XTB_OPT_LOG)
+        check("an xtb run with a log and no .xtb gives None",
+              Job(xtb, "mol", root, program="xtb", log="mol.out").input_text() is None,
+              f"{Job(xtb, 'mol', root, program='xtb', log='mol.out').input_text()}")
+
+        crest = root / "crest"
+        crest.mkdir()
+        (crest / "crest.out").write_text(CREST_DONE_LOG)
+        job = Job(crest, "job", root, label="job", program="crest", log="crest.out")
+        job.refresh(Liveness(False, "process"))
+        check("a CREST run whose log echoed no TOML and with no job file gives None",
+              job.state.toml_text is None and job.input_text() is None,
+              f"{job.state.toml_text!r} {job.input_text()}")
+
+
+def test_the_input_text_is_bounded_to_one_mib():
+    print("\nan input file is read to at most 1 MiB, with a truncation line")
+    import tempfile
+
+    limit = 1024 * 1024
+    with tempfile.TemporaryDirectory() as tmp:
+        d = Path(tmp) / "big"
+        d.mkdir()
+        (d / "opt.inp").write_bytes(b"a" * (limit + 10))
+        shown = Job(d, "opt", d.parent).input_text()
+        check("a file over 1 MiB gives its first 1 MiB and the truncation line",
+              shown is not None and shown.text == "a" * limit + "\n… truncated at 1 MiB"
+              and shown.truncated is True and shown.error is None,
+              f"{(shown and (shown.truncated, len(shown.text), shown.text[-30:]))}")
+
+        whole = Path(tmp) / "whole"
+        whole.mkdir()
+        (whole / "opt.inp").write_bytes(b"b" * limit)
+        shown = Job(whole, "opt", whole.parent).input_text()
+        check("a file of exactly 1 MiB is whole",
+              shown is not None and shown.text == "b" * limit
+              and shown.truncated is False and shown.error is None,
+              f"{(shown and (shown.truncated, len(shown.text)))}")
+
+
+def test_an_unreadable_input_is_an_error_not_a_raise():
+    print("\nan input that cannot be read is reported, never raised")
+    import tempfile
+
+    with tempfile.TemporaryDirectory() as tmp:
+        d = Path(tmp) / "dir"
+        d.mkdir()
+        (d / "opt.inp").mkdir()
+        shown = Job(d, "opt", d.parent).input_text()
+        check("a directory named opt.inp gives an error and no text",
+              isinstance(shown, InputText) and shown.text == ""
+              and isinstance(shown.error, str) and shown.error
+              and shown.truncated is False,
+              f"{shown}")
+
+        bad = Path(tmp) / "binary"
+        bad.mkdir()
+        (bad / "opt.inp").write_bytes(b"\xff\xfe")
+        shown = Job(bad, "opt", bad.parent).input_text()
+        check("invalid UTF-8 decodes with replacement instead of raising",
+              shown is not None and "\ufffd" in shown.text
+              and shown.error is None and shown.truncated is False,
+              f"{shown}")
+
+
 # Every test this script runs, in order. The entry point runs only this list,
 # so a test left out of it never runs.
 TESTS = [
@@ -9893,6 +10148,16 @@ TESTS = [
     "test_the_run_fails_tests_that_are_not_registered",
     "test_the_suites_share_only_the_runner_scaffolding",
     "test_an_environment_file_parses_and_refuses_a_bad_line",
+    "test_an_orca_job_shows_its_input_file",
+    "test_a_crest_toml_job_shows_its_toml",
+    "test_a_crest_command_file_shows_its_line",
+    "test_an_xtb_job_shows_its_command_line",
+    "test_a_crest_run_with_no_job_file_shows_the_echoed_toml",
+    "test_a_crest_job_file_wins_over_the_echo",
+    "test_a_non_crest_toml_falls_back_to_the_echo",
+    "test_a_job_with_no_input_shows_nothing",
+    "test_the_input_text_is_bounded_to_one_mib",
+    "test_an_unreadable_input_is_an_error_not_a_raise",
 ]
 
 
