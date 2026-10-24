@@ -23,6 +23,7 @@ from textual import work
 from textual.app import App, ComposeResult
 from textual.color import Color
 from textual.containers import Horizontal, ScrollableContainer, Vertical
+from textual.content import Content
 from textual.css.query import NoMatches
 from textual.driver import Driver
 from textual.events import (Click, Key, MouseDown, MouseScrollDown, MouseScrollLeft,
@@ -674,10 +675,11 @@ def edit_removed_notice(remaining: int, newest_live: bool) -> str:
 def popup(title: str, keys: str) -> Vertical:
     """The one frame every pop-up shares (D2): a centred `#popup` Vertical
     with the shared border, titled `title` and subtitled with the keys that
-    close it."""
+    close it. Both are drawn as written: Textual reads a plain string as
+    markup, which would eat a file name's `[red]` (#218 review)."""
     box = Vertical(id="popup")
-    box.border_title = title
-    box.border_subtitle = keys
+    box.border_title = Content(title)
+    box.border_subtitle = Content(keys)
     return box
 
 

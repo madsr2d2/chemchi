@@ -8352,9 +8352,11 @@ def test_the_input_popup_shows_the_file_as_written():
             "3\nwater\nO 0.0 0.0 0.0\nH 0.96 0.0 0.0\nH -0.24 0.93 0.0\n")
         (crest / "job.toml").write_text(toml)
         _input_job(root, "wide", wide_inp)
+        _input_job(root, "a[red]b", "! B97-3c\n")
 
         async def drive():
             from textual.containers import ScrollableContainer
+            from textual.content import Content
 
             app = MonitorApp(root, liveness="mtime", notify_mode="off")
             async with app.run_test(size=(80, 24)) as pilot:
@@ -8368,6 +8370,10 @@ def test_the_input_popup_shows_the_file_as_written():
                 shown = lambda: (str(app.screen.query_one("#input-text").visual.plain)
                                  if isinstance(app.screen, InputPanel) else None)
                 title = lambda: (app.screen.query_one("#popup").border_title
+                                 if isinstance(app.screen, InputPanel) else None)
+                # `border_title` reads back as markup; parsing it gives what
+                # the frame draws.
+                drawn = lambda: (Content.from_markup(title()).plain
                                  if isinstance(app.screen, InputPanel) else None)
 
                 await _select(app, pilot, "crest_job")
@@ -8398,6 +8404,16 @@ def test_the_input_popup_shows_the_file_as_written():
                       and scroller.max_scroll_x > 0,
                       f"{len(text.splitlines())} lines "
                       f"max_scroll_x={scroller.max_scroll_x} {text[:60]!r}")
+                await pilot.press("escape")
+                await pilot.pause(0.2)
+
+                await _select(app, pilot, "a[red]b")
+                await pilot.pause(0.2)
+                await pilot.press("I")
+                await until(lambda: isinstance(app.screen, InputPanel))
+                check("a file name with brackets is drawn in the title as written, "
+                      "not read as markup",
+                      drawn() == "a[red]b.inp", f"{drawn()!r} {title()!r}")
 
         asyncio.run(drive())
 
