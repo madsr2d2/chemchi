@@ -2527,8 +2527,15 @@ def test_freqs_mode_reports_the_host_share():
         # system, the shape ORCA prints for a partial Hessian.
         _multilayer_share_job(root, "qm_only", [0.1] * 9)
         # The same with the whole system's xyz gone: the mode is then drawn on
-        # the printed three-atom block, which is still not the system.
-        (_multilayer_share_job(root, "qm_only_noxyz", [0.1] * 9) / "start.xyz").unlink()
+        # the printed three-atom block, which is still not the system. The QM
+        # region is put at the end, the middle and the start of the atom list:
+        # at the start, nothing left but the input says the system is larger.
+        noxyz = {"qm_only_noxyz": ("{5:7}", "5 6 7"),
+                 "qm_middle_noxyz": ("{2:4}", "2 3 4"),
+                 "qm_first_noxyz": ("{0:2}", "0 1 2")}
+        for stem, (spec, line_qm) in noxyz.items():
+            (_multilayer_share_job(root, stem, [0.1] * 9, qm_spec=spec, qm_line=line_qm)
+             / "start.xyz").unlink()
         # Every atom in the QM region: one region holds the whole mode.
         _multilayer_share_job(root, "all_qm", [0.2] * (3 * n_atoms),
                               qm_spec="{0:7}", qm_line="0 1 2 3 4 5 6 7")
@@ -2578,12 +2585,13 @@ def test_freqs_mode_reports_the_host_share():
               and "share  not known: the mode is printed on the QM region only" in out,
               f"{out} {doc} {err} {err2}")
 
-        code, out, err = _orcamon([*argv, "freqs", "qm_only_noxyz", "--mode", "0"])
-        code2, doc, err2 = _json([*argv, "freqs", "qm_only_noxyz", "--mode", "0"])
-        check("and so when the mode is drawn on that block for want of the system's xyz",
-              code == code2 == 0 and doc["mode"]["share"] is None
-              and "share  not known: the mode is printed on the QM region only" in out,
-              f"{out} {doc} {err} {err2}")
+        for stem, (spec, _) in noxyz.items():
+            code, out, err = _orcamon([*argv, "freqs", stem, "--mode", "0"])
+            code2, doc, err2 = _json([*argv, "freqs", stem, "--mode", "0"])
+            check(f"and so when it is drawn on that block for want of the system's xyz (QMAtoms {spec})",
+                  code == code2 == 0 and doc["mode"]["share"] is None
+                  and "share  not known: the mode is printed on the QM region only" in out,
+                  f"{out} {doc} {err} {err2}")
 
 
 def test_an_addressed_cycle_is_never_replaced_by_the_input_geometry():

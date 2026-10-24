@@ -250,9 +250,13 @@ def share(job, mode, n_atoms: int) -> tuple:
     # (no whole-system xyz to read), so the test is against the system's own
     # size, not the drawn structure's.
     n_atoms = max(n_atoms, job.system_atoms() or 0)
+    # A mode as large as the QM region is the whole system only when the
+    # input says the system is that large: with the QM region first in the
+    # atom list and no xyz to count, every other count is the QM block's own.
+    if len(qm) == n_mode_atoms and (n_mode_atoms != n_atoms
+                                    or job.declared_atoms() is None):
+        return None, "the mode is printed on the QM region only"
     if n_mode_atoms != n_atoms:
-        if len(qm) == n_mode_atoms and max(qm) < n_atoms:
-            return None, "the mode is printed on the QM region only"
         return None, (f"the mode covers {n_mode_atoms} of the system's {n_atoms} "
                       "atoms")
     total = 0.0
