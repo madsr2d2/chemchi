@@ -6171,7 +6171,7 @@ def test_the_tui_cycles_real_modes():
     import time as _time
     from pathlib import Path
 
-    from orcamon.tui.app import MonitorApp
+    from orcamon.tui.app import InputPanel, MonitorApp
     from test_monitor import _MODE_FREQS, _MODE_VECTORS
 
     async def drive(root):
@@ -6187,8 +6187,12 @@ def test_the_tui_cycles_real_modes():
 
             await pilot.press("I")
             await pilot.pause(0.2)
-            check("I no longer cycles the real modes: n is their key",
-                  geometry.mode_index is None, f"{geometry.mode_index} {title()!r}")
+            check("I no longer cycles the real modes: it opens the input pop-up "
+                  "over the geometry pane, and n is the modes' key",
+                  isinstance(app.screen, InputPanel) and geometry.mode_index is None,
+                  f"{type(app.screen).__name__} {geometry.mode_index} {title()!r}")
+            await pilot.press("I")
+            await pilot.pause(0.2)
 
             await pilot.press("n")
             await pilot.pause(0.2)
@@ -8106,6 +8110,402 @@ def test_the_keys_fit_a_narrow_pane():
         root = Path(tmp)
         _water_job(root, "water")
         asyncio.run(drive(root))
+
+
+def _input_job(root, name, text):
+    """An ORCA job `name` whose input `name.inp` holds exactly `text`."""
+    d = root / name
+    d.mkdir(parents=True)
+    (d / f"{name}.inp").write_text(text)
+    return d
+
+
+def test_the_tui_opens_the_selected_jobs_input():
+    print("\nI opens the selected job's input in the shared frame; I and esc close it (#232)")
+    import asyncio
+    import tempfile
+    import time as _time
+    from pathlib import Path
+
+    from orcamon.tui.app import InputPanel, MonitorApp
+
+    opt_inp = "! B97-3c Opt\n%maxcore 2000\n* xyz 0 1\nO 0 0 0\nH 0.96 0 0\nH -0.24 0.93 0\n*\n"
+
+    async def drive(root):
+        app = MonitorApp(root, liveness="mtime", notify_mode="off")
+        async with app.run_test(size=(120, 32)) as pilot:
+            async def until(cond, seconds=2.0):
+                deadline = _time.monotonic() + seconds
+                while not cond() and _time.monotonic() < deadline:
+                    await pilot.pause(0.05)
+                return cond()
+
+            await _wait_for_jobs(app, pilot)
+            await _select(app, pilot, "opt")
+            await pilot.pause(0.2)
+            table = app.query_one("#job_table")
+            geometry = app.query_one("#geometry")
+            shown = lambda: (str(app.screen.query_one("#input-text").visual.plain)
+                             if isinstance(app.screen, InputPanel) else None)
+            title = lambda: (app.screen.query_one("#popup").border_title
+                             if isinstance(app.screen, InputPanel) else None)
+            subtitle = lambda: (app.screen.query_one("#popup").border_subtitle
+                                if isinstance(app.screen, InputPanel) else None)
+
+            await pilot.press("I")
+            await until(lambda: isinstance(app.screen, InputPanel))
+            check("I puts an InputPanel on top, titled with the file's name and "
+                  "subtitled with its close keys, showing the file's text exactly",
+                  isinstance(app.screen, InputPanel)
+                  and title() == "opt.inp" and subtitle() == "I · esc close"
+                  and shown() == opt_inp,
+                  f"{type(app.screen).__name__} {title()!r} {subtitle()!r} "
+                  f"{shown()!r}")
+
+            await pilot.press("I")
+            await pilot.pause(0.2)
+            check("I again closes it: the main screen is on top again",
+                  app.screen is app.screen_stack[0],
+                  f"{type(app.screen).__name__} {app.screen_stack}")
+
+            table.focus()
+            await pilot.press("s")
+            await pilot.pause(0.2)
+            sort_before = app.sort_column
+            await pilot.press("I")
+            await until(lambda: isinstance(app.screen, InputPanel))
+            opened = isinstance(app.screen, InputPanel)
+            await pilot.press("escape")
+            await pilot.pause(0.2)
+            check("esc closes it and does not reach the jobs list behind: the "
+                  "sort it would have left is still on",
+                  sort_before is not None and opened
+                  and app.sort_column == sort_before
+                  and app.screen is app.screen_stack[0],
+                  f"{sort_before!r} {opened} {app.sort_column!r} "
+                  f"{type(app.screen).__name__}")
+
+            await _select(app, pilot, "opt")
+            await pilot.pause(0.2)
+            await pilot.press("I")
+            await until(lambda: isinstance(app.screen, InputPanel))
+            first = shown()
+            (root / "opt" / "opt.inp").write_text(
+                "! HF-3c\n* xyz 0 1\nH 0 0 0\n*\n")
+            await pilot.press("I")
+            await pilot.pause(0.2)
+            await pilot.press("I")
+            await until(lambda: isinstance(app.screen, InputPanel))
+            second = shown()
+            check("the text is a snapshot read on open: reopening after an edit "
+                  "shows the file's new text",
+                  first == opt_inp and second == "! HF-3c\n* xyz 0 1\nH 0 0 0\n*\n",
+                  f"{first!r} -> {second!r}")
+            await pilot.press("escape")
+            await pilot.pause(0.2)
+
+            geometry.focus()
+            await pilot.press("I")
+            await until(lambda: isinstance(app.screen, InputPanel))
+            from_geometry = isinstance(app.screen, InputPanel)
+            await pilot.press("I")
+            await pilot.pause(0.2)
+            await pilot.press("m")
+            await pilot.pause(0.2)
+            await pilot.press("I")
+            await until(lambda: isinstance(app.screen, InputPanel))
+            check("I opens the pop-up from the geometry pane, maximized included",
+                  from_geometry and isinstance(app.screen, InputPanel)
+                  and app.maximized,
+                  f"{from_geometry} {type(app.screen).__name__} {app.maximized}")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        _input_job(root, "opt", opt_inp)
+        asyncio.run(drive(root))
+
+
+def test_the_input_popup_notices_what_it_cannot_show():
+    print("\nI on a folder row, a deleted input, an unreadable one or under a pop-up opens nothing (#232)")
+    import asyncio
+    import os
+    import tempfile
+    import time as _time
+    from pathlib import Path
+
+    from orcamon.tui.app import InputPanel, KeysPanel, MonitorApp
+
+    opt_inp = "! B97-3c\n* xyz 0 1\nO 0 0 0\n*\n"
+
+    async def drive(root):
+        app = MonitorApp(root, liveness="mtime", notify_mode="off")
+        async with app.run_test(size=(120, 32)) as pilot:
+            async def until(cond, seconds=2.0):
+                deadline = _time.monotonic() + seconds
+                while not cond() and _time.monotonic() < deadline:
+                    await pilot.pause(0.05)
+                return cond()
+
+            await _wait_for_jobs(app, pilot)
+            await _select(app, pilot, "opt")
+            await pilot.pause(0.2)
+            table = app.query_one("#job_table")
+            notice = lambda: str(table.border_subtitle or "")
+            stack_has_panel = lambda: any(isinstance(screen, InputPanel)
+                                          for screen in app.screen_stack)
+
+            rows = app.jobs_list.visible_rows
+            folder_row = next(i for i, row in enumerate(rows) if row.folder is not None)
+            table.move_cursor(row=folder_row)
+            await pilot.pause(0.2)
+            await pilot.press("I")
+            await pilot.pause(0.2)
+            check("on a folder row I opens nothing and says no job selected, "
+                  "while the panes still show the last job",
+                  not stack_has_panel() and "no job selected" in notice()
+                  and app.selected_label == "opt",
+                  f"{notice()!r} {app.selected_label!r} {app.screen_stack}")
+
+            await _select(app, pilot, "opt")
+            await pilot.pause(0.2)
+            (root / "opt" / "opt.inp").unlink()
+            await pilot.press("I")
+            await pilot.pause(0.2)
+            check("a job whose input was deleted opens nothing and says so",
+                  not stack_has_panel()
+                  and "this job has no input file" in notice(),
+                  f"{notice()!r} {app.screen_stack}")
+
+            await pilot.press("question_mark")
+            await until(lambda: isinstance(app.screen, KeysPanel))
+            panel_before = app.screen
+            await pilot.press("I")
+            await pilot.pause(0.2)
+            check("with the keys panel open I opens nothing: the panel is still "
+                  "on top and no InputPanel is on the stack",
+                  isinstance(app.screen, KeysPanel) and app.screen is panel_before
+                  and not stack_has_panel(),
+                  f"{type(app.screen).__name__} {app.screen_stack}")
+            await pilot.press("escape")
+            await pilot.pause(0.2)
+
+    async def unreadable(root):
+        app = MonitorApp(root, liveness="mtime", notify_mode="off")
+        async with app.run_test(size=(120, 32)) as pilot:
+            await _wait_for_jobs(app, pilot)
+            await _select(app, pilot, "loop")
+            await pilot.pause(0.2)
+            table = app.query_one("#job_table")
+            await pilot.press("I")
+            await pilot.pause(0.2)
+            check("a file that exists but cannot be read opens nothing and gives "
+                  "the core's reason as a warning",
+                  not any(isinstance(screen, InputPanel)
+                          for screen in app.screen_stack)
+                  and "cannot read loop.inp: " in str(table.border_subtitle or "")
+                  and "yellow" in str(table.border_subtitle or ""),
+                  f"{table.border_subtitle!r} {app.screen_stack}")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        _input_job(root, "opt", opt_inp)
+        asyncio.run(drive(root))
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        # A self-referential symlink: it exists, so `input_text` reports the
+        # `OSError` instead of treating the job as having no input.
+        (root / "loop").mkdir()
+        os.symlink("loop.inp", root / "loop" / "loop.inp")
+        asyncio.run(unreadable(root))
+
+
+def test_the_input_popup_shows_the_file_as_written():
+    print("\nthe input pop-up shows a TOML's markup literally and never wraps a long line (#232)")
+    import asyncio
+    import tempfile
+    import time as _time
+    from pathlib import Path
+
+    from orcamon.tui.app import InputPanel, MonitorApp
+
+    long_line = "# " + "x" * 300
+    wide_inp = f"{long_line}\n! B97-3c\n* xyz 0 1\nO 0 0 0\n*\n"
+    toml = ('# orcamon crest job: test\n'
+            '# [bold]x[/bold]\n'
+            'input = "job.xyz"\n'
+            'runtype = "ancopt"\n'
+            'threads = 2\n'
+            '\n'
+            '[calculation]\n'
+            '\n'
+            '[[calculation.level]]\n'
+            'method = "gfnff"\n'
+            'chrg = 0\n'
+            'uhf = 0\n')
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        crest = root / "crest_job"
+        crest.mkdir()
+        (crest / "job.xyz").write_text(
+            "3\nwater\nO 0.0 0.0 0.0\nH 0.96 0.0 0.0\nH -0.24 0.93 0.0\n")
+        (crest / "job.toml").write_text(toml)
+        _input_job(root, "wide", wide_inp)
+
+        async def drive():
+            from textual.containers import ScrollableContainer
+
+            app = MonitorApp(root, liveness="mtime", notify_mode="off")
+            async with app.run_test(size=(80, 24)) as pilot:
+                async def until(cond, seconds=2.0):
+                    deadline = _time.monotonic() + seconds
+                    while not cond() and _time.monotonic() < deadline:
+                        await pilot.pause(0.05)
+                    return cond()
+
+                await _wait_for_jobs(app, pilot)
+                shown = lambda: (str(app.screen.query_one("#input-text").visual.plain)
+                                 if isinstance(app.screen, InputPanel) else None)
+                title = lambda: (app.screen.query_one("#popup").border_title
+                                 if isinstance(app.screen, InputPanel) else None)
+
+                await _select(app, pilot, "crest_job")
+                await pilot.pause(0.2)
+                await pilot.press("I")
+                await until(lambda: isinstance(app.screen, InputPanel))
+                text = shown()
+                check("a CREST TOML shows as job.toml, with its markup-like "
+                      "comment and its level table exactly as written",
+                      title() == "job.toml" and text == toml
+                      and "# [bold]x[/bold]" in text
+                      and "[[calculation.level]]" in text,
+                      f"{title()!r} {text!r}")
+                await pilot.press("escape")
+                await pilot.pause(0.2)
+
+                await _select(app, pilot, "wide")
+                await pilot.pause(0.2)
+                await pilot.press("I")
+                await until(lambda: isinstance(app.screen, InputPanel)
+                            and app.screen.query_one("#input-text").size.width > 0)
+                text = shown() or ""
+                scroller = app.screen.query_one(ScrollableContainer)
+                check("a 300-character line is not wrapped: the shown text has "
+                      "the file's own lines and the container scrolls right",
+                      text == wide_inp
+                      and len(text.splitlines()) == len(wide_inp.splitlines())
+                      and scroller.max_scroll_x > 0,
+                      f"{len(text.splitlines())} lines "
+                      f"max_scroll_x={scroller.max_scroll_x} {text[:60]!r}")
+
+        asyncio.run(drive())
+
+
+def test_the_input_popup_truncates_a_huge_file():
+    print("\na file over 1 MiB shows 1 MiB and a dim truncation line (#232)")
+    import asyncio
+    import tempfile
+    import time as _time
+    from pathlib import Path
+
+    from orcamon.core.job import INPUT_TEXT_LIMIT, INPUT_TRUNCATED_LINE
+    from orcamon.tui.app import InputPanel, MonitorApp
+
+    pad = "# " + "p" * 78
+    big_inp = "\n".join(["! B97-3c", "* xyz 0 1"]
+                        + [pad] * (INPUT_TEXT_LIMIT // (len(pad) + 1) + 10)) + "\n"
+
+    async def drive(root):
+        app = MonitorApp(root, liveness="mtime", notify_mode="off")
+        async with app.run_test(size=(120, 32)) as pilot:
+            async def until(cond, seconds=2.0):
+                deadline = _time.monotonic() + seconds
+                while not cond() and _time.monotonic() < deadline:
+                    await pilot.pause(0.05)
+                return cond()
+
+            await _wait_for_jobs(app, pilot)
+            await _select(app, pilot, "big")
+            await pilot.pause(0.2)
+            await pilot.press("I")
+            await until(lambda: isinstance(app.screen, InputPanel))
+            static = (app.screen.query_one("#input-text")
+                      if isinstance(app.screen, InputPanel) else None)
+            shown = str(static.visual.plain) if static is not None else ""
+            expected = (root / "big" / "big.inp").read_bytes()[:INPUT_TEXT_LIMIT]
+            last = shown.splitlines()[-1] if shown else ""
+            last_start = len(shown) - len(last)
+            dim = [span for span in (static.visual.spans if static else [])
+                   if span.style.dim]
+            check("the pop-up shows the first 1 MiB and ends with the truncation line",
+                  shown == expected.decode("utf-8", errors="replace")
+                  + INPUT_TRUNCATED_LINE,
+                  f"{len(shown)} chars, ends {shown[-40:]!r}")
+            check("the truncation line is drawn dim and is the only dim text",
+                  last == "… truncated at 1 MiB"
+                  and dim and all(span.start >= last_start for span in dim)
+                  and any(span.start == last_start and span.end == len(shown)
+                          for span in dim),
+                  f"{last!r} {[(span.start, span.end, span.style.dim) for span in dim]}")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        _input_job(root, "big", big_inp)
+        asyncio.run(drive(root))
+
+
+def test_the_input_popup_fits_a_narrow_pane():
+    print("\nat 60 x 20 the input pop-up's frame stays inside the screen (#232)")
+    import asyncio
+    import tempfile
+    import time as _time
+    from pathlib import Path
+
+    from orcamon.tui.app import InputPanel, MonitorApp
+
+    async def drive(root):
+        app = MonitorApp(root, liveness="mtime", notify_mode="off")
+        async with app.run_test(size=(60, 20)) as pilot:
+            async def until(cond, seconds=2.0):
+                deadline = _time.monotonic() + seconds
+                while not cond() and _time.monotonic() < deadline:
+                    await pilot.pause(0.05)
+                return cond()
+
+            await _wait_for_jobs(app, pilot)
+            await _select(app, pilot, "opt")
+            await pilot.pause(0.2)
+            await pilot.press("I")
+            await until(lambda: isinstance(app.screen, InputPanel))
+            box = (app.screen.query_one("#popup")
+                   if isinstance(app.screen, InputPanel) else None)
+            region = box.region if box is not None else None
+            check("the frame lies inside the 60 x 20 screen on both axes",
+                  region is not None and region.x >= 0 and region.y >= 0
+                  and region.right <= 60 and region.bottom <= 20,
+                  f"{region}")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        _input_job(root, "opt", "! B97-3c\n* xyz 0 1\nO 0 0 0\n*\n")
+        asyncio.run(drive(root))
+
+
+def test_the_input_popup_decides_nothing_about_files():
+    print("\nthe input pop-up asks the core and decides nothing about files (#232)")
+    import inspect
+
+    from orcamon.tui.app import InputPanel, MonitorApp
+
+    forbidden = ("inp_path", "job_file", "toml_text", "read_text", "open(", "session")
+    for name, source in (
+        ("InputPanel", inspect.getsource(InputPanel)),
+        ("action_show_input", inspect.getsource(MonitorApp.action_show_input)),
+    ):
+        found = [word for word in forbidden if word in source]
+        check(f"{name} names none of the file choice, reading or edit session",
+              not found, f"{found} in:\n{source}")
 
 
 def test_the_keys_need_no_ctrl_or_alt():
@@ -26085,6 +26485,12 @@ TESTS = [
     "test_question_mark_lists_every_key",
     "test_the_key_panel_is_compact_and_complete",
     "test_the_keys_fit_a_narrow_pane",
+    "test_the_tui_opens_the_selected_jobs_input",
+    "test_the_input_popup_notices_what_it_cannot_show",
+    "test_the_input_popup_shows_the_file_as_written",
+    "test_the_input_popup_truncates_a_huge_file",
+    "test_the_input_popup_fits_a_narrow_pane",
+    "test_the_input_popup_decides_nothing_about_files",
     "test_the_keys_need_no_ctrl_or_alt",
     "test_the_text_pane_rocks_and_animates_at_the_pacers_rate",
     "test_a_held_arrow_key_turns_the_text_pane_at_the_pacers_rate",
