@@ -1174,6 +1174,62 @@ def test_show_and_ls_agree():
         check("and 0 on a running one", code == 0 and out.split("\n")[5].startswith("running"), out)
 
 
+def test_a_finished_freq_job_with_no_frequencies_is_flagged():
+    print("\na finished OptTS Freq with no frequency block: show and ls name the trap")
+    from pathlib import Path
+    from orcamon.core.report import REPORT_SCHEMA
+
+    atoms = "H 0 0 0\nH 0 0 1\nH 0 1 0\n"
+    with tempfile.TemporaryDirectory() as tmp:
+        d = Path(tmp) / "ts_missing"
+        d.mkdir()
+        (d / "job.inp").write_text(
+            "! QM/XTB r2SCAN-3c OptTS Freq\n"
+            "%qmmm\n"
+            "  ActiveAtoms { 0 1 }\n"
+            "end\n"
+            "%geom\n"
+            "  TS_Mode {B 0 1}\n"
+            "end\n"
+            "* xyz 0 1\n" + atoms + "*\n")
+        (d / "job.out").write_text(
+            _opt(2, [-80.00, -79.99], hessian=1) + "\n"
+            "      *** OPTIMIZATION RUN DONE ***\n" + _DONE + "\n")
+        argv = ["--root", tmp, "--liveness", "mtime", "--no-cache"]
+
+        code, out, err = _orcamon([*argv, "show", str(d)])
+        check("show exits 0 for a finished job", code == 0, f"{code} {out} {err}")
+        flagged = [ln for ln in out.split("\n") if ln.startswith("! ")]
+        check("show prints the flag as a ! line naming the trap",
+              any("asked for Freq but has no frequencies" in ln
+                  and "not a frequency result" in ln for ln in flagged), out)
+
+        code, doc, err = _json([*argv, "show", str(d)])
+        attention = doc["job"]["attention"] if doc else None
+        check("show --json carries freq_missing in attention",
+              code == 0 and attention is not None
+              and [a["code"] for a in attention] == ["freq_missing"],
+              f"{code} {doc} {err}")
+        check("and attention stays a list of {code, message}",
+              attention is not None and all(set(a) == {"code", "message"} for a in attention),
+              f"{attention}")
+        message = attention[0]["message"] if attention else ""
+        check("the report's schema did not move and the message names the trap",
+              doc is not None and doc["job"].get("schema") == REPORT_SCHEMA == 7
+              and "not a frequency result" in message,
+              f"{doc and doc['job'].get('schema')} {attention}")
+
+        code, out, err = _orcamon([*argv, "ls", "--attention"])
+        check("ls --attention lists the job",
+              code == 0 and "ts_missing" in out, f"{code} {out} {err}")
+        code, doc, err = _json([*argv, "ls", "--attention"])
+        jobs = doc["jobs"] if doc else []
+        check("ls --json carries the code too",
+              code == 0 and len(jobs) == 1 and jobs[0]["label"] == "ts_missing"
+              and [a["code"] for a in jobs[0]["attention"]] == ["freq_missing"],
+              f"{code} {doc} {err}")
+
+
 def test_geom_never_substitutes_a_geometry():
     print("\ngeom: XYZ of a real point, or exit 2 naming the nearest earlier one")
     with _Tree() as t:
@@ -25224,6 +25280,11 @@ def test_the_tui_scrolls_the_opening_row_into_view():
         root = Path(tmp)
         for i in range(40):
             d = _water_job(root, f"j{i:02d}")
+            # This test is about the row, not about a flag: the fixture asks
+            # for no frequencies, so no attention message wraps in the
+            # summary and squeezes the list at 24 rows.
+            (d / "job.inp").write_text(
+                "! B97-3c Opt PAL4\n%maxcore 2000\n* xyz 0 1\nO 0 0 0\n*\n")
             # File systems may stamp two writes in the same tick: order the
             # jobs explicitly, so the newest-file Job is also the last row.
             _stamp(d / "job.inp", 7200 - i)
@@ -26318,6 +26379,7 @@ TESTS = [
     "test_ls_prints_labels_an_agent_can_pass_back",
     "test_ls_says_where_an_irc_is",
     "test_show_and_ls_agree",
+    "test_a_finished_freq_job_with_no_frequencies_is_flagged",
     "test_geom_never_substitutes_a_geometry",
     "test_a_docker_job_shows_the_docked_complex",
     "test_a_docker_job_is_a_path_of_poses",
