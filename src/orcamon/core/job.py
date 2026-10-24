@@ -356,6 +356,18 @@ class Job:
         largest = max(counts)
         return largest or None
 
+    def declared_atoms(self) -> int | None:
+        """The system's size as the input itself states it: its inline atoms
+        or the count its `*xyzfile` announces. None when the input names no
+        atoms, or its xyz file cannot be read."""
+        if self.input is None:
+            return None
+        counts = [len(self.input.coords_atoms)]
+        count = self._input_xyz_count()
+        if count is not None:
+            counts.append(count)
+        return max(counts) or None
+
     def _whole_system_size(self) -> int | None:
         """The whole system's size from the input and the QM region alone --
         never the log's printed coordinate block, which may be a subsystem.
@@ -364,11 +376,9 @@ class Job:
         qm = self.qm_region()
         if qm:
             counts.append(max(qm) + 1)
-        if self.input is not None:
-            counts.append(len(self.input.coords_atoms))
-            count = self._input_xyz_count()
-            if count is not None:
-                counts.append(count)
+        declared = self.declared_atoms()
+        if declared is not None:
+            counts.append(declared)
         return max(counts) if counts else None
 
     def geometry_is_partial(self) -> bool:
