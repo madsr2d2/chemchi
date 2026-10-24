@@ -180,6 +180,11 @@ class View:
     # renderer paints and fogs toward it and darkens its element greys on a
     # light one.
     background: tuple = (30, 30, 30)
+    # The number an atom is labelled with, keyed by its index in the atom
+    # list, or None to label each atom with that index as every single job
+    # does. The pair view draws two jobs' atoms in one list and numbers each
+    # atom in its own job, so its map is what keeps the two numberings apart.
+    atom_labels: dict | None = None
 
 
 def luma(rgb) -> float:

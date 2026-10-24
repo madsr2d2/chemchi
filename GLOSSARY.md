@@ -354,6 +354,11 @@ The minimum an IRC reaches in the other direction: the species the forward
 reaction ends at.
 _Avoid_: adduct, product
 
+**Pair view**:
+Two jobs drawn in the one geometry pane for picking, each in its own
+numbering; read-only apart from the picks.
+_Avoid_: split pane, two panes
+
 **Scan endpoint**:
 The minimum an optimization reaches from the last step of a relaxed scan once
 the scan's constraint is released. It is the reaction's reactant or product
