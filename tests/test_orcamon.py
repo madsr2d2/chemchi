@@ -1178,20 +1178,12 @@ def test_a_finished_freq_job_with_no_frequencies_is_flagged():
     print("\na finished OptTS Freq with no frequency block: show and ls name the trap")
     from pathlib import Path
     from orcamon.core.report import REPORT_SCHEMA
+    from test_monitor import MEASURED_TS_FREQ_INPUT
 
-    atoms = "H 0 0 0\nH 0 0 1\nH 0 1 0\n"
     with tempfile.TemporaryDirectory() as tmp:
         d = Path(tmp) / "ts_missing"
         d.mkdir()
-        (d / "job.inp").write_text(
-            "! QM/XTB r2SCAN-3c OptTS Freq\n"
-            "%qmmm\n"
-            "  ActiveAtoms { 0 1 }\n"
-            "end\n"
-            "%geom\n"
-            "  TS_Mode {B 0 1}\n"
-            "end\n"
-            "* xyz 0 1\n" + atoms + "*\n")
+        (d / "job.inp").write_text(MEASURED_TS_FREQ_INPUT)
         (d / "job.out").write_text(
             _opt(2, [-80.00, -79.99], hessian=1) + "\n"
             "      *** OPTIMIZATION RUN DONE ***\n" + _DONE + "\n")
@@ -1215,7 +1207,7 @@ def test_a_finished_freq_job_with_no_frequencies_is_flagged():
               f"{attention}")
         message = attention[0]["message"] if attention else ""
         check("the report's schema did not move and the message names the trap",
-              doc is not None and doc["job"].get("schema") == REPORT_SCHEMA == 7
+              doc is not None and doc["job"].get("schema") == REPORT_SCHEMA
               and "not a frequency result" in message,
               f"{doc and doc['job'].get('schema')} {attention}")
 

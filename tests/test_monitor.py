@@ -6205,13 +6205,9 @@ def test_a_finished_freq_job_with_no_result_is_flagged():
     print("\na finished job that asked for frequencies and produced none says so")
     alive, gone = Liveness(True, "process"), Liveness(False, "process")
     opt_freq = "! B97-3c Opt Freq\n* xyz 0 1\n*\n"
-    measured = ("! QM/XTB r2SCAN-3c OptTS Freq\n"
-                "%qmmm\n  ActiveAtoms { 0 1 }\nend\n"
-                "%geom\n  TS_Mode {B 0 1}\nend\n"
-                "* xyz 0 1\nH 0 0 0\nH 0 0 1\nH 0 1 0\n*\n")
     state = _fed(f"        Hessian has     1 negative eigenvalue\n"
                  f"      *** OPTIMIZATION RUN DONE ***\n{_TERMINATED}")
-    job = _report_job(state, measured, gone)
+    job = _report_job(state, MEASURED_TS_FREQ_INPUT, gone)
     check("the measured shape: a finished OptTS Freq with no frequency block",
           [f.code for f in job.flags] == ["freq_missing"],
           f"{[(f.code, f.message) for f in job.flags]}")
@@ -6219,6 +6215,10 @@ def test_a_finished_freq_job_with_no_result_is_flagged():
     check("the message says the negative-eigenvalue count is the optimizer's, not a result",
           "negative-eigenvalue count is the optimizer's" in message
           and "not a frequency result" in message, message or f"{[f.code for f in job.flags]}")
+
+    anfreq = "! B97-3c ANFREQ\n* xyz 0 1\n*\n"
+    check("a finished ANFREQ job with no frequency block is flagged too",
+          _codes(state, anfreq, gone) == ["freq_missing"], f"{_codes(state, anfreq, gone)}")
 
     check("a plain OptTS that did not ask for frequencies raises nothing",
           _codes(state, "! B97-3c OptTS\n* xyz 0 1\n*\n", gone) == [],
@@ -6320,6 +6320,22 @@ _MULTILAYER_INPUT = """
   Mult_Total 1
 end
 * xyz 0 1
+*
+"""
+
+# The measured shape: a multilayer OptTS Freq whose only Hessian was the
+# optimizer's, so the job ended with no frequency block at all.
+MEASURED_TS_FREQ_INPUT = """! QM/XTB r2SCAN-3c OptTS Freq
+%qmmm
+  ActiveAtoms { 0 1 }
+end
+%geom
+  TS_Mode {B 0 1}
+end
+* xyz 0 1
+H 0 0 0
+H 0 0 1
+H 0 1 0
 *
 """
 
