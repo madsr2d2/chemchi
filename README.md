@@ -869,11 +869,26 @@ pane (`b` goes back). `select` exits 0 whatever the job's status, like `edit`.
 `orcamon new FILE --charge C --mult M --draft DIR` turns a structure file into
 a checked, not-run job: an `.xyz`, or a V2000 `.mol` or `.sdf` (its first
 record), with `--keywords` (default `! XTB Opt`), `--stem` (default `job`) and
-`--no-focus` as for the other writers. Charge and multiplicity are required:
-orcamon does not guess them. For a macrocycle or a sugar, take the coordinates
-from a measured structure — a database molfile, or a PDB extract whose bonds
-and hydrogens were prepared — not from a SMILES: a conformer generated from
-SMILES puts the rings out of the shape the measured structure has.
+`--no-focus` as for the other writers. With a FILE, the charge and the
+multiplicity are required: orcamon does not guess them.
+
+`orcamon new --smiles SMILES --draft DIR` writes the same job from a SMILES
+instead, and reads the charge and the multiplicity from it: the charge is the
+sum of the formal charges, and the multiplicity is the radical electrons plus
+one. RDKit (the `build` extra) embeds one ETKDGv3 conformer with a fixed seed,
+and MMFF94 cleans it up — UFF, with a warning, when MMFF94 has no parameters
+— so the structure is recognisable, not the lowest conformer: CREST searches
+the conformers afterwards. A draft's Provenance line records the SMILES
+verbatim with its canonical form, RDKit's version, the seed and the force
+field. What the SMILES cannot state is refused rather than guessed: an
+unassigned stereocentre or stereo double bond, an atom map, a second
+molecule, and a `--charge` that disagrees with the SMILES. A disagreeing
+`--mult` is used with a warning, so triplet O₂ can be written `O=O`; a
+tautomer RDKit prefers is reported, and an allene's axial stereo is a
+warning. For a macrocycle or a sugar, take the coordinates from a measured
+structure — a database molfile, or a PDB extract whose bonds and hydrogens
+were prepared — not from a SMILES: a conformer generated from SMILES puts the
+rings out of the shape the measured structure has.
 
 A build is split between the person and the agent. The person picks the atoms
 to change in the TUI: one pick substitutes, two picks bridge. One rule covers
@@ -1190,8 +1205,8 @@ positional arguments:
                         new keywords
     dock                write an ORCA-DOCKER job from a host and a guest, with a bond
                         bias toward their picked atoms
-    new                 write a new job from a structure file (.xyz, .mol, .sdf),
-                        checked and not run
+    new                 write a new job from a structure file or a SMILES, checked and
+                        not run
     build               replace picked atoms (and what lies beyond them) with a
                         fragment: a substituent or a bridge
     displace            displace a geometry along one of a job's normal modes and write
@@ -1863,11 +1878,12 @@ options:
 
 ```
 usage: orcamon new [-h] [--root DIR] [--liveness {auto,process,slurm,mtime}]
-                   [--quiet-after S] [--no-cache] --charge C --mult M --draft DIR
-                   [--note TEXT] [--keywords LINE] [--stem STEM] [--no-focus] [--json]
-                   FILE
+                   [--quiet-after S] [--no-cache] [--smiles SMILES] [--charge C]
+                   [--mult M] --draft DIR [--note TEXT] [--keywords LINE] [--stem STEM]
+                   [--no-focus] [--json]
+                   [FILE]
 
-write a new job from a structure file (.xyz, .mol, .sdf), checked and not run
+write a new job from a structure file or a SMILES, checked and not run
 
 example: orcamon new mol.xyz --charge 0 --mult 1 --draft mol
 
@@ -1884,8 +1900,12 @@ options:
                         called quiet (default: 1800)
   --no-cache            parse every output from scratch; neither read nor write the
                         state cache
-  --charge C            the system's total charge (required: orcamon does not guess it)
-  --mult M              the multiplicity (required: orcamon does not guess it)
+  --smiles SMILES       build the job from this SMILES instead of FILE: the charge and
+                        multiplicity are read from it (needs the build extra)
+  --charge C            the system's total charge (required with FILE, which orcamon
+                        does not guess; read from the SMILES with --smiles)
+  --mult M              the multiplicity (required with FILE; read from the SMILES with
+                        --smiles)
   --draft DIR           the new job directory; it must not exist
   --note TEXT           the draft's own Note: one comment line per line of TEXT (at most
                         two lines), written after its Provenance lines and before its
