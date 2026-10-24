@@ -877,6 +877,8 @@ WARNING: It seems that the Numerical calculation ISN'T COMPLETE!
     check("the report carries it", report.to_dict()["hessian_incomplete"] is True)
     check("and it is an attention flag",
           "hessian_incomplete" in {f["code"] for f in report.to_dict()["attention"]})
+    check("with freq_missing silent: the more specific flag speaks",
+          "freq_missing" not in {f["code"] for f in report.to_dict()["attention"]})
 
 
 def test_the_steps_pane_shows_the_latest_cycle():
@@ -6116,6 +6118,7 @@ def test_attention_flags():
     print("\nevery attention flag fires on its case and only on it")
     alive, gone, unknown = Liveness(True, "process"), Liveness(False, "process"), Liveness(None, "mtime")
     opt, optts = "! B97-3c Opt Freq\n* xyz 0 1\n*\n", "! B97-3c OptTS Freq\n* xyz 0 1\n*\n"
+    plain = "! B97-3c Opt\n* xyz 0 1\n*\n"
 
     codes = _codes(_fed("ORCA finished by error termination in SCF\n"), opt, gone)
     check("failed", codes == ["failed"], f"{codes}")
@@ -6133,9 +6136,10 @@ def test_attention_flags():
     check("not quiet while fresh", _codes(_fed("x\n", mtime_age=5), opt, unknown) == [])
 
     state = _fed(f"{_MAXITER}\n{_TERMINATED}")
-    check("opt_not_converged", _codes(state, opt, gone) == ["opt_not_converged"], f"{_codes(state, opt, gone)}")
+    check("opt_not_converged", _codes(state, plain, gone) == ["opt_not_converged"],
+          f"{_codes(state, plain, gone)}")
     state = _fed(f"      ***        THE OPTIMIZATION HAS CONVERGED     ***\n{_TERMINATED}")
-    check("a converged optimization has none", _codes(state, opt, gone) == [])
+    check("a converged optimization has none", _codes(state, plain, gone) == [])
     state = _fed(f"""
          *               RELAXED SURFACE SCAN STEP   4               *
          *************************************************************
@@ -6144,7 +6148,7 @@ def test_attention_flags():
          *************************************************************
       ***        THE OPTIMIZATION HAS CONVERGED     ***
 {_TERMINATED}""")
-    job = _report_job(state, opt, gone)
+    job = _report_job(state, plain, gone)
     check("a scan step that hit MaxIter is flagged though later steps converged",
           [f.code for f in job.flags] == ["opt_not_converged"] and "step 4" in job.flags[0].message,
           f"{[(f.code, f.message) for f in job.flags]}")
@@ -6156,7 +6160,8 @@ def test_attention_flags():
     check("a minimum search's Hessian is not a TS's business", _codes(_fed(running_ts), opt, alive) == [])
     ended = _fed(f"{running_ts}{_MAXITER}\n{_TERMINATED}")
     check("a TS search that ended at MaxIter with no final frequencies is judged by its Hessian",
-          _codes(ended, optts, gone) == ["opt_not_converged", "ts_hessian"], f"{_codes(ended, optts, gone)}")
+          _codes(ended, optts, gone) == ["opt_not_converged", "ts_hessian", "freq_missing"],
+          f"{_codes(ended, optts, gone)}")
     judged = _fed(f"{running_ts}      ***        THE OPTIMIZATION HAS CONVERGED     ***\n"
                   f"{_freq_block([0.0, -300.0, 50.0])}\n{_TERMINATED}")
     check("but a final frequency block supersedes the Hessian", _codes(judged, optts, gone) == [])
@@ -6182,18 +6187,85 @@ def test_attention_flags():
     check("and are labelled with their cycle", state.freq_cycle == 1 and not state.freqs_final
           and "Hessian at cycle 1" in render_plain(build_report(_report_job(state, optts, gone))))
 
-    check("qm2_errors", _codes(_fed(f"There was an error in the QM2 calculation\n{_TERMINATED}"), opt, gone)
+    check("qm2_errors", _codes(_fed(f"There was an error in the QM2 calculation\n{_TERMINATED}"), plain, gone)
           == ["qm2_errors"])
     scan_head = "There will be   3 constrained geometry optimizations.\n"
     step = "         *               RELAXED SURFACE SCAN STEP   {}               *\n"
     short = _fed(scan_head + step.format(1) + _TERMINATED)
     whole = _fed(scan_head + step.format(1) + step.format(2) + step.format(3) + _TERMINATED)
     check("scan_incomplete: a scan that terminated normally short of its last step",
-          _codes(short, opt, gone) == ["scan_incomplete"], f"{_codes(short, opt, gone)}")
-    check("a scan that reached its last step has none", _codes(whole, opt, gone) == [])
+          _codes(short, plain, gone) == ["scan_incomplete"], f"{_codes(short, plain, gone)}")
+    check("a scan that reached its last step has none", _codes(whole, plain, gone) == [])
     check("a clean finished optimization has no flags at all",
           _codes(_fed(f"      ***        THE OPTIMIZATION HAS CONVERGED     ***\n{_freq_block([0.0, 40.0])}\n{_TERMINATED}"),
                  opt, gone) == [])
+
+
+def test_a_finished_freq_job_with_no_result_is_flagged():
+    print("\na finished job that asked for frequencies and produced none says so")
+    alive, gone = Liveness(True, "process"), Liveness(False, "process")
+    opt_freq = "! B97-3c Opt Freq\n* xyz 0 1\n*\n"
+    state = _fed(f"        Hessian has     1 negative eigenvalue\n"
+                 f"      *** OPTIMIZATION RUN DONE ***\n{_TERMINATED}")
+    job = _report_job(state, MEASURED_TS_FREQ_INPUT, gone)
+    check("the measured shape: a finished OptTS Freq with no frequency block",
+          [f.code for f in job.flags] == ["freq_missing"],
+          f"{[(f.code, f.message) for f in job.flags]}")
+    message = job.flags[0].message if job.flags else ""
+    check("the message says the negative-eigenvalue count is the optimizer's, not a result",
+          "negative-eigenvalue count is the optimizer's" in message
+          and "not a frequency result" in message, message or f"{[f.code for f in job.flags]}")
+
+    anfreq = "! B97-3c ANFREQ\n* xyz 0 1\n*\n"
+    check("a finished ANFREQ job with no frequency block is flagged too",
+          _codes(state, anfreq, gone) == ["freq_missing"], f"{_codes(state, anfreq, gone)}")
+
+    check("a plain OptTS that did not ask for frequencies raises nothing",
+          _codes(state, "! B97-3c OptTS\n* xyz 0 1\n*\n", gone) == [],
+          f"{_codes(state, '! B97-3c OptTS\\n* xyz 0 1\\n*\\n', gone)}")
+
+    finished = _fed(f"      ***        THE OPTIMIZATION HAS CONVERGED     ***\n"
+                    f"{_freq_block([0.0, 40.0])}\n{_TERMINATED}")
+    check("a finished Opt Freq with a final frequency block raises nothing",
+          _codes(finished, opt_freq, gone) == [], f"{_codes(finished, opt_freq, gone)}")
+
+    mid = JobState(path=Path("/nonexistent"))
+    _cycle(mid, 1)
+    _feed(mid, _freq_block([0.0, -300.0, 50.0]))
+    _cycle(mid, 2)
+    _feed(mid, _TERMINATED)
+    mid.has_out, mid.mtime = True, 1_000_000.0
+    check("a frequency block computed mid-optimization is not a result: the flag stays on",
+          _codes(mid, opt_freq, gone) == ["freq_missing"], f"{_codes(mid, opt_freq, gone)}")
+    _feed(mid, "      ***        THE OPTIMIZATION HAS CONVERGED     ***")
+    _feed(mid, _freq_block([0.0, 50.0]))
+    check("an intermediate block and a final one is a result: no flag",
+          _codes(mid, opt_freq, gone) == [], f"{_codes(mid, opt_freq, gone)}")
+
+    running = _fed("x\n")
+    check("a running Freq job is not judged before it ends",
+          _codes(running, opt_freq, alive) == [], f"{_codes(running, opt_freq, alive)}")
+    stopped = _fed("x\n")
+    check("a stopped Freq job says only that it stopped",
+          _codes(stopped, opt_freq, gone) == ["stopped"], f"{_codes(stopped, opt_freq, gone)}")
+    failed = _fed("ORCA finished by error termination in SCF\n")
+    check("a failed Freq job says only that it failed",
+          _codes(failed, opt_freq, gone) == ["failed"], f"{_codes(failed, opt_freq, gone)}")
+
+    from orcamon.core.parser import new_state
+    for program in ("xtb", "crest"):
+        other = new_state(Path("/nonexistent"), "x", program=program)
+        other.has_out, other.normal_completion = True, True
+        check(f"a finished {program} run never carries an ORCA flag",
+              _codes(other, opt_freq, gone) == [], f"{_codes(other, opt_freq, gone)}")
+
+    incomplete = _fed("ORCA NUMERICAL FREQUENCIES\n"
+                      "WARNING: It seems that the Numerical calculation ISN'T COMPLETE!\n"
+                      f"{_TERMINATED}")
+    numfreq = "! B97-3c NumFreq\n* xyz 0 1\n*\n"
+    check("an incomplete numerical Hessian raises hessian_incomplete, not freq_missing",
+          _codes(incomplete, numfreq, gone) == ["hessian_incomplete"],
+          f"{_codes(incomplete, numfreq, gone)}")
 
 
 def test_orca_says_why_it_converged():
@@ -6248,6 +6320,22 @@ _MULTILAYER_INPUT = """
   Mult_Total 1
 end
 * xyz 0 1
+*
+"""
+
+# The measured shape: a multilayer OptTS Freq whose only Hessian was the
+# optimizer's, so the job ended with no frequency block at all.
+MEASURED_TS_FREQ_INPUT = """! QM/XTB r2SCAN-3c OptTS Freq
+%qmmm
+  ActiveAtoms { 0 1 }
+end
+%geom
+  TS_Mode {B 0 1}
+end
+* xyz 0 1
+H 0 0 0
+H 0 0 1
+H 0 1 0
 *
 """
 
@@ -10080,6 +10168,7 @@ TESTS = [
     "test_the_neb_is_parsed_and_built",
     "test_status_names_the_outcome",
     "test_attention_flags",
+    "test_a_finished_freq_job_with_no_result_is_flagged",
     "test_orca_says_why_it_converged",
     "test_plain_and_markup_say_the_same_thing",
     "test_the_summary_rows",

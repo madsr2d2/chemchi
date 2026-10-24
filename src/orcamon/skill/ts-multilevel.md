@@ -101,9 +101,12 @@ held while the host relaxes around the saddle.
 
 All atoms free: no `%qmmm ActiveAtoms` at all. This is the production job,
 whose frequencies are reported. Before it is trusted, check that it is the
-full system: `orcamon input` has no `%qmmm ActiveAtoms` line, and `orcamon ls`
-(or `orcamon show`) gives `IMAG` as a number, not `-`. A partial-Hessian
-`OptTS` that converged is not the answer.
+full system: `orcamon input` has no `%qmmm ActiveAtoms` line. Then check that
+the frequencies exist: `freq_missing` means a finished job that asked for
+frequencies has no final frequency block (the negative-eigenvalue count is the
+optimizer's, not a frequency result), and `orcamon ls --attention` finds it.
+`orcamon freqs` reads the modes. A partial-Hessian `OptTS` that converged is
+not the answer.
 
 ### 4. One single point per species
 
@@ -209,8 +212,8 @@ are `1_opt`, `2_crest_host`, `2_opt_c<N>`, `3_opt_freq`,
 - **Compare the host between TS and RC**, aligned on the host. A large RMSD
   means the two states sit in different host conformations; say so, or hold the
   host at the reactant's conformation and re-quote.
-- **Check that the full `OptTS Freq` produced frequencies**: `IMAG` is a
-  number, not `-`, and `orcamon freqs` lists the imaginary modes.
+- **Check that the full `OptTS Freq` produced frequencies**: it raises no
+  `freq_missing`, and `orcamon freqs` lists the imaginary modes.
 
 ## What to report
 
