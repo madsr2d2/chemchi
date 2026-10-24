@@ -20104,6 +20104,291 @@ def test_new_makes_a_job_from_a_structure_file():
               f"{code} {doc} {err!r}")
 
 
+def _smiles_run(root):
+    """The `new` arguments both SMILES tests use: this root, no cache, and a
+    fresh draft directory per case under `root`."""
+    return ["--root", str(root), "--liveness", "mtime", "--no-cache", "new"]
+
+
+def test_new_smiles_writes_a_checked_job():
+    print("\nnew --smiles: a checked, not-run job from a SMILES")
+    import re
+    import tempfile
+    from pathlib import Path
+
+    from orcamon.core.geometry import read_xyz
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        run = _smiles_run(root)
+        d = root / "d"
+        code, out, err = _orcamon([*run, "--smiles", "OCc1ccccc1",
+                                   "--draft", str(d), "--no-focus"])
+        inp = (d / "job.inp").read_text() if code == 0 else ""
+        xyz = read_xyz(d / "job.xyz") if code == 0 else None
+        # C7H8O: 7 carbon, 8 hydrogen and 1 oxygen atoms.
+        expected_atoms = 7 + 8 + 1
+        check("exit 0 writes job.xyz and job.inp with charge 0, multiplicity 1 "
+              "and the 16 atoms of C7H8O",
+              code == 0 and xyz is not None and len(xyz) == expected_atoms
+              and inp.splitlines()[1:] == ["! XTB Opt", "* xyzfile 0 1 job.xyz"],
+              f"{code} {len(xyz) if xyz else None} {inp!r} {(out + err)!r}")
+        line = inp.splitlines()[0] if inp else ""
+        pattern = (r"^# orcamon new: smiles OCc1ccccc1 · canonical \S+ · "
+                   r"RDKit \d+\.\d+[\w.]* · seed \d+ · MMFF94$")
+        check("the Provenance line records the SMILES verbatim, its canonical form, "
+              "RDKit's version, the seed and MMFF94",
+              re.match(pattern, line) is not None, line)
+        code, doc, err = _json([*run, "--smiles", "OCc1ccccc1",
+                                "--draft", str(root / "j"), "--no-focus"])
+        check("--json gives source \"smiles\" and the molecule's facts",
+              code == 0 and doc is not None and doc.get("source") == "smiles"
+              and set(doc) == {"schema", "source", "draft", "molecule"}
+              and set(doc["molecule"]) == {"smiles", "canonical", "formula",
+                                           "charge", "mult", "force_field",
+                                           "tautomer", "stereo"}
+              and doc["molecule"]["formula"] == "C7H8O"
+              and doc["molecule"]["charge"] == 0
+              and doc["molecule"]["mult"] == 1
+              and doc["molecule"]["force_field"] == "MMFF94",
+              f"{code} {doc} {err!r}")
+        code, out, err = _orcamon(["--root", str(root), "--liveness", "mtime",
+                                   "--no-cache", "check", str(d)])
+        check("orcamon check accepts the written draft", code == 0, f"{code} {(out + err)!r}")
+
+
+def test_new_smiles_takes_charge_and_multiplicity_from_the_smiles():
+    print("\nnew --smiles: the charge and the multiplicity are read from the SMILES")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        run = _smiles_run(root)
+        # (SMILES, extra args, charge, multiplicity): the formal-charge sum and
+        # the radical electrons plus one, and the two cases the spec does not
+        # list: the pyridinium's written charge and [N]'s three radicals.
+        cases = [
+            ("C[O-]", [], -1, 1),
+            ("C[NH3+]", [], 1, 1),
+            ("[CH2]", [], 0, 3),
+            ("c1cc[nH+]cc1", [], 1, 1),
+            ("[N]", ["--mult", "4"], 0, 4),
+        ]
+        for index, (smiles, extra, charge, mult) in enumerate(cases):
+            d = root / f"c{index}"
+            code, doc, err = _json([*run, "--smiles", smiles, *extra,
+                                    "--draft", str(d), "--no-focus"])
+            written = (d / "job.inp").read_text() if code == 0 else ""
+            check(f"{smiles}{' '.join(extra)} writes charge {charge} and multiplicity {mult}",
+                  code == 0 and doc is not None
+                  and doc["molecule"]["charge"] == charge
+                  and doc["molecule"]["mult"] == mult
+                  and f"* xyzfile {charge} {mult} job.xyz" in written,
+                  f"{code} {doc} {written!r} {err!r}")
+        code, out, err = _orcamon([*run, "--smiles", "[N]", "--mult", "4",
+                                   "--draft", str(root / "n"), "--no-focus"])
+        # 3 radical electrons plus 1 is 4, so --mult 4 agrees with the SMILES.
+        warnings = [line for line in out.splitlines() if line.startswith("warning:")]
+        check("[N] --mult 4 writes with no warning at all",
+              code == 0 and not warnings,
+              f"{code} {(out + err)!r}")
+
+
+def test_new_smiles_refuses_what_it_cannot_state():
+    print("\nnew --smiles: what the SMILES cannot state is refused, and nothing is written")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        run = _smiles_run(root)
+        (root / "w.xyz").write_text("1\n\nO 0 0 0\n")
+        # (extra arguments, the words the message must carry)
+        refusals = [
+            (["--smiles", "CCO", "--charge", "1"], ["--charge 1", "charge 0"]),
+            (["--smiles", "C[C:1]O"], ["atom map"]),
+            (["--smiles", "[CH3:1]O"], ["atom map"]),
+            (["--smiles", "CO.O"], ["2 molecules"]),
+            (["--smiles", "[C]"], ["4 radical electrons", "--mult"]),
+            (["--smiles", "C1CC"], ["unclosed ring"]),
+            (["--smiles", "CCO", str(root / "w.xyz")], ["mutually exclusive"]),
+            (["--smiles", "Cl[Pd]Cl"], ["orcamon new FILE"]),
+        ]
+        for index, (argv, words) in enumerate(refusals):
+            d = root / f"r{index}"
+            code, out, err = _orcamon([*run, *argv, "--draft", str(d), "--no-focus"])
+            check(f"{' '.join(argv)} is refused with exit 2, its message and no directory",
+                  code == 2 and not d.exists()
+                  and all(word in (out + err) for word in words),
+                  f"{code} {(out + err)!r} exists={d.exists()}")
+        d = root / "missing"
+        code, out, err = _orcamon([*run, str(root / "w.xyz"),
+                                   "--draft", str(d), "--no-focus"])
+        check("a FILE without --charge and --mult is refused with the old wording",
+              code == 2 and "the following arguments are required: --charge, --mult"
+              in (out + err) and not d.exists(), f"{code} {(out + err)!r}")
+        d = root / "missing-mult"
+        code, out, err = _orcamon([*run, str(root / "w.xyz"), "--charge", "0",
+                                   "--draft", str(d), "--no-focus"])
+        check("a FILE with only --charge names --mult alone, as argparse did",
+              code == 2 and "the following arguments are required: --mult" in (out + err)
+              and not d.exists(), f"{code} {(out + err)!r}")
+
+
+def test_new_smiles_uses_a_disagreeing_mult_with_a_warning():
+    print("\nnew --smiles: an agreeing --charge is quiet, a disagreeing --mult warns")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        run = _smiles_run(root)
+        code, out, err = _orcamon([*run, "--smiles", "CCO", "--charge", "0",
+                                   "--draft", str(root / "quiet"), "--no-focus"])
+        warnings = [line for line in out.splitlines() if line.startswith("warning:")]
+        check("CCO --charge 0 writes and says no warning",
+              code == 0 and not warnings, f"{code} {(out + err)!r}")
+        code, out, err = _orcamon([*run, "--smiles", "O=O", "--mult", "3",
+                                   "--draft", str(root / "triplet"), "--no-focus"])
+        written = (root / "triplet" / "job.inp").read_text() if code == 0 else ""
+        check("O=O --mult 3 writes a triplet and warns with the SMILES's multiplicity 1",
+              code == 0 and "* xyzfile 0 3 job.xyz" in written
+              and "warning:" in out
+              and "SMILES's multiplicity 1" in out,
+              f"{code} {written!r} {(out + err)!r}")
+
+
+def test_new_smiles_refuses_or_warns_on_stereo():
+    print("\nnew --smiles: an unassigned stereocentre is refused, an assigned one is kept")
+    import tempfile
+    from pathlib import Path
+
+    from rdkit import Chem
+    from rdkit.Chem import rdDetermineBonds
+
+    from orcamon.core.geometry import read_xyz
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        run = _smiles_run(root)
+        d = root / "centre"
+        code, out, err = _orcamon([*run, "--smiles", "CC(O)CC",
+                                   "--draft", str(d), "--no-focus"])
+        check("CC(O)CC is refused, naming atom 1 (C), and nothing is written",
+              code == 2 and not d.exists() and "atom 1 (C)" in err,
+              f"{code} {(out + err)!r}")
+        d = root / "bond"
+        code, out, err = _orcamon([*run, "--smiles", "CC=CC",
+                                   "--draft", str(d), "--no-focus"])
+        check("CC=CC is refused, naming both double-bond atoms with their elements",
+              code == 2 and not d.exists()
+              and "atom 1 (C)" in err and "atom 2 (C)" in err,
+              f"{code} {(out + err)!r}")
+
+        d = root / "assigned"
+        code, doc, err = _json([*run, "--smiles", "C[C@H](O)CC",
+                                "--draft", str(d), "--no-focus"])
+        check("C[C@H](O)CC writes, and molecule.stereo is the centre's S",
+              code == 0 and doc is not None
+              and doc["molecule"]["stereo"] == [{"atoms": [1], "label": "S"}],
+              f"{code} {doc} {err!r}")
+        atoms = read_xyz(d / "job.xyz") if code == 0 else None
+        block = "" if atoms is None else (
+            f"{len(atoms)}\n\n" + "".join(f"{el} {x!r} {y!r} {z!r}\n"
+                                          for el, x, y, z in atoms))
+        read_back = Chem.MolFromXYZBlock(block) if atoms else None
+        if read_back is not None:
+            rdDetermineBonds.DetermineBonds(read_back, charge=0)
+            Chem.AssignStereochemistryFrom3D(read_back)
+        found = (read_back.GetAtomWithIdx(1).GetProp("_CIPCode")
+                 if read_back is not None
+                 and read_back.GetAtomWithIdx(1).HasProp("_CIPCode") else None)
+        reference = Chem.MolFromSmiles("C[C@H](O)CC")
+        Chem.AssignStereochemistry(reference, cleanIt=True, force=True)
+        expected = reference.GetAtomWithIdx(1).GetProp("_CIPCode")
+        check("the written .xyz's CIP label reads back as the SMILES's",
+              found is not None and found == expected, f"{found!r} != {expected!r}")
+
+        d = root / "ring"
+        code, out, err = _orcamon([*run, "--smiles", "C[C@H]1CC[C@@H](C)CC1",
+                                   "--draft", str(d), "--no-focus"])
+        check("a flagged centre that cannot really vary, labelled, is accepted",
+              code == 0 and (d / "job.xyz").is_file(), f"{code} {(out + err)!r}")
+
+        d = root / "allene"
+        code, out, err = _orcamon([*run, "--smiles", "CC=C=CC",
+                                   "--draft", str(d), "--no-focus"])
+        check("CC=C=CC writes, with a warning about axial stereo",
+              code == 0 and (d / "job.xyz").is_file()
+              and "warning:" in out and "axial" in out,
+              f"{code} {(out + err)!r}")
+
+
+def test_new_smiles_reports_a_preferred_tautomer():
+    print("\nnew --smiles: RDKit's canonical tautomer is reported when it differs")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        run = _smiles_run(root)
+        code, doc, err = _json([*run, "--smiles", "C[C@@H](N)C(=O)O",
+                                "--draft", str(root / "alanine"), "--no-focus"])
+        check("alanine reports no tautomer change",
+              code == 0 and doc is not None and doc["molecule"]["tautomer"] is None,
+              f"{code} {doc} {err!r}")
+        code, doc, err = _json([*run, "--smiles", "Oc1ccccn1",
+                                "--draft", str(root / "pyridone"), "--no-focus"])
+        check("2-hydroxypyridine reports RDKit's canonical tautomer, the pyridone",
+              code == 0 and doc is not None
+              and doc["molecule"]["tautomer"] == "O=c1cccc[nH]1",
+              f"{code} {doc} {err!r}")
+
+
+def test_new_smiles_keeps_the_smiles_atom_order():
+    print("\nnew --smiles: the atoms follow the SMILES's order, then the added hydrogens")
+    import tempfile
+    from pathlib import Path
+
+    from orcamon.core.geometry import read_xyz
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        code, out, err = _orcamon([*_smiles_run(root), "--smiles", "[H]OC",
+                                   "--draft", str(root / "hoc"), "--no-focus"])
+        atoms = read_xyz(root / "hoc" / "job.xyz") if code == 0 else None
+        check("[H]OC writes 6 atoms, H O C H H H",
+              code == 0 and atoms is not None
+              and [atom[0] for atom in atoms] == ["H", "O", "C", "H", "H", "H"],
+              f"{code} {[a[0] for a in atoms] if atoms else None} {(out + err)!r}")
+
+
+def test_new_smiles_needs_the_build_extra():
+    print("\nnew --smiles without RDKit exits 2 naming the extra, and new FILE still writes")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        (root / "w.xyz").write_text("1\n\nO 0 0 0\n")
+        run = _smiles_run(root)
+        smiles_draft, file_draft = root / "s", root / "f"
+        code, output = _stdlib_probe([
+            [*run, "--smiles", "CCO", "--draft", str(smiles_draft), "--no-focus"],
+            [*run, str(root / "w.xyz"), "--charge", "0", "--mult", "1",
+             "--draft", str(file_draft), "--no-focus"],
+        ])
+        check("the probe exits 0 with --smiles at exit 2 naming the extra and FILE at 0",
+              code == 0 and "-> 2" in output and "-> 0" in output
+              and "orcamon new --smiles needs RDKit: pip install 'orcamon[build]'"
+              in output,
+              output.strip()[-600:])
+        check("the SMILES draft was not made and the FILE draft was",
+              not smiles_draft.exists() and (file_draft / "job.inp").is_file(),
+              f"smiles={smiles_draft.exists()} file={(file_draft / 'job.inp').is_file()}")
+
+
 def test_build_replaces_the_picked_atoms():
     print("\nbuild: a picked atom and its far side give way to a fragment end")
     import tempfile
@@ -27463,6 +27748,14 @@ TESTS = [
     "test_the_docs_name_g",
     "test_the_build_extra_is_its_own_package",
     "test_new_makes_a_job_from_a_structure_file",
+    "test_new_smiles_writes_a_checked_job",
+    "test_new_smiles_takes_charge_and_multiplicity_from_the_smiles",
+    "test_new_smiles_refuses_what_it_cannot_state",
+    "test_new_smiles_uses_a_disagreeing_mult_with_a_warning",
+    "test_new_smiles_refuses_or_warns_on_stereo",
+    "test_new_smiles_reports_a_preferred_tautomer",
+    "test_new_smiles_keeps_the_smiles_atom_order",
+    "test_new_smiles_needs_the_build_extra",
     "test_build_replaces_the_picked_atoms",
     "test_build_writes_a_checked_draft",
     "test_view_hands_over_a_build",
