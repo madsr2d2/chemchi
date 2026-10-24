@@ -246,6 +246,10 @@ def share(job, mode, n_atoms: int) -> tuple:
             return None, "the job's QM atoms are not known"
         return None, None
     n_mode_atoms = len(mode.vector) // 3
+    # The structure the mode is drawn on may be the printed QM block itself
+    # (no whole-system xyz to read), so the test is against the system's own
+    # size, not the drawn structure's.
+    n_atoms = max(n_atoms, job.system_atoms() or 0)
     if n_mode_atoms != n_atoms:
         if len(qm) == n_mode_atoms and max(qm) < n_atoms:
             return None, "the mode is printed on the QM region only"

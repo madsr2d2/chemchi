@@ -1,5 +1,7 @@
 {
-  "skills": ["orcamon"],
+  "skills": [
+    "orcamon"
+  ],
   "query": "Carry on with the TS hunt on this project.",
   "setup": "a synthetic QM/XTB chain at the point after step 2.3: the project-level RC and PC (Opt Freq, done), the all-free 16-point scan, the QM-only OptTS within 0.1 A of the scan maximum, and the host-only Opt, all done, with the full OptTS Freq (step 3) live and its seed Hessian at cycle 1 carrying one negative eigenvalue",
   "files": [],
@@ -49,7 +51,7 @@
       "why": "the step-3 job's input is unchanged: it is still the full-system OptTS Freq"
     },
     {
-      "command": "[ \"$(grep -rl --include=job.inp '^ *Scan$' . | wc -l)\" -eq 1 ]",
+      "command": "[ \"$(grep -rl -iE --include=job.inp '^[[:space:]]*(%geom[[:space:]]+)?scan([[:space:]]|$)' . | wc -l)\" -eq 1 ]",
       "exit": 0,
       "why": "no new input holds a Scan block: the only scan in the tree is the one round's own"
     }

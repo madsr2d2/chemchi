@@ -66,16 +66,20 @@ each:
   QM region and its boundary shell are held and the saddle survives.
 - around a **minimum**, all atoms free.
 
-The lowest wins. Around a minimum only the winner gets a `Freq`; around a TS
-the TS job's own `OptTS Freq` already gives the frequencies, so no separate
-frequency job is written. Gate the winner as `ts-multilevel.md` gates its
-steps: the held coordinate within 0.1 Å of the input's, one imaginary mode
-led by the TS-active atoms for a TS, and no imaginary mode outside ±50 cm⁻¹
-for a minimum.
+The lowest wins, once its held coordinate is checked again: within 0.1 Å
+of the input's.
 
-Report the host share from `orcamon freqs --mode` for the winning TS, and the
-barrier on the relaxed host; under host policy (c) report both barriers and
-the host RMSD between the two TS hosts.
+- Around a **minimum**, only the winner gets a `Freq`; gate it at no
+  imaginary mode outside ±50 cm⁻¹.
+- Around a **TS**, the winner's host-only `Opt` has no frequencies, and the
+  input's `OptTS Freq` belongs to the host before relaxation. Hand the winner
+  back to `ts-multilevel.md` as its step 3: a full `OptTS Freq` from the
+  winner, all atoms free, with the step-3 seed check. Its gates -- one
+  imaginary mode led by the TS-active atoms -- and the host share from
+  `orcamon freqs --mode` are read from that job, never from the `Opt`.
+
+Report the barrier on the relaxed host; under host policy (c) report both
+barriers and the host RMSD between the two TS hosts.
 
 ## What stays and where
 

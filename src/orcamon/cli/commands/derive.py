@@ -799,10 +799,9 @@ def _read_crest(args, opts, job) -> _CrestRequest:
         orca_template = cresttoml.orca_template_text(args.orca_input)
     point = _requested_point(job, read_address(args))
     docker = _docker_complex_qm(job, point)
-    source_charge, source_mult = (
-        docker[:2] if docker is not None
-        else (job.input.charge, job.input.mult) if job.input is not None
-        else (None, None))
+    # CREST simulates every atom, so a multilayer source gives its whole
+    # system's Charge_Total/Mult_Total, never the `*` line's QM-region charge.
+    source_charge, source_mult = docker[:2] if docker is not None else _total_charge(job)
     charge = args.charge if args.charge is not None else source_charge
     mult = args.mult if args.mult is not None else source_mult
     if charge is None or mult is None:
