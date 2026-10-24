@@ -36,6 +36,25 @@ pip install .              # an agents-only server: standard library only
 
 Python 3.11 or later.
 
+## ORCA, xtb and CREST are not included
+
+orcamon ships no part of ORCA, xtb or CREST, and never downloads, installs or
+redistributes them. It runs the binary you installed, in your own account,
+under your own licence; `run` resolves the path and execs it.
+
+That matters because ORCA is not open source. It is licensed by FACCTs and the
+MPI für Kohlenforschung, free of charge for academic and private use only: work
+for, with, or sponsored by a for-profit organization needs a commercial licence,
+and so does a contract calculation for a third party. xtb and CREST are
+LGPL-3.0. orcamon is not affiliated with, or endorsed by, FACCTs or the MPI für
+Kohlenforschung.
+
+The ORCA licence also governs the output ORCA writes, which it calls DATA: it
+may be shared only for academic purposes, and software built on it must carry
+the licence's conditions. So orcamon's tests, examples and documentation use
+synthetic output only — never a real job's `.out` — and no command rewrites an
+output file.
+
 ## For agents: the shipped skill
 
 ```
