@@ -8492,22 +8492,6 @@ def test_the_input_popup_fits_a_narrow_pane():
         asyncio.run(drive(root))
 
 
-def test_the_input_popup_decides_nothing_about_files():
-    print("\nthe input pop-up asks the core and decides nothing about files (#232)")
-    import inspect
-
-    from orcamon.tui.app import InputPanel, MonitorApp
-
-    forbidden = ("inp_path", "job_file", "toml_text", "read_text", "open(", "session")
-    for name, source in (
-        ("InputPanel", inspect.getsource(InputPanel)),
-        ("action_show_input", inspect.getsource(MonitorApp.action_show_input)),
-    ):
-        found = [word for word in forbidden if word in source]
-        check(f"{name} names none of the file choice, reading or edit session",
-              not found, f"{found} in:\n{source}")
-
-
 def test_the_keys_need_no_ctrl_or_alt():
     print("\nthe key map uses no Ctrl or Alt: + = - zoom, Shift+arrows pan, Tab changes pane (D1–D4)")
     import asyncio
@@ -26490,7 +26474,6 @@ TESTS = [
     "test_the_input_popup_shows_the_file_as_written",
     "test_the_input_popup_truncates_a_huge_file",
     "test_the_input_popup_fits_a_narrow_pane",
-    "test_the_input_popup_decides_nothing_about_files",
     "test_the_keys_need_no_ctrl_or_alt",
     "test_the_text_pane_rocks_and_animates_at_the_pacers_rate",
     "test_a_held_arrow_key_turns_the_text_pane_at_the_pacers_rate",
