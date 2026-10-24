@@ -26,7 +26,8 @@ and, because the reaction mode had host share, followed the wrong object and
 stalled; and a QM-only `OptTS` converged quickly while its Hessian was partial,
 which was mistaken for success. The host shared 15 % of the mode's squared
 displacement. Above 20 %, the skill does not use `TS_Mode`, and step 3 is
-checked to be the full system with a real `IMAG` count.
+checked to be the full system, with `freq_missing` absent, and its modes read
+with `orcamon freqs`.
 
 Rejected: the Hybrid-Hessian route, for the modified surface and the skipped
 in-job `Freq`; a second round by default, because a harmless host change does
