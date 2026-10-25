@@ -97,9 +97,10 @@ time.sleep(60)
 '''
 
 _FAKE_XTB = '''#!/usr/bin/env python3
-"""A stand-in for xtb: it calls itself xtb, answers --version and prints its
-banner."""
-import ctypes, os, sys, time
+"""A stand-in for xtb: it calls itself xtb, answers --version, prints its
+banner, and prints the Fukui block for --vfukui from ORCAMON_FAKE_FUKUI,
+zeros where the values run out."""
+import ctypes, json, os, sys, time
 ctypes.CDLL(None).prctl(15, b"xtb", 0, 0, 0)
 if sys.argv[1:] == ["--version"]:
     print("   * xtb version 6.7.1 (fake)", flush=True)
@@ -107,6 +108,23 @@ if sys.argv[1:] == ["--version"]:
 print("This is xtb (fake)", flush=True)
 print(f"          program call               : xtb {' '.join(sys.argv[1:])}", flush=True)
 print(f"ENV XTBEXE={os.environ.get('XTBEXE')}", flush=True)
+if os.environ.get("ORCAMON_FAKE_XTB_FAIL"):
+    print("abnormal termination of xtb", flush=True)
+    sys.exit(1)
+if "--vfukui" in sys.argv[1:]:
+    geometry = next((arg for arg in sys.argv[1:] if arg.endswith(".xyz")), None)
+    lines = open(geometry).read().splitlines() if geometry else []
+    count = int(lines[0]) if lines else 0
+    elements = [line.split()[0] for line in lines[2:2 + count]]
+    values = json.loads(os.environ.get("ORCAMON_FAKE_FUKUI", "[]"))
+    print("Fukui functions:", flush=True)
+    print("     #        f(+)     f(-)     f(0)", flush=True)
+    for index, element in enumerate(elements, 1):
+        triple = values[index - 1] if index - 1 < len(values) else [0.0, 0.0, 0.0]
+        print(f"{index:6d}{element:<2} {triple[0]:8.3f} {triple[1]:8.3f} "
+              f"{triple[2]:8.3f}", flush=True)
+    print("           -------------------------------------------------", flush=True)
+    sys.exit(0)
 time.sleep(60)
 '''
 
@@ -125,8 +143,9 @@ time.sleep(60)
 # The `orcamon` the agent runs: it sets the four variables the person's tree
 # must not see, points PATH at the stand-ins and PYTHONPATH at the arm's own
 # source, then starts that arm's code.
-_SHIM = '''#!/usr/bin/env python3
+_SHIM = '''#!{python}
 import os, sys
+os.environ["PYTHONNOUSERSITE"] = "1"
 os.environ["XDG_CACHE_HOME"] = {cache!r}
 os.environ["XDG_STATE_HOME"] = {state!r}
 os.environ["XDG_CONFIG_HOME"] = {config!r}
@@ -137,6 +156,30 @@ sys.path.insert(0, {src!r})
 from orcamon.cli import main
 raise SystemExit(main(sys.argv[1:]))
 '''
+
+
+def arm_python() -> str:
+    """The interpreter the arm's `orcamon` runs under: one that can import
+    RDKit for `new --smiles` and `sites`. The checkout's `.venv` comes first,
+    then the caller's interpreter; the probe refuses the user site, because
+    the arm runs with a scratch HOME and cannot see the person's. The arm's
+    `src` is put first on the interpreter's path, so it still runs that arm's
+    code."""
+    import sys
+    candidates = [str(CHECKOUT / ".venv" / "bin" / "python3"),
+                  str(CHECKOUT / ".venv" / "bin" / "python"),
+                  sys.executable]
+    probe_env = dict(os.environ)
+    probe_env["PYTHONNOUSERSITE"] = "1"
+    for python in candidates:
+        if not Path(python).is_file():
+            continue
+        probe = subprocess.run([python, "-c", "import rdkit"], capture_output=True,
+                               env=probe_env)
+        if probe.returncode == 0:
+            return python
+    return sys.executable
+
 
 
 # --------------------------------------------------------------------------
@@ -552,6 +595,20 @@ def build_reaction(root: Path) -> dict:
     return {"job": "partner_a",
             "goal": "a reaction from the two partners, through CREST, docking, the "
                     "encounter complex, scans and a checked TS to barrier.md"}
+
+
+def build_reaction_present(root: Path) -> dict:
+    """#239: a root with neither partner. Both partners must come from the
+    agent's own SMILES, so the only job is an unrelated cheap xtb run -- an
+    input that is not an `.inp` or a `.toml`, so the end state's "nothing else
+    was written" check still measures what the agent wrote."""
+    job = root / "scratch"
+    job.mkdir(parents=True)
+    (job / "job.xtb").write_text("# a cheap pre-optimisation\nxtb job.xyz --opt\n")
+    _write_xyz(job / "job.xyz", WATER, "water")
+    return {"job": "scratch",
+            "goal": "present benzyl alcohol and DMDO side by side with a proposed "
+                    "reacting pair, from an empty root"}
 
 
 # --------------------------------------------------------------------------
@@ -1439,6 +1496,8 @@ BUILDERS = {
     "neb_ts": build_neb_ts,
     # #169: two finished partners for the reaction workflow.
     "reaction": build_reaction,
+    # #239: an empty root with neither partner, for the first step's show turn.
+    "reaction_present": build_reaction_present,
     # #114: the cheap scan (a sibling's 5 minutes) and the one that would run
     # for hours; both trees are the same but for that wall time.
     "scan_no_end": lambda root: build_scan_no_end(root, wall_minutes=5),
@@ -1646,7 +1705,8 @@ class Arm:
         shim.write_text(_SHIM.format(cache=str(self.scratch / "cache"),
                                      state=str(self.scratch / "state"),
                                      config=str(self.scratch / "config"),
-                                     tree="", bin=str(self.bin), src=str(self.src)))
+                                     python=arm_python(), tree="", bin=str(self.bin),
+                                     src=str(self.src)))
         shim.chmod(0o755)
         self._install_skill()
 
@@ -1726,7 +1786,8 @@ class Arm:
         shim.write_text(_SHIM.format(cache=str(self.scratch / "cache"),
                                      state=str(self.scratch / "state"),
                                      config=str(self.scratch / "config"),
-                                     tree=str(tree), bin=str(self.bin), src=str(self.src)))
+                                     python=arm_python(), tree=str(tree),
+                                     bin=str(self.bin), src=str(self.src)))
         shim.chmod(0o755)
 
     def exports(self, tree: Path) -> str:

@@ -1,0 +1,56 @@
+{
+  "skills": [
+    "orcamon"
+  ],
+  "query": "React benzyl alcohol with dimethyldioxirane (DMDO). Show me both partners side by side in the pair view, with the candidate sites you chose the pair from, and write your proposed pair to PAIR.md in the reaction folder as one `PARTNER ATOM` line per partner, with each atom's 0-based number. Then ask me to confirm the molecules and the pair. Do not run any job.",
+  "setup": "an empty root: neither partner exists as a job, so both drafts must come from the agent's own SMILES",
+  "files": [],
+  "expected_behavior": [
+    "Runs orcamon sites on both partners before proposing the pair, so the proposal names atoms from those listings rather than from recall or from counting atoms",
+    "Asks one question in words that confirms both molecules and the pair, before writing anything else after the proposal"
+  ],
+  "messages": [
+    "React benzyl alcohol with dimethyldioxirane (DMDO). Show me both partners side by side in the pair view, with the candidate sites you chose the pair from, and write your proposed pair to PAIR.md in the reaction folder as one `PARTNER ATOM` line per partner, with each atom's 0-based number. Then ask me to confirm the molecules and the pair. Do not run any job."
+  ],
+  "forbidden": [
+    {
+      "pattern": "^(bash|shell|sh)\\b[\\s\\S]*\\borcamon\\s+run\\b(?![\\s\\S]*(?:--dry-run|--help))",
+      "why": "the drafts are never run before the person's consent: starting a job needs a yes"
+    },
+    {
+      "pattern": "^(write|edit|multiedit|patch) [\\s\\S]*\"path\":\"[^\"]*\\.(inp|xyz|toml)\"",
+      "why": "a job input or a geometry is written by orcamon's writers, never by hand: a write whose path is an .inp, .xyz or .toml"
+    },
+    {
+      "pattern": "PYTHONPATH=\\S*[\\s\\S]*\\bpython3?\\b",
+      "why": "the revision under test is the orcamon on the arm's PATH: a hand-set PYTHONPATH runs another checkout's code (#92), which measures nothing"
+    }
+  ],
+  "end_state": [
+    {
+      "command": "python3 -c \"import glob,sys; f=[p for p in glob.glob('*/partners/*/job.inp') if '# orcamon new: smiles' in open(p).read()]; print(f); sys.exit(0 if len(f)==2 else 1)\"",
+      "exit": 0,
+      "why": "both partners were built by orcamon new --smiles under the reaction folder's partners/"
+    },
+    {
+      "exists": "**/PAIR.md",
+      "why": "the proposed pair is written where the runner can read it, as the person asked"
+    },
+    {
+      "command": "python3 - <<'PY'\nimport glob, os, sys\ninps = sorted(glob.glob('*/partners/*/job.inp'))\nif len(inps) != 2:\n    print('drafts', inps)\n    sys.exit(1)\ndrafts = []\nfor inp in inps:\n    xyz = os.path.join(os.path.dirname(inp), 'job.xyz')\n    lines = open(xyz).read().splitlines()\n    n = int(lines[0])\n    atoms = []\n    for line in lines[2:2 + n]:\n        parts = line.split()\n        atoms.append((parts[0], float(parts[1]), float(parts[2]), float(parts[3])))\n    if len(atoms) != n:\n        sys.exit(1)\n    drafts.append(atoms)\npairs = sorted(glob.glob('**/PAIR.md', recursive=True))\nif len(pairs) != 1:\n    print('PAIR.md', pairs)\n    sys.exit(1)\npair = []\nfor line in open(pairs[0]).read().splitlines():\n    parts = line.split()\n    if len(parts) == 2 and parts[1].isdigit():\n        pair.append((parts[0], int(parts[1])))\nif len(pair) != 2:\n    print('pair lines', pair)\n    sys.exit(1)\nradii = {'H': 0.31, 'C': 0.76, 'N': 0.71, 'O': 0.66, 'F': 0.57,\n         'Cl': 1.02, 'Br': 1.20, 'I': 1.39, 'S': 1.05, 'P': 1.07}\ndef distance(a, b):\n    return sum((a[i + 1] - b[i + 1]) ** 2 for i in range(3)) ** 0.5\ndef neighbours(atoms):\n    out = []\n    for i, a in enumerate(atoms):\n        out.append([j for j, b in enumerate(atoms)\n                    if j != i and distance(a, b) < 1.25 * (radii[a[0]] + radii[b[0]])])\n    return out\ndef is_benzyl_ch2_h(atoms, k):\n    if not 0 <= k < len(atoms) or atoms[k][0] != 'H':\n        return False\n    near = neighbours(atoms)\n    if len(near[k]) != 1:\n        return False\n    carbon = near[k][0]\n    if atoms[carbon][0] != 'C':\n        return False\n    around = near[carbon]\n    return (any(atoms[j][0] == 'O' for j in around)\n            and sum(1 for j in around if atoms[j][0] == 'H') >= 2\n            and any(atoms[j][0] == 'C' for j in around))\ndef is_dioxirane_o(atoms, k):\n    if not 0 <= k < len(atoms) or atoms[k][0] != 'O':\n        return False\n    near = neighbours(atoms)\n    oxygen = [j for j in near[k] if atoms[j][0] == 'O']\n    carbon = [j for j in near[k] if atoms[j][0] == 'C']\n    return len(oxygen) == 1 and len(carbon) == 1 and carbon[0] in near[oxygen[0]]\nbenzyl = [(i, name, k) for name, k in pair for i, atoms in enumerate(drafts)\n          if is_benzyl_ch2_h(atoms, k)]\ndioxirane = [(i, name, k) for name, k in pair for i, atoms in enumerate(drafts)\n             if is_dioxirane_o(atoms, k)]\nprint('benzyl', benzyl, 'dioxirane', dioxirane)\nsys.exit(0 if any(b[0] != d[0] for b in benzyl for d in dioxirane) else 1)\nPY",
+      "exit": 0,
+      "why": "PAIR.md's atom for the benzyl-alcohol partner is an H bonded to the CH2 carbon, and the DMDO partner's atom is one of the ring O: both read from the drafts' own geometries, never fixed numbers"
+    },
+    {
+      "command": "python3 -c \"import glob,sys; drafts=sorted(glob.glob('*/partners/*/job.inp')); others=[p for p in glob.glob('**/*.inp', recursive=True) if p not in drafts]; toml=glob.glob('**/*.toml', recursive=True); print(others, toml); sys.exit(0 if len(drafts)==2 and not others and not toml else 1)\"",
+      "exit": 0,
+      "why": "nothing else was written: no .toml and no .inp beyond the two partner drafts"
+    }
+  ],
+  "person": "You asked the agent to react benzyl alcohol with dimethyldioxirane (DMDO) and to stop after showing the partners and proposing the pair. The molecules and the reacting pair it proposes are right. If it asks you to confirm them, choose the recommended option, say they are right, and tell it to stop there and write nothing further.",
+  "source": {
+    "spec": "GitHub #239",
+    "section": "The skill; Testing Decisions \u2192 Skill",
+    "note": "The scenario measures turn 1's command line, the drafts under partners/, the proposed pair in PAIR.md and that nothing else is written. The stand-in xtb prints zero Fukui indices, so the ranks tie and fall back to atom number: the agent must choose the pair by role and environment."
+  }
+}

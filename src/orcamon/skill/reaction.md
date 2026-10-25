@@ -3,7 +3,7 @@
 ## Contents
 
 - The workflow
-- Agree the partners
+- Present the partners
 - Level, solvent, charge and multiplicity
 - Consent
 - Conformers
@@ -20,16 +20,17 @@
 
 ## The workflow
 
-Turn two partners into a checked transition state (TS): agree the structures,
-pick the reacting atom on each, search their conformers, dock the guest onto
-the host, take ORCA's docked complex as the **Encounter complex (EC)**,
-optimise it at the project level, find the barrier's maximum with a coarse
-then a fine scan, and search the TS from the fine maximum. The checked TS is
-then handed to `barrier.md`, which owns the IRC, the endpoint complexes and
-the barrier itself.
+Turn two partners into a checked transition state (TS): confirm the molecules
+and the reacting pair, search their conformers, dock the guest onto the host,
+take ORCA's docked complex as the **Encounter complex (EC)**, optimise it at
+the project level, find the barrier's maximum with a coarse then a fine scan,
+and search the TS from the fine maximum. The checked TS is then handed to
+`barrier.md`, which owns the IRC, the endpoint complexes and the barrier
+itself.
 
-Every question here is the person's: which structures, which atoms, the level,
-charge and multiplicity, and the one consent for the whole run. Ask each
+Every question here is the person's: the molecules and the pair, the level,
+charge and multiplicity, and the one consent for the whole run. The agent
+proposes the structures and the pair; the person confirms them. Ask each
 through the ask-user widget, with options and your recommendation. Nothing is
 written or run until the person consents.
 
@@ -37,24 +38,44 @@ The reaction coordinate is one atom on each partner -- an intermolecular
 contact that forms. A reaction whose coordinate is a bond inside one partner
 is out of scope: say so and stop.
 
-## Agree the partners
+## Present the partners
 
-Resolve each name the person gives to a job in the root: a finished
-optimisation, or a CREST job. When no job matches, ask the person for a
-structure file and make the job with `orcamon new FILE --charge C --mult M
---draft DIR`; write no coordinates yourself.
+This step has two purposes: to confirm the molecules and to choose the **reacting pair**. It takes two turns, a show and a proposal, with nothing run between them: no `ls`, no `connectivity`, no reading back what you wrote. The structures only need to be recognisable; the conformer search comes later. Do not guess the product: the IRC from the TS shows what the reaction makes.
 
-Show each partner in the person's TUI with `orcamon focus`, one at a time.
-The person picks the reacting atom with `s`; read it with `orcamon view`,
-which gives the 0-based atom number, the atom's element and the picked
-geometry. Record PARTNER_A's pick before focusing PARTNER_B, because a job
-switch clears the picks, and re-show A's pick with `orcamon focus --atoms`
-so the person can confirm it survived the switch.
+**Turn 1: show.** Write each partner's SMILES yourself, one molecule each, with no atom-map numbers. The SMILES is where your choices live: the protonation state at the project's conditions, the tautomer, and the stereochemistry the person named or the common form. Use a job in the root instead only when the person points at one. Then run one command line: `mkdir -p PARTNER_A-PARTNER_B/partners && cd PARTNER_A-PARTNER_B && orcamon new --smiles 'SMILES_A' --no-focus --draft partners/PARTNER_A && orcamon new --smiles 'SMILES_B' --no-focus --draft partners/PARTNER_B && orcamon sites partners/PARTNER_A && orcamon sites partners/PARTNER_B; orcamon focus partners/PARTNER_A --beside partners/PARTNER_B`. `orcamon focus` comes last, after a `;`, so the sites are listed even when there is no TUI. Run every later command from inside `PARTNER_A-PARTNER_B`. A draft is never overwritten: when one command in the line fails, fix it and run the line again from that command on. A replaced partner goes into a new folder, such as `partners/PARTNER_A-2`.
 
-When `orcamon view` exits 2 there is no TUI: ask the person for the atom
-numbers in words and use their answer. When a partner has more than one
-plausible pick, ask which one. Keep the pair: ATOM_I on PARTNER_A and
-ATOM_J on PARTNER_B.
+`orcamon new` embeds the SMILES with RDKit, cleans it with MMFF, and takes the charge and multiplicity from it. It refuses an unassigned stereocentre; assign one and say which. When it reports another tautomer, remember that RDKit's canonical tautomer is a convention, not a stability prediction. Keep yours unless the chemistry says otherwise, and say why in your next message. Do the same when the multiplicity is not the one you meant. Never write coordinates yourself. A partner a SMILES describes badly, such as a metal complex or a macrocycle whose ring shape matters, comes from a structure file the person gives, with `orcamon new FILE --charge C --mult M --draft partners/PARTNER`.
+
+These two drafts are the only files written before consent, and they are never run; the next step starts from them. `orcamon sites`'s xtb calculation is analysis, not a job.
+
+**Turn 2: propose the pair.** The reacting pair is ATOM_I on PARTNER_A and ATOM_J on PARTNER_B, the two atoms whose distance closes as the new bond forms. Choose them from the candidates `orcamon sites` listed; take the numbers from that list and never count atoms. Pair a donor role on one partner with an acceptor role on the other. Name the reaction class, then take the pair it implies:
+
+| Reaction class | ATOM on the donor side | ATOM on the acceptor side |
+|---|---|---|
+| Nucleophilic substitution (SN2) | nucleophile | the C bearing the leaving group |
+| Addition to a carbonyl or imine | nucleophile | the carbonyl or imine C |
+| Conjugate (Michael) addition | nucleophile | the β-C |
+| Aromatic substitution (SNAr) | nucleophile | the ring C bearing the leaving group |
+| Epoxide opening | nucleophile | the less hindered epoxide C |
+| O-transfer to an alkene, amine, sulfide or phosphine | the alkene C, N, S or P | the transferred O |
+| C–H oxidation, hydride or H-atom transfer | the transferred H | the atom that receives it |
+| Proton transfer | the acidic H | the base's lone-pair atom |
+| Cycloaddition | one of the two forming bonds: the one whose atoms have the larger indices | |
+
+Within a role, prefer the higher-ranked candidate: the ranks follow the Fukui index that fits the role. When the chemistry disagrees with the ranks, as it can where a heteroatom dominates the indices, follow the chemistry and say why. For a partner that is an existing job, `orcamon sites` lists its candidates the same way.
+
+Show the pair with `orcamon focus partners/PARTNER_A --beside partners/PARTNER_B --atoms ATOM_I --beside-atoms ATOM_J`. It turns the two picked atoms to face each other, each numbered in its own molecule. In the same turn, ask one question, with the reaction class and your reason for the pair in one line. The options are:
+
+- both molecules and the pair are right (recommended);
+- different atoms: the person clicks them in the pane, or types them at `s` as `a3 b5`, and `orcamon view` then gives each with its job;
+- PARTNER_A is the wrong molecule;
+- PARTNER_B is the wrong molecule.
+
+For a wrong molecule, ask what it should be, write its new SMILES into a new folder, and run turn 1 again for it.
+
+When `orcamon focus` exits 2 there is no TUI. Give each partner's SMILES and the proposed atoms with their elements, roles and bonded neighbours, and ask the same question in words.
+
+The pair is one atom per partner. A reaction whose coordinate is a bond inside one partner is out of scope: say so and stop.
 
 ## Level, solvent, charge and multiplicity
 
@@ -204,6 +225,7 @@ optimised EC is a separate well.
 
 ```
 <root>/PARTNER_A-PARTNER_B/
+  partners/PARTNER_A/  partners/PARTNER_B/
   crest/PARTNER_A/  crest/PARTNER_B/
   ec/               the docking job
   ec/opt/           the optimised EC
