@@ -48,11 +48,10 @@ class Pattern:
 
 
 def _activated_aromatic(mol: Chem.Mol) -> list[int]:
-    """The aromatic carbons of a ring bearing OH, OR, NH2, NHR or NR2."""
+    """The aromatic carbons of a ring of any size bearing OH, OR, NH2, NHR
+    or NR2."""
     found = []
     for ring in mol.GetRingInfo().AtomRings():
-        if len(ring) < 6:
-            continue
         if not all(mol.GetAtomWithIdx(i).GetIsAromatic() for i in ring):
             continue
         activated = False
@@ -150,6 +149,9 @@ ROLE_PATTERNS: tuple[Pattern, ...] = (
     Pattern("nucleophile", "thiolate S", "[S-]"),
     Pattern("nucleophile", "amine N", "[NX3;!$(N=*);!$(N[C,S,P]=[O,S])]"),
     Pattern("nucleophile", "imine N", "[NX2]=[CX3]"),
+    # A pyridine-type aromatic N holds its lone pair in the ring's plane; a
+    # pyrrole-type or cationic one has given it to the ring.
+    Pattern("nucleophile", "pyridine-type N", "[nX2;H0;+0]"),
     Pattern("nucleophile", "alcohol O", "[OX2H]"),
     Pattern("nucleophile", "ether O",
             "[OX2;!H;!$(O-O);!$(O[CX3]=[OX1])]"),
@@ -179,12 +181,13 @@ ROLE_PATTERNS: tuple[Pattern, ...] = (
     Pattern("H donor", "benzylic C–H", "[H][CX4][c]"),
     Pattern("H donor", "allylic C–H", "[H][CX4][CX3]=[CX3]"),
     Pattern("H donor", "C–H beside a heteroatom", "[H][CX4][O,N,S,P]"),
-    Pattern("H donor", "acidic H on O, N or S", "[H][O,N,S]"),
+    Pattern("H donor", "acidic H on O, N or S", "[H][O,N,S,n]"),
     # H acceptor
     Pattern("H acceptor", "anion", finder=_anions),
     Pattern("H acceptor", "lone-pair N", "[N;!+]"),
-    Pattern("H acceptor", "lone-pair O", "[O;!+]"),
-    Pattern("H acceptor", "lone-pair S", "[S;!+]"),
+    Pattern("H acceptor", "lone-pair N", "[nX2;H0;+0]"),
+    Pattern("H acceptor", "lone-pair O", "[O,o;!+]"),
+    Pattern("H acceptor", "lone-pair S", "[S,s;!+]"),
     # radical
     Pattern("radical", "radical", finder=_radicals),
 )

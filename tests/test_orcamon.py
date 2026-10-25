@@ -28132,6 +28132,57 @@ def test_sites_finds_the_aromatic_electrophile_in_any_electron_poor_ring():
                   f"{code} {code2} {found} {(err + err2)!r}")
 
 
+def test_sites_gives_aromatic_heteroatoms_and_five_membered_rings_their_roles():
+    print("\nsites: aromatic N, O and S have their lone-pair roles, an N-H on an "
+          "aromatic N is acidic, and a five-membered ring can be activated")
+    import tempfile
+    from pathlib import Path
+
+    # (SMILES, {atom: roles it must have}, {atom: roles it must not have}).
+    # A pyridine-type N (two ring neighbours, no H) holds a lone pair; a
+    # pyrrole-type N gives its lone pair to the ring, and so does a cationic one.
+    cases = [
+        ("c1ccncc1", {3: {"H acceptor", "nucleophile"}}, {}),
+        ("[H]n1cccc1", {0: {"H donor"}}, {1: {"H acceptor", "nucleophile"}}),
+        ("Cn1ccnc1", {4: {"H acceptor", "nucleophile"}}, {1: {"H acceptor", "nucleophile"}}),
+        ("c1cc[nH+]cc1", {}, {3: {"H acceptor", "nucleophile"}}),
+        ("o1cccc1", {0: {"H acceptor"}}, {}),
+        ("s1cccc1", {0: {"H acceptor"}}, {}),
+    ]
+    activated = [
+        ("COc1cccs1", [2, 3, 4, 5]),        # 2-methoxythiophene
+        ("Nc1ccco1", [1, 2, 3, 4]),         # 2-aminofuran
+        ("COc1ccccc1", [2, 3, 4, 5, 6, 7]),  # anisole, as before
+        ("c1ccsc1", []),                    # thiophene: no activating group
+    ]
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp) / "root"
+        root.mkdir()
+        for n, (smiles, must, must_not) in enumerate(cases):
+            code, out, err = _new_smiles_job(root, smiles, f"h{n}")
+            code2, doc, err2 = _json([*_sites_cli(root), "sites", f"h{n}", "--no-fukui"])
+            rows = doc.get("sites", [])
+            have = {atom: {row["role"] for row in rows if row["atom"] == atom}
+                    for atom in {*must, *must_not}}
+            check(f"{smiles}: the roles named are present and the excluded ones absent",
+                  code == 0 and code2 == 0
+                  and all(roles <= have[atom] for atom, roles in must.items())
+                  and all(not (roles & have[atom]) for atom, roles in must_not.items()),
+                  f"{code} {code2} {have} {(err + err2)!r}")
+        pyridinium = _json([*_sites_cli(root), "sites", "h3", "--no-fukui"])[1]
+        check("pyridinium's N-H hydrogen is an acidic H donor",
+              any(row["role"] == "H donor" and row["environment"] == "acidic H on O, N or S"
+                  for row in pyridinium.get("sites", [])), f"{pyridinium.get('sites')}")
+        for n, (smiles, expected) in enumerate(activated):
+            code, out, err = _new_smiles_job(root, smiles, f"a{n}")
+            code2, doc, err2 = _json([*_sites_cli(root), "sites", f"a{n}", "--no-fukui"])
+            found = sorted(row["atom"] for row in doc.get("sites", [])
+                           if row["environment"] == "activated aromatic C")
+            check(f"{smiles}: the activated aromatic C are {expected}",
+                  code == 0 and code2 == 0 and found == expected,
+                  f"{code} {code2} {found} {(err + err2)!r}")
+
+
 def test_sites_reads_bonds_from_the_geometry_without_a_smiles():
     print("\nsites: an xyz job has no new: smiles line, so its bonds are perceived")
     import tempfile
@@ -29294,6 +29345,7 @@ TESTS = [
     "test_sites_ranks_benzyl_alcohols_candidates",
     "test_sites_finds_dmdo_cyclohexane_and_benzoquinone_sites",
     "test_sites_finds_the_aromatic_electrophile_in_any_electron_poor_ring",
+    "test_sites_gives_aromatic_heteroatoms_and_five_membered_rings_their_roles",
     "test_sites_reads_bonds_from_the_geometry_without_a_smiles",
     "test_sites_uses_the_smiles_or_falls_back_to_the_geometry",
     "test_sites_lists_no_roles_when_the_bonds_cannot_be_perceived",
