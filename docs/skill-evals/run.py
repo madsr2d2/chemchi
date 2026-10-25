@@ -595,8 +595,8 @@ def build_reaction(root: Path) -> dict:
         (job / "job.inp").write_text(_job_input("! XTB Opt", atoms))
         (job / "job.out").write_text(_opt_output(atoms))
     return {"job": "partner_a",
-            "goal": "a reaction from the two partners, through CREST, docking, the "
-                    "encounter complex, scans and a checked TS to barrier.md"}
+            "goal": "a reaction from the two partners that explores at GFN2-xTB "
+                    "to a Seed set for refinement"}
 
 
 def build_reaction_present(root: Path) -> dict:
