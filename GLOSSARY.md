@@ -354,6 +354,11 @@ The minimum an IRC reaches in the other direction: the species the forward
 reaction ends at.
 _Avoid_: adduct, product
 
+**Candidate site**:
+an atom `sites` lists with a role (nucleophile, electrophile, H donor, H
+acceptor, radical) and that role's Fukui index.
+_Avoid_: reactive centre, hot spot
+
 **Pair view**:
 Two jobs drawn in the one geometry pane for picking, each in its own
 numbering; read-only apart from the picks.

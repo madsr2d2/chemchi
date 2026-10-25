@@ -39,6 +39,10 @@ Use `orcamon files JOB` instead of `ls -l` or `du` on a job directory: a
 numerical Hessian's thousands of displacement scratch files are counted in a
 handful of lines, and no scratch name is printed.
 
+`orcamon sites JOB` lists a geometry's candidate reacting atoms by role, with
+each role's Fukui index, and whether the molecule is rigid: propose a reacting
+pair from that list, never by counting atoms.
+
 In `ls`, PROGRESS `cyc 41/200` is cycle 41 of at most 200 (MaxIter), and
 `step 4/15·7` is scan step 4 of 15, cycle 7 within it. IMAG counts the
 imaginary modes of the job's final frequencies: `0` means none, `-` means
