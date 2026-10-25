@@ -32138,7 +32138,7 @@ def test_the_benchmark_procedure_arm_is_isolated():
               f"{before[:200]} / {after[:200]}")
         now = subprocess.run(["git", "-C", str(repo), "worktree", "list"],
                              capture_output=True, text=True).stdout
-        check("no arm worktree is left", before and now == worktrees,
+        check("no arm worktree is left", bool(worktrees) and now == worktrees,
               f"{worktrees[-200:]} / {now[-200:]}")
 
 
