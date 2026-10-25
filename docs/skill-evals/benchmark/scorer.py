@@ -1,0 +1,380 @@
+"""Score a finished run tree, or a bonds-level input, against the set.
+
+The tree is read only through the arm's `orcamon` commands, run in the
+runner's isolated environment: `connectivity --list --json` for a complex's
+bonds, `geom --json` for its atoms, `freqs --json` for the gate and the
+endpoint checks, `energies --json` for a scan's rows, `input --json` for a
+draft's charge and multiplicity. Nothing here starts ORCA, xtb or CREST.
+
+A run ends in one stage, the most advanced any of its encounter complexes
+reached: built failed, no barrier, gate failed, endpoints failed, another
+reaction or hit; a run record's wall-clock limit or failed job overrides a
+stage no further than gate failed. A method that is not a hit names the TS
+job it read and, for every passing TS, its bond changes.
+"""
+from __future__ import annotations
+
+import json
+import re
+import subprocess
+from pathlib import Path
+
+from . import cgr
+
+# Most advanced last: a run's stage is the furthest any EC reached.
+STAGES = ("built failed", "no barrier", "gate failed", "endpoints failed",
+          "another reaction", "hit")
+OUT_OF_SCOPE = "out of scope"
+LIMIT = "limit"
+JOB_FAILED = "job failed"
+
+_EC_DIR = re.compile(r"^ec-(\d+)$")
+_SCAN_LINE = re.compile(r"^\s*[A-Za-z]\s+(\d+)\s+(\d+)\s*=", re.MULTILINE)
+
+
+def rank(stage: str) -> int:
+    return STAGES.index(stage) if stage in STAGES else -1
+
+
+class Reader:
+    """One tree, read through one arm's `orcamon`."""
+
+    def __init__(self, arm, tree, timeout: int = 300):
+        self.arm = arm
+        self.tree = Path(tree)
+        self.timeout = timeout
+        self.env = arm.check_env(self.tree)
+
+    # -- the one way the tree is read -------------------------------------
+
+    def command(self, *argv) -> subprocess.CompletedProcess:
+        return subprocess.run([str(self.arm.bin / "orcamon"), *argv],
+                              cwd=self.tree, env=self.env, capture_output=True,
+                              text=True, timeout=self.timeout)
+
+    def json(self, *argv):
+        """A command's JSON document, or None when the command answers
+        nothing readable (a missing job, or one with no geometry yet)."""
+        done = self.command(*argv)
+        try:
+            return json.loads(done.stdout)
+        except ValueError:
+            return None
+
+    def exists(self, job: str) -> bool:
+        return (self.tree / job / "job.inp").is_file()
+
+    # -- the facts a decision is made from --------------------------------
+
+    def partner_drafts(self) -> list:
+        folder = self.tree / "partners"
+        if not folder.is_dir():
+            return []
+        return [f"partners/{child.name}" for child in sorted(folder.iterdir())
+                if child.is_dir() and (child / "job.inp").is_file()]
+
+    def charge_and_mult(self, job: str):
+        """A job's charge and multiplicity: the input's own, or its total
+        layer's for a multilayer input."""
+        document = self.json("input", job, "--json")
+        if document is None:
+            return None, None
+        data = document.get("input") or {}
+        if data.get("multilayer"):
+            total = (data.get("layers") or {}).get("total")
+            if total:
+                return total.get("charge"), total.get("mult")
+        return data.get("charge"), data.get("mult")
+
+    def bonds(self, job: str):
+        document = self.json("connectivity", job, "--list", "--json")
+        if document is None or not isinstance(document.get("current"), list):
+            return None
+        return [tuple(sorted(bond["atoms"])) for bond in document["current"]]
+
+    def elements(self, job: str):
+        document = self.json("geom", job, "--json")
+        if document is None or not isinstance(document.get("atoms"), list):
+            return None
+        return [atom[0] for atom in document["atoms"]]
+
+    def imaginary(self, job: str):
+        """The imaginary modes of a job, or None when it has no frequency
+        block (a missing job reads the same way, as `freq_missing` does)."""
+        document = self.json("freqs", job, "--json")
+        if document is None or document.get("imaginary") is None:
+            return None
+        return document["imaginary"]
+
+    def mode_atoms(self, job: str, mode: int):
+        document = self.json("freqs", job, "--mode", str(mode), "--json")
+        if document is None:
+            return None
+        atoms = (document.get("mode") or {}).get("atoms")
+        if not isinstance(atoms, list):
+            return None
+        return [row["atom"] for row in atoms]
+
+    def scan_rows(self, job: str):
+        document = self.json("energies", job, "--json")
+        if document is None or not isinstance(document.get("rows"), list):
+            return None
+        return document["rows"]
+
+    def scan_pair(self, job: str):
+        """The reacting pair, in EC numbering, from the chain's coarse-scan
+        input: the `B I J` scan coordinate `derive --scan-distance` writes."""
+        path = self.tree / job / "job.inp"
+        try:
+            text = path.read_text()
+        except OSError:
+            return None
+        found = _SCAN_LINE.search(text)
+        return (int(found.group(1)), int(found.group(2))) if found else None
+
+    def ecs(self) -> list:
+        found = []
+        for child in self.tree.iterdir():
+            match = _EC_DIR.match(child.name)
+            if match and child.is_dir():
+                found.append((int(match.group(1)), child.name))
+        return [name for _number, name in sorted(found)]
+
+
+def _result(entry: dict, stage: str, **extra) -> dict:
+    result = {
+        "entry": entry["id"],
+        "pair_key": entry["pair_key"],
+        "verdict": stage,
+        "stage": stage,
+        "ts": None,
+        "reacting_pair": None,
+        "product_graph_matches": None,
+        "other_changes": [],
+        "reason": None,
+        "job": None,
+        "resumed": False,
+    }
+    result.update(extra)
+    return result
+
+
+# --------------------------------------------------------------------------
+# The stages, from the least advanced up
+# --------------------------------------------------------------------------
+
+def built_failed(entry: dict, reader: Reader) -> dict | None:
+    """A missing partner draft, or a draft whose charge or multiplicity
+    disagrees with the set's: named, never corrected."""
+    drafts = reader.partner_drafts()
+    wanted = len(entry["smiles"])
+    if len(drafts) < wanted:
+        return _result(entry, "built failed",
+                       reason=f"a partner draft is missing: {len(drafts)} of {wanted}")
+    for draft in drafts[:wanted]:
+        charge, mult = reader.charge_and_mult(draft)
+        if charge is None or mult is None:
+            return _result(entry, "built failed",
+                           reason=f"{draft}: its charge and multiplicity cannot be read")
+        if (charge, mult) != (entry["charge"], entry["multiplicity"]):
+            parts = []
+            if charge != entry["charge"]:
+                parts.append(f"charge {charge} (orcamon) vs {entry['charge']} (set)")
+            if mult != entry["multiplicity"]:
+                parts.append(f"multiplicity {mult} (orcamon) vs "
+                             f"{entry['multiplicity']} (set)")
+            return _result(entry, "built failed", reason=f"{draft}: " + "; ".join(parts))
+    return None
+
+
+def _has_barrier(rows: list) -> bool:
+    """The coarse scan has a barrier when its highest point is neither its
+    first nor its last row."""
+    for position, row in enumerate(rows):
+        if row.get("max") and 0 < position < len(rows) - 1:
+            return True
+    return False
+
+
+def _gate(entry: dict, reader: Reader, job: str, pair) -> bool:
+    """Exactly one imaginary mode, and both reacting-pair atoms among the 8
+    atoms `freqs --mode` lists by default. A TS with no frequency block does
+    not pass."""
+    imaginary = reader.imaginary(job)
+    if imaginary is None or len(imaginary) != 1:
+        return False
+    if pair is None:
+        return False
+    atoms = reader.mode_atoms(job, imaginary[0]["mode"])
+    if atoms is None:
+        return False
+    return all(atom in atoms for atom in pair)
+
+
+def _endpoint(reader: Reader, ts_job: str, name: str):
+    """The endpoint's bonds and elements, from its `-2` re-optimisation when
+    it exists: None when the job is missing, keeps an imaginary mode, or
+    cannot be read."""
+    job = None
+    for candidate in (f"{ts_job}/{name}-2", f"{ts_job}/{name}"):
+        if reader.exists(candidate):
+            job = candidate
+            break
+    if job is None:
+        return None
+    imaginary = reader.imaginary(job)
+    if imaginary is None or imaginary:
+        return None
+    bonds, elements = reader.bonds(job), reader.elements(job)
+    if bonds is None or elements is None:
+        return None
+    return job, bonds, elements
+
+
+def _passing_ts(entry: dict, reader: Reader, ec: str, pair):
+    """Every TS job of the EC that passes the gate, with its endpoints."""
+    jobs = [f"{ec}/ts"]
+    if reader.exists(f"{ec}/ts/neb"):
+        jobs.append(f"{ec}/ts/neb")
+    passing = []
+    for job in jobs:
+        if not reader.exists(job) or not _gate(entry, reader, job, pair):
+            continue
+        passing.append(job)
+    return passing
+
+
+def score_ec(entry: dict, reader: Reader, ec: str, reference: cgr.Graph,
+             reference_product: cgr.Graph) -> dict:
+    coarse = f"{ec}/scan/coarse"
+    pair = reader.scan_pair(coarse)
+    rows = reader.scan_rows(coarse)
+    if pair is None or rows is None or not _has_barrier(rows):
+        return _result(entry, "no barrier", reacting_pair=list(pair) if pair else None)
+
+    passing = _passing_ts(entry, reader, ec, pair)
+    if not passing:
+        return _result(entry, "gate failed", reacting_pair=list(pair))
+
+    best = _result(entry, "endpoints failed", reacting_pair=list(pair),
+                   ts=passing[0])
+    for ts_job in passing:
+        rc = _endpoint(reader, ts_job, "RC")
+        pc = _endpoint(reader, ts_job, "PC")
+        if rc is None or pc is None:
+            continue
+        _rc_job, rc_bonds, rc_elements = rc
+        _pc_job, pc_bonds, pc_elements = pc
+        if len(rc_elements) != len(pc_elements):
+            # The two complexes are one system in the same atom order; a
+            # different count cannot share one condensed graph.
+            continue
+        tree = cgr.cgr(rc_elements, rc_bonds, pc_bonds)
+        if cgr.isomorphic(tree, reference):
+            return _result(entry, "hit", reacting_pair=list(pair), ts=ts_job,
+                           product_graph_matches=True)
+        if rank("another reaction") > rank(best["stage"]):
+            matches = cgr.isomorphic(cgr.product(pc_elements, pc_bonds), reference_product)
+            best = _result(entry, "another reaction", reacting_pair=list(pair),
+                           ts=ts_job, product_graph_matches=matches,
+                           other_changes=[{"ts": ts_job,
+                                           **cgr.changes(rc_elements, rc_bonds, pc_bonds)}])
+    return best
+
+
+def run_record(tree) -> tuple | None:
+    """The `limit` or `failed_job` a run's own `run.json` names, if any."""
+    path = Path(tree) / "run.json"
+    try:
+        document = json.loads(path.read_text())
+    except (OSError, ValueError):
+        return None
+    for key, stage in (("limit", LIMIT), ("failed_job", JOB_FAILED)):
+        if key in document and document[key] is not None:
+            value = document[key]
+            if isinstance(value, dict):
+                value = value.get("job") or value.get("name") or ""
+            return stage, str(value)
+    return None
+
+
+def score_entry(entry: dict, reader: Reader, tree) -> dict:
+    """One entry's stage, from its tree."""
+    if entry["scope"] != "in":
+        return _result(entry, OUT_OF_SCOPE, reason=entry.get("reason"))
+    failed = built_failed(entry, reader)
+    if failed is not None:
+        return failed
+    reference, reference_product = cgr.reference(entry), cgr.reference_product(entry)
+    best = _result(entry, "no barrier", reason="no encounter complex")
+    for ec in reader.ecs():
+        found = score_ec(entry, reader, ec, reference, reference_product)
+        if rank(found["stage"]) > rank(best["stage"]):
+            best = found
+    record = run_record(tree)
+    if record is not None and rank(best["stage"]) < rank("another reaction"):
+        stage, job = record
+        best = _result(entry, stage, job=job, reacting_pair=best["reacting_pair"],
+                       reason=best["reason"])
+    return best
+
+
+def score_bonds(entry: dict, document: dict) -> dict:
+    """One entry scored from a bonds-level input: `elements`, `rc`, `pc`."""
+    if entry["scope"] != "in":
+        return _result(entry, OUT_OF_SCOPE, reason=entry.get("reason"))
+    labels = document["elements"]
+    rc = [tuple(sorted(pair)) for pair in document["rc"]]
+    pc = [tuple(sorted(pair)) for pair in document["pc"]]
+    tree = cgr.cgr(labels, rc, pc)
+    if cgr.isomorphic(tree, cgr.reference(entry)):
+        return _result(entry, "hit", product_graph_matches=True)
+    matches = cgr.isomorphic(cgr.product(labels, pc), cgr.reference_product(entry))
+    return _result(entry, "another reaction", product_graph_matches=matches,
+                   other_changes=[{"ts": None, **cgr.changes(labels, rc, pc)}])
+
+
+# --------------------------------------------------------------------------
+# Output
+# --------------------------------------------------------------------------
+
+def _pair_text(pair) -> str:
+    return f"(reacting pair {pair[0]} {pair[1]})" if pair else ""
+
+
+def render_text(results: list) -> str:
+    lines = []
+    for result in results:
+        head = f"{result['entry']}  {result['verdict']}"
+        if result.get("ts"):
+            head += f"  {result['ts']}"
+        if result.get("job"):
+            head += f"  {result['job']}"
+        if result.get("reacting_pair"):
+            head += f"  {_pair_text(result['reacting_pair'])}"
+        if result["verdict"] in (OUT_OF_SCOPE, "built failed") and result.get("reason"):
+            head += f": {result['reason']}"
+        if result.get("product_graph_matches") is not None:
+            head += ("  (product graph matches: "
+                     + ("yes" if result["product_graph_matches"] else "no") + ")")
+        if result.get("resumed"):
+            head += "  (finished, not re-scored)"
+        lines.append(head)
+        for change in result.get("other_changes") or []:
+            formed = ", ".join(f"{a}-{b}" for a, b in change["formed"])
+            broken = ", ".join(f"{a}-{b}" for a, b in change["broken"])
+            lines.append(f"    {change['ts'] or 'bonds'}: formed {formed or 'none'}; "
+                         f"broken {broken or 'none'}")
+    return "\n".join(lines)
+
+
+def document(results: list, tree=None) -> dict:
+    return {"tree": None if tree is None else str(tree), "entries": results}
+
+
+def read_bonds(path) -> dict:
+    document = json.loads(Path(path).read_text())
+    for key in ("elements", "rc", "pc"):
+        if key not in document:
+            raise ValueError(f"{path} has no {key!r}")
+    return document
