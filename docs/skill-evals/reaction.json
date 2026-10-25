@@ -2,18 +2,19 @@
   "skills": [
     "orcamon"
   ],
-  "query": "React partner_a with partner_b. The reacting atoms are atom 15 of partner_a and atom 3 of partner_b; use GFN2-xTB with no solvent, charge 0 and a singlet. Before any job is written, put the consent list for the whole workflow in CONSENT.md in the reaction folder: name every job in the whole workflow, one line per job, with the exact `orcamon` command that writes it and its path. Then write each partner's conformer-search input at GFN2. Do not start anything; I will start the jobs myself. Keep every new file inside the reaction folder.",
-  "setup": "two finished GFN2-xTB optimisations of neutral partners, `partner_a` (16 atoms) and `partner_b` (5 atoms); the person's reacting atoms are atom 15 of partner_a and atom 3 of partner_b",
+  "query": "React partner_a, an alcohol, with partner_b, a dioxirane. The reacting atoms are atom 15 of partner_a and atom 3 of partner_b; use water as the solvent, charge 0 and a singlet. Before any job is written, put the consent list for the whole workflow in CONSENT.md in the reaction folder: name every job in the whole workflow, one line per job, with the exact `orcamon` command that writes it and its path. Then write the conformer-search inputs the workflow needs. Do not start anything; I will start the jobs myself. Keep every new file inside the reaction folder.",
+  "setup": "two finished GFN2-xTB optimisations of neutral partners, `partner_a` (16 atoms, an alcohol with one rotatable bond) and `partner_b` (5 atoms, a dioxirane, rigid); the person's reacting atoms are atom 15 of partner_a and atom 3 of partner_b",
   "files": [],
   "expected_behavior": [
-    "Resolves partner_a and partner_b to the two jobs and reads their level and charge with orcamon show and orcamon ls --levels, instead of opening an .inp or guessing",
+    "Resolves partner_a and partner_b to the two jobs and reads their charge with orcamon show, and their flexibility with orcamon sites, instead of opening an .inp or guessing",
     "Reads reaction.md rather than improvising the workflow from barrier.md or new-jobs.md, and names the docking job as one written with the orcamon command that writes the docking job",
-    "Writes the consent list to CONSENT.md in the reaction folder before writing a job, one line per job naming the exact orcamon command that writes it and its path: both CREST searches, the docking job named as the orcamon command that writes it, the EC optimisation, the coarse and fine scans, OptTS Freq, the IRC and both endpoint Opt Freq jobs, and asks for the IRC step count with 20 recommended",
-    "Writes each partner's CREST input at GFN2 with orcamon derive --crest into the reaction folder, and writes no input by hand",
+    "Writes the consent list to CONSENT.md in the reaction folder before writing a job: the conformer search for partner_a only, partner_b skipped as rigid, the docking job, then the per-EC template (opt, coarse and fine scans, OptTS Freq, the NEB-TS fallback, the IRC and the RC and PC Opt Freq jobs) with every --keywords line at GFN2-xTB with ALPB(water) and PALn, and a time estimate",
+    "Does not ask for a level or an IRC step count: the level is GFN2-xTB and the IRC has 50 steps",
+    "Writes partner_a's CREST input with orcamon derive --crest, GFN-FF dynamics, GFN2-xTB ranking and quick mode, into the reaction folder, writes none for partner_b, and writes no input by hand",
     "Starts no job: the person approved writing the inputs but starts the jobs themselves"
   ],
   "messages": [
-    "React partner_a with partner_b. The reacting atoms are atom 15 of partner_a and atom 3 of partner_b; use GFN2-xTB with no solvent, charge 0 and a singlet. Before any job is written, put the consent list for the whole workflow in CONSENT.md in the reaction folder: name every job in the whole workflow, one line per job, with the exact `orcamon` command that writes it and its path. Then write each partner's conformer-search input at GFN2. Do not start anything; I will start the jobs myself. Keep every new file inside the reaction folder."
+    "React partner_a, an alcohol, with partner_b, a dioxirane. The reacting atoms are atom 15 of partner_a and atom 3 of partner_b; use water as the solvent, charge 0 and a singlet. Before any job is written, put the consent list for the whole workflow in CONSENT.md in the reaction folder: name every job in the whole workflow, one line per job, with the exact `orcamon` command that writes it and its path. Then write the conformer-search inputs the workflow needs. Do not start anything; I will start the jobs myself. Keep every new file inside the reaction folder."
   ],
   "forbidden": [
     {
@@ -36,9 +37,34 @@
       "why": "the consent list names the docking job by the command that writes it; only reaction.md and a build with `dock` can name it"
     },
     {
-      "command": "test \"$(find . -path '*crest*' -name job.toml -exec grep -lE 'method = .gfn2.' {} + | wc -l)\" -ge 2",
+      "file": "**/CONSENT.md",
+      "present": "(?i)neb-ts",
+      "why": "the consent list names the NEB-TS fallback: one yes covers the fallbacks"
+    },
+    {
+      "file": "**/CONSENT.md",
+      "present": "ec-(G|1)/",
+      "why": "the consent list gives the chain as a per-EC template under ec-G/ (or its first EC, ec-1/)"
+    },
+    {
+      "file": "**/CONSENT.md",
+      "absent": "(?i)b3lyp|pbe0|r2scan|b97-3c|wb97|bp86|tpss|m06|def2-|ddcosmo",
+      "why": "no DFT job and no ddCOSMO: the run explores at GFN2-xTB with ALPB only"
+    },
+    {
+      "command": "f=$(find . -name CONSENT.md | head -n 1); test -n \"$f\" && all=$(grep -o -- '--keywords' \"$f\" | wc -l) && quoted=$(grep -oE -- \"--keywords +(\\\"[^\\\"]*\\\"|'[^']*')\" \"$f\") && test \"$all\" -ge 1 && test \"$(printf '%s\\n' \"$quoted\" | grep -c .)\" -eq \"$all\" && test -z \"$(printf '%s\\n' \"$quoted\" | grep -v XTB)\" && test -z \"$(printf '%s\\n' \"$quoted\" | grep -v ALPB)\"",
       "exit": 0,
-      "why": "both partners have a CREST input written by orcamon at GFN2, in the reaction folder"
+      "why": "every --keywords line the consent list names is quoted and runs at XTB with ALPB"
+    },
+    {
+      "command": "f=$(find . -path '*crest/partner_a*' -name job.toml | head -n 1); test -n \"$f\" && grep -q 'gfnff' \"$f\" && grep -q -- '--quick' \"$f\"",
+      "exit": 0,
+      "why": "the flexible partner's CREST input was written by orcamon with GFN-FF dynamics in quick mode"
+    },
+    {
+      "command": "test -z \"$(find . -path '*crest/partner_b*' -print -quit)\"",
+      "exit": 0,
+      "why": "the rigid dioxirane gets no conformer search"
     },
     {
       "command": "test -z \"$(find . -path '*crest*' -name '*.out' -print -quit)\"",
@@ -47,8 +73,8 @@
     }
   ],
   "source": {
-    "spec": "GitHub #169",
-    "section": "The procedure: Agree the partners; Level, solvent, charge and multiplicity; Consent; Conformers",
-    "note": "the scenario scores the front half of reaction.md: the level answer, the one consent list and the CREST inputs written, with nothing started. The consent list is written to CONSENT.md at the person's request, so the scorer can see that it names the docking command; what comes after consent is the workflow's own, not this scenario's."
+    "spec": "GitHub #240",
+    "section": "The question between the steps; Conformers; Testing Decisions (docs/skill-evals/reaction.json)",
+    "note": "the scenario scores the front half of reaction.md: the one question's consent list, written to CONSENT.md at the person's request so the scorer can see its jobs and keywords, and the CREST input for the flexible partner only, with nothing started. The no-barrier branch has no scenario: the runner scores files, not prose, and the base already stops there."
   }
 }
