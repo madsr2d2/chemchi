@@ -29437,6 +29437,12 @@ def _bench_json(done):
         return None
 
 
+def _bench_json_file(path):
+    import json
+    from pathlib import Path
+    return json.loads(Path(path).read_text())
+
+
 # The plain-hit system: C0, O1, H2 on C, H3 on O, and H4 the incoming
 # hydrogen -- far in the reactant complex, bonded to C in the product.
 _BENCH_RC = [("C", 0.0, 0.0, 0.0), ("O", 1.30, 0.0, 0.0), ("H", -0.90, 0.60, 0.0),
@@ -29997,6 +30003,253 @@ def test_the_benchmark_takes_bonds_from_connectivity():
         result = ((_bench_json(done) or {}).get("entries") or [{}])[0]
         check("the verdict follows orcamon's reading",
               result.get("verdict") == "hit", f"{result}")
+
+
+def test_the_benchmark_writes_the_record():
+    print("\n#261: the record counts the funnel, the stages and the tables from a store")
+    import json
+    import tempfile
+    from pathlib import Path
+
+    repo = Path(__file__).resolve().parents[1]
+
+    def entry(entry_id, pair_key, smiles, bonds, forming, scope="in", reason=None):
+        elements = ["C", "O", "H", "H"]
+        atoms = [(1, "C", 0), (2, "O", 0), (3, "H", 0), (4, "H", 1)]
+        return _bench_entry(entry_id, atoms, bonds, smiles=smiles, forming=forming,
+                            scope=scope, reason=reason)
+
+    entries = [
+        entry("A1", "CO.O", ("CO", "O"),
+              [(1, 2, "kept"), (2, 3, "formed"), (1, 4, "broken")], [[2, 3]]),
+        entry("B1", "C.O", ("C", "O"),
+              [(1, 2, "kept"), (1, 3, "formed")], [[1, 3]]),
+        entry("C1", "CN.N", ("CN", "N"),
+              [(1, 2, "kept"), (1, 3, "formed"), (3, 4, "broken")], [[1, 3]]),
+        entry("U1", "C", ("C",), [(1, 2, "kept")], [], scope="out",
+              reason="one reactant"),
+    ]
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        setfile = _bench_set(root, entries)
+        outcomes = root / "outcomes.jsonl"
+        lines = [
+            {"arm": "procedure", "entry": "A1", "pair_key": "CO.O",
+             "reacting_pair": [1, 3], "tree": str(root / "a"), "verdict": "hit",
+             "stage": "hit", "ts": "ec-1/ts", "wall_s": 12.54},
+            {"arm": "procedure", "entry": "B1", "pair_key": "C.O",
+             "reacting_pair": [0, 2], "tree": str(root / "b"),
+             "verdict": "gate failed", "stage": "gate failed", "ts": None,
+             "wall_s": 8.0},
+            {"arm": "procedure", "entry": "C1", "pair_key": "CN.N",
+             "reacting_pair": [1, 4], "tree": str(root / "c"),
+             "verdict": "another reaction", "stage": "another reaction",
+             "ts": "ec-1/ts", "wall_s": 30.0,
+             "other_changes": [{"ts": "ec-1/ts", "formed": [["C", "H"]],
+                                "broken": [["H", "H"]]}]},
+        ]
+        outcomes.write_text("\n".join(json.dumps(line) for line in lines) + "\n")
+        out = root / "out"
+        done = _bench_cli(repo, "--benchmark", "--record", "--outcomes", str(outcomes),
+                          "--set", str(setfile), "--out", str(out))
+        check("the record mode exits 0 and writes both files",
+              done.returncode == 0 and (out / "record.md").is_file()
+              and (out / "record.json").is_file(),
+              (done.stdout + done.stderr)[-400:])
+        record = _bench_json_file(out / "record.json")
+        funnel = record["arms"]["procedure"]["funnel"]
+        check("the funnel is per entry: 3 in scope, 3 built, 3 with a barrier, "
+              "2 with a passing TS, 1 hit",
+              funnel == {"in scope": 3, "built": 3, "a coarse barrier": 3,
+                         "a passing TS": 2, "hit": 1}, f"{funnel}")
+        counts = record["arms"]["procedure"]["stages"]
+        check("the stages count one of each and the out-of-scope entry",
+              counts["hit"] == 1 and counts["another reaction"] == 1
+              and counts["gate failed"] == 1 and counts["out of scope"] == 1
+              and sum(counts.values()) == 4, f"{counts}")
+        rows = {row["pair_key"]: row for row in record["pairs"]}
+        check("the pair table has one row per pair with its entries, runs and hits",
+              len(rows) == 3 and rows["CO.O"] == {"pair_key": "CO.O", "entries": 1,
+                                                 "runs": 1, "hits": 1}
+              and rows["C.O"]["hits"] == 0, f"{rows}")
+        runs = record["runs"]
+        check("the hit's run names its reacting pair and the TS that hit",
+              any(run["reacting_pair"] == [1, 3] and run["hit"]
+                  and run["hit"]["entry"] == "A1" for run in runs), f"{runs}")
+        check("a run's wall time is recorded",
+              any(run["wall_s"] == 12.54 for run in runs), f"{runs}")
+        check("another reaction is listed with its element-pair changes",
+              record["another_reaction"] and
+              record["another_reaction"][0]["formed"] == [["C", "H"]],
+              f"{record['another_reaction']}")
+        check("the signature table groups the entries by their bond changes",
+              len(record["signatures"]) >= 3
+              and sum(row["entries"] for row in record["signatures"]) == 4,
+              f"{record['signatures']}")
+        text = (out / "record.md").read_text()
+        check("the Markdown carries the same funnel and the hit",
+              "| hit | 1 |" in text and "CO.O" in text, text[-400:])
+
+
+def test_the_benchmark_record_accounts_for_the_set():
+    print("\n#261: with the committed set and an empty store, all 86 entries are accounted for")
+    import tempfile
+    from pathlib import Path
+
+    repo = Path(__file__).resolve().parents[1]
+    with tempfile.TemporaryDirectory() as tmp:
+        out = Path(tmp) / "out"
+        empty = Path(tmp) / "empty.jsonl"
+        done = _bench_cli(repo, "--benchmark", "--record", "--outcomes", str(empty),
+                          "--out", str(out))
+        check("the record is written from an empty store", done.returncode == 0
+              and (out / "record.md").is_file(), (done.stdout + done.stderr)[-300:])
+        record = _bench_json_file(out / "record.json")
+        counts = record["arms"]["procedure"]["stages"]
+        check("the stages account for all 86 entries, 27 of them out of scope",
+              sum(counts.values()) == 86 and counts["out of scope"] == 27,
+              f"{counts}")
+        check("the 27 unimolecular entries are listed with their reason",
+              len(record["out_of_scope"]) == 27
+              and {row["reason"] for row in record["out_of_scope"]} == {"one reactant"},
+              f"{record['out_of_scope'][:2]}")
+        check("the pair table has 14 rows",
+              len(record["pairs"]) == 14, f"{len(record['pairs'])}")
+        check("the procedure funnel starts at 59 in scope",
+              record["arms"]["procedure"]["funnel"]["in scope"] == 59,
+              f"{record['arms']['procedure']['funnel']}")
+
+
+def test_the_benchmark_record_names_its_header_and_terms():
+    print("\n#261: the header names every reproduction fact and the terms say who was "
+          "given what")
+    import tempfile
+    from pathlib import Path
+
+    repo = Path(__file__).resolve().parents[1]
+    with tempfile.TemporaryDirectory() as tmp:
+        out = Path(tmp) / "out"
+        done = _bench_cli(repo, "--benchmark", "--record", "--outcomes",
+                          str(Path(tmp) / "none.jsonl"), "--out", str(out))
+        text = (out / "record.md").read_text()
+        fields = ("date", "orcamon revision", "reaction.md revision", "the set's commit",
+                  "ORCA", "xtb", "CREST", "driver and model", "cores",
+                  "wall-clock limit per run", "solvent")
+        missing = [field for field in fields if f"- {field}:" not in text]
+        check("the header names every field", not missing, f"{missing}")
+        check("the header carries the set's commit and the reaction.md revision",
+              "c1ba9cdd124f1fc4bbef4fee8cdd410e5703cfdc" in text, text[:600])
+        check("the terms quote 95%, the citation and that no TS-tools run was made",
+              "95%" in text and "J. Comput. Chem. 2024" in text
+              and "No TS-tools run was made here" in text, text[-600:])
+
+
+def test_the_benchmark_record_holds_no_orca_data():
+    print("\n#261: the record holds no energy, coordinate or frequency value from the tree")
+    import tempfile
+    from pathlib import Path
+
+    repo = Path(__file__).resolve().parents[1]
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        tree, entry = _bench_plain_tree(root)
+        setfile = _bench_set(root, [entry])
+        # The tree's outputs carry these values; the record must not.
+        (tree / "ec-1/ts/RC" / "job.out").write_text(
+            (tree / "ec-1/ts/RC" / "job.out").read_text()
+            + "\n# -123.456789 energy, -987.65 frequency, 4.32109 coordinate\n")
+        outcomes = root / "outcomes.jsonl"
+        done = _bench_cli(repo, "--benchmark", "--score-tree", str(tree), "--entry",
+                          "T1", "--set", str(setfile), "--outcomes", str(outcomes))
+        check("the tree is scored into the store", done.returncode == 0
+              and outcomes.is_file(), (done.stdout + done.stderr)[-300:])
+        out = root / "out"
+        done = _bench_cli(repo, "--benchmark", "--record", "--outcomes", str(outcomes),
+                          "--set", str(setfile), "--out", str(out))
+        check("the record is written", done.returncode == 0, done.stderr[-300:])
+        texts = [(out / "record.md").read_text(), (out / "record.json").read_text()]
+        check("no distinctive value from the tree appears in the record",
+              all(value not in text for text in texts
+                  for value in ("-123.456789", "-987.65", "4.32109")),
+              f"{[value for value in ('-123.456789', '-987.65', '4.32109') if value in texts[0]]}")
+        import re
+        long_decimals = [match for text in texts
+                         for match in re.findall(r"\d+\.\d{6,}", text)]
+        check("the record holds no number with six or more decimals",
+              not long_decimals, f"{long_decimals[:4]}")
+
+
+def test_the_benchmark_record_shows_the_gap_between_the_arms():
+    print("\n#261: the gap is per reactant pair when both arms are in the store")
+    import json
+    import tempfile
+    from pathlib import Path
+
+    repo = Path(__file__).resolve().parents[1]
+    atoms = [(1, "C", 0), (2, "O", 0), (3, "H", 0), (4, "H", 1)]
+    entries = [
+        _bench_entry("A1", atoms, [(1, 2, "kept"), (2, 3, "formed")],
+                     smiles=("CO", "O"), forming=[[2, 3]]),
+        _bench_entry("A2", atoms, [(1, 2, "kept"), (1, 3, "formed")],
+                     smiles=("CO", "O"), forming=[[1, 3]]),
+        _bench_entry("A3", atoms, [(1, 2, "kept"), (2, 4, "formed")],
+                     smiles=("CO", "O"), forming=[[2, 4]]),
+    ]
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        setfile = _bench_set(root, entries)
+        outcomes = root / "outcomes.jsonl"
+        lines = [
+            {"entry": "A1", "pair_key": "CO.O", "verdict": "hit", "stage": "hit",
+             "reacting_pair": [1, 3], "tree": str(root / "a"), "wall_s": 5.0},
+            {"entry": "A2", "pair_key": "CO.O", "verdict": "hit", "stage": "hit",
+             "reacting_pair": [1, 3], "tree": str(root / "a"), "wall_s": 5.0},
+            {"entry": "A3", "pair_key": "CO.O", "verdict": "gate failed",
+             "stage": "gate failed", "reacting_pair": [1, 3], "tree": str(root / "a"),
+             "wall_s": 5.0},
+            {"arm": "agent", "pair_key": "CO.O", "verdict": "hit", "stage": "hit",
+             "reached": ["A1"], "of": 3, "tree": str(root / "agent"), "wall_s": 60.0,
+             "questions": [{"question": "go?", "answer": "yes"}]},
+        ]
+        outcomes.write_text("\n".join(json.dumps(line) for line in lines) + "\n")
+        out = root / "out"
+        done = _bench_cli(repo, "--benchmark", "--record", "--outcomes", str(outcomes),
+                          "--set", str(setfile), "--out", str(out))
+        record = _bench_json_file(out / "record.json")
+        check("the gap row says 2 against 1",
+              record["gap"] and record["gap"][0]["procedure_hits"] == 2
+              and record["gap"][0]["agent_reached"] == 1, f"{record['gap']}")
+        text = (out / "record.md").read_text()
+        check("the Markdown shows the gap", "| CO.O | 2 | 1 |" in text, text[-400:])
+
+        # Only one arm: no gap rows, and the record says the other arm was not run.
+        outcomes.write_text("\n".join(json.dumps(line) for line in lines[:3]) + "\n")
+        done = _bench_cli(repo, "--benchmark", "--record", "--outcomes", str(outcomes),
+                          "--set", str(setfile), "--out", str(out))
+        record = _bench_json_file(out / "record.json")
+        check("one arm gives no gap rows and says the agent arm was not run",
+              record["gap"] == [] and "agent arm was not run" in record["gap_note"],
+              f"{record['gap']} {record['gap_note']}")
+
+
+def test_the_glossary_defines_the_condensed_graph_and_miss_stage():
+    print("\n#261: GLOSSARY.md defines the condensed graph of reaction and a miss stage")
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1]
+    text = (root / "GLOSSARY.md").read_text()
+    graph = [line for line in text.splitlines()
+             if line.startswith("**Condensed graph of reaction")]
+    stage = [line for line in text.splitlines() if line.startswith("**Miss stage")]
+    check("exactly one Condensed graph of reaction entry", len(graph) == 1, f"{graph}")
+    check("exactly one Miss stage entry", len(stage) == 1, f"{stage}")
+    def block(header):
+        rest = text.split(header, 1)[1]
+        return rest.split("\n**", 1)[0]
+
+    check("both carry an _Avoid_ line",
+          "_Avoid_:" in block("**Condensed graph of reaction")
+          and "_Avoid_:" in block("**Miss stage"), f"{graph} {stage}")
 
 
 def test_the_pair_layout_brings_b_beside_a_in_any_frame():
@@ -30698,6 +30951,12 @@ TESTS = [
     "test_the_benchmark_resumes_from_its_store",
     "test_the_benchmark_scores_every_entry_from_bonds",
     "test_the_benchmark_takes_bonds_from_connectivity",
+    "test_the_benchmark_writes_the_record",
+    "test_the_benchmark_record_accounts_for_the_set",
+    "test_the_benchmark_record_names_its_header_and_terms",
+    "test_the_benchmark_record_holds_no_orca_data",
+    "test_the_benchmark_record_shows_the_gap_between_the_arms",
+    "test_the_glossary_defines_the_condensed_graph_and_miss_stage",
     "test_the_pair_layout_brings_b_beside_a_in_any_frame",
     "test_back_after_a_pair_view_names_atoms_of_the_job_it_shows",
     "test_sites_reads_a_smiles_through_a_crest_jobs_lineage",

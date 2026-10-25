@@ -1,0 +1,407 @@
+"""The benchmark's record: the outcome store as a Markdown record and JSON.
+
+The record holds outcomes, stages, counts, bond-change signatures and wall
+times only: no energy, geometry, frequency or output text from ORCA, which
+is the licence rule (#248). Every number it prints is a count, a date, a
+revision or a wall time rounded to a tenth of a second.
+"""
+from __future__ import annotations
+
+import json
+import subprocess
+import time
+from pathlib import Path
+
+from . import listing
+
+STAGE_ORDER = ("built failed", "no barrier", "gate failed", "endpoints failed",
+               "another reaction", "hit")
+NOT_RUN = "not run"
+OUT_OF_SCOPE = "out of scope"
+ARMS = ("procedure", "agent")
+SOLVENT = ("none: TS-tools' `run_ts_searcher.py` defaults `--solvent` to None at the "
+           "set's commit, and the reference reactions are gas-phase")
+TS_TOOLS_FIGURE = ('TS-tools reports "a success rate of 95% already at xTB level of '
+                   'theory" on its mono- and bimolecular benchmark (Stuyver, '
+                   'J. Comput. Chem. 2024, 45, 2308), a figure that includes the 27 '
+                   'unimolecular reactions this benchmark leaves out.')
+TERMS = ("TS-tools is given the product: its mapped reaction SMILES names what forms. "
+         "The procedure arm is given the reacting pair only. The agent arm is given "
+         "neither, just the two partners. " + TS_TOOLS_FIGURE + " No TS-tools run was "
+         "made here: its figure is quoted, not reproduced.")
+
+
+def _revision(*paths) -> str:
+    """A short git revision of the runner's checkout, for `paths` or HEAD."""
+    command = ["git", "-C", str(Path(__file__).resolve().parents[3]), "log", "-1",
+               "--format=%h"]
+    if paths:
+        command += ["--", *paths]
+    try:
+        done = subprocess.run(command, capture_output=True, text=True, timeout=10)
+    except (OSError, subprocess.TimeoutExpired):
+        return "unknown"
+    return done.stdout.strip() or "unknown"
+
+
+def read_store(path) -> tuple:
+    """(the last header the store carries, every outcome line)."""
+    header, outcomes = {}, []
+    for line in listing_lines(path):
+        if "header" in line and isinstance(line["header"], dict):
+            header = {**header, **line["header"]}
+        elif line.get("entry") or line.get("pair_key"):
+            outcomes.append(line)
+    return header, outcomes
+
+
+def listing_lines(path) -> list:
+    try:
+        text = Path(path).read_text()
+    except OSError:
+        return []
+    lines = []
+    for line in text.splitlines():
+        if not line.strip():
+            continue
+        try:
+            lines.append(json.loads(line))
+        except ValueError:
+            continue
+    return lines
+
+
+def arm_of(outcome: dict) -> str:
+    return outcome.get("arm") or "procedure"
+
+
+# --------------------------------------------------------------------------
+# Reading the store into the numbers the record prints
+# --------------------------------------------------------------------------
+
+def _rank(stage: str) -> int:
+    return STAGE_ORDER.index(stage) if stage in STAGE_ORDER else -1
+
+
+def by_entry(outcomes: list, arm: str) -> dict:
+    """Each entry's best stage in one arm's lines."""
+    best = {}
+    for outcome in outcomes:
+        if arm_of(outcome) != arm:
+            continue
+        entry = outcome.get("entry")
+        if not entry:
+            continue
+        stage = outcome.get("verdict") or outcome.get("stage") or NOT_RUN
+        if entry not in best or _rank(stage) > _rank(best[entry]):
+            best[entry] = stage
+    return best
+
+
+def funnel_procedure(document: dict, outcomes: list) -> dict:
+    in_scope = [entry for entry in document["entries"] if entry["scope"] == listing.IN_SCOPE]
+    best = by_entry(outcomes, "procedure")
+    counts = {"in scope": len(in_scope), "built": 0, "a coarse barrier": 0,
+              "a passing TS": 0, "hit": 0}
+    for entry in in_scope:
+        stage = best.get(entry["id"], NOT_RUN)
+        if stage == "built failed" or stage == NOT_RUN:
+            continue
+        counts["built"] += 1
+        if stage == "no barrier":
+            continue
+        counts["a coarse barrier"] += 1
+        if stage == "gate failed":
+            continue
+        counts["a passing TS"] += 1
+        if stage == "hit":
+            counts["hit"] += 1
+    return counts
+
+
+def agent_lines(outcomes: list) -> dict:
+    """Each reactant pair's agent line, keyed by pair."""
+    found = {}
+    for outcome in outcomes:
+        if arm_of(outcome) == "agent" and outcome.get("pair_key"):
+            found[outcome["pair_key"]] = outcome
+    return found
+
+
+def funnel_agent(document: dict, outcomes: list) -> dict:
+    pairs = listing.pair_keys(document)
+    lines = agent_lines(outcomes)
+    counts = {"reactant pairs": len(pairs), "built": 0, "a coarse barrier": 0,
+              "a passing TS": 0, "reached a reference reaction": 0}
+    for key in pairs:
+        line = lines.get(key)
+        if line is None:
+            continue
+        stage = line.get("verdict") or line.get("stage")
+        if stage == "built failed":
+            continue
+        counts["built"] += 1
+        if stage == "no barrier":
+            continue
+        counts["a coarse barrier"] += 1
+        if stage == "gate failed":
+            continue
+        counts["a passing TS"] += 1
+        if line.get("reached"):
+            counts["reached a reference reaction"] += 1
+    return counts
+
+
+def stages(document: dict, outcomes: list, arm: str) -> dict:
+    """Every stage of #260, counted so all 86 entries are accounted for."""
+    counts = {name: 0 for name in (OUT_OF_SCOPE, NOT_RUN, *STAGE_ORDER)}
+    if arm == "procedure":
+        best = by_entry(outcomes, "procedure")
+        for entry in document["entries"]:
+            if entry["scope"] != listing.IN_SCOPE:
+                counts[OUT_OF_SCOPE] += 1
+                continue
+            stage = best.get(entry["id"], NOT_RUN)
+            counts[stage if stage in counts else NOT_RUN] += 1
+    else:
+        lines = agent_lines(outcomes)
+        for key in listing.pair_keys(document):
+            line = lines.get(key)
+            stage = (line or {}).get("verdict") or (line or {}).get("stage") or NOT_RUN
+            counts[stage if stage in counts else NOT_RUN] += 1
+    return counts
+
+
+def pair_table(document: dict, outcomes: list) -> list:
+    """One row per reactant pair: entries, runs and hits of the procedure arm."""
+    best = by_entry(outcomes, "procedure")
+    rows = []
+    for key in listing.pair_keys(document):
+        entries = [entry for entry in document["entries"]
+                   if entry["scope"] == listing.IN_SCOPE and entry["pair_key"] == key]
+        runs = {(tuple(line.get("reacting_pair") or ()), line.get("tree"))
+                for line in outcomes
+                if arm_of(line) == "procedure" and line.get("pair_key") == key}
+        hits = sum(1 for entry in entries if best.get(entry["id"]) == "hit")
+        rows.append({"pair_key": key, "entries": len(entries), "runs": len(runs),
+                     "hits": hits})
+    return rows
+
+
+def signature(entry: dict) -> str:
+    partner = {atom["map"]: atom["partner"] for atom in entry["atoms"]}
+    element = {atom["map"]: atom["element"] for atom in entry["atoms"]}
+    formed = [bond["atoms"] for bond in entry["bonds"] if bond["state"] == "formed"]
+    broken = [bond["atoms"] for bond in entry["bonds"] if bond["state"] == "broken"]
+
+    def between(pair):
+        return partner[pair[0]] != partner[pair[1]]
+
+    hydrogen = any(element[atom] == "H" for pair in formed + broken for atom in pair)
+    return (f"{sum(1 for pair in formed if between(pair))} formed between the partners, "
+            f"{sum(1 for pair in formed if not between(pair))} formed within them, "
+            f"{sum(1 for pair in broken if between(pair))} broken between, "
+            f"{sum(1 for pair in broken if not between(pair))} broken within; "
+            f"hydrogen {'moves' if hydrogen else 'does not move'}")
+
+
+def signature_table(document: dict, outcomes: list) -> list:
+    best = by_entry(outcomes, "procedure")
+    rows = {}
+    for entry in document["entries"]:
+        key = signature(entry)
+        row = rows.setdefault(key, {"signature": key, "entries": 0, "hits": 0})
+        row["entries"] += 1
+        if best.get(entry["id"]) == "hit":
+            row["hits"] += 1
+    return [rows[key] for key in sorted(rows)]
+
+
+def run_table(outcomes: list) -> list:
+    """Per run: its wall time, its verdict, and the entry a hit was scored for."""
+    runs = {}
+    for line in outcomes:
+        if arm_of(line) != "procedure":
+            continue
+        key = (line.get("pair_key"), tuple(line.get("reacting_pair") or ()),
+               line.get("tree"))
+        row = runs.setdefault(key, {"pair_key": line.get("pair_key"),
+                                   "reacting_pair": list(line.get("reacting_pair") or []),
+                                   "wall_s": line.get("wall_s"),
+                                   "verdict": line.get("verdict") or line.get("stage"),
+                                   "hit": None})
+        if line.get("verdict") == "hit":
+            row["hit"] = {"entry": line.get("entry"), "ts": line.get("ts")}
+        if row["wall_s"] is None and line.get("wall_s") is not None:
+            row["wall_s"] = line.get("wall_s")
+    return list(runs.values())
+
+
+def another_reaction_table(outcomes: list) -> list:
+    rows = []
+    for line in outcomes:
+        if (line.get("verdict") or line.get("stage")) != "another reaction":
+            continue
+        for change in line.get("other_changes") or []:
+            rows.append({"entry": line.get("entry"), "pair_key": line.get("pair_key"),
+                         "reacting_pair": list(line.get("reacting_pair") or []),
+                         "ts": change.get("ts"),
+                         "formed": change.get("formed") or [],
+                         "broken": change.get("broken") or []})
+    return rows
+
+
+def gap_table(document: dict, outcomes: list) -> tuple:
+    """The arms' gap per reactant pair, when both arms are in the store."""
+    procedure = by_entry(outcomes, "procedure")
+    agent = agent_lines(outcomes)
+    if not by_entry(outcomes, "procedure") or not agent:
+        return [], (f"the {('agent' if not agent else 'procedure')} arm was not run, "
+                    "so there is no gap to show")
+    rows = []
+    for key in listing.pair_keys(document):
+        entries = [entry for entry in document["entries"]
+                   if entry["scope"] == listing.IN_SCOPE and entry["pair_key"] == key]
+        hits = sum(1 for entry in entries if procedure.get(entry["id"]) == "hit")
+        reached = len((agent.get(key) or {}).get("reached") or [])
+        rows.append({"pair_key": key, "procedure_hits": hits, "agent_reached": reached})
+    return rows, None
+
+
+def header(document: dict, facts: dict) -> dict:
+    return {
+        "date": facts.get("date") or time.strftime("%Y-%m-%d"),
+        "orcamon revision": facts.get("orcamon_revision") or _revision(),
+        "reaction.md revision": facts.get("reaction_revision") or _revision(
+            "src/orcamon/skill/reaction.md"),
+        "the set's commit": (document.get("source") or {}).get("commit", "unknown"),
+        "ORCA": facts.get("orca") or NOT_RUN,
+        "xtb": facts.get("xtb") or NOT_RUN,
+        "CREST": facts.get("crest") or NOT_RUN,
+        "driver and model": facts.get("driver") or NOT_RUN,
+        "cores": facts.get("cores") if facts.get("cores") is not None else NOT_RUN,
+        "wall-clock limit per run": (facts.get("limit_hours")
+                                     if facts.get("limit_hours") is not None else NOT_RUN),
+        "solvent": SOLVENT,
+    }
+
+
+def build(document: dict, outcomes: list, facts: dict | None = None) -> dict:
+    """The record as one JSON document, and the same rendered as Markdown."""
+    facts = facts or {}
+    out_of_scope = [{"entry": entry["id"], "reason": entry.get("reason")}
+                    for entry in document["entries"]
+                    if entry["scope"] != listing.IN_SCOPE]
+    gaps, gap_note = gap_table(document, outcomes)
+    return {
+        "header": header(document, facts),
+        "arms": {
+            "procedure": {"funnel": funnel_procedure(document, outcomes),
+                          "stages": stages(document, outcomes, "procedure")},
+            "agent": {"funnel": funnel_agent(document, outcomes),
+                      "stages": stages(document, outcomes, "agent")},
+        },
+        "out_of_scope": out_of_scope,
+        "pairs": pair_table(document, outcomes),
+        "signatures": signature_table(document, outcomes),
+        "runs": run_table(outcomes),
+        "another_reaction": another_reaction_table(outcomes),
+        "gap": gaps,
+        "gap_note": gap_note,
+        "terms": TERMS,
+        "licence": ("outcomes, stages, counts, bond-change signatures and wall times "
+                    "only: no energy, geometry, frequency or ORCA output text"),
+    }
+
+
+# --------------------------------------------------------------------------
+# Markdown
+# --------------------------------------------------------------------------
+
+def _table(headers: list, rows: list) -> str:
+    lines = ["| " + " | ".join(headers) + " |",
+             "| " + " | ".join("---" for _ in headers) + " |"]
+    for row in rows:
+        lines.append("| " + " | ".join(str(cell) for cell in row) + " |")
+    return "\n".join(lines)
+
+
+def _wall(value) -> str:
+    if value is None:
+        return "not recorded"
+    return f"{round(float(value), 1):.1f} s"
+
+
+def render(document: dict, record: dict) -> str:
+    lines = ["# The benchmark record", ""]
+    for name, value in record["header"].items():
+        lines.append(f"- {name}: {value}")
+    lines += ["", "## The procedure arm", ""]
+    funnel = record["arms"]["procedure"]["funnel"]
+    lines.append("| funnel | count |")
+    lines.append("| --- | --- |")
+    for name, value in funnel.items():
+        lines.append(f"| {name} | {value} |")
+    lines += ["", "### Miss stages", ""]
+    lines.append(_table(["stage", "entries"],
+                        [[name, count] for name, count in
+                         record["arms"]["procedure"]["stages"].items()]))
+    lines += ["", "The 27 unimolecular entries, out of scope:", ""]
+    lines.append(_table(["entry", "reason"],
+                        [[row["entry"], row["reason"]]
+                         for row in record["out_of_scope"]]))
+    lines += ["", "## The agent arm", ""]
+    lines.append("| funnel | count |")
+    lines.append("| --- | --- |")
+    for name, value in record["arms"]["agent"]["funnel"].items():
+        lines.append(f"| {name} | {value} |")
+    lines += ["", "### Stages, per reactant pair", ""]
+    lines.append(_table(["stage", "reactant pairs"],
+                        [[name, count] for name, count in
+                         record["arms"]["agent"]["stages"].items()]))
+    lines += ["", "## By reactant pair", ""]
+    lines.append(_table(["reactant pair", "entries", "runs", "hits"],
+                        [[row["pair_key"], row["entries"], row["runs"], row["hits"]]
+                         for row in record["pairs"]]))
+    lines += ["", "## By bond-change signature", ""]
+    lines.append(_table(["bond changes", "entries", "hits"],
+                        [[row["signature"], row["entries"], row["hits"]]
+                         for row in record["signatures"]]))
+    lines += ["", "## Per run", ""]
+    rows = []
+    for run in record["runs"]:
+        hit = run["hit"]
+        rows.append([run["pair_key"], " ".join(str(atom) for atom in run["reacting_pair"]),
+                     _wall(run["wall_s"]), run["verdict"],
+                     f"{hit['entry']} at {hit['ts']}" if hit else "none"])
+    lines.append(_table(["reactant pair", "reacting pair", "wall time", "verdict",
+                         "hit"], rows))
+    lines += ["", "## Another reaction", ""]
+    if record["another_reaction"]:
+        lines.append(_table(
+            ["entry", "reactant pair", "TS", "formed", "broken"],
+            [[row["entry"], row["pair_key"], row["ts"],
+              ", ".join(f"{a}-{b}" for a, b in row["formed"]) or "none",
+              ", ".join(f"{a}-{b}" for a, b in row["broken"]) or "none"]
+             for row in record["another_reaction"]]))
+    else:
+        lines.append("none: no passing TS led to another reaction.")
+    lines += ["", "## The gap between the arms", ""]
+    if record["gap"]:
+        lines.append(_table(["reactant pair", "procedure hits", "agent reached"],
+                            [[row["pair_key"], row["procedure_hits"],
+                              row["agent_reached"]] for row in record["gap"]]))
+    else:
+        lines.append(record["gap_note"])
+    lines += ["", "## Terms", "", record["terms"], "",
+              "The record holds " + record["licence"] + ".", ""]
+    return "\n".join(lines)
+
+
+def write(document: dict, outcomes: list, facts: dict, out: Path) -> tuple:
+    record = build(document, outcomes, facts)
+    out.mkdir(parents=True, exist_ok=True)
+    markdown, data = out / "record.md", out / "record.json"
+    markdown.write_text(render(document, record))
+    data.write_text(json.dumps(record, indent=1, sort_keys=True) + "\n")
+    return markdown, data
