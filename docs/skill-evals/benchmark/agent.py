@@ -181,6 +181,8 @@ def run_all(arm, root, document: dict, binaries: dict, cores: int,
             log(f"# pair {number}: finished, not scored again")
             continue
         tree.mkdir(parents=True, exist_ok=True)
+        if created is not None:
+            created.append(tree)
         log(f"# pair {number}: {' + '.join(entries[0]['smiles'])}")
         started = time.time()
         env = env_for(arm, tree, binaries, driver)
@@ -204,8 +206,6 @@ def run_all(arm, root, document: dict, binaries: dict, cores: int,
         store.append(outcomes, result, tree)
         lines.append({**result, "tree": str(tree)})
         results.append(result)
-        if created is not None:
-            created.append(tree)
         log(f"# pair {number} · {key}: {result['verdict']} · "
             f"{len(result['reached'])} of {result['of']} reached · "
             f"{len(questions)} question(s), {ending} · {wall_s} s")
