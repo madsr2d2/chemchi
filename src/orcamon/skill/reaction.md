@@ -86,7 +86,9 @@ State:
   every `--keywords` line. A DFT level is not this skill's: say so and name
   the refinement routes the report ends with.
 - the solvent: propose the project's own from `orcamon ls --levels` when it
-  has one, else ask with "none" among the options.
+  has one, else ask with "none" among the options. With none, every line
+  below drops its solvent: no `--solvent SOLVENT` on the CREST and docking
+  lines, and `! XTB … PALn` with no `ALPB(SOLVENT)`.
 - the total charge: the sum of the two partners' charges from `new --smiles`.
 - the multiplicity: a singlet when both partners are singlets, as DOCKER will
   report. State an open-shell partner's case as DOCKER reports it.
@@ -107,10 +109,14 @@ after the no-barrier branch.
 
 ## Cores and the TUI
 
-Every ORCA job written with `--keywords` carries `PALn` on that line, where n
-is the machine's CPU count divided by the number of chains running at the
-same time, at least 1. The docking job runs serially: `dock` writes no
-`%pal`, and the estimate counts it as serial. CREST takes every CPU, and the
+Every ORCA job written with `--keywords` carries `PALn` on that line. n is
+the machine's physical core count (`lscpu`: cores per socket times sockets;
+ORCA's MPI counts cores, not hardware threads) divided by the number of
+chains running at the same time, rounded down to a value ORCA has a keyword
+for: 2 to 8, or 16. Below 2, leave `PALn` out. On 24 cores with three chains,
+n is 8. The docking job runs serially: `dock` writes no `%pal`, and the
+estimate counts it as serial (measured: about ten minutes for three guest
+conformers on a 27-atom complex). CREST takes every CPU, and the
 two searches run one after the other.
 
 Every writer (a derive, dock or displace command) and every run command in the
@@ -123,7 +129,7 @@ A partner is rigid when `orcamon sites` reports `rigid: yes`; its step-1 job
 is its only conformer. A flexible partner gets a CREST search, and `crest/` is
 made first, for a flexible partner only: `mkdir -p crest`.
 
-For each flexible partner, write `orcamon derive partners/PARTNER --crest imtd-gc --md-method gfnff --method gfn2 --quick-mode quick --solvent SOLVENT --no-focus --draft crest/PARTNER`, start it with `orcamon run crest/PARTNER --no-focus`, and follow it with `orcamon wait crest/PARTNER`. The two searches run one after the other, each with every CPU. `orcamon energies` then gives the conformers; conformer 1 is the lowest. GFN-FF samples the dynamics and GFN2-xTB ranks the ensemble, both under ALPB in SOLVENT.
+For each flexible partner, write `orcamon derive partners/PARTNER --crest imtd-gc --md-method gfnff --method gfn2 --quick-mode quick --solvent SOLVENT --no-focus --draft crest/PARTNER`, start it with `orcamon run crest/PARTNER --no-focus`, and follow it with `orcamon wait crest/PARTNER --until done --timeout SECONDS`, run in the background with SECONDS longer than the search needs, as `crest.md` says (or `orcamon wait crest/PARTNER --report`, ending the turn, where the shell cannot background a command). The two searches run one after the other, each with every CPU. `orcamon energies` then gives the conformers; conformer 1 is the lowest. GFN-FF samples the dynamics and GFN2-xTB ranks the ensemble, both under ALPB in SOLVENT.
 
 ## Host and guest, and docking
 
@@ -132,16 +138,18 @@ on a tie, the one with more atoms. Say which is which in your next message; it
 is not a question.
 
 - **A flexible guest.** Dock its lowest three conformers, or all of them when
-  it has fewer: `orcamon dock HOST GUEST --host-atom ATOM_I --guest-atom ATOM_J --guest-points 1,2,3 --solvent SOLVENT --no-focus --draft ec`.
+  it has fewer: `orcamon dock HOST GUEST --host-atom HOST_ATOM --guest-atom GUEST_ATOM --guest-points 1,2,3 --solvent SOLVENT --no-focus --draft ec`.
 - **A rigid guest, or a guest with one conformer.** It takes no
   `--guest-points`: `--point` is refused on a step-1 job, and its latest
-  geometry is the default: `orcamon dock HOST GUEST --host-atom ATOM_I --guest-atom ATOM_J --solvent SOLVENT --no-focus --draft ec`.
+  geometry is the default: `orcamon dock HOST GUEST --host-atom HOST_ATOM --guest-atom GUEST_ATOM --solvent SOLVENT --no-focus --draft ec`.
 
 HOST and GUEST are the CREST jobs, or a rigid partner's step-1 job
-`partners/PARTNER`. `dock` accepts a `new` draft that never ran. It prints the
-EC atom numbers of the pair, EC_I and EC_J, which every later job uses; each
-atom is in its own partner's numbering. Start the docking job with
-`orcamon run ec --no-focus` and wait for it.
+`partners/PARTNER`. `dock` accepts a `new` draft that never ran. HOST_ATOM and
+GUEST_ATOM are the reacting pair's atoms on the host and on the guest, each in
+its own partner's numbering: ATOM_I goes with PARTNER_A, whichever of the two
+is the host. `dock` prints the EC atom numbers of the pair, EC_I and EC_J,
+which every later job uses. Start the docking job with
+`orcamon run ec --no-focus` and follow it with `orcamon wait ec --until done --timeout SECONDS`, SECONDS covering the serial docking.
 
 - With two or more guest points, **EC G** is the docking job's point G, guest
   conformer G's best complex.
@@ -155,9 +163,9 @@ writer makes its draft folder only inside one that exists.
 ## The chain, per EC
 
 Each chain lives in `ec-G/` and runs its jobs in order; the chains run at the
-same time and are waited on together, for example `orcamon wait ec-1/ts ec-2/ts ec-3/ts --all`. Every `--keywords` line is `! XTB ALPB(SOLVENT) … PALn`, where `…` is the run type.
+same time and are waited on together, for example `orcamon wait ec-1/ts ec-2/ts ec-3/ts --all --until done`. Every `--keywords` line is `! XTB ALPB(SOLVENT) … PALn`, where `…` is the run type.
 
-1. **Optimised EC.** Write `orcamon derive ec --point P --keywords '! XTB ALPB(SOLVENT) Opt PALn' --no-focus --draft ec-G/opt`, where P is EC G's point (1 with one guest point). It drops `%DOCKER` and writes DOCKER's final charge, and it removes the docking bias that ORCA would keep on in its final optimisation.
+1. **Optimised EC.** Write `orcamon derive ec --point P --keywords '! XTB ALPB(SOLVENT) Opt PALn' --no-focus --draft ec-G/opt`, where P is EC G's point: G with two or more guest points, and with one guest point the structure `orcamon energies` names as `job.docker.xyz`. It drops `%DOCKER` and writes DOCKER's final charge, and it removes the docking bias that ORCA would keep on in its final optimisation.
 2. **Coarse scan.** `orcamon derive ec-G/opt --scan-distance EC_I EC_J END 16 --keywords '! XTB ALPB(SOLVENT) Opt PALn' --no-focus --draft ec-G/scan/coarse`.
    - END is the sum of the two atoms' covalent radii (Cordero, as `orcamon connectivity` uses them); the start is the optimised EC's distance.
    - The coarse scan has a barrier when its highest point is neither its first nor its last.
@@ -183,7 +191,7 @@ same time and are waited on together, for example `orcamon wait ec-1/ts ec-2/ts 
 7. **Duplicates.** A TS that passes the gate is compared with every passing TS of a lower-numbered EC. It is a duplicate when all three agree: its energy within 0.4 kJ/mol, its imaginary frequency within 5 cm⁻¹, and the reacting pair's distance within 0.02 Å. `orcamon compare` is not used: it does not align, so it gave 0.43 Å RMSD between the same saddle found by `OptTS` and by NEB-TS, and it would miss equivalent atoms and mirror images. A duplicate's chain stops there, and the report names it as a duplicate of the earlier one. orcamon writes nothing into a finished job, so the duplicate is recorded only in the report.
 8. **IRC and endpoints.**
    - **IRC.** `orcamon derive TS --irc --irc-steps 50 --keywords '! XTB ALPB(SOLVENT) IRC PALn' --no-focus --draft TS/irc`, with 50 steps.
-   - **Which end is which.** Before writing the endpoints, measure EC_I–EC_J at the IRC's two end points: `orcamon measure TS/irc --point N EC_I EC_J`, taking the end points `orcamon energies` lists. The end where the pair is farther apart is the reactant side, because the pair's bond forms on the product side. It is not asked.
+   - **Which end is which.** Before writing the endpoints, measure EC_I–EC_J at the IRC's two end points: `orcamon measure TS/irc EC_I EC_J --point N` (the atoms before `--point`), taking the end points `orcamon energies` lists. The end where the pair is farther apart is the reactant side, because the pair's bond forms on the product side. It is not asked.
    - **Endpoints.** Each end gets an `Opt Freq` with `--inhess TS`, into `TS/RC` and `TS/PC`: `orcamon derive TS/irc --point N --keywords '! XTB ALPB(SOLVENT) Opt Freq PALn' --inhess TS --no-focus --draft TS/RC` (and the same with `--draft TS/PC`).
    - **Endpoint gate.** No imaginary mode. An endpoint left with a small imaginary mode is displaced along it once, `orcamon displace TS/RC --mode N --no-focus --draft TS/RC-2`, and re-optimised with `orcamon run TS/RC-2 --no-focus`, under the consent. A second failure is reported, not retried.
    - Each RC is compared with its `ec-G/opt`, and the report says whether the optimised EC is the IRC's reactant-side minimum.
