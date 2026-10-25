@@ -13,6 +13,7 @@ and `sites`); no ORCA, xtb or CREST binary is started.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 import os
@@ -492,6 +493,11 @@ class Plan:
 
     # -- the values the tree gives ---------------------------------------
 
+    def dock_job(self, name: str) -> str:
+        """The job the partner is docked from: its CREST job when it is
+        flexible, its step-1 draft when it is rigid (`reaction.md`)."""
+        return f"partners/{name}" if self.drafts[name].rigid else f"crest/{name}"
+
     def docked(self):
         if self.view is None or not self.view.finished("ec"):
             return None
@@ -661,7 +667,8 @@ def _plan_prefix(plan: Plan) -> list:
         lines.append(f"orcamon wait crest/{name} --until done --timeout {plan.timeout('CREST_TIMEOUT')}")
     if view is None or not view.finished("ec"):
         if not exists("ec"):
-            lines.append(f"orcamon dock partners/{plan.host} partners/{plan.guest} "
+            lines.append(f"orcamon dock {plan.dock_job(plan.host)} "
+                         f"{plan.dock_job(plan.guest)} "
                          f"--host-atom {plan.host_atom} --guest-atom {plan.guest_atom}"
                          + (f" --guest-points {plan.points}" if plan.points else "")
                          + " --no-focus --draft ec")
@@ -850,10 +857,20 @@ def gate(view: View, job: str, pair) -> bool:
     return all(atom in listed for atom in pair)
 
 
+def passing_ts(view: View, ec: str, pair):
+    """The TS of one encounter complex that passed the gate: its own
+    `ec/ts` or, when that failed, its NEB-TS fallback `ec/ts/neb`."""
+    for job in (f"{ec}/ts", f"{ec}/ts/neb"):
+        if view.exists(job) and gate(view, job, pair):
+            return job
+    return None
+
+
 def duplicate(view: View, job: str, number: int, pair) -> bool:
     """Whether a passing TS repeats a passing TS of a lower-numbered EC: the
     energy within 0.4 kJ/mol, the imaginary frequency within 5 cm-1 and the
-    pair's distance within 0.02 A, all three."""
+    pair's distance within 0.02 A, all three. Only a lower EC's TS that
+    passed the gate is compared."""
     if number <= 1:
         return False
     energy = view.energy(job)
@@ -862,8 +879,8 @@ def duplicate(view: View, job: str, number: int, pair) -> bool:
     if energy is None or not imaginary or distance is None:
         return False
     for lower in range(1, number):
-        earlier = f"ec-{lower}/ts"
-        if not view.finished(earlier):
+        earlier = passing_ts(view, f"ec-{lower}", pair)
+        if earlier is None:
             continue
         other_energy = view.energy(earlier)
         other_imaginary = view.imaginary(earlier)
@@ -1053,18 +1070,58 @@ def ts_geom(path, one: int, other: int) -> None:
     Path(path).write_text(text[:marker.start()] + block + text[marker.start():])
 
 
-def finished_runs(lines: list, pair_key: str, tree) -> bool:
-    """Whether the store already holds a finished run for this tree."""
-    wanted = str(Path(tree))
-    return any(line.get("pair_key") == pair_key
-               and str(Path(str(line.get("tree", "")))) == wanted
-               and (line.get("arm") or "procedure") == "procedure" for line in lines)
+def run_key(run: dict) -> tuple:
+    """A run's own key: its reactant pair and the two symmetry classes of its
+    forming bond. The run's position in the list is not part of it, so a
+    benchmark narrowed by --entries and a full one find the same runs."""
+    return (run["pair_key"], tuple(sorted(run["classes"])))
+
+
+def finished_runs(lines: list, run: dict) -> bool:
+    """Whether the store already holds a finished run for this run's key."""
+    wanted = run_key(run)
+    for line in lines:
+        if (line.get("arm") or "procedure") != "procedure":
+            continue
+        classes = line.get("classes")
+        if classes is not None and (line.get("pair_key"),
+                                    tuple(sorted(classes))) == wanted:
+            return True
+    return False
+
+
+def tree_key(tree) -> tuple | None:
+    """The run key a tree holds, from the `run.key` file a run writes first.
+    None for a tree that carries none (one a test or an older run built)."""
+    try:
+        document = json.loads((Path(tree) / "run.key").read_text())
+        return (document["pair_key"], tuple(sorted(document["classes"])))
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
+def claim_tree(tree, run: dict) -> Path:
+    """The tree this run works in: `runs/run-N`, unless another run's kept
+    tree already sits there. That one is moved aside, never removed, so a
+    rerun that renumbers the runs resumes the right trees."""
+    tree = Path(tree)
+    held = tree_key(tree)
+    wanted = run_key(run)
+    if tree.is_dir() and held is not None and held != wanted:
+        stamp = hashlib.sha1(json.dumps(held).encode()).hexdigest()[:8]
+        shutil.move(str(tree), str(tree.with_name(f"{tree.name}-{stamp}")))
+    tree.mkdir(parents=True, exist_ok=True)
+    (tree / "run.key").write_text(json.dumps({
+        "pair_key": run["pair_key"], "classes": list(run["classes"])}) + "\n")
+    return tree
 
 
 def run_all(arm, root, document: dict, binaries: dict, cores: int,
-            limit_seconds: float, outcomes, wanted=None, log=print) -> list:
+            limit_seconds: float, outcomes, wanted=None, log=print,
+            created=None) -> list:
     """Play every run on the person's binaries, store each as it lands, and
-    return the scored results."""
+    return the scored results. `created` collects the trees this invocation
+    worked in, for `cleanup`."""
     import threading
     import time
 
@@ -1075,26 +1132,35 @@ def run_all(arm, root, document: dict, binaries: dict, cores: int,
     by_id = {entry["id"]: entry for entry in document["entries"]}
     chosen = runs(document, wanted or None)
     saved = store.read(outcomes)
-    drafts = Drafts(arm, root)
+    drafts = Drafts(arm, arm.scratch)
     append_header(outcomes, facts(binaries, cores, limit_seconds))
-    results, active = [], {"started": [], "stop": threading.Event(), "tree": root}
+    results, current = [], {}
     try:
         for run in chosen:
             tree = root / "runs" / f"run-{run['number']}"
-            if finished_runs(saved, run["pair_key"], tree):
+            if finished_runs(saved, run):
                 log(f"# run {run['number']}: finished, not scored again")
                 continue
             log(f"# run {run['number']}: {' + '.join(run['smiles'])}"
                 f"; serves {' '.join(run['serves'])}")
-            active["tree"] = tree
+            # Each run has its own stop state: one run's failure or limit
+            # never stops the runs after it.
+            current["active"] = active = {"started": [],
+                                          "stop": threading.Event(), "tree": tree}
             started_at = time.time()
-            _run_once(arm, tree, run, by_id[run["entry"]], drafts, cores,
-                      limit_seconds, binaries, active, log)
+            problem = _run_once(arm, tree, run, by_id[run["entry"]], drafts,
+                                cores, limit_seconds, binaries, active, log)
             wall_s = round(time.time() - started_at, 1)
+            if created is not None:
+                created.append(tree)
+            if problem:
+                log(f"# run {run['number']}: not scored: {problem}")
+                continue
             reader = scorer.Reader(arm, tree)
             for entry_id in run["serves"]:
                 result = scorer.score_entry(by_id[entry_id], reader, tree)
-                result.update({"arm": "procedure", "wall_s": wall_s})
+                result.update({"arm": "procedure", "wall_s": wall_s,
+                               "classes": list(run["classes"])})
                 store.append(outcomes, result, tree)
                 saved.append({**result, "tree": str(tree)})
                 results.append(result)
@@ -1106,26 +1172,44 @@ def run_all(arm, root, document: dict, binaries: dict, cores: int,
                 log(f"# run {run['number']} · {entry_id}: {result['verdict']}{extra}"
                     f" · {wall_s} s")
     finally:
-        active["stop"].set()
-        tree = Path(active.get("tree", root))
-        stop_started(arm, tree, run_env(arm, tree, binaries), active["started"])
+        active = current.get("active")
+        if active is not None:
+            active["stop"].set()
+            tree = Path(active["tree"])
+            stop_started(arm, tree, run_env(arm, tree, binaries),
+                         active["started"])
     return results
 
 
+def _draft_of(line: str) -> str:
+    """The draft a writer line would write, or "" when it names none."""
+    argv = shlex.split(line)
+    if "--draft" not in argv:
+        return ""
+    position = argv.index("--draft") + 1
+    return argv[position] if position < len(argv) else ""
+
+
 def _run_once(arm, tree, run, entry, drafts, cores, limit_seconds, binaries,
-              active, log) -> None:
+              active, log):
     """One run's tree: the conformer searches, the docking job, the chains
-    together, and run.json when a job failed or the limit was reached."""
+    together, and run.json when a job failed or the limit was reached.
+
+    Returns None when the run ended in something the scorer can read, or a
+    line saying why an unfinished draft the rerun met cannot be run: such a
+    run is not scored at all."""
     import threading
     import time
 
     from . import scorer
 
     tree = Path(tree)
+    tree = claim_tree(tree, run)
     (tree / "partners").mkdir(parents=True, exist_ok=True)
     env = run_env(arm, tree, binaries)
     deadline = time.time() + limit_seconds
-    state = {"failed": [], "errors": [], "limit": [], "last": "ec-1/opt"}
+    state = {"failed": [], "limit": [], "last": "ec-1/opt",
+             "resumed": set(), "unrunnable": None}
 
     try:
         found = {name: drafts.ensure(tree, name,
@@ -1133,20 +1217,35 @@ def _run_once(arm, tree, run, entry, drafts, cores, limit_seconds, binaries,
                  for name in ("A", "B")}
     except ArmError as exc:
         log(f"#   built failed: {exc}")
-        return
+        return None
     view = View(scorer.Reader(arm, tree))
+    # A job an earlier, interrupted run left has its input and no finished
+    # output: it is run again with --rerun, never written again.
+    preexisting = set()
+    for pattern in ("job.inp", "job.toml", "job.xtb"):
+        for path in tree.rglob(pattern):
+            preexisting.add(str(path.parent.relative_to(tree)))
+
+    def drafted(job: str) -> bool:
+        return job in preexisting and not view.finished(job)
 
     def execute_line(line):
         # The job is named before its process starts, so a SIGTERM during
-        # the run has something to stop. A job an earlier, interrupted run
-        # left an output for is run again with --rerun, which keeps it.
+        # the run has something to stop. A draft an earlier, interrupted run
+        # left is run again with --rerun, which keeps its input.
         if line.startswith("orcamon run"):
             job = _job_of(line)
             active["started"].append(job)
             state["last"] = job
-            if not view.finished(job) and any((tree / job).glob("*.out")):
-                line += " --rerun"
+            if drafted(job):
+                state["resumed"].add(job)
+                if "--rerun" not in line:
+                    line += " --rerun"
         return execute(arm, tree, env, line)
+
+    def refused(done, line):
+        """The job a refused writer line would have written."""
+        return _draft_of(line) or _job_of(line)
 
     # The conformer searches run first, each alone with every CPU: the guest
     # points the docking job takes are read from their finished ensembles.
@@ -1160,15 +1259,21 @@ def _run_once(arm, tree, run, entry, drafts, cores, limit_seconds, binaries,
                 f"orcamon run crest/{name} --no-focus",
                 f"orcamon wait crest/{name} --until done --timeout "
                 f"{max(1, int(deadline - time.time()))}"):
+            if line.startswith("orcamon derive") and drafted(_draft_of(line)):
+                continue
             if active["stop"].is_set() or time.time() >= deadline:
                 state["limit"].append(state["last"])
                 _finish_run(arm, tree, env, active, state)
-                return
+                return None
             done = execute_line(line)
             if done is None or done.returncode == 0:
                 continue
-            job = _job_of(line) if line.startswith("orcamon ") else f"crest/{name}"
-            if line.startswith("orcamon wait") and status(arm, tree, env, job) in (
+            job = refused(done, line) if line.startswith("orcamon derive") \
+                else (_job_of(line) if line.startswith("orcamon ") else f"crest/{name}")
+            if line.startswith("orcamon run") and job in state["resumed"] \
+                    and not view.finished(job):
+                state["unrunnable"] = (job, (done.stdout + done.stderr).strip()[-300:])
+            elif line.startswith("orcamon wait") and status(arm, tree, env, job) in (
                     "failed", "stopped"):
                 state["failed"].append(job)
             elif time.time() >= deadline:
@@ -1176,9 +1281,15 @@ def _run_once(arm, tree, run, entry, drafts, cores, limit_seconds, binaries,
             else:
                 state["failed"].append(job)
             break
-    if state["limit"] or state["failed"] or state["errors"]:
+    if state["unrunnable"] is not None:
+        active["stop"].set()
+        stop_started(arm, tree, env, active["started"])
+        job, text = state["unrunnable"]
+        log(f"#   cannot run {job}: {text}")
+        return f"cannot run {job}: {text}"
+    if state["limit"] or state["failed"]:
         _finish_run(arm, tree, env, active, state)
-        return
+        return None
 
     plan = Plan(run, entry, found, view, cores,
                 timeout=lambda name: str(max(1, int(deadline - time.time()))))
@@ -1190,8 +1301,16 @@ def _run_once(arm, tree, run, entry, drafts, cores, limit_seconds, binaries,
         if not line.startswith("orcamon "):
             continue
         verb = line.split()[1]
+        if verb in ("new", "derive", "dock", "displace") and done is not None \
+                and done.returncode != 0:
+            state["failed"].append(refused(done, line))
+            break
         if verb == "run" and done is not None and done.returncode != 0:
-            state["failed"].append(_job_of(line))
+            job = _job_of(line)
+            if job in state["resumed"] and not view.finished(job):
+                state["unrunnable"] = (job, (done.stdout + done.stderr).strip()[-300:])
+            else:
+                state["failed"].append(job)
             break
         if verb == "wait":
             job = _job_of(line)
@@ -1202,9 +1321,15 @@ def _run_once(arm, tree, run, entry, drafts, cores, limit_seconds, binaries,
             if done is not None and done.returncode != 0 and time.time() >= deadline:
                 state["limit"].append(job)
                 break
+    if state["unrunnable"] is not None:
+        active["stop"].set()
+        stop_started(arm, tree, env, active["started"])
+        job, text = state["unrunnable"]
+        log(f"#   cannot run {job}: {text}")
+        return f"cannot run {job}: {text}"
     if state["failed"] or state["limit"]:
         _finish_run(arm, tree, env, active, state)
-        return
+        return None
 
     ec_i, ec_j = plan.docked() or (plan.host_atom,
                                    found[plan.host].count + plan.guest_atom)
@@ -1223,24 +1348,35 @@ def _run_once(arm, tree, run, entry, drafts, cores, limit_seconds, binaries,
             for line in steps:
                 if active["stop"].is_set():
                     return
-                done = execute_line(line)
                 verb = line.split()[1]
+                if verb in ("derive", "displace") and drafted(_draft_of(line)):
+                    # The interrupted run wrote this draft; the run line
+                    # after it starts it again with --rerun.
+                    continue
+                done = execute_line(line)
                 if verb == "derive":
-                    argv = shlex.split(line)
-                    if "--draft" in argv:
-                        draft = argv[argv.index("--draft") + 1]
-                        if draft.endswith("/ts"):
-                            ts_geom(tree / draft / "job.inp", ec_i, ec_j)
+                    draft = _draft_of(line)
+                    if draft.endswith("/ts"):
+                        ts_geom(tree / draft / "job.inp", ec_i, ec_j)
                     if done is not None and done.returncode != 0:
-                        state["errors"].append(line)
+                        state["failed"].append(refused(done, line))
                         return
                     continue
-                if verb in ("displace", "geom") and done is not None \
-                        and done.returncode != 0:
-                    state["errors"].append(line)
+                if verb == "displace":
+                    if done is not None and done.returncode != 0:
+                        state["failed"].append(refused(done, line))
+                        return
+                    continue
+                if verb == "geom" and done is not None and done.returncode != 0:
+                    state["failed"].append(_job_of(line))
                     return
                 if verb == "run" and done is not None and done.returncode != 0:
-                    state["failed"].append(_job_of(line))
+                    job = _job_of(line)
+                    if job in state["resumed"] and not view.finished(job):
+                        state["unrunnable"] = (
+                            job, (done.stdout + done.stderr).strip()[-300:])
+                    else:
+                        state["failed"].append(job)
                     return
                 if verb == "wait":
                     job = _job_of(line)
@@ -1260,7 +1396,14 @@ def _run_once(arm, tree, run, entry, drafts, cores, limit_seconds, binaries,
         thread.start()
     for thread in threads:
         thread.join()
+    if state["unrunnable"] is not None:
+        active["stop"].set()
+        stop_started(arm, tree, env, active["started"])
+        job, text = state["unrunnable"]
+        log(f"#   cannot run {job}: {text}")
+        return f"cannot run {job}: {text}"
     _finish_run(arm, tree, env, active, state, only_if_needed=True)
+    return None
 
 
 def _finish_run(arm, tree, env, active, state, only_if_needed=False) -> None:
@@ -1274,19 +1417,17 @@ def _finish_run(arm, tree, env, active, state, only_if_needed=False) -> None:
         write_run_json(tree, {"failed_job": state["failed"][0]})
 
 
-def cleanup(root, outcomes) -> None:
-    """Remove the run's trees and arm, keeping the outcome store."""
+def cleanup(root, outcomes, trees=(), work=None) -> None:
+    """Remove the trees this invocation worked in and its own directory,
+    keeping the outcome store and every other invocation's state."""
     root = Path(root)
-    keep = Path(outcomes).resolve()
-    if not root.is_dir():
-        return
-    for child in list(root.iterdir()):
-        if child.resolve() == keep:
+    for tree in trees:
+        shutil.rmtree(Path(tree), ignore_errors=True)
+    if work is not None:
+        shutil.rmtree(Path(work), ignore_errors=True)
+    for name in ("runs", "pairs"):
+        folder = root / name
+        try:
+            folder.rmdir()
+        except OSError:
             continue
-        if child.is_dir():
-            shutil.rmtree(child, ignore_errors=True)
-        else:
-            try:
-                child.unlink()
-            except OSError:
-                pass

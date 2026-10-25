@@ -31473,6 +31473,7 @@ def test_the_benchmark_arm_divides_the_cores():
 
 def test_the_benchmark_arm_lines_run_past_argument_checking():
     print("\n#262: every line --dry prints for R4 and R75 runs past argparse")
+    import json
     import re
     import shlex
     import subprocess
@@ -31488,9 +31489,43 @@ def test_the_benchmark_arm_lines_run_past_argument_checking():
 
     def usage_failure(done):
         text = (done.stdout + done.stderr).lower()
+        if done.returncode != 2:
+            return False
+        if ("usage:" in text or "unrecognized arguments" in text
+                or "the following arguments are required" in text):
+            return True
+        # A handler's own refusal of the line's arguments: `orcamon:` and
+        # exit 2, as `--guest-points` on a job with no path prints. A
+        # missing job is the synthetic tree's, not the line's arguments.
+        return "orcamon:" in text and "no such job" not in text
+
+    def argparse_failure(done):
+        text = (done.stdout + done.stderr).lower()
         return done.returncode == 2 and (
             "usage:" in text or "unrecognized arguments" in text
             or "the following arguments are required" in text)
+
+    def checkable(line, tree, env):
+        """Whether the jobs a line addresses are in the state its command
+        needs (a finished job, or a partner draft `dock` accepts): a refusal
+        on an unfinished synthetic tree is the tree's state, not the line's
+        arguments."""
+        argv = shlex.split(line)
+        if argv[1] == "new":
+            return True
+        jobs = argv[2:4] if argv[1] == "dock" else argv[2:3]
+        for job in jobs:
+            shown = subprocess.run(["orcamon", "show", job, "--json"], cwd=tree,
+                                   env=env, capture_output=True, text=True,
+                                   timeout=60)
+            try:
+                document = json.loads(shown.stdout)
+            except ValueError:
+                return False
+            status = ((document or {}).get("job") or {}).get("status")
+            if status != "finished" and not job.startswith("partners/"):
+                return False
+        return True
 
     def fill(line):
         for name, value in values.items():
@@ -31533,10 +31568,13 @@ def test_the_benchmark_arm_lines_run_past_argument_checking():
                         ran = subprocess.run(line, shell=True, cwd=tree, env=env,
                                              capture_output=True, text=True,
                                              timeout=120)
-                        if usage_failure(ran):
+                        if argparse_failure(ran) or (
+                                usage_failure(ran)
+                                and checkable(line, tree, env)):
                             problems.append(f"{entry_id} run {number}: {line} -> "
                                             f"{(ran.stdout + ran.stderr)[:200]}")
-    check("no printed line is refused by argparse", not problems, f"{problems[:4]}")
+    check("no printed line is refused by argparse, or by a handler on a "
+          "finished job", not problems, f"{problems[:4]}")
     check("every writer and run line takes --no-focus", not focus, f"{focus[:4]}")
     check("the level is bare XTB: no solvent and no ALPB keyword", not solvent,
           f"{solvent[:4]}")
@@ -31550,6 +31588,21 @@ def test_the_benchmark_arm_lines_run_past_argument_checking():
                                    capture_output=True, text=True, timeout=60)
         check("the check sees a wrong flag: --measure is not a measure option",
               usage_failure(wrong), f"{wrong.returncode} {wrong.stderr[-200:]}")
+        with _bench_orcamon_on_path(repo, tree) as env:
+            subprocess.run("mkdir -p partners", shell=True, cwd=tree, check=True)
+            for name in ("A", "B"):
+                subprocess.run(f"orcamon new --smiles 'C' --no-focus --draft partners/{name}",
+                               shell=True, cwd=tree, env=env, capture_output=True,
+                               text=True, timeout=120)
+            refusal = subprocess.run(
+                "orcamon dock partners/A partners/B --host-atom 0 --guest-atom 0 "
+                "--guest-points 1,2,3 --no-focus --draft ec-2",
+                shell=True, cwd=tree, env=env, capture_output=True, text=True,
+                timeout=60)
+        check("the check sees a handler's own refusal of the line's arguments",
+              usage_failure(refusal) and "guest-points" in
+              (refusal.stdout + refusal.stderr), f"{refusal.returncode} "
+              f"{(refusal.stdout + refusal.stderr)[-300:]}")
 
 
 def test_the_benchmark_arm_dry_starts_no_binary():
@@ -32578,6 +32631,580 @@ def test_the_benchmark_agent_arm_is_documented_and_freezes_orcamon():
           f"{frozen.returncode} {frozen.stdout[-300:]}")
 
 
+# --------------------------------------------------------------------------
+# #265: the review's fixes. Each test keeps the reviewer's reproduction and
+# asserts the answer the fix gives; every expected value is written here.
+# --------------------------------------------------------------------------
+
+_BENCH_METHANOL = (["C", "H", "H", "H", "O", "H"],
+                   [(0, 1), (0, 2), (0, 3), (0, 4), (4, 5)])
+
+
+def _bench_plan_runs(text):
+    """Each run's partners and dock line from a dry plan: {"line", "smiles"
+    (A/B -> SMILES), "dock"}."""
+    runs, current = [], None
+    for line in text.splitlines():
+        if line.startswith("# run "):
+            current = {"line": line, "smiles": {}, "dock": ""}
+            runs.append(current)
+        elif current is not None and line.startswith("orcamon new --smiles"):
+            current["smiles"][_bench_option(line, "--draft").split("/")[-1]] = \
+                _bench_option(line, "--smiles")
+        elif current is not None and line.startswith("orcamon dock"):
+            current["dock"] = line
+    return runs
+
+
+def _bench_sites_rigidity(repo, smiles):
+    """`sites --no-fukui`'s reading of each partner, built once per SMILES."""
+    import json
+    import subprocess
+    import tempfile
+    from pathlib import Path
+
+    found = {}
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        with _bench_orcamon_on_path(repo, root) as env:
+            for index, text in enumerate(dict.fromkeys(smiles)):
+                folder = root / f"draft-{index}"
+                (folder / "partners").mkdir(parents=True)
+                subprocess.run(["orcamon", "new", "--smiles", text, "--no-focus",
+                                "--draft", "partners/A"], cwd=folder, env=env,
+                               capture_output=True, text=True, timeout=180)
+                shown = subprocess.run(["orcamon", "sites", "partners/A",
+                                        "--no-fukui", "--json"], cwd=folder,
+                                       env=env, capture_output=True, text=True,
+                                       timeout=180)
+                try:
+                    found[text] = bool(json.loads(shown.stdout)["flexibility"]["rigid"])
+                except (ValueError, KeyError):
+                    found[text] = None
+    return found
+
+
+def test_the_benchmark_arm_docks_a_flexible_partner_from_its_crest_job():
+    print("\n#265: a flexible partner docks from its CREST job, a rigid one from "
+          "its draft, and a refused writer ends the run as job failed")
+    import json
+    import os
+    import shlex
+    import subprocess
+    import tempfile
+    from pathlib import Path
+
+    repo = Path(__file__).resolve().parents[1]
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        entry = _bench_pair_entry("S3", _BENCH_METHANE, _BENCH_BUTANE,
+                                  [[1, 6]], ("C", "CCCC"))
+        setfile = _bench_set(root, [entry])
+        tree = root / "tree"
+        tree.mkdir()
+        _bench_crest(tree, "crest/B", 5)
+        done = _bench_arm(repo, "--tree", str(tree), "--entries", "S3",
+                          "--set", str(setfile), "--cores", "24")
+        dock = _bench_plan_line(done.stdout, "orcamon dock")
+        check("the flexible guest is docked from its CREST job",
+              " crest/B " in f" {dock} " and " partners/B " not in f" {dock} ",
+              f"{dock} / {(done.stdout + done.stderr)[-300:]}")
+        with _bench_orcamon_on_path(repo, tree) as env:
+            ran = subprocess.run(dock, shell=True, cwd=tree, env=env,
+                                 capture_output=True, text=True, timeout=120)
+        check("the arm's dock line runs as printed and prints EC atoms",
+              ran.returncode == 0 and "EC atoms" in ran.stdout + ran.stderr,
+              f"{ran.returncode} {ran.stdout[-300:]} {ran.stderr[-200:]}")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        scratch = Path(tmp) / "scratch"
+        scratch.mkdir()
+        env = dict(os.environ)
+        env["TMPDIR"] = str(scratch)
+        done = _bench_arm(repo, "--cores", "24", env=env)
+        check("the whole set's plan is printed", done.returncode == 0,
+              (done.stdout + done.stderr)[-400:])
+        runs = _bench_plan_runs(done.stdout)
+        rigid = _bench_sites_rigidity(repo, [text for run in runs
+                                             for text in run["smiles"].values()])
+        problems, crest = [], 0
+        for run in runs:
+            if not run["dock"]:
+                continue
+            host, guest = shlex.split(run["dock"])[2:4]
+            for job in (host, guest):
+                folder, name = job.split("/")
+                smiles = run["smiles"].get(name)
+                if smiles is None or rigid.get(smiles) is None:
+                    problems.append(f"{run['line']}: {job} has no sites reading")
+                    continue
+                if folder == "partners" and not rigid[smiles]:
+                    problems.append(f"{run['line']}: flexible {name} docks from {job}")
+                if folder == "crest" and rigid[smiles]:
+                    problems.append(f"{run['line']}: rigid {name} docks from {job}")
+                if folder == "crest":
+                    crest += 1
+        check("every dock line names the job sites' rigidity gives it", not problems,
+              f"{problems[:4]}")
+        check("a flexible partner docks from its CREST job", crest > 0, f"{crest}")
+
+    done = _bench_arm(repo, "--entries", "R4")
+    docks = [line for line in done.stdout.splitlines()
+             if line.startswith("orcamon dock")]
+    check("R4's rigid partners still dock from their drafts",
+          docks and all(shlex.split(line)[2:4] == ["partners/A", "partners/B"]
+                        for line in docks), f"{docks}")
+
+    # The docker result the arm is given has one structure, while the guest's
+    # five conformers request three ECs: `derive ec --point 1` is refused by
+    # its handler, and the run names the job that line would have written.
+    with tempfile.TemporaryDirectory() as tmp:
+        base = Path(tmp)
+        standins = _bench_arm_standins(base)
+        prepared = _bench_arm_prepare(base)
+        tree = base / "scratch" / "orcamon-scenarios" / "benchmark" / "runs" / "run-1"
+        tree.mkdir(parents=True)
+        _bench_crest(tree, "crest/B", 5)
+        setfile = _bench_set(base, [_bench_pair_entry(
+            "S3", _BENCH_METHANE, _BENCH_BUTANE, [[1, 6]], ("C", "CCCC"))])
+        outcomes = base / "outcomes.jsonl"
+        env = _bench_arm_env(base, base / "calls.log", tree, prepared)
+        done = _bench_arm_run(repo, base, standins, outcomes, base / "record",
+                              "--entries", "S3", "--set", str(setfile),
+                              "--keep", env=env)
+        check("the run exits 0", done.returncode == 0,
+              (done.stdout + done.stderr)[-400:])
+        stored = [json.loads(line) for line in outcomes.read_text().splitlines()
+                  if '"entry"' in line]
+        job = (stored[-1].get("job") if stored else "") or ""
+        check("a refused writer ends the run as job failed, naming its draft",
+              bool(stored) and stored[-1]["verdict"] == "job failed"
+              and job.startswith("ec-") and job.endswith("/opt"),
+              f"{stored[-1:]}")
+
+
+def test_the_benchmark_runs_do_not_poison_each_other():
+    print("\n#265: one run's failure or limit leaves every later run its own "
+          "stop state")
+    import json
+    import tempfile
+    from pathlib import Path
+
+    repo = Path(__file__).resolve().parents[1]
+
+    def entries(base):
+        first = _bench_arm_entry()
+        second = _bench_pair_entry("S3", _BENCH_METHANE, _BENCH_METHANE,
+                                   [[1, 6]], ("C", "[CH4]"))
+        return _bench_set(base, [first, second])
+
+    def stored(outcomes):
+        return [json.loads(line) for line in
+                (Path(outcomes).read_text().splitlines() if Path(outcomes).is_file()
+                 else []) if '"entry"' in line]
+
+    with tempfile.TemporaryDirectory() as tmp:
+        base = Path(tmp)
+        standins = _bench_arm_standins(base)
+        prepared = _bench_arm_prepare(base)
+        (base / "run-2").symlink_to(prepared)
+        root = base / "scratch" / "orcamon-scenarios" / "benchmark"
+        outcomes = base / "outcomes.jsonl"
+        env = _bench_arm_env(base, base / "calls.log", root / "runs" / "run-1",
+                             prepared, fail="ec-1/scan/coarse")
+        done = _bench_arm_run(repo, base, standins, outcomes, base / "record",
+                              "--entries", "S2,S3", "--set", str(entries(base)),
+                              "--keep", env=env)
+        lines = stored(outcomes)
+        check("the first run's failed scan is stored as job failed",
+              done.returncode == 0 and len(lines) == 2
+              and lines[0]["verdict"] == "job failed"
+              and lines[0].get("job") == "ec-1/scan/coarse", f"{lines}")
+        check("the second, independent run is a hit", len(lines) == 2
+              and lines[1]["verdict"] == "hit", f"{lines}")
+        check("the second run writes no run.json",
+              not (root / "runs" / "run-2" / "run.json").is_file(),
+              f"{sorted((root / 'runs' / 'run-2').iterdir())}")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        base = Path(tmp)
+        standins = _bench_arm_standins(base)
+        # A stand-in that sleeps only under the first run's tree: the first
+        # run hits the wall limit, the second finds its tree already finished
+        # and is scored from it.
+        standins["orca"].write_text(_BENCH_ARM_STANDIN.replace(
+            'if os.environ.get("ORCAMON_TEST_SLEEP"):',
+            'if os.environ.get("ORCAMON_TEST_SLEEP_RUN") and '
+            'os.environ["ORCAMON_TEST_SLEEP_RUN"] in os.getcwd():'))
+        import shutil
+        prepared = _bench_arm_prepare(base)
+        root = base / "scratch" / "orcamon-scenarios" / "benchmark"
+        second_tree = root / "runs" / "run-2"
+        shutil.copytree(prepared, second_tree, dirs_exist_ok=True)
+        outcomes = base / "outcomes.jsonl"
+        env = _bench_arm_env(base, base / "calls.log", root / "runs" / "run-1",
+                             prepared)
+        env["ORCAMON_TEST_SLEEP_RUN"] = "/run-1/"
+        done = _bench_arm_run(repo, base, standins, outcomes, base / "record",
+                              "--entries", "S2,S3", "--set", str(entries(base)),
+                              "--wall-limit", "0.0014", "--keep", env=env,
+                              timeout=180)
+        lines = stored(outcomes)
+        check("the first run stops at the wall limit",
+              done.returncode == 0 and len(lines) == 2
+              and lines[0]["verdict"] == "limit", f"{lines}")
+        check("the second run after a limit is a hit", len(lines) == 2
+              and lines[1]["verdict"] == "hit", f"{lines}")
+        check("the second run after a limit writes no run.json",
+              not (root / "runs" / "run-2" / "run.json").is_file(),
+              f"{sorted((root / 'runs' / 'run-2').iterdir())}")
+
+
+def test_the_benchmark_score_tree_and_dry_leave_other_state():
+    print("\n#265: --score-tree and --dry remove only their own directory")
+    import subprocess
+    import sys
+    import tempfile
+    from pathlib import Path
+
+    repo = Path(__file__).resolve().parents[1]
+    with tempfile.TemporaryDirectory() as tmp:
+        base = Path(tmp)
+        standins = _bench_arm_standins(base)
+        prepared = _bench_arm_prepare(base)
+        root = base / "scratch" / "orcamon-scenarios" / "benchmark"
+        tree = root / "runs" / "run-1"
+        setfile = _bench_set(base, [_bench_arm_entry()])
+        env = _bench_arm_env(base, base / "calls.log", tree, prepared)
+        env["TMPDIR"] = str(base / "scratch")
+        (base / "scratch").mkdir(parents=True, exist_ok=True)
+        done = subprocess.run(
+            [sys.executable, str(repo / "docs" / "skill-evals" / "run.py"),
+             "--benchmark", "--arm", "procedure", "--entries", "S2",
+             "--set", str(setfile), "--orca", str(standins["orca"]),
+             "--xtb", str(standins["xtb"]), "--crest", str(standins["crest"]),
+             "--out", str(base / "record"), "--keep"],
+            capture_output=True, text=True, env=env, timeout=600)
+        store = root / "outcomes.jsonl"
+        check("the kept run leaves its tree and the default store",
+              done.returncode == 0 and tree.is_dir() and store.is_file(),
+              f"{(done.stdout + done.stderr)[-300:]}")
+        done = subprocess.run(
+            [sys.executable, str(repo / "docs" / "skill-evals" / "run.py"),
+             "--benchmark", "--score-tree", str(tree), "--entry", "S2",
+             "--set", str(setfile)],
+            capture_output=True, text=True, env=env, timeout=600)
+        check("--score-tree scores the kept tree a hit",
+              done.returncode == 0 and "S2  hit" in done.stdout,
+              f"{(done.stdout + done.stderr)[-300:]}")
+
+        def left():
+            children = sorted(root.iterdir()) if root.is_dir() else []
+            return f"{tree.is_dir()} {store.is_file()} {children}"
+
+        check("--score-tree leaves the kept tree and the default store",
+              tree.is_dir() and store.is_file(), left())
+        done = _bench_arm(repo, "--entries", "S2", "--set", str(setfile),
+                          "--cores", "24", env=env)
+        check("--dry leaves the kept tree and the default store",
+              done.returncode == 0 and tree.is_dir() and store.is_file(), left())
+
+
+def test_the_benchmark_record_counts_limits_and_failed_jobs():
+    print("\n#265: the record counts limit and job failed, and the funnel reads "
+          "the stage the scorer saw")
+    import json
+    import tempfile
+    from pathlib import Path
+
+    repo = Path(__file__).resolve().parents[1]
+    with tempfile.TemporaryDirectory() as tmp:
+        base = Path(tmp)
+        outcomes = base / "outcomes.jsonl"
+        lines = [
+            {"arm": "procedure", "entry": "R1",
+             "pair_key": "[BH2-]=[NH2+].[BH2-]=[NH2+]",
+             "reacting_pair": [0, 5], "tree": str(base / "r1"),
+             "verdict": "limit", "stage": "limit", "reached": "no barrier",
+             "job": "ec", "wall_s": 1.0},
+            {"arm": "procedure", "entry": "R2",
+             "pair_key": "[BH2-]=[NH2+].[BH2-]=[NH2+]",
+             "reacting_pair": [0, 5], "tree": str(base / "r2"),
+             "verdict": "job failed", "stage": "job failed",
+             "reached": "gate failed", "job": "ec-1/scan/coarse",
+             "wall_s": 2.0},
+        ]
+        outcomes.write_text("\n".join(json.dumps(line) for line in lines) + "\n")
+        out = base / "out"
+        done = _bench_cli(repo, "--benchmark", "--record", "--outcomes",
+                          str(outcomes), "--out", str(out))
+        check("the record is written", done.returncode == 0,
+              (done.stdout + done.stderr)[-300:])
+        data = json.loads((out / "record.json").read_text())
+        stages = data["arms"]["procedure"]["stages"]
+        funnel = data["arms"]["procedure"]["funnel"]
+        check("the stage table gives limit and job failed a row each",
+              stages.get("limit") == 1 and stages.get("job failed") == 1,
+              f"{stages}")
+        check("neither is counted as not run", stages.get("not run") == 57,
+              f"{stages}")
+        check("the funnel counts only the stage the scorer saw: built 2, a "
+              "coarse barrier 1, a passing TS 0",
+              funnel == {"in scope": 59, "built": 2, "a coarse barrier": 1,
+                         "a passing TS": 0, "hit": 0}, f"{funnel}")
+        text = (out / "record.md").read_text()
+        check("the Markdown carries both rows",
+              "| limit | 1 |" in text and "| job failed | 1 |" in text,
+              text[-400:])
+
+
+def test_the_benchmark_resumes_by_pair_and_reacting_pair():
+    print("\n#265: a store keyed by (reactant pair, reacting pair) skips exactly "
+          "the runs that ran")
+    import tempfile
+    from pathlib import Path
+
+    repo = Path(__file__).resolve().parents[1]
+    with tempfile.TemporaryDirectory() as tmp:
+        base = Path(tmp)
+        standins = _bench_arm_standins(base)
+        prepared = _bench_arm_prepare(base)
+        # Three entries of one reactant pair, each forming a bond of a
+        # different symmetry class; E3 forms two of them. The runs come out
+        # as (H,C), (H,H) and (H,O), so E3 is served by the first and third.
+        first = _bench_pair_entry("E1", _BENCH_METHANE, _BENCH_METHANOL,
+                                  [[2, 6]], ("C", "CO"))
+        second = _bench_pair_entry("E2", _BENCH_METHANE, _BENCH_METHANOL,
+                                   [[2, 7]], ("C", "CO"))
+        third = _bench_pair_entry("E3", _BENCH_METHANE, _BENCH_METHANOL,
+                                  [[2, 6], [2, 10]], ("C", "CO"))
+        setfile = _bench_set(base, [first, second, third])
+        outcomes = base / "outcomes.jsonl"
+        for number in (2, 3):
+            (base / f"run-{number}").symlink_to(prepared)
+        env = _bench_arm_env(base, base / "calls.log",
+                             base / "scratch" / "orcamon-scenarios" / "benchmark"
+                             / "runs" / "run-1", prepared)
+        done = _bench_arm_run(repo, base, standins, outcomes, base / "record",
+                              "--entries", "E3", "--set", str(setfile),
+                              "--keep", env=env)
+        check("E3's two runs run as runs 1 and 2", done.returncode == 0
+              and "# run 1: C + CO; serves E1 E3" in done.stdout
+              and "# run 2: C + CO; serves E3" in done.stdout,
+              (done.stdout + done.stderr)[-500:])
+        done = _bench_arm_run(repo, base, standins, outcomes, base / "record",
+                              "--set", str(setfile), "--keep", env=env)
+        starts = [line for line in done.stdout.splitlines()
+                  if line.startswith("# run ") and "; serves" in line]
+        check("the full invocation skips run 1 and run 3 and starts run 2",
+              done.returncode == 0
+              and starts == ["# run 2: C + CO; serves E2"], f"{starts}")
+        check("both the runs it skipped say so",
+              done.stdout.count("finished, not scored again") == 2,
+              done.stdout[-400:])
+
+
+def test_the_benchmark_resumes_a_chain_cut_mid_run():
+    print("\n#265: an interrupted chain's unfinished draft is run with --rerun, "
+          "and a draft that cannot run is not scored")
+    import json
+    import signal
+    import subprocess
+    import sys
+    import tempfile
+    import time
+    from pathlib import Path
+
+    repo = Path(__file__).resolve().parents[1]
+    standin = _BENCH_ARM_STANDIN.replace(
+        'if os.environ.get("ORCAMON_TEST_SLEEP"):',
+        'tree0 = os.environ.get("ORCAMON_TEST_TREE")\n'
+        'if os.environ.get("ORCAMON_TEST_SLEEP_IN") and tree0 and '
+        'os.path.relpath(os.getcwd(), tree0) == os.environ["ORCAMON_TEST_SLEEP_IN"]:')
+    assert standin != _BENCH_ARM_STANDIN
+    with tempfile.TemporaryDirectory() as tmp:
+        base = Path(tmp)
+        standins = _bench_arm_standins(base)
+        standins["orca"].write_text(standin)
+        prepared = _bench_arm_prepare(base)
+        tree = base / "scratch" / "orcamon-scenarios" / "benchmark" / "runs" / "run-1"
+        setfile = _bench_set(base, [_bench_arm_entry()])
+        outcomes = base / "outcomes.jsonl"
+        env = _bench_arm_env(base, base / "calls.log", tree, prepared)
+        env["ORCAMON_TEST_SLEEP_IN"] = "ec-1/opt"
+        env["TMPDIR"] = str(base / "scratch")
+        (base / "scratch").mkdir(parents=True, exist_ok=True)
+        process = subprocess.Popen(
+            [sys.executable, str(repo / "docs" / "skill-evals" / "run.py"),
+             "--benchmark", "--arm", "procedure", "--entries", "S2",
+             "--set", str(setfile), "--orca", str(standins["orca"]),
+             "--xtb", str(standins["xtb"]), "--crest", str(standins["crest"]),
+             "--outcomes", str(outcomes), "--out", str(base / "record"), "--keep"],
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env)
+        deadline = time.time() + 120
+        while time.time() < deadline and not (tree / "ec-1" / "opt" / "job.inp").is_file():
+            time.sleep(0.2)
+        time.sleep(3)
+        process.send_signal(signal.SIGTERM)
+        try:
+            process.communicate(timeout=60)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.communicate()
+        check("the interrupted run left the chain's draft unfinished",
+              (tree / "ec-1" / "opt" / "job.inp").is_file()
+              and not [line for line in (outcomes.read_text().splitlines()
+                                         if outcomes.is_file() else [])
+                       if '"entry"' in line], f"{tree}")
+        env.pop("ORCAMON_TEST_SLEEP_IN")
+        done = _bench_arm_run(repo, base, standins, outcomes, base / "record",
+                              "--entries", "S2", "--set", str(setfile),
+                              "--keep", env=env)
+        stored = [json.loads(line) for line in outcomes.read_text().splitlines()
+                  if '"entry"' in line]
+        check("the rerun runs the draft with --rerun and stores a hit",
+              done.returncode == 0 and stored and stored[-1]["verdict"] == "hit",
+              f"{stored[-1:]} {(done.stdout + done.stderr)[-300:]}")
+        check("the rerun writes no run.json", not (tree / "run.json").is_file(),
+              f"{tree / 'run.json'}")
+
+    # A draft whose input cannot be run at all: the rerun says so and stores
+    # nothing, rather than a stage its tree never reached.
+    with tempfile.TemporaryDirectory() as tmp:
+        base = Path(tmp)
+        standins = _bench_arm_standins(base)
+        prepared = _bench_arm_prepare(base)
+        tree = base / "scratch" / "orcamon-scenarios" / "benchmark" / "runs" / "run-1"
+        tree.mkdir(parents=True)
+        _bench_ec_job(tree)
+        for side in ("a", "b"):
+            _bench_job(tree, f"partners/{side}", "! XTB", _bench_pair_atoms(2.0)[:1])
+        (tree / "ec-1" / "opt").mkdir(parents=True)
+        (tree / "ec-1" / "opt" / "job.inp").write_text("! XTB Opt\n")
+        setfile = _bench_set(base, [_bench_arm_entry()])
+        outcomes = base / "outcomes.jsonl"
+        env = _bench_arm_env(base, base / "calls.log", tree, prepared)
+        done = _bench_arm_run(repo, base, standins, outcomes, base / "record",
+                              "--entries", "S2", "--set", str(setfile),
+                              "--keep", env=env)
+        stored = [json.loads(line) for line in outcomes.read_text().splitlines()
+                  if '"entry"' in line] if outcomes.is_file() else []
+        check("a draft it cannot run is named and not scored",
+              done.returncode == 0 and "cannot run ec-1/opt" in done.stdout
+              and stored == [], f"{stored} {(done.stdout + done.stderr)[-300:]}")
+
+
+def test_the_benchmark_agent_arm_stops_what_the_agent_started():
+    print("\n#265: a job the agent left running is stopped when its pair's turn "
+          "ends")
+    import os
+    import tempfile
+    from pathlib import Path
+
+    repo = Path(__file__).resolve().parents[1]
+    driver = '''#!/usr/bin/env python3
+"""A stand-in driver that starts a stand-in ORCA job in its tree and never
+finishes: the run's limit is what ends it."""
+import json, os, subprocess
+job = os.path.join("reaction", "ts")
+os.makedirs(job, exist_ok=True)
+with open(os.path.join(job, "job.inp"), "w") as handle:
+    handle.write("! XTB Opt\\n* xyz 0 1\\nC 0 0 0\\nH 1.09 0 0\\n*\\n")
+subprocess.Popen([os.environ["ORCAMON_TEST_STANDIN"], "job.inp"], cwd=job,
+                 env=dict(os.environ))
+print(json.dumps({"type": "system", "subtype": "init", "session_id": "ses-1"}))
+print(json.dumps({"type": "assistant", "message": {"content": [
+    {"type": "text", "text": "working"}]}}))
+print(json.dumps({"type": "result", "subtype": "success", "result": "working"}))
+'''
+    with tempfile.TemporaryDirectory() as tmp:
+        base = Path(tmp)
+        standins = _bench_agent_standins(base)
+        (base / "path-bin" / "claude").write_text(driver)
+        (base / "path-bin" / "claude").chmod(0o755)
+        pidfile = base / "orca.pid"
+        setfile = _bench_agent_set(base)
+        env = _bench_agent_env(base, base / "calls.log", base / "state",
+                               mode="silent")
+        env["ORCAMON_TEST_STANDIN"] = str(standins["orca"])
+        env["ORCAMON_TEST_SLEEP"] = "1"
+        env["ORCAMON_TEST_PIDFILE"] = str(pidfile)
+        env["TMPDIR"] = str(base / "scratch")
+        (base / "scratch").mkdir(parents=True, exist_ok=True)
+        done = _bench_agent_run(repo, base, standins, base / "outcomes.jsonl",
+                                base / "record", "--pairs", "C.C",
+                                "--set", str(setfile), "--wall-limit", "0.0014",
+                                env=env, timeout=180)
+        check("the run exits 0 at the wall limit", done.returncode == 0,
+              (done.stdout + done.stderr)[-400:])
+        pid = int(pidfile.read_text()) if pidfile.is_file() else None
+        alive = False
+        if pid:
+            try:
+                os.kill(pid, 0)
+                alive = True
+            except OSError:
+                alive = False
+        check("the job the agent started was stopped before the tree went",
+              pid is not None and not alive, f"pid {pid} alive {alive}")
+
+
+def test_the_benchmark_duplicates_use_passing_ts_only():
+    print("\n#265: only a lower EC's passing TS is compared for a duplicate")
+    import tempfile
+    from pathlib import Path
+
+    repo = Path(__file__).resolve().parents[1]
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        entry = _bench_pair_entry("S3", _BENCH_METHANE, _BENCH_BUTANE,
+                                  [[1, 6]], ("C", "CCCC"))
+        setfile = _bench_set(root, [entry])
+        # EC 1's own TS moves other atoms, so it fails the gate; its NEB-TS
+        # moves the pair. EC 2's TS equals the NEB-TS in all three values.
+        off_pair = {6: [0.02, 0.0, 0.0, 0.90, 0.0, 0.0, 0.90, 0.0, 0.0,
+                        0.90, 0.0, 0.0, 0.90, 0.0, 0.0, 0.02, 0.0, 0.0,
+                        0.90, 0.0, 0.0, 0.90, 0.0, 0.0, 0.90, 0.0, 0.0,
+                        0.90, 0.0, 0.0]}
+
+        def tree_with(neb):
+            tree = root / f"tree-{neb}"
+            tree.mkdir()
+            _bench_ec_job(tree)
+            _bench_crest(tree, "crest/B", 2)
+            for ec in ("ec-1", "ec-2"):
+                _bench_opt(tree, f"{ec}/opt", _bench_pair_atoms(2.00))
+                _bench_scan(tree, ec, [-75.0] * 7 + [-74.9] + [-75.0] * 8,
+                            pair=(0, 5))
+                _bench_scan_job(tree, f"{ec}/scan/fine",
+                                [-75.0] * 4 + [-74.9] + [-75.0] * 6,
+                                pair=(0, 5), steps=11)
+            _bench_ts(tree, "ec-1/ts", _bench_pair_atoms(1.50),
+                      amplitudes=off_pair)
+            if neb:
+                _bench_ts(tree, "ec-1/ts/neb", _bench_pair_atoms(1.50),
+                          amplitudes=_BENCH_TS_MODE)
+            _bench_ts(tree, "ec-2/ts", _bench_pair_atoms(1.50),
+                      amplitudes=_BENCH_TS_MODE)
+            return tree
+
+        done = _bench_arm(repo, "--tree", str(tree_with(True)), "--entries", "S3",
+                          "--set", str(setfile))
+        check("EC 2 stops as a duplicate of EC 1's NEB-TS",
+              "# ec-2: duplicate" in done.stdout
+              and "ec-2/ts/irc" not in done.stdout,
+              f"{(done.stdout + done.stderr)[-400:]}")
+        check("EC 1's failed own TS is not what it was compared with",
+              "ec-1/ts/neb" in done.stdout, done.stdout[-300:])
+        done = _bench_arm(repo, "--tree", str(tree_with(False)), "--entries", "S3",
+                          "--set", str(setfile))
+        check("without a passing NEB-TS, an EC 2 TS equal to the failed one is "
+              "not a duplicate and goes on to its IRC",
+              "# ec-2: duplicate" not in done.stdout
+              and "ec-2/ts/irc" in done.stdout,
+              f"{(done.stdout + done.stderr)[-400:]}")
+
+
 TESTS = [
     "test_the_core_needs_only_the_standard_library",
     "test_the_jobs_list_modules_stay_terminal_free",
@@ -33053,6 +33680,14 @@ TESTS = [
     "test_the_benchmark_agent_arm_refuses_and_resumes",
     "test_the_benchmark_agent_arm_isolates_the_driver",
     "test_the_benchmark_agent_arm_is_documented_and_freezes_orcamon",
+    "test_the_benchmark_arm_docks_a_flexible_partner_from_its_crest_job",
+    "test_the_benchmark_runs_do_not_poison_each_other",
+    "test_the_benchmark_score_tree_and_dry_leave_other_state",
+    "test_the_benchmark_record_counts_limits_and_failed_jobs",
+    "test_the_benchmark_resumes_by_pair_and_reacting_pair",
+    "test_the_benchmark_resumes_a_chain_cut_mid_run",
+    "test_the_benchmark_agent_arm_stops_what_the_agent_started",
+    "test_the_benchmark_duplicates_use_passing_ts_only",
     "test_the_pair_layout_brings_b_beside_a_in_any_frame",
     "test_back_after_a_pair_view_names_atoms_of_the_job_it_shows",
     "test_sites_reads_a_smiles_through_a_crest_jobs_lineage",

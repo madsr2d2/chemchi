@@ -142,6 +142,7 @@ class Reader:
 
 
 def _result(entry: dict, stage: str, **extra) -> dict:
+    reached = extra.pop("reached", stage)
     result = {
         "entry": entry["id"],
         "pair_key": entry["pair_key"],
@@ -154,6 +155,7 @@ def _result(entry: dict, stage: str, **extra) -> dict:
         "reason": None,
         "job": None,
         "resumed": False,
+        "reached": reached,
     }
     result.update(extra)
     return result
@@ -315,7 +317,7 @@ def score_entry(entry: dict, reader: Reader, tree) -> dict:
     if record is not None and rank(best["stage"]) < rank("another reaction"):
         stage, job = record
         best = _result(entry, stage, job=job, reacting_pair=best["reacting_pair"],
-                       reason=best["reason"])
+                       reason=best["reason"], reached=best["stage"])
     return best
 
 
