@@ -320,6 +320,12 @@ _Avoid_: live result, partial ensemble
 
 ## Reactions and barriers
 
+**Reacting pair**:
+The one atom on each partner whose distance closes as the new bond forms. The
+agent proposes it from the candidate sites and the person confirms it. It is
+the coordinate the coarse and fine scans hold.
+_Avoid_: picked pair, reactive atoms
+
 **Encounter complex (EC)**:
 The associated complex ORCA-DOCKER returns at GFN level from the partners'
 lowest conformers, under a bias toward the reacting pair. Its project-level

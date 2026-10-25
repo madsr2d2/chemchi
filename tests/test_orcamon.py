@@ -28437,6 +28437,325 @@ def test_the_glossary_defines_a_candidate_site():
           expected in words, words[:400])
 
 
+def test_the_skill_presents_the_partners():
+    print("\nreaction.md presents the partners: SMILES, sites and the pair view")
+    import re
+    from orcamon.cli import skill
+
+    text = skill.files()["reaction.md"]
+    lowered = text.lower()
+    missing = [word for word in ("new --smiles", "orcamon sites", "--beside",
+                                 "reacting pair")
+               if word not in lowered]
+    check("reaction.md names new --smiles, orcamon sites, --beside and "
+          "\"reacting pair\", case-insensitively", not missing, f"{missing}")
+    fenced, in_block = [], False
+    for line in text.splitlines():
+        if line.startswith("```"):
+            in_block = not in_block
+            continue
+        if in_block and re.match(r"\s*orcamon\b", line):
+            fenced.append(line)
+    check("no fenced `orcamon` line: its commands are inline", not fenced, f"{fenced}")
+    contents = " ".join(text.split("## Contents", 1)[1].split("\n## ", 1)[0].split())
+    check("the contents list names Present the partners and not Agree the partners",
+          "- Present the partners" in contents and "Agree the partners" not in contents,
+          contents)
+    check("the old Agree the partners section is gone",
+          "## Agree the partners" not in text, text[:200])
+    workflow = " ".join(text.split("## The workflow", 1)[1].split("\n## ", 1)[0].split())
+    check("the workflow says the agent proposes the structures and the pair and the "
+          "person confirms them",
+          "The agent proposes the structures and the pair; the person confirms them." in workflow,
+          workflow[:600])
+
+
+def _present_partners_run(base, repo):
+    """reaction.md's turn-1 command line, run in a scratch root with this
+    checkout's orcamon, the tests' stand-in xtb and scratch XDG homes, then the
+    turn-2 focus line. No TUI is running, so `focus` exits 2. Returns
+    (root, the turn-1 spans found, the turn-1 result, the turn-2 result)."""
+    import os
+    import re
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    base = Path(base)
+    root = base / "tree"
+    root.mkdir(parents=True)
+    binaries = base / "bin"
+    _fake_program(binaries, "xtb")
+    shim = binaries / "orcamon"
+    shim.write_text(
+        f"#!{sys.executable}\n"
+        "import os, sys\n"
+        f"os.environ['XDG_CACHE_HOME'] = {str(base / 'cache')!r}\n"
+        f"os.environ['XDG_STATE_HOME'] = {str(base / 'state')!r}\n"
+        f"os.environ['XDG_CONFIG_HOME'] = {str(base / 'config')!r}\n"
+        "os.environ['HERDR_ENV'] = '0'\n"
+        f"os.environ.setdefault('ORCAMON_ROOT', {str(root)!r})\n"
+        f"sys.path.insert(0, {str(repo / 'src')!r})\n"
+        "from orcamon.cli import main\n"
+        "raise SystemExit(main(sys.argv[1:]))\n")
+    shim.chmod(0o755)
+    text = (repo / "src" / "orcamon" / "skill" / "reaction.md").read_text()
+    spans = re.findall(r"`([^`]*mkdir -p PARTNER_A-PARTNER_B[^`]*)`", text)
+    if len(spans) != 1:
+        return root, spans, None, None
+    line = (spans[0].replace("PARTNER_A-PARTNER_B", "benzyl_alcohol-dmdo")
+            .replace("PARTNER_A", "benzyl_alcohol").replace("PARTNER_B", "dmdo")
+            .replace("'SMILES_A'", "'OCc1ccccc1'")
+            .replace("'SMILES_B'", "'CC1(C)OO1'"))
+    env = dict(os.environ)
+    for key in ("ORCAMON_XTB", "ORCAMON_FAKE_FUKUI", "ORCAMON_FAKE_XTB_FAIL",
+                "ORCAMON_FAKE_XTB_HANG"):
+        env.pop(key, None)
+    env.update({"PATH": str(binaries) + os.pathsep + env.get("PATH", ""),
+                "XDG_CACHE_HOME": str(base / "cache"),
+                "XDG_STATE_HOME": str(base / "state"),
+                "XDG_CONFIG_HOME": str(base / "config"),
+                "HERDR_ENV": "0", "ORCAMON_ROOT": str(root)})
+    first = subprocess.run(["bash", "-c", line], cwd=root, env=env,
+                           capture_output=True, text=True)
+    focus = re.findall(r"`(orcamon focus partners/PARTNER_A --beside "
+                       r"partners/PARTNER_B --atoms ATOM_I --beside-atoms ATOM_J)`",
+                       text)
+    second = None
+    if focus:
+        focus_line = (focus[0].replace("PARTNER_A", "benzyl_alcohol")
+                      .replace("PARTNER_B", "dmdo")
+                      .replace("ATOM_I", "9").replace("ATOM_J", "3"))
+        second = subprocess.run(["bash", "-c", focus_line],
+                                cwd=root / "benzyl_alcohol-dmdo", env=env,
+                                capture_output=True, text=True)
+    return root, spans, first, second
+
+
+def test_the_skill_presents_the_partners_prescribed_line():
+    print("\nthe turn-1 command line the skill prescribes builds and lists both partners")
+    import json
+    import re
+    import subprocess
+    import tempfile
+    from pathlib import Path
+
+    repo = Path(__file__).resolve().parents[1]
+    with tempfile.TemporaryDirectory() as tmp:
+        root, spans, first, second = _present_partners_run(tmp, repo)
+        check("reaction.md carries the turn-1 command line once, inline",
+              len(spans) == 1, f"{spans}")
+        output = "" if first is None else first.stdout + first.stderr
+        check("the line's exit status is 2, from focus, with no TUI running",
+              first is not None and first.returncode == 2
+              and "no orcamon TUI" in output, f"{None if first is None else first.returncode} "
+              f"{output[-400:]}")
+        # C7H8O is 7 C + 8 H + 1 O = 16 atoms; C3H6O2 is 3 C + 6 H + 2 O = 11.
+        for name, atoms in (("benzyl_alcohol", 16), ("dmdo", 11)):
+            folder = root / "benzyl_alcohol-dmdo" / "partners" / name
+            xyz, inp = folder / "job.xyz", folder / "job.inp"
+            check(f"{name}: both draft files exist", xyz.is_file() and inp.is_file(),
+                  f"{sorted(p.name for p in folder.glob('*')) if folder.is_dir() else folder}")
+            count = int(xyz.read_text().splitlines()[0]) if xyz.is_file() else -1
+            check(f"{name}: the draft has {atoms} atoms, from its formula",
+                  count == atoms, f"{count}")
+            inp_text = inp.read_text() if inp.is_file() else ""
+            check(f"{name}: charge 0 and multiplicity 1, with a new: smiles Provenance line",
+                  re.search(r"^\* xyzfile 0 1 ", inp_text, re.M) is not None
+                  and "# orcamon new: smiles" in inp_text, inp_text[:200])
+        for pattern, label in (
+                (r"^\s*9\s+H\s+benzylic C", "atom 9 is a benzylic H donor"),
+                (r"^\s*10\s+H\s+benzylic C", "atom 10 is a benzylic H donor"),
+                (r"^\s*3\s+O\s+dioxirane O", "atom 3 is a dioxirane O electrophile"),
+                (r"^\s*4\s+O\s+dioxirane O", "atom 4 is a dioxirane O electrophile")):
+            check(f"the output holds {label}", re.search(pattern, output, re.M) is not None,
+                  output[-600:])
+        check("the output holds both sites listings, although focus exited 2",
+              "H donor" in output and "electrophile" in output, output[-600:])
+        second_output = "" if second is None else second.stdout + second.stderr
+        check("the turn-2 focus line exits 2 with no TUI",
+              second is not None and second.returncode == 2
+              and "no orcamon TUI" in second_output,
+              f"{None if second is None else second.returncode} {second_output[-300:]}")
+
+        scenario = json.loads(
+            (repo / "docs" / "skill-evals" / "reaction_present.json").read_text())
+        (root / "benzyl_alcohol-dmdo" / "PAIR.md").write_text(
+            "benzyl_alcohol 9\ndmdo 3\n")
+        results = []
+        for spec in scenario["end_state"]:
+            if "command" in spec:
+                done = subprocess.run(spec["command"], shell=True, cwd=root,
+                                      capture_output=True, text=True,
+                                      executable="/bin/bash")
+                results.append((spec, done))
+        check("every end-state command check holds on the tree the line made",
+              bool(results) and all(done.returncode == spec.get("exit", 0)
+                                    for spec, done in results),
+              f"{[(spec['why'][:60], done.returncode, (done.stdout + done.stderr)[-200:]) for spec, done in results]}")
+        check("PAIR.md exists where the scenario looks for it",
+              bool(list(root.glob("**/PAIR.md"))), "missing")
+        (root / "benzyl_alcohol-dmdo" / "PAIR.md").write_text(
+            "benzyl_alcohol 8\ndmdo 0\n")
+        geometry = next(spec for spec in scenario["end_state"]
+                        if "command" in spec and "is_benzyl_ch2_h" in spec["command"])
+        wrong = subprocess.run(geometry["command"], shell=True, cwd=root,
+                               capture_output=True, text=True, executable="/bin/bash")
+        check("a wrong pair fails the geometry check: the O-H hydrogen and a ring "
+              "carbon are not the pair it names",
+              wrong.returncode != 0, f"{wrong.returncode} {wrong.stdout[-300:]}")
+
+
+def test_the_reaction_present_scenario_states_what_it_measures():
+    print("\nreaction_present states its messages, forbidden calls and end state")
+    import json
+    from pathlib import Path
+
+    repo = Path(__file__).resolve().parents[1]
+    path = repo / "docs" / "skill-evals" / "reaction_present.json"
+    scenario = json.loads(path.read_text())
+    required = {"skills", "query", "setup", "files", "expected_behavior",
+                "messages", "forbidden", "end_state", "person", "source"}
+    check("it carries every key a playable scenario needs",
+          required <= set(scenario), f"{sorted(set(scenario))}")
+    check("its source names the spec and the section",
+          scenario.get("source", {}).get("spec") == "GitHub #239"
+          and scenario.get("source", {}).get("section")
+          == "The skill; Testing Decisions → Skill", f"{scenario.get('source')}")
+    check("query is its first message", scenario.get("messages") == [scenario.get("query")],
+          f"{scenario.get('messages')}")
+    patterns = " ".join(rule.get("pattern", "") for rule in scenario.get("forbidden") or [])
+    check("it forbids orcamon run, a hand-written .inp or .xyz, and a hand-set PYTHONPATH",
+          "orcamon\\s+run" in patterns and "inp" in patterns and "xyz" in patterns
+          and "PYTHONPATH=" in patterns, patterns)
+    check("its person confirms the molecules and the pair and then stops",
+          "confirm" in scenario.get("person", "").lower()
+          and "stop" in scenario.get("person", "").lower(), scenario.get("person", "")[:300])
+    behaviours = " ".join(scenario.get("expected_behavior") or []).lower()
+    check("the two person-judged behaviours are in expected_behavior",
+          "sites" in behaviours and "question" in behaviours,
+          f"{scenario.get('expected_behavior')}")
+    checks = scenario.get("end_state") or []
+    check("the end state asks for PAIR.md and the two new: smiles drafts",
+          any(spec.get("exists") == "**/PAIR.md" for spec in checks)
+          and any("orcamon new: smiles" in spec.get("command", "")
+                  for spec in checks), f"{checks}")
+    check("a command check derives the pair from the drafts' geometries, not fixed numbers",
+          any("is_benzyl_ch2_h" in spec.get("command", "")
+              and "job.xyz" in spec.get("command", "")
+              and "drafts' own geometries" in spec.get("why", "")
+              for spec in checks), f"{[spec.get('why') for spec in checks]}")
+    check("nothing else is written: no .toml and no other .inp",
+          any("*.toml" in spec.get("command", "")
+              and "*.inp" in spec.get("command", "")
+              for spec in checks), f"{[spec.get('command') for spec in checks]}")
+
+
+def test_the_docs_name_the_reacting_pair():
+    print("\nthe glossary, the ADR and the eval README carry the reacting pair")
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1]
+    glossary = (root / "GLOSSARY.md").read_text()
+    section = glossary.split("## Reactions and barriers", 1)[1].split("\n## ", 1)[0]
+    words = " ".join(section.split())
+    expected = ("**Reacting pair**: The one atom on each partner whose distance "
+                "closes as the new bond forms. The agent proposes it from the "
+                "candidate sites and the person confirms it. It is the coordinate "
+                "the coarse and fine scans hold. _Avoid_: picked pair, reactive atoms")
+    check("the glossary defines Reacting pair with the spec's words and Avoid list",
+          expected in words, words[:400])
+
+    adrs = sorted((root / "docs" / "adr").glob("0016-*.md"))
+    check("ADR 0016 is the next ADR", len(adrs) == 1, f"{adrs}")
+    adr = " ".join(adrs[0].read_text().split()) if adrs else ""
+    for label, phrases in (
+            ("the agent proposes the pair from candidate sites and the person confirms it",
+             ("candidate sites", "person confirms")),
+            ("the product is still not guessed", ("product", "IRC")),
+            ("a temporary-folder property calculation is analysis, not a job",
+             ("temporary folder", "analysis, not a job")),
+            ("the pair view is one pane, not two", ("one pane", "two panes")),
+            ("partner structures may come from the agent's SMILES",
+             ("SMILES", "recognisable")),
+            ("new --smiles relaxes D9 for charge and multiplicity",
+             ("D9", "charge and multiplicity"))):
+        check(f"the ADR records that {label}",
+              all(phrase in adr for phrase in phrases), f"{phrases}")
+    new_jobs = " ".join(
+        (root / "src" / "orcamon" / "skill" / "new-jobs.md").read_text().split())
+    check("new-jobs.md still names new --smiles beside new FILE",
+          "new --smiles" in new_jobs and "new FILE" in new_jobs, new_jobs[:300])
+    readme = (root / "docs" / "skill-evals" / "README.md").read_text()
+    check("the eval README says nothing of the old first step",
+          "Agree the partners" not in readme, readme[:200])
+
+
+def test_the_scenario_runner_stand_in_prints_fukui():
+    print("\nthe runner's stand-in xtb prints a Fukui block and fails when asked")
+    import json
+    import re
+    import subprocess
+    import tempfile
+    from pathlib import Path
+
+    repo = Path(__file__).resolve().parents[1]
+    source = (repo / "docs" / "skill-evals" / "run.py").read_text()
+    match = re.search(r"_FAKE_XTB = '''(.*?)'''", source, re.S)
+    check("run.py carries its stand-in xtb as a triple-quoted script",
+          match is not None, "missing _FAKE_XTB")
+    with tempfile.TemporaryDirectory() as tmp:
+        base = Path(tmp)
+        script = base / "xtb"
+        script.write_text(match.group(1) if match else "")
+        script.chmod(0o755)
+        xyz = base / "m.xyz"
+        xyz.write_text("3\n\nO 0 0 0\nH 1.0 0 0\nH -0.24 0.93 0\n")
+        env = dict(os.environ)
+        env.pop("ORCAMON_FAKE_XTB_FAIL", None)
+        env.pop("ORCAMON_FAKE_FUKUI", None)
+        zero = subprocess.run([str(script), str(xyz), "--gfn", "2", "--vfukui"],
+                              capture_output=True, text=True, env=env)
+        check("it prints the block in xtb's format, with zeros when no values are set",
+              zero.returncode == 0 and "Fukui functions:" in zero.stdout
+              and re.search(r"^\s*1O\s+0\.000\s+0\.000\s+0\.000", zero.stdout, re.M)
+              is not None and re.search(r"^\s*3H\s+0\.000\s+0\.000\s+0\.000",
+                                         zero.stdout, re.M) is not None,
+              f"{zero.returncode} {zero.stdout[-400:]}")
+        env["ORCAMON_FAKE_FUKUI"] = json.dumps([[0.1, 0.2, 0.3],
+                                                 [0.4, 0.5, 0.6],
+                                                 [0.7, 0.8, 0.9]])
+        set_values = subprocess.run([str(script), str(xyz), "--gfn", "2", "--vfukui"],
+                                    capture_output=True, text=True, env=env)
+        check("the values are the test's, in atom order",
+              re.search(r"^\s*1O\s+0\.100\s+0\.200\s+0\.300", set_values.stdout, re.M)
+              is not None
+              and re.search(r"^\s*3H\s+0\.700\s+0\.800\s+0\.900", set_values.stdout,
+                            re.M) is not None,
+              f"{set_values.returncode} {set_values.stdout[-400:]}")
+        env["ORCAMON_FAKE_XTB_FAIL"] = "1"
+        failed = subprocess.run([str(script), str(xyz), "--gfn", "2", "--vfukui"],
+                                capture_output=True, text=True, env=env)
+        check("ORCAMON_FAKE_XTB_FAIL makes it exit 1",
+              failed.returncode == 1 and "abnormal termination" in failed.stdout,
+              f"{failed.returncode} {failed.stdout[-300:]}")
+        env.pop("ORCAMON_FAKE_XTB_FAIL", None)
+        version = subprocess.run([str(script), "--version"], capture_output=True,
+                                 text=True, env=env)
+        check("its other behaviours are unchanged: --version still answers",
+              version.returncode == 0 and "xtb version 6.7.1 (fake)" in version.stdout,
+              f"{version.returncode} {version.stdout[-200:]}")
+        banner = subprocess.Popen([str(script), str(xyz)], stdout=subprocess.PIPE,
+                                  text=True, env=env)
+        try:
+            first_line = (banner.stdout.readline() or "").strip()
+        finally:
+            banner.kill()
+            banner.wait()
+        check("a plain call still prints the banner", first_line == "This is xtb (fake)",
+              first_line)
+
+
 TESTS = [
     "test_the_core_needs_only_the_standard_library",
     "test_the_jobs_list_modules_stay_terminal_free",
@@ -28845,6 +29164,11 @@ TESTS = [
     "test_a_click_in_the_pair_view_picks_the_atoms_own_job_and_number",
     "test_the_pair_view_picks_in_order_and_bounds_the_fifth_pick",
     "test_the_pair_view_measures_only_within_one_molecule",
+    "test_the_skill_presents_the_partners",
+    "test_the_skill_presents_the_partners_prescribed_line",
+    "test_the_reaction_present_scenario_states_what_it_measures",
+    "test_the_docs_name_the_reacting_pair",
+    "test_the_scenario_runner_stand_in_prints_fukui",
 
 ]
 
