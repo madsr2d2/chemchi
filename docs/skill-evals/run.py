@@ -2592,10 +2592,11 @@ def cmd_benchmark_score(args) -> int:
         raise SystemExit(f"--benchmark: {args.score_tree} is not a directory")
 
     stored = store.read(args.outcomes) if args.outcomes else []
+    work = SCRATCH / "benchmark" / f"score-{os.getpid()}"
     arm = reader = None
     if args.score_tree:
         install_sigterm_exit()
-        arm = Arm("benchmark", args.after, SCRATCH / "benchmark")
+        arm = Arm("benchmark", args.after, work)
         arm.setup(skill=False)
         reader = scorer.Reader(arm, args.score_tree)
     results = []
@@ -2624,8 +2625,10 @@ def cmd_benchmark_score(args) -> int:
     finally:
         if arm is not None:
             arm.remove()
-            if not args.keep:
-                shutil.rmtree(SCRATCH / "benchmark", ignore_errors=True)
+        # This mode's own directory only: a kept tree and the default store
+        # belong to other invocations.
+        if not args.keep:
+            shutil.rmtree(work, ignore_errors=True)
     if args.json:
         print(json.dumps(scorer.document(results, args.score_tree or args.bonds),
                          indent=1, sort_keys=True))
@@ -2685,10 +2688,11 @@ def _benchmark_plan(args, listing, procedure) -> int:
     cores = args.cores or procedure.physical_cores()
     install_sigterm_exit()
     scratch = SCRATCH / "benchmark"
-    arm = Arm("benchmark", args.after, scratch)
+    work = scratch / f"dry-{os.getpid()}"
+    arm = Arm("benchmark", args.after, work)
     arm.setup(skill=False, standins=False)
     try:
-        drafts = procedure.Drafts(arm, scratch)
+        drafts = procedure.Drafts(arm, work)
         if args.tree:
             return _benchmark_arm_tree(args, document, by_id, wanted, drafts, arm,
                                        scorer, cores)
@@ -2730,7 +2734,7 @@ def _benchmark_plan(args, listing, procedure) -> int:
     finally:
         arm.remove()
         if not args.keep:
-            shutil.rmtree(scratch, ignore_errors=True)
+            shutil.rmtree(work, ignore_errors=True)
 
 
 def _benchmark_arm_tree(args, document, by_id, wanted, drafts, arm, scorer, cores) -> int:
@@ -2796,13 +2800,15 @@ def _benchmark_procedure(args, listing, procedure) -> int:
     limit_seconds = ((args.wall_limit if args.wall_limit is not None
                       else procedure.LIMIT_HOURS) * 3600.0)
     root = SCRATCH / "benchmark"
+    work = root / f"procedure-{os.getpid()}"
     outcomes = Path(args.outcomes) if args.outcomes else root / "outcomes.jsonl"
     install_sigterm_exit()
-    arm = Arm("procedure", args.after, root)
+    arm = Arm("procedure", args.after, work)
     arm.setup(skill=False, standins=False)
+    created = []
     try:
         procedure.run_all(arm, root, document, binaries, cores, limit_seconds,
-                          outcomes, wanted or None)
+                          outcomes, wanted or None, created=created)
     finally:
         arm.remove()
         try:
@@ -2813,7 +2819,7 @@ def _benchmark_procedure(args, listing, procedure) -> int:
             print(f"wrote {data}")
         finally:
             if not args.keep:
-                procedure.cleanup(root, outcomes)
+                procedure.cleanup(root, outcomes, created, work)
     return 0
 
 
@@ -2841,11 +2847,13 @@ def _benchmark_agent(args, listing, procedure) -> int:
     model = args.model or (HEADLINE_MODEL if args.driver == HEADLINE_DRIVER
                            else SECOND_MODEL)
     root = SCRATCH / "benchmark"
+    work = root / f"agent-{os.getpid()}"
     outcomes = Path(args.outcomes) if args.outcomes else root / "outcomes.jsonl"
     driver = args.driver
     install_sigterm_exit()
-    arm = Arm("agent", args.after, root)
+    arm = Arm("agent", args.after, work)
     arm.setup(skill=True, standins=False)
+    created = []
     try:
         agent.run_all(
             arm, root, document, binaries, cores, limit_seconds, outcomes,
@@ -2855,7 +2863,8 @@ def _benchmark_agent(args, listing, procedure) -> int:
                  "texts": lambda name, text: score_events(name, text)[1],
                  "answer": DEFAULT_ANSWER},
             facts=procedure.facts(binaries, cores, limit_seconds,
-                                  driver=f"{driver} ({model})"))
+                                  driver=f"{driver} ({model})"),
+            created=created)
     finally:
         arm.remove()
         try:
@@ -2866,7 +2875,7 @@ def _benchmark_agent(args, listing, procedure) -> int:
             print(f"wrote {data}")
         finally:
             if not args.keep:
-                procedure.cleanup(root, outcomes)
+                procedure.cleanup(root, outcomes, created, work)
     return 0
 
 

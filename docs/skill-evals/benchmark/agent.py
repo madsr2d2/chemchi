@@ -117,6 +117,37 @@ def score_folder(arm, folder, entries: list) -> dict:
             "reason": best.get("reason")}
 
 
+def running_jobs(arm, tree, env: dict) -> list:
+    """Every job under `tree` that is still running: the agent starts jobs the
+    runner never saw, so its tree is read for them."""
+    tree = Path(tree)
+    reader = scorer.Reader(arm, tree)
+    found = []
+    for name in ("job.inp", "job.toml", "job.xtb"):
+        for path in sorted(tree.rglob(name)):
+            job = str(path.parent.relative_to(tree))
+            if job in (".", "") or job in found:
+                continue
+            document = reader.json("show", job, "--json")
+            status = ((document or {}).get("job") or {}).get("status")
+            if status in ("running", "queued"):
+                found.append(job)
+    return found
+
+
+def stop_jobs(arm, tree, env: dict, log=print) -> list:
+    """Stop every ORCA, xtb or CREST job the agent left running under its
+    tree, so none outlives the pair's turn."""
+    stopped = []
+    for job in running_jobs(arm, tree, env):
+        done = scorer.Reader(arm, tree).command("stop", job, "--grace", "2")
+        if done.returncode == 0:
+            stopped.append(job)
+    if stopped:
+        log(f"#   stopped {', '.join(stopped)}")
+    return stopped
+
+
 def finished_pairs(lines: list, pair_key: str, tree) -> bool:
     wanted = str(Path(tree))
     return any((line.get("arm") or "") == "agent"
@@ -126,7 +157,8 @@ def finished_pairs(lines: list, pair_key: str, tree) -> bool:
 
 def run_all(arm, root, document: dict, binaries: dict, cores: int,
             limit_seconds: float, outcomes, pairs=None, driver="opencode",
-            model="deepseek/deepseek-flash", api=None, facts=None, log=print) -> list:
+            model="deepseek/deepseek-flash", api=None, facts=None, log=print,
+            created=None) -> list:
     """One run per reactant pair, stored as it lands. Returns the outcomes."""
     root = Path(root)
     (root / "pairs").mkdir(parents=True, exist_ok=True)
@@ -151,8 +183,14 @@ def run_all(arm, root, document: dict, binaries: dict, cores: int,
         tree.mkdir(parents=True, exist_ok=True)
         log(f"# pair {number}: {' + '.join(entries[0]['smiles'])}")
         started = time.time()
-        questions, ending = converse(arm, tree, entries[0], binaries, driver, model,
-                                     limit_seconds, api)
+        env = env_for(arm, tree, binaries, driver)
+        try:
+            questions, ending = converse(arm, tree, entries[0], binaries, driver,
+                                         model, limit_seconds, api)
+        finally:
+            # The agent's own jobs stop when its turn ends, before the tree
+            # is read or the next pair starts.
+            stop_jobs(arm, tree, env, log)
         wall_s = round(time.time() - started, 1)
         folder = reaction_folder(tree)
         if folder is None:
@@ -166,6 +204,8 @@ def run_all(arm, root, document: dict, binaries: dict, cores: int,
         store.append(outcomes, result, tree)
         lines.append({**result, "tree": str(tree)})
         results.append(result)
+        if created is not None:
+            created.append(tree)
         log(f"# pair {number} · {key}: {result['verdict']} · "
             f"{len(result['reached'])} of {result['of']} reached · "
             f"{len(questions)} question(s), {ending} · {wall_s} s")

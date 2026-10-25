@@ -16,6 +16,8 @@ from . import listing
 
 STAGE_ORDER = ("built failed", "no barrier", "gate failed", "endpoints failed",
                "another reaction", "hit")
+LIMIT = "limit"
+JOB_FAILED = "job failed"
 NOT_RUN = "not run"
 OUT_OF_SCOPE = "out of scope"
 ARMS = ("procedure", "agent")
@@ -83,8 +85,27 @@ def _rank(stage: str) -> int:
     return STAGE_ORDER.index(stage) if stage in STAGE_ORDER else -1
 
 
-def by_entry(outcomes: list, arm: str) -> dict:
-    """Each entry's best stage in one arm's lines."""
+def _stage(outcome: dict) -> str:
+    return outcome.get("verdict") or outcome.get("stage") or NOT_RUN
+
+
+def reached(outcome: dict) -> str:
+    """The furthest stage the scorer saw for a run before a wall-clock limit
+    or a failed job overrode its verdict. A store line written before the
+    scorer recorded it reads as its own stage."""
+    return outcome.get("reached") or _stage(outcome)
+
+
+def _outcome_key(outcome: dict) -> tuple:
+    stage = _stage(outcome)
+    return (_rank(reached(outcome)),
+            _rank(stage) if stage in STAGE_ORDER else -1,
+            0 if stage in STAGE_ORDER else 1)
+
+
+def best_outcomes(outcomes: list, arm: str) -> dict:
+    """Each entry's most advanced outcome in one arm's lines: ranked by the
+    stage the run reached, then by the stage it ended in."""
     best = {}
     for outcome in outcomes:
         if arm_of(outcome) != arm:
@@ -92,26 +113,34 @@ def by_entry(outcomes: list, arm: str) -> dict:
         entry = outcome.get("entry")
         if not entry:
             continue
-        stage = outcome.get("verdict") or outcome.get("stage") or NOT_RUN
-        if entry not in best or _rank(stage) > _rank(best[entry]):
-            best[entry] = stage
+        if entry not in best or _outcome_key(outcome) > _outcome_key(best[entry]):
+            best[entry] = outcome
     return best
+
+
+def by_entry(outcomes: list, arm: str) -> dict:
+    """Each entry's best stage in one arm's lines."""
+    return {entry: _stage(outcome)
+            for entry, outcome in best_outcomes(outcomes, arm).items()}
 
 
 def funnel_procedure(document: dict, outcomes: list) -> dict:
     in_scope = [entry for entry in document["entries"] if entry["scope"] == listing.IN_SCOPE]
-    best = by_entry(outcomes, "procedure")
+    best = best_outcomes(outcomes, "procedure")
     counts = {"in scope": len(in_scope), "built": 0, "a coarse barrier": 0,
               "a passing TS": 0, "hit": 0}
     for entry in in_scope:
-        stage = best.get(entry["id"], NOT_RUN)
-        if stage == "built failed" or stage == NOT_RUN:
+        outcome = best.get(entry["id"])
+        if outcome is None:
+            continue
+        stage = reached(outcome)
+        if _rank(stage) < _rank("no barrier"):
             continue
         counts["built"] += 1
-        if stage == "no barrier":
+        if _rank(stage) < _rank("gate failed"):
             continue
         counts["a coarse barrier"] += 1
-        if stage == "gate failed":
+        if _rank(stage) < _rank("endpoints failed"):
             continue
         counts["a passing TS"] += 1
         if stage == "hit":
@@ -153,21 +182,24 @@ def funnel_agent(document: dict, outcomes: list) -> dict:
 
 
 def stages(document: dict, outcomes: list, arm: str) -> dict:
-    """Every stage of #260, counted so all 86 entries are accounted for."""
-    counts = {name: 0 for name in (OUT_OF_SCOPE, NOT_RUN, *STAGE_ORDER)}
+    """Every stage of #260, counted so all 86 entries are accounted for,
+    with a wall-clock limit and a failed job as rows of their own."""
+    counts = {name: 0 for name in (OUT_OF_SCOPE, NOT_RUN, *STAGE_ORDER,
+                                   LIMIT, JOB_FAILED)}
     if arm == "procedure":
-        best = by_entry(outcomes, "procedure")
+        best = best_outcomes(outcomes, "procedure")
         for entry in document["entries"]:
             if entry["scope"] != listing.IN_SCOPE:
                 counts[OUT_OF_SCOPE] += 1
                 continue
-            stage = best.get(entry["id"], NOT_RUN)
+            outcome = best.get(entry["id"])
+            stage = _stage(outcome) if outcome is not None else NOT_RUN
             counts[stage if stage in counts else NOT_RUN] += 1
     else:
         lines = agent_lines(outcomes)
         for key in listing.pair_keys(document):
             line = lines.get(key)
-            stage = (line or {}).get("verdict") or (line or {}).get("stage") or NOT_RUN
+            stage = _stage(line) if line is not None else NOT_RUN
             counts[stage if stage in counts else NOT_RUN] += 1
     return counts
 
