@@ -1101,15 +1101,27 @@ def tree_key(tree) -> tuple | None:
 
 
 def claim_tree(tree, run: dict) -> Path:
-    """The tree this run works in: `runs/run-N`, unless another run's kept
-    tree already sits there. That one is moved aside, never removed, so a
-    rerun that renumbers the runs resumes the right trees."""
+    """The tree this run works in: `runs/run-N`. Another run's kept tree
+    sitting there is moved aside, never removed, and this run's own kept tree,
+    wherever an earlier invocation left it, is moved into place, so a rerun
+    that renumbers the runs resumes the right trees."""
     tree = Path(tree)
     held = tree_key(tree)
     wanted = run_key(run)
     if tree.is_dir() and held is not None and held != wanted:
         stamp = hashlib.sha1(json.dumps(held).encode()).hexdigest()[:8]
         shutil.move(str(tree), str(tree.with_name(f"{tree.name}-{stamp}")))
+        held = None
+    if held != wanted and tree.parent.is_dir():
+        # This run's own kept tree, moved aside or numbered otherwise by an
+        # earlier invocation, comes back to this run's place.
+        mine = next((other for other in sorted(tree.parent.iterdir())
+                     if other != tree and other.is_dir()
+                     and tree_key(other) == wanted), None)
+        if mine is not None and not (tree.is_dir() and any(tree.iterdir())):
+            if tree.is_dir():
+                tree.rmdir()
+            shutil.move(str(mine), str(tree))
     tree.mkdir(parents=True, exist_ok=True)
     (tree / "run.key").write_text(json.dumps({
         "pair_key": run["pair_key"], "classes": list(run["classes"])}) + "\n")
@@ -1147,12 +1159,14 @@ def run_all(arm, root, document: dict, binaries: dict, cores: int,
             # never stops the runs after it.
             current["active"] = active = {"started": [],
                                           "stop": threading.Event(), "tree": tree}
+            # The tree is this invocation's from the start, so a run cut by
+            # SIGTERM is cleaned up like a finished one.
+            if created is not None:
+                created.append(tree)
             started_at = time.time()
             problem = _run_once(arm, tree, run, by_id[run["entry"]], drafts,
                                 cores, limit_seconds, binaries, active, log)
             wall_s = round(time.time() - started_at, 1)
-            if created is not None:
-                created.append(tree)
             if problem:
                 log(f"# run {run['number']}: not scored: {problem}")
                 continue

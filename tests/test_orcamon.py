@@ -33094,6 +33094,107 @@ def test_the_benchmark_resumes_a_chain_cut_mid_run():
               and stored == [], f"{stored} {(done.stdout + done.stderr)[-300:]}")
 
 
+def test_the_benchmark_cleans_and_resumes_an_interrupted_run():
+    print("\n#257 re-review: a run cut by SIGTERM without --keep leaves no tree, "
+          "and a kept one is resumed after the runs are renumbered")
+    import json
+    import signal
+    import subprocess
+    import sys
+    import tempfile
+    import time
+    from pathlib import Path
+
+    repo = Path(__file__).resolve().parents[1]
+    standin = _BENCH_ARM_STANDIN.replace(
+        'if os.environ.get("ORCAMON_TEST_SLEEP"):',
+        'tree0 = os.environ.get("ORCAMON_TEST_TREE")\n'
+        'if os.environ.get("ORCAMON_TEST_SLEEP_IN") and tree0 and '
+        'os.path.relpath(os.getcwd(), tree0) == os.environ["ORCAMON_TEST_SLEEP_IN"]:')
+    assert standin != _BENCH_ARM_STANDIN
+
+    def interrupt(argv, env, draft):
+        process = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                   text=True, env=env)
+        deadline = time.time() + 120
+        while time.time() < deadline and not draft.is_file():
+            time.sleep(0.2)
+        time.sleep(3)
+        process.send_signal(signal.SIGTERM)
+        try:
+            process.communicate(timeout=60)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.communicate()
+
+    # SIGTERM while ec-1/opt runs, no --keep: the README promises every tree
+    # is removed, also after a run stopped with SIGTERM.
+    with tempfile.TemporaryDirectory() as tmp:
+        base = Path(tmp)
+        standins = _bench_arm_standins(base)
+        standins["orca"].write_text(standin)
+        prepared = _bench_arm_prepare(base)
+        root = base / "scratch" / "orcamon-scenarios" / "benchmark"
+        tree = root / "runs" / "run-1"
+        setfile = _bench_set(base, [_bench_arm_entry()])
+        outcomes = base / "outcomes.jsonl"
+        env = _bench_arm_env(base, base / "calls.log", tree, prepared)
+        env["ORCAMON_TEST_SLEEP_IN"] = "ec-1/opt"
+        env["TMPDIR"] = str(base / "scratch")
+        (base / "scratch").mkdir(parents=True, exist_ok=True)
+        interrupt([sys.executable, str(repo / "docs" / "skill-evals" / "run.py"),
+                   "--benchmark", "--arm", "procedure", "--entries", "S2",
+                   "--set", str(setfile), "--orca", str(standins["orca"]),
+                   "--xtb", str(standins["xtb"]), "--crest", str(standins["crest"]),
+                   "--outcomes", str(outcomes), "--out", str(base / "record")],
+                  env, tree / "ec-1" / "opt" / "job.inp")
+        left = sorted(str(path.relative_to(root)) for path in root.rglob("*")) \
+            if root.exists() else []
+        check("a run cut by SIGTERM without --keep leaves nothing under the root",
+              not tree.exists() and left == [], f"{left[:8]}")
+
+    # --entries E2 --keep, cut while ec-1/opt runs, makes E2 run 1; in the full
+    # list E2 is run 2. The full --keep invocation resumes E2's own tree.
+    with tempfile.TemporaryDirectory() as tmp:
+        base = Path(tmp)
+        standins = _bench_arm_standins(base)
+        standins["orca"].write_text(standin)
+        prepared = _bench_arm_prepare(base)
+        runs = base / "scratch" / "orcamon-scenarios" / "benchmark" / "runs"
+        for n in (2, 3):
+            (base / f"run-{n}").symlink_to(prepared)
+        e1 = _bench_pair_entry("E1", _BENCH_METHANE, _BENCH_METHANOL, [[2, 6]], ("C", "CO"))
+        e2 = _bench_pair_entry("E2", _BENCH_METHANE, _BENCH_METHANOL, [[2, 7]], ("C", "CO"))
+        setfile = _bench_set(base, [e1, e2])
+        outcomes = base / "outcomes.jsonl"
+        env = _bench_arm_env(base, base / "calls.log", runs / "run-1", prepared)
+        env["ORCAMON_TEST_SLEEP_IN"] = "ec-1/opt"
+        env["TMPDIR"] = str(base / "scratch")
+        (base / "scratch").mkdir(parents=True, exist_ok=True)
+        argv = [sys.executable, str(repo / "docs" / "skill-evals" / "run.py"),
+                "--benchmark", "--arm", "procedure", "--set", str(setfile),
+                "--orca", str(standins["orca"]), "--xtb", str(standins["xtb"]),
+                "--crest", str(standins["crest"]), "--outcomes", str(outcomes),
+                "--out", str(base / "record"), "--keep"]
+        draft = runs / "run-1" / "ec-1" / "opt" / "job.inp"
+        interrupt(argv + ["--entries", "E2"], env, draft)
+        key = json.loads((runs / "run-1" / "run.key").read_text())
+        stamp = draft.stat().st_mtime
+        env.pop("ORCAMON_TEST_SLEEP_IN")
+        done = subprocess.run(argv, capture_output=True, text=True, env=env, timeout=900)
+        moved = runs / "run-2" / "ec-1" / "opt"
+        check("the full invocation runs E2 in run-2",
+              done.returncode == 0 and json.loads((runs / "run-2" / "run.key").read_text())
+              == key, f"{key} {(done.stdout + done.stderr)[-300:]}")
+        check("run-2 holds E2's interrupted draft, run again with --rerun",
+              (moved / "job.inp").is_file() and (moved / "job.inp").stat().st_mtime == stamp
+              and (moved / "job.out.1").is_file(),
+              f"{sorted(path.name for path in moved.iterdir()) if moved.is_dir() else None}")
+        check("no copy of E2's tree is left aside",
+              sorted(path.name for path in runs.iterdir()) == ["run-1", "run-2"],
+              f"{sorted(path.name for path in runs.iterdir())}")
+
+
 def test_the_benchmark_agent_arm_stops_what_the_agent_started():
     print("\n#265: a job the agent left running is stopped when its pair's turn "
           "ends")
@@ -33686,6 +33787,7 @@ TESTS = [
     "test_the_benchmark_record_counts_limits_and_failed_jobs",
     "test_the_benchmark_resumes_by_pair_and_reacting_pair",
     "test_the_benchmark_resumes_a_chain_cut_mid_run",
+    "test_the_benchmark_cleans_and_resumes_an_interrupted_run",
     "test_the_benchmark_agent_arm_stops_what_the_agent_started",
     "test_the_benchmark_duplicates_use_passing_ts_only",
     "test_the_pair_layout_brings_b_beside_a_in_any_frame",
