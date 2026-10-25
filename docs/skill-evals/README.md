@@ -31,6 +31,9 @@ python3 docs/skill-evals/run.py --driver claude scan_endpoint
 | `--runs N` | runs per arm: five on the headline driver, three on Claude, both settable |
 | `--timeout S` | seconds per turn, after which the run is errored |
 | `--trees` | build every playable scenario's tree and check it, starting no agent |
+| `--hit-rate` | measure the first proposal's hit rate: build each pair in `hit_rate.json`, run the real `xtb` for `sites`, ask the driver in the `sites` and `bare` conditions, and write `hit_rate.md` |
+| `--answers FILE` | with `--hit-rate`: score a synthetic answers file (a JSON list of `{"accept": [[i, j]], "answer": TEXT}`) through the same scorer, with no agent and no xtb |
+| `--xtb PATH` | the real xtb for `--hit-rate` (default: `$ORCAMON_XTB`, else `PATH`) |
 | `--score FILE` | score one recorded event stream against `--scenario-file`; print the four numbers |
 | `--recorded ARM=FILE` | from recorded runs of two arms, print the table and the verdict |
 | `--env REV` | print shell exports that make `orcamon` this revision's: `eval "$(python3 docs/skill-evals/run.py --env 56ebf27)"` (its worktree and tree stay under the scratch root, since the point is to use them; the driver's own variables are in them too, bar opencode's sign-in keys, which are no shell export) |
@@ -180,6 +183,26 @@ never the tool output.
 
 Tests gate landing; these numbers do not. A scenario that did not improve
 reopens the discussion, not the merge.
+
+### The hit rate
+
+`docs/skill-evals/hit_rate.json` holds reactant pairs whose reacting atoms are
+known from standard textbooks: `name`, `class` (one of `reaction.md`'s
+reaction-class rows), `smiles_a`, `smiles_b`, `accept` (the acceptable
+`[atom_a, atom_b]` pairs in the drafts' 0-based numbering, every equivalent
+atom included), `elements` (each accepted atom's element, written by hand as
+an independent check) and `source`.
+
+`--hit-rate` builds both drafts for every pair with the arm's own `orcamon new
+--smiles`, runs `orcamon sites` on each with the real xtb given by `--xtb` or
+`$ORCAMON_XTB`, and asks the driver to choose the pair in two conditions that
+differ only in whether the two `sites` listings are in the prompt (`sites` and
+`bare`). The driver answers from the prompt with no tool calls, on a final
+`PAIR <i> <j>` line. A hit is a pair in `accept`; a missing or malformed answer
+is a miss. The result goes to `docs/skill-evals/hit_rate.md`: the date, model,
+RDKit and xtb versions and seed, the hits per condition and per class, and
+every pair's answers. `--answers` scores a synthetic answers file through the
+same scorer, so a test can check the scoring without an agent or xtb.
 
 ### Recording a stream
 

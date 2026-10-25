@@ -22812,7 +22812,8 @@ def test_the_scenario_trees_build():
     proc = _sub.run([sys.executable, str(runner), "--trees"],
                     capture_output=True, text=True, env=env)
     out = proc.stdout + proc.stderr
-    scenarios = sorted((repo / "docs" / "skill-evals").glob("*.json"))
+    scenarios = sorted(path for path in (repo / "docs" / "skill-evals").glob("*.json")
+                       if path.stem != "hit_rate")
     playable = [path.stem for path in scenarios if "messages" in _json.loads(path.read_text())]
     skipped = [path.stem for path in scenarios if path.stem not in playable]
 
@@ -28756,6 +28757,113 @@ def test_the_scenario_runner_stand_in_prints_fukui():
               first_line)
 
 
+def test_the_hit_rate_scores_answers():
+    print("\nthe hit-rate mode scores synthetic answers through its scorer")
+    import json
+    import subprocess
+    import sys
+    import tempfile
+    from pathlib import Path
+
+    repo = Path(__file__).resolve().parents[1]
+    runner = repo / "docs" / "skill-evals" / "run.py"
+    with tempfile.TemporaryDirectory() as tmp:
+        answers = Path(tmp) / "answers.json"
+        answers.write_text(json.dumps([
+            {"accept": [[3, 5]], "answer": "thinking first\nPAIR 3 5"},
+            {"accept": [[3, 5]], "answer": "PAIR 5 3"},
+            {"accept": [[3, 5]], "answer": "the pair is in the prose only"},
+            {"accept": [[3, 5]], "answer": "PAIR 1 2\nPAIR 3 5"},
+        ]))
+        done = subprocess.run([sys.executable, str(runner), "--hit-rate",
+                               "--answers", str(answers), "--json"],
+                              capture_output=True, text=True)
+        try:
+            doc = json.loads(done.stdout)
+        except ValueError:
+            doc = None
+        check("the mode's scorer runs with no agent and no xtb",
+              doc is not None and len(doc) == 4, done.stdout + done.stderr)
+        check("an answered pair in accept is a hit",
+              doc is not None and doc[0]["hit"] is True and doc[0]["pair"] == [3, 5],
+              f"{doc}")
+        check("the order is Partner A's atom then Partner B's, so a swap is a miss",
+              doc is not None and doc[1]["hit"] is False and doc[1]["pair"] == [5, 3],
+              f"{doc}")
+        check("an answer with no PAIR line is a miss",
+              doc is not None and doc[2]["hit"] is False and doc[2]["pair"] is None,
+              f"{doc}")
+        check("the last PAIR line wins",
+              doc is not None and doc[3]["hit"] is True and doc[3]["pair"] == [3, 5],
+              f"{doc}")
+
+
+def test_the_hit_rate_set_is_valid():
+    print("\nthe hit-rate set is valid against the drafts new --smiles writes")
+    import json
+    import tempfile
+    from pathlib import Path
+
+    from rdkit import Chem
+
+    root = Path(__file__).resolve().parents[1]
+    entries = json.loads((root / "docs" / "skill-evals" / "hit_rate.json").read_text())
+    check("the set holds 15 to 20 pairs", 15 <= len(entries) <= 20, f"{len(entries)}")
+    fields = {"name", "class", "smiles_a", "smiles_b", "accept", "elements", "source"}
+    check("every entry carries its fields",
+          all(fields <= set(entry) for entry in entries),
+          f"{[sorted(fields - set(entry)) for entry in entries if not fields <= set(entry)]}")
+    text = (root / "src" / "orcamon" / "skill" / "reaction.md").read_text()
+    table = text.split("| Reaction class |", 1)[1].split("\n\n", 1)[0]
+    classes = [line.split("|")[1].strip() for line in table.splitlines()[1:]
+               if line.strip().startswith("|") and "---" not in line]
+    covered = {entry["class"] for entry in entries}
+    check("every class is one of reaction.md's reaction-class rows",
+          covered <= set(classes), f"{sorted(covered - set(classes))}")
+    check("every row of the reaction-class table is covered at least once",
+          set(classes) <= covered, f"{sorted(set(classes) - covered)}")
+    with tempfile.TemporaryDirectory() as tmp:
+        base = Path(tmp)
+        drafts = base / "root"
+        drafts.mkdir()
+        problems = []
+        for entry in entries:
+            for side in ("a", "b"):
+                smiles = entry[f"smiles_{side}"]
+                name = f"{entry['name']}-{side}"
+                code, out, err = _new_smiles_job(drafts, smiles, name)
+                if code != 0:
+                    problems.append(f"{name}: new --smiles {smiles} exits {code} "
+                                    f"{(out + err)[-120:]}")
+                    continue
+                lines = (drafts / name / "job.xyz").read_text().splitlines()
+                count = int(lines[0])
+                elements = [line.split()[0] for line in lines[2:2 + count]]
+                axis = 0 if side == "a" else 1
+                for pair in entry["accept"]:
+                    atom = pair[axis]
+                    want = entry["elements"][axis]
+                    if atom >= count:
+                        problems.append(f"{name}: atom {atom} past {count}")
+                    elif elements[atom] != want:
+                        problems.append(f"{name}: atom {atom} is {elements[atom]}, "
+                                        f"not {want}")
+        check("every SMILES is accepted and every accepted atom is the element the "
+              "entry says, written by hand", not problems, f"{problems[:6]}")
+    acrolein = [entry for entry in entries
+                if entry["class"] == "Conjugate (Michael) addition"
+                and "C=CC=O" in (entry["smiles_a"], entry["smiles_b"])]
+    check("an acrolein Michael addition is in the set", bool(acrolein), f"{acrolein}")
+    # The acrolein skeleton only: the heavy atoms keep the draft's numbering.
+    mol = Chem.MolFromSmiles("C=CC=O")
+    beta = Chem.MolFromSmarts("[CH2]=[CH]-[CH]=[O]").GetSubstructMatch(mol)[1]
+    naming_beta = [entry for entry in acrolein
+                   if any(pair[1 if entry["smiles_b"] == "C=CC=O" else 0] == beta
+                          for pair in entry["accept"])]
+    check("its accept names the beta-carbon, not the oxygen",
+          bool(naming_beta), f"beta atom {beta}: {[(e['name'], e['accept']) for e in acrolein]}")
+
+
 TESTS = [
     "test_the_core_needs_only_the_standard_library",
     "test_the_jobs_list_modules_stay_terminal_free",
@@ -29169,6 +29277,8 @@ TESTS = [
     "test_the_reaction_present_scenario_states_what_it_measures",
     "test_the_docs_name_the_reacting_pair",
     "test_the_scenario_runner_stand_in_prints_fukui",
+    "test_the_hit_rate_scores_answers",
+    "test_the_hit_rate_set_is_valid",
 
 ]
 
