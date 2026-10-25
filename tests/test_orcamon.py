@@ -28856,7 +28856,7 @@ def test_the_hit_rate_set_is_valid():
     check("an acrolein Michael addition is in the set", bool(acrolein), f"{acrolein}")
     # The acrolein skeleton only: the heavy atoms keep the draft's numbering.
     mol = Chem.MolFromSmiles("C=CC=O")
-    beta = Chem.MolFromSmarts("[CH2]=[CH]-[CH]=[O]").GetSubstructMatch(mol)[1]
+    beta = Chem.MolFromSmarts("[CH2]=[CH]-[CH]=[O]").GetSubstructMatch(mol)[0]
     naming_beta = [entry for entry in acrolein
                    if any(pair[1 if entry["smiles_b"] == "C=CC=O" else 0] == beta
                           for pair in entry["accept"])]

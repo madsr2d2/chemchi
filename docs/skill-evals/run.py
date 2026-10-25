@@ -2445,7 +2445,7 @@ def cmd_hit_rate(args) -> int:
             for condition in CONDITIONS:
                 for index in range(1, runs + 1):
                     tree = trees / entry["name"] / condition / f"run-{index}"
-                    tree.mkdir(parents=True)
+                    (tree / "partners").mkdir(parents=True)
                     arm.use_tree(tree)
                     env = arm.root_env(tree, args.driver)
 
@@ -2453,9 +2453,20 @@ def cmd_hit_rate(args) -> int:
                         return subprocess.run([str(arm.bin / "orcamon"), *argv], cwd=tree,
                                               env=env, capture_output=True, text=True)
 
-                    for side, smiles in (("a", entry["smiles_a"]), ("b", entry["smiles_b"])):
-                        run(["new", "--smiles", smiles, "--no-focus",
-                             "--draft", f"partners/{side}"])
+                    built = [run(["new", "--smiles", smiles, "--no-focus",
+                                  "--draft", f"partners/{side}"])
+                             for side, smiles in (("a", entry["smiles_a"]),
+                                                  ("b", entry["smiles_b"]))]
+                    if any(done.returncode != 0 for done in built):
+                        failed = next(done for done in built if done.returncode != 0)
+                        answer = ("new --smiles failed: "
+                                  + " ".join((failed.stdout + failed.stderr).split())[:300])
+                        results.append({"name": entry["name"], "class": entry["class"],
+                                        "condition": condition, "run": index,
+                                        "answer": answer, "pair": None, "hit": False})
+                        print(f"{entry['name']} · {condition} · {args.driver} run {index}: "
+                              f"miss (no drafts)", flush=True)
+                        continue
                     elements_a = _hit_rate_elements(tree / "partners" / "a" / "job.xyz")
                     elements_b = _hit_rate_elements(tree / "partners" / "b" / "job.xyz")
                     found, found_seed = _hit_rate_versions(
@@ -2513,7 +2524,7 @@ def cmd_hit_rate(args) -> int:
         "missing or malformed answer is a miss.", "",
     ])
     table = _hit_rate_table(results)
-    HIT_RATE_MD.write_text(header + table + "\n")
+    HIT_RATE_MD.write_text(header + "\n" + table + "\n")
     print()
     print(table)
     print()
