@@ -2533,6 +2533,41 @@ def cmd_hit_rate(args) -> int:
 
 
 # --------------------------------------------------------------------------
+# The benchmark: the reaction workflow on TS-tools' set (#257)
+# --------------------------------------------------------------------------
+
+def benchmark_code():
+    """The benchmark's package, beside this runner. Imported when a
+    `--benchmark` mode runs, so a copy of this file alone still runs every
+    other mode (`test_the_scenario_runner_keeps_a_live_job_running` copies it
+    that way)."""
+    if str(HERE) not in sys.path:
+        sys.path.insert(0, str(HERE))
+    from benchmark import listing
+    return listing
+
+
+def cmd_benchmark_list(args) -> int:
+    """List the benchmark's set: every entry, its scope and its bond counts."""
+    listing = benchmark_code()
+    try:
+        document = listing.load_set(args.set)
+    except listing.SetError as exc:
+        raise SystemExit(f"--benchmark: {exc}")
+    if args.json:
+        print(json.dumps(listing.listed(document), indent=1, sort_keys=True))
+    else:
+        print(listing.render_text(document))
+    return 0
+
+
+def cmd_benchmark(args) -> int:
+    if args.list:
+        return cmd_benchmark_list(args)
+    raise SystemExit("--benchmark needs a mode: --list")
+
+
+# --------------------------------------------------------------------------
 # The command line
 # --------------------------------------------------------------------------
 
@@ -2560,6 +2595,11 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--hit-rate", action="store_true",
                         help="measure the first proposal's hit rate on hit_rate.json and write "
                              "hit_rate.md (needs the real xtb)")
+    parser.add_argument("--benchmark", action="store_true",
+                        help="measure the reaction workflow on TS-tools' reaction set "
+                             "(--list, --score-tree, --dry, --record: see the README)")
+    parser.add_argument("--set", metavar="FILE",
+                        help="with --benchmark: read another set file, for tests")
     parser.add_argument("--answers", metavar="FILE",
                         help="with --hit-rate: score a synthetic answers file through the same "
                              "scorer, with no agent and no xtb")
@@ -2590,6 +2630,8 @@ def parse_recorded(values: list) -> list:
 def main(argv: list) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
+    if args.benchmark:
+        return cmd_benchmark(args)
     if args.list:
         return cmd_list(args)
     if args.trees:
