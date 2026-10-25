@@ -4817,16 +4817,32 @@ class MonitorApp(App):
         bottom border names the job the pane draws, so a maximized pane still
         names its file (D3).
 
-        The pair view (#243) names both jobs as `A | B`, and its measurement
-        -- like everything else about its picks -- is the first job's, in
-        its own numbering; no distance is drawn across the two molecules."""
+        The pair view (#243) names both jobs as `A | B`. A measurement is drawn
+        only between picks inside one molecule -- two to four of them, in that
+        molecule's own numbering -- and never across the two, which is an
+        artefact of the layout (#245); the first job's is preferred when both
+        molecules have two picks. The `view` document's `measurement` stays the
+        first job's, so picks inside the second job draw a title measurement
+        but no document one."""
         pair = geometry.session.pair
         if pair is not None:
             first = pair.atoms[:pair.first_count]
-            a_picks = tuple(i for i in geometry.session.picks
-                            if i < pair.first_count)
+            second = pair.atoms[pair.first_count:]
+            picks = tuple(geometry.session.picks)
+            a_picks = tuple(i for i in picks if i < pair.first_count)
+            b_picks = tuple(i - pair.first_count for i in picks
+                            if i >= pair.first_count)
             title = f"{pair.labels[0]} | {pair.labels[1]} · {self._geometry_title()}"
-            picked = describe_measurement(first, a_picks)
+            if len(a_picks) >= 2:
+                picked = describe_measurement(first, a_picks)
+            elif len(b_picks) >= 2:
+                picked = describe_measurement(second, b_picks)
+            elif len(a_picks) == 1:
+                # One pick on the first job names its atom, as the single view
+                # does; the doc's selection is likewise the first job's.
+                picked = describe_measurement(first, a_picks)
+            else:
+                picked = ""
             if picked:
                 title += f" · {picked}"
             if geometry.border_title != title:
