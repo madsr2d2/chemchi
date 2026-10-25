@@ -51,9 +51,13 @@ _FUKUI_ROW_RE = re.compile(
 # copies. SMILES carry no spaces.
 _NEW_SMILES_RE = re.compile(r"^#\s*orcamon new:\s*smiles\s+(\S+)", re.IGNORECASE)
 
-# A CREST job's first line, naming the job it was derived from: the label
-# ends at the ` · ` that starts the point's description.
-_CREST_JOB_RE = re.compile(r"^#\s*orcamon crest job:\s*(.+?)\s*(?:·|$)", re.IGNORECASE)
+# A CREST job's first line, or a draft's newest, naming the job it was
+# derived from: the label ends at the ` · ` that starts the point's description.
+_PARENT_RE = re.compile(r"^#\s*orcamon (?:crest job|draft):\s*(.+?)\s*(?:·|$)",
+                        re.IGNORECASE)
+
+# Any `new:` Provenance line, from a file or a SMILES: the start of a lineage.
+_NEW_RE = re.compile(r"^#\s*orcamon new:", re.IGNORECASE)
 
 # How many candidates of one role the text prints; --json lists them all.
 TEXT_PER_ROLE = 5
@@ -108,10 +112,12 @@ def _provenance_lines(job) -> list[str]:
 
 def _provenance_smiles(job, opts, warnings) -> str | None:
     """The SMILES on the job's or an ancestor's leading `new: smiles …`
-    Provenance line, or None. A draft copies its ancestors' lines, and a
-    CREST job names the job it was derived from on its `crest job:` line,
-    which is followed (a CREST job of a CREST job too). When a named ancestor
-    cannot be read, a warning says why the bonds come from the geometry."""
+    Provenance line, or None. A draft copies its ancestors' lines, so a header
+    holding any `new:` line holds its whole lineage. A header without one
+    names its parent on its newest `crest job:` or `draft:` line -- a CREST
+    job, an ORCA job derived from a CREST job, a `--like` draft -- and that
+    parent is followed, by its exact label. When a named parent cannot be
+    read, a warning says why the bonds come from the geometry."""
     seen: set[str] = set()
     while True:
         lines = _provenance_lines(job)
@@ -119,22 +125,31 @@ def _provenance_smiles(job, opts, warnings) -> str | None:
             match = _NEW_SMILES_RE.match(line)
             if match is not None:
                 return match.group(1)
-        matches = (_CREST_JOB_RE.match(line) for line in lines)
-        parent = next((match.group(1) for match in matches if match is not None), None)
+        if any(_NEW_RE.match(line) for line in lines):
+            return None
+        parents = (_PARENT_RE.match(line) for line in lines)
+        parent = next((match.group(1) for match in parents if match is not None), None)
         if parent is None:
             return None
         if parent in seen:
-            warnings.append(f"the CREST job's lineage names {parent} again: "
+            warnings.append(f"the job's lineage names {parent} again: "
                             "the bonds come from the geometry")
             return None
         seen.add(parent)
         try:
-            job = _load(opts, parent, exclude=(glob.escape(job.label),))
+            found = _load(opts, parent, exclude=(glob.escape(job.label),))
         except ResolveError as exc:
-            warnings.append(f"the CREST job was derived from {parent}, whose Provenance "
-                            f"line cannot be read ({exc}): the bonds come from the "
+            found, why = None, str(exc)
+        else:
+            # The label a writer recorded is exact; `resolve`'s substring match
+            # would take a sibling whose label merely contains it.
+            why = f"the job found is {found.label}, not {parent}"
+        if found is None or found.label != parent:
+            warnings.append(f"the job was derived from {parent}, whose Provenance "
+                            f"line cannot be read ({why}): the bonds come from the "
                             "geometry")
             return None
+        job = found
 
 
 def _fukui(flags: _Flags, atoms: list, charge: int | None, mult: int | None,
