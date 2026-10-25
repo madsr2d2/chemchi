@@ -1213,6 +1213,7 @@ positional arguments:
                         it as XYZ
     check               what in a job's input would fail or mislead before it runs
     connectivity        the bonds a run formed and broke
+    sites               the candidate reacting atoms of a job, by role and Fukui index
     run                 start ORCA on a job on this machine, after checking it
     stop                stop a job's ORCA run on this machine: its whole process tree
     clean               delete a job's own scratch files (displaced-gradient, cosmo,
@@ -2075,6 +2076,42 @@ options:
                         the DOCKER structure number
   --json                print one JSON document instead of text
   --max-lines N         cap on text output lines (default: 60)
+```
+
+### `orcamon sites`
+
+```
+usage: orcamon sites [-h] [--root DIR] [--liveness {auto,process,slurm,mtime}]
+                     [--quiet-after S] [--no-cache] [--point N | --step S] [--no-fukui]
+                     [--xtb PATH] [--json]
+                     JOB
+
+the candidate reacting atoms of a job, by role and Fukui index
+
+example: orcamon sites partners/benzyl-alcohol
+
+positional arguments:
+  JOB                   a job directory, a .inp/.out file, or (part of) a job's label
+
+options:
+  -h, --help            show this help message and exit
+  --root DIR            where jobs are looked for (default: $ORCAMON_ROOT or .)
+  --liveness {auto,process,slurm,mtime}
+                        how a job is known to be running (default: auto)
+  --quiet-after S       seconds without output before a job of unknown liveness is
+                        called quiet (default: 1800)
+  --no-cache            parse every output from scratch; neither read nor write the
+                        state cache
+  --point N             a point on an IRC or NEB path, a CREST ensemble or an ORCA-
+                        DOCKER pose set: the signed IRC point (0 is the TS, negative is
+                        backward), the NEB image, the conformer (1 is the lowest), or
+                        the DOCKER structure number
+  --step S              scan step (its last cycle)
+  --no-fukui            skip the xtb Fukui calculation: list the roles, ordered by atom
+                        number
+  --xtb PATH            the xtb binary (default: $ORCAMON_XTB, or the env file, else xtb
+                        on PATH)
+  --json                print one JSON document instead of text
 ```
 
 ### `orcamon run`
