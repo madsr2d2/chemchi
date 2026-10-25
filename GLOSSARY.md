@@ -327,32 +327,42 @@ the coordinate the coarse and fine scans hold.
 _Avoid_: picked pair, reactive atoms
 
 **Encounter complex (EC)**:
-The associated complex ORCA-DOCKER returns at GFN level from the partners'
-lowest conformers, under a bias toward the reacting pair. Its project-level
-optimisation is the **optimised EC**, the minimum that seeds the coarse scan
-and that the Reactant complex is compared with. The EC is not a result, and
-neither is the Reactant complex, which is the minimum an IRC reaches.
+One of the up to three associated complexes ORCA-DOCKER returns, one per
+docked guest conformer, at the xtb level under a bias toward the reacting
+pair. Its optimisation at the xtb level gives the **optimised EC**: the
+minimum its chain's coarse scan starts from, and the one its Reactant complex
+is compared with. It is geometry only.
 _Avoid_: reactant complex, docking pose, RC
 
 **Coarse scan**:
-The cheap relaxed scan, at GFN level, of the reacting pair's distance from the
+The relaxed scan, at the xtb level, of the reacting pair's distance from an
 optimised EC to the bond length; its maximum places the fine scan.
 _Avoid_: pre-scan, low-level scan
 
 **Fine scan**:
-The relaxed scan at the project level over a window around the coarse
-maximum; its maximum seeds the TS search.
+The relaxed scan, at the xtb level, over a window around the coarse maximum;
+its maximum seeds the TS search.
 _Avoid_: high-level scan, refinement scan
 
 **Reaction folder**:
 The folder a reaction run writes, named for the two partners, holding the
-conformer searches, the EC, the scans and the TS.
+conformer searches, the docking job, and a folder for each EC with its own
+chain: its optimised EC, the coarse and fine scans, and the TS with its IRC,
+RC and PC.
 _Avoid_: project folder, run folder
+
+**Seed set**:
+What a reaction run hands over for refinement. For each distinct TS, its
+optimised EC, the TS, and its Reactant and Product complexes, all at the
+xtb level. Not a result.
+_Avoid_: results, final geometries
 
 **Reactant complex (RC)**:
 The minimum an IRC reaches in one direction from a transition state: the
-species the forward reaction starts from. It is the person who says which
-endpoint is the reactant, not the IRC's forward or backward sign.
+species the forward reaction starts from. The person says which endpoint is
+the reactant, not the IRC's forward or backward sign — except in a
+reaction run, where the reactant is the endpoint whose reacting pair is
+farther apart.
 _Avoid_: reagent, reactant
 
 **Product complex (PC)**:
@@ -382,7 +392,9 @@ The energy a reaction climbs from an endpoint complex to its transition state:
 forward `E(TS)-E(RC)`, reverse `E(TS)-E(PC)`. The electronic barrier is the
 difference of the single-point energies; the free-energy barrier is the
 difference of the two species' composite free energies, plus a fixed
-1 atm→1 M term.
+1 atm→1 M term. In a reaction run, an exploratory barrier from the
+geometry-tier jobs themselves is reported only for a Seed set, and is always
+labelled exploratory.
 _Avoid_: activation energy, Ea
 
 **Round**:
