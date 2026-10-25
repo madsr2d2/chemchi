@@ -113,7 +113,7 @@ Every ORCA job written with `--keywords` carries `PALn` on that line. n is
 the machine's physical core count (`lscpu`: cores per socket times sockets;
 ORCA's MPI counts cores, not hardware threads) divided by the number of
 chains running at the same time, rounded down to a value ORCA has a keyword
-for: 2 to 8, or 16. Below 2, leave `PALn` out. On 24 cores with three chains,
+for: 2 to 8, 16, 32 or 64. Below 2, leave `PALn` out. On 24 cores with three chains,
 n is 8. The docking job runs serially: `dock` writes no `%pal`, and the
 estimate counts it as serial (measured: about ten minutes for three guest
 conformers on a 27-atom complex). CREST takes every CPU, and the
