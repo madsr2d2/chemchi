@@ -39,6 +39,8 @@ python3 docs/skill-evals/run.py --driver claude scan_endpoint
 | `--entry RID` | with `--benchmark`: the set entry to score; repeatable |
 | `--bonds FILE` | with `--benchmark`: score a JSON with `elements`, `rc` and `pc` bonds in place of `--score-tree` |
 | `--outcomes FILE` | with `--benchmark`: the outcome store, one JSON line per scored run; a finished run is not scored again |
+| `--record` | with `--benchmark`: write `record.md` and `record.json` from `--outcomes` |
+| `--out DIR` | with `--benchmark`: where the record goes (default: `docs/skill-evals/benchmark`) |
 | `--xtb PATH` | the real xtb for `--hit-rate` (default: `$ORCAMON_XTB`, else `PATH`) |
 | `--score FILE` | score one recorded event stream against `--scenario-file`; print the four numbers |
 | `--recorded ARM=FILE` | from recorded runs of two arms, print the table and the verdict |
@@ -280,4 +282,16 @@ reaction, up to symmetry. `--bonds` takes the same comparison with no tree,
 from `{"elements", "rc", "pc"}`. `--outcomes FILE` appends each finished
 run as one JSON line, and a run already in it is printed with its stored
 verdict and `(finished, not re-scored)`.
+
+`--record --outcomes FILE` writes the record and its JSON (by default
+`benchmark/record.md` and `benchmark/record.json`, or `--out DIR`) from the
+whole store: a header naming the date, the orcamon and `reaction.md`
+revisions, the set's commit, the ORCA, xtb and CREST versions, the driver and
+model, the cores, the wall-clock limit and the solvent; each arm's funnel and
+miss stages; a table by reactant pair and one by bond-change signature; each
+run's wall time and the reacting pair of every hit; every passing TS that led
+somewhere else, with its bond changes; and the gap between the arms per
+reactant pair when both are in the store. The record holds outcomes, stages,
+counts, bond-change signatures and wall times only: no energy, geometry,
+frequency or output text from ORCA (#248).
 

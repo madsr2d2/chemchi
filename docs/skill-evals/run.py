@@ -2632,12 +2632,33 @@ def cmd_benchmark_score(args) -> int:
     return 0
 
 
+def cmd_benchmark_record(args) -> int:
+    """Write the record and its JSON from the outcome store."""
+    listing = benchmark_code()
+    from benchmark import record
+
+    if not args.outcomes:
+        raise SystemExit("--benchmark --record needs --outcomes FILE")
+    try:
+        document = listing.load_set(args.set)
+    except listing.SetError as exc:
+        raise SystemExit(f"--benchmark: {exc}")
+    facts, outcomes = record.read_store(args.outcomes)
+    out = Path(args.out) if args.out else HERE / "benchmark"
+    markdown, data = record.write(document, outcomes, facts, out)
+    print(f"wrote {markdown}")
+    print(f"wrote {data}")
+    return 0
+
+
 def cmd_benchmark(args) -> int:
     if args.list:
         return cmd_benchmark_list(args)
     if args.score_tree or args.bonds:
         return cmd_benchmark_score(args)
-    raise SystemExit("--benchmark needs a mode: --list, --score-tree or --bonds")
+    if args.record:
+        return cmd_benchmark_record(args)
+    raise SystemExit("--benchmark needs a mode: --list, --score-tree, --bonds or --record")
 
 
 # --------------------------------------------------------------------------
@@ -2682,6 +2703,11 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--bonds", metavar="FILE",
                         help="with --benchmark: score a JSON with elements, rc and pc bonds "
                              "in place of --score-tree")
+    parser.add_argument("--record", action="store_true",
+                        help="with --benchmark: write the record and its JSON from --outcomes")
+    parser.add_argument("--out", metavar="DIR",
+                        help="with --benchmark: where the record goes "
+                             "(default: docs/skill-evals/benchmark)")
     parser.add_argument("--answers", metavar="FILE",
                         help="with --hit-rate: score a synthetic answers file through the same "
                              "scorer, with no agent and no xtb")

@@ -375,6 +375,23 @@ an atom `sites` lists with a role (nucleophile, electrophile, H donor, H
 acceptor, radical) and that role's Fukui index.
 _Avoid_: reactive centre, hot spot
 
+**Condensed graph of reaction (CGR)**:
+The reactant and product complexes' bond graphs as one graph: its nodes are
+the atoms, labelled by element, and its edges are the bonds, marked kept
+(when both complexes hold it), formed (only the product) or broken (only the
+reactant). Two CGRs are the same reaction when an isomorphism carries one
+onto the other, labels and all, so symmetry-equivalent atoms count as the
+same. Bond orders, charges and stereochemistry are not in it.
+_Avoid_: reaction fingerprint, bond-change list
+
+**Miss stage**:
+The one step a benchmark run stopped at when it did not reach its product:
+built failed, no barrier, gate failed, endpoints failed or another reaction.
+A run's stage is the most advanced any of its encounter complexes reached, so
+a run that stopped at one EC's gate is still scored from another EC that
+reached a TS.
+_Avoid_: failure kind, error stage
+
 **Pair view**:
 Two jobs drawn in the one geometry pane for picking, each in its own
 numbering; read-only apart from the picks.
