@@ -534,11 +534,31 @@ print(f"          program call               : xtb {' '.join(sys.argv[1:])}", fl
 print(f"ENV OMP_NUM_THREADS={os.environ.get('OMP_NUM_THREADS')}", flush=True)
 print(f"ENV OMP_STACKSIZE={os.environ.get('OMP_STACKSIZE')}", flush=True)
 print(f"ENV XTBEXE={os.environ.get('XTBEXE')}", flush=True)
+if os.environ.get("ORCAMON_FAKE_XTB_FAIL"):
+    print("abnormal termination of xtb", flush=True)
+    sys.exit(1)
 if "FAKE_FAIL" in sys.argv[1:]:
     print("abnormal termination of xtb", flush=True)
     sys.exit(1)
+if os.environ.get("ORCAMON_FAKE_XTB_HANG"):
+    time.sleep(60)
 if "FAKE_STUBBORN" in sys.argv[1:]:
     signal.signal(signal.SIGTERM, signal.SIG_IGN)
+if "--vfukui" in sys.argv[1:]:
+    import json
+    geometry = next((arg for arg in sys.argv[1:] if arg.endswith(".xyz")), None)
+    lines = open(geometry).read().splitlines() if geometry else []
+    count = int(lines[0]) if lines else 0
+    elements = [line.split()[0] for line in lines[2:2 + count]]
+    values = json.loads(os.environ.get("ORCAMON_FAKE_FUKUI", "[]"))
+    print("Fukui functions:", flush=True)
+    print("     #        f(+)     f(-)     f(0)", flush=True)
+    for index, element in enumerate(elements, 1):
+        triple = values[index - 1] if index - 1 < len(values) else [0.0, 0.0, 0.0]
+        print(f"{index:6d}{element:<2} {triple[0]:8.3f} {triple[1]:8.3f} "
+              f"{triple[2]:8.3f}", flush=True)
+    print("           -------------------------------------------------", flush=True)
+    sys.exit(0)
 subprocess.Popen(["sleep", "60"])
 time.sleep(60)
 '''
@@ -27398,6 +27418,511 @@ def test_the_docs_name_the_pair_view():
           "the focus block is stale")
 
 
+def _sites_cli(root):
+    """The common arguments of a `sites` test: this root, no cache."""
+    return ["--root", str(root), "--liveness", "mtime", "--no-cache"]
+
+
+@contextlib.contextmanager
+def _fake_xtb_on_path(binary_dir, values=None, fail=False, hang=False):
+    """The stand-in xtb first on PATH, with the Fukui values or failure the
+    test sets. `values` is the atom-order `[f_plus, f_minus, f_zero]` list the
+    stand-in prints; every environment variable touched is restored."""
+    import json
+
+    fake = _fake_program(binary_dir, "xtb")
+    keys = ("PATH", "ORCAMON_XTB", "ORCAMON_FAKE_FUKUI",
+            "ORCAMON_FAKE_XTB_FAIL", "ORCAMON_FAKE_XTB_HANG")
+    saved = {key: os.environ.get(key) for key in keys}
+    os.environ["PATH"] = os.pathsep.join([str(fake.parent), saved["PATH"] or ""])
+    os.environ.pop("ORCAMON_XTB", None)
+    if values is None:
+        os.environ.pop("ORCAMON_FAKE_FUKUI", None)
+    else:
+        os.environ["ORCAMON_FAKE_FUKUI"] = json.dumps(values)
+    if fail:
+        os.environ["ORCAMON_FAKE_XTB_FAIL"] = "1"
+    else:
+        os.environ.pop("ORCAMON_FAKE_XTB_FAIL", None)
+    if hang:
+        os.environ["ORCAMON_FAKE_XTB_HANG"] = "1"
+    else:
+        os.environ.pop("ORCAMON_FAKE_XTB_HANG", None)
+    try:
+        yield fake
+    finally:
+        for key, value in saved.items():
+            if value is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = value
+
+
+def _new_smiles_job(root, smiles, name, *extra):
+    """`orcamon new --smiles` in `root`, with a draft named `name`."""
+    return _orcamon([*_sites_cli(root), "new", "--smiles", smiles,
+                     "--draft", str(root / name), "--no-focus", *extra])
+
+
+def test_sites_ranks_benzyl_alcohols_candidates():
+    print("\nsites: benzyl alcohol's benzylic H lead f(-), the O is a nucleophile")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        base = Path(tmp)
+        root, binaries = base / "root", base / "bin"
+        root.mkdir()
+        code, out, err = _new_smiles_job(root, "OCc1ccccc1", "benzyl")
+        check("the SMILES job is written", code == 0, f"{code} {(out + err)!r}")
+        # In this geometry's atom order (O0, C1, ring C2-C7, H8 on O, H9-H10
+        # on the benzylic C, ring H11-H15): the two benzylic H tie on f(-) and
+        # lead the O-H H, in the order the numbers break the tie.
+        values = [[0.0, 0.0, 0.0] for _ in range(16)]
+        values[0] = [0.0, 0.10, 0.05]
+        values[8] = [0.0, 0.05, 0.025]
+        values[9] = [0.0, 0.20, 0.10]
+        values[10] = [0.0, 0.20, 0.10]
+        with _fake_xtb_on_path(binaries, values):
+            code, doc, err = _json([*_sites_cli(root), "sites", "benzyl"])
+            check("exit 0, a document of the spec's keys, and bonds_from smiles",
+                  code == 0 and doc is not None
+                  and set(doc) == {"schema", "job", "point", "atom_count", "charge",
+                                   "mult", "bonds_from", "fukui", "sites",
+                                   "flexibility", "warnings"}
+                  and doc["bonds_from"] == "smiles" and doc["warnings"] == [],
+                  f"{code} {doc} {err!r}")
+            h_donors = [row for row in doc["sites"] if row["role"] == "H donor"]
+            check("the benzylic H are ranks 1 and 2 by atom number at their tie, "
+                  "then the O-H H is rank 3",
+                  [(row["atom"], row["element"], row["rank"]) for row in h_donors]
+                  == [(9, "H", 1), (10, "H", 2), (8, "H", 3)]
+                  and abs(h_donors[0]["index"] - 0.20) < 1e-9
+                  and abs(h_donors[2]["index"] - 0.05) < 1e-9,
+                  f"{h_donors}")
+            nucleophile = [row for row in doc["sites"] if row["role"] == "nucleophile"]
+            check("the O is a nucleophile, rank 1 at its f(-) value",
+                  [(row["atom"], row["element"], row["rank"]) for row in nucleophile]
+                  == [(0, "O", 1)]
+                  and abs(nucleophile[0]["index"] - 0.10) < 1e-9,
+                  f"{nucleophile}")
+            check("fukui is GFN2 and its f_minus is in atom order",
+                  doc["fukui"]["method"] == "GFN2"
+                  and len(doc["fukui"]["f_minus"]) == 16
+                  and abs(doc["fukui"]["f_minus"][9] - 0.20) < 1e-9
+                  and abs(doc["fukui"]["f_minus"][8] - 0.05) < 1e-9,
+                  f"{doc['fukui']}")
+            check("flexibility is the spec's 1 rotatable bond, no ring, not rigid",
+                  doc["flexibility"] == {"rotatable_bonds": 1, "flexible_rings": [],
+                                         "rigid": False},
+                  f"{doc['flexibility']}")
+
+            code, out, err = _orcamon([*_sites_cli(root), "sites", "benzyl"])
+            lines = out.splitlines()
+            h_lines = [line for line in lines if line.split()[:1] in (["9"], ["10"], ["8"])]
+            check("the text puts the flexibility line first and prints the H donors "
+                  "in rank order with f(-) and the rank",
+                  code == 0 and lines[0].startswith("rigid: no")
+                  and len(h_lines) == 3 and h_lines[0].split()[0] == "9"
+                  and "#1" in h_lines[0] and "#2" in h_lines[1]
+                  and "#3" in h_lines[2] and "f(-) 0.200" in h_lines[0],
+                  f"{code} {lines} {err!r}")
+
+
+def test_sites_finds_dmdo_cyclohexane_and_benzoquinone_sites():
+    print("\nsites: dioxirane O are electrophiles; flexibility tells the rings apart")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        base = Path(tmp)
+        root, binaries = base / "root", base / "bin"
+        root.mkdir()
+        code, out, err = _new_smiles_job(root, "CC1(C)OO1", "dmdo")
+        check("the DMDO job is written", code == 0, f"{code} {(out + err)!r}")
+        # C0, C1(ring), C2, O3, O4, H5-H10: the two ring O's f(+) values.
+        values = [[0.0, 0.0, 0.0] for _ in range(11)]
+        values[3] = [0.15, 0.0, 0.0]
+        values[4] = [0.31, 0.0, 0.0]
+        with _fake_xtb_on_path(binaries, values):
+            code, doc, err = _json([*_sites_cli(root), "sites", "dmdo"])
+            electrophiles = [row for row in doc["sites"]
+                             if row["role"] == "electrophile"]
+            check("both ring O are electrophiles, ranked by the f(+) values set",
+                  code == 0
+                  and [(row["atom"], row["element"], row["rank"]) for row in electrophiles]
+                  == [(4, "O", 1), (3, "O", 2)]
+                  and abs(electrophiles[0]["index"] - 0.31) < 1e-9
+                  and abs(electrophiles[1]["index"] - 0.15) < 1e-9,
+                  f"{code} {electrophiles} {err!r}")
+            check("DMDO is rigid", doc["flexibility"] == {"rotatable_bonds": 0,
+                                                         "flexible_rings": [],
+                                                         "rigid": True},
+                  f"{doc['flexibility']}")
+
+        code, out, err = _new_smiles_job(root, "C1CCCCC1", "cyclohexane")
+        with _fake_xtb_on_path(binaries):
+            code2, doc, err2 = _json([*_sites_cli(root), "sites", "cyclohexane",
+                                      "--no-fukui"])
+            check("cyclohexane has 0 rotatable bonds, one 6-atom flexible ring, and is "
+                  "not rigid",
+                  code == 0 and code2 == 0
+                  and doc["flexibility"] == {"rotatable_bonds": 0,
+                                             "flexible_rings": [[0, 1, 2, 3, 4, 5]],
+                                             "rigid": False},
+                  f"{code} {code2} {doc['flexibility']} {err2!r}")
+
+        code, out, err = _new_smiles_job(root, "O=C1C=CC(=O)C=C1", "benzoquinone")
+        with _fake_xtb_on_path(binaries):
+            code2, doc, err2 = _json([*_sites_cli(root), "sites", "benzoquinone",
+                                      "--no-fukui"])
+            check("benzoquinone has no sp3 ring atom, so it is rigid",
+                  code == 0 and code2 == 0
+                  and doc["flexibility"] == {"rotatable_bonds": 0,
+                                             "flexible_rings": [], "rigid": True},
+                  f"{code} {code2} {doc['flexibility']} {err2!r}")
+
+
+def test_sites_reads_bonds_from_the_geometry_without_a_smiles():
+    print("\nsites: an xyz job has no new: smiles line, so its bonds are perceived")
+    import tempfile
+    from pathlib import Path
+
+    from rdkit import Chem
+    from rdkit.Chem import AllChem
+
+    with tempfile.TemporaryDirectory() as tmp:
+        base = Path(tmp)
+        root, binaries = base / "root", base / "bin"
+        root.mkdir()
+        # The test's own benzyl alcohol: RDKit here, not the embedding helper.
+        mol = Chem.AddHs(Chem.MolFromSmiles("OCc1ccccc1"))
+        AllChem.EmbedMolecule(mol, randomSeed=7)
+        conformer = mol.GetConformer()
+        lines = [str(mol.GetNumAtoms()), "benzyl alcohol"]
+        for atom in mol.GetAtoms():
+            position = conformer.GetAtomPosition(atom.GetIdx())
+            lines.append(f"{atom.GetSymbol()} {position.x!r} {position.y!r} "
+                         f"{position.z!r}")
+        (root / "benzyl.xyz").write_text("\n".join(lines) + "\n")
+        code, out, err = _orcamon([*_sites_cli(root), "new", str(root / "benzyl.xyz"),
+                                   "--charge", "0", "--mult", "1",
+                                   "--draft", str(root / "from_file"), "--no-focus"])
+        check("the FILE job is written", code == 0, f"{code} {(out + err)!r}")
+        code, out, err = _new_smiles_job(root, "OCc1ccccc1", "from_smiles")
+        check("the SMILES job is written", code == 0, f"{code} {(out + err)!r}")
+        with _fake_xtb_on_path(binaries):
+            code, geometry, err = _json([*_sites_cli(root), "sites", "from_file",
+                                         "--no-fukui"])
+            code2, smiles, err2 = _json([*_sites_cli(root), "sites", "from_smiles",
+                                         "--no-fukui"])
+            pairs = lambda doc: sorted((row["atom"], row["role"])
+                                       for row in doc["sites"])
+            check("the FILE job's bonds come from the geometry and its (atom, role) "
+                  "pairs are the SMILES job's",
+                  code == 0 and code2 == 0
+                  and geometry["bonds_from"] == "geometry"
+                  and geometry["warnings"] == []
+                  and pairs(geometry) == pairs(smiles),
+                  f"{code} {code2} {geometry['bonds_from']} "
+                  f"{geometry['warnings']} {pairs(geometry)} != {pairs(smiles)} "
+                  f"{err!r} {err2!r}")
+
+
+def test_sites_uses_the_smiles_or_falls_back_to_the_geometry():
+    print("\nsites: the SMILES survives a derived job, and a disagreement falls back")
+    import tempfile
+    from pathlib import Path
+
+    from orcamon.core.draft import xyz_text
+    from orcamon.core.geometry import read_xyz
+
+    with tempfile.TemporaryDirectory() as tmp:
+        base = Path(tmp)
+        root, binaries = base / "root", base / "bin"
+        root.mkdir()
+        with _fake_xtb_on_path(binaries):
+            code, out, err = _new_smiles_job(root, "OCc1ccccc1", "parent")
+            code2, out2, err2 = _orcamon([*_sites_cli(root), "derive", "parent",
+                                          "--draft", str(root / "derived"),
+                                          "--no-focus"])
+            atoms = read_xyz(root / "derived" / "job.xyz")
+            (root / "derived" / "job.xyz").write_text(
+                xyz_text([(element, x + 0.001, y + 0.001, z + 0.001)
+                          for element, x, y, z in atoms], "derived"))
+            code3, doc, err3 = _json([*_sites_cli(root), "sites", "derived",
+                                      "--no-fukui"])
+            check("a derived job with a slightly displaced geometry still reads the "
+                  "SMILES from its Provenance line",
+                  code == 0 and code2 == 0 and code3 == 0
+                  and doc["bonds_from"] == "smiles" and doc["warnings"] == [],
+                  f"{code} {code2} {code3} {doc} {err3!r}")
+
+            code, out, err = _new_smiles_job(root, "OCc1ccccc1", "permuted")
+            lines = (root / "permuted" / "job.xyz").read_text().splitlines()
+            head, body = lines[:2], lines[2:]
+            body[0], body[1] = body[1], body[0]
+            (root / "permuted" / "job.xyz").write_text("\n".join(head + body) + "\n")
+            code2, doc, err2 = _json([*_sites_cli(root), "sites", "permuted",
+                                      "--no-fukui"])
+            check("a hand-permuted job's elements disagree with its SMILES, so the "
+                  "bonds come from the geometry with a warning saying why",
+                  code == 0 and code2 == 0 and doc["bonds_from"] == "geometry"
+                  and any("elements in order" in warning
+                          and "geometry" in warning
+                          for warning in doc["warnings"]),
+                  f"{code} {code2} {doc['bonds_from']} {doc['warnings']} {err2!r}")
+
+            code, out, err = _new_smiles_job(root, "OCc1ccccc1", "fewer")
+            text = (root / "fewer" / "job.inp").read_text()
+            (root / "fewer" / "job.inp").write_text(
+                text.replace("smiles OCc1ccccc1 ", "smiles CO ", 1))
+            code2, doc, err2 = _json([*_sites_cli(root), "sites", "fewer",
+                                      "--no-fukui"])
+            check("a SMILES naming fewer atoms than the geometry falls back with a "
+                  "warning naming both counts",
+                  code == 0 and code2 == 0 and doc["bonds_from"] == "geometry"
+                  and any("6 atoms" in warning and "16" in warning
+                          for warning in doc["warnings"]),
+                  f"{code} {code2} {doc['bonds_from']} {doc['warnings']} {err2!r}")
+
+
+def test_sites_lists_no_roles_when_the_bonds_cannot_be_perceived():
+    print("\nsites: a metal complex whose bonds RDKit cannot read keeps its Fukui indices")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        base = Path(tmp)
+        root, binaries = base / "root", base / "bin"
+        root.mkdir()
+        job = root / "pdcl4"
+        job.mkdir()
+        (job / "job.xyz").write_text(
+            "5\n\nPd 0 0 0\nCl 2.3 0 0\nCl -2.3 0 0\n"
+            "Cl 0 2.3 0\nCl 0 -2.3 0\n")
+        (job / "job.inp").write_text(
+            "# orcamon new: pdcl4.xyz\n! XTB Opt\n* xyzfile -2 1 job.xyz\n")
+        values = [[0.1, 0.2, 0.3] for _ in range(5)]
+        with _fake_xtb_on_path(binaries, values):
+            code, doc, err = _json([*_sites_cli(root), "sites", "pdcl4"])
+            check("exit 0 with bonds_from null, no roles and flexibility null, "
+                  "saying why",
+                  code == 0 and doc["bonds_from"] is None and doc["sites"] == []
+                  and doc["flexibility"] is None
+                  and any("has no valences defined" in warning
+                          for warning in doc["warnings"]),
+                  f"{code} {doc} {err!r}")
+            check("the Fukui indices are still given",
+                  doc["fukui"] is not None and doc["fukui"]["method"] == "GFN2"
+                  and len(doc["fukui"]["f_plus"]) == 5
+                  and abs(doc["fukui"]["f_plus"][0] - 0.1) < 1e-9,
+                  f"{doc['fukui']}")
+            code, out, err = _orcamon([*_sites_cli(root), "sites", "pdcl4"])
+            check("the text says there is no candidate and carries the warning",
+                  code == 0 and "no candidate reacting atoms" in out
+                  and "warning:" in out and "no valences defined" in out,
+                  f"{code} {out!r} {err!r}")
+
+
+def test_sites_lists_roles_when_the_fukui_indices_are_absent():
+    print("\nsites: a failed, missing, timed-out or skipped xtb still lists the roles")
+    import tempfile
+    from pathlib import Path
+
+    from orcamon.cli.commands import sites as sites_command
+
+    with tempfile.TemporaryDirectory() as tmp:
+        base = Path(tmp)
+        root, binaries = base / "root", base / "bin"
+        root.mkdir()
+        code, out, err = _new_smiles_job(root, "COCCOC", "ether")
+        check("the COCCOC job is written", code == 0, f"{code} {(out + err)!r}")
+        values = [[0.0, 0.1, 0.05] for _ in range(16)]
+
+        def absent(label, argv, warning):
+            code, doc, err = _json([*_sites_cli(root), "sites", "ether", *argv])
+            doc = doc or {}
+            sites = doc.get("sites", [])
+            h_donors = [row for row in sites if row["role"] == "H donor"]
+            ordered = all([row["atom"] for row in group]
+                          == sorted(row["atom"] for row in group)
+                          for group in
+                          [[row for row in sites if row["role"] == role]
+                           for role in {row["role"] for row in sites}])
+            check(f"{label}: exit 0, roles in atom order, index and rank null",
+                  code == 0 and doc.get("fukui") is None
+                  and all(row["index"] is None and row["rank"] is None
+                          for row in sites)
+                  and [row["atom"] for row in h_donors] == list(range(6, 16))
+                  and ordered,
+                  f"{code} {doc.get('fukui')} "
+                  f"{[(r['atom'], r['role']) for r in sites]} {err!r}")
+            check(f"{label}: {'a warning says why' if warning else 'no warning'}",
+                  (bool(doc.get("warnings")) and warning in " ".join(doc["warnings"]))
+                  if warning else doc.get("warnings") == [],
+                  f"{doc.get('warnings')}")
+
+        with _fake_xtb_on_path(binaries, values, fail=True):
+            absent("the stand-in fails", [], "exited with status 1")
+        with _fake_xtb_on_path(binaries, values):
+            absent("--no-fukui", ["--no-fukui"], "")
+        with _fake_xtb_on_path(binaries, values):
+            absent("--xtb /nonexistent", ["--xtb", "/nonexistent"],
+                   "is not an executable file")
+        saved = sites_command.FUKUI_TIMEOUT_S
+        sites_command.FUKUI_TIMEOUT_S = 0.5
+        try:
+            with _fake_xtb_on_path(binaries, values, hang=True):
+                absent("a lowered timeout", [], "did not finish within 0.5 s")
+        finally:
+            sites_command.FUKUI_TIMEOUT_S = saved
+
+
+def test_sites_bounds_the_text_and_says_when_there_is_no_candidate():
+    print("\nsites: the text shows 5 per role and counts the rest; He has none")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        base = Path(tmp)
+        root, binaries = base / "root", base / "bin"
+        root.mkdir()
+        code, out, err = _new_smiles_job(root, "COCCOC", "ether")
+        check("the COCCOC job is written", code == 0, f"{code} {(out + err)!r}")
+        with _fake_xtb_on_path(binaries):
+            code, doc, err = _json([*_sites_cli(root), "sites", "ether", "--no-fukui"])
+            h_donors = [row for row in doc["sites"] if row["role"] == "H donor"]
+            check("--json lists all 10 H donors of COCCOC",
+                  code == 0 and len(h_donors) == 10
+                  and [row["atom"] for row in h_donors] == list(range(6, 16)),
+                  f"{code} {len(h_donors)} {err!r}")
+            code, out, err = _orcamon([*_sites_cli(root), "sites", "ether",
+                                       "--no-fukui"])
+            lines = out.splitlines()
+            numbers = {str(i) for i in range(6, 16)}
+            shown = [line for line in lines
+                     if len(line.split()) >= 2 and line.split()[0] in numbers
+                     and line.split()[1] == "H"]
+            check("the text shows 5 H donors and says 5 more are in --json",
+                  code == 0 and len(shown) == 5 and "5 more H donor" in out
+                  and any(line == "H donor" for line in lines),
+                  f"{code} {shown} {lines} {err!r}")
+
+            (root / "he.xyz").write_text("1\n\nHe 0 0 0\n")
+            code, out, err = _orcamon([*_sites_cli(root), "new", str(root / "he.xyz"),
+                                       "--charge", "0", "--mult", "1",
+                                       "--draft", str(root / "he"), "--no-focus"])
+            code2, doc, err2 = _json([*_sites_cli(root), "sites", "he", "--no-fukui"])
+            code3, out3, err3 = _orcamon([*_sites_cli(root), "sites", "he",
+                                          "--no-fukui"])
+            check("[He] has no candidate: an empty sites list, a line saying so, "
+                  "and exit 0",
+                  code == 0 and code2 == 0 and code3 == 0 and doc["sites"] == []
+                  and "no candidate reacting atoms" in out3,
+                  f"{code} {code2} {code3} {doc['sites']} {out3!r} {err3!r}")
+
+
+def test_sites_writes_nothing_into_the_root_and_cleans_its_temporary_folder():
+    print("\nsites: the root is untouched and the temporary folder is deleted")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        base = Path(tmp)
+        root, binaries, scratch = base / "root", base / "bin", base / "scratch"
+        root.mkdir()
+        scratch.mkdir()
+        code, out, err = _new_smiles_job(root, "OCc1ccccc1", "benzyl")
+        check("the job is written", code == 0, f"{code} {(out + err)!r}")
+        before = sorted((str(path.relative_to(root)), path.stat().st_mtime_ns,
+                         path.stat().st_size)
+                        for path in root.rglob("*") if path.is_file())
+        saved_env = os.environ.get("TMPDIR")
+        saved_tempdir = tempfile.tempdir
+        os.environ["TMPDIR"] = str(scratch)
+        # tempfile caches the directory it found; pointing both at the scratch
+        # directory is what makes the temporary folder land there.
+        tempfile.tempdir = str(scratch)
+        try:
+            with _fake_xtb_on_path(binaries, [[0.0, 0.0, 0.0] for _ in range(16)]):
+                code, out, err = _orcamon([*_sites_cli(root), "sites", "benzyl"])
+        finally:
+            tempfile.tempdir = saved_tempdir
+            if saved_env is None:
+                os.environ.pop("TMPDIR", None)
+            else:
+                os.environ["TMPDIR"] = saved_env
+        after = sorted((str(path.relative_to(root)), path.stat().st_mtime_ns,
+                        path.stat().st_size)
+                       for path in root.rglob("*") if path.is_file())
+        check("sites exits 0 and the root's files and mtimes are unchanged",
+              code == 0 and before == after, f"{code} {before} != {after} {err!r}")
+        check("TMPDIR is empty afterwards: the temporary folder is gone",
+              list(scratch.iterdir()) == [], f"{list(scratch.iterdir())}")
+
+
+def test_sites_refuses_a_bad_point_and_a_remote_root():
+    print("\nsites: an unreachable --point and a remote root are refused before work")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        base = Path(tmp)
+        root, binaries = base / "root", base / "bin"
+        root.mkdir()
+        code, out, err = _new_smiles_job(root, "CCO", "ethanol")
+        check("the ethanol job is written", code == 0, f"{code} {(out + err)!r}")
+        code, out, err = _orcamon([*_sites_cli(root), "sites", "ethanol",
+                                   "--point", "99"])
+        check("an out-of-range --point exits 2", code == 2, f"{code} {(out + err)!r}")
+
+    with _Remote() as t:
+        results = []
+        for argv in (["--root", t.spec, "--liveness", "mtime", "sites", "opt_done"],):
+            results.append(_orcamon(argv))
+        check("a remote root is refused before ssh, naming the local-root rule",
+              all(code == 2 and "works only on a local root" in err
+                  and "cannot reach" not in err for code, out, err in results),
+              f"{[(code, err) for code, out, err in results]}")
+
+
+def test_sites_is_registered_after_connectivity_and_named_in_the_skill():
+    print("\nsites: registered after connectivity, named in SKILL.md within 300 lines")
+    from pathlib import Path
+
+    from orcamon.cli import skill
+    from orcamon.cli.commands import COMMANDS
+
+    names = [command.name for command in COMMANDS]
+    check("sites is in COMMANDS directly after connectivity",
+          names.index("sites") == names.index("connectivity") + 1,
+          f"{names[max(0, names.index('sites') - 1):names.index('sites') + 2]}")
+    body = skill.skill_md()
+    check("SKILL.md names sites in its prose and is at most 300 lines",
+          "orcamon sites" in body and len(body.splitlines()) <= 300,
+          f"{len(body.splitlines())} lines; named={'orcamon sites' in body}")
+    readme = (Path(__file__).resolve().parents[1] / "README.md").read_text()
+    check("the README pastes the sites --help block with its own flags",
+          "### `orcamon sites`" in readme and "--no-fukui" in readme
+          and "--point N | --step S" in readme,
+          "the README's sites block is missing")
+
+
+def test_the_glossary_defines_a_candidate_site():
+    print("\nthe glossary defines a candidate site under Reactions and barriers")
+    from pathlib import Path
+
+    glossary = (Path(__file__).resolve().parents[1] / "GLOSSARY.md").read_text()
+    section = glossary.split("## Reactions and barriers", 1)[1].split("\n## ", 1)[0]
+    words = " ".join(section.split())
+    expected = ("**Candidate site**: an atom `sites` lists with a role "
+                "(nucleophile, electrophile, H donor, H acceptor, radical) and "
+                "that role's Fukui index. _Avoid_: reactive centre, hot spot")
+    check("the glossary's candidate site entry has the spec's words and Avoid list",
+          expected in words, words[:400])
+
+
 TESTS = [
     "test_the_core_needs_only_the_standard_library",
     "test_the_jobs_list_modules_stay_terminal_free",
@@ -27791,6 +28316,17 @@ TESTS = [
     "test_the_pair_view_keeps_pending_work_and_the_snapshot",
     "test_view_prints_the_pair",
     "test_the_docs_name_the_pair_view",
+    "test_sites_ranks_benzyl_alcohols_candidates",
+    "test_sites_finds_dmdo_cyclohexane_and_benzoquinone_sites",
+    "test_sites_reads_bonds_from_the_geometry_without_a_smiles",
+    "test_sites_uses_the_smiles_or_falls_back_to_the_geometry",
+    "test_sites_lists_no_roles_when_the_bonds_cannot_be_perceived",
+    "test_sites_lists_roles_when_the_fukui_indices_are_absent",
+    "test_sites_bounds_the_text_and_says_when_there_is_no_candidate",
+    "test_sites_writes_nothing_into_the_root_and_cleans_its_temporary_folder",
+    "test_sites_refuses_a_bad_point_and_a_remote_root",
+    "test_sites_is_registered_after_connectivity_and_named_in_the_skill",
+    "test_the_glossary_defines_a_candidate_site",
 
 ]
 
