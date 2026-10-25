@@ -48,6 +48,7 @@ python3 docs/skill-evals/run.py --driver claude scan_endpoint
 | `--orca PATH` | with `--benchmark --arm`: the ORCA the arm runs (default: `$ORCAMON_ORCA`; no fallback to `PATH`) |
 | `--crest PATH` | with `--benchmark --arm`: the CREST the arm runs (default: `$ORCAMON_CREST`) |
 | `--wall-limit HOURS` | with `--benchmark --arm`: the wall-clock limit per run (default: 12) |
+| `--pairs` | with `--benchmark --arm agent`: the reactant pairs, comma-separated |
 | `--xtb PATH` | the real xtb for `--hit-rate` (default: `$ORCAMON_XTB`, else `PATH`), or the procedure arm's xtb (default: `$ORCAMON_XTB`) |
 | `--score FILE` | score one recorded event stream against `--scenario-file`; print the four numbers |
 | `--recorded ARM=FILE` | from recorded runs of two arms, print the table and the verdict |
@@ -309,6 +310,29 @@ python3 docs/skill-evals/run.py --benchmark --arm procedure \
     --orca /path/to/orca --xtb /path/to/xtb --crest /path/to/crest \
     --outcomes /tmp/benchmark/outcomes.jsonl --out /tmp/benchmark
 ```
+
+The agent arm runs one conversation per reactant pair:
+
+```bash
+python3 docs/skill-evals/run.py --benchmark --arm agent \
+    --driver opencode --model deepseek/deepseek-flash \
+    --orca /path/to/orca --xtb /path/to/xtb --crest /path/to/crest \
+    --outcomes /tmp/benchmark/outcomes.jsonl --out /tmp/benchmark
+```
+
+The arm installs its own skill into the scratch home and gives the driver one
+message naming the two partners by SMILES, asking for the reaction between
+them to be explored: it names no reacting pair and no product, and nothing
+says this is a benchmark. The scripted person takes the recommended option at
+every question (`yes`), logging each question and answer; a run ends when a
+turn ends on no question, at the wall-clock limit, or after 40 answered
+questions. The reaction folder the agent wrote is scored with the same
+scorer against every in-scope entry of the pair, so the outcome says which
+reference reactions were reached and how many; a tree with no reaction folder
+is `built failed` with the reason "no reaction folder". `--driver claude` uses
+`claude-sonnet-5-5` instead. Finished pairs are skipped on a rerun, and the
+record gains the agent arm's funnel, its questions and the gap against the
+procedure arm per pair.
 
 Only the binaries named by `--orca`, `--xtb`, `--crest` (or
 `$ORCAMON_ORCA`, `$ORCAMON_XTB`, `$ORCAMON_CREST`) are run: a missing one

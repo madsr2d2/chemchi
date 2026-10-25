@@ -251,6 +251,20 @@ def another_reaction_table(outcomes: list) -> list:
     return rows
 
 
+def questions_table(outcomes: list) -> list:
+    """Each agent run's questions, ending and reached count."""
+    rows = []
+    for line in outcomes:
+        if arm_of(line) != "agent" or not line.get("pair_key"):
+            continue
+        rows.append({"pair_key": line.get("pair_key"),
+                     "questions": len(line.get("questions") or []),
+                     "end": line.get("end") or "not recorded",
+                     "reached": len(line.get("reached") or []),
+                     "of": line.get("of")})
+    return rows
+
+
 def gap_table(document: dict, outcomes: list) -> tuple:
     """The arms' gap per reactant pair, when both arms are in the store."""
     procedure = by_entry(outcomes, "procedure")
@@ -305,6 +319,7 @@ def build(document: dict, outcomes: list, facts: dict | None = None) -> dict:
         "pairs": pair_table(document, outcomes),
         "signatures": signature_table(document, outcomes),
         "runs": run_table(outcomes),
+        "questions": questions_table(outcomes),
         "another_reaction": another_reaction_table(outcomes),
         "gap": gaps,
         "gap_note": gap_note,
@@ -376,6 +391,14 @@ def render(document: dict, record: dict) -> str:
                      f"{hit['entry']} at {hit['ts']}" if hit else "none"])
     lines.append(_table(["reactant pair", "reacting pair", "wall time", "verdict",
                          "hit"], rows))
+    lines += ["", "## The agent arm's questions", ""]
+    if record["questions"]:
+        lines.append(_table(["reactant pair", "questions", "ending", "reached"],
+                            [[row["pair_key"], row["questions"], row["end"],
+                              f"{row['reached']} of {row['of']}"]
+                             for row in record["questions"]]))
+    else:
+        lines.append("none: the agent arm was not run.")
     lines += ["", "## Another reaction", ""]
     if record["another_reaction"]:
         lines.append(_table(
