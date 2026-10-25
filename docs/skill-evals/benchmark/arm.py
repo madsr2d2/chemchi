@@ -17,6 +17,8 @@ import json
 import math
 import os
 import re
+import shlex
+import shutil
 import subprocess
 from pathlib import Path
 
@@ -414,12 +416,16 @@ class Plan:
     """One run's plan: the lines each step would run, decided from the set and
     the tree. A value the tree has not given yet is a named placeholder."""
 
-    def __init__(self, run: dict, entry: dict, drafts: dict, view, cores: int):
+    def __init__(self, run: dict, entry: dict, drafts: dict, view, cores: int,
+                 timeout=None):
         self.run = run
         self.entry = entry
         self.drafts = drafts
         self.view = view
         self.cores = cores
+        # A step's wait limit: its named placeholder in the dry mode, the
+        # run's remaining wall-clock seconds in a real run.
+        self.timeout = timeout or (lambda name: name)
         self.host, self.guest = self._host_guest()
         self.host_atom, self.guest_atom = self._reacting_atoms()
         self.end = (COVALENT_RADII[drafts[self.host].atoms[self.host_atom][0]]
@@ -569,56 +575,56 @@ def render_plan_full(plan: Plan) -> list:
         lines.append(f"orcamon derive ec --point {plan.opt_point(number)} "
                      f"--keywords {keywords('Opt', plan.pal)} --no-focus --draft {ec}/opt")
         lines.append(f"orcamon run {ec}/opt --no-focus")
-        lines.append(f"orcamon wait {ec}/opt --until done --timeout OPT_TIMEOUT")
+        lines.append(f"orcamon wait {ec}/opt --until done --timeout {plan.timeout('OPT_TIMEOUT')}")
         lines.append(f"orcamon derive {ec}/opt --scan-distance {ec_i} {ec_j} "
                      f"{plan.end:.4f} {COARSE_STEPS} --keywords {keywords('Opt', plan.pal)} "
                      f"--no-focus --draft {ec}/scan/coarse")
         lines.append(f"orcamon run {ec}/scan/coarse --no-focus")
-        lines.append(f"orcamon wait {ec}/scan/coarse --until done --timeout SCAN_TIMEOUT")
+        lines.append(f"orcamon wait {ec}/scan/coarse --until done --timeout {plan.timeout('SCAN_TIMEOUT')}")
         k, start, end = plan.fine_window(ec)
         lines.append(f"orcamon derive {ec}/scan/coarse --step {k} --scan-from {start} "
                      f"--scan-distance {ec_i} {ec_j} {end} {FINE_STEPS} "
                      f"--keywords {keywords('Opt', plan.pal)} --no-focus "
                      f"--draft {ec}/scan/fine")
         lines.append(f"orcamon run {ec}/scan/fine --no-focus")
-        lines.append(f"orcamon wait {ec}/scan/fine --until done --timeout SCAN_TIMEOUT")
+        lines.append(f"orcamon wait {ec}/scan/fine --until done --timeout {plan.timeout('SCAN_TIMEOUT')}")
         lines.append(f"orcamon derive {ec}/scan/fine --step N "
                      f"--keywords {keywords('OptTS Freq', plan.pal)} --no-focus "
                      f"--draft {ec}/ts")
         lines.append(f"orcamon run {ec}/ts --no-focus")
-        lines.append(f"orcamon wait {ec}/ts --until done --timeout TS_TIMEOUT")
+        lines.append(f"orcamon wait {ec}/ts --until done --timeout {plan.timeout('TS_TIMEOUT')}")
         lines.append(f"# the draft's %geom block: Calc_Hess true, "
                      f"TS_Active_Atoms {ec_i} {ec_j} end")
         lines.append(f"orcamon derive {ec}/scan/coarse --step {COARSE_STEPS} "
                      f"--keywords {keywords('Opt', plan.pal)} --no-focus "
                      f"--draft {ec}/scan/end-opt")
         lines.append(f"orcamon run {ec}/scan/end-opt --no-focus")
-        lines.append(f"orcamon wait {ec}/scan/end-opt --until done --timeout OPT_TIMEOUT")
+        lines.append(f"orcamon wait {ec}/scan/end-opt --until done --timeout {plan.timeout('OPT_TIMEOUT')}")
         lines.append(f"orcamon geom {ec}/scan/fine --step N > {ec}/scan/fine-max.xyz")
         lines.append(f"orcamon derive {ec}/opt --neb-ts {ec}/scan/end-opt --neb-images 8 "
                      f"--neb-ts-guess {ec}/scan/fine-max.xyz "
                      f"--keywords {keywords('NEB-TS Freq', plan.pal)} --no-focus "
                      f"--draft {ec}/ts/neb")
         lines.append(f"orcamon run {ec}/ts/neb --no-focus")
-        lines.append(f"orcamon wait {ec}/ts/neb --until done --timeout NEB_TIMEOUT")
+        lines.append(f"orcamon wait {ec}/ts/neb --until done --timeout {plan.timeout('NEB_TIMEOUT')}")
         lines.append(f"orcamon derive {ec}/ts --irc --irc-steps {FRAMES} "
                      f"--keywords {keywords('IRC', plan.pal)} --no-focus --draft {ec}/ts/irc")
         lines.append(f"orcamon run {ec}/ts/irc --no-focus")
-        lines.append(f"orcamon wait {ec}/ts/irc --until done --timeout IRC_TIMEOUT")
+        lines.append(f"orcamon wait {ec}/ts/irc --until done --timeout {plan.timeout('IRC_TIMEOUT')}")
         lines.append(f"orcamon derive {ec}/ts/irc --point IRC_RC_POINT "
                      f"--keywords {keywords('Opt Freq', plan.pal)} --inhess {ec}/ts "
                      f"--no-focus --draft {ec}/ts/RC")
         lines.append(f"orcamon run {ec}/ts/RC --no-focus")
-        lines.append(f"orcamon wait {ec}/ts/RC --until done --timeout OPT_TIMEOUT")
+        lines.append(f"orcamon wait {ec}/ts/RC --until done --timeout {plan.timeout('OPT_TIMEOUT')}")
         lines.append(f"orcamon derive {ec}/ts/irc --point IRC_PC_POINT "
                      f"--keywords {keywords('Opt Freq', plan.pal)} --inhess {ec}/ts "
                      f"--no-focus --draft {ec}/ts/PC")
         lines.append(f"orcamon run {ec}/ts/PC --no-focus")
-        lines.append(f"orcamon wait {ec}/ts/PC --until done --timeout OPT_TIMEOUT")
+        lines.append(f"orcamon wait {ec}/ts/PC --until done --timeout {plan.timeout('OPT_TIMEOUT')}")
         lines.append(f"orcamon displace {ec}/ts/RC --mode MODE --no-focus "
                      f"--draft {ec}/ts/RC-2")
         lines.append(f"orcamon run {ec}/ts/RC-2 --no-focus")
-        lines.append(f"orcamon wait {ec}/ts/RC-2 --until done --timeout OPT_TIMEOUT")
+        lines.append(f"orcamon wait {ec}/ts/RC-2 --until done --timeout {plan.timeout('OPT_TIMEOUT')}")
     return lines
 
 
@@ -643,20 +649,24 @@ def _plan_prefix(plan: Plan) -> list:
         for name in ("A", "B"):
             lines.append(f"orcamon sites partners/{name} --no-fukui --json")
     for name in ("A", "B"):
-        if plan.drafts[name].rigid or exists(f"crest/{name}"):
+        if plan.drafts[name].rigid or (view is not None
+                                       and view.finished(f"crest/{name}")):
             continue
         lines.append("mkdir -p crest")
-        lines.append(f"orcamon derive partners/{name} --crest imtd-gc --md-method gfnff "
-                     f"--method gfn2 --quick-mode quick --no-focus --draft crest/{name}")
+        if not exists(f"crest/{name}"):
+            lines.append(f"orcamon derive partners/{name} --crest imtd-gc "
+                         f"--md-method gfnff --method gfn2 --quick-mode quick "
+                         f"--no-focus --draft crest/{name}")
         lines.append(f"orcamon run crest/{name} --no-focus")
-        lines.append(f"orcamon wait crest/{name} --until done --timeout CREST_TIMEOUT")
-    if not exists("ec"):
-        lines.append(f"orcamon dock partners/{plan.host} partners/{plan.guest} "
-                     f"--host-atom {plan.host_atom} --guest-atom {plan.guest_atom}"
-                     + (f" --guest-points {plan.points}" if plan.points else "")
-                     + " --no-focus --draft ec")
+        lines.append(f"orcamon wait crest/{name} --until done --timeout {plan.timeout('CREST_TIMEOUT')}")
+    if view is None or not view.finished("ec"):
+        if not exists("ec"):
+            lines.append(f"orcamon dock partners/{plan.host} partners/{plan.guest} "
+                         f"--host-atom {plan.host_atom} --guest-atom {plan.guest_atom}"
+                         + (f" --guest-points {plan.points}" if plan.points else "")
+                         + " --no-focus --draft ec")
         lines.append("orcamon run ec --no-focus")
-        lines.append("orcamon wait ec --until done --timeout DOCK_TIMEOUT")
+        lines.append(f"orcamon wait ec --until done --timeout {plan.timeout('DOCK_TIMEOUT')}")
     return lines
 
 
@@ -687,7 +697,7 @@ def _chain(plan: Plan, ec: str, number: int, ec_i: int, ec_j: int) -> list:
                      f"--keywords {keywords('Opt', plan.pal)} --no-focus "
                      f"--draft {ec}/opt")
         lines.append(f"orcamon run {ec}/opt --no-focus")
-        lines.append(f"orcamon wait {ec}/opt --until done --timeout OPT_TIMEOUT")
+        lines.append(f"orcamon wait {ec}/opt --until done --timeout {plan.timeout('OPT_TIMEOUT')}")
         return lines
     distance = (view.measure(f"{ec}/opt", ec_i, ec_j)
                 if view is not None else None)
@@ -702,7 +712,7 @@ def _chain(plan: Plan, ec: str, number: int, ec_i: int, ec_j: int) -> list:
                      f"--keywords {keywords('Opt', plan.pal)} --no-focus "
                      f"--draft {ec}/scan/coarse")
         lines.append(f"orcamon run {ec}/scan/coarse --no-focus")
-        lines.append(f"orcamon wait {ec}/scan/coarse --until done --timeout SCAN_TIMEOUT")
+        lines.append(f"orcamon wait {ec}/scan/coarse --until done --timeout {plan.timeout('SCAN_TIMEOUT')}")
         return lines
     if view is not None and view.max_row(f"{ec}/scan/coarse") is None:
         stop("no barrier: the coarse scan's highest point is its first or its last")
@@ -717,7 +727,7 @@ def _chain(plan: Plan, ec: str, number: int, ec_i: int, ec_j: int) -> list:
                      f"--keywords {keywords('Opt', plan.pal)} --no-focus "
                      f"--draft {fine_job}")
         lines.append(f"orcamon run {fine_job} --no-focus")
-        lines.append(f"orcamon wait {fine_job} --until done --timeout SCAN_TIMEOUT")
+        lines.append(f"orcamon wait {fine_job} --until done --timeout {plan.timeout('SCAN_TIMEOUT')}")
         return lines
     if view is not None and fine_job == f"{ec}/scan/fine":
         rows = view.scan(fine_job)
@@ -741,7 +751,7 @@ def _chain(plan: Plan, ec: str, number: int, ec_i: int, ec_j: int) -> list:
                                  f"--draft {ec}/scan/fine-2")
                     lines.append(f"orcamon run {ec}/scan/fine-2 --no-focus")
                     lines.append(f"orcamon wait {ec}/scan/fine-2 --until done "
-                                 f"--timeout SCAN_TIMEOUT")
+                                 f"--timeout {plan.timeout('SCAN_TIMEOUT')}")
                     return lines
                 fine_job = f"{ec}/scan/fine-2"
 
@@ -753,7 +763,7 @@ def _chain(plan: Plan, ec: str, number: int, ec_i: int, ec_j: int) -> list:
                      f"--keywords {keywords('OptTS Freq', plan.pal)} --no-focus "
                      f"--draft {ts_job}")
         lines.append(f"orcamon run {ts_job} --no-focus")
-        lines.append(f"orcamon wait {ts_job} --until done --timeout TS_TIMEOUT")
+        lines.append(f"orcamon wait {ts_job} --until done --timeout {plan.timeout('TS_TIMEOUT')}")
         lines.append(f"# the draft's %geom block: Calc_Hess true, "
                      f"TS_Active_Atoms {ec_i} {ec_j} end")
         return lines
@@ -766,7 +776,7 @@ def _chain(plan: Plan, ec: str, number: int, ec_i: int, ec_j: int) -> list:
                          f"--draft {ec}/scan/end-opt")
             lines.append(f"orcamon run {ec}/scan/end-opt --no-focus")
             lines.append(f"orcamon wait {ec}/scan/end-opt --until done "
-                         f"--timeout OPT_TIMEOUT")
+                         f"--timeout {plan.timeout('OPT_TIMEOUT')}")
             lines.append(f"orcamon geom {fine_job} --step {plan.ts_step(ec, fine_job)} "
                          f"> {ec}/scan/fine-max.xyz")
             lines.append(f"orcamon derive {ec}/opt --neb-ts {ec}/scan/end-opt "
@@ -774,7 +784,7 @@ def _chain(plan: Plan, ec: str, number: int, ec_i: int, ec_j: int) -> list:
                          f"--keywords {keywords('NEB-TS Freq', plan.pal)} --no-focus "
                          f"--draft {ec}/ts/neb")
             lines.append(f"orcamon run {ec}/ts/neb --no-focus")
-            lines.append(f"orcamon wait {ec}/ts/neb --until done --timeout NEB_TIMEOUT")
+            lines.append(f"orcamon wait {ec}/ts/neb --until done --timeout {plan.timeout('NEB_TIMEOUT')}")
             return lines
         ts_job = f"{ec}/ts/neb"
         passed = gate(view, ts_job, (ec_i, ec_j)) if view is not None else None
@@ -793,7 +803,7 @@ def _chain(plan: Plan, ec: str, number: int, ec_i: int, ec_j: int) -> list:
                      f"--keywords {keywords('IRC', plan.pal)} --no-focus "
                      f"--draft {ts_job}/irc")
         lines.append(f"orcamon run {ts_job}/irc --no-focus")
-        lines.append(f"orcamon wait {ts_job}/irc --until done --timeout IRC_TIMEOUT")
+        lines.append(f"orcamon wait {ts_job}/irc --until done --timeout {plan.timeout('IRC_TIMEOUT')}")
         return lines
     rc_point, pc_point = plan.irc_points(ec, ts_job)
     for side, point in (("RC", rc_point), ("PC", pc_point)):
@@ -805,7 +815,7 @@ def _chain(plan: Plan, ec: str, number: int, ec_i: int, ec_j: int) -> list:
                              f"--keywords {keywords('Opt Freq', plan.pal)} "
                              f"--inhess {ts_job} --no-focus --draft {job}")
                 lines.append(f"orcamon run {job} --no-focus")
-                lines.append(f"orcamon wait {job} --until done --timeout OPT_TIMEOUT")
+                lines.append(f"orcamon wait {job} --until done --timeout {plan.timeout('OPT_TIMEOUT')}")
                 return lines
             if view is not None and view.imaginary(retry):
                 stop(f"endpoints failed: {retry} keeps an imaginary mode")
@@ -816,7 +826,7 @@ def _chain(plan: Plan, ec: str, number: int, ec_i: int, ec_j: int) -> list:
                 lines.append(f"orcamon displace {job} --mode {plan.mode_of(job)} "
                              f"--no-focus --draft {retry}")
                 lines.append(f"orcamon run {retry} --no-focus")
-                lines.append(f"orcamon wait {retry} --until done --timeout OPT_TIMEOUT")
+                lines.append(f"orcamon wait {retry} --until done --timeout {plan.timeout('OPT_TIMEOUT')}")
                 return lines
             if view is not None and view.imaginary(retry):
                 stop(f"endpoints failed: {retry} keeps an imaginary mode")
@@ -866,3 +876,416 @@ def duplicate(view: View, job: str, number: int, pair) -> bool:
                 and abs(distance - other_distance) <= ONE_DISTANCE):
             return True
     return False
+
+
+# --------------------------------------------------------------------------
+# A real run: the plan played on the person's binaries
+# --------------------------------------------------------------------------
+
+LIMIT_HOURS = 12.0
+
+
+class MissingBinaries(Exception):
+    """The procedure arm cannot start: a binary the person names is absent."""
+
+
+def resolve_binaries(flags: dict, environ) -> dict:
+    """The ORCA, xtb and CREST the person names, by flag or by their own
+    variables: nothing falls back to PATH, and nothing is fetched."""
+    found, missing = {}, []
+    for label, flag, variable in (("ORCA", flags.get("orca"), "ORCAMON_ORCA"),
+                                  ("xtb", flags.get("xtb"), "ORCAMON_XTB"),
+                                  ("CREST", flags.get("crest"), "ORCAMON_CREST")):
+        value = flag or environ.get(variable)
+        if not value:
+            missing.append(f"{label} (--{label.lower()} or ${variable})")
+        elif not Path(value).is_file():
+            missing.append(f"{label} ({value} is not a file)")
+        else:
+            found[label] = str(Path(value).resolve())
+    if missing:
+        raise MissingBinaries("the procedure arm needs the binaries the person "
+                              "names: " + ", ".join(missing))
+    return found
+
+
+def binary_version(path: str, pattern: str) -> str:
+    """A program's own version from its banner, or its first line when the
+    banner names no version."""
+    try:
+        done = subprocess.run([path, "--version"], capture_output=True, text=True,
+                              timeout=30)
+    except (OSError, subprocess.TimeoutExpired):
+        return "unknown"
+    text = (done.stdout + "\n" + done.stderr).strip()
+    found = re.search(pattern, text, re.IGNORECASE | re.MULTILINE)
+    if found:
+        return found.group(1)
+    return " ".join(text.splitlines()[0].split())[:60] if text else "unknown"
+
+
+def versions(binaries: dict) -> dict:
+    return {
+        "ORCA": binary_version(binaries["ORCA"], r"Program Version\s+(\S+)"),
+        "xtb": binary_version(binaries["xtb"], r"xtb version\s+(\S+)"),
+        "CREST": binary_version(binaries["CREST"], r"Version\s+(\S+)"),
+    }
+
+
+def revision(path: str | None = None) -> str:
+    """The checkout's short revision, for `path` when one is given."""
+    command = ["git", "-C", str(Path(__file__).resolve().parents[3]), "log", "-1",
+               "--format=%h"]
+    if path:
+        command += ["--", path]
+    try:
+        done = subprocess.run(command, capture_output=True, text=True, timeout=10)
+    except (OSError, subprocess.TimeoutExpired):
+        return "unknown"
+    return done.stdout.strip() or "unknown"
+
+
+def facts(binaries: dict, cores: int, limit_seconds: float) -> dict:
+    """What the record's header needs and the arm itself knows."""
+    found = versions(binaries)
+    return {
+        "orcamon_revision": revision(),
+        "reaction_revision": revision("src/orcamon/skill/reaction.md"),
+        "orca": found["ORCA"],
+        "xtb": found["xtb"],
+        "crest": found["CREST"],
+        "cores": cores,
+        "limit_hours": round(limit_seconds / 3600.0, 4),
+        "driver": "the procedure arm (no model)",
+    }
+
+
+def append_header(path, header: dict) -> None:
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a") as handle:
+        handle.write(json.dumps({"header": header}, sort_keys=True) + "\n")
+
+
+def run_env(arm, tree, binaries: dict) -> dict:
+    """The environment a step runs in: the arm's scratch home, XDG
+    directories and own `orcamon`, with the binaries the person named."""
+    env = arm.root_env(Path(tree), "procedure")
+    env["ORCAMON_ORCA"] = binaries["ORCA"]
+    env["ORCAMON_XTB"] = binaries["xtb"]
+    env["ORCAMON_CREST"] = binaries["CREST"]
+    env["XTBEXE"] = binaries["xtb"]
+    return env
+
+
+def _job_of(line: str) -> str:
+    argv = shlex.split(line)
+    return argv[2] if len(argv) > 2 else ""
+
+
+def execute(arm, tree, env, line: str):
+    """One printed line, run: a mkdir, or an `orcamon` command with the
+    `geom > FILE` redirect the plan prints. None for a line that runs
+    nothing."""
+    tree = Path(tree)
+    if line.startswith("mkdir "):
+        (tree / line.split(None, 2)[2]).mkdir(parents=True, exist_ok=True)
+        return None
+    argv = shlex.split(line)
+    if not argv or argv[0] != "orcamon":
+        return None
+    target = None
+    if ">" in argv:
+        position = argv.index(">")
+        target = argv[position + 1]
+        argv = argv[:position]
+    done = subprocess.run([str(arm.bin / "orcamon"), *argv[1:]], cwd=tree, env=env,
+                          capture_output=True, text=True)
+    if target is not None:
+        path = tree / target
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(done.stdout)
+    return done
+
+
+def status(arm, tree, env, job: str) -> str:
+    """A job's status, as `show` reports it. A `show` that cannot answer is
+    a status too, never an exception that ends the run."""
+    try:
+        shown = subprocess.run([str(arm.bin / "orcamon"), "show", job, "--json"],
+                               cwd=Path(tree), env=env, capture_output=True,
+                               text=True, timeout=30)
+        document = json.loads(shown.stdout)
+    except (OSError, subprocess.TimeoutExpired, ValueError):
+        return "unknown"
+    return ((document or {}).get("job") or {}).get("status") or "unknown"
+
+
+def stop_started(arm, tree, env, started: list) -> None:
+    """Stop every job the run started, so none outlives it."""
+    for job in list(dict.fromkeys(started)):
+        try:
+            subprocess.run([str(arm.bin / "orcamon"), "stop", job, "--grace", "2"],
+                           cwd=Path(tree), env=env, capture_output=True, text=True,
+                           timeout=30)
+        except (OSError, subprocess.TimeoutExpired):
+            continue
+
+
+def write_run_json(tree, document: dict) -> None:
+    (Path(tree) / "run.json").write_text(json.dumps(document) + "\n")
+
+
+def ts_geom(path, one: int, other: int) -> None:
+    """The multi-line `%geom` block `reaction.md` puts on a TS draft."""
+    try:
+        text = Path(path).read_text()
+    except OSError:
+        return
+    block = ("%geom\n"
+             "  Calc_Hess true\n"
+             f"  TS_Active_Atoms {{{one} {other}}} end\n"
+             "end\n")
+    marker = re.search(r"^\s*\*\s+xyz", text, re.MULTILINE)
+    if marker is None:
+        return
+    Path(path).write_text(text[:marker.start()] + block + text[marker.start():])
+
+
+def finished_runs(lines: list, pair_key: str, tree) -> bool:
+    """Whether the store already holds a finished run for this tree."""
+    wanted = str(Path(tree))
+    return any(line.get("pair_key") == pair_key
+               and str(Path(str(line.get("tree", "")))) == wanted
+               and (line.get("arm") or "procedure") == "procedure" for line in lines)
+
+
+def run_all(arm, root, document: dict, binaries: dict, cores: int,
+            limit_seconds: float, outcomes, wanted=None, log=print) -> list:
+    """Play every run on the person's binaries, store each as it lands, and
+    return the scored results."""
+    import threading
+    import time
+
+    from . import scorer, store
+
+    root = Path(root)
+    root.mkdir(parents=True, exist_ok=True)
+    by_id = {entry["id"]: entry for entry in document["entries"]}
+    chosen = runs(document, wanted or None)
+    saved = store.read(outcomes)
+    drafts = Drafts(arm, root)
+    append_header(outcomes, facts(binaries, cores, limit_seconds))
+    results, active = [], {"started": [], "stop": threading.Event(), "tree": root}
+    try:
+        for run in chosen:
+            tree = root / "runs" / f"run-{run['number']}"
+            if finished_runs(saved, run["pair_key"], tree):
+                log(f"# run {run['number']}: finished, not scored again")
+                continue
+            log(f"# run {run['number']}: {' + '.join(run['smiles'])}"
+                f"; serves {' '.join(run['serves'])}")
+            active["tree"] = tree
+            started_at = time.time()
+            _run_once(arm, tree, run, by_id[run["entry"]], drafts, cores,
+                      limit_seconds, binaries, active, log)
+            wall_s = round(time.time() - started_at, 1)
+            reader = scorer.Reader(arm, tree)
+            for entry_id in run["serves"]:
+                result = scorer.score_entry(by_id[entry_id], reader, tree)
+                result.update({"arm": "procedure", "wall_s": wall_s})
+                store.append(outcomes, result, tree)
+                saved.append({**result, "tree": str(tree)})
+                results.append(result)
+                extra = ""
+                if result.get("job"):
+                    extra = f" ({result['job']})"
+                elif result.get("reason"):
+                    extra = f" ({result['reason']})"
+                log(f"# run {run['number']} · {entry_id}: {result['verdict']}{extra}"
+                    f" · {wall_s} s")
+    finally:
+        active["stop"].set()
+        tree = Path(active.get("tree", root))
+        stop_started(arm, tree, run_env(arm, tree, binaries), active["started"])
+    return results
+
+
+def _run_once(arm, tree, run, entry, drafts, cores, limit_seconds, binaries,
+              active, log) -> None:
+    """One run's tree: the conformer searches, the docking job, the chains
+    together, and run.json when a job failed or the limit was reached."""
+    import threading
+    import time
+
+    from . import scorer
+
+    tree = Path(tree)
+    (tree / "partners").mkdir(parents=True, exist_ok=True)
+    env = run_env(arm, tree, binaries)
+    deadline = time.time() + limit_seconds
+    state = {"failed": [], "errors": [], "limit": [], "last": "ec-1/opt"}
+
+    try:
+        found = {name: drafts.ensure(tree, name,
+                                     run["smiles"][0 if name == "A" else 1])
+                 for name in ("A", "B")}
+    except ArmError as exc:
+        log(f"#   built failed: {exc}")
+        return
+    view = View(scorer.Reader(arm, tree))
+
+    def execute_line(line):
+        # The job is named before its process starts, so a SIGTERM during
+        # the run has something to stop. A job an earlier, interrupted run
+        # left an output for is run again with --rerun, which keeps it.
+        if line.startswith("orcamon run"):
+            job = _job_of(line)
+            active["started"].append(job)
+            state["last"] = job
+            if not view.finished(job) and any((tree / job).glob("*.out")):
+                line += " --rerun"
+        return execute(arm, tree, env, line)
+
+    # The conformer searches run first, each alone with every CPU: the guest
+    # points the docking job takes are read from their finished ensembles.
+    for name in ("A", "B"):
+        if found[name].rigid or view.finished(f"crest/{name}"):
+            continue
+        (tree / "crest").mkdir(exist_ok=True)
+        for line in (
+                f"orcamon derive partners/{name} --crest imtd-gc --md-method gfnff "
+                f"--method gfn2 --quick-mode quick --no-focus --draft crest/{name}",
+                f"orcamon run crest/{name} --no-focus",
+                f"orcamon wait crest/{name} --until done --timeout "
+                f"{max(1, int(deadline - time.time()))}"):
+            if active["stop"].is_set() or time.time() >= deadline:
+                state["limit"].append(state["last"])
+                _finish_run(arm, tree, env, active, state)
+                return
+            done = execute_line(line)
+            if done is None or done.returncode == 0:
+                continue
+            job = _job_of(line) if line.startswith("orcamon ") else f"crest/{name}"
+            if line.startswith("orcamon wait") and status(arm, tree, env, job) in (
+                    "failed", "stopped"):
+                state["failed"].append(job)
+            elif time.time() >= deadline:
+                state["limit"].append(job)
+            else:
+                state["failed"].append(job)
+            break
+    if state["limit"] or state["failed"] or state["errors"]:
+        _finish_run(arm, tree, env, active, state)
+        return
+
+    plan = Plan(run, entry, found, view, cores,
+                timeout=lambda name: str(max(1, int(deadline - time.time()))))
+    for line in _plan_prefix(plan):
+        if active["stop"].is_set() or time.time() >= deadline:
+            state["limit"].append(state["last"])
+            break
+        done = execute_line(line)
+        if not line.startswith("orcamon "):
+            continue
+        verb = line.split()[1]
+        if verb == "run" and done is not None and done.returncode != 0:
+            state["failed"].append(_job_of(line))
+            break
+        if verb == "wait":
+            job = _job_of(line)
+            shown = status(arm, tree, env, job)
+            if shown in ("failed", "stopped"):
+                state["failed"].append(job)
+                break
+            if done is not None and done.returncode != 0 and time.time() >= deadline:
+                state["limit"].append(job)
+                break
+    if state["failed"] or state["limit"]:
+        _finish_run(arm, tree, env, active, state)
+        return
+
+    ec_i, ec_j = plan.docked() or (plan.host_atom,
+                                   found[plan.host].count + plan.guest_atom)
+
+    def chain(number: int) -> None:
+        ec = f"ec-{number}"
+        (tree / ec / "scan").mkdir(parents=True, exist_ok=True)
+        while not active["stop"].is_set():
+            if time.time() >= deadline:
+                state["limit"].append(state["last"])
+                return
+            lines = _chain(plan, ec, number, ec_i, ec_j)
+            steps = [line for line in lines if line.startswith("orcamon ")]
+            if not steps:
+                return
+            for line in steps:
+                if active["stop"].is_set():
+                    return
+                done = execute_line(line)
+                verb = line.split()[1]
+                if verb == "derive":
+                    argv = shlex.split(line)
+                    if "--draft" in argv:
+                        draft = argv[argv.index("--draft") + 1]
+                        if draft.endswith("/ts"):
+                            ts_geom(tree / draft / "job.inp", ec_i, ec_j)
+                    if done is not None and done.returncode != 0:
+                        state["errors"].append(line)
+                        return
+                    continue
+                if verb in ("displace", "geom") and done is not None \
+                        and done.returncode != 0:
+                    state["errors"].append(line)
+                    return
+                if verb == "run" and done is not None and done.returncode != 0:
+                    state["failed"].append(_job_of(line))
+                    return
+                if verb == "wait":
+                    job = _job_of(line)
+                    shown = status(arm, tree, env, job)
+                    if shown in ("failed", "stopped"):
+                        state["failed"].append(job)
+                        return
+                    if done is not None and done.returncode != 0:
+                        if time.time() >= deadline:
+                            state["limit"].append(job)
+                            return
+                        # Still running for another reason: wait again.
+
+    threads = [threading.Thread(target=chain, args=(number,), daemon=True)
+               for number in range(1, plan.ecs + 1)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    _finish_run(arm, tree, env, active, state, only_if_needed=True)
+
+
+def _finish_run(arm, tree, env, active, state, only_if_needed=False) -> None:
+    if only_if_needed and not (state["failed"] or state["limit"]):
+        return
+    active["stop"].set()
+    stop_started(arm, tree, env, active["started"])
+    if state["limit"]:
+        write_run_json(tree, {"limit": state["limit"][0]})
+    elif state["failed"]:
+        write_run_json(tree, {"failed_job": state["failed"][0]})
+
+
+def cleanup(root, outcomes) -> None:
+    """Remove the run's trees and arm, keeping the outcome store."""
+    root = Path(root)
+    keep = Path(outcomes).resolve()
+    if not root.is_dir():
+        return
+    for child in list(root.iterdir()):
+        if child.resolve() == keep:
+            continue
+        if child.is_dir():
+            shutil.rmtree(child, ignore_errors=True)
+        else:
+            try:
+                child.unlink()
+            except OSError:
+                pass

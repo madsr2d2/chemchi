@@ -2654,15 +2654,23 @@ def cmd_benchmark_record(args) -> int:
 
 
 def cmd_benchmark_arm(args) -> int:
-    """Plan the procedure arm's runs, or print the dry lines they would run."""
+    """Plan the procedure arm's runs, or play them on the person's binaries."""
     listing = benchmark_code()
     from benchmark import arm as procedure
+
+    if args.arm == "agent":
+        raise SystemExit("--benchmark --arm agent is not here yet")
+    if args.arm != "procedure":
+        raise SystemExit("--benchmark needs --arm procedure or --arm agent")
+    if not args.dry:
+        return _benchmark_procedure(args, listing, procedure)
+    return _benchmark_plan(args, listing, procedure)
+
+
+def _benchmark_plan(args, listing, procedure) -> int:
+    """The procedure arm's runs, and the lines each would run."""
     from benchmark import scorer
 
-    if args.arm != "procedure":
-        raise SystemExit("--benchmark --arm needs procedure (the agent arm is not here yet)")
-    if not args.dry:
-        raise SystemExit("--benchmark --arm procedure needs --dry for now")
     try:
         document = listing.load_set(args.set)
     except listing.SetError as exc:
@@ -2760,6 +2768,50 @@ def _benchmark_arm_tree(args, document, by_id, wanted, drafts, arm, scorer, core
     lines = procedure.render_plan(plan)
     print("\n".join(lines))
     _benchmark_write_draft(arm, tree, lines, plan)
+    return 0
+
+
+def _benchmark_procedure(args, listing, procedure) -> int:
+    """Play the procedure arm on the binaries the person names, storing each
+    run's outcome as it lands and writing the record at the end."""
+    from benchmark import record
+
+    try:
+        document = listing.load_set(args.set)
+    except listing.SetError as exc:
+        raise SystemExit(f"--benchmark: {exc}")
+    by_id = {entry["id"]: entry for entry in document["entries"]}
+    wanted = [rid.strip() for rid in (args.entries or "").split(",") if rid.strip()]
+    unknown = [rid for rid in wanted if rid not in by_id]
+    if unknown:
+        raise SystemExit(f"--benchmark: the set has no entry {', '.join(unknown)}")
+    try:
+        binaries = procedure.resolve_binaries(
+            {"orca": args.orca, "xtb": args.xtb, "crest": args.crest}, os.environ)
+    except procedure.MissingBinaries as exc:
+        raise SystemExit(f"--benchmark: {exc}")
+    cores = args.cores or procedure.physical_cores()
+    limit_seconds = ((args.wall_limit if args.wall_limit is not None
+                      else procedure.LIMIT_HOURS) * 3600.0)
+    root = SCRATCH / "benchmark"
+    outcomes = Path(args.outcomes) if args.outcomes else root / "outcomes.jsonl"
+    install_sigterm_exit()
+    arm = Arm("procedure", args.after, root)
+    arm.setup(skill=False, standins=False)
+    try:
+        procedure.run_all(arm, root, document, binaries, cores, limit_seconds,
+                          outcomes, wanted or None)
+    finally:
+        arm.remove()
+        try:
+            header, lines = record.read_store(outcomes)
+            out = Path(args.out) if args.out else HERE / "benchmark"
+            markdown, data = record.write(document, lines, header, out)
+            print(f"wrote {markdown}")
+            print(f"wrote {data}")
+        finally:
+            if not args.keep:
+                procedure.cleanup(root, outcomes)
     return 0
 
 
@@ -2889,8 +2941,18 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--answers", metavar="FILE",
                         help="with --hit-rate: score a synthetic answers file through the same "
                              "scorer, with no agent and no xtb")
+    parser.add_argument("--orca", metavar="PATH",
+                        help="with --benchmark --arm: the ORCA binary "
+                             "(default: $ORCAMON_ORCA)")
     parser.add_argument("--xtb", metavar="PATH",
-                        help="the real xtb for --hit-rate (default: $ORCAMON_XTB, else PATH)")
+                        help="the real xtb for --hit-rate, or with --benchmark --arm "
+                             "(default: $ORCAMON_XTB; --hit-rate then falls back to PATH)")
+    parser.add_argument("--crest", metavar="PATH",
+                        help="with --benchmark --arm: the CREST binary "
+                             "(default: $ORCAMON_CREST)")
+    parser.add_argument("--wall-limit", type=float, metavar="HOURS",
+                        help="with --benchmark --arm: the wall-clock limit per run, "
+                             "in hours (default: 12)")
     parser.add_argument("--score", metavar="FILE",
                         help="score one recorded event stream and print the four numbers")
     parser.add_argument("--recorded", action="append", default=[], metavar="ARM=FILE",
