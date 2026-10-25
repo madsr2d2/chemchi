@@ -440,8 +440,8 @@ def _load_ref(ref: JobRef, probe: LivenessProbe, snapshot, opts: Common, now=Non
     return job
 
 
-def _load(opts: Common, arg: str) -> Job:
-    ref = resolve(arg, opts.root)
+def _load(opts: Common, arg: str, exclude=()) -> Job:
+    ref = resolve(arg, opts.root, exclude=exclude)
     probe = _probe(opts)
     return _load_ref(ref, probe, probe.snapshot([ref.path]), opts)
 

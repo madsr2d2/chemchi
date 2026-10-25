@@ -28949,6 +28949,188 @@ def test_the_hit_rate_set_is_valid():
           bool(naming_beta), f"beta atom {beta}: {[(e['name'], e['accept']) for e in acrolein]}")
 
 
+def test_the_pair_layout_brings_b_beside_a_in_any_frame():
+    print("\n#250: the pair layout puts B on A's +x axis, 4 A away, whatever "
+          "frame the two jobs' coordinates are in")
+    import math
+
+    from orcamon.tui import pairview
+
+    first = [("C", 0.0, 0.0, 0.0), ("O", 1.4, 0.0, 0.0), ("H", -0.5, 0.9, 0.0)]
+
+    def second_at(dx, dy, dz):
+        return [("O", dx, dy, dz), ("O", dx + 1.5, dy, dz),
+                ("C", dx + 0.7, dy + 1.0, dz)]
+
+    def nearest(a, b):
+        return min(math.dist(p[1:], q[1:]) for p in a for q in b)
+
+    def centroid(molecule):
+        return tuple(sum(atom[axis] for atom in molecule) / len(molecule)
+                     for axis in (1, 2, 3))
+
+    cases = [("B at A's own place", (0.0, 0.0, 0.0)),
+             ("B 30 A along -x", (-30.0, 0.0, 0.0)),
+             ("B 20 A along +y", (0.0, 20.0, 0.0)),
+             ("B 30 A along +x", (30.0, 0.0, 0.0)),
+             ("B 20 A along -z", (0.0, 0.0, -20.0))]
+    for name, offset in cases:
+        laid_a, laid_b = pairview.layout(first, 1, second_at(*offset), 0)
+        gap = nearest(laid_a, laid_b)
+        centre_a, centre_b = centroid(laid_a), centroid(laid_b)
+        check(f"{name}: the nearest atoms are 4.0 A apart",
+              abs(gap - 4.0) < 1e-6, f"{gap:.6f}")
+        check(f"{name}: B's centroid is on A's +x side, sharing its y and z",
+              centre_b[0] > centre_a[0]
+              and abs(centre_b[1] - centre_a[1]) < 1e-6
+              and abs(centre_b[2] - centre_a[2]) < 1e-6,
+              f"A {centre_a} B {centre_b}")
+
+    for name, offset in cases:
+        laid_a, laid_b = pairview.layout(first, None, second_at(*offset), None)
+        gap = nearest(laid_a, laid_b)
+        check(f"{name}, no picks: the nearest atoms are 4.0 A apart, B on +x",
+              abs(gap - 4.0) < 1e-6
+              and centroid(laid_b)[0] > centroid(laid_a)[0],
+              f"{gap:.6f} A {centroid(laid_a)} B {centroid(laid_b)}")
+
+
+def test_back_after_a_pair_view_names_atoms_of_the_job_it_shows():
+    print("\n#250: b after a pair view restores the first job's own picks, never "
+          "the pair's combined indices")
+    import asyncio
+    import tempfile
+    import time as _time
+    from pathlib import Path
+
+    from orcamon.core import steer
+    from orcamon.tui.app import MonitorApp
+
+    async def drive(root):
+        app = MonitorApp(root, liveness="mtime", notify_mode="off")
+        async with app.run_test(size=(180, 50)) as pilot:
+            geometry = app.query_one("#geometry")
+            cli = lambda *a: _orcamon(["--root", str(root), "--liveness", "mtime",
+                                       "--no-cache", *a])
+
+            async def until(cond, seconds):
+                deadline = _time.monotonic() + seconds
+                while not cond() and _time.monotonic() < deadline:
+                    await pilot.pause(0.1)
+                return cond()
+
+            def picks_name_atoms_of_water():
+                """Every pick is an atom of the single job shown, with its
+                element: what an agent reading `view` must be able to trust."""
+                view = steer.read_json(steer.view_path()) or {}
+                count = len(geometry.session.atoms)
+                return (geometry.session.job is not None
+                        and geometry.session.job.label == "water"
+                        and all(0 <= index < count
+                                for index in geometry.session.picks)
+                        and all(row.get("element")
+                                for row in view.get("selection_atoms") or []))
+
+            await until(lambda: app.jobs and all(job.status_known for job in app.jobs), 5)
+            code, out, err = cli("focus", "water", "--beside", "partner_b",
+                                 "--atoms", "0", "--beside-atoms", "2", "--timeout", "0")
+            paired = code == 0 and await until(
+                lambda: geometry.session.pair is not None
+                and geometry.session.picks == (0, 5), 5)
+            check("the pair shows water's atom 0 and partner_b's atom 2 (drawn 5)",
+                  paired, f"{code} {out!r} {err!r} {geometry.session.picks}")
+
+            code, out, err = cli("focus", "other", "--timeout", "0")
+            check("a plain focus interrupts the pair",
+                  code == 0 and await until(
+                      lambda: geometry.session.pair is None
+                      and app.selected_label == "other", 5),
+                  f"{code} {out!r} {err!r} {geometry.session.pair}")
+
+            await pilot.pause(0.5)
+            app.action_agent_back()  # what `b` runs
+            await until(lambda: geometry.session.job is not None
+                        and geometry.session.job.label == "water", 5)
+            await pilot.pause(2.0)
+            check("after b, every pick names an atom of the job shown",
+                  picks_name_atoms_of_water()
+                  and geometry.session.picks == (0,),
+                  f"{geometry.session.picks} "
+                  f"{(steer.read_json(steer.view_path()) or {}).get('selection_atoms')}")
+
+            code, out, err = cli("focus", "water", "--beside", "partner_b",
+                                 "--atoms", "0", "--beside-atoms", "2", "--timeout", "0")
+            first_pair = code == 0 and await until(
+                lambda: geometry.session.pair is not None
+                and geometry.session.pair.labels == ("water", "partner_b"), 5)
+            code, out, err = cli("focus", "water", "--beside", "other",
+                                 "--atoms", "1", "--beside-atoms", "1", "--timeout", "0")
+            replaced = code == 0 and await until(
+                lambda: geometry.session.pair is not None
+                and geometry.session.pair.labels == ("water", "other")
+                and geometry.session.picks == (1, 4), 5)
+            check("a second pair replaces the first", first_pair and replaced,
+                  f"{code} {out!r} {err!r} {geometry.session.picks} "
+                  f"{None if geometry.session.pair is None else geometry.session.pair.labels}")
+
+            app.action_agent_back()
+            await until(lambda: geometry.session.pair is None
+                        and geometry.session.job is not None
+                        and geometry.session.job.label == "water", 5)
+            await pilot.pause(2.0)
+            check("after b, a replaced pair leaves only water's own picks, all in range",
+                  picks_name_atoms_of_water() and geometry.session.picks == (0,),
+                  f"{geometry.session.picks} "
+                  f"{(steer.read_json(steer.view_path()) or {}).get('selection_atoms')}")
+
+    saved = os.environ.get("XDG_STATE_HOME")
+    with tempfile.TemporaryDirectory() as tmp:
+        os.environ["XDG_STATE_HOME"] = tmp
+        try:
+            root = Path(tmp) / "tree"
+            root.mkdir()
+            _pair_partners(root, Path(tmp) / "partner_b.xyz")
+            asyncio.run(drive(root))
+        finally:
+            if saved is None:
+                os.environ.pop("XDG_STATE_HOME", None)
+            else:
+                os.environ["XDG_STATE_HOME"] = saved
+
+
+def test_sites_reads_a_smiles_through_a_crest_jobs_lineage():
+    print("\nsites: a CREST job derived from a new --smiles draft reads its "
+          "parent's SMILES, and says so when the parent is gone")
+    import shutil
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp) / "root"
+        root.mkdir()
+        code, out, err = _new_smiles_job(root, "OCc1ccccc1", "ba")
+        code2, out2, err2 = _orcamon([*_sites_cli(root), "derive", "ba",
+                                      "--crest", "imtd-gc", "--method", "gfn2",
+                                      "--draft", str(root / "ba-crest"), "--no-focus"])
+        code3, doc, err3 = _json([*_sites_cli(root), "sites", "ba-crest", "--no-fukui"])
+        check("a CREST job of a new --smiles draft reads its parent's SMILES",
+              code == 0 and code2 == 0 and code3 == 0 and doc is not None
+              and doc["bonds_from"] == "smiles" and doc["warnings"] == [],
+              f"{code} {code2} {code3} {doc and doc.get('bonds_from')} "
+              f"{doc and doc.get('warnings')} {(out + out2 + err3)[-200:]!r}")
+
+        shutil.rmtree(root / "ba")
+        code4, doc4, err4 = _json([*_sites_cli(root), "sites", "ba-crest", "--no-fukui"])
+        check("with the parent gone the bonds come from the geometry, and a "
+              "warning says why",
+              code4 == 0 and doc4 is not None
+              and doc4["bonds_from"] == "geometry"
+              and any("ba" in warning and "geometry" in warning
+                      for warning in doc4["warnings"]),
+              f"{code4} {doc4 and doc4.get('bonds_from')} "
+              f"{doc4 and doc4.get('warnings')} {err4[-200:]!r}")
+
+
 TESTS = [
     "test_the_core_needs_only_the_standard_library",
     "test_the_jobs_list_modules_stay_terminal_free",
@@ -29366,6 +29548,9 @@ TESTS = [
     "test_the_scenario_runner_stand_in_prints_fukui",
     "test_the_hit_rate_scores_answers",
     "test_the_hit_rate_set_is_valid",
+    "test_the_pair_layout_brings_b_beside_a_in_any_frame",
+    "test_back_after_a_pair_view_names_atoms_of_the_job_it_shows",
+    "test_sites_reads_a_smiles_through_a_crest_jobs_lineage",
 
 ]
 

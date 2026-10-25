@@ -3708,7 +3708,14 @@ class MonitorApp(App):
             # stays in `_pending_focus` and the next tick retries.
             return
         if "_back" not in doc:
-            doc["_back"] = (self.selected_label, geometry.session.picks,
+            pair = geometry.session.pair
+            picks = geometry.session.picks
+            if pair is not None:
+                # The pair view's picks are indices in the combined list: only
+                # the first job's own ones mean anything in its single view
+                # (#250).
+                picks = tuple(index for index in picks if index < pair.first_count)
+            doc["_back"] = (self.selected_label, picks,
                             geometry.mode_index, geometry.session.group)
         if beside_path is None and geometry.session.pair is not None:
             # A plain focus arriving during the pair view leaves it and shows

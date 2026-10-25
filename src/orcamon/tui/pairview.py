@@ -159,21 +159,97 @@ def _shift_for_gap(first, second, gap: float) -> float:
     return (low + high) / 2.0
 
 
+def _shift_on_axis(first, second, gap: float) -> float:
+    """The non-negative x shift, applied to `second`, that puts the nearest
+    inter-molecule pair `gap` apart. `second`'s centroid starts at the
+    first's, so the shift is also how far it moves onto the first's +x
+    side."""
+    if not first or not second:
+        return 0.0
+
+    def distance(shift: float) -> float:
+        return min(math.dist(a[1:], (b[1] + shift, b[2], b[3]))
+                   for a in first for b in second)
+
+    if distance(0.0) <= gap:
+        low, high = 0.0, 1.0
+        for _ in range(60):
+            if distance(high) >= gap:
+                break
+            high *= 2.0
+        else:
+            return 0.0
+        for _ in range(200):
+            middle = (low + high) / 2.0
+            if distance(middle) < gap:
+                low = middle
+            else:
+                high = middle
+            if high - low < 1e-12:
+                break
+        return (low + high) / 2.0
+    # The centroids together leave the molecules more than `gap` apart (a
+    # large molecule about a hollow centre, say): search forward for the
+    # first shift that brings the atoms `gap` apart or closer.
+    low, high = 0.0, 0.5
+    for _ in range(400):
+        if distance(high) <= gap:
+            break
+        low, high = high, high + 0.5
+    else:
+        return 0.0
+    for _ in range(200):
+        middle = (low + high) / 2.0
+        if distance(middle) > gap:
+            low = middle
+        else:
+            high = middle
+        if high - low < 1e-12:
+            break
+    return (low + high) / 2.0
+
+
+def _place_on_axis(first, second, gap: float):
+    """`second` placed on the +x axis through `first`'s centroid: the two
+    centroids share y and z, the nearest inter-molecule pair is `gap` apart,
+    and `second` is moved along +x, never backwards."""
+    centre = _centroid(first)
+    other = _centroid(second)
+    placed = [(element, x - other[0] + centre[0], y - other[1] + centre[1],
+               z - other[2] + centre[2])
+              for element, x, y, z in second]
+    shift = _shift_on_axis(first, placed, gap)
+    return [(element, x + shift, y, z) for element, x, y, z in placed]
+
+
 def layout(first_atoms, first_pick=None, second_atoms=(), second_pick=None,
            gap: float = PAIR_GAP):
     """The two molecules as the pair view draws them: `(first, second)`, each
     a new list of `(element, x, y, z)` tuples.
 
     The first is left where it is apart from its turn; the second is turned
-    and then moved along x until the nearest atoms of the two are `gap`
-    apart. `first_pick` and `second_pick` are the index of each molecule's
-    first pick -- the order the person gave them, not the lowest number --
-    or None when that molecule has no pick, which turns it not at all. A pick
-    at its molecule's centroid is not turned either. The inputs are never
-    changed.
+    and then placed on the +x axis through the first's centroid -- the two
+    centroids share y and z, the second's on the first's +x side -- until the
+    nearest atoms of the two are `gap` apart. So the molecules sit side by
+    side whatever frame their coordinates came in. That placement is skipped
+    only when neither molecule has a pick and a move along x alone already
+    leaves them `gap` apart on the +x side; then only that move is made, and
+    the second's y and z are untouched.
+
+    `first_pick` and `second_pick` are the index of each molecule's first
+    pick -- the order the person gave them, not the lowest number -- or None
+    when that molecule has no pick, which turns it not at all. A pick at its
+    molecule's centroid is not turned either. The inputs are never changed.
     """
     first = _turn(list(first_atoms), first_pick, (1.0, 0.0, 0.0))
     second = _turn(list(second_atoms), second_pick, (-1.0, 0.0, 0.0))
-    shift = _shift_for_gap(first, second, gap)
-    second = [(element, x + shift, y, z) for element, x, y, z in second]
-    return first, second
+    if not first or not second:
+        return first, second
+    if first_pick is None and second_pick is None:
+        shift = _shift_for_gap(first, second, gap)
+        shifted = [(element, x + shift, y, z) for element, x, y, z in second]
+        centre, other = _centroid(first), _centroid(shifted)
+        if abs(_nearest(first, shifted) - gap) < 1e-6 \
+                and other[0] > centre[0]:
+            return first, shifted
+    return first, _place_on_axis(first, second, gap)
