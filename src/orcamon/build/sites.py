@@ -77,17 +77,20 @@ def neighbor_has_single_bonds(atom: Chem.Atom) -> bool:
 
 def _electron_poor_aromatic(mol: Chem.Mol) -> list[int]:
     """The aromatic carbons bearing a leaving group in an electron-poor ring:
-    a ring bearing NO2, CN or C=O, or containing a ring N."""
+    a ring of any size bearing NO2, CN or C=O, or containing a ring N that
+    withdraws -- a pyridine-type N (two ring neighbours, no H) or a cationic
+    one. A pyrrole-type N (N-H, or N bearing a substituent) donates its lone
+    pair to the ring and does not make it electron-poor."""
     found = []
     for ring in mol.GetRingInfo().AtomRings():
-        if len(ring) < 6:
-            continue
         if not all(mol.GetAtomWithIdx(i).GetIsAromatic() for i in ring):
             continue
         poor = False
         for index in ring:
             atom = mol.GetAtomWithIdx(index)
-            if atom.GetSymbol() == "N":
+            if atom.GetSymbol() == "N" and (
+                    (atom.GetDegree() == 2 and atom.GetTotalNumHs() == 0)
+                    or atom.GetFormalCharge() > 0):
                 poor = True
             for neighbour in atom.GetNeighbors():
                 if neighbour.GetIdx() in ring:
@@ -120,8 +123,11 @@ def _electron_poor_aromatic(mol: Chem.Mol) -> list[int]:
                 elif neighbour.GetSymbol() == "O" and any(
                         other.GetSymbol() == "S" for other in neighbour.GetNeighbors()):
                     found.append(index)  # a sulfonate
-                elif neighbour.GetSymbol() == "N" and neighbour.GetFormalCharge() > 0:
-                    found.append(index)  # a diazonium
+                elif neighbour.GetSymbol() == "N" and neighbour.GetFormalCharge() > 0 and any(
+                        bond.GetBondType() == Chem.BondType.TRIPLE
+                        and bond.GetOtherAtom(neighbour).GetSymbol() == "N"
+                        for bond in neighbour.GetBonds()):
+                    found.append(index)  # a diazonium, not a nitro N+
     return found
 
 
