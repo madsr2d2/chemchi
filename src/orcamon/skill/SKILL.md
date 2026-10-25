@@ -1,6 +1,6 @@
 ---
 name: orcamon
-description: Monitors and inspects ORCA quantum-chemistry jobs and the CREST and xtb runs beside them (status, convergence, energies, geometries, frequencies, errors, waiting for a job), and prepares new ones: derives, edits, builds and checks ORCA inputs, writes CREST conformer searches, molecular dynamics, entropy and protonation jobs, explores a reaction from two partners, and runs or stops a job when asked. Use instead of grep/tail/cat on ORCA or CREST output. Use it FIRST whenever the person refers to what is on their screen ("this", "these atoms", "the bond I picked", "what am I looking at", "the model I'm viewing", "show me"): run `orcamon view`, and use `orcamon focus` to put something in front of them.
+description: Monitors and inspects ORCA quantum-chemistry jobs and the CREST and xtb runs beside them (status, convergence, energies, geometries, frequencies, errors, waiting for a job), and prepares new ones: derives, edits, builds and checks ORCA inputs, writes CREST conformer searches, molecular dynamics, entropy and protonation jobs, explores a reaction from two partners at xtb, and runs or stops a job when asked. Use instead of grep/tail/cat on ORCA or CREST output. Use it FIRST whenever the person refers to what is on their screen ("this", "these atoms", "the bond I picked", "what am I looking at", "the model I'm viewing", "show me"): run `orcamon view`, and use `orcamon focus` to put something in front of them.
 ---
 
 # orcamon: ORCA jobs from the command line
@@ -200,7 +200,7 @@ Read the whole file named for the task before acting on it:
 | changing a geometry, measuring, selecting a group of atoms, connectivity | [editing.md](editing.md) |
 | replacing atoms with a fragment | [building.md](building.md) |
 | CREST: conformer searches, MD, entropy, protonation, optimizations, a level that calls ORCA | [crest.md](crest.md) |
-| two partners to a checked TS: conformers, docking, the encounter complex, scans, OptTS and the NEB-TS fallback | [reaction.md](reaction.md) |
+| two partners to a Seed set at the xtb level: conformers, docking, up to three encounter complexes, scans, OptTS, the NEB-TS fallback and the IRC | [reaction.md](reaction.md) |
 | a reaction barrier from a TS job: its two endpoints, the single-point level, the free energy and rates | [barrier.md](barrier.md) |
 | a transition state on a multilayer host: one QM-first round, a second only when the saddle was lost, the full `OptTS Freq` and the single point | [ts-multilevel.md](ts-multilevel.md) |
 | relaxing a multilayer host around a minimum or a TS: the bounded CREST search, the discard, the ranking and the keeper | [host-relax.md](host-relax.md) |
