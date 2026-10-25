@@ -1,4 +1,5 @@
 # The barrier is a single-point electronic difference plus the geometry tier's thermal correction
+Amended in part by ADR 0017: for a Seed set only, an exploratory barrier may be reported from the geometry tier's own energy, and it is always labelled exploratory.
 
 `orcamon barrier` builds each species' composite free energy as the geometry tier's Gibbs free energy plus the single-point electronic change `E(single point) - E(geometry)`. The forward barrier is `E(TS) - E(RC)` and the reverse `E(TS) - E(PC)`. The free-energy barrier, `dH` and `T*dS` come from the same jobs, with the single-point level carried only in the electronic term; a fixed 1 atm -> 1 M term is added once to the reported `dG`.
 
