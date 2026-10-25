@@ -4,35 +4,34 @@
 
 - The workflow
 - Present the partners
-- Level, solvent, charge and multiplicity
-- Consent
+- The question between the steps
+- Cores and the TUI
 - Conformers
-- Host and guest
-- Dock
-- Optimise the encounter complex
-- Coarse scan
-- Fine scan
-- TS search
-- NEB-TS fallback
-- Hand-off
+- Host and guest, and docking
+- The chain, per EC
+- Run rules
+- No barrier
 - Report
 - Where it lands
 
 ## The workflow
 
-Turn two partners into a checked transition state (TS): confirm the molecules
-and the reacting pair, search their conformers, dock the guest onto the host,
-take ORCA's docked complex as the **Encounter complex (EC)**, optimise it at
-the project level, find the barrier's maximum with a coarse then a fine scan,
-and search the TS from the fine maximum. The checked TS is then handed to
-`barrier.md`, which owns the IRC, the endpoint complexes and the barrier
-itself.
+Explore the potential energy surface between two partners at GFN2-xTB, with
+ALPB solvation throughout, and end with a **Seed set**: for each distinct
+transition state (TS), its optimised encounter complex, the TS and its
+reactant and product complexes, all at that level. A Seed set is a set of
+starting geometries for a later refinement, never a result: no DFT job runs
+here, and every barrier quoted from this workflow is exploratory GFN2-xTB.
+Refinement starts afterwards, from the routes the report names.
 
-Every question here is the person's: the molecules and the pair, the level,
-charge and multiplicity, and the one consent for the whole run. The agent
-proposes the structures and the pair; the person confirms them. Ask each
-through the ask-user widget, with options and your recommendation. Nothing is
-written or run until the person consents.
+Confirm the molecules and the reacting pair, search each flexible partner's
+conformers, dock the guest onto the host, and take ORCA's docked complex as
+the **Encounter complex (EC)**. Follow up to three encounter complexes
+concurrently through optimisation, a coarse and a fine scan, `OptTS Freq` and
+the IRC, merge duplicate TSs, and report the distinct ones.
+Every question here is the person's. The agent proposes the structures and the pair; the person confirms them. Ask each through the ask-user widget, with
+options and your recommendation. Nothing is written or run until the person
+consents.
 
 The reaction coordinate is one atom on each partner -- an intermolecular
 contact that forms. A reaction whose coordinate is a bond inside one partner
@@ -77,167 +76,175 @@ When `orcamon focus` exits 2 there is no TUI. Give each partner's SMILES and the
 
 The pair is one atom per partner. A reaction whose coordinate is a bond inside one partner is out of scope: say so and stop.
 
-## Level, solvent, charge and multiplicity
+## The question between the steps
 
-Read the project's own levels with `orcamon ls --levels` and propose the
-newest level and its solvent. The total charge is the sum of the partners'
-charges; the multiplicity is a singlet unless the person names a radical.
+Ask once, right after step 1's confirmation and before any job is started.
+State:
 
-Ask one question that confirms the level, the solvent, the charge and the
-multiplicity together, with your proposal first.
+- the level: **GFN2-xTB**, with ALPB. The level is not asked. A person who
+  wants another xtb-family level (GFN1-xTB, GFN-FF) says so, and you use it in
+  every `--keywords` line. A DFT level is not this skill's: say so and name
+  the refinement routes the report ends with.
+- the solvent: propose the project's own from `orcamon ls --levels` when it
+  has one, else ask with "none" among the options.
+- the total charge: the sum of the two partners' charges from `new --smiles`.
+- the multiplicity: a singlet when both partners are singlets, as DOCKER will
+  report. State an open-shell partner's case as DOCKER reports it.
+- the jobs the run may write, as a per-EC template rather than every path: the
+  two conformer searches (naming any rigid partner skipped), the docking job,
+  then for each EC G (up to 3) its optimisation, coarse and fine scans,
+  `OptTS Freq`, the NEB-TS fallback, the IRC and the RC and PC `Opt Freq`
+  jobs. Give a time estimate, and warn when a large flexible partner makes
+  CREST take hours.
 
-## Consent
+The options, recommended first, are: **go**; **change the solvent**; **stop**.
+The charge and multiplicity are not changed here: a wrong value means a wrong
+partner, which goes back to step 1 with a new SMILES.
 
-Ask once, before any job is written or started, and name every job and path
-with a rough cost: both CREST searches, the docking job written with `orcamon
-dock`, the EC optimisation, the coarse and the fine scan, `OptTS Freq`, the
-IRC, and both endpoint `Opt Freq` jobs. The same question asks for the IRC
-step count, recommending 20.
+A yes covers every job in the template, the fallbacks and the run rules below
+included. Ask again only when the run changes direction: going back to step 1
+after the no-barrier branch.
 
-A yes covers exactly that list. Any deviation -- a wider fine window, the
-NEB-TS fallback with its scan-end optimisations -- is a new question with its
-own cost.
+## Cores and the TUI
+
+Every ORCA job written with `--keywords` carries `PALn` on that line, where n
+is the machine's CPU count divided by the number of chains running at the
+same time, at least 1. The docking job runs serially: `dock` writes no
+`%pal`, and the estimate counts it as serial. CREST takes every CPU, and the
+two searches run one after the other.
+
+Every writer (a derive, dock or displace command) and every run command in the
+chains takes `--no-focus`. Focus the person's TUI only at a gate (a coarse
+profile, a TS mode) and in the report.
 
 ## Conformers
 
-Every draft path below is inside the reaction folder (see Where it lands). A
-writer makes its draft folder only inside one that exists, so before the first
-draft make the folder and its two parents in the root, `mkdir -p
-PARTNER_A-PARTNER_B/crest PARTNER_A-PARTNER_B/scan`, and run the commands
-below from inside `PARTNER_A-PARTNER_B`.
+A partner is rigid when `orcamon sites` reports `rigid: yes`; its step-1 job
+is its only conformer. A flexible partner gets a CREST search, and `crest/` is
+made first, for a flexible partner only: `mkdir -p crest`.
 
-Search each partner's conformers at GFN2 with the project solvent:
-`orcamon derive --crest imtd-gc --method gfn2 --solvent SOLVENT --draft
-crest/PARTNER` for each. Start each with `orcamon run` and follow it with
-`orcamon wait`. `orcamon energies` then gives the conformers; conformer 1 is
-the lowest.
+For each flexible partner, write `orcamon derive partners/PARTNER --crest imtd-gc --md-method gfnff --method gfn2 --quick-mode quick --solvent SOLVENT --no-focus --draft crest/PARTNER`, start it with `orcamon run crest/PARTNER --no-focus`, and follow it with `orcamon wait crest/PARTNER`. The two searches run one after the other, each with every CPU. `orcamon energies` then gives the conformers; conformer 1 is the lowest. GFN-FF samples the dynamics and GFN2-xTB ranks the ensemble, both under ALPB in SOLVENT.
 
-## Host and guest
+## Host and guest, and docking
 
-The partner whose conformer ensemble has more conformers is the guest; on a
-tie, the one with more atoms. Say which is which in your next message; this is
-not a question. The guest's points are its lowest three conformers, or all of
-them when it has fewer.
+The guest is the partner with more conformers, a rigid partner counting one;
+on a tie, the one with more atoms. Say which is which in your next message; it
+is not a question.
 
-## Dock
+- **A flexible guest.** Dock its lowest three conformers, or all of them when
+  it has fewer: `orcamon dock HOST GUEST --host-atom ATOM_I --guest-atom ATOM_J --guest-points 1,2,3 --solvent SOLVENT --no-focus --draft ec`.
+- **A rigid guest, or a guest with one conformer.** It takes no
+  `--guest-points`: `--point` is refused on a step-1 job, and its latest
+  geometry is the default: `orcamon dock HOST GUEST --host-atom ATOM_I --guest-atom ATOM_J --solvent SOLVENT --no-focus --draft ec`.
 
-Write the docking job with `orcamon dock HOST GUEST --host-atom ATOM_I
---guest-atom ATOM_J --guest-points 1,2,3 --solvent SOLVENT --draft ec`, each
-atom in its own partner's numbering. Start it with `orcamon run` and wait.
+HOST and GUEST are the CREST jobs, or a rigid partner's step-1 job
+`partners/PARTNER`. `dock` accepts a `new` draft that never ran. It prints the
+EC atom numbers of the pair, EC_I and EC_J, which every later job uses; each
+atom is in its own partner's numbering. Start the docking job with
+`orcamon run ec --no-focus` and wait for it.
 
-The EC is the complex ORCA reports as its lowest-energy structure: the point
-`orcamon energies` marks as `job.docker.xyz`. `orcamon measure ec --point N
-EC_I EC_J` gives the picked pair's distance in it; the EC atom numbers are
-the ones `orcamon dock` printed and wrote into the draft's Note. Report the
-point, its energy, its interaction energy -- which includes the bias, so it is
-not the unbiased binding energy -- and that distance in your next message.
-Do not stop for an EC confirmation.
+- With two or more guest points, **EC G** is the docking job's point G, guest
+  conformer G's best complex.
+- With one guest point, read the job pose by pose: there is one EC, and **EC
+  1** is the structure `orcamon energies` names as `job.docker.xyz` (not
+  necessarily point 1).
 
-## Optimise the encounter complex
+After docking, make each EC's folders: `mkdir -p ec-G/scan` for each G. A
+writer makes its draft folder only inside one that exists.
 
-Write a project-level `Opt` from the EC with `orcamon derive ec --point N
---keywords`, into `ec/opt`, and run and wait for it. Compare the optimised EC
-with the docked pose using `orcamon compare`.
+## The chain, per EC
 
-## Coarse scan
+Each chain lives in `ec-G/` and runs its jobs in order; the chains run at the
+same time and are waited on together, for example `orcamon wait ec-1/ts ec-2/ts ec-3/ts --all`. Every `--keywords` line is `! XTB ALPB(SOLVENT) … PALn`, where `…` is the run type.
 
-Write a relaxed scan of the picked pair's distance with `orcamon derive ec/opt
---scan-distance EC_I EC_J END 16 --keywords`: a GFN2 `Opt` with the project
-solvent as ALPB, into `scan/coarse`. END is the sum of the two atoms' covalent
-radii (Cordero, as `orcamon connectivity` uses them); the start is the
-optimised EC's own distance.
+1. **Optimised EC.** Write `orcamon derive ec --point P --keywords '! XTB ALPB(SOLVENT) Opt PALn' --no-focus --draft ec-G/opt`, where P is EC G's point (1 with one guest point). It drops `%DOCKER` and writes DOCKER's final charge, and it removes the docking bias that ORCA would keep on in its final optimisation.
+2. **Coarse scan.** `orcamon derive ec-G/opt --scan-distance EC_I EC_J END 16 --keywords '! XTB ALPB(SOLVENT) Opt PALn' --no-focus --draft ec-G/scan/coarse`.
+   - END is the sum of the two atoms' covalent radii (Cordero, as `orcamon connectivity` uses them); the start is the optimised EC's distance.
+   - The coarse scan has a barrier when its highest point is neither its first nor its last.
+   - An optimised EC whose pair is already within 0.3 Å of END has reacted while relaxing; that chain has no barrier.
+3. **Fine scan.** Eleven points over the coarse maximum M plus and minus one coarse step: `orcamon derive ec-G/scan/coarse --step K --scan-from START --scan-distance EC_I EC_J END 11 --keywords '! XTB ALPB(SOLVENT) Opt PALn' --no-focus --draft ec-G/scan/fine`.
+   - START is the distance at step M−1, END the distance at step M+1, and K = M−1.
+   - A maximum on the fine window's edge moves the window one coarse step that way, once, clipped to the coarse range, into `ec-G/scan/fine-2`, without asking.
+   - Show the coarse and fine profiles with `orcamon focus ec-G/scan/coarse` and `orcamon focus ec-G/scan/fine` before the TS search, so the person sees the shape the TS guess comes from.
+4. **TS.** `orcamon derive ec-G/scan/fine --step N --keywords '! XTB ALPB(SOLVENT) OptTS Freq PALn' --no-focus --draft ec-G/ts`, from the fine maximum N. Then add a multi-line `%geom` block to the draft, as `ts-multilevel.md`'s table writes it:
 
-Run it, wait, and read `orcamon energies`. Show the profile in the person's
-TUI with `orcamon focus scan/coarse` so they can sanity-check its shape. A
-maximum at the first point (no barrier at GFN2) or at the last (still climbing
-at the bond length) is a stop-and-ask, not a TS guess: report the profile and
-ask how to continue.
+   `%geom`
+   `Calc_Hess true`
+   `TS_Active_Atoms {EC_I EC_J} end`
+   `end`
 
-## Fine scan
+   A one-line `%geom … end` runs in ORCA, but the IRC draft copies it whole, and the endpoint derive then refuses `--inhess` ("the input's %geom block is on one line"). `orcamon check` accepts the multi-line draft. Start it and wait.
+5. **Gate.** Exactly one imaginary mode, and the mode is the reacting pair's motion, read with `orcamon freqs` and shown with `orcamon focus --mode`. The `freq_missing` flag is trusted as the TS procedure already does.
+6. **NEB-TS fallback**, when `OptTS` fails or its mode is wrong.
+   - **Endpoints.** The reactant end is `ec-G/opt`. The product end is the coarse scan's last step optimised: `orcamon derive ec-G/scan/coarse --step 16 --keywords '! XTB ALPB(SOLVENT) Opt PALn' --no-focus --draft ec-G/scan/end-opt`. The coarse scan's ends lie in different basins; the fine window's ends may not.
+   - **Guess.** The fine maximum: `orcamon geom ec-G/scan/fine --step N > ec-G/scan/fine-max.xyz`.
+   - **The job.** `orcamon derive ec-G/opt --neb-ts ec-G/scan/end-opt --neb-images 8 --neb-ts-guess ec-G/scan/fine-max.xyz --keywords '! XTB ALPB(SOLVENT) NEB-TS Freq PALn' --no-focus --draft ec-G/ts/neb`.
+   - The same gate applies. It is covered by the consent and is not asked again.
+7. **Duplicates.** A TS that passes the gate is compared with every passing TS of a lower-numbered EC. It is a duplicate when all three agree: its energy within 0.4 kJ/mol, its imaginary frequency within 5 cm⁻¹, and the reacting pair's distance within 0.02 Å. `orcamon compare` is not used: it does not align, so it gave 0.43 Å RMSD between the same saddle found by `OptTS` and by NEB-TS, and it would miss equivalent atoms and mirror images. A duplicate's chain stops there, and the report names it as a duplicate of the earlier one. orcamon writes nothing into a finished job, so the duplicate is recorded only in the report.
+8. **IRC and endpoints.**
+   - **IRC.** `orcamon derive TS --irc --irc-steps 50 --keywords '! XTB ALPB(SOLVENT) IRC PALn' --no-focus --draft TS/irc`, with 50 steps.
+   - **Which end is which.** Before writing the endpoints, measure EC_I–EC_J at the IRC's two end points: `orcamon measure TS/irc --point N EC_I EC_J`, taking the end points `orcamon energies` lists. The end where the pair is farther apart is the reactant side, because the pair's bond forms on the product side. It is not asked.
+   - **Endpoints.** Each end gets an `Opt Freq` with `--inhess TS`, into `TS/RC` and `TS/PC`: `orcamon derive TS/irc --point N --keywords '! XTB ALPB(SOLVENT) Opt Freq PALn' --inhess TS --no-focus --draft TS/RC` (and the same with `--draft TS/PC`).
+   - **Endpoint gate.** No imaginary mode. An endpoint left with a small imaginary mode is displaced along it once, `orcamon displace TS/RC --mode N --no-focus --draft TS/RC-2`, and re-optimised with `orcamon run TS/RC-2 --no-focus`, under the consent. A second failure is reported, not retried.
+   - Each RC is compared with its `ec-G/opt`, and the report says whether the optimised EC is the IRC's reactant-side minimum.
+9. **Barrier.** `orcamon barrier TS RC PC --ts-freq TS --rc-freq RC --pc-freq PC`, with the same GFN2-xTB jobs as both inputs. `barrier` takes any finished job with a final energy. Label the result "exploratory GFN2-xTB" wherever it appears. The report states that ΔG‡ includes the standard-state term `barrier` adds.
 
-The window is the coarse maximum's distance plus and minus half an angstrom,
-clipped to the coarse scan's range. Write the fine scan with `orcamon derive
-scan/coarse --step K --scan-from START --scan-distance EC_I EC_J END 17
---keywords`: a project-level `Opt` into `scan/fine`, where K is the coarse
-step nearest START, START is the window's long end and END its short end.
+## Run rules
 
-Run it, wait, and read the maximum. Show its profile with `orcamon focus
-scan/fine` before the TS search, so the person sees the shape the TS guess
-comes from. When the maximum sits on the window's edge, widen that side by
-half an angstrom, still clipped to the coarse range, and re-ask with the cost
-before running the wider scan.
+These are covered by the consent:
 
-## TS search
+- A scan step that ends at its iteration limit is used like the others. It
+  often sits at the bond-snap cusp; the TS gate is the check.
+- An IRC that ends at its step limit (`irc_not_converged`) still gives its last
+  points to the endpoint optimisations.
+- A job that fails outright ends its chain, and the report says where.
 
-Write a project-level `OptTS Freq` from the fine maximum with `orcamon derive
-scan/fine --step N --keywords`, into `ts`, then add `%geom TS_Active_Atoms
-{EC_I EC_J} end` and `Calc_Hess true` to the draft, as `ts-multilevel.md` does
-for `%geom` options that have no flag. Start it and wait.
+## No barrier
 
-For a **multilayer** system this single `OptTS` is not the procedure: offer
-`ts-multilevel.md` at this step, which takes the whole chain from the xtb
-endpoints through its one round and the full `OptTS Freq`. Offer it; this
-file does not start it.
-
-Gate the result: exactly one imaginary mode, one negative eigenvalue in the
-Hessian, and the mode is the picked pair's motion. Show the mode animated with
-`orcamon focus --mode`. A TS that fails any of the three is not handed on.
-
-## NEB-TS fallback
-
-When `OptTS` fails, does not converge to one imaginary mode, or its mode is
-not the picked pair's motion, ask before the fallback, naming its jobs and
-cost. It writes:
-
-- `scan/start-opt` and `scan/end-opt`: a project-level `Opt` from the fine
-  scan's first and last steps (`orcamon derive scan/fine --step 1` and
-  `--step 17`). They are the NEB-TS endpoints, not RC and PC.
-- the guess: `orcamon geom scan/fine --step N > scan/fine-max.xyz`, the fine
-  maximum.
-- `orcamon derive scan/start-opt --neb-ts scan/end-opt --neb-images 8
-  --neb-ts-guess scan/fine-max.xyz --keywords`, a project-level `NEB-TS Freq`
-  into `ts/neb`. `Freq` on the NEB-TS line computes the TS Hessian, so no
-  separate frequency job is written.
-
-Run it and wait. The same gate as the TS search applies. The TS handed on is
-whichever job passed the gate: `ts` or `ts/neb`.
-
-## Hand-off
-
-Follow `barrier.md` from the TS that passed the gate, with the path (IRC
-first) and the step count already answered and the IRC and endpoint
-optimisations already consented by this workflow. It writes `irc/`, `RC/` and
-`PC/` under that TS folder, as it always does.
-
-At its endpoint gate, also compare each endpoint with `ec/opt` (and with the
-scan ends when the fallback made them), and say whether the optimised EC is
-the IRC's reactant-side minimum.
+When no EC's coarse scan has a barrier, the run stops before any TS job. Show
+the coarse profiles with `orcamon focus ec-G/scan/coarse` and ask whether to
+return to step 1 with `sites`'s next-ranked pair proposed. Going back is a new
+consent. A chain without a barrier while another EC has one simply ends, and
+the report says so.
 
 ## Report
 
-Give the coarse and fine profiles, the EC point and its energies, the TS
-imaginary count and mode, both IRC endpoints, whether the optimised EC is the
-IRC minimum, and the job paths. If the IRC reaches a different minimum from
-the optimised EC, say so: the barrier is from the IRC minimum, and the
-optimised EC is a separate well.
+For each distinct TS, give:
+
+- the EC it came from;
+- its imaginary frequency;
+- the reacting pair's distance at the TS;
+- the exploratory GFN2-xTB ΔE‡ and ΔG‡, forward and reverse;
+- its RC and PC, and whether the RC is the optimised EC;
+- the job paths;
+- the duplicates merged into it.
+
+Also give the chains with no barrier or a failure, and any fallback or run
+rule used. Show the lowest TS's mode with `orcamon focus --mode`. State that
+ΔG‡ includes the standard-state term `barrier` adds.
+
+The TS, its optimised EC and its RC and PC are the **Seed set** for that TS:
+starting geometries for a refinement, not a result. The report ends by naming
+the refinement routes and starts none of them:
+
+- `ts-multilevel.md`;
+- a DFT `OptTS Freq` derived from the seed TS;
+- `barrier.md`'s single points on the existing `irc/`, `RC/` and `PC/`.
 
 ## Where it lands
 
 ```
 <root>/PARTNER_A-PARTNER_B/
-  partners/PARTNER_A/  partners/PARTNER_B/
-  crest/PARTNER_A/  crest/PARTNER_B/
-  ec/               the docking job
-  ec/opt/           the optimised EC
-  scan/coarse/
-  scan/fine/
-  scan/start-opt/   fallback only
-  scan/end-opt/     fallback only
-  scan/fine-max.xyz fallback only
-  ts/               OptTS Freq
-  ts/neb/           NEB-TS Freq, fallback only
-  <TS>/irc/  <TS>/RC/  <TS>/PC/  <TS>/sp/ …   written by barrier.md
+  partners/PARTNER_A/  partners/PARTNER_B/     step 1 (#239)
+  crest/PARTNER_A/     crest/PARTNER_B/        not written for a rigid partner
+  ec/                                          the docking job
+  ec-G/opt/                                    optimised EC G
+  ec-G/scan/coarse/  ec-G/scan/fine/  ec-G/scan/fine-2/ (edge only)
+  ec-G/ts/                                     OptTS Freq
+  ec-G/ts/irc/  ec-G/ts/RC/  ec-G/ts/PC/       under the TS that passed
+  ec-G/scan/end-opt/  ec-G/scan/fine-max.xyz  ec-G/ts/neb/   NEB-TS fallback only
 ```
 
-Each draft carries a Note saying what it is and a Provenance line naming the
-job it came from, so the lineage survives.
+When `ec-G/ts/neb` passes the gate instead of `ec-G/ts`, its IRC and endpoints
+go under `ec-G/ts/neb/`. Each draft carries its Note and Provenance line, as
+every writer does.
