@@ -112,15 +112,85 @@ def isomorphic(one: Graph, other: Graph) -> bool:
     left, right = _refine(one), _refine(other)
     if sorted(left) != sorted(right):
         return False
+    return _match(one, other, left, right) is not None
+
+
+def mapping(one: Graph, other: Graph):
+    """A label-preserving bijection from `one`'s nodes onto `other`'s, or
+    None: `{one_index: other_index}`. Every symmetry-equivalent match is
+    accepted; the first the search finds is returned."""
+    if len(one) != len(other) or sorted(one.labels) != sorted(other.labels):
+        return None
+    left, right = _refine(one), _refine(other)
+    if sorted(left) != sorted(right):
+        return None
     return _match(one, other, left, right)
 
 
-def _match(one: Graph, other: Graph, left: list, right: list) -> bool:
+def same_orbit(graph: Graph, first: int, second: int) -> bool:
+    """Whether an automorphism of `graph` carries one node onto the other:
+    the two are symmetry-equivalent."""
+    if graph.labels[first] != graph.labels[second]:
+        return False
+    if first == second:
+        return True
+    n = len(graph)
+    left, right = _refine(graph), _refine(graph)
+    if left[first] != right[second]:
+        return False
+    mapping = [-1] * n
+    taken = [False] * n
+    mapping[first] = second
+    taken[second] = True
+
+    def place(nodes, position: int) -> bool:
+        if position == len(nodes):
+            return True
+        i = nodes[position]
+        for j in range(n):
+            if taken[j] or left[i] != right[j]:
+                continue
+            if any(mapping[k] >= 0 and graph.state(i, k) != graph.state(j, mapping[k])
+                   for k in range(n)):
+                continue
+            mapping[i] = j
+            taken[j] = True
+            if place(nodes, position + 1):
+                return True
+            taken[j] = False
+            mapping[i] = -1
+        return False
+
+    nodes = [i for i in range(n) if i != first]
+    nodes.sort(key=lambda i: (-len(graph.edges.get(i, {})), i))
+    return place(nodes, 0)
+
+
+def orbits(graph: Graph) -> list:
+    """Each node's symmetry class: the automorphism orbit it belongs to."""
+    parent = list(range(len(graph)))
+
+    def find(node):
+        while parent[node] != node:
+            parent[node] = parent[parent[node]]
+            node = parent[node]
+        return node
+
+    for i in range(len(graph)):
+        for j in range(i + 1, len(graph)):
+            if graph.labels[i] == graph.labels[j] and find(i) != find(j):
+                if same_orbit(graph, i, j):
+                    root, other = find(i), find(j)
+                    parent[other] = root
+    return [find(i) for i in range(len(graph))]
+
+
+def _match(one: Graph, other: Graph, left: list, right: list):
     n = len(one)
     candidates = {}
     for j, colour in enumerate(right):
         candidates.setdefault(colour, []).append(j)
-    mapping = [-1] * n
+    found = [-1] * n
     taken = [False] * n
     # Most constrained first: a colour class with few members, then the
     # node with the most bonds. The order only decides how fast the search
@@ -135,18 +205,18 @@ def _match(one: Graph, other: Graph, left: list, right: list) -> bool:
         for j in candidates.get(left[i], []):
             if taken[j]:
                 continue
-            if any(mapping[k] >= 0 and one.state(i, k) != other.state(j, mapping[k])
+            if any(found[k] >= 0 and one.state(i, k) != other.state(j, found[k])
                    for k in range(n)):
                 continue
-            mapping[i] = j
+            found[i] = j
             taken[j] = True
             if place(position + 1):
                 return True
             taken[j] = False
-            mapping[i] = -1
+            found[i] = -1
         return False
 
-    return place(0)
+    return list(found) if place(0) else None
 
 
 def changes(labels, rc_bonds, pc_bonds) -> dict:

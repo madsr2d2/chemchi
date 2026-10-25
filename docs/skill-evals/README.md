@@ -41,6 +41,10 @@ python3 docs/skill-evals/run.py --driver claude scan_endpoint
 | `--outcomes FILE` | with `--benchmark`: the outcome store, one JSON line per scored run; a finished run is not scored again |
 | `--record` | with `--benchmark`: write `record.md` and `record.json` from `--outcomes` |
 | `--out DIR` | with `--benchmark`: where the record goes (default: `docs/skill-evals/benchmark`) |
+| `--arm` | with `--benchmark`: `procedure` or `agent`, whose lines to plan or run |
+| `--dry` | with `--benchmark --arm`: print the lines a run would run, starting no binary |
+| `--entries` | with `--benchmark --arm`: the set entries to plan as `R4,R75` |
+| `--cores N` | with `--benchmark --arm`: the machine's physical cores, which the `PALn` rule divides |
 | `--xtb PATH` | the real xtb for `--hit-rate` (default: `$ORCAMON_XTB`, else `PATH`) |
 | `--score FILE` | score one recorded event stream against `--scenario-file`; print the four numbers |
 | `--recorded ARM=FILE` | from recorded runs of two arms, print the table and the verdict |
@@ -294,4 +298,26 @@ somewhere else, with its bond changes; and the gap between the arms per
 reactant pair when both are in the store. The record holds outcomes, stages,
 counts, bond-change signatures and wall times only: no energy, geometry,
 frequency or output text from ORCA (#248).
+
+The procedure arm is planned before it runs:
+
+```bash
+python3 docs/skill-evals/run.py --benchmark --arm procedure --dry
+python3 docs/skill-evals/run.py --benchmark --arm procedure --dry --entries R4,R75
+python3 docs/skill-evals/run.py --benchmark --arm procedure --dry --entries R4 --tree /tmp/tree
+```
+
+The in-scope entries are grouped into runs keyed by the reactant pair and the
+forming bond's two symmetry classes of that pair, so equivalent forming bonds
+share a run and a run serves every entry that has its key. Each run's lines are
+`reaction.md`'s own, decided from the set: the partner drafts, the conformer
+searches, the docking job, and each encounter complex's optimisation, scans,
+TS, gate, NEB-TS fallback, duplicate check and IRC, with a value the tree has
+not given yet as a named placeholder (`N`, `K`, `START`, `END`, `EC_I`,
+`IRC_RC_POINT`, ...). `--tree DIR` decides the next step from a synthetic
+tree's finished jobs, so a pre-written tree at any stage shows real values;
+`--cores` sets the physical core count the `PALn` rule divides between the
+chains. No binary is started: the drafts are written with
+`orcamon new --smiles` and read with `orcamon sites --no-fukui`, and nothing
+else runs.
 

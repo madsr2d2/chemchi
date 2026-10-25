@@ -1674,7 +1674,7 @@ class Arm:
         self.directory = None
         self.added = False
 
-    def setup(self, skill: bool = True) -> None:
+    def setup(self, skill: bool = True, standins: bool = True) -> None:
         self.scratch.mkdir(parents=True, exist_ok=True)
         if self.rev is None:
             self.directory = CHECKOUT
@@ -1700,7 +1700,9 @@ class Arm:
         self.src = self.directory / "src"
         if not (self.src / "orcamon").is_dir():
             raise SystemExit(f"{self.label}: {self.src}/orcamon is missing")
-        stand_ins(self.bin)
+        self.bin.mkdir(parents=True, exist_ok=True)
+        if standins:
+            stand_ins(self.bin)
         for sub in ("cache", "state", "data", "home/.config"):
             (self.scratch / sub).mkdir(parents=True, exist_ok=True)
         shim = self.bin / "orcamon"
@@ -2651,6 +2653,171 @@ def cmd_benchmark_record(args) -> int:
     return 0
 
 
+def cmd_benchmark_arm(args) -> int:
+    """Plan the procedure arm's runs, or print the dry lines they would run."""
+    listing = benchmark_code()
+    from benchmark import arm as procedure
+    from benchmark import scorer
+
+    if args.arm != "procedure":
+        raise SystemExit("--benchmark --arm needs procedure (the agent arm is not here yet)")
+    if not args.dry:
+        raise SystemExit("--benchmark --arm procedure needs --dry for now")
+    try:
+        document = listing.load_set(args.set)
+    except listing.SetError as exc:
+        raise SystemExit(f"--benchmark: {exc}")
+    by_id = {entry["id"]: entry for entry in document["entries"]}
+    wanted = [rid.strip() for rid in (args.entries or "").split(",") if rid.strip()]
+    unknown = [rid for rid in wanted if rid not in by_id]
+    if unknown:
+        raise SystemExit(f"--benchmark: the set has no entry {', '.join(unknown)}")
+    cores = args.cores or procedure.physical_cores()
+    install_sigterm_exit()
+    scratch = SCRATCH / "benchmark"
+    arm = Arm("benchmark", args.after, scratch)
+    arm.setup(skill=False, standins=False)
+    try:
+        drafts = procedure.Drafts(arm, scratch)
+        if args.tree:
+            return _benchmark_arm_tree(args, document, by_id, wanted, drafts, arm,
+                                       scorer, cores)
+        runs = procedure.runs(document, wanted or None)
+        chosen = set(wanted) if wanted else None
+        bonds = sum(len(entry["forming_bonds"]) for entry in document["entries"]
+                    if entry["scope"] == listing.IN_SCOPE
+                    and (chosen is None or entry["id"] in chosen))
+        print(f"# {len(runs)} runs over {bonds} forming bonds")
+        for run in runs:
+            built, failures = {}, []
+            for entry_id in run["serves"]:
+                entry = by_id[entry_id]
+                try:
+                    found = {name: drafts.get(entry["smiles"][0 if name == "A" else 1],
+                                              name) for name in ("A", "B")}
+                except procedure.ArmError as exc:
+                    built[entry_id] = None
+                    failures.append((entry_id, f"built failed: {exc}"))
+                    continue
+                built[entry_id] = found
+                failure = _benchmark_built_failure(entry, found)
+                if failure:
+                    failures.append((entry_id, failure))
+            print(f"# run {run['number']}: {' + '.join(run['smiles'])}")
+            print(f"#   serves {' '.join(run['serves'])}")
+            for entry_id, failure in failures:
+                print(f"#   {entry_id}: {failure}")
+            if any(entry_id == run["entry"] for entry_id, _ in failures):
+                continue
+            try:
+                plan = procedure.Plan(run, by_id[run["entry"]], built[run["entry"]],
+                                      None, cores)
+            except procedure.ArmError as exc:
+                print(f"#   {run['entry']}: built failed: {exc}")
+                continue
+            print("\n".join(procedure.render_plan_full(plan)))
+        return 0
+    finally:
+        arm.remove()
+        if not args.keep:
+            shutil.rmtree(scratch, ignore_errors=True)
+
+
+def _benchmark_arm_tree(args, document, by_id, wanted, drafts, arm, scorer, cores) -> int:
+    """One run's next lines, decided from a synthetic (or kept) tree."""
+    from benchmark import arm as procedure
+
+    if not wanted:
+        raise SystemExit("--benchmark --arm procedure --dry --tree needs --entries")
+    tree = Path(args.tree)
+    if not tree.is_dir():
+        raise SystemExit(f"--benchmark: {args.tree} is not a directory")
+    entry = by_id[wanted[0]]
+    if entry["scope"] != benchmark_code().IN_SCOPE:
+        raise SystemExit(f"--benchmark: {entry['id']} is out of scope")
+    run = next(run for run in procedure.runs(document, [entry["id"]])
+               if entry["id"] in run["serves"])
+    print(f"# run {run['number']}: {' + '.join(run['smiles'])}")
+    print(f"#   serves {' '.join(run['serves'])}")
+    (tree / "partners").mkdir(exist_ok=True)
+    try:
+        found = {name: drafts.ensure(tree, name,
+                                     run["smiles"][0 if name == "A" else 1])
+                 for name in ("A", "B")}
+    except procedure.ArmError as exc:
+        print(f"#   {entry['id']}: built failed: {exc}")
+        return 0
+    failure = _benchmark_built_failure(entry, found)
+    if failure:
+        print(f"#   {entry['id']}: {failure}")
+        return 0
+    try:
+        plan = procedure.Plan(run, entry, found,
+                              procedure.View(scorer.Reader(arm, tree)), cores)
+    except procedure.ArmError as exc:
+        print(f"#   {entry['id']}: built failed: {exc}")
+        return 0
+    lines = procedure.render_plan(plan)
+    print("\n".join(lines))
+    _benchmark_write_draft(arm, tree, lines, plan)
+    return 0
+
+
+def _benchmark_built_failure(entry: dict, drafts: dict):
+    """A draft's charge or multiplicity, read from its own input, against the
+    entry's: named, never corrected."""
+    for name in ("A", "B"):
+        draft = drafts[name]
+        parts = []
+        if draft.charge != entry["charge"]:
+            parts.append(f"charge {draft.charge} (orcamon) vs {entry['charge']} (set)")
+        if draft.mult != entry["multiplicity"]:
+            parts.append(f"multiplicity {draft.mult} (orcamon) vs "
+                         f"{entry['multiplicity']} (set)")
+        if parts:
+            return f"built failed: {draft.smiles}: " + "; ".join(parts)
+    return None
+
+
+def _benchmark_write_draft(arm, tree, lines, plan) -> None:
+    """Write the first derive the plan would run, so its draft can be checked:
+    a draft is a file, not a job, and nothing starts."""
+    import shlex
+    for line in lines:
+        if not line.startswith("orcamon derive ") and not line.startswith("orcamon displace "):
+            continue
+        argv = shlex.split(line)[1:]
+        env = arm.check_env(tree)
+        import subprocess
+        if "--draft" in argv:
+            (tree / argv[argv.index("--draft") + 1]).parent.mkdir(parents=True,
+                                                                  exist_ok=True)
+        subprocess.run([str(arm.bin / "orcamon"), *argv], cwd=tree, env=env,
+                       capture_output=True, text=True, timeout=180)
+        if "--draft" not in argv:
+            return
+        draft = argv[argv.index("--draft") + 1]
+        if not draft.endswith("/ts"):
+            return
+        ec_i, ec_j = plan.docked() or (plan.host_atom,
+                                       plan.drafts[plan.host].count + plan.guest_atom)
+        _benchmark_ts_geom(tree / draft / "job.inp", ec_i, ec_j)
+        return
+
+
+def _benchmark_ts_geom(path, one: int, other: int) -> None:
+    """The multi-line `%geom` block `reaction.md` puts on a TS draft."""
+    text = path.read_text()
+    block = ("%geom\n"
+             "  Calc_Hess true\n"
+             f"  TS_Active_Atoms {{{one} {other}}} end\n"
+             "end\n")
+    marker = re.search(r"^\s*\*\s+xyz", text, re.MULTILINE)
+    if marker is None:
+        return
+    path.write_text(text[:marker.start()] + block + text[marker.start():])
+
+
 def cmd_benchmark(args) -> int:
     if args.list:
         return cmd_benchmark_list(args)
@@ -2658,7 +2825,10 @@ def cmd_benchmark(args) -> int:
         return cmd_benchmark_score(args)
     if args.record:
         return cmd_benchmark_record(args)
-    raise SystemExit("--benchmark needs a mode: --list, --score-tree, --bonds or --record")
+    if args.arm:
+        return cmd_benchmark_arm(args)
+    raise SystemExit("--benchmark needs a mode: --list, --score-tree, --bonds, --record "
+                     "or --arm")
 
 
 # --------------------------------------------------------------------------
@@ -2708,6 +2878,14 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--out", metavar="DIR",
                         help="with --benchmark: where the record goes "
                              "(default: docs/skill-evals/benchmark)")
+    parser.add_argument("--arm", choices=("procedure", "agent"),
+                        help="with --benchmark: whose lines to plan or run")
+    parser.add_argument("--dry", action="store_true",
+                        help="with --benchmark --arm: print the lines, starting no binary")
+    parser.add_argument("--entries", metavar="R4,R75",
+                        help="with --benchmark --arm: the entries, comma-separated")
+    parser.add_argument("--cores", type=int,
+                        help="with --benchmark --arm: the machine's physical cores")
     parser.add_argument("--answers", metavar="FILE",
                         help="with --hit-rate: score a synthetic answers file through the same "
                              "scorer, with no agent and no xtb")
@@ -2718,7 +2896,9 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--recorded", action="append", default=[], metavar="ARM=FILE",
                         help="a recorded run for an arm (repeatable): print the table and the verdict")
     parser.add_argument("--scenario-file", metavar="FILE", help="the scenario for --score/--recorded")
-    parser.add_argument("--tree", metavar="DIR", help="the tree the end_state checks run in")
+    parser.add_argument("--tree", metavar="DIR",
+                        help="the tree the end_state checks run in, or the one "
+                             "--benchmark --arm --dry decides from")
     parser.add_argument("--env", metavar="REV", help="print shell exports for one revision's arm")
     parser.add_argument("--keep", action="store_true", help="keep the scratch trees and transcripts")
     parser.add_argument("--json", action="store_true", help="machine-readable output")
