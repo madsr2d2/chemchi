@@ -945,7 +945,8 @@ def revision(path: str | None = None) -> str:
     return done.stdout.strip() or "unknown"
 
 
-def facts(binaries: dict, cores: int, limit_seconds: float) -> dict:
+def facts(binaries: dict, cores: int, limit_seconds: float,
+          driver: str = "the procedure arm (no model)") -> dict:
     """What the record's header needs and the arm itself knows."""
     found = versions(binaries)
     return {
@@ -956,7 +957,7 @@ def facts(binaries: dict, cores: int, limit_seconds: float) -> dict:
         "crest": found["CREST"],
         "cores": cores,
         "limit_hours": round(limit_seconds / 3600.0, 4),
-        "driver": "the procedure arm (no model)",
+        "driver": driver,
     }
 
 

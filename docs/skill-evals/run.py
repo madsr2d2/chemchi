@@ -2659,7 +2659,9 @@ def cmd_benchmark_arm(args) -> int:
     from benchmark import arm as procedure
 
     if args.arm == "agent":
-        raise SystemExit("--benchmark --arm agent is not here yet")
+        if args.dry:
+            raise SystemExit("--benchmark --arm agent needs a driver, not --dry")
+        return _benchmark_agent(args, listing, procedure)
     if args.arm != "procedure":
         raise SystemExit("--benchmark needs --arm procedure or --arm agent")
     if not args.dry:
@@ -2815,6 +2817,59 @@ def _benchmark_procedure(args, listing, procedure) -> int:
     return 0
 
 
+def _benchmark_agent(args, listing, procedure) -> int:
+    """One agent run per reactant pair, scored per pair into the store, with
+    the record written at the end of every invocation."""
+    from benchmark import agent, record
+
+    try:
+        document = listing.load_set(args.set)
+    except listing.SetError as exc:
+        raise SystemExit(f"--benchmark: {exc}")
+    chosen = [key.strip() for key in (args.pairs or "").split(",") if key.strip()]
+    unknown = [key for key in chosen if key not in listing.pair_keys(document)]
+    if unknown:
+        raise SystemExit(f"--benchmark: the set has no reactant pair {', '.join(unknown)}")
+    try:
+        binaries = procedure.resolve_binaries(
+            {"orca": args.orca, "xtb": args.xtb, "crest": args.crest}, os.environ)
+    except procedure.MissingBinaries as exc:
+        raise SystemExit(f"--benchmark: {exc}")
+    cores = args.cores or procedure.physical_cores()
+    limit_seconds = ((args.wall_limit if args.wall_limit is not None
+                      else procedure.LIMIT_HOURS) * 3600.0)
+    model = args.model or (HEADLINE_MODEL if args.driver == HEADLINE_DRIVER
+                           else SECOND_MODEL)
+    root = SCRATCH / "benchmark"
+    outcomes = Path(args.outcomes) if args.outcomes else root / "outcomes.jsonl"
+    driver = args.driver
+    install_sigterm_exit()
+    arm = Arm("agent", args.after, root)
+    arm.setup(skill=True, standins=False)
+    try:
+        agent.run_all(
+            arm, root, document, binaries, cores, limit_seconds, outcomes,
+            pairs=chosen or None, driver=driver, model=model,
+            api={"command": driver_command, "session": session_id,
+                 "asks": ends_on_question,
+                 "texts": lambda name, text: score_events(name, text)[1],
+                 "answer": DEFAULT_ANSWER},
+            facts=procedure.facts(binaries, cores, limit_seconds,
+                                  driver=f"{driver} ({model})"))
+    finally:
+        arm.remove()
+        try:
+            header, lines = record.read_store(outcomes)
+            out = Path(args.out) if args.out else HERE / "benchmark"
+            markdown, data = record.write(document, lines, header, out)
+            print(f"wrote {markdown}")
+            print(f"wrote {data}")
+        finally:
+            if not args.keep:
+                procedure.cleanup(root, outcomes)
+    return 0
+
+
 def _benchmark_built_failure(entry: dict, drafts: dict):
     """A draft's charge or multiplicity, read from its own input, against the
     entry's: named, never corrected."""
@@ -2936,6 +2991,9 @@ def build_parser() -> argparse.ArgumentParser:
                         help="with --benchmark --arm: print the lines, starting no binary")
     parser.add_argument("--entries", metavar="R4,R75",
                         help="with --benchmark --arm: the entries, comma-separated")
+    parser.add_argument("--pairs", metavar="KEY,KEY",
+                        help="with --benchmark --arm agent: the reactant pairs, "
+                             "comma-separated")
     parser.add_argument("--cores", type=int,
                         help="with --benchmark --arm: the machine's physical cores")
     parser.add_argument("--answers", metavar="FILE",

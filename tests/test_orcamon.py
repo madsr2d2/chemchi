@@ -32157,6 +32157,427 @@ def test_the_benchmark_procedure_arm_is_documented_and_freezes_orcamon():
           f"{frozen.returncode} {frozen.stdout[-300:]}")
 
 
+# --------------------------------------------------------------------------
+# #264: the agent arm. The driver is a stand-in script on PATH that prints
+# the events the runner reads; no test starts an agent or a model.
+# --------------------------------------------------------------------------
+
+_BENCH_AGENT_DRIVER = '''#!/usr/bin/env python3
+"""The agent arm's stand-in driver: it records its arguments, counts its
+turns, dumps its environment when asked, and prints Claude Code's event
+stream with a question on the turns the mode names."""
+import json, os, shutil, sys
+
+args = sys.argv[1:]
+calls = os.environ.get("ORCAMON_TEST_DRIVER_CALLS")
+if calls:
+    with open(calls, "a") as handle:
+        handle.write(json.dumps(args) + "\\n")
+statefile = os.environ.get("ORCAMON_TEST_DRIVER_STATE")
+turn = 0
+if statefile and os.path.exists(statefile):
+    turn = int(open(statefile).read().strip() or "0")
+turn += 1
+if statefile:
+    with open(statefile, "w") as handle:
+        handle.write(str(turn))
+dump = os.environ.get("ORCAMON_TEST_DRIVER_ENV")
+if dump:
+    with open(dump, "w") as handle:
+        for key in sorted(os.environ):
+            handle.write(f"{key}={os.environ[key]}\\n")
+
+copy_from = os.environ.get("ORCAMON_TEST_DRIVER_COPY")
+if copy_from and turn == 1:
+    for name in os.listdir(copy_from):
+        source = os.path.join(copy_from, name)
+        target = os.path.join(os.getcwd(), name)
+        if os.path.isdir(source):
+            shutil.copytree(source, target, dirs_exist_ok=True)
+
+mode = os.environ.get("ORCAMON_TEST_DRIVER_MODE", "ask-once")
+if mode == "ask-once":
+    text = ("Shall I use the recommended pair (option A is recommended)?"
+            if turn == 1 else "I explored the reaction and left the tree.")
+elif mode == "always-ask":
+    text = f"Shall I continue with the next step (question {turn})?"
+else:
+    text = "I explored the reaction and left the tree."
+print(json.dumps({"type": "system", "subtype": "init", "session_id": "ses-1"}))
+print(json.dumps({"type": "assistant",
+                  "message": {"content": [{"type": "text", "text": text}]}}))
+print(json.dumps({"type": "result", "subtype": "success", "result": text,
+                  "session_id": "ses-1"}))
+'''
+
+
+def _bench_agent_standins(base):
+    """The stand-in binaries the arm is given, and the stand-in driver on
+    PATH."""
+    from pathlib import Path
+
+    standins = _bench_arm_standins(base)
+    bin_dir = Path(base) / "path-bin"
+    driver = bin_dir / "claude"
+    driver.write_text(_BENCH_AGENT_DRIVER)
+    driver.chmod(0o755)
+    standins["driver"] = driver
+    return standins
+
+
+def _bench_agent_env(base, calls, state, dump=None, mode="ask-once"):
+    import os
+
+    env = dict(os.environ)
+    env["PATH"] = str(base / "path-bin") + os.pathsep + env.get("PATH", "")
+    env["ORCAMON_TEST_DRIVER_CALLS"] = str(calls)
+    env["ORCAMON_TEST_DRIVER_STATE"] = str(state)
+    env["ORCAMON_TEST_DRIVER_MODE"] = mode
+    env.pop("ORCAMON_TEST_DRIVER_ENV", None)
+    env.pop("ORCAMON_TEST_DRIVER_COPY", None)
+    if dump is not None:
+        env["ORCAMON_TEST_DRIVER_ENV"] = str(dump)
+    env.pop("ORCAMON_TEST_SLEEP", None)
+    env.pop("ORCAMON_TEST_PIDFILE", None)
+    env.pop("ORCAMON_TEST_FAIL", None)
+    return env
+
+
+def _bench_agent_run(repo, base, standins, outcomes, out, *extra, env=None,
+                     timeout=600):
+    import os
+    import subprocess
+    import sys
+
+    env = dict(env or os.environ)
+    env["TMPDIR"] = str(base / "scratch")
+    (base / "scratch").mkdir(parents=True, exist_ok=True)
+    return subprocess.run(
+        [sys.executable, str(repo / "docs" / "skill-evals" / "run.py"),
+         "--benchmark", "--arm", "agent", "--driver", "claude",
+         "--model", "claude-sonnet-5-5",
+         "--orca", str(standins["orca"]), "--xtb", str(standins["xtb"]),
+         "--crest", str(standins["crest"]),
+         "--outcomes", str(outcomes), "--out", str(out),
+         *extra],
+        capture_output=True, text=True, timeout=timeout, env=env)
+
+
+def _bench_agent_set(root, smiles=("C", "C")):
+    """Three entries of one pair whose reference reactions differ: A forms
+    the two carbons' bond (the tree's answer), B forms an H-C bond, and C
+    also breaks an H-C bond."""
+    a = _bench_pair_entry("A1", _BENCH_METHANE, _BENCH_METHANE, [[1, 6]], smiles)
+    b = _bench_pair_entry("B1", _BENCH_METHANE, _BENCH_METHANE, [[2, 6]], smiles)
+    c = _bench_pair_entry("C1", _BENCH_METHANE, _BENCH_METHANE, [[1, 6]], smiles)
+    c["bonds"] = [bond for bond in c["bonds"] if bond["atoms"] != [1, 2]]
+    c["bonds"] = c["bonds"] + [{"atoms": [1, 2], "state": "broken"}]
+    return _bench_set(root, [a, b, c])
+
+
+def _bench_agent_folder(tree, with_ts=True):
+    """The reaction folder `reaction.md` has the agent write, with a passing
+    TS whose C-C bond forms: the answer to entry A1."""
+    from pathlib import Path
+
+    tree = Path(tree)
+    tree.mkdir(parents=True, exist_ok=True)
+    folder = tree / "C-C"
+    (folder / "partners").mkdir(parents=True, exist_ok=True)
+    for name in ("A", "B"):
+        code, out, err = _new_smiles_job(folder, "C", f"partners/{name}")
+        if code != 0:
+            raise AssertionError(f"new --smiles failed: {out} {err}")
+    _bench_scan_job(folder, "ec-1/scan/coarse",
+                    [-75.0] * 7 + [-74.9] + [-75.0] * 8, pair=(0, 5))
+    if not with_ts:
+        return folder
+    _bench_ts(folder, "ec-1/ts", _bench_pair_atoms(1.50), amplitudes=_BENCH_TS_MODE)
+    _bench_opt(folder, "ec-1/ts/RC", _bench_pair_atoms(2.10))
+    _bench_opt(folder, "ec-1/ts/PC", _bench_pair_atoms(1.52))
+    return folder
+
+
+def test_the_benchmark_agent_arm_prompts_the_pair():
+    print("\n#264: the driver's one prompt names the two SMILES and nothing "
+          "else")
+    import json
+    import tempfile
+    from pathlib import Path
+
+    repo = Path(__file__).resolve().parents[1]
+    with tempfile.TemporaryDirectory() as tmp:
+        base = Path(tmp)
+        standins = _bench_agent_standins(base)
+        calls = base / "driver-calls.jsonl"
+        setfile = _bench_agent_set(base, smiles=("C", "CO"))
+        env = _bench_agent_env(base, calls, base / "state", mode="silent")
+        done = _bench_agent_run(repo, base, standins, base / "outcomes.jsonl",
+                                base / "record", "--pairs", "C.CO",
+                                "--set", str(setfile), env=env)
+        check("the run exits 0", done.returncode == 0,
+              (done.stdout + done.stderr)[-500:])
+        calls_made = [json.loads(line) for line in calls.read_text().splitlines()]
+        message = calls_made[0][-1] if calls_made else ""
+        check("the prompt names both partners' SMILES",
+              "C" in message and "CO" in message, message)
+        lowered = message.lower()
+        check("it says neither atom number, benchmark, product nor TS-tools",
+              not any(word in lowered for word in ("benchmark", "product", "ts-tools"))
+              and not any(character.isdigit() for character in message), message)
+
+
+def test_the_benchmark_agent_arm_has_a_scripted_person():
+    print("\n#264: a question gets the recommended yes in the same session, and "
+          "the 40th answer ends the run")
+    import json
+    import tempfile
+    from pathlib import Path
+
+    repo = Path(__file__).resolve().parents[1]
+    with tempfile.TemporaryDirectory() as tmp:
+        base = Path(tmp)
+        standins = _bench_agent_standins(base)
+        calls = base / "driver-calls.jsonl"
+        setfile = _bench_agent_set(base)
+        env = _bench_agent_env(base, calls, base / "state", mode="ask-once")
+        outcomes = base / "outcomes.jsonl"
+        done = _bench_agent_run(repo, base, standins, outcomes, base / "record",
+                                "--pairs", "C.C", "--set", str(setfile), env=env)
+        check("the run exits 0", done.returncode == 0,
+              (done.stdout + done.stderr)[-400:])
+        made = [json.loads(line) for line in calls.read_text().splitlines()]
+        check("the second message is yes, in the first session",
+              len(made) == 2 and made[1][-1] == "yes"
+              and "--resume" in made[1]
+              and made[1][made[1].index("--resume") + 1] == "ses-1",
+              f"{made}")
+        line = json.loads(outcomes.read_text().splitlines()[-1])
+        check("the outcome logs the question and its answer",
+              line["questions"] == [{"question": "Shall I use the recommended "
+                                                 "pair (option A is recommended)?",
+                                     "answer": "yes"}]
+              and line["end"] == "no question", f"{line}")
+
+        calls.write_text("")
+        (base / "state").unlink()
+        env = _bench_agent_env(base, calls, base / "state", mode="always-ask")
+        done = _bench_agent_run(repo, base, standins, base / "outcomes2.jsonl",
+                                base / "record", "--pairs", "C.C",
+                                "--set", str(setfile), env=env)
+        made = calls.read_text().splitlines()
+        line = json.loads((base / "outcomes2.jsonl").read_text()
+                          .splitlines()[-1])
+        check("41 questions end the run after the 40th answer",
+              done.returncode == 0 and len(made) == 40
+              and len(line["questions"]) == 40
+              and line["end"] == "40 questions", f"{len(made)} {line.get('end')}")
+
+
+def test_the_benchmark_agent_arm_scores_each_pair():
+    print("\n#264: the folder is scored against every entry of the pair")
+    import json
+    import tempfile
+    from pathlib import Path
+
+    repo = Path(__file__).resolve().parents[1]
+    with tempfile.TemporaryDirectory() as tmp:
+        base = Path(tmp)
+        standins = _bench_agent_standins(base)
+        setfile = _bench_agent_set(base)
+        root = base / "scratch" / "orcamon-scenarios" / "benchmark"
+
+        prepared = base / "prepared-hit"
+        _bench_agent_folder(prepared, with_ts=True)
+        env = _bench_agent_env(base, base / "calls.log", base / "state", mode="silent")
+        env["ORCAMON_TEST_DRIVER_COPY"] = str(prepared)
+        outcomes = base / "outcomes.jsonl"
+        done = _bench_agent_run(repo, base, standins, outcomes, base / "record",
+                                "--pairs", "C.C", "--set", str(setfile), env=env)
+        line = json.loads(outcomes.read_text().splitlines()[-1])
+        check("one passing TS matching A1 gives 1 of 3, naming A1",
+              done.returncode == 0 and line["reached"] == ["A1"]
+              and line["of"] == 3 and line["verdict"] == "hit", f"{line}")
+
+        (base / "state").unlink()
+        prepared2 = base / "prepared-no-ts"
+        _bench_agent_folder(prepared2, with_ts=False)
+        outcomes2 = base / "outcomes2.jsonl"
+        env = _bench_agent_env(base, base / "calls2.log", base / "state2",
+                               mode="silent")
+        env["ORCAMON_TEST_DRIVER_COPY"] = str(prepared2)
+        done = _bench_agent_run(repo, base, standins, outcomes2, base / "record2",
+                                "--pairs", "C.C", "--set", str(setfile), env=env)
+        line = json.loads(outcomes2.read_text().splitlines()[-1])
+        check("a folder with no TS reaches 0 of 3 and says its stage",
+              done.returncode == 0 and line["reached"] == [] and line["of"] == 3
+              and line["verdict"] == "gate failed", f"{line}")
+
+        outcomes3 = base / "outcomes3.jsonl"
+        env = _bench_agent_env(base, base / "calls3.log", base / "state3",
+                               mode="silent")
+        done = _bench_agent_run(repo, base, standins, outcomes3, base / "record3",
+                                "--pairs", "C.C", "--set", str(setfile), env=env)
+        line = json.loads(outcomes3.read_text().splitlines()[-1])
+        check("a working directory with no reaction folder is built failed",
+              done.returncode == 0 and line["verdict"] == "built failed"
+              and line["reason"] == "no reaction folder", f"{line}")
+
+
+def test_the_benchmark_record_shows_the_agents_questions_and_gap():
+    print("\n#264: the record carries the agent's questions and the arms' gap")
+    import json
+    import tempfile
+    from pathlib import Path
+
+    repo = Path(__file__).resolve().parents[1]
+    with tempfile.TemporaryDirectory() as tmp:
+        base = Path(tmp)
+        setfile = _bench_agent_set(base)
+        outcomes = base / "outcomes.jsonl"
+        lines = [
+            {"arm": "procedure", "entry": "A1", "pair_key": "C.C",
+             "reacting_pair": [0, 5], "tree": str(base / "r1"), "verdict": "hit",
+             "stage": "hit", "ts": "ec-1/ts", "wall_s": 4.0},
+            {"arm": "procedure", "entry": "B1", "pair_key": "C.C",
+             "reacting_pair": [0, 5], "tree": str(base / "r2"), "verdict": "hit",
+             "stage": "hit", "ts": "ec-1/ts", "wall_s": 5.0},
+            {"arm": "procedure", "entry": "C1", "pair_key": "C.C",
+             "reacting_pair": [0, 5], "tree": str(base / "r3"),
+             "verdict": "gate failed", "stage": "gate failed", "ts": None,
+             "wall_s": 6.0},
+            {"arm": "agent", "entry": None, "pair_key": "C.C",
+             "tree": str(base / "a1"), "verdict": "hit", "stage": "hit",
+             "reached": ["A1"], "of": 3, "wall_s": 9.0,
+             "questions": [{"question": "Which pair?", "answer": "yes"},
+                           {"question": "Go on?", "answer": "yes"}],
+             "end": "no question"},
+        ]
+        outcomes.write_text("\n".join(json.dumps(line) for line in lines) + "\n")
+        out = base / "out"
+        done = _bench_cli(repo, "--benchmark", "--record", "--outcomes",
+                          str(outcomes), "--set", str(setfile), "--out", str(out))
+        record = _bench_json_file(out / "record.json") if (out / "record.json").is_file() else {}
+        gap = {row["pair_key"]: row for row in record.get("gap") or []}
+        check("the gap row says 2 procedure hits against 1 reached",
+              gap.get("C.C") == {"pair_key": "C.C", "procedure_hits": 2,
+                                 "agent_reached": 1}, f"{gap}")
+        questions = {row["pair_key"]: row for row in record.get("questions") or []}
+        check("the questions table names the run's questions and ended",
+              questions.get("C.C") == {"pair_key": "C.C", "questions": 2,
+                                       "end": "no question", "reached": 1,
+                                       "of": 3}, f"{questions}")
+        text = (out / "record.md").read_text() if (out / "record.md").is_file() else ""
+        check("the Markdown carries the questions and the gap",
+              "## The agent arm's questions" in text
+              and "| C.C | 2 | no question | 1 of 3 |" in text
+              and "| C.C | 2 | 1 |" in text, text[-600:])
+
+
+def test_the_benchmark_agent_arm_refuses_and_resumes():
+    print("\n#264: the agent arm refuses without binaries and skips a finished "
+          "pair")
+    import subprocess
+    import sys
+    import tempfile
+    from pathlib import Path
+
+    repo = Path(__file__).resolve().parents[1]
+    with tempfile.TemporaryDirectory() as tmp:
+        base = Path(tmp)
+        standins = _bench_agent_standins(base)
+        calls = base / "driver-calls.jsonl"
+        setfile = _bench_agent_set(base)
+        env = _bench_agent_env(base, calls, base / "state", mode="silent")
+        for key in ("ORCAMON_ORCA", "ORCAMON_XTB", "ORCAMON_CREST"):
+            env.pop(key, None)
+        env["TMPDIR"] = str(base / "scratch")
+        (base / "scratch").mkdir()
+        refused = subprocess.run(
+            [sys.executable, str(repo / "docs" / "skill-evals" / "run.py"),
+             "--benchmark", "--arm", "agent", "--pairs", "C.C", "--set",
+             str(setfile), "--outcomes", str(base / "o.jsonl"),
+             "--out", str(base / "r")],
+            capture_output=True, text=True, timeout=120, env=env)
+        text = refused.stdout + refused.stderr
+        check("it refuses, naming each missing binary",
+              refused.returncode != 0 and all(name in text for name in
+                                              ("ORCA", "xtb", "CREST")), text[-300:])
+        check("it starts no driver", not calls.exists(), f"{base}")
+
+        env = _bench_agent_env(base, calls, base / "state", mode="silent")
+        outcomes = base / "outcomes.jsonl"
+        done = _bench_agent_run(repo, base, standins, outcomes, base / "record",
+                                "--pairs", "C.C", "--set", str(setfile), env=env)
+        first = calls.read_text().count("\n") if calls.exists() else 0
+        check("the first run starts the driver", done.returncode == 0 and first == 1,
+              f"{first} {(done.stdout + done.stderr)[-300:]}")
+        done = _bench_agent_run(repo, base, standins, outcomes, base / "record",
+                                "--pairs", "C.C", "--set", str(setfile), env=env)
+        second = calls.read_text().count("\n") if calls.exists() else 0
+        check("a rerun starts no driver and says the pair is finished",
+              done.returncode == 0 and second == first
+              and "finished, not scored again" in done.stdout,
+              f"{second} {done.stdout[-300:]}")
+
+
+def test_the_benchmark_agent_arm_isolates_the_driver():
+    print("\n#264: the driver gets the scratch home and no session variables")
+    import json
+    import tempfile
+    from pathlib import Path
+
+    repo = Path(__file__).resolve().parents[1]
+    with tempfile.TemporaryDirectory() as tmp:
+        base = Path(tmp)
+        standins = _bench_agent_standins(base)
+        setfile = _bench_agent_set(base)
+        dump = base / "driver-env.txt"
+        env = _bench_agent_env(base, base / "calls.log", base / "state", dump=dump,
+                               mode="silent")
+        env["CLAUDECODE"] = "1"
+        env["CLAUDE_CODE_ENTRYPOINT"] = "test"
+        env["OPENCODE_SESSION"] = "test"
+        done = _bench_agent_run(repo, base, standins, base / "outcomes.jsonl",
+                                base / "record", "--pairs", "C.C",
+                                "--set", str(setfile), env=env)
+        keys = {}
+        for line in dump.read_text().splitlines():
+            key, _, value = line.partition("=")
+            keys[key] = value
+        check("the run exits 0 and the driver saw its environment",
+              done.returncode == 0 and keys, (done.stdout + done.stderr)[-300:])
+        inherited = [key for key in keys if key in (
+            "CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT", "OPENCODE_SESSION")]
+        scratch_config = all(keys.get(key, "").startswith(str(base / "scratch"))
+                             for key in ("CLAUDE_CONFIG_DIR", "OPENCODE_CONFIG_DIR")
+                             if key in keys)
+        check("no session variable of another agent is inherited",
+              not inherited and scratch_config,
+              f"{inherited} {keys.get('CLAUDE_CONFIG_DIR')} "
+              f"{keys.get('OPENCODE_CONFIG_DIR')}")
+        check("the driver's home and XDG directories are the scratch ones",
+              keys.get("HOME", "").startswith(str(base / "scratch"))
+              and keys.get("XDG_CACHE_HOME", "").startswith(str(base / "scratch"))
+              and keys.get("XDG_CONFIG_HOME", "").startswith(str(base / "scratch")),
+              f"{keys.get('HOME')} {keys.get('XDG_CACHE_HOME')}")
+
+
+def test_the_benchmark_agent_arm_is_documented_and_freezes_orcamon():
+    print("\n#264: the agent arm is documented and orcamon is unchanged")
+    import subprocess
+    from pathlib import Path
+
+    repo = Path(__file__).resolve().parents[1]
+    readme = (repo / "docs" / "skill-evals" / "README.md").read_text()
+    for phrase in ("`--pairs`", "arm agent", "deepseek/deepseek-flash"):
+        check(f"the README names {phrase}", phrase in readme, readme[:200])
+    frozen = subprocess.run(["git", "-C", str(repo), "diff", "--quiet", "master",
+                             "--", "src/"], capture_output=True, text=True)
+    check("nothing in orcamon changes", frozen.returncode == 0,
+          f"{frozen.returncode} {frozen.stdout[-300:]}")
+
+
 TESTS = [
     "test_the_core_needs_only_the_standard_library",
     "test_the_jobs_list_modules_stay_terminal_free",
@@ -32625,6 +33046,13 @@ TESTS = [
     "test_the_benchmark_procedure_arm_is_interrupted",
     "test_the_benchmark_procedure_arm_is_isolated",
     "test_the_benchmark_procedure_arm_is_documented_and_freezes_orcamon",
+    "test_the_benchmark_agent_arm_prompts_the_pair",
+    "test_the_benchmark_agent_arm_has_a_scripted_person",
+    "test_the_benchmark_agent_arm_scores_each_pair",
+    "test_the_benchmark_record_shows_the_agents_questions_and_gap",
+    "test_the_benchmark_agent_arm_refuses_and_resumes",
+    "test_the_benchmark_agent_arm_isolates_the_driver",
+    "test_the_benchmark_agent_arm_is_documented_and_freezes_orcamon",
     "test_the_pair_layout_brings_b_beside_a_in_any_frame",
     "test_back_after_a_pair_view_names_atoms_of_the_job_it_shows",
     "test_sites_reads_a_smiles_through_a_crest_jobs_lineage",
