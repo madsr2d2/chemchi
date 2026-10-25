@@ -14,6 +14,7 @@ standard-library-only at module level.
 """
 from __future__ import annotations
 
+import glob
 import os
 import re
 import subprocess
@@ -23,10 +24,11 @@ from pathlib import Path
 
 from ...core import draft, runner
 from ...core.geometry import bonds
+from ...core.resolve import ResolveError
 from ...core.report import describe_point
 from ..constants import EXIT_OK
 from ._shared import (
-    Address, Command, Result, UsageError, _requested_point, _root_environment,
+    Address, Command, Result, UsageError, _load, _requested_point, _root_environment,
     geometry_address, job_argument, output, read_address, read_common,
 )
 from .dock import _charge_of
@@ -48,6 +50,10 @@ _FUKUI_ROW_RE = re.compile(
 # A `new: smiles …` Provenance line, which `new --smiles` writes and a draft
 # copies. SMILES carry no spaces.
 _NEW_SMILES_RE = re.compile(r"^#\s*orcamon new:\s*smiles\s+(\S+)", re.IGNORECASE)
+
+# A CREST job's first line, naming the job it was derived from: the label
+# ends at the ` · ` that starts the point's description.
+_CREST_JOB_RE = re.compile(r"^#\s*orcamon crest job:\s*(.+?)\s*(?:·|$)", re.IGNORECASE)
 
 # How many candidates of one role the text prints; --json lists them all.
 TEXT_PER_ROLE = 5
@@ -80,25 +86,55 @@ def _read(args) -> _Flags:
                   no_fukui=args.no_fukui, xtb=args.xtb)
 
 
-def _provenance_smiles(job) -> str | None:
-    """The SMILES on the job's leading `new: smiles …` Provenance line, or
-    None. A draft copies its ancestors' lines, so the job's own input is
-    enough."""
+def _provenance_lines(job) -> list[str]:
+    """The leading `#` lines of the text `job` keeps its provenance in: a
+    draft's copy of its ancestors' lines, or a CREST job's `job.toml`, whose
+    first line names the job it was derived from."""
     path = job.inp_path if job.state.program == "orca" else job.file
     if path is None:
-        return None
+        return []
     try:
         text = Path(path).read_text(errors="replace")
     except OSError:
-        return None
+        return []
+    lines = []
     for line in text.splitlines():
         stripped = line.strip()
         if not stripped.startswith("#"):
             break
-        match = _NEW_SMILES_RE.match(stripped)
-        if match is not None:
-            return match.group(1)
-    return None
+        lines.append(stripped)
+    return lines
+
+
+def _provenance_smiles(job, opts, warnings) -> str | None:
+    """The SMILES on the job's or an ancestor's leading `new: smiles …`
+    Provenance line, or None. A draft copies its ancestors' lines, and a
+    CREST job names the job it was derived from on its `crest job:` line,
+    which is followed (a CREST job of a CREST job too). When a named ancestor
+    cannot be read, a warning says why the bonds come from the geometry."""
+    seen: set[str] = set()
+    while True:
+        lines = _provenance_lines(job)
+        for line in lines:
+            match = _NEW_SMILES_RE.match(line)
+            if match is not None:
+                return match.group(1)
+        matches = (_CREST_JOB_RE.match(line) for line in lines)
+        parent = next((match.group(1) for match in matches if match is not None), None)
+        if parent is None:
+            return None
+        if parent in seen:
+            warnings.append(f"the CREST job's lineage names {parent} again: "
+                            "the bonds come from the geometry")
+            return None
+        seen.add(parent)
+        try:
+            job = _load(opts, parent, exclude=(glob.escape(job.label),))
+        except ResolveError as exc:
+            warnings.append(f"the CREST job was derived from {parent}, whose Provenance "
+                            f"line cannot be read ({exc}): the bonds come from the "
+                            "geometry")
+            return None
 
 
 def _fukui(flags: _Flags, atoms: list, charge: int | None, mult: int | None,
@@ -260,7 +296,7 @@ def handler(args, job) -> Result:
 
     mol = None
     bonds_from = None
-    smiles = _provenance_smiles(job)
+    smiles = _provenance_smiles(job, flags.opts, warnings)
     if smiles is not None:
         try:
             candidate = chemistry.parse_smiles(smiles)
