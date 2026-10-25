@@ -29131,6 +29131,87 @@ def test_sites_reads_a_smiles_through_a_crest_jobs_lineage():
               f"{doc4 and doc4.get('warnings')} {err4[-200:]!r}")
 
 
+def test_sites_follows_every_lineage_to_a_smiles_or_says_why_not():
+    print("\nsites: a SMILES is found through an ORCA child of a CREST job and a "
+          "--like draft; a broken lineage warns, matching the parent's label exactly")
+    import shutil
+    import tempfile
+    from pathlib import Path
+
+    def sites(root, label):
+        code, doc, err = _json([*_sites_cli(root), "sites", label, "--no-fukui"])
+        return (code, doc and doc.get("bonds_from"), doc and doc.get("warnings"),
+                err[-200:])
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp) / "root"
+        root.mkdir()
+        made = [_new_smiles_job(root, "OCc1ccccc1", "ba"),
+                _new_smiles_job(root, "OCc1ccccc1", "tmpl", "--keywords", "! r2SCAN-3c Opt")]
+        for args in (["derive", "ba", "--crest", "imtd-gc", "--method", "gfn2",
+                      "--draft", str(root / "ba-crest"), "--no-focus"],
+                     ["derive", "ba-crest", "--keywords", "r2SCAN-3c Opt",
+                      "--draft", str(root / "ba-orca"), "--no-focus"],
+                     ["derive", "ba", "--like", "tmpl",
+                      "--draft", str(root / "ba-like"), "--no-focus"]):
+            made.append(_orcamon([*_sites_cli(root), *args]))
+        xyz = Path(tmp) / "plain.xyz"
+        xyz.write_text((root / "ba" / "job.xyz").read_text())
+        made.append(_orcamon([*_sites_cli(root), "new", str(xyz), "--charge", "0",
+                              "--mult", "1", "--draft", str(root / "plain"), "--no-focus"]))
+        made.append(_orcamon([*_sites_cli(root), "derive", "plain", "--keywords",
+                              "r2SCAN-3c Opt", "--draft", str(root / "plain-orca"),
+                              "--no-focus"]))
+        check("the lineage is written", all(code == 0 for code, _, _ in made),
+              f"{[(code, (out + err)[-120:]) for code, out, err in made if code]}")
+
+        got = sites(root, "ba-orca")
+        check("an ORCA job derived from a CREST child of a SMILES draft reads the SMILES",
+              got[0] == 0 and got[1] == "smiles" and got[2] == [], f"{got}")
+        got = sites(root, "ba-like")
+        check("a --like draft of a SMILES draft reads the SMILES",
+              got[0] == 0 and got[1] == "smiles" and got[2] == [], f"{got}")
+
+        shutil.rmtree(root / "plain")
+        got = sites(root, "plain-orca")
+        check("a lineage that starts at new FILE needs no parent, so no warning when "
+              "it is gone", got[0] == 0 and got[1] == "geometry" and got[2] == [], f"{got}")
+
+        # `ba` gone while `ba-crest`, `ba-orca` and `ba-like` contain its label.
+        shutil.rmtree(root / "ba")
+        for label in ("ba-crest", "ba-orca", "ba-like"):
+            got = sites(root, label)
+            check(f"{label}: with ba gone the bonds come from the geometry, and a "
+                  "warning names ba",
+                  got[0] == 0 and got[1] == "geometry"
+                  and any("ba" in warning and "geometry" in warning
+                          for warning in got[2] or []), f"{got}")
+
+
+def test_the_pair_layout_never_leaves_b_inside_a_hollow_host():
+    print("\npair view: when no move along +x brings the molecules 4 A apart, B is "
+          "drawn wholly beyond A on +x, never inside it")
+    import math
+    from orcamon.tui import pairview
+
+    # 24 C on a 9 A circle in the yz plane: no shift along x brings a small
+    # molecule on the axis within 4 A of it.
+    ring = [("C", 0.0, 9.0 * math.cos(2 * math.pi * k / 24),
+             9.0 * math.sin(2 * math.pi * k / 24)) for k in range(24)]
+    water = [("O", 30.0, 0.0, 0.0), ("H", 30.96, 0.0, 0.0), ("H", 29.76, 0.93, 0.0)]
+    nearest = lambda a, b: min(math.dist(p[1:], q[1:]) for p in a for q in b)
+    for picks in [(None, None), (0, 0)]:
+        first, second = pairview.layout(ring, picks[0], water, picks[1])
+        gap_x = min(p[1] for p in second) - max(p[1] for p in first)
+        reached = abs(nearest(first, second) - 4.0) < 1e-6
+        check(f"picks {picks}: 4.0 A apart, or else wholly beyond A on +x by 4.0 A",
+              reached or abs(gap_x - 4.0) < 1e-6,
+              f"nearest {nearest(first, second):.3f}, x gap {gap_x:.3f}")
+        check(f"picks {picks}: B's centroid on A's +x side",
+              sum(p[1] for p in second) / 3 > sum(p[1] for p in first) / 24 + 1e-6,
+              f"{second}")
+
+
 TESTS = [
     "test_the_core_needs_only_the_standard_library",
     "test_the_jobs_list_modules_stay_terminal_free",
@@ -29551,6 +29632,8 @@ TESTS = [
     "test_the_pair_layout_brings_b_beside_a_in_any_frame",
     "test_back_after_a_pair_view_names_atoms_of_the_job_it_shows",
     "test_sites_reads_a_smiles_through_a_crest_jobs_lineage",
+    "test_sites_follows_every_lineage_to_a_smiles_or_says_why_not",
+    "test_the_pair_layout_never_leaves_b_inside_a_hollow_host",
 
 ]
 

@@ -197,7 +197,10 @@ def _shift_on_axis(first, second, gap: float) -> float:
             break
         low, high = high, high + 0.5
     else:
-        return 0.0
+        # No move along +x ever brings them `gap` apart (a small molecule on
+        # the axis of a ring whose opening faces x): draw `second` wholly
+        # beyond `first` on +x, `gap` past its last atom, never inside it.
+        return max(a[1] for a in first) - min(b[1] for b in second) + gap
     for _ in range(200):
         middle = (low + high) / 2.0
         if distance(middle) > gap:
