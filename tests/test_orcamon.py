@@ -28799,9 +28799,9 @@ def test_the_skill_runs_the_prescribed_crest_and_docking_lines():
         check("the CREST job carries --quick on its flags line",
               len(flags) == 1 and "--quick" in flags[0], f"{flags}")
 
-        dock_line = (rigid[0].replace("HOST", "partners/benzyl_alcohol")
+        dock_line = (rigid[0].replace("HOST_ATOM", "0").replace("GUEST_ATOM", "3")
+                     .replace("HOST", "partners/benzyl_alcohol")
                      .replace("GUEST", "partners/dmdo")
-                     .replace("ATOM_I", "0").replace("ATOM_J", "3")
                      .replace("SOLVENT", "water")) if rigid else ""
         done = subprocess.run(["bash", "-c", dock_line], cwd=work, env=env,
                               capture_output=True, text=True) if rigid else None
