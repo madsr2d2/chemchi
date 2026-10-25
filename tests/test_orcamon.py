@@ -27418,6 +27418,520 @@ def test_the_docs_name_the_pair_view():
           "the focus block is stale")
 
 
+# #245: the pair-view picking fixture. `hex` has six atoms (so a5 names one)
+# and `four` has four, and both are spread out so the pane's hit-test gives
+# each atom cells of its own. The coordinates are written here, so a test
+# computes a distance from them rather than from the code under test.
+_PAIR_PICK_A = [
+    ("C", 0.0, 0.0, 0.0),
+    ("C", 4.6, 1.2, -0.9),
+    ("O", 0.0, 5.0, 0.0),
+    ("C", 5.0, 5.0, 0.0),
+    ("O", 0.0, 0.0, 5.0),
+    ("C", 5.0, 0.0, 5.0),
+]
+_PAIR_PICK_B = [
+    ("N", 0.0, 0.0, 0.0),
+    ("C", 4.6, 1.2, -0.9),
+    ("O", 0.0, 5.0, 0.0),
+    ("C", 5.0, 5.0, 0.0),
+]
+
+
+def _pair_pick_tree(root):
+    """The pair-view picking fixture: finished jobs `hex` and `four`."""
+    _atoms_job(root, "hex", _PAIR_PICK_A)
+    _atoms_job(root, "four", _PAIR_PICK_B)
+
+
+def _pair_pick_doc():
+    """The live TUI's view document, or an empty one before its first publish."""
+    from orcamon.core import steer
+
+    return steer.read_json(steer.view_path()) or {}
+
+
+def _pair_pick_chain(pair, picks):
+    """Whether every pick maps through the drawn-index map to exactly one
+    `(job, number)` within that job's atom count (#245).
+
+    `pair.owners` is the one map from each drawn atom to its job and own
+    number, and `pair.label_map` is what each drawn atom is numbered when
+    labels are on. The map covers both jobs' own numbers exactly once.
+    """
+    counts = {pair.labels[0]: pair.first_count,
+              pair.labels[1]: len(pair.atoms) - pair.first_count}
+    owners = [pair.owner(index) for index in picks]
+    labels = pair.label_map()
+    covered = sorted(pair.owners) == sorted(
+        (label, number) for label in pair.labels for number in range(counts[label]))
+    return (len(pair.owners) == len(pair.atoms) == len(labels)
+            and all(0 <= index < len(pair.atoms) for index in picks)
+            and all(label in counts and 0 <= number < counts[label]
+                    for label, number in owners)
+            and all(labels[index] == pair.owners[index][1]
+                    for index in range(len(pair.atoms)))
+            and covered)
+
+
+def _pair_click_cell(geometry, index):
+    """A cell the pane's public hit-test resolves to drawn atom `index`.
+
+    `core.geometry.pick_atom` is the public hit-test a click falls back on;
+    the scan starts at the atom's projected centre, so a cell it returns is
+    the one the pane draws that atom at.
+    """
+    from orcamon.core.geometry import pick_atom, screen_positions
+
+    atoms = list(geometry.session.atoms)
+    width, height = geometry.content_size.width, geometry.content_size.height
+    view = geometry.view()
+    frame = geometry._pick_frame(width, height)
+    dot_aspect = geometry._pick_aspect()
+    x, y, _depth = screen_positions(atoms, view, frame, dot_aspect)[index]
+    centre = (int(x / 2), int(y / 4))
+    around = [(col, row)
+              for row in range(max(0, centre[1] - 20), min(height, centre[1] + 21))
+              for col in range(max(0, centre[0] - 20), min(width, centre[0] + 21))]
+    around.sort(key=lambda cell: (cell[0] - centre[0]) ** 2
+                + (cell[1] - centre[1]) ** 2)
+    for cell in around:
+        if pick_atom(atoms, view, frame, (width, height), cell,
+                     dot_aspect=dot_aspect) == index:
+            return cell
+    raise AssertionError(f"no cell hits drawn atom {index}")
+
+
+def test_the_pair_view_s_names_each_atom_with_its_molecule():
+    print("\n#245: s in the pair view takes a0 b1 in each molecule's numbering, "
+          "ignores the letters' case, and refuses a bare number or an atom "
+          "outside its molecule")
+    import asyncio
+    import tempfile
+    import time as _time
+    from pathlib import Path
+
+    from orcamon.tui.app import MonitorApp
+
+    expected_notice = "name each atom with its molecule, a3 b5"
+
+    async def drive(root):
+        app = MonitorApp(root, liveness="mtime", notify_mode="off")
+        async with app.run_test(size=(180, 50)) as pilot:
+            geometry = app.query_one("#geometry")
+            cli = lambda *a: _orcamon(["--root", str(root), "--liveness", "mtime",
+                                       "--no-cache", *a])
+
+            async def until(cond, seconds):
+                deadline = _time.monotonic() + seconds
+                while not cond() and _time.monotonic() < deadline:
+                    await pilot.pause(0.1)
+                return cond()
+
+            deadline = _time.monotonic() + 5
+            while not (app.jobs and all(job.status_known for job in app.jobs)) \
+                    and _time.monotonic() < deadline:
+                await pilot.pause(0.05)
+            code, out, err = cli("focus", "hex", "--beside", "four",
+                                 "--timeout", "0")
+            shown = await until(lambda: geometry.session.pair is not None, 5)
+            pair = geometry.session.pair
+            first = pair.first_count if pair is not None else 0
+            check("the pair of hex and four is up before s is typed",
+                  code == 0 and shown and pair is not None
+                  and pair.labels == ("hex", "four"), f"{code} {out!r} {err!r}")
+
+            async def enter(text):
+                geometry.focus()
+                await pilot.press("s")
+                await pilot.press(*(["backspace"] * 24))
+                await pilot.press(*text)
+                await pilot.press("enter")
+                await pilot.pause(0.3)
+
+            await enter("a0 b1")
+            picks = (0, first + 1)
+            doc = _pair_pick_doc()
+            check("s a0 b1 picks atom 0 of hex and atom 1 of four, each with "
+                  "its own job and number",
+                  await until(lambda: _pair_pick_doc().get("picks") == [
+                      {"job": "hex", "atom": 0, "element": _PAIR_PICK_A[0][0]},
+                      {"job": "four", "atom": 1, "element": _PAIR_PICK_B[1][0]}], 3)
+                  and geometry.session.picks == picks,
+                  f"{geometry.session.picks} {_pair_pick_doc()}")
+            check("and every pick maps through the drawn-index map to one job "
+                  "and number within its atom count",
+                  _pair_pick_chain(geometry.session.pair, geometry.session.picks),
+                  f"{geometry.session.pair} {geometry.session.picks}")
+
+            before = _pair_pick_doc().get("picks")
+            await enter("3")
+            notice = (app._status_message or ("", ""))[0]
+            check("s with a bare 3 is refused with the notice and leaves the "
+                  "picks as they were",
+                  expected_notice in notice
+                  and geometry.session.picks == picks
+                  and _pair_pick_doc().get("picks") == before,
+                  f"{notice!r} {geometry.session.picks} {_pair_pick_doc()}")
+
+            await enter("A0,B1")
+            check("A0,B1 is the same picks: the letters ignore case and a "
+                  "comma separates like a space",
+                  await until(lambda: _pair_pick_doc().get("picks") == before, 3)
+                  and geometry.session.picks == picks,
+                  f"{geometry.session.picks} {_pair_pick_doc()}")
+
+            await enter("c0")
+            notice = (app._status_message or ("", ""))[0]
+            check("a letter that is neither a nor b is refused with the notice, "
+                  "and the picks stay",
+                  expected_notice in notice
+                  and geometry.session.picks == picks
+                  and _pair_pick_doc().get("picks") == before,
+                  f"{notice!r} {geometry.session.picks} {_pair_pick_doc()}")
+
+            await enter("a99")
+            notice = (app._status_message or ("", ""))[0]
+            check("an atom outside hex is refused, naming hex and its atom count",
+                  "a99 is out of range" in notice and "hex" in notice
+                  and "6 atoms" in notice
+                  and geometry.session.picks == picks
+                  and _pair_pick_doc().get("picks") == before,
+                  f"{notice!r} {geometry.session.picks} {_pair_pick_doc()}")
+
+    saved = os.environ.get("XDG_STATE_HOME")
+    with tempfile.TemporaryDirectory() as tmp:
+        os.environ["XDG_STATE_HOME"] = tmp
+        try:
+            root = Path(tmp) / "tree"
+            root.mkdir()
+            _pair_pick_tree(root)
+            asyncio.run(drive(root))
+        finally:
+            if saved is None:
+                os.environ.pop("XDG_STATE_HOME", None)
+            else:
+                os.environ["XDG_STATE_HOME"] = saved
+
+
+def test_a_click_in_the_pair_view_picks_the_atoms_own_job_and_number():
+    print("\n#245: a click picks the atom under it in its own molecule, and the "
+          "reported number is that job's, not the drawn index")
+    import asyncio
+    import tempfile
+    import time as _time
+    from pathlib import Path
+
+    from orcamon.tui.app import MonitorApp
+
+    async def drive(root):
+        app = MonitorApp(root, liveness="mtime", notify_mode="off")
+        async with app.run_test(size=(180, 50)) as pilot:
+            geometry = app.query_one("#geometry")
+            cli = lambda *a: _orcamon(["--root", str(root), "--liveness", "mtime",
+                                       "--no-cache", *a])
+
+            async def until(cond, seconds):
+                deadline = _time.monotonic() + seconds
+                while not cond() and _time.monotonic() < deadline:
+                    await pilot.pause(0.1)
+                return cond()
+
+            async def click(index):
+                cell = _pair_click_cell(geometry, index)
+                await pilot.click("#geometry", offset=(cell[0] + 1, cell[1] + 1))
+                await pilot.pause(0.25)
+                return cell
+
+            deadline = _time.monotonic() + 5
+            while not (app.jobs and all(job.status_known for job in app.jobs)) \
+                    and _time.monotonic() < deadline:
+                await pilot.pause(0.05)
+            code, out, err = cli("focus", "hex", "--beside", "four",
+                                 "--timeout", "0")
+            shown = await until(lambda: geometry.session.pair is not None, 5)
+            current = await until(
+                lambda: geometry._pick_map is not None
+                and geometry._pick_map[0] is geometry.session.atoms, 5)
+            pair = geometry.session.pair
+            first = pair.first_count if pair is not None else 0
+            check("the pair is up and its owner map is drawn before clicking",
+                  code == 0 and shown and current and pair is not None,
+                  f"{code} {out!r} {err!r} {current}")
+
+            cell = await click(2)
+            check("a click on hex's drawn atom 2 picks hex's own atom 2",
+                  await until(lambda: _pair_pick_doc().get("picks") == [
+                      {"job": "hex", "atom": 2, "element": _PAIR_PICK_A[2][0]}], 3)
+                  and geometry.session.picks == (2,),
+                  f"{cell} {geometry.session.picks} {_pair_pick_doc()}")
+
+            cell = await click(first + 1)
+            check("a click on four's drawn atom 1 adds four's own atom 1, not "
+                  "the drawn index",
+                  await until(lambda: _pair_pick_doc().get("picks") == [
+                      {"job": "hex", "atom": 2, "element": _PAIR_PICK_A[2][0]},
+                      {"job": "four", "atom": 1, "element": _PAIR_PICK_B[1][0]}], 3)
+                  and geometry.session.picks == (2, first + 1)
+                  and geometry.session.pair.owner(first + 1) == ("four", 1),
+                  f"{cell} {geometry.session.picks} {_pair_pick_doc()}")
+            check("after clicks every pick maps through the drawn-index map to "
+                  "one job and number within its atom count",
+                  _pair_pick_chain(geometry.session.pair, geometry.session.picks),
+                  f"{geometry.session.pair} {geometry.session.picks}")
+
+            await click(first + 1)
+            check("a second click on four's atom 1 drops it again",
+                  await until(lambda: len(_pair_pick_doc().get("picks") or []) == 1, 3)
+                  and geometry.session.picks == (2,),
+                  f"{geometry.session.picks} {_pair_pick_doc()}")
+
+    saved = os.environ.get("XDG_STATE_HOME")
+    with tempfile.TemporaryDirectory() as tmp:
+        os.environ["XDG_STATE_HOME"] = tmp
+        try:
+            root = Path(tmp) / "tree"
+            root.mkdir()
+            _pair_pick_tree(root)
+            asyncio.run(drive(root))
+        finally:
+            if saved is None:
+                os.environ.pop("XDG_STATE_HOME", None)
+            else:
+                os.environ["XDG_STATE_HOME"] = saved
+
+
+def test_the_pair_view_picks_in_order_and_bounds_the_fifth_pick():
+    print("\n#245: picks report in pick order, and a fifth click drops the "
+          "oldest exactly as the single view does")
+    import asyncio
+    import tempfile
+    import time as _time
+    from pathlib import Path
+
+    from orcamon.tui.app import MonitorApp
+
+    async def drive(root):
+        app = MonitorApp(root, liveness="mtime", notify_mode="off")
+        async with app.run_test(size=(180, 50)) as pilot:
+            geometry = app.query_one("#geometry")
+            cli = lambda *a: _orcamon(["--root", str(root), "--liveness", "mtime",
+                                       "--no-cache", *a])
+
+            async def until(cond, seconds):
+                deadline = _time.monotonic() + seconds
+                while not cond() and _time.monotonic() < deadline:
+                    await pilot.pause(0.1)
+                return cond()
+
+            async def click(index):
+                cell = _pair_click_cell(geometry, index)
+                await pilot.click("#geometry", offset=(cell[0] + 1, cell[1] + 1))
+                await pilot.pause(0.25)
+
+            deadline = _time.monotonic() + 5
+            while not (app.jobs and all(job.status_known for job in app.jobs)) \
+                    and _time.monotonic() < deadline:
+                await pilot.pause(0.05)
+            code, out, err = cli("focus", "hex", "--beside", "four",
+                                 "--timeout", "0")
+            shown = await until(lambda: geometry.session.pair is not None, 5)
+            check("the pair is up before the picks", code == 0 and shown,
+                  f"{code} {out!r} {err!r}")
+
+            geometry.focus()
+            await pilot.press("s")
+            await pilot.press(*(["backspace"] * 24))
+            await pilot.press(*"a5 b2 a1")
+            await pilot.press("enter")
+            await pilot.pause(0.3)
+            ordered = [
+                {"job": "hex", "atom": 5, "element": _PAIR_PICK_A[5][0]},
+                {"job": "four", "atom": 2, "element": _PAIR_PICK_B[2][0]},
+                {"job": "hex", "atom": 1, "element": _PAIR_PICK_A[1][0]},
+            ]
+            check("the picks a5, b2, a1 report in pick order, each with its job",
+                  await until(lambda: _pair_pick_doc().get("picks") == ordered, 3),
+                  f"{geometry.session.picks} {_pair_pick_doc()}")
+            check("and every pick maps through the drawn-index map to one job "
+                  "and number within its atom count",
+                  _pair_pick_chain(geometry.session.pair, geometry.session.picks),
+                  f"{geometry.session.pair} {geometry.session.picks}")
+
+            # Clear the picks the way the pair view does, then pick four atoms
+            # of A by clicking and a fifth: the same four-then-one sequence the
+            # single view of A gets below.
+            geometry.focus()
+            await pilot.press("escape")
+            await pilot.pause(0.3)
+            for index in range(5):
+                await click(index)
+            pair_doc = _pair_pick_doc()
+            pair_picks = [(one["job"], one["atom"]) for one in pair_doc.get("picks") or []]
+            check("a fifth click in the pair view keeps four picks and drops "
+                  "the oldest",
+                  len(pair_picks) == 4
+                  and pair_picks == [("hex", index) for index in (1, 2, 3, 4)],
+                  f"{pair_picks} {geometry.session.picks} {pair_doc}")
+
+            await pilot.press("escape")
+            await pilot.pause(0.3)
+            await pilot.press("escape")
+            left = await until(lambda: geometry.session.pair is None, 3)
+            check("two escapes clear the picks and leave the pair, showing hex alone",
+                  left and geometry.session.job is not None
+                  and geometry.session.job.label == "hex",
+                  f"{geometry.session.pair} "
+                  f"{None if geometry.session.job is None else geometry.session.job.label}")
+
+            for index in range(5):
+                await click(index)
+            single_doc = _pair_pick_doc()
+            single_picks = [(one["job"], one["atom"])
+                            for one in single_doc.get("picks") or []]
+            check("the same four-then-one clicks in the single view of hex give "
+                  "the same pick list",
+                  single_picks == pair_picks
+                  and single_picks == [("hex", index) for index in (1, 2, 3, 4)],
+                  f"pair {pair_picks} single {single_picks} {single_doc}")
+
+    saved = os.environ.get("XDG_STATE_HOME")
+    with tempfile.TemporaryDirectory() as tmp:
+        os.environ["XDG_STATE_HOME"] = tmp
+        try:
+            root = Path(tmp) / "tree"
+            root.mkdir()
+            _pair_pick_tree(root)
+            asyncio.run(drive(root))
+        finally:
+            if saved is None:
+                os.environ.pop("XDG_STATE_HOME", None)
+            else:
+                os.environ["XDG_STATE_HOME"] = saved
+
+
+def test_the_pair_view_measures_only_within_one_molecule():
+    print("\n#245: the pair view measures A's picks like the single view and "
+          "draws no measurement across the two molecules")
+    import asyncio
+    import math
+    import tempfile
+    import time as _time
+    from pathlib import Path
+
+    from orcamon.tui.app import MonitorApp
+
+    def distance(first, second):
+        """The a0-a1 distance from the fixture's own coordinates (#245)."""
+        return math.sqrt(sum((first[axis] - second[axis]) ** 2 for axis in (1, 2, 3)))
+
+    expected = distance(_PAIR_PICK_A[0], _PAIR_PICK_A[1])
+    expected_text = f"distance 0-1: {expected:.3f} Å"
+
+    async def drive(root):
+        app = MonitorApp(root, liveness="mtime", notify_mode="off")
+        async with app.run_test(size=(180, 50)) as pilot:
+            geometry = app.query_one("#geometry")
+            cli = lambda *a: _orcamon(["--root", str(root), "--liveness", "mtime",
+                                       "--no-cache", *a])
+
+            async def until(cond, seconds):
+                deadline = _time.monotonic() + seconds
+                while not cond() and _time.monotonic() < deadline:
+                    await pilot.pause(0.1)
+                return cond()
+
+            async def enter(text):
+                geometry.focus()
+                await pilot.press("s")
+                await pilot.press(*(["backspace"] * 24))
+                await pilot.press(*text)
+                await pilot.press("enter")
+                await pilot.pause(0.3)
+
+            deadline = _time.monotonic() + 5
+            while not (app.jobs and all(job.status_known for job in app.jobs)) \
+                    and _time.monotonic() < deadline:
+                await pilot.pause(0.05)
+            code, out, err = cli("focus", "hex", "--beside", "four",
+                                 "--timeout", "0")
+            shown = await until(lambda: geometry.session.pair is not None, 5)
+            check("the pair is up before the picks", code == 0 and shown,
+                  f"{code} {out!r} {err!r}")
+
+            await enter("a0 a1")
+            doc = _pair_pick_doc()
+            check("two picks on A draw and report A's own distance",
+                  await until(lambda: (_pair_pick_doc().get("measurement") or {}).get(
+                      "value") == round(expected, 4), 3)
+                  and expected_text in geometry.border_title
+                  and doc.get("measurement") == {
+                      "kind": "distance", "value": round(expected, 4),
+                      "unit": "angstrom"},
+                  f"{geometry.border_title!r} {doc.get('measurement')} {expected}")
+
+            await enter("a0 b0")
+            doc = _pair_pick_doc()
+            check("one pick on each molecule draws no measurement between them, "
+                  "and measurement is null",
+                  await until(lambda: _pair_pick_doc().get("measurement") is None, 3)
+                  and "distance" not in geometry.border_title
+                  and doc.get("measurement") is None,
+                  f"{geometry.border_title!r} {doc.get('measurement')}")
+
+            await enter("a0 b0 a1")
+            doc = _pair_pick_doc()
+            check("with picks a0, b0, a1 the measurement is A's a0-a1 distance",
+                  await until(lambda: (_pair_pick_doc().get("measurement") or {}).get(
+                      "value") == round(expected, 4), 3)
+                  and expected_text in geometry.border_title
+                  and doc.get("measurement") == {
+                      "kind": "distance", "value": round(expected, 4),
+                      "unit": "angstrom"},
+                  f"{geometry.border_title!r} {doc.get('measurement')} {expected}")
+
+            # A measurement inside the second molecule is drawn as usual, in
+            # B's own numbering; `view`'s measurement stays A's, so it is null.
+            b_expected = distance(_PAIR_PICK_B[0], _PAIR_PICK_B[1])
+            b_text = f"distance 0-1: {b_expected:.3f} Å"
+            await enter("b0 b1")
+            doc = _pair_pick_doc()
+            check("two picks on B draw B's own distance, and view's measurement "
+                  "is still A's, so it is null",
+                  await until(lambda: _pair_pick_doc().get("measurement") is None, 3)
+                  and b_text in geometry.border_title
+                  and doc.get("measurement") is None
+                  and doc.get("selection") == [],
+                  f"{geometry.border_title!r} {doc.get('measurement')} {b_expected}")
+
+            # The single view of A, with the same two picks, reports the same
+            # measurement -- so the pair view's is A's, not the layout's.
+            await pilot.press("escape")
+            await pilot.pause(0.3)
+            await pilot.press("escape")
+            left = await until(lambda: geometry.session.pair is None, 3)
+            await enter("0 1")
+            doc = _pair_pick_doc()
+            check("the single view of hex reports the same a0-a1 measurement",
+                  left and expected_text in geometry.border_title
+                  and doc.get("measurement") == {
+                      "kind": "distance", "value": round(expected, 4),
+                      "unit": "angstrom"},
+                  f"{left} {geometry.border_title!r} {doc.get('measurement')}")
+
+    saved = os.environ.get("XDG_STATE_HOME")
+    with tempfile.TemporaryDirectory() as tmp:
+        os.environ["XDG_STATE_HOME"] = tmp
+        try:
+            root = Path(tmp) / "tree"
+            root.mkdir()
+            _pair_pick_tree(root)
+            asyncio.run(drive(root))
+        finally:
+            if saved is None:
+                os.environ.pop("XDG_STATE_HOME", None)
+            else:
+                os.environ["XDG_STATE_HOME"] = saved
 def _sites_cli(root):
     """The common arguments of a `sites` test: this root, no cache."""
     return ["--root", str(root), "--liveness", "mtime", "--no-cache"]
@@ -28327,6 +28841,10 @@ TESTS = [
     "test_sites_refuses_a_bad_point_and_a_remote_root",
     "test_sites_is_registered_after_connectivity_and_named_in_the_skill",
     "test_the_glossary_defines_a_candidate_site",
+    "test_the_pair_view_s_names_each_atom_with_its_molecule",
+    "test_a_click_in_the_pair_view_picks_the_atoms_own_job_and_number",
+    "test_the_pair_view_picks_in_order_and_bounds_the_fifth_pick",
+    "test_the_pair_view_measures_only_within_one_molecule",
 
 ]
 
