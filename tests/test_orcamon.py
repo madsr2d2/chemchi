@@ -18719,11 +18719,53 @@ def test_the_skill_describes_a_reaction_from_two_partners():
         if in_block and re.match(r"\s*orcamon\b", line):
             fenced.append(line)
     check("no fenced `orcamon` line: its commands are inline", not fenced, f"{fenced}")
+    named = ("--md-method gfnff", "--quick-mode quick", "ALPB",
+             "TS_Active_Atoms", "--neb-images", "--neb-ts-guess",
+             "displace", "Seed set")
+    missing = [name for name in named if name not in text]
+    check("it names the xtb CREST flags, ALPB, the TS keywords, the NEB-TS flags, "
+          "displace and a Seed set", not missing, f"{missing}")
+    check("it contains no ddCOSMO solvation", "ddcosmo" not in text.lower(),
+          "ddCOSMO is named")
+    spans = [" ".join(span.split())
+             for span in re.findall(r"`([^`]+)`", text, re.S)]
+    keyword_spans = [span for span in spans
+                     if span.startswith("orcamon") and "--keywords" in span]
+    dft = re.compile(r"B3LYP|PBE|BP86|TPSS|M06|wB97|r2SCAN|B97-3c|def2", re.I)
+    bad = []
+    for span in keyword_spans:
+        quoted = re.findall(r"'([^']*)'", span)
+        line = next((word for word in quoted if "!" in word), "")
+        if ("XTB" not in line or "PAL" not in line or "ALPB" not in line
+                or dft.search(line)):
+            bad.append((line, span))
+    check("every --keywords span carries a quoted `! XTB ALPB(...) ... PAL` line "
+          "and names no DFT functional",
+          bool(keyword_spans) and not bad, f"{len(keyword_spans)} spans; bad={bad}")
+    before, rest = text.split("## Present the partners", 1)
+    present, after = rest.split("\n## ", 1)
+    outside = before + "\n## " + after
+    outside_spans = [" ".join(span.split())
+                     for span in re.findall(r"`([^`]+)`", outside, re.S)]
+    writers = [span for span in outside_spans
+               if re.match(r"orcamon (derive|dock|displace|run)\b", span)]
+    without = [span for span in writers if "--no-focus" not in span]
+    check("every writer and run outside Present the partners carries --no-focus",
+          bool(writers) and not without, f"{len(writers)} spans; without={without}")
+    bare = re.search(r"GFN2(?!-xTB)", text)
+    check("it never writes a bare GFN2 in prose",
+          bare is None, text[max(0, bare.start() - 40):bare.end() + 40] if bare else "")
     description = re.search(r"^description:\s*(.+)$", skill_md.split("---")[1], re.M)
     prose = description.group(1) if description else ""
-    check("the description says it explores a reaction from two partners, under 1024 characters",
-          "explores a reaction from two partners" in prose and len(prose) <= 1024,
+    check("the description says it explores a reaction from two partners at xtb, "
+          "under 1024 characters",
+          "explores a reaction from two partners at xtb" in prose and len(prose) <= 1024,
           f"{len(prose)} characters")
+    read_next = skill_md[skill_md.find("## Read next"):]
+    reaction_row = next((line for line in read_next.splitlines()
+                         if "[reaction.md](reaction.md)" in line), "")
+    check("the Read next row for reaction.md says it ends at a Seed set",
+          "Seed set" in reaction_row, reaction_row)
 
 
 def test_the_docs_carry_the_reaction_vocabulary():
@@ -18746,10 +18788,10 @@ def test_the_docs_carry_the_reaction_vocabulary():
 
     barrier = (root / "src" / "orcamon" / "skill" / "barrier.md").read_text(encoding="utf-8")
     choose = barrier.split("## Choose the path", 1)[1].split("## Build the endpoints", 1)[0]
-    check("barrier.md's Choose the path paragraph says the hand-off's path, step count and "
-          "consent are answered, and only the single-point level is asked",
-          "reaction.md" in choose and "step count" in choose
-          and "consented" in choose and "single-point level" in choose, choose)
+    check("barrier.md's Choose the path says a Seed-set TS from reaction.md asks only "
+          "the single-point level",
+          "reaction.md" in choose and "Seed set" in choose
+          and "single-point level" in choose, choose)
 
     adr = (root / "docs" / "adr" /
            "0013-the-encounter-complex-is-docked-at-gfn.md")
@@ -28692,6 +28734,91 @@ def test_the_skill_presents_the_partners_prescribed_line():
               wrong.returncode != 0, f"{wrong.returncode} {wrong.stdout[-300:]}")
 
 
+def test_the_skill_runs_the_prescribed_crest_and_docking_lines():
+    print("\nreaction.md's CREST and rigid-guest docking lines build what the chain reads")
+    import os
+    import re
+    import subprocess
+    import tempfile
+    import tomllib
+    from pathlib import Path
+
+    repo = Path(__file__).resolve().parents[1]
+    text = (repo / "src" / "orcamon" / "skill" / "reaction.md").read_text()
+    spans = [" ".join(span.split())
+             for span in re.findall(r"`([^`]+)`", text, re.S)]
+    crest = [span for span in spans
+             if span.startswith("orcamon derive partners/PARTNER --crest")]
+    docks = [span for span in spans if span.startswith("orcamon dock HOST GUEST")]
+    rigid = [span for span in docks if "--guest-points" not in span]
+    check("reaction.md carries the CREST line once, inline", len(crest) == 1, f"{crest}")
+    check("reaction.md carries the rigid-guest docking line once, inline, without "
+          "--guest-points", len(rigid) == 1, f"{rigid}")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root, _, _, _ = _present_partners_run(tmp, repo)
+        base = Path(tmp)
+        binaries = base / "bin"
+        env = dict(os.environ)
+        for key in ("ORCAMON_XTB", "ORCAMON_FAKE_FUKUI", "ORCAMON_FAKE_XTB_FAIL",
+                    "ORCAMON_FAKE_XTB_HANG"):
+            env.pop(key, None)
+        env.update({"PATH": str(binaries) + os.pathsep + env.get("PATH", ""),
+                    "XDG_CACHE_HOME": str(base / "cache"),
+                    "XDG_STATE_HOME": str(base / "state"),
+                    "XDG_CONFIG_HOME": str(base / "config"),
+                    "HERDR_ENV": "0", "ORCAMON_ROOT": str(root)})
+        work = root / "benzyl_alcohol-dmdo"
+        made = subprocess.run(["mkdir", "-p", "crest"], cwd=work, env=env,
+                              capture_output=True, text=True)
+        check("mkdir -p crest runs inside the reaction folder", made.returncode == 0,
+              (made.stdout + made.stderr)[-300:])
+
+        crest_line = (crest[0].replace("PARTNER", "benzyl_alcohol")
+                      .replace("SOLVENT", "water")) if crest else ""
+        done = subprocess.run(["bash", "-c", crest_line], cwd=work, env=env,
+                              capture_output=True, text=True) if crest else None
+        output = "" if done is None else done.stdout + done.stderr
+        check("the prescribed CREST line exits 0",
+              done is not None and done.returncode == 0,
+              f"{None if done is None else done.returncode} {output[-400:]}")
+        toml_path = work / "crest" / "benzyl_alcohol" / "job.toml"
+        toml_text = toml_path.read_text() if toml_path.is_file() else ""
+        doc = tomllib.loads(toml_text) if toml_text else {}
+        levels = doc.get("calculation", {}).get("level", [])
+        check("the CREST job has two levels, gfn2 and gfnff",
+              [level.get("method") for level in levels] == ["gfn2", "gfnff"],
+              f"{levels}")
+        check("both CREST levels carry ALPB water",
+              len(levels) == 2
+              and all(level.get("alpb") == "water" for level in levels), f"{levels}")
+        check("the CREST dynamics samples at the second level",
+              doc.get("dynamics", {}).get("active") == [2], f"{doc.get('dynamics')}")
+        flags = [line for line in toml_text.splitlines()
+                 if line.startswith("# orcamon crest flags:")]
+        check("the CREST job carries --quick on its flags line",
+              len(flags) == 1 and "--quick" in flags[0], f"{flags}")
+
+        dock_line = (rigid[0].replace("HOST", "partners/benzyl_alcohol")
+                     .replace("GUEST", "partners/dmdo")
+                     .replace("ATOM_I", "0").replace("ATOM_J", "3")
+                     .replace("SOLVENT", "water")) if rigid else ""
+        done = subprocess.run(["bash", "-c", dock_line], cwd=work, env=env,
+                              capture_output=True, text=True) if rigid else None
+        output = "" if done is None else done.stdout + done.stderr
+        check("the prescribed rigid-guest docking line exits 0",
+              done is not None and done.returncode == 0,
+              f"{None if done is None else done.returncode} {output[-400:]}")
+        # C7H8O is 7 C + 8 H + 1 O = 16 atoms; C3H6O2 is 3 C + 6 H + 2 O = 11.
+        host_atoms = 7 + 8 + 1
+        ec_atoms = host_atoms + 3
+        check(f"the docking line prints EC atoms 0 {ec_atoms}: host atom 0 and "
+              f"guest atom 3 at {host_atoms} + 3",
+              re.search(rf"EC atoms\s+0\s+{ec_atoms}\b", output) is not None
+              and f"host atom 0, guest atom 3 at {host_atoms} + 3" in output,
+              output[-400:])
+
+
 def test_the_reaction_present_scenario_states_what_it_measures():
     print("\nreaction_present states its messages, forbidden calls and end state")
     import json
@@ -29624,6 +29751,7 @@ TESTS = [
     "test_the_pair_view_measures_only_within_one_molecule",
     "test_the_skill_presents_the_partners",
     "test_the_skill_presents_the_partners_prescribed_line",
+    "test_the_skill_runs_the_prescribed_crest_and_docking_lines",
     "test_the_reaction_present_scenario_states_what_it_measures",
     "test_the_docs_name_the_reacting_pair",
     "test_the_scenario_runner_stand_in_prints_fukui",
