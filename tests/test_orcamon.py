@@ -28098,6 +28098,40 @@ def test_sites_finds_dmdo_cyclohexane_and_benzoquinone_sites():
                   f"{code} {code2} {doc['flexibility']} {err2!r}")
 
 
+def test_sites_finds_the_aromatic_electrophile_in_any_electron_poor_ring():
+    print("\nsites: an aromatic C bearing a leaving group is an electrophile in any "
+          "electron-poor ring, five-membered ones included")
+    import tempfile
+    from pathlib import Path
+
+    # (SMILES, the ring C bearing the leaving group if the ring is electron-poor).
+    # NO2 or a pyridine-type ring N makes a ring electron-poor whatever its size;
+    # a pyrrole-type N (N-H, or N bearing a substituent) donates and does not.
+    cases = [
+        ("Clc1ccc([N+](=O)[O-])s1", 1),   # 2-chloro-5-nitrothiophene
+        ("Clc1nccs1", 1),                 # 2-chlorothiazole
+        ("Clc1ccccn1", 1),                # 2-chloropyridine
+        ("Clc1ccc([N+](=O)[O-])cc1", 1),  # 4-nitrochlorobenzene
+        ("Clc1ccc[nH]1", None),           # 2-chloropyrrole
+        ("Clc1cccn1C", None),             # 1-methyl-2-chloropyrrole
+        ("Clc1ccccc1", None),             # chlorobenzene
+    ]
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp) / "root"
+        root.mkdir()
+        for n, (smiles, expected) in enumerate(cases):
+            code, out, err = _new_smiles_job(root, smiles, f"m{n}")
+            code2, doc, err2 = _json([*_sites_cli(root), "sites", f"m{n}", "--no-fukui"])
+            found = [row["atom"] for row in doc.get("sites", [])
+                     if row["role"] == "electrophile"
+                     and row["environment"] == "aromatic C bearing a leaving group"]
+            check(f"{smiles}: the aromatic electrophile is "
+                  f"{'atom %d' % expected if expected is not None else 'absent'}",
+                  code == 0 and code2 == 0
+                  and found == ([expected] if expected is not None else []),
+                  f"{code} {code2} {found} {(err + err2)!r}")
+
+
 def test_sites_reads_bonds_from_the_geometry_without_a_smiles():
     print("\nsites: an xyz job has no new: smiles line, so its bonds are perceived")
     import tempfile
@@ -29259,6 +29293,7 @@ TESTS = [
     "test_the_docs_name_the_pair_view",
     "test_sites_ranks_benzyl_alcohols_candidates",
     "test_sites_finds_dmdo_cyclohexane_and_benzoquinone_sites",
+    "test_sites_finds_the_aromatic_electrophile_in_any_electron_poor_ring",
     "test_sites_reads_bonds_from_the_geometry_without_a_smiles",
     "test_sites_uses_the_smiles_or_falls_back_to_the_geometry",
     "test_sites_lists_no_roles_when_the_bonds_cannot_be_perceived",
