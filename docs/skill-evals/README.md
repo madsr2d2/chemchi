@@ -45,7 +45,10 @@ python3 docs/skill-evals/run.py --driver claude scan_endpoint
 | `--dry` | with `--benchmark --arm`: print the lines a run would run, starting no binary |
 | `--entries` | with `--benchmark --arm`: the set entries to plan as `R4,R75` |
 | `--cores N` | with `--benchmark --arm`: the machine's physical cores, which the `PALn` rule divides |
-| `--xtb PATH` | the real xtb for `--hit-rate` (default: `$ORCAMON_XTB`, else `PATH`) |
+| `--orca PATH` | with `--benchmark --arm`: the ORCA the arm runs (default: `$ORCAMON_ORCA`; no fallback to `PATH`) |
+| `--crest PATH` | with `--benchmark --arm`: the CREST the arm runs (default: `$ORCAMON_CREST`) |
+| `--wall-limit HOURS` | with `--benchmark --arm`: the wall-clock limit per run (default: 12) |
+| `--xtb PATH` | the real xtb for `--hit-rate` (default: `$ORCAMON_XTB`, else `PATH`), or the procedure arm's xtb (default: `$ORCAMON_XTB`) |
 | `--score FILE` | score one recorded event stream against `--scenario-file`; print the four numbers |
 | `--recorded ARM=FILE` | from recorded runs of two arms, print the table and the verdict |
 | `--env REV` | print shell exports that make `orcamon` this revision's: `eval "$(python3 docs/skill-evals/run.py --env 56ebf27)"` (its worktree and tree stay under the scratch root, since the point is to use them; the driver's own variables are in them too, bar opencode's sign-in keys, which are no shell export) |
@@ -298,6 +301,25 @@ somewhere else, with its bond changes; and the gap between the arms per
 reactant pair when both are in the store. The record holds outcomes, stages,
 counts, bond-change signatures and wall times only: no energy, geometry,
 frequency or output text from ORCA (#248).
+
+The procedure arm runs when `--dry` is left out:
+
+```bash
+python3 docs/skill-evals/run.py --benchmark --arm procedure \
+    --orca /path/to/orca --xtb /path/to/xtb --crest /path/to/crest \
+    --outcomes /tmp/benchmark/outcomes.jsonl --out /tmp/benchmark
+```
+
+Only the binaries named by `--orca`, `--xtb`, `--crest` (or
+`$ORCAMON_ORCA`, `$ORCAMON_XTB`, `$ORCAMON_CREST`) are run: a missing one
+refuses the start by name, and nothing falls back to `PATH` or is fetched.
+Each run gets its own tree under `/tmp/orcamon-scenarios/benchmark/`, its
+outcome is scored and appended to the store as it lands, and a rerun with the
+same store skips every finished run. A run that reaches `--wall-limit` (12
+hours by default) is stopped and stored as `limit`, naming the job it was on;
+a failed job ends its chain and the run's `run.json` names it. The record is
+written at the end of every invocation, from the whole store; the trees are
+removed unless `--keep`, and the outcome store stays.
 
 The procedure arm is planned before it runs:
 
