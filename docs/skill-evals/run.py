@@ -1674,7 +1674,7 @@ class Arm:
         self.directory = None
         self.added = False
 
-    def setup(self) -> None:
+    def setup(self, skill: bool = True) -> None:
         self.scratch.mkdir(parents=True, exist_ok=True)
         if self.rev is None:
             self.directory = CHECKOUT
@@ -1710,7 +1710,8 @@ class Arm:
                                      python=arm_python(), tree="", bin=str(self.bin),
                                      src=str(self.src)))
         shim.chmod(0o755)
-        self._install_skill()
+        if skill:
+            self._install_skill()
 
     def _install_skill(self) -> None:
         """The revision's own skill, installed into this arm's scratch home
@@ -2561,10 +2562,82 @@ def cmd_benchmark_list(args) -> int:
     return 0
 
 
+def cmd_benchmark_score(args) -> int:
+    """Score finished run trees, or a bonds-level input, against the set."""
+    listing = benchmark_code()
+    from benchmark import scorer, store
+
+    if not args.entry:
+        raise SystemExit("--benchmark needs --entry RID (repeat it for more entries)")
+    try:
+        document = listing.load_set(args.set)
+    except listing.SetError as exc:
+        raise SystemExit(f"--benchmark: {exc}")
+    by_id = {entry["id"]: entry for entry in document["entries"]}
+    unknown = [rid for rid in args.entry if rid not in by_id]
+    if unknown:
+        raise SystemExit(f"--benchmark: the set has no entry {', '.join(unknown)}")
+    bonds = None
+    if args.bonds:
+        try:
+            bonds = scorer.read_bonds(args.bonds)
+        except (OSError, ValueError) as exc:
+            raise SystemExit(f"--benchmark: {exc}")
+    if not args.score_tree and bonds is None:
+        raise SystemExit("--benchmark needs --score-tree DIR or --bonds FILE")
+    needs_tree = any(by_id[rid]["scope"] == "in" for rid in args.entry)
+    if args.score_tree and needs_tree and not Path(args.score_tree).is_dir():
+        raise SystemExit(f"--benchmark: {args.score_tree} is not a directory")
+
+    stored = store.read(args.outcomes) if args.outcomes else []
+    arm = reader = None
+    if args.score_tree:
+        install_sigterm_exit()
+        arm = Arm("benchmark", args.after, SCRATCH / "benchmark")
+        arm.setup(skill=False)
+        reader = scorer.Reader(arm, args.score_tree)
+    results = []
+    try:
+        for rid in args.entry:
+            entry = by_id[rid]
+            pair = None
+            if reader is not None and entry["scope"] == "in":
+                ecs = reader.ecs()
+                if ecs:
+                    pair = reader.scan_pair(f"{ecs[0]}/scan/coarse")
+            finished = None
+            if args.outcomes and reader is not None:
+                finished = store.find(stored, entry["pair_key"], pair,
+                                      args.score_tree, entry["id"])
+            if finished is not None:
+                result = {key: value for key, value in finished.items() if key != "tree"}
+                result["resumed"] = True
+            elif reader is not None:
+                result = scorer.score_entry(entry, reader, args.score_tree)
+            else:
+                result = scorer.score_bonds(entry, bonds)
+            if args.outcomes and finished is None:
+                store.append(args.outcomes, result, args.score_tree)
+            results.append(result)
+    finally:
+        if arm is not None:
+            arm.remove()
+            if not args.keep:
+                shutil.rmtree(SCRATCH / "benchmark", ignore_errors=True)
+    if args.json:
+        print(json.dumps(scorer.document(results, args.score_tree or args.bonds),
+                         indent=1, sort_keys=True))
+    else:
+        print(scorer.render_text(results))
+    return 0
+
+
 def cmd_benchmark(args) -> int:
     if args.list:
         return cmd_benchmark_list(args)
-    raise SystemExit("--benchmark needs a mode: --list")
+    if args.score_tree or args.bonds:
+        return cmd_benchmark_score(args)
+    raise SystemExit("--benchmark needs a mode: --list, --score-tree or --bonds")
 
 
 # --------------------------------------------------------------------------
@@ -2600,6 +2673,15 @@ def build_parser() -> argparse.ArgumentParser:
                              "(--list, --score-tree, --dry, --record: see the README)")
     parser.add_argument("--set", metavar="FILE",
                         help="with --benchmark: read another set file, for tests")
+    parser.add_argument("--score-tree", metavar="DIR",
+                        help="with --benchmark: score one finished reaction folder")
+    parser.add_argument("--entry", action="append", default=[], metavar="RID",
+                        help="with --benchmark: the set entry to score (repeatable)")
+    parser.add_argument("--outcomes", metavar="FILE",
+                        help="with --benchmark: the outcome store (one JSON line per run)")
+    parser.add_argument("--bonds", metavar="FILE",
+                        help="with --benchmark: score a JSON with elements, rc and pc bonds "
+                             "in place of --score-tree")
     parser.add_argument("--answers", metavar="FILE",
                         help="with --hit-rate: score a synthetic answers file through the same "
                              "scorer, with no agent and no xtb")

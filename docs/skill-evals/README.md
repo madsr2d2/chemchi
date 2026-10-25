@@ -35,6 +35,10 @@ python3 docs/skill-evals/run.py --driver claude scan_endpoint
 | `--answers FILE` | with `--hit-rate`: score a synthetic answers file (a JSON list of `{"accept": [[i, j]], "answer": TEXT}`) through the same scorer, with no agent and no xtb |
 | `--benchmark` | play the reaction workflow on TS-tools' reaction set; with `--list` it lists the set |
 | `--set FILE` | with `--benchmark`: read another set file, as every test does |
+| `--score-tree DIR` | with `--benchmark`: score one finished reaction folder, with no ORCA |
+| `--entry RID` | with `--benchmark`: the set entry to score; repeatable |
+| `--bonds FILE` | with `--benchmark`: score a JSON with `elements`, `rc` and `pc` bonds in place of `--score-tree` |
+| `--outcomes FILE` | with `--benchmark`: the outcome store, one JSON line per scored run; a finished run is not scored again |
 | `--xtb PATH` | the real xtb for `--hit-rate` (default: `$ORCAMON_XTB`, else `PATH`) |
 | `--score FILE` | score one recorded event stream against `--scenario-file`; print the four numbers |
 | `--recorded ARM=FILE` | from recorded runs of two arms, print the table and the verdict |
@@ -253,4 +257,27 @@ python3 docs/skill-evals/run.py --benchmark --list --json   # the same as one do
 
 It prints 86 entries, 59 in scope and 27 out of scope, and 14 reactant
 pairs. `--set FILE` points it at another set file.
+
+The scorer reads one finished reaction folder in `reaction.md`'s layout, or
+a bonds-level input, and prints an entry's verdict and the stage it reached:
+
+```bash
+python3 docs/skill-evals/run.py --benchmark --score-tree RUN/R4 --entry R4
+python3 docs/skill-evals/run.py --benchmark --bonds bonds.json --entry R75
+```
+
+The tree is read only through the arm's `orcamon` commands
+(`connectivity --list --json` for the complexes' bonds, `freqs --json` for
+the gate, `energies --json` for a scan's rows, `input --json` for a draft's
+charge and multiplicity), so no ORCA starts. An entry's stage is the most
+advanced any encounter complex reached: `built failed`, `no barrier`,
+`gate failed`, `endpoints failed`, `another reaction` or `hit`; a `run.json`
+naming `limit` or `failed_job` gives that stage instead when no TS reached
+`another reaction` or `hit`. A passing TS is one with exactly one imaginary
+mode that moves the reacting pair the coarse scan's input names, and it is
+a hit when its RC-to-PC bond changes are the entry's condensed graph of
+reaction, up to symmetry. `--bonds` takes the same comparison with no tree,
+from `{"elements", "rc", "pc"}`. `--outcomes FILE` appends each finished
+run as one JSON line, and a run already in it is printed with its stored
+verdict and `(finished, not re-scored)`.
 
