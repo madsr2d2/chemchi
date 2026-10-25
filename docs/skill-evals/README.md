@@ -33,6 +33,8 @@ python3 docs/skill-evals/run.py --driver claude scan_endpoint
 | `--trees` | build every playable scenario's tree and check it, starting no agent |
 | `--hit-rate` | measure the first proposal's hit rate: build each pair in `hit_rate.json`, run the real `xtb` for `sites`, ask the driver in the `sites` and `bare` conditions, and write `hit_rate.md` |
 | `--answers FILE` | with `--hit-rate`: score a synthetic answers file (a JSON list of `{"accept": [[i, j]], "answer": TEXT}`) through the same scorer, with no agent and no xtb |
+| `--benchmark` | play the reaction workflow on TS-tools' reaction set; with `--list` it lists the set |
+| `--set FILE` | with `--benchmark`: read another set file, as every test does |
 | `--xtb PATH` | the real xtb for `--hit-rate` (default: `$ORCAMON_XTB`, else `PATH`) |
 | `--score FILE` | score one recorded event stream against `--scenario-file`; print the four numbers |
 | `--recorded ARM=FILE` | from recorded runs of two arms, print the table and the verdict |
@@ -218,3 +220,37 @@ is a question counts one call named `question`.
 `tests/test_orcamon.py`: `opencode_stream.jsonl` and `claude_stream.jsonl`
 (one turn each, a read and a question), and `opencode_long_stream.jsonl`
 (a longer opencode turn, kept as the cheaper after-run's counterweight).
+
+### The benchmark
+
+`docs/skill-evals/benchmark/` holds the benchmark: orcamon's reaction
+workflow played on TS-tools' reaction set, so that its success rate can be
+set beside TS-tools' own.
+
+`benchmark/reactions.json` is the set, converted once from TS-tools'
+`data/reactions_am.txt` at commit
+`c1ba9cdd124f1fc4bbef4fee8cdd410e5703cfdc`; `benchmark/convert.py` writes it
+and is run by hand (it needs RDKit, and the runner and the suites never
+import it). The set file is standard library-readable and carries TS-tools'
+MIT notice, that commit, and both citations TS-tools asks for: Stuyver,
+J. Comput. Chem. 2024, 45, 2308 (doi 10.1002/jcc.27374) and Young et al.,
+Angew. Chem. Int. Ed. 2021, 60, 4266 (doi 10.1002/anie.202011941).
+
+The set has one entry per reaction of TS-tools' file (R1 … R102, 86 of
+them), each with the partners' unmapped, implicit-hydrogen SMILES, the charge
+and multiplicity by TS-tools' own rule, the reactant-pair key, the reference
+reaction as a condensed graph, its intermolecular forming bonds, and its
+scope: in scope for a bimolecular reaction that forms a bond between the
+partners, out of scope with the reason "one reactant" for the 27
+unimolecular ones.
+
+The listing reads it without RDKit or any binary:
+
+```bash
+python3 docs/skill-evals/run.py --benchmark --list          # every entry and the summary
+python3 docs/skill-evals/run.py --benchmark --list --json   # the same as one document
+```
+
+It prints 86 entries, 59 in scope and 27 out of scope, and 14 reactant
+pairs. `--set FILE` points it at another set file.
+

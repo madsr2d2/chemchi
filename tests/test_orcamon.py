@@ -29076,6 +29076,214 @@ def test_the_hit_rate_set_is_valid():
           bool(naming_beta), f"beta atom {beta}: {[(e['name'], e['accept']) for e in acrolein]}")
 
 
+def test_the_benchmark_set_lists():
+    print("\n#259: the benchmark lists TS-tools' set without RDKit or a binary")
+    import collections
+    import json
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    from rdkit import Chem
+
+    repo = Path(__file__).resolve().parents[1]
+    runner = repo / "docs" / "skill-evals" / "run.py"
+    done = subprocess.run([sys.executable, str(runner), "--benchmark", "--list", "--json"],
+                          capture_output=True, text=True)
+    try:
+        document = json.loads(done.stdout)
+    except ValueError:
+        document = {}
+    check("the listing exits 0", done.returncode == 0, (done.stdout + done.stderr)[-400:])
+    check("86 entries, 59 in scope, 27 out of scope, 14 reactant pairs",
+          document.get("summary") == {"entries": 86, "in_scope": 59,
+                                      "out_of_scope": 27, "reactant_pairs": 14},
+          f"{document.get('summary')}")
+    entries = document.get("entries") or []
+    out = [entry for entry in entries if entry["scope"] == "out"]
+    check("every out-of-scope entry says why",
+          len(out) == 27 and {entry["reason"] for entry in out} == {"one reactant"},
+          f"{collections.Counter((e['scope'], e['reason']) for e in entries)}")
+
+    def pair_key(one, other):
+        return ".".join(sorted([one, other]))
+
+    per_pair = collections.Counter(entry["pair_key"] for entry in entries
+                                   if entry["scope"] == "in")
+    check("ethylene with butadiene has 12 entries",
+          per_pair[pair_key("C=C", "C=CC=C")] == 12, f"{per_pair}")
+    check("the enol with formaldehyde has 11 entries",
+          per_pair[pair_key("C=CO", "C=O")] == 11, f"{per_pair}")
+
+    problems = []
+    for entry in entries:
+        atoms = {atom["map"] for atom in entry["atoms"]}
+        named = {number for bond in entry["bonds"] for number in bond["atoms"]}
+        if not named <= atoms:
+            problems.append(f"{entry['id']}: bonds name {sorted(named - atoms)}")
+        if entry["scope"] == "in" and len(entry["forming_bonds"]) != 2:
+            problems.append(f"{entry['id']}: {len(entry['forming_bonds'])} forming bonds")
+        for pair in entry["forming_bonds"]:
+            if not set(pair) <= atoms:
+                problems.append(f"{entry['id']}: forming bond {pair} names no atom")
+            elif any(bond["atoms"] == sorted(pair) and bond["state"] != "formed"
+                     for bond in entry["bonds"]):
+                problems.append(f"{entry['id']}: forming bond {pair} is not formed")
+    check("every entry is balanced and every in-scope entry has two forming bonds",
+          not problems, f"{problems[:6]}")
+
+    source = document.get("source") or {}
+    notice = document.get("notice") or ""
+    check("the MIT notice travels with the set",
+          "MIT License" in notice and "chimie-paristech-CTM" in notice,
+          notice[:80])
+    check("the set names its commit and both citations' DOIs",
+          source.get("commit") == "c1ba9cdd124f1fc4bbef4fee8cdd410e5703cfdc"
+          and {citation.get("doi") for citation in source.get("citations", [])}
+          == {"10.1002/jcc.27374", "10.1002/anie.202011941"}, f"{source}")
+
+    by_id = {entry["id"]: entry for entry in entries}
+    r69 = by_id.get("R69") or {}
+    elements = [atom["element"] for atom in r69.get("atoms", [])]
+    electrons = sum({"Si": 14, "H": 1}[element] for element in elements)
+    check("R69 is SiH2 with H2, charge 0 and multiplicity 1 from its electron count",
+          sorted(r69.get("smiles", [])) == sorted(["[SiH2]", "[H][H]"])
+          and r69.get("charge") == 0
+          and r69.get("multiplicity") == electrons % 2 + 1 == 1,
+          f"{r69.get('smiles')} charge {r69.get('charge')} mult {r69.get('multiplicity')} "
+          f"electrons {electrons}")
+    r1 = by_id.get("R1") or {}
+    partner_charges = [sum(atom.GetFormalCharge() for atom in Chem.MolFromSmiles(smiles).GetAtoms())
+                       for smiles in r1.get("smiles", [])]
+    check("R1's aminoborane partners are zwitterions each with charge 0",
+          len(partner_charges) == 2 and set(partner_charges) == {0}
+          and r1.get("charge") == 0, f"{r1.get('smiles')} {partner_charges}")
+
+    text = subprocess.run([sys.executable, str(runner), "--benchmark", "--list"],
+                          capture_output=True, text=True)
+    lines = text.stdout.splitlines()
+    check("the text listing says the counts first and names every entry",
+          text.returncode == 0 and lines
+          and lines[0].startswith("86 entries: 59 in scope, 27 out of scope; 14 reactant pairs")
+          and sum(1 for line in lines if line[:1] == "R") == 86,
+          f"{(text.stdout + text.stderr)[:300]}")
+
+
+def test_the_benchmark_set_leaves_the_scenarios_alone():
+    print("\n#259: the set's directory is not a scenario, so --list reads the same")
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    repo = Path(__file__).resolve().parents[1]
+    folder = repo / "docs" / "skill-evals"
+    runner = folder / "run.py"
+    done = subprocess.run([sys.executable, str(runner), "--list"],
+                          capture_output=True, text=True)
+    names = [line.split(":", 1)[0] for line in done.stdout.splitlines() if ":" in line]
+    files = sorted(path.stem for path in folder.glob("*.json") if path.name != "hit_rate.json")
+    check("--list names exactly the top-level scenario files, and no set",
+          done.returncode == 0 and names == files,
+          f"{names[:4]}… vs {files[:4]}…: {done.stdout[-200:]}")
+    check("the benchmark's set and its record sit in their own directory",
+          (folder / "benchmark" / "reactions.json").is_file()
+          and "benchmark" not in names, f"{names}")
+
+
+def test_the_benchmark_listing_needs_no_rdkit():
+    print("\n#259: the listing reads the set with the standard library alone")
+    import subprocess
+    import sys
+    import textwrap
+    from pathlib import Path
+
+    repo = Path(__file__).resolve().parents[1]
+    runner = repo / "docs" / "skill-evals" / "run.py"
+    probe = textwrap.dedent("""
+        import runpy, sys
+
+        class Refuse:
+            def find_spec(self, name, path=None, target=None):
+                if name.split(".")[0] == "rdkit":
+                    raise ImportError(f"forbidden import: {name}")
+                return None
+
+        sys.meta_path.insert(0, Refuse())
+        sys.argv = ["run.py", "--benchmark", "--list", "--json"]
+        runpy.run_path(%r, run_name="__main__")
+    """) % str(runner)
+    done = subprocess.run([sys.executable, "-c", probe], capture_output=True, text=True)
+    check("--benchmark --list runs with rdkit refused",
+          done.returncode == 0 and '"entries": 86' in done.stdout.replace("\n", ""),
+          f"{done.returncode} {(done.stdout + done.stderr)[-400:]}")
+
+
+def test_the_benchmark_converter_converts_a_reactions_file():
+    print("\n#259: the converter writes the scopes, forming bonds and bond states it "
+          "is given, and refuses an unbalanced reaction")
+    import json
+    import subprocess
+    import sys
+    import tempfile
+    from pathlib import Path
+
+    repo = Path(__file__).resolve().parents[1]
+    converter = repo / "docs" / "skill-evals" / "benchmark" / "convert.py"
+    # One bimolecular reaction -- ethene plus H2, both H atoms formed onto the
+    # two carbons -- and one unimolecular one -- H2O2's O-O bond broken -- with
+    # the states and forming bonds written here, not read from the converter.
+    reactions = "\n".join([
+        "B1 [CH2:1]=[CH2:2].[H:3][H:4]>>[H:3][CH2:1][CH2:2][H:4]",
+        "U1 [H:1][O:2][O:3][H:4]>>[H:1][O:2].[O:3][H:4]",
+    ]) + "\n"
+    with tempfile.TemporaryDirectory() as tmp:
+        base = Path(tmp)
+        source, out = base / "reactions.txt", base / "set.json"
+        source.write_text(reactions)
+        done = subprocess.run([sys.executable, str(converter), str(source),
+                               "--out", str(out)], capture_output=True, text=True)
+        try:
+            document = json.loads(out.read_text())
+        except (OSError, ValueError):
+            document = {}
+        entries = {entry["id"]: entry for entry in document.get("entries", [])}
+        check("the converter writes both entries", done.returncode == 0 and len(entries) == 2,
+              f"{done.returncode} {(done.stdout + done.stderr)[-300:]}")
+        bimolecular = entries.get("B1") or {}
+        states = {(tuple(bond["atoms"]), bond["state"]) for bond in bimolecular.get("bonds", [])}
+        check("the bimolecular entry is in scope with both formed bonds between the partners",
+              bimolecular.get("scope") == "in"
+              and bimolecular.get("forming_bonds") == [[1, 3], [2, 4]], f"{bimolecular}")
+        check("its kept bond is the C=C pair, its formed bonds the two H's on the "
+              "carbons, and the H-H bond broken",
+              states == {((1, 2), "kept"), ((1, 3), "formed"), ((2, 4), "formed"),
+                         ((3, 4), "broken")}, f"{states}")
+        check("its partners are unmapped, implicit-hydrogen, canonical SMILES",
+              bimolecular.get("smiles") == ["C=C", "[H][H]"]
+              and bimolecular.get("pair_key") == "C=C.[H][H]", f"{bimolecular.get('smiles')}")
+        check("its charge is 0 and its multiplicity 1 by the electron count (6+6+1+1 = 14)",
+              (bimolecular.get("charge"), bimolecular.get("multiplicity")) == (0, 1),
+              f"{bimolecular.get('charge')} {bimolecular.get('multiplicity')}")
+        unimolecular = entries.get("U1") or {}
+        states = {(tuple(bond["atoms"]), bond["state"]) for bond in unimolecular.get("bonds", [])}
+        check("the unimolecular entry is out of scope with the reason one reactant",
+              unimolecular.get("scope") == "out"
+              and unimolecular.get("reason") == "one reactant"
+              and unimolecular.get("forming_bonds") == [], f"{unimolecular}")
+        check("its only change is the broken O-O bond",
+              states == {((1, 2), "kept"), ((3, 4), "kept"), ((2, 3), "broken")}, f"{states}")
+
+        unbalanced = base / "unbalanced.txt"
+        unbalanced.write_text("Z9 [CH3:1][CH2:2]>>[CH3:1][CH2:9]\n")
+        refused = subprocess.run([sys.executable, str(converter), str(unbalanced),
+                                  "--out", str(base / "refused.json")],
+                                 capture_output=True, text=True)
+        check("an unbalanced reaction exits non-zero and names the reaction",
+              refused.returncode != 0 and "Z9" in (refused.stdout + refused.stderr)
+              and not (base / "refused.json").exists(),
+              f"{refused.returncode} {(refused.stdout + refused.stderr)[-200:]}")
+
+
 def test_the_pair_layout_brings_b_beside_a_in_any_frame():
     print("\n#250: the pair layout puts B on A's +x axis, 4 A away, whatever "
           "frame the two jobs' coordinates are in")
@@ -29757,6 +29965,10 @@ TESTS = [
     "test_the_scenario_runner_stand_in_prints_fukui",
     "test_the_hit_rate_scores_answers",
     "test_the_hit_rate_set_is_valid",
+    "test_the_benchmark_set_lists",
+    "test_the_benchmark_set_leaves_the_scenarios_alone",
+    "test_the_benchmark_listing_needs_no_rdkit",
+    "test_the_benchmark_converter_converts_a_reactions_file",
     "test_the_pair_layout_brings_b_beside_a_in_any_frame",
     "test_back_after_a_pair_view_names_atoms_of_the_job_it_shows",
     "test_sites_reads_a_smiles_through_a_crest_jobs_lineage",
