@@ -1,0 +1,339 @@
+[
+  {
+    "name": "sn2-hydroxide-methyl-bromide",
+    "class": "Nucleophilic substitution (SN2)",
+    "smiles_a": "[OH-]",
+    "smiles_b": "CBr",
+    "accept": [
+      [
+        0,
+        0
+      ]
+    ],
+    "elements": [
+      "O",
+      "C"
+    ],
+    "source": "standard textbook: hydroxide displaces bromide from methyl bromide"
+  },
+  {
+    "name": "sn2-thiolate-ethyl-bromide",
+    "class": "Nucleophilic substitution (SN2)",
+    "smiles_a": "[S-]",
+    "smiles_b": "CCBr",
+    "accept": [
+      [
+        0,
+        1
+      ]
+    ],
+    "elements": [
+      "S",
+      "C"
+    ],
+    "source": "standard textbook: thiolate displaces bromide from ethyl bromide"
+  },
+  {
+    "name": "addition-methoxide-acetaldehyde",
+    "class": "Addition to a carbonyl or imine",
+    "smiles_a": "C[O-]",
+    "smiles_b": "CC=O",
+    "accept": [
+      [
+        1,
+        1
+      ]
+    ],
+    "elements": [
+      "O",
+      "C"
+    ],
+    "source": "standard textbook: methoxide adds to acetaldehyde's carbonyl carbon"
+  },
+  {
+    "name": "addition-ammonia-formaldehyde",
+    "class": "Addition to a carbonyl or imine",
+    "smiles_a": "N",
+    "smiles_b": "C=O",
+    "accept": [
+      [
+        0,
+        0
+      ]
+    ],
+    "elements": [
+      "N",
+      "C"
+    ],
+    "source": "standard textbook: ammonia adds to formaldehyde's carbonyl carbon"
+  },
+  {
+    "name": "michael-acrolein-methoxide",
+    "class": "Conjugate (Michael) addition",
+    "smiles_a": "C[O-]",
+    "smiles_b": "C=CC=O",
+    "accept": [
+      [
+        1,
+        1
+      ]
+    ],
+    "elements": [
+      "O",
+      "C"
+    ],
+    "source": "standard textbook: methoxide adds to acrolein's beta-carbon, not its oxygen"
+  },
+  {
+    "name": "michael-acrolein-thiolate",
+    "class": "Conjugate (Michael) addition",
+    "smiles_a": "[S-]",
+    "smiles_b": "C=CC=O",
+    "accept": [
+      [
+        0,
+        1
+      ]
+    ],
+    "elements": [
+      "S",
+      "C"
+    ],
+    "source": "standard textbook: thiolate adds to acrolein's beta-carbon"
+  },
+  {
+    "name": "snar-fluoronitrobenzene-methoxide",
+    "class": "Aromatic substitution (SNAr)",
+    "smiles_a": "C[O-]",
+    "smiles_b": "O=[N+]([O-])c1ccc(F)cc1",
+    "accept": [
+      [
+        1,
+        6
+      ]
+    ],
+    "elements": [
+      "O",
+      "C"
+    ],
+    "source": "standard textbook: methoxide displaces fluoride from p-fluoronitrobenzene"
+  },
+  {
+    "name": "epoxide-methoxide-propylene-oxide",
+    "class": "Epoxide opening",
+    "smiles_a": "C[O-]",
+    "smiles_b": "C[C@H]1CO1",
+    "accept": [
+      [
+        1,
+        2
+      ]
+    ],
+    "elements": [
+      "O",
+      "C"
+    ],
+    "source": "standard textbook: methoxide opens propylene oxide at the less hindered carbon"
+  },
+  {
+    "name": "epoxide-hydroxide-propylene-oxide",
+    "class": "Epoxide opening",
+    "smiles_a": "[OH-]",
+    "smiles_b": "C[C@H]1CO1",
+    "accept": [
+      [
+        0,
+        2
+      ]
+    ],
+    "elements": [
+      "O",
+      "C"
+    ],
+    "source": "standard textbook: hydroxide opens propylene oxide at the less hindered carbon"
+  },
+  {
+    "name": "o-transfer-dmdo-cis-butene",
+    "class": "O-transfer to an alkene, amine, sulfide or phosphine",
+    "smiles_a": "C/C=C/C",
+    "smiles_b": "CC1(C)OO1",
+    "accept": [
+      [
+        1,
+        3
+      ],
+      [
+        1,
+        4
+      ],
+      [
+        2,
+        3
+      ],
+      [
+        2,
+        4
+      ]
+    ],
+    "elements": [
+      "C",
+      "O"
+    ],
+    "source": "standard textbook: a dioxirane transfers one oxygen to an alkene"
+  },
+  {
+    "name": "o-transfer-dmdo-dimethyl-sulfide",
+    "class": "O-transfer to an alkene, amine, sulfide or phosphine",
+    "smiles_a": "CSC",
+    "smiles_b": "CC1(C)OO1",
+    "accept": [
+      [
+        1,
+        3
+      ],
+      [
+        1,
+        4
+      ]
+    ],
+    "elements": [
+      "S",
+      "O"
+    ],
+    "source": "standard textbook: a dioxirane oxidises a sulfide to its sulfoxide"
+  },
+  {
+    "name": "ch-oxidation-toluene-dmdo",
+    "class": "C\u2013H oxidation, hydride or H-atom transfer",
+    "smiles_a": "Cc1ccccc1",
+    "smiles_b": "CC1(C)OO1",
+    "accept": [
+      [
+        7,
+        3
+      ],
+      [
+        7,
+        4
+      ],
+      [
+        8,
+        3
+      ],
+      [
+        8,
+        4
+      ],
+      [
+        9,
+        3
+      ],
+      [
+        9,
+        4
+      ]
+    ],
+    "elements": [
+      "H",
+      "O"
+    ],
+    "source": "standard textbook: a dioxirane abstracts a benzylic hydrogen from toluene"
+  },
+  {
+    "name": "hydride-transfer-benzyl-alcohol-dmdo",
+    "class": "C\u2013H oxidation, hydride or H-atom transfer",
+    "smiles_a": "OCc1ccccc1",
+    "smiles_b": "CC1(C)OO1",
+    "accept": [
+      [
+        9,
+        3
+      ],
+      [
+        9,
+        4
+      ],
+      [
+        10,
+        3
+      ],
+      [
+        10,
+        4
+      ]
+    ],
+    "elements": [
+      "H",
+      "O"
+    ],
+    "source": "standard textbook: a dioxirane transfers an oxygen to the benzylic carbon of benzyl alcohol"
+  },
+  {
+    "name": "proton-transfer-acetic-acid-ammonia",
+    "class": "Proton transfer",
+    "smiles_a": "CC(=O)O",
+    "smiles_b": "N",
+    "accept": [
+      [
+        7,
+        0
+      ]
+    ],
+    "elements": [
+      "H",
+      "N"
+    ],
+    "source": "standard textbook: ammonia takes the acidic proton of acetic acid"
+  },
+  {
+    "name": "proton-transfer-phenol-ammonia",
+    "class": "Proton transfer",
+    "smiles_a": "Oc1ccccc1",
+    "smiles_b": "N",
+    "accept": [
+      [
+        7,
+        0
+      ]
+    ],
+    "elements": [
+      "H",
+      "N"
+    ],
+    "source": "standard textbook: ammonia takes the acidic proton of phenol"
+  },
+  {
+    "name": "cycloaddition-butadiene-ethene",
+    "class": "Cycloaddition",
+    "smiles_a": "C=CC=C",
+    "smiles_b": "C=C",
+    "accept": [
+      [
+        3,
+        1
+      ]
+    ],
+    "elements": [
+      "C",
+      "C"
+    ],
+    "source": "standard textbook: the Diels-Alder forming bond with the larger atom indices"
+  },
+  {
+    "name": "cycloaddition-ethene-ethene",
+    "class": "Cycloaddition",
+    "smiles_a": "C=C",
+    "smiles_b": "C=C",
+    "accept": [
+      [
+        1,
+        1
+      ]
+    ],
+    "elements": [
+      "C",
+      "C"
+    ],
+    "source": "standard textbook: the [2+2] forming bond with the larger atom indices"
+  }
+]
