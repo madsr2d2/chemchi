@@ -30515,6 +30515,1099 @@ def test_the_pair_layout_never_leaves_b_inside_a_hollow_host():
               f"{second}")
 
 
+# --------------------------------------------------------------------------
+# #262: the procedure arm's runs and its dry plan. The drafts are the arm's
+# own `new --smiles` (RDKit); every finished job the plan reads is written
+# here, and every expected value is written out in the test.
+# --------------------------------------------------------------------------
+
+_BENCH_CREST_TOML = '''# orcamon crest job: partners/B \u00b7 input geometry, job.xyz
+input = "job.xyz"
+runtype = "imtd-gc"
+threads = 8
+
+[calculation]
+
+[[calculation.level]]
+method = "gfn2"
+chrg = 0
+uhf = 0
+'''
+
+_BENCH_CREST_LOG = '''       \u2554\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2557
+       \u2551    Conformer-Rotamer Ensemble Sampling Tool    \u2551
+       \u255a\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u255d
+        Version 3.0.2
+
+ Command line input:
+ $ crest job.toml --mquick
+
+ ------------------------------
+ Meta-Dynamics Iteration 1
+ ------------------------------
+  ::::::::::::: starting MTD    1 :::::::::::::
+*MTD   1 completed successfully ...        0 min, 41.000 sec
+
+ --------------------------
+ Final Ensemble Information
+ --------------------------
+E lowest                              :   -12.51000
+ number of unique conformers for further calc            COUNT
+ list of relative energies saved as "crest.energies"
+
+ -----------------
+ Wall Time Summary
+ -----------------
+ CREST runtime (total)               0 d,  0 h, 28 min,  7.000 sec
+
+ CREST terminated normally.
+'''
+
+# The synthetic pair the plan reads: a methane (C and four H) and another
+# molecule whose atom 5 is a carbon, so a pair distance is written as index 0
+# to index 5. The elements and positions are the test's own.
+_BENCH_PAIR_TEN = [("C", 0.0, 0.0, 0.0), ("H", 1.00, 0.0, 0.0),
+                   ("H", -1.00, 0.0, 0.0), ("H", 0.0, 1.00, 0.0),
+                   ("H", 0.0, -1.00, 0.0), ("C", 1.52, 0.0, 0.0),
+                   ("H", 2.52, 0.0, 0.0), ("H", 0.52, 0.0, 0.0),
+                   ("H", 1.52, 1.00, 0.0), ("H", 1.52, -1.00, 0.0)]
+
+_BENCH_METHANE = (["C", "H", "H", "H", "H"], [(0, 1), (0, 2), (0, 3), (0, 4)])
+_BENCH_HYDROGEN = (["H", "H"], [(0, 1)])
+_BENCH_BUTANE = (["C", "C", "C", "C"] + ["H"] * 10,
+                 [(0, 1), (0, 4), (0, 5), (0, 6), (1, 2), (1, 7), (1, 8),
+                  (2, 3), (2, 9), (2, 10), (3, 11), (3, 12), (3, 13)])
+
+# The TS's one imaginary mode moves atoms 0 and 5, the reacting pair: the
+# amplitudes are the test's own, and no other atom takes its place in the top
+# eight.
+_BENCH_TS_MODE = {6: [0.90, 0.10, 0.10, 0.20, 0.20, 0.20, 0.20, 0.20, 0.20,
+                      0.20, 0.20, 0.20, 0.20, 0.20, 0.20, 0.80, 0.10, 0.10,
+                      0.20, 0.20, 0.20, 0.20, 0.20, 0.20, 0.20, 0.20, 0.20,
+                      0.20, 0.20, 0.20]}
+
+
+def _bench_frame(atoms, comment):
+    """One XYZ record with a comment: the energy a CREST frame carries."""
+    lines = [str(len(atoms)), comment]
+    lines += [f"{el:<2} {x:15.8f} {y:15.8f} {z:15.8f}" for el, x, y, z in atoms]
+    return "\n".join(lines) + "\n"
+
+
+def _bench_crest(root, name, count):
+    """A finished CREST conformer search with `count` conformers, its frames
+    each carrying an energy in the comment."""
+    from pathlib import Path
+
+    job = Path(root) / name
+    job.mkdir(parents=True, exist_ok=True)
+    (job / "job.toml").write_text(_BENCH_CREST_TOML)
+    (job / "job.xyz").write_text(_bench_xyz([("C", 0.0, 0.0, 0.0),
+                                             ("H", 1.09, 0.0, 0.0)]))
+    (job / "job.out").write_text(_BENCH_CREST_LOG.replace("COUNT", str(count)))
+    (job / "crest_conformers.xyz").write_text("".join(
+        _bench_frame([("C", 0.0, 0.0, 0.4 * index),
+                      ("H", 1.09, 0.0, 0.4 * index)],
+                     f"{-12.50 + 0.01 * index:.8f}")
+        for index in range(count)))
+    return job
+
+
+_BENCH_IRC_OUT = """Max. no of cycles        MaxIter    .... 20
+Storing full IRC trajectory in      .... job_IRC_Full_trj.xyz
+Storing forward trajectory in       .... job_IRC_F_trj.xyz
+Storing backward trajectory in      .... job_IRC_B_trj.xyz
+FINAL SINGLE POINT ENERGY      -100.000000000000
+
+         *************************************************************
+         *                          FORWARD IRC                      *
+         *************************************************************
+
+Iteration    E(Eh)      dE(kcal/mol)  max(|G|)   RMS(G)  B(O 0,H 1) B(O 0,H 2)
+Convergence thresholds                0.002000  0.000500
+    0     -100.001594   -1.000000    0.010000  0.001000      0.97         0.96
+    1     -100.003187   -2.000000    0.008000  0.000800      0.98         0.95
+    2     -100.004781   -3.000000    0.006000  0.000600      0.99         0.94
+    3     -100.004900   -3.100000    0.000400  0.000300      0.99         0.94
+
+         *************************************************************
+         *                          BACKWARD IRC                     *
+         *************************************************************
+
+Iteration    E(Eh)      dE(kcal/mol)  max(|G|)   RMS(G)  B(O 0,H 1) B(O 0,H 2)
+Convergence thresholds                0.002000  0.000500
+    0     -100.000797   -0.500000    0.010000  0.001000      0.95         0.97
+    1     -100.002390   -1.500000    0.008000  0.000800      0.94         0.98
+    2     -100.003700   -2.400000    0.000500  0.000400      0.94         0.98
+
+                             ****ORCA TERMINATED NORMALLY****
+"""
+
+
+def _bench_scan_job(root, name, energies, pair=(0, 5), atoms=None, steps=None):
+    """A finished relaxed scan at `name`, each step's printed coordinate
+    2.50 - 0.09 (step - 1): the values the real scan prints."""
+    from pathlib import Path
+
+    steps = steps or len(energies)
+    atoms = atoms or _bench_pair_atoms(2.00)
+    keywords = ("! XTB Opt\n%geom\n  Scan\n    B " + str(pair[0]) + " "
+                + str(pair[1]) + " = 2.50, 1.09, " + str(steps) + "\n  end\nend")
+    job = _bench_job(root, name, keywords, atoms)
+    out = ["There is 1 parameter to be scanned.",
+           f"There will be   {steps} constrained geometry optimizations."]
+    for step, energy in enumerate(energies, 1):
+        value = 2.50 - (step - 1) * 0.09
+        out += ["         *********************************************************"
+                "****",
+                f"         *               RELAXED SURFACE SCAN STEP   {step}"
+                "               *",
+                f"         *                 Bond ({pair[0]}, {pair[1]})  :   "
+                f"{value:.8f}           *",
+                "         *********************************************************"
+                "****"]
+        out.append(_bench_cycle(1, atoms))
+        out.append(f"FINAL SINGLE POINT ENERGY     {energy:.9f}")
+        out.append("                  ***        THE OPTIMIZATION HAS CONVERGED     ***")
+    out.append("                             ****ORCA TERMINATED NORMALLY****")
+    (job / "job.out").write_text("\n".join(out) + "\n")
+    return job
+
+
+def _bench_irc(root, name, distances):
+    """A finished IRC whose full trajectory's ends are the pair distances the
+    test writes, so `measure` answers at both listed ends."""
+    from pathlib import Path
+
+    job = Path(root) / name
+    job.mkdir(parents=True, exist_ok=True)
+    (job / "job.inp").write_text(
+        "# orcamon draft: ec-1/ts \u00b7 cycle 2\n! XTB IRC\n"
+        "%irc MaxIter 20\n  Direction both\nend\n* xyzfile 0 1 start.xyz\n")
+    (job / "job.out").write_text(_BENCH_IRC_OUT)
+    frames = [_bench_pair_atoms(distance) for distance in distances]
+    (job / "start.xyz").write_text(_bench_frame(frames[3], "the TS geometry"))
+    (job / "job_IRC_Full_trj.xyz").write_text("".join(
+        _bench_frame(atoms, "IRC frame") for atoms in frames))
+    (job / "job_IRC_F_trj.xyz").write_text("".join(
+        _bench_frame(atoms, "IRC forward") for atoms in frames[3:]))
+    (job / "job_IRC_B_trj.xyz").write_text("".join(
+        _bench_frame(atoms, "IRC backward") for atoms in frames[:3]))
+    return job
+
+
+@contextlib.contextmanager
+def _bench_orcamon_on_path(repo, tree):
+    """A PATH whose `orcamon` is this branch's CLI and whose ORCA, xtb and
+    CREST are stand-ins that start nothing, so a printed line can be run as
+    printed (and the wrong line the test adds is refused by argparse)."""
+    import os
+    import sys
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        bin_dir = Path(tmp) / "bin"
+        bin_dir.mkdir()
+        shim = bin_dir / "orcamon"
+        shim.write_text(f"#!{sys.executable}\nimport sys\n"
+                        "from orcamon.cli import main\n"
+                        "raise SystemExit(main(sys.argv[1:]))\n")
+        shim.chmod(0o755)
+        orca = bin_dir / "orca"
+        orca.write_text("#!/bin/sh\nexit 0\n")
+        orca.chmod(0o755)
+        for n in range(10):
+            (bin_dir / f"orca_{n}").write_text("")
+        for name in ("xtb", "crest"):
+            script = bin_dir / name
+            script.write_text("#!/bin/sh\n"
+                              'if [ "$1" = "--version" ]; then\n'
+                              f'  echo "{name} version 1.0 (fake)"\n'
+                              "  exit 0\nfi\nexit 0\n")
+            script.chmod(0o755)
+        env = dict(os.environ)
+        env["PATH"] = str(bin_dir) + os.pathsep + env.get("PATH", "")
+        env["PYTHONPATH"] = str(repo / "src") + (
+            os.pathsep + env["PYTHONPATH"] if env.get("PYTHONPATH") else "")
+        for key in ("XDG_CACHE_HOME", "XDG_STATE_HOME", "XDG_CONFIG_HOME",
+                    "XDG_DATA_HOME"):
+            env[key] = str(Path(tmp) / key.lower())
+        env["HERDR_ENV"] = "0"
+        env.pop("ORCAMON_ROOT", None)
+        yield env
+
+
+def _bench_pair_entry(entry_id, first, second, forming, smiles):
+    """An entry from two partners written as (elements, bonds): the maps run
+    1..n over the first partner then the second, and `forming` is in maps."""
+    atoms, bonds, offset = [], [], 0
+    for partner, (elements, edges) in enumerate((first, second)):
+        for index, element in enumerate(elements):
+            atoms.append((offset + index + 1, element, partner))
+        for one, other in edges:
+            bonds.append((offset + one + 1, offset + other + 1, "kept"))
+        offset += len(elements)
+    return _bench_entry(entry_id, atoms, bonds, smiles=smiles, forming=forming)
+
+
+def _bench_pair_atoms(distance=1.52):
+    atoms = list(_BENCH_PAIR_TEN)
+    atoms[5] = ("C", distance, 0.0, 0.0)
+    return atoms
+
+
+def _bench_ec_job(tree, pair=(0, 5), distance=1.52):
+    """The docking result: its input carries the EC atoms the plan reads, and
+    its output makes the job finished."""
+    from pathlib import Path
+
+    atoms = _bench_pair_atoms(distance)
+    job = _bench_job(tree, "ec", "! XTB", atoms)
+    (job / "job.inp").write_text(f"# EC atoms: {pair[0]} {pair[1]}\n"
+                                 + (job / "job.inp").read_text())
+    (job / "job.out").write_text(_bench_out(atoms))
+    return job
+
+
+def _bench_docker_job(tree, structure=2):
+    """A finished one-guest DOCKER job at `ec`, built by the suite's own
+    docker job: `energies` names structure 2 as `job.docker.xyz`, and the
+    input carries the EC atoms the plan reads."""
+    from pathlib import Path
+
+    job = _one_guest_docker_job(Path(tree) / "ec")
+    (job / "job.inp").write_text("# EC atoms: 0 5\n" + (job / "job.inp").read_text())
+    return job
+
+
+def _bench_arm(repo, *args, timeout=600, env=None):
+    """`run.py --benchmark --arm procedure --dry` and its output."""
+    import subprocess
+    import sys
+
+    return subprocess.run(
+        [sys.executable, str(repo / "docs" / "skill-evals" / "run.py"),
+         "--benchmark", "--arm", "procedure", "--dry", *args],
+        capture_output=True, text=True, timeout=timeout, env=env)
+
+
+def _bench_runs(text):
+    """[(the run's header line, [the entries it serves])] of a dry listing."""
+    runs = []
+    for line in text.splitlines():
+        if line.startswith("# run "):
+            runs.append([line, []])
+        elif line.startswith("#   serves ") and runs:
+            runs[-1][1] = line.split()[2:]
+    return runs
+
+
+def _bench_plan_line(text, prefix):
+    """The first printed line starting with `prefix`: the plan's own lines are
+    printed one per step, so a test names the step it is about."""
+    return next((line for line in text.splitlines() if line.startswith(prefix)), "")
+
+
+def _bench_option(line, flag):
+    import shlex
+
+    argv = shlex.split(line)
+    return argv[argv.index(flag) + 1] if flag in argv else None
+
+
+def _bench_geometry(path):
+    from pathlib import Path
+
+    lines = Path(path).read_text().splitlines()
+    count = int(lines[0])
+    return [(line.split()[0], float(line.split()[1]), float(line.split()[2]),
+             float(line.split()[3])) for line in lines[2:2 + count]]
+
+
+def _bench_nearest(atoms, index):
+    import math
+
+    best = None
+    for other, (element, x, y, z) in enumerate(atoms):
+        if other == index:
+            continue
+        distance = math.dist(atoms[index][1:], (x, y, z))
+        if best is None or distance < best[0]:
+            best = (distance, other, element)
+    return best
+
+
+def _bench_run_partition(repo):
+    """The runs the set's symmetry classes make, computed with RDKit's own
+    canonical ranks on each reactant pair: the expected value the ticket
+    names, written nowhere in the arm."""
+    import json
+    from pathlib import Path
+
+    from rdkit import Chem
+
+    document = json.loads((repo / "docs" / "skill-evals" / "benchmark"
+                           / "reactions.json").read_text())
+    groups = {}
+    for entry in document["entries"]:
+        if entry["scope"] != "in":
+            continue
+        atoms = sorted(entry["atoms"], key=lambda atom: atom["map"])
+        index = {atom["map"]: position for position, atom in enumerate(atoms)}
+        molecule = Chem.RWMol()
+        for atom in atoms:
+            molecule.AddAtom(Chem.Atom(atom["element"]))
+        for bond in entry["bonds"]:
+            if bond["state"] == "formed":
+                continue
+            molecule.AddBond(index[bond["atoms"][0]], index[bond["atoms"][1]],
+                             Chem.BondType.SINGLE)
+        molecule = molecule.GetMol()
+        molecule.UpdatePropertyCache(strict=False)
+        Chem.FastFindRings(molecule)
+        ranks = list(Chem.CanonicalRankAtoms(molecule, breakTies=False))
+        classes = {atoms[position]["map"]: ranks[position]
+                   for position in range(len(atoms))}
+        for pair in entry["forming_bonds"]:
+            key = (entry["pair_key"],
+                   tuple(sorted((classes[pair[0]], classes[pair[1]]))))
+            groups.setdefault(key, set()).add(entry["id"])
+    return sorted(tuple(sorted(entries)) for entries in groups.values())
+
+
+def test_the_benchmark_arm_lists_its_runs():
+    print("\n#262: --dry lists the runs the reactant pair's symmetry classes make")
+    import collections
+    import sys
+    from pathlib import Path
+
+    repo = Path(__file__).resolve().parents[1]
+    sys.path.insert(0, str(repo / "docs" / "skill-evals"))
+    done = _bench_arm(repo)
+    check("the dry mode exits 0", done.returncode == 0,
+          (done.stdout + done.stderr)[-500:])
+    runs = _bench_runs(done.stdout)
+    expected = _bench_run_partition(repo)
+    check("the runs are the symmetry classes RDKit gives each reactant pair",
+          sorted(tuple(sorted(run[1])) for run in runs) == expected,
+          f"{len(runs)} vs {len(expected)}: "
+          f"{[run[1] for run in runs][:4]} / {expected[:4]}")
+    check("the header counts the runs and the set's forming bonds",
+          done.stdout.splitlines()[:1] == [f"# {len(expected)} runs over 118 "
+                                           "forming bonds"],
+          done.stdout.splitlines()[:1])
+    served = collections.Counter(entry for _header, entries in runs for entry in entries)
+    from benchmark import listing
+    document = listing.load_set()
+    in_scope = {entry["id"] for entry in document["entries"]
+                if entry["scope"] == listing.IN_SCOPE}
+    check("every in-scope entry is served by one or two runs",
+          set(served) == in_scope and set(served.values()) <= {1, 2},
+          f"{sorted(in_scope - set(served))} {sorted(set(served) - in_scope)} "
+          f"{collections.Counter(served.values())}")
+    failures = [line for line in done.stdout.splitlines() if "built failed" in line]
+    check("only R69's [SiH2] fails to build, and nothing is corrected",
+          len(failures) == 1 and "R69" in failures[0]
+          and "multiplicity 3 (orcamon) vs 1 (set)" in failures[0], f"{failures}")
+
+
+def test_the_benchmark_arm_reports_built_failed():
+    print("\n#262: --dry --entries R69 reports built failed and prints no chain")
+    from pathlib import Path
+
+    repo = Path(__file__).resolve().parents[1]
+    done = _bench_arm(repo, "--entries", "R69")
+    lines = done.stdout.splitlines()
+    check("the run is the only one and names R69's pair",
+          done.returncode == 0 and "# 1 runs over 2 forming bonds" in lines
+          and "# run 1: [SiH2] + [H][H]" in lines, f"{lines[:4]}")
+    check("it serves the entry and names both multiplicities",
+          "#   serves R69" in lines
+          and any("R69: built failed: [SiH2]: multiplicity 3 (orcamon) vs 1 (set)"
+                  in line for line in lines), f"{lines[:6]}")
+    check("no chain line is printed for the run",
+          not any(line.startswith("orcamon ") for line in lines), f"{lines[:8]}")
+
+
+def test_the_benchmark_arm_maps_the_pair_through_symmetry():
+    print("\n#262: a forming bond to one of two equivalent hydrogens names a "
+          "hydrogen on the right atom")
+    import tempfile
+    from pathlib import Path
+
+    repo = Path(__file__).resolve().parents[1]
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        entry = _bench_pair_entry("S1", _BENCH_METHANE, _BENCH_HYDROGEN,
+                                  [[2, 6]], ("C", "[H][H]"))
+        setfile, tree = _bench_set(root, [entry]), root / "tree"
+        tree.mkdir()
+        done = _bench_arm(repo, "--tree", str(tree), "--entries", "S1",
+                          "--set", str(setfile))
+        dock = _bench_plan_line(done.stdout, "orcamon dock")
+        check("the plan prints the dock line", dock != "",
+              (done.stdout + done.stderr)[-400:])
+        host, guest = int(_bench_option(dock, "--host-atom")), \
+            int(_bench_option(dock, "--guest-atom"))
+        a = _bench_geometry(tree / "partners" / "A" / "job.xyz")
+        b = _bench_geometry(tree / "partners" / "B" / "job.xyz")
+        # The guest is the partner with more atoms on a conformer tie, so
+        # methane (A) is the guest and hydrogen (B) the host.
+        check("GUEST_ATOM is a hydrogen of methane, its neighbour the carbon",
+              a[guest][0] == "H" and _bench_nearest(a, guest)[2] == "C",
+              f"{guest} {a}")
+        check("HOST_ATOM is one of H2's hydrogens, its neighbour the other",
+              b[host][0] == "H" and _bench_nearest(b, host)[2] == "H",
+              f"{host} {b}")
+
+
+def test_the_benchmark_arm_reads_bonds_like_connectivity():
+    print("\n#262: the arm's bond reading of a geometry equals connectivity's")
+    import tempfile
+    from pathlib import Path
+
+    repo = Path(__file__).resolve().parents[1]
+    import sys
+    sys.path.insert(0, str(repo / "docs" / "skill-evals"))
+    from benchmark import arm as procedure
+
+    # 1.15 and 1.25 times the C-H Cordero sum (0.76 + 0.31 = 1.07 A): a bond
+    # and no bond, by orcamon's own rule.
+    atoms = [("C", 0.0, 0.0, 0.0),
+             ("H", 1.15 * 1.07, 0.0, 0.0),
+             ("H", -1.25 * 1.07, 0.0, 0.0)]
+    with tempfile.TemporaryDirectory() as tmp:
+        tree = Path(tmp) / "tree"
+        tree.mkdir()
+        job = _bench_job(tree, "opt", "! XTB Opt", atoms)
+        (job / "job.out").write_text(_bench_out(atoms))
+        (job / "job.xyz").write_text(_bench_xyz(atoms))
+        code, document, err = _json(["--root", str(tree), "--liveness", "mtime",
+                                     "--no-cache", "connectivity", "opt", "--list"])
+        current = sorted(tuple(sorted(bond["atoms"]))
+                         for bond in (document or {}).get("current", []))
+        reading = sorted(tuple(sorted(pair)) for pair in
+                         procedure.bond_pairs(procedure.parse_xyz(
+                             (job / "job.xyz").read_text())))
+        check("connectivity reads the 1.15 contact as a bond and the 1.25 as none",
+              code == 0 and current == [(0, 1)], f"{code} {document} {err}")
+        check("the arm's reading of the same geometry is connectivity's",
+              reading == current, f"{reading} vs {current}")
+
+
+def test_the_benchmark_arm_plans_the_dock_line():
+    print("\n#262: the printed dock line runs and its EC atoms are the arm's")
+    import subprocess
+    import tempfile
+    from pathlib import Path
+
+    repo = Path(__file__).resolve().parents[1]
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        entry = _bench_pair_entry("S2", _BENCH_METHANE, _BENCH_METHANE,
+                                  [[1, 6]], ("C", "C"))
+        setfile, tree = _bench_set(root, [entry]), root / "tree"
+        tree.mkdir()
+        done = _bench_arm(repo, "--tree", str(tree), "--entries", "S2",
+                          "--set", str(setfile))
+        dock = _bench_plan_line(done.stdout, "orcamon dock")
+        host, guest = int(_bench_option(dock, "--host-atom")), \
+            int(_bench_option(dock, "--guest-atom"))
+        with _bench_orcamon_on_path(repo, tree) as env:
+            ran = subprocess.run(dock, shell=True, cwd=tree, env=env,
+                                 capture_output=True, text=True, timeout=120)
+        text = (tree / "ec" / "job.inp").read_text() if (tree / "ec" / "job.inp").is_file() else ""
+        check("the dock line runs as printed and prints EC atoms",
+              ran.returncode == 0 and "EC atoms" in ran.stdout + ran.stderr,
+              f"{ran.returncode} {ran.stdout} {ran.stderr}")
+        check("EC_I is the host atom and EC_J is host count + guest atom",
+              f"# EC atoms: {host} {5 + guest}" in text
+              and f"EC atoms   {host} {5 + guest}" in ran.stdout + ran.stderr,
+              f"{host} {guest}: {text} / {ran.stdout}")
+
+
+def test_the_benchmark_arm_takes_guest_points():
+    print("\n#262: a flexible guest's conformers give its guest points and ECs")
+    import tempfile
+    from pathlib import Path
+
+    repo = Path(__file__).resolve().parents[1]
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        entry = _bench_pair_entry("S3", _BENCH_METHANE, _BENCH_BUTANE,
+                                  [[1, 6]], ("C", "CCCC"))
+        setfile = _bench_set(root, [entry])
+        for conformers, points, chains in ((5, "1,2,3", 3), (2, "1,2", 2)):
+            tree = root / f"tree-{conformers}"
+            tree.mkdir()
+            _bench_crest(tree, "crest/B", conformers)
+            done = _bench_arm(repo, "--tree", str(tree), "--entries", "S3",
+                              "--set", str(setfile), "--cores", "24")
+            dock = _bench_plan_line(done.stdout, "orcamon dock")
+            derives = [line for line in done.stdout.splitlines()
+                       if line.startswith("orcamon derive ec --point")]
+            check(f"{conformers} conformers dock the lowest three as {points}",
+                  _bench_option(dock, "--guest-points") == points,
+                  f"{dock} / {(done.stdout + done.stderr)[-300:]}")
+            check(f"{conformers} conformers give ECs 1 to {chains}",
+                  len(derives) == chains
+                  and [i for i in range(1, chains + 1)
+                       if f"derive ec --point {i} " not in " ".join(derives)] == [],
+                  f"{derives[:4]}")
+        tree = root / "tree-rigid"
+        tree.mkdir()
+        _bench_docker_job(tree)
+        done = _bench_arm(repo, "--tree", str(tree), "--entries", "S2",
+                          "--set", str(_bench_set(root, [
+                              _bench_pair_entry("S2", _BENCH_METHANE,
+                                                _BENCH_METHANE, [[1, 6]],
+                                                ("C", "C"))])), "--cores", "24")
+        dock = _bench_plan_line(done.stdout, "orcamon dock")
+        opt = _bench_plan_line(done.stdout, "orcamon derive ec --point")
+        derives = [line for line in done.stdout.splitlines()
+                   if line.startswith("orcamon derive ec --point")]
+        check("a rigid guest takes no --guest-points and one EC",
+              dock == "" and len(derives) == 1, f"{dock} {derives}")
+        check("its one EC is the structure energies names as job.docker.xyz",
+              _bench_option(opt, "--point") == "2", opt)
+
+
+def test_the_benchmark_arm_reads_the_coarse_scan():
+    print("\n#262: the fine window is the coarse maximum plus and minus one step")
+    import tempfile
+    from pathlib import Path
+
+    repo = Path(__file__).resolve().parents[1]
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        entry = _bench_pair_entry("S2", _BENCH_METHANE, _BENCH_METHANE,
+                                  [[1, 6]], ("C", "C"))
+        setfile = _bench_set(root, [entry])
+        tree = root / "tree"
+        tree.mkdir()
+        _bench_ec_job(tree)
+        _bench_opt(tree, "ec-1/opt", _bench_pair_atoms(2.00))
+        maximum = 8
+        _bench_scan(tree, "ec-1", [-75.0] * (maximum - 1) + [-74.9]
+                    + [-75.0] * (16 - maximum), pair=(0, 5))
+        done = _bench_arm(repo, "--tree", str(tree), "--entries", "S2",
+                          "--set", str(setfile))
+        fine = _bench_plan_line(done.stdout, "orcamon derive ec-1/scan/coarse --step")
+        start = 2.50 - (maximum - 2) * 0.09
+        end = 2.50 - maximum * 0.09
+        check("the fine scan starts at the coarse maximum minus one step",
+              f"--scan-from {start:.4f}" in fine, f"{fine} expected {start:.4f}")
+        check("it ends at the maximum plus one step, K the maximum minus one",
+              f"--scan-distance 0 5 {end:.4f} 11" in fine and "--step 7 " in fine,
+              f"{fine} expected {end:.4f}")
+
+        for edge in (1, 16):
+            tree = root / f"edge-{edge}"
+            tree.mkdir()
+            _bench_ec_job(tree)
+            _bench_opt(tree, "ec-1/opt", _bench_pair_atoms(2.00))
+            energies = [-75.0] * 16
+            energies[edge - 1] = -74.9
+            _bench_scan(tree, "ec-1", energies, pair=(0, 5))
+            done = _bench_arm(repo, "--tree", str(tree), "--entries", "S2",
+                              "--set", str(setfile))
+            check(f"a maximum at step {edge} gives no barrier and no fine line",
+                  "# ec-1: no barrier" in done.stdout
+                  and "scan/fine" not in done.stdout,
+                  f"{(done.stdout + done.stderr)[-300:]}")
+
+
+def test_the_benchmark_arm_moves_a_fine_edge_once():
+    print("\n#262: a fine maximum on an edge moves the window one coarse step, "
+          "once, clipped")
+    import tempfile
+    from pathlib import Path
+
+    repo = Path(__file__).resolve().parents[1]
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        entry = _bench_pair_entry("S2", _BENCH_METHANE, _BENCH_METHANE,
+                                  [[1, 6]], ("C", "C"))
+        setfile = _bench_set(root, [entry])
+
+        made = []
+
+        def tree_with(fine_energies):
+            made.append(fine_energies)
+            tree = root / f"tree-{len(made)}"
+            tree.mkdir()
+            _bench_ec_job(tree)
+            _bench_opt(tree, "ec-1/opt", _bench_pair_atoms(2.00))
+            _bench_scan(tree, "ec-1", [-75.0] * 7 + [-74.9] + [-75.0] * 8,
+                        pair=(0, 5))
+            _bench_scan_job(tree, "ec-1/scan/fine", fine_energies, pair=(0, 5),
+                        steps=11)
+            return tree
+
+        tree = tree_with([-75.0] * 10 + [-74.9])
+        done = _bench_arm(repo, "--tree", str(tree), "--entries", "S2",
+                          "--set", str(setfile))
+        shifted = _bench_plan_line(done.stdout, "orcamon derive ec-1/scan/coarse --step")
+        check("an upper-edge maximum shifts the window one coarse step up",
+              "--step 8 --scan-from 1.8700" in shifted
+              and "--scan-distance 0 5 1.6900 11" in shifted
+              and "--draft ec-1/scan/fine-2" in shifted, shifted)
+
+        tree = tree_with([-74.9] + [-75.0] * 10)
+        done = _bench_arm(repo, "--tree", str(tree), "--entries", "S2",
+                          "--set", str(setfile))
+        shifted = _bench_plan_line(done.stdout, "orcamon derive ec-1/scan/coarse --step")
+        check("a lower-edge maximum shifts the window one coarse step down",
+              "--step 6 --scan-from 2.0500" in shifted
+              and "--scan-distance 0 5 1.8700 11" in shifted
+              and "--draft ec-1/scan/fine-2" in shifted, shifted)
+
+        # The coarse maximum is step 2, so K is 1 and the lower edge would
+        # move K to 0: it is clipped to step 1, never before it.
+        def bottom_tree(name, with_fine_two):
+            tree = root / name
+            tree.mkdir()
+            _bench_ec_job(tree)
+            _bench_opt(tree, "ec-1/opt", _bench_pair_atoms(2.00))
+            _bench_scan(tree, "ec-1", [-75.0, -74.9] + [-75.0] * 14, pair=(0, 5))
+            _bench_scan_job(tree, "ec-1/scan/fine", [-74.9] + [-75.0] * 10,
+                            pair=(0, 5), steps=11)
+            if with_fine_two:
+                _bench_scan_job(tree, "ec-1/scan/fine-2", [-74.9] + [-75.0] * 10,
+                                pair=(0, 5), steps=11)
+            return tree
+
+        done = _bench_arm(repo, "--tree", str(bottom_tree("bottom-shift", False)),
+                          "--entries", "S2", "--set", str(setfile))
+        shift = _bench_plan_line(done.stdout, "orcamon derive ec-1/scan/coarse --step")
+        check("the shifted window never starts before coarse step 1",
+              "--step 1 --scan-from 2.5000" in shift
+              and "--scan-distance 0 5 2.3200 11" in shift
+              and "--draft ec-1/scan/fine-2" in shift, shift)
+
+        done = _bench_arm(repo, "--tree", str(bottom_tree("bottom-ts", True)),
+                          "--entries", "S2", "--set", str(setfile))
+        ts = _bench_plan_line(done.stdout, "orcamon derive ec-1/scan/fine-2 --step")
+        check("a fine-2 maximum on an edge gives the TS line, not a fine-3",
+              ts != "" and "fine-3" not in done.stdout, f"{ts} {done.stdout[-300:]}")
+
+
+def test_the_benchmark_arm_stops_an_already_reacted_ec():
+    print("\n#262: an EC within 0.3 A of END has no barrier; 0.31 A does")
+    import tempfile
+    from pathlib import Path
+
+    repo = Path(__file__).resolve().parents[1]
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        entry = _bench_pair_entry("S2", _BENCH_METHANE, _BENCH_METHANE,
+                                  [[1, 6]], ("C", "C"))
+        setfile = _bench_set(root, [entry])
+        # END is the C-C Cordero sum: 0.76 + 0.76 = 1.52 A. Within 0.3 A of
+        # it is 1.82; 0.31 A further apart is 1.83.
+        for distance, reacted in ((1.82, True), (1.83, False)):
+            tree = root / f"tree-{distance}"
+            tree.mkdir()
+            _bench_ec_job(tree)
+            _bench_opt(tree, "ec-1/opt", _bench_pair_atoms(distance))
+            done = _bench_arm(repo, "--tree", str(tree), "--entries", "S2",
+                              "--set", str(setfile))
+            scan = _bench_plan_line(done.stdout, "orcamon derive ec-1/opt --scan-distance")
+            if reacted:
+                check(f"the pair at {distance} A (within 0.3 of END) has no barrier",
+                      "no barrier" in done.stdout and scan == "",
+                      f"{(done.stdout + done.stderr)[-300:]}")
+            else:
+                check(f"the pair at {distance} A (0.31 from END) scans",
+                      scan != "" and " 1.5200 16" in scan, scan)
+
+
+def test_the_benchmark_arm_plans_the_ts_and_the_neb_fallback():
+    print("\n#262: the TS draft carries the %geom block, and a failed gate gives "
+          "the NEB-TS lines")
+    import subprocess
+    import tempfile
+    from pathlib import Path
+
+    repo = Path(__file__).resolve().parents[1]
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        entry = _bench_pair_entry("S2", _BENCH_METHANE, _BENCH_METHANE,
+                                  [[1, 6]], ("C", "C"))
+        setfile = _bench_set(root, [entry])
+        tree = root / "tree"
+        tree.mkdir()
+        _bench_ec_job(tree)
+        _bench_opt(tree, "ec-1/opt", _bench_pair_atoms(2.00))
+        _bench_scan(tree, "ec-1", [-75.0] * 7 + [-74.9] + [-75.0] * 8, pair=(0, 5))
+        _bench_scan_job(tree, "ec-1/scan/fine", [-75.0] * 4 + [-74.9] + [-75.0] * 6,
+                    pair=(0, 5), steps=11)
+        done = _bench_arm(repo, "--tree", str(tree), "--entries", "S2",
+                          "--set", str(setfile))
+        ts = _bench_plan_line(done.stdout, "orcamon derive ec-1/scan/fine --step")
+        check("the TS line comes from the fine maximum with OptTS Freq",
+              "--step 5 " in ts and "OptTS Freq" in ts
+              and "--draft ec-1/ts" in ts, ts)
+        draft = tree / "ec-1" / "ts" / "job.inp"
+        text = draft.read_text() if draft.is_file() else ""
+        check("the draft gets the multi-line %geom block with the EC pair",
+              "%geom\n  Calc_Hess true\n  TS_Active_Atoms {0 5} end\nend\n" in text,
+              text[-400:])
+        with _bench_orcamon_on_path(repo, tree) as env:
+            checked = subprocess.run("orcamon check ec-1/ts", shell=True, cwd=tree,
+                                     env=env, capture_output=True, text=True,
+                                     timeout=120)
+        check("orcamon check accepts the draft", checked.returncode == 0,
+              f"{checked.returncode} {checked.stdout[-300:]} {checked.stderr[-200:]}")
+
+        tree = root / "failed"
+        tree.mkdir()
+        _bench_ec_job(tree)
+        _bench_opt(tree, "ec-1/opt", _bench_pair_atoms(2.00))
+        _bench_scan(tree, "ec-1", [-75.0] * 7 + [-74.9] + [-75.0] * 8, pair=(0, 5))
+        _bench_scan_job(tree, "ec-1/scan/fine", [-75.0] * 4 + [-74.9] + [-75.0] * 6,
+                    pair=(0, 5), steps=11)
+        _bench_ts(tree, "ec-1/ts", _bench_pair_atoms(1.50), block=False)
+        done = _bench_arm(repo, "--tree", str(tree), "--entries", "S2",
+                          "--set", str(setfile))
+        lines = done.stdout.splitlines()
+        check("the fallback optimises the coarse end",
+              any("derive ec-1/scan/coarse --step 16" in line
+                  and "--draft ec-1/scan/end-opt" in line for line in lines),
+              f"{lines[-8:]}")
+        check("it writes the fine maximum as the guess",
+              any(line.startswith("orcamon geom ec-1/scan/fine --step 5 > ")
+                  for line in lines), f"{lines[-8:]}")
+        check("and writes the NEB-TS draft from the optimised EC",
+              any("--neb-ts ec-1/scan/end-opt --neb-images 8 --neb-ts-guess "
+                  "ec-1/scan/fine-max.xyz" in line
+                  and line.startswith("orcamon derive ec-1/opt ") for line in lines),
+              f"{lines[-8:]}")
+
+
+def test_the_benchmark_arm_merges_duplicates():
+    print("\n#262: a passing TS that agrees with a lower EC's in all three "
+          "quantities stops its chain")
+    import tempfile
+    from pathlib import Path
+
+    repo = Path(__file__).resolve().parents[1]
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        entry = _bench_pair_entry("S3", _BENCH_METHANE, _BENCH_BUTANE,
+                                  [[1, 6]], ("C", "CCCC"))
+        setfile = _bench_set(root, [entry])
+
+        def tree_with(second_distance):
+            tree = root / f"tree-{second_distance}"
+            tree.mkdir()
+            _bench_ec_job(tree)
+            _bench_crest(tree, "crest/B", 2)
+            for ec in ("ec-1", "ec-2"):
+                _bench_opt(tree, f"{ec}/opt", _bench_pair_atoms(2.00))
+                _bench_scan(tree, ec, [-75.0] * 7 + [-74.9] + [-75.0] * 8,
+                            pair=(0, 5))
+                _bench_scan_job(tree, f"{ec}/scan/fine",
+                            [-75.0] * 4 + [-74.9] + [-75.0] * 6, pair=(0, 5),
+                            steps=11)
+            _bench_ts(tree, "ec-1/ts", _bench_pair_atoms(1.50),
+                      amplitudes=_BENCH_TS_MODE)
+            _bench_ts(tree, "ec-2/ts", _bench_pair_atoms(second_distance),
+                      amplitudes=_BENCH_TS_MODE)
+            return tree
+
+        tree = tree_with(1.50)
+        done = _bench_arm(repo, "--tree", str(tree), "--entries", "S3",
+                          "--set", str(setfile))
+        check("a TS agreeing in all three quantities is a duplicate",
+              "# ec-2: duplicate" in done.stdout
+              and "ec-2/ts/irc" not in done.stdout,
+              f"{(done.stdout + done.stderr)[-400:]}")
+        check("EC 1 goes on to its IRC", "ec-1/ts/irc" in done.stdout,
+              done.stdout[-300:])
+
+        tree = tree_with(1.53)
+        done = _bench_arm(repo, "--tree", str(tree), "--entries", "S3",
+                          "--set", str(setfile))
+        check("0.03 A further apart is not a duplicate: its IRC is written",
+              "# ec-2: duplicate" not in done.stdout
+              and "ec-2/ts/irc" in done.stdout,
+              f"{(done.stdout + done.stderr)[-400:]}")
+
+
+def test_the_benchmark_arm_reads_the_irc_ends():
+    print("\n#262: the farther IRC end is the RC, the nearer the PC, each with "
+          "--inhess")
+    import tempfile
+    from pathlib import Path
+
+    repo = Path(__file__).resolve().parents[1]
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        entry = _bench_pair_entry("S2", _BENCH_METHANE, _BENCH_METHANE,
+                                  [[1, 6]], ("C", "C"))
+        setfile = _bench_set(root, [entry])
+        tree = root / "tree"
+        tree.mkdir()
+        _bench_ec_job(tree)
+        _bench_opt(tree, "ec-1/opt", _bench_pair_atoms(2.00))
+        _bench_scan(tree, "ec-1", [-75.0] * 7 + [-74.9] + [-75.0] * 8, pair=(0, 5))
+        _bench_scan_job(tree, "ec-1/scan/fine", [-75.0] * 4 + [-74.9] + [-75.0] * 6,
+                    pair=(0, 5), steps=11)
+        _bench_ts(tree, "ec-1/ts", _bench_pair_atoms(1.50),
+                  amplitudes=_BENCH_TS_MODE)
+        _bench_irc(tree, "ec-1/ts/irc", distances=(2.10, 2.00, 1.90, 1.80, 1.60,
+                                                   1.40, 1.20, 1.00))
+        done = _bench_arm(repo, "--tree", str(tree), "--entries", "S2",
+                          "--set", str(setfile))
+        rc_lines = [line for line in done.stdout.splitlines()
+                    if line.startswith("orcamon derive ec-1/ts/irc --point")
+                    and "--draft ec-1/ts/RC" in line]
+        check("the RC derives from the 2.10 A end",
+              rc_lines and "--point -3" in rc_lines[0]
+              and "--inhess ec-1/ts" in rc_lines[0], f"{rc_lines}")
+        # With the RC finished, the chain's next step is the PC.
+        _bench_opt(tree, "ec-1/ts/RC", _bench_pair_atoms(2.10))
+        done = _bench_arm(repo, "--tree", str(tree), "--entries", "S2",
+                          "--set", str(setfile))
+        pc_lines = [line for line in done.stdout.splitlines()
+                    if line.startswith("orcamon derive ec-1/ts/irc --point")
+                    and "--draft ec-1/ts/PC" in line]
+        check("the PC derives from the 1.00 A end",
+              pc_lines and "--point 4" in pc_lines[0]
+              and "--inhess ec-1/ts" in pc_lines[0], f"{pc_lines}")
+
+
+def test_the_benchmark_arm_retries_an_endpoint_once():
+    print("\n#262: an endpoint with one imaginary mode is displaced once, and a "
+          "second failure ends the chain")
+    import tempfile
+    from pathlib import Path
+
+    repo = Path(__file__).resolve().parents[1]
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        entry = _bench_pair_entry("S2", _BENCH_METHANE, _BENCH_METHANE,
+                                  [[1, 6]], ("C", "C"))
+        setfile = _bench_set(root, [entry])
+
+        def tree_with(retry_imaginary):
+            tree = root / f"tree-{retry_imaginary}"
+            tree.mkdir()
+            _bench_ec_job(tree)
+            _bench_opt(tree, "ec-1/opt", _bench_pair_atoms(2.00))
+            _bench_scan(tree, "ec-1", [-75.0] * 7 + [-74.9] + [-75.0] * 8,
+                        pair=(0, 5))
+            _bench_scan_job(tree, "ec-1/scan/fine", [-75.0] * 4 + [-74.9]
+                        + [-75.0] * 6, pair=(0, 5), steps=11)
+            _bench_ts(tree, "ec-1/ts", _bench_pair_atoms(1.50),
+                      amplitudes=_BENCH_TS_MODE)
+            _bench_irc(tree, "ec-1/ts/irc", distances=(2.10, 2.00, 1.90, 1.80,
+                                                       1.60, 1.40, 1.20, 1.00))
+            _bench_opt(tree, "ec-1/ts/RC", _bench_pair_atoms(2.10),
+                       values=[0.0] * 6 + [-50.0] + [30.0 + i for i in range(
+                           len(_bench_pair_atoms(2.10)) * 3 - 7)])
+            if retry_imaginary:
+                _bench_opt(tree, "ec-1/ts/RC-2", _bench_pair_atoms(2.10),
+                           values=[0.0] * 6 + [-40.0] + [30.0 + i for i in range(
+                               len(_bench_pair_atoms(2.10)) * 3 - 7)])
+            return tree
+
+        tree = tree_with(False)
+        done = _bench_arm(repo, "--tree", str(tree), "--entries", "S2",
+                          "--set", str(setfile))
+        displace = _bench_plan_line(done.stdout, "orcamon displace ec-1/ts/RC")
+        check("the imaginary RC is displaced along its mode into RC-2",
+              "--mode 6" in displace and "--draft ec-1/ts/RC-2" in displace
+              and "orcamon run ec-1/ts/RC-2 --no-focus" in done.stdout,
+              f"{displace} / {(done.stdout + done.stderr)[-300:]}")
+
+        tree = tree_with(True)
+        done = _bench_arm(repo, "--tree", str(tree), "--entries", "S2",
+                          "--set", str(setfile))
+        check("a second imaginary RC ends the chain as endpoints failed",
+              "# ec-1: endpoints failed" in done.stdout
+              and "orcamon displace" not in done.stdout
+              and "--draft ec-1/ts/PC" not in done.stdout,
+              f"{(done.stdout + done.stderr)[-400:]}")
+
+
+def test_the_benchmark_arm_divides_the_cores():
+    print("\n#262: PALn is the cores divided between the chains, rounded down")
+    import tempfile
+    from pathlib import Path
+
+    repo = Path(__file__).resolve().parents[1]
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        three = _bench_pair_entry("S3", _BENCH_METHANE, _BENCH_BUTANE,
+                                  [[1, 6]], ("C", "CCCC"))
+        one = _bench_pair_entry("S2", _BENCH_METHANE, _BENCH_METHANE,
+                                [[1, 6]], ("C", "C"))
+        setfile = _bench_set(root, [three])
+        tree = root / "three"
+        tree.mkdir()
+        _bench_crest(tree, "crest/B", 5)
+        for cores, expected in ((24, "PAL8"), (4, None), (100, "PAL32")):
+            done = _bench_arm(repo, "--tree", str(tree), "--entries", "S3",
+                              "--set", str(setfile), "--cores", str(cores))
+            opt = _bench_plan_line(done.stdout, "orcamon derive ec --point")
+            keywords = _bench_option(opt, "--keywords")
+            check(f"{cores} cores over three chains gives {expected or 'no PAL'}",
+                  keywords is not None and (expected in keywords if expected
+                                            else "PAL" not in keywords),
+                  f"{opt} / {(done.stdout + done.stderr)[-200:]}")
+        tree = root / "one"
+        tree.mkdir()
+        _bench_ec_job(tree)
+        setfile = _bench_set(root, [one])
+        done = _bench_arm(repo, "--tree", str(tree), "--entries", "S2",
+                          "--set", str(setfile), "--cores", "10")
+        opt = _bench_plan_line(done.stdout, "orcamon derive ec --point")
+        check("10 cores over one chain gives PAL8",
+              "PAL8" in (_bench_option(opt, "--keywords") or ""), opt)
+
+
+def test_the_benchmark_arm_lines_run_past_argument_checking():
+    print("\n#262: every line --dry prints for R4 and R75 runs past argparse")
+    import re
+    import shlex
+    import subprocess
+    import tempfile
+    from pathlib import Path
+
+    repo = Path(__file__).resolve().parents[1]
+    values = {"END": "1.4000", "START": "2.1000", "K": "5", "N": "6", "P": "1",
+              "IRC_RC_POINT": "2", "IRC_PC_POINT": "8", "MODE": "6",
+              "OPT_TIMEOUT": "1", "SCAN_TIMEOUT": "1", "TS_TIMEOUT": "1",
+              "NEB_TIMEOUT": "1", "IRC_TIMEOUT": "1", "DOCK_TIMEOUT": "1",
+              "CREST_TIMEOUT": "1"}
+
+    def usage_failure(done):
+        text = (done.stdout + done.stderr).lower()
+        return done.returncode == 2 and (
+            "usage:" in text or "unrecognized arguments" in text
+            or "the following arguments are required" in text)
+
+    def fill(line):
+        for name, value in values.items():
+            line = re.sub(rf"\b{name}\b", value, line)
+        return line
+
+    problems, focus, solvent = [], [], []
+    with _bench_orcamon_on_path(repo, None) as env:
+        for entry_id in ("R4", "R75"):
+            done = _bench_arm(repo, "--entries", entry_id)
+            check(f"{entry_id}'s plan is printed", done.returncode == 0,
+                  (done.stdout + done.stderr)[-400:])
+            plans, current = [], None
+            for line in done.stdout.splitlines():
+                if line.startswith("# run "):
+                    current = []
+                    plans.append(current)
+                elif current is not None and (line.startswith("orcamon ")
+                                              or line.startswith("mkdir ")):
+                    current.append(fill(line))
+            check(f"{entry_id} prints at least one run's lines", plans and plans[0],
+                  done.stdout[:200])
+            for lines in plans:
+                for line in lines:
+                    if not line.startswith("orcamon "):
+                        continue
+                    if line.split()[1] in ("new", "derive", "dock", "displace", "run") \
+                            and "--no-focus" not in line:
+                        focus.append(f"{entry_id}: {line}")
+                    if "--solvent" in line or "ALPB(" in line:
+                        solvent.append(f"{entry_id}: {line}")
+            for number, lines in enumerate(plans, 1):
+                with tempfile.TemporaryDirectory() as tmp:
+                    tree = Path(tmp) / "tree"
+                    tree.mkdir()
+                    for line in lines:
+                        if line.startswith("mkdir "):
+                            subprocess.run(shlex.split(line), cwd=tree, check=False)
+                            continue
+                        ran = subprocess.run(line, shell=True, cwd=tree, env=env,
+                                             capture_output=True, text=True,
+                                             timeout=120)
+                        if usage_failure(ran):
+                            problems.append(f"{entry_id} run {number}: {line} -> "
+                                            f"{(ran.stdout + ran.stderr)[:200]}")
+    check("no printed line is refused by argparse", not problems, f"{problems[:4]}")
+    check("every writer and run line takes --no-focus", not focus, f"{focus[:4]}")
+    check("the level is bare XTB: no solvent and no ALPB keyword", not solvent,
+          f"{solvent[:4]}")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        tree = Path(tmp) / "tree"
+        tree.mkdir()
+        with _bench_orcamon_on_path(repo, tree) as env:
+            wrong = subprocess.run("orcamon measure ts/irc 0 1 --point -2 --measure",
+                                   shell=True, cwd=tree, env=env,
+                                   capture_output=True, text=True, timeout=60)
+        check("the check sees a wrong flag: --measure is not a measure option",
+              usage_failure(wrong), f"{wrong.returncode} {wrong.stderr[-200:]}")
+
+
+def test_the_benchmark_arm_dry_starts_no_binary():
+    print("\n#262: --dry starts no ORCA, xtb or CREST")
+    import os
+    import subprocess
+    import tempfile
+    from pathlib import Path
+
+    repo = Path(__file__).resolve().parents[1]
+    with tempfile.TemporaryDirectory() as tmp:
+        base = Path(tmp)
+        log = base / "calls.log"
+        bin_dir = base / "bin"
+        bin_dir.mkdir()
+        for name in ("orca", "xtb", "crest"):
+            script = bin_dir / name
+            script.write_text(
+                "#!/bin/sh\n"
+                f'echo "{name} $@" >> "$ORCAMON_TEST_CALLS"\n'
+                'if [ "$1" = "--version" ]; then\n'
+                f'  echo "{name} version 1.0 (fake)"\n'
+                "  exit 0\n"
+                "fi\n"
+                "exit 0\n")
+            script.chmod(0o755)
+        for n in range(10):
+            (bin_dir / f"orca_{n}").write_text("")
+        env = dict(os.environ)
+        env["PATH"] = str(bin_dir) + os.pathsep + env.get("PATH", "")
+        env["ORCAMON_TEST_CALLS"] = str(log)
+        env["TMPDIR"] = str(base / "scratch")
+        (base / "scratch").mkdir()
+        done = _bench_arm(repo, "--entries", "R4", "--keep", env=env)
+        check("the dry mode still plans the run", done.returncode == 0,
+              (done.stdout + done.stderr)[-400:])
+        check("no stand-in recorded a call",
+              not log.exists() or not log.read_text().strip(),
+              log.read_text() if log.exists() else "")
+        outputs = [path for path in (base / "scratch").rglob("*")
+                   if path.is_file() and path.suffix in (".out", ".log", ".toml")]
+        check("no job output was written under the scratch root",
+              not outputs, f"{outputs[:4]}")
+
+
+def test_the_benchmark_arm_is_documented_and_freezes_orcamon():
+    print("\n#262: the dry mode is documented and orcamon is unchanged")
+    import subprocess
+    from pathlib import Path
+
+    repo = Path(__file__).resolve().parents[1]
+    readme = (repo / "docs" / "skill-evals" / "README.md").read_text()
+    for flag in ("`--arm`", "`--dry`", "`--entries`", "`--cores`"):
+        check(f"the flag table names {flag}", flag in readme, readme[:200])
+    frozen = subprocess.run(["git", "-C", str(repo), "diff", "--quiet", "master",
+                             "--", "src/"], capture_output=True, text=True)
+    check("nothing in orcamon changes", frozen.returncode == 0,
+          f"{frozen.returncode} {frozen.stdout[-300:]}")
+
+
 TESTS = [
     "test_the_core_needs_only_the_standard_library",
     "test_the_jobs_list_modules_stay_terminal_free",
@@ -30957,6 +32050,23 @@ TESTS = [
     "test_the_benchmark_record_holds_no_orca_data",
     "test_the_benchmark_record_shows_the_gap_between_the_arms",
     "test_the_glossary_defines_the_condensed_graph_and_miss_stage",
+    "test_the_benchmark_arm_lists_its_runs",
+    "test_the_benchmark_arm_reports_built_failed",
+    "test_the_benchmark_arm_maps_the_pair_through_symmetry",
+    "test_the_benchmark_arm_reads_bonds_like_connectivity",
+    "test_the_benchmark_arm_plans_the_dock_line",
+    "test_the_benchmark_arm_takes_guest_points",
+    "test_the_benchmark_arm_reads_the_coarse_scan",
+    "test_the_benchmark_arm_moves_a_fine_edge_once",
+    "test_the_benchmark_arm_stops_an_already_reacted_ec",
+    "test_the_benchmark_arm_plans_the_ts_and_the_neb_fallback",
+    "test_the_benchmark_arm_merges_duplicates",
+    "test_the_benchmark_arm_reads_the_irc_ends",
+    "test_the_benchmark_arm_retries_an_endpoint_once",
+    "test_the_benchmark_arm_divides_the_cores",
+    "test_the_benchmark_arm_lines_run_past_argument_checking",
+    "test_the_benchmark_arm_dry_starts_no_binary",
+    "test_the_benchmark_arm_is_documented_and_freezes_orcamon",
     "test_the_pair_layout_brings_b_beside_a_in_any_frame",
     "test_back_after_a_pair_view_names_atoms_of_the_job_it_shows",
     "test_sites_reads_a_smiles_through_a_crest_jobs_lineage",
