@@ -303,6 +303,12 @@ reactant pair when both are in the store. The record holds outcomes, stages,
 counts, bond-change signatures and wall times only: no energy, geometry,
 frequency or output text from ORCA (#248).
 
+The committed record is `benchmark/record.md` and its JSON, from the latest
+procedure-arm run. When a new run replaces it, the old one moves to
+`benchmark/records/REVISION/`, named for the orcamon revision in its header,
+so a change to `reaction.md` is compared with the record before it.
+`records/aad5591/` is the first run, before the chain's `MaxIter 400` (#270).
+
 The procedure arm runs when `--dry` is left out:
 
 ```bash
