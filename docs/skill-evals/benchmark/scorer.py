@@ -308,11 +308,15 @@ def score_entry(entry: dict, reader: Reader, tree) -> dict:
     if failed is not None:
         return failed
     reference, reference_product = cgr.reference(entry), cgr.reference_product(entry)
-    best = _result(entry, "no barrier", reason="no encounter complex")
+    best = None
     for ec in reader.ecs():
         found = score_ec(entry, reader, ec, reference, reference_product)
-        if rank(found["stage"]) > rank(best["stage"]):
+        if best is None or rank(found["stage"]) > rank(best["stage"]):
             best = found
+    if best is None:
+        best = _result(entry, "no barrier", reason="no encounter complex")
+    elif best["stage"] == "no barrier":
+        best["reason"] = "no coarse scan has a barrier"
     record = run_record(tree)
     if record is not None and rank(best["stage"]) < rank("another reaction"):
         stage, job = record
