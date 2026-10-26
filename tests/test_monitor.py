@@ -7999,9 +7999,11 @@ def test_a_draft_takes_new_keywords():
         named = ["the input names end.xyz, which is beside the source input and not in the draft"]
         with_new = write_draft(job_n, F, root / "k3", "n", keywords="! XTB Opt")
         without = write_draft(job_n, F, root / "k4", "n")
-        check("a %neb block whose keywords no longer run NEB is warned about",
-              with_new.warnings == named + ["the input keeps a %neb block, "
-                                            "but its keywords run no NEB"]
+        check("a %neb block whose keywords no longer run NEB is dropped, and so "
+              "is the warning about the end file only it named",
+              with_new.warnings == ["the source's %neb block was dropped: "
+                                    "its keywords run no NEB"]
+              and "%neb" not in with_new.input.read_text()
               and without.warnings == named,
               f"{with_new.warnings} {without.warnings}")
 

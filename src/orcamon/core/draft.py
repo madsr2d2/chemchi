@@ -369,10 +369,16 @@ def _drop_docker(text: str) -> tuple[str, bool, list[str]]:
     DOCKER result does not dock again: the block goes whole, and the guest
     file it named is not reported as missing, since the written input no
     longer names it."""
+    return _drop_block(text, "docker")
+
+
+def _drop_block(text: str, name: str) -> tuple[str, bool, list[str]]:
+    """`text` without its `%name` block, whole, whether there was one, and the
+    files the block quoted, which the written input no longer names."""
     names: list[str] = []
     dropped = False
     while True:
-        span = _block_span(text, _block_opener_re("docker").search(text))
+        span = _block_span(text, _block_opener_re(name).search(text))
         if span is None:
             return text, dropped, names
         names += [m.group(1) for m in _QUOTED_RE.finditer(text[span[0]:span[1]])]
@@ -482,7 +488,8 @@ def _geometry_span(text: str, m: re.Match) -> tuple[int, int]:
 
 def _keyword_warnings(text: str, written_keywords: str) -> list[str]:
     """D7: a `%neb`/`%irc` block the written `!` line no longer runs is kept,
-    but said aloud. Shared by `write_draft` and `write_replace`."""
+    but said aloud, by `write_replace`: a replace edits the job's own input,
+    whose files are beside it. `write_draft` drops such a block instead."""
     warnings = []
     if _NEB_RE.search(text) and not asks_for(written_keywords, "NEB"):
         warnings.append("the input keeps a %neb block, but its keywords run no NEB")
@@ -550,13 +557,15 @@ def write_draft(job: Job, atoms: list, directory, note: str,
     `(letter, atoms, start, end, n)` tuple, writes a `%geom` Scan block and
     removes `Calc_Hess`/`Recalc_Hess`; None leaves `%geom` alone. `irc`, a
     `(hess_path, steps, step_size)` tuple, writes an `%irc` block that reads
-    `hess_path`'s Hessian; None leaves the input's `%irc` alone. `neb` (D19),
+    `hess_path`'s Hessian; None leaves the input's `%irc` alone when the
+    written `!` line runs IRC, and drops it, said aloud, when it does not. `neb` (D19),
     an `(end_atoms, end_name, end_comment, images, guess_atoms)` tuple, writes
     the path's end geometry as `end_name` beside the draft's own XYZ and a
     `%neb` block naming it as `NEB_End_XYZFile`, with `NImages` when `images`
     is given and `TS "tsguess.xyz"` when `guess_atoms` is, which is written
     beside the draft as `tsguess.xyz`; an existing `%neb` block is replaced.
-    None leaves the input's `%neb` alone. `single_point`
+    None leaves the input's `%neb` alone when the written `!` line runs
+    NEB, and drops it, said aloud, when it does not. `single_point`
     drops the `%geom`, `%irc` and `%neb` blocks, leaving a single point on the
     input's geometry; the layer, charge and multiplicity stay. `source_text` is
     the text to build from instead of reading `job`'s own input -- what `derive`
@@ -602,9 +611,22 @@ def write_draft(job: Job, atoms: list, directory, note: str,
         # D18: a draft scans only when a `--scan-*` asks. A `--single-point`
         # draft has already dropped its `%geom` and says so in its own line.
         written_text, dropped_scan = _drop_scan(written_text)
-    docker_names: list[str] = []
+    dropped_names: list[str] = []
     if docker is not None:
-        written_text, dropped_docker, docker_names = _drop_docker(written_text)
+        written_text, dropped_docker, dropped_names = _drop_docker(written_text)
+    # A `%neb` or `%irc` block the written `!` line does not run goes whole: an
+    # IRC from an NEB-TS would otherwise name the NEB's end files, which are
+    # not in the draft, and an optimisation from an IRC the IRC's Hessian.
+    written_keywords = keywords if keywords is not None else keyword_line(text)
+    dropped_runs: list[str] = []
+    for block, keyword in (("neb", "NEB"), ("irc", "IRC")):
+        if asks_for(written_keywords, keyword):
+            continue
+        written_text, dropped, names = _drop_block(written_text, block)
+        if dropped:
+            dropped_runs.append(f"the source's %{block} block was dropped: "
+                                f"its keywords run no {keyword}")
+            dropped_names += names
     if irc is not None:
         hess, steps, step_size = irc
         written_text = with_irc(written_text, os.path.relpath(hess, directory.resolve()),
@@ -638,7 +660,7 @@ def write_draft(job: Job, atoms: list, directory, note: str,
     replaced_hess = _replaced_hessian(text, inhess)
     for quoted in _QUOTED_RE.finditer(text):
         name = quoted.group(1)
-        if name == replaced_hess or name in named or name in docker_names:
+        if name == replaced_hess or name in named or name in dropped_names:
             continue
         named.add(name)
         if Path(name).is_absolute() or not (job.state.path / name).is_file():
@@ -662,11 +684,9 @@ def write_draft(job: Job, atoms: list, directory, note: str,
                         "file's for that structure, and the multiplicity is the "
                         "host's and was assumed")
 
-    # D7: a block the written `!` line no longer runs is kept, but said aloud.
-    # Read off the WRITTEN text: a `--single-point` draft has already dropped
-    # the run-type blocks, and warning about one it does not keep would mislead.
-    written_keywords = keywords if keywords is not None else keyword_line(text)
-    warnings += _keyword_warnings(written_text, written_keywords)
+    # A `%neb` or `%irc` block the written `!` line does not run was dropped,
+    # and is said aloud.
+    warnings += dropped_runs
 
     stem = job.inp_path.stem
     line_charge = m.group(2) if charge is None else charge
