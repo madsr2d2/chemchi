@@ -21,6 +21,7 @@ import re
 import shlex
 import shutil
 import subprocess
+import threading
 from pathlib import Path
 
 from . import cgr, listing
@@ -1005,6 +1006,55 @@ def _job_of(line: str) -> str:
     return argv[2] if len(argv) > 2 else ""
 
 
+class Children:
+    """The `orcamon` processes a run's lines have running. The chains run
+    their lines on worker threads, which a SIGTERM never reaches, so without
+    this a chain's `orcamon wait` outlives the runner (#269). Once stopped,
+    it starts nothing more."""
+
+    def __init__(self):
+        self._lock = threading.Lock()
+        self._live = set()
+        self._stopped = False
+
+    def run(self, argv, **options):
+        """`subprocess.run` with output captured, or None once stopped."""
+        with self._lock:
+            if self._stopped:
+                return None
+            process = subprocess.Popen(argv, stdout=subprocess.PIPE,
+                                       stderr=subprocess.PIPE, text=True, **options)
+            self._live.add(process)
+        try:
+            out, err = process.communicate()
+        except BaseException:
+            # A SIGTERM on the thread that waits here, as `subprocess.run`
+            # does: the child goes with it.
+            process.kill()
+            process.wait()
+            raise
+        finally:
+            with self._lock:
+                self._live.discard(process)
+        return subprocess.CompletedProcess(argv, process.returncode, out, err)
+
+    def stop(self) -> None:
+        with self._lock:
+            self._stopped = True
+            live = list(self._live)
+        for process in live:
+            process.terminate()
+        for process in live:
+            try:
+                process.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait()
+
+
+CHILDREN = Children()
+
+
 def execute(arm, tree, env, line: str):
     """One printed line, run: a mkdir, or an `orcamon` command with the
     `geom > FILE` redirect the plan prints. None for a line that runs
@@ -1021,8 +1071,9 @@ def execute(arm, tree, env, line: str):
         position = argv.index(">")
         target = argv[position + 1]
         argv = argv[:position]
-    done = subprocess.run([str(arm.bin / "orcamon"), *argv[1:]], cwd=tree, env=env,
-                          capture_output=True, text=True)
+    done = CHILDREN.run([str(arm.bin / "orcamon"), *argv[1:]], cwd=tree, env=env)
+    if done is None:
+        return None
     if target is not None:
         path = tree / target
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -1153,6 +1204,8 @@ def run_all(arm, root, document: dict, binaries: dict, cores: int,
     """Play every run on the person's binaries, store each as it lands, and
     return the scored results. `created` collects the trees this invocation
     worked in, for `cleanup`."""
+    global CHILDREN
+    CHILDREN = Children()
     import threading
     import time
 
@@ -1208,6 +1261,8 @@ def run_all(arm, root, document: dict, binaries: dict, cores: int,
         active = current.get("active")
         if active is not None:
             active["stop"].set()
+        CHILDREN.stop()
+        if active is not None:
             tree = Path(active["tree"])
             stop_started(arm, tree, run_env(arm, tree, binaries),
                          active["started"])

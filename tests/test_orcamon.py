@@ -33212,10 +33212,30 @@ def test_the_benchmark_resumes_a_chain_cut_mid_run():
               and stored == [], f"{stored} {(done.stdout + done.stderr)[-300:]}")
 
 
+def _bench_processes_naming(path):
+    """[(pid, command line)] of every running process whose command line
+    names `path`."""
+    from pathlib import Path
+
+    found = []
+    for entry in Path("/proc").iterdir():
+        if not entry.name.isdigit():
+            continue
+        try:
+            line = (entry / "cmdline").read_bytes().replace(b"\0", b" ").decode(
+                errors="replace")
+        except OSError:
+            continue
+        if str(path) in line:
+            found.append((int(entry.name), line.strip()))
+    return found
+
+
 def test_the_benchmark_cleans_and_resumes_an_interrupted_run():
     print("\n#257 re-review: a run cut by SIGTERM without --keep leaves no tree, "
           "and a kept one is resumed after the runs are renumbered")
     import json
+    import os
     import signal
     import subprocess
     import sys
@@ -33237,7 +33257,13 @@ def test_the_benchmark_cleans_and_resumes_an_interrupted_run():
         deadline = time.time() + 120
         while time.time() < deadline and not draft.is_file():
             time.sleep(0.2)
-        time.sleep(3)
+        # The signal lands while the chain's thread waits on the job: the
+        # wait is the process #269 found outliving the runner.
+        while time.time() < deadline and not [
+                line for _pid, line in _bench_processes_naming(env["TMPDIR"])
+                if " wait ec-1/opt " in line]:
+            time.sleep(0.2)
+        time.sleep(1)
         process.send_signal(signal.SIGTERM)
         try:
             process.communicate(timeout=60)
@@ -33270,6 +33296,19 @@ def test_the_benchmark_cleans_and_resumes_an_interrupted_run():
             if root.exists() else []
         check("a run cut by SIGTERM without --keep leaves nothing under the root",
               not tree.exists() and left == [], f"{left[:8]}")
+        # #269: a chain's `orcamon wait` runs in a worker thread, which the
+        # signal never reaches; no observable but the process table shows
+        # whether it outlived the runner. It is read the moment the runner
+        # has exited: an orphaned wait often dies later on its own, at its
+        # next poll, which would hide the leak.
+        alive = _bench_processes_naming(base / "scratch")
+        for pid, _line in alive:
+            try:
+                os.kill(pid, signal.SIGKILL)
+            except OSError:
+                pass
+        check("no process the run started outlives it, its waits included",
+              alive == [], f"{alive[:3]}")
 
     # --entries E2 --keep, cut while ec-1/opt runs, makes E2 run 1; in the full
     # list E2 is run 2. The full --keep invocation resumes E2's own tree.
@@ -33296,6 +33335,14 @@ def test_the_benchmark_cleans_and_resumes_an_interrupted_run():
                 "--out", str(base / "record"), "--keep"]
         draft = runs / "run-1" / "ec-1" / "opt" / "job.inp"
         interrupt(argv + ["--entries", "E2"], env, draft)
+        left = _bench_processes_naming(base / "scratch")
+        for pid, _line in left:
+            try:
+                os.kill(pid, signal.SIGKILL)
+            except OSError:
+                pass
+        check("a kept run cut by SIGTERM leaves no process either", left == [],
+              f"{left[:3]}")
         key = json.loads((runs / "run-1" / "run.key").read_text())
         stamp = draft.stat().st_mtime
         env.pop("ORCAMON_TEST_SLEEP_IN")
