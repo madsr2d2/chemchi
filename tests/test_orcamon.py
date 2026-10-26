@@ -29805,6 +29805,19 @@ def test_the_benchmark_reads_no_barrier():
         result = ((_bench_json(done) or {}).get("entries") or [{}])[0]
         check("a scan whose highest point is its last has no barrier",
               result.get("verdict") == "no barrier", f"{result}")
+        check("its reason is the scan's, not a missing encounter complex",
+              result.get("reason") == "no coarse scan has a barrier", f"{result}")
+
+        empty = root / "empty"
+        empty.mkdir()
+        for side in ("a", "b"):
+            _bench_job(empty, f"partners/{side}", "! XTB", _BENCH_RC[:1])
+        done = _bench_cli(repo, "--benchmark", "--score-tree", str(empty),
+                          "--entry", "T1", "--set", str(setfile), "--json")
+        result = ((_bench_json(done) or {}).get("entries") or [{}])[0]
+        check("a tree with no encounter complex says so",
+              result.get("verdict") == "no barrier"
+              and result.get("reason") == "no encounter complex", f"{result}")
 
         _bench_scan(tree, "ec-2", [-75.0] * 7 + [-74.9] + [-75.0] * 8)
         _bench_ts(tree, "ec-2/ts", _BENCH_RC, amplitudes={
@@ -31828,7 +31841,7 @@ def _bench_arm_standins(base):
     crest = bin_dir / "crest"
     crest.write_text("#!/bin/sh\n"
                      'if [ "$1" = "--version" ]; then\n'
-                     "  echo '        Version 3.0.2'\n"
+                     "  echo '        Version 3.0.2, Tue, 16 June 10:18:10, 06/16/2026'\n"
                      "  exit 0\nfi\nexit 0\n")
     crest.chmod(0o755)
     path_dir = Path(base) / "path-bin"
@@ -32132,6 +32145,10 @@ def test_the_benchmark_procedure_arm_hits_end_to_end():
               f"{data['arms']['procedure']['funnel']}")
         check("the record's header names the run's facts",
               data["header"]["ORCA"] == "6.1.1" and data["header"]["cores"] == 24,
+              f"{data['header']}")
+        check("the CREST version stops at the banner's comma",
+              data["header"]["CREST"] == "3.0.2"
+              and "- CREST: 3.0.2\n" in (record / "record.md").read_text(),
               f"{data['header']}")
 
 

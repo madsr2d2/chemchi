@@ -948,7 +948,8 @@ def versions(binaries: dict) -> dict:
     return {
         "ORCA": binary_version(binaries["ORCA"], r"Program Version\s+(\S+)"),
         "xtb": binary_version(binaries["xtb"], r"xtb version\s+(\S+)"),
-        "CREST": binary_version(binaries["CREST"], r"Version\s+(\S+)"),
+        # CREST's banner line is `Version 3.0.2, Tue, 16 June ...`.
+        "CREST": binary_version(binaries["CREST"], r"Version\s+([^\s,]+)"),
     }
 
 
