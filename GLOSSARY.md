@@ -321,27 +321,57 @@ _Avoid_: live result, partial ensemble
 ## Reactions and barriers
 
 **Reacting pair**:
-The one atom on each partner whose distance closes as the new bond forms. The
-agent proposes it from the candidate sites and the person confirms it. It is
-the coordinate the coarse and fine scans hold.
+The Bond-change set's first bond formed between the partners: one atom on
+each partner whose distance closes as that bond forms. The agent proposes it
+from the candidate sites, and the person confirms it with the rest of the set.
+Docking brings these two atoms together.
 _Avoid_: picked pair, reactive atoms
+
+**Bond-change set**:
+The reaction a run plans: every bond the step forms or breaks, between the
+partners or within either, named on the partners' atoms up to symmetry. At
+least one bond forms between the partners, and the first is the Reacting pair.
+Applied to the partners' bond graphs it gives the planned CGR, which the
+observed CGR of a transition state's IRC is compared with. The person confirms
+it; the agent never writes one by hand.
+_Avoid_: coordinate, reaction template, bond-change list
 
 **Encounter complex (EC)**:
 One of the up to three associated complexes ORCA-DOCKER returns, one per
 docked guest conformer, at the xtb level under a bias toward the reacting
 pair. Its optimisation at the xtb level gives the **optimised EC**: the
-minimum its chain's coarse scan starts from, and the one its Reactant complex
+minimum its chain's Aligned EC is built from, and the one its Reactant complex
 is compared with. It is geometry only.
 _Avoid_: reactant complex, docking pose, RC
 
+**Aligned EC**:
+An optimised EC with every bond its Bond-change set forms between the
+partners brought to a pre-reaction distance and then relaxed: the reactant
+end of the chain's NEB-TS path. It aligns a second forming bond, such as a
+cycloaddition's, that docking toward the Reacting pair alone leaves
+misaligned. It is not the Reactant complex, which only an IRC reaches.
+_Avoid_: reactive complex, pre-reaction complex, RC
+
+**Target complex**:
+The product orcamon builds from an Aligned EC and its Bond-change set: each
+formed bond pulled to its bonded length, each broken bond past it, then
+relaxed. It is the planned product and the product end of the NEB-TS path;
+its bond graph must still match the set, and one that reverts means the
+level has no stable product for that set. It is not the Product complex,
+which only an IRC reaches.
+_Avoid_: product guess, built product, PC
+
 **Coarse scan**:
 The relaxed scan, at the xtb level, of the reacting pair's distance from an
-optimised EC to the bond length; its maximum places the fine scan.
+optimised EC to the bond length; its maximum places the fine scan. It is the
+fallback for a Bond-change set with one formed bond, run only when the
+NEB-TS path fails or its Target complex reverts; a set with more has no scan.
 _Avoid_: pre-scan, low-level scan
 
 **Fine scan**:
 The relaxed scan, at the xtb level, over a window around the coarse maximum;
-its maximum seeds the TS search.
+its maximum seeds the TS search. Like the coarse scan, it is the one-bond
+fallback.
 _Avoid_: high-level scan, refinement scan
 
 **Reaction folder**:
@@ -381,12 +411,17 @@ the atoms, labelled by element, and its edges are the bonds, marked kept
 (when both complexes hold it), formed (only the product) or broken (only the
 reactant). Two CGRs are the same reaction when an isomorphism carries one
 onto the other, labels and all, so symmetry-equivalent atoms count as the
-same. Bond orders, charges and stereochemistry are not in it.
-_Avoid_: reaction fingerprint, bond-change list
+same. Bond orders, charges and stereochemistry are not in it. The CGR read
+from an IRC's endpoints is the observed one; a Bond-change set applied to the
+partners gives the planned one.
+_Avoid_: reaction fingerprint, bond-change list (the Bond-change set is the plan, not the observation)
 
 **Miss stage**:
 The one step a benchmark run stopped at when it did not reach its product:
-built failed, no barrier, gate failed, endpoints failed or another reaction.
+built failed, no stable product, no barrier, gate failed, endpoints failed or
+another reaction, where another reaction includes reaching a sibling entry's
+reaction rather than the one planned. Barrierless, product reached is not a
+miss stage: it is a correct verdict where the entry is barrierless.
 A run's stage is the most advanced any of its encounter complexes reached, so
 a run that stopped at one EC's gate is still scored from another EC that
 reached a TS.
