@@ -2899,6 +2899,8 @@ def _benchmark_write_draft(arm, tree, lines, plan) -> None:
     """Write the first derive the plan would run, so its draft can be checked:
     a draft is a file, not a job, and nothing starts."""
     import shlex
+
+    from benchmark import arm as procedure
     for line in lines:
         if not line.startswith("orcamon derive ") and not line.startswith("orcamon displace "):
             continue
@@ -2913,25 +2915,14 @@ def _benchmark_write_draft(arm, tree, lines, plan) -> None:
         if "--draft" not in argv:
             return
         draft = argv[argv.index("--draft") + 1]
+        if draft.endswith("/opt"):
+            procedure.opt_geom(tree / draft / "job.inp")
         if not draft.endswith("/ts"):
             return
         ec_i, ec_j = plan.docked() or (plan.host_atom,
                                        plan.drafts[plan.host].count + plan.guest_atom)
-        _benchmark_ts_geom(tree / draft / "job.inp", ec_i, ec_j)
+        procedure.ts_geom(tree / draft / "job.inp", ec_i, ec_j)
         return
-
-
-def _benchmark_ts_geom(path, one: int, other: int) -> None:
-    """The multi-line `%geom` block `reaction.md` puts on a TS draft."""
-    text = path.read_text()
-    block = ("%geom\n"
-             "  Calc_Hess true\n"
-             f"  TS_Active_Atoms {{{one} {other}}} end\n"
-             "end\n")
-    marker = re.search(r"^\s*\*\s+xyz", text, re.MULTILINE)
-    if marker is None:
-        return
-    path.write_text(text[:marker.start()] + block + text[marker.start():])
 
 
 def cmd_benchmark(args) -> int:

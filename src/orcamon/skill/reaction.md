@@ -165,7 +165,13 @@ writer makes its draft folder only inside one that exists.
 Each chain lives in `ec-G/` and runs its jobs in order; the chains run at the
 same time and are waited on together, for example `orcamon wait ec-1/ts ec-2/ts ec-3/ts --all --until done`. Every `--keywords` line is `! XTB ALPB(SOLVENT) … PALn`, where `…` is the run type.
 
-1. **Optimised EC.** Write `orcamon derive ec --point P --keywords '! XTB ALPB(SOLVENT) Opt PALn' --no-focus --draft ec-G/opt`, where P is EC G's point: G with two or more guest points, and with one guest point the structure `orcamon energies` names as `job.docker.xyz`. It drops `%DOCKER` and writes DOCKER's final charge, and it removes the docking bias that ORCA would keep on in its final optimisation.
+1. **Optimised EC.** Write `orcamon derive ec --point P --keywords '! XTB ALPB(SOLVENT) Opt PALn' --no-focus --draft ec-G/opt`, where P is EC G's point: G with two or more guest points, and with one guest point the structure `orcamon energies` names as `job.docker.xyz`. It drops `%DOCKER` and writes DOCKER's final charge, and it removes the docking bias that ORCA would keep on in its final optimisation. Then add a multi-line `%geom` block to the draft, before starting it:
+
+   `%geom`
+   `MaxIter 400`
+   `end`
+
+   Every later draft of the chain keeps it -- the scans, the TS, the NEB-TS and its end, the IRC and the endpoints -- so it is written once. ORCA's default of 50 cycles often stops an endpoint optimisation of a docked complex before its frequencies, and a scan step before it relaxes.
 2. **Coarse scan.** `orcamon derive ec-G/opt --scan-distance EC_I EC_J END 16 --keywords '! XTB ALPB(SOLVENT) Opt PALn' --no-focus --draft ec-G/scan/coarse`.
    - END is the sum of the two atoms' covalent radii (Cordero, as `orcamon connectivity` uses them); the start is the optimised EC's distance.
    - The coarse scan has a barrier when its highest point is neither its first nor its last.
@@ -174,11 +180,12 @@ same time and are waited on together, for example `orcamon wait ec-1/ts ec-2/ts 
    - START is the distance at step M−1, END the distance at step M+1, and K = M−1.
    - A maximum on the fine window's edge moves the window one coarse step that way, once, clipped to the coarse range, into `ec-G/scan/fine-2`, without asking.
    - Show the coarse and fine profiles with `orcamon focus ec-G/scan/coarse` and `orcamon focus ec-G/scan/fine` before the TS search, so the person sees the shape the TS guess comes from.
-4. **TS.** `orcamon derive ec-G/scan/fine --step N --keywords '! XTB ALPB(SOLVENT) OptTS Freq PALn' --no-focus --draft ec-G/ts`, from the fine maximum N. Then add a multi-line `%geom` block to the draft, as `ts-multilevel.md`'s table writes it:
+4. **TS.** `orcamon derive ec-G/scan/fine --step N --keywords '! XTB ALPB(SOLVENT) OptTS Freq PALn' --no-focus --draft ec-G/ts`, from the fine maximum N. Then add two lines to the draft's `%geom` block, the one step 1 started, as `ts-multilevel.md`'s table writes them:
 
    `%geom`
    `Calc_Hess true`
    `TS_Active_Atoms {EC_I EC_J} end`
+   `MaxIter 400`
    `end`
 
    A one-line `%geom … end` runs in ORCA, but the IRC draft copies it whole, and the endpoint derive then refuses `--inhess` ("the input's %geom block is on one line"). `orcamon check` accepts the multi-line draft. Start it and wait.

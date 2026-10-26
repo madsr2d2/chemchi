@@ -51,6 +51,7 @@ REACTED_WITHIN = 0.3
 COARSE_STEPS = 16
 FINE_STEPS = 11
 FRAMES = 50
+MAX_ITER = 400       # the optimised EC's %geom MaxIter, which every later draft keeps
 ONE_ENERGY = 0.4      # kJ/mol, the duplicate's energy
 ONE_FREQUENCY = 5.0   # cm-1, the duplicate's imaginary frequency
 ONE_DISTANCE = 0.02   # A, the duplicate's pair distance
@@ -580,6 +581,7 @@ def render_plan_full(plan: Plan) -> list:
         lines.append(f"mkdir -p {ec}/scan")
         lines.append(f"orcamon derive ec --point {plan.opt_point(number)} "
                      f"--keywords {keywords('Opt', plan.pal)} --no-focus --draft {ec}/opt")
+        lines.append(f"# the draft's %geom block: MaxIter {MAX_ITER}")
         lines.append(f"orcamon run {ec}/opt --no-focus")
         lines.append(f"orcamon wait {ec}/opt --until done --timeout {plan.timeout('OPT_TIMEOUT')}")
         lines.append(f"orcamon derive {ec}/opt --scan-distance {ec_i} {ec_j} "
@@ -703,6 +705,7 @@ def _chain(plan: Plan, ec: str, number: int, ec_i: int, ec_j: int) -> list:
         lines.append(f"orcamon derive ec --point {point} "
                      f"--keywords {keywords('Opt', plan.pal)} --no-focus "
                      f"--draft {ec}/opt")
+        lines.append(f"# the draft's %geom block: MaxIter {MAX_ITER}")
         lines.append(f"orcamon run {ec}/opt --no-focus")
         lines.append(f"orcamon wait {ec}/opt --until done --timeout {plan.timeout('OPT_TIMEOUT')}")
         return lines
@@ -1054,20 +1057,35 @@ def write_run_json(tree, document: dict) -> None:
     (Path(tree) / "run.json").write_text(json.dumps(document) + "\n")
 
 
-def ts_geom(path, one: int, other: int) -> None:
-    """The multi-line `%geom` block `reaction.md` puts on a TS draft."""
+def geom_lines(path, lines: list) -> None:
+    """`lines` added to a draft's multi-line `%geom` block, or a new block of
+    them before its geometry line when it has none: a second `%geom` block
+    beside the inherited one is never written."""
     try:
         text = Path(path).read_text()
     except OSError:
         return
-    block = ("%geom\n"
-             "  Calc_Hess true\n"
-             f"  TS_Active_Atoms {{{one} {other}}} end\n"
-             "end\n")
+    body = "".join(f"  {line}\n" for line in lines)
+    opener = re.search(r"^[ \t]*%geom[ \t]*\n", text, re.MULTILINE | re.IGNORECASE)
+    if opener is not None:
+        Path(path).write_text(text[:opener.end()] + body + text[opener.end():])
+        return
     marker = re.search(r"^\s*\*\s+xyz", text, re.MULTILINE)
     if marker is None:
         return
-    Path(path).write_text(text[:marker.start()] + block + text[marker.start():])
+    Path(path).write_text(text[:marker.start()] + "%geom\n" + body + "end\n"
+                          + text[marker.start():])
+
+
+def opt_geom(path) -> None:
+    """The `MaxIter` `reaction.md` puts on the optimised EC's draft, which
+    every later draft of the chain keeps."""
+    geom_lines(path, [f"MaxIter {MAX_ITER}"])
+
+
+def ts_geom(path, one: int, other: int) -> None:
+    """The `%geom` lines `reaction.md` adds to a TS draft."""
+    geom_lines(path, ["Calc_Hess true", f"TS_Active_Atoms {{{one} {other}}} end"])
 
 
 def run_key(run: dict) -> tuple:
@@ -1370,6 +1388,8 @@ def _run_once(arm, tree, run, entry, drafts, cores, limit_seconds, binaries,
                 done = execute_line(line)
                 if verb == "derive":
                     draft = _draft_of(line)
+                    if draft.endswith("/opt"):
+                        opt_geom(tree / draft / "job.inp")
                     if draft.endswith("/ts"):
                         ts_geom(tree / draft / "job.inp", ec_i, ec_j)
                     if done is not None and done.returncode != 0:

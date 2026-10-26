@@ -18769,10 +18769,10 @@ def test_the_skill_describes_a_reaction_from_two_partners():
     check("no fenced `orcamon` line: its commands are inline", not fenced, f"{fenced}")
     named = ("--md-method gfnff", "--quick-mode quick", "ALPB",
              "TS_Active_Atoms", "--neb-images", "--neb-ts-guess",
-             "displace", "Seed set")
+             "displace", "Seed set", "MaxIter 400")
     missing = [name for name in named if name not in text]
     check("it names the xtb CREST flags, ALPB, the TS keywords, the NEB-TS flags, "
-          "displace and a Seed set", not missing, f"{missing}")
+          "displace, a Seed set and the chain's MaxIter", not missing, f"{missing}")
     check("it contains no ddCOSMO solvation", "ddcosmo" not in text.lower(),
           "ddCOSMO is named")
     spans = [" ".join(span.split())
@@ -31336,6 +31336,59 @@ def test_the_benchmark_arm_plans_the_ts_and_the_neb_fallback():
               f"{lines[-8:]}")
 
 
+def test_the_benchmark_arm_gives_the_optimised_ec_its_cycle_limit():
+    print("\nthe optimised EC's draft gets MaxIter 400, and the TS draft adds its "
+          "lines to the inherited %geom block")
+    import subprocess
+    import tempfile
+    from pathlib import Path
+
+    repo = Path(__file__).resolve().parents[1]
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        entry = _bench_pair_entry("S2", _BENCH_METHANE, _BENCH_METHANE,
+                                  [[1, 6]], ("C", "C"))
+        setfile = _bench_set(root, [entry])
+        tree = root / "opt"
+        tree.mkdir()
+        _bench_docker_job(tree)
+        done = _bench_arm(repo, "--tree", str(tree), "--entries", "S2",
+                          "--set", str(setfile))
+        lines = done.stdout.splitlines()
+        opt = next((index for index, line in enumerate(lines)
+                    if line.startswith("orcamon derive ec --point")), None)
+        check("the plan names the MaxIter after the optimised EC's line",
+              opt is not None and lines[opt + 1] == "# the draft's %geom block: MaxIter 400",
+              f"{lines[-6:]}")
+        draft = tree / "ec-1" / "opt" / "job.inp"
+        text = draft.read_text() if draft.is_file() else ""
+        check("the draft carries the multi-line %geom block",
+              "%geom\n  MaxIter 400\nend\n" in text, text[-300:])
+        with _bench_orcamon_on_path(repo, tree) as env:
+            checked = subprocess.run("orcamon check ec-1/opt", shell=True, cwd=tree,
+                                     env=env, capture_output=True, text=True,
+                                     timeout=120)
+        check("orcamon check accepts it", checked.returncode == 0,
+              f"{checked.returncode} {checked.stdout[-300:]} {checked.stderr[-200:]}")
+
+        tree = root / "ts"
+        tree.mkdir()
+        _bench_ec_job(tree)
+        _bench_opt(tree, "ec-1/opt", _bench_pair_atoms(2.00))
+        _bench_scan(tree, "ec-1", [-75.0] * 7 + [-74.9] + [-75.0] * 8, pair=(0, 5))
+        fine = _bench_scan_job(tree, "ec-1/scan/fine",
+                               [-75.0] * 4 + [-74.9] + [-75.0] * 6, pair=(0, 5), steps=11)
+        inp = fine / "job.inp"
+        inp.write_text(inp.read_text().replace("  end\nend", "  end\n  MaxIter 400\nend"))
+        _bench_arm(repo, "--tree", str(tree), "--entries", "S2", "--set", str(setfile))
+        draft = tree / "ec-1" / "ts" / "job.inp"
+        text = draft.read_text() if draft.is_file() else ""
+        check("the TS draft has one %geom block with the TS lines and the inherited MaxIter",
+              text.lower().count("%geom") == 1
+              and "%geom\n  Calc_Hess true\n  TS_Active_Atoms {0 5} end\n"
+                  "  MaxIter 400\nend\n" in text, text[-400:])
+
+
 def test_the_benchmark_arm_merges_duplicates():
     print("\n#262: a passing TS that agrees with a lower EC's in all three "
           "quantities stops its chain")
@@ -33807,6 +33860,7 @@ TESTS = [
     "test_the_benchmark_arm_moves_a_fine_edge_once",
     "test_the_benchmark_arm_stops_an_already_reacted_ec",
     "test_the_benchmark_arm_plans_the_ts_and_the_neb_fallback",
+    "test_the_benchmark_arm_gives_the_optimised_ec_its_cycle_limit",
     "test_the_benchmark_arm_merges_duplicates",
     "test_the_benchmark_arm_reads_the_irc_ends",
     "test_the_benchmark_arm_retries_an_endpoint_once",
