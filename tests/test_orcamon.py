@@ -32276,6 +32276,27 @@ def test_the_benchmark_procedure_arm_is_interrupted():
               (done.stdout + done.stderr)[-400:])
 
 
+def test_the_runner_works_under_the_suites_own_tmpdir():
+    print("\n#266: a runner the suite starts puts its scratch root in the suite's "
+          "own TMPDIR")
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    repo = Path(__file__).resolve().parents[1]
+    private = os.environ.get("ORCAMON_SUITE_TMPDIR")
+    done = subprocess.run(
+        [sys.executable, "-c",
+         "import sys; sys.path.insert(0, sys.argv[1]); import run; print(run.SCRATCH)",
+         str(repo / "docs" / "skill-evals")],
+        capture_output=True, text=True, timeout=120)
+    scratch = done.stdout.strip()
+    check("the scratch root is under the suite's private TMPDIR",
+          bool(private) and done.returncode == 0
+          and scratch == str(Path(private) / "orcamon-scenarios"),
+          f"{scratch!r} under {private!r} {done.stderr[-200:]}")
+
+
 def test_the_benchmark_procedure_arm_is_isolated():
     print("\n#263: a run leaves no tree, no worktree, and no change in the checkout")
     import subprocess
@@ -33940,6 +33961,7 @@ TESTS = [
     "test_the_benchmark_procedure_arm_resumes",
     "test_the_benchmark_procedure_arm_is_interrupted",
     "test_the_benchmark_procedure_arm_is_isolated",
+    "test_the_runner_works_under_the_suites_own_tmpdir",
     "test_the_benchmark_procedure_arm_is_documented_and_freezes_orcamon",
     "test_the_benchmark_agent_arm_prompts_the_pair",
     "test_the_benchmark_agent_arm_has_a_scripted_person",
@@ -33966,7 +33988,26 @@ TESTS = [
 ]
 
 
+@contextlib.contextmanager
+def _suite_tmpdir():
+    """A TMPDIR of the suite's own for itself and everything it starts, so
+    the skill-eval runner's scratch root (under the system temp folder) is
+    never another suite's or a benchmark run's (#266)."""
+    import shutil
+
+    private = tempfile.mkdtemp(prefix="orcamon-suite-")
+    os.environ["TMPDIR"] = private
+    os.environ["ORCAMON_SUITE_TMPDIR"] = private
+    tempfile.tempdir = None
+    try:
+        yield private
+    finally:
+        shutil.rmtree(private, ignore_errors=True)
+
+
 if __name__ == "__main__":
     from test_monitor import run_tests
 
-    raise SystemExit(run_tests(TESTS, sys.argv[1:], globals(), FAILURES))
+    with _suite_tmpdir():
+        code = run_tests(TESTS, sys.argv[1:], globals(), FAILURES)
+    raise SystemExit(code)
