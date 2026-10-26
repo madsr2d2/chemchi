@@ -320,8 +320,8 @@ a job restarted some other way, where liveness cannot see it, can read
   one new job beside the old one
   (the keywords replace the source's `!` lines, its
   geometry line points at the new XYZ, nothing is written into an existing
-  directory; the draft warns about a `%neb` or `%irc` block its keywords no
-  longer run) and shows it, with `b` to go back. A TUI on a remote root does
+  directory; the draft drops a `%neb` or `%irc` block its keywords no
+  longer run, and says so) and shows it, with `b` to go back. A TUI on a remote root does
   not edit. A click anywhere on an atom picks it — the one in front where
   atoms overlap, and on a bond the atom that half belongs to — and a second
   click drops it (a fifth drops the oldest); `escape` backs out one layer at a

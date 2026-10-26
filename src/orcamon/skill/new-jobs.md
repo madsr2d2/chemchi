@@ -91,7 +91,9 @@ To follow a reaction path from a TS, add `--irc` to `orcamon derive` with
 saddle), reads the source job's own `<stem>.hess`, and starts from
 `--irc-step-size` (default 0.1). The source must have a Hessian and the written
 `!` line must run IRC, or the draft is refused; the `%irc` block comes from
-`--irc` alone.
+`--irc` alone. Any draft drops a source's `%neb` or `%irc` block its `!` line
+does not run, and says so, so an IRC from an NEB-TS job and an optimisation
+from an IRC point name no file the draft lacks.
 
 To follow a path between two geometries, add `--neb-ts PRODUCT` with
 `--keywords` naming a NEB run type (`NEB`, `NEB-TS`, `ZOOM-NEB-TS`, ...): the

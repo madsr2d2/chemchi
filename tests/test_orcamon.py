@@ -15560,6 +15560,54 @@ def test_irc_leaves_no_empty_geom():
               and written.count("%irc") == 1, f"{code} {out!r} {err!r} {written!r}")
 
 
+def test_an_irc_from_an_neb_ts_drops_the_neb_block():
+    print("\nderive: a draft whose ! line runs no NEB or IRC drops that block")
+    import tempfile
+    from pathlib import Path
+
+    G = "O 0.0 0.0 0.0\nH 0.96 0.0 0.0\nH -0.24 0.93 0.0\n"
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        neb = root / "neb"
+        neb.mkdir()
+        (neb / "job.inp").write_text(
+            '! XTB NEB-TS Freq\n%neb\n  NEB_End_XYZFile "product.xyz"\n  NImages 8\n'
+            '  TS "tsguess.xyz"\nend\n* xyz 0 1\n' + G + "*\n")
+        for name in ("product.xyz", "tsguess.xyz"):
+            (neb / name).write_text("3\n\n" + G)
+        (neb / "job.hess").write_text("hessian\n")
+        (neb / "job.out").write_text("")
+        argv = ["--root", str(root), "--liveness", "mtime", "--no-cache"]
+
+        code, out, err = _orcamon([*argv, "derive", "neb", "--irc", "--keywords",
+                                   "! XTB IRC", "--no-focus", "--draft", str(root / "irc")])
+        written = (root / "irc" / "job.inp").read_text()
+        check("an IRC from an NEB-TS job keeps no %neb block, and says so",
+              code == 0 and "%neb" not in written and written.count("%irc") == 1
+              and "the source's %neb block was dropped: its keywords run no NEB" in out
+              and "product.xyz" not in out + written and "tsguess.xyz" not in out + written,
+              f"{code} {out!r} {err!r} {written!r}")
+        code, out, err = _orcamon([*argv, "check", "irc"])
+        check("and the IRC draft passes check", code == 0, f"{code} {out!r} {err!r}")
+
+        code, out, err = _orcamon([*argv, "derive", "irc", "--keywords", "! XTB Opt Freq",
+                                   "--inhess", "neb", "--no-focus", "--draft", str(root / "rc")])
+        written = (root / "rc" / "job.inp").read_text()
+        check("an optimisation from the IRC keeps no %irc block, and says so",
+              code == 0 and "%irc" not in written and "Hess_Filename" not in written
+              and "the source's %irc block was dropped: its keywords run no IRC" in out,
+              f"{code} {out!r} {err!r} {written!r}")
+        code, out, err = _orcamon([*argv, "check", "rc"])
+        check("and the optimisation draft passes check", code == 0, f"{code} {out!r} {err!r}")
+
+        code, out, err = _orcamon([*argv, "derive", "neb", "--no-focus",
+                                   "--draft", str(root / "again")])
+        written = (root / "again" / "job.inp").read_text()
+        check("a draft whose own ! line still runs the NEB keeps its %neb block",
+              written.count("%neb") == 1 and "dropped" not in out,
+              f"{code} {out!r} {err!r} {written!r}")
+
+
 def test_check_reports_an_unbalanced_block():
     print("\ncheck: an end that closes no block, and a block left open (D18)")
     import tempfile
@@ -33571,6 +33619,7 @@ TESTS = [
     "test_a_draft_scans_only_when_asked",
     "test_single_point_leaves_no_dangling_block",
     "test_irc_leaves_no_empty_geom",
+    "test_an_irc_from_an_neb_ts_drops_the_neb_block",
     "test_check_reports_an_unbalanced_block",
     "test_derive_takes_a_crest_source",
     "test_derive_rewrites_qm_atoms",
