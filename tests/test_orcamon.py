@@ -28920,10 +28920,11 @@ def test_the_docs_name_the_reacting_pair():
     glossary = (root / "GLOSSARY.md").read_text()
     section = glossary.split("## Reactions and barriers", 1)[1].split("\n## ", 1)[0]
     words = " ".join(section.split())
-    expected = ("**Reacting pair**: The one atom on each partner whose distance "
-                "closes as the new bond forms. The agent proposes it from the "
-                "candidate sites and the person confirms it. It is the coordinate "
-                "the coarse and fine scans hold. _Avoid_: picked pair, reactive atoms")
+    expected = ("**Reacting pair**: The Bond-change set's first bond formed between "
+                "the partners: one atom on each partner whose distance closes as "
+                "that bond forms. The agent proposes it from the candidate sites, "
+                "and the person confirms it with the rest of the set. Docking "
+                "brings these two atoms together. _Avoid_: picked pair, reactive atoms")
     check("the glossary defines Reacting pair with the spec's words and Avoid list",
           expected in words, words[:400])
 
