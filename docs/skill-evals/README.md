@@ -349,7 +349,10 @@ same store skips every finished run. A run that reaches `--wall-limit` (12
 hours by default) is stopped and stored as `limit`, naming the job it was on;
 a failed job ends its chain and the run's `run.json` names it. The record is
 written at the end of every invocation, from the whole store; the trees are
-removed unless `--keep`, and the outcome store stays.
+removed unless `--keep`, and the outcome store stays. However the invocation
+ends, normally or on SIGTERM, no process it started outlives it: the jobs
+are stopped, and so are the chains' own `orcamon` lines, an `orcamon wait`
+included.
 
 The procedure arm is planned before it runs:
 
