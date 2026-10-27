@@ -12,14 +12,15 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
-from ...core import cresttoml, draft, paths, runner, selection
+from ...core import bondset, cresttoml, draft, paths, runner, selection
 from ...core import commandjob
 from ...core.geometry import measure, read_xyz, read_xyz_frames
 from ...core.report import describe_point
 from ...core.resolve import ResolveError
 from ...core.status import PROGRAM_NAMES
 from ._shared import (
-    Command, Common, NEW_DIR_HELP, Result, UsageError, _draft_exit, _draft_loader, _load,
+    Address, Command, Common, NEW_DIR_HELP, Result, UsageError, _draft_exit, _draft_loader,
+    _load,
     _orca_only, _point_doc, _refuse_if_running, _requested_point, _rerun_hint,
     _root_environment, _seed_hessian,
     confirm, draft_target, geometry_address, job_argument, no_focus, output, read_address,
@@ -120,6 +121,17 @@ def add_arguments(p) -> None:
     p.add_argument("--single-point", action="store_true",
                    help="write a single point: drop the source's %%geom, %%irc and %%neb "
                         "blocks, keeping the multilayer layer and the charge/multiplicity")
+    p.add_argument("--constrain", nargs=3, action="append",
+                   metavar=("I", "J", "VALUE"),
+                   help="constrain the distance I-J to VALUE angstrom, written as a "
+                        "%%geom Constraints line; repeatable")
+    p.add_argument("--from-set", metavar="SET",
+                   help="constrain from an encounter complex's resolved Bond-change set: "
+                        "--stage aligned holds each forming bond between the partners at "
+                        "its covalent sum + 1.2 A, --stage target each formed bond at its "
+                        "sum and each broken bond at 1.6 x it")
+    p.add_argument("--stage", choices=("aligned", "target"),
+                   help="with --from-set: which stage of the chain to constrain for")
     qm = p.add_mutually_exclusive_group()
     qm.add_argument("--qm-atoms", metavar="SPEC",
                     help="set the input's QMAtoms to these atoms")
@@ -151,6 +163,8 @@ class _OrcaRequest:
     neb_doc: dict | None
     neb_lines: list
     neb_warnings: list
+    constraints: list | None
+    constraint_lines: list
     after: frozenset | None
     qm_doc: dict | None
     qm_lines: list
@@ -429,6 +443,89 @@ def _same_system(template, job, atoms, source_qm=None) -> None:
                          f"and the source's {sc} {sm}")
 
 
+def _constrained_atom(number: str, geometry: int) -> int:
+    """One `--constrain` atom number, refused when it is not one."""
+    try:
+        value = int(number)
+    except ValueError:
+        raise UsageError(f"--constrain: {number!r} is not an atom number: "
+                         "give 0-based atoms") from None
+    if not 0 <= value < geometry:
+        raise UsageError(f"--constrain: atom {value} is outside the geometry: "
+                         f"it has {geometry} atoms")
+    return value
+
+
+def _constraints_from_flags(args, opts: Common, atoms: list) -> list:
+    """The `%geom` Constraints group the flags ask for, as `(i, j, value)`
+    triples, or None. Every refusal comes before a directory is made."""
+    if args.stage is not None and args.from_set is None:
+        raise UsageError("--stage works with --from-set")
+    if args.constrain is None and args.from_set is None:
+        return None
+    if args.constrain is not None and args.from_set is not None:
+        raise UsageError("--constrain and --from-set both write the Constraints group: "
+                         "use one")
+    if args.replace:
+        raise UsageError("--constrain and --from-set write a new draft: use --draft, "
+                         "not --replace")
+    for given, name in ((args.scan_distance is not None or args.scan_angle is not None
+                         or args.scan_dihedral is not None or args.scan_from is not None,
+                         "a --scan-*"),
+                        (args.irc, "--irc"),
+                        (args.neb_ts is not None, "--neb-ts"),
+                        (args.single_point, "--single-point")):
+        if given:
+            raise UsageError("a constrained optimisation is its own job: --constrain and "
+                             f"--from-set do not combine with {name}")
+    if args.constrain is not None:
+        rows = []
+        for first, second, value in args.constrain:
+            i = _constrained_atom(first, len(atoms))
+            j = _constrained_atom(second, len(atoms))
+            if i == j:
+                raise UsageError(f"--constrain: I and J are both atom {i}: "
+                                 "a distance needs two atoms")
+            try:
+                target = float(value)
+            except ValueError:
+                target = None
+            if target is None or not math.isfinite(target) or target <= 0:
+                raise UsageError(f"--constrain: the value must be a positive number of "
+                                 f"angstrom, got {value!r}")
+            rows.append((i, j, target))
+        return rows
+    if args.stage is None:
+        raise UsageError("--from-set needs --stage: aligned or target")
+    try:
+        document = bondset.read(args.from_set)
+    except bondset.SetFileError as exc:
+        raise UsageError(str(exc)) from None
+    if document["resolved"] is None:
+        raise UsageError(f"{args.from_set} is a partner set: resolve it with "
+                         "`propose --resolve` first")
+    _resolved_is_the_source(opts, document, atoms)
+    return bondset.constraints(document, args.stage, [atom[0] for atom in atoms])
+
+
+def _resolved_is_the_source(opts: Common, document: dict, atoms: list) -> None:
+    """Refuse a resolved set whose encounter complex is not the geometry
+    `derive` is writing: the two must be the same atoms in the same order."""
+    argument = document["resolved"]["job"]
+    try:
+        job = _load(opts, argument)
+    except ResolveError as exc:
+        raise UsageError(f"the set is resolved to {argument}: {exc}") from None
+    there = _requested_point(job, Address()).atoms
+    if len(there) != len(atoms):
+        raise UsageError(f"the set is resolved to {argument}, which has {len(there)} "
+                         f"atoms: this geometry has {len(atoms)}")
+    for index, (one, other) in enumerate(zip(there, atoms)):
+        if one[0] != other[0]:
+            raise UsageError(f"the set is resolved to {argument}, whose atom {index} is "
+                             f"{one[0]}: atom {index} here is {other[0]}")
+
+
 def _read_orca(args, opts: Common, job) -> _OrcaRequest:
     """Step one for an ORCA job: read and validate the flags into plain values.
     A CREST or xtb source has no ORCA input, so it gives the geometry and the
@@ -469,6 +566,10 @@ def _read_orca(args, opts: Common, job) -> _OrcaRequest:
     if args.inhess:
         inhess, inhess_doc = _seed_hessian(opts, args.inhess)
     point = _requested_point(job, read_address(args))
+    constraints = _constraints_from_flags(args, opts, point.atoms)
+    constraint_lines = [] if constraints is None else [
+        f"constraints {len(constraints)}: "
+        + ", ".join(f"{i}-{j} {value:.3f} A" for i, j, value in constraints)]
     docker = _docker_complex_qm(job, point)
     template = job
     if args.like is not None:
@@ -623,7 +724,9 @@ def _read_orca(args, opts: Common, job) -> _OrcaRequest:
                         keywords=args.keywords, single_point=args.single_point, irc=irc,
                         irc_doc=irc_doc, irc_lines=irc_lines, scan=scan, scan_tuple=scan_tuple,
                         scan_lines=scan_lines, neb=neb, neb_doc=neb_doc, neb_lines=neb_lines,
-                        neb_warnings=neb_warnings, after=after, qm_doc=qm_doc, qm_lines=qm_lines,
+                        neb_warnings=neb_warnings, constraints=constraints,
+                        constraint_lines=constraint_lines,
+                        after=after, qm_doc=qm_doc, qm_lines=qm_lines,
                         docker=docker, draft=args.draft, replace=args.replace,
                         no_focus=args.no_focus, yes=args.yes, source_text=source_text,
                         own_note=args.note)
@@ -667,6 +770,7 @@ def _work_orca(job, req: _OrcaRequest, loader) -> _Outcome:
                 f"(backup {written.backups[0].name}); {len(point.atoms)} atoms"]
         text += req.qm_lines
         text += req.scan_lines
+        text += req.constraint_lines
         text += [f"warning: {w}" for w in written.warnings]
         text += found.lines()
         if has_out:
@@ -685,7 +789,7 @@ def _work_orca(job, req: _OrcaRequest, loader) -> _Outcome:
             template, point.atoms, Path(req.draft), note,
             keywords=req.keywords, inhess=req.inhess, qm_atoms=req.after,
             keep_header=template is job, scan=req.scan_tuple, irc=req.irc,
-            single_point=req.single_point, neb=req.neb,
+            single_point=req.single_point, neb=req.neb, constraints=req.constraints,
             charge=None if req.docker is None else req.docker[0],
             mult=None if req.docker is None else req.docker[1], docker=req.docker,
             source_text=req.source_text, own_note=req.own_note)
@@ -720,6 +824,7 @@ def _work_orca(job, req: _OrcaRequest, loader) -> _Outcome:
                     f"{describe_point(point) or 'latest'}")
     text += req.qm_lines
     text += req.scan_lines
+    text += req.constraint_lines
     text += req.irc_lines
     text += req.neb_lines
     if req.single_point:
@@ -746,6 +851,9 @@ def _read_crest(args, opts, job) -> _CrestRequest:
             or args.scan_dihedral is not None or args.scan_from is not None:
         raise UsageError("--crest writes a new CREST job: --scan-distance, --scan-angle, "
                          "--scan-dihedral and --scan-from are for ORCA inputs")
+    if args.constrain is not None or args.from_set is not None or args.stage is not None:
+        raise UsageError("--crest writes a new CREST job: --constrain, --from-set and "
+                         "--stage are for ORCA inputs")
     if args.method is None:
         raise UsageError("--crest needs --method: gfn2, gfn1, gfn0, gfnff or orca, "
                          "as the person chooses")

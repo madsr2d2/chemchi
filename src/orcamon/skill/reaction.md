@@ -60,6 +60,15 @@ The file carries its own `schema`, and a reader refuses a schema it does not
 know: a changed key set bumps it. Only orcamon writes a set; never write one
 by hand.
 
+The chain's constrained jobs are ordinary `derive` drafts.
+`orcamon derive EC --from-set ec-G/set.json --stage aligned --no-focus --draft ec-G/aligned/constrained`
+holds every bond the set forms between the partners at its covalent sum plus
+1.2 A, and `--stage target` holds every formed bond at its covalent sum and
+every broken bond at 1.6 times its own. `--constrain I J VALUE` is one
+distance of your own, repeatable; it is exclusive with the scan, IRC, NEB-TS
+and single-point flags. The covalent sum is the two elements' Cordero radii,
+the table `orcamon connectivity` reads.
+
 `orcamon changes A B --against SET` is the set's check in the chain: it
 reports the bonds two geometries of one system form and break, in A's
 numbering, and with `--against` whether they are the set's reaction, up to
