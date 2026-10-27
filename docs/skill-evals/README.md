@@ -301,18 +301,28 @@ verdict and `(finished, not re-scored)`.
 whole store: a header naming the date, the orcamon and `reaction.md`
 revisions, the set's commit, the ORCA, xtb and CREST versions, the driver and
 model, the cores, the wall-clock limit and the solvent; each arm's funnel and
-miss stages; a table by reactant pair and one by bond-change signature; each
-run's wall time and the reacting pair of every hit; every passing TS that led
-somewhere else, with its bond changes; and the gap between the arms per
-reactant pair when both are in the store. The record holds outcomes, stages,
-counts, bond-change signatures and wall times only: no energy, geometry,
-frequency or output text from ORCA (#248).
+stages; a table by reactant pair and one by bond-change signature; each run's
+wall time and the reacting pair of every hit; every passing TS that led
+somewhere else, with its sibling entry when one holds that reaction and with
+its bond changes; and the gap between the arms per reactant pair when both are
+in the store. The procedure funnel is `in scope`, `built`, `a stable Target
+complex` (an entry for which some EC's Target complex matched its set),
+`a passing TS` and `hit`. `barrierless, product reached` is a stage, not a
+funnel row and not a miss: it is a correct verdict where the entry is
+barrierless. The record holds outcomes, stages, counts, bond-change
+signatures and wall times only: no energy, geometry, frequency or output text
+from ORCA (#248).
 
 The committed record is `benchmark/record.md` and its JSON, from the latest
 procedure-arm run. When a new run replaces it, the old one moves to
 `benchmark/records/REVISION/`, named for the orcamon revision in its header,
 so a change to `reaction.md` is compared with the record before it.
-`records/aad5591/` is the first run, before the chain's `MaxIter 400` (#270).
+`record.md` then carries an "Earlier records" table: one row per funnel row and
+stage, one column for this record and one for each record under `records/`,
+newest first by the header's date and then by the revision's commit time, and
+an em dash wherever a record has no such row. `records/aad5591/` is the first
+run, before the chain's `MaxIter 400` (#270); the top-level record before the
+next write is `0ab3690`'s and moves to `records/0ab3690/` with it.
 
 The procedure arm runs when `--dry` is left out:
 

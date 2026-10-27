@@ -187,6 +187,7 @@ def _result(entry: dict, stage: str, **extra) -> dict:
         "reason": None,
         "job": None,
         "sibling": None,
+        "target": None,
         "resumed": False,
         "reached": reached,
     }
@@ -346,10 +347,10 @@ def _ec_stage(entry: dict, reader: Reader, ec: str, reference: cgr.Graph,
             target_match = False
     if target_match is False and len(formed) > 1:
         return _result(entry, "no stable product", reacting_pair=reacting,
-                       reason="the Target complex reverted")
+                       target=False, reason="the Target complex reverted")
     if target_match is True and _neb_edge(reader, f"{ec}/ts"):
         return _result(entry, "barrierless, product reached",
-                       reacting_pair=reacting)
+                       reacting_pair=reacting, target=True)
 
     ts_jobs = [job for job in (f"{ec}/ts", f"{ec}/scan/ts") if reader.exists(job)]
     coarse = f"{ec}/scan/coarse"
@@ -357,15 +358,17 @@ def _ec_stage(entry: dict, reader: Reader, ec: str, reference: cgr.Graph,
     if len(formed) == 1 and coarse_rows is not None and not _has_barrier(coarse_rows):
         if target_match is False:
             offer(_result(entry, "no stable product", reacting_pair=reacting,
+                          target=False,
                           reason="the Target complex reverted and the scan "
                                  "fallback has no barrier"))
         else:
             offer(_result(entry, "no barrier", reacting_pair=reacting,
+                          target=target_match,
                           reason="the scan fallback's coarse scan has no barrier"))
     passing = _passing_ts(reader, ec, pairs) if pairs else []
     if passing:
         best = _result(entry, "endpoints failed", reacting_pair=reacting,
-                       ts=passing[0])
+                       ts=passing[0], target=target_match)
         for ts_job in passing:
             rc = _endpoint(reader, ts_job, "RC")
             pc = _endpoint(reader, ts_job, "PC")
@@ -380,20 +383,20 @@ def _ec_stage(entry: dict, reader: Reader, ec: str, reference: cgr.Graph,
             tree = cgr.cgr(rc_elements, rc_bonds, pc_bonds)
             if cgr.isomorphic(tree, reference):
                 return _result(entry, "hit", reacting_pair=reacting, ts=ts_job,
-                               product_graph_matches=True)
+                               product_graph_matches=True, target=target_match)
             if rank("another reaction") > rank(best["stage"]):
                 matches = cgr.isomorphic(cgr.product(pc_elements, pc_bonds),
                                          reference_product)
                 best = _result(entry, "another reaction", reacting_pair=reacting,
                                ts=ts_job, product_graph_matches=matches,
-                               sibling=_sibling(tree, siblings),
+                               sibling=_sibling(tree, siblings), target=target_match,
                                other_changes=[{"ts": ts_job,
                                                **cgr.changes(rc_elements, rc_bonds,
                                                              pc_bonds)}])
         offer(best)
     elif ts_jobs:
         offer(_result(entry, "gate failed", reacting_pair=reacting,
-                      reason="no TS passed the gate"))
+                      target=target_match, reason="no TS passed the gate"))
     if not candidates:
         return None
     return max(candidates, key=lambda result: rank(result["stage"]))
@@ -426,21 +429,27 @@ def score_entry(entry: dict, reader: Reader, tree, siblings=None) -> dict:
     reference, reference_product = cgr.reference(entry), cgr.reference_product(entry)
     sibling_graphs = [{"id": other["id"], "graph": cgr.reference(other)}
                       for other in (siblings or [])]
-    best = None
+    best, targets = None, []
     for ec in reader.ecs():
         found = _ec_stage(entry, reader, ec, reference, reference_product,
                           sibling_graphs)
         if found is None:
             continue
+        targets.append(found.get("target"))
         if best is None or rank(found["stage"]) > rank(best["stage"]):
             best = found
     if best is None:
         best = _result(entry, "no barrier", reason="no encounter complex")
+    # True when some EC's Target complex matched its set, False when some EC
+    # reached that step and none matched, None when no EC reached it.
+    best["target"] = True if True in targets else (
+        False if False in targets else None)
     record = run_record(tree)
     if record is not None and rank(best["stage"]) < rank("another reaction"):
         stage, job = record
         best = _result(entry, stage, job=job, reacting_pair=best["reacting_pair"],
-                       reason=best["reason"], reached=best["stage"])
+                       reason=best["reason"], reached=best["stage"],
+                       target=best["target"])
     return best
 
 

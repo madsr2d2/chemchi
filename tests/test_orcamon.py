@@ -31715,7 +31715,7 @@ def test_the_benchmark_writes_the_record():
             {"arm": "procedure", "entry": "C1", "pair_key": "CN.N",
              "reacting_pair": [1, 4], "tree": str(root / "c"),
              "verdict": "another reaction", "stage": "another reaction",
-             "ts": "ec-1/ts", "wall_s": 30.0,
+             "ts": "ec-1/ts", "wall_s": 30.0, "sibling": "C2",
              "other_changes": [{"ts": "ec-1/ts", "formed": [["C", "H"]],
                                 "broken": [["H", "H"]]}]},
         ]
@@ -31729,9 +31729,9 @@ def test_the_benchmark_writes_the_record():
               (done.stdout + done.stderr)[-400:])
         record = _bench_json_file(out / "record.json")
         funnel = record["arms"]["procedure"]["funnel"]
-        check("the funnel is per entry: 3 in scope, 3 built, 3 with a barrier, "
-              "2 with a passing TS, 1 hit",
-              funnel == {"in scope": 3, "built": 3, "a coarse barrier": 3,
+        check("the funnel is per entry: 3 in scope, 3 built, 0 with a stable "
+              "Target complex, 2 with a passing TS, 1 hit",
+              funnel == {"in scope": 3, "built": 3, "a stable Target complex": 0,
                          "a passing TS": 2, "hit": 1}, f"{funnel}")
         counts = record["arms"]["procedure"]["stages"]
         check("the stages count one of each and the out-of-scope entry",
@@ -31749,9 +31749,10 @@ def test_the_benchmark_writes_the_record():
                   and run["hit"]["entry"] == "A1" for run in runs), f"{runs}")
         check("a run's wall time is recorded",
               any(run["wall_s"] == 12.54 for run in runs), f"{runs}")
-        check("another reaction is listed with its element-pair changes",
+        check("another reaction is listed with its sibling and element-pair changes",
               record["another_reaction"] and
-              record["another_reaction"][0]["formed"] == [["C", "H"]],
+              record["another_reaction"][0]["formed"] == [["C", "H"]]
+              and record["another_reaction"][0]["sibling"] == "C2",
               f"{record['another_reaction']}")
         check("the signature table groups the entries by their bond changes",
               len(record["signatures"]) >= 3
@@ -31789,6 +31790,225 @@ def test_the_benchmark_record_accounts_for_the_set():
         check("the procedure funnel starts at 59 in scope",
               record["arms"]["procedure"]["funnel"]["in scope"] == 59,
               f"{record['arms']['procedure']['funnel']}")
+
+
+def test_the_benchmark_record_counts_the_new_stages():
+    print("\n#279: the stage table counts every new stage and still sums to the "
+          "set's 86 entries")
+    import json
+    import sys
+    import tempfile
+    from pathlib import Path
+
+    repo = Path(__file__).resolve().parents[1]
+    sys.path.insert(0, str(repo / "docs" / "skill-evals"))
+    from benchmark import listing, scorer
+
+    document = listing.load_set()
+    in_scope = [entry for entry in document["entries"]
+                if entry["scope"] == listing.IN_SCOPE]
+    stages = list(scorer.STAGES)
+    expected = {name: 0 for name in stages}
+    with tempfile.TemporaryDirectory() as tmp:
+        base = Path(tmp)
+        outcomes = base / "outcomes.jsonl"
+        lines = []
+        for number, entry in enumerate(in_scope):
+            stage = stages[number % len(stages)]
+            expected[stage] += 1
+            lines.append({"arm": "procedure", "entry": entry["id"],
+                          "pair_key": entry["pair_key"], "reacting_pair": [0, 1],
+                          "tree": str(base / f"run-{number}"), "verdict": stage,
+                          "stage": stage, "wall_s": 1.0})
+        outcomes.write_text("\n".join(json.dumps(line) for line in lines) + "\n")
+        out = base / "out"
+        done = _bench_cli(repo, "--benchmark", "--record", "--outcomes",
+                          str(outcomes), "--out", str(out))
+        check("the record is written", done.returncode == 0,
+              (done.stdout + done.stderr)[-300:])
+        data = json.loads((out / "record.json").read_text())
+        counts = data["arms"]["procedure"]["stages"]
+        check("every new stage has its own row",
+              set(stages) <= set(counts), f"{sorted(set(stages) - set(counts))}")
+        check("each stage's count is the synthetic store's",
+              all(counts[name] == count for name, count in expected.items()),
+              f"{counts} vs {expected}")
+        check("the stage table still accounts for all 86 entries, 27 out of scope",
+              sum(counts.values()) == 86 and counts["out of scope"] == 27, f"{counts}")
+        text = (out / "record.md").read_text()
+        check("the record's prose does not call a barrierless verdict a miss",
+              "`barrierless, product reached` is a correct verdict" in text,
+              text[-800:])
+
+
+def test_the_benchmark_record_funnel_counts_a_stable_target():
+    print("\n#279: the funnel's 'a stable Target complex' counts the entries whose "
+          "Target matched, and a barrierless verdict is a stage, not a hit")
+    import json
+    import tempfile
+    from pathlib import Path
+
+    repo = Path(__file__).resolve().parents[1]
+    with tempfile.TemporaryDirectory() as tmp:
+        base = Path(tmp)
+        entries = [
+            _bench_entry("T1", _BENCH_ATOMS, _BENCH_BONDS, smiles=("CO", "[H][H]"),
+                         forming=[[1, 5]]),
+            _bench_entry("T2", _BENCH_ATOMS, _BENCH_BONDS, smiles=("CO", "[H][H]"),
+                         forming=[[1, 5]]),
+            _bench_entry("T3", _BENCH_ATOMS, _BENCH_BONDS, smiles=("CO", "[H][H]"),
+                         forming=[[1, 5]]),
+        ]
+        setfile = _bench_set(base, entries)
+        outcomes = base / "outcomes.jsonl"
+        lines = [
+            {"arm": "procedure", "entry": "T1", "pair_key": "CO.[H][H]",
+             "reacting_pair": [0, 4], "tree": str(base / "t1"), "verdict": "hit",
+             "stage": "hit", "target": True, "wall_s": 1.0},
+            {"arm": "procedure", "entry": "T2", "pair_key": "CO.[H][H]",
+             "reacting_pair": [0, 4], "tree": str(base / "t2"),
+             "verdict": "barrierless, product reached",
+             "stage": "barrierless, product reached", "target": None, "wall_s": 1.0},
+            {"arm": "procedure", "entry": "T3", "pair_key": "CO.[H][H]",
+             "reacting_pair": [0, 4], "tree": str(base / "t3"),
+             "verdict": "no stable product", "stage": "no stable product",
+             "target": False, "wall_s": 1.0},
+        ]
+        outcomes.write_text("\n".join(json.dumps(line) for line in lines) + "\n")
+        out = base / "out"
+        done = _bench_cli(repo, "--benchmark", "--record", "--outcomes",
+                          str(outcomes), "--set", str(setfile), "--out", str(out))
+        check("the record is written", done.returncode == 0,
+              (done.stdout + done.stderr)[-300:])
+        data = json.loads((out / "record.json").read_text())
+        funnel = data["arms"]["procedure"]["funnel"]
+        stages = data["arms"]["procedure"]["stages"]
+        check("one entry's Target matched; the null and false ones do not count",
+              funnel == {"in scope": 3, "built": 3,
+                         "a stable Target complex": 1, "a passing TS": 1,
+                         "hit": 1}, f"{funnel}")
+        check("the barrierless verdict is counted in its own stage row, not as a hit",
+              stages["barrierless, product reached"] == 1 and stages["hit"] == 1
+              and funnel["hit"] == 1, f"{stages}")
+
+
+def test_the_benchmark_record_keeps_and_renders_earlier_records():
+    print("\n#279: a replaced record moves to records/REVISION and the table shows "
+          "it beside the new one")
+    import json
+    import tempfile
+    from pathlib import Path
+
+    repo = Path(__file__).resolve().parents[1]
+
+    def old_record(revision, date, funnel, stages):
+        return {"header": {"orcamon revision": revision, "date": date},
+                "arms": {"procedure": {"funnel": funnel, "stages": stages}}}
+
+    def write_outcomes(path, revision, date):
+        path.write_text(json.dumps({"header": {
+            "orcamon_revision": revision, "date": date,
+            "reaction_revision": "abc1234", "orca": "6.1.1", "xtb": "6.7.1",
+            "crest": "3.0.2", "driver": "the procedure arm (no model)",
+            "cores": 8, "limit_hours": 12.0}}) + "\n")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        base = Path(tmp)
+        setfile = _bench_set(base, [_bench_entry(
+            "T1", _BENCH_ATOMS, _BENCH_BONDS, smiles=("CO", "[H][H]"),
+            forming=[[1, 5]])])
+        out = base / "out"
+        (out / "records" / "aad5591").mkdir(parents=True)
+        aad = old_record("aad5591", "2026-10-26",
+                         {"in scope": 59, "built": 58, "a coarse barrier": 33,
+                          "a passing TS": 29, "hit": 2},
+                         {"hit": 2, "no barrier": 25, "another reaction": 6})
+        aad_bytes = json.dumps(aad, indent=1).encode()
+        (out / "records" / "aad5591" / "record.json").write_bytes(aad_bytes)
+        abc = old_record("abc1234", "2026-10-27",
+                         {"in scope": 59, "built": 58, "a coarse barrier": 34,
+                          "a passing TS": 32, "hit": 9},
+                         {"hit": 9, "no barrier": 24, "another reaction": 20})
+        abc_bytes = json.dumps(abc, indent=1).encode()
+        (out / "record.json").write_bytes(abc_bytes)
+        (out / "record.md").write_bytes(b"the record abc1234 wrote\n")
+        outcomes = base / "outcomes.jsonl"
+        write_outcomes(outcomes, "def5678", "2026-10-28")
+        done = _bench_cli(repo, "--benchmark", "--record", "--outcomes",
+                          str(outcomes), "--set", str(setfile), "--out", str(out))
+        check("the record is written", done.returncode == 0,
+              (done.stdout + done.stderr)[-300:])
+        check("the record it replaced moved into records/abc1234/ byte for byte",
+              (out / "records" / "abc1234" / "record.json").read_bytes() == abc_bytes
+              and (out / "records" / "abc1234" / "record.md").read_bytes()
+              == b"the record abc1234 wrote\n", "moved file differs")
+        check("the older record under records/ is untouched",
+              (out / "records" / "aad5591" / "record.json").read_bytes() == aad_bytes,
+              "aad5591 changed")
+        text = (out / "record.md").read_text()
+        section = text.split("## Earlier records", 1)[1].split("\n## ", 1)[0]
+        header = next(line for line in section.splitlines() if line.startswith("|"))
+        check("the table has this record then abc1234 then aad5591",
+              header == "| row | this record | abc1234 | aad5591 |", header)
+        row = next(line for line in section.splitlines()
+                   if line.startswith("| no barrier |"))
+        check("a row an old record has and the new one lacks shows an em dash",
+              row == "| no barrier | 0 | 24 | 25 |", row)
+        old_row = next(line for line in section.splitlines()
+                       if line.startswith("| a coarse barrier |"))
+        check("an old row the new record lacks shows an em dash for it",
+              old_row == "| a coarse barrier | \u2014 | 34 | 33 |", old_row)
+        write_outcomes(outcomes, "def5678", "2026-10-28")
+        done = _bench_cli(repo, "--benchmark", "--record", "--outcomes",
+                          str(outcomes), "--set", str(setfile), "--out", str(out))
+        check("a second write of the same revision moves nothing",
+              done.returncode == 0
+              and not (out / "records" / "def5678").exists()
+              and sorted(path.name for path in (out / "records").iterdir())
+              == ["aad5591", "abc1234"],
+              f"{sorted(path.name for path in (out / 'records').iterdir())}")
+
+
+def test_the_benchmark_record_shows_0ab3690_before_aad5591():
+    print("\n#279: the earlier-records table renders the repository's own two records "
+          "in commit order")
+    import json
+    import shutil
+    import sys
+    import tempfile
+    from pathlib import Path
+
+    repo = Path(__file__).resolve().parents[1]
+    sys.path.insert(0, str(repo / "docs" / "skill-evals"))
+    from benchmark import listing, record
+
+    folder = repo / "docs" / "skill-evals" / "benchmark"
+    zero = folder / "records" / "0ab3690" / "record.json"
+    source = zero if zero.is_file() else folder / "record.json"
+    document = json.loads(source.read_text())
+    check("the 0ab3690 record was found, top-level or under records/",
+          (document.get("header") or {}).get("orcamon revision") == "0ab3690",
+          f"{source} {(document.get('header') or {}).get('orcamon revision')}")
+    with tempfile.TemporaryDirectory() as tmp:
+        out = Path(tmp) / "out"
+        (out / "records" / "0ab3690").mkdir(parents=True)
+        (out / "records" / "aad5591").mkdir(parents=True)
+        shutil.copy(source, out / "records" / "0ab3690" / "record.json")
+        shutil.copy(folder / "records" / "aad5591" / "record.json",
+                    out / "records" / "aad5591" / "record.json")
+        current = record.build(listing.load_set(), [], {})
+        headers, rows = record.earlier_table(current, record.earlier_records(out))
+        check("0ab3690's column comes before aad5591's, the same date and a later "
+              "commit", headers == ["row", "this record", "0ab3690", "aad5591"],
+              f"{headers}")
+        table = {row[0]: row for row in rows}
+        check("hit is 0 here, 9 from 0ab3690 and 2 from aad5591",
+              table["hit"][1:] == [0, 9, 2], f"{table.get('hit')}")
+        check("no barrier is 0 here, 24 and 25",
+              table["no barrier"][1:] == [0, 24, 25], f"{table.get('no barrier')}")
+        check("another reaction is 0 here, 20 and 6",
+              table["another reaction"][1:] == [0, 20, 6],
+              f"{table.get('another reaction')}")
 
 
 def test_the_benchmark_record_names_its_header_and_terms():
@@ -34920,8 +35140,8 @@ def test_the_benchmark_record_counts_limits_and_failed_jobs():
         check("neither is counted as not run", stages.get("not run") == 57,
               f"{stages}")
         check("the funnel counts only the stage the scorer saw: built 2, a "
-              "coarse barrier 1, a passing TS 0",
-              funnel == {"in scope": 59, "built": 2, "a coarse barrier": 1,
+              "stable Target complex 0, a passing TS 0",
+              funnel == {"in scope": 59, "built": 2, "a stable Target complex": 0,
                          "a passing TS": 0, "hit": 0}, f"{funnel}")
         text = (out / "record.md").read_text()
         check("the Markdown carries both rows",
@@ -35796,6 +36016,10 @@ TESTS = [
     "test_the_benchmark_writes_the_record",
     "test_the_benchmark_record_accounts_for_the_set",
     "test_the_benchmark_record_names_its_header_and_terms",
+    "test_the_benchmark_record_counts_the_new_stages",
+    "test_the_benchmark_record_funnel_counts_a_stable_target",
+    "test_the_benchmark_record_keeps_and_renders_earlier_records",
+    "test_the_benchmark_record_shows_0ab3690_before_aad5591",
     "test_the_benchmark_record_holds_no_orca_data",
     "test_the_benchmark_record_shows_the_gap_between_the_arms",
     "test_the_glossary_defines_the_condensed_graph_and_miss_stage",
