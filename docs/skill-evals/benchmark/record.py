@@ -14,7 +14,8 @@ from pathlib import Path
 
 from . import listing
 
-STAGE_ORDER = ("built failed", "no barrier", "gate failed", "endpoints failed",
+STAGE_ORDER = ("built failed", "no stable product", "no barrier",
+               "barrierless, product reached", "gate failed", "endpoints failed",
                "another reaction", "hit")
 LIMIT = "limit"
 JOB_FAILED = "job failed"
@@ -27,10 +28,10 @@ TS_TOOLS_FIGURE = ('TS-tools reports "a success rate of 95% already at xTB level
                    'theory" on its mono- and bimolecular benchmark (Stuyver, '
                    'J. Comput. Chem. 2024, 45, 2308), a figure that includes the 27 '
                    'unimolecular reactions this benchmark leaves out.')
-TERMS = ("TS-tools is given the product: its mapped reaction SMILES names what forms. "
-         "The procedure arm is given the reacting pair only. The agent arm is given "
-         "neither, just the two partners. " + TS_TOOLS_FIGURE + " No TS-tools run was "
-         "made here: its figure is quoted, not reproduced.")
+TERMS = ("TS-tools is given the product: its mapped reaction SMILES names what forms, "
+         "and the procedure arm is given it too (`propose --mapped`). The agent arm is "
+         "given neither, just the two partners. " + TS_TOOLS_FIGURE + " No TS-tools run "
+         "was made here: its figure is quoted, not reproduced.")
 
 
 def _revision(*paths) -> str:
@@ -125,21 +126,24 @@ def by_entry(outcomes: list, arm: str) -> dict:
 
 
 def funnel_procedure(document: dict, outcomes: list) -> dict:
+    """The procedure arm's funnel: in scope, built, a stable Target complex,
+    a passing TS, hit. `a stable Target complex` counts the entries for which
+    some EC's Target complex matched its set; a `barrierless, product reached`
+    entry has no Target complex and is not a miss."""
     in_scope = [entry for entry in document["entries"] if entry["scope"] == listing.IN_SCOPE]
     best = best_outcomes(outcomes, "procedure")
-    counts = {"in scope": len(in_scope), "built": 0, "a coarse barrier": 0,
-              "a passing TS": 0, "hit": 0}
+    counts = {"in scope": len(in_scope), "built": 0,
+              "a stable Target complex": 0, "a passing TS": 0, "hit": 0}
     for entry in in_scope:
         outcome = best.get(entry["id"])
         if outcome is None:
             continue
         stage = reached(outcome)
-        if _rank(stage) < _rank("no barrier"):
+        if _rank(stage) < _rank("no stable product"):
             continue
         counts["built"] += 1
-        if _rank(stage) < _rank("gate failed"):
-            continue
-        counts["a coarse barrier"] += 1
+        if outcome.get("target") is True:
+            counts["a stable Target complex"] += 1
         if _rank(stage) < _rank("endpoints failed"):
             continue
         counts["a passing TS"] += 1
@@ -315,6 +319,91 @@ def gap_table(document: dict, outcomes: list) -> tuple:
     return rows, None
 
 
+EARLIER = "records"
+MISSING = "\u2014"
+
+
+def commit_time(revision: str):
+    """A revision's commit time, or None for one git does not know."""
+    try:
+        done = subprocess.run(
+            ["git", "-C", str(Path(__file__).resolve().parents[3]), "log", "-1",
+             "--format=%ct", revision],
+            capture_output=True, text=True, timeout=10)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    text = done.stdout.strip()
+    return int(text) if done.returncode == 0 and text.isdigit() else None
+
+
+def earlier_records(out) -> list:
+    """Each record under `out/records/`, newest first by its header's date,
+    then by its revision's commit time; a revision git does not know goes
+    last within its date, in folder-name order."""
+    found = []
+    folder = Path(out) / EARLIER
+    try:
+        children = sorted(folder.iterdir())
+    except OSError:
+        return []
+    for child in children:
+        if not child.is_dir():
+            continue
+        try:
+            document = json.loads((child / "record.json").read_text())
+        except (OSError, ValueError):
+            continue
+        header = document.get("header") or {}
+        found.append({"folder": child.name, "record": document,
+                      "date": header.get("date") or "",
+                      "revision": header.get("orcamon revision") or child.name})
+    for item in found:
+        item["commit_time"] = commit_time(item["revision"])
+    by_date = {}
+    for item in found:
+        known, unknown = by_date.setdefault(item["date"], ([], []))
+        (unknown if item["commit_time"] is None else known).append(item)
+    ordered = []
+    for date in sorted(by_date, reverse=True):
+        known, unknown = by_date[date]
+        ordered += sorted(known, key=lambda item: (-item["commit_time"],
+                                                   item["folder"]))
+        ordered += sorted(unknown, key=lambda item: item["folder"])
+    return ordered
+
+
+def earlier_rows(record: dict) -> list:
+    """Every funnel row and stage the record has, in its own order."""
+    rows = list(record["arms"]["procedure"]["funnel"])
+    rows += [name for name in record["arms"]["procedure"]["stages"]
+             if name not in rows]
+    return rows
+
+
+def earlier_table(record: dict, earlier: list) -> tuple:
+    """The "Earlier records" table: this record's funnel and stages beside
+    each record under `records/`, a row a record lacks shown as an em dash."""
+    columns = [("this record", record)] + [(item["folder"], item["record"])
+                                           for item in earlier]
+    rows = earlier_rows(record)
+    for _name, old in columns[1:]:
+        for row in earlier_rows(old):
+            if row not in rows:
+                rows.append(row)
+
+    def value(document, row):
+        arms = document.get("arms") or {}
+        procedure = arms.get("procedure") or {}
+        for table in (procedure.get("funnel") or {}, procedure.get("stages") or {}):
+            if row in table:
+                return table[row]
+        return MISSING
+
+    return (["row"] + [name for name, _document in columns],
+            [[row] + [value(document, row) for _name, document in columns]
+             for row in rows])
+
+
 def header(document: dict, facts: dict) -> dict:
     return {
         "date": facts.get("date") or time.strftime("%Y-%m-%d"),
@@ -380,7 +469,7 @@ def _wall(value) -> str:
     return f"{round(float(value), 1):.1f} s"
 
 
-def render(document: dict, record: dict) -> str:
+def render(document: dict, record: dict, earlier=None) -> str:
     lines = ["# The benchmark record", ""]
     for name, value in record["header"].items():
         lines.append(f"- {name}: {value}")
@@ -390,7 +479,9 @@ def render(document: dict, record: dict) -> str:
     lines.append("| --- | --- |")
     for name, value in funnel.items():
         lines.append(f"| {name} | {value} |")
-    lines += ["", "### Miss stages", ""]
+    lines += ["", "### Stages", "",
+              "`barrierless, product reached` is a correct verdict where the entry is "
+              "barrierless, not a miss.", ""]
     lines.append(_table(["stage", "entries"],
                         [[name, count] for name, count in
                          record["arms"]["procedure"]["stages"].items()]))
@@ -451,15 +542,36 @@ def render(document: dict, record: dict) -> str:
                               row["agent_reached"]] for row in record["gap"]]))
     else:
         lines.append(record["gap_note"])
+    lines += ["", "## Earlier records", ""]
+    headers, rows = earlier_table(record, earlier or [])
+    lines.append(_table(headers, rows))
     lines += ["", "## Terms", "", record["terms"], "",
               "The record holds " + record["licence"] + ".", ""]
     return "\n".join(lines)
 
 
 def write(document: dict, outcomes: list, facts: dict, out: Path) -> tuple:
-    record = build(document, outcomes, facts)
+    """Write the record and its JSON. The record it is about to replace keeps
+    its own folder under `records/` when its revision differs from the new
+    one's, unless that folder already exists."""
+    out = Path(out)
     out.mkdir(parents=True, exist_ok=True)
+    record = build(document, outcomes, facts)
+    revision = record["header"]["orcamon revision"]
     markdown, data = out / "record.md", out / "record.json"
-    markdown.write_text(render(document, record))
+    if data.is_file():
+        try:
+            old = json.loads(data.read_text())
+        except ValueError:
+            old = None
+        old_revision = ((old or {}).get("header") or {}).get("orcamon revision")
+        if old_revision and old_revision != revision:
+            folder = out / EARLIER / old_revision
+            if not folder.exists():
+                folder.mkdir(parents=True)
+                data.replace(folder / "record.json")
+                if markdown.is_file():
+                    markdown.replace(folder / "record.md")
+    markdown.write_text(render(document, record, earlier_records(out)))
     data.write_text(json.dumps(record, indent=1, sort_keys=True) + "\n")
     return markdown, data
