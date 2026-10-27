@@ -1,7 +1,7 @@
 [
   {
     "name": "sn2-hydroxide-methyl-bromide",
-    "class": "Nucleophilic substitution (SN2)",
+    "class": "substitution",
     "smiles_a": "[OH-]",
     "smiles_b": "CBr",
     "accept": [
@@ -18,7 +18,7 @@
   },
   {
     "name": "sn2-thiolate-ethyl-bromide",
-    "class": "Nucleophilic substitution (SN2)",
+    "class": "substitution",
     "smiles_a": "[S-]",
     "smiles_b": "CCBr",
     "accept": [
@@ -35,7 +35,7 @@
   },
   {
     "name": "addition-methoxide-acetaldehyde",
-    "class": "Addition to a carbonyl or imine",
+    "class": "addition",
     "smiles_a": "C[O-]",
     "smiles_b": "CC=O",
     "accept": [
@@ -52,7 +52,7 @@
   },
   {
     "name": "addition-ammonia-formaldehyde",
-    "class": "Addition to a carbonyl or imine",
+    "class": "addition",
     "smiles_a": "N",
     "smiles_b": "C=O",
     "accept": [
@@ -69,7 +69,7 @@
   },
   {
     "name": "michael-acrolein-methoxide",
-    "class": "Conjugate (Michael) addition",
+    "class": "addition",
     "smiles_a": "C[O-]",
     "smiles_b": "C=CC=O",
     "accept": [
@@ -86,7 +86,7 @@
   },
   {
     "name": "michael-acrolein-thiolate",
-    "class": "Conjugate (Michael) addition",
+    "class": "addition",
     "smiles_a": "[S-]",
     "smiles_b": "C=CC=O",
     "accept": [
@@ -103,7 +103,7 @@
   },
   {
     "name": "snar-fluoronitrobenzene-methoxide",
-    "class": "Aromatic substitution (SNAr)",
+    "class": "substitution",
     "smiles_a": "C[O-]",
     "smiles_b": "O=[N+]([O-])c1ccc(F)cc1",
     "accept": [
@@ -120,7 +120,7 @@
   },
   {
     "name": "epoxide-methoxide-propylene-oxide",
-    "class": "Epoxide opening",
+    "class": "substitution",
     "smiles_a": "C[O-]",
     "smiles_b": "C[C@H]1CO1",
     "accept": [
@@ -137,7 +137,7 @@
   },
   {
     "name": "epoxide-hydroxide-propylene-oxide",
-    "class": "Epoxide opening",
+    "class": "substitution",
     "smiles_a": "[OH-]",
     "smiles_b": "C[C@H]1CO1",
     "accept": [
@@ -154,7 +154,7 @@
   },
   {
     "name": "o-transfer-dmdo-cis-butene",
-    "class": "O-transfer to an alkene, amine, sulfide or phosphine",
+    "class": "o-transfer",
     "smiles_a": "C/C=C/C",
     "smiles_b": "CC1(C)OO1",
     "accept": [
@@ -183,7 +183,7 @@
   },
   {
     "name": "o-transfer-dmdo-dimethyl-sulfide",
-    "class": "O-transfer to an alkene, amine, sulfide or phosphine",
+    "class": "o-transfer",
     "smiles_a": "CSC",
     "smiles_b": "CC1(C)OO1",
     "accept": [
@@ -204,7 +204,7 @@
   },
   {
     "name": "ch-oxidation-toluene-dmdo",
-    "class": "C\u2013H oxidation, hydride or H-atom transfer",
+    "class": "h-transfer",
     "smiles_a": "Cc1ccccc1",
     "smiles_b": "CC1(C)OO1",
     "accept": [
@@ -241,7 +241,7 @@
   },
   {
     "name": "hydride-transfer-benzyl-alcohol-dmdo",
-    "class": "C\u2013H oxidation, hydride or H-atom transfer",
+    "class": "h-transfer",
     "smiles_a": "OCc1ccccc1",
     "smiles_b": "CC1(C)OO1",
     "accept": [
@@ -270,7 +270,7 @@
   },
   {
     "name": "proton-transfer-acetic-acid-ammonia",
-    "class": "Proton transfer",
+    "class": "h-transfer",
     "smiles_a": "CC(=O)O",
     "smiles_b": "N",
     "accept": [
@@ -287,7 +287,7 @@
   },
   {
     "name": "proton-transfer-phenol-ammonia",
-    "class": "Proton transfer",
+    "class": "h-transfer",
     "smiles_a": "Oc1ccccc1",
     "smiles_b": "N",
     "accept": [
@@ -304,7 +304,7 @@
   },
   {
     "name": "cycloaddition-butadiene-ethene",
-    "class": "Cycloaddition",
+    "class": "cycloaddition-4-2",
     "smiles_a": "C=CC=C",
     "smiles_b": "C=C",
     "accept": [
@@ -321,7 +321,7 @@
   },
   {
     "name": "cycloaddition-ethene-ethene",
-    "class": "Cycloaddition",
+    "class": "cycloaddition-2-2",
     "smiles_a": "C=C",
     "smiles_b": "C=C",
     "accept": [
@@ -335,5 +335,80 @@
       "C"
     ],
     "source": "standard textbook: the [2+2] forming bond with the larger atom indices"
+  },
+  {
+    "name": "addition-xh-water-formaldehyde",
+    "class": "addition-xh",
+    "smiles_a": "O",
+    "smiles_b": "C=O",
+    "accept": [
+      [
+        0,
+        0
+      ]
+    ],
+    "elements": [
+      "O",
+      "C"
+    ],
+    "source": "standard textbook: water adds across the carbonyl of formaldehyde, its H moving to the carbonyl oxygen"
+  },
+  {
+    "name": "epoxidation-ethylene-hydrogen-peroxide",
+    "class": "epoxidation",
+    "smiles_a": "C=C",
+    "smiles_b": "OO",
+    "accept": [
+      [
+        0,
+        0
+      ],
+      [
+        0,
+        1
+      ],
+      [
+        1,
+        0
+      ],
+      [
+        1,
+        1
+      ]
+    ],
+    "elements": [
+      "C",
+      "O"
+    ],
+    "source": "standard textbook: hydrogen peroxide epoxidises ethylene, giving both C-O bonds"
+  },
+  {
+    "name": "cycloaddition-3-2-ozone-ethylene",
+    "class": "cycloaddition-3-2",
+    "smiles_a": "[O-][O+]=O",
+    "smiles_b": "C=C",
+    "accept": [
+      [
+        0,
+        0
+      ],
+      [
+        0,
+        1
+      ],
+      [
+        2,
+        0
+      ],
+      [
+        2,
+        1
+      ]
+    ],
+    "elements": [
+      "O",
+      "C"
+    ],
+    "source": "standard textbook: ozone adds across ethylene as a 1,3-dipole, both terminal oxygens bonding"
   }
 ]

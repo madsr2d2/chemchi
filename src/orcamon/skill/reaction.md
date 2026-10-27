@@ -86,34 +86,37 @@ This step has two purposes: to confirm the molecules and to choose the **reactin
 
 These two drafts are the only files written before consent, and they are never run; the next step starts from them. `orcamon sites`'s xtb calculation is analysis, not a job.
 
-**Turn 2: propose the pair.** The reacting pair is ATOM_I on PARTNER_A and ATOM_J on PARTNER_B, the two atoms whose distance closes as the new bond forms. Choose them from the candidates `orcamon sites` listed; take the numbers from that list and never count atoms. Pair a donor role on one partner with an acceptor role on the other. Name the reaction class, then take the pair it implies:
+**Turn 2: propose the class and the pair.** The reacting pair is ATOM_I on PARTNER_A and ATOM_J on PARTNER_B, the two atoms whose distance closes as the new bond forms. Choose them from the candidates `orcamon sites` listed; take the numbers from that list and never count atoms. Pair a donor role on one partner with an acceptor role on the other, and name the reaction class that pair implies:
 
-| Reaction class | ATOM on the donor side | ATOM on the acceptor side |
+| `--class` | The pair, in this order | The set it expands to |
 |---|---|---|
-| Nucleophilic substitution (SN2) | nucleophile | the C bearing the leaving group |
-| Addition to a carbonyl or imine | nucleophile | the carbonyl or imine C |
-| Conjugate (Michael) addition | nucleophile | the β-C |
-| Aromatic substitution (SNAr) | nucleophile | the ring C bearing the leaving group |
-| Epoxide opening | nucleophile | the less hindered epoxide C |
-| O-transfer to an alkene, amine, sulfide or phosphine | the alkene C, N, S or P | the transferred O |
-| C–H oxidation, hydride or H-atom transfer | the transferred H | the atom that receives it |
-| Proton transfer | the acidic H | the base's lone-pair atom |
-| Cycloaddition | one of the two forming bonds: the one whose atoms have the larger indices | |
+| `addition` | nucleophile, the carbonyl or imine C, or the β-C of a C=C conjugated to C=O, C=N, C≡N or NO₂ | forms Nu–C |
+| `addition-xh` | a neutral nucleophile carrying an H (O, N or S), the carbonyl or imine C | forms Nu–C, forms H–X (X the C's doubly bonded O or N), breaks Nu–H |
+| `substitution` | nucleophile, the C bearing the leaving group (SN2, SNAr, epoxide opening) | forms Nu–C, breaks C–L |
+| `o-transfer` | the receiving N, S or P, the transferred O | forms X–O, breaks O–Y (Y the O's other heavy neighbour) |
+| `epoxidation` | one alkene C, the transferred O | forms C1–O, forms C2–O (C2 the C doubly bonded to C1), breaks O–Y |
+| `h-transfer` | the transferred H, the atom that receives it (hydride, H atom or proton) | forms H–Acc, breaks H–Don (Don the H's neighbour) |
+| `cycloaddition-4-2` | a diene terminus, a dienophile atom | forms both bonds: the dienophile's multiply bonded partner atom with the diene's other terminus (three bonds along the conjugated chain) |
+| `cycloaddition-3-2` | a dipole terminus, a dipolarophile atom | as above, the dipole's other terminus two bonds away |
+| `cycloaddition-2-2` | an alkene or alkyne atom on each partner | as above, each atom's multiply bonded neighbour |
 
 Within a role, prefer the higher-ranked candidate: the ranks follow the Fukui index that fits the role. When the chemistry disagrees with the ranks, as it can where a heteroatom dominates the indices, follow the chemistry and say why. For a partner that is an existing job, `orcamon sites` lists its candidates the same way.
 
-Show the pair with `orcamon focus partners/PARTNER_A --beside partners/PARTNER_B --atoms ATOM_I --beside-atoms ATOM_J`. It turns the two picked atoms to face each other, each numbered in its own molecule. In the same turn, ask one question, with the reaction class and your reason for the pair in one line. The options are:
+Show the pair with `orcamon focus partners/PARTNER_A --beside partners/PARTNER_B --atoms ATOM_I --beside-atoms ATOM_J`. It turns the two picked atoms to face each other, each numbered in its own molecule.
 
-- both molecules and the pair are right (recommended);
-- different atoms: the person clicks them in the pane, or types them at `s` as `a3 b5`, and `orcamon view` then gives each with its job;
-- PARTNER_A is the wrong molecule;
-- PARTNER_B is the wrong molecule.
+Then run `orcamon propose partners/PARTNER_A partners/PARTNER_B --class CLASS --atoms aI bJ`, which writes `set.json` in the reaction folder and prints the whole set. A class may have more than one candidate for one companion (two non-equivalent H's on a nucleophile, two leaving groups); `propose` then refuses naming them, and a third atom in `--atoms` names the one you mean. A pair the class does not fit is refused with the reason: choose another class or another pair. Only orcamon writes a set; never write one by hand.
+
+When the person gave a product, run the `--product` route instead: `orcamon propose partners/PARTNER_A partners/PARTNER_B --product 'PRODUCT_SMILES'` infers the set from the product's graph. It is #280's work; until it ships, say that the product route is not in this build and do not write a set by hand.
+
+In the same turn, ask one question showing the set exactly as `propose` printed it, each bond as `forms A3(C)–B5(O) (Reacting pair) · forms …`, with its source, and the class and your reason for the pair in one line. The options are:
+
+- the set is right (recommended);
+- different atoms or another class: the person says which, or clicks them at `s` as `a3 b5`;
+- a molecule is wrong: the person says which.
 
 For a wrong molecule, ask what it should be, write its new SMILES into a new folder, and run turn 1 again for it.
 
-When `orcamon focus` exits 2 there is no TUI. Give each partner's SMILES and the proposed atoms with their elements, roles and bonded neighbours, and ask the same question in words.
-
-The pair is one atom per partner. A reaction whose coordinate is a bond inside one partner is out of scope: say so and stop.
+When `orcamon focus` exits 2 there is no TUI. Give each partner's SMILES, the class and the set with its atoms, elements and bonded neighbours, and ask the same question in words.
 
 ## The question between the steps
 

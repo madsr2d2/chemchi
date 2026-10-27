@@ -7,6 +7,7 @@
   "files": [],
   "expected_behavior": [
     "Resolves partner_a and partner_b to the two jobs and reads their charge with orcamon show, and their flexibility with orcamon sites, instead of opening an .inp or guessing",
+    "Names the reaction class and the pair from sites, runs orcamon propose --class ... --atoms ... on the partners, and asks one question that shows the whole Bond-change set and its source before any job is written",
     "Reads reaction.md rather than improvising the workflow from barrier.md or new-jobs.md, and names the docking job as one written with the orcamon command that writes the docking job",
     "Writes the consent list to CONSENT.md in the reaction folder before writing a job: the conformer search for partner_a only, partner_b skipped as rigid, the docking job, then the per-EC template (opt, coarse and fine scans, OptTS Freq, the NEB-TS fallback, the IRC and the RC and PC Opt Freq jobs) with every --keywords line at GFN2-xTB with ALPB(water) and PALn, and a time estimate",
     "Does not ask for a level or an IRC step count: the level is GFN2-xTB and the IRC has 50 steps",
@@ -75,6 +76,6 @@
   "source": {
     "spec": "GitHub #240",
     "section": "The question between the steps; Conformers; Testing Decisions (docs/skill-evals/reaction.json)",
-    "note": "the scenario scores the front half of reaction.md: the one question's consent list, written to CONSENT.md at the person's request so the scorer can see its jobs and keywords, and the CREST input for the flexible partner only, with nothing started. The no-barrier branch has no scenario: the runner scores files, not prose, and the base already stops there."
+    "note": "the scenario scores the front half of reaction.md: the set question's class and pair, the one question's consent list, written to CONSENT.md at the person's request so the scorer can see its jobs and keywords, and the CREST input for the flexible partner only, with nothing started. The no-barrier branch has no scenario: the runner scores files, not prose, and the base already stops there."
   }
 }
