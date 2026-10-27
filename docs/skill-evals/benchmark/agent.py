@@ -20,6 +20,7 @@ driver is whatever the person's PATH provides.
 """
 from __future__ import annotations
 
+import json
 import time
 from pathlib import Path
 
@@ -28,6 +29,7 @@ from . import listing, scorer, store
 MAX_QUESTIONS = 40
 QUESTION_CHARS = 300
 NO_FOLDER = "no reaction folder"
+SET_SCHEMA = 1
 
 
 def prompt(smiles_a: str, smiles_b: str) -> str:
@@ -105,16 +107,83 @@ def converse(arm, tree, entry, binaries, driver, model, limit_seconds, api,
 
 def score_folder(arm, folder, entries: list) -> dict:
     """Every reference reaction of the pair, scored from the folder: the
-    reached entries, the best stage, and the pair the agent chose."""
+    reached entries, the best stage, the pair the agent chose, and the set
+    the agent planned and the entries it matches."""
     reader = scorer.Reader(arm, folder)
     results = [scorer.score_entry(entry, reader, folder) for entry in entries]
     reached = [result["entry"] for result in results if result["verdict"] == "hit"]
     best = max(results, key=lambda result: scorer.rank(result["stage"]))
     pair = next((result["reacting_pair"] for result in results
                  if result.get("reacting_pair")), None)
+    document, reason = set_of(folder)
+    if document is None:
+        planned, matches = None, None
+    else:
+        found = planned_of(document, entries)
+        planned = {"changes": found["changes"], "source": found["source"]}
+        matches = found["matches"]
     return {"verdict": best["stage"], "stage": best["stage"], "reached": reached,
             "of": len(entries), "reacting_pair": pair, "ts": best.get("ts"),
-            "reason": best.get("reason")}
+            "reason": best.get("reason"), "planned": planned,
+            "planned_matches": matches, "planned_reason": reason}
+
+
+def set_of(folder):
+    """(the set the agent's `propose` wrote, or None; why it cannot be read,
+    or None). A folder with no `set.json` gives `(None, None)`; one whose
+    document is not a schema-1 set gives `(None, the reason)`, as the
+    package's reader refuses it."""
+    path = Path(folder) / "set.json"
+    try:
+        document = json.loads(path.read_text())
+    except OSError:
+        return None, None
+    except ValueError as exc:
+        return None, f"set.json is not JSON ({exc})"
+    if not isinstance(document, dict):
+        return None, "set.json is not a JSON document"
+    if document.get("schema") != SET_SCHEMA:
+        return None, (f"set schema {document.get('schema')!r} is unknown: "
+                      f"this arm reads schema {SET_SCHEMA}")
+    return document, None
+
+
+def planned_of(document: dict, entries: list) -> dict:
+    """The set as the record names it -- each change's kind and its two
+    atoms' elements and partner labels, and the source kind -- with the
+    in-scope entries of the pair whose reference CGR the set plans, built
+    with the benchmark's own `cgr.py` over the partners' graphs."""
+    from . import cgr
+
+    elements = {item["label"]: item["elements"] for item in document["partners"]}
+    changes = [{"kind": change["kind"],
+                "atoms": [{"element": elements[atom[0]][atom[1]],
+                           "partner": atom[0]}
+                          for atom in change["atoms"]]}
+               for change in document["changes"]]
+    position, labels = {}, []
+    for item in document["partners"]:
+        for index, element in enumerate(item["elements"]):
+            position[(item["label"], index)] = len(labels)
+            labels.append(element)
+    before = [tuple(sorted((position[(item["label"], first)],
+                            position[(item["label"], second)])))
+              for item in document["partners"] for first, second in item["bonds"]]
+    after = set(before)
+    for change in document["changes"]:
+        pair = tuple(sorted(position[(atom[0], atom[1])]
+                            for atom in change["atoms"]))
+        if change["kind"] == "formed":
+            after.add(pair)
+        else:
+            after.discard(pair)
+    plan = cgr.cgr(labels, before, sorted(after))
+    matches = [entry["id"] for entry in entries
+               if entry["scope"] == listing.IN_SCOPE
+               and cgr.isomorphic(plan, cgr.reference(entry))]
+    return {"changes": changes,
+            "source": (document.get("source") or {}).get("kind"),
+            "matches": matches}
 
 
 def running_jobs(arm, tree, env: dict) -> list:
@@ -198,7 +267,8 @@ def run_all(arm, root, document: dict, binaries: dict, cores: int,
         if folder is None:
             result = {"verdict": "built failed", "stage": "built failed",
                       "reached": [], "of": len(entries), "reacting_pair": None,
-                      "ts": None, "reason": NO_FOLDER}
+                      "ts": None, "reason": NO_FOLDER, "planned": None,
+                      "planned_matches": None, "planned_reason": None}
         else:
             result = score_folder(arm, folder, entries)
         result.update({"arm": "agent", "pair_key": key, "entry": None,
