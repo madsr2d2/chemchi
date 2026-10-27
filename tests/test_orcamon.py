@@ -20805,6 +20805,224 @@ def test_the_set_file_keys_are_stable():
               f"{doc and (doc.get('replaced'), doc.get('path'))}")
 
 
+# --------------------------------------------------------------------------
+# #273: `orcamon changes`, the bonds between two geometries and their match
+# against a set. The geometries are `new FILE` drafts of coordinates written
+# here: one water + formaldehyde complex and the three hydrates it could give.
+# Their atoms are O H H C H H O in every file, so every index means one atom.
+# --------------------------------------------------------------------------
+
+# The complex: water's O is 2.80 A from the carbonyl C (not bonded under the
+# 1.2 x radii rule), the carbonyl is 1.20 A.
+_CH_COMPLEX = [("O", 0.0, 0.0, 0.0), ("H", 0.96, 0.0, 0.0), ("H", -0.24, 0.93, 0.0),
+               ("C", 2.80, 0.0, 0.0), ("H", 2.80, 1.10, 0.0), ("H", 2.80, -1.10, 0.0),
+               ("O", 4.00, 0.0, 0.0)]
+# The hydrate: O0-C3 1.43 A and C3-O6 1.43 A bonded; water's first H (index 1)
+# is on O6 at 0.96 A, and the O0-H1 bond is broken.
+_CH_HYDRATE = [("O", 0.0, 0.0, 0.0), ("H", 3.82, 0.0, 0.0), ("H", -0.24, 0.93, 0.0),
+               ("C", 1.43, 0.0, 0.0), ("H", 1.43, 1.10, 0.0), ("H", 1.43, -1.10, 0.0),
+               ("O", 2.86, 0.0, 0.0)]
+# The same hydrate with the other of water's two hydrogens moved.
+_CH_HYDRATE_OTHER_H = [("O", 0.0, 0.0, 0.0), ("H", -0.24, 0.93, 0.0), ("H", 3.82, 0.0, 0.0),
+                       ("C", 1.43, 0.0, 0.0), ("H", 1.43, 1.10, 0.0), ("H", 1.43, -1.10, 0.0),
+                       ("O", 2.86, 0.0, 0.0)]
+# A product that bonds the moved hydrogen to the carbon instead of the oxygen.
+_CH_H_ON_C = [("O", 0.0, 0.0, 0.0), ("H", 1.43, 0.0, 1.10), ("H", -0.24, 0.93, 0.0),
+              ("C", 1.43, 0.0, 0.0), ("H", 1.43, 1.10, 0.0), ("H", 1.43, -1.10, 0.0),
+              ("O", 2.86, 0.0, 0.0)]
+
+
+def _change_jobs(root, shapes):
+    """`new FILE` drafts of the shapes under `root`, each as an `.xyz` written
+    here. Returns None, or the first draft that failed."""
+    (root / "shapes").mkdir(parents=True, exist_ok=True)
+    for name, atoms in shapes:
+        path = root / "shapes" / f"{name}.xyz"
+        path.write_text(f"{len(atoms)}\n\n"
+                        + "".join(f"{element} {x:.6f} {y:.6f} {z:.6f}\n"
+                                  for element, x, y, z in atoms))
+        code, out, err = _orcamon(["--root", str(root), "--liveness", "mtime",
+                                   "--no-cache", "new", str(path), "--charge", "0",
+                                   "--mult", "1", "--draft", str(root / name),
+                                   "--no-focus"])
+        if code != 0:
+            return f"{name}: exit {code} {(out + err).strip()}"
+    return None
+
+
+_CHANGES_SHAPES = [("complex", _CH_COMPLEX), ("hydrate", _CH_HYDRATE),
+                   ("other", _CH_HYDRATE_OTHER_H), ("h_on_c", _CH_H_ON_C)]
+
+
+def _water_formaldehyde_set(root):
+    """The Bond-change set of water's O adding to formaldehyde and one H
+    moving to the carbonyl O, written by `propose --mapped` on two drafts."""
+    (root / "partners").mkdir(parents=True, exist_ok=True)
+    for label, smiles in (("A", "O"), ("B", "C=O")):
+        code, out, err = _orcamon(["--root", str(root), "--liveness", "mtime",
+                                   "--no-cache", "new", "--smiles", smiles, "--draft",
+                                   str(root / "partners" / label), "--no-focus"])
+        if code != 0:
+            return f"partner {label}: exit {code} {(out + err).strip()}"
+    reaction = ("[H:1][O:2][H:3].[CH2:4]=[O:5]>>[H:1][O:2][CH2:4][O:5][H:3]")
+    code, out, err = _orcamon(["--root", str(root), "--liveness", "mtime", "--no-cache",
+                               "propose", "partners/A", "partners/B", "--mapped", reaction,
+                               "--out", str(root / "set.json")])
+    return None if code == 0 else f"propose: exit {code} {(out + err).strip()}"
+
+
+def test_changes_reports_the_bonds_between_two_geometries():
+    print("\n#273: changes reports the bonds A's and B's geometries form and break")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        failed = _change_jobs(root, _CHANGES_SHAPES)
+        code, doc, err = _json(["--root", str(root), "--liveness", "mtime", "--no-cache",
+                                "changes", "complex", "hydrate"])
+        check("the complex to the hydrate forms O0-C3 and H1-O6 and breaks O0-H1",
+              failed is None and code == 0 and doc is not None
+              and doc["formed"] == [[0, 3], [1, 6]]
+              and doc["broken"] == [[0, 1]],
+              f"{failed or ''} exit {code} {doc} {err.strip()[:200]}")
+        check("A and B are named as they were given, and no set was compared",
+              doc is not None and doc["a"] == "complex" and doc["b"] == "hydrate"
+              and doc["against"] is None, f"{doc}")
+        code, out, err = _orcamon(["--root", str(root), "--liveness", "mtime",
+                                   "--no-cache", "changes", "complex", "hydrate"])
+        check("the text lists each bond with its 0-based atom and element",
+              code == 0 and out.splitlines() == ["formed  O0–C3, H1–O6",
+                                                 "broken  O0–H1"],
+              f"{code} {out!r} {err!r}")
+        code, out, err = _orcamon(["--root", str(root), "--liveness", "mtime",
+                                   "--no-cache", "changes", "hydrate", "hydrate"])
+        check("an unchanged system prints `none` for both lists",
+              code == 0 and out.splitlines() == ["formed  none", "broken  none"],
+              f"{code} {out!r} {err!r}")
+
+
+def test_changes_matches_a_set_up_to_symmetry():
+    print("\n#273: changes --against says whether the change is the planned reaction, "
+          "up to symmetry")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        failed = _change_jobs(root, _CHANGES_SHAPES)
+        failed = failed or _water_formaldehyde_set(root)
+        for shape, want, why in (
+            ("hydrate", True, "the reaction the set plans"),
+            ("other", True, "the same reaction with the other of two equivalent "
+                            "water hydrogens moved"),
+            ("h_on_c", False, "a hydrogen bonded to the carbon, not the oxygen"),
+        ):
+            code, doc, err = _json(["--root", str(root), "--liveness", "mtime",
+                                    "--no-cache", "changes", "complex", shape,
+                                    "--against", str(root / "set.json")])
+            check(f"complex to {shape}: match {want} for {why}",
+                  failed is None and code == 0 and doc is not None
+                  and doc["against"] == {"set": str(root / "set.json"), "match": want},
+                  f"{failed or ''} exit {code} {doc} {err.strip()[:200]}")
+        code, doc, err = _json(["--root", str(root), "--liveness", "mtime", "--no-cache",
+                                "changes", "complex", "h_on_c",
+                                "--against", str(root / "set.json")])
+        check("a mismatch still lists the observed changes and says `another reaction`",
+              doc is not None and doc["formed"] == [[0, 3], [1, 3]]
+              and doc["broken"] == [[0, 1]],
+              f"{doc}")
+        code, out, err = _orcamon(["--root", str(root), "--liveness", "mtime", "--no-cache",
+                                   "changes", "complex", "h_on_c",
+                                   "--against", str(root / "set.json")])
+        check("the text says `mismatch: another reaction` after the changes",
+              code == 0 and out.strip().endswith("mismatch: another reaction"),
+              f"{code} {out!r}")
+        code, doc, err = _json(["--root", str(root), "--liveness", "mtime", "--no-cache",
+                                "changes", "complex", "complex",
+                                "--against", str(root / "set.json")])
+        check("an unchanged system against a one-bond set is no change and no match",
+              code == 0 and doc is not None and doc["formed"] == [] and doc["broken"] == []
+              and doc["against"]["match"] is False,
+              f"{code} {doc} {err.strip()[:200]}")
+
+
+def test_changes_refuses_two_different_systems():
+    print("\n#273: changes refuses two geometries that are not one system, and a set "
+          "of an unknown schema")
+    import tempfile
+    from pathlib import Path
+
+    from orcamon.core import bondset
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        failed = _change_jobs(root, _CHANGES_SHAPES)
+        # A six-atom water + formaldehyde without the oxygen that leaves.
+        short = [atom for index, atom in enumerate(_CH_COMPLEX) if index != 6]
+        # The same complex with water's oxygen read as a sulfur, which keeps
+        # the electron count even so `new`'s check stays clean.
+        swapped = [("S", 0.0, 0.0, 0.0) if index == 0 else atom
+                   for index, atom in enumerate(_CH_COMPLEX)]
+        failed = failed or _change_jobs(root, [("short", short), ("swapped", swapped)])
+        code, out, err = _orcamon(["--root", str(root), "--liveness", "mtime",
+                                   "--no-cache", "changes", "complex", "short"])
+        check("a different atom count exits 2 naming both counts",
+              failed is None and code == 2 and "7 atoms" in (out + err)
+              and "6 atoms" in (out + err), f"{code} {(out + err).strip()[:200]}")
+        code, out, err = _orcamon(["--root", str(root), "--liveness", "mtime",
+                                   "--no-cache", "changes", "complex", "swapped"])
+        check("another element at one index exits 2 naming the index and both elements",
+              failed is None and code == 2 and "atom 0 is O in A and S in B" in (out + err),
+              f"{code} {(out + err).strip()[:200]}")
+
+        bad = root / "schema2.json"
+        bad.write_text('{"schema": 2, "partners": [], "changes": []}')
+        code, out, err = _orcamon(["--root", str(root), "--liveness", "mtime",
+                                   "--no-cache", "changes", "complex", "hydrate",
+                                   "--against", str(bad)])
+        check("a set of schema 2 exits 2 with the reader's refusal naming it",
+              code == 2 and "schema 2" in (out + err), f"{code} {(out + err).strip()[:200]}")
+        try:
+            bondset.read(bad)
+        except bondset.SetFileError as exc:
+            message = str(exc)
+        else:
+            message = "the reader accepted it"
+        check("and the set reader itself refuses it, naming schema 2",
+              "schema 2" in message and "unknown" in message, message)
+
+
+def test_the_changes_json_keys_and_registration():
+    print("\n#273: changes --json's keys are the contract, and the command is "
+          "registered, named in the skill and pasted in the README")
+    import tempfile
+    from pathlib import Path
+
+    from orcamon.cli import skill
+    from orcamon.cli.commands import COMMANDS
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        _change_jobs(root, [("complex", _CH_COMPLEX), ("hydrate", _CH_HYDRATE)])
+        code, doc, err = _json(["--root", str(root), "--liveness", "mtime", "--no-cache",
+                                "changes", "complex", "hydrate"])
+        check("the document's keys are exactly schema, a, b, formed, broken and against",
+              code == 0 and doc is not None
+              and list(doc) == ["schema", "a", "b", "formed", "broken", "against"],
+              f"{code} {list(doc) if doc else None} {err.strip()[:200]}")
+
+    names = [command.name for command in COMMANDS]
+    check("changes is in COMMANDS", "changes" in names, f"{names[-8:]}")
+    body = skill.body()
+    check("the skill's prose names orcamon changes", "orcamon changes" in body,
+          f"{'orcamon changes' in body}")
+    readme = (Path(__file__).resolve().parents[1] / "README.md").read_text()
+    check("the README pastes the changes --help block with its own flags",
+          "### `orcamon changes`" in readme and "--against SET" in readme,
+          "the README's changes block is missing")
+
+
 def test_build_replaces_the_picked_atoms():
     print("\nbuild: a picked atom and its far side give way to a fragment end")
     import tempfile
@@ -34148,6 +34366,10 @@ TESTS = [
     "test_the_reacting_pair_is_the_lowest_bond_formed_between_partners",
     "test_propose_refuses_what_is_not_a_reaction_of_two_partners",
     "test_the_set_file_keys_are_stable",
+    "test_changes_reports_the_bonds_between_two_geometries",
+    "test_changes_matches_a_set_up_to_symmetry",
+    "test_changes_refuses_two_different_systems",
+    "test_the_changes_json_keys_and_registration",
     "test_build_replaces_the_picked_atoms",
     "test_build_writes_a_checked_draft",
     "test_view_hands_over_a_build",

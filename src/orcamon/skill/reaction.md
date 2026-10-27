@@ -60,6 +60,13 @@ The file carries its own `schema`, and a reader refuses a schema it does not
 know: a changed key set bumps it. Only orcamon writes a set; never write one
 by hand.
 
+`orcamon changes A B --against SET` is the set's check in the chain: it
+reports the bonds two geometries of one system form and break, in A's
+numbering, and with `--against` whether they are the set's reaction, up to
+symmetry -- `match: the planned reaction`, or `mismatch: another reaction`
+with the bonds it saw instead. Without `--against` it is a plain comparison
+of two geometries.
+
 ## Present the partners
 
 This step has two purposes: to confirm the molecules and to choose the **reacting pair**. It takes two turns, a show and a proposal, with nothing run between them: no `ls`, no `connectivity`, no reading back what you wrote. The structures only need to be recognisable; the conformer search comes later. Do not guess the product: the IRC from the TS shows what the reaction makes.
