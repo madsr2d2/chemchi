@@ -268,6 +268,37 @@ python3 docs/skill-evals/run.py --benchmark --list --json   # the same as one do
 It prints 86 entries, 59 in scope and 27 out of scope, and 14 reactant
 pairs. `--set FILE` points it at another set file.
 
+`benchmark/solution.json` is orcamon's own **solution-phase set** (#282), not
+TS-tools' data: 18 bimolecular steps (S1 … S18) that form exactly one bond
+between the partners and either break one or none, written in
+`benchmark/solution.txt` as `ID MAPPED_REACTION SOLVENT BARRIERLESS` and
+converted with the same script:
+
+```bash
+python3 docs/skill-evals/benchmark/convert.py --solution \
+    docs/skill-evals/benchmark/solution.txt
+```
+
+Each entry has the shape of a reactions.json entry (partners, charge,
+multiplicity, the reference CGR, the forming bonds, the mapped reaction) plus
+`solvent` (`"water"` for all 18) and `barrierless` (a boolean, `false` for all
+18: in water each step has a solvation barrier, and the flag is the person's
+to change). The arm puts `ALPB(water)` on every `--keywords` line and
+`--solvent water` on the CREST and docking lines of an entry that names a
+solvent; reactions.json's entries carry none and stay gas phase. It is scored
+by bond changes alone, with no reference energies: a `barrierless: true` entry
+is a hit when the run ends `barrierless, product reached` or its IRC matches,
+a `barrierless: false` entry is a hit only through a TS whose IRC matches (its
+`barrierless, product reached` is that stage, above `no barrier`), and the run
+ends at an exploratory Seed set as every run does. The record of this set
+names ALPB(water) in its header, has no TS-tools figure and lists no
+out-of-scope entries.
+
+```bash
+python3 docs/skill-evals/run.py --benchmark --set \
+    docs/skill-evals/benchmark/solution.json --arm procedure --dry --entries S1
+```
+
 The scorer reads one finished reaction folder in `reaction.md`'s layout, or
 a bonds-level input, and prints an entry's verdict and the stage it reached:
 

@@ -200,26 +200,29 @@ def _result(entry: dict, stage: str, **extra) -> dict:
 # --------------------------------------------------------------------------
 
 def built_failed(entry: dict, reader: Reader) -> dict | None:
-    """A missing partner draft, or a draft whose charge or multiplicity
-    disagrees with the set's: named, never corrected."""
+    """A missing partner draft, or drafts whose summed charge or whose
+    multiplicity disagrees with the set's: named, never corrected. The charge
+    is the two partners' sum, so an ion pair is one entry's charge."""
     drafts = reader.partner_drafts()
     wanted = len(entry["smiles"])
     if len(drafts) < wanted:
         return _result(entry, "built failed",
                        reason=f"a partner draft is missing: {len(drafts)} of {wanted}")
+    charges = []
     for draft in drafts[:wanted]:
         charge, mult = reader.charge_and_mult(draft)
         if charge is None or mult is None:
             return _result(entry, "built failed",
                            reason=f"{draft}: its charge and multiplicity cannot be read")
-        if (charge, mult) != (entry["charge"], entry["multiplicity"]):
-            parts = []
-            if charge != entry["charge"]:
-                parts.append(f"charge {charge} (orcamon) vs {entry['charge']} (set)")
-            if mult != entry["multiplicity"]:
-                parts.append(f"multiplicity {mult} (orcamon) vs "
-                             f"{entry['multiplicity']} (set)")
-            return _result(entry, "built failed", reason=f"{draft}: " + "; ".join(parts))
+        charges.append(charge)
+        if mult != entry["multiplicity"]:
+            return _result(entry, "built failed",
+                           reason=f"{draft}: multiplicity {mult} (orcamon) vs "
+                                  f"{entry['multiplicity']} (set)")
+    if sum(charges) != entry["charge"]:
+        return _result(entry, "built failed",
+                       reason=f"charge {sum(charges)} (orcamon) vs "
+                              f"{entry['charge']} (set)")
     return None
 
 
@@ -453,6 +456,12 @@ def score_entry(entry: dict, reader: Reader, tree, siblings=None) -> dict:
         best = _result(entry, stage, job=job, reacting_pair=best["reacting_pair"],
                        reason=best["reason"], reached=best["stage"],
                        target=best["target"])
+    # A barrierless entry is a hit when the run ends `barrierless, product
+    # reached`; for every other entry that stage stays a stage, above the
+    # scan's no barrier.
+    if entry.get("barrierless") is True and best["stage"] == "barrierless, product reached":
+        best["verdict"] = best["stage"] = "hit"
+        best["reached"] = "hit"
     return best
 
 

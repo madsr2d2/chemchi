@@ -225,6 +225,7 @@ def runs(document: dict, wanted=None, given: str = "set") -> list:
                            "entry": entry["id"],
                            "mapped": entry.get("mapped"),
                            "given": given,
+                           "solvent": entry.get("solvent"),
                            "product": (unmapped_product(entry["mapped"])
                                        if given == "product"
                                        and entry.get("mapped") else None),
@@ -425,8 +426,12 @@ def clean(line: str) -> str:
     return " ".join(line.split())
 
 
-def keywords(run_type: str, pal: str) -> str:
+def keywords(run_type: str, pal: str, solvent: str | None = None) -> str:
+    """A job's keyword line: the xtb level, its run type, the core count, and
+    the ALPB solvent when the set names one."""
     line = "! XTB" + (f" {run_type}" if run_type else "") + pal
+    if solvent:
+        line += f" ALPB({solvent})"
     return f"'{line}'"
 
 
@@ -457,6 +462,8 @@ class Plan:
         self.points = self._guest_points()
         self.ecs = len(self.points.split(",")) if self.points else 1
         self.pal = pal_keyword(cores, self.ecs)
+        # The set's solvent, or None for TS-tools' gas phase.
+        self.solvent = run.get("solvent")
 
     # -- who docks what ---------------------------------------------------
 
@@ -734,7 +741,7 @@ def render_plan_full(plan: Plan) -> list:
         ec = f"ec-{number}"
         lines.append(f"mkdir -p {ec}")
         lines.append(f"orcamon derive ec --point {plan.opt_point(number)} "
-                     f"--keywords {keywords('Opt', plan.pal)} --no-focus --draft {ec}/opt")
+                     f"--keywords {keywords('Opt', plan.pal, plan.solvent)} --no-focus --draft {ec}/opt")
         lines.append(f"# the draft's %geom block: MaxIter {MAX_ITER}")
         lines.append(f"orcamon run {ec}/opt --no-focus")
         lines.append(f"orcamon wait {ec}/opt --until done --timeout {plan.timeout('OPT_TIMEOUT')}")
@@ -755,7 +762,7 @@ def _aligned_full(plan: Plan, ec: str, ec_i: int, ec_j: int) -> list:
     return [
         f"orcamon propose --resolve {ec}/opt --out {ec}/set.json",
         f"orcamon derive {ec}/opt --from-set {ec}/set.json --stage aligned "
-        f"--keywords {keywords('Opt', plan.pal)} --no-focus "
+        f"--keywords {keywords('Opt', plan.pal, plan.solvent)} --no-focus "
         f"--draft {ec}/aligned-constrained",
         f"orcamon run {ec}/aligned-constrained --no-focus",
         f"orcamon wait {ec}/aligned-constrained --until done --timeout "
@@ -771,7 +778,7 @@ def _aligned_full(plan: Plan, ec: str, ec_i: int, ec_j: int) -> list:
 def _target_full(plan: Plan, ec: str) -> list:
     return [
         f"orcamon derive {ec}/aligned --from-set {ec}/set.json --stage target "
-        f"--keywords {keywords('Opt', plan.pal)} --no-focus "
+        f"--keywords {keywords('Opt', plan.pal, plan.solvent)} --no-focus "
         f"--draft {ec}/target-constrained",
         f"orcamon run {ec}/target-constrained --no-focus",
         f"orcamon wait {ec}/target-constrained --until done --timeout "
@@ -787,7 +794,7 @@ def _target_full(plan: Plan, ec: str) -> list:
 def _neb_full(plan: Plan, ec: str) -> list:
     return [
         f"orcamon derive {ec}/aligned --neb-ts {ec}/target --neb-images 8 "
-        f"--keywords {keywords('NEB-TS Freq', plan.pal)} --no-focus "
+        f"--keywords {keywords('NEB-TS Freq', plan.pal, plan.solvent)} --no-focus "
         f"--draft {ec}/ts",
         f"orcamon run {ec}/ts --no-focus",
         f"orcamon wait {ec}/ts --until done --timeout {plan.timeout('NEB_TIMEOUT')}",
@@ -798,16 +805,16 @@ def _irc_full(plan: Plan, ts_job: str) -> list:
     pal = plan.pal
     return [
         f"orcamon derive {ts_job} --irc --irc-steps {FRAMES} "
-        f"--keywords {keywords('IRC', pal)} --no-focus --draft {ts_job}/irc",
+        f"--keywords {keywords('IRC', pal, plan.solvent)} --no-focus --draft {ts_job}/irc",
         f"orcamon run {ts_job}/irc --no-focus",
         f"orcamon wait {ts_job}/irc --until done --timeout {plan.timeout('IRC_TIMEOUT')}",
         f"orcamon derive {ts_job}/irc --point IRC_RC_POINT "
-        f"--keywords {keywords('Opt Freq', pal)} --inhess {ts_job} "
+        f"--keywords {keywords('Opt Freq', pal, plan.solvent)} --inhess {ts_job} "
         f"--no-focus --draft {ts_job}/RC",
         f"orcamon run {ts_job}/RC --no-focus",
         f"orcamon wait {ts_job}/RC --until done --timeout {plan.timeout('OPT_TIMEOUT')}",
         f"orcamon derive {ts_job}/irc --point IRC_PC_POINT "
-        f"--keywords {keywords('Opt Freq', pal)} --inhess {ts_job} "
+        f"--keywords {keywords('Opt Freq', pal, plan.solvent)} --inhess {ts_job} "
         f"--no-focus --draft {ts_job}/PC",
         f"orcamon run {ts_job}/PC --no-focus",
         f"orcamon wait {ts_job}/PC --until done --timeout {plan.timeout('OPT_TIMEOUT')}",
@@ -823,17 +830,17 @@ def _scan_full(plan: Plan, ec: str, ec_i: int, ec_j: int) -> list:
     lines = [
         f"mkdir -p {scan}",
         f"orcamon derive {ec}/opt --scan-distance {ec_i} {ec_j} "
-        f"{plan.end:.4f} {COARSE_STEPS} --keywords {keywords('Opt', plan.pal)} "
+        f"{plan.end:.4f} {COARSE_STEPS} --keywords {keywords('Opt', plan.pal, plan.solvent)} "
         f"--no-focus --draft {scan}/coarse",
         f"orcamon run {scan}/coarse --no-focus",
         f"orcamon wait {scan}/coarse --until done --timeout {plan.timeout('SCAN_TIMEOUT')}",
         f"orcamon derive {scan}/coarse --step K --scan-from START "
         f"--scan-distance {ec_i} {ec_j} END {FINE_STEPS} "
-        f"--keywords {keywords('Opt', plan.pal)} --no-focus --draft {scan}/fine",
+        f"--keywords {keywords('Opt', plan.pal, plan.solvent)} --no-focus --draft {scan}/fine",
         f"orcamon run {scan}/fine --no-focus",
         f"orcamon wait {scan}/fine --until done --timeout {plan.timeout('SCAN_TIMEOUT')}",
         f"orcamon derive {scan}/fine --step N "
-        f"--keywords {keywords('OptTS Freq', plan.pal)} --no-focus "
+        f"--keywords {keywords('OptTS Freq', plan.pal, plan.solvent)} --no-focus "
         f"--draft {scan}/ts",
         f"orcamon run {scan}/ts --no-focus",
         f"orcamon wait {scan}/ts --until done --timeout {plan.timeout('TS_TIMEOUT')}",
@@ -881,8 +888,9 @@ def _plan_prefix(plan: Plan) -> list:
         lines.append("mkdir -p crest")
         if not exists(f"crest/{name}"):
             lines.append(f"orcamon derive partners/{name} --crest imtd-gc "
-                         f"--md-method gfnff --method gfn2 --quick-mode quick "
-                         f"--no-focus --draft crest/{name}")
+                         f"--md-method gfnff --method gfn2 --quick-mode quick"
+                         + (f" --solvent {plan.solvent}" if plan.solvent else "")
+                         + f" --no-focus --draft crest/{name}")
         lines.append(f"orcamon run crest/{name} --no-focus")
         lines.append(f"orcamon wait crest/{name} --until done --timeout {plan.timeout('CREST_TIMEOUT')}")
     if view is None or not view.finished("ec"):
@@ -891,6 +899,7 @@ def _plan_prefix(plan: Plan) -> list:
                          f"{plan.dock_job(plan.guest)} "
                          f"--host-atom {plan.host_atom} --guest-atom {plan.guest_atom}"
                          + (f" --guest-points {plan.points}" if plan.points else "")
+                         + (f" --solvent {plan.solvent}" if plan.solvent else "")
                          + " --no-focus --draft ec")
         lines.append("orcamon run ec --no-focus")
         lines.append(f"orcamon wait ec --until done --timeout {plan.timeout('DOCK_TIMEOUT')}")
@@ -929,7 +938,7 @@ def _chain(plan: Plan, ec: str, number: int, ec_i: int, ec_j: int,
     if not done(f"{ec}/opt"):
         point = plan.opt_point(number)
         lines.append(f"orcamon derive ec --point {point} "
-                     f"--keywords {keywords('Opt', plan.pal)} --no-focus "
+                     f"--keywords {keywords('Opt', plan.pal, plan.solvent)} --no-focus "
                      f"--draft {ec}/opt")
         lines.append(f"# the draft's %geom block: MaxIter {MAX_ITER}")
         lines.append(f"orcamon run {ec}/opt --no-focus")
@@ -951,7 +960,7 @@ def _chain(plan: Plan, ec: str, number: int, ec_i: int, ec_j: int,
     # 3. the Aligned EC
     if not done(f"{ec}/aligned-constrained"):
         lines.append(f"orcamon derive {ec}/opt --from-set {set_job} --stage aligned "
-                     f"--keywords {keywords('Opt', plan.pal)} --no-focus "
+                     f"--keywords {keywords('Opt', plan.pal, plan.solvent)} --no-focus "
                      f"--draft {ec}/aligned-constrained")
         lines.append(f"orcamon run {ec}/aligned-constrained --no-focus")
         lines.append(f"orcamon wait {ec}/aligned-constrained --until done --timeout "
@@ -975,7 +984,7 @@ def _chain(plan: Plan, ec: str, number: int, ec_i: int, ec_j: int,
     source = plan.source(ec)
     if not done(f"{ec}/target-constrained"):
         lines.append(f"orcamon derive {source} --from-set {set_job} --stage target "
-                     f"--keywords {keywords('Opt', plan.pal)} --no-focus "
+                     f"--keywords {keywords('Opt', plan.pal, plan.solvent)} --no-focus "
                      f"--draft {ec}/target-constrained")
         lines.append(f"orcamon run {ec}/target-constrained --no-focus")
         lines.append(f"orcamon wait {ec}/target-constrained --until done --timeout "
@@ -1008,7 +1017,7 @@ def _chain(plan: Plan, ec: str, number: int, ec_i: int, ec_j: int,
             stop("gate failed: the NEB-TS job did not finish")
             return lines
         lines.append(f"orcamon derive {source} --neb-ts {ec}/target --neb-images 8 "
-                     f"--keywords {keywords('NEB-TS Freq', plan.pal)} --no-focus "
+                     f"--keywords {keywords('NEB-TS Freq', plan.pal, plan.solvent)} --no-focus "
                      f"--draft {ts_job}")
         lines.append(f"orcamon run {ts_job} --no-focus")
         lines.append(f"orcamon wait {ts_job} --until done --timeout {plan.timeout('NEB_TIMEOUT')}")
@@ -1053,7 +1062,7 @@ def _irc_chain(plan: Plan, ec: str, ts_job: str) -> list:
 
     if not done(f"{ts_job}/irc"):
         lines.append(f"orcamon derive {ts_job} --irc --irc-steps {FRAMES} "
-                     f"--keywords {keywords('IRC', plan.pal)} --no-focus "
+                     f"--keywords {keywords('IRC', plan.pal, plan.solvent)} --no-focus "
                      f"--draft {ts_job}/irc")
         lines.append(f"orcamon run {ts_job}/irc --no-focus")
         lines.append(f"orcamon wait {ts_job}/irc --until done --timeout {plan.timeout('IRC_TIMEOUT')}")
@@ -1065,7 +1074,7 @@ def _irc_chain(plan: Plan, ec: str, ts_job: str) -> list:
         if not done(job):
             if not done(retry):
                 lines.append(f"orcamon derive {ts_job}/irc --point {point} "
-                             f"--keywords {keywords('Opt Freq', plan.pal)} "
+                             f"--keywords {keywords('Opt Freq', plan.pal, plan.solvent)} "
                              f"--inhess {ts_job} --no-focus --draft {job}")
                 lines.append(f"orcamon run {job} --no-focus")
                 lines.append(f"orcamon wait {job} --until done --timeout {plan.timeout('OPT_TIMEOUT')}")
@@ -1104,7 +1113,7 @@ def _scan_chain(plan: Plan, ec: str, number: int, ec_i: int, ec_j: int,
     if not done(coarse):
         lines.append(f"orcamon derive {ec}/opt --scan-distance {ec_i} {ec_j} "
                      f"{plan.end:.4f} {COARSE_STEPS} "
-                     f"--keywords {keywords('Opt', plan.pal)} --no-focus "
+                     f"--keywords {keywords('Opt', plan.pal, plan.solvent)} --no-focus "
                      f"--draft {coarse}")
         lines.append(f"orcamon run {coarse} --no-focus")
         lines.append(f"orcamon wait {coarse} --until done --timeout {plan.timeout('SCAN_TIMEOUT')}")
@@ -1122,7 +1131,7 @@ def _scan_chain(plan: Plan, ec: str, number: int, ec_i: int, ec_j: int,
         k, start, end = plan.fine_window(ec)
         lines.append(f"orcamon derive {coarse} --step {k} --scan-from {start} "
                      f"--scan-distance {ec_i} {ec_j} {end} {FINE_STEPS} "
-                     f"--keywords {keywords('Opt', plan.pal)} --no-focus "
+                     f"--keywords {keywords('Opt', plan.pal, plan.solvent)} --no-focus "
                      f"--draft {fine_job}")
         lines.append(f"orcamon run {fine_job} --no-focus")
         lines.append(f"orcamon wait {fine_job} --until done --timeout {plan.timeout('SCAN_TIMEOUT')}")
@@ -1144,7 +1153,7 @@ def _scan_chain(plan: Plan, ec: str, number: int, ec_i: int, ec_j: int,
                     lines.append(f"orcamon derive {coarse} --step {moved} "
                                  f"--scan-from {start:.4f} --scan-distance {ec_i} "
                                  f"{ec_j} {end:.4f} {FINE_STEPS} "
-                                 f"--keywords {keywords('Opt', plan.pal)} --no-focus "
+                                 f"--keywords {keywords('Opt', plan.pal, plan.solvent)} --no-focus "
                                  f"--draft {scan}/fine-2")
                     lines.append(f"orcamon run {scan}/fine-2 --no-focus")
                     lines.append(f"orcamon wait {scan}/fine-2 --until done "
@@ -1158,7 +1167,7 @@ def _scan_chain(plan: Plan, ec: str, number: int, ec_i: int, ec_j: int,
             return lines
         n = plan.ts_step(ec, fine_job)
         lines.append(f"orcamon derive {fine_job} --step {n} "
-                     f"--keywords {keywords('OptTS Freq', plan.pal)} --no-focus "
+                     f"--keywords {keywords('OptTS Freq', plan.pal, plan.solvent)} --no-focus "
                      f"--draft {ts_job}")
         lines.append(f"orcamon run {ts_job} --no-focus")
         lines.append(f"orcamon wait {ts_job} --until done --timeout {plan.timeout('TS_TIMEOUT')}")
@@ -1714,7 +1723,9 @@ def _run_once(arm, tree, run, entry, drafts, cores, limit_seconds, binaries,
         (tree / "crest").mkdir(exist_ok=True)
         for line in (
                 f"orcamon derive partners/{name} --crest imtd-gc --md-method gfnff "
-                f"--method gfn2 --quick-mode quick --no-focus --draft crest/{name}",
+                f"--method gfn2 --quick-mode quick"
+                + (f" --solvent {run['solvent']}" if run.get("solvent") else "")
+                + f" --no-focus --draft crest/{name}",
                 f"orcamon run crest/{name} --no-focus",
                 f"orcamon wait crest/{name} --until done --timeout "
                 f"{max(1, int(deadline - time.time()))}"):
