@@ -1,0 +1,184 @@
+"""Labelled graphs, the isomorphism that compares two, and symmetry classes.
+
+A Bond-change set's planned reaction and the reaction two jobs' geometries
+show are both condensed graphs of reaction (CGR): the nodes are atoms labelled
+by their element, and the edges are bonds labelled kept, formed or broken.
+Two graphs are the same when an isomorphism carries one onto the other,
+labels and all, so every symmetry-equivalent atom counts as the same atom.
+Bond orders, charges and stereochemistry are not in the graph.
+
+Standard library only, so the core stays installable on its own and the
+benchmark's own `cgr.py` -- which must not import the package it measures --
+can keep its copy.
+"""
+from __future__ import annotations
+
+KEPT = "kept"
+FORMED = "formed"
+BROKEN = "broken"
+
+
+class Graph:
+    """A labelled graph: `labels[i]` is node i's element, `edges[i][j]` the
+    label of the bond between i and j. A missing edge is no bond."""
+
+    __slots__ = ("labels", "edges")
+
+    def __init__(self, labels, edges):
+        self.labels = list(labels)
+        self.edges = edges
+
+    def __len__(self) -> int:
+        return len(self.labels)
+
+    def state(self, i: int, j: int) -> str:
+        return self.edges.get(i, {}).get(j, "")
+
+
+def graph(labels, bonds) -> Graph:
+    """`bonds` as `(i, j, label)` triples over `labels`'s node order. A
+    repeated pair keeps its last label; a self-pair is ignored."""
+    edges = {i: {} for i in range(len(labels))}
+    for i, j, label in bonds:
+        if i == j:
+            continue
+        edges[i][j] = label
+        edges[j][i] = label
+    return Graph(labels, edges)
+
+
+def _refine(one: Graph, other: Graph) -> tuple[list, list]:
+    """Colour the nodes of two graphs so that isomorphic nodes get equal
+    colours: a node's colour becomes its element and the multiset of (bond
+    label, neighbour colour) around it, until the partition stops splitting.
+    Both graphs are refined together, so equal colours mean equal structure
+    so far."""
+    left = [str(label) for label in one.labels]
+    right = [str(label) for label in other.labels]
+    while True:
+        signatures = []
+        for item in (one, other):
+            colours = left if item is one else right
+            signatures.append([
+                (colours[i], tuple(sorted((label, colours[j])
+                                          for j, label in item.edges.get(i, {}).items())))
+                for i in range(len(item))])
+        classes = {signature: colour
+                   for colour, signature in enumerate(sorted(set(signatures[0] + signatures[1])))}
+        refined_left = [classes[signature] for signature in signatures[0]]
+        refined_right = [classes[signature] for signature in signatures[1]]
+        if refined_left == left and refined_right == right:
+            return left, right
+        left, right = refined_left, refined_right
+
+
+def mappings(one: Graph, other: Graph, limit: int = 50000):
+    """Every label-preserving bijection from `one`'s nodes onto `other`'s,
+    each a list `{one_index: other_index}`, and at most `limit` of them.
+
+    Symmetry-equivalent matches are all yielded, so a caller that must choose
+    among them sees every choice. A graph pair with more than `limit`
+    isomorphisms stops there; the caller's choice is then one of the first
+    `limit`, which is every choice a molecule of a few dozen atoms has."""
+    if len(one) != len(other) or sorted(one.labels) != sorted(other.labels):
+        return
+    left, right = _refine(one, other)
+    if sorted(left) != sorted(right):
+        return
+    n = len(one)
+    candidates: dict = {}
+    for j, colour in enumerate(right):
+        candidates.setdefault(colour, []).append(j)
+    found = [-1] * n
+    taken = [False] * n
+    order = sorted(range(n), key=lambda i: (len(candidates.get(left[i], [])),
+                                            -len(one.edges.get(i, {})), i))
+    yielded = 0
+
+    def place(position: int):
+        nonlocal yielded
+        if yielded >= limit:
+            return
+        if position == n:
+            yielded += 1
+            yield list(found)
+            return
+        i = order[position]
+        for j in candidates.get(left[i], []):
+            if taken[j]:
+                continue
+            if any(found[k] >= 0 and one.state(i, k) != other.state(j, found[k])
+                   for k in range(n)):
+                continue
+            found[i] = j
+            taken[j] = True
+            yield from place(position + 1)
+            taken[j] = False
+            found[i] = -1
+
+    yield from place(0)
+
+
+def mapping(one: Graph, other: Graph) -> list | None:
+    """A label-preserving bijection from `one`'s nodes onto `other`'s, or
+    None when no isomorphism exists. Every symmetry-equivalent match is
+    accepted, so the answer is one of them, not the only one."""
+    return next(mappings(one, other, limit=1), None)
+
+
+def _same_orbit(one: Graph, first: int, second: int) -> bool:
+    """Whether an automorphism of `one` carries `first` onto `second`."""
+    if one.labels[first] != one.labels[second]:
+        return False
+    if first == second:
+        return True
+    n = len(one)
+    left, right = _refine(one, one)
+    if left[first] != right[second]:
+        return False
+    found = [-1] * n
+    taken = [False] * n
+    found[first] = second
+    taken[second] = True
+
+    def place(nodes: list, position: int) -> bool:
+        if position == len(nodes):
+            return True
+        i = nodes[position]
+        for j in range(n):
+            if taken[j] or left[i] != right[j]:
+                continue
+            if any(found[k] >= 0 and one.state(i, k) != one.state(j, found[k])
+                   for k in range(n)):
+                continue
+            found[i] = j
+            taken[j] = True
+            if place(nodes, position + 1):
+                return True
+            taken[j] = False
+            found[i] = -1
+        return False
+
+    nodes = [i for i in range(n) if i != first]
+    nodes.sort(key=lambda i: (-len(one.edges.get(i, {})), i))
+    return place(nodes, 0)
+
+
+def orbits(one: Graph) -> list:
+    """Each node's symmetry class within `one`: the automorphism orbit it
+    belongs to, named by its smallest node. Two nodes share a class exactly
+    when an automorphism swaps them."""
+    parent = list(range(len(one)))
+
+    def find(node: int) -> int:
+        while parent[node] != node:
+            parent[node] = parent[parent[node]]
+            node = parent[node]
+        return node
+
+    for i in range(len(one)):
+        for j in range(i + 1, len(one)):
+            if parent[i] != parent[j] and _same_orbit(one, i, j):
+                root, other = find(i), find(j)
+                parent[max(root, other)] = min(root, other)
+    return [find(i) for i in range(len(one))]

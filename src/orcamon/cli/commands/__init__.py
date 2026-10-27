@@ -11,8 +11,8 @@ import argparse
 from . import (
     barrier, build, check, clean, compare, connect, connectivity, conv, derive,
     displace, dock, edit, energies, errors, files, focus, freqs, geom, input, ls,
-    measure, new, notes, run, select, show, sites, skill as skill_command, snapshot,
-    stop, tail, tui, view, wait,
+    measure, new, notes, propose, run, select, show, sites, skill as skill_command,
+    snapshot, stop, tail, tui, view, wait,
 )
 from ._shared import Command, add_command, attach_remote, common
 
@@ -38,6 +38,7 @@ COMMANDS: list[Command] = [
     check.COMMAND,
     connectivity.COMMAND,
     sites.COMMAND,
+    propose.COMMAND,
     run.COMMAND,
     stop.COMMAND,
     clean.COMMAND,
