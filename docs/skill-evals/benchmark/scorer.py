@@ -154,6 +154,7 @@ def _result(entry: dict, stage: str, **extra) -> dict:
         "other_changes": [],
         "reason": None,
         "job": None,
+        "sibling": None,
         "resumed": False,
         "reached": reached,
     }
@@ -246,8 +247,17 @@ def _passing_ts(entry: dict, reader: Reader, ec: str, pair):
     return passing
 
 
+def _sibling(graph: cgr.Graph, siblings) -> str | None:
+    """The in-scope entry of the pair whose reference CGR is `graph`, or None.
+    A TS that does a sibling's reaction is "another reaction" naming it."""
+    for sibling in siblings or []:
+        if cgr.isomorphic(graph, sibling["graph"]):
+            return sibling["id"]
+    return None
+
+
 def score_ec(entry: dict, reader: Reader, ec: str, reference: cgr.Graph,
-             reference_product: cgr.Graph) -> dict:
+             reference_product: cgr.Graph, siblings=None) -> dict:
     coarse = f"{ec}/scan/coarse"
     pair = reader.scan_pair(coarse)
     rows = reader.scan_rows(coarse)
@@ -279,6 +289,7 @@ def score_ec(entry: dict, reader: Reader, ec: str, reference: cgr.Graph,
             matches = cgr.isomorphic(cgr.product(pc_elements, pc_bonds), reference_product)
             best = _result(entry, "another reaction", reacting_pair=list(pair),
                            ts=ts_job, product_graph_matches=matches,
+                           sibling=_sibling(tree, siblings),
                            other_changes=[{"ts": ts_job,
                                            **cgr.changes(rc_elements, rc_bonds, pc_bonds)}])
     return best
@@ -300,17 +311,21 @@ def run_record(tree) -> tuple | None:
     return None
 
 
-def score_entry(entry: dict, reader: Reader, tree) -> dict:
-    """One entry's stage, from its tree."""
+def score_entry(entry: dict, reader: Reader, tree, siblings=None) -> dict:
+    """One entry's stage, from its tree. `siblings` names the other in-scope
+    entries of the pair, whose reactions a TS that is not this entry's names."""
     if entry["scope"] != "in":
         return _result(entry, OUT_OF_SCOPE, reason=entry.get("reason"))
     failed = built_failed(entry, reader)
     if failed is not None:
         return failed
     reference, reference_product = cgr.reference(entry), cgr.reference_product(entry)
+    sibling_graphs = [{"id": other["id"], "graph": cgr.reference(other)}
+                      for other in (siblings or [])]
     best = None
     for ec in reader.ecs():
-        found = score_ec(entry, reader, ec, reference, reference_product)
+        found = score_ec(entry, reader, ec, reference, reference_product,
+                         sibling_graphs)
         if best is None or rank(found["stage"]) > rank(best["stage"]):
             best = found
     if best is None:
@@ -360,6 +375,8 @@ def render_text(results: list) -> str:
             head += f"  {_pair_text(result['reacting_pair'])}"
         if result["verdict"] in (OUT_OF_SCOPE, "built failed") and result.get("reason"):
             head += f": {result['reason']}"
+        if result.get("sibling"):
+            head += f"  (sibling {result['sibling']})"
         if result.get("product_graph_matches") is not None:
             head += ("  (product graph matches: "
                      + ("yes" if result["product_graph_matches"] else "no") + ")")

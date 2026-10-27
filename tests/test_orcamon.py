@@ -31880,46 +31880,90 @@ def _bench_nearest(atoms, index):
     return best
 
 
-def _bench_run_partition(repo):
-    """The runs the set's symmetry classes make, computed with RDKit's own
-    canonical ranks on each reactant pair: the expected value the ticket
-    names, written nowhere in the arm."""
-    import json
+def test_the_benchmark_set_carries_every_mapped_reaction():
+    print("\n#276: every entry keeps its mapped reaction, and the converter "
+          "gives back every other key exactly")
+    import sys
     from pathlib import Path
 
-    from rdkit import Chem
+    repo = Path(__file__).resolve().parents[1]
+    sys.path.insert(0, str(repo / "docs" / "skill-evals"))
+    from benchmark import convert, listing
 
-    document = json.loads((repo / "docs" / "skill-evals" / "benchmark"
-                           / "reactions.json").read_text())
-    groups = {}
-    for entry in document["entries"]:
-        if entry["scope"] != "in":
-            continue
-        atoms = sorted(entry["atoms"], key=lambda atom: atom["map"])
-        index = {atom["map"]: position for position, atom in enumerate(atoms)}
-        molecule = Chem.RWMol()
-        for atom in atoms:
-            molecule.AddAtom(Chem.Atom(atom["element"]))
-        for bond in entry["bonds"]:
-            if bond["state"] == "formed":
-                continue
-            molecule.AddBond(index[bond["atoms"][0]], index[bond["atoms"][1]],
-                             Chem.BondType.SINGLE)
-        molecule = molecule.GetMol()
-        molecule.UpdatePropertyCache(strict=False)
-        Chem.FastFindRings(molecule)
-        ranks = list(Chem.CanonicalRankAtoms(molecule, breakTies=False))
-        classes = {atoms[position]["map"]: ranks[position]
-                   for position in range(len(atoms))}
-        for pair in entry["forming_bonds"]:
-            key = (entry["pair_key"],
-                   tuple(sorted((classes[pair[0]], classes[pair[1]]))))
-            groups.setdefault(key, set()).add(entry["id"])
-    return sorted(tuple(sorted(entries)) for entries in groups.values())
+    entries = listing.load_set()["entries"]
+    check("every entry has a mapped reaction",
+          all(entry.get("mapped") for entry in entries),
+          [entry["id"] for entry in entries if not entry.get("mapped")])
+    mismatched = [entry["id"] for entry in entries
+                  if convert.convert_reaction(entry["id"], entry["mapped"])
+                  != {key: value for key, value in entry.items()
+                      if key != "mapped"}]
+    check("the converter reproduces every entry's other keys exactly",
+          not mismatched, f"{mismatched[:6]} of {len(entries)}")
+    check("an entry's mapped reaction is the line TS-tools wrote",
+          entries[0]["mapped"] == "[N+:1](=[B-:2](/[H:6])[H:7])(\\[H:8])[H:9]."
+                                  "[N+:3](=[B-:4](/[H:11])[H:12])(\\[H:5])[H:10]>>"
+                                  "[N+:1]([B-:2]([H:6])([H:7])[H:12])"
+                                  "([B:4]([N:3]([H:5])[H:10])[H:11])([H:8])[H:9]",
+          entries[0]["mapped"])
+
+
+def _bench_sibling_entry(entry_id, forming):
+    """An entry of the plain pair whose reference CGR forms `forming`, its
+    other bonds the plain tree's kept ones."""
+    bonds = [(1, 2, "kept"), (1, 3, "kept"), (2, 4, "kept")]
+    bonds += [(one, other, "formed") for one, other in forming]
+    return _bench_entry(entry_id, _BENCH_ATOMS, bonds,
+                        smiles=("CO", "[H][H]"), forming=forming)
+
+
+def test_the_benchmark_scores_a_sibling_reaction():
+    print("\n#276: a run is scored only for its planned entries, and a TS that "
+          "does a sibling's reaction names it")
+    import tempfile
+    from pathlib import Path
+
+    repo = Path(__file__).resolve().parents[1]
+    with tempfile.TemporaryDirectory() as tmp:
+        base = Path(tmp)
+        first = _bench_sibling_entry("A", [[1, 5]])       # C0-H4 forms
+        second = _bench_sibling_entry("B", [[2, 5]])      # O1-H4 forms
+        setfile = _bench_set(base, [first, second])
+
+        def score(entry, tree):
+            done = _bench_cli(repo, "--benchmark", "--score-tree", str(tree),
+                              "--entry", entry, "--set", str(setfile), "--json")
+            document = _bench_json(done) or {}
+            return (document.get("entries") or [{}])[0]
+
+        (base / "b").mkdir()
+        (base / "c").mkdir()
+        # A tree whose TS does B's reaction: H4 ends on the oxygen.
+        sibling_tree, _entry = _bench_plain_tree(base / "b")
+        _bench_opt(sibling_tree, "ec-1/ts/PC",
+                   _BENCH_RC[:4] + [("H", 1.30, -1.09, 0.0)])
+        result = score("A", sibling_tree)
+        check("A's run, whose TS does B's reaction, is another reaction naming B",
+              result.get("verdict") == "another reaction"
+              and result.get("sibling") == "B", f"{result}")
+        result = score("B", sibling_tree)
+        check("the same TS scored for B's own run is a hit",
+              result.get("verdict") == "hit", f"{result}")
+
+        # A tree that does neither: H4 starts on the oxygen and ends on the
+        # carbon, so the CGR both breaks O1-H4 and forms C0-H4.
+        neither_tree, _entry = _bench_plain_tree(base / "c")
+        _bench_opt(neither_tree, "ec-1/ts/RC",
+                   _BENCH_RC[:4] + [("H", 1.30, -1.09, 0.0)])
+        result = score("A", neither_tree)
+        check("a TS that matches no entry of the pair names no sibling",
+              result.get("verdict") == "another reaction"
+              and result.get("sibling") is None, f"{result}")
 
 
 def test_the_benchmark_arm_lists_its_runs():
-    print("\n#262: --dry lists the runs the reactant pair's symmetry classes make")
+    print("\n#276: --dry plans one run per entry, sharing a run only for "
+          "isomorphic reference CGRs")
     import collections
     import sys
     from pathlib import Path
@@ -31930,22 +31974,22 @@ def test_the_benchmark_arm_lists_its_runs():
     check("the dry mode exits 0", done.returncode == 0,
           (done.stdout + done.stderr)[-500:])
     runs = _bench_runs(done.stdout)
-    expected = _bench_run_partition(repo)
-    check("the runs are the symmetry classes RDKit gives each reactant pair",
-          sorted(tuple(sorted(run[1])) for run in runs) == expected,
-          f"{len(runs)} vs {len(expected)}: "
-          f"{[run[1] for run in runs][:4]} / {expected[:4]}")
+    check("the set's 59 in-scope entries make 56 runs",
+          len(runs) == 56, f"{len(runs)}: {[run[1] for run in runs][:4]}")
+    shared = sorted(tuple(entries) for _header, entries in runs if len(entries) > 1)
+    check("exactly R80 R81, R83 R87 and R92 R93 share a run",
+          shared == [("R80", "R81"), ("R83", "R87"), ("R92", "R93")],
+          f"{shared}")
     check("the header counts the runs and the set's forming bonds",
-          done.stdout.splitlines()[:1] == [f"# {len(expected)} runs over 118 "
-                                           "forming bonds"],
+          done.stdout.splitlines()[:1] == ["# 56 runs over 118 forming bonds"],
           done.stdout.splitlines()[:1])
     served = collections.Counter(entry for _header, entries in runs for entry in entries)
     from benchmark import listing
     document = listing.load_set()
     in_scope = {entry["id"] for entry in document["entries"]
                 if entry["scope"] == listing.IN_SCOPE}
-    check("every in-scope entry is served by one or two runs",
-          set(served) == in_scope and set(served.values()) <= {1, 2},
+    check("every in-scope entry is served by exactly one run",
+          set(served) == in_scope and set(served.values()) == {1},
           f"{sorted(in_scope - set(served))} {sorted(set(served) - in_scope)} "
           f"{collections.Counter(served.values())}")
     failures = [line for line in done.stdout.splitlines() if "built failed" in line]
@@ -34061,8 +34105,8 @@ def test_the_benchmark_record_counts_limits_and_failed_jobs():
               text[-400:])
 
 
-def test_the_benchmark_resumes_by_pair_and_reacting_pair():
-    print("\n#265: a store keyed by (reactant pair, reacting pair) skips exactly "
+def test_the_benchmark_resumes_by_pair_and_cgr_class():
+    print("\n#276: a store keyed by (reactant pair, CGR class) skips exactly "
           "the runs that ran")
     import tempfile
     from pathlib import Path
@@ -34072,38 +34116,37 @@ def test_the_benchmark_resumes_by_pair_and_reacting_pair():
         base = Path(tmp)
         standins = _bench_arm_standins(base)
         prepared = _bench_arm_prepare(base)
-        # Three entries of one reactant pair, each forming a bond of a
-        # different symmetry class; E3 forms two of them. The runs come out
-        # as (H,C), (H,H) and (H,O), so E3 is served by the first and third.
+        # Three entries of one reactant pair. E1 and E3 form one methane H
+        # onto methanol's carbon, named by different hydrogens, so their
+        # reference CGRs are isomorphic and they share a run; E2 forms a
+        # different bond and gets its own.
         first = _bench_pair_entry("E1", _BENCH_METHANE, _BENCH_METHANOL,
                                   [[2, 6]], ("C", "CO"))
         second = _bench_pair_entry("E2", _BENCH_METHANE, _BENCH_METHANOL,
-                                   [[2, 7]], ("C", "CO"))
+                                   [[2, 10]], ("C", "CO"))
         third = _bench_pair_entry("E3", _BENCH_METHANE, _BENCH_METHANOL,
-                                  [[2, 6], [2, 10]], ("C", "CO"))
+                                  [[3, 6]], ("C", "CO"))
         setfile = _bench_set(base, [first, second, third])
         outcomes = base / "outcomes.jsonl"
-        for number in (2, 3):
-            (base / f"run-{number}").symlink_to(prepared)
+        (base / "run-2").symlink_to(prepared)
         env = _bench_arm_env(base, base / "calls.log",
                              base / "scratch" / "orcamon-scenarios" / "benchmark"
                              / "runs" / "run-1", prepared)
         done = _bench_arm_run(repo, base, standins, outcomes, base / "record",
                               "--entries", "E3", "--set", str(setfile),
                               "--keep", env=env)
-        check("E3's two runs run as runs 1 and 2", done.returncode == 0
-              and "# run 1: C + CO; serves E1 E3" in done.stdout
-              and "# run 2: C + CO; serves E3" in done.stdout,
+        check("E3's run serves its CGR class, E1 and E3", done.returncode == 0
+              and "# run 1: C + CO; serves E1 E3" in done.stdout,
               (done.stdout + done.stderr)[-500:])
         done = _bench_arm_run(repo, base, standins, outcomes, base / "record",
                               "--set", str(setfile), "--keep", env=env)
         starts = [line for line in done.stdout.splitlines()
                   if line.startswith("# run ") and "; serves" in line]
-        check("the full invocation skips run 1 and run 3 and starts run 2",
+        check("the full invocation skips the finished class and starts E2's run",
               done.returncode == 0
               and starts == ["# run 2: C + CO; serves E2"], f"{starts}")
-        check("both the runs it skipped say so",
-              done.stdout.count("finished, not scored again") == 2,
+        check("the run it skipped says so",
+              done.stdout.count("finished, not scored again") == 1,
               done.stdout[-400:])
 
 
@@ -34896,6 +34939,7 @@ TESTS = [
     "test_the_benchmark_set_leaves_the_scenarios_alone",
     "test_the_benchmark_listing_needs_no_rdkit",
     "test_the_benchmark_converter_converts_a_reactions_file",
+    "test_the_benchmark_set_carries_every_mapped_reaction",
     "test_the_benchmark_scores_a_plain_hit",
     "test_the_benchmark_scores_through_symmetry",
     "test_the_benchmark_scores_a_degenerate_exchange",
@@ -34916,6 +34960,7 @@ TESTS = [
     "test_the_benchmark_record_holds_no_orca_data",
     "test_the_benchmark_record_shows_the_gap_between_the_arms",
     "test_the_glossary_defines_the_condensed_graph_and_miss_stage",
+    "test_the_benchmark_scores_a_sibling_reaction",
     "test_the_benchmark_arm_lists_its_runs",
     "test_the_benchmark_arm_reports_built_failed",
     "test_the_benchmark_arm_maps_the_pair_through_symmetry",
@@ -34955,7 +35000,7 @@ TESTS = [
     "test_the_benchmark_runs_do_not_poison_each_other",
     "test_the_benchmark_score_tree_and_dry_leave_other_state",
     "test_the_benchmark_record_counts_limits_and_failed_jobs",
-    "test_the_benchmark_resumes_by_pair_and_reacting_pair",
+    "test_the_benchmark_resumes_by_pair_and_cgr_class",
     "test_the_benchmark_resumes_a_chain_cut_mid_run",
     "test_the_benchmark_cleans_and_resumes_an_interrupted_run",
     "test_the_benchmark_agent_arm_stops_what_the_agent_started",

@@ -1,6 +1,6 @@
 """The benchmark's outcome store: one JSON line per scored run.
 
-A run is keyed by its reactant-pair key, its reacting pair and its tree, so a
+A run is keyed by its reactant-pair key, its CGR class and its tree, so a
 benchmark that is interrupted resumes: a run already in the store is printed
 with its stored verdict instead of being scored again. A run cut short by
 SIGTERM is never written, because a line is written only as a run finishes.
@@ -11,9 +11,8 @@ import json
 from pathlib import Path
 
 
-def key(pair_key: str, reacting_pair, tree) -> tuple:
-    pair = tuple(reacting_pair) if reacting_pair else None
-    return (pair_key, pair, str(Path(tree)))
+def key(pair_key: str, cgr_class, tree) -> tuple:
+    return (pair_key, cgr_class, str(Path(tree)))
 
 
 def read(path) -> list:
@@ -33,12 +32,12 @@ def read(path) -> list:
     return lines
 
 
-def find(lines: list, pair_key: str, reacting_pair, tree, entry: str | None = None):
+def find(lines: list, pair_key: str, cgr_class, tree, entry: str | None = None):
     """The stored result for one run (and, when two entries share a run, for
     one entry of it), or None."""
-    wanted = key(pair_key, reacting_pair, tree)
+    wanted = key(pair_key, cgr_class, tree)
     for line in reversed(lines):
-        if key(line.get("pair_key", ""), line.get("reacting_pair"), line.get("tree", "")) == wanted:
+        if key(line.get("pair_key", ""), line.get("cgr"), line.get("tree", "")) == wanted:
             if entry is None or line.get("entry") == entry:
                 return line
     return None

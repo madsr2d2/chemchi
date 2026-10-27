@@ -281,7 +281,8 @@ The tree is read only through the arm's `orcamon` commands
 the gate, `energies --json` for a scan's rows, `input --json` for a draft's
 charge and multiplicity), so no ORCA starts. An entry's stage is the most
 advanced any encounter complex reached: `built failed`, `no barrier`,
-`gate failed`, `endpoints failed`, `another reaction` or `hit`; a `run.json`
+`gate failed`, `endpoints failed`, `another reaction` (naming the sibling entry
+whose reaction the TS did, when one entry of the pair holds it) or `hit`; a `run.json`
 naming `limit` or `failed_job` gives that stage instead when no TS reached
 `another reaction` or `hit`. A passing TS is one with exactly one imaginary
 mode that moves the reacting pair the coarse scan's input names, and it is
@@ -362,9 +363,15 @@ python3 docs/skill-evals/run.py --benchmark --arm procedure --dry --entries R4,R
 python3 docs/skill-evals/run.py --benchmark --arm procedure --dry --entries R4 --tree /tmp/tree
 ```
 
-The in-scope entries are grouped into runs keyed by the reactant pair and the
-forming bond's two symmetry classes of that pair, so equivalent forming bonds
-share a run and a run serves every entry that has its key. Each run's lines are
+One run is planned per in-scope entry; entries of one reactant pair whose
+reference condensed graphs of reaction are isomorphic share a run, and a run
+serves exactly the entries it was planned for. Each run carries its CGR class,
+the first served entry's mapped reaction and its Reacting pair (the bond the
+reaction forms between the partners that involves no hydrogen, the lowest atom
+numbers on a tie). A run is scored only for its served entries, and a passing
+TS whose observed CGR is another in-scope entry of the pair's is `another
+reaction` naming that entry as its `sibling`; a TS that matches no entry of the
+pair names none. Each run's lines are
 `reaction.md`'s own, decided from the set: the partner drafts, the conformer
 searches, the docking job, and each encounter complex's optimisation, scans,
 TS, gate, NEB-TS fallback, duplicate check and IRC, with a value the tree has
