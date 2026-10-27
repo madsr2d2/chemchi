@@ -2139,7 +2139,8 @@ options:
 
 ```
 usage: orcamon propose [-h] [--root DIR] [--liveness {auto,process,slurm,mtime}]
-                       [--quiet-after S] [--no-cache] --mapped REACTION [--out FILE]
+                       [--quiet-after S] [--no-cache]
+                       (--mapped REACTION | --resolve EC_JOB) [--set FILE] [--out FILE]
                        [--json] [--max-lines N]
                        [PARTNER ...]
 
@@ -2161,6 +2162,9 @@ options:
                         state cache
   --mapped REACTION     an atom-mapped reaction SMILES: the reactant molecules, '>>',
                         the product molecules; every atom mapped
+  --resolve EC_JOB      write the set resolved onto an encounter complex's atoms,
+                        choosing the nearest of its symmetry-equivalent atoms
+  --set FILE            with --resolve: the partner set to resolve (default: set.json)
   --out FILE            where to write the set (default: set.json, in the reaction
                         folder)
   --json                print one JSON document instead of text

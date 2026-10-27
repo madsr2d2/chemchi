@@ -21023,6 +21023,185 @@ def test_the_changes_json_keys_and_registration():
           "the README's changes block is missing")
 
 
+# --------------------------------------------------------------------------
+# #274: `propose --resolve`, the set resolved onto an encounter complex. The
+# EC holds the same seven atoms in a pose where water's first-listed H is the
+# farther of the two from the carbonyl oxygen; `propose --resolve` must take
+# the nearer one, whichever order they are listed in.
+# --------------------------------------------------------------------------
+
+_RC_EC = [("O", 0.0, 0.0, 0.0), ("H", -0.96, 0.0, 0.0), ("H", 0.60, 0.75, 0.0),
+          ("C", 2.80, 0.0, 0.0), ("H", 2.80, 1.10, 0.0), ("H", 2.80, -1.10, 0.0),
+          ("O", 4.00, 0.0, 0.0)]
+# The same pose with the two water hydrogens listed the other way round: the
+# near one is atom 1 now.
+_RC_EC_SWAPPED = [_RC_EC[0], _RC_EC[2], _RC_EC[1], *_RC_EC[3:]]
+# The same pose with the guest's four atoms first and the water last.
+_RC_EC_GUEST_FIRST = [*_RC_EC[3:], *_RC_EC[:3]]
+# One bond more than the partners: water's O is 1.40 A from the carbonyl C.
+_RC_EC_EXTRA_BOND = [("O", 0.0, 0.0, 0.0), ("H", -0.96, 0.0, 0.0), ("H", 0.0, 0.96, 0.0),
+                     ("C", 1.40, 0.0, 0.0), ("H", 1.40, 1.10, 0.0), ("H", 1.40, -1.10, 0.0),
+                     ("O", 2.60, 0.0, 0.0)]
+
+# What the resolved set must say, as this test reads it: each change's kind and
+# its two atoms' element and position in the EC, so two ECs with different
+# numbering but the same pose give the same shape.
+_RC_EXPECTED_SHAPE = [
+    ("formed", (("O", (0.0, 0.0, 0.0)), ("C", (2.8, 0.0, 0.0)))),
+    ("formed", (("H", (0.6, 0.75, 0.0)), ("O", (4.0, 0.0, 0.0)))),
+    ("broken", (("O", (0.0, 0.0, 0.0)), ("H", (0.6, 0.75, 0.0)))),
+]
+
+
+def _rc_geometry(root, name, atoms):
+    """One encounter complex as an `.xyz` draft under `root`."""
+    (root / "shapes").mkdir(parents=True, exist_ok=True)
+    path = root / "shapes" / f"{name}.xyz"
+    path.write_text(f"{len(atoms)}\n\n"
+                    + "".join(f"{element} {x:.6f} {y:.6f} {z:.6f}\n"
+                              for element, x, y, z in atoms))
+    code, out, err = _orcamon(["--root", str(root), "--liveness", "mtime", "--no-cache",
+                               "new", str(path), "--charge", "0", "--mult", "1",
+                               "--draft", str(root / name), "--no-focus"])
+    return None if code == 0 else f"{name}: exit {code} {(out + err).strip()}"
+
+
+def _resolved_shape(document, atoms):
+    """The resolved copy as this test reads it: each change's kind and its two
+    atoms' element and position in the EC the copy names."""
+    return [(document["changes"][index]["kind"],
+             tuple((atoms[position][0],
+                    tuple(round(value, 3) for value in atoms[position][1:]))
+                   for position in pair))
+            for index, pair in enumerate(document["resolved"]["changes"])]
+
+
+def _resolve(root, ec):
+    return _orcamon(["--root", str(root), "--liveness", "mtime", "--no-cache",
+                     "propose", "--resolve", ec, "--set", str(root / "set.json"),
+                     "--out", str(root / "ec.json")])
+
+
+def test_propose_resolves_a_set_onto_an_encounter_complex():
+    print("\n#274: propose --resolve writes the set in an encounter complex's numbering")
+    import json
+    import tempfile
+    from pathlib import Path
+
+    from orcamon.core import bondset, graph
+    from orcamon.core.geometry import read_xyz
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        failed = _change_jobs(root, [("complex", _CH_COMPLEX), ("hydrate", _CH_HYDRATE)])
+        failed = failed or _water_formaldehyde_set(root)
+        failed = failed or _rc_geometry(root, "ec", _RC_EC)
+        code, out, err = _resolve(root, "ec")
+        path = root / "ec.json"
+        document = json.loads(path.read_text()) if path.is_file() else None
+        atoms = read_xyz(root / "ec" / "job.xyz") if document is not None else []
+        check("the resolved set names the nearer water H for both the formed H–O "
+              "and the broken O–H",
+              failed is None and code == 0 and document is not None
+              and _resolved_shape(document, atoms) == _RC_EXPECTED_SHAPE,
+              f"{failed or ''} exit {code} {err.strip()[:200]} "
+              f"{_resolved_shape(document, atoms) if document else None}")
+        check("the copy keeps every other key and names the EC it was resolved to",
+              document is not None
+              and list(document) == SET_TOP_KEYS and document["schema"] == 1
+              and document["resolved"]["job"] == "ec"
+              and document["partners"] == bondset.read(root / "set.json")["partners"]
+              and document["changes"] == bondset.read(root / "set.json")["changes"],
+              f"{document and list(document)}")
+        check("the printed set shows each change's EC numbers beside the partners'",
+              code == 0 and "[EC 2–6]" in out and " [EC 0–3] (Reacting pair)" in out,
+              f"{out!r}")
+
+        # The resolved copy plans the same reaction as the partner set: the
+        # package's graph module and `changes`'s own comparison both say so.
+        original = bondset.read(root / "set.json")
+        check("the copy's planned CGR is isomorphic to the partner set's",
+              document is not None
+              and graph.mapping(bondset.planned_graph(original),
+                                bondset.planned_graph(document)) is not None,
+              "not isomorphic")
+        for against, why in ((root / "set.json", "the partner set"),
+                             (root / "ec.json", "the EC's copy")):
+            code, doc, err = _json(["--root", str(root), "--liveness", "mtime",
+                                    "--no-cache", "changes", "complex", "hydrate",
+                                    "--against", str(against)])
+            check(f"a pair of jobs that matches {why} matches both",
+                  code == 0 and doc is not None and doc["against"]["match"] is True,
+                  f"{code} {doc} {err.strip()[:200]}")
+
+
+def test_propose_resolve_follows_distance_not_list_order():
+    print("\n#274: the resolved atoms follow distance and the partners' elements, "
+          "not the EC's atom order")
+    import json
+    import tempfile
+    from pathlib import Path
+
+    from orcamon.core.geometry import read_xyz
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        failed = _water_formaldehyde_set(root)
+        failed = failed or _rc_geometry(root, "ec", _RC_EC)
+        failed = failed or _rc_geometry(root, "swapped", _RC_EC_SWAPPED)
+        failed = failed or _rc_geometry(root, "guest", _RC_EC_GUEST_FIRST)
+        shapes, numbers = {}, {}
+        for name in ("ec", "swapped", "guest"):
+            code, out, err = _resolve(root, name)
+            path = root / "ec.json"
+            document = json.loads(path.read_text()) if code == 0 and path.is_file() else None
+            atoms = read_xyz(root / name / "job.xyz") if document is not None else []
+            shapes[name] = None if document is None else _resolved_shape(document, atoms)
+            numbers[name] = None if document is None else document["resolved"]["changes"]
+        check("the EC with water's hydrogens listed the other way resolves to the same "
+              "atoms by element and position",
+              failed is None and shapes["ec"] is not None
+              and shapes["swapped"] == shapes["ec"] == _RC_EXPECTED_SHAPE,
+              f"{failed or ''} {shapes['swapped']}")
+        check("and its EC numbers differ, so the test is not comparing one numbering "
+              "with itself",
+              numbers["swapped"] is not None and numbers["swapped"] != numbers["ec"],
+              f"{numbers}")
+        check("an EC with the guest's atoms first resolves to the same atoms by "
+              "element and position",
+              failed is None and shapes["guest"] == _RC_EXPECTED_SHAPE
+              and numbers["guest"] != numbers["ec"],
+              f"{shapes['guest']} {numbers['guest']}")
+
+
+def test_propose_resolve_refuses_a_reacted_or_resolved_ec():
+    print("\n#274: propose --resolve refuses an EC that has reacted and a set that is "
+          "already resolved")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        failed = _water_formaldehyde_set(root)
+        failed = failed or _rc_geometry(root, "ec", _RC_EC)
+        failed = failed or _rc_geometry(root, "extra", _RC_EC_EXTRA_BOND)
+        code, out, err = _resolve(root, "extra")
+        check("an EC with one bond more exits 2 naming the bond it has and the partners "
+              "do not",
+              failed is None and code == 2 and "O0–C3" in (out + err)
+              and "a bond the two partners do not have" in (out + err),
+              f"{failed or ''} exit {code} {(out + err).strip()[:200]}")
+        check("and it wrote no copy", not (root / "ec.json").exists(), "ec.json exists")
+
+        code, out, err = _resolve(root, "ec")
+        check("resolving a partner set writes its copy", code == 0, f"{(out + err)[:200]}")
+        code, out, err = _orcamon(["--root", str(root), "--liveness", "mtime", "--no-cache",
+                                   "propose", "--resolve", "ec", "--set",
+                                   str(root / "ec.json"), "--out", str(root / "twice.json")])
+        check("resolving a set that is already resolved exits 2 naming its EC",
+              code == 2 and "already resolved" in (out + err), f"{code} {(out + err)[:200]}")
+
+
 def test_build_replaces_the_picked_atoms():
     print("\nbuild: a picked atom and its far side give way to a fragment end")
     import tempfile
@@ -34370,6 +34549,9 @@ TESTS = [
     "test_changes_matches_a_set_up_to_symmetry",
     "test_changes_refuses_two_different_systems",
     "test_the_changes_json_keys_and_registration",
+    "test_propose_resolves_a_set_onto_an_encounter_complex",
+    "test_propose_resolve_follows_distance_not_list_order",
+    "test_propose_resolve_refuses_a_reacted_or_resolved_ec",
     "test_build_replaces_the_picked_atoms",
     "test_build_writes_a_checked_draft",
     "test_view_hands_over_a_build",

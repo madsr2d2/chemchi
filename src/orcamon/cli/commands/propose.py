@@ -37,6 +37,11 @@ def add_arguments(p) -> None:
     source.add_argument("--mapped", metavar="REACTION",
                         help="an atom-mapped reaction SMILES: the reactant molecules, "
                              "'>>', the product molecules; every atom mapped")
+    source.add_argument("--resolve", metavar="EC_JOB",
+                        help="write the set resolved onto an encounter complex's atoms, "
+                             "choosing the nearest of its symmetry-equivalent atoms")
+    p.add_argument("--set", metavar="FILE", default="set.json",
+                   help="with --resolve: the partner set to resolve (default: %(default)s)")
     p.add_argument("--out", metavar="FILE", default="set.json",
                    help="where to write the set (default: %(default)s, in the reaction "
                         "folder)")
@@ -48,11 +53,14 @@ class _Flags:
     """What `propose`'s command line asks for, as plain values."""
     partners: tuple
     mapped: str | None
+    resolve: str | None
+    set: str
     out: str
 
 
 def _read(args) -> _Flags:
-    return _Flags(partners=tuple(args.partners), mapped=args.mapped, out=args.out)
+    return _Flags(partners=tuple(args.partners), mapped=args.mapped,
+                  resolve=args.resolve, set=args.set, out=args.out)
 
 
 # --- the partners -----------------------------------------------------------
@@ -251,6 +259,85 @@ def _from_mapped(partners: list, reaction: str) -> dict:
     return document
 
 
+def _resolved(opts, set_path: str, argument: str) -> dict:
+    """The partner set resolved onto one encounter complex's atoms."""
+    from ...core.edit import bonded_pairs
+
+    try:
+        document = bondset.read(set_path)
+    except bondset.SetFileError as exc:
+        raise UsageError(str(exc)) from None
+    if document["resolved"] is not None:
+        raise UsageError(f"{set_path} is already resolved to {document['resolved']['job']}: "
+                         "--resolve takes a partner set")
+    job = _load(opts, argument)
+    atoms = _requested_point(job, Address()).atoms
+    bonds = bonded_pairs(atoms)
+    observed = graph.graph([atom[0] for atom in atoms],
+                           [(i, j, "") for i, j in bonds])
+    plan = bondset.partner_graph(document)
+    index, _labels = bondset.numbering(document)
+
+    def distance(first: int, second: int) -> float:
+        import math
+
+        return math.dist(atoms[first][1:], atoms[second][1:])
+
+    # One mapping for every change, so a hydrogen that forms one bond and
+    # breaks another is the same hydrogen in both. Among the symmetry-
+    # equivalent mappings, the one that puts the set's forming pairs closest.
+    best = None
+    for found in graph.mappings(plan, observed):
+        chosen = [[found[index[tuple(atom)]] for atom in change["atoms"]]
+                  for change in document["changes"]]
+        total = sum(distance(*pair)
+                    for pair, change in zip(chosen, document["changes"])
+                    if change["kind"] == graph.FORMED
+                    and change["atoms"][0][0] != change["atoms"][1][0])
+        key = (total, tuple(found))
+        if best is None or key < best[0]:
+            best = (key, chosen)
+    if best is None:
+        raise UsageError(f"{argument}: {_why_not_the_partners(document, plan, observed, atoms)}")
+
+    copy = dict(document)
+    copy["resolved"] = {"job": argument, "changes": best[1]}
+    return copy
+
+
+def _why_not_the_partners(document: dict, plan, observed, atoms: list) -> str:
+    """Why an encounter complex's bond graph is not the two partners', naming
+    the bond that differs when one bond does."""
+    if len(plan) != len(observed):
+        return (f"the encounter complex has {len(observed)} atoms and the two partners "
+                f"{len(plan)}: it is not the partners' complex")
+    if sorted(plan.labels) != sorted(observed.labels):
+        wanted, found = {}, {}
+        for label in plan.labels:
+            wanted[label] = wanted.get(label, 0) + 1
+        for label in observed.labels:
+            found[label] = found.get(label, 0) + 1
+        differing = sorted({label for label in set(wanted) | set(found)
+                            if wanted.get(label) != found.get(label)})
+        return (f"the encounter complex's atoms are not the two partners': "
+                f"{differing[0]} is "
+                f"{wanted.get(differing[0], 0)} in the partners and "
+                f"{found.get(differing[0], 0)} in the complex")
+    bonds = sorted({tuple(sorted((i, j))) for i in range(len(observed))
+                    for j in observed.edges.get(i, {})})
+    for removed in bonds:
+        fewer = graph.graph(observed.labels,
+                            [(i, j, "") for i, j in bonds if (i, j) != removed])
+        if graph.mapping(plan, fewer) is not None:
+            first, second = removed
+            return (f"the encounter complex's {atoms[first][0]}{first}–"
+                    f"{atoms[second][0]}{second} is a bond the two partners do not have: "
+                    "the complex has reacted")
+    return (f"the encounter complex's bond graph is not the two partners': "
+            f"{len(bonds)} bonds against "
+            f"{sum(len(item) for item in plan.edges.values()) // 2}")
+
+
 # --- the command ------------------------------------------------------------
 
 
@@ -259,19 +346,27 @@ def handler(args) -> Result:
     question shows it."""
     flags = _read(args)
     opts = read_common(args)
-    if len(flags.partners) != 2:
-        raise UsageError("propose needs two partner jobs, A then B: "
-                         "give PARTNER_A PARTNER_B")
-    jobs = [_load(opts, argument) for argument in flags.partners]
-    warnings: list = []
-    partners = [_partner_document(argument, job, label, opts, warnings)
-                for argument, job, label in zip(flags.partners, jobs, ("A", "B"))]
-    if flags.mapped is None:
-        raise UsageError("propose needs one source for the set: --mapped REACTION")
-    document = _from_mapped(partners, flags.mapped)
+    if flags.resolve is not None:
+        if flags.partners:
+            raise UsageError("--resolve takes the encounter complex, not partner jobs: "
+                             "give it as --resolve EC_JOB")
+        document = _resolved(opts, flags.set, flags.resolve)
+    else:
+        if len(flags.partners) != 2:
+            raise UsageError("propose needs two partner jobs, A then B: "
+                             "give PARTNER_A PARTNER_B")
+        jobs = [_load(opts, argument) for argument in flags.partners]
+        warnings: list = []
+        partners = [_partner_document(argument, job, label, opts, warnings)
+                    for argument, job, label in zip(flags.partners, jobs, ("A", "B"))]
+        if flags.mapped is None:
+            raise UsageError("propose needs one source for the set: --mapped REACTION "
+                             "or --resolve EC_JOB")
+        document = _from_mapped(partners, flags.mapped)
     replaced = bondset.write(flags.out, document)
     lines = bondset.lines(document)
-    lines += [f"warning: {warning}" for warning in warnings]
+    if flags.resolve is None:
+        lines += [f"warning: {warning}" for warning in warnings]
     lines.append(f"{'replaced' if replaced else 'wrote'} {flags.out}")
     return Result(doc={"path": flags.out, "replaced": replaced, "set": document},
                   lines=lines, capped=False)
