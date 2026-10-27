@@ -63,14 +63,25 @@ _OPT_HESS_RE = re.compile(r"^[ \t]*(?:Calc_Hess|Recalc_Hess)\b[^\n]*\n?",
 
 # A `%geom` Constraints group: the own-line `Constraints ... end`, one-line or
 # multi-line (#283), and the `%geom Constraints ... end` opener ORCA also
-# reads.
+# reads, one-line or multi-line (review 2 of #271). A one-line group's match
+# stops at its own `end`; what follows on the line (the `%geom` block's
+# `end`, say) is kept as a line of its own.
+_CONSTRAINTS_ONE_LINE_RE = re.compile(
+    r"^[ \t]*Constraints\b[^\n]*?\bend\b([^\n]*)\n", re.IGNORECASE | re.MULTILINE)
 _CONSTRAINTS_BLOCK_RE = re.compile(
-    r"^[ \t]*Constraints\b[^\n]*?\bend\b[^\n]*\n"
-    r"|^[ \t]*Constraints\b[^\n]*\n.*?^[ \t]*end\b[^\n]*\n",
+    r"^[ \t]*Constraints\b[^\n]*\n.*?^[ \t]*end\b[^\n]*\n",
     re.IGNORECASE | re.MULTILINE | re.DOTALL)
+_GEOM_CONSTRAINTS_OPENER_ONE_LINE_RE = re.compile(
+    r"^([ \t]*%geom)[ \t]+Constraints\b[^\n]*?\bend\b([^\n]*)\n",
+    re.IGNORECASE | re.MULTILINE)
 _GEOM_CONSTRAINTS_OPENER_RE = re.compile(
     r"^([ \t]*%geom)[ \t]+Constraints\b[^\n]*\n.*?^[ \t]*end\b[^\n]*\n",
     re.IGNORECASE | re.MULTILINE | re.DOTALL)
+
+
+def _rest_of_line(rest: str) -> str:
+    """What followed a one-line group on its line, as a line of its own."""
+    return f"{rest.strip()}\n" if rest.strip() else ""
 
 # The leading line orcamon itself writes when it makes a draft or a new job --
 # `# orcamon draft:`, `# orcamon new:`, `# orcamon replace:` -- which is all a
@@ -290,7 +301,10 @@ def with_constraints(text: str, constraints) -> str:
     `%geom` block stays, and one is made just before the `*` geometry line
     when there is none. A one-line `%geom ... end` is refused rather than
     guessed at."""
+    text = _GEOM_CONSTRAINTS_OPENER_ONE_LINE_RE.sub(
+        lambda m: m.group(1) + "\n" + _rest_of_line(m.group(2)), text)
     text = _GEOM_CONSTRAINTS_OPENER_RE.sub(lambda m: m.group(1) + "\n", text)
+    text = _CONSTRAINTS_ONE_LINE_RE.sub(lambda m: _rest_of_line(m.group(1)), text)
     text = _CONSTRAINTS_BLOCK_RE.sub("", text)
     block = ("  Constraints\n"
              + "".join(f"    {{ B {first} {second} {value:.3f} C }}\n"

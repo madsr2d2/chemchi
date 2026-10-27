@@ -21239,6 +21239,19 @@ def test_propose_resolve_refuses_to_overwrite_the_partner_set():
         check("the same file spelled another way is refused too",
               code == 2 and "pass --out" in (out + err),
               f"exit {code} {(out + err).strip()[:200]}")
+        # The chain keeps an EC's resolved copy beside its job, ec-G/set.json
+        # for ec-G/opt, so the refusal's example names that file (review 2).
+        code, out, err = _orcamon(["--root", str(root), "--liveness", "mtime",
+                                   "--no-cache", "new", str(root / "shapes" / "ec.xyz"),
+                                   "--charge", "0", "--mult", "1",
+                                   "--draft", str(root / "ec-2" / "opt"), "--no-focus"])
+        code, out, err = _orcamon(["--root", str(root), "--liveness", "mtime",
+                                   "--no-cache", "propose", "--resolve", "ec-2/opt",
+                                   "--set", str(partner), "--out", str(partner)])
+        check("the refusal's example --out is the file the chain reads, ec-2/set.json",
+              code == 2 and "ec-2/set.json" in (out + err)
+              and "ec-2/opt/set.json" not in (out + err),
+              f"exit {code} {(out + err).strip()[:200]}")
         (root / "ec-1").mkdir(exist_ok=True)
         code, out, err = _orcamon(["--root", str(root), "--liveness", "mtime",
                                    "--no-cache", "propose", "--resolve", "ec",
@@ -21503,6 +21516,20 @@ def test_derive_replaces_a_one_line_constraints_group():
                      "end\n"
                      "! XTB Opt\n"
                      "* xyzfile 0 1 job.xyz\n"),
+        # The opener form on one line, and a one-line group whose line also
+        # closes %geom (review 2).
+        "opener one-line": ("# orcamon new: smiles O\n"
+                            "%geom Constraints { B 0 1 C } end\n"
+                            "  MaxIter 400\n"
+                            "end\n"
+                            "! XTB Opt\n"
+                            "* xyzfile 0 1 job.xyz\n"),
+        "closing line": ("# orcamon new: smiles O\n"
+                         "%geom\n"
+                         "  MaxIter 400\n"
+                         "  Constraints { B 0 1 C } end end\n"
+                         "! XTB Opt\n"
+                         "* xyzfile 0 1 job.xyz\n"),
     }
     expected = {
         "one-line": ["%geom", "Constraints", "{ B 0 2 1.500 C }", "end",
@@ -21511,6 +21538,10 @@ def test_derive_replaces_a_one_line_constraints_group():
                     "MaxIter 400", "Calc_Hess true", "end"],
         "no group": ["%geom", "Constraints", "{ B 0 2 1.500 C }", "end",
                      "MaxIter 400", "end"],
+        "opener one-line": ["%geom", "Constraints", "{ B 0 2 1.500 C }", "end",
+                            "MaxIter 400", "end"],
+        "closing line": ["%geom", "Constraints", "{ B 0 2 1.500 C }", "end",
+                         "MaxIter 400", "end"],
     }
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
@@ -21758,6 +21789,33 @@ def test_propose_class_takes_aromatic_dienes_and_triple_bonds():
               and _same_planned_set(klass, product),
               f"{failed or ''} exit {code} {(out + err).strip()[:200]} "
               f"exit {code2} {(out2 + err2).strip()[:200]}")
+        # The chain is read from the Kekulé structure (review 2): furan's
+        # other α-carbon is a terminus too, its β-carbon and its O are not.
+        code, out, err = _propose_class(furan, "cycloaddition-4-2", ["a3", "b0"])
+        other = (json.loads((furan / "set.json").read_text())
+                 if code == 0 and (furan / "set.json").is_file() else None)
+        check("furan's other α-carbon gives the same [4+2]",
+              other is not None and klass is not None and _same_planned_set(other, klass),
+              f"exit {code} {(out + err).strip()[:200]}")
+        for atom, what in (("a1", "β-carbon"), ("a4", "oxygen")):
+            code, out, err = _propose_class(furan, "cycloaddition-4-2", [atom, "b0"])
+            check(f"furan's {what} is refused as a diene terminus",
+                  code == 2 and f"{atom.upper()} is not" in (out + err),
+                  f"exit {code} {(out + err).strip()[:200]}")
+        # A 1,3-dipole's middle atom is N, O or S: an aromatic ring and a
+        # plain C=C-C are no dipole (review 2).
+        code, out, err = _propose_class(furan, "cycloaddition-3-2", ["a0", "b0"])
+        check("furan is refused as a 1,3-dipole",
+              code == 2 and "1,3-dipole" in (out + err),
+              f"exit {code} {(out + err).strip()[:200]}")
+        for name, smiles in (("benzene-dipole", "c1ccccc1"), ("propene-dipole", "C=CC")):
+            folder = Path(tmp) / name
+            folder.mkdir()
+            failed = _partner_drafts(folder, [("A", smiles), ("B", "C=C")])
+            code, out, err = _propose_class(folder, "cycloaddition-3-2", ["a0", "b0"])
+            check(f"{smiles} is refused as a 1,3-dipole",
+                  failed is None and code == 2 and "1,3-dipole" in (out + err),
+                  f"{failed or ''} exit {code} {(out + err).strip()[:200]}")
 
         dipole = Path(tmp) / "dipole"
         dipole.mkdir()
