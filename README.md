@@ -1234,6 +1234,7 @@ positional arguments:
     connectivity        the bonds a run formed and broke
     sites               the candidate reacting atoms of a job, by role and Fukui index
     propose             write a reaction's Bond-change set
+    changes             the bonds between two jobs' geometries, against a planned set
     run                 start ORCA on a job on this machine, after checking it
     stop                stop a job's ORCA run on this machine: its whole process tree
     clean               delete a job's own scratch files (displaced-gradient, cosmo,
@@ -2162,6 +2163,37 @@ options:
                         the product molecules; every atom mapped
   --out FILE            where to write the set (default: set.json, in the reaction
                         folder)
+  --json                print one JSON document instead of text
+  --max-lines N         cap on text output lines (default: 60)
+```
+
+### `orcamon changes`
+
+```
+usage: orcamon changes [-h] [--root DIR] [--liveness {auto,process,slurm,mtime}]
+                       [--quiet-after S] [--no-cache] [--against SET] [--json]
+                       [--max-lines N]
+                       A B
+
+the bonds between two jobs' geometries, against a planned set
+
+example: orcamon changes ts/irc/RC ts/irc/PC --against set.json
+
+positional arguments:
+  A                     the job or structure file the change starts from
+  B                     the job or structure file it ends at: the same system as A
+
+options:
+  -h, --help            show this help message and exit
+  --root DIR            where jobs are looked for (default: $ORCAMON_ROOT or .)
+  --liveness {auto,process,slurm,mtime}
+                        how a job is known to be running (default: auto)
+  --quiet-after S       seconds without output before a job of unknown liveness is
+                        called quiet (default: 1800)
+  --no-cache            parse every output from scratch; neither read nor write the
+                        state cache
+  --against SET         a set file `propose` wrote (a partner set or an EC's copy):
+                        whether the change is the reaction it plans
   --json                print one JSON document instead of text
   --max-lines N         cap on text output lines (default: 60)
 ```

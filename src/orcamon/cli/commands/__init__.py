@@ -9,7 +9,7 @@ from __future__ import annotations
 import argparse
 
 from . import (
-    barrier, build, check, clean, compare, connect, connectivity, conv, derive,
+    barrier, build, changes, check, clean, compare, connect, connectivity, conv, derive,
     displace, dock, edit, energies, errors, files, focus, freqs, geom, input, ls,
     measure, new, notes, propose, run, select, show, sites, skill as skill_command,
     snapshot, stop, tail, tui, view, wait,
@@ -39,6 +39,7 @@ COMMANDS: list[Command] = [
     connectivity.COMMAND,
     sites.COMMAND,
     propose.COMMAND,
+    changes.COMMAND,
     run.COMMAND,
     stop.COMMAND,
     clean.COMMAND,

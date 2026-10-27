@@ -47,6 +47,18 @@ def graph(labels, bonds) -> Graph:
     return Graph(labels, edges)
 
 
+def cgr(labels, before, after) -> Graph:
+    """The condensed graph of reaction from two bond sets over one atom
+    order: kept is `before ∩ after`, formed is `after - before`, broken is
+    `before - after`."""
+    old = {tuple(sorted(pair)) for pair in before}
+    new = {tuple(sorted(pair)) for pair in after}
+    return graph(labels,
+                 [(i, j, KEPT) for i, j in old & new]
+                 + [(i, j, FORMED) for i, j in new - old]
+                 + [(i, j, BROKEN) for i, j in old - new])
+
+
 def _refine(one: Graph, other: Graph) -> tuple[list, list]:
     """Colour the nodes of two graphs so that isomorphic nodes get equal
     colours: a node's colour becomes its element and the multiset of (bond

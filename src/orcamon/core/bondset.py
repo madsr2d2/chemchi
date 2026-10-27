@@ -133,6 +133,32 @@ def reacting_pair(document: dict) -> int:
     return document["changes"].index(chosen)
 
 
+def planned_graph(document: dict):
+    """The planned reaction as a condensed graph over the partners' atoms:
+    every partner bond is kept unless the set breaks it, every formed change
+    is a formed bond, and every broken change a broken bond.
+
+    The graph is built in partner numbering; the comparison with a geometry's
+    observed CGR is up to isomorphism, so an EC's own numbering needs no
+    translation here.
+    """
+    from . import graph as graphs
+
+    labels: list = []
+    index: dict = {}
+    for item in document["partners"]:
+        for position, element in enumerate(item["elements"]):
+            index[(item["label"], position)] = len(labels)
+            labels.append(element)
+    before = {tuple(sorted((index[(item["label"], first)], index[(item["label"], second)])))
+              for item in document["partners"] for first, second in item["bonds"]}
+    formed, broken = set(), set()
+    for change in document["changes"]:
+        pair = tuple(sorted(index[tuple(atom)] for atom in change["atoms"]))
+        (formed if change["kind"] == graphs.FORMED else broken).add(pair)
+    return graphs.cgr(labels, before, (before - broken) | formed)
+
+
 def lines(document: dict) -> list:
     """The set as the step-1 question shows it: one line per change, every
     atom with its label, number and element, the Reacting pair marked, then
