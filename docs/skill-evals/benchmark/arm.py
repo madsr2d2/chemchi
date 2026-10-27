@@ -48,7 +48,6 @@ COVALENT_RADII = {
 BOND_TOLERANCE = 1.2
 H_H_BOND = 1.0
 
-REACTED_WITHIN = 0.3
 COARSE_STEPS = 16
 FINE_STEPS = 11
 FRAMES = 50
@@ -92,6 +91,12 @@ def bond_limit(one: str, other: str) -> float:
     if one == "H" and other == "H":
         return H_H_BOND
     return BOND_TOLERANCE * (COVALENT_RADII[one] + COVALENT_RADII[other])
+
+
+def covalent_sum(one: str, other: str) -> float:
+    """The two elements' Cordero covalent radii, summed -- the length the
+    chain's distances are measured from (`bondset.covalent_sum`'s rule)."""
+    return COVALENT_RADII[one] + COVALENT_RADII[other]
 
 
 def parse_xyz(text: str) -> list:
@@ -426,6 +431,12 @@ class Plan:
         # A step's wait limit: its named placeholder in the dry mode, the
         # run's remaining wall-clock seconds in a real run.
         self.timeout = timeout or (lambda name: name)
+        self.tree = Path(view.tree) if view is not None else None
+        # The `changes --against` checks this invocation has already read,
+        # and the ones it has already printed, so a check runs and prints
+        # once even though the chain asks again on every pass.
+        self.checks = {}
+        self.announced = set()
         self.host, self.guest = self._host_guest()
         self.host_atom, self.guest_atom = self._reacting_atoms()
         self.end = (COVALENT_RADII[drafts[self.host].atoms[self.host_atom][0]]
@@ -530,25 +541,156 @@ class Plan:
         top = self.view.top_row(job) if self.view is not None else None
         return str(top[1].get("step")) if top is not None else "N"
 
+    def set_document(self, ec: str):
+        """The resolved set an encounter complex's `propose --resolve` wrote,
+        or None when it has not been written (yet, or because it refused)."""
+        if self.tree is None:
+            return None
+        path = self.tree / ec / "set.json"
+        try:
+            document = json.loads(path.read_text())
+        except (OSError, ValueError):
+            return None
+        return document if document.get("resolved") else None
+
+    def refusal(self, ec: str):
+        """The message `propose --resolve` printed when it refused this EC,
+        or None: the run writes it beside the set it could not write."""
+        if self.tree is None:
+            return None
+        for path in (self.tree / ec / "set.refused", self.tree / "set.refused"):
+            try:
+                text = path.read_text().strip()
+            except OSError:
+                continue
+            if text:
+                return text
+        return None
+
+    def formed_count(self, ec: str) -> int:
+        """How many bonds the set forms, in or out of a partner: the scan
+        fallback is for a set with exactly one. From the resolved set when
+        the tree has one, else the entry's own mapping."""
+        document = self.set_document(ec)
+        if document is not None:
+            return sum(1 for change in document["changes"]
+                       if change["kind"] == "formed")
+        return sum(1 for bond in self.entry.get("bonds") or []
+                   if bond["state"] == "formed")
+
+    def set_pairs(self, ec: str) -> list:
+        """Every changed bond's two atoms in the EC's numbering, in the set's
+        order: the gate and the duplicates compare these, never one pair."""
+        document = self.set_document(ec)
+        if document is None:
+            return []
+        return [tuple(pair) for pair in document["resolved"]["changes"]]
+
+    def formed_pairs(self, ec: str) -> list:
+        document = self.set_document(ec)
+        if document is None:
+            return []
+        return [tuple(pair) for change, pair
+                in zip(document["changes"], document["resolved"]["changes"])
+                if change["kind"] == "formed"]
+
+    def set_elements(self, ec: str) -> list:
+        document = self.set_document(ec)
+        if document is None:
+            return []
+        return [element for partner in document["partners"]
+                for element in partner["elements"]]
+
+    def source(self, ec: str) -> str:
+        """The path's start S: the Aligned EC, or its constrained job when a
+        forming pair drifted past its covalent sum + DRIFT_LIMIT."""
+        aligned = f"{ec}/aligned"
+        constrained = f"{ec}/aligned-constrained"
+        document = self.set_document(ec)
+        if document is None or self.view is None:
+            return aligned
+        if not self.view.finished(aligned):
+            return constrained if self.view.finished(constrained) else aligned
+        elements = self.set_elements(ec)
+        for change, pair in zip(document["changes"], document["resolved"]["changes"]):
+            if change["kind"] != "formed":
+                continue
+            if change["atoms"][0][0] == change["atoms"][1][0]:
+                continue
+            distance = self.view.measure(aligned, pair[0], pair[1])
+            if distance is None:
+                continue
+            if distance > covalent_sum(elements[pair[0]], elements[pair[1]]) + 2.0:
+                return constrained
+        return aligned
+
+    def check(self, one: str, two: str, set_job: str):
+        """Whether `changes --against` says a change is the planned reaction:
+        True, False, or None when the tree cannot answer. Each answer runs
+        the chain's own check once and is cached for the next pass."""
+        key = (one, two, set_job)
+        if key in self.checks:
+            return self.checks[key]
+        if self.view is None:
+            return None
+        done = self.view.reader.command("changes", one, two, "--against", set_job)
+        text = done.stdout or ""
+        if "match: the planned reaction" in text:
+            answer = True
+        elif "mismatch: another reaction" in text:
+            answer = False
+        else:
+            answer = None
+        self.checks[key] = answer
+        return answer
+
+    def announce(self, key, line: str) -> list:
+        """A check line, the first time its check is made: the chain prints
+        and runs it once, however often the pass asks."""
+        if key in self.announced:
+            return []
+        self.announced.add(key)
+        return [line]
+
+    def neb_edge(self, ec: str) -> bool:
+        """Whether the NEB-TS path's highest image is its first or its last:
+        the path reaches the product with no barrier."""
+        if self.view is None:
+            return False
+        document = self.view.reader.json("energies", f"{ec}/ts", "--json")
+        if document is None or document.get("mode") != "neb":
+            return False
+        rows = document.get("rows") or []
+        energies = [row.get("energy_eh") for row in rows]
+        if not rows or any(energy is None for energy in energies):
+            return False
+        top = max(range(len(energies)), key=lambda index: energies[index])
+        return top in (0, len(rows) - 1)
+
     def irc_points(self, ec: str, ts_job: str):
-        """(RC point, PC point): the IRC end where the pair is farther apart
-        is the reactant side."""
-        if self.view is None or not self.view.finished(f"{ts_job}/irc"):
+        """(RC point, PC point): the IRC end where fewer of the set's formed
+        bonds are bonded, ties to the larger sum of their distances."""
+        if (self.view is None or not self.view.finished(f"{ts_job}/irc")):
             return "IRC_RC_POINT", "IRC_PC_POINT"
         rows = self.view.scan(f"{ts_job}/irc")
-        if not rows:
+        elements = self.set_elements(ec)
+        pairs = self.formed_pairs(ec)
+        if not rows or not pairs or not elements:
             return "IRC_RC_POINT", "IRC_PC_POINT"
-        ec_i, ec_j = self.docked() or (self.host_atom, 0)
         ends = []
         for row in (rows[0], rows[-1]):
             point = row.get("point", row.get("step"))
-            value = self.view.measure(f"{ts_job}/irc", ec_i, ec_j, point=point)
-            if value is not None and point is not None:
-                ends.append((value, point))
-        if len(ends) != 2:
-            return "IRC_RC_POINT", "IRC_PC_POINT"
-        ends.sort(reverse=True)
-        return str(ends[0][1]), str(ends[1][1])
+            bonded, total = 0, 0.0
+            for one, other in pairs:
+                value = self.view.measure(f"{ts_job}/irc", one, other, point=point)
+                if value is None or point is None:
+                    return "IRC_RC_POINT", "IRC_PC_POINT"
+                total += value
+                if value < bond_limit(elements[one], elements[other]):
+                    bonded += 1
+            ends.append((bonded, -total, point))
+        ends.sort()
+        return str(ends[0][2]), str(ends[1][2])
 
     def mode_of(self, job: str):
         imaginary = self.view.imaginary(job) if self.view is not None else None
@@ -571,66 +713,123 @@ def render_plan(plan: Plan) -> list:
 
 def render_plan_full(plan: Plan) -> list:
     """Every line the run would run, from the set alone: the first step's
-    real values and the later steps' with named placeholders."""
+    real values and the later steps' with named placeholders. A one-bond set
+    also shows the scan fallback, which a larger set never writes."""
     lines = _plan_prefix(plan)
     ec_i, ec_j = plan.host_atom, plan.drafts[plan.host].count + plan.guest_atom
     for number in range(1, plan.ecs + 1):
         ec = f"ec-{number}"
-        lines.append(f"mkdir -p {ec}/scan")
+        lines.append(f"mkdir -p {ec}")
         lines.append(f"orcamon derive ec --point {plan.opt_point(number)} "
                      f"--keywords {keywords('Opt', plan.pal)} --no-focus --draft {ec}/opt")
         lines.append(f"# the draft's %geom block: MaxIter {MAX_ITER}")
         lines.append(f"orcamon run {ec}/opt --no-focus")
         lines.append(f"orcamon wait {ec}/opt --until done --timeout {plan.timeout('OPT_TIMEOUT')}")
-        lines.append(f"orcamon derive {ec}/opt --scan-distance {ec_i} {ec_j} "
-                     f"{plan.end:.4f} {COARSE_STEPS} --keywords {keywords('Opt', plan.pal)} "
-                     f"--no-focus --draft {ec}/scan/coarse")
-        lines.append(f"orcamon run {ec}/scan/coarse --no-focus")
-        lines.append(f"orcamon wait {ec}/scan/coarse --until done --timeout {plan.timeout('SCAN_TIMEOUT')}")
-        k, start, end = plan.fine_window(ec)
-        lines.append(f"orcamon derive {ec}/scan/coarse --step {k} --scan-from {start} "
-                     f"--scan-distance {ec_i} {ec_j} {end} {FINE_STEPS} "
-                     f"--keywords {keywords('Opt', plan.pal)} --no-focus "
-                     f"--draft {ec}/scan/fine")
-        lines.append(f"orcamon run {ec}/scan/fine --no-focus")
-        lines.append(f"orcamon wait {ec}/scan/fine --until done --timeout {plan.timeout('SCAN_TIMEOUT')}")
-        lines.append(f"orcamon derive {ec}/scan/fine --step N "
-                     f"--keywords {keywords('OptTS Freq', plan.pal)} --no-focus "
-                     f"--draft {ec}/ts")
-        lines.append(f"orcamon run {ec}/ts --no-focus")
-        lines.append(f"orcamon wait {ec}/ts --until done --timeout {plan.timeout('TS_TIMEOUT')}")
-        lines.append(f"# the draft's %geom block: Calc_Hess true, "
-                     f"TS_Active_Atoms {ec_i} {ec_j} end")
-        lines.append(f"orcamon derive {ec}/scan/coarse --step {COARSE_STEPS} "
-                     f"--keywords {keywords('Opt', plan.pal)} --no-focus "
-                     f"--draft {ec}/scan/end-opt")
-        lines.append(f"orcamon run {ec}/scan/end-opt --no-focus")
-        lines.append(f"orcamon wait {ec}/scan/end-opt --until done --timeout {plan.timeout('OPT_TIMEOUT')}")
-        lines.append(f"orcamon geom {ec}/scan/fine --step N > {ec}/scan/fine-max.xyz")
-        lines.append(f"orcamon derive {ec}/opt --neb-ts {ec}/scan/end-opt --neb-images 8 "
-                     f"--neb-ts-guess {ec}/scan/fine-max.xyz "
-                     f"--keywords {keywords('NEB-TS Freq', plan.pal)} --no-focus "
-                     f"--draft {ec}/ts/neb")
-        lines.append(f"orcamon run {ec}/ts/neb --no-focus")
-        lines.append(f"orcamon wait {ec}/ts/neb --until done --timeout {plan.timeout('NEB_TIMEOUT')}")
-        lines.append(f"orcamon derive {ec}/ts --irc --irc-steps {FRAMES} "
-                     f"--keywords {keywords('IRC', plan.pal)} --no-focus --draft {ec}/ts/irc")
-        lines.append(f"orcamon run {ec}/ts/irc --no-focus")
-        lines.append(f"orcamon wait {ec}/ts/irc --until done --timeout {plan.timeout('IRC_TIMEOUT')}")
-        lines.append(f"orcamon derive {ec}/ts/irc --point IRC_RC_POINT "
-                     f"--keywords {keywords('Opt Freq', plan.pal)} --inhess {ec}/ts "
-                     f"--no-focus --draft {ec}/ts/RC")
-        lines.append(f"orcamon run {ec}/ts/RC --no-focus")
-        lines.append(f"orcamon wait {ec}/ts/RC --until done --timeout {plan.timeout('OPT_TIMEOUT')}")
-        lines.append(f"orcamon derive {ec}/ts/irc --point IRC_PC_POINT "
-                     f"--keywords {keywords('Opt Freq', plan.pal)} --inhess {ec}/ts "
-                     f"--no-focus --draft {ec}/ts/PC")
-        lines.append(f"orcamon run {ec}/ts/PC --no-focus")
-        lines.append(f"orcamon wait {ec}/ts/PC --until done --timeout {plan.timeout('OPT_TIMEOUT')}")
-        lines.append(f"orcamon displace {ec}/ts/RC --mode MODE --no-focus "
-                     f"--draft {ec}/ts/RC-2")
-        lines.append(f"orcamon run {ec}/ts/RC-2 --no-focus")
-        lines.append(f"orcamon wait {ec}/ts/RC-2 --until done --timeout {plan.timeout('OPT_TIMEOUT')}")
+        lines += _aligned_full(plan, ec, ec_i, ec_j)
+        lines += _target_full(plan, ec)
+        lines += _neb_full(plan, ec)
+        lines += _irc_full(plan, f"{ec}/ts")
+        lines.append(f"orcamon changes {ec}/ts/RC {ec}/ts/PC "
+                     f"--against {ec}/set.json")
+        if plan.formed_count(ec) == 1:
+            lines.append(f"# {ec}: the one-bond scan fallback, when the NEB-TS "
+                         f"fails, its TS fails the gate, or the Target complex reverts")
+            lines += _scan_full(plan, ec, ec_i, ec_j)
+    return lines
+
+
+def _aligned_full(plan: Plan, ec: str, ec_i: int, ec_j: int) -> list:
+    return [
+        f"orcamon propose --resolve {ec}/opt --out {ec}/set.json",
+        f"orcamon derive {ec}/opt --from-set {ec}/set.json --stage aligned "
+        f"--keywords {keywords('Opt', plan.pal)} --no-focus "
+        f"--draft {ec}/aligned-constrained",
+        f"orcamon run {ec}/aligned-constrained --no-focus",
+        f"orcamon wait {ec}/aligned-constrained --until done --timeout "
+        f"{plan.timeout('ALIGNED_TIMEOUT')}",
+        f"orcamon derive {ec}/aligned-constrained --like {ec}/opt --no-focus "
+        f"--draft {ec}/aligned",
+        f"orcamon run {ec}/aligned --no-focus",
+        f"orcamon wait {ec}/aligned --until done --timeout {plan.timeout('ALIGNED_TIMEOUT')}",
+        f"orcamon changes {ec}/opt {ec}/aligned --against {ec}/set.json",
+    ]
+
+
+def _target_full(plan: Plan, ec: str) -> list:
+    return [
+        f"orcamon derive {ec}/aligned --from-set {ec}/set.json --stage target "
+        f"--keywords {keywords('Opt', plan.pal)} --no-focus "
+        f"--draft {ec}/target-constrained",
+        f"orcamon run {ec}/target-constrained --no-focus",
+        f"orcamon wait {ec}/target-constrained --until done --timeout "
+        f"{plan.timeout('TARGET_TIMEOUT')}",
+        f"orcamon derive {ec}/target-constrained --like {ec}/opt --no-focus "
+        f"--draft {ec}/target",
+        f"orcamon run {ec}/target --no-focus",
+        f"orcamon wait {ec}/target --until done --timeout {plan.timeout('TARGET_TIMEOUT')}",
+        f"orcamon changes {ec}/aligned {ec}/target --against {ec}/set.json",
+    ]
+
+
+def _neb_full(plan: Plan, ec: str) -> list:
+    return [
+        f"orcamon derive {ec}/aligned --neb-ts {ec}/target --neb-images 8 "
+        f"--keywords {keywords('NEB-TS Freq', plan.pal)} --no-focus "
+        f"--draft {ec}/ts",
+        f"orcamon run {ec}/ts --no-focus",
+        f"orcamon wait {ec}/ts --until done --timeout {plan.timeout('NEB_TIMEOUT')}",
+    ]
+
+
+def _irc_full(plan: Plan, ts_job: str) -> list:
+    pal = plan.pal
+    return [
+        f"orcamon derive {ts_job} --irc --irc-steps {FRAMES} "
+        f"--keywords {keywords('IRC', pal)} --no-focus --draft {ts_job}/irc",
+        f"orcamon run {ts_job}/irc --no-focus",
+        f"orcamon wait {ts_job}/irc --until done --timeout {plan.timeout('IRC_TIMEOUT')}",
+        f"orcamon derive {ts_job}/irc --point IRC_RC_POINT "
+        f"--keywords {keywords('Opt Freq', pal)} --inhess {ts_job} "
+        f"--no-focus --draft {ts_job}/RC",
+        f"orcamon run {ts_job}/RC --no-focus",
+        f"orcamon wait {ts_job}/RC --until done --timeout {plan.timeout('OPT_TIMEOUT')}",
+        f"orcamon derive {ts_job}/irc --point IRC_PC_POINT "
+        f"--keywords {keywords('Opt Freq', pal)} --inhess {ts_job} "
+        f"--no-focus --draft {ts_job}/PC",
+        f"orcamon run {ts_job}/PC --no-focus",
+        f"orcamon wait {ts_job}/PC --until done --timeout {plan.timeout('OPT_TIMEOUT')}",
+        f"orcamon displace {ts_job}/RC --mode MODE --no-focus "
+        f"--draft {ts_job}/RC-2",
+        f"orcamon run {ts_job}/RC-2 --no-focus",
+        f"orcamon wait {ts_job}/RC-2 --until done --timeout {plan.timeout('OPT_TIMEOUT')}",
+    ]
+
+
+def _scan_full(plan: Plan, ec: str, ec_i: int, ec_j: int) -> list:
+    scan = f"{ec}/scan"
+    lines = [
+        f"mkdir -p {scan}",
+        f"orcamon derive {ec}/opt --scan-distance {ec_i} {ec_j} "
+        f"{plan.end:.4f} {COARSE_STEPS} --keywords {keywords('Opt', plan.pal)} "
+        f"--no-focus --draft {scan}/coarse",
+        f"orcamon run {scan}/coarse --no-focus",
+        f"orcamon wait {scan}/coarse --until done --timeout {plan.timeout('SCAN_TIMEOUT')}",
+        f"orcamon derive {scan}/coarse --step K --scan-from START "
+        f"--scan-distance {ec_i} {ec_j} END {FINE_STEPS} "
+        f"--keywords {keywords('Opt', plan.pal)} --no-focus --draft {scan}/fine",
+        f"orcamon run {scan}/fine --no-focus",
+        f"orcamon wait {scan}/fine --until done --timeout {plan.timeout('SCAN_TIMEOUT')}",
+        f"orcamon derive {scan}/fine --step N "
+        f"--keywords {keywords('OptTS Freq', plan.pal)} --no-focus "
+        f"--draft {scan}/ts",
+        f"orcamon run {scan}/ts --no-focus",
+        f"orcamon wait {scan}/ts --until done --timeout {plan.timeout('TS_TIMEOUT')}",
+        f"# the draft's %geom block: Calc_Hess true, "
+        f"TS_Active_Atoms {ec_i} {ec_j} end",
+    ]
+    lines += _irc_full(plan, f"{scan}/ts")
+    lines.append(f"orcamon changes {scan}/ts/RC {scan}/ts/PC "
+                 f"--against {ec}/set.json")
     return lines
 
 
@@ -654,6 +853,10 @@ def _plan_prefix(plan: Plan) -> list:
                              f"--no-focus --draft partners/{name}")
         for name in ("A", "B"):
             lines.append(f"orcamon sites partners/{name} --no-fukui --json")
+    if run.get("mapped") and not (plan.tree is not None
+                                  and (plan.tree / "set.json").is_file()):
+        lines.append(f"orcamon propose partners/A partners/B "
+                     f"--mapped '{run['mapped']}'")
     for name in ("A", "B"):
         if plan.drafts[name].rigid or (view is not None
                                        and view.finished(f"crest/{name}")):
@@ -686,7 +889,12 @@ def _chain_from_tree(plan: Plan) -> list:
     return lines
 
 
-def _chain(plan: Plan, ec: str, number: int, ec_i: int, ec_j: int) -> list:
+def _chain(plan: Plan, ec: str, number: int, ec_i: int, ec_j: int,
+           failed_ts=(), failed_jobs=(), attempted=()) -> list:
+    """The next step of one encounter complex's chain, from the set and the
+    tree: the optimised EC, the resolved set, the Aligned EC, the Target
+    complex, the NEB-TS, the gate, the IRC and endpoints, and the one-bond
+    scan fallback."""
     view = plan.view
     lines = []
 
@@ -696,6 +904,9 @@ def _chain(plan: Plan, ec: str, number: int, ec_i: int, ec_j: int) -> list:
     def stop(marker):
         lines.append(f"# {ec}: {marker}")
         return True
+
+    def announce(key, line):
+        lines.extend(plan.announce((ec, *key), line))
 
     # 1. the optimised EC
     if not done(f"{ec}/opt"):
@@ -707,105 +918,122 @@ def _chain(plan: Plan, ec: str, number: int, ec_i: int, ec_j: int) -> list:
         lines.append(f"orcamon run {ec}/opt --no-focus")
         lines.append(f"orcamon wait {ec}/opt --until done --timeout {plan.timeout('OPT_TIMEOUT')}")
         return lines
-    distance = (view.measure(f"{ec}/opt", ec_i, ec_j)
-                if view is not None else None)
-    if distance is not None and distance <= plan.end + REACTED_WITHIN:
-        stop("no barrier: the optimised EC's pair is already within 0.3 A of END")
-        return lines
 
-    # 2. the coarse scan
-    if not done(f"{ec}/scan/coarse"):
-        lines.append(f"orcamon derive {ec}/opt --scan-distance {ec_i} {ec_j} "
-                     f"{plan.end:.4f} {COARSE_STEPS} "
+    # 2. the set resolved to this EC
+    refusal = plan.refusal(ec)
+    if refusal:
+        stop(f"built failed: {refusal}")
+        return lines
+    set_job = f"{ec}/set.json"
+    if plan.set_document(ec) is None:
+        lines.append(f"orcamon propose --resolve {ec}/opt --out {set_job}")
+        return lines
+    formed = plan.formed_count(ec)
+    pairs = plan.set_pairs(ec)
+
+    # 3. the Aligned EC
+    if not done(f"{ec}/aligned-constrained"):
+        lines.append(f"orcamon derive {ec}/opt --from-set {set_job} --stage aligned "
                      f"--keywords {keywords('Opt', plan.pal)} --no-focus "
-                     f"--draft {ec}/scan/coarse")
-        lines.append(f"orcamon run {ec}/scan/coarse --no-focus")
-        lines.append(f"orcamon wait {ec}/scan/coarse --until done --timeout {plan.timeout('SCAN_TIMEOUT')}")
+                     f"--draft {ec}/aligned-constrained")
+        lines.append(f"orcamon run {ec}/aligned-constrained --no-focus")
+        lines.append(f"orcamon wait {ec}/aligned-constrained --until done --timeout "
+                     f"{plan.timeout('ALIGNED_TIMEOUT')}")
         return lines
-    if view is not None and view.max_row(f"{ec}/scan/coarse") is None:
-        stop("no barrier: the coarse scan's highest point is its first or its last")
+    if not done(f"{ec}/aligned"):
+        lines.append(f"orcamon derive {ec}/aligned-constrained --like {ec}/opt "
+                     f"--no-focus --draft {ec}/aligned")
+        lines.append(f"orcamon run {ec}/aligned --no-focus")
+        lines.append(f"orcamon wait {ec}/aligned --until done --timeout "
+                     f"{plan.timeout('ALIGNED_TIMEOUT')}")
+        return lines
+    aligned = plan.check(f"{ec}/opt", f"{ec}/aligned", set_job)
+    announce(("aligned-check",), f"orcamon changes {ec}/opt {ec}/aligned "
+             f"--against {set_job}")
+    if aligned is True:
+        stop("barrierless, product reached: the Aligned EC is the set's product")
         return lines
 
-    # 3. the fine scan
-    fine_job = f"{ec}/scan/fine"
-    if not done(fine_job):
-        k, start, end = plan.fine_window(ec)
-        lines.append(f"orcamon derive {ec}/scan/coarse --step {k} --scan-from {start} "
-                     f"--scan-distance {ec_i} {ec_j} {end} {FINE_STEPS} "
+    # 4. the Target complex
+    source = plan.source(ec)
+    if not done(f"{ec}/target-constrained"):
+        lines.append(f"orcamon derive {source} --from-set {set_job} --stage target "
                      f"--keywords {keywords('Opt', plan.pal)} --no-focus "
-                     f"--draft {fine_job}")
-        lines.append(f"orcamon run {fine_job} --no-focus")
-        lines.append(f"orcamon wait {fine_job} --until done --timeout {plan.timeout('SCAN_TIMEOUT')}")
+                     f"--draft {ec}/target-constrained")
+        lines.append(f"orcamon run {ec}/target-constrained --no-focus")
+        lines.append(f"orcamon wait {ec}/target-constrained --until done --timeout "
+                     f"{plan.timeout('TARGET_TIMEOUT')}")
         return lines
-    if view is not None and fine_job == f"{ec}/scan/fine":
-        rows = view.scan(fine_job)
-        top = view.top_row(fine_job)
-        if top is not None and rows and top[0] in (0, len(rows) - 1):
-            # An edge maximum moves the window one coarse step that way, once,
-            # clipped to the coarse range: the coarse maximum's window is
-            # K = M - 1, so the lower edge moves K down one, the upper edge up.
-            k, _start, _end = plan.fine_window(ec)
-            if k.isdigit():
-                moved = int(k) - 1 if top[0] == 0 else int(k) + 1
-                moved = max(1, moved)
-                last = min(moved + 2, COARSE_STEPS)
-                start = view.coordinate(f"{ec}/scan/coarse", moved)
-                end = view.coordinate(f"{ec}/scan/coarse", last)
-                if start is not None and end is not None and not done(f"{ec}/scan/fine-2"):
-                    lines.append(f"orcamon derive {ec}/scan/coarse --step {moved} "
-                                 f"--scan-from {start:.4f} --scan-distance {ec_i} "
-                                 f"{ec_j} {end:.4f} {FINE_STEPS} "
-                                 f"--keywords {keywords('Opt', plan.pal)} --no-focus "
-                                 f"--draft {ec}/scan/fine-2")
-                    lines.append(f"orcamon run {ec}/scan/fine-2 --no-focus")
-                    lines.append(f"orcamon wait {ec}/scan/fine-2 --until done "
-                                 f"--timeout {plan.timeout('SCAN_TIMEOUT')}")
-                    return lines
-                fine_job = f"{ec}/scan/fine-2"
+    if not done(f"{ec}/target"):
+        lines.append(f"orcamon derive {ec}/target-constrained --like {ec}/opt "
+                     f"--no-focus --draft {ec}/target")
+        lines.append(f"orcamon run {ec}/target --no-focus")
+        lines.append(f"orcamon wait {ec}/target --until done --timeout "
+                     f"{plan.timeout('TARGET_TIMEOUT')}")
+        return lines
+    target = plan.check(source, f"{ec}/target", set_job)
+    announce(("target-check",), f"orcamon changes {source} {ec}/target "
+             f"--against {set_job}")
+    if target is False:
+        if formed > 1:
+            stop("no stable product: the Target complex reverted")
+            return lines
+        return _scan_chain(plan, ec, number, ec_i, ec_j, reason="revert",
+                           failed_jobs=failed_jobs)
 
-    # 4. the TS
+    # 5. the NEB-TS and its gate
     ts_job = f"{ec}/ts"
     if not done(ts_job):
-        n = plan.ts_step(ec, fine_job)
-        lines.append(f"orcamon derive {fine_job} --step {n} "
-                     f"--keywords {keywords('OptTS Freq', plan.pal)} --no-focus "
+        if ec in failed_ts or ec in attempted:
+            if formed == 1:
+                return _scan_chain(plan, ec, number, ec_i, ec_j, reason="neb",
+                           failed_jobs=failed_jobs)
+            stop("gate failed: the NEB-TS job did not finish")
+            return lines
+        lines.append(f"orcamon derive {source} --neb-ts {ec}/target --neb-images 8 "
+                     f"--keywords {keywords('NEB-TS Freq', plan.pal)} --no-focus "
                      f"--draft {ts_job}")
         lines.append(f"orcamon run {ts_job} --no-focus")
-        lines.append(f"orcamon wait {ts_job} --until done --timeout {plan.timeout('TS_TIMEOUT')}")
-        lines.append(f"# the draft's %geom block: Calc_Hess true, "
-                     f"TS_Active_Atoms {ec_i} {ec_j} end")
+        lines.append(f"orcamon wait {ts_job} --until done --timeout {plan.timeout('NEB_TIMEOUT')}")
         return lines
-    passed = gate(view, ts_job, (ec_i, ec_j)) if view is not None else None
+    passed = gate(view, ts_job, pairs) if view is not None else None
+    if plan.neb_edge(ec):
+        stop("barrierless, product reached: the NEB-TS path's highest image is an end")
+        return lines
     if passed is not True:
-        # The NEB-TS fallback.
-        if not done(f"{ec}/ts/neb"):
-            lines.append(f"orcamon derive {ec}/scan/coarse --step {COARSE_STEPS} "
-                         f"--keywords {keywords('Opt', plan.pal)} --no-focus "
-                         f"--draft {ec}/scan/end-opt")
-            lines.append(f"orcamon run {ec}/scan/end-opt --no-focus")
-            lines.append(f"orcamon wait {ec}/scan/end-opt --until done "
-                         f"--timeout {plan.timeout('OPT_TIMEOUT')}")
-            lines.append(f"orcamon geom {fine_job} --step {plan.ts_step(ec, fine_job)} "
-                         f"> {ec}/scan/fine-max.xyz")
-            lines.append(f"orcamon derive {ec}/opt --neb-ts {ec}/scan/end-opt "
-                         f"--neb-images 8 --neb-ts-guess {ec}/scan/fine-max.xyz "
-                         f"--keywords {keywords('NEB-TS Freq', plan.pal)} --no-focus "
-                         f"--draft {ec}/ts/neb")
-            lines.append(f"orcamon run {ec}/ts/neb --no-focus")
-            lines.append(f"orcamon wait {ec}/ts/neb --until done --timeout {plan.timeout('NEB_TIMEOUT')}")
-            return lines
-        ts_job = f"{ec}/ts/neb"
-        passed = gate(view, ts_job, (ec_i, ec_j)) if view is not None else None
-        if passed is not True:
-            stop("gate failed: no TS passed")
-            return lines
-        lines.append(f"# {ec}: ec-{number}/ts failed the gate; scored from {ts_job}")
+        if formed == 1:
+            return _scan_chain(plan, ec, number, ec_i, ec_j, reason="gate",
+                               failed_jobs=failed_jobs)
+        stop("gate failed: no TS passed")
+        return lines
 
-    if view is not None and duplicate(view, ts_job, number, (ec_i, ec_j)):
+    if view is not None and duplicate(plan, ts_job, number, ec):
         stop(f"duplicate of ec-{number - 1}'s TS; the chain stops here")
         return lines
 
-    # 5. the IRC and the endpoints
+    # 7. the IRC and the endpoints
+    lines += _irc_chain(plan, ec, ts_job)
+    if lines:
+        return lines
+    announce(("irc-check",), f"orcamon changes {ts_job}/RC {ts_job}/PC "
+             f"--against {set_job}")
+    lines.append(f"# {ec}: the chain is finished (RC and PC have no imaginary mode)")
+    return lines
+
+
+def _irc_chain(plan: Plan, ec: str, ts_job: str) -> list:
+    """The IRC and the two endpoints under a passing TS: the next unfinished
+    step, or nothing when both endpoints are clean."""
+    view = plan.view
+    lines = []
+
+    def done(job):
+        return view is not None and view.finished(job)
+
+    def stop(marker):
+        lines.append(f"# {ec}: {marker}")
+        return lines
+
     if not done(f"{ts_job}/irc"):
         lines.append(f"orcamon derive {ts_job} --irc --irc-steps {FRAMES} "
                      f"--keywords {keywords('IRC', plan.pal)} --no-focus "
@@ -826,8 +1054,7 @@ def _chain(plan: Plan, ec: str, number: int, ec_i: int, ec_j: int) -> list:
                 lines.append(f"orcamon wait {job} --until done --timeout {plan.timeout('OPT_TIMEOUT')}")
                 return lines
             if view is not None and view.imaginary(retry):
-                stop(f"endpoints failed: {retry} keeps an imaginary mode")
-                return lines
+                return stop(f"endpoints failed: {retry} keeps an imaginary mode")
             continue
         if view is not None and view.imaginary(job):
             if not done(retry):
@@ -837,16 +1064,113 @@ def _chain(plan: Plan, ec: str, number: int, ec_i: int, ec_j: int) -> list:
                 lines.append(f"orcamon wait {retry} --until done --timeout {plan.timeout('OPT_TIMEOUT')}")
                 return lines
             if view is not None and view.imaginary(retry):
-                stop(f"endpoints failed: {retry} keeps an imaginary mode")
-                return lines
+                return stop(f"endpoints failed: {retry} keeps an imaginary mode")
+    return lines
+
+
+def _scan_chain(plan: Plan, ec: str, number: int, ec_i: int, ec_j: int,
+                reason: str, failed_jobs=()) -> list:
+    """The one-bond fallback: the coarse and fine scans, the OptTS under
+    `ec-G/scan/ts`, its gate, duplicates, IRC and endpoints."""
+    view = plan.view
+    scan = f"{ec}/scan"
+    coarse, fine, ts_job = f"{scan}/coarse", f"{scan}/fine", f"{scan}/ts"
+    lines = []
+
+    def done(job):
+        return view is not None and view.finished(job)
+
+    def stop(marker):
+        lines.append(f"# {ec}: {marker}")
+        return lines
+
+    if not done(coarse):
+        lines.append(f"orcamon derive {ec}/opt --scan-distance {ec_i} {ec_j} "
+                     f"{plan.end:.4f} {COARSE_STEPS} "
+                     f"--keywords {keywords('Opt', plan.pal)} --no-focus "
+                     f"--draft {coarse}")
+        lines.append(f"orcamon run {coarse} --no-focus")
+        lines.append(f"orcamon wait {coarse} --until done --timeout {plan.timeout('SCAN_TIMEOUT')}")
+        return lines
+    if view is not None and view.max_row(coarse) is None:
+        if reason == "revert":
+            stop("no stable product: the Target complex reverted and the scan "
+                 "fallback has no barrier")
+        else:
+            stop("no barrier: the coarse scan's highest point is its first or its last")
+        return lines
+
+    fine_job = fine
+    if not done(fine_job):
+        k, start, end = plan.fine_window(ec)
+        lines.append(f"orcamon derive {coarse} --step {k} --scan-from {start} "
+                     f"--scan-distance {ec_i} {ec_j} {end} {FINE_STEPS} "
+                     f"--keywords {keywords('Opt', plan.pal)} --no-focus "
+                     f"--draft {fine_job}")
+        lines.append(f"orcamon run {fine_job} --no-focus")
+        lines.append(f"orcamon wait {fine_job} --until done --timeout {plan.timeout('SCAN_TIMEOUT')}")
+        return lines
+    if view is not None and fine_job == fine:
+        rows = view.scan(fine_job)
+        top = view.top_row(fine_job)
+        if top is not None and rows and top[0] in (0, len(rows) - 1):
+            # An edge maximum moves the window one coarse step that way, once,
+            # clipped to the coarse range, as the fine scan's rule says.
+            k, _start, _end = plan.fine_window(ec)
+            if k.isdigit():
+                moved = int(k) - 1 if top[0] == 0 else int(k) + 1
+                moved = max(1, moved)
+                last = min(moved + 2, COARSE_STEPS)
+                start = view.coordinate(coarse, moved)
+                end = view.coordinate(coarse, last)
+                if start is not None and end is not None and not done(f"{scan}/fine-2"):
+                    lines.append(f"orcamon derive {coarse} --step {moved} "
+                                 f"--scan-from {start:.4f} --scan-distance {ec_i} "
+                                 f"{ec_j} {end:.4f} {FINE_STEPS} "
+                                 f"--keywords {keywords('Opt', plan.pal)} --no-focus "
+                                 f"--draft {scan}/fine-2")
+                    lines.append(f"orcamon run {scan}/fine-2 --no-focus")
+                    lines.append(f"orcamon wait {scan}/fine-2 --until done "
+                                 f"--timeout {plan.timeout('SCAN_TIMEOUT')}")
+                    return lines
+                fine_job = f"{scan}/fine-2"
+
+    if not done(ts_job):
+        if ts_job in failed_jobs:
+            stop("gate failed: no TS passed")
+            return lines
+        n = plan.ts_step(ec, fine_job)
+        lines.append(f"orcamon derive {fine_job} --step {n} "
+                     f"--keywords {keywords('OptTS Freq', plan.pal)} --no-focus "
+                     f"--draft {ts_job}")
+        lines.append(f"orcamon run {ts_job} --no-focus")
+        lines.append(f"orcamon wait {ts_job} --until done --timeout {plan.timeout('TS_TIMEOUT')}")
+        lines.append(f"# the draft's %geom block: Calc_Hess true, "
+                     f"TS_Active_Atoms {ec_i} {ec_j} end")
+        return lines
+    pairs = plan.set_pairs(ec)
+    passed = gate(view, ts_job, pairs) if view is not None else None
+    if passed is not True:
+        stop("gate failed: no TS passed")
+        return lines
+    if view is not None and duplicate(plan, ts_job, number, ec):
+        stop(f"duplicate of ec-{number - 1}'s TS; the chain stops here")
+        return lines
+    lines += _irc_chain(plan, ec, ts_job)
+    if lines:
+        return lines
+    set_job = f"{ec}/set.json"
+    lines.extend(plan.announce((ec, "scan-irc-check"),
+                               f"orcamon changes {ts_job}/RC {ts_job}/PC "
+                               f"--against {set_job}"))
     lines.append(f"# {ec}: the chain is finished (RC and PC have no imaginary mode)")
     return lines
 
 
-def gate(view: View, job: str, pair) -> bool:
-    """Exactly one imaginary mode, and both pair atoms among the 8 atoms
-    `freqs --mode` lists by default."""
-    if view is None or not view.exists(job):
+def gate(view: View, job: str, pairs) -> bool:
+    """Exactly one imaginary mode, and both atoms of at least one change in
+    the set among the 8 atoms `freqs --mode` lists by default."""
+    if view is None or not view.exists(job) or not pairs:
         return False
     imaginary = view.imaginary(job)
     if imaginary is None or len(imaginary) != 1:
@@ -855,43 +1179,55 @@ def gate(view: View, job: str, pair) -> bool:
                                 "--json")
     atoms = ((document or {}).get("mode") or {}).get("atoms") or []
     listed = [row.get("atom") for row in atoms]
-    return all(atom in listed for atom in pair)
+    return any(one in listed and other in listed for one, other in pairs)
 
 
-def passing_ts(view: View, ec: str, pair):
-    """The TS of one encounter complex that passed the gate: its own
-    `ec/ts` or, when that failed, its NEB-TS fallback `ec/ts/neb`."""
-    for job in (f"{ec}/ts", f"{ec}/ts/neb"):
-        if view.exists(job) and gate(view, job, pair):
+def passing_ts(view: View, ec: str, pairs):
+    """The TS of one encounter complex that passed the gate: its NEB-TS
+    `ec/ts` or its one-bond fallback `ec/scan/ts`."""
+    for job in (f"{ec}/ts", f"{ec}/scan/ts"):
+        if view.exists(job) and gate(view, job, pairs):
             return job
     return None
 
 
-def duplicate(view: View, job: str, number: int, pair) -> bool:
+def duplicate(plan: Plan, job: str, number: int, ec: str) -> bool:
     """Whether a passing TS repeats a passing TS of a lower-numbered EC: the
-    energy within 0.4 kJ/mol, the imaginary frequency within 5 cm-1 and the
-    pair's distance within 0.02 A, all three. Only a lower EC's TS that
-    passed the gate is compared."""
+    energy within 0.4 kJ/mol, the imaginary frequency within 5 cm-1 and every
+    changed bond in the set within 0.02 A. Only a lower EC's TS that passed
+    the gate is compared."""
     if number <= 1:
         return False
+    view = plan.view
     energy = view.energy(job)
     imaginary = view.imaginary(job)
-    distance = view.measure(job, pair[0], pair[1])
-    if energy is None or not imaginary or distance is None:
+    pairs = plan.set_pairs(ec)
+    if energy is None or not imaginary or not pairs:
+        return False
+    distances = [view.measure(job, one, other) for one, other in pairs]
+    if any(distance is None for distance in distances):
         return False
     for lower in range(1, number):
-        earlier = passing_ts(view, f"ec-{lower}", pair)
+        lower_ec = f"ec-{lower}"
+        lower_pairs = plan.set_pairs(lower_ec) or pairs
+        earlier = passing_ts(view, lower_ec, lower_pairs)
         if earlier is None:
             continue
         other_energy = view.energy(earlier)
         other_imaginary = view.imaginary(earlier)
-        other_distance = view.measure(earlier, pair[0], pair[1])
-        if None in (other_energy, other_distance) or not other_imaginary:
+        if other_energy is None or not other_imaginary:
             continue
-        if (abs(energy - other_energy) * HARTREE_KJ <= ONE_ENERGY
-                and abs(imaginary[0]["cm1"] - other_imaginary[0]["cm1"])
-                <= ONE_FREQUENCY
-                and abs(distance - other_distance) <= ONE_DISTANCE):
+        if abs(energy - other_energy) * HARTREE_KJ > ONE_ENERGY:
+            continue
+        if abs(imaginary[0]["cm1"] - other_imaginary[0]["cm1"]) > ONE_FREQUENCY:
+            continue
+        agrees = True
+        for (one, other), distance in zip(pairs, distances):
+            other_distance = view.measure(earlier, one, other)
+            if other_distance is None or abs(distance - other_distance) > ONE_DISTANCE:
+                agrees = False
+                break
+        if agrees:
             return True
     return False
 
@@ -1297,7 +1633,8 @@ def _run_once(arm, tree, run, entry, drafts, cores, limit_seconds, binaries,
     env = run_env(arm, tree, binaries)
     deadline = time.time() + limit_seconds
     state = {"failed": [], "limit": [], "last": "ec-1/opt",
-             "resumed": set(), "unrunnable": None}
+             "resumed": set(), "unrunnable": None, "neb_failed": set(),
+             "ts_failed": set(), "attempted": set()}
 
     try:
         found = {name: drafts.ensure(tree, name,
@@ -1334,6 +1671,18 @@ def _run_once(arm, tree, run, entry, drafts, cores, limit_seconds, binaries,
     def refused(done, line):
         """The job a refused writer line would have written."""
         return _draft_of(line) or _job_of(line)
+
+    def refused_set(tree, line, done):
+        """`propose` refused the set it was asked to write: its message goes
+        beside the set's path, where the scorer reads it as built failed."""
+        import shlex
+
+        argv = shlex.split(line)
+        out = argv[argv.index("--out") + 1] if "--out" in argv else "set.json"
+        path = Path(tree) / out
+        refusal = path.parent / "set.refused"
+        refusal.parent.mkdir(parents=True, exist_ok=True)
+        refusal.write_text((done.stdout + done.stderr).strip()[-300:] + "\n")
 
     # The conformer searches run first, each alone with every CPU: the guest
     # points the docking job takes are read from their finished ensembles.
@@ -1393,6 +1742,9 @@ def _run_once(arm, tree, run, entry, drafts, cores, limit_seconds, binaries,
                 and done.returncode != 0:
             state["failed"].append(refused(done, line))
             break
+        if verb == "propose" and done is not None and done.returncode != 0:
+            refused_set(tree, line, done)
+            break
         if verb == "run" and done is not None and done.returncode != 0:
             job = _job_of(line)
             if job in state["resumed"] and not view.finished(job):
@@ -1424,12 +1776,15 @@ def _run_once(arm, tree, run, entry, drafts, cores, limit_seconds, binaries,
 
     def chain(number: int) -> None:
         ec = f"ec-{number}"
-        (tree / ec / "scan").mkdir(parents=True, exist_ok=True)
+        (tree / ec).mkdir(parents=True, exist_ok=True)
         while not active["stop"].is_set():
             if time.time() >= deadline:
                 state["limit"].append(state["last"])
                 return
-            lines = _chain(plan, ec, number, ec_i, ec_j)
+            lines = _chain(plan, ec, number, ec_i, ec_j,
+                           failed_ts=state["neb_failed"],
+                           failed_jobs=state["ts_failed"],
+                           attempted=state["attempted"])
             steps = [line for line in lines if line.startswith("orcamon ")]
             if not steps:
                 return
@@ -1437,19 +1792,33 @@ def _run_once(arm, tree, run, entry, drafts, cores, limit_seconds, binaries,
                 if active["stop"].is_set():
                     return
                 verb = line.split()[1]
+                if verb in ("derive", "displace"):
+                    draft = _draft_of(line)
+                    if draft:
+                        (tree / Path(draft).parent).mkdir(parents=True,
+                                                          exist_ok=True)
                 if verb in ("derive", "displace") and drafted(_draft_of(line)):
                     # The interrupted run wrote this draft; the run line
                     # after it starts it again with --rerun.
                     continue
                 done = execute_line(line)
+                if verb == "run" and _job_of(line) == f"{ec}/ts":
+                    state["attempted"].add(ec)
+                if verb == "changes" and done is not None:
+                    log(f"{line} -> {' '.join((done.stdout or '').split())}")
                 if verb == "derive":
                     draft = _draft_of(line)
                     if draft.endswith("/opt"):
                         opt_geom(tree / draft / "job.inp")
-                    if draft.endswith("/ts"):
+                    if draft.endswith("/scan/ts"):
                         ts_geom(tree / draft / "job.inp", ec_i, ec_j)
                     if done is not None and done.returncode != 0:
                         state["failed"].append(refused(done, line))
+                        return
+                    continue
+                if verb == "propose":
+                    if done is not None and done.returncode != 0:
+                        refused_set(tree, line, done)
                         return
                     continue
                 if verb == "displace":
@@ -1457,11 +1826,17 @@ def _run_once(arm, tree, run, entry, drafts, cores, limit_seconds, binaries,
                         state["failed"].append(refused(done, line))
                         return
                     continue
-                if verb == "geom" and done is not None and done.returncode != 0:
-                    state["failed"].append(_job_of(line))
-                    return
                 if verb == "run" and done is not None and done.returncode != 0:
                     job = _job_of(line)
+                    if job == f"{ec}/ts":
+                        # The NEB-TS failed: a one-bond set falls back to the
+                        # scan, a larger one reports the gate from the tree.
+                        if plan.formed_count(ec) == 1:
+                            state["neb_failed"].add(ec)
+                        return
+                    if job == f"{ec}/scan/ts":
+                        state["ts_failed"].add(job)
+                        return
                     if job in state["resumed"] and not view.finished(job):
                         state["unrunnable"] = (
                             job, (done.stdout + done.stderr).strip()[-300:])
