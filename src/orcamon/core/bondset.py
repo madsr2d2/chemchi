@@ -133,6 +133,30 @@ def reacting_pair(document: dict) -> int:
     return document["changes"].index(chosen)
 
 
+def numbering(document: dict) -> tuple:
+    """Every partner atom's number in partner numbering -- A's atoms, then
+    B's -- and the element list that numbering gives: `({(label, atom):
+    number}, elements)`."""
+    index: dict = {}
+    labels: list = []
+    for item in document["partners"]:
+        for position, element in enumerate(item["elements"]):
+            index[(item["label"], position)] = len(labels)
+            labels.append(element)
+    return index, labels
+
+
+def partner_graph(document: dict):
+    """The two partners as one labelled graph over partner numbering, which
+    is the graph an encounter complex's own bond graph must match."""
+    from . import graph as graphs
+
+    index, labels = numbering(document)
+    bonds = [(index[(item["label"], first)], index[(item["label"], second)], "")
+             for item in document["partners"] for first, second in item["bonds"]]
+    return graphs.graph(labels, bonds)
+
+
 def planned_graph(document: dict):
     """The planned reaction as a condensed graph over the partners' atoms:
     every partner bond is kept unless the set breaks it, every formed change
@@ -144,12 +168,7 @@ def planned_graph(document: dict):
     """
     from . import graph as graphs
 
-    labels: list = []
-    index: dict = {}
-    for item in document["partners"]:
-        for position, element in enumerate(item["elements"]):
-            index[(item["label"], position)] = len(labels)
-            labels.append(element)
+    index, labels = numbering(document)
     before = {tuple(sorted((index[(item["label"], first)], index[(item["label"], second)])))
               for item in document["partners"] for first, second in item["bonds"]}
     formed, broken = set(), set()
@@ -162,13 +181,17 @@ def planned_graph(document: dict):
 def lines(document: dict) -> list:
     """The set as the step-1 question shows it: one line per change, every
     atom with its label, number and element, the Reacting pair marked, then
-    the line naming the set's source."""
+    the line naming the set's source. A resolved copy shows each change's
+    encounter-complex numbers beside the partners'."""
     parts = []
     for index, change in enumerate(document["changes"]):
         first, second = change["atoms"]
         text = (f"{KIND_WORDS.get(change['kind'], change['kind'])} "
                 f"{first[0]}{first[1]}({element(document, first)})"
                 f"–{second[0]}{second[1]}({element(document, second)})")
+        if document.get("resolved"):
+            ec_first, ec_second = document["resolved"]["changes"][index]
+            text += f" [EC {ec_first}–{ec_second}]"
         if index == document["reacting_pair"]:
             text += " (Reacting pair)"
         parts.append(text)
