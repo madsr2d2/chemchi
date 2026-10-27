@@ -2567,6 +2567,7 @@ def cmd_benchmark_list(args) -> int:
 def cmd_benchmark_score(args) -> int:
     """Score finished run trees, or a bonds-level input, against the set."""
     listing = benchmark_code()
+    from benchmark import arm as procedure
     from benchmark import scorer, store
 
     if not args.entry:
@@ -2603,23 +2604,26 @@ def cmd_benchmark_score(args) -> int:
     try:
         for rid in args.entry:
             entry = by_id[rid]
-            pair = None
-            if reader is not None and entry["scope"] == "in":
-                ecs = reader.ecs()
-                if ecs:
-                    pair = reader.scan_pair(f"{ecs[0]}/scan/coarse")
             finished = None
+            siblings = [other for other in document["entries"]
+                        if other["scope"] == listing.IN_SCOPE
+                        and other["pair_key"] == entry["pair_key"]
+                        and other["id"] != entry["id"]]
             if args.outcomes and reader is not None:
-                finished = store.find(stored, entry["pair_key"], pair,
+                finished = store.find(stored, entry["pair_key"],
+                                      procedure.cgr_class(document, entry),
                                       args.score_tree, entry["id"])
             if finished is not None:
                 result = {key: value for key, value in finished.items() if key != "tree"}
                 result["resumed"] = True
             elif reader is not None:
-                result = scorer.score_entry(entry, reader, args.score_tree)
+                result = scorer.score_entry(entry, reader, args.score_tree,
+                                            siblings)
             else:
                 result = scorer.score_bonds(entry, bonds)
             if args.outcomes and finished is None:
+                if entry["scope"] == listing.IN_SCOPE:
+                    result["cgr"] = procedure.cgr_class(document, entry)
                 store.append(args.outcomes, result, args.score_tree)
             results.append(result)
     finally:

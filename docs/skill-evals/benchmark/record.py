@@ -211,7 +211,7 @@ def pair_table(document: dict, outcomes: list) -> list:
     for key in listing.pair_keys(document):
         entries = [entry for entry in document["entries"]
                    if entry["scope"] == listing.IN_SCOPE and entry["pair_key"] == key]
-        runs = {(tuple(line.get("reacting_pair") or ()), line.get("tree"))
+        runs = {(line.get("cgr"), line.get("tree"))
                 for line in outcomes
                 if arm_of(line) == "procedure" and line.get("pair_key") == key}
         hits = sum(1 for entry in entries if best.get(entry["id"]) == "hit")
@@ -255,9 +255,9 @@ def run_table(outcomes: list) -> list:
     for line in outcomes:
         if arm_of(line) != "procedure":
             continue
-        key = (line.get("pair_key"), tuple(line.get("reacting_pair") or ()),
-               line.get("tree"))
+        key = (line.get("pair_key"), line.get("cgr"), line.get("tree"))
         row = runs.setdefault(key, {"pair_key": line.get("pair_key"),
+                                   "cgr": line.get("cgr"),
                                    "reacting_pair": list(line.get("reacting_pair") or []),
                                    "wall_s": line.get("wall_s"),
                                    "verdict": line.get("verdict") or line.get("stage"),
@@ -277,6 +277,7 @@ def another_reaction_table(outcomes: list) -> list:
         for change in line.get("other_changes") or []:
             rows.append({"entry": line.get("entry"), "pair_key": line.get("pair_key"),
                          "reacting_pair": list(line.get("reacting_pair") or []),
+                         "sibling": line.get("sibling"),
                          "ts": change.get("ts"),
                          "formed": change.get("formed") or [],
                          "broken": change.get("broken") or []})
@@ -418,11 +419,12 @@ def render(document: dict, record: dict) -> str:
     rows = []
     for run in record["runs"]:
         hit = run["hit"]
-        rows.append([run["pair_key"], " ".join(str(atom) for atom in run["reacting_pair"]),
+        rows.append([run["pair_key"], run.get("cgr") or "",
+                     " ".join(str(atom) for atom in run["reacting_pair"]),
                      _wall(run["wall_s"]), run["verdict"],
                      f"{hit['entry']} at {hit['ts']}" if hit else "none"])
-    lines.append(_table(["reactant pair", "reacting pair", "wall time", "verdict",
-                         "hit"], rows))
+    lines.append(_table(["reactant pair", "run", "reacting pair", "wall time",
+                         "verdict", "hit"], rows))
     lines += ["", "## The agent arm's questions", ""]
     if record["questions"]:
         lines.append(_table(["reactant pair", "questions", "ending", "reached"],
@@ -434,8 +436,9 @@ def render(document: dict, record: dict) -> str:
     lines += ["", "## Another reaction", ""]
     if record["another_reaction"]:
         lines.append(_table(
-            ["entry", "reactant pair", "TS", "formed", "broken"],
-            [[row["entry"], row["pair_key"], row["ts"],
+            ["entry", "reactant pair", "sibling", "TS", "formed", "broken"],
+            [[row["entry"], row["pair_key"], row.get("sibling") or "none",
+              row["ts"],
               ", ".join(f"{a}-{b}" for a, b in row["formed"]) or "none",
               ", ".join(f"{a}-{b}" for a, b in row["broken"]) or "none"]
              for row in record["another_reaction"]]))

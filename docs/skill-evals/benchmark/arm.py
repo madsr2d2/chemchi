@@ -167,62 +167,59 @@ def pal_keyword(cores: int, chains: int) -> str:
 # The runs
 # --------------------------------------------------------------------------
 
-def pair_graph(entry: dict):
-    """The reactant pair's graph: both partners' atoms and every bond the
-    reactant complex holds (kept or broken)."""
-    atoms = sorted(entry["atoms"], key=lambda atom: atom["map"])
-    index = {atom["map"]: position for position, atom in enumerate(atoms)}
-    bonds = [(index[bond["atoms"][0]], index[bond["atoms"][1]])
-             for bond in entry["bonds"] if bond["state"] != cgr.FORMED]
-    return graph_of([atom["element"] for atom in atoms], bonds), atoms
+def element_of(entry: dict, map_number: int) -> str:
+    """The element of one of the entry's atoms, by its map number."""
+    return next(atom["element"] for atom in entry["atoms"]
+                if atom["map"] == map_number)
 
 
-class _Classes:
-    """The symmetry classes of each reactant pair, computed once on the first
-    entry of the pair and mapped onto every other entry's numbering: an entry
-    of the same pair is the same molecule in another numbering."""
+def reacting_pair(entry: dict) -> list:
+    """The Reacting pair (#271): the bond the reaction forms between the
+    partners that involves no hydrogen, the lowest atom numbers on a tie; a
+    bond to H only when every forming bond has one."""
+    formed = [sorted(pair) for pair in entry["forming_bonds"]]
+    heavy = [pair for pair in formed
+             if "H" not in (element_of(entry, pair[0]),
+                            element_of(entry, pair[1]))]
+    return list(sorted(heavy or formed)[0])
 
-    def __init__(self):
-        self._pairs = {}
 
-    def classes(self, entry) -> dict:
-        key = entry["pair_key"]
-        if key not in self._pairs:
-            graph, atoms = pair_graph(entry)
-            self._pairs[key] = (graph, [atom["map"] for atom in atoms],
-                                cgr.orbits(graph))
-        graph, maps, classes = self._pairs[key]
-        mine, mine_atoms = pair_graph(entry)
-        mine_maps = [atom["map"] for atom in mine_atoms]
-        if len(mine) != len(graph):
-            raise ArmError(f"{entry['id']}: the pair's reactant graphs differ in size")
-        found = cgr.mapping(mine, graph)
-        if found is None:
-            raise ArmError(f"{entry['id']}: the pair's reactant graphs differ")
-        return {mine_maps[i]: classes[found[i]] for i in range(len(mine_maps))}
+def cgr_class(document: dict, entry: dict) -> str:
+    """The run's CGR class, named by the lowest entry id of the reactant pair
+    whose reference CGR is isomorphic to this entry's. Entries whose
+    reference CGRs are isomorphic share one run; every other entry gets a run
+    of its own."""
+    mine = cgr.reference(entry)
+    for other in document["entries"]:
+        if (other["scope"] != listing.IN_SCOPE
+                or other["pair_key"] != entry["pair_key"]):
+            continue
+        if cgr.isomorphic(mine, cgr.reference(other)):
+            return other["id"]
+    return entry["id"]
 
 
 def runs(document: dict, wanted=None) -> list:
-    """The in-scope entries grouped into runs, keyed by the reactant pair and
-    the unordered pair of the forming bond's two symmetry classes."""
-    grouping = _Classes()
+    """The in-scope entries grouped into runs: one run per entry, except that
+    entries of one reactant pair whose reference CGRs are isomorphic share a
+    run. A run carries its CGR class, the first served entry's mapped
+    reaction, and its Reacting pair, which docking uses."""
     found, by_key = [], {}
     for entry in document["entries"]:
         if entry["scope"] != listing.IN_SCOPE:
             continue
-        classes = grouping.classes(entry)
-        for bond in entry["forming_bonds"]:
-            pair = tuple(sorted((classes[bond[0]], classes[bond[1]])))
-            key = (entry["pair_key"], pair)
-            if key not in by_key:
-                by_key[key] = {"pair_key": entry["pair_key"],
-                               "smiles": list(entry["smiles"]),
-                               "classes": list(pair),
-                               "bond": list(bond),
-                               "entry": entry["id"],
-                               "serves": []}
-                found.append(by_key[key])
-            by_key[key]["serves"].append(entry["id"])
+        class_id = cgr_class(document, entry)
+        key = (entry["pair_key"], class_id)
+        if key not in by_key:
+            by_key[key] = {"pair_key": entry["pair_key"],
+                           "smiles": list(entry["smiles"]),
+                           "cgr": class_id,
+                           "reacting_pair": reacting_pair(entry),
+                           "entry": entry["id"],
+                           "mapped": entry.get("mapped"),
+                           "serves": []}
+            found.append(by_key[key])
+        by_key[key]["serves"].append(entry["id"])
     for run in found:
         run["serves"] = list(dict.fromkeys(run["serves"]))
     if wanted:
@@ -467,7 +464,7 @@ class Plan:
 
     def _reacting_atoms(self):
         """The forming bond mapped into each draft's own numbering."""
-        bond = self.run["bond"]
+        bond = self.run["reacting_pair"]
         partner_of = {atom["map"]: atom["partner"] for atom in self.entry["atoms"]}
         on = {partner_of[bond[0]]: bond[0], partner_of[bond[1]]: bond[1]}
         atoms = {}
@@ -1141,10 +1138,10 @@ def ts_geom(path, one: int, other: int) -> None:
 
 
 def run_key(run: dict) -> tuple:
-    """A run's own key: its reactant pair and the two symmetry classes of its
-    forming bond. The run's position in the list is not part of it, so a
-    benchmark narrowed by --entries and a full one find the same runs."""
-    return (run["pair_key"], tuple(sorted(run["classes"])))
+    """A run's own key: its reactant pair and its CGR class. The run's
+    position in the list is not part of it, so a benchmark narrowed by
+    --entries and a full one find the same runs."""
+    return (run["pair_key"], run["cgr"])
 
 
 def finished_runs(lines: list, run: dict) -> bool:
@@ -1153,9 +1150,8 @@ def finished_runs(lines: list, run: dict) -> bool:
     for line in lines:
         if (line.get("arm") or "procedure") != "procedure":
             continue
-        classes = line.get("classes")
-        if classes is not None and (line.get("pair_key"),
-                                    tuple(sorted(classes))) == wanted:
+        cgr_class = line.get("cgr")
+        if cgr_class is not None and (line.get("pair_key"), cgr_class) == wanted:
             return True
     return False
 
@@ -1165,7 +1161,7 @@ def tree_key(tree) -> tuple | None:
     None for a tree that carries none (one a test or an older run built)."""
     try:
         document = json.loads((Path(tree) / "run.key").read_text())
-        return (document["pair_key"], tuple(sorted(document["classes"])))
+        return (document["pair_key"], document["cgr"])
     except (OSError, ValueError, KeyError, TypeError):
         return None
 
@@ -1194,7 +1190,7 @@ def claim_tree(tree, run: dict) -> Path:
             shutil.move(str(mine), str(tree))
     tree.mkdir(parents=True, exist_ok=True)
     (tree / "run.key").write_text(json.dumps({
-        "pair_key": run["pair_key"], "classes": list(run["classes"])}) + "\n")
+        "pair_key": run["pair_key"], "cgr": run["cgr"]}) + "\n")
     return tree
 
 
@@ -1243,10 +1239,14 @@ def run_all(arm, root, document: dict, binaries: dict, cores: int,
                 log(f"# run {run['number']}: not scored: {problem}")
                 continue
             reader = scorer.Reader(arm, tree)
+            siblings = [other for other in document["entries"]
+                        if other["scope"] == listing.IN_SCOPE
+                        and other["pair_key"] == run["pair_key"]
+                        and other["id"] not in run["serves"]]
             for entry_id in run["serves"]:
-                result = scorer.score_entry(by_id[entry_id], reader, tree)
+                result = scorer.score_entry(by_id[entry_id], reader, tree, siblings)
                 result.update({"arm": "procedure", "wall_s": wall_s,
-                               "classes": list(run["classes"])})
+                               "cgr": run["cgr"]})
                 store.append(outcomes, result, tree)
                 saved.append({**result, "tree": str(tree)})
                 results.append(result)

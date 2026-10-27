@@ -12,8 +12,10 @@ The conversion follows the spec's "The benchmark set" (#257): the partners
 with their atom-map numbers removed and their hydrogens implicit, the charge
 and multiplicity by TS-tools' own rule, a reactant-pair key, the reference
 reaction as a condensed graph (every bond kept, formed or broken), the
-intermolecular forming bonds, and the entry's scope. A reaction whose atom
-maps differ between the two sides is refused, naming the reaction.
+intermolecular forming bonds, and the entry's scope. Each entry also keeps
+its mapped reaction, as given, for the arm's `propose --mapped` line (#276).
+A reaction whose atom maps differ between the two sides is refused, naming
+the reaction.
 """
 from __future__ import annotations
 
@@ -188,9 +190,8 @@ def convert_reaction(reaction_id: str, reaction: str) -> dict:
     }
 
 
-def convert_text(text: str) -> list:
-    """Every reaction of TS-tools' file, in the file's order."""
-    entries = []
+def _reaction_lines(text: str):
+    """Every (ID, reaction) of TS-tools' file, in the file's order."""
     for number, line in enumerate(text.splitlines(), 1):
         line = line.strip()
         if not line or line.startswith("#"):
@@ -199,12 +200,23 @@ def convert_text(text: str) -> list:
         if len(parts) != 2:
             raise ConversionError(f"line {number}: expected ID and reaction, "
                                   f"got {line!r}")
-        entries.append(convert_reaction(parts[0], parts[1].strip()))
-    return entries
+        yield parts[0], parts[1].strip()
+
+
+def convert_text(text: str) -> list:
+    """Every reaction of TS-tools' file, in the file's order."""
+    return [convert_reaction(reaction_id, reaction)
+            for reaction_id, reaction in _reaction_lines(text)]
 
 
 def convert(path: Path) -> dict:
-    entries = convert_text(Path(path).read_text())
+    entries = []
+    for reaction_id, reaction in _reaction_lines(Path(path).read_text()):
+        entry = convert_reaction(reaction_id, reaction)
+        # The arm is given the mapped reaction as TS-tools gives it to
+        # TS-tools' own searcher (`propose --mapped`).
+        entry["mapped"] = reaction
+        entries.append(entry)
     return {
         "notice": NOTICE,
         "source": SOURCE,
