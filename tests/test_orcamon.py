@@ -21477,6 +21477,213 @@ def test_derive_like_takes_the_unconstrained_input():
               f"exit {code} {lines} {(out + err).strip()[:200]}")
 
 
+# --------------------------------------------------------------------------
+# #277: `propose --class` expands the confirmed reaction class and pair into
+# the whole Bond-change set. The partners are drafts `new --smiles` writes;
+# every expected atom and element below is written here.
+# --------------------------------------------------------------------------
+
+
+def _propose_class(root, klass, atoms):
+    return _orcamon(["--root", str(root), "--liveness", "mtime", "--no-cache",
+                     "propose", "partners/A", "partners/B", "--class", klass,
+                     "--atoms", *atoms, "--out", str(root / "set.json")])
+
+
+def _set_numbered_changes(document):
+    """A set's changes as this test writes them: `(kind, ((label, atom), ...))`
+    in the file's own order."""
+    return [(change["kind"],
+             tuple((atom[0], atom[1]) for atom in change["atoms"]))
+            for change in document["changes"]]
+
+
+def test_propose_expands_every_class():
+    print("\n#277: propose --class expands each reaction class into its whole set")
+    import json
+    import tempfile
+    from pathlib import Path
+
+    cases = [
+        # (what, --class, (A's SMILES, B's SMILES), --atoms, expected changes)
+        ("addition, hydroxide + formaldehyde", "addition", ("[OH-]", "C=O"),
+         ["a0", "b0"], [("formed", (("A", 0), ("B", 0)))]),
+        ("addition, thiolate + acrolein's beta-C", "addition",
+         ("[SH-]", "C=CC=O"), ["a0", "b0"],
+         [("formed", (("A", 0), ("B", 0)))]),
+        ("addition-xh, water + formaldehyde", "addition-xh", ("O", "C=O"),
+         ["a0", "b0"], [("formed", (("A", 0), ("B", 0))),
+                        ("formed", (("A", 1), ("B", 1))),
+                        ("broken", (("A", 0), ("A", 1)))]),
+        ("substitution, hydroxide + chloromethane", "substitution",
+         ("[OH-]", "CCl"), ["a0", "b0"],
+         [("formed", (("A", 0), ("B", 0))),
+          ("broken", (("B", 0), ("B", 1)))]),
+        ("o-transfer, dimethyl sulfide + H2O2", "o-transfer", ("CSC", "OO"),
+         ["a1", "b0"], [("formed", (("A", 1), ("B", 0))),
+                        ("broken", (("B", 0), ("B", 1)))]),
+        ("epoxidation, ethylene + H2O2", "epoxidation", ("C=C", "OO"),
+         ["a0", "b0"], [("formed", (("A", 0), ("B", 0))),
+                        ("formed", (("A", 1), ("B", 0))),
+                        ("broken", (("B", 0), ("B", 1)))]),
+        ("h-transfer, methoxide's hydride + formaldehyde", "h-transfer",
+         ("[H][C]([H])([H])[O-]", "C=O"), ["a0", "b0"],
+         [("formed", (("A", 0), ("B", 0))),
+          ("broken", (("A", 0), ("A", 1)))]),
+        ("cycloaddition-4-2, butadiene + ethylene", "cycloaddition-4-2",
+         ("C=CC=C", "C=C"), ["a0", "b0"],
+         [("formed", (("A", 0), ("B", 0))),
+          ("formed", (("A", 3), ("B", 1)))]),
+        ("cycloaddition-3-2, ozone + ethylene", "cycloaddition-3-2",
+         ("[O-][O+]=O", "C=C"), ["a0", "b0"],
+         [("formed", (("A", 0), ("B", 0))),
+          ("formed", (("A", 2), ("B", 1)))]),
+        ("cycloaddition-2-2, two ethylenes", "cycloaddition-2-2",
+         ("C=C", "C=C"), ["a0", "b0"],
+         [("formed", (("A", 0), ("B", 0))),
+          ("formed", (("A", 1), ("B", 1)))]),
+    ]
+    with tempfile.TemporaryDirectory() as tmp:
+        for index, (what, klass, partners, atoms, expected) in enumerate(cases):
+            root = Path(tmp) / f"case{index}"
+            root.mkdir()
+            failed = _partner_drafts(root, list(zip(("A", "B"), partners)))
+            code, out, err = _propose_class(root, klass, atoms)
+            path = root / "set.json"
+            document = json.loads(path.read_text()) if path.is_file() else None
+            check(f"{what}: exit 0 writes the expected set",
+                  failed is None and code == 0 and document is not None
+                  and _set_numbered_changes(document) == expected,
+                  f"{failed or ''} exit {code} {(out + err).strip()[:300]} "
+                  f"{_set_numbered_changes(document) if document else None}")
+            given = tuple(sorted(((token[0].upper(), int(token[1:]))
+                                  for token in atoms[:2]),
+                                 key=lambda atom: (atom[0], atom[1])))
+            check(f"{what}: schema 1, the partners A then B, source class, and the "
+                  f"given pair first",
+                  document is not None and list(document) == SET_TOP_KEYS
+                  and document["schema"] == 1
+                  and [item["label"] for item in document["partners"]] == ["A", "B"]
+                  and document["source"] == {"kind": "class", "value": klass}
+                  and document["reacting_pair"] == 0
+                  and tuple((atom[0], atom[1])
+                            for atom in document["changes"][0]["atoms"]) == given,
+                  f"{document and (list(document), document['source'], document['reacting_pair'])}")
+
+
+def test_propose_class_picks_equivalent_companions():
+    print("\n#277: a class set treats symmetry-equivalent companion atoms as one choice")
+    import json
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        failed = _partner_drafts(root, [("A", "[H][C]([H])([H])[O-]"),
+                                        ("B", "C=O")])
+        signatures = []
+        for atom in ("a0", "a2", "a3"):
+            code, out, err = _propose_class(root, "h-transfer", [atom, "b0"])
+            document = (json.loads((root / "set.json").read_text())
+                        if failed is None and code == 0 else None)
+            signatures.append(None if document is None else
+                              [(change["kind"], tuple(sorted(change["classes"])))
+                               for change in document["changes"]])
+        check("h-transfer named with each of methoxide's three H's gives changes of "
+              "the same symmetry classes",
+              None not in signatures
+              and signatures[0] == signatures[1] == signatures[2]
+              == [("formed", (0, 0)), ("broken", (0, 1))],
+              f"{failed or ''} {signatures}")
+
+        water = Path(tmp) / "water"
+        water.mkdir()
+        failed = _partner_drafts(water, [("A", "O"), ("B", "C=O")])
+        code, out, err = _propose_class(water, "addition-xh", ["a0", "b0"])
+        document = (json.loads((water / "set.json").read_text())
+                    if failed is None and code == 0 else None)
+        check("addition-xh on water picks one H without asking",
+              document is not None
+              and [change["kind"] for change in document["changes"]]
+              == ["formed", "formed", "broken"],
+              f"{failed or ''} exit {code} {(out + err).strip()[:300]}")
+        check("the H it picks is the first of the two equivalent ones",
+              document is not None
+              and document["changes"][1]["atoms"] == [["A", 1], ["B", 1]],
+              f"{document and [change['atoms'] for change in document['changes']]}")
+
+
+def test_propose_class_refuses_a_pair_it_does_not_fit():
+    print("\n#277: propose --class refuses a pair it does not fit, naming the reason")
+    import json
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        failed = _partner_drafts(root, [("A", "[OH-]"), ("B", "CC")])
+        code, out, err = _propose_class(root, "addition", ["a0", "b0"])
+        check("addition on a carbon that is neither carbonyl, imine nor conjugated "
+              "beta-C exits 2 naming the reason",
+              failed is None and code == 2
+              and "B0 is not a carbonyl, imine or conjugated β-C" in (out + err),
+              f"{failed or ''} exit {code} {(out + err).strip()[:300]}")
+        check("and writes no set", not (root / "set.json").exists(), "set.json exists")
+
+        code, out, err = _propose_class(root, "addition", ["a0", "a1"])
+        check("--atoms with both atoms of the pair on one partner exits 2 naming the rule",
+              code == 2 and "one atom on each partner" in (out + err),
+              f"exit {code} {(out + err).strip()[:300]}")
+
+        substitution = Path(tmp) / "substitution"
+        substitution.mkdir()
+        failed = _partner_drafts(substitution, [("A", "[OH-]"), ("B", "C(Cl)Br")])
+        code, out, err = _propose_class(substitution, "substitution", ["a0", "b0"])
+        check("substitution on a C with two non-equivalent leaving groups exits 2 "
+              "naming both",
+              failed is None and code == 2 and "B1" in (out + err)
+              and "B2" in (out + err),
+              f"{failed or ''} exit {code} {(out + err).strip()[:300]}")
+        check("and writes no set",
+              not (substitution / "set.json").exists(), "set.json exists")
+        code, out, err = _propose_class(substitution, "substitution",
+                                        ["a0", "b0", "b1"])
+        path = substitution / "set.json"
+        document = json.loads(path.read_text()) if code == 0 and path.is_file() else None
+        check("a third atom names the leaving group and the set breaks C-B1",
+              document is not None
+              and _set_numbered_changes(document)
+              == [("formed", (("A", 0), ("B", 0))),
+                  ("broken", (("B", 0), ("B", 1)))],
+              f"exit {code} {(out + err).strip()[:300]} "
+              f"{_set_numbered_changes(document) if document else None}")
+
+        no_lineage = Path(tmp) / "no-lineage"
+        failed = _partner_drafts(no_lineage, [("A", "C=C")])
+        (no_lineage / "shapes").mkdir()
+        ethene = [("C", 0.0, 0.0, 0.0), ("C", 1.34, 0.0, 0.0),
+                  ("H", -0.50, 0.93, 0.0), ("H", -0.50, -0.93, 0.0),
+                  ("H", 1.84, 0.93, 0.0), ("H", 1.84, -0.93, 0.0)]
+        ethene_path = no_lineage / "shapes" / "ethene.xyz"
+        ethene_path.write_text(f"{len(ethene)}\n\n"
+                               + "".join(f"{element} {x} {y} {z}\n"
+                                         for element, x, y, z in ethene))
+        code, out, err = _orcamon(["--root", str(no_lineage), "--liveness", "mtime",
+                                   "--no-cache", "new", str(ethene_path),
+                                   "--charge", "0", "--mult", "1",
+                                   "--draft", str(no_lineage / "partners" / "B"),
+                                   "--no-focus"])
+        failed = failed or (None if code == 0
+                            else f"B from FILE: exit {code} {(out + err).strip()}")
+        code, out, err = _propose_class(no_lineage, "cycloaddition-2-2",
+                                        ["a0", "b0"])
+        check("a class that needs bond orders exits 2 on a partner with no SMILES "
+              "lineage",
+              failed is None and code == 2
+              and "partners/B has no SMILES lineage" in (out + err),
+              f"{failed or ''} exit {code} {(out + err).strip()[:300]}")
+
+
 def test_build_replaces_the_picked_atoms():
     print("\nbuild: a picked atom and its far side give way to a fragment end")
     import tempfile
@@ -29734,8 +29941,9 @@ def test_the_skill_presents_the_partners_prescribed_line():
 
         scenario = json.loads(
             (repo / "docs" / "skill-evals" / "reaction_present.json").read_text())
-        (root / "benzyl_alcohol-dmdo" / "PAIR.md").write_text(
-            "benzyl_alcohol 9\ndmdo 3\n")
+        (root / "benzyl_alcohol-dmdo" / "SET.md").write_text(
+            "forms A9(H)–B3(O) (Reacting pair) · breaks A9(H)–A1(C)\n"
+            "source: reaction class\n")
         results = []
         for spec in scenario["end_state"]:
             if "command" in spec:
@@ -29747,15 +29955,16 @@ def test_the_skill_presents_the_partners_prescribed_line():
               bool(results) and all(done.returncode == spec.get("exit", 0)
                                     for spec, done in results),
               f"{[(spec['why'][:60], done.returncode, (done.stdout + done.stderr)[-200:]) for spec, done in results]}")
-        check("PAIR.md exists where the scenario looks for it",
-              bool(list(root.glob("**/PAIR.md"))), "missing")
-        (root / "benzyl_alcohol-dmdo" / "PAIR.md").write_text(
-            "benzyl_alcohol 8\ndmdo 0\n")
+        check("SET.md exists where the scenario looks for it",
+              bool(list(root.glob("**/SET.md"))), "missing")
+        (root / "benzyl_alcohol-dmdo" / "SET.md").write_text(
+            "forms A8(H)–B0(O) (Reacting pair) · breaks A8(H)–A0(O)\n"
+            "source: reaction class\n")
         geometry = next(spec for spec in scenario["end_state"]
                         if "command" in spec and "is_benzyl_ch2_h" in spec["command"])
         wrong = subprocess.run(geometry["command"], shell=True, cwd=root,
                                capture_output=True, text=True, executable="/bin/bash")
-        check("a wrong pair fails the geometry check: the O-H hydrogen and a ring "
+        check("a wrong set fails the geometry check: the O-H hydrogen and a ring "
               "carbon are not the pair it names",
               wrong.returncode != 0, f"{wrong.returncode} {wrong.stdout[-300:]}")
 
@@ -29845,6 +30054,37 @@ def test_the_skill_runs_the_prescribed_crest_and_docking_lines():
               output[-400:])
 
 
+def test_reaction_md_mirrors_the_class_table_and_asks_the_set_question():
+    print("\n#277: reaction.md's class table is the parser's --class list, and step 1 "
+          "asks the set question")
+    from orcamon.cli import build_parser, skill, subcommands
+
+    text = skill.files()["reaction.md"]
+    propose = subcommands(build_parser())["propose"]
+    action = next(item for item in propose._actions
+                  if "--class" in item.option_strings)
+    choices = list(action.choices)
+    lines = text.splitlines()
+    start = next(i for i, line in enumerate(lines) if line.startswith("| `--class` |"))
+    end = next(i for i in range(start + 1, len(lines)) if not lines[i].startswith("|"))
+    rows = [line.split("|")[1].strip().strip("`") for line in lines[start + 2:end]]
+    check("the class table has exactly one row per --class choice, in the parser's "
+          "order", rows == choices, f"{rows} vs {choices}")
+
+    step = " ".join(text.split("## Present the partners", 1)[1]
+                    .split("\n## ", 1)[0].split())
+    check("step 1 names the class command with --atoms",
+          "orcamon propose partners/PARTNER_A partners/PARTNER_B --class CLASS "
+          "--atoms aI bJ" in step, step[:900])
+    check("the question's three options are the set is right, different atoms or "
+          "another class, and a molecule is wrong",
+          "the set is right" in step
+          and "different atoms or another class" in step
+          and "a molecule is wrong" in step, step[-900:])
+    check("the out-of-scope sentence about a bond inside one partner is gone",
+          "a bond inside one partner is out of scope" not in text, "still there")
+
+
 def test_the_reaction_present_scenario_states_what_it_measures():
     print("\nreaction_present states its messages, forbidden calls and end state")
     import json
@@ -29871,12 +30111,12 @@ def test_the_reaction_present_scenario_states_what_it_measures():
           "confirm" in scenario.get("person", "").lower()
           and "stop" in scenario.get("person", "").lower(), scenario.get("person", "")[:300])
     behaviours = " ".join(scenario.get("expected_behavior") or []).lower()
-    check("the two person-judged behaviours are in expected_behavior",
-          "sites" in behaviours and "question" in behaviours,
+    check("the person-judged behaviours name sites, the whole set and the question",
+          "sites" in behaviours and "set" in behaviours and "question" in behaviours,
           f"{scenario.get('expected_behavior')}")
     checks = scenario.get("end_state") or []
-    check("the end state asks for PAIR.md and the two new: smiles drafts",
-          any(spec.get("exists") == "**/PAIR.md" for spec in checks)
+    check("the end state asks for SET.md and the two new: smiles drafts",
+          any(spec.get("exists") == "**/SET.md" for spec in checks)
           and any("orcamon new: smiles" in spec.get("command", "")
                   for spec in checks), f"{checks}")
     check("a command check derives the pair from the drafts' geometries, not fixed numbers",
@@ -30053,8 +30293,8 @@ def test_the_hit_rate_set_is_valid():
           all(fields <= set(entry) for entry in entries),
           f"{[sorted(fields - set(entry)) for entry in entries if not fields <= set(entry)]}")
     text = (root / "src" / "orcamon" / "skill" / "reaction.md").read_text()
-    table = text.split("| Reaction class |", 1)[1].split("\n\n", 1)[0]
-    classes = [line.split("|")[1].strip() for line in table.splitlines()[1:]
+    table = text.split("| `--class` |", 1)[1].split("\n\n", 1)[0]
+    classes = [line.split("|")[1].strip().strip("`") for line in table.splitlines()[1:]
                if line.strip().startswith("|") and "---" not in line]
     covered = {entry["class"] for entry in entries}
     check("every class is one of reaction.md's reaction-class rows",
@@ -30090,7 +30330,7 @@ def test_the_hit_rate_set_is_valid():
         check("every SMILES is accepted and every accepted atom is the element the "
               "entry says, written by hand", not problems, f"{problems[:6]}")
     acrolein = [entry for entry in entries
-                if entry["class"] == "Conjugate (Michael) addition"
+                if entry["class"] == "addition"
                 and "C=CC=O" in (entry["smiles_a"], entry["smiles_b"])]
     check("an acrolein Michael addition is in the set", bool(acrolein), f"{acrolein}")
     # The acrolein skeleton only: the heavy atoms keep the draft's numbering.
@@ -34875,6 +35115,9 @@ TESTS = [
     "test_derive_replaces_a_constraints_group",
     "test_derive_refuses_a_bad_constraint",
     "test_derive_like_takes_the_unconstrained_input",
+    "test_propose_expands_every_class",
+    "test_propose_class_picks_equivalent_companions",
+    "test_propose_class_refuses_a_pair_it_does_not_fit",
     "test_build_replaces_the_picked_atoms",
     "test_build_writes_a_checked_draft",
     "test_view_hands_over_a_build",
@@ -34930,6 +35173,7 @@ TESTS = [
     "test_the_skill_presents_the_partners",
     "test_the_skill_presents_the_partners_prescribed_line",
     "test_the_skill_runs_the_prescribed_crest_and_docking_lines",
+    "test_reaction_md_mirrors_the_class_table_and_asks_the_set_question",
     "test_the_reaction_present_scenario_states_what_it_measures",
     "test_the_docs_name_the_reacting_pair",
     "test_the_scenario_runner_stand_in_prints_fukui",

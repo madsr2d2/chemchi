@@ -2150,8 +2150,9 @@ options:
 ```
 usage: orcamon propose [-h] [--root DIR] [--liveness {auto,process,slurm,mtime}]
                        [--quiet-after S] [--no-cache]
-                       (--mapped REACTION | --resolve EC_JOB) [--set FILE] [--out FILE]
-                       [--json] [--max-lines N]
+                       (--class {addition,addition-xh,substitution,o-transfer,epoxidation,h-transfer,cycloaddition-4-2,cycloaddition-3-2,cycloaddition-2-2} | --mapped REACTION | --resolve EC_JOB)
+                       [--atoms ATOM [ATOM ...]] [--set FILE] [--out FILE] [--json]
+                       [--max-lines N]
                        [PARTNER ...]
 
 write a reaction's Bond-change set
@@ -2170,10 +2171,16 @@ options:
                         called quiet (default: 1800)
   --no-cache            parse every output from scratch; neither read nor write the
                         state cache
+  --class {addition,addition-xh,substitution,o-transfer,epoxidation,h-transfer,cycloaddition-4-2,cycloaddition-3-2,cycloaddition-2-2}
+                        the reaction class that expands the pair into the whole set
   --mapped REACTION     an atom-mapped reaction SMILES: the reactant molecules, '>>',
                         the product molecules; every atom mapped
   --resolve EC_JOB      write the set resolved onto an encounter complex's atoms,
                         choosing the nearest of its symmetry-equivalent atoms
+  --atoms ATOM [ATOM ...]
+                        with --class: the Reacting pair as aI bJ, a partner letter and a
+                        0-based atom in the form the TUI's `s` takes, then a companion
+                        atom when the class offers more than one candidate for it
   --set FILE            with --resolve: the partner set to resolve (default: set.json)
   --out FILE            where to write the set (default: set.json, in the reaction
                         folder)
