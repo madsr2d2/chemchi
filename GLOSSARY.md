@@ -377,8 +377,9 @@ _Avoid_: high-level scan, refinement scan
 **Reaction folder**:
 The folder a reaction run writes, named for the two partners, holding the
 conformer searches, the docking job, and a folder for each EC with its own
-chain: its optimised EC, the coarse and fine scans, and the TS with its IRC,
-RC and PC.
+chain: its optimised EC, its resolved Bond-change set, the Aligned EC and the
+Target complex, the TS with its IRC, RC and PC, and the one-bond scan
+fallback when the set has one formed bond.
 _Avoid_: project folder, run folder
 
 **Seed set**:
@@ -391,8 +392,9 @@ _Avoid_: results, final geometries
 The minimum an IRC reaches in one direction from a transition state: the
 species the forward reaction starts from. The person says which endpoint is
 the reactant, not the IRC's forward or backward sign — except in a
-reaction run, where the reactant is the endpoint whose reacting pair is
-farther apart.
+reaction run, where the reactant is the end at which fewer of the set's
+formed bonds are bonded, and on a tie the end whose formed bonds are farther
+apart.
 _Avoid_: reagent, reactant
 
 **Product complex (PC)**:
