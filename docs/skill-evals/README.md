@@ -40,7 +40,7 @@ python3 docs/skill-evals/run.py --driver claude scan_endpoint
 | `--bonds FILE` | with `--benchmark`: score a JSON with `elements`, `rc` and `pc` bonds in place of `--score-tree` |
 | `--outcomes FILE` | with `--benchmark`: the outcome store, one JSON line per scored run; a finished run is not scored again |
 | `--record` | with `--benchmark`: write `record.md` and `record.json` from `--outcomes` |
-| `--out DIR` | with `--benchmark`: where the record goes (default: `docs/skill-evals/benchmark`) |
+| `--out DIR` | with `--benchmark`: where the record goes (default: `docs/skill-evals/benchmark`, or `benchmark/<set file's stem>/` for a set other than `reactions.json`) |
 | `--arm` | with `--benchmark`: `procedure` or `agent`, whose lines to plan or run |
 | `--dry` | with `--benchmark --arm`: print the lines a run would run, starting no binary |
 | `--entries` | with `--benchmark --arm`: the set entries to plan as `R4,R75` |
@@ -291,8 +291,8 @@ is a hit when the run ends `barrierless, product reached` or its IRC matches,
 a `barrierless: false` entry is a hit only through a TS whose IRC matches (its
 `barrierless, product reached` is that stage, above `no barrier`), and the run
 ends at an exploratory Seed set as every run does. The record of this set
-names ALPB(water) in its header, has no TS-tools figure and lists no
-out-of-scope entries.
+goes to `benchmark/solution/`, names ALPB(water) in its header, has no
+TS-tools figure and lists no out-of-scope entries.
 
 ```bash
 python3 docs/skill-evals/run.py --benchmark --set \
@@ -328,8 +328,10 @@ run as one JSON line, and a run already in it is printed with its stored
 verdict and `(finished, not re-scored)`.
 
 `--record --outcomes FILE` writes the record and its JSON (by default
-`benchmark/record.md` and `benchmark/record.json`, or `--out DIR`) from the
-whole store: a header naming the date, the orcamon and `reaction.md`
+`benchmark/record.md` and `benchmark/record.json` for `reactions.json`, or
+`benchmark/<set file's stem>/record.md` and `record.json` for another set, so
+`solution.json` writes `benchmark/solution/`; `--out DIR` wins for either)
+from the whole store: a header naming the date, the orcamon and `reaction.md`
 revisions, the set's commit, the ORCA, xtb and CREST versions, the driver and
 model, the cores, the wall-clock limit and the solvent; each arm's funnel and
 stages; a table by reactant pair and one by bond-change signature; each run's

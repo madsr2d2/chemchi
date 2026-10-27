@@ -8,8 +8,9 @@ charge and multiplicity, and `changes --against` for the chain's own Target
 check. It also reads two files directly, both of which the arm writes:
 `ec-G/set.json`, the Bond-change set resolved to that EC's atoms (the gate
 names its atoms from `resolved.changes`), and `ec-G/set.refused`, the message
-`propose --resolve` printed when it refused. Nothing here starts ORCA, xtb or
-CREST.
+`propose --resolve` printed when it refused. A refusal saying the EC already
+holds the set's product is `barrierless, product reached`; any other is
+`built failed`. Nothing here starts ORCA, xtb or CREST.
 
 A run ends in one stage, the most advanced any of its encounter complexes
 reached: built failed, no stable product, no barrier, barrierless product
@@ -34,6 +35,11 @@ STAGES = ("built failed", "no stable product", "no barrier",
 OUT_OF_SCOPE = "out of scope"
 LIMIT = "limit"
 JOB_FAILED = "job failed"
+
+# The refusal `propose --resolve` prints for an EC whose own optimisation has
+# already formed the set's product: that EC reached the product without a
+# barrier (#283).
+PRODUCT_REACHED = "already holds the set's product"
 
 _EC_DIR = re.compile(r"^ec-(\d+)$")
 
@@ -318,6 +324,9 @@ def _ec_stage(entry: dict, reader: Reader, ec: str, reference: cgr.Graph,
     if document is None:
         refusal = reader.set_refusal(ec)
         if refusal:
+            if PRODUCT_REACHED in refusal:
+                return _result(entry, "barrierless, product reached",
+                               reason=refusal)
             return _result(entry, "built failed", reason=refusal)
         return None
     pairs = _change_pairs(document)

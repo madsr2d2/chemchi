@@ -61,10 +61,13 @@ _GEOM_SCAN_OPENER_RE = re.compile(r"^([ \t]*%geom)[ \t]+Scan\b[^\n]*\n.*?^[ \t]*
 _OPT_HESS_RE = re.compile(r"^[ \t]*(?:Calc_Hess|Recalc_Hess)\b[^\n]*\n?",
                           re.IGNORECASE | re.MULTILINE)
 
-# A `%geom` Constraints group: the own-line `Constraints ... end`, and the
-# `%geom Constraints ... end` opener ORCA also reads.
-_CONSTRAINTS_BLOCK_RE = re.compile(r"^[ \t]*Constraints\b[^\n]*\n.*?^[ \t]*end\b[^\n]*\n",
-                                   re.IGNORECASE | re.MULTILINE | re.DOTALL)
+# A `%geom` Constraints group: the own-line `Constraints ... end`, one-line or
+# multi-line (#283), and the `%geom Constraints ... end` opener ORCA also
+# reads.
+_CONSTRAINTS_BLOCK_RE = re.compile(
+    r"^[ \t]*Constraints\b[^\n]*?\bend\b[^\n]*\n"
+    r"|^[ \t]*Constraints\b[^\n]*\n.*?^[ \t]*end\b[^\n]*\n",
+    re.IGNORECASE | re.MULTILINE | re.DOTALL)
 _GEOM_CONSTRAINTS_OPENER_RE = re.compile(
     r"^([ \t]*%geom)[ \t]+Constraints\b[^\n]*\n.*?^[ \t]*end\b[^\n]*\n",
     re.IGNORECASE | re.MULTILINE | re.DOTALL)
