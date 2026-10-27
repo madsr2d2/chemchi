@@ -35016,6 +35016,158 @@ def test_the_benchmark_agent_arm_scores_each_pair():
               and line["reason"] == "no reaction folder", f"{line}")
 
 
+def test_the_benchmark_agent_arm_records_the_planned_set():
+    print("\n#281: the agent arm reads the folder's set.json and records the set "
+          "it planned and the entries it matches")
+    import json
+    import tempfile
+    from pathlib import Path
+
+    repo = Path(__file__).resolve().parents[1]
+
+    def set_entry(entry_id, *extra_bonds):
+        entry = _bench_pair_entry(entry_id, _BENCH_METHANE, _BENCH_METHANE,
+                                  [[1, 6]], ("C", "C"))
+        entry["bonds"] = entry["bonds"] + [
+            {"atoms": list(pair), "state": state} for pair, state in extra_bonds]
+        return entry
+
+    def prepared_folder(name, set_document, schema=1):
+        prepared = base / name
+        folder = _bench_agent_folder(prepared, with_ts=True)
+        if set_document is not None:
+            _bench_write_set(folder, "", set_document, resolved=False)
+            if schema != 1:
+                path = folder / "set.json"
+                document = json.loads(path.read_text())
+                document["schema"] = schema
+                path.write_text(json.dumps(document))
+        return prepared
+
+    def run(name, folder):
+        env = _bench_agent_env(base, base / f"calls-{name}.log",
+                               base / f"state-{name}", mode="silent")
+        env["ORCAMON_TEST_DRIVER_COPY"] = str(folder)
+        outcomes = base / f"outcomes-{name}.jsonl"
+        done = _bench_agent_run(repo, base, standins, outcomes,
+                                base / f"record-{name}", "--pairs", "C.C",
+                                "--set", str(setfile), env=env)
+        lines = [json.loads(line) for line in outcomes.read_text().splitlines()
+                 if line.strip() and '"pair_key"' in line]
+        return done, (lines[-1] if lines else {})
+
+    with tempfile.TemporaryDirectory() as tmp:
+        base = Path(tmp)
+        standins = _bench_agent_standins(base)
+        setfile = _bench_agent_set(base)
+        planned = set_entry("A1")
+        done, line = run("plan", prepared_folder("plan", planned))
+        check("a set.json planning A1's reaction gives planned_matches A1",
+              done.returncode == 0 and line.get("planned_matches") == ["A1"],
+              f"{(done.stdout + done.stderr)[-300:]} {line}")
+        check("the planned set is element-labelled bonds with their kinds and "
+              "partner labels, and its source kind",
+              line.get("planned") == {
+                  "changes": [{"kind": "formed",
+                               "atoms": [{"element": "C", "partner": "A"},
+                                         {"element": "C", "partner": "B"}]}],
+                  "source": "mapped"}
+              and line.get("planned_reason") is None, f"{line.get('planned')}")
+
+        done, line = run("none", prepared_folder("none", None))
+        check("a folder with no set.json gives planned and planned_matches null",
+              done.returncode == 0 and line.get("planned") is None
+              and line.get("planned_matches") is None, f"{line}")
+
+        done, line = run("schema", prepared_folder("schema", planned, schema=2))
+        check("a schema-2 set is unreadable: both keys null with the reason in "
+              "the outcome, not a crash",
+              done.returncode == 0 and line.get("planned") is None
+              and line.get("planned_matches") is None
+              and "schema 2 is unknown" in (line.get("planned_reason") or ""),
+              f"{line}")
+
+        done, line = run("other", prepared_folder(
+            "other", set_entry("O1", ([1, 2], "broken"), ([6, 7], "broken"))))
+        check("a set that plans a reaction no entry of the pair has gives []",
+              done.returncode == 0 and line.get("planned_matches") == [],
+              f"{line}")
+
+        done, line = run("symmetry", prepared_folder(
+            "symmetry", set_entry("S1", ([1, 3], "broken"))))
+        check("a set whose broken bond is the other equivalent H still matches "
+              "the entry",
+              done.returncode == 0 and line.get("planned_matches") == ["C1"],
+              f"{line}")
+
+
+def test_the_benchmark_record_shows_the_planned_sets():
+    print("\n#281: the record's agent section shows each pair's planned set, its "
+          "source and matches, and the funnel's planned-reference row")
+    import json
+    import tempfile
+    from pathlib import Path
+
+    repo = Path(__file__).resolve().parents[1]
+    with tempfile.TemporaryDirectory() as tmp:
+        base = Path(tmp)
+        setfile = _bench_agent_set(base)
+        outcomes = base / "outcomes.jsonl"
+        lines = [
+            {"arm": "agent", "pair_key": "C.C", "tree": str(base / "a1"),
+             "verdict": "hit", "stage": "hit", "reached": ["A1"], "of": 3,
+             "wall_s": 1.0, "end": "no question", "questions": [],
+             "planned": {"changes": [
+                 {"kind": "formed",
+                  "atoms": [{"element": "C", "partner": "A"},
+                            {"element": "H", "partner": "B"}]},
+                 {"kind": "broken",
+                  "atoms": [{"element": "C", "partner": "B"},
+                            {"element": "H", "partner": "B"}]}],
+                 "source": "class"},
+             "planned_matches": ["B1"], "planned_reason": None},
+            {"arm": "agent", "pair_key": "CO.O", "tree": str(base / "a2"),
+             "verdict": "built failed", "stage": "built failed",
+             "reached": [], "of": 1, "wall_s": 1.0, "end": "no question",
+             "questions": [], "planned": None, "planned_matches": None,
+             "planned_reason": "set.json is not JSON"},
+        ]
+        outcomes.write_text("\n".join(json.dumps(line) for line in lines) + "\n")
+        out = base / "out"
+        done = _bench_cli(repo, "--benchmark", "--record", "--outcomes",
+                          str(outcomes), "--set", str(setfile), "--out", str(out))
+        check("the record is written", done.returncode == 0,
+              (done.stdout + done.stderr)[-300:])
+        data = json.loads((out / "record.json").read_text())
+        agent = data["arms"]["agent"]
+        check("the record's agent section carries each pair's planned set, its "
+              "source and matches",
+              agent["planned"] == [
+                  {"pair_key": "C.C", "planned": "forms C\u2013H \u00b7 "
+                   "breaks C\u2013H", "source": "class",
+                   "planned_matches": ["B1"], "reason": None},
+                  {"pair_key": "CO.O", "planned": "none", "source": None,
+                   "planned_matches": None,
+                   "reason": "set.json is not JSON"}],
+              f"{agent['planned']}")
+        text = (out / "record.md").read_text()
+        section = text.split("## The agent arm", 1)[1].split("### ", 1)[0]
+        funnel_rows = [line.split("|")[1].strip() for line in section.splitlines()
+                       if line.startswith("| ") and line.split("|")[1].strip()
+                       not in ("funnel", "---")]
+        check("the funnel has the planned-reference row between built and a "
+              "passing TS",
+              funnel_rows == ["reactant pairs", "built",
+                              "a planned reference reaction", "a passing TS", "hit"]
+              and agent["funnel"]["a planned reference reaction"] == 1
+              and agent["funnel"]["built"] == 1, f"{funnel_rows} {agent['funnel']}")
+        text = (out / "record.md").read_text()
+        check("the Markdown shows the planned sets",
+              "### The planned sets" in text
+              and "| C.C | forms C\u2013H \u00b7 breaks C\u2013H | class | B1 |"
+              in text, text[-900:])
+
+
 def test_the_benchmark_record_shows_the_agents_questions_and_gap():
     print("\n#264: the record carries the agent's questions and the arms' gap")
     import json
@@ -36419,6 +36571,8 @@ TESTS = [
     "test_the_benchmark_agent_arm_prompts_the_pair",
     "test_the_benchmark_agent_arm_has_a_scripted_person",
     "test_the_benchmark_agent_arm_scores_each_pair",
+    "test_the_benchmark_agent_arm_records_the_planned_set",
+    "test_the_benchmark_record_shows_the_planned_sets",
     "test_the_benchmark_record_shows_the_agents_questions_and_gap",
     "test_the_benchmark_agent_arm_refuses_and_resumes",
     "test_the_benchmark_agent_arm_isolates_the_driver",

@@ -175,8 +175,8 @@ def agent_lines(outcomes: list) -> dict:
 def funnel_agent(document: dict, outcomes: list) -> dict:
     pairs = listing.pair_keys(document)
     lines = agent_lines(outcomes)
-    counts = {"reactant pairs": len(pairs), "built": 0, "a coarse barrier": 0,
-              "a passing TS": 0, "reached a reference reaction": 0}
+    counts = {"reactant pairs": len(pairs), "built": 0,
+              "a planned reference reaction": 0, "a passing TS": 0, "hit": 0}
     for key in pairs:
         line = lines.get(key)
         if line is None:
@@ -185,15 +185,41 @@ def funnel_agent(document: dict, outcomes: list) -> dict:
         if stage == "built failed":
             continue
         counts["built"] += 1
-        if stage == "no barrier":
-            continue
-        counts["a coarse barrier"] += 1
-        if stage == "gate failed":
+        if line.get("planned_matches"):
+            counts["a planned reference reaction"] += 1
+        if _rank(stage) < _rank("endpoints failed"):
             continue
         counts["a passing TS"] += 1
         if line.get("reached"):
-            counts["reached a reference reaction"] += 1
+            counts["hit"] += 1
     return counts
+
+
+def _planned_text(planned) -> str:
+    """A planned set as the record names it: `forms C–O · breaks O–H`."""
+    if not planned or not planned.get("changes"):
+        return "none"
+    words = {"formed": "forms", "broken": "breaks"}
+    parts = []
+    for change in planned["changes"]:
+        first, second = change["atoms"]
+        parts.append(f"{words.get(change['kind'], change['kind'])} "
+                     f"{first['element']}\u2013{second['element']}")
+    return " \u00b7 ".join(parts)
+
+
+def planned_table(outcomes: list) -> list:
+    """Each reactant pair's planned set, its source and the reference
+    reactions it matches."""
+    rows = []
+    for key, line in agent_lines(outcomes).items():
+        planned = line.get("planned")
+        rows.append({"pair_key": key,
+                     "planned": _planned_text(planned),
+                     "source": (planned or {}).get("source"),
+                     "planned_matches": line.get("planned_matches"),
+                     "reason": line.get("planned_reason")})
+    return rows
 
 
 def stages(document: dict, outcomes: list, arm: str,
@@ -455,7 +481,8 @@ def build(document: dict, outcomes: list, facts: dict | None = None) -> dict:
                           "funnel": funnel_procedure(document, outcomes),
                           "stages": stages(document, outcomes, "procedure")},
             "agent": {"funnel": funnel_agent(document, outcomes),
-                      "stages": stages(document, outcomes, "agent")},
+                      "stages": stages(document, outcomes, "agent"),
+                      "planned": planned_table(outcomes)},
         },
         "given_product": {
             "label": "the given-product route: `propose --product` with the "
@@ -535,6 +562,18 @@ def render(document: dict, record: dict, earlier=None) -> str:
     lines.append(_table(["stage", "reactant pairs"],
                         [[name, count] for name, count in
                          record["arms"]["agent"]["stages"].items()]))
+    lines += ["", "### The planned sets", ""]
+    if record["arms"]["agent"]["planned"]:
+        lines.append(_table(
+            ["reactant pair", "planned set", "source", "planned matches"],
+            [[row["pair_key"],
+              row["planned"] + (f": {row['reason']}" if row["reason"]
+                                and row["planned"] == "none" else ""),
+              row.get("source") or "none",
+              ", ".join(row["planned_matches"] or []) or "none"]
+             for row in record["arms"]["agent"]["planned"]]))
+    else:
+        lines.append("none: the agent arm was not run.")
     lines += ["", "## By reactant pair", ""]
     lines.append(_table(["reactant pair", "entries", "runs", "hits"],
                         [[row["pair_key"], row["entries"], row["runs"], row["hits"]]

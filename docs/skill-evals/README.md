@@ -355,6 +355,19 @@ is `built failed` with the reason "no reaction folder". `--driver claude` uses
 record gains the agent arm's funnel, its questions and the gap against the
 procedure arm per pair.
 
+The arm also reads the reaction folder's `set.json`, the Bond-change set the
+agent's own `propose` wrote, as schema 1 (another schema is reported as
+unreadable, with the reason; a folder with no set gives null, without one).
+The pair's outcome carries `planned` -- each change's kind with its two
+atoms' elements and partner labels, and the set's source kind -- and
+`planned_matches`: the in-scope entries of the pair whose reference CGR the
+planned set's CGR is isomorphic to, built with the benchmark's own `cgr.py`,
+or `[]`. The record's agent section shows each pair's planned set as
+`forms C–O · breaks O–H`, its source and its matches, and its funnel has the
+row `a planned reference reaction` (pairs whose `planned_matches` is not
+empty) between `built` and `a passing TS`, so a miss splits into a wrong plan
+and a right plan the chain missed.
+
 Only the binaries named by `--orca`, `--xtb`, `--crest` (or
 `$ORCAMON_ORCA`, `$ORCAMON_XTB`, `$ORCAMON_CREST`) are run: a missing one
 refuses the start by name, and nothing falls back to `PATH` or is fetched.
