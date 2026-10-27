@@ -138,12 +138,19 @@ def mapping(one: Graph, other: Graph) -> list | None:
     return next(mappings(one, other, limit=1), None)
 
 
-def _same_orbit(one: Graph, first: int, second: int) -> bool:
-    """Whether an automorphism of `one` carries `first` onto `second`."""
+def automorphism(one: Graph, first: int, second: int, fixed=()) -> bool:
+    """Whether an automorphism of `one` carries `first` onto `second` and
+    fixes every node in `fixed`.
+
+    Two nodes an automorphism swaps are interchangeable: a search that has
+    already tried one of them need not try the other. A caller whose placed
+    nodes must stay put passes them as `fixed`."""
     if one.labels[first] != one.labels[second]:
         return False
     if first == second:
         return True
+    if first in fixed or second in fixed:
+        return False
     n = len(one)
     left, right = _refine(one, one)
     if left[first] != right[second]:
@@ -152,6 +159,13 @@ def _same_orbit(one: Graph, first: int, second: int) -> bool:
     taken = [False] * n
     found[first] = second
     taken[second] = True
+    for node in fixed:
+        if node in (first, second) or taken[node]:
+            continue
+        found[node] = node
+        taken[node] = True
+    if any(one.state(first, node) != one.state(second, node) for node in fixed):
+        return False
 
     def place(nodes: list, position: int) -> bool:
         if position == len(nodes):
@@ -171,9 +185,42 @@ def _same_orbit(one: Graph, first: int, second: int) -> bool:
             found[i] = -1
         return False
 
-    nodes = [i for i in range(n) if i != first]
+    nodes = [i for i in range(n) if i != first and i not in fixed]
     nodes.sort(key=lambda i: (-len(one.edges.get(i, {})), i))
     return place(nodes, 0)
+
+
+def _same_orbit(one: Graph, first: int, second: int) -> bool:
+    """Whether an automorphism of `one` carries `first` onto `second`."""
+    return automorphism(one, first, second)
+
+
+def colours(labels, bonds) -> list:
+    """Each node's colour from the graph's own refinement: its element, then
+    the multiset of its neighbours' colours, until the partition stops
+    splitting. Two nodes with equal colours are structurally alike as far as
+    the refinement sees; the colours of two isomorphic graphs are the same,
+    so a caller may compare them."""
+    one = graph(labels, bonds)
+    refined = [str(label) for label in one.labels]
+    while True:
+        signatures = [
+            (refined[i], tuple(sorted((label, refined[j])
+                                      for j, label in one.edges.get(i, {}).items())))
+            for i in range(len(one))]
+        classes = {signature: colour
+                   for colour, signature in enumerate(sorted(set(signatures)))}
+        next_refined = [classes[signature] for signature in signatures]
+        if next_refined == refined:
+            return refined
+        refined = next_refined
+
+
+def joint_colours(one: Graph, other: Graph) -> tuple:
+    """The two graphs' colours from one refinement: `(one's, other's)`, so a
+    colour in the first list equals a colour in the second exactly when the
+    two nodes are alike as far as the refinement of both graphs sees."""
+    return _refine(one, other)
 
 
 def orbits(one: Graph) -> list:

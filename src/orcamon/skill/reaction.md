@@ -123,12 +123,13 @@ Show the pair with `orcamon focus partners/PARTNER_A --beside partners/PARTNER_B
 
 Then run `orcamon propose partners/PARTNER_A partners/PARTNER_B --class CLASS --atoms aI bJ`, which writes `set.json` in the reaction folder and prints the whole set. A class may have more than one candidate for one companion (two non-equivalent H's on a nucleophile, two leaving groups); `propose` then refuses naming them, and a third atom in `--atoms` names the one you mean. A pair the class does not fit is refused with the reason: choose another class or another pair. Only orcamon writes a set; never write one by hand.
 
-When the person gave a product, run the `--product` route instead: `orcamon propose partners/PARTNER_A partners/PARTNER_B --product 'PRODUCT_SMILES'` infers the set from the product's graph. It is #280's work; until it ships, say that the product route is not in this build and do not write a set by hand.
+When the person gave a product, run the `--product` route instead: `orcamon propose partners/PARTNER_A partners/PARTNER_B --product 'PRODUCT_SMILES'` searches the atom mappings from the partners onto the product and writes the smallest Bond-change set that explains it, up to five changes. A product of another formula, or one that needs more than five changes, is refused with the reason; a product whose smallest set forms no bond between the partners is refused too, because it is not a reaction of two partners. When the product has several non-equivalent smallest sets, `propose` writes nothing and prints them as numbered options: show them as the question's choices and, once the person picks one, run the same command again with `--option N`. Only orcamon writes a set; never write one by hand.
 
 In the same turn, ask one question showing the set exactly as `propose` printed it, each bond as `forms A3(C)–B5(O) (Reacting pair) · forms …`, with its source, and the class and your reason for the pair in one line. The options are:
 
 - the set is right (recommended);
 - different atoms or another class: the person says which, or clicks them at `s` as `a3 b5`;
+- when `propose` printed numbered options, each option is a choice, recommended first;
 - a molecule is wrong: the person says which.
 
 For a wrong molecule, ask what it should be, write its new SMILES into a new folder, and run turn 1 again for it.

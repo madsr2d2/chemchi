@@ -426,6 +426,9 @@ def score_entry(entry: dict, reader: Reader, tree, siblings=None) -> dict:
     failed = built_failed(entry, reader)
     if failed is not None:
         return failed
+    refusal = reader.set_refusal("")
+    if refusal:
+        return _result(entry, "built failed", reason=refusal)
     reference, reference_product = cgr.reference(entry), cgr.reference_product(entry)
     sibling_graphs = [{"id": other["id"], "graph": cgr.reference(other)}
                       for other in (siblings or [])]

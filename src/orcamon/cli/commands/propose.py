@@ -33,6 +33,12 @@ EXAMPLE = ("orcamon propose partners/A partners/B --mapped "
 # dozen atoms has far fewer, and only the smallest is kept.
 _MAPPINGS = 2000
 
+# How many bond changes an inferred set may have, and how many non-equivalent
+# smallest sets a product may offer: the spec's bound of 5 and up to three
+# options (#280).
+PRODUCT_BOUND = 5
+PRODUCT_OPTIONS = 3
+
 # The reaction classes, in the order the skill's table lists them. Each is a
 # rule from the confirmed pair to the whole set (see the expanders below).
 CLASSES = (
@@ -73,9 +79,15 @@ def add_arguments(p) -> None:
     source.add_argument("--mapped", metavar="REACTION",
                         help="an atom-mapped reaction SMILES: the reactant molecules, "
                              "'>>', the product molecules; every atom mapped")
+    source.add_argument("--product", metavar="SMILES",
+                        help="the product the step makes: infer the smallest Bond-change "
+                             "set that explains it, up to 5 changes")
     source.add_argument("--resolve", metavar="EC_JOB",
                         help="write the set resolved onto an encounter complex's atoms, "
                              "choosing the nearest of its symmetry-equivalent atoms")
+    p.add_argument("--option", type=int, metavar="N",
+                   help="with --product: write option N when the product has several "
+                        "non-equivalent smallest sets")
     p.add_argument("--atoms", nargs="+", metavar="ATOM",
                    help="with --class: the Reacting pair as aI bJ, a partner letter and a "
                         "0-based atom in the form the TUI's `s` takes, then a companion "
@@ -94,16 +106,19 @@ class _Flags:
     partners: tuple
     klass: str | None
     mapped: str | None
+    product: str | None
     resolve: str | None
     atoms: tuple
+    option: int | None
     set: str
     out: str
 
 
 def _read(args) -> _Flags:
     return _Flags(partners=tuple(args.partners), klass=args.klass,
-                  mapped=args.mapped, resolve=args.resolve,
-                  atoms=tuple(args.atoms or ()), set=args.set, out=args.out)
+                  mapped=args.mapped, product=args.product,
+                  resolve=args.resolve, atoms=tuple(args.atoms or ()),
+                  option=args.option, set=args.set, out=args.out)
 
 
 # --- the partners -----------------------------------------------------------
@@ -555,7 +570,7 @@ def _molecule_graph(mol):
     return graph.graph(labels, bonds)
 
 
-def _parse(piece: str):
+def _parse(piece: str, where: str = "--mapped"):
     """A reaction piece as RDKit reads it with explicit hydrogens kept (the
     atom order the SMILES wrote), and with every implicit hydrogen added (the
     graph the partner job holds). Returns `(raw, mol)`."""
@@ -565,7 +580,7 @@ def _parse(piece: str):
     params.removeHs = False
     raw = Chem.MolFromSmiles(piece, params)
     if raw is None or raw.GetNumAtoms() == 0:
-        raise UsageError(f"--mapped: {piece} is not a molecule")
+        raise UsageError(f"{where}: {piece} is not a molecule")
     return raw, Chem.AddHs(raw)
 
 
@@ -701,6 +716,292 @@ def _from_mapped(partners: list, reaction: str) -> dict:
     return document
 
 
+# --- the given product ------------------------------------------------------
+
+
+def _formula(elements) -> str:
+    """A formula as the refusal names it: carbon, hydrogen, then the other
+    elements in alphabetical order, each count written unless it is one."""
+    counts: dict = {}
+    for element in elements:
+        counts[element] = counts.get(element, 0) + 1
+    ordered = ([element for element in ("C", "H") if element in counts]
+               + sorted(element for element in counts if element not in ("C", "H")))
+    return "".join(element + (str(counts[element]) if counts[element] != 1 else "")
+                   for element in ordered)
+
+
+def _product_side(smiles: str):
+    """The product's atoms and bonds as one graph over its own order: each
+    dot-separated molecule in turn, with every hydrogen explicit."""
+    _require_rdkit()
+
+    labels: list = []
+    bonds: set = set()
+    pieces = [piece for piece in smiles.split(".") if piece]
+    if not pieces:
+        raise UsageError("--product: the product is no molecule")
+    for piece in pieces:
+        _raw, mol = _parse(piece, "--product")
+        offset = len(labels)
+        labels += [atom.GetSymbol() for atom in mol.GetAtoms()]
+        for bond in mol.GetBonds():
+            bonds.add(frozenset((offset + bond.GetBeginAtomIdx(),
+                                 offset + bond.GetEndAtomIdx())))
+    return labels, bonds
+
+
+def _partner_side(partners: list):
+    """The two partners as one graph over partner numbering: its element
+    labels, its bonds, and each atom's partner label."""
+    index: dict = {}
+    labels: list = []
+    partner_of: list = []
+    for item in partners:
+        for position, element in enumerate(item["elements"]):
+            index[(item["label"], position)] = len(labels)
+            labels.append(element)
+            partner_of.append(item["label"])
+    bonds = {frozenset((index[(item["label"], first)],
+                        index[(item["label"], second)]))
+             for item in partners for first, second in item["bonds"]}
+    return labels, bonds, partner_of
+
+
+class _Inference:
+    """The search for the smallest Bond-change set a product explains.
+
+    Every partner atom takes one product atom of its own element; the search
+    is branch and bound over those bijections, ordering the atoms along the
+    partners' own bonds so that each placement compares its bonds at once,
+    and pruning as soon as the changes so far pass the smallest set already
+    found. The colour refinement of both graphs together orders the
+    candidates: an atom whose environment is unchanged is tried on the
+    product atom with the same colour first. Product atoms an automorphism
+    exchanges while fixing every placed atom lead to the same set, so only
+    one of them is tried.
+    """
+
+    def __init__(self, partner_labels, partner_bonds, partner_of,
+                 product_labels, product_bonds, bound=PRODUCT_BOUND):
+        self.n = len(partner_labels)
+        self.before = partner_bonds
+        self.after = product_bonds
+        self.partner_of = partner_of
+        self.bound = bound
+        self.product_graph = graph.graph(
+            product_labels,
+            [(min(pair), max(pair), "bond") for pair in product_bonds])
+        partner_graph = graph.graph(
+            partner_labels,
+            [(min(pair), max(pair), "bond") for pair in partner_bonds])
+        self.partner_colours, self.product_colours = graph.joint_colours(
+            partner_graph, self.product_graph)
+        self.candidates = [[j for j in range(self.n)
+                            if product_labels[j] == partner_labels[i]]
+                           for i in range(len(partner_labels))]
+        self.order = self._order()
+        self.mapping = [-1] * self.n
+        self.used = [False] * self.n
+        self.best = self.bound + 1
+        self.best_any = self.bound + 1
+        self.target = None
+        self.solutions: list = []
+
+    def _count(self, atom: int) -> int:
+        return sum(1 for colour in self.product_colours
+                   if colour == self.partner_colours[atom])
+
+    def _order(self) -> list:
+        """Every partner atom once, each after an atom it is bonded to where
+        the graph allows: the most constrained atom first, then its
+        neighbours, so a placement compares its bonds as soon as it is
+        made."""
+        adjacency = {i: sorted(j for j in range(self.n)
+                               if frozenset((i, j)) in self.before)
+                     for i in range(self.n)}
+        start = min(range(self.n),
+                    key=lambda i: (self._count(i), -len(adjacency[i]), i))
+        order, seen, frontier = [], set(), [start]
+        while frontier:
+            atom = frontier.pop(0)
+            if atom in seen:
+                continue
+            seen.add(atom)
+            order.append(atom)
+            fresh = [j for j in adjacency[atom] if j not in seen]
+            fresh.sort(key=lambda j: (self._count(j), -len(adjacency[j]), j))
+            frontier.extend(fresh)
+        return order + [i for i in range(self.n) if i not in seen]
+
+    # -- the search -------------------------------------------------------
+
+    def minimum(self) -> int | None:
+        """The fewest bond changes any mapping with a bond formed between the
+        partners needs, or None when that is past the bound."""
+        self._walk(0, 0, 0, collect=False)
+        return None if self.best > self.bound else self.best
+
+    def smallest(self) -> list:
+        """Every distinct smallest mapping: one per set, not one per
+        symmetry-equivalent bijection."""
+        target = self.minimum()
+        if target is None:
+            return []
+        self.target = target
+        self.solutions = []
+        self._walk(0, 0, 0, collect=True)
+        return self.solutions
+
+    def _walk(self, position: int, count: int, formed: int, collect: bool) -> None:
+        if collect:
+            if count > self.target:
+                return
+        elif count >= self.best:
+            return
+        if position == self.n:
+            if count < self.best_any:
+                self.best_any = count
+            if formed < 1:
+                return
+            if collect:
+                if count == self.target:
+                    self.solutions.append(list(self.mapping))
+            else:
+                self.best = count
+            return
+        atom = self.order[position]
+        options = [j for j in self.candidates[atom] if not self.used[j]]
+        options.sort(key=lambda j: (self.product_colours[j]
+                                    != self.partner_colours[atom], j))
+        tried: list = []
+        for product_atom in options:
+            if any(self._interchangeable(product_atom, other) for other in tried):
+                continue
+            tried.append(product_atom)
+            added, new_formed = self._changes(atom, product_atom)
+            if (count + added > self.target if collect
+                    else count + added >= self.best):
+                continue
+            self.mapping[atom] = product_atom
+            self.used[product_atom] = True
+            self._walk(position + 1, count + added, formed + new_formed, collect)
+            self.used[product_atom] = False
+            self.mapping[atom] = -1
+
+    def _changes(self, atom: int, product_atom: int) -> tuple:
+        """The bonds `atom`'s placement adds to the change count, and how many
+        of them form a bond between the partners."""
+        count = formed = 0
+        for other in range(self.n):
+            placed = self.mapping[other]
+            if placed < 0:
+                continue
+            kept = frozenset((atom, other)) in self.before
+            made = frozenset((product_atom, placed)) in self.after
+            if kept == made:
+                continue
+            count += 1
+            if (made and not kept
+                    and self.partner_of[atom] != self.partner_of[other]):
+                formed += 1
+        return count, formed
+
+    def _interchangeable(self, first: int, second: int) -> bool:
+        """Whether a product automorphism carries `first` onto `second` while
+        fixing every placed product atom."""
+        if self.product_colours[first] != self.product_colours[second]:
+            return False
+        fixed = tuple(self.mapping[i] for i in range(self.n) if self.mapping[i] >= 0)
+        for node in fixed:
+            if (self.product_graph.state(first, node)
+                    != self.product_graph.state(second, node)):
+                return False
+        return graph.automorphism(self.product_graph, first, second, fixed)
+
+
+def _from_product(partners: list, smiles: str) -> list:
+    """The smallest sets a product explains, each on the partners' atoms."""
+    partner_labels, partner_bonds, partner_of = _partner_side(partners)
+    product_labels, product_bonds = _product_side(smiles)
+    if sorted(partner_labels) != sorted(product_labels):
+        raise UsageError(f"--product: the product's formula is "
+                         f"{_formula(product_labels)}, the partners' is "
+                         f"{_formula(partner_labels)}")
+    search = _Inference(partner_labels, partner_bonds, partner_of,
+                        product_labels, product_bonds)
+    mappings = search.smallest()
+    if search.best_any < search.best:
+        raise UsageError("--product: the product's smallest set forms no bond "
+                         "between the partners: it is not a reaction of two "
+                         "partners")
+    if not mappings:
+        raise UsageError(f"--product: the product needs more than "
+                         f"{PRODUCT_BOUND} bond changes")
+
+    index, _labels = bondset.numbering({"partners": partners})
+    atoms_of = {number: atom for atom, number in index.items()}
+    orbits = {item["label"]: graph.orbits(_partner_graph(item)) for item in partners}
+
+    def change(kind: str, pair) -> dict:
+        atoms = sorted(atoms_of[number] for number in pair)
+        return {"atoms": [[label, position] for label, position in atoms],
+                "classes": [orbits[label][position] for label, position in atoms],
+                "kind": kind}
+
+    documents = []
+    for mapping in mappings:
+        inverse = {product_atom: atom for atom, product_atom in enumerate(mapping)}
+        formed, broken = [], []
+        for pair in product_bonds:
+            first, second = tuple(pair)
+            partners_pair = frozenset((inverse[first], inverse[second]))
+            if partners_pair not in partner_bonds:
+                formed.append(change(graph.FORMED, sorted(partners_pair)))
+        for pair in partner_bonds:
+            first, second = tuple(pair)
+            if frozenset((mapping[first], mapping[second])) not in product_bonds:
+                broken.append(change(graph.BROKEN, sorted(pair)))
+        formed.sort(key=bondset.change_key)
+        broken.sort(key=bondset.change_key)
+        document = {
+            "schema": bondset.SCHEMA,
+            "partners": partners,
+            "changes": formed + broken,
+            "reacting_pair": 0,
+            "source": {"kind": "product", "value": smiles},
+            "resolved": None,
+        }
+        if not formed:
+            continue
+        try:
+            chosen = bondset.reacting_pair(document)
+        except bondset.SetFileError:
+            continue
+        document["changes"] = ([formed[chosen]] + formed[:chosen]
+                               + formed[chosen + 1:] + broken)
+        graph_of_set = bondset.planned_graph(document)
+        if any(graph.mapping(graph_of_set, bondset.planned_graph(other)) is not None
+               for other in documents):
+            continue
+        documents.append(document)
+    if not documents:
+        raise UsageError("--product: the product forms no bond between the "
+                         "partners")
+    return documents
+
+
+def _options_lines(documents: list) -> list:
+    """A product's non-equivalent smallest sets as numbered options, and the
+    line saying nothing was written."""
+    lines = [f"options: {len(documents)} non-equivalent smallest sets"]
+    for number, document in enumerate(documents, 1):
+        lines.append(f"{number}. " + bondset.lines(document)[0])
+    lines.append(f"nothing written: choose one as --option "
+                 f"{'1-' if len(documents) > 1 else ''}{len(documents)}")
+    return lines
+
+
 def _resolved(opts, set_path: str, argument: str) -> dict:
     """The partner set resolved onto one encounter complex's atoms."""
     from ...core.edit import bonded_pairs
@@ -788,6 +1089,7 @@ def handler(args) -> Result:
     question shows it."""
     flags = _read(args)
     opts = read_common(args)
+    documents = None
     if flags.resolve is not None:
         if flags.partners:
             raise UsageError("--resolve takes the encounter complex, not partner jobs: "
@@ -795,6 +1097,8 @@ def handler(args) -> Result:
         if flags.atoms:
             raise UsageError("--atoms is for --class: --resolve takes the encounter "
                              "complex")
+        if flags.option is not None:
+            raise UsageError("--option is for --product")
         document = _resolved(opts, flags.set, flags.resolve)
     else:
         if len(flags.partners) != 2:
@@ -805,6 +1109,8 @@ def handler(args) -> Result:
         partners = [_partner_document(argument, job, label, opts, warnings)
                     for argument, job, label in zip(flags.partners, jobs, ("A", "B"))]
         if flags.klass is not None:
+            if flags.option is not None:
+                raise UsageError("--option is for --product")
             if not flags.atoms:
                 raise UsageError("--class needs --atoms aI bJ: the Reacting pair, "
                                  "one atom on each partner")
@@ -812,10 +1118,37 @@ def handler(args) -> Result:
         elif flags.mapped is not None:
             if flags.atoms:
                 raise UsageError("--atoms is for --class: name the class as well")
+            if flags.option is not None:
+                raise UsageError("--option is for --product")
             document = _from_mapped(partners, flags.mapped)
+        elif flags.product is not None:
+            if flags.atoms:
+                raise UsageError("--atoms is for --class: --product needs no atom")
+            documents = _from_product(partners, flags.product)
+            if flags.option is not None:
+                if not 1 <= flags.option <= len(documents):
+                    raise UsageError(
+                        f"--option {flags.option}: the product has "
+                        f"{len(documents)} option"
+                        f"{'s' if len(documents) != 1 else ''} (1-{len(documents)})")
+                document = documents[flags.option - 1]
+            elif len(documents) == 1:
+                document = documents[0]
+            else:
+                if len(documents) > PRODUCT_OPTIONS:
+                    raise UsageError(
+                        f"--product: the product has {len(documents)} non-equivalent "
+                        f"smallest sets: at most {PRODUCT_OPTIONS} are offered, "
+                        "give one as a mapped reaction")
+                return Result(doc={"path": flags.out, "replaced": False,
+                                   "set": None,
+                                   "options": [item for item in documents]},
+                              lines=_options_lines(documents),
+                              capped=False)
         else:
             raise UsageError("propose needs one source for the set: --class CLASS, "
-                             "--mapped REACTION or --resolve EC_JOB")
+                             "--mapped REACTION, --product SMILES or "
+                             "--resolve EC_JOB")
     replaced = bondset.write(flags.out, document)
     lines = bondset.lines(document)
     if flags.resolve is None:
@@ -823,6 +1156,7 @@ def handler(args) -> Result:
     lines.append(f"{'replaced' if replaced else 'wrote'} {flags.out}")
     return Result(doc={"path": flags.out, "replaced": replaced, "set": document},
                   lines=lines, capped=False)
+
 
 
 COMMAND = Command(NAME, HELP, EXAMPLE, add_arguments, handler, remote_refused=True)
