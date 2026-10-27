@@ -3,6 +3,7 @@
 ## Contents
 
 - The workflow
+- The Bond-change set
 - Present the partners
 - The question between the steps
 - Cores and the TUI
@@ -33,9 +34,31 @@ Every question here is the person's. The agent proposes the structures and the p
 options and your recommendation. Nothing is written or run until the person
 consents.
 
-The reaction coordinate is one atom on each partner -- an intermolecular
-contact that forms. A reaction whose coordinate is a bond inside one partner
-is out of scope: say so and stop.
+The reaction coordinate is the **Reacting pair**: one atom on each partner,
+the intermolecular contact that forms. A set may also change bonds inside a
+partner, as long as one bond forms between the partners.
+
+## The Bond-change set
+
+A step is a **Bond-change set**: every bond it forms or breaks, between the
+partners or within either, named on the partners' own atoms. Each change is
+two partner atoms with their symmetry classes and a kind, formed or broken;
+the **Reacting pair** is the bond formed between the partners that involves
+no hydrogen, and a bond to H only when every bond formed between the partners
+has one. `orcamon propose partners/PARTNER_A partners/PARTNER_B --mapped
+REACTION` writes the set as `set.json` in the reaction folder (`--out FILE`
+names another file) and prints it as the confirmation question shows it: one
+line per change, each atom with its partner letter, its number and its
+element, the Reacting pair marked, then the set's source. `--mapped` takes an
+atom-mapped reaction SMILES, both sides' atoms mapped, and reads the reactant
+molecules onto the partners by graph isomorphism, in whichever order they are
+written. It refuses a reaction whose reactant side is not two molecules, a
+molecule that matches neither partner, and one that forms no bond between the
+partners.
+
+The file carries its own `schema`, and a reader refuses a schema it does not
+know: a changed key set bumps it. Only orcamon writes a set; never write one
+by hand.
 
 ## Present the partners
 

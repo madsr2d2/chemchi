@@ -1233,6 +1233,7 @@ positional arguments:
     check               what in a job's input would fail or mislead before it runs
     connectivity        the bonds a run formed and broke
     sites               the candidate reacting atoms of a job, by role and Fukui index
+    propose             write a reaction's Bond-change set
     run                 start ORCA on a job on this machine, after checking it
     stop                stop a job's ORCA run on this machine: its whole process tree
     clean               delete a job's own scratch files (displaced-gradient, cosmo,
@@ -2131,6 +2132,38 @@ options:
   --xtb PATH            the xtb binary (default: $ORCAMON_XTB, or the env file, else xtb
                         on PATH)
   --json                print one JSON document instead of text
+```
+
+### `orcamon propose`
+
+```
+usage: orcamon propose [-h] [--root DIR] [--liveness {auto,process,slurm,mtime}]
+                       [--quiet-after S] [--no-cache] --mapped REACTION [--out FILE]
+                       [--json] [--max-lines N]
+                       [PARTNER ...]
+
+write a reaction's Bond-change set
+
+example: orcamon propose partners/A partners/B --mapped '[OH-:1].[CH2:2]=[O:3]>>[O:1][CH2:2][O-:3]'
+
+positional arguments:
+  PARTNER               the two partner jobs, A then B
+
+options:
+  -h, --help            show this help message and exit
+  --root DIR            where jobs are looked for (default: $ORCAMON_ROOT or .)
+  --liveness {auto,process,slurm,mtime}
+                        how a job is known to be running (default: auto)
+  --quiet-after S       seconds without output before a job of unknown liveness is
+                        called quiet (default: 1800)
+  --no-cache            parse every output from scratch; neither read nor write the
+                        state cache
+  --mapped REACTION     an atom-mapped reaction SMILES: the reactant molecules, '>>',
+                        the product molecules; every atom mapped
+  --out FILE            where to write the set (default: set.json, in the reaction
+                        folder)
+  --json                print one JSON document instead of text
+  --max-lines N         cap on text output lines (default: 60)
 ```
 
 ### `orcamon run`

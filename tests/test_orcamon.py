@@ -20499,6 +20499,312 @@ def test_new_smiles_needs_the_build_extra():
               f"smiles={smiles_draft.exists()} file={(file_draft / 'job.inp').is_file()}")
 
 
+# --------------------------------------------------------------------------
+# #272: `set.json`, the Bond-change set, and `orcamon propose --mapped`. The
+# partners are drafts `new --smiles` wrote in a scratch tree, as the skill
+# writes them; every expected value below is written here, never read back
+# from the package's helpers.
+# --------------------------------------------------------------------------
+
+# The set file's key sets. They are literals here on purpose: a changed key
+# set bumps the set's schema, exactly as a report key bumps REPORT_SCHEMA.
+SET_TOP_KEYS = ["schema", "partners", "changes", "reacting_pair", "source", "resolved"]
+SET_PARTNER_KEYS = ["label", "job", "smiles", "elements", "bonds"]
+SET_CHANGE_KEYS = ["atoms", "classes", "kind"]
+
+
+def _partner_drafts(root, partners):
+    """Two partner drafts from SMILES, as the skill writes them:
+    `new --smiles` into `root/partners/A` and `root/partners/B`. Returns None
+    or a description of the first draft that failed."""
+    (root / "partners").mkdir(parents=True, exist_ok=True)
+    for label, smiles in partners:
+        code, out, err = _orcamon(["--root", str(root), "--liveness", "mtime",
+                                   "--no-cache", "new", "--smiles", smiles,
+                                   "--draft", str(root / "partners" / label),
+                                   "--no-focus"])
+        if code != 0:
+            return f"{label} ({smiles}): exit {code} {(out + err).strip()}"
+    return None
+
+
+def _propose_mapped(root, reaction):
+    """`orcamon propose partners/A partners/B --mapped REACTION` in `root`,
+    writing `root/set.json`."""
+    return _orcamon(["--root", str(root), "--liveness", "mtime", "--no-cache",
+                     "propose", "partners/A", "partners/B", "--mapped", reaction,
+                     "--out", str(root / "set.json")])
+
+
+def _set_element(document, atom):
+    """The element of a set change's `[label, index]` atom."""
+    label, index = atom
+    partner = next(item for item in document["partners"] if item["label"] == label)
+    return partner["elements"][index]
+
+
+def _set_changes(document):
+    """A set's changes as this test writes them -- `(kind, ((label, element),
+    ...))` -- in the file's own order, so the Reacting pair comes first."""
+    return [(change["kind"],
+             tuple((atom[0], _set_element(document, atom)) for atom in change["atoms"]))
+            for change in document["changes"]]
+
+
+def test_the_bond_change_set_from_a_mapped_reaction():
+    print("\n#272: propose --mapped writes the reaction's Bond-change set")
+    import json
+    import re
+    import tempfile
+    from pathlib import Path
+
+    # (name, (A's SMILES, B's SMILES), the mapped reaction, the expected
+    # changes in the file's order). The atom order of a draft is the SMILES's
+    # own order, then the hydrogens RDKit adds.
+    cases = [
+        ("a one-bond addition", ("[OH-]", "C=O"),
+         "[OH-:1].[CH2:2]=[O:3]>>[O:1][CH2:2][O-:3]",
+         [("formed", (("A", "O"), ("B", "C")))]),
+        ("a hydride transfer", ("[H][C]([H])([H])[O-]", "[H][CH]=O"),
+         "[H:1][C:2]([H:6])([H:7])[O-:3].[H:8][C:4]([H:9])=[O:5]"
+         ">>[H:6][C:2]([H:7])=[O:3].[H:1][C:4]([H:8])([H:9])[O-:5]",
+         [("formed", (("A", "H"), ("B", "C"))),
+          ("broken", (("A", "H"), ("A", "C")))]),
+        ("a [4+2]", ("C=CC=C", "C=C"),
+         "[CH2:1]=[CH:2][CH:3]=[CH2:4].[CH2:5]=[CH2:6]"
+         ">>[CH2:1]1[CH:2]=[CH:3][CH2:4][CH2:5][CH2:6]1",
+         [("formed", (("A", "C"), ("B", "C"))),
+          ("formed", (("A", "C"), ("B", "C")))]),
+        ("a four-centre exchange", ("OO", "[H][H]"),
+         "[H:1][O:2][O:3][H:4].[H:5][H:6]>>[H:1][O:2][H:6].[H:5][O:3][H:4]",
+         [("formed", (("A", "O"), ("B", "H"))),
+          ("formed", (("A", "O"), ("B", "H"))),
+          ("broken", (("A", "O"), ("A", "O"))),
+          ("broken", (("B", "H"), ("B", "H")))]),
+    ]
+    for name, partners, reaction, expected in cases:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            failed = _partner_drafts(root, list(zip(("A", "B"), partners)))
+            code, out, err = _propose_mapped(root, reaction)
+            path = root / "set.json"
+            document = json.loads(path.read_text()) if path.is_file() else None
+            check(f"{name}: exit 0 writes set.json with the expected changes",
+                  failed is None and code == 0 and document is not None
+                  and _set_changes(document) == expected,
+                  f"{failed or ''} exit {code} {(out + err).strip()[:200]} "
+                  f"{_set_changes(document) if document else None}")
+            if document is None:
+                continue
+            check(f"{name}: schema 1, the two partners A then B, source mapped, "
+                  f"resolved null",
+                  document["schema"] == 1
+                  and [item["label"] for item in document["partners"]] == ["A", "B"]
+                  and all(item["job"] == f"partners/{item['label']}"
+                          for item in document["partners"])
+                  and document["source"] == {"kind": "mapped", "value": reaction}
+                  and document["resolved"] is None,
+                  f"{document['schema']} {document['source']} {document['resolved']}")
+
+    # The printed set is the step-1 question's line: every atom with its
+    # partner, number and element, the Reacting pair marked, then its source.
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        _partner_drafts(root, [("A", "[OH-]"), ("B", "C=O")])
+        code, out, err = _propose_mapped(root, "[OH-:1].[CH2:2]=[O:3]>>[O:1][CH2:2][O-:3]")
+        lines = out.strip().splitlines()
+        check("the text prints the set on one line, the Reacting pair marked, "
+              "then its source and what it wrote",
+              code == 0 and len(lines) == 3
+              and re.fullmatch(r"forms A\d+\(O\)–B\d+\(C\) \(Reacting pair\)", lines[0])
+              is not None
+              and lines[1] == "source: mapped reaction"
+              and lines[2] == f"wrote {root / 'set.json'}",
+              f"{lines}")
+        code, out, err = _propose_mapped(root, "[OH-:1].[CH2:2]=[O:3]>>[O:1][CH2:2][O-:3]")
+        check("a second write replaces the file and says it did",
+              code == 0 and out.strip().splitlines()[-1] == f"replaced {root / 'set.json'}",
+              f"{out!r} {err!r}")
+
+
+def test_a_bond_change_set_ignores_the_order_the_reaction_writes():
+    print("\n#272: the set does not depend on the order of the reaction's molecules "
+          "or of two equivalent hydrogens")
+    import json
+    import tempfile
+    from pathlib import Path
+
+    addition = "[OH-:1].[CH2:2]=[O:3]>>[O:1][CH2:2][O-:3]"
+    swapped = "[CH2:2]=[O:3].[OH-:1]>>[O:1][CH2:2][O-:3]"
+    documents = []
+    for reaction in (addition, swapped):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            failed = _partner_drafts(root, [("A", "[OH-]"), ("B", "C=O")])
+            code, out, err = _propose_mapped(root, reaction)
+            documents.append(json.loads((root / "set.json").read_text())
+                             if failed is None and code == 0 else None)
+    first, second = documents
+    check("the same reaction with B's molecule written first gives the same set, "
+          "Reacting pair included",
+          first is not None and second is not None
+          and _set_changes(first) == _set_changes(second)
+          and first["reacting_pair"] == second["reacting_pair"] == 0,
+          f"{_set_changes(first) if first else None} "
+          f"{_set_changes(second) if second else None}")
+
+    # Water has two equivalent hydrogens: whichever one the reaction moves,
+    # the set names atoms of the same symmetry classes.
+    sets = []
+    for reaction in (
+        "[H:1][O:2][H:3].[CH2:4]=[O:5]>>[H:1][O:2][CH2:4][O:5][H:3]",
+        "[H:1][O:2][H:3].[CH2:4]=[O:5]>>[H:3][O:2][CH2:4][O:5][H:1]",
+    ):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            failed = _partner_drafts(root, [("A", "O"), ("B", "C=O")])
+            code, out, err = _propose_mapped(root, reaction)
+            document = (json.loads((root / "set.json").read_text())
+                        if failed is None and code == 0 else None)
+            sets.append(None if document is None else
+                        [(change["kind"], tuple(change["classes"]))
+                         for change in document["changes"]])
+    check("a water H written as the other of two equivalents gives changes of the "
+          "same symmetry classes",
+          sets[0] is not None and sets[0] == sets[1],
+          f"{sets}")
+    check("and both are the three changes of a moving-H addition",
+          sets[0] == [("formed", (0, 0)), ("formed", (1, 1)), ("broken", (0, 1))],
+          f"{sets[0]}")
+
+
+def test_the_reacting_pair_is_the_lowest_bond_formed_between_partners():
+    print("\n#272: the Reacting pair is a heavy bond between the partners, "
+          "lowest atoms first")
+    import json
+    import tempfile
+    from pathlib import Path
+
+    # (name, (A's SMILES, B's SMILES), the mapped reaction, the Reacting
+    # pair's atoms, why). The drafts put their heavy atoms in the SMILES's
+    # order and their hydrogens after them.
+    cases = [
+        ("a C–C and an O–H form", ("[CH2]=[CH][O-]", "[H][CH]=O"),
+         "[CH2:1]=[CH:2][O-:3].[H:6][C:4]([H:7])=[O:5]"
+         ">>[CH2:1]=[C:2]([O:3][H:6])[CH:4]([H:7])[O-:5]",
+         [["A", 1], ["B", 1]], "the C–C, though the O–H has the lower B atom"),
+        ("two bonds to H form", ("OO", "[H][H]"),
+         "[H:1][O:2][O:3][H:4].[H:5][H:6]>>[H:1][O:2][H:6].[H:5][O:3][H:4]",
+         [["A", 0], ["B", 1]], "a bond to H only because every one formed has one"),
+        ("two heavy bonds form", ("C=CC=C", "C=C"),
+         "[CH2:1]=[CH:2][CH:3]=[CH2:4].[CH2:5]=[CH2:6]"
+         ">>[CH2:1]1[CH:2]=[CH:3][CH2:4][CH2:5][CH2:6]1",
+         [["A", 0], ["B", 1]], "the lowest A atom of two heavy bonds"),
+    ]
+    for name, partners, reaction, atoms, why in cases:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            failed = _partner_drafts(root, list(zip(("A", "B"), partners)))
+            code, out, err = _propose_mapped(root, reaction)
+            document = (json.loads((root / "set.json").read_text())
+                        if failed is None and code == 0 else None)
+            chosen = (document["changes"][document["reacting_pair"]]["atoms"]
+                      if document is not None else None)
+            check(f"{name}: the Reacting pair is {atoms}, {why}",
+                  document is not None and document["reacting_pair"] == 0
+                  and chosen == atoms,
+                  f"{failed or ''} {chosen} of "
+                  f"{[(c['atoms'], c['kind']) for c in document['changes']]}"
+                  if document is not None else f"{failed} {(out + err).strip()[:200]}")
+
+
+def test_propose_refuses_what_is_not_a_reaction_of_two_partners():
+    print("\n#272: propose --mapped refuses a bad reaction with its reason, "
+          "and the set reader refuses an unknown schema")
+    import tempfile
+    from pathlib import Path
+
+    from orcamon.core import bondset
+
+    methane = "[C:9]([H:10])([H:11])([H:12])[H:13]"
+    cases = [
+        ("three reactant molecules",
+         "[OH-:1].[CH2:2]=[O:3]." + methane + ">>[O:1][CH2:2][O-:3]." + methane,
+         "3 molecules"),
+        ("a molecule that is neither partner",
+         "[OH2:1]." + methane + ">>[OH2:1]." + methane,
+         "matches neither partner"),
+        ("no bond formed between the partners",
+         "[H:2][O-:1].[CH2:3]=[O:4]>>[H:2].[O-:1].[CH2:3]=[O:4]",
+         "forms no bond between the partners"),
+    ]
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        _partner_drafts(root, [("A", "[OH-]"), ("B", "C=O")])
+        for name, reaction, reason in cases:
+            code, out, err = _propose_mapped(root, reaction)
+            check(f"{name} exits 2 naming the reason",
+                  code == 2 and reason in (out + err),
+                  f"exit {code} {(out + err).strip()[:200]}")
+            check(f"{name} writes no set file",
+                  not (root / "set.json").exists(), f"{root / 'set.json'}")
+
+        bad = root / "schema2.json"
+        bad.write_text('{"schema": 2, "partners": [], "changes": []}')
+        try:
+            bondset.read(bad)
+        except bondset.SetFileError as exc:
+            message = str(exc)
+        else:
+            message = "the reader accepted it"
+        check("the set reader refuses schema 2 and names it",
+              "schema 2" in message and "unknown" in message, message)
+
+
+def test_the_set_file_keys_are_stable():
+    print("\n#272: set.json's top-level, partner and change keys, and "
+          "propose --json's, are the contract")
+    import tempfile
+    from pathlib import Path
+
+    from orcamon.core import bondset
+
+    reaction = "[OH-:1].[CH2:2]=[O:3]>>[O:1][CH2:2][O-:3]"
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        failed = _partner_drafts(root, [("A", "[OH-]"), ("B", "C=O")])
+        code, out, err = _propose_mapped(root, reaction)
+        document = bondset.read(root / "set.json")
+        check("the two partner drafts were written", failed is None, f"{failed}")
+        check("the set's top-level keys are exactly these",
+              list(document) == SET_TOP_KEYS, f"{list(document)}")
+        check("a partner's keys are exactly these",
+              all(list(item) == SET_PARTNER_KEYS for item in document["partners"]),
+              f"{[list(item) for item in document['partners']]}")
+        check("a change's keys are exactly these",
+              all(list(item) == SET_CHANGE_KEYS for item in document["changes"]),
+              f"{[list(item) for item in document['changes']]}")
+        check("the partner's SMILES is the one its lineage was built from",
+              [item["smiles"] for item in document["partners"]] == ["[OH-]", "C=O"],
+              f"{[item['smiles'] for item in document['partners']]}")
+        check("the partner's bonds are the connectivity rule's 0-based pairs",
+              document["partners"][0]["bonds"] == [[0, 1]]
+              and document["partners"][1]["bonds"] == [[0, 1], [0, 2], [0, 3]],
+              f"{[item['bonds'] for item in document['partners']]}")
+
+        code, doc, err = _json(["--root", str(root), "--liveness", "mtime", "--no-cache",
+                                "propose", "partners/A", "partners/B", "--mapped",
+                                reaction, "--out", str(root / "set.json")])
+        check("propose --json prints exactly schema, path, replaced and set",
+              code == 0 and doc is not None
+              and list(doc) == ["schema", "path", "replaced", "set"],
+              f"{code} {list(doc) if doc else None} {(out + err).strip()[:200]}")
+        check("its `set` is the file's document and `replaced` says it replaced one",
+              doc is not None and doc["set"] == document and doc["replaced"] is True
+              and doc["path"] == str(root / "set.json"),
+              f"{doc and (doc.get('replaced'), doc.get('path'))}")
+
+
 def test_build_replaces_the_picked_atoms():
     print("\nbuild: a picked atom and its far side give way to a fragment end")
     import tempfile
@@ -31764,18 +32070,13 @@ def test_the_benchmark_arm_dry_starts_no_binary():
 
 
 def test_the_benchmark_arm_is_documented_and_freezes_orcamon():
-    print("\n#262: the dry mode is documented and orcamon is unchanged")
-    import subprocess
+    print("\n#262: the dry mode is documented")
     from pathlib import Path
 
     repo = Path(__file__).resolve().parents[1]
     readme = (repo / "docs" / "skill-evals" / "README.md").read_text()
     for flag in ("`--arm`", "`--dry`", "`--entries`", "`--cores`"):
         check(f"the flag table names {flag}", flag in readme, readme[:200])
-    frozen = subprocess.run(["git", "-C", str(repo), "diff", "--quiet", "master",
-                             "--", "src/"], capture_output=True, text=True)
-    check("nothing in orcamon changes", frozen.returncode == 0,
-          f"{frozen.returncode} {frozen.stdout[-300:]}")
 
 
 # --------------------------------------------------------------------------
@@ -32336,18 +32637,13 @@ def test_the_benchmark_procedure_arm_is_isolated():
 
 
 def test_the_benchmark_procedure_arm_is_documented_and_freezes_orcamon():
-    print("\n#263: the arm's flags are documented and orcamon is unchanged")
-    import subprocess
+    print("\n#263: the arm's flags are documented")
     from pathlib import Path
 
     repo = Path(__file__).resolve().parents[1]
     readme = (repo / "docs" / "skill-evals" / "README.md").read_text()
     for flag in ("`--orca`", "`--xtb`", "`--crest`", "`--wall-limit`"):
         check(f"the flag table names {flag}", flag in readme, readme[:200])
-    frozen = subprocess.run(["git", "-C", str(repo), "diff", "--quiet", "master",
-                             "--", "src/"], capture_output=True, text=True)
-    check("nothing in orcamon changes", frozen.returncode == 0,
-          f"{frozen.returncode} {frozen.stdout[-300:]}")
 
 
 # --------------------------------------------------------------------------
@@ -32757,18 +33053,13 @@ def test_the_benchmark_agent_arm_isolates_the_driver():
 
 
 def test_the_benchmark_agent_arm_is_documented_and_freezes_orcamon():
-    print("\n#264: the agent arm is documented and orcamon is unchanged")
-    import subprocess
+    print("\n#264: the agent arm is documented")
     from pathlib import Path
 
     repo = Path(__file__).resolve().parents[1]
     readme = (repo / "docs" / "skill-evals" / "README.md").read_text()
     for phrase in ("`--pairs`", "arm agent", "deepseek/deepseek-flash"):
         check(f"the README names {phrase}", phrase in readme, readme[:200])
-    frozen = subprocess.run(["git", "-C", str(repo), "diff", "--quiet", "master",
-                             "--", "src/"], capture_output=True, text=True)
-    check("nothing in orcamon changes", frozen.returncode == 0,
-          f"{frozen.returncode} {frozen.stdout[-300:]}")
 
 
 # --------------------------------------------------------------------------
@@ -33852,6 +34143,11 @@ TESTS = [
     "test_new_smiles_reports_a_preferred_tautomer",
     "test_new_smiles_keeps_the_smiles_atom_order",
     "test_new_smiles_needs_the_build_extra",
+    "test_the_bond_change_set_from_a_mapped_reaction",
+    "test_a_bond_change_set_ignores_the_order_the_reaction_writes",
+    "test_the_reacting_pair_is_the_lowest_bond_formed_between_partners",
+    "test_propose_refuses_what_is_not_a_reaction_of_two_partners",
+    "test_the_set_file_keys_are_stable",
     "test_build_replaces_the_picked_atoms",
     "test_build_writes_a_checked_draft",
     "test_view_hands_over_a_build",

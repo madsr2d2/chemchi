@@ -1,0 +1,150 @@
+"""The Bond-change set: the file orcamon writes, its reader, and its text.
+
+A set is every bond a reaction step forms or breaks -- between the partners or
+within either -- named on the partners' atoms. `orcamon propose` writes it;
+`orcamon changes --against` and the chain's later commands read it. The file
+carries its own `schema`, versioned like the report's: a changed key set bumps
+it, and the reader refuses a schema it does not know.
+
+The document's keys are the contract:
+
+    schema        1
+    partners      two entries, A then B: label, job, smiles, elements, bonds
+    changes       atoms (partner label and 0-based atom), classes and kind
+    reacting_pair the index in `changes` of the Reacting pair
+    source        kind and value
+    resolved      null in a partner set; the EC's numbering in its copy
+"""
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+SCHEMA = 1
+
+TOP_KEYS = ("schema", "partners", "changes", "reacting_pair", "source", "resolved")
+PARTNER_KEYS = ("label", "job", "smiles", "elements", "bonds")
+CHANGE_KEYS = ("atoms", "classes", "kind")
+
+KINDS = ("formed", "broken")
+
+# How the printed set names each kind: a proposed change is "forms"/"breaks",
+# the change the comparison saw is "formed"/"broken".
+KIND_WORDS = {"formed": "forms", "broken": "breaks"}
+
+# How the printed set names each source.
+SOURCE_WORDS = {
+    "mapped": "mapped reaction",
+    "product": "given product",
+    "class": "reaction class",
+    "given": "given set",
+    "enumeration": "enumeration",
+}
+
+
+class SetFileError(ValueError):
+    """A set file that cannot be read: a schema or a JSON document the reader
+    does not know."""
+
+
+def read(path) -> dict:
+    """The set document `path` holds. A schema this orcamon does not know is
+    refused, naming it, before any of the document is used."""
+    try:
+        text = Path(path).read_text(encoding="utf-8")
+    except OSError as exc:
+        raise SetFileError(f"{path}: the set cannot be read ({exc})") from None
+    try:
+        document = json.loads(text)
+    except ValueError as exc:
+        raise SetFileError(f"{path}: the set is not JSON ({exc})") from None
+    if not isinstance(document, dict):
+        raise SetFileError(f"{path}: the set is not a JSON document")
+    schema = document.get("schema")
+    if schema != SCHEMA:
+        raise SetFileError(f"{path}: set schema {schema!r} is unknown: "
+                           f"this orcamon reads schema {SCHEMA}")
+    return document
+
+
+def write(path, document: dict) -> bool:
+    """Write `document` as `path`, returning whether it replaced a file that
+    was there. A set is written whole and never merged."""
+    target = Path(path)
+    replaced = target.exists()
+    try:
+        target.write_text(json.dumps(document, indent=1) + "\n", encoding="utf-8")
+    except OSError as exc:
+        raise SetFileError(f"{path}: the set cannot be written ({exc})") from None
+    return replaced
+
+
+def partner(document: dict, label: str) -> dict:
+    """The partner whose `label` is `label`."""
+    return next(item for item in document["partners"] if item["label"] == label)
+
+
+def element(document: dict, atom) -> str:
+    """The element of a `[label, index]` atom pair."""
+    label, index = atom
+    return partner(document, label)["elements"][index]
+
+
+def change_atoms(change: dict) -> tuple:
+    """A change's two atoms as `((label, index), (label, index))`."""
+    return tuple((atom[0], atom[1]) for atom in change["atoms"])
+
+
+def change_key(change: dict) -> tuple:
+    """A change ordered for sorting: its atoms, then its kind, so two
+    documents of one reaction list their changes in one order."""
+    return (change_atoms(change), change["kind"])
+
+
+def reacting_pair(document: dict) -> int:
+    """The index in `document["changes"]` of its Reacting pair: the bond
+    formed between the partners that involves no hydrogen, ties to the
+    lowest A atom then B atom; a bond to H only when every bond formed
+    between the partners carries one.
+
+    Raises `SetFileError` when no bond forms between the partners, because
+    such a set has no Reacting pair and is not a reaction of two partners.
+    """
+    from .graph import FORMED
+
+    formed = [change for change in document["changes"] if change["kind"] == FORMED]
+    between = [change for change in formed
+               if change["atoms"][0][0] != change["atoms"][1][0]]
+    if not between:
+        raise SetFileError("the set forms no bond between the partners: "
+                           "a reaction of two partners has a Reacting pair")
+    heavy = [change for change in between
+             if "H" not in (element(document, change["atoms"][0]),
+                            element(document, change["atoms"][1]))]
+    candidates = heavy or between
+
+    def key(change: dict):
+        first, second = change["atoms"]
+        # `atoms` is A first then B (the writer normalises it), so the tie is
+        # on the A atom, then the B atom.
+        return (first[1], second[1])
+
+    chosen = min(candidates, key=key)
+    return document["changes"].index(chosen)
+
+
+def lines(document: dict) -> list:
+    """The set as the step-1 question shows it: one line per change, every
+    atom with its label, number and element, the Reacting pair marked, then
+    the line naming the set's source."""
+    parts = []
+    for index, change in enumerate(document["changes"]):
+        first, second = change["atoms"]
+        text = (f"{KIND_WORDS.get(change['kind'], change['kind'])} "
+                f"{first[0]}{first[1]}({element(document, first)})"
+                f"–{second[0]}{second[1]}({element(document, second)})")
+        if index == document["reacting_pair"]:
+            text += " (Reacting pair)"
+        parts.append(text)
+    return [" · ".join(parts),
+            f"source: {SOURCE_WORDS.get(document['source']['kind'], document['source']['kind'])}"]
