@@ -278,14 +278,18 @@ python3 docs/skill-evals/run.py --benchmark --bonds bonds.json --entry R75
 
 The tree is read only through the arm's `orcamon` commands
 (`connectivity --list --json` for the complexes' bonds, `freqs --json` for
-the gate, `energies --json` for a scan's rows, `input --json` for a draft's
-charge and multiplicity), so no ORCA starts. An entry's stage is the most
-advanced any encounter complex reached: `built failed`, `no barrier`,
+the gate, `energies --json` for a path's rows, `input --json` for a draft's
+charge and multiplicity, `changes --against` for the Target and IRC checks),
+so no ORCA starts. It also reads `ec-G/set.json`, the set resolved to that
+EC's atoms, because the gate's atoms come from its `resolved.changes`, and
+`ec-G/set.refused` for a `propose --resolve` that refused. An entry's stage is
+the most advanced any encounter complex reached: `built failed`,
+`no stable product`, `no barrier`, `barrierless, product reached`,
 `gate failed`, `endpoints failed`, `another reaction` (naming the sibling entry
 whose reaction the TS did, when one entry of the pair holds it) or `hit`; a `run.json`
 naming `limit` or `failed_job` gives that stage instead when no TS reached
 `another reaction` or `hit`. A passing TS is one with exactly one imaginary
-mode that moves the reacting pair the coarse scan's input names, and it is
+mode that moves both atoms of at least one change in the set, and it is
 a hit when its RC-to-PC bond changes are the entry's condensed graph of
 reaction, up to symmetry. `--bonds` takes the same comparison with no tree,
 from `{"elements", "rc", "pc"}`. `--outcomes FILE` appends each finished
@@ -365,17 +369,24 @@ python3 docs/skill-evals/run.py --benchmark --arm procedure --dry --entries R4 -
 
 One run is planned per in-scope entry; entries of one reactant pair whose
 reference condensed graphs of reaction are isomorphic share a run, and a run
-serves exactly the entries it was planned for. Each run carries its CGR class,
-the first served entry's mapped reaction and its Reacting pair (the bond the
-reaction forms between the partners that involves no hydrogen, the lowest atom
-numbers on a tie). A run is scored only for its served entries, and a passing
+serves exactly the entries it was planned for. The procedure arm is **given**
+each entry's Bond-change set from its mapping: it runs
+`orcamon propose partners/A partners/B --mapped 'MAPPED'`, as TS-tools is
+given the mapped reaction, and each EC resolves that set onto its own atoms
+with `orcamon propose --resolve ec-G/opt --out ec-G/set.json`. A run carries
+its CGR class, the first served entry's mapped reaction and its Reacting
+pair. A run is scored only for its served entries, and a passing
 TS whose observed CGR is another in-scope entry of the pair's is `another
 reaction` naming that entry as its `sibling`; a TS that matches no entry of the
 pair names none. Each run's lines are
 `reaction.md`'s own, decided from the set: the partner drafts, the conformer
-searches, the docking job, and each encounter complex's optimisation, scans,
-TS, gate, NEB-TS fallback, duplicate check and IRC, with a value the tree has
-not given yet as a named placeholder (`N`, `K`, `START`, `END`, `EC_I`,
+searches, the docking job, then per EC the optimisation, the resolved set,
+the Aligned EC's constrained and free jobs, the Target complex's two jobs,
+the NEB-TS `Freq`, the gate, duplicate check, IRC and endpoints, and -- for a
+set with exactly one formed bond only -- the coarse and fine scans with the
+scan `OptTS Freq`, its IRC and endpoints. The old `scan/end-opt`,
+`fine-max.xyz` and `ts/neb` fallback is gone. A value the tree has not given
+yet is a named placeholder (`N`, `K`, `START`, `END`, `EC_I`,
 `IRC_RC_POINT`, ...). `--tree DIR` decides the next step from a synthetic
 tree's finished jobs, so a pre-written tree at any stage shows real values;
 `--cores` sets the physical core count the `PALn` rule divides between the

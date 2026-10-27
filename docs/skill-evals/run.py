@@ -2921,7 +2921,7 @@ def _benchmark_write_draft(arm, tree, lines, plan) -> None:
         draft = argv[argv.index("--draft") + 1]
         if draft.endswith("/opt"):
             procedure.opt_geom(tree / draft / "job.inp")
-        if not draft.endswith("/ts"):
+        if not draft.endswith("/scan/ts"):
             return
         ec_i, ec_j = plan.docked() or (plan.host_atom,
                                        plan.drafts[plan.host].count + plan.guest_atom)

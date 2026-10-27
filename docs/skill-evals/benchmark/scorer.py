@@ -1,16 +1,22 @@
 """Score a finished run tree, or a bonds-level input, against the set.
 
-The tree is read only through the arm's `orcamon` commands, run in the
-runner's isolated environment: `connectivity --list --json` for a complex's
-bonds, `geom --json` for its atoms, `freqs --json` for the gate and the
-endpoint checks, `energies --json` for a scan's rows, `input --json` for a
-draft's charge and multiplicity. Nothing here starts ORCA, xtb or CREST.
+The tree is read through the arm's `orcamon` commands, run in the runner's
+isolated environment: `connectivity --list --json` for a complex's bonds,
+`geom --json` for its atoms, `freqs --json` for the gate and the endpoint
+checks, `energies --json` for a path's rows, `input --json` for a draft's
+charge and multiplicity, and `changes --against` for the chain's own Target
+check. It also reads two files directly, both of which the arm writes:
+`ec-G/set.json`, the Bond-change set resolved to that EC's atoms (the gate
+names its atoms from `resolved.changes`), and `ec-G/set.refused`, the message
+`propose --resolve` printed when it refused. Nothing here starts ORCA, xtb or
+CREST.
 
 A run ends in one stage, the most advanced any of its encounter complexes
-reached: built failed, no barrier, gate failed, endpoints failed, another
-reaction or hit; a run record's wall-clock limit or failed job overrides a
-stage no further than gate failed. A method that is not a hit names the TS
-job it read and, for every passing TS, its bond changes.
+reached: built failed, no stable product, no barrier, barrierless product
+reached, gate failed, endpoints failed, another reaction or hit; a run
+record's wall-clock limit or failed job overrides a stage no further than
+gate failed. A method that is not a hit names the TS job it read and, for
+every passing TS, its bond changes.
 """
 from __future__ import annotations
 
@@ -22,14 +28,14 @@ from pathlib import Path
 from . import cgr
 
 # Most advanced last: a run's stage is the furthest any EC reached.
-STAGES = ("built failed", "no barrier", "gate failed", "endpoints failed",
+STAGES = ("built failed", "no stable product", "no barrier",
+          "barrierless, product reached", "gate failed", "endpoints failed",
           "another reaction", "hit")
 OUT_OF_SCOPE = "out of scope"
 LIMIT = "limit"
 JOB_FAILED = "job failed"
 
 _EC_DIR = re.compile(r"^ec-(\d+)$")
-_SCAN_LINE = re.compile(r"^\s*[A-Za-z]\s+(\d+)\s+(\d+)\s*=", re.MULTILINE)
 
 
 def rank(stage: str) -> int:
@@ -63,6 +69,43 @@ class Reader:
 
     def exists(self, job: str) -> bool:
         return (self.tree / job / "job.inp").is_file()
+
+    # -- the set, which the arm wrote -------------------------------------
+
+    def set_document(self, ec: str):
+        """The EC's resolved set, or None when it has none (not written yet,
+        or refused). Read directly: its `resolved.changes` are the gate's
+        atoms."""
+        try:
+            document = json.loads((self.tree / ec / "set.json").read_text())
+        except (OSError, ValueError):
+            return None
+        return document if document.get("resolved") else None
+
+    def set_refusal(self, ec: str):
+        """The refusal `propose --resolve` printed for this EC, or the one
+        the partner set's `propose --mapped` printed before any EC."""
+        for path in (self.tree / ec / "set.refused", self.tree / "set.refused"):
+            try:
+                text = path.read_text().strip()
+            except OSError:
+                continue
+            if text:
+                return text
+        return None
+
+    def match(self, one: str, two: str, setpath: str):
+        """`changes --against` on two jobs: True for a match, False for
+        another reaction, None when the tree cannot answer."""
+        if not self.exists(one) or not self.exists(two):
+            return None
+        done = self.command("changes", one, two, "--against", setpath)
+        text = done.stdout or ""
+        if "match: the planned reaction" in text:
+            return True
+        if "mismatch: another reaction" in text:
+            return False
+        return None
 
     # -- the facts a decision is made from --------------------------------
 
@@ -120,17 +163,6 @@ class Reader:
         if document is None or not isinstance(document.get("rows"), list):
             return None
         return document["rows"]
-
-    def scan_pair(self, job: str):
-        """The reacting pair, in EC numbering, from the chain's coarse-scan
-        input: the `B I J` scan coordinate `derive --scan-distance` writes."""
-        path = self.tree / job / "job.inp"
-        try:
-            text = path.read_text()
-        except OSError:
-            return None
-        found = _SCAN_LINE.search(text)
-        return (int(found.group(1)), int(found.group(2))) if found else None
 
     def ecs(self) -> list:
         found = []
@@ -199,19 +231,35 @@ def _has_barrier(rows: list) -> bool:
     return False
 
 
-def _gate(entry: dict, reader: Reader, job: str, pair) -> bool:
-    """Exactly one imaginary mode, and both reacting-pair atoms among the 8
-    atoms `freqs --mode` lists by default. A TS with no frequency block does
-    not pass."""
+def _neb_edge(reader: Reader, job: str) -> bool:
+    """The NEB path's highest image is its first or its last: the path
+    reaches the product with no maximum."""
+    if not reader.exists(job):
+        return False
+    document = reader.json("energies", job, "--json")
+    if document is None or document.get("mode") != "neb":
+        return False
+    rows = document.get("rows") or []
+    energies = [row.get("energy_eh") for row in rows]
+    if not rows or any(energy is None for energy in energies):
+        return False
+    top = max(range(len(energies)), key=lambda index: energies[index])
+    return top in (0, len(rows) - 1)
+
+
+def _gate(reader: Reader, job: str, pairs) -> bool:
+    """Exactly one imaginary mode, and both atoms of at least one change in
+    the set among the 8 atoms `freqs --mode` lists by default. A TS with no
+    frequency block does not pass."""
+    if not pairs:
+        return False
     imaginary = reader.imaginary(job)
     if imaginary is None or len(imaginary) != 1:
-        return False
-    if pair is None:
         return False
     atoms = reader.mode_atoms(job, imaginary[0]["mode"])
     if atoms is None:
         return False
-    return all(atom in atoms for atom in pair)
+    return any(one in atoms and other in atoms for one, other in pairs)
 
 
 def _endpoint(reader: Reader, ts_job: str, name: str):
@@ -234,16 +282,12 @@ def _endpoint(reader: Reader, ts_job: str, name: str):
     return job, bonds, elements
 
 
-def _passing_ts(entry: dict, reader: Reader, ec: str, pair):
-    """Every TS job of the EC that passes the gate, with its endpoints."""
-    jobs = [f"{ec}/ts"]
-    if reader.exists(f"{ec}/ts/neb"):
-        jobs.append(f"{ec}/ts/neb")
+def _passing_ts(reader: Reader, ec: str, pairs):
+    """Every TS job of the EC that passes the gate with the set's atoms."""
     passing = []
-    for job in jobs:
-        if not reader.exists(job) or not _gate(entry, reader, job, pair):
-            continue
-        passing.append(job)
+    for job in (f"{ec}/ts", f"{ec}/scan/ts"):
+        if reader.exists(job) and _gate(reader, job, pairs):
+            passing.append(job)
     return passing
 
 
@@ -256,43 +300,103 @@ def _sibling(graph: cgr.Graph, siblings) -> str | None:
     return None
 
 
-def score_ec(entry: dict, reader: Reader, ec: str, reference: cgr.Graph,
-             reference_product: cgr.Graph, siblings=None) -> dict:
+def _change_pairs(document: dict) -> list:
+    """Every changed bond's two atoms in the EC's numbering, in the set's
+    order (the Reacting pair first)."""
+    return [tuple(pair) for pair in document["resolved"]["changes"]]
+
+
+def _ec_stage(entry: dict, reader: Reader, ec: str, reference: cgr.Graph,
+              reference_product: cgr.Graph, siblings=None):
+    """One encounter complex's stage, or None when the chain had not reached
+    a stage the scorer can name. The most advanced reachable stage wins."""
+    document = reader.set_document(ec)
+    if document is None:
+        refusal = reader.set_refusal(ec)
+        if refusal:
+            return _result(entry, "built failed", reason=refusal)
+        return None
+    pairs = _change_pairs(document)
+    formed = [pair for change, pair in zip(document["changes"], pairs)
+              if change["kind"] == "formed"]
+    reacting = pairs[document["reacting_pair"]] \
+        if document.get("reacting_pair") is not None else None
+    reacting = list(reacting) if reacting is not None else None
+    setpath = f"{ec}/set.json"
+    candidates = []
+
+    def offer(result):
+        candidates.append(result)
+
+    aligned = f"{ec}/aligned"
+    constrained = f"{ec}/aligned-constrained"
+    if reader.exists(aligned) and reader.exists(f"{ec}/opt") \
+            and reader.match(f"{ec}/opt", aligned, setpath) is True:
+        return _result(entry, "barrierless, product reached",
+                       reacting_pair=reacting)
+
+    sources = [job for job in (aligned, constrained) if reader.exists(job)]
+    target = f"{ec}/target"
+    target_match = None
+    if sources and reader.exists(target):
+        answers = [reader.match(source, target, setpath) for source in sources]
+        if any(answer is True for answer in answers):
+            target_match = True
+        elif any(answer is False for answer in answers):
+            target_match = False
+    if target_match is False and len(formed) > 1:
+        return _result(entry, "no stable product", reacting_pair=reacting,
+                       reason="the Target complex reverted")
+    if target_match is True and _neb_edge(reader, f"{ec}/ts"):
+        return _result(entry, "barrierless, product reached",
+                       reacting_pair=reacting)
+
+    ts_jobs = [job for job in (f"{ec}/ts", f"{ec}/scan/ts") if reader.exists(job)]
     coarse = f"{ec}/scan/coarse"
-    pair = reader.scan_pair(coarse)
-    rows = reader.scan_rows(coarse)
-    if pair is None or rows is None or not _has_barrier(rows):
-        return _result(entry, "no barrier", reacting_pair=list(pair) if pair else None)
-
-    passing = _passing_ts(entry, reader, ec, pair)
-    if not passing:
-        return _result(entry, "gate failed", reacting_pair=list(pair))
-
-    best = _result(entry, "endpoints failed", reacting_pair=list(pair),
-                   ts=passing[0])
-    for ts_job in passing:
-        rc = _endpoint(reader, ts_job, "RC")
-        pc = _endpoint(reader, ts_job, "PC")
-        if rc is None or pc is None:
-            continue
-        _rc_job, rc_bonds, rc_elements = rc
-        _pc_job, pc_bonds, pc_elements = pc
-        if len(rc_elements) != len(pc_elements):
-            # The two complexes are one system in the same atom order; a
-            # different count cannot share one condensed graph.
-            continue
-        tree = cgr.cgr(rc_elements, rc_bonds, pc_bonds)
-        if cgr.isomorphic(tree, reference):
-            return _result(entry, "hit", reacting_pair=list(pair), ts=ts_job,
-                           product_graph_matches=True)
-        if rank("another reaction") > rank(best["stage"]):
-            matches = cgr.isomorphic(cgr.product(pc_elements, pc_bonds), reference_product)
-            best = _result(entry, "another reaction", reacting_pair=list(pair),
-                           ts=ts_job, product_graph_matches=matches,
-                           sibling=_sibling(tree, siblings),
-                           other_changes=[{"ts": ts_job,
-                                           **cgr.changes(rc_elements, rc_bonds, pc_bonds)}])
-    return best
+    coarse_rows = reader.scan_rows(coarse) if reader.exists(coarse) else None
+    if len(formed) == 1 and coarse_rows is not None and not _has_barrier(coarse_rows):
+        if target_match is False:
+            offer(_result(entry, "no stable product", reacting_pair=reacting,
+                          reason="the Target complex reverted and the scan "
+                                 "fallback has no barrier"))
+        else:
+            offer(_result(entry, "no barrier", reacting_pair=reacting,
+                          reason="the scan fallback's coarse scan has no barrier"))
+    passing = _passing_ts(reader, ec, pairs) if pairs else []
+    if passing:
+        best = _result(entry, "endpoints failed", reacting_pair=reacting,
+                       ts=passing[0])
+        for ts_job in passing:
+            rc = _endpoint(reader, ts_job, "RC")
+            pc = _endpoint(reader, ts_job, "PC")
+            if rc is None or pc is None:
+                continue
+            _rc_job, rc_bonds, rc_elements = rc
+            _pc_job, pc_bonds, pc_elements = pc
+            if len(rc_elements) != len(pc_elements):
+                # The two complexes are one system in the same atom order; a
+                # different count cannot share one condensed graph.
+                continue
+            tree = cgr.cgr(rc_elements, rc_bonds, pc_bonds)
+            if cgr.isomorphic(tree, reference):
+                return _result(entry, "hit", reacting_pair=reacting, ts=ts_job,
+                               product_graph_matches=True)
+            if rank("another reaction") > rank(best["stage"]):
+                matches = cgr.isomorphic(cgr.product(pc_elements, pc_bonds),
+                                         reference_product)
+                best = _result(entry, "another reaction", reacting_pair=reacting,
+                               ts=ts_job, product_graph_matches=matches,
+                               sibling=_sibling(tree, siblings),
+                               other_changes=[{"ts": ts_job,
+                                               **cgr.changes(rc_elements, rc_bonds,
+                                                             pc_bonds)}])
+        offer(best)
+    elif ts_jobs:
+        offer(_result(entry, "gate failed", reacting_pair=reacting,
+                      reason="no TS passed the gate"))
+    if not candidates:
+        return None
+    return max(candidates, key=lambda result: rank(result["stage"]))
 
 
 def run_record(tree) -> tuple | None:
@@ -324,14 +428,14 @@ def score_entry(entry: dict, reader: Reader, tree, siblings=None) -> dict:
                       for other in (siblings or [])]
     best = None
     for ec in reader.ecs():
-        found = score_ec(entry, reader, ec, reference, reference_product,
-                         sibling_graphs)
+        found = _ec_stage(entry, reader, ec, reference, reference_product,
+                          sibling_graphs)
+        if found is None:
+            continue
         if best is None or rank(found["stage"]) > rank(best["stage"]):
             best = found
     if best is None:
         best = _result(entry, "no barrier", reason="no encounter complex")
-    elif best["stage"] == "no barrier":
-        best["reason"] = "no coarse scan has a barrier"
     record = run_record(tree)
     if record is not None and rank(best["stage"]) < rank("another reaction"):
         stage, job = record
@@ -373,7 +477,9 @@ def render_text(results: list) -> str:
             head += f"  {result['job']}"
         if result.get("reacting_pair"):
             head += f"  {_pair_text(result['reacting_pair'])}"
-        if result["verdict"] in (OUT_OF_SCOPE, "built failed") and result.get("reason"):
+        if result["verdict"] in (OUT_OF_SCOPE, "built failed",
+                                 "no stable product", "no barrier",
+                                 "gate failed") and result.get("reason"):
             head += f": {result['reason']}"
         if result.get("sibling"):
             head += f"  (sibling {result['sibling']})"
