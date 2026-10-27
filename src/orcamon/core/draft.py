@@ -61,6 +61,14 @@ _GEOM_SCAN_OPENER_RE = re.compile(r"^([ \t]*%geom)[ \t]+Scan\b[^\n]*\n.*?^[ \t]*
 _OPT_HESS_RE = re.compile(r"^[ \t]*(?:Calc_Hess|Recalc_Hess)\b[^\n]*\n?",
                           re.IGNORECASE | re.MULTILINE)
 
+# A `%geom` Constraints group: the own-line `Constraints ... end`, and the
+# `%geom Constraints ... end` opener ORCA also reads.
+_CONSTRAINTS_BLOCK_RE = re.compile(r"^[ \t]*Constraints\b[^\n]*\n.*?^[ \t]*end\b[^\n]*\n",
+                                   re.IGNORECASE | re.MULTILINE | re.DOTALL)
+_GEOM_CONSTRAINTS_OPENER_RE = re.compile(
+    r"^([ \t]*%geom)[ \t]+Constraints\b[^\n]*\n.*?^[ \t]*end\b[^\n]*\n",
+    re.IGNORECASE | re.MULTILINE | re.DOTALL)
+
 # The leading line orcamon itself writes when it makes a draft or a new job --
 # `# orcamon draft:`, `# orcamon new:`, `# orcamon replace:` -- which is all a
 # draft keeps of its source's header (D5).
@@ -264,6 +272,32 @@ def with_scan(text: str, letter: str, atoms: list[int],
         if re.search(r"\bend\b", m.group(0), re.IGNORECASE):
             raise DraftError("the input's %geom block is on one line: "
                              "derive cannot place a Scan in it")
+        line_end = text.find("\n", m.end())
+        if line_end < 0:
+            return f"{text}\n{block}"
+        return text[:line_end + 1] + block + text[line_end + 1:]
+    return _before_geometry(text, f"%geom\n{block}end\n")
+
+
+def with_constraints(text: str, constraints) -> str:
+    """`text` with its `%geom` Constraints group replaced by `constraints` --
+    `(i, j, value)` triples, the distance in angstrom. Any group the source
+    carried is replaced, not added to, whether it opened as an own-line
+    `Constraints ... end` or as `%geom Constraints ... end`; the rest of the
+    `%geom` block stays, and one is made just before the `*` geometry line
+    when there is none. A one-line `%geom ... end` is refused rather than
+    guessed at."""
+    text = _GEOM_CONSTRAINTS_OPENER_RE.sub(lambda m: m.group(1) + "\n", text)
+    text = _CONSTRAINTS_BLOCK_RE.sub("", text)
+    block = ("  Constraints\n"
+             + "".join(f"    {{ B {first} {second} {value:.3f} C }}\n"
+                       for first, second, value in constraints)
+             + "  end\n")
+    m = _GEOM_LINE_RE.search(text)
+    if m is not None:
+        if re.search(r"\bend\b", m.group(0), re.IGNORECASE):
+            raise DraftError("the input's %geom block is on one line: "
+                             "derive cannot place Constraints in it")
         line_end = text.find("\n", m.end())
         if line_end < 0:
             return f"{text}\n{block}"
@@ -524,6 +558,7 @@ def write_draft(job: Job, atoms: list, directory, note: str,
                 charge: int | None = None, mult: int | None = None, docker=None,
                 keep_header: bool = True,
                 scan=None, irc=None, single_point: bool = False, neb=None,
+                constraints=None,
                 source_text: str | None = None, own_note: str | None = None) -> Draft:
     """Make the draft job `directory` from `job` with the geometry `atoms`.
 
@@ -567,7 +602,10 @@ def write_draft(job: Job, atoms: list, directory, note: str,
     None leaves the input's `%neb` alone when the written `!` line runs
     NEB, and drops it, said aloud, when it does not. `single_point`
     drops the `%geom`, `%irc` and `%neb` blocks, leaving a single point on the
-    input's geometry; the layer, charge and multiplicity stay. `source_text` is
+    input's geometry; the layer, charge and multiplicity stay. `constraints`,
+    a list of `(i, j, value)` triples, writes a `%geom` Constraints group with
+    a distance target for each, replacing any group the source carried; None
+    leaves the input's `%geom` alone. `source_text` is
     the text to build from instead of reading `job`'s own input -- what `derive`
     passes for a CREST or xtb source, which has no ORCA input to copy; None
     reads the job's, as every other caller does."""
@@ -605,6 +643,8 @@ def write_draft(job: Job, atoms: list, directory, note: str,
         written_text = with_inhess(written_text, os.path.relpath(inhess, directory.resolve()))
     if qm_atoms is not None:
         written_text = with_qm_atoms(written_text, qm_atoms)
+    if constraints is not None:
+        written_text = with_constraints(written_text, constraints)
     if scan is not None:
         written_text = with_scan(written_text, *scan)
     elif not single_point:

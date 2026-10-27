@@ -21202,6 +21202,281 @@ def test_propose_resolve_refuses_a_reacted_or_resolved_ec():
               code == 2 and "already resolved" in (out + err), f"{code} {(out + err)[:200]}")
 
 
+# --------------------------------------------------------------------------
+# #275: `derive --constrain` and `--from-set`, the chain's constrained
+# optimisations. The expected distances are computed here from the Cordero
+# radii written here and the spec's constants, never from the package's own
+# helpers.
+# --------------------------------------------------------------------------
+
+_DERIVE_XYZ = ("3\n\n"
+               "O 0.000000 0.000000 0.000000\n"
+               "H 0.960000 0.000000 0.000000\n"
+               "H -0.240000 0.930000 0.000000\n")
+_DERIVE_INPUT = ("# orcamon new: smiles O\n"
+                 "%geom\n  MaxIter 400\nend\n"
+                 "! XTB Opt\n"
+                 "* xyzfile 0 1 job.xyz\n")
+
+# A hydride transfer's encounter complex: methoxide's five atoms, then
+# formaldehyde's four. Ours is H C H H O H C O H.
+_HYDRIDE_EC = [("H", -1.09, 0.0, 0.0), ("C", 0.0, 0.0, 0.0), ("H", 0.0, 1.09, 0.0),
+               ("H", 0.0, -1.09, 0.0), ("O", 1.43, 0.0, 0.0),
+               ("H", 3.5, 1.1, 0.0), ("C", 3.5, 0.0, 0.0), ("O", 4.7, 0.0, 0.0),
+               ("H", 3.5, -1.1, 0.0)]
+_HYDRIDE_REACTION = ("[H:1][C:2]([H:6])([H:7])[O-:3].[H:8][C:4]([H:9])=[O:5]"
+                     ">>[H:6][C:2]([H:7])=[O:3].[H:1][C:4]([H:8])([H:9])[O-:5]")
+# Cordero's radii, as `connectivity`'s bond rule tabulates them.
+_RADIUS_H, _RADIUS_C = 0.31, 0.76
+
+
+def _derive_job(root, name, inp=_DERIVE_INPUT, xyz=_DERIVE_XYZ):
+    """A draft `new` could have written: its input and its `job.xyz`."""
+    directory = root / name
+    directory.mkdir(parents=True)
+    (directory / "job.inp").write_text(inp)
+    (directory / "job.xyz").write_text(xyz)
+    return directory
+
+
+def _derive(root, *argv):
+    return _orcamon(["--root", str(root), "--liveness", "mtime", "--no-cache",
+                     "derive", *argv])
+
+
+def _geom_lines(path):
+    """A draft's `%geom` block, stripped: its `%geom` line through its own
+    `end`, so a `!` or `*` line after the block is not part of it."""
+    lines = path.read_text().splitlines()
+    start = next(i for i, line in enumerate(lines) if line.strip().startswith("%geom"))
+    stop = next(i for i in range(start + 1, len(lines))
+                if lines[i].lstrip().startswith(("!", "*")))
+    return [line.strip() for line in lines[start:stop] if line.strip()]
+
+
+def _hydride_set(root):
+    """The hydride transfer's set and its copy on an encounter complex.
+    Returns None or the first failure."""
+    (root / "partners").mkdir(parents=True, exist_ok=True)
+    (root / "shapes").mkdir(parents=True, exist_ok=True)
+    for label, smiles in (("A", "[H][C]([H])([H])[O-]"), ("B", "[H][CH]=O")):
+        code, out, err = _orcamon(["--root", str(root), "--liveness", "mtime",
+                                   "--no-cache", "new", "--smiles", smiles, "--draft",
+                                   str(root / "partners" / label), "--no-focus"])
+        if code != 0:
+            return f"partner {label}: exit {code} {(out + err).strip()}"
+    code, out, err = _orcamon(["--root", str(root), "--liveness", "mtime", "--no-cache",
+                               "propose", "partners/A", "partners/B", "--mapped",
+                               _HYDRIDE_REACTION, "--out", str(root / "set.json")])
+    if code != 0:
+        return f"propose: exit {code} {(out + err).strip()}"
+    atoms = "".join(f"{element} {x:.6f} {y:.6f} {z:.6f}\n"
+                    for element, x, y, z in _HYDRIDE_EC)
+    (root / "shapes" / "ec.xyz").write_text(f"{len(_HYDRIDE_EC)}\n\n{atoms}")
+    code, out, err = _orcamon(["--root", str(root), "--liveness", "mtime", "--no-cache",
+                               "new", str(root / "shapes" / "ec.xyz"), "--charge", "-1",
+                               "--mult", "1", "--draft", str(root / "ec"), "--no-focus"])
+    if code != 0:
+        return f"ec: exit {code} {(out + err).strip()}"
+    code, out, err = _orcamon(["--root", str(root), "--liveness", "mtime", "--no-cache",
+                               "propose", "--resolve", "ec", "--set", str(root / "set.json"),
+                               "--out", str(root / "ec.json")])
+    return None if code == 0 else f"resolve: exit {code} {(out + err).strip()}"
+
+
+def test_derive_writes_a_constraints_block():
+    print("\n#275: derive --constrain writes a %geom Constraints group with target values")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        _derive_job(root, "src")
+        code, out, err = _derive(root, "src", "--constrain", "0", "1", "1.5",
+                                 "--constrain", "0", "2", "2.0",
+                                 "--keywords", "! XTB Opt", "--draft", str(root / "d"),
+                                 "--no-focus")
+        lines = _geom_lines(root / "d" / "job.inp") if code == 0 else []
+        check("the draft's %geom holds both { B ... C } lines and the source's MaxIter",
+              code == 0 and lines == ["%geom", "Constraints", "{ B 0 1 1.500 C }",
+                                      "{ B 0 2 2.000 C }", "end", "MaxIter 400", "end"],
+              f"exit {code} {lines} {(out + err).strip()[:200]}")
+        code, out, err = _orcamon(["--root", str(root), "--liveness", "mtime",
+                                   "--no-cache", "check", str(root / "d")])
+        check("orcamon check accepts the constrained draft",
+              code == 0 and "0 error(s)" in out, f"exit {code} {out[-200:]}")
+
+        code, plain, err = _json(["--root", str(root), "--liveness", "mtime", "--no-cache",
+                                  "derive", "src", "--keywords", "! XTB Opt",
+                                  "--draft", str(root / "plain"), "--no-focus"])
+        code, constrained, err = _json(["--root", str(root), "--liveness", "mtime",
+                                        "--no-cache", "derive", "src", "--constrain",
+                                        "0", "1", "1.5", "--keywords", "! XTB Opt",
+                                        "--draft", str(root / "c2"), "--no-focus"])
+        check("derive --json's keys are the same with and without --constrain",
+              plain is not None and constrained is not None and list(plain) == list(constrained),
+              f"{list(plain) if plain else None} {list(constrained) if constrained else None}")
+
+
+def test_derive_constrains_from_a_resolved_set():
+    print("\n#275: derive --from-set writes the aligned and target stages' distances")
+    import json
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        failed = _hydride_set(root)
+        document = json.loads((root / "ec.json").read_text()) if failed is None else None
+        if failed is None:
+            formed, broken = document["resolved"]["changes"]
+            sum_fc = _RADIUS_H + _RADIUS_C
+            code, out, err = _derive(root, "ec", "--from-set", str(root / "ec.json"),
+                                     "--stage", "aligned", "--keywords", "! XTB Opt",
+                                     "--draft", str(root / "aligned"), "--no-focus")
+            lines = _geom_lines(root / "aligned" / "job.inp") if code == 0 else []
+            check("aligned holds only the formed inter-partner bond, at its covalent "
+                  "sum + 1.2 A",
+                  code == 0 and lines == ["%geom", "Constraints",
+                                          f"{{ B {formed[0]} {formed[1]} "
+                                          f"{sum_fc + 1.2:.3f} C }}", "end", "end"],
+                  f"{failed or ''} exit {code} {lines} {(out + err).strip()[:200]}")
+            code, out, err = _derive(root, "ec", "--from-set", str(root / "ec.json"),
+                                     "--stage", "target", "--keywords", "! XTB Opt",
+                                     "--draft", str(root / "target"), "--no-focus")
+            lines = _geom_lines(root / "target" / "job.inp") if code == 0 else []
+            check("target holds the formed bond at its sum and the broken one at 1.6 "
+                  "times its own",
+                  code == 0 and lines == ["%geom", "Constraints",
+                                          f"{{ B {formed[0]} {formed[1]} "
+                                          f"{sum_fc * 1.0:.3f} C }}",
+                                          f"{{ B {broken[0]} {broken[1]} "
+                                          f"{sum_fc * 1.6:.3f} C }}", "end", "end"],
+                  f"exit {code} {lines} {(out + err).strip()[:200]}")
+            for stage in ("aligned", "target"):
+                code, out, err = _orcamon(["--root", str(root), "--liveness", "mtime",
+                                           "--no-cache", "check", str(root / stage)])
+                check(f"orcamon check accepts the {stage} draft",
+                      code == 0 and "0 error(s)" in out, f"exit {code} {out[-200:]}")
+        else:
+            check("the hydride set resolves onto its encounter complex", False, failed)
+            check("aligned holds only the formed inter-partner bond", False, failed)
+            check("target holds the formed bond at its sum", False, failed)
+            check("orcamon check accepts the aligned draft", False, failed)
+            check("orcamon check accepts the target draft", False, failed)
+
+
+def test_derive_replaces_a_constraints_group():
+    print("\n#275: a source's own Constraints group is replaced, not added to")
+    import tempfile
+    from pathlib import Path
+
+    source = ("# orcamon new: smiles O\n"
+              "%geom\n"
+              "  Constraints\n"
+              "    { B 0 1 9.000 C }\n"
+              "  end\n"
+              "  MaxIter 400\n"
+              "end\n"
+              "! XTB Opt\n"
+              "* xyzfile 0 1 job.xyz\n")
+    nested = ("# orcamon new: smiles O\n"
+              "%geom Constraints\n"
+              "    { B 0 1 9.000 C }\n"
+              "  end\n"
+              "! XTB Opt\n"
+              "* xyzfile 0 1 job.xyz\n")
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        _derive_job(root, "src", inp=source)
+        _derive_job(root, "nested", inp=nested)
+        for name in ("src", "nested"):
+            code, out, err = _derive(root, name, "--constrain", "0", "2", "2.0",
+                                     "--draft", str(root / f"{name}-d"), "--no-focus")
+            lines = _geom_lines(root / f"{name}-d" / "job.inp") if code == 0 else []
+            check(f"{name}: the draft holds exactly the new constraints",
+                  code == 0 and lines.count("{ B 0 2 2.000 C }") == 1
+                  and "{ B 0 1 9.000 C }" not in lines,
+                  f"exit {code} {lines} {(out + err).strip()[:200]}")
+
+
+def test_derive_refuses_a_bad_constraint():
+    print("\n#275: derive refuses what a constrained optimisation cannot mean")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        _derive_job(root, "src")
+        failed = _hydride_set(root)
+        cases = [
+            ("an atom outside the geometry", ["--constrain", "0", "3", "1.5"],
+             "atom 3 is outside the geometry: it has 3 atoms"),
+            ("I equal to J", ["--constrain", "1", "1", "1.5"],
+             "I and J are both atom 1"),
+            ("a value that is not a number", ["--constrain", "0", "1", "near"],
+             "positive number"),
+            ("a negative value", ["--constrain", "0", "1", "-1.5"], "positive number"),
+            ("zero", ["--constrain", "0", "1", "0"], "positive number"),
+            ("--from-set with a partner set", ["--from-set", str(root / "set.json"),
+                                               "--stage", "aligned"],
+             "resolve it with `propose --resolve` first"),
+            ("--from-set without --stage", ["--from-set", str(root / "ec.json")],
+             "--from-set needs --stage"),
+            ("--constrain and --from-set together",
+             ["--constrain", "0", "1", "1.5", "--from-set", str(root / "ec.json"),
+              "--stage", "aligned"], "use one"),
+            ("--constrain and a scan", ["--constrain", "0", "1", "1.5",
+                                        "--scan-distance", "0", "1", "2.0", "5"],
+             "do not combine with a --scan-*"),
+            ("--constrain and an IRC", ["--constrain", "0", "1", "1.5", "--irc"],
+             "do not combine with --irc"),
+            ("--constrain and an NEB-TS", ["--constrain", "0", "1", "1.5",
+                                           "--neb-ts", "src"], "do not combine with --neb-ts"),
+            ("--constrain and a single point", ["--constrain", "0", "1", "1.5",
+                                                "--single-point"],
+             "do not combine with --single-point"),
+            ("--crest and a constraint", ["--crest", "ancopt", "--method", "gfn2",
+                                          "--constrain", "0", "1", "1.5"],
+             "--constrain, --from-set and --stage are for ORCA inputs"),
+        ]
+        for index, (name, argv, reason) in enumerate(cases):
+            code, out, err = _derive(root, "src", *argv, "--draft",
+                                     str(root / f"d{index}"), "--no-focus")
+            check(f"{name} exits 2 naming the reason",
+                  failed is None and code == 2 and reason in (out + err),
+                  f"exit {code} {(out + err).strip()[:200]}")
+            check(f"{name} writes no draft", not (root / f"d{index}").exists(), "written")
+
+        # A resolved set whose encounter complex is another geometry.
+        _derive_job(root, "water")
+        code, out, err = _derive(root, "water", "--from-set", str(root / "ec.json"),
+                                 "--stage", "aligned", "--draft", str(root / "wrong"),
+                                 "--no-focus")
+        check("a set resolved to another encounter complex exits 2 naming both atom counts",
+              code == 2 and "which has 9 atoms: this geometry has 3" in (out + err),
+              f"exit {code} {(out + err).strip()[:200]}")
+
+
+def test_derive_like_takes_the_unconstrained_input():
+    print("\n#275: the free optimisation from a constrained job takes the EC's own input")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        _derive_job(root, "constrained",
+                    inp=("%geom\n  Constraints\n    { B 0 1 1.500 C }\n  end\nend\n"
+                         "! XTB Opt\n* xyzfile 0 1 job.xyz\n"))
+        _derive_job(root, "opt")
+        code, out, err = _derive(root, "constrained", "--like", "opt",
+                                 "--draft", str(root / "free"), "--no-focus")
+        lines = _geom_lines(root / "free" / "job.inp") if code == 0 else []
+        check("the draft keeps the optimised EC's MaxIter 400 and carries no Constraints",
+              code == 0 and lines == ["%geom", "MaxIter 400", "end"],
+              f"exit {code} {lines} {(out + err).strip()[:200]}")
+
+
 def test_build_replaces_the_picked_atoms():
     print("\nbuild: a picked atom and its far side give way to a fragment end")
     import tempfile
@@ -34552,6 +34827,11 @@ TESTS = [
     "test_propose_resolves_a_set_onto_an_encounter_complex",
     "test_propose_resolve_follows_distance_not_list_order",
     "test_propose_resolve_refuses_a_reacted_or_resolved_ec",
+    "test_derive_writes_a_constraints_block",
+    "test_derive_constrains_from_a_resolved_set",
+    "test_derive_replaces_a_constraints_group",
+    "test_derive_refuses_a_bad_constraint",
+    "test_derive_like_takes_the_unconstrained_input",
     "test_build_replaces_the_picked_atoms",
     "test_build_writes_a_checked_draft",
     "test_view_hands_over_a_build",

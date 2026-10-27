@@ -1752,7 +1752,8 @@ usage: orcamon derive [-h] [--root DIR] [--liveness {auto,process,slurm,mtime}]
                       [--scan-distance I J END N | --scan-angle A B C END N | --scan-dihedral A B C D END N]
                       [--scan-from VALUE] [--neb-ts PRODUCT] [--neb-images N]
                       [--neb-ts-guess FILE] [--irc] [--irc-steps N] [--irc-step-size X]
-                      [--single-point]
+                      [--single-point] [--constrain I J VALUE] [--from-set SET]
+                      [--stage {aligned,target}]
                       [--qm-atoms SPEC | --add-qm SPEC | --remove-qm SPEC] [--no-focus]
                       [--cycle C] [--step S] [--point N] [--json]
                       JOB
@@ -1836,6 +1837,15 @@ options:
                         (default: 0.1)
   --single-point        write a single point: drop the source's %geom, %irc and %neb
                         blocks, keeping the multilayer layer and the charge/multiplicity
+  --constrain I J VALUE
+                        constrain the distance I-J to VALUE angstrom, written as a %geom
+                        Constraints line; repeatable
+  --from-set SET        constrain from an encounter complex's resolved Bond-change set:
+                        --stage aligned holds each forming bond between the partners at
+                        its covalent sum + 1.2 A, --stage target each formed bond at its
+                        sum and each broken bond at 1.6 x it
+  --stage {aligned,target}
+                        with --from-set: which stage of the chain to constrain for
   --qm-atoms SPEC       set the input's QMAtoms to these atoms
   --add-qm SPEC         add these atoms to QMAtoms
   --remove-qm SPEC      remove these atoms from QMAtoms (in QM/XTB: put them in the xtb

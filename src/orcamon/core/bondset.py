@@ -28,6 +28,14 @@ CHANGE_KEYS = ("atoms", "classes", "kind")
 
 KINDS = ("formed", "broken")
 
+# The chain's distances, provisional until the first record (#271/#275). The
+# covalent sum each one multiplies is the two elements' Cordero radii, the
+# table `connectivity`'s bond rule uses.
+ALIGNED_EXTRA = 1.2   # an Aligned EC holds each forming pair at sum + 1.2 A
+DRIFT_LIMIT = 2.0     # past sum + 2.0 A a forming pair has drifted apart
+TARGET_FORMED = 1.0   # a Target complex holds each formed bond at its sum
+TARGET_BROKEN = 1.6   # ... and each broken bond at 1.6 x its sum
+
 # How the printed set names each kind: a proposed change is "forms"/"breaks",
 # the change the comparison saw is "formed"/"broken".
 KIND_WORDS = {"formed": "forms", "broken": "breaks"}
@@ -176,6 +184,40 @@ def planned_graph(document: dict):
         pair = tuple(sorted(index[tuple(atom)] for atom in change["atoms"]))
         (formed if change["kind"] == graphs.FORMED else broken).add(pair)
     return graphs.cgr(labels, before, (before - broken) | formed)
+
+
+def covalent_sum(first: str, second: str) -> float:
+    """The two elements' Cordero covalent radii, summed -- the length every
+    chain distance is measured from."""
+    from .geometry import COVALENT_RADII
+
+    return COVALENT_RADII[first] + COVALENT_RADII[second]
+
+
+def constraints(document: dict, stage: str, elements: list) -> list:
+    """The distance constraints a resolved set asks for at one stage, as
+    `(i, j, value)` triples in the encounter complex's numbering. `elements`
+    is that complex's element list, in the numbering `resolved.changes` names.
+
+    `aligned`: each bond the set forms between the partners at its covalent
+    sum + `ALIGNED_EXTRA`; a bond formed inside a partner and a broken bond
+    are not constrained. `target`: each formed bond, between the partners or
+    not, at its sum x `TARGET_FORMED`, and each broken bond at its sum x
+    `TARGET_BROKEN`.
+    """
+    rows = []
+    for index, change in enumerate(document["changes"]):
+        first, second = document["resolved"]["changes"][index]
+        between = change["atoms"][0][0] != change["atoms"][1][0]
+        length = covalent_sum(elements[first], elements[second])
+        if stage == "aligned":
+            if change["kind"] == "formed" and between:
+                rows.append((first, second, length + ALIGNED_EXTRA))
+        elif change["kind"] == "formed":
+            rows.append((first, second, length * TARGET_FORMED))
+        else:
+            rows.append((first, second, length * TARGET_BROKEN))
+    return rows
 
 
 def lines(document: dict) -> list:
