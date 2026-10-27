@@ -4,6 +4,11 @@
     <venv>/bin/python docs/skill-evals/benchmark/convert.py data/reactions_am.txt
     ... --out docs/skill-evals/benchmark/reactions.json
 
+With `--solution` it converts orcamon's own solution-phase file instead:
+
+    <venv>/bin/python docs/skill-evals/benchmark/convert.py --solution \
+        docs/skill-evals/benchmark/solution.txt
+
 Run once by hand; the file it reads is the person's download, never fetched
 here. This module needs RDKit, so neither the runner nor the suites imports
 it: they read the set it writes with the standard library alone.
@@ -67,6 +72,16 @@ SOURCE = {
 
 REASON_ONE_REACTANT = "one reactant"
 REASON_NO_FORMING_BOND = "no intermolecular forming bond"
+
+# The solution-phase set is orcamon's own data (#282): no TS-tools notice, no
+# TS-tools commit, and its entries carry their solvent and barrierless flag.
+SOLUTION_NOTICE = ("orcamon's own data: the solution-phase set of bimolecular "
+                   "steps that form one bond between the partners (#282). It is "
+                   "not TS-tools' file and carries no TS-tools data.")
+SOLUTION_SOURCE = {
+    "repository": "orcamon",
+    "file": "docs/skill-evals/benchmark/solution.txt",
+}
 
 
 class ConversionError(Exception):
@@ -224,23 +239,73 @@ def convert(path: Path) -> dict:
     }
 
 
+def _solution_lines(text: str):
+    """Every (ID, reaction, solvent, barrierless) of the solution-phase file,
+    in its order. Its lines carry two columns after the reaction that
+    TS-tools' file does not."""
+    for number, line in enumerate(text.splitlines(), 1):
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        parts = line.split()
+        if len(parts) != 4:
+            raise ConversionError(f"line {number}: expected ID, reaction, solvent "
+                                  f"and barrierless, got {line!r}")
+        reaction_id, reaction, solvent, barrierless = parts
+        if barrierless not in ("true", "false"):
+            raise ConversionError(f"line {number}: barrierless is {barrierless!r}: "
+                                  "write true or false")
+        yield reaction_id, reaction, solvent, barrierless == "true"
+
+
+def convert_solution_text(text: str) -> list:
+    """Every entry of orcamon's solution-phase file: the converted reaction
+    plus its solvent and barrierless flag."""
+    entries = []
+    for reaction_id, reaction, solvent, barrierless in _solution_lines(text):
+        entry = convert_reaction(reaction_id, reaction)
+        entry["mapped"] = reaction
+        entry["solvent"] = solvent
+        entry["barrierless"] = barrierless
+        entries.append(entry)
+    return entries
+
+
+def convert_solution(path: Path) -> dict:
+    return {
+        "notice": SOLUTION_NOTICE,
+        "source": SOLUTION_SOURCE,
+        "entries": convert_solution_text(Path(path).read_text()),
+    }
+
+
 def main(argv: list) -> int:
     parser = argparse.ArgumentParser(
-        description="convert TS-tools' reactions_am.txt into the benchmark set")
+        description="convert TS-tools' reactions_am.txt, or orcamon's own "
+                    "solution-phase file with --solution, into the benchmark's set")
     parser.add_argument("reactions", metavar="FILE",
-                        help="the downloaded data/reactions_am.txt")
+                        help="the downloaded data/reactions_am.txt, or the "
+                             "solution-phase file with --solution")
     parser.add_argument("--out", metavar="FILE",
-                        default=str(Path(__file__).with_name("reactions.json")),
-                        help="where to write the set (default: reactions.json "
-                             "beside this script)")
+                        help="where to write the set (default: reactions.json, or "
+                             "solution.json with --solution, beside this script)")
+    parser.add_argument("--solution", action="store_true",
+                        help="read orcamon's own file: ID, reaction, solvent and "
+                             "barrierless per line")
     args = parser.parse_args(argv)
+    default = Path(__file__).with_name(
+        "solution.json" if args.solution else "reactions.json")
+    out = Path(args.out) if args.out else default
     try:
-        document = convert(Path(args.reactions))
+        if args.solution:
+            document = convert_solution(Path(args.reactions))
+        else:
+            document = convert(Path(args.reactions))
     except (ConversionError, OSError) as exc:
         print(f"convert: {exc}", file=sys.stderr)
         return 1
-    Path(args.out).write_text(json.dumps(document, indent=1) + "\n")
-    print(f"convert: {len(document['entries'])} entries -> {args.out}")
+    out.write_text(json.dumps(document, indent=1) + "\n")
+    print(f"convert: {len(document['entries'])} entries -> {out}")
     return 0
 
 

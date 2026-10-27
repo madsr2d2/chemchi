@@ -32,6 +32,26 @@ TERMS = ("TS-tools is given the product: its mapped reaction SMILES names what f
          "and the procedure arm is given it too (`propose --mapped`). The agent arm is "
          "given neither, just the two partners. " + TS_TOOLS_FIGURE + " No TS-tools run "
          "was made here: its figure is quoted, not reproduced.")
+SOLUTION_TERMS = ("The procedure arm is given each entry's Bond-change set "
+                  "(`propose --mapped`), and the agent arm neither that nor the "
+                  "product. This set is orcamon's own solution-phase data, run under "
+                  "ALPB(water) and scored by bond changes alone: no reference "
+                  "energies and no TS-tools figure.")
+
+
+def solution_set(document: dict) -> bool:
+    """Whether the set is orcamon's solution-phase one: its entries name a
+    solvent."""
+    return any(entry.get("solvent") for entry in document.get("entries") or [])
+
+
+def solvent_line(document: dict) -> str:
+    """The header's solvent: the set's own, as ALPB, or TS-tools' none."""
+    if solution_set(document):
+        names = sorted({entry["solvent"] for entry in document["entries"]
+                        if entry.get("solvent")})
+        return "ALPB(" + ", ".join(names) + ")"
+    return SOLVENT
 
 
 def _revision(*paths) -> str:
@@ -462,7 +482,7 @@ def header(document: dict, facts: dict) -> dict:
         "cores": facts.get("cores") if facts.get("cores") is not None else NOT_RUN,
         "wall-clock limit per run": (facts.get("limit_hours")
                                      if facts.get("limit_hours") is not None else NOT_RUN),
-        "solvent": SOLVENT,
+        "solvent": solvent_line(document),
     }
 
 
@@ -498,7 +518,7 @@ def build(document: dict, outcomes: list, facts: dict | None = None) -> dict:
         "another_reaction": another_reaction_table(outcomes),
         "gap": gaps,
         "gap_note": gap_note,
-        "terms": TERMS,
+        "terms": SOLUTION_TERMS if solution_set(document) else TERMS,
         "licence": ("outcomes, stages, counts, bond-change signatures and wall times "
                     "only: no energy, geometry, frequency or ORCA output text"),
     }
@@ -539,10 +559,13 @@ def render(document: dict, record: dict, earlier=None) -> str:
     lines.append(_table(["stage", "entries"],
                         [[name, count] for name, count in
                          record["arms"]["procedure"]["stages"].items()]))
-    lines += ["", "The 27 unimolecular entries, out of scope:", ""]
-    lines.append(_table(["entry", "reason"],
-                        [[row["entry"], row["reason"]]
-                         for row in record["out_of_scope"]]))
+    if record["out_of_scope"]:
+        lines += ["", "The unimolecular entries, out of scope:", ""]
+        lines.append(_table(["entry", "reason"],
+                            [[row["entry"], row["reason"]]
+                             for row in record["out_of_scope"]]))
+    else:
+        lines += ["", "No entry is out of scope.", ""]
     lines += ["", "## The procedure arm, given the product", "",
               record["given_product"]["label"], ""]
     lines.append("| funnel | count |")

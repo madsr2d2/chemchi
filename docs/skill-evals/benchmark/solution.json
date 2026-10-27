@@ -1,0 +1,2435 @@
+{
+ "notice": "orcamon's own data: the solution-phase set of bimolecular steps that form one bond between the partners (#282). It is not TS-tools' file and carries no TS-tools data.",
+ "source": {
+  "repository": "orcamon",
+  "file": "docs/skill-evals/benchmark/solution.txt"
+ },
+ "entries": [
+  {
+   "id": "S1",
+   "scope": "in",
+   "reason": null,
+   "smiles": [
+    "[OH-]",
+    "C=O"
+   ],
+   "pair_key": "C=O.[OH-]",
+   "charge": -1,
+   "multiplicity": 1,
+   "atoms": [
+    {
+     "map": 1,
+     "element": "H",
+     "partner": 0
+    },
+    {
+     "map": 2,
+     "element": "O",
+     "partner": 0
+    },
+    {
+     "map": 3,
+     "element": "C",
+     "partner": 1
+    },
+    {
+     "map": 4,
+     "element": "O",
+     "partner": 1
+    },
+    {
+     "map": 5,
+     "element": "H",
+     "partner": 1
+    },
+    {
+     "map": 6,
+     "element": "H",
+     "partner": 1
+    }
+   ],
+   "bonds": [
+    {
+     "atoms": [
+      1,
+      2
+     ],
+     "state": "kept"
+    },
+    {
+     "atoms": [
+      2,
+      3
+     ],
+     "state": "formed"
+    },
+    {
+     "atoms": [
+      3,
+      4
+     ],
+     "state": "kept"
+    },
+    {
+     "atoms": [
+      3,
+      5
+     ],
+     "state": "kept"
+    },
+    {
+     "atoms": [
+      3,
+      6
+     ],
+     "state": "kept"
+    }
+   ],
+   "forming_bonds": [
+    [
+     2,
+     3
+    ]
+   ],
+   "mapped": "[H:1][O-:2].[H:5][C:3]([H:6])=[O:4]>>[H:1][O:2][C:3]([H:5])([H:6])[O-:4]",
+   "solvent": "water",
+   "barrierless": false
+  },
+  {
+   "id": "S2",
+   "scope": "in",
+   "reason": null,
+   "smiles": [
+    "[OH-]",
+    "CC=O"
+   ],
+   "pair_key": "CC=O.[OH-]",
+   "charge": -1,
+   "multiplicity": 1,
+   "atoms": [
+    {
+     "map": 1,
+     "element": "H",
+     "partner": 0
+    },
+    {
+     "map": 2,
+     "element": "O",
+     "partner": 0
+    },
+    {
+     "map": 3,
+     "element": "C",
+     "partner": 1
+    },
+    {
+     "map": 4,
+     "element": "O",
+     "partner": 1
+    },
+    {
+     "map": 5,
+     "element": "H",
+     "partner": 1
+    },
+    {
+     "map": 7,
+     "element": "C",
+     "partner": 1
+    },
+    {
+     "map": 8,
+     "element": "H",
+     "partner": 1
+    },
+    {
+     "map": 9,
+     "element": "H",
+     "partner": 1
+    },
+    {
+     "map": 10,
+     "element": "H",
+     "partner": 1
+    }
+   ],
+   "bonds": [
+    {
+     "atoms": [
+      1,
+      2
+     ],
+     "state": "kept"
+    },
+    {
+     "atoms": [
+      2,
+      3
+     ],
+     "state": "formed"
+    },
+    {
+     "atoms": [
+      3,
+      4
+     ],
+     "state": "kept"
+    },
+    {
+     "atoms": [
+      3,
+      5
+     ],
+     "state": "kept"
+    },
+    {
+     "atoms": [
+      3,
+      7
+     ],
+     "state": "kept"
+    },
+    {
+     "atoms": [
+      7,
+      8
+     ],
+     "state": "kept"
+    },
+    {
+     "atoms": [
+      7,
+      9
+     ],
+     "state": "kept"
+    },
+    {
+     "atoms": [
+      7,
+      10
+     ],
+     "state": "kept"
+    }
+   ],
+   "forming_bonds": [
+    [
+     2,
+     3
+    ]
+   ],
+   "mapped": "[H:1][O-:2].[H:5][C:3]([C:7]([H:8])([H:9])[H:10])=[O:4]>>[H:1][O:2][C:3]([H:5])([C:7]([H:8])([H:9])[H:10])[O-:4]",
+   "solvent": "water",
+   "barrierless": false
+  },
+  {
+   "id": "S3",
+   "scope": "in",
+   "reason": null,
+   "smiles": [
+    "[OH-]",
+    "CC(C)=O"
+   ],
+   "pair_key": "CC(C)=O.[OH-]",
+   "charge": -1,
+   "multiplicity": 1,
+   "atoms": [
+    {
+     "map": 1,
+     "element": "H",
+     "partner": 0
+    },
+    {
+     "map": 2,
+     "element": "O",
+     "partner": 0
+    },
+    {
+     "map": 3,
+     "element": "C",
+     "partner": 1
+    },
+    {
+     "map": 4,
+     "element": "O",
+     "partner": 1
+    },
+    {
+     "map": 7,
+     "element": "C",
+     "partner": 1
+    },
+    {
+     "map": 8,
+     "element": "H",
+     "partner": 1
+    },
+    {
+     "map": 9,
+     "element": "H",
+     "partner": 1
+    },
+    {
+     "map": 10,
+     "element": "H",
+     "partner": 1
+    },
+    {
+     "map": 11,
+     "element": "C",
+     "partner": 1
+    },
+    {
+     "map": 12,
+     "element": "H",
+     "partner": 1
+    },
+    {
+     "map": 13,
+     "element": "H",
+     "partner": 1
+    },
+    {
+     "map": 14,
+     "element": "H",
+     "partner": 1
+    }
+   ],
+   "bonds": [
+    {
+     "atoms": [
+      1,
+      2
+     ],
+     "state": "kept"
+    },
+    {
+     "atoms": [
+      2,
+      3
+     ],
+     "state": "formed"
+    },
+    {
+     "atoms": [
+      3,
+      4
+     ],
+     "state": "kept"
+    },
+    {
+     "atoms": [
+      3,
+      7
+     ],
+     "state": "kept"
+    },
+    {
+     "atoms": [
+      3,
+      11
+     ],
+     "state": "kept"
+    },
+    {
+     "atoms": [
+      7,
+      8
+     ],
+     "state": "kept"
+    },
+    {
+     "atoms": [
+      7,
+      9
+     ],
+     "state": "kept"
+    },
+    {
+     "atoms": [
+      7,
+      10
+     ],
+     "state": "kept"
+    },
+    {
+     "atoms": [
+      11,
+      12
+     ],
+     "state": "kept"
+    },
+    {
+     "atoms": [
+      11,
+      13
+     ],
+     "state": "kept"
+    },
+    {
+     "atoms": [
+      11,
+      14
+     ],
+     "state": "kept"
+    }
+   ],
+   "forming_bonds": [
+    [
+     2,
+     3
+    ]
+   ],
+   "mapped": "[H:1][O-:2].[C:3]([C:7]([H:8])([H:9])[H:10])([C:11]([H:12])([H:13])[H:14])=[O:4]>>[H:1][O:2][C:3]([C:7]([H:8])([H:9])[H:10])([C:11]([H:12])([H:13])[H:14])[O-:4]",
+   "solvent": "water",
+   "barrierless": false
+  },
+  {
+   "id": "S4",
+   "scope": "in",
+   "reason": null,
+   "smiles": [
+    "[O-]O",
+    "C=O"
+   ],
+   "pair_key": "C=O.[O-]O",
+   "charge": -1,
+   "multiplicity": 1,
+   "atoms": [
+    {
+     "map": 1,
+     "element": "H",
+     "partner": 0
+    },
+    {
+     "map": 2,
+     "element": "O",
+     "partner": 0
+    },
+    {
+     "map": 3,
+     "element": "O",
+     "partner": 0
+    },
+    {
+     "map": 4,
+     "element": "H",
+     "partner": 1
+    },
+    {
+     "map": 5,
+     "element": "C",
+     "partner": 1
+    },
+    {
+     "map": 6,
+     "element": "H",
+     "partner": 1
+    },
+    {
+     "map": 7,
+     "element": "O",
+     "partner": 1
+    }
+   ],
+   "bonds": [
+    {
+     "atoms": [
+      1,
+      2
+     ],
+     "state": "kept"
+    },
+    {
+     "atoms": [
+      2,
+      3
+     ],
+     "state": "kept"
+    },
+    {
+     "atoms": [
+      3,
+      5
+     ],
+     "state": "formed"
+    },
+    {
+     "atoms": [
+      4,
+      5
+     ],
+     "state": "kept"
+    },
+    {
+     "atoms": [
+      5,
+      6
+     ],
+     "state": "kept"
+    },
+    {
+     "atoms": [
+      5,
+      7
+     ],
+     "state": "kept"
+    }
+   ],
+   "forming_bonds": [
+    [
+     3,
+     5
+    ]
+   ],
+   "mapped": "[H:1][O:2][O-:3].[H:4][C:5]([H:6])=[O:7]>>[H:1][O:2][O:3][C:5]([H:4])([H:6])[O-:7]",
+   "solvent": "water",
+   "barrierless": false
+  },
+  {
+   "id": "S5",
+   "scope": "in",
+   "reason": null,
+   "smiles": [
+    "[O-]O",
+    "CC=O"
+   ],
+   "pair_key": "CC=O.[O-]O",
+   "charge": -1,
+   "multiplicity": 1,
+   "atoms": [
+    {
+     "map": 1,
+     "element": "H",
+     "partner": 0
+    },
+    {
+     "map": 2,
+     "element": "O",
+     "partner": 0
+    },
+    {
+     "map": 3,
+     "element": "O",
+     "partner": 0
+    },
+    {
+     "map": 4,
+     "element": "H",
+     "partner": 1
+    },
+    {
+     "map": 5,
+     "element": "C",
+     "partner": 1
+    },
+    {
+     "map": 6,
+     "element": "O",
+     "partner": 1
+    },
+    {
+     "map": 8,
+     "element": "C",
+     "partner": 1
+    },
+    {
+     "map": 9,
+     "element": "H",
+     "partner": 1
+    },
+    {
+     "map": 10,
+     "element": "H",
+     "partner": 1
+    },
+    {
+     "map": 11,
+     "element": "H",
+     "partner": 1
+    }
+   ],
+   "bonds": [
+    {
+     "atoms": [
+      1,
+      2
+     ],
+     "state": "kept"
+    },
+    {
+     "atoms": [
+      2,
+      3
+     ],
+     "state": "kept"
+    },
+    {
+     "atoms": [
+      3,
+      5
+     ],
+     "state": "formed"
+    },
+    {
+     "atoms": [
+      4,
+      5
+     ],
+     "state": "kept"
+    },
+    {
+     "atoms": [
+      5,
+      6
+     ],
+     "state": "kept"
+    },
+    {
+     "atoms": [
+      5,
+      8
+     ],
+     "state": "kept"
+    },
+    {
+     "atoms": [
+      8,
+      9
+     ],
+     "state": "kept"
+    },
+    {
+     "atoms": [
+      8,
+      10
+     ],
+     "state": "kept"
+    },
+    {
+     "atoms": [
+      8,
+      11
+     ],
+     "state": "kept"
+    }
+   ],
+   "forming_bonds": [
+    [
+     3,
+     5
+    ]
+   ],
+   "mapped": "[H:1][O:2][O-:3].[H:4][C:5]([C:8]([H:9])([H:10])[H:11])=[O:6]>>[H:1][O:2][O:3][C:5]([H:4])([C:8]([H:9])([H:10])[H:11])[O-:6]",
+   "solvent": "water",
+   "barrierless": false
+  },
+  {
+   "id": "S6",
+   "scope": "in",
+   "reason": null,
+   "smiles": [
+    "[O-]O",
+    "CC(C)=O"
+   ],
+   "pair_key": "CC(C)=O.[O-]O",
+   "charge": -1,
+   "multiplicity": 1,
+   "atoms": [
+    {
+     "map": 1,
+     "element": "H",
+     "partner": 0
+    },
+    {
+     "map": 2,
+     "element": "O",
+     "partner": 0
+    },
+    {
+     "map": 3,
+     "element": "O",
+     "partner": 0
+    },
+    {
+     "map": 5,
+     "element": "C",
+     "partner": 1
+    },
+    {
+     "map": 6,
+     "element": "O",
+     "partner": 1
+    },
+    {
+     "map": 8,
+     "element": "C",
+     "partner": 1
+    },
+    {
+     "map": 9,
+     "element": "H",
+     "partner": 1
+    },
+    {
+     "map": 10,
+     "element": "H",
+     "partner": 1
+    },
+    {
+     "map": 11,
+     "element": "H",
+     "partner": 1
+    },
+    {
+     "map": 12,
+     "element": "C",
+     "partner": 1
+    },
+    {
+     "map": 13,
+     "element": "H",
+     "partner": 1
+    },
+    {
+     "map": 14,
+     "element": "H",
+     "partner": 1
+    },
+    {
+     "map": 15,
+     "element": "H",
+     "partner": 1
+    }
+   ],
+   "bonds": [
+    {
+     "atoms": [
+      1,
+      2
+     ],
+     "state": "kept"
+    },
+    {
+     "atoms": [
+      2,
+      3
+     ],
+     "state": "kept"
+    },
+    {
+     "atoms": [
+      3,
+      5
+     ],
+     "state": "formed"
+    },
+    {
+     "atoms": [
+      5,
+      6
+     ],
+     "state": "kept"
+    },
+    {
+     "atoms": [
+      5,
+      8
+     ],
+     "state": "kept"
+    },
+    {
+     "atoms": [
+      5,
+      12
+     ],
+     "state": "kept"
+    },
+    {
+     "atoms": [
+      8,
+      9
+     ],
+     "state": "kept"
+    },
+    {
+     "atoms": [
+      8,
+      10
+     ],
+     "state": "kept"
+    },
+    {
+     "atoms": [
+      8,
+      11
+     ],
+     "state": "kept"
+    },
+    {
+     "atoms": [
+      12,
+      13
+     ],
+     "state": "kept"
+    },
+    {
+     "atoms": [
+      12,
+      14
+     ],
+     "state": "kept"
+    },
+    {
+     "atoms": [
+      12,
+      15
+     ],
+     "state": "kept"
+    }
+   ],
+   "forming_bonds": [
+    [
+     3,
+     5
+    ]
+   ],
+   "mapped": "[H:1][O:2][O-:3].[C:5]([C:8]([H:9])([H:10])[H:11])([C:12]([H:13])([H:14])[H:15])=[O:6]>>[H:1][O:2][O:3][C:5]([C:8]([H:9])([H:10])[H:11])([C:12]([H:13])([H:14])[H:15])[O-:6]",
+   "solvent": "water",
+   "barrierless": false
+  },
+  {
+   "id": "S7",
+   "scope": "in",
+   "reason": null,
+   "smiles": [
+    "[OH-]",
+    "CCl"
+   ],
+   "pair_key": "CCl.[OH-]",
+   "charge": -1,
+   "multiplicity": 1,
+   "atoms": [
+    {
+     "map": 1,
+     "element": "H",
+     "partner": 0
+    },
+    {
+     "map": 2,
+     "element": "O",
+     "partner": 0
+    },
+    {
+     "map": 3,
+     "element": "H",
+     "partner": 1
+    },
+    {
+     "map": 4,
+     "element": "C",
+     "partner": 1
+    },
+    {
+     "map": 5,
+     "element": "H",
+     "partner": 1
+    },
+    {
+     "map": 6,
+     "element": "H",
+     "partner": 1
+    },
+    {
+     "map": 7,
+     "element": "Cl",
+     "partner": 1
+    }
+   ],
+   "bonds": [
+    {
+     "atoms": [
+      1,
+      2
+     ],
+     "state": "kept"
+    },
+    {
+     "atoms": [
+      2,
+      4
+     ],
+     "state": "formed"
+    },
+    {
+     "atoms": [
+      3,
+      4
+     ],
+     "state": "kept"
+    },
+    {
+     "atoms": [
+      4,
+      5
+     ],
+     "state": "kept"
+    },
+    {
+     "atoms": [
+      4,
+      6
+     ],
+     "state": "kept"
+    },
+    {
+     "atoms": [
+      4,
+      7
+     ],
+     "state": "broken"
+    }
+   ],
+   "forming_bonds": [
+    [
+     2,
+     4
+    ]
+   ],
+   "mapped": "[H:1][O-:2].[H:3][C:4]([H:5])([H:6])[Cl:7]>>[H:1][O:2][C:4]([H:3])([H:5])[H:6].[Cl-:7]",
+   "solvent": "water",
+   "barrierless": false
+  },
+  {
+   "id": "S8",
+   "scope": "in",
+   "reason": null,
+   "smiles": [
+    "[OH-]",
+    "CBr"
+   ],
+   "pair_key": "CBr.[OH-]",
+   "charge": -1,
+   "multiplicity": 1,
+   "atoms": [
+    {
+     "map": 1,
+     "element": "H",
+     "partner": 0
+    },
+    {
+     "map": 2,
+     "element": "O",
+     "partner": 0
+    },
+    {
+     "map": 3,
+     "element": "H",
+     "partner": 1
+    },
+    {
+     "map": 4,
+     "element": "C",
+     "partner": 1
+    },
+    {
+     "map": 5,
+     "element": "H",
+     "partner": 1
+    },
+    {
+     "map": 6,
+     "element": "H",
+     "partner": 1
+    },
+    {
+     "map": 7,
+     "element": "Br",
+     "partner": 1
+    }
+   ],
+   "bonds": [
+    {
+     "atoms": [
+      1,
+      2
+     ],
+     "state": "kept"
+    },
+    {
+     "atoms": [
+      2,
+      4
+     ],
+     "state": "formed"
+    },
+    {
+     "atoms": [
+      3,
+      4
+     ],
+     "state": "kept"
+    },
+    {
+     "atoms": [
+      4,
+      5
+     ],
+     "state": "kept"
+    },
+    {
+     "atoms": [
+      4,
+      6
+     ],
+     "state": "kept"
+    },
+    {
+     "atoms": [
+      4,
+      7
+     ],
+     "state": "broken"
+    }
+   ],
+   "forming_bonds": [
+    [
+     2,
+     4
+    ]
+   ],
+   "mapped": "[H:1][O-:2].[H:3][C:4]([H:5])([H:6])[Br:7]>>[H:1][O:2][C:4]([H:3])([H:5])[H:6].[Br-:7]",
+   "solvent": "water",
+   "barrierless": false
+  },
+  {
+   "id": "S9",
+   "scope": "in",
+   "reason": null,
+   "smiles": [
+    "[C-]#N",
+    "CCl"
+   ],
+   "pair_key": "CCl.[C-]#N",
+   "charge": -1,
+   "multiplicity": 1,
+   "atoms": [
+    {
+     "map": 1,
+     "element": "C",
+     "partner": 0
+    },
+    {
+     "map": 2,
+     "element": "N",
+     "partner": 0
+    },
+    {
+     "map": 3,
+     "element": "H",
+     "partner": 1
+    },
+    {
+     "map": 4,
+     "element": "C",
+     "partner": 1
+    },
+    {
+     "map": 5,
+     "element": "H",
+     "partner": 1
+    },
+    {
+     "map": 6,
+     "element": "H",
+     "partner": 1
+    },
+    {
+     "map": 7,
+     "element": "Cl",
+     "partner": 1
+    }
+   ],
+   "bonds": [
+    {
+     "atoms": [
+      1,
+      2
+     ],
+     "state": "kept"
+    },
+    {
+     "atoms": [
+      1,
+      4
+     ],
+     "state": "formed"
+    },
+    {
+     "atoms": [
+      3,
+      4
+     ],
+     "state": "kept"
+    },
+    {
+     "atoms": [
+      4,
+      5
+     ],
+     "state": "kept"
+    },
+    {
+     "atoms": [
+      4,
+      6
+     ],
+     "state": "kept"
+    },
+    {
+     "atoms": [
+      4,
+      7
+     ],
+     "state": "broken"
+    }
+   ],
+   "forming_bonds": [
+    [
+     1,
+     4
+    ]
+   ],
+   "mapped": "[C-:1]#[N:2].[H:3][C:4]([H:5])([H:6])[Cl:7]>>[H:3][C:4]([H:5])([H:6])[C:1]#[N:2].[Cl-:7]",
+   "solvent": "water",
+   "barrierless": false
+  },
+  {
+   "id": "S10",
+   "scope": "in",
+   "reason": null,
+   "smiles": [
+    "[SH-]",
+    "CCl"
+   ],
+   "pair_key": "CCl.[SH-]",
+   "charge": -1,
+   "multiplicity": 1,
+   "atoms": [
+    {
+     "map": 1,
+     "element": "H",
+     "partner": 0
+    },
+    {
+     "map": 2,
+     "element": "S",
+     "partner": 0
+    },
+    {
+     "map": 3,
+     "element": "H",
+     "partner": 1
+    },
+    {
+     "map": 4,
+     "element": "C",
+     "partner": 1
+    },
+    {
+     "map": 5,
+     "element": "H",
+     "partner": 1
+    },
+    {
+     "map": 6,
+     "element": "H",
+     "partner": 1
+    },
+    {
+     "map": 7,
+     "element": "Cl",
+     "partner": 1
+    }
+   ],
+   "bonds": [
+    {
+     "atoms": [
+      1,
+      2
+     ],
+     "state": "kept"
+    },
+    {
+     "atoms": [
+      2,
+      4
+     ],
+     "state": "formed"
+    },
+    {
+     "atoms": [
+      3,
+      4
+     ],
+     "state": "kept"
+    },
+    {
+     "atoms": [
+      4,
+      5
+     ],
+     "state": "kept"
+    },
+    {
+     "atoms": [
+      4,
+      6
+     ],
+     "state": "kept"
+    },
+    {
+     "atoms": [
+      4,
+      7
+     ],
+     "state": "broken"
+    }
+   ],
+   "forming_bonds": [
+    [
+     2,
+     4
+    ]
+   ],
+   "mapped": "[H:1][S-:2].[H:3][C:4]([H:5])([H:6])[Cl:7]>>[H:1][S:2][C:4]([H:3])([H:5])[H:6].[Cl-:7]",
+   "solvent": "water",
+   "barrierless": false
+  },
+  {
+   "id": "S11",
+   "scope": "in",
+   "reason": null,
+   "smiles": [
+    "[OH-]",
+    "COC(C)=O"
+   ],
+   "pair_key": "COC(C)=O.[OH-]",
+   "charge": -1,
+   "multiplicity": 1,
+   "atoms": [
+    {
+     "map": 1,
+     "element": "H",
+     "partner": 0
+    },
+    {
+     "map": 2,
+     "element": "O",
+     "partner": 0
+    },
+    {
+     "map": 3,
+     "element": "C",
+     "partner": 1
+    },
+    {
+     "map": 4,
+     "element": "C",
+     "partner": 1
+    },
+    {
+     "map": 5,
+     "element": "H",
+     "partner": 1
+    },
+    {
+     "map": 6,
+     "element": "H",
+     "partner": 1
+    },
+    {
+     "map": 7,
+     "element": "H",
+     "partner": 1
+    },
+    {
+     "map": 8,
+     "element": "O",
+     "partner": 1
+    },
+    {
+     "map": 9,
+     "element": "O",
+     "partner": 1
+    },
+    {
+     "map": 10,
+     "element": "C",
+     "partner": 1
+    },
+    {
+     "map": 11,
+     "element": "H",
+     "partner": 1
+    },
+    {
+     "map": 12,
+     "element": "H",
+     "partner": 1
+    },
+    {
+     "map": 13,
+     "element": "H",
+     "partner": 1
+    }
+   ],
+   "bonds": [
+    {
+     "atoms": [
+      1,
+      2
+     ],
+     "state": "kept"
+    },
+    {
+     "atoms": [
+      2,
+      3
+     ],
+     "state": "formed"
+    },
+    {
+     "atoms": [
+      3,
+      4
+     ],
+     "state": "kept"
+    },
+    {
+     "atoms": [
+      3,
+      8
+     ],
+     "state": "kept"
+    },
+    {
+     "atoms": [
+      3,
+      9
+     ],
+     "state": "kept"
+    },
+    {
+     "atoms": [
+      4,
+      5
+     ],
+     "state": "kept"
+    },
+    {
+     "atoms": [
+      4,
+      6
+     ],
+     "state": "kept"
+    },
+    {
+     "atoms": [
+      4,
+      7
+     ],
+     "state": "kept"
+    },
+    {
+     "atoms": [
+      9,
+      10
+     ],
+     "state": "kept"
+    },
+    {
+     "atoms": [
+      10,
+      11
+     ],
+     "state": "kept"
+    },
+    {
+     "atoms": [
+      10,
+      12
+     ],
+     "state": "kept"
+    },
+    {
+     "atoms": [
+      10,
+      13
+     ],
+     "state": "kept"
+    }
+   ],
+   "forming_bonds": [
+    [
+     2,
+     3
+    ]
+   ],
+   "mapped": "[H:1][O-:2].[C:3]([C:4]([H:5])([H:6])[H:7])(=[O:8])[O:9][C:10]([H:11])([H:12])[H:13]>>[H:1][O:2][C:3]([C:4]([H:5])([H:6])[H:7])([O:9][C:10]([H:11])([H:12])[H:13])[O-:8]",
+   "solvent": "water",
+   "barrierless": false
+  },
+  {
+   "id": "S12",
+   "scope": "in",
+   "reason": null,
+   "smiles": [
+    "[OH-]",
+    "COC=O"
+   ],
+   "pair_key": "COC=O.[OH-]",
+   "charge": -1,
+   "multiplicity": 1,
+   "atoms": [
+    {
+     "map": 1,
+     "element": "H",
+     "partner": 0
+    },
+    {
+     "map": 2,
+     "element": "O",
+     "partner": 0
+    },
+    {
+     "map": 3,
+     "element": "H",
+     "partner": 1
+    },
+    {
+     "map": 4,
+     "element": "C",
+     "partner": 1
+    },
+    {
+     "map": 8,
+     "element": "O",
+     "partner": 1
+    },
+    {
+     "map": 9,
+     "element": "O",
+     "partner": 1
+    },
+    {
+     "map": 10,
+     "element": "C",
+     "partner": 1
+    },
+    {
+     "map": 11,
+     "element": "H",
+     "partner": 1
+    },
+    {
+     "map": 12,
+     "element": "H",
+     "partner": 1
+    },
+    {
+     "map": 13,
+     "element": "H",
+     "partner": 1
+    }
+   ],
+   "bonds": [
+    {
+     "atoms": [
+      1,
+      2
+     ],
+     "state": "kept"
+    },
+    {
+     "atoms": [
+      2,
+      4
+     ],
+     "state": "formed"
+    },
+    {
+     "atoms": [
+      3,
+      4
+     ],
+     "state": "kept"
+    },
+    {
+     "atoms": [
+      4,
+      8
+     ],
+     "state": "kept"
+    },
+    {
+     "atoms": [
+      4,
+      9
+     ],
+     "state": "kept"
+    },
+    {
+     "atoms": [
+      9,
+      10
+     ],
+     "state": "kept"
+    },
+    {
+     "atoms": [
+      10,
+      11
+     ],
+     "state": "kept"
+    },
+    {
+     "atoms": [
+      10,
+      12
+     ],
+     "state": "kept"
+    },
+    {
+     "atoms": [
+      10,
+      13
+     ],
+     "state": "kept"
+    }
+   ],
+   "forming_bonds": [
+    [
+     2,
+     4
+    ]
+   ],
+   "mapped": "[H:1][O-:2].[H:3][C:4](=[O:8])[O:9][C:10]([H:11])([H:12])[H:13]>>[H:1][O:2][C:4]([H:3])([O:9][C:10]([H:11])([H:12])[H:13])[O-:8]",
+   "solvent": "water",
+   "barrierless": false
+  },
+  {
+   "id": "S13",
+   "scope": "in",
+   "reason": null,
+   "smiles": [
+    "[OH-]",
+    "C1CO1"
+   ],
+   "pair_key": "C1CO1.[OH-]",
+   "charge": -1,
+   "multiplicity": 1,
+   "atoms": [
+    {
+     "map": 1,
+     "element": "H",
+     "partner": 0
+    },
+    {
+     "map": 2,
+     "element": "O",
+     "partner": 0
+    },
+    {
+     "map": 3,
+     "element": "C",
+     "partner": 1
+    },
+    {
+     "map": 4,
+     "element": "H",
+     "partner": 1
+    },
+    {
+     "map": 5,
+     "element": "H",
+     "partner": 1
+    },
+    {
+     "map": 6,
+     "element": "C",
+     "partner": 1
+    },
+    {
+     "map": 7,
+     "element": "H",
+     "partner": 1
+    },
+    {
+     "map": 8,
+     "element": "H",
+     "partner": 1
+    },
+    {
+     "map": 9,
+     "element": "O",
+     "partner": 1
+    }
+   ],
+   "bonds": [
+    {
+     "atoms": [
+      1,
+      2
+     ],
+     "state": "kept"
+    },
+    {
+     "atoms": [
+      2,
+      3
+     ],
+     "state": "formed"
+    },
+    {
+     "atoms": [
+      3,
+      4
+     ],
+     "state": "kept"
+    },
+    {
+     "atoms": [
+      3,
+      5
+     ],
+     "state": "kept"
+    },
+    {
+     "atoms": [
+      3,
+      6
+     ],
+     "state": "kept"
+    },
+    {
+     "atoms": [
+      3,
+      9
+     ],
+     "state": "broken"
+    },
+    {
+     "atoms": [
+      6,
+      7
+     ],
+     "state": "kept"
+    },
+    {
+     "atoms": [
+      6,
+      8
+     ],
+     "state": "kept"
+    },
+    {
+     "atoms": [
+      6,
+      9
+     ],
+     "state": "kept"
+    }
+   ],
+   "forming_bonds": [
+    [
+     2,
+     3
+    ]
+   ],
+   "mapped": "[H:1][O-:2].[C:3]1([H:4])([H:5])[C:6]([H:7])([H:8])[O:9]1>>[H:1][O:2][C:3]([H:4])([H:5])[C:6]([H:7])([H:8])[O-:9]",
+   "solvent": "water",
+   "barrierless": false
+  },
+  {
+   "id": "S14",
+   "scope": "in",
+   "reason": null,
+   "smiles": [
+    "[SH-]",
+    "C1CO1"
+   ],
+   "pair_key": "C1CO1.[SH-]",
+   "charge": -1,
+   "multiplicity": 1,
+   "atoms": [
+    {
+     "map": 1,
+     "element": "H",
+     "partner": 0
+    },
+    {
+     "map": 2,
+     "element": "S",
+     "partner": 0
+    },
+    {
+     "map": 3,
+     "element": "C",
+     "partner": 1
+    },
+    {
+     "map": 4,
+     "element": "H",
+     "partner": 1
+    },
+    {
+     "map": 5,
+     "element": "H",
+     "partner": 1
+    },
+    {
+     "map": 6,
+     "element": "C",
+     "partner": 1
+    },
+    {
+     "map": 7,
+     "element": "H",
+     "partner": 1
+    },
+    {
+     "map": 8,
+     "element": "H",
+     "partner": 1
+    },
+    {
+     "map": 9,
+     "element": "O",
+     "partner": 1
+    }
+   ],
+   "bonds": [
+    {
+     "atoms": [
+      1,
+      2
+     ],
+     "state": "kept"
+    },
+    {
+     "atoms": [
+      2,
+      3
+     ],
+     "state": "formed"
+    },
+    {
+     "atoms": [
+      3,
+      4
+     ],
+     "state": "kept"
+    },
+    {
+     "atoms": [
+      3,
+      5
+     ],
+     "state": "kept"
+    },
+    {
+     "atoms": [
+      3,
+      6
+     ],
+     "state": "kept"
+    },
+    {
+     "atoms": [
+      3,
+      9
+     ],
+     "state": "broken"
+    },
+    {
+     "atoms": [
+      6,
+      7
+     ],
+     "state": "kept"
+    },
+    {
+     "atoms": [
+      6,
+      8
+     ],
+     "state": "kept"
+    },
+    {
+     "atoms": [
+      6,
+      9
+     ],
+     "state": "kept"
+    }
+   ],
+   "forming_bonds": [
+    [
+     2,
+     3
+    ]
+   ],
+   "mapped": "[H:1][S-:2].[C:3]1([H:4])([H:5])[C:6]([H:7])([H:8])[O:9]1>>[H:1][S:2][C:3]([H:4])([H:5])[C:6]([H:7])([H:8])[O-:9]",
+   "solvent": "water",
+   "barrierless": false
+  },
+  {
+   "id": "S15",
+   "scope": "in",
+   "reason": null,
+   "smiles": [
+    "C[S-]",
+    "C=CC=O"
+   ],
+   "pair_key": "C=CC=O.C[S-]",
+   "charge": -1,
+   "multiplicity": 1,
+   "atoms": [
+    {
+     "map": 1,
+     "element": "H",
+     "partner": 0
+    },
+    {
+     "map": 2,
+     "element": "C",
+     "partner": 0
+    },
+    {
+     "map": 3,
+     "element": "H",
+     "partner": 0
+    },
+    {
+     "map": 4,
+     "element": "H",
+     "partner": 0
+    },
+    {
+     "map": 5,
+     "element": "S",
+     "partner": 0
+    },
+    {
+     "map": 6,
+     "element": "H",
+     "partner": 1
+    },
+    {
+     "map": 7,
+     "element": "C",
+     "partner": 1
+    },
+    {
+     "map": 8,
+     "element": "H",
+     "partner": 1
+    },
+    {
+     "map": 9,
+     "element": "C",
+     "partner": 1
+    },
+    {
+     "map": 10,
+     "element": "H",
+     "partner": 1
+    },
+    {
+     "map": 11,
+     "element": "C",
+     "partner": 1
+    },
+    {
+     "map": 12,
+     "element": "H",
+     "partner": 1
+    },
+    {
+     "map": 13,
+     "element": "O",
+     "partner": 1
+    }
+   ],
+   "bonds": [
+    {
+     "atoms": [
+      1,
+      2
+     ],
+     "state": "kept"
+    },
+    {
+     "atoms": [
+      2,
+      3
+     ],
+     "state": "kept"
+    },
+    {
+     "atoms": [
+      2,
+      4
+     ],
+     "state": "kept"
+    },
+    {
+     "atoms": [
+      2,
+      5
+     ],
+     "state": "kept"
+    },
+    {
+     "atoms": [
+      5,
+      7
+     ],
+     "state": "formed"
+    },
+    {
+     "atoms": [
+      6,
+      7
+     ],
+     "state": "kept"
+    },
+    {
+     "atoms": [
+      7,
+      8
+     ],
+     "state": "kept"
+    },
+    {
+     "atoms": [
+      7,
+      9
+     ],
+     "state": "kept"
+    },
+    {
+     "atoms": [
+      9,
+      10
+     ],
+     "state": "kept"
+    },
+    {
+     "atoms": [
+      9,
+      11
+     ],
+     "state": "kept"
+    },
+    {
+     "atoms": [
+      11,
+      12
+     ],
+     "state": "kept"
+    },
+    {
+     "atoms": [
+      11,
+      13
+     ],
+     "state": "kept"
+    }
+   ],
+   "forming_bonds": [
+    [
+     5,
+     7
+    ]
+   ],
+   "mapped": "[H:1][C:2]([H:3])([H:4])[S-:5].[H:6][C:7]([H:8])=[C:9]([H:10])[C:11]([H:12])=[O:13]>>[H:1][C:2]([H:3])([H:4])[S:5][C:7]([H:6])([H:8])[C:9]([H:10])=[C:11]([H:12])[O-:13]",
+   "solvent": "water",
+   "barrierless": false
+  },
+  {
+   "id": "S16",
+   "scope": "in",
+   "reason": null,
+   "smiles": [
+    "[C-]#N",
+    "C=CC(C)=O"
+   ],
+   "pair_key": "C=CC(C)=O.[C-]#N",
+   "charge": -1,
+   "multiplicity": 1,
+   "atoms": [
+    {
+     "map": 1,
+     "element": "C",
+     "partner": 0
+    },
+    {
+     "map": 2,
+     "element": "N",
+     "partner": 0
+    },
+    {
+     "map": 3,
+     "element": "H",
+     "partner": 1
+    },
+    {
+     "map": 4,
+     "element": "C",
+     "partner": 1
+    },
+    {
+     "map": 5,
+     "element": "H",
+     "partner": 1
+    },
+    {
+     "map": 6,
+     "element": "C",
+     "partner": 1
+    },
+    {
+     "map": 7,
+     "element": "H",
+     "partner": 1
+    },
+    {
+     "map": 8,
+     "element": "C",
+     "partner": 1
+    },
+    {
+     "map": 9,
+     "element": "O",
+     "partner": 1
+    },
+    {
+     "map": 10,
+     "element": "C",
+     "partner": 1
+    },
+    {
+     "map": 11,
+     "element": "H",
+     "partner": 1
+    },
+    {
+     "map": 12,
+     "element": "H",
+     "partner": 1
+    },
+    {
+     "map": 13,
+     "element": "H",
+     "partner": 1
+    }
+   ],
+   "bonds": [
+    {
+     "atoms": [
+      1,
+      2
+     ],
+     "state": "kept"
+    },
+    {
+     "atoms": [
+      1,
+      4
+     ],
+     "state": "formed"
+    },
+    {
+     "atoms": [
+      3,
+      4
+     ],
+     "state": "kept"
+    },
+    {
+     "atoms": [
+      4,
+      5
+     ],
+     "state": "kept"
+    },
+    {
+     "atoms": [
+      4,
+      6
+     ],
+     "state": "kept"
+    },
+    {
+     "atoms": [
+      6,
+      7
+     ],
+     "state": "kept"
+    },
+    {
+     "atoms": [
+      6,
+      8
+     ],
+     "state": "kept"
+    },
+    {
+     "atoms": [
+      8,
+      9
+     ],
+     "state": "kept"
+    },
+    {
+     "atoms": [
+      8,
+      10
+     ],
+     "state": "kept"
+    },
+    {
+     "atoms": [
+      10,
+      11
+     ],
+     "state": "kept"
+    },
+    {
+     "atoms": [
+      10,
+      12
+     ],
+     "state": "kept"
+    },
+    {
+     "atoms": [
+      10,
+      13
+     ],
+     "state": "kept"
+    }
+   ],
+   "forming_bonds": [
+    [
+     1,
+     4
+    ]
+   ],
+   "mapped": "[C-:1]#[N:2].[H:3][C:4]([H:5])=[C:6]([H:7])[C:8](=[O:9])[C:10]([H:11])([H:12])[H:13]>>[N:2]#[C:1][C:4]([H:3])([H:5])[C:6]([H:7])=[C:8]([C:10]([H:11])([H:12])[H:13])[O-:9]",
+   "solvent": "water",
+   "barrierless": false
+  },
+  {
+   "id": "S17",
+   "scope": "in",
+   "reason": null,
+   "smiles": [
+    "N",
+    "C=O"
+   ],
+   "pair_key": "C=O.N",
+   "charge": 0,
+   "multiplicity": 1,
+   "atoms": [
+    {
+     "map": 1,
+     "element": "H",
+     "partner": 0
+    },
+    {
+     "map": 2,
+     "element": "N",
+     "partner": 0
+    },
+    {
+     "map": 3,
+     "element": "H",
+     "partner": 0
+    },
+    {
+     "map": 4,
+     "element": "H",
+     "partner": 0
+    },
+    {
+     "map": 5,
+     "element": "C",
+     "partner": 1
+    },
+    {
+     "map": 6,
+     "element": "H",
+     "partner": 1
+    },
+    {
+     "map": 7,
+     "element": "H",
+     "partner": 1
+    },
+    {
+     "map": 8,
+     "element": "O",
+     "partner": 1
+    }
+   ],
+   "bonds": [
+    {
+     "atoms": [
+      1,
+      2
+     ],
+     "state": "kept"
+    },
+    {
+     "atoms": [
+      2,
+      3
+     ],
+     "state": "kept"
+    },
+    {
+     "atoms": [
+      2,
+      4
+     ],
+     "state": "kept"
+    },
+    {
+     "atoms": [
+      2,
+      5
+     ],
+     "state": "formed"
+    },
+    {
+     "atoms": [
+      5,
+      6
+     ],
+     "state": "kept"
+    },
+    {
+     "atoms": [
+      5,
+      7
+     ],
+     "state": "kept"
+    },
+    {
+     "atoms": [
+      5,
+      8
+     ],
+     "state": "kept"
+    }
+   ],
+   "forming_bonds": [
+    [
+     2,
+     5
+    ]
+   ],
+   "mapped": "[H:1][N:2]([H:3])[H:4].[H:6][C:5]([H:7])=[O:8]>>[H:1][N+:2]([H:3])([H:4])[C:5]([H:6])([H:7])[O-:8]",
+   "solvent": "water",
+   "barrierless": false
+  },
+  {
+   "id": "S18",
+   "scope": "in",
+   "reason": null,
+   "smiles": [
+    "CN",
+    "CC=O"
+   ],
+   "pair_key": "CC=O.CN",
+   "charge": 0,
+   "multiplicity": 1,
+   "atoms": [
+    {
+     "map": 1,
+     "element": "H",
+     "partner": 0
+    },
+    {
+     "map": 2,
+     "element": "C",
+     "partner": 0
+    },
+    {
+     "map": 3,
+     "element": "H",
+     "partner": 0
+    },
+    {
+     "map": 4,
+     "element": "H",
+     "partner": 0
+    },
+    {
+     "map": 5,
+     "element": "N",
+     "partner": 0
+    },
+    {
+     "map": 6,
+     "element": "H",
+     "partner": 0
+    },
+    {
+     "map": 7,
+     "element": "H",
+     "partner": 0
+    },
+    {
+     "map": 8,
+     "element": "H",
+     "partner": 1
+    },
+    {
+     "map": 9,
+     "element": "C",
+     "partner": 1
+    },
+    {
+     "map": 10,
+     "element": "O",
+     "partner": 1
+    },
+    {
+     "map": 11,
+     "element": "C",
+     "partner": 1
+    },
+    {
+     "map": 12,
+     "element": "H",
+     "partner": 1
+    },
+    {
+     "map": 13,
+     "element": "H",
+     "partner": 1
+    },
+    {
+     "map": 14,
+     "element": "H",
+     "partner": 1
+    }
+   ],
+   "bonds": [
+    {
+     "atoms": [
+      1,
+      2
+     ],
+     "state": "kept"
+    },
+    {
+     "atoms": [
+      2,
+      3
+     ],
+     "state": "kept"
+    },
+    {
+     "atoms": [
+      2,
+      4
+     ],
+     "state": "kept"
+    },
+    {
+     "atoms": [
+      2,
+      5
+     ],
+     "state": "kept"
+    },
+    {
+     "atoms": [
+      5,
+      6
+     ],
+     "state": "kept"
+    },
+    {
+     "atoms": [
+      5,
+      7
+     ],
+     "state": "kept"
+    },
+    {
+     "atoms": [
+      5,
+      9
+     ],
+     "state": "formed"
+    },
+    {
+     "atoms": [
+      8,
+      9
+     ],
+     "state": "kept"
+    },
+    {
+     "atoms": [
+      9,
+      10
+     ],
+     "state": "kept"
+    },
+    {
+     "atoms": [
+      9,
+      11
+     ],
+     "state": "kept"
+    },
+    {
+     "atoms": [
+      11,
+      12
+     ],
+     "state": "kept"
+    },
+    {
+     "atoms": [
+      11,
+      13
+     ],
+     "state": "kept"
+    },
+    {
+     "atoms": [
+      11,
+      14
+     ],
+     "state": "kept"
+    }
+   ],
+   "forming_bonds": [
+    [
+     5,
+     9
+    ]
+   ],
+   "mapped": "[H:1][C:2]([H:3])([H:4])[N:5]([H:6])[H:7].[H:8][C:9]([C:11]([H:12])([H:13])[H:14])=[O:10]>>[H:1][C:2]([H:3])([H:4])[N+:5]([H:6])([H:7])[C:9]([H:8])([C:11]([H:12])([H:13])[H:14])[O-:10]",
+   "solvent": "water",
+   "barrierless": false
+  }
+ ]
+}

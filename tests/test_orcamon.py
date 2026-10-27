@@ -30864,6 +30864,268 @@ def test_the_benchmark_converter_converts_a_reactions_file():
 
 
 # --------------------------------------------------------------------------
+# #282: the solution-phase set, its ALPB(water) arm and the barrierless
+# verdict. The set's own file is orcamon's data; these tests read it and
+# build synthetic trees for the scoring.
+# --------------------------------------------------------------------------
+
+
+def test_the_benchmark_solution_set_is_valid():
+    print("\n#282: solution.json holds 18 balanced entries of one inter-partner "
+          "bond each, under water")
+    import json
+    import sys
+    from pathlib import Path
+
+    from rdkit import Chem
+
+    repo = Path(__file__).resolve().parents[1]
+    folder = repo / "docs" / "skill-evals" / "benchmark"
+    sys.path.insert(0, str(repo / "docs" / "skill-evals"))
+    from benchmark import convert
+
+    document = json.loads((folder / "solution.json").read_text())
+    entries = document["entries"]
+    check("the set files says it is orcamon's own data",
+          "orcamon's own data" in document.get("notice", "")
+          and (document.get("source") or {}).get("file")
+          == "docs/skill-evals/benchmark/solution.txt", f"{document.get('notice')}")
+    check("18 entries, every one in scope", len(entries) == 18
+          and {entry["scope"] for entry in entries} == {"in"},
+          f"{len(entries)} {[entry['id'] for entry in entries[:3]]}")
+    params = Chem.SmilesParserParams()
+    params.removeHs = False
+    problems = []
+    for entry in entries:
+        mapped = entry["mapped"]
+        expected = convert.convert_reaction(entry["id"], mapped)
+        reproduced = {key: value for key, value in entry.items()
+                      if key not in ("mapped", "solvent", "barrierless")}
+        if reproduced != expected:
+            problems.append(f"{entry['id']}: the converter does not reproduce it")
+        pieces = [piece for piece in mapped.split(">>", 1)[0].split(".") if piece]
+        if len(pieces) != 2:
+            problems.append(f"{entry['id']}: {len(pieces)} reactant molecules")
+            continue
+        partners = []
+        for piece in pieces:
+            mol = Chem.MolFromSmiles(piece, params)
+            for atom in mol.GetAtoms():
+                atom.SetAtomMapNum(0)
+            partners.append(Chem.MolToSmiles(Chem.RemoveHs(mol)))
+        if partners != entry["smiles"]:
+            problems.append(f"{entry['id']}: its reactants are {partners}, "
+                            f"not {entry['smiles']}")
+        if len(entry["forming_bonds"]) != 1:
+            problems.append(f"{entry['id']}: {len(entry['forming_bonds'])} "
+                            f"forming bonds")
+        if entry["solvent"] != "water":
+            problems.append(f"{entry['id']}: solvent {entry['solvent']!r}")
+        if not isinstance(entry["barrierless"], bool):
+            problems.append(f"{entry['id']}: barrierless is not a boolean")
+    check("every entry is balanced, lists its two partners, forms exactly one "
+          "bond between them, names water and a boolean barrierless flag",
+          not problems, f"{problems[:6]}")
+    check("barrierless is false for all 18, the person's to change",
+          {entry["barrierless"] for entry in entries} == {False},
+          f"{ {entry['id']: entry['barrierless'] for entry in entries} }")
+
+
+def test_the_benchmark_solution_arm_plans_alpb():
+    print("\n#282: the solution set's plan carries ALPB(water) on every "
+          "keyword line and --solvent water on the CREST and docking lines")
+    import json
+    import re
+    import shlex
+    import subprocess
+    import tempfile
+    from pathlib import Path
+
+    repo = Path(__file__).resolve().parents[1]
+    solution = repo / "docs" / "skill-evals" / "benchmark" / "solution.json"
+    done = _bench_arm(repo, "--entries", "S1", "--set", str(solution))
+    check("the S1 plan is printed", done.returncode == 0,
+          (done.stdout + done.stderr)[-400:])
+    lines = [line for line in done.stdout.splitlines()
+             if line.startswith("orcamon ")]
+    keywords = [line for line in lines if "--keywords" in line]
+    docks = [line for line in lines if line.startswith("orcamon dock")]
+    check("every --keywords line carries ALPB(water)",
+          keywords and all("ALPB(water)" in line for line in keywords),
+          f"{[line for line in keywords if 'ALPB(water)' not in line][:3]}")
+    check("the docking line carries --solvent water",
+          docks and "--solvent water" in docks[0], f"{docks[:1]}")
+
+    r1 = _bench_arm(repo, "--entries", "R1")
+    check("R1's gas-phase plan has no ALPB keyword and no --solvent",
+          r1.returncode == 0 and "ALPB" not in r1.stdout
+          and "--solvent" not in r1.stdout,
+          f"{[line for line in r1.stdout.splitlines() if 'ALPB' in line or '--solvent' in line][:2]}")
+
+    # A flexible solution partner gets a CREST line, and it carries the solvent.
+    flexible = None
+    for entry_id in ("S11", "S15", "S16", "S18", "S3"):
+        dry = _bench_arm(repo, "--entries", entry_id, "--set", str(solution))
+        if any("--crest" in line for line in dry.stdout.splitlines()):
+            flexible = (entry_id, dry)
+            break
+    check("one solution entry has a CREST line, which carries --solvent water",
+          flexible is not None
+          and any("--crest" in line and "--solvent water" in line
+                  for line in flexible[1].stdout.splitlines()),
+          f"{flexible[0] if flexible else 'none: no flexible entry in the set'}")
+
+    # Every line of S1's plan runs past argument checking, as the TS-tools
+    # arm's test does.
+    values = {"END": "1.4000", "START": "2.1000", "K": "5", "N": "6", "P": "1",
+              "IRC_RC_POINT": "2", "IRC_PC_POINT": "8", "MODE": "6",
+              "OPT_TIMEOUT": "1", "SCAN_TIMEOUT": "1", "TS_TIMEOUT": "1",
+              "NEB_TIMEOUT": "1", "IRC_TIMEOUT": "1", "DOCK_TIMEOUT": "1",
+              "CREST_TIMEOUT": "1", "ALIGNED_TIMEOUT": "1",
+              "TARGET_TIMEOUT": "1"}
+
+    def fill(line):
+        parts = re.split(r"('[^']*')", line)
+        filled = []
+        for part in parts:
+            if part.startswith("'"):
+                filled.append(part)
+                continue
+            for name, value in values.items():
+                part = re.sub(rf"\b{name}\b", value, part)
+            filled.append(part)
+        return "".join(filled)
+
+    def checkable(line, tree, env):
+        """Whether the jobs a line addresses are in the state its command
+        needs: a refusal on an unfinished synthetic tree is the tree's state,
+        not the line's arguments."""
+        argv = shlex.split(line)
+        if argv[1] == "new":
+            return True
+        jobs = argv[2:4] if argv[1] == "dock" else argv[2:3]
+        for job in jobs:
+            shown = subprocess.run(["orcamon", "show", job, "--json"], cwd=tree,
+                                   env=env, capture_output=True, text=True,
+                                   timeout=60)
+            try:
+                document = json.loads(shown.stdout)
+            except ValueError:
+                return False
+            status = ((document or {}).get("job") or {}).get("status")
+            if status != "finished" and not job.startswith("partners/"):
+                return False
+        return True
+
+    def refused_for_arguments(ran, line, tree, env):
+        text = (ran.stdout + ran.stderr).lower()
+        if ran.returncode != 2:
+            return False
+        if ("usage:" in text or "unrecognized arguments" in text
+                or "the following arguments are required" in text):
+            return True
+        return "orcamon:" in text and checkable(line, tree, env)
+
+    problems = []
+    with _bench_orcamon_on_path(repo, None) as env:
+        with tempfile.TemporaryDirectory() as tmp:
+            tree = Path(tmp) / "tree"
+            tree.mkdir()
+            for line in done.stdout.splitlines():
+                if line.startswith("mkdir "):
+                    subprocess.run(shlex.split(line), cwd=tree, check=False)
+                    continue
+                if not line.startswith("orcamon "):
+                    continue
+                ran = subprocess.run(fill(line), shell=True, cwd=tree, env=env,
+                                     capture_output=True, text=True, timeout=120)
+                if refused_for_arguments(ran, line, tree, env):
+                    problems.append(f"{line} -> "
+                                    f"{(ran.stdout + ran.stderr)[:200]}")
+    check("no printed line is refused by argparse or by a handler", not problems,
+          f"{problems[:3]}")
+
+
+def test_the_benchmark_scores_the_solution_barrierless_rule():
+    print("\n#282: a barrierless entry's barrierless verdict is a hit, another "
+          "entry's is a stage, and a TS's matching IRC is a hit")
+    import json
+    import tempfile
+    from pathlib import Path
+
+    repo = Path(__file__).resolve().parents[1]
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        barrierless = _bench_entry("T1", _BENCH_ATOMS, _BENCH_BONDS,
+                                   smiles=("CO", "[H][H]"), forming=[[1, 5]])
+        barrierless["barrierless"] = True
+        barrierless["solvent"] = "water"
+        not_barrierless = _bench_entry("T2", _BENCH_ATOMS, _BENCH_BONDS,
+                                       smiles=("CO", "[H][H]"), forming=[[1, 5]])
+        not_barrierless["barrierless"] = False
+        not_barrierless["solvent"] = "water"
+        ts_hit = _bench_entry("T3", _BENCH_ATOMS, _BENCH_BONDS,
+                              smiles=("CO", "[H][H]"), forming=[[1, 5]])
+        ts_hit["barrierless"] = False
+        ts_hit["solvent"] = "water"
+        setfile = _bench_set(root, [barrierless, not_barrierless, ts_hit])
+
+        outcomes = root / "outcomes.jsonl"
+
+        def score(entry, barrierless_tree, name):
+            base = root / name
+            base.mkdir()
+            tree, _ = _bench_plain_tree(base, entry=entry)
+            if barrierless_tree:
+                _bench_opt(tree, "ec-1/opt", _BENCH_RC)
+                _bench_opt(tree, "ec-1/aligned", _BENCH_PC)
+            done = _bench_cli(repo, "--benchmark", "--score-tree", str(tree),
+                              "--entry", entry["id"], "--set", str(setfile),
+                              "--outcomes", str(outcomes), "--json")
+            return ((_bench_json(done) or {}).get("entries") or [{}])[0]
+
+        first = score(barrierless, True, "barrierless")
+        second = score(not_barrierless, True, "not-barrierless")
+        third = score(ts_hit, False, "ts-hit")
+        check("a barrierless entry ending barrierless, product reached is a hit",
+              first.get("verdict") == "hit", f"{first}")
+        check("the same for an entry that is not barrierless is not a hit: its "
+              "stage is barrierless, product reached",
+              second.get("verdict") == "barrierless, product reached",
+              f"{second}")
+        check("a non-barrierless entry whose IRC matches is a hit",
+              third.get("verdict") == "hit", f"{third}")
+
+        out = root / "record"
+        done = _bench_cli(repo, "--benchmark", "--record", "--outcomes",
+                          str(outcomes), "--set", str(setfile), "--out", str(out))
+        check("the record is written", done.returncode == 0,
+              (done.stdout + done.stderr)[-300:])
+        data = json.loads((out / "record.json").read_text())
+        stages = data["arms"]["procedure"]["stages"]
+        check("the record counts the two hits and the barrierless stage",
+              stages["hit"] == 2 and stages["barrierless, product reached"] == 1,
+              f"{stages}")
+        check("the solution record's header names ALPB(water) and has no "
+              "TS-tools figure",
+              data["header"]["solvent"] == "ALPB(water)"
+              and "success rate" not in data["terms"]
+              and "95%" not in data["terms"], f"{data['header']['solvent']} "
+              f"{data['terms'][:80]}")
+        text = (out / "record.md").read_text()
+        check("the Markdown says no entry is out of scope and names ALPB(water)",
+              "No entry is out of scope." in text and "ALPB(water)" in text,
+              text[-500:])
+        values = ("-123.456789", "-987.65", "4.32109")
+        import re
+        long_decimals = [match for match in re.findall(r"\d+\.\d{6,}",
+                                                       text + json.dumps(data))]
+        check("the solution record holds counts and stage names only",
+              all(value not in text for value in values) and not long_decimals,
+              f"{long_decimals[:4]}")
+
+
+# --------------------------------------------------------------------------
 # #260: the benchmark's scorer, on synthetic trees. These write their own
 # trees and their own set files: no real job, no binary, every expected value
 # written here rather than read from the scorer.
@@ -32296,6 +32558,36 @@ def test_the_benchmark_record_holds_no_orca_data():
                          for match in re.findall(r"\d+\.\d{6,}", text)]
         check("the record holds no number with six or more decimals",
               not long_decimals, f"{long_decimals[:4]}")
+
+        # The solution-phase record is covered by the same invariant: its
+        # header, funnel and stages hold counts, names and the solvent only.
+        solution = root / "solution"
+        solution.mkdir()
+        solution_entry = _bench_entry("T1", _BENCH_ATOMS, _BENCH_BONDS,
+                                      smiles=("CO", "[H][H]"), forming=[[1, 5]])
+        solution_entry["solvent"] = "water"
+        solution_entry["barrierless"] = False
+        solution_set = _bench_set(solution, [solution_entry])
+        solution_outcomes = solution / "outcomes.jsonl"
+        done = _bench_cli(repo, "--benchmark", "--score-tree", str(tree),
+                          "--entry", "T1", "--set", str(solution_set),
+                          "--outcomes", str(solution_outcomes))
+        check("the solution tree is scored into its own store",
+              done.returncode == 0 and solution_outcomes.is_file(),
+              (done.stdout + done.stderr)[-300:])
+        done = _bench_cli(repo, "--benchmark", "--record", "--outcomes",
+                          str(solution_outcomes), "--set", str(solution_set),
+                          "--out", str(solution / "out"))
+        check("the solution record is written", done.returncode == 0,
+              done.stderr[-300:])
+        solution_texts = [(solution / "out" / "record.md").read_text(),
+                          (solution / "out" / "record.json").read_text()]
+        solution_decimals = [match for text in solution_texts
+                             for match in re.findall(r"\d+\.\d{6,}", text)]
+        check("the solution record holds counts and stage names only",
+              all(value not in text for text in solution_texts
+                  for value in ("-123.456789", "-987.65", "4.32109"))
+              and not solution_decimals, f"{solution_decimals[:4]}")
 
 
 def test_the_benchmark_record_shows_the_gap_between_the_arms():
@@ -36505,6 +36797,9 @@ TESTS = [
     "test_the_benchmark_set_leaves_the_scenarios_alone",
     "test_the_benchmark_listing_needs_no_rdkit",
     "test_the_benchmark_converter_converts_a_reactions_file",
+    "test_the_benchmark_solution_set_is_valid",
+    "test_the_benchmark_solution_arm_plans_alpb",
+    "test_the_benchmark_scores_the_solution_barrierless_rule",
     "test_the_benchmark_set_carries_every_mapped_reaction",
     "test_the_benchmark_scores_a_plain_hit",
     "test_the_benchmark_scores_through_symmetry",

@@ -2885,18 +2885,17 @@ def _benchmark_agent(args, listing, procedure) -> int:
 
 
 def _benchmark_built_failure(entry: dict, drafts: dict):
-    """A draft's charge or multiplicity, read from its own input, against the
-    entry's: named, never corrected."""
+    """The drafts' total charge or a draft's multiplicity, read from its own
+    input, against the entry's: named, never corrected. The charge is the two
+    partners' sum, so an ion pair is one entry's charge."""
+    total = sum(drafts[name].charge for name in ("A", "B"))
+    if total != entry["charge"]:
+        return f"built failed: charge {total} (orcamon) vs {entry['charge']} (set)"
     for name in ("A", "B"):
         draft = drafts[name]
-        parts = []
-        if draft.charge != entry["charge"]:
-            parts.append(f"charge {draft.charge} (orcamon) vs {entry['charge']} (set)")
         if draft.mult != entry["multiplicity"]:
-            parts.append(f"multiplicity {draft.mult} (orcamon) vs "
-                         f"{entry['multiplicity']} (set)")
-        if parts:
-            return f"built failed: {draft.smiles}: " + "; ".join(parts)
+            return (f"built failed: {draft.smiles}: multiplicity {draft.mult} "
+                    f"(orcamon) vs {entry['multiplicity']} (set)")
     return None
 
 
