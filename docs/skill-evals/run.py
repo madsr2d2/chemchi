@@ -66,6 +66,20 @@ DEFAULT_ANSWER = "yes"
 # here and are removed at the end unless --keep was given.
 SCRATCH = Path(tempfile.gettempdir()) / "orcamon-scenarios"
 
+# The folder the TS-tools set's record goes in; another set gets a folder of
+# its own under it, named by the set file's stem (#283).
+BENCHMARK_RECORD = HERE / "benchmark"
+
+
+def record_folder(set_path=None) -> Path:
+    """Where a benchmark set's record goes: `benchmark/` for the TS-tools set
+    (`reactions.json`), `benchmark/<set file's stem>/` for another, so a
+    solution run never overwrites the headline record."""
+    if set_path is None or Path(set_path).name == "reactions.json":
+        return BENCHMARK_RECORD
+    return BENCHMARK_RECORD / Path(set_path).stem
+
+
 # --------------------------------------------------------------------------
 # The stand-in programs: no test and no scenario run may start a real ORCA,
 # xtb or CREST. Each stand-in renames itself, answers --version, and prints
@@ -2653,7 +2667,7 @@ def cmd_benchmark_record(args) -> int:
     except listing.SetError as exc:
         raise SystemExit(f"--benchmark: {exc}")
     facts, outcomes = record.read_store(args.outcomes)
-    out = Path(args.out) if args.out else HERE / "benchmark"
+    out = Path(args.out) if args.out else record_folder(args.set)
     markdown, data = record.write(document, outcomes, facts, out)
     print(f"wrote {markdown}")
     print(f"wrote {data}")
@@ -2818,7 +2832,7 @@ def _benchmark_procedure(args, listing, procedure) -> int:
         arm.remove()
         try:
             header, lines = record.read_store(outcomes)
-            out = Path(args.out) if args.out else HERE / "benchmark"
+            out = Path(args.out) if args.out else record_folder(args.set)
             markdown, data = record.write(document, lines, header, out)
             print(f"wrote {markdown}")
             print(f"wrote {data}")
@@ -2874,7 +2888,7 @@ def _benchmark_agent(args, listing, procedure) -> int:
         arm.remove()
         try:
             header, lines = record.read_store(outcomes)
-            out = Path(args.out) if args.out else HERE / "benchmark"
+            out = Path(args.out) if args.out else record_folder(args.set)
             markdown, data = record.write(document, lines, header, out)
             print(f"wrote {markdown}")
             print(f"wrote {data}")
@@ -2988,7 +3002,8 @@ def build_parser() -> argparse.ArgumentParser:
                         help="with --benchmark: write the record and its JSON from --outcomes")
     parser.add_argument("--out", metavar="DIR",
                         help="with --benchmark: where the record goes "
-                             "(default: docs/skill-evals/benchmark)")
+                             "(default: docs/skill-evals/benchmark, or "
+                             "benchmark/<set>/ for another set)")
     parser.add_argument("--arm", choices=("procedure", "agent"),
                         help="with --benchmark: whose lines to plan or run")
     parser.add_argument("--given", choices=("set", "product"), default="set",

@@ -21044,6 +21044,15 @@ _RC_EC_GUEST_FIRST = [*_RC_EC[3:], *_RC_EC[:3]]
 _RC_EC_EXTRA_BOND = [("O", 0.0, 0.0, 0.0), ("H", -0.96, 0.0, 0.0), ("H", 0.0, 0.96, 0.0),
                      ("C", 1.40, 0.0, 0.0), ("H", 1.40, 1.10, 0.0), ("H", 1.40, -1.10, 0.0),
                      ("O", 2.60, 0.0, 0.0)]
+# The set's product: water's O bonded to the carbonyl C, and the moving H
+# bonded to the carbonyl O with its old O-H broken.
+_RC_EC_PRODUCT = [("O", 0.0, 0.0, 0.0), ("H", 2.80, 0.97, 0.0),
+                  ("H", 0.0, 0.96, 0.0), ("C", 1.40, 0.0, 0.0),
+                  ("H", 1.40, 1.10, 0.0), ("H", 1.40, -1.10, 0.0),
+                  ("O", 2.80, 0.0, 0.0)]
+# The same product with the other equivalent water hydrogen moved.
+_RC_EC_PRODUCT_SWAPPED = [_RC_EC_PRODUCT[0], _RC_EC_PRODUCT[2], _RC_EC_PRODUCT[1],
+                          *_RC_EC_PRODUCT[3:]]
 
 # What the resolved set must say, as this test reads it: each change's kind and
 # its two atoms' element and position in the EC, so two ECs with different
@@ -21202,6 +21211,70 @@ def test_propose_resolve_refuses_a_reacted_or_resolved_ec():
                                    str(root / "ec.json"), "--out", str(root / "twice.json")])
         check("resolving a set that is already resolved exits 2 naming its EC",
               code == 2 and "already resolved" in (out + err), f"{code} {(out + err)[:200]}")
+
+
+def test_propose_resolve_refuses_to_overwrite_the_partner_set():
+    print("\n#283: --resolve refuses an --out that is the partner set it reads")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        failed = _water_formaldehyde_set(root)
+        failed = failed or _rc_geometry(root, "ec", _RC_EC)
+        partner = root / "set.json"
+        before = partner.read_bytes() if partner.is_file() else b""
+        code, out, err = _orcamon(["--root", str(root), "--liveness", "mtime",
+                                   "--no-cache", "propose", "--resolve", "ec",
+                                   "--set", str(partner), "--out", str(partner)])
+        check("naming the partner set as --out exits 2, saying to pass --out",
+              failed is None and code == 2 and "pass --out" in (out + err),
+              f"{failed or ''} exit {code} {(out + err).strip()[:200]}")
+        check("and the partner set is byte for byte unchanged",
+              partner.read_bytes() == before, "set.json changed")
+        code, out, err = _orcamon(["--root", str(root), "--liveness", "mtime",
+                                   "--no-cache", "propose", "--resolve", "ec",
+                                   "--set", f"{root}/./set.json",
+                                   "--out", str(partner)])
+        check("the same file spelled another way is refused too",
+              code == 2 and "pass --out" in (out + err),
+              f"exit {code} {(out + err).strip()[:200]}")
+        (root / "ec-1").mkdir(exist_ok=True)
+        code, out, err = _orcamon(["--root", str(root), "--liveness", "mtime",
+                                   "--no-cache", "propose", "--resolve", "ec",
+                                   "--set", str(partner),
+                                   "--out", str(root / "ec-1" / "set.json")])
+        check("another --out writes the resolved copy and leaves the partner set alone",
+              code == 0 and (root / "ec-1" / "set.json").is_file()
+              and partner.read_bytes() == before,
+              f"exit {code} {(out + err).strip()[:200]}")
+
+
+def test_propose_resolve_refuses_an_ec_that_holds_the_product():
+    print("\n#283: an EC whose own optimisation formed the set's product is refused "
+          "with its own reason")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        failed = _water_formaldehyde_set(root)
+        failed = failed or _rc_geometry(root, "product", _RC_EC_PRODUCT)
+        failed = failed or _rc_geometry(root, "swapped", _RC_EC_PRODUCT_SWAPPED)
+        failed = failed or _rc_geometry(root, "extra", _RC_EC_EXTRA_BOND)
+        for name in ("product", "swapped"):
+            code, out, err = _resolve(root, name)
+            check(f"{name}: the EC that holds the set's product exits 2 with its "
+                  f"own reason and writes no copy",
+                  failed is None and code == 2
+                  and "already holds the set's product" in (out + err)
+                  and not (root / "ec.json").exists(),
+                  f"{failed or ''} exit {code} {(out + err).strip()[:200]}")
+        code, out, err = _resolve(root, "extra")
+        check("an EC with one bond more that is not the product keeps its old reason",
+              code == 2 and "a bond the two partners do not have" in (out + err)
+              and "already holds the set's product" not in (out + err),
+              f"exit {code} {(out + err).strip()[:200]}")
 
 
 # --------------------------------------------------------------------------
@@ -21400,6 +21473,59 @@ def test_derive_replaces_a_constraints_group():
                   code == 0 and lines.count("{ B 0 2 2.000 C }") == 1
                   and "{ B 0 1 9.000 C }" not in lines,
                   f"exit {code} {lines} {(out + err).strip()[:200]}")
+
+
+def test_derive_replaces_a_one_line_constraints_group():
+    print("\n#283: a one-line Constraints group is replaced, and the %geom around "
+          "it stays")
+    import tempfile
+    from pathlib import Path
+
+    sources = {
+        "one-line": ("# orcamon new: smiles O\n"
+                     "%geom\n"
+                     "  Constraints { B 0 1 C } end\n"
+                     "  MaxIter 400\n"
+                     "end\n"
+                     "! XTB Opt\n"
+                     "* xyzfile 0 1 job.xyz\n"),
+        "between": ("# orcamon new: smiles O\n"
+                    "%geom\n"
+                    "  MaxIter 400\n"
+                    "  Constraints { B 0 1 C } end\n"
+                    "  Calc_Hess true\n"
+                    "end\n"
+                    "! XTB Opt\n"
+                    "* xyzfile 0 1 job.xyz\n"),
+        "no group": ("# orcamon new: smiles O\n"
+                     "%geom\n"
+                     "  MaxIter 400\n"
+                     "end\n"
+                     "! XTB Opt\n"
+                     "* xyzfile 0 1 job.xyz\n"),
+    }
+    expected = {
+        "one-line": ["%geom", "Constraints", "{ B 0 2 1.500 C }", "end",
+                     "MaxIter 400", "end"],
+        "between": ["%geom", "Constraints", "{ B 0 2 1.500 C }", "end",
+                    "MaxIter 400", "Calc_Hess true", "end"],
+        "no group": ["%geom", "Constraints", "{ B 0 2 1.500 C }", "end",
+                     "MaxIter 400", "end"],
+    }
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        for name, source in sources.items():
+            _derive_job(root, name, inp=source)
+            code, out, err = _derive(root, name, "--constrain", "0", "2", "1.5",
+                                     "--draft", str(root / f"{name}-d"), "--no-focus")
+            lines = _geom_lines(root / f"{name}-d" / "job.inp") if code == 0 else []
+            check(f"{name}: the new group replaces the old one and every other "
+                  f"%geom line stays",
+                  code == 0 and lines == expected[name], f"exit {code} {lines}")
+            code, out, err = _orcamon(["--root", str(root), "--liveness", "mtime",
+                                       "--no-cache", "check", str(root / f"{name}-d")])
+            check(f"{name}: orcamon check accepts the constrained draft",
+                  code == 0 and "0 error(s)" in out, f"exit {code} {out[-200:]}")
 
 
 def test_derive_refuses_a_bad_constraint():
@@ -21608,6 +21734,61 @@ def test_propose_expands_every_class():
                   and tuple((atom[0], atom[1])
                             for atom in document["changes"][0]["atoms"]) == given,
                   f"{document and (list(document), document['source'], document['reacting_pair'])}")
+
+
+def test_propose_class_takes_aromatic_dienes_and_triple_bonds():
+    print("\n#283: the cycloadditions read an aromatic diene and a triple-bond "
+          "dipole, and still refuse an aromatic carbon as an addition centre")
+    import json
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        furan = Path(tmp) / "furan"
+        furan.mkdir()
+        failed = _partner_drafts(furan, [("A", "C1=CC=CO1"), ("B", "C=C")])
+        code, out, err = _propose_class(furan, "cycloaddition-4-2", ["a0", "b0"])
+        klass = (json.loads((furan / "set.json").read_text())
+                 if code == 0 and (furan / "set.json").is_file() else None)
+        code2, out2, err2 = _propose_product(furan, "C1CC2OC1C=C2", out="product.json")
+        product = (json.loads((furan / "product.json").read_text())
+                   if code2 == 0 and (furan / "product.json").is_file() else None)
+        check("furan + ethylene's [4+2] writes the set the product route infers",
+              failed is None and klass is not None and product is not None
+              and _same_planned_set(klass, product),
+              f"{failed or ''} exit {code} {(out + err).strip()[:200]} "
+              f"exit {code2} {(out2 + err2).strip()[:200]}")
+
+        dipole = Path(tmp) / "dipole"
+        dipole.mkdir()
+        failed = _partner_drafts(dipole, [("A", "C#[N+][O-]"), ("B", "C=C")])
+        sets = []
+        for atoms in (["a0", "b0"], ["a2", "b0"]):
+            code, out, err = _propose_class(dipole, "cycloaddition-3-2", atoms)
+            path = dipole / "set.json"
+            sets.append((code, json.loads(path.read_text()) if path.is_file() else None))
+        check("a nitrile oxide's [3+2] writes a set from either dipole terminus, and "
+              "the two are the same reaction",
+              failed is None and all(code == 0 and document is not None
+                                     for code, document in sets)
+              and _same_planned_set(sets[0][1], sets[1][1]),
+              f"{failed or ''} {[code for code, _ in sets]}")
+
+        alkyne = Path(tmp) / "alkyne"
+        alkyne.mkdir()
+        failed = _partner_drafts(alkyne, [("A", "C#C"), ("B", "C=C")])
+        code, out, err = _propose_class(alkyne, "cycloaddition-2-2", ["a0", "b0"])
+        check("acetylene + ethylene's [2+2] writes a set",
+              failed is None and code == 0 and (alkyne / "set.json").is_file(),
+              f"{failed or ''} exit {code} {(out + err).strip()[:200]}")
+
+        benzene = Path(tmp) / "benzene"
+        benzene.mkdir()
+        failed = _partner_drafts(benzene, [("A", "C1=CC=CC=C1"), ("B", "[OH-]")])
+        code, out, err = _propose_class(benzene, "addition", ["a0", "b0"])
+        check("an aromatic carbon is still refused as an addition centre",
+              failed is None and code == 2 and "not a carbonyl" in (out + err),
+              f"{failed or ''} exit {code} {(out + err).strip()[:200]}")
 
 
 def test_propose_class_picks_equivalent_companions():
@@ -21912,6 +22093,113 @@ def test_propose_product_bounds_its_search():
               failed is None and code == 0 and document is not None
               and len(document["changes"]) == 5,
               f"{failed or ''} exit {code} {(out + err).strip()[:300]}")
+
+
+def test_propose_product_refuses_past_three_with_an_option():
+    print("\n#283: a product with more than three smallest sets is refused with "
+          "their count even when the command asks for one")
+    import json
+    import tempfile
+    from pathlib import Path
+
+    from orcamon.core import bondset
+
+    with tempfile.TemporaryDirectory() as tmp:
+        four = Path(tmp) / "four"
+        four.mkdir()
+        failed = _partner_drafts(four, [("A", "C=C"), ("B", "C=CC")])
+        code, out, err = _propose_product(four, "CCCC=C", "--option", "1",
+                                          out="chosen.json")
+        check("a four-set product with --option 1 exits 2 naming 4, and writes nothing",
+              failed is None and code == 2 and "4" in (out + err)
+              and not (four / "chosen.json").exists(),
+              f"{failed or ''} exit {code} {(out + err).strip()[:300]}")
+        code, out, err = _propose_product(four, "CCCC=C")
+        check("and without --option it is refused the same way",
+              code == 2 and "4" in (out + err) and not (four / "set.json").exists(),
+              f"exit {code} {(out + err).strip()[:300]}")
+
+        three = Path(tmp) / "three"
+        three.mkdir()
+        failed = _partner_drafts(three, [("A", "CCO"), ("B", "C=C")])
+        code, out, err = _propose_product(three, "CCCCO")
+        options = [line for line in out.splitlines()
+                   if line[:2] in ("1.", "2.", "3.")]
+        code2, out2, err2 = _propose_product(three, "CCCCO", "--option", "3",
+                                             out="third.json")
+        path = three / "third.json"
+        document = (json.loads(path.read_text())
+                    if code2 == 0 and path.is_file() else None)
+        check("a product with exactly three sets prints three options and writes "
+              "nothing",
+              failed is None and code == 0 and len(options) == 3
+              and not (three / "set.json").exists(),
+              f"{failed or ''} exit {code} {(out + err).strip()[:300]}")
+        check("--option 3 writes the third set",
+              document is not None and len(options) == 3
+              and bondset.lines(document)[0] == options[2][3:],
+              f"exit {code2} {(out2 + err2).strip()[:200]} "
+              f"{bondset.lines(document) if document else None}")
+
+        two = Path(tmp) / "two"
+        two.mkdir()
+        failed = _partner_drafts(two, [("A", "CCO"), ("B", "CO")])
+        code, out, err = _propose_product(two, "CCOC.O", "--option", "3")
+        check("a product with exactly two sets refuses --option 3, naming 2 options",
+              failed is None and code == 2 and "2 options" in (out + err)
+              and not (two / "set.json").exists(),
+              f"{failed or ''} exit {code} {(out + err).strip()[:300]}")
+
+        repo = Path(__file__).resolve().parents[1]
+        base = Path(tmp) / "run"
+        standins = _bench_arm_standins(base)
+        tree = base / "scratch" / "orcamon-scenarios" / "benchmark" / "runs" / "run-1"
+        prepared = _bench_arm_prepare(base)
+        (tree / "set.json").unlink()
+        entry = _bench_pair_entry(
+            "T1",
+            (["C", "C"] + ["H"] * 4, [(0, 1), (0, 2), (0, 3), (1, 4), (1, 5)]),
+            (["C", "C", "C"] + ["H"] * 6,
+             [(0, 1), (1, 2), (0, 3), (0, 4), (1, 5), (2, 6), (2, 7), (2, 8)]),
+            [[1, 7]], ("C=C", "C=CC"))
+        entry["mapped"] = ("[CH2:1]=[CH2:2].[CH2:3]=[CH:4][CH3:5]"
+                           ">>[CH2:1]=[CH:2][CH2:3][CH2:4][CH3:5]")
+        setfile = _bench_set(base, [entry])
+        outcome = base / "outcomes.jsonl"
+        env = _bench_arm_env(base, base / "calls.log", tree, prepared)
+        done = _bench_arm_run(repo, base, standins, outcome, base / "record",
+                              "--entries", "T1", "--set", str(setfile),
+                              "--given", "product", "--keep", env=env)
+        lines = [json.loads(line) for line in outcome.read_text().splitlines()
+                 if line.strip() and '"entry"' in line]
+        check("the stand-in given-product run records the four-set product built "
+              "failed, with the count in its reason",
+              done.returncode == 0 and lines
+              and lines[0]["verdict"] == "built failed"
+              and "4 non-equivalent smallest sets" in (lines[0].get("reason") or "")
+              and lines[0].get("given") == "product" and lines[0].get("option") == 1,
+              f"{(done.stdout + done.stderr)[-300:]} {lines[:1]}")
+
+
+def test_propose_product_options_json_keys():
+    print("\n#283: propose --json's key set in options mode is the contract")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        failed = _partner_drafts(root, [("A", "CCO"), ("B", "CO")])
+        code, document, err = _json(["--root", str(root), "--liveness", "mtime",
+                                     "--no-cache", "propose", "partners/A",
+                                     "partners/B", "--product", "CCOC.O", "--json"])
+        check("the options document's keys are exactly schema, path, replaced, "
+              "set and options",
+              failed is None and code == 0 and document is not None
+              and list(document) == ["schema", "path", "replaced", "set", "options"]
+              and document["set"] is None and document["replaced"] is False
+              and len(document["options"]) == 2,
+              f"{failed or ''} exit {code} {list(document) if document else None} "
+              f"{err.strip()[:200]}")
 
 
 def test_build_replaces_the_picked_atoms():
@@ -31715,6 +32003,80 @@ def test_the_benchmark_scorer_stage_order():
         check("the plain tree is a hit", result.get("verdict") == "hit", f"{result}")
 
 
+def test_the_benchmark_scores_a_reacted_ec_as_barrierless():
+    print("\n#283: a resolve refused because the EC already holds the set's product "
+          "is barrierless, product reached, and only a barrierless entry calls it "
+          "a hit")
+    import tempfile
+    from pathlib import Path
+
+    repo = Path(__file__).resolve().parents[1]
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+
+        def resolved_tree(directory, ent):
+            """The partner drafts, an EC whose optimisation is the entry's
+            product, and the partner set `propose --resolve` reads."""
+            tree = root / directory
+            tree.mkdir()
+            for side in ("a", "b"):
+                _bench_job(tree, f"partners/{side}", "! XTB", _BENCH_RC[:1])
+            _bench_opt(tree, "ec-1/opt", _bench_pair_atoms(1.52))
+            return tree, _bench_write_set(tree, "partner", ent, resolved=False)
+
+        def score(name, tree, ent):
+            (root / name).mkdir(parents=True, exist_ok=True)
+            setfile = _bench_set(root / name, [ent])
+            done = _bench_cli(repo, "--benchmark", "--score-tree", str(tree),
+                              "--entry", ent["id"], "--set", str(setfile), "--json")
+            return ((_bench_json(done) or {}).get("entries") or [{}])[0]
+
+        def refuse(tree, partner_set):
+            code, out, err = _orcamon(["--root", str(tree), "--liveness", "mtime",
+                                       "--no-cache", "propose", "--resolve",
+                                       "ec-1/opt", "--set", str(partner_set),
+                                       "--out", str(tree / "ec-1" / "set.json")])
+            (tree / "ec-1" / "set.json").unlink(missing_ok=True)
+            (tree / "ec-1" / "set.refused").write_text(
+                (out + err).strip()[-300:] + "\n")
+            return code, out, err
+
+        entry = _bench_pair_entry("T1", _BENCH_METHANE, _BENCH_METHANE,
+                                  [[1, 6]], ("C", "C"))
+        tree, partner_set = resolved_tree("product", entry)
+        code, out, err = refuse(tree, partner_set)
+        check("the EC whose own optimisation formed the set's product is refused "
+              "with its own reason",
+              code == 2 and "already holds the set's product" in (out + err),
+              f"exit {code} {(out + err).strip()[:200]}")
+        for barrierless, wanted in ((False, "barrierless, product reached"),
+                                    (True, "hit")):
+            chosen = dict(entry, solvent="water", barrierless=barrierless)
+            result = score(f"solution-{barrierless}", tree, chosen)
+            check(f"a solution entry with barrierless {barrierless} is scored {wanted}",
+                  result.get("verdict") == wanted, f"{result}")
+
+        (root / "plan").mkdir()
+        setfile = _bench_set(root / "plan", [entry])
+        done = _bench_arm(repo, "--tree", str(tree), "--entries", "T1",
+                          "--set", str(setfile))
+        check("the arm's plan names the same stage, not built failed",
+              "barrierless, product reached: " in done.stdout
+              and "already holds the set's product" in done.stdout,
+              (done.stdout + done.stderr)[-300:])
+
+        extra = _bench_arm_entry()
+        tree, partner_set = resolved_tree("extra", extra)
+        code, out, err = refuse(tree, partner_set)
+        check("an EC with one formed bond but not the product keeps the old reason",
+              code == 2 and "the complex has reacted" in (out + err)
+              and "already holds the set's product" not in (out + err),
+              f"exit {code} {(out + err).strip()[:200]}")
+        result = score("extra-set", tree, extra)
+        check("and that EC is built failed",
+              result.get("verdict") == "built failed", f"{result}")
+
+
 def test_the_benchmark_arm_dry_prints_the_set_chain_in_order():
     print("\n#278: the dry plan prints the set's chain in order; a two-bond set "
           "has no scan, a one-bond set has only the scan fallback")
@@ -32499,6 +32861,112 @@ def test_the_benchmark_record_shows_0ab3690_before_aad5591():
         check("another reaction is 0 here, 20 and 6",
               table["another reaction"][1:] == [0, 20, 6],
               f"{table.get('another reaction')}")
+
+
+def test_the_benchmark_solution_record_has_its_own_folder():
+    print("\n#283: a solution-set record writes benchmark/solution/ and leaves the "
+          "headline record and its earlier records alone")
+    import json
+    import shutil
+    import subprocess
+    import sys
+    import tempfile
+    from pathlib import Path
+
+    repo = Path(__file__).resolve().parents[1]
+    with tempfile.TemporaryDirectory() as tmp:
+        base = Path(tmp)
+        evals = base / "skill-evals"
+        shutil.copytree(repo / "docs" / "skill-evals", evals,
+                        ignore=shutil.ignore_patterns("__pycache__"))
+        benchmark = evals / "benchmark"
+        entry = _bench_entry("S1", _BENCH_ATOMS, _BENCH_BONDS,
+                             smiles=("CO", "[H][H]"), forming=[[1, 5]])
+        entry["solvent"] = "water"
+        entry["barrierless"] = False
+        (benchmark / "solution.json").write_text(json.dumps({
+            "notice": "MIT License",
+            "source": {"commit": "ours", "citations": []},
+            "entries": [entry]}))
+        headline = benchmark / "record.md"
+        headline.write_text("the headline record\n")
+        headline_json = benchmark / "record.json"
+        headline_json.write_text(json.dumps({"header": {"orcamon revision": "aad5591"}}))
+        records = benchmark / "records"
+        records_before = sorted(str(path.relative_to(records))
+                                for path in records.rglob("*"))
+        outcomes = base / "outcomes.jsonl"
+        outcomes.write_text(
+            json.dumps({"header": {"orcamon revision": "deadbee"}}) + "\n"
+            + json.dumps({"arm": "procedure", "entry": "S1",
+                          "pair_key": "CO.[H][H]", "reacting_pair": [0, 4],
+                          "tree": str(base / "t"), "verdict": "hit",
+                          "stage": "hit", "target": True, "wall_s": 1.0}) + "\n")
+
+        def run(*argv):
+            return subprocess.run([sys.executable, str(evals / "run.py"),
+                                   "--benchmark", *argv],
+                                  capture_output=True, text=True, timeout=300)
+
+        solution_set = str(benchmark / "solution.json")
+        done = run("--record", "--outcomes", str(outcomes), "--set", solution_set)
+        check("a solution run's record goes to benchmark/solution/",
+              done.returncode == 0
+              and (benchmark / "solution" / "record.md").is_file()
+              and (benchmark / "solution" / "record.json").is_file(),
+              (done.stdout + done.stderr)[-300:])
+        check("and the headline record and its earlier records are untouched",
+              headline.read_text() == "the headline record\n"
+              and headline_json.read_text()
+              == json.dumps({"header": {"orcamon revision": "aad5591"}})
+              and sorted(str(path.relative_to(records))
+                         for path in records.rglob("*")) == records_before,
+              f"{sorted(str(path.relative_to(records)) for path in records.rglob('*'))}")
+
+        reactions = json.loads((benchmark / "reactions.json").read_text())
+        first = next(item for item in reactions["entries"] if item["scope"] == "in")
+        reactions_store = base / "reactions.jsonl"
+        reactions_store.write_text(
+            json.dumps({"header": {"orcamon revision": "deadbee"}}) + "\n"
+            + json.dumps({"arm": "procedure", "entry": first["id"],
+                          "pair_key": first["pair_key"], "reacting_pair": [0, 1],
+                          "tree": str(base / "r"), "verdict": "hit",
+                          "stage": "hit", "wall_s": 1.0}) + "\n")
+        done = run("--record", "--outcomes", str(reactions_store),
+                   "--set", str(benchmark / "reactions.json"))
+        check("reactions.json named by its own path still writes benchmark/, and "
+              "makes no benchmark/reactions/",
+              done.returncode == 0
+              and (benchmark / "record.md").read_text() != "the headline record\n"
+              and not (benchmark / "reactions").exists(),
+              (done.stdout + done.stderr)[-300:])
+
+        before = (benchmark / "solution" / "record.md").read_bytes()
+        explicit = base / "explicit"
+        done = run("--record", "--outcomes", str(outcomes), "--set", solution_set,
+                   "--out", str(explicit))
+        check("an explicit --out wins for the solution set and leaves its default "
+              "folder alone",
+              done.returncode == 0 and (explicit / "record.md").is_file()
+              and (benchmark / "solution" / "record.md").read_bytes() == before,
+              (done.stdout + done.stderr)[-300:])
+
+        readme = (repo / "docs" / "skill-evals" / "README.md").read_text()
+        check("the README says where each set's record goes",
+              "benchmark/solution/" in readme and "reactions.json" in readme
+              and "set file's stem" in readme,
+              f"{'benchmark/solution/' in readme}")
+
+        reactions_before = (benchmark / "record.md").read_bytes()
+        explicit_reactions = base / "explicit-reactions"
+        done = run("--record", "--outcomes", str(reactions_store),
+                   "--set", str(benchmark / "reactions.json"),
+                   "--out", str(explicit_reactions))
+        check("an explicit --out also wins for reactions.json",
+              done.returncode == 0
+              and (explicit_reactions / "record.md").is_file()
+              and (benchmark / "record.md").read_bytes() == reactions_before,
+              (done.stdout + done.stderr)[-300:])
 
 
 def test_the_benchmark_record_names_its_header_and_terms():
@@ -33938,6 +34406,59 @@ def test_the_benchmark_arm_merges_duplicates():
               f"{(done.stdout + done.stderr)[-400:]}")
 
 
+def test_the_benchmark_duplicate_measures_each_ecs_own_pairs():
+    print("\n#283: two ECs that resolved the set to equivalent atoms, and reach the "
+          "same TS, are duplicates")
+    import sys
+    import types
+    from pathlib import Path
+
+    repo = Path(__file__).resolve().parents[1]
+    sys.path.insert(0, str(repo / "docs" / "skill-evals"))
+    from benchmark import arm
+
+    # EC atoms: 0 C, 1 O (formaldehyde), 2 O, 3 H, 4 H (water). The set forms
+    # O2-C0 and H-O1 and breaks O2-H. ec-1 resolved the moving H to 3, ec-2 to
+    # 4; the two TSs are the same up to the swap of the water hydrogens.
+    pairs = {"ec-1": [(2, 0), (3, 1), (2, 3)], "ec-2": [(2, 0), (4, 1), (2, 4)]}
+    ts = {"ec-1/ts": {(2, 0): 1.9, (3, 1): 1.3, (2, 3): 1.2,
+                      (4, 1): 2.9, (2, 4): 0.97},
+          "ec-2/ts": {(2, 0): 1.9, (4, 1): 1.3, (2, 4): 1.2,
+                      (3, 1): 2.9, (2, 3): 0.97}}
+
+    class View:
+        def energy(self, job):
+            return -20.0
+
+        def imaginary(self, job):
+            return [{"mode": 6, "cm1": -900.0}]
+
+        def measure(self, job, one, other, point=None):
+            return ts[job][(one, other)]
+
+        def exists(self, job):
+            return job in ts
+
+    view = View()
+    # The gate passes both TSs on the set's changes: both atoms of the first
+    # change, (2, 0), are among the mode's atoms.
+    view.reader = types.SimpleNamespace(
+        json=lambda *argv: {"mode": {"atoms": [{"atom": 2}, {"atom": 0},
+                                               {"atom": 1}]}})
+    plan = types.SimpleNamespace(view=view, set_pairs=lambda ec: pairs[ec])
+    check("ec-2's TS is a duplicate of ec-1's: the same saddle up to the water "
+          "hydrogen swap",
+          arm.duplicate(plan, "ec-2/ts", 2, "ec-2") is True,
+          f"{arm.duplicate(plan, 'ec-2/ts', 2, 'ec-2')}")
+
+    # The same two ECs whose TSs differ in one set bond by more than the arm's
+    # 0.02 A tolerance are not duplicates.
+    ts["ec-2/ts"][(4, 1)] = 1.35
+    check("a set bond 0.05 A apart is not a duplicate",
+          arm.duplicate(plan, "ec-2/ts", 2, "ec-2") is False,
+          f"{arm.duplicate(plan, 'ec-2/ts', 2, 'ec-2')}")
+
+
 def test_the_benchmark_arm_reads_the_irc_ends():
     print("\n#278: the RC is the IRC end with fewer set bonds bonded, ties to the "
           "larger sum of their distances")
@@ -33993,6 +34514,68 @@ def test_the_benchmark_arm_reads_the_irc_ends():
                     and "--draft ec-1/ts/RC" in line]
         check("a tie on the bond count goes to the larger distance sum",
               rc_lines and "--point 4" in rc_lines[0], f"{rc_lines}")
+
+
+def test_the_benchmark_arm_reads_the_ecs_own_elements():
+    print("\n#283: the arm reads each set atom's element from the EC that resolved it, "
+          "not from the partners' atom order")
+    import sys
+    import types
+    from pathlib import Path
+
+    repo = Path(__file__).resolve().parents[1]
+    sys.path.insert(0, str(repo / "docs" / "skill-evals"))
+    from benchmark import arm
+
+    # Cordero's radii, as `connectivity`'s bond rule tabulates them: every
+    # expected value here is computed from these, never from the arm's own.
+    radius = {"C": 0.76, "O": 0.66, "H": 0.31}
+    drift = radius["C"] + radius["O"] + 2.0
+    bonded = 1.2 * (radius["C"] + radius["O"])
+
+    # Water's O adding to formaldehyde's C: the set's only change is A0-B0.
+    # Docking makes the smaller partner the host, so a B-host EC numbers B's
+    # atoms first (O0 H1) and A's after it (C2 O3 H4 H5).
+    document = {"schema": 1,
+                "partners": [{"label": "A", "elements": ["C", "O", "H", "H"]},
+                             {"label": "B", "elements": ["O", "H"]}],
+                "changes": [{"atoms": [["A", 0], ["B", 0]], "classes": [0, 0],
+                             "kind": "formed"}],
+                "reacting_pair": 0}
+
+    def fake(resolved, distance):
+        copy = dict(document, resolved={"job": "ec-1/opt", "changes": [resolved]})
+
+        class View:
+            def finished(self, job):
+                return True
+
+            def measure(self, job, one, other, point=None):
+                return distance
+
+        plan = types.SimpleNamespace(view=View())
+        plan.set_document = lambda ec: copy
+        plan.set_elements = lambda ec: arm.Plan.set_elements(plan, ec)
+        return plan
+
+    for what, resolved in (("A first", [0, 4]), ("B first", [2, 0])):
+        for distance in (3.2, 3.6):
+            expected = ("ec-1/aligned" if distance < drift
+                        else "ec-1/aligned-constrained")
+            plan = fake(resolved, distance)
+            check(f"{what}: a forming pair at {distance} A against the radii's "
+                  f"{drift:.2f} A drift limit starts from "
+                  f"{expected.split('/')[-1]}",
+                  arm.Plan.source(plan, "ec-1") == expected,
+                  f"{arm.Plan.source(plan, 'ec-1')}")
+
+    elements = fake([2, 0], 3.2).set_elements("ec-1")
+    limit = arm.bond_limit(elements[2], elements[0])
+    check("the B-host EC's C-O pair is bonded at 1.45 A and not at 3.0 A, by the "
+          "radii's own limit",
+          1.45 < limit < 3.0 and abs(limit - bonded) < 1e-9,
+          f"limit {limit:.3f} (expected {bonded:.3f}) on "
+          f"{elements[2]}-{elements[0]}")
 
 
 def test_the_benchmark_arm_retries_an_endpoint_once():
@@ -36886,6 +37469,16 @@ TESTS = [
     "test_sites_reads_a_smiles_through_a_crest_jobs_lineage",
     "test_sites_follows_every_lineage_to_a_smiles_or_says_why_not",
     "test_the_pair_layout_never_leaves_b_inside_a_hollow_host",
+    "test_the_benchmark_arm_reads_the_ecs_own_elements",
+    "test_propose_resolve_refuses_to_overwrite_the_partner_set",
+    "test_propose_resolve_refuses_an_ec_that_holds_the_product",
+    "test_derive_replaces_a_one_line_constraints_group",
+    "test_propose_class_takes_aromatic_dienes_and_triple_bonds",
+    "test_propose_product_refuses_past_three_with_an_option",
+    "test_propose_product_options_json_keys",
+    "test_the_benchmark_duplicate_measures_each_ecs_own_pairs",
+    "test_the_benchmark_scores_a_reacted_ec_as_barrierless",
+    "test_the_benchmark_solution_record_has_its_own_folder",
 
 ]
 

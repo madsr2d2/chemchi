@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
+from pathlib import Path
 
 from ...core import bondset, graph
 from ._shared import (
@@ -389,22 +390,43 @@ def _h_transfer(views: _Views, pair, extras):
 
 
 # The bond orders of the chain each cycloaddition reads: a diene's
-# double-single-double, and a 1,3-dipole's two bonds with one multiple.
-_CHAIN_ORDERS = {
-    3: {(2.0, 1.0, 2.0)},
-    2: {(2.0, 1.0), (1.0, 2.0), (2.0, 2.0)},
+# multiple-single-multiple, and a 1,3-dipole's two bonds with one multiple. A
+# multiple bond is any order above one, an aromatic bond included; a single
+# bond is order one or an aromatic one (#283). Each entry is a predicate per
+# bond from the start of the chain.
+def _a_multiple_bond(order: float) -> bool:
+    return order > 1.0
+
+
+def _a_single_bond(order: float) -> bool:
+    return order == 1.0 or order == 1.5
+
+
+_CHAIN_PATTERNS = {
+    3: ((_a_multiple_bond, _a_single_bond, _a_multiple_bond),),
+    2: ((_a_multiple_bond, _a_single_bond), (_a_single_bond, _a_multiple_bond),
+        (_a_multiple_bond, _a_multiple_bond)),
 }
+
+
+def _chain_fits(orders: list, length: int) -> bool:
+    """Whether a chain's bond orders are one of the patterns a cycloaddition
+    reads."""
+    return any(all(check(order) for order, check in zip(orders, pattern))
+               for pattern in _CHAIN_PATTERNS[length])
 
 
 def _chain_end(views: _Views, start, length: int):
     """The other end of a conjugated chain `length` bonds from `start`, or a
-    refusal when there is none."""
+    refusal when there is none. Among the chains an aromatic ring offers, the
+    one through the fewest heteroatoms is the conjugated one (#283)."""
     endings: list = []
 
     def walk(atom, path, orders):
         if len(orders) == length:
-            if tuple(orders) in _CHAIN_ORDERS[length]:
-                endings.append(atom)
+            if _chain_fits(orders, length):
+                endings.append((sum(1 for item in path
+                                    if views.element(item) != "C"), atom))
             return
         for neighbour in views.heavy(atom):
             if neighbour in path:
@@ -417,10 +439,11 @@ def _chain_end(views: _Views, start, length: int):
         _refuse(views.klass, f"{_name(start)} is not the terminus of a "
                              f"{length}-bond conjugated chain")
     if views.element(start) == "C":
-        hetero = [item for item in endings if views.element(item) in ("N", "O", "S")]
+        hetero = [item for item in endings
+                  if views.element(item[1]) in ("N", "O", "S")]
         if hetero:
             endings = hetero
-    return min(endings, key=lambda item: item[1])
+    return min(endings, key=lambda item: (item[0], item[1][1]))[1]
 
 
 def _multiply_bonded(views: _Views, atom, klass: str):
@@ -1002,6 +1025,17 @@ def _options_lines(documents: list) -> list:
     return lines
 
 
+def _product_graph(document: dict):
+    """The partners' graph with the set applied: every bond the set forms and
+    none it breaks, so an encounter complex that already holds it has reached
+    the product (#283)."""
+    planned = bondset.planned_graph(document)
+    bonds = [(i, j, "") for i in range(len(planned))
+             for j in planned.edges.get(i, {})
+             if planned.state(i, j) != graph.BROKEN]
+    return graph.graph(planned.labels, bonds)
+
+
 def _resolved(opts, set_path: str, argument: str) -> dict:
     """The partner set resolved onto one encounter complex's atoms."""
     from ...core.edit import bonded_pairs
@@ -1041,6 +1075,8 @@ def _resolved(opts, set_path: str, argument: str) -> dict:
         if best is None or key < best[0]:
             best = (key, chosen)
     if best is None:
+        if graph.mapping(_product_graph(document), observed) is not None:
+            raise UsageError(f"{argument} already holds the set's product")
         raise UsageError(f"{argument}: {_why_not_the_partners(document, plan, observed, atoms)}")
 
     copy = dict(document)
@@ -1099,6 +1135,11 @@ def handler(args) -> Result:
                              "complex")
         if flags.option is not None:
             raise UsageError("--option is for --product")
+        if Path(flags.out).resolve() == Path(flags.set).resolve():
+            raise UsageError(
+                f"--resolve: --out and --set both name {flags.out}: the resolved copy "
+                f"would overwrite the partner set; pass --out (for example "
+                f"{flags.resolve.rstrip('/')}/set.json)")
         document = _resolved(opts, flags.set, flags.resolve)
     else:
         if len(flags.partners) != 2:
@@ -1125,6 +1166,11 @@ def handler(args) -> Result:
             if flags.atoms:
                 raise UsageError("--atoms is for --class: --product needs no atom")
             documents = _from_product(partners, flags.product)
+            if len(documents) > PRODUCT_OPTIONS:
+                raise UsageError(
+                    f"--product: the product has {len(documents)} non-equivalent "
+                    f"smallest sets: at most {PRODUCT_OPTIONS} are offered, "
+                    "give one as a mapped reaction")
             if flags.option is not None:
                 if not 1 <= flags.option <= len(documents):
                     raise UsageError(
@@ -1135,11 +1181,6 @@ def handler(args) -> Result:
             elif len(documents) == 1:
                 document = documents[0]
             else:
-                if len(documents) > PRODUCT_OPTIONS:
-                    raise UsageError(
-                        f"--product: the product has {len(documents)} non-equivalent "
-                        f"smallest sets: at most {PRODUCT_OPTIONS} are offered, "
-                        "give one as a mapped reaction")
                 return Result(doc={"path": flags.out, "replaced": False,
                                    "set": None,
                                    "options": [item for item in documents]},

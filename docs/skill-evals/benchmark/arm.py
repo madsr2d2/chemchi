@@ -614,12 +614,20 @@ class Plan:
                 in zip(document["changes"], document["resolved"]["changes"])
                 if change["kind"] == "formed"]
 
-    def set_elements(self, ec: str) -> list:
+    def set_elements(self, ec: str) -> dict:
+        """Each EC atom's element, taken from the partner atom its change
+        names: an EC is numbered host first, so the partners' own atom order
+        is not the EC's (#283)."""
         document = self.set_document(ec)
         if document is None:
-            return []
-        return [element for partner in document["partners"]
-                for element in partner["elements"]]
+            return {}
+        partner_elements = {partner["label"]: partner["elements"]
+                            for partner in document["partners"]}
+        found = {}
+        for change, pair in zip(document["changes"], document["resolved"]["changes"]):
+            for atom, index in zip(change["atoms"], pair):
+                found[index] = partner_elements[atom[0]][atom[1]]
+        return found
 
     def source(self, ec: str) -> str:
         """The path's start S: the Aligned EC, or its constrained job when a
@@ -948,7 +956,10 @@ def _chain(plan: Plan, ec: str, number: int, ec_i: int, ec_j: int,
     # 2. the set resolved to this EC
     refusal = plan.refusal(ec)
     if refusal:
-        stop(f"built failed: {refusal}")
+        from . import scorer
+        stage = ("barrierless, product reached"
+                 if scorer.PRODUCT_REACHED in refusal else "built failed")
+        stop(f"{stage}: {refusal}")
         return lines
     set_job = f"{ec}/set.json"
     if plan.set_document(ec) is None:
@@ -1220,7 +1231,9 @@ def passing_ts(view: View, ec: str, pairs):
 def duplicate(plan: Plan, job: str, number: int, ec: str) -> bool:
     """Whether a passing TS repeats a passing TS of a lower-numbered EC: the
     energy within 0.4 kJ/mol, the imaginary frequency within 5 cm-1 and every
-    changed bond in the set within 0.02 A. Only a lower EC's TS that passed
+    changed bond in the set within 0.02 A. Each EC's pairs are measured on its
+    own TS (#283), so two ECs that resolved the set to different
+    symmetry-equivalent atoms still merge. Only a lower EC's TS that passed
     the gate is compared."""
     if number <= 1:
         return False
@@ -1247,9 +1260,12 @@ def duplicate(plan: Plan, job: str, number: int, ec: str) -> bool:
             continue
         if abs(imaginary[0]["cm1"] - other_imaginary[0]["cm1"]) > ONE_FREQUENCY:
             continue
+        if len(lower_pairs) != len(pairs):
+            continue
         agrees = True
-        for (one, other), distance in zip(pairs, distances):
-            other_distance = view.measure(earlier, one, other)
+        for (one, other), distance, (lower_one, lower_other) in zip(
+                pairs, distances, lower_pairs):
+            other_distance = view.measure(earlier, lower_one, lower_other)
             if other_distance is None or abs(distance - other_distance) > ONE_DISTANCE:
                 agrees = False
                 break

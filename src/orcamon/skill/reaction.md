@@ -234,7 +234,7 @@ same time and are waited on together, for example `orcamon wait ec-1/ts ec-2/ts 
    `end`
 
    Every later draft of the chain keeps it -- the Aligned EC, the Target complex, the NEB-TS, the IRC and the endpoints, and the scan fallback -- so it is written once. ORCA's default of 50 cycles often stops an endpoint optimisation of a docked complex before its frequencies, and a scan step before it relaxes.
-2. **The resolved set.** `orcamon propose --resolve ec-G/opt --out ec-G/set.json` writes the set in this EC's own numbering. It picks the symmetry-equivalent atoms that put the set's forming pairs closest. If it refuses, the EC is **built failed** with its reason, and the chain stops before any Aligned EC.
+2. **The resolved set.** `orcamon propose --resolve ec-G/opt --out ec-G/set.json` writes the set in this EC's own numbering. It picks the symmetry-equivalent atoms that put the set's forming pairs closest. If it refuses because the EC already holds the set's product, the EC reached the product without a barrier: say **barrierless, product reached**, and stop the chain before any Aligned EC. Any other refusal is **built failed** with its reason, and the chain stops the same way.
 3. **The Aligned EC.** `orcamon derive ec-G/opt --from-set ec-G/set.json --stage aligned --keywords '! XTB ALPB(SOLVENT) Opt PALn' --no-focus --draft ec-G/aligned-constrained`, start it and wait; then `orcamon derive ec-G/aligned-constrained --like ec-G/opt --no-focus --draft ec-G/aligned`, start it and wait. The constrained job holds every bond the set forms between the partners at its covalent sum + 1.2 A; the free job relaxes it into the **Aligned EC**. Then `orcamon changes ec-G/opt ec-G/aligned --against ec-G/set.json`: a match is **barrierless, product reached**, and the chain ends with no Target complex and no TS.
 4. **Drift.** Measure every formed bond between the partners in `ec-G/aligned` with `orcamon measure ec-G/aligned I J`. When one ends past its covalent sum + 2.0 A, the path's start **S** is `ec-G/aligned-constrained`; otherwise S is `ec-G/aligned`. It is not asked.
 5. **The Target complex.** `orcamon derive S --from-set ec-G/set.json --stage target --keywords '! XTB ALPB(SOLVENT) Opt PALn' --no-focus --draft ec-G/target-constrained`, start it and wait; then `orcamon derive ec-G/target-constrained --like ec-G/opt --no-focus --draft ec-G/target`, start it and wait. The constrained job pulls each formed bond to its covalent sum and each broken bond to 1.6 times its own; the free job relaxes it. Then `orcamon changes S ec-G/target --against ec-G/set.json`. A mismatch is a Target complex that reverted: a set with one formed bond goes to the scan fallback (step 11), and a larger set ends **no stable product** (see below).
@@ -271,10 +271,11 @@ These are covered by the consent:
 
 Three ends are not a failed search:
 
-- **Barrierless, product reached.** The Aligned EC's free optimisation already
-  matches the set (step 3), or the NEB path's highest image is its first or
-  last with a matched Target complex (step 7). Say so, and do not run a gate,
-  an IRC or a scan for it.
+- **Barrierless, product reached.** The optimised EC already holds the set's
+  product (step 2), the Aligned EC's free optimisation already matches the set
+  (step 3), or the NEB path's highest image is its first or last with a
+  matched Target complex (step 7). Say so, and do not run a gate, an IRC or a
+  scan for it.
 - **No stable product.** A set with more than one formed bond whose Target
   complex reverted did not reach a product at this level. When the Target
   complex is an ion pair, add "try solvent", and offer the next-ranked class
