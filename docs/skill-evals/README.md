@@ -404,3 +404,20 @@ chains. No binary is started: the drafts are written with
 `orcamon new --smiles` and read with `orcamon sites --no-fukui`, and nothing
 else runs.
 
+`--given product` runs the given-product line instead, with the same chain:
+the arm is given the reference product alone, with the atom-map numbers
+removed from the entry's mapped reaction's product side, and its first step is
+`orcamon propose partners/A partners/B --product 'PRODUCT' --option 1`. The
+set inference is therefore measured on its own, and the record carries the
+given-product funnel and stages beside the headline's, labelled; an outcome's
+`given` field is `set` for the headline and `product` for this route, and a
+`propose` refusal ends the run as `built failed` with the refusal as its
+reason. A finished run is keyed by its pair, CGR class and route, so the two
+routes do not skip each other on a rerun.
+
+```bash
+python3 docs/skill-evals/run.py --benchmark --arm procedure --dry \
+  --given product --entries R1
+```
+
+

@@ -204,11 +204,13 @@ def cgr_class(document: dict, entry: dict) -> str:
     return entry["id"]
 
 
-def runs(document: dict, wanted=None) -> list:
+def runs(document: dict, wanted=None, given: str = "set") -> list:
     """The in-scope entries grouped into runs: one run per entry, except that
     entries of one reactant pair whose reference CGRs are isomorphic share a
     run. A run carries its CGR class, the first served entry's mapped
-    reaction, and its Reacting pair, which docking uses."""
+    reaction, and its Reacting pair, which docking uses. With `given` as
+    `product`, it also carries the product side of the mapped reaction with
+    its atom-map numbers removed: the `--product` route's line."""
     found, by_key = [], {}
     for entry in document["entries"]:
         if entry["scope"] != listing.IN_SCOPE:
@@ -222,6 +224,10 @@ def runs(document: dict, wanted=None) -> list:
                            "reacting_pair": reacting_pair(entry),
                            "entry": entry["id"],
                            "mapped": entry.get("mapped"),
+                           "given": given,
+                           "product": (unmapped_product(entry["mapped"])
+                                       if given == "product"
+                                       and entry.get("mapped") else None),
                            "serves": []}
             found.append(by_key[key])
         by_key[key]["serves"].append(entry["id"])
@@ -233,6 +239,13 @@ def runs(document: dict, wanted=None) -> list:
     for number, run in enumerate(found, 1):
         run["number"] = number
     return found
+
+
+def unmapped_product(reaction: str) -> str:
+    """The product side of an atom-mapped reaction with the map numbers
+    removed, as `propose --product` takes it: `[CH3:4]` is `[CH3]`."""
+    side = reaction.split(">>", 1)[1] if ">>" in reaction else ""
+    return re.sub(r":\d+(?=[\]])", "", side)
 
 
 # --------------------------------------------------------------------------
@@ -853,8 +866,12 @@ def _plan_prefix(plan: Plan) -> list:
                              f"--no-focus --draft partners/{name}")
         for name in ("A", "B"):
             lines.append(f"orcamon sites partners/{name} --no-fukui --json")
-    if run.get("mapped") and not (plan.tree is not None
-                                  and (plan.tree / "set.json").is_file()):
+    if run.get("given") == "product" and run.get("product"):
+        if not (plan.tree is not None and (plan.tree / "set.json").is_file()):
+            lines.append(f"orcamon propose partners/A partners/B "
+                         f"--product '{run['product']}' --option 1")
+    elif run.get("mapped") and not (plan.tree is not None
+                                    and (plan.tree / "set.json").is_file()):
         lines.append(f"orcamon propose partners/A partners/B "
                      f"--mapped '{run['mapped']}'")
     for name in ("A", "B"):
@@ -1474,10 +1491,10 @@ def ts_geom(path, one: int, other: int) -> None:
 
 
 def run_key(run: dict) -> tuple:
-    """A run's own key: its reactant pair and its CGR class. The run's
-    position in the list is not part of it, so a benchmark narrowed by
-    --entries and a full one find the same runs."""
-    return (run["pair_key"], run["cgr"])
+    """A run's own key: its reactant pair, its CGR class and the route it is
+    given its set by. The run's position in the list is not part of it, so a
+    benchmark narrowed by --entries and a full one find the same runs."""
+    return (run["pair_key"], run["cgr"], run.get("given") or "set")
 
 
 def finished_runs(lines: list, run: dict) -> bool:
@@ -1487,7 +1504,8 @@ def finished_runs(lines: list, run: dict) -> bool:
         if (line.get("arm") or "procedure") != "procedure":
             continue
         cgr_class = line.get("cgr")
-        if cgr_class is not None and (line.get("pair_key"), cgr_class) == wanted:
+        if cgr_class is not None and (line.get("pair_key"), cgr_class,
+                                      line.get("given") or "set") == wanted:
             return True
     return False
 
@@ -1497,7 +1515,8 @@ def tree_key(tree) -> tuple | None:
     None for a tree that carries none (one a test or an older run built)."""
     try:
         document = json.loads((Path(tree) / "run.key").read_text())
-        return (document["pair_key"], document["cgr"])
+        return (document["pair_key"], document["cgr"],
+                document.get("given") or "set")
     except (OSError, ValueError, KeyError, TypeError):
         return None
 
@@ -1526,13 +1545,14 @@ def claim_tree(tree, run: dict) -> Path:
             shutil.move(str(mine), str(tree))
     tree.mkdir(parents=True, exist_ok=True)
     (tree / "run.key").write_text(json.dumps({
-        "pair_key": run["pair_key"], "cgr": run["cgr"]}) + "\n")
+        "pair_key": run["pair_key"], "cgr": run["cgr"],
+        "given": run.get("given") or "set"}) + "\n")
     return tree
 
 
 def run_all(arm, root, document: dict, binaries: dict, cores: int,
             limit_seconds: float, outcomes, wanted=None, log=print,
-            created=None) -> list:
+            created=None, given: str = "set") -> list:
     """Play every run on the person's binaries, store each as it lands, and
     return the scored results. `created` collects the trees this invocation
     worked in, for `cleanup`."""
@@ -1546,7 +1566,7 @@ def run_all(arm, root, document: dict, binaries: dict, cores: int,
     root = Path(root)
     root.mkdir(parents=True, exist_ok=True)
     by_id = {entry["id"]: entry for entry in document["entries"]}
-    chosen = runs(document, wanted or None)
+    chosen = runs(document, wanted or None, given)
     saved = store.read(outcomes)
     drafts = Drafts(arm, arm.scratch)
     append_header(outcomes, facts(binaries, cores, limit_seconds))
@@ -1582,7 +1602,9 @@ def run_all(arm, root, document: dict, binaries: dict, cores: int,
             for entry_id in run["serves"]:
                 result = scorer.score_entry(by_id[entry_id], reader, tree, siblings)
                 result.update({"arm": "procedure", "wall_s": wall_s,
-                               "cgr": run["cgr"]})
+                               "cgr": run["cgr"],
+                               "given": run.get("given") or "set",
+                               "option": 1 if run.get("given") == "product" else None})
                 store.append(outcomes, result, tree)
                 saved.append({**result, "tree": str(tree)})
                 results.append(result)

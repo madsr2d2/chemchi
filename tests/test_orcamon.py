@@ -21492,6 +21492,43 @@ def _propose_class(root, klass, atoms):
                      "--atoms", *atoms, "--out", str(root / "set.json")])
 
 
+def _propose_product(root, product, *extra, out="set.json"):
+    """`orcamon propose partners/A partners/B --product PRODUCT` in `root`.
+    `extra` adds flags; the set goes to `root/out`."""
+    return _orcamon(["--root", str(root), "--liveness", "mtime", "--no-cache",
+                     "propose", "partners/A", "partners/B", "--product", product,
+                     *extra, "--out", str(root / out)])
+
+
+def _planned_graph(document):
+    """A set's planned CGR over partner numbering, built here with the
+    package's own graph module: every partner bond kept unless the set breaks
+    it, every formed change a formed bond, every broken change a broken one."""
+    from orcamon.core import graph
+
+    index, labels = {}, []
+    for item in document["partners"]:
+        for position, element in enumerate(item["elements"]):
+            index[(item["label"], position)] = len(labels)
+            labels.append(element)
+    before = {frozenset((index[(item["label"], first)],
+                         index[(item["label"], second)]))
+              for item in document["partners"] for first, second in item["bonds"]}
+    formed, broken = set(), set()
+    for change in document["changes"]:
+        pair = frozenset(index[(atom[0], atom[1])] for atom in change["atoms"])
+        (formed if change["kind"] == "formed" else broken).add(pair)
+    return graph.cgr(labels, before, (before - broken) | formed)
+
+
+def _same_planned_set(one, other):
+    """Whether two sets plan the same reaction up to symmetry, with the
+    package's graph module."""
+    from orcamon.core import graph
+
+    return graph.mapping(_planned_graph(one), _planned_graph(other)) is not None
+
+
 def _set_numbered_changes(document):
     """A set's changes as this test writes them: `(kind, ((label, atom), ...))`
     in the file's own order."""
@@ -21683,6 +21720,197 @@ def test_propose_class_refuses_a_pair_it_does_not_fit():
               "lineage",
               failed is None and code == 2
               and "partners/B has no SMILES lineage" in (out + err),
+              f"{failed or ''} exit {code} {(out + err).strip()[:300]}")
+
+
+def test_propose_infers_the_set_from_a_product():
+    print("\n#280: propose --product infers the smallest set a product explains")
+    import json
+    import tempfile
+    from pathlib import Path
+
+    # (what, (A's SMILES, B's SMILES), the product, the mapped reaction of
+    # #272's cases or None, the expected changes in the file's order). The
+    # expected changes are written here; the mapped reaction is only the
+    # independent route the CGR comparison uses.
+    cases = [
+        ("a one-bond addition", ("[OH-]", "C=O"), "O[CH2][O-]",
+         "[OH-:1].[CH2:2]=[O:3]>>[O:1][CH2:2][O-:3]",
+         [("formed", (("A", "O"), ("B", "C")))]),
+        ("a hydride transfer",
+         ("[H][C]([H])([H])[C]([H])([H])[O-]", "[H][CH]=O"),
+         "[H][C]([H])([H])[C]([H])=O.[H][C]([H])([H])[O-]", None,
+         [("formed", (("A", "H"), ("B", "C"))),
+          ("broken", (("A", "C"), ("A", "H")))]),
+        ("a [4+2]", ("C=CC=C", "C=C"), "[CH2]1[CH]=[CH][CH2][CH2][CH2]1",
+         "[CH2:1]=[CH:2][CH:3]=[CH2:4].[CH2:5]=[CH2:6]"
+         ">>[CH2:1]1[CH:2]=[CH:3][CH2:4][CH2:5][CH2:6]1",
+         [("formed", (("A", "C"), ("B", "C"))),
+          ("formed", (("A", "C"), ("B", "C")))]),
+        ("a four-centre exchange", ("OO", "[H][H]"),
+         "[H][O][H].[H][O][H]",
+         "[H:1][O:2][O:3][H:4].[H:5][H:6]>>[H:1][O:2][H:6].[H:5][O:3][H:4]",
+         [("formed", (("A", "O"), ("B", "H"))),
+          ("formed", (("A", "O"), ("B", "H"))),
+          ("broken", (("A", "O"), ("A", "O"))),
+          ("broken", (("B", "H"), ("B", "H")))]),
+        ("a five-change case", ("CO", "C=C"),
+         "CC(O)C", None,
+         [("formed", (("A", "C"), ("B", "C"))),
+          ("formed", (("A", "O"), ("B", "C"))),
+          ("formed", (("B", "C"), ("B", "H"))),
+          ("broken", (("A", "C"), ("A", "O"))),
+          ("broken", (("B", "C"), ("B", "H")))]),
+    ]
+    with tempfile.TemporaryDirectory() as tmp:
+        for index, (what, partners, product, mapped, expected) in enumerate(cases):
+            root = Path(tmp) / f"case{index}"
+            root.mkdir()
+            failed = _partner_drafts(root, list(zip(("A", "B"), partners)))
+            code, out, err = _propose_product(root, product)
+            path = root / "set.json"
+            document = json.loads(path.read_text()) if path.is_file() else None
+            check(f"{what}: exit 0 writes a set of the expected changes",
+                  failed is None and code == 0 and document is not None
+                  and _set_changes(document) == expected,
+                  f"{failed or ''} exit {code} {(out + err).strip()[:300]} "
+                  f"{_set_changes(document) if document else None}")
+            check(f"{what}: schema 1, source product, resolved null",
+                  document is not None and list(document) == SET_TOP_KEYS
+                  and document["schema"] == 1
+                  and document["source"] == {"kind": "product", "value": product}
+                  and document["resolved"] is None,
+                  f"{document and (list(document), document['source'])}")
+            if mapped is None or document is None:
+                continue
+            mapped_path = root / "set.json"
+            code, mapped_out, mapped_err = _propose_mapped(root, mapped)
+            given = json.loads(mapped_path.read_text()) if code == 0 else None
+            check(f"{what}: the inferred CGR is the mapped reaction's, up to "
+                  f"symmetry, with the package's graph module",
+                  given is not None and _same_planned_set(document, given),
+                  f"{mapped_err.strip()[:200]} "
+                  f"{[(c['kind'], c['atoms']) for c in document['changes']]}")
+
+
+def test_propose_product_accepts_every_atom_order():
+    print("\n#280: the product's atom order changes nothing: both orders give "
+          "one set up to symmetry")
+    import json
+    import tempfile
+    from pathlib import Path
+
+    orders = [
+        ("O[CH2][O-]", "[O-][CH2]O"),
+        ("[CH2]1[CH]=[CH][CH2][CH2][CH2]1", "C1C=CCCC1"),
+        ("[H][O][H].[H][O][H]", "[H][O][H].[H][O][H]"),
+    ]
+    partners = [("[OH-]", "C=O"), ("C=CC=C", "C=C"), ("OO", "[H][H]")]
+    with tempfile.TemporaryDirectory() as tmp:
+        for index, ((first, second), pair) in enumerate(zip(orders, partners)):
+            root = Path(tmp) / f"case{index}"
+            root.mkdir()
+            failed = _partner_drafts(root, list(zip(("A", "B"), pair)))
+            code, out, err = _propose_product(root, first, out="first.json")
+            first_document = (json.loads((root / "first.json").read_text())
+                              if code == 0 else None)
+            code2, out2, err2 = _propose_product(root, second, out="second.json")
+            second_document = (json.loads((root / "second.json").read_text())
+                               if code2 == 0 else None)
+            check(f"both orders exit 0 and plan the same set: {first} / {second}",
+                  failed is None and code == 0 and code2 == 0
+                  and first_document is not None and second_document is not None
+                  and _same_planned_set(first_document, second_document),
+                  f"{failed or ''} {code} {(out + err).strip()[:200]} "
+                  f"{code2} {(out2 + err2).strip()[:200]}")
+
+
+def test_propose_product_offers_its_options():
+    print("\n#280: several non-equivalent smallest sets are numbered options, "
+          "and more than three are refused with their count")
+    import json
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp) / "two"
+        root.mkdir()
+        failed = _partner_drafts(root, [("A", "CCO"), ("B", "CO")])
+        code, out, err = _propose_product(root, "CCOC.O")
+        lines = out.strip().splitlines()
+        check("a product with two smallest sets prints two numbered options, "
+              "nothing written",
+              failed is None and code == 0 and "options: 2" in out
+              and any(line.startswith("1. ") for line in lines)
+              and any(line.startswith("2. ") for line in lines)
+              and not (root / "set.json").exists(),
+              f"{failed or ''} exit {code} {(out + err).strip()[:300]}")
+        code, out, err = _propose_product(root, "CCOC.O", "--option", "1",
+                                          out="one.json")
+        one = json.loads((root / "one.json").read_text()) if code == 0 else None
+        code2, out2, err2 = _propose_product(root, "CCOC.O", "--option", "2",
+                                             out="two.json")
+        two = json.loads((root / "two.json").read_text()) if code2 == 0 else None
+        check("--option 1 and --option 2 write the two sets, which are not "
+              "isomorphic",
+              one is not None and two is not None
+              and not _same_planned_set(one, two),
+              f"{code} {(out + err).strip()[:200]} "
+              f"{code2} {(out2 + err2).strip()[:200]}")
+
+        four = Path(tmp) / "four"
+        four.mkdir()
+        failed = _partner_drafts(four, [("A", "C=C"), ("B", "C=CC")])
+        code, out, err = _propose_product(four, "CCCC=C")
+        check("a product with four smallest sets exits 2 naming 4 and writes "
+              "no file",
+              failed is None and code == 2 and "4" in (out + err)
+              and not (four / "set.json").exists(),
+              f"{failed or ''} exit {code} {(out + err).strip()[:300]}")
+
+
+def test_propose_product_bounds_its_search():
+    print("\n#280: a product of another formula, or one past five changes, is "
+          "refused before or by the search")
+    import tempfile
+    import time
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        # A thirty-atom pair: the formula refusal comes before the search.
+        heavy = Path(tmp) / "heavy"
+        heavy.mkdir()
+        failed = _partner_drafts(heavy, [("A", "CCOCCCC"), ("B", "CCO")])
+        started = time.time()
+        code, out, err = _propose_product(heavy, "C=O")
+        elapsed = time.time() - started
+        check("a product of another formula exits 2 naming both formulas",
+              failed is None and code == 2
+              and "C8H20O2" in (out + err) and "CH2O" in (out + err),
+              f"{failed or ''} exit {code} {(out + err).strip()[:300]}")
+        check(f"and it returns before the search (under one second: {elapsed:.3f} s)",
+              elapsed < 1.0, f"{elapsed:.3f} s")
+
+        past = Path(tmp) / "past"
+        past.mkdir()
+        failed = _partner_drafts(past, [("A", "CO"), ("B", "CO")])
+        code, out, err = _propose_product(past, "C=C.[H]O[H].[H]O[H]")
+        check("a product needing more than five changes exits 2 saying so",
+              failed is None and code == 2
+              and "the product needs more than 5 bond changes" in (out + err)
+              and not (past / "set.json").exists(),
+              f"{failed or ''} exit {code} {(out + err).strip()[:300]}")
+
+        exact = Path(tmp) / "exact"
+        exact.mkdir()
+        failed = _partner_drafts(exact, [("A", "CO"), ("B", "C=C")])
+        code, out, err = _propose_product(exact, "CC(O)C")
+        import json
+        document = (json.loads((exact / "set.json").read_text())
+                    if code == 0 else None)
+        check("a product reachable in exactly five changes is accepted",
+              failed is None and code == 0 and document is not None
+              and len(document["changes"]) == 5,
               f"{failed or ''} exit {code} {(out + err).strip()[:300]}")
 
 
@@ -34139,6 +34367,131 @@ def test_the_benchmark_arm_records_a_refused_resolve():
               and "partners" in (lines[0].get("reason") or ""), f"{lines[:1]}")
 
 
+def test_the_benchmark_given_product_dry_line():
+    print("\n#280: the given-product route plans propose --product with the map "
+          "numbers removed")
+    import re
+    from pathlib import Path
+
+    repo = Path(__file__).resolve().parents[1]
+    done = _bench_arm(repo, "--given", "product", "--entries", "R1")
+    line = _bench_plan_line(done.stdout,
+                            "orcamon propose partners/A partners/B --product")
+    check("the dry plan prints the --product line for R1", bool(line),
+          f"{(done.stdout + done.stderr)[-500:]}")
+    check("the product has no atom-map number left in it",
+          line and not re.search(r":\d+(?=[\]])", line), line)
+    check("the mapped line is not planned", "--mapped" not in done.stdout,
+          f"{[item for item in done.stdout.splitlines() if '--mapped' in item][:2]}")
+
+
+def test_the_benchmark_given_product_records_a_refusal():
+    print("\n#280: a --given product run whose propose refuses is built failed "
+          "with the refusal as its reason")
+    import json
+    import tempfile
+    from pathlib import Path
+
+    repo = Path(__file__).resolve().parents[1]
+    with tempfile.TemporaryDirectory() as tmp:
+        base = Path(tmp)
+        standins = _bench_arm_standins(base)
+        tree = base / "scratch" / "orcamon-scenarios" / "benchmark" / "runs" / "run-1"
+        prepared = _bench_arm_prepare(base)
+        # The product route writes the set itself: the prepared partner set
+        # would make the plan skip propose.
+        (tree / "set.json").unlink()
+        entry = _bench_arm_entry()
+        entry["mapped"] = "[CH4:1].[CH4:2]>>[CH4:1].[CH4:2]"
+        setfile = _bench_set(base, [entry])
+        outcome = base / "outcomes.jsonl"
+        env = _bench_arm_env(base, base / "calls.log", tree, prepared)
+        done = _bench_arm_run(repo, base, standins, outcome, base / "record",
+                              "--entries", "S2", "--set", str(setfile),
+                              "--given", "product", "--keep", env=env)
+        check("the run exits 0", done.returncode == 0,
+              (done.stdout + done.stderr)[-500:])
+        refused = tree / "set.refused"
+        check("the refusal is written at the run's root, beside the set",
+              refused.is_file() and refused.read_text().strip(), f"{refused}")
+        lines = [json.loads(line) for line in outcome.read_text().splitlines()
+                 if line.strip() and '"entry"' in line]
+        check("the entry is built failed with the refusal as its reason, given "
+              "the product",
+              lines and lines[0]["verdict"] == "built failed"
+              and "forms no bond between the partners" in (lines[0].get("reason") or "")
+              and lines[0].get("given") == "product"
+              and lines[0].get("option") == 1, f"{lines[:1]}")
+
+
+def test_the_benchmark_record_separates_the_given_product():
+    print("\n#280: the record shows the given-product funnel and stages beside "
+          "the headline's, each labelled, and counts an entry in its own route")
+    import json
+    import tempfile
+    from pathlib import Path
+
+    repo = Path(__file__).resolve().parents[1]
+    atoms = [(1, "C", 0), (2, "O", 0), (3, "H", 0), (4, "H", 1)]
+    entries = [
+        _bench_entry("T1", atoms, [(1, 2, "kept"), (1, 3, "formed")],
+                     smiles=("CO", "O"), forming=[[1, 3]]),
+        _bench_entry("T2", atoms, [(1, 2, "kept"), (2, 3, "formed")],
+                     smiles=("CO", "O"), forming=[[2, 3]]),
+    ]
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        setfile = _bench_set(root, entries)
+        outcomes = root / "outcomes.jsonl"
+        lines = [
+            {"arm": "procedure", "entry": "T1", "pair_key": "CO.O", "given": "set",
+             "tree": str(root / "h1"), "verdict": "hit", "stage": "hit",
+             "target": True, "wall_s": 1.0},
+            {"arm": "procedure", "entry": "T2", "pair_key": "CO.O", "given": "set",
+             "tree": str(root / "h2"), "verdict": "no barrier",
+             "stage": "no barrier", "target": None, "wall_s": 1.0},
+            {"arm": "procedure", "entry": "T1", "pair_key": "CO.O",
+             "given": "product", "option": 1, "tree": str(root / "p1"),
+             "verdict": "built failed", "stage": "built failed",
+             "reason": "the product's smallest set forms no bond between the partners",
+             "wall_s": 2.0},
+            {"arm": "procedure", "entry": "T2", "pair_key": "CO.O",
+             "given": "product", "option": 1, "tree": str(root / "p2"),
+             "verdict": "hit", "stage": "hit", "target": True, "wall_s": 2.0},
+        ]
+        outcomes.write_text("\n".join(json.dumps(line) for line in lines) + "\n")
+        out = root / "out"
+        done = _bench_cli(repo, "--benchmark", "--record", "--outcomes",
+                          str(outcomes), "--set", str(setfile), "--out", str(out))
+        check("the record is written", done.returncode == 0,
+              (done.stdout + done.stderr)[-300:])
+        data = json.loads((out / "record.json").read_text())
+        headline = data["arms"]["procedure"]
+        given = data["given_product"]
+        check("the two funnels are separate and each labelled",
+              headline["label"].startswith("the set route")
+              and given["label"].startswith("the given-product route"),
+              f"{headline.get('label')} / {given.get('label')}")
+        check("the headline counts T1's hit and T2's no barrier, not the "
+              "product outcomes",
+              headline["funnel"]["hit"] == 1
+              and headline["stages"]["hit"] == 1
+              and headline["stages"]["no barrier"] == 1
+              and headline["stages"]["built failed"] == 0,
+              f"{headline}")
+        check("the given-product counts T2's hit and T1's built failed only",
+              given["funnel"]["hit"] == 1
+              and given["stages"]["hit"] == 1
+              and given["stages"]["built failed"] == 1
+              and given["stages"]["no barrier"] == 0, f"{given}")
+        text = (out / "record.md").read_text()
+        check("the Markdown shows both sections, each labelled",
+              "## The procedure arm" in text
+              and "## The procedure arm, given the product" in text
+              and "the given-product route" in text
+              and "| hit | 1 |" in text, text[-900:])
+
+
 def test_the_benchmark_procedure_arm_hits_end_to_end():
     print("\n#263: one entry runs through the chain on stand-ins and is scored a hit")
     import json
@@ -35929,6 +36282,10 @@ TESTS = [
     "test_propose_expands_every_class",
     "test_propose_class_picks_equivalent_companions",
     "test_propose_class_refuses_a_pair_it_does_not_fit",
+    "test_propose_infers_the_set_from_a_product",
+    "test_propose_product_accepts_every_atom_order",
+    "test_propose_product_offers_its_options",
+    "test_propose_product_bounds_its_search",
     "test_build_replaces_the_picked_atoms",
     "test_build_writes_a_checked_draft",
     "test_view_hands_over_a_build",
@@ -36034,6 +36391,9 @@ TESTS = [
     "test_the_benchmark_arm_moves_a_fine_edge_once",
     "test_the_benchmark_arm_stops_at_a_matching_aligned_ec",
     "test_the_benchmark_arm_dry_prints_the_set_chain_in_order",
+    "test_the_benchmark_given_product_dry_line",
+    "test_the_benchmark_given_product_records_a_refusal",
+    "test_the_benchmark_record_separates_the_given_product",
     "test_the_benchmark_arm_routes_a_revert_by_set_size",
     "test_the_benchmark_arm_starts_from_the_constrained_aligned_ec_on_drift",
     "test_the_benchmark_arm_plans_the_neb_ts_and_gates_its_ts",

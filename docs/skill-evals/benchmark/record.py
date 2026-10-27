@@ -78,6 +78,12 @@ def arm_of(outcome: dict) -> str:
     return outcome.get("arm") or "procedure"
 
 
+def route_of(outcome: dict) -> str:
+    """How a procedure run was given its set: the mapped reaction (`set`, the
+    headline) or the product alone (`product`)."""
+    return outcome.get("given") or "set"
+
+
 # --------------------------------------------------------------------------
 # Reading the store into the numbers the record prints
 # --------------------------------------------------------------------------
@@ -104,12 +110,16 @@ def _outcome_key(outcome: dict) -> tuple:
             0 if stage in STAGE_ORDER else 1)
 
 
-def best_outcomes(outcomes: list, arm: str) -> dict:
+def best_outcomes(outcomes: list, arm: str, given: str | None = None) -> dict:
     """Each entry's most advanced outcome in one arm's lines: ranked by the
-    stage the run reached, then by the stage it ended in."""
+    stage the run reached, then by the stage it ended in. A procedure run is
+    counted only in the route it was given its set by: the headline's mapped
+    reaction, or the given product."""
     best = {}
     for outcome in outcomes:
         if arm_of(outcome) != arm:
+            continue
+        if arm == "procedure" and route_of(outcome) != (given or "set"):
             continue
         entry = outcome.get("entry")
         if not entry:
@@ -119,19 +129,20 @@ def best_outcomes(outcomes: list, arm: str) -> dict:
     return best
 
 
-def by_entry(outcomes: list, arm: str) -> dict:
+def by_entry(outcomes: list, arm: str, given: str | None = None) -> dict:
     """Each entry's best stage in one arm's lines."""
     return {entry: _stage(outcome)
-            for entry, outcome in best_outcomes(outcomes, arm).items()}
+            for entry, outcome in best_outcomes(outcomes, arm, given).items()}
 
 
-def funnel_procedure(document: dict, outcomes: list) -> dict:
+def funnel_procedure(document: dict, outcomes: list,
+                     given: str = "set") -> dict:
     """The procedure arm's funnel: in scope, built, a stable Target complex,
     a passing TS, hit. `a stable Target complex` counts the entries for which
     some EC's Target complex matched its set; a `barrierless, product reached`
     entry has no Target complex and is not a miss."""
     in_scope = [entry for entry in document["entries"] if entry["scope"] == listing.IN_SCOPE]
-    best = best_outcomes(outcomes, "procedure")
+    best = best_outcomes(outcomes, "procedure", given)
     counts = {"in scope": len(in_scope), "built": 0,
               "a stable Target complex": 0, "a passing TS": 0, "hit": 0}
     for entry in in_scope:
@@ -185,13 +196,15 @@ def funnel_agent(document: dict, outcomes: list) -> dict:
     return counts
 
 
-def stages(document: dict, outcomes: list, arm: str) -> dict:
+def stages(document: dict, outcomes: list, arm: str,
+           given: str = "set") -> dict:
     """Every stage of #260, counted so all 86 entries are accounted for,
-    with a wall-clock limit and a failed job as rows of their own."""
+    with a wall-clock limit and a failed job as rows of their own. A
+    procedure run is counted only in the route it was given its set by."""
     counts = {name: 0 for name in (OUT_OF_SCOPE, NOT_RUN, *STAGE_ORDER,
                                    LIMIT, JOB_FAILED)}
     if arm == "procedure":
-        best = best_outcomes(outcomes, "procedure")
+        best = best_outcomes(outcomes, "procedure", given)
         for entry in document["entries"]:
             if entry["scope"] != listing.IN_SCOPE:
                 counts[OUT_OF_SCOPE] += 1
@@ -217,7 +230,8 @@ def pair_table(document: dict, outcomes: list) -> list:
                    if entry["scope"] == listing.IN_SCOPE and entry["pair_key"] == key]
         runs = {(line.get("cgr"), line.get("tree"))
                 for line in outcomes
-                if arm_of(line) == "procedure" and line.get("pair_key") == key}
+                if arm_of(line) == "procedure" and line.get("pair_key") == key
+                and route_of(line) == "set"}
         hits = sum(1 for entry in entries if best.get(entry["id"]) == "hit")
         rows.append({"pair_key": key, "entries": len(entries), "runs": len(runs),
                      "hits": hits})
@@ -254,14 +268,18 @@ def signature_table(document: dict, outcomes: list) -> list:
 
 
 def run_table(outcomes: list) -> list:
-    """Per run: its wall time, its verdict, and the entry a hit was scored for."""
+    """Per run: its route, its wall time, its verdict, and the entry a hit
+    was scored for."""
     runs = {}
     for line in outcomes:
         if arm_of(line) != "procedure":
             continue
-        key = (line.get("pair_key"), line.get("cgr"), line.get("tree"))
+        key = (line.get("pair_key"), line.get("cgr"), route_of(line),
+               line.get("tree"))
         row = runs.setdefault(key, {"pair_key": line.get("pair_key"),
                                    "cgr": line.get("cgr"),
+                                   "given": route_of(line),
+                                   "option": line.get("option"),
                                    "reacting_pair": list(line.get("reacting_pair") or []),
                                    "wall_s": line.get("wall_s"),
                                    "verdict": line.get("verdict") or line.get("stage"),
@@ -432,10 +450,18 @@ def build(document: dict, outcomes: list, facts: dict | None = None) -> dict:
     return {
         "header": header(document, facts),
         "arms": {
-            "procedure": {"funnel": funnel_procedure(document, outcomes),
+            "procedure": {"label": "the set route: the mapped reaction "
+                                   "(`propose --mapped`)",
+                          "funnel": funnel_procedure(document, outcomes),
                           "stages": stages(document, outcomes, "procedure")},
             "agent": {"funnel": funnel_agent(document, outcomes),
                       "stages": stages(document, outcomes, "agent")},
+        },
+        "given_product": {
+            "label": "the given-product route: `propose --product` with the "
+                     "unmapped reference product, option 1",
+            "funnel": funnel_procedure(document, outcomes, "product"),
+            "stages": stages(document, outcomes, "procedure", "product"),
         },
         "out_of_scope": out_of_scope,
         "pairs": pair_table(document, outcomes),
@@ -473,7 +499,8 @@ def render(document: dict, record: dict, earlier=None) -> str:
     lines = ["# The benchmark record", ""]
     for name, value in record["header"].items():
         lines.append(f"- {name}: {value}")
-    lines += ["", "## The procedure arm", ""]
+    lines += ["", "## The procedure arm", "",
+              record["arms"]["procedure"].get("label", ""), ""]
     funnel = record["arms"]["procedure"]["funnel"]
     lines.append("| funnel | count |")
     lines.append("| --- | --- |")
@@ -489,6 +516,16 @@ def render(document: dict, record: dict, earlier=None) -> str:
     lines.append(_table(["entry", "reason"],
                         [[row["entry"], row["reason"]]
                          for row in record["out_of_scope"]]))
+    lines += ["", "## The procedure arm, given the product", "",
+              record["given_product"]["label"], ""]
+    lines.append("| funnel | count |")
+    lines.append("| --- | --- |")
+    for name, value in record["given_product"]["funnel"].items():
+        lines.append(f"| {name} | {value} |")
+    lines += ["", "### Stages, given the product", ""]
+    lines.append(_table(["stage", "entries"],
+                        [[name, count] for name, count in
+                         record["given_product"]["stages"].items()]))
     lines += ["", "## The agent arm", ""]
     lines.append("| funnel | count |")
     lines.append("| --- | --- |")
@@ -510,11 +547,11 @@ def render(document: dict, record: dict, earlier=None) -> str:
     rows = []
     for run in record["runs"]:
         hit = run["hit"]
-        rows.append([run["pair_key"], run.get("cgr") or "",
+        rows.append([run["pair_key"], run.get("cgr") or "", run.get("given") or "set",
                      " ".join(str(atom) for atom in run["reacting_pair"]),
                      _wall(run["wall_s"]), run["verdict"],
                      f"{hit['entry']} at {hit['ts']}" if hit else "none"])
-    lines.append(_table(["reactant pair", "run", "reacting pair", "wall time",
+    lines.append(_table(["reactant pair", "run", "given", "reacting pair", "wall time",
                          "verdict", "hit"], rows))
     lines += ["", "## The agent arm's questions", ""]
     if record["questions"]:
