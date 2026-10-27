@@ -170,11 +170,19 @@ def _adjacency(bonds) -> dict:
     return {atom: sorted(items) for atom, items in found.items()}
 
 
-def _smiles_bond_orders(partner: dict, klass: str) -> dict:
+def _resolved_out_example(ec_job: str) -> str:
+    """The file the chain keeps an EC's resolved copy in: ec-G/set.json for
+    the EC job ec-G/opt, or the job's own folder when it has no parent."""
+    job = Path(ec_job.rstrip("/"))
+    return str((job.parent if job.parent != Path(".") else job) / "set.json")
+
+
+def _smiles_bond_orders(partner: dict, klass: str, kekule: bool = False) -> dict:
     """A partner's bond orders, keyed by the bond's two atom numbers, from the
-    SMILES its lineage names. A partner without one, or a SMILES that no
-    longer matches the draft, is refused: a class that needs bond orders
-    cannot guess them."""
+    SMILES its lineage names, aromatic bonds as 1.5 or, with `kekule`, as the
+    single and double bonds of a Kekulé structure. A partner without one, or a
+    SMILES that no longer matches the draft, is refused: a class that needs
+    bond orders cannot guess them."""
     job = partner["job"]
     if partner["smiles"] is None:
         raise UsageError(f"--class {klass} needs the partners' bond orders: {job} has "
@@ -191,6 +199,8 @@ def _smiles_bond_orders(partner: dict, klass: str) -> dict:
         raise UsageError(f"--class {klass}: {job}'s SMILES {partner['smiles']!r} "
                          "cannot be read")
     molecule = Chem.AddHs(molecule)
+    if kekule:
+        Chem.Kekulize(molecule, clearAromaticFlags=True)
     if [atom.GetSymbol() for atom in molecule.GetAtoms()] != partner["elements"]:
         raise UsageError(f"--class {klass}: {job}'s SMILES {partner['smiles']!r} does "
                          "not describe the draft's atoms")
@@ -231,14 +241,15 @@ class _Views:
     def orbit(self, atom) -> int:
         return self.orbits[atom[0]][atom[1]]
 
-    def order(self, first, second) -> float:
+    def order(self, first, second, kekule: bool = False) -> float:
         if first[0] != second[0]:
             raise UsageError(f"{self.klass}: {_name(first)} and {_name(second)} are on "
                              "different partners and cannot be bonded")
-        if first[0] not in self._orders:
-            self._orders[first[0]] = _smiles_bond_orders(
-                self.documents[first[0]], self.klass)
-        return self._orders[first[0]][tuple(sorted((first[1], second[1])))]
+        key = (first[0], kekule)
+        if key not in self._orders:
+            self._orders[key] = _smiles_bond_orders(
+                self.documents[first[0]], self.klass, kekule)
+        return self._orders[key][tuple(sorted((first[1], second[1])))]
 
 
 def _choose(views: _Views, center, candidates, extras, what: str):
@@ -390,16 +401,17 @@ def _h_transfer(views: _Views, pair, extras):
 
 
 # The bond orders of the chain each cycloaddition reads: a diene's
-# multiple-single-multiple, and a 1,3-dipole's two bonds with one multiple. A
-# multiple bond is any order above one, an aromatic bond included; a single
-# bond is order one or an aromatic one (#283). Each entry is a predicate per
-# bond from the start of the chain.
+# multiple-single-multiple, and a 1,3-dipole's two bonds with one multiple.
+# The chain is read from the partner's Kekulé structure, so an aromatic
+# ring's bonds are single or double and furan's diene is its α-carbons'
+# C=C-C=C, not a walk through the ring oxygen (review 2 of #271). Each entry
+# is a predicate per bond from the start of the chain.
 def _a_multiple_bond(order: float) -> bool:
-    return order > 1.0
+    return order >= 2.0
 
 
 def _a_single_bond(order: float) -> bool:
-    return order == 1.0 or order == 1.5
+    return order == 1.0
 
 
 _CHAIN_PATTERNS = {
@@ -418,23 +430,33 @@ def _chain_fits(orders: list, length: int) -> bool:
 
 def _chain_end(views: _Views, start, length: int):
     """The other end of a conjugated chain `length` bonds from `start`, or a
-    refusal when there is none. Among the chains an aromatic ring offers, the
-    one through the fewest heteroatoms is the conjugated one (#283)."""
+    refusal when there is none. A 1,3-dipole's middle atom is N, O or S, so a
+    plain C=C-C is no dipole. Among several chains, the one through the
+    fewest heteroatoms is the conjugated one (#283)."""
     endings: list = []
+    carbon_middles = 0
 
     def walk(atom, path, orders):
+        nonlocal carbon_middles
         if len(orders) == length:
-            if _chain_fits(orders, length):
-                endings.append((sum(1 for item in path
-                                    if views.element(item) != "C"), atom))
+            if not _chain_fits(orders, length):
+                return
+            if length == 2 and views.element(path[1]) not in ("N", "O", "S"):
+                carbon_middles += 1
+                return
+            endings.append((sum(1 for item in path
+                                if views.element(item) != "C"), atom))
             return
         for neighbour in views.heavy(atom):
             if neighbour in path:
                 continue
             walk(neighbour, path + [neighbour],
-                 orders + [views.order(atom, neighbour)])
+                 orders + [views.order(atom, neighbour, kekule=True)])
 
     walk(start, [start], [])
+    if not endings and carbon_middles:
+        _refuse(views.klass, f"{_name(start)} is not the terminus of a 1,3-dipole: "
+                             "the dipole's middle atom is N, O or S")
     if not endings:
         _refuse(views.klass, f"{_name(start)} is not the terminus of a "
                              f"{length}-bond conjugated chain")
@@ -1139,7 +1161,7 @@ def handler(args) -> Result:
             raise UsageError(
                 f"--resolve: --out and --set both name {flags.out}: the resolved copy "
                 f"would overwrite the partner set; pass --out (for example "
-                f"{flags.resolve.rstrip('/')}/set.json)")
+                f"{_resolved_out_example(flags.resolve)})")
         document = _resolved(opts, flags.set, flags.resolve)
     else:
         if len(flags.partners) != 2:

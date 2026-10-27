@@ -114,7 +114,7 @@ These two drafts are the only files written before consent, and they are never r
 | `epoxidation` | one alkene C, the transferred O | forms C1–O, forms C2–O (C2 the C doubly bonded to C1), breaks O–Y |
 | `h-transfer` | the transferred H, the atom that receives it (hydride, H atom or proton) | forms H–Acc, breaks H–Don (Don the H's neighbour) |
 | `cycloaddition-4-2` | a diene terminus, a dienophile atom | forms both bonds: the dienophile's multiply bonded partner atom with the diene's other terminus (three bonds along the conjugated chain) |
-| `cycloaddition-3-2` | a dipole terminus, a dipolarophile atom | as above, the dipole's other terminus two bonds away |
+| `cycloaddition-3-2` | a 1,3-dipole terminus (its middle atom N, O or S), a dipolarophile atom | as above, the dipole's other terminus two bonds away |
 | `cycloaddition-2-2` | an alkene or alkyne atom on each partner | as above, each atom's multiply bonded neighbour |
 
 Within a role, prefer the higher-ranked candidate: the ranks follow the Fukui index that fits the role. When the chemistry disagrees with the ranks, as it can where a heteroatom dominates the indices, follow the chemistry and say why. For a partner that is an existing job, `orcamon sites` lists its candidates the same way.
