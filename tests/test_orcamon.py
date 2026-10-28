@@ -21639,6 +21639,233 @@ def test_derive_like_takes_the_unconstrained_input():
 
 
 # --------------------------------------------------------------------------
+# #287: `derive --push K/N --push-start S`. The expected distances are computed
+# here from the Cordero radii written above, the spec's formula and the
+# coordinates of `_HYDRIDE_EC`; `derive` writes them to 3 decimals.
+# --------------------------------------------------------------------------
+
+def _push_atoms(path):
+    """An .xyz's atoms as (element, x, y, z), read here so a start is measured
+    where the test can see it."""
+    lines = path.read_text().splitlines()
+    count = int(lines[0])
+    return [(parts[0], float(parts[1]), float(parts[2]), float(parts[3]))
+            for parts in (line.split() for line in lines[2:2 + count])]
+
+
+def _push_lengths(root):
+    """The hydride EC's two set bonds: (formed pair, its length, broken pair,
+    its length), all read from the EC's own geometry and the set's resolved
+    numbering."""
+    import math
+
+    lines = (root / "ec" / "job.xyz").read_text().splitlines()
+    count = int(lines[0])
+    atoms = [(line.split()[0], *map(float, line.split()[1:4]))
+             for line in lines[2:2 + count]]
+    document = __import__("json").loads((root / "ec.json").read_text())
+    formed, broken = document["resolved"]["changes"]
+    return (formed, math.dist(atoms[formed[0]][1:], atoms[formed[1]][1:]),
+            broken, math.dist(atoms[broken[0]][1:], atoms[broken[1]][1:]))
+
+
+def _push_lines(formed, start, broken, target, step, count):
+    """The `%geom` block a push step writes: each set bond at
+    `start + (target - start) * step / count`, to 3 decimals."""
+    formed_value = start[0] + (target[0] - start[0]) * step / count
+    broken_value = start[1] + (target[1] - start[1]) * step / count
+    return ["%geom", "Constraints",
+            f"{{ B {formed[0]} {formed[1]} {formed_value:.3f} C }}",
+            f"{{ B {broken[0]} {broken[1]} {broken_value:.3f} C }}",
+            "end", "end"]
+
+
+def test_derive_push_interpolates_from_the_start():
+    print("\n#287: --push writes each set bond at start + (target - start) x K/N")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        failed = _hydride_set(root)
+        sum_fc = _RADIUS_H + _RADIUS_C
+        if failed is None:
+            formed, formed_start, broken, broken_start = _push_lengths(root)
+            start = (formed_start, broken_start)
+            target = (sum_fc * 1.0, sum_fc * 1.6)
+            for step in (1, 3, 6):
+                code, out, err = _derive(
+                    root, "ec", "--from-set", str(root / "ec.json"),
+                    "--stage", "target", "--push", f"{step}/6",
+                    "--push-start", "ec", "--keywords", "! XTB Opt",
+                    "--draft", str(root / f"p{step}"), "--no-focus")
+                lines = _geom_lines(root / f"p{step}" / "job.inp") if code == 0 else []
+                check(f"step {step}/6 interpolates both set bonds from S's lengths",
+                      code == 0 and lines == _push_lines(formed, start, broken,
+                                                         target, step, 6),
+                      f"{failed or ''} exit {code} {lines} "
+                      f"{(out + err).strip()[:200]}")
+            code, out, err = _orcamon(["--root", str(root), "--liveness", "mtime",
+                                       "--no-cache", "check", str(root / "p3")])
+            check("orcamon check accepts the 3/6 push draft",
+                  code == 0 and "0 error(s)" in out, f"exit {code} {out[-200:]}")
+        else:
+            for label in ("step 1/6", "step 3/6", "step 6/6", "the check"):
+                check(label, False, failed)
+
+
+def test_derive_push_step_n_is_the_old_jump():
+    print("\n#287: the last push step writes exactly the old one-jump target")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        failed = _hydride_set(root)
+        if failed is None:
+            for label, name, flag in (
+                    ("6/6", "six", ["--push", "6/6", "--push-start", "ec"]),
+                    ("1/1", "one", ["--push", "1/1", "--push-start", "ec"])):
+                code, out, err = _derive(
+                    root, "ec", "--from-set", str(root / "ec.json"),
+                    "--stage", "target", *flag, "--keywords", "! XTB Opt",
+                    "--draft", str(root / f"push-{name}"), "--no-focus")
+                pushed = _geom_lines(root / f"push-{name}" / "job.inp") if code == 0 else []
+                code, out, err = _derive(
+                    root, "ec", "--from-set", str(root / "ec.json"),
+                    "--stage", "target", "--keywords", "! XTB Opt",
+                    "--draft", str(root / f"jump-{name}"), "--no-focus")
+                jumped = _geom_lines(root / f"jump-{name}" / "job.inp") if code == 0 else []
+                check(f"--push {label} writes the same lines as --stage target alone",
+                      pushed != [] and pushed == jumped, f"{pushed} {jumped}")
+        else:
+            check("the last push step equals the one jump", False, failed)
+            check("1/1 equals the one jump", False, failed)
+
+
+def test_derive_push_starts_from_s_not_prev():
+    print("\n#287: a push measures its start in --push-start, and keeps the "
+          "source's geometry")
+    import math
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        failed = _hydride_set(root)
+        if failed is None:
+            formed, formed_start, broken, broken_start = _push_lengths(root)
+            moved = [list(atom) for atom in _HYDRIDE_EC]
+            moved[5][1] = 3.2   # the transferring H, 0.3 A from its EC place
+            (root / "shapes" / "moved.xyz").write_text(
+                f"{len(moved)}\n\n"
+                + "".join(f"{element} {x:.6f} {y:.6f} {z:.6f}\n"
+                          for element, x, y, z in moved))
+            code, out, err = _orcamon(["--root", str(root), "--liveness", "mtime",
+                                       "--no-cache", "new",
+                                       str(root / "shapes" / "moved.xyz"),
+                                       "--charge", "-1", "--mult", "1",
+                                       "--draft", str(root / "moved"), "--no-focus"])
+            check("the moved EC draft is written", code == 0,
+                  f"exit {code} {(out + err).strip()[:200]}")
+            code, out, err = _derive(
+                root, "moved", "--from-set", str(root / "ec.json"),
+                "--stage", "target", "--push", "2/6", "--push-start", "ec",
+                "--keywords", "! XTB Opt", "--draft", str(root / "p2"), "--no-focus")
+            lines = _geom_lines(root / "p2" / "job.inp") if code == 0 else []
+            sum_fc = _RADIUS_H + _RADIUS_C
+            expected = _push_lines(formed, (formed_start, broken_start), broken,
+                                   (sum_fc * 1.0, sum_fc * 1.6), 2, 6)
+            check("the values interpolate from S's lengths, not PREV's",
+                  code == 0 and lines == expected,
+                  f"exit {code} {lines} expected {expected}")
+            geometry = _push_atoms(root / "p2" / "job.xyz") if code == 0 else []
+            source = _push_atoms(root / "moved" / "job.xyz")
+            check("the draft's coordinates are PREV's, so the step starts from "
+                  "the step before it",
+                  len(geometry) == len(source)
+                  and all(abs(one[1] - other[1]) < 1e-6
+                          and abs(one[2] - other[2]) < 1e-6
+                          and abs(one[3] - other[3]) < 1e-6
+                          for one, other in zip(geometry, source)),
+                  f"{geometry[5]} {source[5]}")
+        else:
+            for label in ("the moved EC draft is written",
+                          "the values interpolate from S",
+                          "the draft's coordinates are PREV's"):
+                check(label, False, failed)
+
+
+def test_derive_push_refuses_what_it_cannot_mean():
+    print("\n#287: each push refusal exits 2 and writes no draft")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        failed = _hydride_set(root)
+        # A start with one atom too many, and one of the same count in another
+        # order: the push cannot measure its starts there.
+        for name, atoms, charge, mult in (
+                ("extra", _HYDRIDE_EC + [("H", 8.0, 0.0, 0.0)], "0", "1"),
+                ("reordered", [_HYDRIDE_EC[1], _HYDRIDE_EC[0]]
+                 + _HYDRIDE_EC[2:], "-1", "1")):
+            (root / "shapes" / f"{name}.xyz").write_text(
+                f"{len(atoms)}\n\n"
+                + "".join(f"{element} {x:.6f} {y:.6f} {z:.6f}\n"
+                          for element, x, y, z in atoms))
+            code, out, err = _orcamon(["--root", str(root), "--liveness", "mtime",
+                                       "--no-cache", "new",
+                                       str(root / "shapes" / f"{name}.xyz"),
+                                       "--charge", charge, "--mult", mult,
+                                       "--draft", str(root / name), "--no-focus"])
+            if code != 0:
+                failed = failed or f"{name}: exit {code} {(out + err).strip()}"
+        base = ["--from-set", str(root / "ec.json"), "--stage", "target",
+                "--push-start", "ec"]
+        cases = [
+            ("--push without --stage target", ["--push", "1/6", "--from-set",
+                                               str(root / "ec.json")]),
+            ("--push with the aligned stage", ["--push", "1/6", "--from-set",
+                                               str(root / "ec.json"),
+                                               "--stage", "aligned"]),
+            ("--push without --push-start", ["--push", "1/6", "--from-set",
+                                             str(root / "ec.json"),
+                                             "--stage", "target"]),
+            ("--push-start without --push", ["--push-start", "ec", "--from-set",
+                                             str(root / "ec.json"),
+                                             "--stage", "target"]),
+            ("step 0", ["--push", "0/6"] + base),
+            ("step past N", ["--push", "7/6"] + base),
+            ("N of 0", ["--push", "1/0"] + base),
+            ("not two integers", ["--push", "3"] + base),
+            ("not integers at all", ["--push", "a/b"] + base),
+            ("a start with one atom too many", ["--push", "1/6", "--from-set",
+                                                str(root / "ec.json"),
+                                                "--stage", "target",
+                                                "--push-start", "extra"]),
+            ("a start in another order", ["--push", "1/6", "--from-set",
+                                          str(root / "ec.json"),
+                                          "--stage", "target",
+                                          "--push-start", "reordered"]),
+            ("a scan", ["--push", "1/6", "--scan-distance", "0", "1", "2.0", "5"]
+             + base),
+            ("an IRC", ["--push", "1/6", "--irc"] + base),
+            ("an NEB-TS", ["--push", "1/6", "--neb-ts", "ec"] + base),
+            ("a single point", ["--push", "1/6", "--single-point"] + base),
+            ("a --constrain", ["--push", "1/6", "--constrain", "0", "1", "1.5"]
+             + base),
+        ]
+        for index, (name, argv) in enumerate(cases):
+            draft = root / f"r{index}"
+            code, out, err = _derive(root, "ec", *argv, "--keywords", "! XTB Opt",
+                                     "--draft", str(draft), "--no-focus")
+            check(f"{name} exits 2 and writes no draft",
+                  failed is None and code == 2 and not draft.exists(),
+                  f"{failed or ''} exit {code} {(out + err).strip()[:200]}")
+
+
+# --------------------------------------------------------------------------
 # #277: `propose --class` expands the confirmed reaction class and pair into
 # the whole Bond-change set. The partners are drafts `new --smiles` writes;
 # every expected atom and element below is written here.
@@ -37366,6 +37593,10 @@ TESTS = [
     "test_derive_replaces_a_constraints_group",
     "test_derive_refuses_a_bad_constraint",
     "test_derive_like_takes_the_unconstrained_input",
+    "test_derive_push_interpolates_from_the_start",
+    "test_derive_push_step_n_is_the_old_jump",
+    "test_derive_push_starts_from_s_not_prev",
+    "test_derive_push_refuses_what_it_cannot_mean",
     "test_propose_expands_every_class",
     "test_propose_class_picks_equivalent_companions",
     "test_propose_class_refuses_a_pair_it_does_not_fit",

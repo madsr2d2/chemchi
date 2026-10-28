@@ -1753,7 +1753,7 @@ usage: orcamon derive [-h] [--root DIR] [--liveness {auto,process,slurm,mtime}]
                       [--scan-from VALUE] [--neb-ts PRODUCT] [--neb-images N]
                       [--neb-ts-guess FILE] [--irc] [--irc-steps N] [--irc-step-size X]
                       [--single-point] [--constrain I J VALUE] [--from-set SET]
-                      [--stage {aligned,target}]
+                      [--stage {aligned,target}] [--push K/N] [--push-start JOB]
                       [--qm-atoms SPEC | --add-qm SPEC | --remove-qm SPEC] [--no-focus]
                       [--cycle C] [--step S] [--point N] [--json]
                       JOB
@@ -1846,6 +1846,10 @@ options:
                         sum and each broken bond at 1.6 x it
   --stage {aligned,target}
                         with --from-set: which stage of the chain to constrain for
+  --push K/N            with --stage target: write step K of N of the push, every set
+                        bond at start + (target - start) x K/N
+  --push-start JOB      with --push: the job whose geometry the push's start is measured
+                        in (the chain's S)
   --qm-atoms SPEC       set the input's QMAtoms to these atoms
   --add-qm SPEC         add these atoms to QMAtoms
   --remove-qm SPEC      remove these atoms from QMAtoms (in QM/XTB: put them in the xtb
