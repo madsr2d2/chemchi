@@ -31,8 +31,10 @@ class Graph:
     def __len__(self) -> int:
         return len(self.labels)
 
-    def state(self, i: int, j: int) -> str:
-        return self.edges.get(i, {}).get(j, "")
+    def state(self, i: int, j: int) -> str | None:
+        """The bond's label, or None for no bond: a bond graph's bonds are
+        labelled "", so "" cannot also mean no bond."""
+        return self.edges.get(i, {}).get(j)
 
 
 def graph(labels, bonds) -> Graph:
