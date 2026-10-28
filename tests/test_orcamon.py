@@ -33160,7 +33160,7 @@ def test_the_benchmark_a_revert_is_no_stable_product_for_every_set_size():
 
 def test_the_benchmark_a_revert_scores_the_push_fallback():
     print("\n#284: after a reverted Target complex the fallback TS is scored, and "
-          "a NEB-TS is not")
+          "so is a NEB-TS to another minimum it reverted to, but not to S")
     import shutil
     import tempfile
     from pathlib import Path
@@ -33200,6 +33200,26 @@ def test_the_benchmark_a_revert_scores_the_push_fallback():
         result = scored("gate", tree)
         check("a fallback TS that fails the gate after a revert is gate failed",
               result.get("verdict") == "gate failed", f"{result}")
+
+        # A Target complex that reverted to another minimum: H4 bonded to
+        # H2, not to C0. The plain tree's passing NEB-TS and endpoints stay
+        # under ec-1/ts.
+        elsewhere = list(_BENCH_RC)
+        elsewhere[4] = ("H", -1.40, 1.20, 0.0)
+        tree = reverted("neb")
+        _bench_opt(tree, "ec-1/target", elsewhere)
+        result = scored("neb", tree)
+        check("a passing NEB-TS after a revert to another minimum is scored "
+              "through ec-1/ts",
+              result.get("verdict") == "hit" and result.get("ts") == "ec-1/ts"
+              and result.get("target") is False, f"{result}")
+
+        # A Target complex back at S got no NEB-TS: a leftover ec-1/ts is not
+        # read.
+        tree = reverted("back")
+        result = scored("back", tree)
+        check("a NEB-TS after a revert to S is not scored",
+              result.get("verdict") == "no stable product", f"{result}")
 
 
 def test_the_benchmark_scorer_reads_no_scan_path():
@@ -36443,6 +36463,58 @@ def test_the_benchmark_procedure_arm_takes_the_fallback_after_a_revert():
               f"{base}")
 
 
+def test_the_benchmark_procedure_arm_runs_neb_ts_after_a_revert_to_another_minimum():
+    print("\n#284: a Target complex that reverted to another minimum is NEB-TS's "
+          "product end, and a failed NEB-TS still goes to the push fallback")
+    import tempfile
+    from pathlib import Path
+
+    from orcamon.core.geometry import read_xyz
+
+    repo = Path(__file__).resolve().parents[1]
+    for fail, name in ((None, "neb"), ("ec-1/ts", "fallback")):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            standins = _bench_arm_standins(base)
+            entry = _bench_arm_entry()
+            prepared = _bench_fallback_prepare(base, entry)
+            # The Target complex formed C0-C5 but not H1-H2: a mismatch that
+            # is not S.
+            _bench_opt(prepared, "ec-1/target", _bench_pair_atoms(1.52))
+            # The NEB-TS's IRC ends at that same minimum: another reaction.
+            _bench_opt(prepared, "ec-1/ts/PC", _bench_pair_atoms(1.52))
+            tree = (base / "scratch" / "orcamon-scenarios" / "benchmark" / "runs"
+                    / "run-1")
+            outcomes = base / "outcomes.jsonl"
+            env = _bench_arm_env(base, base / "calls.log", tree, prepared, fail=fail)
+            done = _bench_arm_run(repo, base, standins, outcomes, base / "record",
+                                  "--entries", "S2", "--set",
+                                  str(_bench_set(base, [entry])), "--keep", env=env)
+            stored = _bench_stored(outcomes)
+            listed = (f"{sorted(path.name for path in (tree / 'ec-1').iterdir())}"
+                      if (tree / "ec-1").is_dir() else f"{base}")
+            check(f"the {name} run exits 0", done.returncode == 0,
+                  (done.stdout + done.stderr)[-500:])
+            end = read_xyz(tree / "ec-1" / "ts" / "product.xyz") \
+                if (tree / "ec-1" / "ts" / "product.xyz").is_file() else None
+            check(f"the {name} run writes a NEB-TS whose end is that minimum",
+                  (tree / "ec-1" / "ts" / "job.inp").is_file() and end is not None
+                  and round(end[5][1], 2) == 1.52, f"{end} {listed}")
+            if fail is None:
+                check("its passing TS and IRC score another reaction through ec-1/ts",
+                      stored and stored[-1]["verdict"] == "another reaction"
+                      and stored[-1].get("ts") == "ec-1/ts", f"{stored[-1:]}")
+                check("and no fallback TS is written",
+                      not (tree / "ec-1" / "push" / "ts" / "job.inp").is_file(),
+                      listed)
+            else:
+                check("a failed NEB-TS to it reaches hit through the fallback TS",
+                      stored and stored[-1]["verdict"] == "hit"
+                      and stored[-1].get("ts") == "ec-1/push/ts", f"{stored[-1:]}")
+            check(f"and the {name} run records no failed job",
+                  not (tree / "run.json").is_file(), f"{base}")
+
+
 def test_the_benchmark_procedure_arm_resumes():
     print("\n#263: a finished run is not scored again, and only the unfinished "
           "one starts")
@@ -38468,6 +38540,7 @@ TESTS = [
     "test_the_benchmark_procedure_arm_takes_the_push_fallback",
     "test_the_benchmark_procedure_arm_reports_a_revert_for_every_set_size",
     "test_the_benchmark_procedure_arm_takes_the_fallback_after_a_revert",
+    "test_the_benchmark_procedure_arm_runs_neb_ts_after_a_revert_to_another_minimum",
     "test_the_benchmark_procedure_arm_resumes",
     "test_the_benchmark_procedure_arm_is_interrupted",
     "test_the_benchmark_procedure_arm_is_isolated",

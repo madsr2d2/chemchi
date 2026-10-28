@@ -113,6 +113,16 @@ class Reader:
             return False
         return None
 
+    def moved(self, one: str, two: str):
+        """`changes` on two jobs: True when it lists a bond formed or broken,
+        False when it lists none, None when the tree cannot answer."""
+        if not self.exists(one) or not self.exists(two):
+            return None
+        document = self.json("changes", one, two, "--json")
+        if document is None:
+            return None
+        return bool(document.get("formed") or document.get("broken"))
+
     # -- the facts a decision is made from --------------------------------
 
     def partner_drafts(self) -> list:
@@ -390,16 +400,24 @@ def _ec_stage(entry: dict, reader: Reader, ec: str, reference: cgr.Graph,
         elif any(answer is False for answer in answers):
             target_match = False
     if target_match is False:
-        # A reverted Target complex sends the chain to the push fallback, so
-        # its TS, and only its TS, can still take the entry further: the
-        # chain runs no NEB-TS without a product end.
+        # A reverted Target complex is no stable product, unless a TS takes
+        # the entry further: the NEB-TS to another minimum it reverted to, or
+        # the push fallback's.
         offer(_result(entry, "no stable product", reacting_pair=reacting,
                       target=False, reason="the Target complex reverted"))
     if target_match is True and _neb_edge(reader, f"{ec}/ts"):
         return _result(entry, "barrierless, product reached",
                        reacting_pair=reacting, target=True)
 
-    named = (f"{ec}/push/ts",) if target_match is False else (f"{ec}/ts",)
+    if target_match is False:
+        # Only a Target complex that reverted to another minimum gets a
+        # NEB-TS; one back at S, or a NEB-TS path with no barrier to that
+        # minimum, sent the chain to the push fallback alone.
+        elsewhere = all(reader.moved(source, target) is True for source in sources)
+        named = (f"{ec}/ts", f"{ec}/push/ts") \
+            if elsewhere and not _neb_edge(reader, f"{ec}/ts") else (f"{ec}/push/ts",)
+    else:
+        named = (f"{ec}/ts",)
     ts_jobs = [job for job in named if reader.exists(job)]
     passing = _passing_ts(reader, ec, pairs) if pairs else []
     if target_match is False:

@@ -30,9 +30,10 @@ conformers, dock the guest onto the host, and take ORCA's docked complex as
 the **Encounter complex (EC)**. Follow up to three encounter complexes
 concurrently through the set's chain: the optimisation, the Aligned EC, the
 Target complex, the NEB-TS, the gate, the IRC and endpoints, merge duplicate
-TSs, and report the distinct ones. When the Target complex reverts, or the
-NEB-TS fails or its TS fails the gate, the push's highest interior step is
-the fallback TS's guess.
+TSs, and report the distinct ones. When the Target complex reverts to S, or
+the NEB-TS fails or its TS fails the gate, the push's highest interior step
+is the fallback TS's guess; a Target complex that reverts to another minimum
+is still the NEB-TS's product end.
 
 Every question here is the person's. The agent proposes the structures and the set; the person confirms them. Ask each through the ask-user widget, with
 options and your recommendation. Nothing is written or run until the person
@@ -93,8 +94,8 @@ symmetry -- `match: the planned reaction`, or `mismatch: another reaction`
 with the bonds it saw instead. Without `--against` it is a plain comparison
 of two geometries. The chain uses it three times: after the Aligned EC (a
 match is barrierless, product reached), after the Target complex (a mismatch
-is a reverted Target), and between the IRC's RC and PC (a match is the
-planned reaction).
+is a reverted Target; without `--against`, no bond listed is a revert to S),
+and between the IRC's RC and PC (a match is the planned reaction).
 
 ## Present the partners
 
@@ -240,9 +241,9 @@ same time and are waited on together, for example `orcamon wait ec-1/ts ec-2/ts 
 2. **The resolved set.** `orcamon propose --resolve ec-G/opt --out ec-G/set.json` writes the set in this EC's own numbering. It picks the symmetry-equivalent atoms that put the set's forming pairs closest. If it refuses because the EC already holds the set's product, the EC reached the product without a barrier: say **barrierless, product reached**, and stop the chain before any Aligned EC. Any other refusal is **built failed** with its reason, and the chain stops the same way.
 3. **The Aligned EC.** `orcamon derive ec-G/opt --from-set ec-G/set.json --stage aligned --keywords '! XTB ALPB(SOLVENT) Opt PALn' --no-focus --draft ec-G/aligned-constrained`, start it and wait; then `orcamon derive ec-G/aligned-constrained --like ec-G/opt --no-focus --draft ec-G/aligned`, start it and wait. The constrained job holds every bond the set forms between the partners at its covalent sum + 1.2 A; the free job relaxes it into the **Aligned EC**. Then `orcamon changes ec-G/opt ec-G/aligned --against ec-G/set.json`: a match is **barrierless, product reached**, and the chain ends with no Target complex and no TS.
 4. **Drift.** Measure every formed bond between the partners in `ec-G/aligned` with `orcamon measure ec-G/aligned I J`. When one ends past its covalent sum + 2.0 A, the path's start **S** is `ec-G/aligned-constrained`; otherwise S is `ec-G/aligned`. It is not asked.
-5. **The push and the Target complex.** Write `orcamon derive S --from-set ec-G/set.json --stage target --push 1/6 --push-start S --keywords '! XTB ALPB(SOLVENT) Opt PALn' --no-focus --draft ec-G/push/s1`, start it and wait; then s2 from `ec-G/push/s1`, and so on to s6, each with its own K and `--push-start S`. Each holds every set bond K/6 of the way from its length in S to its target; a broken bond that is already past its target in S is held at its length there. Then `orcamon derive ec-G/push/s6 --like ec-G/opt --no-focus --draft ec-G/target`, start it and wait: the free optimisation relaxes the last step into the **Target complex**. Then `orcamon changes S ec-G/target --against ec-G/set.json`. A mismatch is a Target complex that reverted: NEB-TS has no product end, so the chain goes to the push fallback (step 11), for a set of any size.
+5. **The push and the Target complex.** Write `orcamon derive S --from-set ec-G/set.json --stage target --push 1/6 --push-start S --keywords '! XTB ALPB(SOLVENT) Opt PALn' --no-focus --draft ec-G/push/s1`, start it and wait; then s2 from `ec-G/push/s1`, and so on to s6, each with its own K and `--push-start S`. Each holds every set bond K/6 of the way from its length in S to its target; a broken bond that is already past its target in S is held at its length there. Then `orcamon derive ec-G/push/s6 --like ec-G/opt --no-focus --draft ec-G/target`, start it and wait: the free optimisation relaxes the last step into the **Target complex**. Then `orcamon changes S ec-G/target --against ec-G/set.json`. A mismatch is a Target complex that reverted; `orcamon changes S ec-G/target` then says where to. With no bond formed or broken it reverted to S: NEB-TS has no product end, so the chain goes to the push fallback (step 11), for a set of any size. With any bond listed it reverted to another minimum, which is NEB-TS's product end: the chain goes on to step 7, and the IRC says what its TS connects.
 6. **See the two ends.** `orcamon focus S --beside ec-G/target` shows the Aligned EC and the Target complex together, so the person sees the two ends the path joins before it starts. This line is in this file only; it is not started by a headless run.
-7. **NEB-TS.** `orcamon derive S --neb-ts ec-G/target --neb-images 8 --keywords '! XTB ALPB(SOLVENT) NEB-TS Freq PALn' --no-focus --draft ec-G/ts`, start it and wait. It needs no TS guess: ORCA runs the path between the two ends and returns the saddle. `orcamon energies ec-G/ts` gives the path: a NEB path whose highest image is its first or its last, with a Target complex that matched, is **barrierless, product reached**, and the chain ends before the gate.
+7. **NEB-TS.** `orcamon derive S --neb-ts ec-G/target --neb-images 8 --keywords '! XTB ALPB(SOLVENT) NEB-TS Freq PALn' --no-focus --draft ec-G/ts`, start it and wait. It needs no TS guess: ORCA runs the path between the two ends and returns the saddle. `orcamon energies ec-G/ts` gives the path: a NEB path whose highest image is its first or its last, with a Target complex that matched, is **barrierless, product reached**, and the chain ends before the gate; with a Target complex that reverted to another minimum, the chain goes to the push fallback (step 11).
 8. **The gate.** Exactly one imaginary mode, with both atoms of at least one change in the set among the 8 atoms `orcamon freqs --mode` lists by default -- the resolved set's EC numbers, not the Reacting pair alone. Show the mode with `orcamon focus --mode`. The `freq_missing` flag is trusted as the TS procedure already does.
 9. **Duplicates.** A TS that passes the gate is compared with every passing TS of a lower-numbered EC. It is a duplicate when its energy is within 0.4 kJ/mol, its imaginary frequency within 5 cm⁻¹, and **every** bond in the set is within 0.02 Å. `orcamon compare` is not used: it does not align, so it gave 0.43 Å RMSD between the same saddle found by `OptTS` and by NEB-TS, and it would miss equivalent atoms and mirror images. A duplicate's chain stops there, and the report names it as a duplicate of the earlier one. orcamon writes nothing into a finished job, so the duplicate is recorded only in the report.
 10. **IRC and endpoints.**
@@ -251,7 +252,7 @@ same time and are waited on together, for example `orcamon wait ec-1/ts ec-2/ts 
     - **Endpoints.** Each end gets an `Opt Freq` with `--inhess ec-G/ts`, into `ec-G/ts/RC` and `ec-G/ts/PC`: `orcamon derive ec-G/ts/irc --point N --keywords '! XTB ALPB(SOLVENT) Opt Freq PALn' --inhess ec-G/ts --no-focus --draft ec-G/ts/RC` (and the same with `--draft ec-G/ts/PC`).
     - **Endpoint gate.** No imaginary mode. An endpoint left with a small imaginary mode is displaced along it once, `orcamon displace ec-G/ts/RC --mode N --no-focus --draft ec-G/ts/RC-2`, and re-optimised with `orcamon run ec-G/ts/RC-2 --no-focus`, under the consent. A second failure is reported, not retried.
     - **The set's check.** `orcamon changes ec-G/ts/RC ec-G/ts/PC --against ec-G/set.json`: a match is the planned reaction; a mismatch is **another reaction**, reported with the bonds it saw instead.
-11. **The push fallback.** It runs when the Target complex reverted, or when it matched and the NEB-TS job fails or its TS fails the gate, for a set of any size. The guess is the push step with the highest final energy among s1..s(N-1), from `orcamon energies`; a tie goes to the lowest K.
+11. **The push fallback.** It runs when the Target complex reverted to S, or when the NEB-TS job fails, its TS fails the gate, or its path to a minimum the Target complex reverted to has no barrier, for a set of any size. The guess is the push step with the highest final energy among s1..s(N-1), from `orcamon energies`; a tie goes to the lowest K.
     - **No interior maximum.** When the highest of S, s1..sN is S or sN, the chain writes no TS and stops: **no barrier** after a matched Target complex, **no stable product** after a reverted one.
     - **The TS.** `orcamon derive ec-G/push/sK --like ec-G/opt --keywords '! XTB ALPB(SOLVENT) OptTS Freq PALn' --no-focus --draft ec-G/push/ts`, with K the guess. A push step's input holds the push's `Constraints` group, so `--like ec-G/opt` takes the optimised EC's constraint-free input; without it the OptTS would hold every set bond fixed. Add two lines to the draft's `%geom` block, the one step 1 started: `Calc_Hess true` and `TS_Active_Atoms {A B C …} end`, naming every atom of `resolved.changes` once, ascending. Start it and wait.
     - **The same gate, duplicates, IRC and endpoints**, all under `ec-G/push/ts`: `orcamon derive ec-G/push/ts --irc --irc-steps 50 --keywords '! XTB ALPB(SOLVENT) IRC PALn' --no-focus --draft ec-G/push/ts/irc`, then the RC and PC, then `orcamon changes ec-G/push/ts/RC ec-G/push/ts/PC --against ec-G/set.json`. A `push/ts` that fails or fails the gate is **gate failed: no TS passed**.
@@ -263,8 +264,9 @@ These are covered by the consent:
 
 - A push step that ends at its iteration limit is used like the others. Its
   energy still enters the profile; the fallback TS's gate is the check.
-- A Target complex that reverted, or a NEB-TS job that fails or whose TS
-  fails the gate, sends every set size to the push fallback.
+- A Target complex that reverted to S, or a NEB-TS job that fails or whose
+  TS fails the gate, sends every set size to the push fallback. A Target
+  complex that reverted to another minimum goes to NEB-TS first.
 - An IRC that ends at its step limit (`irc_not_converged`) still gives its last
   points to the endpoint optimisations.
 - A job that fails outright ends its chain, and the report says where.
@@ -335,7 +337,8 @@ the refinement routes and starts none of them:
   ec-G/push/s1/ … ec-G/push/sN/                the push's six steps
   ec-G/push/ts/  ec-G/push/ts/irc/  ec-G/push/ts/RC/  ec-G/push/ts/PC/
                                                the fallback, when the Target
-                                               complex reverts or NEB-TS fails
+                                               complex reverts to S or NEB-TS
+                                               fails
   ec-G/target/                                 the free optimisation of sN
   ec-G/ts/                                     NEB-TS Freq
   ec-G/ts/irc/  ec-G/ts/RC/  ec-G/ts/PC/       under the TS that passed

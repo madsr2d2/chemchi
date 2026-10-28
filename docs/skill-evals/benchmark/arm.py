@@ -689,6 +689,21 @@ class Plan:
         self.checks[key] = answer
         return answer
 
+    def moved(self, one: str, two: str):
+        """Whether `changes` lists a bond formed or broken between two jobs:
+        True, False, or None when the tree cannot answer. Cached as `check`
+        is."""
+        key = (one, two, None)
+        if key in self.checks:
+            return self.checks[key]
+        if self.view is None:
+            return None
+        document = self.view.reader.json("changes", one, two, "--json")
+        answer = None if document is None else bool(
+            document.get("formed") or document.get("broken"))
+        self.checks[key] = answer
+        return answer
+
     def announce(self, key, line: str) -> list:
         """A check line, the first time its check is made: the chain prints
         and runs it once, however often the pass asks."""
@@ -776,8 +791,8 @@ def render_plan_full(plan: Plan) -> list:
         lines += _irc_full(plan, f"{ec}/ts")
         lines.append(f"orcamon changes {ec}/ts/RC {ec}/ts/PC "
                      f"--against {ec}/set.json")
-        lines.append(f"# {ec}: the push fallback, when the Target complex reverts, "
-                     f"the NEB-TS fails or its TS fails the gate")
+        lines.append(f"# {ec}: the push fallback, when the Target complex reverts "
+                     f"to S, the NEB-TS fails or its TS fails the gate")
         lines += _fallback_full(plan, ec)
     return lines
 
@@ -1010,18 +1025,27 @@ def _chain(plan: Plan, ec: str, number: int, ec_i: int, ec_j: int,
     source = plan.source(ec)
     pending, target = _push_chain(plan, ec, source, set_job)
     lines += pending
-    if target is False:
-        # A reverted Target complex gives NEB-TS no product end, but the push
-        # profile still has its peak: the fallback looks for the TS there.
+    reverted = target is False
+    if reverted and plan.moved(source, f"{ec}/target") is not True:
+        # A Target complex back at S gives NEB-TS no product end, but the
+        # push profile still has its peak: the fallback looks for the TS there.
+        lines.extend(plan.announce((ec, "reverted"), f"# {ec}: the Target complex "
+                                   f"reverted to S: the push fallback looks for the TS"))
         return lines + _push_fallback(plan, ec, number, failed_jobs, reverted=True)
-    if pending and target is not True:
+    if reverted:
+        # A Target complex that reverted to another minimum is a product end:
+        # NEB-TS looks for the TS to it, and the IRC says what it connects.
+        lines.extend(plan.announce((ec, "reverted"), f"# {ec}: the Target complex "
+                                   f"reverted to another minimum: NEB-TS looks for "
+                                   f"the TS to it"))
+    elif pending and target is not True:
         return lines
 
     # 5. the NEB-TS and its gate
     ts_job = f"{ec}/ts"
     if not done(ts_job):
         if ec in failed_ts or ec in attempted:
-            return _push_fallback(plan, ec, number, failed_jobs)
+            return _push_fallback(plan, ec, number, failed_jobs, reverted=reverted)
         lines.append(f"orcamon derive {source} --neb-ts {ec}/target --neb-images 8 "
                      f"--keywords {keywords('NEB-TS Freq', plan.pal, plan.solvent)} --no-focus "
                      f"--draft {ts_job}")
@@ -1030,10 +1054,14 @@ def _chain(plan: Plan, ec: str, number: int, ec_i: int, ec_j: int,
         return lines
     passed = gate(view, ts_job, pairs) if view is not None else None
     if plan.neb_edge(ec):
+        if reverted:
+            # No barrier to the minimum it reverted to: the push's peak may
+            # still hold the TS beyond it.
+            return _push_fallback(plan, ec, number, failed_jobs, reverted=True)
         stop("barrierless, product reached: the NEB-TS path's highest image is an end")
         return lines
     if passed is not True:
-        return _push_fallback(plan, ec, number, failed_jobs)
+        return _push_fallback(plan, ec, number, failed_jobs, reverted=reverted)
 
     if view is not None and duplicate(plan, ts_job, number, ec):
         stop(f"duplicate of ec-{number - 1}'s TS; the chain stops here")
@@ -1101,8 +1129,8 @@ def _push_chain(plan: Plan, ec: str, source: str, set_job: str):
     holding the set's bonds at its fraction of the way from S, then the free
     optimisation into the Target complex and the set's change check. Returns
     (the lines to print, whether the Target complex matched): the caller
-    goes on to the NEB-TS when it matched, stops on a pending step, and goes
-    to the push fallback on a revert."""
+    goes on to the NEB-TS when it matched or reverted to another minimum,
+    stops on a pending step, and goes to the push fallback on a revert to S."""
     view = plan.view
 
     def finished(job):
@@ -1133,9 +1161,6 @@ def _push_chain(plan: Plan, ec: str, source: str, set_job: str):
     lines.extend(plan.announce((ec, "target-check"),
                                f"orcamon changes {source} {ec}/target "
                                f"--against {set_job}"))
-    if target is False:
-        lines.append(f"# {ec}: the Target complex reverted: the push fallback "
-                     f"looks for the TS")
     return lines, target
 
 
