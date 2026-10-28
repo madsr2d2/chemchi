@@ -11,3 +11,5 @@ The reason is measured. Driving one distance described only a step that forms on
 The scan stays as the fallback for a set with one formed bond, run only when the NEB-TS path fails or the Target complex reverts. NEB-TS comes first for every set so the chain has one shape; the one-bond solution-phase benchmark measures whether that costs the case the scan was built for, and the order flips if it does.
 
 Rejected: keeping the reacting pair as the main path with the set as an advanced one, which doubles the workflow for no gain at size one; a concerted constrained drive of every changed distance, which is many orcamon-orchestrated jobs and still gives cusps; a two-dimensional scan, which is costly and stops at two coordinates; letting the agent write a product geometry, which puts an unseen geometry into the run; and requiring the person to give a product, which loses the exploration from reactants alone that orcamon is for.
+
+Amended by ADR 0019: the Target complex is built by a stepwise push, not one constrained jump.
