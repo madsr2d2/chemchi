@@ -32564,7 +32564,8 @@ def test_the_benchmark_arm_dry_prints_the_set_chain_in_order():
         order += [
             "orcamon derive ec-1/push/s6 --like ec-1/opt",
             "orcamon changes ec-1/aligned ec-1/target --against",
-            "orcamon derive ec-1/aligned --neb-ts ec-1/target --neb-images 8",
+            "orcamon derive ec-1/aligned --like ec-1/opt --neb-ts ec-1/target "
+            "--neb-images 8",
             "orcamon derive ec-1/ts --irc",
             "orcamon changes ec-1/ts/RC ec-1/ts/PC --against",
             "orcamon derive ec-1/push/sK --like ec-1/opt",
@@ -35087,7 +35088,8 @@ def test_the_benchmark_arm_starts_from_the_constrained_aligned_ec_on_drift():
                   for line in done.stdout.splitlines()),
               done.stdout[-400:])
         neb = _bench_plan_line(
-            done.stdout, "orcamon derive ec-1/aligned-constrained --neb-ts")
+            done.stdout, "orcamon derive ec-1/aligned-constrained --like ec-1/opt "
+            "--neb-ts")
         check("and so does the NEB-TS", "--neb-ts ec-1/target" in neb, neb)
 
 
@@ -35110,7 +35112,8 @@ def test_the_benchmark_arm_plans_the_neb_ts_and_gates_its_ts():
             _bench_opt(tree, f"ec-1/push/s{step}", _bench_pair_atoms(2.00))
         done = _bench_arm(repo, "--tree", str(tree), "--entries", "S2",
                           "--set", str(setfile))
-        neb = _bench_plan_line(done.stdout, "orcamon derive ec-1/aligned --neb-ts")
+        neb = _bench_plan_line(done.stdout,
+                               "orcamon derive ec-1/aligned --like ec-1/opt --neb-ts")
         check("the NEB-TS line runs from the Aligned EC to the Target complex",
               "--neb-ts ec-1/target --neb-images 8" in neb
               and "NEB-TS Freq" in neb and "--neb-ts-guess" not in neb, neb)
@@ -36559,6 +36562,46 @@ def test_the_benchmark_procedure_arm_runs_neb_ts_after_a_revert_to_another_minim
                       and stored[-1].get("ts") == "ec-1/push/ts", f"{stored[-1:]}")
             check(f"and the {name} run records no failed job",
                   not (tree / "run.json").is_file(), f"{base}")
+
+
+def test_the_benchmark_procedure_arm_writes_a_constraint_free_neb_ts():
+    print("\n#284: a NEB-TS from the constrained Aligned EC carries no Constraints "
+          "group, which ORCA refuses in an NEB")
+    import tempfile
+    from pathlib import Path
+
+    repo = Path(__file__).resolve().parents[1]
+    with tempfile.TemporaryDirectory() as tmp:
+        base = Path(tmp)
+        standins = _bench_arm_standins(base)
+        entry = _bench_arm_entry()
+        prepared = _bench_arm_prepare(base, entry=entry)
+        # The free Aligned EC drifted: C0-C5 at 4.00 A, past the covalent sum
+        # + 2.0 A, so S is ec-1/aligned-constrained.
+        _bench_opt(prepared, "ec-1/aligned", _bench_pair_atoms(4.00))
+        tree = base / "scratch" / "orcamon-scenarios" / "benchmark" / "runs" / "run-1"
+        outcomes = base / "outcomes.jsonl"
+        env = _bench_arm_env(base, base / "calls.log", tree, prepared)
+        done = _bench_arm_run(repo, base, standins, outcomes, base / "record",
+                              "--entries", "S2", "--set",
+                              str(_bench_set(base, [entry])), "--keep", env=env)
+        stored = _bench_stored(outcomes)
+        source = tree / "ec-1" / "aligned-constrained" / "job.inp"
+        neb = tree / "ec-1" / "ts" / "job.inp"
+        check("the run exits 0", done.returncode == 0,
+              (done.stdout + done.stderr)[-500:])
+        check("S is the constrained Aligned EC, whose input holds Constraints",
+              source.is_file() and "Constraints" in source.read_text()
+              and "ec-1/aligned-constrained" in (neb.read_text() if neb.is_file()
+                                                 else ""),
+              neb.read_text() if neb.is_file() else f"{base}")
+        check("the NEB-TS input holds no Constraints group",
+              neb.is_file() and "Constraints" not in neb.read_text()
+              and "NEB-TS" in neb.read_text(),
+              neb.read_text() if neb.is_file() else f"{base}")
+        check("and the chain reaches hit through the NEB-TS",
+              stored and stored[-1]["verdict"] == "hit"
+              and stored[-1].get("ts") == "ec-1/ts", f"{stored[-1:]}")
 
 
 def test_the_benchmark_procedure_arm_resumes():
@@ -38620,6 +38663,7 @@ TESTS = [
     "test_the_benchmark_procedure_arm_reports_a_revert_for_every_set_size",
     "test_the_benchmark_procedure_arm_takes_the_fallback_after_a_revert",
     "test_the_benchmark_procedure_arm_runs_neb_ts_after_a_revert_to_another_minimum",
+    "test_the_benchmark_procedure_arm_writes_a_constraint_free_neb_ts",
     "test_the_benchmark_procedure_arm_resumes",
     "test_the_benchmark_procedure_arm_is_interrupted",
     "test_the_benchmark_procedure_arm_is_isolated",

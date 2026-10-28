@@ -860,7 +860,8 @@ def _fallback_full(plan: Plan, ec: str) -> list:
 
 def _neb_full(plan: Plan, ec: str) -> list:
     return [
-        f"orcamon derive {ec}/aligned --neb-ts {ec}/target --neb-images 8 "
+        f"orcamon derive {ec}/aligned --like {ec}/opt --neb-ts {ec}/target "
+        f"--neb-images 8 "
         f"--keywords {keywords('NEB-TS Freq', plan.pal, plan.solvent)} --no-focus "
         f"--draft {ec}/ts",
         f"orcamon run {ec}/ts --no-focus",
@@ -1046,7 +1047,10 @@ def _chain(plan: Plan, ec: str, number: int, ec_i: int, ec_j: int,
     if not done(ts_job):
         if ec in failed_ts or ec in attempted:
             return _push_fallback(plan, ec, number, failed_jobs, reverted=reverted)
-        lines.append(f"orcamon derive {source} --neb-ts {ec}/target --neb-images 8 "
+        # `--like` takes the optimised EC's constraint-free input: a constrained
+        # S's Constraints group is one ORCA refuses in an NEB.
+        lines.append(f"orcamon derive {source} --like {ec}/opt --neb-ts {ec}/target "
+                     f"--neb-images 8 "
                      f"--keywords {keywords('NEB-TS Freq', plan.pal, plan.solvent)} --no-focus "
                      f"--draft {ts_job}")
         lines.append(f"orcamon run {ts_job} --no-focus")
