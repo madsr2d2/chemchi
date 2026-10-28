@@ -21187,6 +21187,52 @@ def test_propose_resolve_follows_distance_not_list_order():
               f"{shapes['guest']} {numbers['guest']}")
 
 
+def test_propose_resolve_keeps_each_partner_in_one_molecule():
+    print("\n#284: --resolve on two identical partners maps each partner onto one "
+          "molecule of the EC, never one atom from each")
+    import json
+    import math
+    import tempfile
+    from pathlib import Path
+
+    from orcamon.core import bondset
+
+    water = {"elements": ["O", "H", "H"], "bonds": [[0, 1], [0, 2]], "smiles": "O"}
+    # A's O takes B's first H, which leaves B's O: a proton transfer between
+    # two waters, the same shape as R1's homodimer.
+    document = {"schema": 1,
+                "partners": [{"label": label, "job": f"partners/{label}", **water}
+                             for label in ("A", "B")],
+                "changes": [{"atoms": [["A", 0], ["B", 1]], "classes": [0, 1],
+                             "kind": "formed"},
+                            {"atoms": [["B", 0], ["B", 1]], "classes": [0, 1],
+                             "kind": "broken"}],
+                "reacting_pair": 0, "source": {"kind": "given"}, "resolved": None}
+    # Water A at the origin with its hydrogens pointing away; water B's first
+    # H points at A's O from 1.95 A.
+    atoms = [("O", 0.0, 0.0, 0.0), ("H", -0.24, 0.93, 0.0), ("H", -0.24, -0.93, 0.0),
+             ("O", 2.90, 0.0, 0.0), ("H", 1.95, 0.0, 0.0), ("H", 3.14, 0.93, 0.0)]
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        bondset.write(root / "set.json", document)
+        failed = _rc_geometry(root, "ec", atoms)
+        code, out, err = _resolve(root, "ec")
+        path = root / "ec.json"
+        resolved = (json.loads(path.read_text())["resolved"]["changes"]
+                    if code == 0 and path.is_file() else None)
+
+        def length(pair):
+            return math.dist(atoms[pair[0]][1:], atoms[pair[1]][1:])
+
+        check("the formed O-H pairs A's O with the H B points at",
+              failed is None and resolved is not None
+              and sorted(resolved[0]) == [0, 4], f"{failed or ''} {resolved} "
+              f"{err.strip()[:200]}")
+        check("and the broken O-H is that H's own bond to B's O",
+              resolved is not None and sorted(resolved[1]) == [3, 4]
+              and length(resolved[1]) < 1.0, f"{resolved}")
+
+
 def test_propose_resolve_refuses_a_reacted_or_resolved_ec():
     print("\n#274: propose --resolve refuses an EC that has reacted and a set that is "
           "already resolved")
@@ -37615,6 +37661,38 @@ def test_the_benchmark_record_counts_limits_and_failed_jobs():
               text[-400:])
 
 
+def test_the_benchmark_cgr_tells_a_ring_from_two_rings():
+    print("\n#284: the scorer's graph match tells bonded from unbonded pairs, so a "
+          "six-ring is not two three-rings")
+    import sys
+    from pathlib import Path
+
+    repo = Path(__file__).resolve().parents[1]
+    sys.path.insert(0, str(repo / "docs" / "skill-evals"))
+    try:
+        from benchmark import cgr
+    finally:
+        sys.path.pop(0)
+    from orcamon.core import graph
+
+    labels = ["C"] * 6
+    ring = [(index, (index + 1) % 6) for index in range(6)]
+    triangles = [(0, 1), (1, 2), (2, 0), (3, 4), (4, 5), (5, 3)]
+    # Every atom has two C neighbours in both, so colour refinement alone
+    # cannot tell them apart: only the bond check can.
+    check("the scorer's product graphs of a six-ring and two three-rings differ",
+          not cgr.isomorphic(cgr.product(labels, ring), cgr.product(labels, triangles)),
+          "isomorphic")
+    check("and a six-ring still matches itself renumbered",
+          cgr.isomorphic(cgr.product(labels, ring),
+                         cgr.product(labels, [(0, 2), (2, 4), (4, 1), (1, 3), (3, 5),
+                                              (5, 0)])), "not isomorphic")
+    check("the package's graph module refuses the same false match",
+          graph.mapping(graph.graph(labels, [(i, j, "") for i, j in ring]),
+                        graph.graph(labels, [(i, j, "") for i, j in triangles])) is None,
+          "mapped")
+
+
 def test_the_benchmark_resumes_by_pair_and_cgr_class():
     print("\n#276: a store keyed by (reactant pair, CGR class) skips exactly "
           "the runs that ran")
@@ -38384,6 +38462,7 @@ TESTS = [
     "test_the_changes_json_keys_and_registration",
     "test_propose_resolves_a_set_onto_an_encounter_complex",
     "test_propose_resolve_follows_distance_not_list_order",
+    "test_propose_resolve_keeps_each_partner_in_one_molecule",
     "test_propose_resolve_refuses_a_reacted_or_resolved_ec",
     "test_derive_writes_a_constraints_block",
     "test_derive_constrains_from_a_resolved_set",
@@ -38560,6 +38639,7 @@ TESTS = [
     "test_the_benchmark_score_tree_and_dry_leave_other_state",
     "test_the_benchmark_record_counts_limits_and_failed_jobs",
     "test_the_benchmark_resumes_by_pair_and_cgr_class",
+    "test_the_benchmark_cgr_tells_a_ring_from_two_rings",
     "test_the_benchmark_resumes_a_chain_cut_mid_run",
     "test_the_benchmark_cleans_and_resumes_an_interrupted_run",
     "test_the_benchmark_agent_arm_stops_what_the_agent_started",
