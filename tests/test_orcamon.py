@@ -18770,7 +18770,7 @@ def test_the_skill_describes_a_reaction_from_two_partners():
     check("no fenced `orcamon` line: its commands are inline", not fenced, f"{fenced}")
     named = ("--md-method gfnff", "--quick-mode quick", "ALPB",
              "TS_Active_Atoms", "--neb-images", "--neb-ts", "--from-set",
-             "aligned-constrained", "target-constrained",
+             "aligned-constrained", "--push-start",
              "displace", "Seed set", "MaxIter 400")
     missing = [name for name in named if name not in text]
     check("it names the xtb CREST flags, ALPB, the TS keywords, the NEB-TS flags, "
@@ -30953,8 +30953,8 @@ def test_reaction_md_states_the_new_branches():
 
     question = " ".join(text.split("## The question between the steps", 1)[1]
                         .split("\n## ", 1)[0].split())
-    for name in ("the resolved set", "Aligned EC", "Target complex", "NEB-TS",
-                 "IRC", "RC and PC", "scan"):
+    for name in ("the resolved set", "Aligned EC", "push", "Target complex",
+                 "NEB-TS", "IRC", "RC and PC"):
         check(f"the question lists the {name} job", name in question,
               question[:600])
 
@@ -30969,6 +30969,10 @@ def test_reaction_md_states_the_new_branches():
     check("the report names whether each TS's IRC matched the set",
           "changes TS/RC TS/PC --against ec-G/set.json" in report
           and "matched the planned set" in report, report)
+    check("the report labels the push peak and says it is not the barrier",
+          "push peak, constrained (GFN2-xTB)" in report
+          and "never presented as the barrier" in report
+          and "upper estimate" in report, report)
 
 
 def test_the_reaction_present_scenario_states_what_it_measures():
@@ -31553,7 +31557,7 @@ def test_the_benchmark_solution_arm_plans_alpb():
     # arm's test does.
     values = {"END": "1.4000", "START": "2.1000", "K": "5", "N": "6", "P": "1",
               "IRC_RC_POINT": "2", "IRC_PC_POINT": "8", "MODE": "6",
-              "OPT_TIMEOUT": "1", "SCAN_TIMEOUT": "1", "TS_TIMEOUT": "1",
+              "OPT_TIMEOUT": "1", "PUSH_TIMEOUT": "1", "TS_TIMEOUT": "1",
               "NEB_TIMEOUT": "1", "IRC_TIMEOUT": "1", "DOCK_TIMEOUT": "1",
               "CREST_TIMEOUT": "1", "ALIGNED_TIMEOUT": "1",
               "TARGET_TIMEOUT": "1"}
@@ -32376,8 +32380,8 @@ def test_the_benchmark_scores_a_reacted_ec_as_barrierless():
 
 
 def test_the_benchmark_arm_dry_prints_the_set_chain_in_order():
-    print("\n#278: the dry plan prints the set's chain in order; a two-bond set "
-          "has no scan, a one-bond set has only the scan fallback")
+    print("\n#289: the dry plan prints the push, the Target complex and the "
+          "fallback in order, for a one-bond and a two-bond set")
     import tempfile
     from pathlib import Path
 
@@ -32398,7 +32402,6 @@ def test_the_benchmark_arm_dry_prints_the_set_chain_in_order():
             done = _bench_arm(repo, "--entries", entry_id, "--set", str(setfile))
             return done.stdout.splitlines()
 
-        one_lines = plan("S2", one_set)
         order = [
             "orcamon propose partners/A partners/B --mapped",
             "orcamon derive ec --point",
@@ -32406,46 +32409,260 @@ def test_the_benchmark_arm_dry_prints_the_set_chain_in_order():
             "orcamon derive ec-1/opt --from-set ec-1/set.json --stage aligned",
             "orcamon derive ec-1/aligned-constrained --like ec-1/opt",
             "orcamon changes ec-1/opt ec-1/aligned --against",
-            "orcamon derive ec-1/aligned --from-set ec-1/set.json --stage target",
-            "orcamon derive ec-1/target-constrained --like ec-1/opt",
+        ]
+        for step in range(1, 7):
+            previous = "ec-1/aligned" if step == 1 else f"ec-1/push/s{step - 1}"
+            order.append(f"orcamon derive {previous} --from-set ec-1/set.json "
+                         f"--stage target --push {step}/6 "
+                         f"--push-start ec-1/aligned")
+        order += [
+            "orcamon derive ec-1/push/s6 --like ec-1/opt",
             "orcamon changes ec-1/aligned ec-1/target --against",
             "orcamon derive ec-1/aligned --neb-ts ec-1/target --neb-images 8",
             "orcamon derive ec-1/ts --irc",
             "orcamon changes ec-1/ts/RC ec-1/ts/PC --against",
-            "orcamon derive ec-1/opt --scan-distance",
-            "orcamon derive ec-1/scan/fine --step",
-            "orcamon derive ec-1/scan/ts --irc",
-            "orcamon changes ec-1/scan/ts/RC ec-1/scan/ts/PC --against",
+            "orcamon derive ec-1/push/sK --like ec-1/opt",
+            "orcamon derive ec-1/push/ts --irc",
+            "orcamon changes ec-1/push/ts/RC ec-1/push/ts/PC --against",
         ]
-        positions = []
-        for prefix in order:
-            index = next((index for index, line in enumerate(one_lines)
-                          if line.startswith(prefix)), None)
-            positions.append((prefix, index))
-        check("every line is printed, in the ticket's order",
-              all(index is not None for _prefix, index in positions)
-              and [index for _prefix, index in positions]
-              == sorted(index for _prefix, index in positions),
-              f"{[(prefix, index) for prefix, index in positions if index is None]} "
-              f"{[index for _prefix, index in positions]}")
-
-        two_lines = plan("S3", two_set)
-        check("a two-bond set has no scan line at all",
-              not any("scan/" in line for line in two_lines),
-              f"{[line for line in two_lines if 'scan/' in line][:3]}")
-        for name in ("scan/end-opt", "fine-max.xyz", "ts/neb"):
-            check(f"{name} is gone from both plans",
-                  not any(name in line for line in one_lines + two_lines), name)
-        check("the one-bond fallback is under ec-1/scan/",
-              any("--draft ec-1/scan/coarse" in line for line in one_lines)
-              and any("--draft ec-1/scan/ts" in line for line in one_lines),
-              f"{[line for line in one_lines if 'scan/' in line][:3]}")
-        check("the set's stages come before any scan line, and --from-set is there",
+        for entry_id, setfile in (("S2", one_set), ("S3", two_set)):
+            lines = plan(entry_id, setfile)
+            positions = []
+            for prefix in order:
+                index = next((index for index, line in enumerate(lines)
+                              if line.startswith(prefix)), None)
+                positions.append((prefix, index))
+            check(f"{entry_id}: every line is printed, in the ticket's order",
+                  all(index is not None for _prefix, index in positions)
+                  and [index for _prefix, index in positions]
+                  == sorted(index for _prefix, index in positions),
+                  f"{[(prefix, index) for prefix, index in positions if index is None]} "
+                  f"{[index for _prefix, index in positions]}")
+            check(f"{entry_id}: no target-constrained, coarse, fine or scan job "
+                  f"is printed",
+                  not any("target-constrained" in line or "scan/" in line
+                          or "coarse" in line or "fine" in line for line in lines),
+                  f"{[line for line in lines if 'scan/' in line][:3]}")
+            check(f"{entry_id}: the fallback guesses a push step and writes under "
+                  f"ec-1/push/ts",
+                  any("--draft ec-1/push/ts" in line and "OptTS Freq" in line
+                      for line in lines),
+                  f"{[line for line in lines if 'push/ts' in line][:3]}")
+        one_lines = plan("S2", one_set)
+        check("the push starts from the Aligned EC, and s6 from s5",
+              any(line.startswith("orcamon derive ec-1/aligned --from-set "
+                                  "ec-1/set.json --stage target --push 1/6")
+                  for line in one_lines)
+              and any(line.startswith("orcamon derive ec-1/push/s5 --from-set "
+                                      "ec-1/set.json --stage target --push 6/6")
+                      for line in one_lines), one_lines[-8:])
+        check("the push's jobs come before the NEB-TS, which comes before the "
+              "fallback",
               next(index for index, line in enumerate(one_lines)
-                   if "--from-set" in line)
+                   if "--push 6/6" in line)
               < next(index for index, line in enumerate(one_lines)
-                     if "--scan-distance" in line),
-              one_lines[-4:])
+                     if "--neb-ts" in line)
+              < next(index for index, line in enumerate(one_lines)
+                     if "--draft ec-1/push/ts" in line),
+              one_lines[-6:])
+
+
+def test_the_benchmark_arm_plan_matches_the_full_plan():
+    print("\n#289: a tree's next line is the full plan's own, byte for byte, at "
+          "the start of the push and at each push step")
+    import tempfile
+    from pathlib import Path
+
+    repo = Path(__file__).resolve().parents[1]
+    entry = _bench_pair_entry("S2", _BENCH_METHANE, _BENCH_METHANE, [[1, 6]],
+                              ("C", "C"))
+    entry["mapped"] = "[CH4:1].[CH4:2]>>[CH3:1][CH3:2]"
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        setfile = _bench_set(root, [entry])
+        full = _bench_arm(repo, "--entries", "S2", "--set", str(setfile)).stdout
+
+        def full_line(prefix):
+            return _bench_plan_line(full, prefix)
+
+        def tree_with(name, finished):
+            tree = root / name
+            tree.mkdir()
+            _bench_chain_ready(tree, entry, aligned=2.00, target=None)
+            for step in range(1, finished + 1):
+                _bench_opt(tree, f"ec-1/push/s{step}", _bench_pair_atoms(2.00))
+            return tree
+
+        tree = tree_with("aligned", 0)
+        done = _bench_arm(repo, "--tree", str(tree), "--entries", "S2",
+                          "--set", str(setfile))
+        check("a tree finished through the Aligned EC prints the full plan's s1 "
+              "line",
+              _bench_plan_line(done.stdout, "orcamon derive ec-1/aligned "
+                                            "--from-set")
+              == full_line("orcamon derive ec-1/aligned --from-set"),
+              f"{done.stdout[-400:]}")
+
+        tree = tree_with("s5", 5)
+        done = _bench_arm(repo, "--tree", str(tree), "--entries", "S2",
+                          "--set", str(setfile))
+        check("a tree finished through push/s5 prints the full plan's s6 line",
+              _bench_plan_line(done.stdout, "orcamon derive ec-1/push/s5 "
+                                            "--from-set")
+              == full_line("orcamon derive ec-1/push/s5 --from-set"),
+              f"{done.stdout[-400:]}")
+
+        tree = tree_with("s6", 6)
+        done = _bench_arm(repo, "--tree", str(tree), "--entries", "S2",
+                          "--set", str(setfile))
+        check("a tree finished through push/s6 prints its target line",
+              _bench_plan_line(done.stdout, "orcamon derive ec-1/push/s6 --like")
+              == full_line("orcamon derive ec-1/push/s6 --like"),
+              f"{done.stdout[-400:]}")
+
+
+def _bench_fallback_tree(root, entry, energies, target_atoms, aligned=-75.02,
+                         passed=False):
+    """A tree whose Target complex matched, whose NEB-TS passed or failed its
+    gate, and whose push steps carry `energies`."""
+    tree = root / "tree"
+    tree.mkdir(parents=True)
+    _bench_chain_ready(tree, entry, aligned=2.00, target=None)
+    _bench_opt(tree, "ec-1/aligned", _bench_pair_atoms(2.00), energy=aligned)
+    _bench_opt(tree, "ec-1/target", target_atoms)
+    for step, energy in enumerate(energies, 1):
+        _bench_opt(tree, f"ec-1/push/s{step}", _bench_pair_atoms(1.52),
+                   energy=energy)
+    if passed:
+        _bench_ts(tree, "ec-1/ts", _bench_pair_atoms(1.52),
+                  amplitudes=_BENCH_TS_MODE)
+    else:
+        _bench_ts(tree, "ec-1/ts", _bench_pair_atoms(1.52),
+                  imaginary=(-150.0, -90.0))
+    return tree
+
+
+def test_the_benchmark_arm_guesses_the_fallback_step():
+    print("\n#289: the fallback's guess is the push's highest interior step, and a "
+          "profile highest at S or sN is no barrier, for either set size")
+    import tempfile
+    from pathlib import Path
+
+    repo = Path(__file__).resolve().parents[1]
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        cases = (
+            ("one", _bench_pair_entry("S2", _BENCH_METHANE, _BENCH_METHANE,
+                                      [[1, 6]], ("C", "C")),
+             _bench_pair_atoms(1.40)),
+            ("two", _bench_pair_entry("S3", _BENCH_METHANE, _BENCH_METHANE,
+                                      [[1, 6], [2, 6]], ("C", "C")),
+             None),
+        )
+        two_target = _bench_pair_atoms(1.52)
+        two_target[1] = ("H", 0.90, 0.0, 0.0)
+        energies = {
+            "s4": [-75.01, -75.00, -74.99, -74.98, -74.99, -75.00],
+            "tie": [-75.01, -74.98, -75.00, -74.98, -75.00, -75.01],
+            "s6": [-75.06, -75.05, -75.04, -75.03, -75.02, -75.01],
+            "start": [-75.03, -75.04, -75.05, -75.06, -75.07, -75.08],
+        }
+        for label, entry, target_atoms in cases:
+            target_atoms = target_atoms or two_target
+            base = root / label
+            base.mkdir(parents=True)
+            setfile = _bench_set(base, [entry])
+
+            def plan(name, chosen, aligned=-75.02, passed=False):
+                tree = _bench_fallback_tree(base / name, entry, chosen,
+                                            target_atoms, aligned=aligned,
+                                            passed=passed)
+                return _bench_arm(repo, "--tree", str(tree), "--entries",
+                                  entry["id"], "--set", str(setfile))
+
+            done = plan("s4", energies["s4"])
+            line = _bench_plan_line(done.stdout,
+                                    "orcamon derive ec-1/push/s4 --like")
+            check(f"{label}: the highest interior step s4 is the guess",
+                  line != "" and "OptTS Freq" in line, done.stdout[-400:])
+            check(f"{label}: the guess carries --like ec-1/opt and writes "
+                  f"ec-1/push/ts",
+                  "--like ec-1/opt" in line and "--draft ec-1/push/ts" in line,
+                  line)
+
+            done = plan("tie", energies["tie"])
+            check(f"{label}: a tie between s2 and s4 picks s2",
+                  _bench_plan_line(done.stdout,
+                                   "orcamon derive ec-1/push/s2 --like") != ""
+                  and _bench_plan_line(done.stdout,
+                                       "orcamon derive ec-1/push/s4 --like") == "",
+                  done.stdout[-400:])
+
+            done = plan("s6", energies["s6"], aligned=-75.10)
+            check(f"{label}: a profile highest at s6 is no barrier, with no "
+                  f"push/ts line",
+                  "# ec-1: no barrier: " in done.stdout
+                  and "--draft ec-1/push/ts" not in done.stdout,
+                  done.stdout[-400:])
+
+            done = plan("start", energies["start"], aligned=-75.00)
+            check(f"{label}: a profile whose highest is S is no barrier too",
+                  "# ec-1: no barrier: " in done.stdout
+                  and "--draft ec-1/push/ts" not in done.stdout,
+                  done.stdout[-400:])
+
+            done = plan("passed", energies["s4"], passed=True)
+            check(f"{label}: a NEB-TS that passes the gate prints no fallback line",
+                  "--draft ec-1/push/ts" not in done.stdout,
+                  done.stdout[-400:])
+
+
+def test_the_benchmark_arm_fallback_takes_the_unconstrained_input():
+    print("\n#289: the fallback's --like takes ec-G/opt, so the OptTS holds no "
+          "Constraints and keeps the chain's MaxIter")
+    import json
+    import tempfile
+    from pathlib import Path
+
+    repo = Path(__file__).resolve().parents[1]
+    entry = _bench_pair_entry("S2", _BENCH_METHANE, _BENCH_METHANE, [[1, 6]],
+                              ("C", "C"))
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        setfile = _bench_set(root, [entry])
+        tree = _bench_fallback_tree(
+            root / "tree", entry, [-75.01, -75.00, -74.99, -74.98, -74.99, -75.00],
+            _bench_pair_atoms(1.40))
+        # The guess's input holds the push's Constraints group; the optimised
+        # EC's holds MaxIter and none.
+        guess = tree / "ec-1" / "push" / "s4" / "job.inp"
+        guess.write_text(guess.read_text().replace(
+            "* xyz", "%geom\n  Constraints\n    { B 0 5 1.900 C }\n  end\n"
+                     "  MaxIter 400\nend\n* xyz", 1))
+        opt = tree / "ec-1" / "opt" / "job.inp"
+        opt.write_text(opt.read_text().replace(
+            "* xyz", "%geom\n  MaxIter 400\nend\n* xyz", 1))
+        _bench_arm(repo, "--tree", str(tree), "--entries", "S2",
+                   "--set", str(setfile))
+        draft = tree / "ec-1" / "push" / "ts" / "job.inp"
+        text = draft.read_text() if draft.is_file() else ""
+        document = json.loads((tree / "ec-1" / "set.json").read_text())
+        atoms = sorted({atom for pair in document["resolved"]["changes"]
+                        for atom in pair})
+        ts_line = next((line for line in text.splitlines()
+                        if line.startswith("!")), "")
+        check("the draft's ! line is the fallback's OptTS Freq",
+              "OptTS Freq" in ts_line, f"{ts_line} {text[-300:]}")
+        check("the draft carries no Constraints group",
+              "Constraints" not in text, text[-400:])
+        check("it keeps the optimised EC's MaxIter 400",
+              "  MaxIter 400\n" in text, text[-400:])
+        check("one %geom block, with Calc_Hess true and every changed atom once, "
+              "ascending",
+              text.lower().count("%geom") == 1
+              and "  Calc_Hess true\n" in text
+              and f"  TS_Active_Atoms {{{' '.join(str(a) for a in atoms)}}} end\n"
+                  in text, text[-400:])
 
 
 def test_the_benchmark_gate_reads_the_sets_changes():
@@ -34578,122 +34795,6 @@ def test_the_benchmark_arm_takes_guest_points():
               _bench_option(opt, "--point") == "2", opt)
 
 
-def test_the_benchmark_arm_reads_the_coarse_scan():
-    print("\n#262: the fine window is the coarse maximum plus and minus one step")
-    import tempfile
-    from pathlib import Path
-
-    repo = Path(__file__).resolve().parents[1]
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        entry = _bench_pair_entry("S2", _BENCH_METHANE, _BENCH_METHANE,
-                                  [[1, 6]], ("C", "C"))
-        setfile = _bench_set(root, [entry])
-        tree = root / "tree"
-        tree.mkdir()
-        _bench_chain_ready(tree, entry, aligned=2.00, target=2.00)
-        maximum = 8
-        _bench_scan(tree, "ec-1", [-75.0] * (maximum - 1) + [-74.9]
-                    + [-75.0] * (16 - maximum), pair=(0, 5))
-        done = _bench_arm(repo, "--tree", str(tree), "--entries", "S2",
-                          "--set", str(setfile))
-        fine = _bench_plan_line(done.stdout, "orcamon derive ec-1/scan/coarse --step")
-        start = 2.50 - (maximum - 2) * 0.09
-        end = 2.50 - maximum * 0.09
-        check("the fine scan starts at the coarse maximum minus one step",
-              f"--scan-from {start:.4f}" in fine, f"{fine} expected {start:.4f}")
-        check("it ends at the maximum plus one step, K the maximum minus one",
-              f"--scan-distance 0 5 {end:.4f} 11" in fine and "--step 7 " in fine,
-              f"{fine} expected {end:.4f}")
-
-        for edge in (1, 16):
-            tree = root / f"edge-{edge}"
-            tree.mkdir()
-            _bench_chain_ready(tree, entry, aligned=2.00, target=2.00)
-            energies = [-75.0] * 16
-            energies[edge - 1] = -74.9
-            _bench_scan(tree, "ec-1", energies, pair=(0, 5))
-            done = _bench_arm(repo, "--tree", str(tree), "--entries", "S2",
-                              "--set", str(setfile))
-            check(f"a maximum at step {edge} gives no stable product and no fine line",
-                  "# ec-1: no stable product" in done.stdout
-                  and "scan/fine" not in done.stdout,
-                  f"{(done.stdout + done.stderr)[-300:]}")
-
-
-def test_the_benchmark_arm_moves_a_fine_edge_once():
-    print("\n#262: a fine maximum on an edge moves the window one coarse step, "
-          "once, clipped")
-    import tempfile
-    from pathlib import Path
-
-    repo = Path(__file__).resolve().parents[1]
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        entry = _bench_pair_entry("S2", _BENCH_METHANE, _BENCH_METHANE,
-                                  [[1, 6]], ("C", "C"))
-        setfile = _bench_set(root, [entry])
-
-        made = []
-
-        def tree_with(fine_energies):
-            made.append(fine_energies)
-            tree = root / f"tree-{len(made)}"
-            tree.mkdir()
-            _bench_chain_ready(tree, entry, aligned=2.00, target=2.00)
-            _bench_scan(tree, "ec-1", [-75.0] * 7 + [-74.9] + [-75.0] * 8,
-                        pair=(0, 5))
-            _bench_scan_job(tree, "ec-1/scan/fine", fine_energies, pair=(0, 5),
-                        steps=11)
-            return tree
-
-        tree = tree_with([-75.0] * 10 + [-74.9])
-        done = _bench_arm(repo, "--tree", str(tree), "--entries", "S2",
-                          "--set", str(setfile))
-        shifted = _bench_plan_line(done.stdout, "orcamon derive ec-1/scan/coarse --step")
-        check("an upper-edge maximum shifts the window one coarse step up",
-              "--step 8 --scan-from 1.8700" in shifted
-              and "--scan-distance 0 5 1.6900 11" in shifted
-              and "--draft ec-1/scan/fine-2" in shifted, shifted)
-
-        tree = tree_with([-74.9] + [-75.0] * 10)
-        done = _bench_arm(repo, "--tree", str(tree), "--entries", "S2",
-                          "--set", str(setfile))
-        shifted = _bench_plan_line(done.stdout, "orcamon derive ec-1/scan/coarse --step")
-        check("a lower-edge maximum shifts the window one coarse step down",
-              "--step 6 --scan-from 2.0500" in shifted
-              and "--scan-distance 0 5 1.8700 11" in shifted
-              and "--draft ec-1/scan/fine-2" in shifted, shifted)
-
-        # The coarse maximum is step 2, so K is 1 and the lower edge would
-        # move K to 0: it is clipped to step 1, never before it.
-        def bottom_tree(name, with_fine_two):
-            tree = root / name
-            tree.mkdir()
-            _bench_chain_ready(tree, entry, aligned=2.00, target=2.00)
-            _bench_scan(tree, "ec-1", [-75.0, -74.9] + [-75.0] * 14, pair=(0, 5))
-            _bench_scan_job(tree, "ec-1/scan/fine", [-74.9] + [-75.0] * 10,
-                            pair=(0, 5), steps=11)
-            if with_fine_two:
-                _bench_scan_job(tree, "ec-1/scan/fine-2", [-74.9] + [-75.0] * 10,
-                                pair=(0, 5), steps=11)
-            return tree
-
-        done = _bench_arm(repo, "--tree", str(bottom_tree("bottom-shift", False)),
-                          "--entries", "S2", "--set", str(setfile))
-        shift = _bench_plan_line(done.stdout, "orcamon derive ec-1/scan/coarse --step")
-        check("the shifted window never starts before coarse step 1",
-              "--step 1 --scan-from 2.5000" in shift
-              and "--scan-distance 0 5 2.3200 11" in shift
-              and "--draft ec-1/scan/fine-2" in shift, shift)
-
-        done = _bench_arm(repo, "--tree", str(bottom_tree("bottom-ts", True)),
-                          "--entries", "S2", "--set", str(setfile))
-        ts = _bench_plan_line(done.stdout, "orcamon derive ec-1/scan/fine-2 --step")
-        check("a fine-2 maximum on an edge gives the TS line, not a fine-3",
-              ts != "" and "fine-3" not in done.stdout, f"{ts} {done.stdout[-300:]}")
-
-
 def test_the_benchmark_arm_stops_at_a_matching_aligned_ec():
     print("\n#278: an Aligned EC that already matches the set is barrierless, "
           "product reached, and no Target complex is written")
@@ -34723,57 +34824,9 @@ def test_the_benchmark_arm_stops_at_a_matching_aligned_ec():
               done.stdout[-400:])
 
 
-def test_the_benchmark_arm_routes_a_revert_by_set_size():
-    print("\n#278: a reverted Target on a two-bond set ends no stable product with "
-          "no scan; a one-bond set runs the scan fallback")
-    import tempfile
-    from pathlib import Path
-
-    repo = Path(__file__).resolve().parents[1]
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        one = _bench_pair_entry("S2", _BENCH_METHANE, _BENCH_METHANE,
-                                [[1, 6]], ("C", "C"))
-        two_atoms = [(1, "C", 0), (2, "H", 0), (3, "H", 0), (4, "H", 0),
-                     (5, "H", 0), (6, "C", 1), (7, "H", 1), (8, "H", 1),
-                     (9, "H", 1), (10, "H", 1)]
-        two_bonds = [(1, 2, "kept"), (1, 3, "kept"), (1, 4, "kept"),
-                     (1, 5, "kept"), (6, 7, "kept"), (6, 8, "kept"),
-                     (6, 9, "kept"), (6, 10, "kept"),
-                     (1, 6, "formed"), (2, 3, "formed")]
-        two = _bench_entry("T2", two_atoms, two_bonds, smiles=("C", "C"),
-                           forming=[[1, 6]])
-        one_set = None
-        (root / "one").mkdir()
-        one_set = _bench_set(root / "one", [one])
-        (root / "two").mkdir()
-        two_set = _bench_set(root / "two", [two])
-
-        tree = root / "two-tree"
-        tree.mkdir()
-        _bench_chain_ready(tree, two, aligned=2.00, target=2.00)
-        done = _bench_arm(repo, "--tree", str(tree), "--entries", "T2",
-                          "--set", str(two_set))
-        check("a two-bond revert is no stable product",
-              "# ec-1: no stable product: the Target complex reverted" in done.stdout,
-              f"{(done.stdout + done.stderr)[-400:]}")
-        check("and it writes no scan job",
-              "scan/" not in done.stdout, done.stdout[-400:])
-
-        tree = root / "one-tree"
-        tree.mkdir()
-        _bench_chain_ready(tree, one, aligned=2.00, target=2.00)
-        done = _bench_arm(repo, "--tree", str(tree), "--entries", "S2",
-                          "--set", str(one_set))
-        scan = _bench_plan_line(done.stdout, "orcamon derive ec-1/opt --scan-distance")
-        check("a one-bond revert runs the scan fallback",
-              scan != "" and "--draft ec-1/scan/coarse" in scan,
-              f"{(done.stdout + done.stderr)[-400:]}")
-
-
 def test_the_benchmark_arm_starts_from_the_constrained_aligned_ec_on_drift():
-    print("\n#278: a forming pair past sum + 2.0 A in the Aligned EC makes S the "
-          "constrained job for the Target and the NEB-TS")
+    print("\n#289: a forming pair past sum + 2.0 A in the Aligned EC makes S the "
+          "constrained job for every push step, the changes line and the NEB-TS")
     import tempfile
     from pathlib import Path
 
@@ -34789,15 +34842,40 @@ def test_the_benchmark_arm_starts_from_the_constrained_aligned_ec_on_drift():
         _bench_chain_ready(tree, entry, aligned=3.70, target=None)
         done = _bench_arm(repo, "--tree", str(tree), "--entries", "S2",
                           "--set", str(setfile))
-        target = _bench_plan_line(
+        first = _bench_plan_line(
             done.stdout, "orcamon derive ec-1/aligned-constrained --from-set")
-        check("the Target complex derives from the constrained Aligned EC",
-              "--stage target" in target
-              and "--draft ec-1/target-constrained" in target, target)
-        _bench_opt(tree, "ec-1/target-constrained", _bench_pair_atoms(1.52))
+        check("the first push step derives from the constrained Aligned EC",
+              "--push 1/6" in first
+              and "--push-start ec-1/aligned-constrained" in first
+              and "--draft ec-1/push/s1" in first, first)
+        # Each plan pass prints only the next push step, so finish them one
+        # at a time and collect the line each pass prints.
+        pushes = [first]
+        for step in range(1, 7):
+            _bench_opt(tree, f"ec-1/push/s{step}", _bench_pair_atoms(1.52))
+            if step == 6:
+                break
+            done = _bench_arm(repo, "--tree", str(tree), "--entries", "S2",
+                              "--set", str(setfile))
+            pushes.append(next((line for line in done.stdout.splitlines()
+                                if " --push " in line), ""))
+        check("every push step carries --push-start ec-1/aligned-constrained",
+              len(pushes) == 6 and all(pushes)
+              and all("--push-start ec-1/aligned-constrained" in line
+                      for line in pushes), pushes[:2])
+        for step, expected in zip(pushes, range(1, 7)):
+            check(f"push step {expected}/6 names its draft",
+                  f"--push {expected}/6" in step
+                  and f"--draft ec-1/push/s{expected}" in step, step)
+
         _bench_opt(tree, "ec-1/target", _bench_pair_atoms(1.52))
         done = _bench_arm(repo, "--tree", str(tree), "--entries", "S2",
                           "--set", str(setfile))
+        check("the Target check compares the constrained Aligned EC",
+              any(line.startswith("orcamon changes ec-1/aligned-constrained "
+                                  "ec-1/target --against")
+                  for line in done.stdout.splitlines()),
+              done.stdout[-400:])
         neb = _bench_plan_line(
             done.stdout, "orcamon derive ec-1/aligned-constrained --neb-ts")
         check("and so does the NEB-TS", "--neb-ts ec-1/target" in neb, neb)
@@ -34818,6 +34896,8 @@ def test_the_benchmark_arm_plans_the_neb_ts_and_gates_its_ts():
         tree = root / "tree"
         tree.mkdir()
         _bench_chain_ready(tree, entry, aligned=2.00, target=1.52)
+        for step in range(1, 7):
+            _bench_opt(tree, f"ec-1/push/s{step}", _bench_pair_atoms(2.00))
         done = _bench_arm(repo, "--tree", str(tree), "--entries", "S2",
                           "--set", str(setfile))
         neb = _bench_plan_line(done.stdout, "orcamon derive ec-1/aligned --neb-ts")
@@ -34845,10 +34925,15 @@ def test_the_benchmark_arm_plans_the_neb_ts_and_gates_its_ts():
         _bench_chain_ready(tree, two, aligned=2.00, target=None)
         target = list(_bench_pair_atoms(1.40))
         target[1], target[2] = ("H", 0.0, 0.45, 0.0), ("H", 0.0, -0.45, 0.0)
-        _bench_opt(tree, "ec-1/target-constrained", target)
+        for step, energy in enumerate([-75.02, -75.01, -75.00, -74.99,
+                                       -75.00, -75.01], 1):
+            _bench_opt(tree, f"ec-1/push/s{step}", _bench_pair_atoms(1.52),
+                       energy=energy)
         _bench_opt(tree, "ec-1/target", target)
         _bench_ts(tree, "ec-1/ts", _bench_pair_atoms(1.52), amplitudes={
             6: [0.0] * 27 + [0.9, 0.0, 0.0]})
+        _bench_ts(tree, "ec-1/push/ts", _bench_pair_atoms(1.52),
+                  imaginary=(-150.0, -90.0))
         done = _bench_arm(repo, "--tree", str(tree), "--entries", "T2",
                           "--set", str(two_set))
         check("a TS whose mode moves no change fails the gate",
@@ -34893,14 +34978,20 @@ def test_the_benchmark_arm_gives_the_optimised_ec_its_cycle_limit():
 
         tree = root / "ts"
         tree.mkdir()
-        _bench_chain_ready(tree, entry, aligned=2.00, target=2.00)
-        _bench_scan(tree, "ec-1", [-75.0] * 7 + [-74.9] + [-75.0] * 8, pair=(0, 5))
-        fine = _bench_scan_job(tree, "ec-1/scan/fine",
-                               [-75.0] * 4 + [-74.9] + [-75.0] * 6, pair=(0, 5), steps=11)
-        inp = fine / "job.inp"
-        inp.write_text(inp.read_text().replace("  end\nend", "  end\n  MaxIter 400\nend"))
+        _bench_chain_ready(tree, entry, aligned=2.00, target=1.40)
+        for step, energy in enumerate([-75.02, -75.01, -75.00, -74.99,
+                                       -75.00, -75.01], 1):
+            _bench_opt(tree, f"ec-1/push/s{step}", _bench_pair_atoms(1.52),
+                       energy=energy)
+        _bench_ts(tree, "ec-1/ts", _bench_pair_atoms(1.52),
+                  imaginary=(-150.0, -90.0))
+        # The optimised EC's draft carries the chain's MaxIter, which every
+        # later draft inherits.
+        opt_inp = tree / "ec-1" / "opt" / "job.inp"
+        opt_inp.write_text(opt_inp.read_text().replace(
+            "* xyz", "%geom\n  MaxIter 400\nend\n* xyz", 1))
         _bench_arm(repo, "--tree", str(tree), "--entries", "S2", "--set", str(setfile))
-        draft = tree / "ec-1" / "scan" / "ts" / "job.inp"
+        draft = tree / "ec-1" / "push" / "ts" / "job.inp"
         text = draft.read_text() if draft.is_file() else ""
         check("the fallback TS draft has one %geom block with the TS lines and "
               "the inherited MaxIter",
@@ -34941,6 +35032,9 @@ def test_the_benchmark_arm_merges_duplicates():
                 _bench_write_set(tree, ec, entry)
                 _bench_opt(tree, f"{ec}/aligned-constrained", _bench_pair_atoms(2.00))
                 _bench_opt(tree, f"{ec}/aligned", _bench_pair_atoms(2.00))
+                for step in range(1, 7):
+                    _bench_opt(tree, f"{ec}/push/s{step}",
+                               _bench_pair_atoms(2.00))
                 target = list(_bench_pair_atoms(1.40))
                 target[1] = ("H", 0.0, 2.20, 0.0)
                 _bench_opt(tree, f"{ec}/target-constrained", target)
@@ -35042,6 +35136,8 @@ def test_the_benchmark_arm_reads_the_irc_ends():
             tree = root / name
             tree.mkdir()
             _bench_chain_ready(tree, entry, aligned=2.00, target=1.52)
+            for step in range(1, 7):
+                _bench_opt(tree, f"ec-1/push/s{step}", _bench_pair_atoms(2.00))
             _bench_ts(tree, "ec-1/ts", _bench_pair_atoms(1.50),
                       amplitudes=_BENCH_TS_MODE)
             _bench_irc(tree, "ec-1/ts/irc", distances=distances)
@@ -35161,6 +35257,8 @@ def test_the_benchmark_arm_retries_an_endpoint_once():
             tree = root / f"tree-{retry_imaginary}"
             tree.mkdir()
             _bench_chain_ready(tree, entry, aligned=2.00, target=1.52)
+            for step in range(1, 7):
+                _bench_opt(tree, f"ec-1/push/s{step}", _bench_pair_atoms(2.00))
             _bench_ts(tree, "ec-1/ts", _bench_pair_atoms(1.50),
                       amplitudes=_BENCH_TS_MODE)
             _bench_irc(tree, "ec-1/ts/irc", distances=(2.10, 2.00, 1.90, 1.80,
@@ -35241,7 +35339,7 @@ def test_the_benchmark_arm_lines_run_past_argument_checking():
     repo = Path(__file__).resolve().parents[1]
     values = {"END": "1.4000", "START": "2.1000", "K": "5", "N": "6", "P": "1",
               "IRC_RC_POINT": "2", "IRC_PC_POINT": "8", "MODE": "6",
-              "OPT_TIMEOUT": "1", "SCAN_TIMEOUT": "1", "TS_TIMEOUT": "1",
+              "OPT_TIMEOUT": "1", "PUSH_TIMEOUT": "1", "TS_TIMEOUT": "1",
               "NEB_TIMEOUT": "1", "IRC_TIMEOUT": "1", "DOCK_TIMEOUT": "1",
               "CREST_TIMEOUT": "1", "ALIGNED_TIMEOUT": "1",
               "TARGET_TIMEOUT": "1"}
@@ -35587,9 +35685,11 @@ def _bench_arm_prepare(root, entry_id="S2", entry=None):
     _bench_opt(prepared, "ec-1/opt", atoms)
     _bench_opt(prepared, "ec-1/aligned-constrained", atoms)
     _bench_opt(prepared, "ec-1/aligned", atoms)
+    for step in range(1, 7):
+        _bench_opt(prepared, f"ec-1/push/s{step}", atoms,
+                   energy=-75.0 + step * 0.001)
     target = list(_bench_pair_atoms(1.40))
     target[1], target[2] = ("H", 0.0, 0.45, 0.0), ("H", 0.0, -0.45, 0.0)
-    _bench_opt(prepared, "ec-1/target-constrained", target)
     _bench_opt(prepared, "ec-1/target", target)
     _bench_ts(prepared, "ec-1/ts", _bench_pair_atoms(1.52),
               amplitudes=_BENCH_TS_MODE)
@@ -35982,10 +36082,14 @@ def test_the_benchmark_procedure_arm_hits_end_to_end():
               data["arms"]["procedure"]["funnel"]["hit"] == 1
               and data["runs"] and data["runs"][0]["wall_s"] is not None,
               f"{data['arms']['procedure']['funnel']}")
-        check("the chain wrote aligned, target, ts, its IRC and both endpoints",
+        check("the chain wrote the push, the target, ts, its IRC and both "
+              "endpoints",
               all((tree / job / "job.inp").is_file() for job in
-                  ("ec-1/aligned", "ec-1/target", "ec-1/ts", "ec-1/ts/irc",
-                   "ec-1/ts/RC", "ec-1/ts/PC")),
+                  ("ec-1/push/s1", "ec-1/push/s6", "ec-1/target", "ec-1/ts",
+                   "ec-1/ts/irc", "ec-1/ts/RC", "ec-1/ts/PC")),
+              f"{sorted(path.name for path in (tree / 'ec-1').iterdir())}")
+        check("no target-constrained job is written",
+              not (tree / "ec-1" / "target-constrained").exists(),
               f"{sorted(path.name for path in (tree / 'ec-1').iterdir())}")
         check("the record's header names the run's facts",
               data["header"]["ORCA"] == "6.1.1" and data["header"]["cores"] == 24,
@@ -35994,6 +36098,130 @@ def test_the_benchmark_procedure_arm_hits_end_to_end():
               data["header"]["CREST"] == "3.0.2"
               and "- CREST: 3.0.2\n" in (record / "record.md").read_text(),
               f"{data['header']}")
+
+
+def _bench_fallback_prepare(base, entry):
+    """The stand-in's outputs with a push profile peaked at s4 and a passing
+    fallback TS under `ec-1/push/ts`."""
+    prepared = _bench_arm_prepare(base, entry=entry)
+    atoms = _bench_pair_atoms(1.52)
+    for step, energy in enumerate([-75.03, -75.02, -75.01, -74.99,
+                                   -75.00, -75.01], 1):
+        _bench_opt(prepared, f"ec-1/push/s{step}", atoms, energy=energy)
+    pc = list(_bench_pair_atoms(1.52))
+    pc[1], pc[2] = ("H", 0.0, 0.45, 0.0), ("H", 0.0, -0.45, 0.0)
+    _bench_ts(prepared, "ec-1/push/ts", atoms, amplitudes=_BENCH_TS_MODE)
+    (prepared / "ec-1" / "push" / "ts" / "job.hess").write_text(
+        "$hessian\n  3\n  0.1 0.0 0.0\n  0.0 0.1 0.0\n  0.0 0.0 0.1\n$end\n")
+    _bench_irc10(prepared, "ec-1/push/ts/irc",
+                 (2.10, 2.00, 1.90, 1.80, 1.60, 1.40, 1.20, 1.00), pair=(0, 5))
+    _bench_opt(prepared, "ec-1/push/ts/RC", _bench_pair_atoms(2.10))
+    _bench_opt(prepared, "ec-1/push/ts/PC", pc)
+    return prepared
+
+
+def _bench_stored(outcomes):
+    import json
+    from pathlib import Path
+
+    if not Path(outcomes).is_file():
+        return []
+    return [json.loads(line) for line in Path(outcomes).read_text().splitlines()
+            if '"entry"' in line]
+
+
+def test_the_benchmark_procedure_arm_takes_the_push_fallback():
+    print("\n#289: a failed NEB-TS reaches hit through ec-1/push/ts, and a push "
+          "profile highest at sN ends no barrier, neither recording a failed job")
+    import tempfile
+    from pathlib import Path
+
+    repo = Path(__file__).resolve().parents[1]
+    with tempfile.TemporaryDirectory() as tmp:
+        base = Path(tmp)
+        standins = _bench_arm_standins(base)
+        entry = _bench_arm_entry()
+        prepared = _bench_fallback_prepare(base, entry)
+        tree = base / "scratch" / "orcamon-scenarios" / "benchmark" / "runs" / "run-1"
+        outcomes = base / "outcomes.jsonl"
+        env = _bench_arm_env(base, base / "calls.log", tree, prepared,
+                             fail="ec-1/ts")
+        done = _bench_arm_run(repo, base, standins, outcomes, base / "record",
+                              "--entries", "S2", "--set",
+                              str(_bench_set(base, [entry])), "--keep", env=env)
+        stored = _bench_stored(outcomes)
+        check("the run exits 0", done.returncode == 0,
+              (done.stdout + done.stderr)[-500:])
+        check("a failed NEB-TS reaches hit through the fallback TS",
+              stored and stored[-1]["verdict"] == "hit"
+              and stored[-1].get("ts") == "ec-1/push/ts", f"{stored[-1:]}")
+        check("the fallback TS job is written", (tree / "ec-1" / "push" / "ts"
+                                                 / "job.inp").is_file(),
+              f"{sorted(path.name for path in (tree / 'ec-1').iterdir())}")
+        check("the failed NEB-TS is not recorded as a failed job",
+              not (tree / "run.json").is_file(), f"{base}")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        base = Path(tmp)
+        standins = _bench_arm_standins(base)
+        entry = _bench_arm_entry()
+        prepared = _bench_arm_prepare(base, entry=entry)
+        atoms = _bench_pair_atoms(1.52)
+        for step, energy in enumerate([-75.01, -75.02, -75.03, -75.04,
+                                       -75.05, -75.06], 1):
+            _bench_opt(prepared, f"ec-1/push/s{step}", atoms, energy=energy)
+        tree = base / "scratch" / "orcamon-scenarios" / "benchmark" / "runs" / "run-1"
+        outcomes = base / "outcomes.jsonl"
+        env = _bench_arm_env(base, base / "calls.log", tree, prepared,
+                             fail="ec-1/ts")
+        done = _bench_arm_run(repo, base, standins, outcomes, base / "record",
+                              "--entries", "S2", "--set",
+                              str(_bench_set(base, [entry])), "--keep", env=env)
+        stored = _bench_stored(outcomes)
+        check("a push profile highest at sN ends no barrier",
+              done.returncode == 0 and stored and stored[-1]["verdict"]
+              == "no barrier" and "push" in (stored[-1].get("reason") or ""),
+              f"{stored[-1:]}")
+        check("and writes no fallback TS", not (tree / "ec-1" / "push" / "ts"
+                                                / "job.inp").is_file(),
+              f"{sorted((tree / 'ec-1').iterdir()) if (tree / 'ec-1').is_dir() else base}")
+        check("nor a failed job", not (tree / "run.json").is_file(), f"{base}")
+
+
+def test_the_benchmark_procedure_arm_reports_a_revert_for_every_set_size():
+    print("\n#289: a reverted Target complex ends no stable product for a one-bond "
+          "and a two-bond set alike")
+    import tempfile
+    from pathlib import Path
+
+    repo = Path(__file__).resolve().parents[1]
+    with tempfile.TemporaryDirectory() as tmp:
+        base = Path(tmp)
+        standins = _bench_arm_standins(base)
+        for formed, name in ((1, "one"), (2, "two")):
+            entry = _bench_pair_entry("S2", _BENCH_METHANE, _BENCH_METHANE,
+                                      [[1, 6]][:1] + ([[2, 6]] if formed == 2 else []),
+                                      ("C", "C"))
+            prepared = _bench_arm_prepare(base / name, entry=entry)
+            # The Target complex is the Aligned EC's own geometry: reverted.
+            _bench_opt(prepared, "ec-1/target", _bench_pair_atoms(2.00))
+            tree = (base / name / "scratch" / "orcamon-scenarios" / "benchmark"
+                    / "runs" / "run-1")
+            outcomes = base / name / "outcomes.jsonl"
+            env = _bench_arm_env(base / name, base / name / "calls.log", tree,
+                                 prepared)
+            done = _bench_arm_run(repo, base / name, standins, outcomes,
+                                  base / name / "record", "--entries", "S2",
+                                  "--set", str(_bench_set(base / name, [entry])),
+                                  "--keep", env=env)
+            stored = _bench_stored(outcomes)
+            check(f"the {name}-bond run exits 0", done.returncode == 0,
+                  (done.stdout + done.stderr)[-500:])
+            check(f"a reverted {name}-bond Target complex is no stable product",
+                  stored and stored[-1]["verdict"] == "no stable product",
+                  f"{stored[-1:]}")
+            check(f"and the {name}-bond run writes no failed job",
+                  not (tree / "run.json").is_file(), f"{base / name}")
 
 
 def test_the_benchmark_procedure_arm_resumes():
@@ -37462,18 +37690,16 @@ def test_the_benchmark_duplicates_use_passing_ts_only():
             _bench_ec_job(tree)
             for ec in ("ec-1", "ec-2"):
                 _bench_chain_ready(tree, entry, aligned=2.00, target=1.40, ec=ec)
-                _bench_scan(tree, ec, [-75.0] * 7 + [-74.9] + [-75.0] * 8,
-                            pair=(0, 5))
-                _bench_scan_job(tree, f"{ec}/scan/fine",
-                                [-75.0] * 4 + [-74.9] + [-75.0] * 6,
-                                pair=(0, 5), steps=11)
+                for step in range(1, 7):
+                    _bench_opt(tree, f"{ec}/push/s{step}",
+                               _bench_pair_atoms(2.00))
             _bench_ts(tree, "ec-1/ts", _bench_pair_atoms(1.50),
                       amplitudes=off_pair)
             if fallback:
-                _bench_ts(tree, "ec-1/scan/ts", _bench_pair_atoms(1.50),
+                _bench_ts(tree, "ec-1/push/ts", _bench_pair_atoms(1.50),
                           amplitudes=_BENCH_TS_MODE)
             else:
-                _bench_ts(tree, "ec-1/scan/ts", _bench_pair_atoms(1.50),
+                _bench_ts(tree, "ec-1/push/ts", _bench_pair_atoms(1.50),
                           amplitudes=off_pair)
             _bench_ts(tree, "ec-2/ts", _bench_pair_atoms(1.50),
                       amplitudes=_BENCH_TS_MODE)
@@ -37486,7 +37712,7 @@ def test_the_benchmark_duplicates_use_passing_ts_only():
               and "ec-2/ts/irc" not in done.stdout,
               f"{(done.stdout + done.stderr)[-400:]}")
         check("EC 1's failed own TS is not what it was compared with",
-              "ec-1/scan/ts" in done.stdout, done.stdout[-300:])
+              "ec-1/push/ts" in done.stdout, done.stdout[-300:])
         done = _bench_arm(repo, "--tree", str(tree_with(False)), "--entries", "S3",
                           "--set", str(setfile))
         check("without a passing fallback, an EC 2 TS equal to the failed one is "
@@ -37992,14 +38218,14 @@ TESTS = [
     "test_the_benchmark_arm_reads_bonds_like_connectivity",
     "test_the_benchmark_arm_plans_the_dock_line",
     "test_the_benchmark_arm_takes_guest_points",
-    "test_the_benchmark_arm_reads_the_coarse_scan",
-    "test_the_benchmark_arm_moves_a_fine_edge_once",
     "test_the_benchmark_arm_stops_at_a_matching_aligned_ec",
     "test_the_benchmark_arm_dry_prints_the_set_chain_in_order",
+    "test_the_benchmark_arm_plan_matches_the_full_plan",
+    "test_the_benchmark_arm_guesses_the_fallback_step",
+    "test_the_benchmark_arm_fallback_takes_the_unconstrained_input",
     "test_the_benchmark_given_product_dry_line",
     "test_the_benchmark_given_product_records_a_refusal",
     "test_the_benchmark_record_separates_the_given_product",
-    "test_the_benchmark_arm_routes_a_revert_by_set_size",
     "test_the_benchmark_arm_starts_from_the_constrained_aligned_ec_on_drift",
     "test_the_benchmark_arm_plans_the_neb_ts_and_gates_its_ts",
     "test_the_benchmark_arm_gives_the_optimised_ec_its_cycle_limit",
@@ -38016,6 +38242,8 @@ TESTS = [
     "test_the_benchmark_procedure_arm_reports_a_failed_job",
     "test_the_benchmark_arm_records_a_refused_resolve",
     "test_the_benchmark_procedure_arm_hits_end_to_end",
+    "test_the_benchmark_procedure_arm_takes_the_push_fallback",
+    "test_the_benchmark_procedure_arm_reports_a_revert_for_every_set_size",
     "test_the_benchmark_procedure_arm_resumes",
     "test_the_benchmark_procedure_arm_is_interrupted",
     "test_the_benchmark_procedure_arm_is_isolated",

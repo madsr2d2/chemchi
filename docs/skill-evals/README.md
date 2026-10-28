@@ -437,12 +437,11 @@ reaction` naming that entry as its `sibling`; a TS that matches no entry of the
 pair names none. Each run's lines are
 `reaction.md`'s own, decided from the set: the partner drafts, the conformer
 searches, the docking job, then per EC the optimisation, the resolved set,
-the Aligned EC's constrained and free jobs, the Target complex's two jobs,
-the NEB-TS `Freq`, the gate, duplicate check, IRC and endpoints, and -- for a
-set with exactly one formed bond only -- the coarse and fine scans with the
-scan `OptTS Freq`, its IRC and endpoints. The old `scan/end-opt`,
-`fine-max.xyz` and `ts/neb` fallback is gone. A value the tree has not given
-yet is a named placeholder (`N`, `K`, `START`, `END`, `EC_I`,
+the Aligned EC's constrained and free jobs, the push's six constrained steps,
+the Target complex's free job, the NEB-TS `Freq`, the gate, duplicate check,
+IRC and endpoints, and -- when the NEB-TS fails or its TS fails the gate --
+the push's fallback `OptTS Freq` with its IRC and endpoints. A value the tree
+has not given yet is a named placeholder (`K`, `P`, `ATOMS`, `EC_I`,
 `IRC_RC_POINT`, ...). `--tree DIR` decides the next step from a synthetic
 tree's finished jobs, so a pre-written tree at any stage shows real values;
 `--cores` sets the physical core count the `PALn` rule divides between the
