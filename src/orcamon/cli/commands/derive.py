@@ -132,6 +132,12 @@ def add_arguments(p) -> None:
                         "sum and each broken bond at 1.6 x it")
     p.add_argument("--stage", choices=("aligned", "target"),
                    help="with --from-set: which stage of the chain to constrain for")
+    p.add_argument("--push", metavar="K/N",
+                   help="with --stage target: write step K of N of the push, every "
+                        "set bond at start + (target - start) x K/N")
+    p.add_argument("--push-start", metavar="JOB",
+                   help="with --push: the job whose geometry the push's start is "
+                        "measured in (the chain's S)")
     qm = p.add_mutually_exclusive_group()
     qm.add_argument("--qm-atoms", metavar="SPEC",
                     help="set the input's QMAtoms to these atoms")
@@ -456,9 +462,85 @@ def _constrained_atom(number: str, geometry: int) -> int:
     return value
 
 
+def _push_fraction(text: str) -> tuple:
+    """`--push K/N` as two integers: K the step, N the count. Each refusal is
+    its own, so a wrong line names what is wrong."""
+    parts = text.split("/")
+    if len(parts) != 2:
+        raise UsageError(f"--push takes K/N, two integers: got {text!r}")
+    try:
+        step, count = int(parts[0]), int(parts[1])
+    except ValueError:
+        raise UsageError(f"--push takes K/N, two integers: got {text!r}") from None
+    if count < 1:
+        raise UsageError(f"--push: N counts the steps and must be at least 1: got {text!r}")
+    if not 1 <= step <= count:
+        raise UsageError(f"--push: K must be in 1..{count}: got {text!r}")
+    return step, count
+
+
+def _check_push_flags(args) -> tuple:
+    """The `(K, N)` `--push` asks for, or None when it asks for no step. Every
+    refusal comes before any job is read or written."""
+    if args.push is None:
+        if args.push_start is not None:
+            raise UsageError("--push-start works with --push: it names the push's start")
+        return None
+    if args.push_start is None:
+        raise UsageError("--push needs --push-start: the job whose geometry the "
+                         "push starts from")
+    if args.from_set is None or args.stage != "target":
+        raise UsageError("--push needs --from-set and --stage target: a push step "
+                         "walks the resolved set's bonds toward their targets")
+    for given, name in ((args.scan_distance is not None or args.scan_angle is not None
+                         or args.scan_dihedral is not None or args.scan_from is not None,
+                         "a --scan-*"),
+                        (args.irc, "--irc"),
+                        (args.neb_ts is not None, "--neb-ts"),
+                        (args.single_point, "--single-point"),
+                        (args.constrain is not None, "--constrain")):
+        if given:
+            raise UsageError("a push step is its own job: --push does not combine "
+                             f"with {name}")
+    return _push_fraction(args.push)
+
+
+def _push_start(opts: Common, document: dict, argument: str):
+    """The start job's geometry, refused unless its element list is the
+    resolved set's EC: the push measures its starts there."""
+    try:
+        job = _load(opts, argument)
+    except ResolveError as exc:
+        raise UsageError(f"--push-start {argument}: {exc}") from None
+    point = _requested_point(job, Address())
+    there = [atom[0] for atom in point.atoms]
+    elements = bondset.numbering(document)[1]
+    if len(there) != len(elements):
+        raise UsageError(f"--push-start {argument} has {len(there)} atoms: the set's "
+                         f"encounter complex has {len(elements)}")
+    for index, (one, other) in enumerate(zip(there, elements)):
+        if one != other:
+            raise UsageError(f"--push-start {argument}, whose atom {index} is {one}: "
+                             f"the set's encounter complex has {other} there")
+    return point
+
+
+def _push_constraints(args, opts: Common, document: dict, target: list,
+                      step: int, count: int) -> list:
+    """The push step's rows: each set bond at `start + (target - start) x K/N`,
+    its start measured in `--push-start`."""
+    start = _push_start(opts, document, args.push_start)
+    rows = []
+    for i, j, length in target:
+        measured = measure(start.atoms, (i, j))[1]
+        rows.append((i, j, measured + (length - measured) * step / count))
+    return rows
+
+
 def _constraints_from_flags(args, opts: Common, atoms: list) -> list:
     """The `%geom` Constraints group the flags ask for, as `(i, j, value)`
     triples, or None. Every refusal comes before a directory is made."""
+    push = _check_push_flags(args)
     if args.stage is not None and args.from_set is None:
         raise UsageError("--stage works with --from-set")
     if args.constrain is None and args.from_set is None:
@@ -505,7 +587,10 @@ def _constraints_from_flags(args, opts: Common, atoms: list) -> list:
         raise UsageError(f"{args.from_set} is a partner set: resolve it with "
                          "`propose --resolve` first")
     _resolved_is_the_source(opts, document, atoms)
-    return bondset.constraints(document, args.stage, [atom[0] for atom in atoms])
+    target = bondset.constraints(document, args.stage, [atom[0] for atom in atoms])
+    if push is None:
+        return target
+    return _push_constraints(args, opts, document, target, *push)
 
 
 def _resolved_is_the_source(opts: Common, document: dict, atoms: list) -> None:
@@ -854,6 +939,9 @@ def _read_crest(args, opts, job) -> _CrestRequest:
     if args.constrain is not None or args.from_set is not None or args.stage is not None:
         raise UsageError("--crest writes a new CREST job: --constrain, --from-set and "
                          "--stage are for ORCA inputs")
+    if args.push is not None or args.push_start is not None:
+        raise UsageError("--crest writes a new CREST job: --push and --push-start are "
+                         "for ORCA inputs")
     if args.method is None:
         raise UsageError("--crest needs --method: gfn2, gfn1, gfn0, gfnff or orca, "
                          "as the person chooses")
