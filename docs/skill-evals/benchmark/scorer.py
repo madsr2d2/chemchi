@@ -170,6 +170,11 @@ class Reader:
             return None
         return document["rows"]
 
+    def measure(self, job: str, one: int, other: int):
+        """A distance in a job's geometry: the drift rule's one reading."""
+        document = self.json("measure", job, str(one), str(other), "--json")
+        return None if document is None else document.get("value")
+
     def ecs(self) -> list:
         found = []
         for child in self.tree.iterdir():
@@ -232,13 +237,41 @@ def built_failed(entry: dict, reader: Reader) -> dict | None:
     return None
 
 
-def _has_barrier(rows: list) -> bool:
-    """The coarse scan has a barrier when its highest point is neither its
-    first nor its last row."""
-    for position, row in enumerate(rows):
-        if row.get("max") and 0 < position < len(rows) - 1:
-            return True
-    return False
+def _source(reader: Reader, ec: str, document) -> str:
+    """The EC's start S, by the arm's drift rule (one implementation, #288)."""
+    from . import arm
+
+    return arm.source_of(ec, document, reader.exists, reader.measure)
+
+
+def _final_energy(reader: Reader, job: str):
+    """A job's final energy, or None when it has no readable energy."""
+    rows = reader.scan_rows(job)
+    if not rows:
+        return None
+    return rows[-1].get("energy_eh")
+
+
+def _no_barrier(reader: Reader, ec: str, document):
+    """The push profile's reason for `no barrier` when its highest energy is S
+    or its last step, or None when the profile has an interior maximum, a
+    step whose energy cannot be read, or no push step at all."""
+    profile, step = [], 1
+    while reader.exists(f"{ec}/push/s{step}"):
+        profile.append(f"{ec}/push/s{step}")
+        step += 1
+    if not profile:
+        return None
+    jobs = [_source(reader, ec, document), *profile]
+    energies = [_final_energy(reader, job) for job in jobs]
+    if any(energy is None for energy in energies):
+        return None
+    top = max(range(len(energies)), key=lambda index: energies[index])
+    if top not in (0, len(energies) - 1):
+        return None
+    if top == 0:
+        return "the push profile's highest energy is S"
+    return "the push profile's highest energy is its last step"
 
 
 def _neb_edge(reader: Reader, job: str) -> bool:
@@ -293,9 +326,10 @@ def _endpoint(reader: Reader, ts_job: str, name: str):
 
 
 def _passing_ts(reader: Reader, ec: str, pairs):
-    """Every TS job of the EC that passes the gate with the set's atoms."""
+    """Every TS job of the EC that passes the gate with the set's atoms: the
+    NEB-TS and the push's fallback TS."""
     passing = []
-    for job in (f"{ec}/ts", f"{ec}/scan/ts"):
+    for job in (f"{ec}/ts", f"{ec}/push/ts"):
         if reader.exists(job) and _gate(reader, job, pairs):
             passing.append(job)
     return passing
@@ -330,8 +364,6 @@ def _ec_stage(entry: dict, reader: Reader, ec: str, reference: cgr.Graph,
             return _result(entry, "built failed", reason=refusal)
         return None
     pairs = _change_pairs(document)
-    formed = [pair for change, pair in zip(document["changes"], pairs)
-              if change["kind"] == "formed"]
     reacting = pairs[document["reacting_pair"]] \
         if document.get("reacting_pair") is not None else None
     reacting = list(reacting) if reacting is not None else None
@@ -357,26 +389,14 @@ def _ec_stage(entry: dict, reader: Reader, ec: str, reference: cgr.Graph,
             target_match = True
         elif any(answer is False for answer in answers):
             target_match = False
-    if target_match is False and len(formed) > 1:
+    if target_match is False:
         return _result(entry, "no stable product", reacting_pair=reacting,
                        target=False, reason="the Target complex reverted")
     if target_match is True and _neb_edge(reader, f"{ec}/ts"):
         return _result(entry, "barrierless, product reached",
                        reacting_pair=reacting, target=True)
 
-    ts_jobs = [job for job in (f"{ec}/ts", f"{ec}/scan/ts") if reader.exists(job)]
-    coarse = f"{ec}/scan/coarse"
-    coarse_rows = reader.scan_rows(coarse) if reader.exists(coarse) else None
-    if len(formed) == 1 and coarse_rows is not None and not _has_barrier(coarse_rows):
-        if target_match is False:
-            offer(_result(entry, "no stable product", reacting_pair=reacting,
-                          target=False,
-                          reason="the Target complex reverted and the scan "
-                                 "fallback has no barrier"))
-        else:
-            offer(_result(entry, "no barrier", reacting_pair=reacting,
-                          target=target_match,
-                          reason="the scan fallback's coarse scan has no barrier"))
+    ts_jobs = [job for job in (f"{ec}/ts",) if reader.exists(job)]
     passing = _passing_ts(reader, ec, pairs) if pairs else []
     if passing:
         best = _result(entry, "endpoints failed", reacting_pair=reacting,
@@ -407,8 +427,13 @@ def _ec_stage(entry: dict, reader: Reader, ec: str, reference: cgr.Graph,
                                                              pc_bonds)}])
         offer(best)
     elif ts_jobs:
-        offer(_result(entry, "gate failed", reacting_pair=reacting,
-                      target=target_match, reason="no TS passed the gate"))
+        reason = _no_barrier(reader, ec, document) if target_match is True else None
+        if reason is not None:
+            offer(_result(entry, "no barrier", reacting_pair=reacting,
+                          target=target_match, reason=reason))
+        else:
+            offer(_result(entry, "gate failed", reacting_pair=reacting,
+                          target=target_match, reason="no TS passed the gate"))
     if not candidates:
         return None
     return max(candidates, key=lambda result: rank(result["stage"]))

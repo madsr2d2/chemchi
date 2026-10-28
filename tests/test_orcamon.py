@@ -21746,7 +21746,6 @@ def test_derive_push_step_n_is_the_old_jump():
 def test_derive_push_starts_from_s_not_prev():
     print("\n#287: a push measures its start in --push-start, and keeps the "
           "source's geometry")
-    import math
     import tempfile
     from pathlib import Path
 
@@ -32173,6 +32172,21 @@ def _bench_staged_entry(formed=1, entry_id="T1"):
                         forming=forming)
 
 
+def _bench_push_fallback(tree, entry, energies=None, aligned=-75.02,
+                         source=_BENCH_RC, target=_BENCH_PC):
+    """A matched Target complex, a NEB-TS that fails the gate, and a push
+    profile of S and s1..s6 whose energies `energies` gives (the default
+    rises to its last step)."""
+    _bench_opt(tree, "ec-1/aligned", source, energy=aligned)
+    _bench_opt(tree, "ec-1/target", target)
+    _bench_ts(tree, "ec-1/ts", source, imaginary=(-150.0, -90.0))
+    if energies is None:
+        energies = [-75.01 + index * 0.01 for index in range(6)]
+    for step, energy in enumerate(energies, 1):
+        _bench_opt(tree, f"ec-1/push/s{step}", source, energy=energy)
+    return tree
+
+
 def test_the_benchmark_scorer_stage_order():
     print("\n#278: the scorer's stages are the ticket's, in order, and a tree "
           "reaching each new stage is scored to it")
@@ -32225,19 +32239,16 @@ def test_the_benchmark_scorer_stage_order():
         check("a reverted two-bond Target is no stable product",
               result.get("verdict") == "no stable product", f"{result}")
 
-        # no barrier: a one-bond set whose fallback coarse scan rises.
+        # no barrier: the push profile's highest energy is its last step.
         base = root / "flat"
         base.mkdir()
         entry = _bench_staged_entry(1)
-        tree = base / "tree"
-        tree.mkdir()
-        for side in ("a", "b"):
-            _bench_job(tree, f"partners/{side}", "! XTB", _BENCH_RC[:1])
-        _bench_scan(tree, "ec-1", [-75.0 + index * 0.01 for index in range(16)])
-        _bench_write_set(tree, "ec-1", entry)
+        tree, _ = _bench_plain_tree(base, entry=entry)
+        _bench_push_fallback(tree, entry)
         result = score("flat", tree, entry)
-        check("a one-bond fallback coarse scan with no barrier is no barrier",
-              result.get("verdict") == "no barrier", f"{result}")
+        check("a push profile whose highest energy is its last step is no barrier",
+              result.get("verdict") == "no barrier"
+              and "push" in (result.get("reason") or ""), f"{result}")
 
         # barrierless, product reached: the Aligned EC is already the set's.
         base = root / "aligned"
@@ -32527,56 +32538,324 @@ def test_the_benchmark_fails_on_endpoints():
 
 
 def test_the_benchmark_reads_no_barrier():
-    print("\n#260: a monotonic coarse scan has no barrier, and a second EC can still hit")
+    print("\n#288: the push profile says when the fallback found no barrier; the "
+          "scan is not read")
     import tempfile
     from pathlib import Path
 
     repo = Path(__file__).resolve().parents[1]
+    entry = _bench_staged_entry(1)
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
-        tree = root / "tree"
+
+        def scored(name, tree):
+            setfile = _bench_set(root / name, [entry])
+            done = _bench_cli(repo, "--benchmark", "--score-tree", str(tree),
+                              "--entry", "T1", "--set", str(setfile), "--json")
+            return ((_bench_json(done) or {}).get("entries") or [{}])[0]
+
+        def tree_with(name, energies, aligned=-75.02):
+            base = root / name
+            base.mkdir()
+            tree, _ = _bench_plain_tree(base, entry=entry)
+            return _bench_push_fallback(tree, entry, energies=energies,
+                                        aligned=aligned)
+
+        rising = [-75.01 + index * 0.01 for index in range(6)]
+        result = scored("last", tree_with("last", rising))
+        check("a push profile whose highest energy is s6 is no barrier",
+              result.get("verdict") == "no barrier", f"{result}")
+        check("its reason is the push profile's, not a missing encounter complex",
+              "push" in (result.get("reason") or ""), f"{result}")
+
+        below = [-75.03, -75.025, -75.02, -75.015, -75.01, -75.005]
+        result = scored("start", tree_with("start", below, aligned=-75.00))
+        check("a push profile whose highest energy is S is no barrier",
+              result.get("verdict") == "no barrier"
+              and "S" in (result.get("reason") or ""), f"{result}")
+
+        interior = [-75.015, -75.010, -74.990, -75.000, -75.005, -75.010]
+        result = scored("interior", tree_with("interior", interior))
+        check("an interior push maximum leaves the stage gate failed",
+              result.get("verdict") == "gate failed", f"{result}")
+
+        base = root / "none"
+        base.mkdir()
+        tree, _ = _bench_plain_tree(base, entry=entry)
+        _bench_opt(tree, "ec-1/aligned", _BENCH_RC)
+        _bench_opt(tree, "ec-1/target", _BENCH_PC)
+        _bench_ts(tree, "ec-1/ts", _BENCH_RC, imaginary=(-150.0, -90.0))
+        result = scored("none", tree)
+        check("a tree with no push step offers no no-barrier",
+              result.get("verdict") == "gate failed", f"{result}")
+
+        # A one-bond set with a coarse scan whose highest point is its last,
+        # and nothing else: the scan no longer makes a stage.
+        scan = root / "scan"
+        scan.mkdir()
+        tree = scan / "tree"
         tree.mkdir()
         for side in ("a", "b"):
             _bench_job(tree, f"partners/{side}", "! XTB", _BENCH_RC[:1])
-        rising = [-75.0 + index * 0.01 for index in range(16)]
-        _bench_scan(tree, "ec-1", rising)
-        entry = _bench_entry("T1", _BENCH_ATOMS, _BENCH_BONDS, smiles=("CO", "[H][H]"),
-                             forming=[[1, 5]])
+        _bench_scan(tree, "ec-1", [-75.0 + index * 0.01 for index in range(16)])
         _bench_write_set(tree, "ec-1", entry)
-        setfile = _bench_set(root, [entry])
-        done = _bench_cli(repo, "--benchmark", "--score-tree", str(tree),
-                          "--entry", "T1", "--set", str(setfile), "--json")
-        result = ((_bench_json(done) or {}).get("entries") or [{}])[0]
-        check("a scan whose highest point is its last has no barrier",
-              result.get("verdict") == "no barrier", f"{result}")
-        check("its reason is the scan's, not a missing encounter complex",
-              result.get("reason") == "the scan fallback's coarse scan has no barrier",
-              f"{result}")
-
-        empty = root / "empty"
-        empty.mkdir()
-        for side in ("a", "b"):
-            _bench_job(empty, f"partners/{side}", "! XTB", _BENCH_RC[:1])
-        done = _bench_cli(repo, "--benchmark", "--score-tree", str(empty),
-                          "--entry", "T1", "--set", str(setfile), "--json")
-        result = ((_bench_json(done) or {}).get("entries") or [{}])[0]
-        check("a tree with no encounter complex says so",
+        result = scored("scan", tree)
+        check("a lone coarse scan is no stage, so the tree names no encounter complex",
               result.get("verdict") == "no barrier"
               and result.get("reason") == "no encounter complex", f"{result}")
 
-        _bench_scan(tree, "ec-2", [-75.0] * 7 + [-74.9] + [-75.0] * 8)
+        # A second EC whose NEB-TS passes and whose endpoints match is still
+        # the run's hit.
+        hit = root / "second"
+        hit.mkdir()
+        tree, _ = _bench_plain_tree(hit, entry=entry)
+        _bench_push_fallback(tree, entry)
         _bench_write_set(tree, "ec-2", entry)
         _bench_ts(tree, "ec-2/ts", _BENCH_RC, amplitudes={
             6: [-0.30, 0.0, 0.0, 0.20, 0.0, 0.0, 0.20, 0.0, 0.0, 0.10, 0.0, 0.0,
                 0.50, 0.0, 0.0]})
         _bench_opt(tree, "ec-2/ts/RC", _BENCH_RC)
         _bench_opt(tree, "ec-2/ts/PC", _BENCH_PC)
-        done = _bench_cli(repo, "--benchmark", "--score-tree", str(tree),
-                          "--entry", "T1", "--set", str(setfile), "--json")
-        result = ((_bench_json(done) or {}).get("entries") or [{}])[0]
+        result = scored("second", tree)
         check("the second EC's hit is the run's",
               result.get("verdict") == "hit" and result.get("ts") == "ec-2/ts",
               f"{result}")
+
+
+def test_the_benchmark_scores_a_fallback_ts():
+    print("\n#288: the push's fallback TS is read under push/ts and scored like a "
+          "NEB-TS TS")
+    import tempfile
+    from pathlib import Path
+
+    repo = Path(__file__).resolve().parents[1]
+    entry = _bench_staged_entry(2)
+    mode = {6: [-0.30, 0.0, 0.0, 0.20, 0.0, 0.0, 0.20, 0.0, 0.0, 0.10, 0.0, 0.0,
+                0.50, 0.0, 0.0]}
+    # The second formed bond is O1-H4, so the matched Target complex puts H4
+    # between C0 and O1.
+    target = list(_BENCH_RC)
+    target[4] = ("H", 0.65, 0.0, 0.0)
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+
+        def tree_with(name):
+            base = root / name
+            base.mkdir()
+            tree, _ = _bench_plain_tree(base, entry=entry)
+            _bench_push_fallback(tree, entry, target=target)
+            _bench_ts(tree, "ec-1/push/ts", _BENCH_RC, amplitudes=mode)
+            return tree
+
+        def scored(name, tree):
+            setfile = _bench_set(root / name, [entry])
+            done = _bench_cli(repo, "--benchmark", "--score-tree", str(tree),
+                              "--entry", "T1", "--set", str(setfile), "--json")
+            return ((_bench_json(done) or {}).get("entries") or [{}])[0]
+
+        tree = tree_with("hit")
+        _bench_opt(tree, "ec-1/push/ts/RC", _BENCH_RC)
+        _bench_opt(tree, "ec-1/push/ts/PC", target)
+        result = scored("hit", tree)
+        check("a passing fallback TS whose RC/PC are the set is a hit naming it",
+              result.get("verdict") == "hit"
+              and result.get("ts") == "ec-1/push/ts", f"{result}")
+
+        tree = tree_with("other")
+        _bench_opt(tree, "ec-1/push/ts/RC", _BENCH_RC)
+        _bench_opt(tree, "ec-1/push/ts/PC", _BENCH_RC)
+        result = scored("other", tree)
+        check("a fallback TS of another reaction is another reaction naming it",
+              result.get("verdict") == "another reaction"
+              and result.get("ts") == "ec-1/push/ts", f"{result}")
+
+        tree = tree_with("endpoints")
+        _bench_opt(tree, "ec-1/push/ts/RC", _BENCH_RC)
+        _bench_opt(tree, "ec-1/push/ts/PC", target,
+                   values=[0.0] * 6 + [-40.0] + [30.0 + index for index in range(8)])
+        result = scored("endpoints", tree)
+        check("a fallback TS whose endpoint keeps an imaginary mode is endpoints "
+              "failed", result.get("verdict") == "endpoints failed", f"{result}")
+
+
+def test_the_benchmark_push_start_follows_the_drift_rule():
+    print("\n#288: S is the Aligned EC, or its constrained job once a forming pair "
+          "is past its sum + 2.0 A")
+    import tempfile
+    from pathlib import Path
+
+    repo = Path(__file__).resolve().parents[1]
+    entry = _bench_pair_entry("S2", _BENCH_METHANE, _BENCH_METHANE, [[1, 6]],
+                              ("C", "C"))
+    # The formed C-C bond's covalent sum is 2 x 0.76 = 1.52; past 3.52 A the
+    # Aligned EC has drifted and the constrained job is S.
+    drifted = _RADIUS_C + _RADIUS_C + 2.0
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+
+        def tree_with(name, aligned_distance):
+            base = root / name
+            base.mkdir()
+            tree = base / "tree"
+            tree.mkdir()
+            for side in ("a", "b"):
+                _bench_job(tree, f"partners/{side}", "! XTB", _BENCH_RC[:1])
+            _bench_opt(tree, "ec-1/opt", _bench_pair_atoms(2.00))
+            _bench_write_set(tree, "ec-1", entry)
+            _bench_opt(tree, "ec-1/aligned-constrained", _bench_pair_atoms(2.00),
+                       energy=-74.980)
+            _bench_opt(tree, "ec-1/aligned",
+                       _bench_pair_atoms(aligned_distance), energy=-75.020)
+            _bench_opt(tree, "ec-1/target", _bench_pair_atoms(1.52), energy=-75.050)
+            _bench_ts(tree, "ec-1/ts", _bench_pair_atoms(1.52),
+                      imaginary=(-150.0, -90.0))
+            for step, energy in enumerate(
+                    [-75.015, -75.010, -74.990, -75.000, -75.005, -75.010], 1):
+                _bench_opt(tree, f"ec-1/push/s{step}", _bench_pair_atoms(1.52),
+                           energy=energy)
+            return tree
+
+        def scored(name, tree):
+            setfile = _bench_set(root / name, [entry]) if not (
+                root / name / "set.json").exists() else root / name / "set.json"
+            done = _bench_cli(repo, "--benchmark", "--score-tree", str(tree),
+                              "--entry", "S2", "--set", str(setfile), "--json")
+            return ((_bench_json(done) or {}).get("entries") or [{}])[0]
+
+        result = scored("drift", tree_with("drift", drifted + 0.18))
+        check("a drifted Aligned EC makes S the constrained job, whose highest "
+              "energy is no barrier",
+              result.get("verdict") == "no barrier", f"{result}")
+
+        result = scored("calm", tree_with("calm", 2.00))
+        check("an undrifted tree keeps S at the Aligned EC, so s3 is an interior "
+              "maximum and the stage is gate failed",
+              result.get("verdict") == "gate failed", f"{result}")
+
+
+def test_the_benchmark_no_barrier_leaves_the_other_stages_alone():
+    print("\n#288: the push profile only replaces gate failed; a hit, a barrierless "
+          "path, a revert and a run's limit keep their stages")
+    import json
+    import tempfile
+    from pathlib import Path
+
+    repo = Path(__file__).resolve().parents[1]
+    entry = _bench_staged_entry(1)
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+
+        def scored(name, tree):
+            setfile = _bench_set(root / name, [entry])
+            done = _bench_cli(repo, "--benchmark", "--score-tree", str(tree),
+                              "--entry", "T1", "--set", str(setfile), "--json")
+            return ((_bench_json(done) or {}).get("entries") or [{}])[0]
+
+        def profile(tree):
+            for step, energy in enumerate(
+                    [-75.01, -75.02, -75.03, -75.04, -75.05, -75.06], 1):
+                _bench_opt(tree, f"ec-1/push/s{step}", _BENCH_RC, energy=energy)
+            return tree
+
+        # A passing NEB-TS with matching endpoints is still the hit, whatever
+        # the push profile says.
+        base = root / "hit"
+        base.mkdir()
+        tree, _ = _bench_plain_tree(base, entry=entry)
+        _bench_opt(tree, "ec-1/aligned", _BENCH_RC)
+        _bench_opt(tree, "ec-1/target", _BENCH_PC)
+        profile(tree)
+        result = scored("hit", tree)
+        check("a passing TS whose IRC matches still scores hit",
+              result.get("verdict") == "hit", f"{result}")
+
+        # The NEB path's highest image is an end, with a matched Target.
+        base = root / "neb"
+        base.mkdir()
+        tree, _ = _bench_plain_tree(base, entry=entry)
+        _bench_opt(tree, "ec-1/aligned", _BENCH_RC)
+        _bench_opt(tree, "ec-1/target", _BENCH_PC)
+        trajectory = "".join(
+            _bench_frame(_BENCH_RC, f"E {-75.00 - 0.01 * index:.2f} frame")
+            for index in range(3))
+        (tree / "ec-1" / "ts" / "job_MEP_trj.xyz").write_text(trajectory)
+        out = tree / "ec-1" / "ts" / "job.out"
+        out.write_text(out.read_text()
+                       + "Current trajectory will be written to      .... "
+                         "job_MEP_trj.xyz\n")
+        profile(tree)
+        result = scored("neb", tree)
+        check("a barrierless NEB path still scores barrierless, product reached",
+              result.get("verdict") == "barrierless, product reached", f"{result}")
+
+        # A Target complex that reverted stays no stable product.
+        base = root / "revert"
+        base.mkdir()
+        tree, _ = _bench_plain_tree(base, entry=entry)
+        _bench_opt(tree, "ec-1/aligned", _BENCH_RC)
+        _bench_opt(tree, "ec-1/target", _BENCH_RC)
+        profile(tree)
+        result = scored("revert", tree)
+        check("a reverted Target complex still scores no stable product",
+              result.get("verdict") == "no stable product", f"{result}")
+
+        # A run's own limit still overrides a push profile with no maximum.
+        base = root / "limit"
+        base.mkdir()
+        tree, _ = _bench_plain_tree(base, entry=entry)
+        _bench_opt(tree, "ec-1/aligned", _BENCH_RC)
+        _bench_opt(tree, "ec-1/target", _BENCH_PC)
+        _bench_ts(tree, "ec-1/ts", _BENCH_RC, imaginary=(-150.0, -90.0))
+        profile(tree)
+        (tree / "run.json").write_text(json.dumps({"limit": "ec-1/push/s4"}))
+        result = scored("limit", tree)
+        check("a run.json limit still overrides the stage",
+              result.get("verdict") == "limit"
+              and result.get("job") == "ec-1/push/s4", f"{result}")
+
+
+def test_the_benchmark_a_revert_is_no_stable_product_for_every_set_size():
+    print("\n#288: a reverted Target complex is no stable product for a one-bond set "
+          "too")
+    import shutil
+    import tempfile
+    from pathlib import Path
+
+    repo = Path(__file__).resolve().parents[1]
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        for formed, label in ((1, "one"), (2, "two")):
+            base = root / label
+            base.mkdir()
+            entry = _bench_staged_entry(formed)
+            tree, _ = _bench_plain_tree(base, entry=entry)
+            _bench_opt(tree, "ec-1/aligned", _BENCH_RC)
+            _bench_opt(tree, "ec-1/target", _BENCH_RC)
+            shutil.rmtree(tree / "ec-1" / "ts")
+            setfile = _bench_set(base, [entry])
+            done = _bench_cli(repo, "--benchmark", "--score-tree", str(tree),
+                              "--entry", "T1", "--set", str(setfile), "--json")
+            result = ((_bench_json(done) or {}).get("entries") or [{}])[0]
+            check(f"a reverted {label}-bond Target complex with no TS is no stable "
+                  f"product",
+                  result.get("verdict") == "no stable product", f"{result}")
+
+
+def test_the_benchmark_scorer_reads_no_scan_path():
+    print("\n#288: the scorer names no scan path, and the stages and the record's "
+          "order are unchanged")
+    import sys
+    from pathlib import Path
+
+    repo = Path(__file__).resolve().parents[1]
+    source = (repo / "docs" / "skill-evals" / "benchmark" / "scorer.py").read_text()
+    check("the scorer names no ec-G/scan path",
+          "scan/" not in source,
+          [line for line in source.splitlines() if "scan/" in line])
+    sys.path.insert(0, str(repo / "docs" / "skill-evals"))
+    from benchmark import record, scorer
+    check("the record's stage order is the scorer's, unchanged",
+          record.STAGE_ORDER == scorer.STAGES, f"{record.STAGE_ORDER} {scorer.STAGES}")
 
 
 def test_the_benchmark_reports_built_failed():
@@ -37685,6 +37964,11 @@ TESTS = [
     "test_the_benchmark_gate_reads_the_sets_changes",
     "test_the_benchmark_fails_on_endpoints",
     "test_the_benchmark_reads_no_barrier",
+    "test_the_benchmark_scores_a_fallback_ts",
+    "test_the_benchmark_push_start_follows_the_drift_rule",
+    "test_the_benchmark_no_barrier_leaves_the_other_stages_alone",
+    "test_the_benchmark_a_revert_is_no_stable_product_for_every_set_size",
+    "test_the_benchmark_scorer_reads_no_scan_path",
     "test_the_benchmark_reports_built_failed",
     "test_the_benchmark_reports_a_limit",
     "test_the_benchmark_scores_out_of_scope",

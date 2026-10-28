@@ -99,6 +99,48 @@ def covalent_sum(one: str, other: str) -> float:
     return COVALENT_RADII[one] + COVALENT_RADII[other]
 
 
+DRIFT_LIMIT = 2.0     # past sum + 2.0 A a forming pair has drifted apart
+
+
+def set_elements(document) -> dict:
+    """Each EC atom's element, taken from the partner atom its change names:
+    an EC is numbered host first, so the partners' own atom order is not the
+    EC's (#283)."""
+    if document is None:
+        return {}
+    partner_elements = {partner["label"]: partner["elements"]
+                        for partner in document["partners"]}
+    found = {}
+    for change, pair in zip(document["changes"], document["resolved"]["changes"]):
+        for atom, index in zip(change["atoms"], pair):
+            found[index] = partner_elements[atom[0]][atom[1]]
+    return found
+
+
+def source_of(ec: str, document, finished, measure) -> str:
+    """The path's start S: the Aligned EC, or its constrained job when a
+    forming pair drifted past its covalent sum + DRIFT_LIMIT. One
+    implementation, which the arm and the scorer share (#288)."""
+    aligned = f"{ec}/aligned"
+    constrained = f"{ec}/aligned-constrained"
+    if document is None:
+        return aligned
+    if not finished(aligned):
+        return constrained if finished(constrained) else aligned
+    elements = set_elements(document)
+    for change, pair in zip(document["changes"], document["resolved"]["changes"]):
+        if change["kind"] != "formed":
+            continue
+        if change["atoms"][0][0] == change["atoms"][1][0]:
+            continue
+        distance = measure(aligned, pair[0], pair[1])
+        if distance is None:
+            continue
+        if distance > covalent_sum(elements[pair[0]], elements[pair[1]]) + DRIFT_LIMIT:
+            return constrained
+    return aligned
+
+
 def parse_xyz(text: str) -> list:
     lines = text.splitlines()
     try:
@@ -616,41 +658,17 @@ class Plan:
 
     def set_elements(self, ec: str) -> dict:
         """Each EC atom's element, taken from the partner atom its change
-        names: an EC is numbered host first, so the partners' own atom order
-        is not the EC's (#283)."""
-        document = self.set_document(ec)
-        if document is None:
-            return {}
-        partner_elements = {partner["label"]: partner["elements"]
-                            for partner in document["partners"]}
-        found = {}
-        for change, pair in zip(document["changes"], document["resolved"]["changes"]):
-            for atom, index in zip(change["atoms"], pair):
-                found[index] = partner_elements[atom[0]][atom[1]]
-        return found
+        names (#283)."""
+        return set_elements(self.set_document(ec))
 
     def source(self, ec: str) -> str:
-        """The path's start S: the Aligned EC, or its constrained job when a
-        forming pair drifted past its covalent sum + DRIFT_LIMIT."""
-        aligned = f"{ec}/aligned"
-        constrained = f"{ec}/aligned-constrained"
-        document = self.set_document(ec)
-        if document is None or self.view is None:
-            return aligned
-        if not self.view.finished(aligned):
-            return constrained if self.view.finished(constrained) else aligned
-        elements = self.set_elements(ec)
-        for change, pair in zip(document["changes"], document["resolved"]["changes"]):
-            if change["kind"] != "formed":
-                continue
-            if change["atoms"][0][0] == change["atoms"][1][0]:
-                continue
-            distance = self.view.measure(aligned, pair[0], pair[1])
-            if distance is None:
-                continue
-            if distance > covalent_sum(elements[pair[0]], elements[pair[1]]) + 2.0:
-                return constrained
-        return aligned
+        """The path's start S, by the rule `source_of` shares with the
+        scorer."""
+        if self.view is None:
+            return source_of(ec, self.set_document(ec), lambda job: False,
+                             lambda job, one, other: None)
+        return source_of(ec, self.set_document(ec), self.view.finished,
+                         self.view.measure)
 
     def check(self, one: str, two: str, set_job: str):
         """Whether `changes --against` says a change is the planned reaction:
