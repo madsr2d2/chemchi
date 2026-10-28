@@ -21795,6 +21795,106 @@ def test_derive_push_starts_from_s_not_prev():
                 check(label, False, failed)
 
 
+def test_derive_push_takes_an_ec_that_lists_b_first():
+    print("\n#287: a push starts from an encounter complex whose atoms list B "
+          "before A, as a docking may write it")
+    import json
+    import math
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        failed = _hydride_set(root)
+        # The same complex with formaldehyde's four atoms first: the partner
+        # numbering is still A then B, the EC's is not.
+        swapped = _HYDRIDE_EC[5:] + _HYDRIDE_EC[:5]
+        (root / "shapes" / "swapped.xyz").write_text(
+            f"{len(swapped)}\n\n"
+            + "".join(f"{element} {x:.6f} {y:.6f} {z:.6f}\n"
+                      for element, x, y, z in swapped))
+        for argv in (["new", str(root / "shapes" / "swapped.xyz"), "--charge", "-1",
+                      "--mult", "1", "--draft", str(root / "swapped"), "--no-focus"],
+                     ["propose", "--resolve", "swapped", "--set", str(root / "set.json"),
+                      "--out", str(root / "swapped.json")]):
+            if failed is None:
+                code, out, err = _orcamon(["--root", str(root), "--liveness", "mtime",
+                                           "--no-cache", *argv])
+                if code != 0:
+                    failed = f"{argv[0]}: exit {code} {(out + err).strip()}"
+        if failed is None:
+            formed, broken = json.loads(
+                (root / "swapped.json").read_text())["resolved"]["changes"]
+            start = (math.dist(swapped[formed[0]][1:], swapped[formed[1]][1:]),
+                     math.dist(swapped[broken[0]][1:], swapped[broken[1]][1:]))
+            sum_fc = _RADIUS_H + _RADIUS_C
+            expected = _push_lines(formed, start, broken, (sum_fc * 1.0, sum_fc * 1.6),
+                                   1, 6)
+            code, out, err = _derive(
+                root, "swapped", "--from-set", str(root / "swapped.json"),
+                "--stage", "target", "--push", "1/6", "--push-start", "swapped",
+                "--keywords", "! XTB Opt", "--draft", str(root / "p1"), "--no-focus")
+            lines = _geom_lines(root / "p1" / "job.inp") if code == 0 else []
+            check("step 1/6 from a B-first EC interpolates from that EC's lengths",
+                  code == 0 and lines == expected,
+                  f"exit {code} {lines} expected {expected} {(out + err).strip()[:200]}")
+        else:
+            check("step 1/6 from a B-first EC", False, failed)
+
+
+def test_derive_push_holds_a_broken_bond_past_its_target():
+    print("\n#284: a broken bond that starts past its target is held at its start; "
+          "the formed bond still walks")
+    import math
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        failed = _hydride_set(root)
+        if failed is None:
+            formed, _formed_start, broken, _broken_start = _push_lengths(root)
+            # The start: the EC with the broken bond's H moved 2.0 A out along
+            # x, past the broken target of 1.6 x its sum (1.712 A).
+            far = [list(atom) for atom in _HYDRIDE_EC]
+            mover = broken[0] if far[broken[0]][0] == "H" else broken[1]
+            anchor = broken[1] if mover == broken[0] else broken[0]
+            far[mover][1] = far[anchor][1] - 2.0
+            far[mover][2] = far[anchor][2]
+            far[mover][3] = far[anchor][3]
+            (root / "shapes" / "far.xyz").write_text(
+                f"{len(far)}\n\n"
+                + "".join(f"{element} {x:.6f} {y:.6f} {z:.6f}\n"
+                          for element, x, y, z in far))
+            code, out, err = _orcamon(["--root", str(root), "--liveness", "mtime",
+                                       "--no-cache", "new", str(root / "shapes" / "far.xyz"),
+                                       "--charge", "-1", "--mult", "1",
+                                       "--draft", str(root / "far"), "--no-focus"])
+            if code != 0:
+                failed = f"far: exit {code} {(out + err).strip()}"
+        if failed is None:
+            sum_fc = _RADIUS_H + _RADIUS_C
+            formed_start = math.dist(far[formed[0]][1:], far[formed[1]][1:])
+            broken_start = math.dist(far[broken[0]][1:], far[broken[1]][1:])
+            for step in (1, 6):
+                code, out, err = _derive(
+                    root, "far", "--from-set", str(root / "ec.json"),
+                    "--stage", "target", "--push", f"{step}/6", "--push-start", "far",
+                    "--keywords", "! XTB Opt", "--draft", str(root / f"p{step}"),
+                    "--no-focus")
+                lines = _geom_lines(root / f"p{step}" / "job.inp") if code == 0 else []
+                # The broken bond's target is its start, 2.000 A, at every step.
+                expected = _push_lines(formed, (formed_start, broken_start), broken,
+                                       (sum_fc * 1.0, broken_start), step, 6)
+                check(f"step {step}/6 holds the broken bond at {broken_start:.3f} A "
+                      f"and walks the formed one",
+                      code == 0 and lines == expected,
+                      f"exit {code} {lines} expected {expected} "
+                      f"{(out + err).strip()[:200]}")
+        else:
+            check("a broken bond past its target is held", False, failed)
+
+
 def test_derive_push_refuses_what_it_cannot_mean():
     print("\n#287: each push refusal exits 2 and writes no draft")
     import tempfile
@@ -33058,6 +33158,50 @@ def test_the_benchmark_a_revert_is_no_stable_product_for_every_set_size():
                   result.get("verdict") == "no stable product", f"{result}")
 
 
+def test_the_benchmark_a_revert_scores_the_push_fallback():
+    print("\n#284: after a reverted Target complex the fallback TS is scored, and "
+          "a NEB-TS is not")
+    import shutil
+    import tempfile
+    from pathlib import Path
+
+    repo = Path(__file__).resolve().parents[1]
+    entry = _bench_staged_entry(1)
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+
+        def scored(name, tree):
+            setfile = _bench_set(root / name, [entry])
+            done = _bench_cli(repo, "--benchmark", "--score-tree", str(tree),
+                              "--entry", "T1", "--set", str(setfile), "--json")
+            return ((_bench_json(done) or {}).get("entries") or [{}])[0]
+
+        def reverted(name):
+            base = root / name
+            base.mkdir()
+            tree, _ = _bench_plain_tree(base, entry=entry)
+            _bench_opt(tree, "ec-1/aligned", _BENCH_RC)
+            _bench_opt(tree, "ec-1/target", _BENCH_RC)
+            return tree
+
+        # The plain tree's passing TS and endpoints, moved under push/ts.
+        tree = reverted("hit")
+        (tree / "ec-1" / "push").mkdir(exist_ok=True)
+        shutil.move(str(tree / "ec-1" / "ts"), str(tree / "ec-1" / "push" / "ts"))
+        result = scored("hit", tree)
+        check("a passing fallback TS after a revert scores hit through push/ts",
+              result.get("verdict") == "hit" and result.get("ts") == "ec-1/push/ts",
+              f"{result}")
+
+        # A fallback TS with two imaginary modes fails the gate.
+        tree = reverted("gate")
+        shutil.rmtree(tree / "ec-1" / "ts")
+        _bench_ts(tree, "ec-1/push/ts", _BENCH_RC, imaginary=(-150.0, -90.0))
+        result = scored("gate", tree)
+        check("a fallback TS that fails the gate after a revert is gate failed",
+              result.get("verdict") == "gate failed", f"{result}")
+
+
 def test_the_benchmark_scorer_reads_no_scan_path():
     print("\n#288: the scorer names no scan path, and the stages and the record's "
           "order are unchanged")
@@ -36217,8 +36361,8 @@ def test_the_benchmark_procedure_arm_takes_the_push_fallback():
 
 
 def test_the_benchmark_procedure_arm_reports_a_revert_for_every_set_size():
-    print("\n#289: a reverted Target complex ends no stable product for a one-bond "
-          "and a two-bond set alike")
+    print("\n#289: a reverted Target complex whose push has no interior maximum "
+          "ends no stable product for a one-bond and a two-bond set alike")
     import tempfile
     from pathlib import Path
 
@@ -36233,6 +36377,11 @@ def test_the_benchmark_procedure_arm_reports_a_revert_for_every_set_size():
             prepared = _bench_arm_prepare(base / name, entry=entry)
             # The Target complex is the Aligned EC's own geometry: reverted.
             _bench_opt(prepared, "ec-1/target", _bench_pair_atoms(2.00))
+            # A monotone profile: its highest energy is S or s6.
+            for step, energy in enumerate([-75.01, -75.02, -75.03, -75.04,
+                                           -75.05, -75.06], 1):
+                _bench_opt(prepared, f"ec-1/push/s{step}", _bench_pair_atoms(1.52),
+                           energy=energy)
             tree = (base / name / "scratch" / "orcamon-scenarios" / "benchmark"
                     / "runs" / "run-1")
             outcomes = base / name / "outcomes.jsonl"
@@ -36250,6 +36399,48 @@ def test_the_benchmark_procedure_arm_reports_a_revert_for_every_set_size():
                   f"{stored[-1:]}")
             check(f"and the {name}-bond run writes no failed job",
                   not (tree / "run.json").is_file(), f"{base / name}")
+            check(f"nor a fallback TS or a NEB-TS for the {name}-bond set",
+                  not (tree / "ec-1" / "push" / "ts" / "job.inp").is_file()
+                  and not (tree / "ec-1" / "ts").exists(), f"{base / name}")
+
+
+def test_the_benchmark_procedure_arm_takes_the_fallback_after_a_revert():
+    print("\n#284: a reverted Target complex whose push peaks inside goes to the "
+          "push fallback, and its TS can reach hit")
+    import tempfile
+    from pathlib import Path
+
+    repo = Path(__file__).resolve().parents[1]
+    with tempfile.TemporaryDirectory() as tmp:
+        base = Path(tmp)
+        standins = _bench_arm_standins(base)
+        entry = _bench_arm_entry()
+        prepared = _bench_fallback_prepare(base, entry)
+        # The Target complex is the Aligned EC's own geometry: reverted.
+        _bench_opt(prepared, "ec-1/target", _bench_pair_atoms(2.00))
+        tree = base / "scratch" / "orcamon-scenarios" / "benchmark" / "runs" / "run-1"
+        outcomes = base / "outcomes.jsonl"
+        env = _bench_arm_env(base, base / "calls.log", tree, prepared)
+        done = _bench_arm_run(repo, base, standins, outcomes, base / "record",
+                              "--entries", "S2", "--set",
+                              str(_bench_set(base, [entry])), "--keep", env=env)
+        stored = _bench_stored(outcomes)
+        check("the run exits 0", done.returncode == 0,
+              (done.stdout + done.stderr)[-500:])
+        check("a reverted Target complex reaches hit through the fallback TS",
+              stored and stored[-1]["verdict"] == "hit"
+              and stored[-1].get("ts") == "ec-1/push/ts", f"{stored[-1:]}")
+        check("the fallback starts from the push's peak, s4",
+              "ec-1/push/s4" in (tree / "ec-1" / "push" / "ts" / "job.inp").read_text()
+              if (tree / "ec-1" / "push" / "ts" / "job.inp").is_file() else False,
+              f"{sorted(path.name for path in (tree / 'ec-1').iterdir())}"
+              if (tree / "ec-1").is_dir() else f"{base}")
+        check("no NEB-TS is written without a product end",
+              not (tree / "ec-1" / "ts").exists(),
+              f"{sorted(path.name for path in (tree / 'ec-1').iterdir())}"
+              if (tree / "ec-1").is_dir() else f"{base}")
+        check("and no failed job is recorded", not (tree / "run.json").is_file(),
+              f"{base}")
 
 
 def test_the_benchmark_procedure_arm_resumes():
@@ -38130,6 +38321,8 @@ TESTS = [
     "test_derive_push_interpolates_from_the_start",
     "test_derive_push_step_n_is_the_old_jump",
     "test_derive_push_starts_from_s_not_prev",
+    "test_derive_push_takes_an_ec_that_lists_b_first",
+    "test_derive_push_holds_a_broken_bond_past_its_target",
     "test_derive_push_refuses_what_it_cannot_mean",
     "test_propose_expands_every_class",
     "test_propose_class_picks_equivalent_companions",
@@ -38223,6 +38416,7 @@ TESTS = [
     "test_the_benchmark_push_start_follows_the_drift_rule",
     "test_the_benchmark_no_barrier_leaves_the_other_stages_alone",
     "test_the_benchmark_a_revert_is_no_stable_product_for_every_set_size",
+    "test_the_benchmark_a_revert_scores_the_push_fallback",
     "test_the_benchmark_scorer_reads_no_scan_path",
     "test_the_benchmark_reports_built_failed",
     "test_the_benchmark_reports_a_limit",
@@ -38273,6 +38467,7 @@ TESTS = [
     "test_the_benchmark_procedure_arm_hits_end_to_end",
     "test_the_benchmark_procedure_arm_takes_the_push_fallback",
     "test_the_benchmark_procedure_arm_reports_a_revert_for_every_set_size",
+    "test_the_benchmark_procedure_arm_takes_the_fallback_after_a_revert",
     "test_the_benchmark_procedure_arm_resumes",
     "test_the_benchmark_procedure_arm_is_interrupted",
     "test_the_benchmark_procedure_arm_is_isolated",

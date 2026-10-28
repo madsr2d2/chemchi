@@ -9,3 +9,9 @@ The reason is measured on the TS-tools set's two smallest pairs. The single jump
 The coarse and fine scans are removed with it: they existed because the chain once drove one distance, and their remaining role, the fallback when NEB-TS fails, is the push's. When NEB-TS fails or its TS fails the gate, the push's highest-energy step is the guess for `OptTS`, from that step's geometry and an xtb Hessian, and the same gate, IRC and `changes --against` follow, for a set of any size. This is not the push's peak taken as the TS, which ADR 0018 rejected: `OptTS` refines the guess and the IRC decides what it connects. ADR 0018 left the one-bond case to the solution-phase set, so this change is measured on it and on the given-set line before it is called done.
 
 Rejected: a softer single jump (a lower force constant or a looser target), which keeps the far start that ORCA could not impose and the side reaction a large step allowed; and letting the push replace NEB-TS by taking its peak as the TS, which is the cusp ADR 0018 measured.
+
+## Amended after the first measurement
+
+The first run of the given-set line stopped six of its first twelve entries at a reverted Target complex. On R1 the six steps held every set bond at its target, and the free optimisation kept the N–B bond but sent the hydride back, so at GFN2-xTB the set's product is not a minimum beside the intermediate. Such a chain has no NEB-TS product end, but its push profile still has its peak, so a reverted Target complex now goes to the push fallback as a failed NEB-TS does. Its OptTS and IRC say what the peak connects; with no interior maximum the chain stops at no stable product.
+
+The same run showed a broken bond that was already longer in S (2.06 Å) than its target (1.84 Å), which the interpolation shortened over the six steps. A broken bond that starts past its target is now held at its start, so the push never moves a bond against its change.

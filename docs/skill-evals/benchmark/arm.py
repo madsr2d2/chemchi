@@ -776,8 +776,8 @@ def render_plan_full(plan: Plan) -> list:
         lines += _irc_full(plan, f"{ec}/ts")
         lines.append(f"orcamon changes {ec}/ts/RC {ec}/ts/PC "
                      f"--against {ec}/set.json")
-        lines.append(f"# {ec}: the push fallback, when the NEB-TS fails or its "
-                     f"TS fails the gate")
+        lines.append(f"# {ec}: the push fallback, when the Target complex reverts, "
+                     f"the NEB-TS fails or its TS fails the gate")
         lines += _fallback_full(plan, ec)
     return lines
 
@@ -1010,6 +1010,10 @@ def _chain(plan: Plan, ec: str, number: int, ec_i: int, ec_j: int,
     source = plan.source(ec)
     pending, target = _push_chain(plan, ec, source, set_job)
     lines += pending
+    if target is False:
+        # A reverted Target complex gives NEB-TS no product end, but the push
+        # profile still has its peak: the fallback looks for the TS there.
+        return lines + _push_fallback(plan, ec, number, failed_jobs, reverted=True)
     if pending and target is not True:
         return lines
 
@@ -1097,8 +1101,8 @@ def _push_chain(plan: Plan, ec: str, source: str, set_job: str):
     holding the set's bonds at its fraction of the way from S, then the free
     optimisation into the Target complex and the set's change check. Returns
     (the lines to print, whether the Target complex matched): the caller
-    goes on to the NEB-TS when it matched, and stops on a pending step or a
-    revert."""
+    goes on to the NEB-TS when it matched, stops on a pending step, and goes
+    to the push fallback on a revert."""
     view = plan.view
 
     def finished(job):
@@ -1130,14 +1134,17 @@ def _push_chain(plan: Plan, ec: str, source: str, set_job: str):
                                f"orcamon changes {source} {ec}/target "
                                f"--against {set_job}"))
     if target is False:
-        lines.append(f"# {ec}: no stable product: the Target complex reverted")
+        lines.append(f"# {ec}: the Target complex reverted: the push fallback "
+                     f"looks for the TS")
     return lines, target
 
 
-def _push_fallback(plan: Plan, ec: str, number: int, failed_jobs) -> list:
+def _push_fallback(plan: Plan, ec: str, number: int, failed_jobs,
+                   reverted: bool = False) -> list:
     """The fallback under `ec-G/push/ts`: the guess from the push profile,
     the OptTS with the set's atoms active, its gate, duplicates, IRC and
-    endpoints."""
+    endpoints. `reverted` is a Target complex that reverted, whose profile
+    with no interior maximum is no stable product, not no barrier."""
     view = plan.view
     ts_job = f"{ec}/push/ts"
     lines = []
@@ -1154,6 +1161,9 @@ def _push_fallback(plan: Plan, ec: str, number: int, failed_jobs) -> list:
             return stop("gate failed: no TS passed")
         decision, value = plan.push_decision(ec)
         if decision == "none":
+            if reverted:
+                return stop(f"no stable product: the Target complex reverted, "
+                            f"and {value}")
             return stop(f"no barrier: {value}")
         if decision == "unknown":
             return stop("gate failed: no TS passed")
