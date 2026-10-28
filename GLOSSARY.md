@@ -322,18 +322,18 @@ _Avoid_: live result, partial ensemble
 
 **Reacting pair**:
 The Bond-change set's first bond formed between the partners: one atom on
-each partner whose distance closes as that bond forms. The agent proposes it
-from the candidate sites, and the person confirms it with the rest of the set.
-Docking brings these two atoms together.
+each partner whose distance closes as that bond forms. For one molecule it is
+the set's first formed bond, or its first broken bond when none forms.
+Docking brings a pair's two atoms together.
 _Avoid_: picked pair, reactive atoms
 
 **Bond-change set**:
 The reaction a run plans: every bond the step forms or breaks, between the
-partners or within either, named on the partners' atoms up to symmetry. At
-least one bond forms between the partners, and the first is the Reacting pair.
-Applied to the partners' bond graphs it gives the planned CGR, which the
-observed CGR of a transition state's IRC is compared with. The person confirms
-it; the agent never writes one by hand.
+partners or within either, or within the one molecule, named on its atoms up
+to symmetry. For two partners at least one bond forms between them, and the
+first is the Reacting pair. Applied to the partners' bond graphs it gives the
+planned CGR, which the observed CGR of a transition state's IRC is compared
+with. The agent never writes one by hand.
 _Avoid_: coordinate, reaction template, bond-change list
 
 **Encounter complex (EC)**:
@@ -353,33 +353,52 @@ misaligned. It is not the Reactant complex, which only an IRC reaches.
 _Avoid_: reactive complex, pre-reaction complex, RC
 
 **Target complex**:
-The product orcamon builds from an Aligned EC and its Bond-change set: each
-formed bond pulled to its bonded length, each broken bond past it, then
-relaxed. It is the planned product and the product end of the NEB-TS path;
-its bond graph must still match the set, and one that reverts means the
-level has no stable product for that set. It is not the Product complex,
-which only an IRC reaches.
+The product orcamon builds from an Aligned EC and its Bond-change set by a
+push, then relaxed. It is the planned product and the product end of the
+NEB-TS path; its bond graph must still match the set, and one that reverts
+means the level has no stable product for that set. It is not the Product
+complex, which only an IRC reaches.
 _Avoid_: product guess, built product, PC
 
-**Coarse scan**:
-The relaxed scan, at the xtb level, of the reacting pair's distance from an
-optimised EC to the bond length; its maximum places the fine scan. It is the
-fallback for a Bond-change set with one formed bond, run only when the
-NEB-TS path fails or its Target complex reverts; a set with more has no scan.
-_Avoid_: pre-scan, low-level scan
+**Push**:
+The walk from an Aligned EC to a Target complex in a few constrained steps,
+each from the last, that moves every bond of the Bond-change set together
+from its starting length toward its target: formed bonds to bonded length,
+broken bonds past it. Its energy along the way gives a constrained estimate
+of the barrier and a guess of the TS. It builds the product end; it does not
+find the transition state.
+_Avoid_: drive, scan, pull
 
-**Fine scan**:
-The relaxed scan, at the xtb level, over a window around the coarse maximum;
-its maximum seeds the TS search. Like the coarse scan, it is the one-bond
-fallback.
-_Avoid_: high-level scan, refinement scan
+**Candidate**:
+A Bond-change set that enumeration proposes for a pair, before the person
+confirms any: one entry in a ranked list that pruning narrows and the chain
+works down.
+_Avoid_: trial, guess, option
+
+**Enumeration**:
+Proposing every Bond-change set within a bound on how many bonds form and
+break, in which at least one bond forms between the partners, keeping those
+whose product is a valid molecule and counting symmetry-equivalent sets once.
+_Avoid_: template search, reaction prediction
+
+**Search region**:
+The atoms a person allows to change bonding in an enumeration: every bond a
+Candidate forms or breaks has both its atoms in it, and a heavy atom in it
+brings its own hydrogens. Optional; without one every atom may change.
+_Avoid_: reactive atoms, reacting pair, active site
+
+**Energy ceiling**:
+The highest reaction energy, product minus partners at the xtb level, a
+Candidate may have to go on to the chain. The person sets it after the
+product screen; a Candidate above it is kept and marked, not discarded.
+_Avoid_: cutoff, threshold, filter
 
 **Reaction folder**:
-The folder a reaction run writes, named for the two partners, holding the
-conformer searches, the docking job, and a folder for each EC with its own
-chain: its optimised EC, its resolved Bond-change set, the Aligned EC and the
-Target complex, the TS with its IRC, RC and PC, and the one-bond scan
-fallback when the set has one formed bond.
+The folder an exploration writes, named for the two partners or the one
+molecule, holding its ranked Candidates, the conformer searches, one docking
+per distinct Reacting pair, a chain for each Candidate that was run (its
+optimised EC, resolved Bond-change set, Aligned EC, push and Target complex,
+the TS with its IRC, RC and PC), and the table of reactions found.
 _Avoid_: project folder, run folder
 
 **Seed set**:

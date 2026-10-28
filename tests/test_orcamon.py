@@ -18827,8 +18827,10 @@ def test_the_docs_carry_the_reaction_vocabulary():
     glossary = (root / "GLOSSARY.md").read_text(encoding="utf-8")
     section = glossary.split("## Reactions and barriers", 1)[1].split("\n## ", 1)[0]
     for term, avoid in (("Encounter complex (EC)", "reactant complex, docking pose, RC"),
-                        ("Coarse scan", "pre-scan, low-level scan"),
-                        ("Fine scan", "high-level scan, refinement scan"),
+                        ("Push", "drive, scan, pull"),
+                        ("Candidate", "trial, guess, option"),
+                        ("Search region", "reactive atoms, reacting pair, active site"),
+                        ("Energy ceiling", "cutoff, threshold, filter"),
                         ("Reaction folder", "project folder, run folder")):
         start = section.find(f"**{term}**:")
         block = section[start:].split("\n**", 1)[0] if start >= 0 else ""
@@ -30798,9 +30800,9 @@ def test_the_docs_name_the_reacting_pair():
     words = " ".join(section.split())
     expected = ("**Reacting pair**: The Bond-change set's first bond formed between "
                 "the partners: one atom on each partner whose distance closes as "
-                "that bond forms. The agent proposes it from the candidate sites, "
-                "and the person confirms it with the rest of the set. Docking "
-                "brings these two atoms together. _Avoid_: picked pair, reactive atoms")
+                "that bond forms. For one molecule it is the set's first formed "
+                "bond, or its first broken bond when none forms. Docking brings a "
+                "pair's two atoms together. _Avoid_: picked pair, reactive atoms")
     check("the glossary defines Reacting pair with the spec's words and Avoid list",
           expected in words, words[:400])
 
