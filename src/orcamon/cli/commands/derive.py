@@ -505,16 +505,17 @@ def _check_push_flags(args) -> tuple:
     return _push_fraction(args.push)
 
 
-def _push_start(opts: Common, document: dict, argument: str):
+def _push_start(opts: Common, elements: list, argument: str):
     """The start job's geometry, refused unless its element list is the
-    resolved set's EC: the push measures its starts there."""
+    resolved set's EC, `elements`, in the EC's own order: the push measures
+    its starts there. The partners' order is not the EC's when a docking
+    lists B first."""
     try:
         job = _load(opts, argument)
     except ResolveError as exc:
         raise UsageError(f"--push-start {argument}: {exc}") from None
     point = _requested_point(job, Address())
     there = [atom[0] for atom in point.atoms]
-    elements = bondset.numbering(document)[1]
     if len(there) != len(elements):
         raise UsageError(f"--push-start {argument} has {len(there)} atoms: the set's "
                          f"encounter complex has {len(elements)}")
@@ -525,14 +526,18 @@ def _push_start(opts: Common, document: dict, argument: str):
     return point
 
 
-def _push_constraints(args, opts: Common, document: dict, target: list,
-                      step: int, count: int) -> list:
+def _push_constraints(args, opts: Common, elements: list, document: dict,
+                      target: list, step: int, count: int) -> list:
     """The push step's rows: each set bond at `start + (target - start) x K/N`,
-    its start measured in `--push-start`."""
-    start = _push_start(opts, document, args.push_start)
+    its start measured in `--push-start`. A broken bond that starts past its
+    target is held at its start: the push never shortens a bond the set
+    breaks. The target stage has one row per change, in the set's order."""
+    start = _push_start(opts, elements, args.push_start)
     rows = []
-    for i, j, length in target:
+    for change, (i, j, length) in zip(document["changes"], target):
         measured = measure(start.atoms, (i, j))[1]
+        if change["kind"] == "broken":
+            length = max(length, measured)
         rows.append((i, j, measured + (length - measured) * step / count))
     return rows
 
@@ -587,10 +592,11 @@ def _constraints_from_flags(args, opts: Common, atoms: list) -> list:
         raise UsageError(f"{args.from_set} is a partner set: resolve it with "
                          "`propose --resolve` first")
     _resolved_is_the_source(opts, document, atoms)
-    target = bondset.constraints(document, args.stage, [atom[0] for atom in atoms])
+    elements = [atom[0] for atom in atoms]
+    target = bondset.constraints(document, args.stage, elements)
     if push is None:
         return target
-    return _push_constraints(args, opts, document, target, *push)
+    return _push_constraints(args, opts, elements, document, target, *push)
 
 
 def _resolved_is_the_source(opts: Common, document: dict, atoms: list) -> None:

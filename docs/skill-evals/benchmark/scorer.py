@@ -390,14 +390,20 @@ def _ec_stage(entry: dict, reader: Reader, ec: str, reference: cgr.Graph,
         elif any(answer is False for answer in answers):
             target_match = False
     if target_match is False:
-        return _result(entry, "no stable product", reacting_pair=reacting,
-                       target=False, reason="the Target complex reverted")
+        # A reverted Target complex sends the chain to the push fallback, so
+        # its TS, and only its TS, can still take the entry further: the
+        # chain runs no NEB-TS without a product end.
+        offer(_result(entry, "no stable product", reacting_pair=reacting,
+                      target=False, reason="the Target complex reverted"))
     if target_match is True and _neb_edge(reader, f"{ec}/ts"):
         return _result(entry, "barrierless, product reached",
                        reacting_pair=reacting, target=True)
 
-    ts_jobs = [job for job in (f"{ec}/ts",) if reader.exists(job)]
+    named = (f"{ec}/push/ts",) if target_match is False else (f"{ec}/ts",)
+    ts_jobs = [job for job in named if reader.exists(job)]
     passing = _passing_ts(reader, ec, pairs) if pairs else []
+    if target_match is False:
+        passing = [job for job in passing if job in named]
     if passing:
         best = _result(entry, "endpoints failed", reacting_pair=reacting,
                        ts=passing[0], target=target_match)
