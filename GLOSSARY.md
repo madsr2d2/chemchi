@@ -355,9 +355,11 @@ _Avoid_: reactive complex, pre-reaction complex, RC
 **Target complex**:
 The product orcamon builds from an Aligned EC and its Bond-change set by a
 push, then relaxed. It is the planned product and the product end of the
-NEB-TS path; its bond graph must still match the set, and one that reverts
-means the level has no stable product for that set. It is not the Product
-complex, which only an IRC reaches.
+NEB-TS path; its bond graph must still match the set. One that reverts to S
+means the level has no stable product for that set; one that reverts to
+another minimum is still the NEB-TS path's product end, and the IRC says
+what its TS connects. It is not the Product complex, which only an IRC
+reaches.
 _Avoid_: product guess, built product, PC
 
 **Push**:
