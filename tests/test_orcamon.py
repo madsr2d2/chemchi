@@ -35556,6 +35556,11 @@ if os.environ.get("ORCAMON_TEST_SLEEP"):
 tree = os.environ.get("ORCAMON_TEST_TREE")
 prepared = os.environ.get("ORCAMON_TEST_PREPARED")
 relative = os.path.relpath(os.getcwd(), tree) if tree else ""
+if relative in (os.environ.get("ORCAMON_TEST_LATE_FAIL") or "").split(","):
+    time.sleep(5)
+    with open("job.out", "w") as handle:
+        handle.write("ORCA finished by error termination in SCF\\n")
+    sys.exit(1)
 if os.environ.get("ORCAMON_TEST_FAIL") == relative:
     with open("job.out", "w") as handle:
         handle.write("ORCA finished by error termination in SCF\\n")
@@ -35619,6 +35624,7 @@ def _bench_arm_env(base, log, tree, prepared, fail=None):
     env["ORCAMON_TEST_TREE"] = str(tree)
     env["ORCAMON_TEST_PREPARED"] = str(prepared)
     env.pop("ORCAMON_TEST_FAIL", None)
+    env.pop("ORCAMON_TEST_LATE_FAIL", None)
     env.pop("ORCAMON_TEST_SLEEP", None)
     env.pop("ORCAMON_TEST_PIDFILE", None)
     if fail:
@@ -36187,6 +36193,28 @@ def test_the_benchmark_procedure_arm_takes_the_push_fallback():
               f"{sorted((tree / 'ec-1').iterdir()) if (tree / 'ec-1').is_dir() else base}")
         check("nor a failed job", not (tree / "run.json").is_file(), f"{base}")
 
+    # A real OptTS fails minutes in, so `wait` sees it, not `run`: the NEB-TS
+    # and the fallback TS both fail after `run`'s settle window here.
+    with tempfile.TemporaryDirectory() as tmp:
+        base = Path(tmp)
+        standins = _bench_arm_standins(base)
+        entry = _bench_arm_entry()
+        prepared = _bench_fallback_prepare(base, entry)
+        tree = base / "scratch" / "orcamon-scenarios" / "benchmark" / "runs" / "run-1"
+        outcomes = base / "outcomes.jsonl"
+        env = _bench_arm_env(base, base / "calls.log", tree, prepared)
+        env["ORCAMON_TEST_LATE_FAIL"] = "ec-1/ts,ec-1/push/ts"
+        done = _bench_arm_run(repo, base, standins, outcomes, base / "record",
+                              "--entries", "S2", "--set",
+                              str(_bench_set(base, [entry])), "--keep", env=env)
+        stored = _bench_stored(outcomes)
+        check("a fallback TS that fails after the settle window is gate failed",
+              done.returncode == 0 and stored
+              and stored[-1]["verdict"] == "gate failed", f"{stored[-1:]}")
+        check("and neither TS is recorded as a failed job",
+              not (tree / "run.json").is_file(),
+              (tree / "run.json").read_text() if (tree / "run.json").is_file() else "")
+
 
 def test_the_benchmark_procedure_arm_reports_a_revert_for_every_set_size():
     print("\n#289: a reverted Target complex ends no stable product for a one-bond "
@@ -36499,6 +36527,7 @@ def _bench_agent_env(base, calls, state, dump=None, mode="ask-once"):
     env.pop("ORCAMON_TEST_SLEEP", None)
     env.pop("ORCAMON_TEST_PIDFILE", None)
     env.pop("ORCAMON_TEST_FAIL", None)
+    env.pop("ORCAMON_TEST_LATE_FAIL", None)
     return env
 
 
