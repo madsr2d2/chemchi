@@ -275,8 +275,8 @@ Three ends are not a failed search:
 - **Barrierless, product reached.** The optimised EC already holds the set's
   product (step 2), the Aligned EC's free optimisation already matches the set
   (step 3), or the NEB path's highest image is its first or last with a
-  matched Target complex (step 7). Say so, and do not run a gate, an IRC or a
-  scan for it.
+  matched Target complex (step 7). Say so, and do not run a gate, an IRC or the
+  push fallback for it.
 - **No stable product.** A Target complex that reverted did not reach a
   product at this level, for a set of any size. When the Target complex is an
   ion pair, add "try solvent", and offer the next-ranked class or pair as a new

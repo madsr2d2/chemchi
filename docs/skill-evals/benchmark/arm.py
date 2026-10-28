@@ -2,8 +2,8 @@
 
 The arm plays `reaction.md`'s steps: the partner drafts, the conformer
 searches, the docking job, and each encounter complex's chain through the
-optimisation, the coarse and fine scans, the TS and its gate, the NEB-TS
-fallback, duplicates, the IRC and the endpoints. This module holds the plan
+optimisation, the Aligned EC, the push and the Target complex, the NEB-TS
+and its gate, the push's OptTS fallback, duplicates, the IRC and the endpoints. This module holds the plan
 and the step machine; the dry mode prints the lines it decides from the set
 and from a tree's finished jobs.
 
@@ -1882,6 +1882,12 @@ def _run_once(arm, tree, run, entry, drafts, cores, limit_seconds, binaries,
                             # failed job.
                             state["neb_failed"].add(ec)
                             continue
+                        if job == f"{ec}/push/ts":
+                            # The fallback's OptTS failed after `run`'s
+                            # settle window: the stage is the gate's, as
+                            # when `run` itself reports it.
+                            state["ts_failed"].add(job)
+                            return
                         state["failed"].append(job)
                         return
                     if done is not None and done.returncode != 0:

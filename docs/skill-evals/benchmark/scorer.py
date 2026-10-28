@@ -491,8 +491,8 @@ def score_entry(entry: dict, reader: Reader, tree, siblings=None) -> dict:
                        reason=best["reason"], reached=best["stage"],
                        target=best["target"])
     # A barrierless entry is a hit when the run ends `barrierless, product
-    # reached`; for every other entry that stage stays a stage, above the
-    # scan's no barrier.
+    # reached`; for every other entry that stage stays a stage, above
+    # `no barrier`.
     if entry.get("barrierless") is True and best["stage"] == "barrierless, product reached":
         best["verdict"] = best["stage"] = "hit"
         best["reached"] = "hit"
