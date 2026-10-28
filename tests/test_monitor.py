@@ -6040,6 +6040,40 @@ def test_the_neb_is_parsed_and_built():
               reaction_path(job) is None and path_summary(state) == summary)
 
 
+def test_an_neb_ts_keeps_its_path_after_the_ts_optimisation():
+    print("\nan NEB-TS's path stays the MEP after its TS optimisation names its own "
+          "trajectory")
+    import tempfile
+
+    from orcamon.core.paths import reaction_path
+
+    # NEB-TS writes the path, then starts an OptTS from the climbing image,
+    # which prints its own trajectory line.
+    ts_out = (_NEB_OUT.strip("\n") + "\n\n"
+              + "Current trajectory will be written to    ....  job_trj.xyz\n")
+    state = JobState(path=Path("/nonexistent"), stem="job")
+    _feed(state, ts_out)
+    check("the path file is still the MEP trajectory",
+          state.neb_file == "job_MEP_trj.xyz", f"{state.neb_file}")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        d = Path(tmp)
+        _neb_tree(d)
+        (d / "job.out").write_text(ts_out)
+        # The OptTS cycles: a falling energy, highest first, which read as the
+        # path would put its maximum at an end.
+        (d / "job_trj.xyz").write_text(
+            "".join(_neb_frame(z, e) for z, e in
+                    enumerate(("-99.992000000000", "-99.992500000000"))))
+        job = Job(d, "job", d.parent, label="neb")
+        job.refresh(Liveness(False, "process"))
+        view = reaction_path(job)
+        check("the path is the four MEP images, its highest inside",
+              view is not None and [p.energy for p in view.points]
+              == [float(e) for e in _NEB_ENERGIES],
+              f"{[p.energy for p in view.points] if view else view}")
+
+
 _TERMINATED = "                 ****ORCA TERMINATED NORMALLY****"
 _MAXITER = ("       The optimization did not converge but reached the maximum \n"
             "       number of optimization cycles.")
@@ -10309,6 +10343,7 @@ TESTS = [
     "test_the_irc_path_is_built",
     "test_the_irc_is_summarised_and_flagged",
     "test_the_neb_is_parsed_and_built",
+    "test_an_neb_ts_keeps_its_path_after_the_ts_optimisation",
     "test_status_names_the_outcome",
     "test_attention_flags",
     "test_a_finished_freq_job_with_no_result_is_flagged",

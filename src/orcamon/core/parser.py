@@ -934,8 +934,10 @@ class JobState:
             self._in_neb_rows = True
             self._neb_seen_row = False
 
+        # The first trajectory an NEB names is its path: an NEB-TS goes on to
+        # an OptTS from the climbing image, whose own trajectory line follows.
         m = _NEB_TRAJECTORY_RE.search(line)
-        if m:
+        if m and self.neb_file is None:
             self.neb_file = m.group(1)
 
     def _feed_thermochemistry(self, line: str) -> None:
