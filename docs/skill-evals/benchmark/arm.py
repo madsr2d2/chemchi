@@ -1239,7 +1239,8 @@ def _push_chain(plan: Plan, ec: str, source: str, set_job: str):
         held = plan.held_pairs(ec)
         if finished(job):
             # A step that formed or broke a bond outside the set is moved
-            # aside and redone with those pairs held where S has them.
+            # aside and redone from the step before, with those pairs held
+            # where that step has them.
             redo = next(number for number in range(1, PUSH_REDOS + 2)
                         if not view.exists(f"{job}-unheld-{number}"))
             strayed = [pair for pair in plan.unplanned(ec, source, job, redo)
@@ -1329,18 +1330,20 @@ def _push_fallback(plan: Plan, ec: str, number: int, failed_jobs,
 
 
 def gate(view: View, job: str, pairs) -> bool:
-    """Exactly one imaginary mode, and both atoms of at least one change in
-    the set among the 8 atoms `freqs --mode` lists by default."""
+    """Exactly one imaginary mode of `scorer.SOFT_MODE` or more, with any
+    softer ones beside it, and it moves the set: the scorer's rule,
+    `scorer.mode_moves_the_set`, over the 8 atoms `freqs --mode` lists."""
+    from . import scorer
+
     if view is None or not view.exists(job) or not pairs:
         return False
     imaginary = view.imaginary(job)
-    if imaginary is None or len(imaginary) != 1:
+    stiff = scorer.stiff_modes(imaginary)
+    if imaginary is None or len(stiff) != 1:
         return False
-    document = view.reader.json("freqs", job, "--mode", str(imaginary[0]["mode"]),
-                                "--json")
-    atoms = ((document or {}).get("mode") or {}).get("atoms") or []
-    listed = [row.get("atom") for row in atoms]
-    return any(one in listed and other in listed for one, other in pairs)
+    document = view.reader.json("freqs", job, "--mode", str(stiff[0]["mode"]), "--json")
+    rows = ((document or {}).get("mode") or {}).get("atoms") or []
+    return scorer.mode_moves_the_set(rows, pairs)
 
 
 def passing_ts(view: View, ec: str, pairs):
@@ -1362,8 +1365,10 @@ def duplicate(plan: Plan, job: str, number: int, ec: str) -> bool:
     if number <= 1:
         return False
     view = plan.view
+    from . import scorer
+
     energy = view.energy(job)
-    imaginary = view.imaginary(job)
+    imaginary = scorer.stiff_modes(view.imaginary(job))
     pairs = plan.set_pairs(ec)
     if energy is None or not imaginary or not pairs:
         return False
@@ -1377,7 +1382,7 @@ def duplicate(plan: Plan, job: str, number: int, ec: str) -> bool:
         if earlier is None:
             continue
         other_energy = view.energy(earlier)
-        other_imaginary = view.imaginary(earlier)
+        other_imaginary = scorer.stiff_modes(view.imaginary(earlier))
         if other_energy is None or not other_imaginary:
             continue
         if abs(energy - other_energy) * HARTREE_KJ > ONE_ENERGY:

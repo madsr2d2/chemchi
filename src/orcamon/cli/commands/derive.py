@@ -137,7 +137,7 @@ def add_arguments(p) -> None:
                         "bond it holds at start + (target - start) x K/N")
     p.add_argument("--push-hold", nargs=2, action="append", metavar=("I", "J"),
                    help="with --push: also hold the pair I-J, outside the set, at its "
-                        "length in the push's start; repeatable")
+                        "length in the geometry the step starts from; repeatable")
     p.add_argument("--push-start", metavar="JOB",
                    help="with --push: the job whose geometry each start is measured "
                         "in (the optimised EC toward the Aligned EC, S toward the Target)")
@@ -532,13 +532,14 @@ def _push_start(opts: Common, elements: list, argument: str):
     return point
 
 
-def _push_constraints(args, opts: Common, elements: list, document: dict,
+def _push_constraints(args, opts: Common, atoms: list, document: dict,
                       target: list, step: int, count: int) -> list:
     """The push step's rows: each bond the stage holds at
     `start + (target - start) x K/N`, its start measured in `--push-start`.
     A broken bond that starts past its target is held at its start: the push
     never shortens a bond the set breaks. The aligned stage holds only the
     formed bonds between the partners, so a row is told broken by its pair."""
+    elements = [atom[0] for atom in atoms]
     start = _push_start(opts, elements, args.push_start)
     broken = {tuple(pair) for change, pair in zip(document["changes"],
                                                   document["resolved"]["changes"])
@@ -550,14 +551,16 @@ def _push_constraints(args, opts: Common, elements: list, document: dict,
             length = max(length, measured)
         rows.append((i, j, measured + (length - measured) * step / count))
     for i, j in _held_pairs(args, elements, {tuple(sorted((i, j))) for i, j, _ in target}):
-        rows.append((i, j, measure(start.atoms, (i, j))[1]))
+        rows.append((i, j, measure(atoms, (i, j))[1]))
     return rows
 
 
 def _held_pairs(args, elements: list, planned: set) -> list:
     """`--push-hold`'s pairs as `(i, j)` with i < j: each two atoms of the EC,
-    neither a pair the stage already holds. A push that formed or broke a
-    bond outside the set is redone with that pair held where S has it."""
+    neither a pair the stage already holds. A push step that formed or broke
+    a bond outside the set is redone from the step before with that pair held
+    where that step has it: the last geometry in which the pair was not yet
+    changed, so the hold blocks the bond without pulling against the set."""
     pairs = []
     for first, second in args.push_hold or []:
         try:
@@ -628,7 +631,7 @@ def _constraints_from_flags(args, opts: Common, atoms: list) -> list:
     target = bondset.constraints(document, args.stage, elements)
     if push is None:
         return target
-    return _push_constraints(args, opts, elements, document, target, *push)
+    return _push_constraints(args, opts, atoms, document, target, *push)
 
 
 def _resolved_is_the_source(opts: Common, document: dict, atoms: list) -> None:
