@@ -367,7 +367,8 @@ The walk from an Aligned EC to a Target complex in a few constrained steps,
 each from the last, that moves every bond of the Bond-change set together
 from its starting length toward its target: formed bonds to bonded length,
 broken bonds past it, and a broken bond already past its target stays where
-it starts. Its energy along the way gives a constrained estimate
+it starts. A step that forms or breaks a bond outside the set is redone with
+that pair held at its length in the push's start, as are the steps after it. Its energy along the way gives a constrained estimate
 of the barrier and a guess of the TS. It builds the product end; it does not
 find the transition state.
 _Avoid_: drive, scan, pull

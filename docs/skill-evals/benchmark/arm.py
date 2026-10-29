@@ -49,6 +49,7 @@ BOND_TOLERANCE = 1.2
 H_H_BOND = 1.0
 
 PUSH_STEPS = 6
+PUSH_REDOS = 2        # a push step that leaves the set is redone at most this often
 ALIGN_STEPS = 6       # the approach to the Aligned EC, the last step its constrained job
 FRAMES = 50
 MAX_ITER = 400       # the optimised EC's %geom MaxIter, which every later draft keeps
@@ -307,6 +308,7 @@ class Draft:
         self.atoms = atoms
         self.bonds = bonds
         self.rigid = rigid
+        self.mult_given = None   # the --mult the draft was rebuilt with, if any
 
     @property
     def count(self) -> int:
@@ -327,18 +329,40 @@ class Drafts:
                               env=self.arm.check_env(tree), capture_output=True,
                               text=True, timeout=180)
 
-    def get(self, smiles: str, name: str) -> Draft:
-        if smiles in self._cache:
-            return self._cache[smiles]
-        cache = self.scratch / "drafts" / f"draft-{len(self._cache)}"
-        (cache / "partners").mkdir(parents=True, exist_ok=True)
-        built = self._run(cache, "new", "--smiles", smiles, "--no-focus",
+    def _build(self, tree: Path, name: str, smiles: str, mult=None) -> None:
+        extra = ["--mult", str(mult)] if mult is not None else []
+        built = self._run(tree, "new", "--smiles", smiles, *extra, "--no-focus",
                           "--draft", f"partners/{name}")
         if built.returncode != 0:
             raise ArmError(f"new --smiles {smiles!r} was refused: "
                            f"{(built.stdout + built.stderr).strip()[-300:]}")
-        draft = self.read(cache, name, smiles)
-        self._cache[smiles] = draft
+
+    def _as_meant(self, tree: Path, name: str, smiles: str, draft: Draft,
+                  meant) -> Draft:
+        """The draft rebuilt with `--mult meant` when `new` read another spin
+        state from the SMILES, as reaction.md's step 1 says to keep the
+        multiplicity you meant. Only a spin state is kept this way: a
+        multiplicity of the other parity is another electron count, and the
+        scorer names it as built failed."""
+        if (meant is None or draft.mult is None or draft.mult == meant
+                or (draft.mult - meant) % 2):
+            return draft
+        shutil.rmtree(Path(tree) / "partners" / name)
+        self._build(Path(tree), name, smiles, meant)
+        rebuilt = self.read(tree, name, smiles)
+        rebuilt.mult_given = meant
+        return rebuilt
+
+    def get(self, smiles: str, name: str, meant=None) -> Draft:
+        key = (smiles, meant)
+        if key in self._cache:
+            return self._cache[key]
+        cache = self.scratch / "drafts" / f"draft-{len(self._cache)}"
+        (cache / "partners").mkdir(parents=True, exist_ok=True)
+        self._build(cache, name, smiles)
+        draft = self._as_meant(cache, name, smiles, self.read(cache, name, smiles),
+                               meant)
+        self._cache[key] = draft
         return draft
 
     def read(self, tree: Path, name: str, smiles: str) -> Draft:
@@ -360,15 +384,11 @@ class Drafts:
         return Draft(name, smiles, data.get("charge"), data.get("mult"), atoms,
                      bond_pairs(atoms), bool(flexibility.get("rigid")))
 
-    def ensure(self, tree: Path, name: str, smiles: str) -> Draft:
+    def ensure(self, tree: Path, name: str, smiles: str, meant=None) -> Draft:
         tree = Path(tree)
         if not (tree / "partners" / name / "job.inp").is_file():
-            built = self._run(tree, "new", "--smiles", smiles, "--no-focus",
-                              "--draft", f"partners/{name}")
-            if built.returncode != 0:
-                raise ArmError(f"new --smiles {smiles!r} was refused: "
-                               f"{(built.stdout + built.stderr).strip()[-300:]}")
-        return self.read(tree, name, smiles)
+            self._build(tree, name, smiles)
+        return self._as_meant(tree, name, smiles, self.read(tree, name, smiles), meant)
 
 
 # --------------------------------------------------------------------------
@@ -705,6 +725,48 @@ class Plan:
         self.checks[key] = answer
         return answer
 
+    def planned_pairs(self, ec: str) -> set:
+        """The set's pairs in the EC's numbering, each as (i, j) with i < j."""
+        document = self.set_document(ec)
+        if document is None:
+            return set()
+        return {tuple(sorted(pair)) for pair in document["resolved"]["changes"]}
+
+    def unplanned(self, ec: str, one: str, two: str, redo: int) -> list:
+        """The pairs `changes` lists as formed or broken between two jobs that
+        are not the set's, each (i, j) with i < j: a push step that left the
+        set. Cached per redo of the step, since a redo is a new job."""
+        key = (one, two, "unplanned", redo)
+        if key in self.checks:
+            return self.checks[key]
+        if self.view is None:
+            return []
+        document = self.view.reader.json("changes", one, two, "--json") or {}
+        planned = self.planned_pairs(ec)
+        found = sorted({tuple(sorted(pair))
+                        for pair in (document.get("formed") or [])
+                        + (document.get("broken") or [])} - planned)
+        self.checks[key] = found
+        return found
+
+    def held_pairs(self, ec: str) -> list:
+        """The pairs outside the set the push already holds: each `{ B I J
+        ... C }` row of a step's input that is not a bond of the set. Read
+        from the tree, so a resumed run holds what the cut one held."""
+        if self.view is None:
+            return []
+        planned = self.planned_pairs(ec)
+        found, step = set(), 1
+        while self.view.exists(f"{ec}/push/s{step}"):
+            text = self.view.input_text(f"{ec}/push/s{step}") or ""
+            for first, second in re.findall(r"\{\s*B\s+(\d+)\s+(\d+)\s+\S+\s+C\s*\}",
+                                            text):
+                pair = tuple(sorted((int(first), int(second))))
+                if pair not in planned:
+                    found.add(pair)
+            step += 1
+        return sorted(found)
+
     def announce(self, key, line: str) -> list:
         """A check line, the first time its check is made: the chain prints
         and runs it once, however often the pass asks."""
@@ -831,7 +893,9 @@ def _push_full(plan: Plan, ec: str) -> list:
     """The push from S: s1..sN, each from the step before, then the free
     optimisation into the Target complex."""
     source = plan.source(ec)
-    lines = [f"mkdir -p {ec}/push"]
+    lines = [f"mkdir -p {ec}/push",
+             f"# after each step, a bond outside the set in `orcamon changes {source} "
+             f"{ec}/push/sK` moves it aside and redoes it with --push-hold I J"]
     for step in range(1, PUSH_STEPS + 1):
         previous = source if step == 1 else f"{ec}/push/s{step - 1}"
         lines += [
@@ -921,9 +985,11 @@ def _plan_prefix(plan: Plan) -> list:
         lines.append("mkdir -p partners")
         for name in ("A", "B"):
             if not exists(f"partners/{name}"):
+                given = plan.drafts[name].mult_given
                 lines.append(f"orcamon new --smiles "
                              f"'{run['smiles'][0 if name == 'A' else 1]}' "
-                             f"--no-focus --draft partners/{name}")
+                             + (f"--mult {given} " if given is not None else "")
+                             + f"--no-focus --draft partners/{name}")
         for name in ("A", "B"):
             lines.append(f"orcamon sites partners/{name} --no-fukui --json")
     if run.get("given") == "product" and run.get("product"):
@@ -1087,7 +1153,7 @@ def _chain(plan: Plan, ec: str, number: int, ec_i: int, ec_j: int,
         return lines
     announce(("irc-check",), f"orcamon changes {ts_job}/RC {ts_job}/PC "
              f"--against {set_job}")
-    lines.append(f"# {ec}: the chain is finished (RC and PC have no imaginary mode)")
+    lines.append(f"# {ec}: the chain is finished (RC and PC are minima)")
     return lines
 
 
@@ -1111,6 +1177,22 @@ def _irc_chain(plan: Plan, ec: str, ts_job: str) -> list:
         lines.append(f"orcamon run {ts_job}/irc --no-focus")
         lines.append(f"orcamon wait {ts_job}/irc --until done --timeout {plan.timeout('IRC_TIMEOUT')}")
         return lines
+    from . import scorer
+
+    def kept(retry):
+        """Whether the retry keeps a mode a minimum may not keep; a soft one
+        is named once and the endpoint passes."""
+        modes = view.imaginary(retry) if view is not None else None
+        if scorer.stiff_modes(modes):
+            return True
+        if modes:
+            cm1 = ", ".join(f"{mode['cm1']:.0f}" for mode in modes)
+            lines.extend(plan.announce(
+                (ec, retry, "soft"),
+                f"# {ec}: {retry} keeps a soft mode ({cm1} cm-1, under "
+                f"{scorer.SOFT_MODE:.0f}): taken as a minimum"))
+        return False
+
     rc_point, pc_point = plan.irc_points(ec, ts_job)
     for side, point in (("RC", rc_point), ("PC", pc_point)):
         job = f"{ts_job}/{side}"
@@ -1123,7 +1205,7 @@ def _irc_chain(plan: Plan, ec: str, ts_job: str) -> list:
                 lines.append(f"orcamon run {job} --no-focus")
                 lines.append(f"orcamon wait {job} --until done --timeout {plan.timeout('OPT_TIMEOUT')}")
                 return lines
-            if view is not None and view.imaginary(retry):
+            if kept(retry):
                 return stop(f"endpoints failed: {retry} keeps an imaginary mode")
             continue
         if view is not None and view.imaginary(job):
@@ -1133,7 +1215,7 @@ def _irc_chain(plan: Plan, ec: str, ts_job: str) -> list:
                 lines.append(f"orcamon run {retry} --no-focus")
                 lines.append(f"orcamon wait {retry} --until done --timeout {plan.timeout('OPT_TIMEOUT')}")
                 return lines
-            if view is not None and view.imaginary(retry):
+            if kept(retry):
                 return stop(f"endpoints failed: {retry} keeps an imaginary mode")
     return lines
 
@@ -1153,11 +1235,25 @@ def _push_chain(plan: Plan, ec: str, source: str, set_job: str):
     lines = []
     for step in range(1, PUSH_STEPS + 1):
         job = f"{ec}/push/s{step}"
-        if finished(job):
-            continue
         previous = source if step == 1 else f"{ec}/push/s{step - 1}"
+        held = plan.held_pairs(ec)
+        if finished(job):
+            # A step that formed or broke a bond outside the set is moved
+            # aside and redone with those pairs held where S has them.
+            redo = next(number for number in range(1, PUSH_REDOS + 2)
+                        if not view.exists(f"{job}-unheld-{number}"))
+            strayed = [pair for pair in plan.unplanned(ec, source, job, redo)
+                       if pair not in held]
+            if not strayed or redo > PUSH_REDOS or view.exists(f"{job}-refused"):
+                continue
+            pairs = " ".join(f"{i}-{j}" for i, j in strayed)
+            lines.append(f"# {ec}: push step {step} changed {pairs} outside the set: "
+                         f"redone with them held")
+            lines.append(f"mv {job} {job}-unheld-{redo}")
+            held = sorted(set(held) | set(strayed))
+        holds = "".join(f" --push-hold {i} {j}" for i, j in held)
         lines.append(f"orcamon derive {previous} --from-set {set_job} --stage target "
-                     f"--push {step}/{PUSH_STEPS} --push-start {source} "
+                     f"--push {step}/{PUSH_STEPS} --push-start {source}{holds} "
                      f"--keywords {keywords('Opt', plan.pal, plan.solvent)} --no-focus "
                      f"--draft {job}")
         lines.append(f"orcamon run {job} --no-focus")
@@ -1228,7 +1324,7 @@ def _push_fallback(plan: Plan, ec: str, number: int, failed_jobs,
     lines.extend(plan.announce((ec, "push-irc-check"),
                                f"orcamon changes {ts_job}/RC {ts_job}/PC "
                                f"--against {ec}/set.json"))
-    lines.append(f"# {ec}: the chain is finished (RC and PC have no imaginary mode)")
+    lines.append(f"# {ec}: the chain is finished (RC and PC are minima)")
     return lines
 
 
@@ -1466,6 +1562,10 @@ def execute(arm, tree, env, line: str):
     if line.startswith("mkdir "):
         (tree / line.split(None, 2)[2]).mkdir(parents=True, exist_ok=True)
         return None
+    if line.startswith("mv "):
+        source, target = shlex.split(line)[1:3]
+        (tree / source).rename(tree / target)
+        return None
     argv = shlex.split(line)
     if not argv or argv[0] != "orcamon":
         return None
@@ -1482,6 +1582,23 @@ def execute(arm, tree, env, line: str):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(done.stdout)
     return done
+
+
+def restore_unheld(tree, job: str) -> bool:
+    """A held redo of a push step that ORCA refused, such as one whose holds
+    it could not impose together: the redo is moved aside as `-refused` and
+    the step's latest unheld run moved back, so the guard never ends a chain
+    the push without it would have gone on with. False for any other job."""
+    if not re.fullmatch(r"ec-\d+/push/s\d+", job):
+        return False
+    tree = Path(tree)
+    runs = [number for number in range(1, PUSH_REDOS + 1)
+            if (tree / f"{job}-unheld-{number}").is_dir()]
+    if not runs or (tree / f"{job}-refused").exists():
+        return False
+    (tree / job).rename(tree / f"{job}-refused")
+    (tree / f"{job}-unheld-{runs[-1]}").rename(tree / job)
+    return True
 
 
 def status(arm, tree, env, job: str) -> str:
@@ -1715,7 +1832,8 @@ def _run_once(arm, tree, run, entry, drafts, cores, limit_seconds, binaries,
 
     try:
         found = {name: drafts.ensure(tree, name,
-                                     run["smiles"][0 if name == "A" else 1])
+                                     run["smiles"][0 if name == "A" else 1],
+                                     entry.get("multiplicity"))
                  for name in ("A", "B")}
     except ArmError as exc:
         log(f"#   built failed: {exc}")
@@ -1864,12 +1982,16 @@ def _run_once(arm, tree, run, entry, drafts, cores, limit_seconds, binaries,
                            failed_ts=state["neb_failed"],
                            failed_jobs=state["ts_failed"],
                            attempted=state["attempted"])
-            steps = [line for line in lines if line.startswith("orcamon ")]
+            steps = [line for line in lines if line.startswith(("orcamon ", "mv "))]
             if not steps:
                 return
             for line in steps:
                 if active["stop"].is_set():
                     return
+                if line.startswith("mv "):
+                    # The push guard moves a step aside before redoing it.
+                    execute_line(line)
+                    continue
                 verb = line.split()[1]
                 if verb in ("derive", "displace"):
                     draft = _draft_of(line)
@@ -1915,6 +2037,8 @@ def _run_once(arm, tree, run, entry, drafts, cores, limit_seconds, binaries,
                     if job == f"{ec}/push/ts":
                         state["ts_failed"].add(job)
                         return
+                    if restore_unheld(tree, job):
+                        break
                     if job in state["resumed"] and not view.finished(job):
                         state["unrunnable"] = (
                             job, (done.stdout + done.stderr).strip()[-300:])
@@ -1937,6 +2061,8 @@ def _run_once(arm, tree, run, entry, drafts, cores, limit_seconds, binaries,
                             # when `run` itself reports it.
                             state["ts_failed"].add(job)
                             return
+                        if restore_unheld(tree, job):
+                            break
                         state["failed"].append(job)
                         return
                     if done is not None and done.returncode != 0:

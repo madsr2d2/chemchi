@@ -21941,6 +21941,54 @@ def test_derive_push_holds_a_broken_bond_past_its_target():
             check("a broken bond past its target is held", False, failed)
 
 
+def test_derive_push_holds_a_pair_outside_the_set():
+    print("\n#284: --push-hold I J holds a pair outside the set at its length in the "
+          "push's start, after the set's own rows, and refuses what it cannot mean")
+    import math
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        failed = _hydride_set(root)
+        sum_fc = _RADIUS_H + _RADIUS_C
+        if failed is None:
+            formed, formed_start, broken, broken_start = _push_lengths(root)
+            # Methoxide's O (4) and formaldehyde's C (6): no bond of the set.
+            held = math.dist(_HYDRIDE_EC[4][1:], _HYDRIDE_EC[6][1:])
+            code, out, err = _derive(
+                root, "ec", "--from-set", str(root / "ec.json"),
+                "--stage", "target", "--push", "3/6", "--push-start", "ec",
+                "--push-hold", "4", "6", "--keywords", "! XTB Opt",
+                "--draft", str(root / "h3"), "--no-focus")
+            lines = _geom_lines(root / "h3" / "job.inp") if code == 0 else []
+            expected = _push_lines(formed, (formed_start, broken_start), broken,
+                                   (sum_fc * 1.0, sum_fc * 1.6), 3, 6)
+            expected = expected[:-2] + [f"{{ B 4 6 {held:.3f} C }}", "end", "end"]
+            check("the held pair follows the set's rows at its length in S",
+                  code == 0 and lines == expected,
+                  f"exit {code} {lines} expected {expected} {(out + err).strip()[:200]}")
+            base = ["--from-set", str(root / "ec.json"), "--stage", "target",
+                    "--push", "3/6", "--push-start", "ec"]
+            pair = formed
+            for index, (name, argv) in enumerate((
+                    ("--push-hold without --push", ["--from-set", str(root / "ec.json"),
+                                               "--stage", "target", "--push-hold", "4", "6"]),
+                    ("--push-hold on a pair of the set",
+                     base + ["--push-hold", str(pair[1]), str(pair[0])]),
+                    ("--push-hold on one atom", base + ["--push-hold", "4", "4"]),
+                    ("--push-hold past the last atom", base + ["--push-hold", "4", "9"]),
+                    ("--push-hold that is not two numbers", base + ["--push-hold", "4", "x"]))):
+                draft = root / f"bad{index}"
+                code, out, err = _derive(root, "ec", *argv, "--keywords", "! XTB Opt",
+                                         "--draft", str(draft), "--no-focus")
+                check(f"{name} exits 2 and writes no draft",
+                      code == 2 and not draft.exists(),
+                      f"exit {code} {(out + err).strip()[:200]}")
+        else:
+            check("the held pair follows the set's rows", False, failed)
+
+
 def test_derive_push_steps_the_aligned_stage():
     print("\n#284: --push with --stage aligned walks the formed inter-partner bond "
           "from its start to sum + 1.2 A, so the Aligned EC is approached in steps")
@@ -32465,7 +32513,7 @@ def test_the_benchmark_scorer_stage_order():
         entry = _bench_staged_entry(1)
         tree, _ = _bench_plain_tree(base, entry=entry)
         _bench_opt(tree, "ec-1/ts/PC", _BENCH_PC,
-                   values=[0.0] * 6 + [-40.0] + [30.0 + i for i in range(8)])
+                   values=[0.0] * 6 + [-80.0] + [30.0 + i for i in range(8)])
         result = score("endpoints", tree, entry)
         check("a passing TS whose endpoint keeps a mode is endpoints failed",
               result.get("verdict") == "endpoints failed", f"{result}")
@@ -32921,7 +32969,8 @@ def test_the_benchmark_scores_a_barrierless_neb_path():
 
 
 def test_the_benchmark_fails_on_endpoints():
-    print("\n#260: an endpoint that keeps an imaginary mode fails, and its -2 fixes it")
+    print("\n#260: an endpoint that keeps an imaginary mode fails, and its -2 fixes it; "
+          "#284: a mode under 50 cm-1 is a loose complex's soft mode and passes")
     import tempfile
     from pathlib import Path
 
@@ -32935,7 +32984,14 @@ def test_the_benchmark_fails_on_endpoints():
         done = _bench_cli(repo, "--benchmark", "--score-tree", str(tree),
                           "--entry", "T1", "--set", str(setfile), "--json")
         result = ((_bench_json(done) or {}).get("entries") or [{}])[0]
-        check("a PC with one imaginary mode and no -2 is endpoints failed",
+        check("a PC whose only imaginary mode is -40 cm-1 scores, as a soft mode",
+              result.get("verdict") == "hit", f"{result}")
+        _bench_opt(tree, "ec-1/ts/PC", _BENCH_PC,
+                   values=[0.0] * 6 + [-80.0] + [30.0 + index for index in range(8)])
+        done = _bench_cli(repo, "--benchmark", "--score-tree", str(tree),
+                          "--entry", "T1", "--set", str(setfile), "--json")
+        result = ((_bench_json(done) or {}).get("entries") or [{}])[0]
+        check("a PC with a -80 cm-1 mode and no -2 is endpoints failed",
               result.get("verdict") == "endpoints failed", f"{result}")
         _bench_opt(tree, "ec-1/ts/PC-2", _BENCH_PC)
         done = _bench_cli(repo, "--benchmark", "--score-tree", str(tree),
@@ -33079,7 +33135,7 @@ def test_the_benchmark_scores_a_fallback_ts():
         tree = tree_with("endpoints")
         _bench_opt(tree, "ec-1/push/ts/RC", _BENCH_RC)
         _bench_opt(tree, "ec-1/push/ts/PC", target,
-                   values=[0.0] * 6 + [-40.0] + [30.0 + index for index in range(8)])
+                   values=[0.0] * 6 + [-80.0] + [30.0 + index for index in range(8)])
         result = scored("endpoints", tree)
         check("a fallback TS whose endpoint keeps an imaginary mode is endpoints "
               "failed", result.get("verdict") == "endpoints failed", f"{result}")
@@ -34883,13 +34939,14 @@ def test_the_benchmark_arm_lists_its_runs():
           f"{sorted(in_scope - set(served))} {sorted(set(served) - in_scope)} "
           f"{collections.Counter(served.values())}")
     failures = [line for line in done.stdout.splitlines() if "built failed" in line]
-    check("only R69's [SiH2] fails to build, and nothing is corrected",
-          len(failures) == 1 and "R69" in failures[0]
-          and "multiplicity 3 (orcamon) vs 1 (set)" in failures[0], f"{failures}")
+    check("no entry fails to build: R69's [SiH2] is rebuilt as the set's singlet",
+          failures == [] and "orcamon new --smiles '[SiH2]' --mult 1 --no-focus "
+          "--draft partners/A" in done.stdout.splitlines(), f"{failures}")
 
 
-def test_the_benchmark_arm_reports_built_failed():
-    print("\n#262: --dry --entries R69 reports built failed and prints no chain")
+def test_the_benchmark_arm_builds_r69_as_the_singlet():
+    print("\n#262, #284: --dry --entries R69 builds the singlet silylene with --mult 1 "
+          "and prints its chain")
     from pathlib import Path
 
     repo = Path(__file__).resolve().parents[1]
@@ -34898,12 +34955,11 @@ def test_the_benchmark_arm_reports_built_failed():
     check("the run is the only one and names R69's pair",
           done.returncode == 0 and "# 1 runs over 2 forming bonds" in lines
           and "# run 1: [SiH2] + [H][H]" in lines, f"{lines[:4]}")
-    check("it serves the entry and names both multiplicities",
+    check("it serves the entry and builds no failure",
           "#   serves R69" in lines
-          and any("R69: built failed: [SiH2]: multiplicity 3 (orcamon) vs 1 (set)"
-                  in line for line in lines), f"{lines[:6]}")
-    check("no chain line is printed for the run",
-          not any(line.startswith("orcamon ") for line in lines), f"{lines[:8]}")
+          and not any("built failed" in line for line in lines), f"{lines[:6]}")
+    check("the chain goes on to the docking",
+          any(line.startswith("orcamon dock ") for line in lines), f"{lines[:12]}")
 
 
 def test_the_benchmark_arm_maps_the_pair_through_symmetry():
@@ -35047,6 +35103,92 @@ def test_the_benchmark_arm_takes_guest_points():
               dock == "" and len(derives) == 1, f"{dock} {derives}")
         check("its one EC is the structure energies names as job.docker.xyz",
               _bench_option(opt, "--point") == "2", opt)
+
+
+def test_the_benchmark_arm_redoes_a_push_step_that_leaves_the_set():
+    print("\n#284: a push step that forms or breaks a bond outside the set is moved "
+          "aside and redone with those pairs held where S has them, and every "
+          "later step holds them too")
+    import tempfile
+    from pathlib import Path
+
+    repo = Path(__file__).resolve().parents[1]
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        entry = _bench_pair_entry("S2", _BENCH_METHANE, _BENCH_METHANE,
+                                  [[1, 6]], ("C", "C"))
+        setfile = _bench_set(root, [entry])
+        tree = root / "tree"
+        tree.mkdir()
+        _bench_chain_ready(tree, entry, aligned=2.00)
+        _bench_opt(tree, "ec-1/push/s1", _bench_pair_atoms(1.90))
+        _bench_opt(tree, "ec-1/push/s2", _bench_pair_atoms(1.80))
+        # In s3, B's H8 has left its carbon (5) for A's H1: H1-H8 forms and
+        # C5-H8 breaks, neither a bond of the set (C0-C5).
+        strayed = _bench_pair_atoms(1.70)
+        strayed[8] = ("H", 0.30, 1.09, 0.0)
+        _bench_opt(tree, "ec-1/push/s3", strayed)
+        done = _bench_arm(repo, "--tree", str(tree), "--entries", "S2",
+                          "--set", str(setfile))
+        lines = done.stdout.splitlines()
+        check("the strayed step is moved aside",
+              "mv ec-1/push/s3 ec-1/push/s3-unheld-1" in lines, done.stdout[-600:])
+        redo = _bench_plan_line(done.stdout, "orcamon derive ec-1/push/s2 ")
+        check("and redone from s2 with both pairs held",
+              "--push 3/6" in redo and "--push-hold 1 8" in redo
+              and "--push-hold 5 8" in redo and "--draft ec-1/push/s3" in redo, redo)
+
+        (tree / "ec-1" / "push" / "s3").rename(tree / "ec-1" / "push" / "s3-unheld-1")
+        held = _bench_job(tree, "ec-1/push/s3",
+                          "! XTB Opt\n%geom\n  Constraints\n    { B 0 5 1.700 C }\n"
+                          "    { B 1 8 2.000 C }\n    { B 5 8 1.090 C }\n  end\nend",
+                          _bench_pair_atoms(1.70))
+        (held / "job.out").write_text(_bench_out(_bench_pair_atoms(1.70)))
+        done = _bench_arm(repo, "--tree", str(tree), "--entries", "S2",
+                          "--set", str(setfile))
+        step = _bench_plan_line(done.stdout, "orcamon derive ec-1/push/s3 ")
+        check("the next step carries the holds",
+              "--push 4/6" in step and "--push-hold 1 8" in step
+              and "--push-hold 5 8" in step, done.stdout[-600:])
+        check("and nothing more is moved aside",
+              not any(line.startswith("mv ") for line in done.stdout.splitlines()),
+              done.stdout[-600:])
+
+
+def test_the_benchmark_arm_keeps_the_meant_spin_state():
+    print("\n#284: a partner whose SMILES reads another spin state is rebuilt with "
+          "the entry's --mult, and one of another electron count is not")
+    import tempfile
+    from pathlib import Path
+
+    repo = Path(__file__).resolve().parents[1]
+    silylene = (["Si", "H", "H"], [(0, 1), (0, 2)])
+    methyl = (["C", "H", "H", "H"], [(0, 1), (0, 2), (0, 3)])
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        # RDKit gives [SiH2] two radical electrons, so `new` writes a triplet;
+        # the entry is the singlet. [CH3] is a doublet: an odd count of its
+        # own, which no --mult 1 can mean.
+        spin = _bench_pair_entry("S2", silylene, _BENCH_HYDROGEN, [[1, 4]],
+                                 ("[SiH2]", "[H][H]"))
+        (root / "spin").mkdir()
+        done = _bench_arm(repo, "--entries", "S2",
+                          "--set", str(_bench_set(root / "spin", [spin])))
+        line = _bench_plan_line(done.stdout, "orcamon new --smiles '[SiH2]'")
+        check("the silylene is written with --mult 1",
+              _bench_option(line, "--mult") == "1", (done.stdout + done.stderr)[-400:])
+        other = _bench_plan_line(done.stdout, "orcamon new --smiles '[H][H]'")
+        check("and the partner new already reads as a singlet is written as before",
+              other != "" and "--mult" not in other, other)
+        radical = _bench_pair_entry("S3", methyl, (["H"], []), [[1, 5]],
+                                    ("[CH3]", "[H]"))
+        (root / "radical").mkdir()
+        done = _bench_arm(repo, "--entries", "S3",
+                          "--set", str(_bench_set(root / "radical", [radical])))
+        check("a doublet partner is not given --mult 1, and is named built failed",
+              "--mult" not in done.stdout
+              and "S3: built failed: [CH3]: multiplicity 2 (orcamon) vs 1 (set)"
+              in done.stdout, (done.stdout + done.stderr)[-400:])
 
 
 def test_the_benchmark_arm_steps_into_the_aligned_ec():
@@ -35551,8 +35693,8 @@ def test_the_benchmark_arm_retries_an_endpoint_once():
                                   [[1, 6]], ("C", "C"))
         setfile = _bench_set(root, [entry])
 
-        def tree_with(retry_imaginary):
-            tree = root / f"tree-{retry_imaginary}"
+        def tree_with(retry_imaginary, retry_cm1=-80.0):
+            tree = root / f"tree-{retry_imaginary}-{retry_cm1}"
             tree.mkdir()
             _bench_chain_ready(tree, entry, aligned=2.00, target=1.52)
             for step in range(1, 7):
@@ -35566,7 +35708,7 @@ def test_the_benchmark_arm_retries_an_endpoint_once():
                            len(_bench_pair_atoms(2.10)) * 3 - 7)])
             if retry_imaginary:
                 _bench_opt(tree, "ec-1/ts/RC-2", _bench_pair_atoms(2.10),
-                           values=[0.0] * 6 + [-40.0] + [30.0 + i for i in range(
+                           values=[0.0] * 6 + [retry_cm1] + [30.0 + i for i in range(
                                len(_bench_pair_atoms(2.10)) * 3 - 7)])
             return tree
 
@@ -35586,6 +35728,16 @@ def test_the_benchmark_arm_retries_an_endpoint_once():
               "# ec-1: endpoints failed" in done.stdout
               and "orcamon displace" not in done.stdout
               and "--draft ec-1/ts/PC" not in done.stdout,
+              f"{(done.stdout + done.stderr)[-400:]}")
+
+        tree = tree_with(True, retry_cm1=-40.0)
+        done = _bench_arm(repo, "--tree", str(tree), "--entries", "S2",
+                          "--set", str(setfile))
+        check("an RC-2 whose only mode is -40 cm-1 is a soft mode: the chain goes "
+              "on to the PC and says so",
+              "endpoints failed" not in done.stdout
+              and "--draft ec-1/ts/PC" in done.stdout
+              and "soft mode" in done.stdout,
               f"{(done.stdout + done.stderr)[-400:]}")
 
 
@@ -35863,6 +36015,11 @@ if os.environ.get("ORCAMON_TEST_FAIL") == relative:
     with open("job.out", "w") as handle:
         handle.write("ORCA finished by error termination in SCF\\n")
     sys.exit(1)
+fail_if = os.environ.get("ORCAMON_TEST_FAIL_IF")
+if fail_if and os.path.isfile("job.inp") and fail_if in open("job.inp").read():
+    with open("job.out", "w") as handle:
+        handle.write("ORCA finished by error termination in GSTEP\\n")
+    sys.exit(1)
 source = os.path.join(prepared, relative) if prepared else ""
 if source and os.path.isdir(source):
     for name in os.listdir(source):
@@ -35922,6 +36079,7 @@ def _bench_arm_env(base, log, tree, prepared, fail=None):
     env["ORCAMON_TEST_TREE"] = str(tree)
     env["ORCAMON_TEST_PREPARED"] = str(prepared)
     env.pop("ORCAMON_TEST_FAIL", None)
+    env.pop("ORCAMON_TEST_FAIL_IF", None)
     env.pop("ORCAMON_TEST_LATE_FAIL", None)
     env.pop("ORCAMON_TEST_SLEEP", None)
     env.pop("ORCAMON_TEST_PIDFILE", None)
@@ -36337,6 +36495,88 @@ def test_the_benchmark_record_separates_the_given_product():
               and "## The procedure arm, given the product" in text
               and "the given-product route" in text
               and "| hit | 1 |" in text, text[-900:])
+
+
+def test_the_benchmark_procedure_arm_redoes_a_strayed_push_step_end_to_end():
+    print("\n#284: on stand-ins, a push step that leaves the set is moved aside and "
+          "redone once with those pairs held, and the chain goes on to its hit")
+    import json
+    import tempfile
+    from pathlib import Path
+
+    repo = Path(__file__).resolve().parents[1]
+    with tempfile.TemporaryDirectory() as tmp:
+        base = Path(tmp)
+        standins = _bench_arm_standins(base)
+        tree = base / "scratch" / "orcamon-scenarios" / "benchmark" / "runs" / "run-1"
+        prepared = _bench_arm_prepare(base)
+        # The stand-in hands every redo of s3 this same output, in which B's
+        # H8 has left its carbon (5) for A's H3. The redo already holds both
+        # pairs, so only a new stray pair would move it aside again.
+        strayed = _bench_pair_atoms(2.00)
+        strayed[8] = ("H", 0.30, 0.0, 1.09)
+        _bench_opt(prepared, "ec-1/push/s3", strayed, energy=-75.0 + 3 * 0.001)
+        setfile = _bench_set(base, [_bench_arm_entry()])
+        outcome = base / "outcomes.jsonl"
+        env = _bench_arm_env(base, base / "calls.log", tree, prepared)
+        done = _bench_arm_run(repo, base, standins, outcome, base / "record",
+                              "--entries", "S2", "--set", str(setfile), "--keep",
+                              "--cores", "24", env=env)
+        check("the run exits 0", done.returncode == 0, (done.stdout + done.stderr)[-600:])
+        push = tree / "ec-1" / "push"
+        check("the strayed step was moved aside once",
+              (push / "s3-unheld-1").is_dir() and not (push / "s3-unheld-2").exists(),
+              f"{sorted(path.name for path in push.iterdir()) if push.is_dir() else []}")
+        later = (push / "s4" / "job.inp").read_text() if (push / "s4" / "job.inp").is_file() else ""
+        check("the next step holds both pairs",
+              "{ B 3 8 " in later and "{ B 5 8 " in later, later[:400])
+        scored = [json.loads(line) for line in outcome.read_text().splitlines()
+                  if line.strip() and json.loads(line).get("entry")]
+        check("and the entry is still scored a hit",
+              scored and scored[-1]["verdict"] == "hit", f"{scored[-1:]}")
+
+
+def test_the_benchmark_procedure_arm_restores_a_refused_held_step():
+    print("\n#284: a held redo ORCA refuses is moved aside and the unheld step "
+          "moved back, so the chain goes on as the push without the guard would")
+    import json
+    import tempfile
+    from pathlib import Path
+
+    repo = Path(__file__).resolve().parents[1]
+    with tempfile.TemporaryDirectory() as tmp:
+        base = Path(tmp)
+        standins = _bench_arm_standins(base)
+        tree = base / "scratch" / "orcamon-scenarios" / "benchmark" / "runs" / "run-1"
+        prepared = _bench_arm_prepare(base)
+        strayed = _bench_pair_atoms(2.00)
+        strayed[8] = ("H", 0.30, 0.0, 1.09)
+        _bench_opt(prepared, "ec-1/push/s3", strayed, energy=-75.0 + 3 * 0.001)
+        setfile = _bench_set(base, [_bench_arm_entry()])
+        outcome = base / "outcomes.jsonl"
+        env = _bench_arm_env(base, base / "calls.log", tree, prepared)
+        # ORCA refuses any input that holds H3-H8, as GSTEP refuses holds it
+        # cannot impose together.
+        env["ORCAMON_TEST_FAIL_IF"] = "{ B 3 8 "
+        done = _bench_arm_run(repo, base, standins, outcome, base / "record",
+                              "--entries", "S2", "--set", str(setfile), "--keep",
+                              "--cores", "24", env=env)
+        check("the run exits 0", done.returncode == 0, (done.stdout + done.stderr)[-600:])
+        push = tree / "ec-1" / "push"
+        names = sorted(path.name for path in push.iterdir()) if push.is_dir() else []
+        check("the refused redo is kept aside and the unheld step is back as s3",
+              "s3-refused" in names and "s3-unheld-1" not in names and "s3" in names,
+              f"{names}")
+        later = (push / "s4" / "job.inp").read_text() if (push / "s4" / "job.inp").is_file() else ""
+        check("the next step holds nothing outside the set",
+              later != "" and "{ B 3 8 " not in later and "{ B 5 8 " not in later,
+              later[:400])
+        check("no job is recorded as failed", not (tree / "run.json").exists(),
+              (tree / "run.json").read_text() if (tree / "run.json").exists() else "")
+        scored = [json.loads(line) for line in outcome.read_text().splitlines()
+                  if line.strip() and json.loads(line).get("entry")]
+        check("and the entry is still scored a hit",
+              scored and scored[-1]["verdict"] == "hit", f"{scored[-1:]}")
 
 
 def test_the_benchmark_procedure_arm_hits_end_to_end():
@@ -36966,6 +37206,7 @@ def _bench_agent_env(base, calls, state, dump=None, mode="ask-once"):
     env.pop("ORCAMON_TEST_SLEEP", None)
     env.pop("ORCAMON_TEST_PIDFILE", None)
     env.pop("ORCAMON_TEST_FAIL", None)
+    env.pop("ORCAMON_TEST_FAIL_IF", None)
     env.pop("ORCAMON_TEST_LATE_FAIL", None)
     return env
 
@@ -38604,6 +38845,7 @@ TESTS = [
     "test_derive_push_starts_from_s_not_prev",
     "test_derive_push_takes_an_ec_that_lists_b_first",
     "test_derive_push_holds_a_broken_bond_past_its_target",
+    "test_derive_push_holds_a_pair_outside_the_set",
     "test_derive_push_steps_the_aligned_stage",
     "test_derive_push_refuses_what_it_cannot_mean",
     "test_propose_expands_every_class",
@@ -38718,11 +38960,13 @@ TESTS = [
     "test_the_glossary_defines_the_condensed_graph_and_miss_stage",
     "test_the_benchmark_scores_a_sibling_reaction",
     "test_the_benchmark_arm_lists_its_runs",
-    "test_the_benchmark_arm_reports_built_failed",
+    "test_the_benchmark_arm_builds_r69_as_the_singlet",
     "test_the_benchmark_arm_maps_the_pair_through_symmetry",
     "test_the_benchmark_arm_reads_bonds_like_connectivity",
     "test_the_benchmark_arm_plans_the_dock_line",
     "test_the_benchmark_arm_takes_guest_points",
+    "test_the_benchmark_arm_redoes_a_push_step_that_leaves_the_set",
+    "test_the_benchmark_arm_keeps_the_meant_spin_state",
     "test_the_benchmark_arm_steps_into_the_aligned_ec",
     "test_the_benchmark_arm_stops_at_a_matching_aligned_ec",
     "test_the_benchmark_arm_dry_prints_the_set_chain_in_order",
@@ -38748,6 +38992,8 @@ TESTS = [
     "test_the_benchmark_procedure_arm_reports_a_failed_job",
     "test_the_benchmark_arm_records_a_refused_resolve",
     "test_the_benchmark_procedure_arm_hits_end_to_end",
+    "test_the_benchmark_procedure_arm_redoes_a_strayed_push_step_end_to_end",
+    "test_the_benchmark_procedure_arm_restores_a_refused_held_step",
     "test_the_benchmark_procedure_arm_takes_the_push_fallback",
     "test_the_benchmark_procedure_arm_reports_a_revert_for_every_set_size",
     "test_the_benchmark_procedure_arm_takes_the_fallback_after_a_revert",

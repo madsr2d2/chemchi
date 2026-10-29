@@ -2726,7 +2726,8 @@ def _benchmark_plan(args, listing, procedure) -> int:
                 entry = by_id[entry_id]
                 try:
                     found = {name: drafts.get(entry["smiles"][0 if name == "A" else 1],
-                                              name) for name in ("A", "B")}
+                                              name, entry.get("multiplicity"))
+                             for name in ("A", "B")}
                 except procedure.ArmError as exc:
                     built[entry_id] = None
                     failures.append((entry_id, f"built failed: {exc}"))
@@ -2774,7 +2775,8 @@ def _benchmark_arm_tree(args, document, by_id, wanted, drafts, arm, scorer, core
     (tree / "partners").mkdir(exist_ok=True)
     try:
         found = {name: drafts.ensure(tree, name,
-                                     run["smiles"][0 if name == "A" else 1])
+                                     run["smiles"][0 if name == "A" else 1],
+                                     entry.get("multiplicity"))
                  for name in ("A", "B")}
     except procedure.ArmError as exc:
         print(f"#   {entry['id']}: built failed: {exc}")

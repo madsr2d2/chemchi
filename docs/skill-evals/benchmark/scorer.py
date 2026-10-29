@@ -41,7 +41,17 @@ JOB_FAILED = "job failed"
 # barrier (#283).
 PRODUCT_REACHED = "already holds the set's product"
 
+# An endpoint's leftover imaginary mode under this is a loose complex's soft
+# mode, xtb's flat surface rather than a saddle: the endpoint still counts as
+# a minimum, and the arm names the mode (#284).
+SOFT_MODE = 50.0   # cm-1
+
 _EC_DIR = re.compile(r"^ec-(\d+)$")
+
+
+def stiff_modes(imaginary) -> list:
+    """The imaginary modes a minimum may not keep: those of SOFT_MODE or more."""
+    return [mode for mode in imaginary or [] if abs(mode["cm1"]) >= SOFT_MODE]
 
 
 def rank(stage: str) -> int:
@@ -317,8 +327,8 @@ def _gate(reader: Reader, job: str, pairs) -> bool:
 
 def _endpoint(reader: Reader, ts_job: str, name: str):
     """The endpoint's bonds and elements, from its `-2` re-optimisation when
-    it exists: None when the job is missing, keeps an imaginary mode, or
-    cannot be read."""
+    it exists: None when the job is missing, keeps an imaginary mode of
+    SOFT_MODE or more, or cannot be read."""
     job = None
     for candidate in (f"{ts_job}/{name}-2", f"{ts_job}/{name}"):
         if reader.exists(candidate):
@@ -327,7 +337,7 @@ def _endpoint(reader: Reader, ts_job: str, name: str):
     if job is None:
         return None
     imaginary = reader.imaginary(job)
-    if imaginary is None or imaginary:
+    if imaginary is None or stiff_modes(imaginary):
         return None
     bonds, elements = reader.bonds(job), reader.elements(job)
     if bonds is None or elements is None:

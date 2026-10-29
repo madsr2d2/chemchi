@@ -135,6 +135,9 @@ def add_arguments(p) -> None:
     p.add_argument("--push", metavar="K/N",
                    help="with --stage: write step K of N toward the stage, every "
                         "bond it holds at start + (target - start) x K/N")
+    p.add_argument("--push-hold", nargs=2, action="append", metavar=("I", "J"),
+                   help="with --push: also hold the pair I-J, outside the set, at its "
+                        "length in the push's start; repeatable")
     p.add_argument("--push-start", metavar="JOB",
                    help="with --push: the job whose geometry each start is measured "
                         "in (the optimised EC toward the Aligned EC, S toward the Target)")
@@ -485,6 +488,9 @@ def _check_push_flags(args) -> tuple:
     if args.push is None:
         if args.push_start is not None:
             raise UsageError("--push-start works with --push: it names the push's start")
+        if args.push_hold is not None:
+            raise UsageError("--push-hold works with --push: it holds a pair at its "
+                             "length in the push's start")
         return None
     if args.push_start is None:
         raise UsageError("--push needs --push-start: the job whose geometry the "
@@ -543,7 +549,29 @@ def _push_constraints(args, opts: Common, elements: list, document: dict,
         if (i, j) in broken:
             length = max(length, measured)
         rows.append((i, j, measured + (length - measured) * step / count))
+    for i, j in _held_pairs(args, elements, {tuple(sorted((i, j))) for i, j, _ in target}):
+        rows.append((i, j, measure(start.atoms, (i, j))[1]))
     return rows
+
+
+def _held_pairs(args, elements: list, planned: set) -> list:
+    """`--push-hold`'s pairs as `(i, j)` with i < j: each two atoms of the EC,
+    neither a pair the stage already holds. A push that formed or broke a
+    bond outside the set is redone with that pair held where S has it."""
+    pairs = []
+    for first, second in args.push_hold or []:
+        try:
+            i, j = sorted((int(first), int(second)))
+        except ValueError:
+            raise UsageError(f"--push-hold takes two atom numbers: got {first} {second}") from None
+        if i == j or i < 0 or j >= len(elements):
+            raise UsageError(f"--push-hold {first} {second}: two different atoms of the "
+                             f"{len(elements)} the EC has, numbered from 0")
+        if (i, j) in planned:
+            raise UsageError(f"--push-hold {first} {second} is a bond of the set: the push "
+                             "already holds it")
+        pairs.append((i, j))
+    return pairs
 
 
 def _constraints_from_flags(args, opts: Common, atoms: list) -> list:
