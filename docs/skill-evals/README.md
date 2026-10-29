@@ -444,9 +444,9 @@ searches, the docking job, then per EC the optimisation, the resolved set,
 the Aligned EC's constrained and free jobs, the push's six constrained steps,
 the Target complex's free job, the NEB-TS `Freq`, the gate, duplicate check,
 IRC and endpoints, and -- when the NEB-TS fails, its TS fails the gate or
-its IRC is another reaction -- the push's fallback `OptTS Freq` with its IRC and endpoints. A value the tree
-has not given yet is a named placeholder (`K`, `P`, `ATOMS`, `EC_I`,
-`IRC_RC_POINT`, ...). `--tree DIR` decides the next step from a synthetic
+its IRC is another reaction -- the push's fallback `OptTS Freq` with its IRC
+and endpoints. A value the tree has not given yet is a named placeholder
+(`K`, `P`, `ATOMS`, `EC_I`, `IRC_RC_POINT`, ...). `--tree DIR` decides the next step from a synthetic
 tree's finished jobs, so a pre-written tree at any stage shows real values;
 `--cores` sets the physical core count the `PALn` rule divides between the
 chains. No binary is started: the drafts are written with
