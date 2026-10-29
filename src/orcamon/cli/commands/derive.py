@@ -133,11 +133,11 @@ def add_arguments(p) -> None:
     p.add_argument("--stage", choices=("aligned", "target"),
                    help="with --from-set: which stage of the chain to constrain for")
     p.add_argument("--push", metavar="K/N",
-                   help="with --stage target: write step K of N of the push, every "
-                        "set bond at start + (target - start) x K/N")
+                   help="with --stage: write step K of N toward the stage, every "
+                        "bond it holds at start + (target - start) x K/N")
     p.add_argument("--push-start", metavar="JOB",
-                   help="with --push: the job whose geometry the push's start is "
-                        "measured in (the chain's S)")
+                   help="with --push: the job whose geometry each start is measured "
+                        "in (the optimised EC toward the Aligned EC, S toward the Target)")
     qm = p.add_mutually_exclusive_group()
     qm.add_argument("--qm-atoms", metavar="SPEC",
                     help="set the input's QMAtoms to these atoms")
@@ -489,9 +489,9 @@ def _check_push_flags(args) -> tuple:
     if args.push_start is None:
         raise UsageError("--push needs --push-start: the job whose geometry the "
                          "push starts from")
-    if args.from_set is None or args.stage != "target":
-        raise UsageError("--push needs --from-set and --stage target: a push step "
-                         "walks the resolved set's bonds toward their targets")
+    if args.from_set is None or args.stage is None:
+        raise UsageError("--push needs --from-set and --stage: a push step walks "
+                         "the resolved set's bonds toward their stage's targets")
     for given, name in ((args.scan_distance is not None or args.scan_angle is not None
                          or args.scan_dihedral is not None or args.scan_from is not None,
                          "a --scan-*"),
@@ -528,15 +528,19 @@ def _push_start(opts: Common, elements: list, argument: str):
 
 def _push_constraints(args, opts: Common, elements: list, document: dict,
                       target: list, step: int, count: int) -> list:
-    """The push step's rows: each set bond at `start + (target - start) x K/N`,
-    its start measured in `--push-start`. A broken bond that starts past its
-    target is held at its start: the push never shortens a bond the set
-    breaks. The target stage has one row per change, in the set's order."""
+    """The push step's rows: each bond the stage holds at
+    `start + (target - start) x K/N`, its start measured in `--push-start`.
+    A broken bond that starts past its target is held at its start: the push
+    never shortens a bond the set breaks. The aligned stage holds only the
+    formed bonds between the partners, so a row is told broken by its pair."""
     start = _push_start(opts, elements, args.push_start)
+    broken = {tuple(pair) for change, pair in zip(document["changes"],
+                                                  document["resolved"]["changes"])
+              if change["kind"] == "broken"}
     rows = []
-    for change, (i, j, length) in zip(document["changes"], target):
+    for i, j, length in target:
         measured = measure(start.atoms, (i, j))[1]
-        if change["kind"] == "broken":
+        if (i, j) in broken:
             length = max(length, measured)
         rows.append((i, j, measured + (length - measured) * step / count))
     return rows

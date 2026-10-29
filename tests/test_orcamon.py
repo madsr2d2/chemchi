@@ -21941,6 +21941,46 @@ def test_derive_push_holds_a_broken_bond_past_its_target():
             check("a broken bond past its target is held", False, failed)
 
 
+def test_derive_push_steps_the_aligned_stage():
+    print("\n#284: --push with --stage aligned walks the formed inter-partner bond "
+          "from its start to sum + 1.2 A, so the Aligned EC is approached in steps")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        failed = _hydride_set(root)
+        sum_fc = _RADIUS_H + _RADIUS_C
+        if failed is None:
+            formed, formed_start, _broken, _broken_start = _push_lengths(root)
+            for step in (1, 3, 6):
+                code, out, err = _derive(
+                    root, "ec", "--from-set", str(root / "ec.json"),
+                    "--stage", "aligned", "--push", f"{step}/6",
+                    "--push-start", "ec", "--keywords", "! XTB Opt",
+                    "--draft", str(root / f"a{step}"), "--no-focus")
+                lines = _geom_lines(root / f"a{step}" / "job.inp") if code == 0 else []
+                value = formed_start + (sum_fc + 1.2 - formed_start) * step / 6
+                check(f"step {step}/6 holds only the formed bond, {step}/6 of the way "
+                      f"to sum + 1.2 A",
+                      code == 0 and lines == ["%geom", "Constraints",
+                                              f"{{ B {formed[0]} {formed[1]} "
+                                              f"{value:.3f} C }}", "end", "end"],
+                      f"exit {code} {lines} {(out + err).strip()[:200]}")
+            code, out, err = _derive(
+                root, "ec", "--from-set", str(root / "ec.json"),
+                "--stage", "aligned", "--keywords", "! XTB Opt",
+                "--draft", str(root / "jump"), "--no-focus")
+            jumped = _geom_lines(root / "jump" / "job.inp") if code == 0 else []
+            last = root / "a6" / "job.inp"
+            stepped = _geom_lines(last) if last.is_file() else []
+            check("the last step writes the same lines as --stage aligned alone",
+                  jumped != [] and stepped == jumped, f"{stepped} {jumped}")
+        else:
+            for label in ("step 1/6", "step 3/6", "step 6/6", "the last step"):
+                check(label, False, failed)
+
+
 def test_derive_push_refuses_what_it_cannot_mean():
     print("\n#287: each push refusal exits 2 and writes no draft")
     import tempfile
@@ -21969,11 +22009,9 @@ def test_derive_push_refuses_what_it_cannot_mean():
         base = ["--from-set", str(root / "ec.json"), "--stage", "target",
                 "--push-start", "ec"]
         cases = [
-            ("--push without --stage target", ["--push", "1/6", "--from-set",
-                                               str(root / "ec.json")]),
-            ("--push with the aligned stage", ["--push", "1/6", "--from-set",
-                                               str(root / "ec.json"),
-                                               "--stage", "aligned"]),
+            ("--push without --stage", ["--push", "1/6", "--from-set",
+                                        str(root / "ec.json"), "--push-start", "ec"]),
+            ("--push without --from-set", ["--push", "1/6", "--push-start", "ec"]),
             ("--push without --push-start", ["--push", "1/6", "--from-set",
                                              str(root / "ec.json"),
                                              "--stage", "target"]),
@@ -32552,7 +32590,12 @@ def test_the_benchmark_arm_dry_prints_the_set_chain_in_order():
             "orcamon propose partners/A partners/B --mapped",
             "orcamon derive ec --point",
             "orcamon propose --resolve ec-1/opt --out ec-1/set.json",
-            "orcamon derive ec-1/opt --from-set ec-1/set.json --stage aligned",
+        ]
+        for step in range(1, 7):
+            previous = "ec-1/opt" if step == 1 else f"ec-1/align/s{step - 1}"
+            order.append(f"orcamon derive {previous} --from-set ec-1/set.json "
+                         f"--stage aligned --push {step}/6 --push-start ec-1/opt")
+        order += [
             "orcamon derive ec-1/aligned-constrained --like ec-1/opt",
             "orcamon changes ec-1/opt ec-1/aligned --against",
         ]
@@ -35006,6 +35049,48 @@ def test_the_benchmark_arm_takes_guest_points():
               _bench_option(opt, "--point") == "2", opt)
 
 
+def test_the_benchmark_arm_steps_into_the_aligned_ec():
+    print("\n#284: the arm approaches the Aligned EC in six constrained steps from "
+          "the optimised EC, the last of them the constrained job")
+    import tempfile
+    from pathlib import Path
+
+    repo = Path(__file__).resolve().parents[1]
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        entry = _bench_pair_entry("S2", _BENCH_METHANE, _BENCH_METHANE,
+                                  [[1, 6]], ("C", "C"))
+        setfile = _bench_set(root, [entry])
+        tree = root / "tree"
+        tree.mkdir()
+        _bench_ec_job(tree)
+        _bench_opt(tree, "ec-1/opt", _bench_pair_atoms(3.70))
+        _bench_write_set(tree, "ec-1", entry)
+        steps = []
+        for step in range(1, 7):
+            done = _bench_arm(repo, "--tree", str(tree), "--entries", "S2",
+                              "--set", str(setfile))
+            steps.append(_bench_plan_line(done.stdout, "orcamon derive ")
+                         if " --stage aligned " in done.stdout else "")
+            job = (f"ec-1/align/s{step}" if step < 6 else "ec-1/aligned-constrained")
+            _bench_opt(tree, job, _bench_pair_atoms(3.70 - step * 0.1))
+        for step, line in enumerate(steps, 1):
+            previous = "ec-1/opt" if step == 1 else f"ec-1/align/s{step - 1}"
+            draft = f"ec-1/align/s{step}" if step < 6 else "ec-1/aligned-constrained"
+            check(f"aligned step {step}/6 derives from {previous} into {draft}",
+                  line.startswith(f"orcamon derive {previous} --from-set "
+                                  "ec-1/set.json --stage aligned ")
+                  and _bench_option(line, "--push") == f"{step}/6"
+                  and _bench_option(line, "--push-start") == "ec-1/opt"
+                  and _bench_option(line, "--draft") == draft, line)
+        done = _bench_arm(repo, "--tree", str(tree), "--entries", "S2",
+                          "--set", str(setfile))
+        free = _bench_plan_line(done.stdout, "orcamon derive ec-1/aligned-constrained "
+                                "--like ec-1/opt")
+        check("then the free Aligned EC relaxes the last step",
+              _bench_option(free, "--draft") == "ec-1/aligned", done.stdout[-400:])
+
+
 def test_the_benchmark_arm_stops_at_a_matching_aligned_ec():
     print("\n#278: an Aligned EC that already matches the set is barrierless, "
           "product reached, and no Target complex is written")
@@ -35902,6 +35987,8 @@ def _bench_arm_prepare(root, entry_id="S2", entry=None):
              "2 Eopt=-10.0100000000 (Eh) Einter=-5.000000 (kcal/mol)")):
         (docker / name).write_text(_bench_frame(atoms, comment))
     _bench_opt(prepared, "ec-1/opt", atoms)
+    for step in range(1, 6):
+        _bench_opt(prepared, f"ec-1/align/s{step}", atoms)
     _bench_opt(prepared, "ec-1/aligned-constrained", atoms)
     _bench_opt(prepared, "ec-1/aligned", atoms)
     for step in range(1, 7):
@@ -38517,6 +38604,7 @@ TESTS = [
     "test_derive_push_starts_from_s_not_prev",
     "test_derive_push_takes_an_ec_that_lists_b_first",
     "test_derive_push_holds_a_broken_bond_past_its_target",
+    "test_derive_push_steps_the_aligned_stage",
     "test_derive_push_refuses_what_it_cannot_mean",
     "test_propose_expands_every_class",
     "test_propose_class_picks_equivalent_companions",
@@ -38635,6 +38723,7 @@ TESTS = [
     "test_the_benchmark_arm_reads_bonds_like_connectivity",
     "test_the_benchmark_arm_plans_the_dock_line",
     "test_the_benchmark_arm_takes_guest_points",
+    "test_the_benchmark_arm_steps_into_the_aligned_ec",
     "test_the_benchmark_arm_stops_at_a_matching_aligned_ec",
     "test_the_benchmark_arm_dry_prints_the_set_chain_in_order",
     "test_the_benchmark_arm_plan_matches_the_full_plan",
