@@ -49,6 +49,20 @@ SOFT_MODE = 50.0   # cm-1
 _EC_DIR = re.compile(r"^ec-(\d+)$")
 
 
+def mode_moves_the_set(rows, pairs) -> bool:
+    """Whether a TS mode moves the set: both atoms of one change among the
+    atoms `freqs --mode` lists, or a mode led by a hydrogen a change moves.
+    A hydrogen transfer's mode is the hydrogen's own: the heavy atoms it moves
+    between barely move, and the listing can leave them out (#284)."""
+    listed = [row.get("atom") for row in rows]
+    if any(one in listed and other in listed for one, other in pairs):
+        return True
+    if not rows:
+        return False
+    lead = max(rows, key=lambda row: row.get("relative") or 0.0)
+    return lead.get("element") == "H" and any(lead.get("atom") in pair for pair in pairs)
+
+
 def stiff_modes(imaginary) -> list:
     """The imaginary modes a minimum may not keep: those of SOFT_MODE or more."""
     return [mode for mode in imaginary or [] if abs(mode["cm1"]) >= SOFT_MODE]
@@ -175,14 +189,16 @@ class Reader:
             return None
         return document["imaginary"]
 
-    def mode_atoms(self, job: str, mode: int):
+    def mode_rows(self, job: str, mode: int):
+        """The atoms `freqs --mode` lists for a mode, each with its element
+        and relative displacement, or None when it cannot answer."""
         document = self.json("freqs", job, "--mode", str(mode), "--json")
         if document is None:
             return None
         atoms = (document.get("mode") or {}).get("atoms")
         if not isinstance(atoms, list):
             return None
-        return [row["atom"] for row in atoms]
+        return atoms
 
     def scan_rows(self, job: str):
         document = self.json("energies", job, "--json")
@@ -311,18 +327,20 @@ def _neb_edge(reader: Reader, job: str) -> bool:
 
 
 def _gate(reader: Reader, job: str, pairs) -> bool:
-    """Exactly one imaginary mode, and both atoms of at least one change in
-    the set among the 8 atoms `freqs --mode` lists by default. A TS with no
-    frequency block does not pass."""
+    """Exactly one imaginary mode of SOFT_MODE or more, with any softer ones
+    beside it, and it moves the set (`mode_moves_the_set`) among the 8 atoms
+    `freqs --mode` lists by default. A TS with no frequency block does not
+    pass."""
     if not pairs:
         return False
     imaginary = reader.imaginary(job)
-    if imaginary is None or len(imaginary) != 1:
+    stiff = stiff_modes(imaginary)
+    if imaginary is None or len(stiff) != 1:
         return False
-    atoms = reader.mode_atoms(job, imaginary[0]["mode"])
-    if atoms is None:
+    rows = reader.mode_rows(job, stiff[0]["mode"])
+    if rows is None:
         return False
-    return any(one in atoms and other in atoms for one, other in pairs)
+    return mode_moves_the_set(rows, pairs)
 
 
 def _endpoint(reader: Reader, ts_job: str, name: str):

@@ -21943,7 +21943,8 @@ def test_derive_push_holds_a_broken_bond_past_its_target():
 
 def test_derive_push_holds_a_pair_outside_the_set():
     print("\n#284: --push-hold I J holds a pair outside the set at its length in the "
-          "push's start, after the set's own rows, and refuses what it cannot mean")
+          "geometry the step starts from, after the set's own rows, and refuses what "
+          "it cannot mean")
     import math
     import tempfile
     from pathlib import Path
@@ -21968,6 +21969,27 @@ def test_derive_push_holds_a_pair_outside_the_set():
             check("the held pair follows the set's rows at its length in S",
                   code == 0 and lines == expected,
                   f"exit {code} {lines} expected {expected} {(out + err).strip()[:200]}")
+            # From a PREV whose H5 moved, a held O4-H5 takes PREV's length:
+            # the step holds the pair where the path has it, not where S did.
+            moved = [list(atom) for atom in _HYDRIDE_EC]
+            moved[5][1] = 3.2
+            (root / "shapes" / "moved.xyz").write_text(
+                f"{len(moved)}\n\n"
+                + "".join(f"{element} {x:.6f} {y:.6f} {z:.6f}\n"
+                          for element, x, y, z in moved))
+            _orcamon(["--root", str(root), "--liveness", "mtime", "--no-cache", "new",
+                      str(root / "shapes" / "moved.xyz"), "--charge", "-1", "--mult", "1",
+                      "--draft", str(root / "moved"), "--no-focus"])
+            code, out, err = _derive(
+                root, "moved", "--from-set", str(root / "ec.json"),
+                "--stage", "target", "--push", "3/6", "--push-start", "ec",
+                "--push-hold", "4", "5", "--keywords", "! XTB Opt",
+                "--draft", str(root / "h3-moved"), "--no-focus")
+            lines = _geom_lines(root / "h3-moved" / "job.inp") if code == 0 else []
+            in_prev = math.dist(moved[4][1:], moved[5][1:])
+            check("the held pair takes its length in PREV",
+                  code == 0 and f"{{ B 4 5 {in_prev:.3f} C }}" in lines,
+                  f"exit {code} {lines} expected {in_prev:.3f} {(out + err).strip()[:200]}")
             base = ["--from-set", str(root / "ec.json"), "--stage", "target",
                     "--push", "3/6", "--push-start", "ec"]
             pair = formed
@@ -32385,6 +32407,37 @@ def test_the_benchmark_gates_a_ts_both_ways():
         result = ((_bench_json(done) or {}).get("entries") or [{}])[0]
         check("a mode whose top 8 lacks a pair atom fails the gate",
               result.get("verdict") == "gate failed", f"{result}")
+
+        # A hydrogen transfer: the set's hydrogen (4) carries the mode, and
+        # its carbon partner barely moves, below the nine He atoms (#284).
+        _bench_ts(tree, "ec-1/ts", atoms, amplitudes={
+            6: [0.01, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+                1.0, 0.0, 0.0] + [0.3, 0.0, 0.0] * 9})
+        done = _bench_cli(repo, "--benchmark", "--score-tree", str(tree),
+                          "--entry", "T1", "--set", str(setfile), "--json")
+        result = ((_bench_json(done) or {}).get("entries") or [{}])[0]
+        check("a mode led by a hydrogen the set moves passes the gate",
+              result.get("verdict") == "hit", f"{result}")
+        # The same, led by H2, a hydrogen no change of the set names.
+        _bench_ts(tree, "ec-1/ts", atoms, amplitudes={
+            6: [0.01, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+                0.0, 0.0, 0.0] + [0.3, 0.0, 0.0] * 9})
+        done = _bench_cli(repo, "--benchmark", "--score-tree", str(tree),
+                          "--entry", "T1", "--set", str(setfile), "--json")
+        result = ((_bench_json(done) or {}).get("entries") or [{}])[0]
+        check("a mode led by a hydrogen outside the set still fails the gate",
+              result.get("verdict") == "gate failed", f"{result}")
+
+        # A second imaginary mode under 50 cm-1 is a soft mode, as at the
+        # endpoints: the TS is judged by its one stiff mode (#284).
+        _bench_ts(tree, "ec-1/ts", _BENCH_RC, imaginary=(-150.0, -14.0), amplitudes={
+            6: [-0.30, 0.0, 0.0, 0.20, 0.0, 0.0, 0.20, 0.0, 0.0, 0.10, 0.0, 0.0,
+                0.50, 0.0, 0.0]})
+        done = _bench_cli(repo, "--benchmark", "--score-tree", str(tree),
+                          "--entry", "T1", "--set", str(setfile), "--json")
+        result = ((_bench_json(done) or {}).get("entries") or [{}])[0]
+        check("one stiff mode beside a -14 cm-1 soft mode passes the gate",
+              result.get("verdict") == "hit", f"{result}")
 
         # No frequency block at all.
         _bench_ts(tree, "ec-1/ts", _BENCH_RC, block=False)

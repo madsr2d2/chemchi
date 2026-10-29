@@ -1850,7 +1850,7 @@ options:
   --push K/N            with --stage: write step K of N toward the stage, every bond it
                         holds at start + (target - start) x K/N
   --push-hold I J       with --push: also hold the pair I-J, outside the set, at its
-                        length in the push's start; repeatable
+                        length in the geometry the step starts from; repeatable
   --push-start JOB      with --push: the job whose geometry each start is measured in
                         (the optimised EC toward the Aligned EC, S toward the Target)
   --qm-atoms SPEC       set the input's QMAtoms to these atoms
