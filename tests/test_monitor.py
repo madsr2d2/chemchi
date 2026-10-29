@@ -6132,6 +6132,37 @@ def test_status_names_the_outcome():
     check("no output yet but a live process is RUNNING", compute_status(empty, alive, now) is Status.RUNNING)
 
 
+def test_a_job_that_ends_during_its_refresh_is_not_stopped():
+    print("\n#284: liveness is settled before the output is read, so a program that "
+          "writes its last line and exits mid-refresh reads FINISHED, not STOPPED")
+    import tempfile
+    from orcamon.core import job as job_module
+
+    with tempfile.TemporaryDirectory() as tmp:
+        d = Path(tmp) / "j"
+        d.mkdir()
+        (d / "job.inp").write_text("! XTB Opt\n* xyz 0 1\nH 0 0 0\n*\n")
+        out = d / "job.out"
+        out.write_text("some output\n")
+        # Only the order inside one refresh decides this, so the pidfile
+        # check is stood in for: the program finishes and exits exactly when
+        # it is asked about, as CREST did between the read and the check.
+        original = job_module.resolved
+
+        def finishing(entry, job_dir, stem, program="orca"):
+            with out.open("a") as handle:
+                handle.write(f"{_TERMINATED}\n")
+            return Liveness(False, "pidfile")
+
+        job_module.resolved = finishing
+        try:
+            job = Job(d, "job", d.parent)
+            job.refresh(Liveness(None, "mtime"))
+        finally:
+            job_module.resolved = original
+        check("the job reads FINISHED", job.status is Status.FINISHED, job.status.value)
+
+
 def _plateau(state, cycles=20, rms=4.5e-4):
     for c in range(1, cycles + 1):
         _cycle(state, c)
@@ -10345,6 +10376,7 @@ TESTS = [
     "test_the_neb_is_parsed_and_built",
     "test_an_neb_ts_keeps_its_path_after_the_ts_optimisation",
     "test_status_names_the_outcome",
+    "test_a_job_that_ends_during_its_refresh_is_not_stopped",
     "test_attention_flags",
     "test_a_finished_freq_job_with_no_result_is_flagged",
     "test_orca_says_why_it_converged",
