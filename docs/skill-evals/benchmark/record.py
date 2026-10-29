@@ -158,13 +158,17 @@ def by_entry(outcomes: list, arm: str, given: str | None = None) -> dict:
 def funnel_procedure(document: dict, outcomes: list,
                      given: str = "set") -> dict:
     """The procedure arm's funnel: in scope, built, a stable Target complex,
-    a passing TS, hit. `a stable Target complex` counts the entries for which
-    some EC's Target complex matched its set; a `barrierless, product reached`
-    entry has no Target complex and is not a miss."""
+    a passing TS, the reference's products, hit. `a stable Target complex`
+    counts the entries for which some EC's Target complex matched its set; a
+    `barrierless, product reached` entry has no Target complex and is not a
+    miss. `the reference's products` counts the hits and every entry whose
+    passing TS reached the reference's product graph by another mechanism, so
+    its gap to `hit` is the same products by another mechanism (#292)."""
     in_scope = [entry for entry in document["entries"] if entry["scope"] == listing.IN_SCOPE]
     best = best_outcomes(outcomes, "procedure", given)
     counts = {"in scope": len(in_scope), "built": 0,
-              "a stable Target complex": 0, "a passing TS": 0, "hit": 0}
+              "a stable Target complex": 0, "a passing TS": 0,
+              "the reference's products": 0, "hit": 0}
     for entry in in_scope:
         outcome = best.get(entry["id"])
         if outcome is None:
@@ -178,6 +182,9 @@ def funnel_procedure(document: dict, outcomes: list,
         if _rank(stage) < _rank("endpoints failed"):
             continue
         counts["a passing TS"] += 1
+        if stage == "hit" or (stage == "another reaction"
+                              and outcome.get("product_graph_matches") is True):
+            counts["the reference's products"] += 1
         if stage == "hit":
             counts["hit"] += 1
     return counts
@@ -346,6 +353,7 @@ def another_reaction_table(outcomes: list) -> list:
             rows.append({"entry": line.get("entry"), "pair_key": line.get("pair_key"),
                          "reacting_pair": list(line.get("reacting_pair") or []),
                          "sibling": line.get("sibling"),
+                         "same_products": line.get("product_graph_matches") is True,
                          "ts": change.get("ts"),
                          "formed": change.get("formed") or [],
                          "broken": change.get("broken") or []})
@@ -626,9 +634,10 @@ def render(document: dict, record: dict, earlier=None) -> str:
     lines += ["", "## Another reaction", ""]
     if record["another_reaction"]:
         lines.append(_table(
-            ["entry", "reactant pair", "sibling", "TS", "formed", "broken"],
+            ["entry", "reactant pair", "sibling", "same products", "TS", "formed",
+             "broken"],
             [[row["entry"], row["pair_key"], row.get("sibling") or "none",
-              row["ts"],
+              "yes" if row.get("same_products") else "no", row["ts"],
               ", ".join(f"{a}-{b}" for a, b in row["formed"]) or "none",
               ", ".join(f"{a}-{b}" for a, b in row["broken"]) or "none"]
              for row in record["another_reaction"]]))

@@ -340,7 +340,11 @@ somewhere else, with its sibling entry when one holds that reaction and with
 its bond changes; and the gap between the arms per reactant pair when both are
 in the store. The procedure funnel is `in scope`, `built`, `a stable Target
 complex` (an entry for which some EC's Target complex matched its set),
-`a passing TS` and `hit`. `barrierless, product reached` is a stage, not a
+`a passing TS`, `the reference's products` (the hits and every entry whose
+passing TS reached the reference's product graph by another mechanism, so its
+gap to `hit` is the same products by another mechanism) and `hit`; the
+Another reaction table marks each such entry `same products: yes`.
+`barrierless, product reached` is a stage, not a
 funnel row and not a miss: it is a correct verdict where the entry is
 barrierless. The record holds outcomes, stages, counts, bond-change
 signatures and wall times only: no energy, geometry, frequency or output text

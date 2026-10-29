@@ -33730,7 +33730,8 @@ def test_the_benchmark_writes_the_record():
         check("the funnel is per entry: 3 in scope, 3 built, 0 with a stable "
               "Target complex, 2 with a passing TS, 1 hit",
               funnel == {"in scope": 3, "built": 3, "a stable Target complex": 0,
-                         "a passing TS": 2, "hit": 1}, f"{funnel}")
+                         "a passing TS": 2, "the reference's products": 1,
+                         "hit": 1}, f"{funnel}")
         counts = record["arms"]["procedure"]["stages"]
         check("the stages count one of each and the out-of-scope entry",
               counts["hit"] == 1 and counts["another reaction"] == 1
@@ -33759,6 +33760,64 @@ def test_the_benchmark_writes_the_record():
         text = (out / "record.md").read_text()
         check("the Markdown carries the same funnel and the hit",
               "| hit | 1 |" in text and "CO.O" in text, text[-400:])
+
+
+def test_the_benchmark_record_counts_the_reference_products():
+    print("\n#292: the funnel counts the entries whose passing TS reached the "
+          "reference's products, by the reference's mechanism or another, and the "
+          "Another reaction table says which reached the same products")
+    import json
+    import tempfile
+    from pathlib import Path
+
+    repo = Path(__file__).resolve().parents[1]
+    atoms = [(1, "C", 0), (2, "O", 0), (3, "H", 0), (4, "H", 1)]
+    bonds = [(1, 2, "kept"), (1, 3, "formed"), (3, 4, "broken")]
+    entries = [_bench_entry(name, atoms, bonds, smiles=("CO", "[H][H]"),
+                            forming=[[1, 3]]) for name in ("H1", "S1", "O1")]
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        setfile = _bench_set(root, entries)
+        outcomes = root / "outcomes.jsonl"
+        other = [{"ts": "ec-1/ts", "formed": [["H", "O"]], "broken": [["H", "H"]]}]
+        lines = [
+            {"arm": "procedure", "entry": "H1", "pair_key": "CO.[H][H]",
+             "tree": str(root / "h"), "verdict": "hit", "stage": "hit",
+             "ts": "ec-1/ts", "product_graph_matches": True},
+            # The reference's products by another mechanism, as R30.
+            {"arm": "procedure", "entry": "S1", "pair_key": "CO.[H][H]",
+             "tree": str(root / "s"), "verdict": "another reaction",
+             "stage": "another reaction", "ts": "ec-1/ts",
+             "product_graph_matches": True, "other_changes": other},
+            {"arm": "procedure", "entry": "O1", "pair_key": "CO.[H][H]",
+             "tree": str(root / "o"), "verdict": "another reaction",
+             "stage": "another reaction", "ts": "ec-1/ts",
+             "product_graph_matches": False, "other_changes": other},
+        ]
+        outcomes.write_text("\n".join(json.dumps(line) for line in lines) + "\n")
+        out = root / "out"
+        done = _bench_cli(repo, "--benchmark", "--record", "--outcomes", str(outcomes),
+                          "--set", str(setfile), "--out", str(out))
+        check("the record is written", done.returncode == 0,
+              (done.stdout + done.stderr)[-300:])
+        record = _bench_json_file(out / "record.json")
+        funnel = record["arms"]["procedure"]["funnel"]
+        check("the reference's products count the hit and the same-products entry",
+              funnel.get("a passing TS") == 3
+              and funnel.get("the reference's products") == 2
+              and funnel.get("hit") == 1, f"{funnel}")
+        rows = {row["entry"]: row for row in record["another_reaction"]}
+        check("the Another reaction table says which reached the same products",
+              rows.get("S1", {}).get("same_products") is True
+              and rows.get("O1", {}).get("same_products") is False, f"{rows}")
+        text = (out / "record.md").read_text()
+        places = [text.find(row) for row in ("| a passing TS | 3 |",
+                                             "| the reference's products | 2 |",
+                                             "| hit | 1 |")]
+        check("the Markdown funnel puts the row between a passing TS and hit, and "
+              "the table has the column",
+              -1 not in places and places == sorted(places)
+              and "same products" in text, text[:1200])
 
 
 def test_the_benchmark_record_accounts_for_the_set():
@@ -33884,7 +33943,7 @@ def test_the_benchmark_record_funnel_counts_a_stable_target():
         check("one entry's Target matched; the null and false ones do not count",
               funnel == {"in scope": 3, "built": 3,
                          "a stable Target complex": 1, "a passing TS": 1,
-                         "hit": 1}, f"{funnel}")
+                         "the reference's products": 1, "hit": 1}, f"{funnel}")
         check("the barrierless verdict is counted in its own stage row, not as a hit",
               stages["barrierless, product reached"] == 1 and stages["hit"] == 1
               and funnel["hit"] == 1, f"{stages}")
@@ -38078,7 +38137,8 @@ def test_the_benchmark_record_counts_limits_and_failed_jobs():
         check("the funnel counts only the stage the scorer saw: built 2, a "
               "stable Target complex 0, a passing TS 0",
               funnel == {"in scope": 59, "built": 2, "a stable Target complex": 0,
-                         "a passing TS": 0, "hit": 0}, f"{funnel}")
+                         "a passing TS": 0, "the reference's products": 0,
+                         "hit": 0}, f"{funnel}")
         text = (out / "record.md").read_text()
         check("the Markdown carries both rows",
               "| limit | 1 |" in text and "| job failed | 1 |" in text,
@@ -39002,6 +39062,7 @@ TESTS = [
     "test_the_benchmark_scores_every_entry_from_bonds",
     "test_the_benchmark_takes_bonds_from_connectivity",
     "test_the_benchmark_writes_the_record",
+    "test_the_benchmark_record_counts_the_reference_products",
     "test_the_benchmark_record_accounts_for_the_set",
     "test_the_benchmark_record_names_its_header_and_terms",
     "test_the_benchmark_record_counts_the_new_stages",
