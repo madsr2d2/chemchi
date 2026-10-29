@@ -194,6 +194,13 @@ class Job:
         one probe snapshot (`liveness.lookup`)."""
         now = time.time() if now is None else now
         with self.lock:
+            # A probe that cannot tell leaves the pid `run` recorded as the
+            # only evidence: a definite probe answer wins (D8). It is settled
+            # before the output is read, so a process found gone has already
+            # written its last line: read first, a program that ends between
+            # the two would read STOPPED.
+            liveness = resolved(liveness, self.state.path, self.state.stem,
+                                self.state.program)
             self._read_input()
             update_job(self.state)
             # An xtb optimisation's per-cycle geometries live in its
@@ -221,10 +228,6 @@ class Job:
                     self.input = xtb_input(command_state)
                 else:
                     self.input = crest_input(command_state)
-            # A probe that cannot tell leaves the pid `run` recorded as the
-            # only evidence: a definite probe answer wins (D8).
-            liveness = resolved(liveness, self.state.path, self.state.stem,
-                                self.state.program)
             self.liveness = liveness
             no_log = self.state.program != "orca" and self.state.log_name is None
             if no_log:
