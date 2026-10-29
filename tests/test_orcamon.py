@@ -36989,16 +36989,65 @@ def test_the_benchmark_procedure_arm_runs_neb_ts_after_a_revert_to_another_minim
                   (tree / "ec-1" / "ts" / "job.inp").is_file() and end is not None
                   and round(end[5][1], 2) == 1.52, f"{end} {listed}")
             if fail is None:
-                check("its passing TS and IRC score another reaction through ec-1/ts",
-                      stored and stored[-1]["verdict"] == "another reaction"
-                      and stored[-1].get("ts") == "ec-1/ts", f"{stored[-1:]}")
-                check("and no fallback TS is written",
-                      not (tree / "ec-1" / "push" / "ts" / "job.inp").is_file(),
-                      listed)
+                check("its passing TS's IRC, another reaction, goes on to the "
+                      "fallback, which reaches hit",
+                      stored and stored[-1]["verdict"] == "hit"
+                      and stored[-1].get("ts") == "ec-1/push/ts", f"{stored[-1:]}")
             else:
                 check("a failed NEB-TS to it reaches hit through the fallback TS",
                       stored and stored[-1]["verdict"] == "hit"
                       and stored[-1].get("ts") == "ec-1/push/ts", f"{stored[-1:]}")
+            check(f"and the {name} run records no failed job",
+                  not (tree / "run.json").is_file(), f"{base}")
+
+
+def test_the_benchmark_procedure_arm_takes_the_fallback_after_another_reaction():
+    print("\n#294: a NEB-TS whose IRC is another reaction goes on to the push "
+          "fallback, which can reach hit; with no interior push maximum it stops")
+    import tempfile
+    from pathlib import Path
+
+    repo = Path(__file__).resolve().parents[1]
+    for peaked, name in ((True, "peaked"), (False, "monotone")):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            standins = _bench_arm_standins(base)
+            entry = _bench_arm_entry()
+            prepared = _bench_fallback_prepare(base, entry)
+            if not peaked:
+                for step, energy in enumerate([-75.01, -75.02, -75.03, -75.04,
+                                               -75.05, -75.06], 1):
+                    _bench_opt(prepared, f"ec-1/push/s{step}",
+                               _bench_pair_atoms(1.52), energy=energy)
+            # The Target complex matched, but the NEB-TS's IRC ends where
+            # C0-C5 formed and H1-H2 did not: another reaction.
+            _bench_opt(prepared, "ec-1/ts/PC", _bench_pair_atoms(1.52))
+            tree = (base / "scratch" / "orcamon-scenarios" / "benchmark" / "runs"
+                    / "run-1")
+            outcomes = base / "outcomes.jsonl"
+            env = _bench_arm_env(base, base / "calls.log", tree, prepared)
+            done = _bench_arm_run(repo, base, standins, outcomes, base / "record",
+                                  "--entries", "S2", "--set",
+                                  str(_bench_set(base, [entry])), "--keep", env=env)
+            stored = _bench_stored(outcomes)
+            listed = (f"{sorted(path.name for path in (tree / 'ec-1').iterdir())}"
+                      if (tree / "ec-1").is_dir() else f"{base}")
+            check(f"the {name} run exits 0", done.returncode == 0,
+                  (done.stdout + done.stderr)[-500:])
+            fallback = (tree / "ec-1" / "push" / "ts" / "job.inp").is_file()
+            if peaked:
+                check("the push's peak reaches hit through the fallback TS",
+                      stored and stored[-1]["verdict"] == "hit"
+                      and stored[-1].get("ts") == "ec-1/push/ts", f"{stored[-1:]}")
+                check("and the fallback starts from s4",
+                      fallback and "ec-1/push/s4" in (tree / "ec-1" / "push" / "ts"
+                                                      / "job.inp").read_text(),
+                      listed)
+            else:
+                check("a monotone push leaves another reaction through ec-1/ts",
+                      stored and stored[-1]["verdict"] == "another reaction"
+                      and stored[-1].get("ts") == "ec-1/ts", f"{stored[-1:]}")
+                check("and writes no fallback TS", not fallback, listed)
             check(f"and the {name} run records no failed job",
                   not (tree / "run.json").is_file(), f"{base}")
 
@@ -39112,6 +39161,7 @@ TESTS = [
     "test_the_benchmark_procedure_arm_reports_a_revert_for_every_set_size",
     "test_the_benchmark_procedure_arm_takes_the_fallback_after_a_revert",
     "test_the_benchmark_procedure_arm_runs_neb_ts_after_a_revert_to_another_minimum",
+    "test_the_benchmark_procedure_arm_takes_the_fallback_after_another_reaction",
     "test_the_benchmark_procedure_arm_writes_a_constraint_free_neb_ts",
     "test_the_benchmark_procedure_arm_resumes",
     "test_the_benchmark_procedure_arm_is_interrupted",

@@ -855,7 +855,8 @@ def render_plan_full(plan: Plan) -> list:
         lines.append(f"orcamon changes {ec}/ts/RC {ec}/ts/PC "
                      f"--against {ec}/set.json")
         lines.append(f"# {ec}: the push fallback, when the Target complex reverts "
-                     f"to S, the NEB-TS fails or its TS fails the gate")
+                     f"to S, the NEB-TS fails, its TS fails the gate or its IRC is "
+                     f"another reaction")
         lines += _fallback_full(plan, ec)
     return lines
 
@@ -1153,6 +1154,16 @@ def _chain(plan: Plan, ec: str, number: int, ec_i: int, ec_j: int,
         return lines
     announce(("irc-check",), f"orcamon changes {ts_job}/RC {ts_job}/PC "
              f"--against {set_job}")
+    # The endpoints the scorer reads: a displaced retry's, when there is one.
+    rc, pc = (f"{ts_job}/{side}-2" if view.exists(f"{ts_job}/{side}-2")
+              else f"{ts_job}/{side}" for side in ("RC", "PC"))
+    if plan.check(rc, pc, set_job) is False and plan.push_decision(ec)[0] == "guess":
+        # A saddle whose IRC is another reaction lies off the path between
+        # S and the Target complex: the push's peak may hold the planned one.
+        lines.extend(plan.announce((ec, "irc-another"), f"# {ec}: the NEB-TS's IRC "
+                                   f"is another reaction: the push fallback looks "
+                                   f"for the planned TS"))
+        return lines + _push_fallback(plan, ec, number, failed_jobs, reverted=reverted)
     lines.append(f"# {ec}: the chain is finished (RC and PC are minima)")
     return lines
 

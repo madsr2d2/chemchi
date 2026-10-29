@@ -31,9 +31,9 @@ the **Encounter complex (EC)**. Follow up to three encounter complexes
 concurrently through the set's chain: the optimisation, the Aligned EC, the
 Target complex, the NEB-TS, the gate, the IRC and endpoints, merge duplicate
 TSs, and report the distinct ones. When the Target complex reverts to S, or
-the NEB-TS fails or its TS fails the gate, the push's highest interior step
-is the fallback TS's guess; a Target complex that reverts to another minimum
-is still the NEB-TS's product end.
+the NEB-TS fails, its TS fails the gate or its IRC is another reaction, the
+push's highest interior step is the fallback TS's guess; a Target complex that
+reverts to another minimum is still the NEB-TS's product end.
 
 Every question here is the person's. The agent proposes the structures and the set; the person confirms them. Ask each through the ask-user widget, with
 options and your recommendation. Nothing is written or run until the person
@@ -165,7 +165,8 @@ State:
   then for each EC G (up to 3) the optimisation, the resolved set, the Aligned
   EC's constrained and free jobs, the six push steps and the Target complex's
   free job, the NEB-TS `Freq`, the IRC and the RC and PC `Opt Freq` jobs, and
-  the push's `OptTS Freq` when the NEB-TS fails or its TS fails the gate. Give
+  the push's `OptTS Freq` when the NEB-TS fails, its TS fails the gate or its
+  IRC is another reaction. Give
   a time estimate, and warn when a large flexible partner makes CREST take
   hours.
 
@@ -255,8 +256,8 @@ same time and are waited on together, for example `orcamon wait ec-1/ts ec-2/ts 
     - **Which end is which.** Take the end points `orcamon energies` lists and, at each, measure every bond the set forms. The RC is the end at which **fewer** of those bonds are bonded (`connectivity`'s rule); on a tie, it is the end where the sum of their distances is **larger**. `orcamon measure ec-G/ts/irc I J --point N` gives each distance. It is not asked.
     - **Endpoints.** Each end gets an `Opt Freq` with `--inhess ec-G/ts`, into `ec-G/ts/RC` and `ec-G/ts/PC`: `orcamon derive ec-G/ts/irc --point N --keywords '! XTB ALPB(SOLVENT) Opt Freq PALn' --inhess ec-G/ts --no-focus --draft ec-G/ts/RC` (and the same with `--draft ec-G/ts/PC`).
     - **Endpoint gate.** No imaginary mode of 50 cm⁻¹ or more. An endpoint left with an imaginary mode is displaced along it once, `orcamon displace ec-G/ts/RC --mode N --no-focus --draft ec-G/ts/RC-2`, and re-optimised with `orcamon run ec-G/ts/RC-2 --no-focus`, under the consent. A mode under 50 cm⁻¹ left after that is a loose complex's soft mode, the flat surface between two weakly bound molecules: the endpoint counts as a minimum, and the report names the mode and its frequency. A mode of 50 cm⁻¹ or more after the retry is reported, not retried.
-    - **The set's check.** `orcamon changes ec-G/ts/RC ec-G/ts/PC --against ec-G/set.json`: a match is the planned reaction; a mismatch is **another reaction**, reported with the bonds it saw instead.
-11. **The push fallback.** It runs when the Target complex reverted to S, or when the NEB-TS job fails, its TS fails the gate, or its path to a minimum the Target complex reverted to has no barrier, for a set of any size. The guess is the push step with the highest final energy among s1..s(N-1), from `orcamon energies`; a tie goes to the lowest K.
+    - **The set's check.** `orcamon changes ec-G/ts/RC ec-G/ts/PC --against ec-G/set.json`: a match is the planned reaction; a mismatch is **another reaction**, reported with the bonds it saw instead. Its saddle lies off the path from S to the Target complex, where NEB-TS's TS search can slide to the saddle of a later step whose IRC starts at another minimum, not at the EC, so the chain goes on to the push fallback (step 11) when the push has an interior maximum, and the report gives both TSs.
+11. **The push fallback.** It runs when the Target complex reverted to S, or when the NEB-TS job fails, its TS fails the gate, its IRC is another reaction, or its path to a minimum the Target complex reverted to has no barrier, for a set of any size. The guess is the push step with the highest final energy among s1..s(N-1), from `orcamon energies`; a tie goes to the lowest K.
     - **No interior maximum.** When the highest of S, s1..sN is S or sN, the chain writes no TS and stops: **no barrier** after a matched Target complex, **no stable product** after a reverted one.
     - **The TS.** `orcamon derive ec-G/push/sK --like ec-G/opt --keywords '! XTB ALPB(SOLVENT) OptTS Freq PALn' --no-focus --draft ec-G/push/ts`, with K the guess. A push step's input holds the push's `Constraints` group, so `--like ec-G/opt` takes the optimised EC's constraint-free input; without it the OptTS would hold every set bond fixed. Add two lines to the draft's `%geom` block, the one step 1 started: `Calc_Hess true` and `TS_Active_Atoms {A B C …} end`, naming every atom of `resolved.changes` once, ascending. Start it and wait.
     - **The same gate, duplicates, IRC and endpoints**, all under `ec-G/push/ts`: `orcamon derive ec-G/push/ts --irc --irc-steps 50 --keywords '! XTB ALPB(SOLVENT) IRC PALn' --no-focus --draft ec-G/push/ts/irc`, then the RC and PC, then `orcamon changes ec-G/push/ts/RC ec-G/push/ts/PC --against ec-G/set.json`. A `push/ts` that fails or fails the gate is **gate failed: no TS passed**.
@@ -268,9 +269,10 @@ These are covered by the consent:
 
 - A push step that ends at its iteration limit is used like the others. Its
   energy still enters the profile; the fallback TS's gate is the check.
-- A Target complex that reverted to S, or a NEB-TS job that fails or whose
-  TS fails the gate, sends every set size to the push fallback. A Target
-  complex that reverted to another minimum goes to NEB-TS first.
+- A Target complex that reverted to S, or a NEB-TS job that fails, whose TS
+  fails the gate or whose IRC is another reaction, sends every set size to the
+  push fallback. A Target complex that reverted to another minimum goes to
+  NEB-TS first.
 - An IRC that ends at its step limit (`irc_not_converged`) still gives its last
   points to the endpoint optimisations.
 - A job that fails outright ends its chain, and the report says where.
@@ -343,7 +345,7 @@ the refinement routes and starts none of them:
   ec-G/push/ts/  ec-G/push/ts/irc/  ec-G/push/ts/RC/  ec-G/push/ts/PC/
                                                the fallback, when the Target
                                                complex reverts to S or NEB-TS
-                                               fails
+                                               finds no planned TS
   ec-G/target/                                 the free optimisation of sN
   ec-G/ts/                                     NEB-TS Freq
   ec-G/ts/irc/  ec-G/ts/RC/  ec-G/ts/PC/       under the TS that passed
