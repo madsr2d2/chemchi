@@ -968,6 +968,9 @@ def _irc_full(plan: Plan, ts_job: str) -> list:
         f"--draft {ts_job}/RC-2",
         f"orcamon run {ts_job}/RC-2 --no-focus",
         f"orcamon wait {ts_job}/RC-2 --until done --timeout {plan.timeout('OPT_TIMEOUT')}",
+        f"# an endpoint that stopped at its iteration limit, with no frequencies: "
+        f"orcamon derive {ts_job}/RC --like {ts_job.split('/')[0]}/opt --keywords "
+        f"{keywords('Opt Freq', pal, plan.solvent)} --no-focus --draft {ts_job}/RC-2",
     ]
 
 
@@ -1216,6 +1219,22 @@ def _irc_chain(plan: Plan, ec: str, ts_job: str) -> list:
                 lines.append(f"orcamon run {job} --no-focus")
                 lines.append(f"orcamon wait {job} --until done --timeout {plan.timeout('OPT_TIMEOUT')}")
                 return lines
+            if kept(retry):
+                return stop(f"endpoints failed: {retry} keeps an imaginary mode")
+            continue
+        if view is not None and view.imaginary(job) is None:
+            # An optimisation that stopped at its iteration limit has no
+            # frequencies. It started from the TS's Hessian; the retry starts
+            # from its last geometry with the optimised EC's input, so its own.
+            if not done(retry):
+                lines.append(f"orcamon derive {job} --like {ec}/opt "
+                             f"--keywords {keywords('Opt Freq', plan.pal, plan.solvent)} "
+                             f"--no-focus --draft {retry}")
+                lines.append(f"orcamon run {retry} --no-focus")
+                lines.append(f"orcamon wait {retry} --until done --timeout {plan.timeout('OPT_TIMEOUT')}")
+                return lines
+            if view.imaginary(retry) is None:
+                return stop(f"endpoints failed: {retry} has no frequencies")
             if kept(retry):
                 return stop(f"endpoints failed: {retry} keeps an imaginary mode")
             continue
