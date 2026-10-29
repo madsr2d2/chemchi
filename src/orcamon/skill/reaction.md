@@ -68,16 +68,20 @@ by hand.
 
 The chain's constrained jobs are ordinary `derive` drafts. After the
 optimised EC, `orcamon propose --resolve ec-G/opt --out ec-G/set.json` writes
-the set in that EC's numbering. Then
-`orcamon derive ec-G/opt --from-set ec-G/set.json --stage aligned --no-focus --draft ec-G/aligned-constrained`
-holds every bond the set forms between the partners at its covalent sum plus
-1.2 A, and
+the set in that EC's numbering. `--stage aligned` holds every bond the set
+forms between the partners at its covalent sum plus 1.2 A, and `--push K/N
+--push-start START` writes step K of N toward a stage: every bond the stage
+holds at `start + (target - start) * K/N`, its `start` measured in START. Six
+steps approach the aligned distances from the optimised EC,
+`orcamon derive ec-G/opt --from-set ec-G/set.json --stage aligned --push 1/6 --push-start ec-G/opt --no-focus --draft ec-G/align/s1`
+for the first, the sixth drafted as `ec-G/aligned-constrained`, and
 `orcamon derive ec-G/aligned-constrained --like ec-G/opt --no-focus --draft ec-G/aligned`
-is the free optimisation that gives the **Aligned EC**. `--stage target` holds
-every formed bond at its covalent sum and every broken bond at 1.6 times its
-own, and `--push K/N --push-start S` writes step K of N of the **push**: every
-set bond at `start + (target - start) * K/N`, its `start` measured in S. Six
-steps walk the set from S to the targets,
+is the free optimisation that gives the **Aligned EC**. One jump to the
+aligned distances can wedge an atom of one partner between the forming pair
+and leave the constrained job far above the EC; the steps let the partners
+turn as they close. `--stage target` holds every formed bond at its covalent
+sum and every broken bond at 1.6 times its own, and six steps of the
+**push** walk the set from S to the targets,
 `orcamon derive S --from-set ec-G/set.json --stage target --push 1/6 --push-start S --no-focus --draft ec-G/push/s1`
 for the first, and `orcamon derive ec-G/push/s6 --like ec-G/opt --no-focus --draft ec-G/target`
 is the free optimisation that gives the **Target complex**. `--constrain I J
@@ -239,7 +243,7 @@ same time and are waited on together, for example `orcamon wait ec-1/ts ec-2/ts 
 
    Every later draft of the chain keeps it -- the Aligned EC, the push steps, the Target complex, the NEB-TS, the IRC and the endpoints, and the fallback TS -- so it is written once. ORCA's default of 50 cycles often stops an endpoint optimisation of a docked complex before its frequencies, and a push step before it relaxes.
 2. **The resolved set.** `orcamon propose --resolve ec-G/opt --out ec-G/set.json` writes the set in this EC's own numbering. It picks the symmetry-equivalent atoms that put the set's forming pairs closest. If it refuses because the EC already holds the set's product, the EC reached the product without a barrier: say **barrierless, product reached**, and stop the chain before any Aligned EC. Any other refusal is **built failed** with its reason, and the chain stops the same way.
-3. **The Aligned EC.** `orcamon derive ec-G/opt --from-set ec-G/set.json --stage aligned --keywords '! XTB ALPB(SOLVENT) Opt PALn' --no-focus --draft ec-G/aligned-constrained`, start it and wait; then `orcamon derive ec-G/aligned-constrained --like ec-G/opt --no-focus --draft ec-G/aligned`, start it and wait. The constrained job holds every bond the set forms between the partners at its covalent sum + 1.2 A; the free job relaxes it into the **Aligned EC**. Then `orcamon changes ec-G/opt ec-G/aligned --against ec-G/set.json`: a match is **barrierless, product reached**, and the chain ends with no Target complex and no TS.
+3. **The Aligned EC.** `orcamon derive ec-G/opt --from-set ec-G/set.json --stage aligned --push 1/6 --push-start ec-G/opt --keywords '! XTB ALPB(SOLVENT) Opt PALn' --no-focus --draft ec-G/align/s1`, start it and wait; then s2 from `ec-G/align/s1`, and so on to s5, each with its own K and `--push-start ec-G/opt`; the sixth, from `ec-G/align/s5` with `--push 6/6`, is drafted as `ec-G/aligned-constrained`. Then `orcamon derive ec-G/aligned-constrained --like ec-G/opt --no-focus --draft ec-G/aligned`, start it and wait. The steps bring every bond the set forms between the partners from its length in the optimised EC to its covalent sum + 1.2 A; the free job relaxes the last into the **Aligned EC**. Then `orcamon changes ec-G/opt ec-G/aligned --against ec-G/set.json`: a match is **barrierless, product reached**, and the chain ends with no Target complex and no TS.
 4. **Drift.** Measure every formed bond between the partners in `ec-G/aligned` with `orcamon measure ec-G/aligned I J`. When one ends past its covalent sum + 2.0 A, the path's start **S** is `ec-G/aligned-constrained`; otherwise S is `ec-G/aligned`. It is not asked.
 5. **The push and the Target complex.** Write `orcamon derive S --from-set ec-G/set.json --stage target --push 1/6 --push-start S --keywords '! XTB ALPB(SOLVENT) Opt PALn' --no-focus --draft ec-G/push/s1`, start it and wait; then s2 from `ec-G/push/s1`, and so on to s6, each with its own K and `--push-start S`. Each holds every set bond K/6 of the way from its length in S to its target; a broken bond that is already past its target in S is held at its length there. Then `orcamon derive ec-G/push/s6 --like ec-G/opt --no-focus --draft ec-G/target`, start it and wait: the free optimisation relaxes the last step into the **Target complex**. Then `orcamon changes S ec-G/target --against ec-G/set.json`. A mismatch is a Target complex that reverted; `orcamon changes S ec-G/target` then says where to. With no bond formed or broken it reverted to S: NEB-TS has no product end, so the chain goes to the push fallback (step 11), for a set of any size. With any bond listed it reverted to another minimum, which is NEB-TS's product end: the chain goes on to step 7, and the IRC says what its TS connects.
 6. **See the two ends.** `orcamon focus S --beside ec-G/target` shows the Aligned EC and the Target complex together, so the person sees the two ends the path joins before it starts. This line is in this file only; it is not started by a headless run.
@@ -333,7 +337,8 @@ the refinement routes and starts none of them:
   ec/                                          the docking job
   ec-G/opt/                                    optimised EC G
   ec-G/set.json                                the set resolved to this EC
-  ec-G/aligned-constrained/  ec-G/aligned/     Aligned EC
+  ec-G/align/s1/ … ec-G/align/s5/              the approach's first five steps
+  ec-G/aligned-constrained/  ec-G/aligned/     its sixth, and the Aligned EC
   ec-G/push/s1/ … ec-G/push/sN/                the push's six steps
   ec-G/push/ts/  ec-G/push/ts/irc/  ec-G/push/ts/RC/  ec-G/push/ts/PC/
                                                the fallback, when the Target

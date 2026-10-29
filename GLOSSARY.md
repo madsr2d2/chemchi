@@ -346,8 +346,8 @@ _Avoid_: reactant complex, docking pose, RC
 
 **Aligned EC**:
 An optimised EC with every bond its Bond-change set forms between the
-partners brought to a pre-reaction distance and then relaxed: the reactant
-end of the chain's NEB-TS path. It aligns a second forming bond, such as a
+partners brought to a pre-reaction distance in a few constrained steps, each
+from the last, and then relaxed: the reactant end of the chain's NEB-TS path. It aligns a second forming bond, such as a
 cycloaddition's, that docking toward the Reacting pair alone leaves
 misaligned. It is not the Reactant complex, which only an IRC reaches.
 _Avoid_: reactive complex, pre-reaction complex, RC

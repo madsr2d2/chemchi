@@ -49,6 +49,7 @@ BOND_TOLERANCE = 1.2
 H_H_BOND = 1.0
 
 PUSH_STEPS = 6
+ALIGN_STEPS = 6       # the approach to the Aligned EC, the last step its constrained job
 FRAMES = 50
 MAX_ITER = 400       # the optimised EC's %geom MaxIter, which every later draft keeps
 ONE_ENERGY = 0.4      # kJ/mol, the duplicate's energy
@@ -797,15 +798,27 @@ def render_plan_full(plan: Plan) -> list:
     return lines
 
 
-def _aligned_full(plan: Plan, ec: str, ec_i: int, ec_j: int) -> list:
+def _aligned_step(plan: Plan, ec: str, step: int) -> list:
+    """Step K of the approach to the Aligned EC: each from the step before,
+    each holding the set's forming pairs K/N of the way from the optimised
+    EC to their aligned distance. The last step is the constrained job."""
+    previous = f"{ec}/opt" if step == 1 else f"{ec}/align/s{step - 1}"
+    job = f"{ec}/align/s{step}" if step < ALIGN_STEPS else f"{ec}/aligned-constrained"
     return [
-        f"orcamon propose --resolve {ec}/opt --out {ec}/set.json",
-        f"orcamon derive {ec}/opt --from-set {ec}/set.json --stage aligned "
+        f"orcamon derive {previous} --from-set {ec}/set.json --stage aligned "
+        f"--push {step}/{ALIGN_STEPS} --push-start {ec}/opt "
         f"--keywords {keywords('Opt', plan.pal, plan.solvent)} --no-focus "
-        f"--draft {ec}/aligned-constrained",
-        f"orcamon run {ec}/aligned-constrained --no-focus",
-        f"orcamon wait {ec}/aligned-constrained --until done --timeout "
-        f"{plan.timeout('ALIGNED_TIMEOUT')}",
+        f"--draft {job}",
+        f"orcamon run {job} --no-focus",
+        f"orcamon wait {job} --until done --timeout {plan.timeout('ALIGNED_TIMEOUT')}",
+    ]
+
+
+def _aligned_full(plan: Plan, ec: str, ec_i: int, ec_j: int) -> list:
+    lines = [f"orcamon propose --resolve {ec}/opt --out {ec}/set.json"]
+    for step in range(1, ALIGN_STEPS + 1):
+        lines += _aligned_step(plan, ec, step)
+    return lines + [
         f"orcamon derive {ec}/aligned-constrained --like {ec}/opt --no-focus "
         f"--draft {ec}/aligned",
         f"orcamon run {ec}/aligned --no-focus",
@@ -999,14 +1012,11 @@ def _chain(plan: Plan, ec: str, number: int, ec_i: int, ec_j: int,
         return lines
     pairs = plan.set_pairs(ec)
 
-    # 3. the Aligned EC
+    # 3. the Aligned EC, approached in steps so no forming pair jumps in one
     if not done(f"{ec}/aligned-constrained"):
-        lines.append(f"orcamon derive {ec}/opt --from-set {set_job} --stage aligned "
-                     f"--keywords {keywords('Opt', plan.pal, plan.solvent)} --no-focus "
-                     f"--draft {ec}/aligned-constrained")
-        lines.append(f"orcamon run {ec}/aligned-constrained --no-focus")
-        lines.append(f"orcamon wait {ec}/aligned-constrained --until done --timeout "
-                     f"{plan.timeout('ALIGNED_TIMEOUT')}")
+        step = next(step for step in range(1, ALIGN_STEPS + 1)
+                    if step == ALIGN_STEPS or not done(f"{ec}/align/s{step}"))
+        lines += _aligned_step(plan, ec, step)
         return lines
     if not done(f"{ec}/aligned"):
         lines.append(f"orcamon derive {ec}/aligned-constrained --like {ec}/opt "
