@@ -247,13 +247,15 @@ def cgr_class(document: dict, entry: dict) -> str:
     return entry["id"]
 
 
-def runs(document: dict, wanted=None, given: str = "set") -> list:
+def runs(document: dict, wanted=None, given: str = "set",
+         peak_guess: bool = False) -> list:
     """The in-scope entries grouped into runs: one run per entry, except that
     entries of one reactant pair whose reference CGRs are isomorphic share a
     run. A run carries its CGR class, the first served entry's mapped
     reaction, and its Reacting pair, which docking uses. With `given` as
     `product`, it also carries the product side of the mapped reaction with
-    its atom-map numbers removed: the `--product` route's line."""
+    its atom-map numbers removed: the `--product` route's line. With
+    `peak_guess`, its NEB-TS takes the push's peak as its TS guess."""
     found, by_key = [], {}
     for entry in document["entries"]:
         if entry["scope"] != listing.IN_SCOPE:
@@ -268,6 +270,7 @@ def runs(document: dict, wanted=None, given: str = "set") -> list:
                            "entry": entry["id"],
                            "mapped": entry.get("mapped"),
                            "given": given,
+                           "peak_guess": peak_guess,
                            "solvent": entry.get("solvent"),
                            "product": (unmapped_product(entry["mapped"])
                                        if given == "product"
@@ -517,6 +520,9 @@ class Plan:
         self.pal = pal_keyword(cores, self.ecs)
         # The set's solvent, or None for TS-tools' gas phase.
         self.solvent = run.get("solvent")
+        # An experiment, off by default: the NEB-TS takes the push's peak
+        # as its TS guess when the push has an interior maximum.
+        self.peak_guess = bool(run.get("peak_guess"))
 
     # -- who docks what ---------------------------------------------------
 
@@ -940,7 +946,8 @@ def _neb_full(plan: Plan, ec: str) -> list:
     return [
         f"orcamon derive {ec}/aligned --like {ec}/opt --neb-ts {ec}/target "
         f"--neb-images 8 "
-        f"--keywords {keywords('NEB-TS Freq', plan.pal, plan.solvent)} --no-focus "
+        + (f"--neb-ts-guess {ec}/push/sK/job.xyz " if plan.peak_guess else "")
+        + f"--keywords {keywords('NEB-TS Freq', plan.pal, plan.solvent)} --no-focus "
         f"--draft {ec}/ts",
         f"orcamon run {ec}/ts --no-focus",
         f"orcamon wait {ec}/ts --until done --timeout {plan.timeout('NEB_TIMEOUT')}",
@@ -1129,8 +1136,13 @@ def _chain(plan: Plan, ec: str, number: int, ec_i: int, ec_j: int,
             return _push_fallback(plan, ec, number, failed_jobs, reverted=reverted)
         # `--like` takes the optimised EC's constraint-free input: a constrained
         # S's Constraints group is one ORCA refuses in an NEB.
+        guess = ""
+        if plan.peak_guess:
+            decision, value = plan.push_decision(ec)
+            if decision == "guess":
+                guess = f"--neb-ts-guess {ec}/push/s{value}/job.xyz "
         lines.append(f"orcamon derive {source} --like {ec}/opt --neb-ts {ec}/target "
-                     f"--neb-images 8 "
+                     f"--neb-images 8 {guess}"
                      f"--keywords {keywords('NEB-TS Freq', plan.pal, plan.solvent)} --no-focus "
                      f"--draft {ts_job}")
         lines.append(f"orcamon run {ts_job} --no-focus")
@@ -1764,7 +1776,7 @@ def claim_tree(tree, run: dict) -> Path:
 
 def run_all(arm, root, document: dict, binaries: dict, cores: int,
             limit_seconds: float, outcomes, wanted=None, log=print,
-            created=None, given: str = "set") -> list:
+            created=None, given: str = "set", peak_guess: bool = False) -> list:
     """Play every run on the person's binaries, store each as it lands, and
     return the scored results. `created` collects the trees this invocation
     worked in, for `cleanup`."""
@@ -1778,10 +1790,12 @@ def run_all(arm, root, document: dict, binaries: dict, cores: int,
     root = Path(root)
     root.mkdir(parents=True, exist_ok=True)
     by_id = {entry["id"]: entry for entry in document["entries"]}
-    chosen = runs(document, wanted or None, given)
+    chosen = runs(document, wanted or None, given, peak_guess)
     saved = store.read(outcomes)
     drafts = Drafts(arm, arm.scratch)
-    append_header(outcomes, facts(binaries, cores, limit_seconds))
+    driver = "the procedure arm (no model)" + (
+        ", the NEB-TS guessed from the push's peak" if peak_guess else "")
+    append_header(outcomes, facts(binaries, cores, limit_seconds, driver=driver))
     results, current = [], {}
     try:
         for run in chosen:

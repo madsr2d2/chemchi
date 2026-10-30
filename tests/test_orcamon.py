@@ -37066,6 +37066,54 @@ def test_the_benchmark_procedure_arm_takes_the_fallback_after_another_reaction()
                   not (tree / "run.json").is_file(), f"{base}")
 
 
+def test_the_benchmark_procedure_arm_takes_the_push_peak_as_its_ts_guess_on_request():
+    print("\n#294: --peak-guess gives the NEB-TS the push's peak as its TS guess, "
+          "and the record's driver says so; without it the NEB-TS has none")
+    import json
+    import tempfile
+    from pathlib import Path
+
+    repo = Path(__file__).resolve().parents[1]
+    for asked, name in ((True, "asked"), (False, "plain")):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            standins = _bench_arm_standins(base)
+            entry = _bench_arm_entry()
+            prepared = _bench_fallback_prepare(base, entry)
+            tree = (base / "scratch" / "orcamon-scenarios" / "benchmark" / "runs"
+                    / "run-1")
+            outcomes = base / "outcomes.jsonl"
+            env = _bench_arm_env(base, base / "calls.log", tree, prepared)
+            done = _bench_arm_run(repo, base, standins, outcomes, base / "record",
+                                  "--entries", "S2", "--set",
+                                  str(_bench_set(base, [entry])), "--keep",
+                                  *(["--peak-guess"] if asked else []), env=env)
+            check(f"the {name} run exits 0", done.returncode == 0,
+                  (done.stdout + done.stderr)[-500:])
+            neb = tree / "ec-1" / "ts" / "job.inp"
+            text = neb.read_text() if neb.is_file() else ""
+            header = next((json.loads(line)["header"] for line
+                           in outcomes.read_text().splitlines()
+                           if '"header"' in line), {}) if outcomes.is_file() else {}
+            guessed = 'TS "tsguess.xyz"' in text
+            if asked:
+                guess = tree / "ec-1" / "ts" / "tsguess.xyz"
+                peak = tree / "ec-1" / "push" / "s4" / "job.xyz"
+                check("the NEB-TS draft names the TS guess", guessed, text)
+                check("and the guess is the peak's geometry, s4",
+                      guess.is_file() and peak.is_file()
+                      and _bench_geometry(guess) == _bench_geometry(peak),
+                      f"{base}")
+                check("and the record's driver names the guess",
+                      "push's peak" in header.get("driver", ""), f"{header}")
+            else:
+                check("the plain NEB-TS draft has no TS guess",
+                      neb.is_file() and not guessed, text)
+                check("and the plain driver is the arm's own",
+                      header.get("driver") == "the procedure arm (no model)",
+                      f"{header}")
+
+
 def test_the_benchmark_procedure_arm_retries_an_endpoint_without_frequencies():
     print("\n#294: an endpoint that stopped at its iteration limit, with no "
           "frequencies, is re-optimised once with its own Hessian")
@@ -39224,6 +39272,7 @@ TESTS = [
     "test_the_benchmark_procedure_arm_takes_the_fallback_after_a_revert",
     "test_the_benchmark_procedure_arm_runs_neb_ts_after_a_revert_to_another_minimum",
     "test_the_benchmark_procedure_arm_takes_the_fallback_after_another_reaction",
+    "test_the_benchmark_procedure_arm_takes_the_push_peak_as_its_ts_guess_on_request",
     "test_the_benchmark_procedure_arm_retries_an_endpoint_without_frequencies",
     "test_the_benchmark_procedure_arm_writes_a_constraint_free_neb_ts",
     "test_the_benchmark_procedure_arm_resumes",

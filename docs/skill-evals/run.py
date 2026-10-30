@@ -2714,7 +2714,7 @@ def _benchmark_plan(args, listing, procedure) -> int:
         if args.tree:
             return _benchmark_arm_tree(args, document, by_id, wanted, drafts, arm,
                                        scorer, cores)
-        runs = procedure.runs(document, wanted or None, args.given)
+        runs = procedure.runs(document, wanted or None, args.given, args.peak_guess)
         chosen = set(wanted) if wanted else None
         bonds = sum(len(entry["forming_bonds"]) for entry in document["entries"]
                     if entry["scope"] == listing.IN_SCOPE
@@ -2768,7 +2768,8 @@ def _benchmark_arm_tree(args, document, by_id, wanted, drafts, arm, scorer, core
     entry = by_id[wanted[0]]
     if entry["scope"] != benchmark_code().IN_SCOPE:
         raise SystemExit(f"--benchmark: {entry['id']} is out of scope")
-    run = next(run for run in procedure.runs(document, [entry["id"]], args.given)
+    run = next(run for run in procedure.runs(document, [entry["id"]], args.given,
+                                             args.peak_guess)
                if entry["id"] in run["serves"])
     print(f"# run {run['number']}: {' + '.join(run['smiles'])}")
     print(f"#   serves {' '.join(run['serves'])}")
@@ -2829,7 +2830,7 @@ def _benchmark_procedure(args, listing, procedure) -> int:
     try:
         procedure.run_all(arm, root, document, binaries, cores, limit_seconds,
                           outcomes, wanted or None, created=created,
-                          given=args.given)
+                          given=args.given, peak_guess=args.peak_guess)
     finally:
         arm.remove()
         try:
@@ -3011,6 +3012,10 @@ def build_parser() -> argparse.ArgumentParser:
                         help="with --benchmark --arm procedure: how the arm is given "
                              "its set, a mapped reaction (set, the headline) or the "
                              "product alone (product)")
+    parser.add_argument("--peak-guess", action="store_true",
+                        help="with --benchmark --arm procedure: an experiment, the "
+                             "NEB-TS takes the push's peak as its TS guess when the "
+                             "push has an interior maximum")
     parser.add_argument("--dry", action="store_true",
                         help="with --benchmark --arm: print the lines, starting no binary")
     parser.add_argument("--entries", metavar="R4,R75",
