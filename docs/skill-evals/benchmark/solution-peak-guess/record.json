@@ -1,0 +1,484 @@
+{
+ "another_reaction": [
+  {
+   "broken": [
+    [
+     "C",
+     "H"
+    ]
+   ],
+   "entry": "S16",
+   "formed": [
+    [
+     "C",
+     "C"
+    ],
+    [
+     "C",
+     "H"
+    ]
+   ],
+   "pair_key": "C=CC(C)=O.[C-]#N",
+   "reacting_pair": [
+    0,
+    2
+   ],
+   "same_products": true,
+   "sibling": null,
+   "ts": "ec-2/ts"
+  }
+ ],
+ "arms": {
+  "agent": {
+   "funnel": {
+    "a passing TS": 0,
+    "a planned reference reaction": 0,
+    "built": 0,
+    "hit": 0,
+    "reactant pairs": 18
+   },
+   "planned": [],
+   "stages": {
+    "another reaction": 0,
+    "barrierless, product reached": 0,
+    "built failed": 0,
+    "endpoints failed": 0,
+    "gate failed": 0,
+    "hit": 0,
+    "job failed": 0,
+    "limit": 0,
+    "no barrier": 0,
+    "no stable product": 0,
+    "not run": 18,
+    "out of scope": 0
+   }
+  },
+  "procedure": {
+   "funnel": {
+    "a passing TS": 8,
+    "a stable Target complex": 8,
+    "built": 18,
+    "hit": 6,
+    "in scope": 18,
+    "the reference's products": 7
+   },
+   "label": "the set route: the mapped reaction (`propose --mapped`)",
+   "stages": {
+    "another reaction": 1,
+    "barrierless, product reached": 6,
+    "built failed": 0,
+    "endpoints failed": 1,
+    "gate failed": 0,
+    "hit": 6,
+    "job failed": 3,
+    "limit": 0,
+    "no barrier": 0,
+    "no stable product": 1,
+    "not run": 0,
+    "out of scope": 0
+   }
+  }
+ },
+ "gap": [],
+ "gap_note": "the agent arm was not run, so there is no gap to show",
+ "given_product": {
+  "funnel": {
+   "a passing TS": 0,
+   "a stable Target complex": 0,
+   "built": 0,
+   "hit": 0,
+   "in scope": 18,
+   "the reference's products": 0
+  },
+  "label": "the given-product route: `propose --product` with the unmapped reference product, option 1",
+  "stages": {
+   "another reaction": 0,
+   "barrierless, product reached": 0,
+   "built failed": 0,
+   "endpoints failed": 0,
+   "gate failed": 0,
+   "hit": 0,
+   "job failed": 0,
+   "limit": 0,
+   "no barrier": 0,
+   "no stable product": 0,
+   "not run": 18,
+   "out of scope": 0
+  }
+ },
+ "header": {
+  "CREST": "3.0.2",
+  "ORCA": "6.1.1",
+  "cores": 8,
+  "date": "2026-10-30",
+  "driver and model": "the procedure arm (no model), the NEB-TS guessed from the push's peak",
+  "orcamon revision": "b6d0332",
+  "reaction.md revision": "e833a9d",
+  "solvent": "ALPB(water)",
+  "the set's commit": "unknown",
+  "wall-clock limit per run": 12.0,
+  "xtb": "6.7.1"
+ },
+ "licence": "outcomes, stages, counts, bond-change signatures and wall times only: no energy, geometry, frequency or ORCA output text",
+ "out_of_scope": [],
+ "pairs": [
+  {
+   "entries": 1,
+   "hits": 0,
+   "pair_key": "C=O.[OH-]",
+   "runs": 1
+  },
+  {
+   "entries": 1,
+   "hits": 1,
+   "pair_key": "CC=O.[OH-]",
+   "runs": 1
+  },
+  {
+   "entries": 1,
+   "hits": 0,
+   "pair_key": "CC(C)=O.[OH-]",
+   "runs": 1
+  },
+  {
+   "entries": 1,
+   "hits": 0,
+   "pair_key": "C=O.[O-]O",
+   "runs": 1
+  },
+  {
+   "entries": 1,
+   "hits": 0,
+   "pair_key": "CC=O.[O-]O",
+   "runs": 1
+  },
+  {
+   "entries": 1,
+   "hits": 0,
+   "pair_key": "CC(C)=O.[O-]O",
+   "runs": 1
+  },
+  {
+   "entries": 1,
+   "hits": 1,
+   "pair_key": "CCl.[OH-]",
+   "runs": 1
+  },
+  {
+   "entries": 1,
+   "hits": 1,
+   "pair_key": "CBr.[OH-]",
+   "runs": 1
+  },
+  {
+   "entries": 1,
+   "hits": 1,
+   "pair_key": "CCl.[C-]#N",
+   "runs": 1
+  },
+  {
+   "entries": 1,
+   "hits": 1,
+   "pair_key": "CCl.[SH-]",
+   "runs": 1
+  },
+  {
+   "entries": 1,
+   "hits": 0,
+   "pair_key": "COC(C)=O.[OH-]",
+   "runs": 1
+  },
+  {
+   "entries": 1,
+   "hits": 0,
+   "pair_key": "COC=O.[OH-]",
+   "runs": 1
+  },
+  {
+   "entries": 1,
+   "hits": 1,
+   "pair_key": "C1CO1.[OH-]",
+   "runs": 1
+  },
+  {
+   "entries": 1,
+   "hits": 0,
+   "pair_key": "C1CO1.[SH-]",
+   "runs": 1
+  },
+  {
+   "entries": 1,
+   "hits": 0,
+   "pair_key": "C=CC=O.C[S-]",
+   "runs": 1
+  },
+  {
+   "entries": 1,
+   "hits": 0,
+   "pair_key": "C=CC(C)=O.[C-]#N",
+   "runs": 1
+  },
+  {
+   "entries": 1,
+   "hits": 0,
+   "pair_key": "C=O.N",
+   "runs": 1
+  },
+  {
+   "entries": 1,
+   "hits": 0,
+   "pair_key": "CC=O.CN",
+   "runs": 1
+  }
+ ],
+ "questions": [],
+ "runs": [
+  {
+   "cgr": "S1",
+   "given": "set",
+   "hit": null,
+   "option": null,
+   "pair_key": "C=O.[OH-]",
+   "reacting_pair": [],
+   "verdict": "barrierless, product reached",
+   "wall_s": 66.0
+  },
+  {
+   "cgr": "S2",
+   "given": "set",
+   "hit": {
+    "entry": "S2",
+    "ts": "ec-1/ts"
+   },
+   "option": null,
+   "pair_key": "CC=O.[OH-]",
+   "reacting_pair": [
+    0,
+    3
+   ],
+   "verdict": "hit",
+   "wall_s": 118.0
+  },
+  {
+   "cgr": "S3",
+   "given": "set",
+   "hit": null,
+   "option": null,
+   "pair_key": "CC(C)=O.[OH-]",
+   "reacting_pair": [
+    0,
+    3
+   ],
+   "verdict": "barrierless, product reached",
+   "wall_s": 36.6
+  },
+  {
+   "cgr": "S4",
+   "given": "set",
+   "hit": null,
+   "option": null,
+   "pair_key": "C=O.[O-]O",
+   "reacting_pair": [],
+   "verdict": "job failed",
+   "wall_s": 169.6
+  },
+  {
+   "cgr": "S5",
+   "given": "set",
+   "hit": null,
+   "option": null,
+   "pair_key": "CC=O.[O-]O",
+   "reacting_pair": [],
+   "verdict": "job failed",
+   "wall_s": 124.6
+  },
+  {
+   "cgr": "S6",
+   "given": "set",
+   "hit": null,
+   "option": null,
+   "pair_key": "CC(C)=O.[O-]O",
+   "reacting_pair": [],
+   "verdict": "job failed",
+   "wall_s": 124.6
+  },
+  {
+   "cgr": "S7",
+   "given": "set",
+   "hit": {
+    "entry": "S7",
+    "ts": "ec-1/ts"
+   },
+   "option": null,
+   "pair_key": "CCl.[OH-]",
+   "reacting_pair": [
+    0,
+    2
+   ],
+   "verdict": "hit",
+   "wall_s": 124.3
+  },
+  {
+   "cgr": "S8",
+   "given": "set",
+   "hit": {
+    "entry": "S8",
+    "ts": "ec-1/ts"
+   },
+   "option": null,
+   "pair_key": "CBr.[OH-]",
+   "reacting_pair": [
+    0,
+    2
+   ],
+   "verdict": "hit",
+   "wall_s": 116.8
+  },
+  {
+   "cgr": "S9",
+   "given": "set",
+   "hit": {
+    "entry": "S9",
+    "ts": "ec-1/ts"
+   },
+   "option": null,
+   "pair_key": "CCl.[C-]#N",
+   "reacting_pair": [
+    0,
+    2
+   ],
+   "verdict": "hit",
+   "wall_s": 175.2
+  },
+  {
+   "cgr": "S10",
+   "given": "set",
+   "hit": {
+    "entry": "S10",
+    "ts": "ec-1/ts"
+   },
+   "option": null,
+   "pair_key": "CCl.[SH-]",
+   "reacting_pair": [
+    0,
+    2
+   ],
+   "verdict": "hit",
+   "wall_s": 153.9
+  },
+  {
+   "cgr": "S11",
+   "given": "set",
+   "hit": null,
+   "option": null,
+   "pair_key": "COC(C)=O.[OH-]",
+   "reacting_pair": [
+    0,
+    4
+   ],
+   "verdict": "barrierless, product reached",
+   "wall_s": 67.1
+  },
+  {
+   "cgr": "S12",
+   "given": "set",
+   "hit": null,
+   "option": null,
+   "pair_key": "COC=O.[OH-]",
+   "reacting_pair": [],
+   "verdict": "barrierless, product reached",
+   "wall_s": 99.8
+  },
+  {
+   "cgr": "S13",
+   "given": "set",
+   "hit": {
+    "entry": "S13",
+    "ts": "ec-1/ts"
+   },
+   "option": null,
+   "pair_key": "C1CO1.[OH-]",
+   "reacting_pair": [
+    0,
+    2
+   ],
+   "verdict": "hit",
+   "wall_s": 149.5
+  },
+  {
+   "cgr": "S14",
+   "given": "set",
+   "hit": null,
+   "option": null,
+   "pair_key": "C1CO1.[SH-]",
+   "reacting_pair": [
+    0,
+    2
+   ],
+   "verdict": "endpoints failed",
+   "wall_s": 134.3
+  },
+  {
+   "cgr": "S15",
+   "given": "set",
+   "hit": null,
+   "option": null,
+   "pair_key": "C=CC=O.C[S-]",
+   "reacting_pair": [],
+   "verdict": "barrierless, product reached",
+   "wall_s": 234.6
+  },
+  {
+   "cgr": "S16",
+   "given": "set",
+   "hit": null,
+   "option": null,
+   "pair_key": "C=CC(C)=O.[C-]#N",
+   "reacting_pair": [
+    0,
+    2
+   ],
+   "verdict": "another reaction",
+   "wall_s": 317.5
+  },
+  {
+   "cgr": "S17",
+   "given": "set",
+   "hit": null,
+   "option": null,
+   "pair_key": "C=O.N",
+   "reacting_pair": [
+    0,
+    4
+   ],
+   "verdict": "barrierless, product reached",
+   "wall_s": 105.2
+  },
+  {
+   "cgr": "S18",
+   "given": "set",
+   "hit": null,
+   "option": null,
+   "pair_key": "CC=O.CN",
+   "reacting_pair": [
+    1,
+    8
+   ],
+   "verdict": "no stable product",
+   "wall_s": 120.0
+  }
+ ],
+ "signatures": [
+  {
+   "entries": 12,
+   "hits": 1,
+   "signature": "1 formed between the partners, 0 formed within them, 0 broken between, 0 broken within; hydrogen does not move"
+  },
+  {
+   "entries": 6,
+   "hits": 5,
+   "signature": "1 formed between the partners, 0 formed within them, 0 broken between, 1 broken within; hydrogen does not move"
+  }
+ ],
+ "terms": "The procedure arm is given each entry's Bond-change set (`propose --mapped`), and the agent arm neither that nor the product. This set is orcamon's own solution-phase data, run under ALPB(water) and scored by bond changes alone: no reference energies and no TS-tools figure."
+}
