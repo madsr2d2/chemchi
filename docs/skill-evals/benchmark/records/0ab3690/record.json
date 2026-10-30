@@ -1,0 +1,1648 @@
+{
+ "another_reaction": [
+  {
+   "broken": [
+    [
+     "B",
+     "H"
+    ],
+    [
+     "N",
+     "H"
+    ]
+   ],
+   "entry": "R2",
+   "formed": [
+    [
+     "B",
+     "H"
+    ],
+    [
+     "N",
+     "H"
+    ]
+   ],
+   "pair_key": "[BH2-]=[NH2+].[BH2-]=[NH2+]",
+   "reacting_pair": [
+    1,
+    9
+   ],
+   "ts": "ec-1/ts"
+  },
+  {
+   "broken": [
+    [
+     "B",
+     "H"
+    ],
+    [
+     "N",
+     "H"
+    ]
+   ],
+   "entry": "R4",
+   "formed": [
+    [
+     "B",
+     "H"
+    ],
+    [
+     "N",
+     "H"
+    ]
+   ],
+   "pair_key": "[BH2-]=[NH2+].[BH2-]=[NH2+]",
+   "reacting_pair": [
+    1,
+    9
+   ],
+   "ts": "ec-1/ts"
+  },
+  {
+   "broken": [
+    [
+     "B",
+     "H"
+    ],
+    [
+     "N",
+     "H"
+    ]
+   ],
+   "entry": "R7",
+   "formed": [
+    [
+     "B",
+     "H"
+    ],
+    [
+     "N",
+     "H"
+    ]
+   ],
+   "pair_key": "[BH2-]=[NH2+].[BH2-]=[NH2+]",
+   "reacting_pair": [
+    1,
+    9
+   ],
+   "ts": "ec-1/ts"
+  },
+  {
+   "broken": [
+    [
+     "O",
+     "H"
+    ]
+   ],
+   "entry": "R21",
+   "formed": [
+    [
+     "C",
+     "O"
+    ],
+    [
+     "O",
+     "H"
+    ]
+   ],
+   "pair_key": "C=CO.C=O",
+   "reacting_pair": [
+    0,
+    6
+   ],
+   "ts": "ec-1/ts/neb"
+  },
+  {
+   "broken": [
+    [
+     "O",
+     "H"
+    ]
+   ],
+   "entry": "R24",
+   "formed": [
+    [
+     "C",
+     "O"
+    ],
+    [
+     "O",
+     "H"
+    ]
+   ],
+   "pair_key": "C=CO.C=O",
+   "reacting_pair": [
+    0,
+    6
+   ],
+   "ts": "ec-1/ts/neb"
+  },
+  {
+   "broken": [
+    [
+     "N",
+     "H"
+    ],
+    [
+     "O",
+     "C"
+    ]
+   ],
+   "entry": "R30",
+   "formed": [
+    [
+     "H",
+     "O"
+    ],
+    [
+     "N",
+     "C"
+    ]
+   ],
+   "pair_key": "CCOC(=O)C(F)(F)F.N",
+   "reacting_pair": [
+    3,
+    6
+   ],
+   "ts": "ec-2/ts"
+  },
+  {
+   "broken": [
+    [
+     "C",
+     "O"
+    ],
+    [
+     "N",
+     "H"
+    ]
+   ],
+   "entry": "R30",
+   "formed": [
+    [
+     "H",
+     "O"
+    ],
+    [
+     "N",
+     "C"
+    ]
+   ],
+   "pair_key": "CCOC(=O)C(F)(F)F.N",
+   "reacting_pair": [
+    0,
+    5
+   ],
+   "ts": "ec-1/ts/neb"
+  },
+  {
+   "broken": [
+    [
+     "N",
+     "H"
+    ],
+    [
+     "N",
+     "H"
+    ]
+   ],
+   "entry": "R40",
+   "formed": [
+    [
+     "C",
+     "N"
+    ],
+    [
+     "H",
+     "H"
+    ],
+    [
+     "O",
+     "N"
+    ]
+   ],
+   "pair_key": "C=O.N",
+   "reacting_pair": [
+    1,
+    4
+   ],
+   "ts": "ec-1/ts"
+  },
+  {
+   "broken": [
+    [
+     "O",
+     "H"
+    ]
+   ],
+   "entry": "R51",
+   "formed": [
+    [
+     "H",
+     "C"
+    ],
+    [
+     "O",
+     "C"
+    ]
+   ],
+   "pair_key": "C/C=C(\\C)O.O",
+   "reacting_pair": [
+    0,
+    5
+   ],
+   "ts": "ec-1/ts"
+  },
+  {
+   "broken": [
+    [
+     "C",
+     "H"
+    ],
+    [
+     "O",
+     "H"
+    ]
+   ],
+   "entry": "R56",
+   "formed": [
+    [
+     "C",
+     "O"
+    ],
+    [
+     "H",
+     "H"
+    ],
+    [
+     "O",
+     "C"
+    ]
+   ],
+   "pair_key": "C=O.CO",
+   "reacting_pair": [
+    1,
+    4
+   ],
+   "ts": "ec-1/ts"
+  },
+  {
+   "broken": [],
+   "entry": "R76",
+   "formed": [
+    [
+     "C",
+     "C"
+    ],
+    [
+     "C",
+     "C"
+    ]
+   ],
+   "pair_key": "C=C.C=CC=C",
+   "reacting_pair": [
+    0,
+    6
+   ],
+   "ts": "ec-2/ts"
+  },
+  {
+   "broken": [],
+   "entry": "R77",
+   "formed": [
+    [
+     "C",
+     "C"
+    ],
+    [
+     "C",
+     "C"
+    ]
+   ],
+   "pair_key": "C=C.C=CC=C",
+   "reacting_pair": [
+    0,
+    6
+   ],
+   "ts": "ec-2/ts"
+  },
+  {
+   "broken": [],
+   "entry": "R78",
+   "formed": [
+    [
+     "C",
+     "C"
+    ],
+    [
+     "C",
+     "C"
+    ]
+   ],
+   "pair_key": "C=C.C=CC=C",
+   "reacting_pair": [
+    0,
+    6
+   ],
+   "ts": "ec-2/ts"
+  },
+  {
+   "broken": [],
+   "entry": "R80",
+   "formed": [
+    [
+     "C",
+     "C"
+    ],
+    [
+     "C",
+     "C"
+    ]
+   ],
+   "pair_key": "C=C.C=CC=C",
+   "reacting_pair": [
+    0,
+    6
+   ],
+   "ts": "ec-2/ts"
+  },
+  {
+   "broken": [],
+   "entry": "R81",
+   "formed": [
+    [
+     "C",
+     "C"
+    ],
+    [
+     "C",
+     "C"
+    ]
+   ],
+   "pair_key": "C=C.C=CC=C",
+   "reacting_pair": [
+    0,
+    6
+   ],
+   "ts": "ec-2/ts"
+  },
+  {
+   "broken": [],
+   "entry": "R82",
+   "formed": [
+    [
+     "C",
+     "C"
+    ],
+    [
+     "C",
+     "C"
+    ]
+   ],
+   "pair_key": "C=C.C=CC=C",
+   "reacting_pair": [
+    0,
+    6
+   ],
+   "ts": "ec-2/ts"
+  },
+  {
+   "broken": [],
+   "entry": "R83",
+   "formed": [
+    [
+     "C",
+     "C"
+    ],
+    [
+     "C",
+     "C"
+    ]
+   ],
+   "pair_key": "C=C.C=CC=C",
+   "reacting_pair": [
+    0,
+    6
+   ],
+   "ts": "ec-2/ts"
+  },
+  {
+   "broken": [],
+   "entry": "R87",
+   "formed": [
+    [
+     "C",
+     "C"
+    ],
+    [
+     "C",
+     "C"
+    ]
+   ],
+   "pair_key": "C=C.C=CC=C",
+   "reacting_pair": [
+    0,
+    6
+   ],
+   "ts": "ec-2/ts"
+  },
+  {
+   "broken": [
+    [
+     "S",
+     "Cl"
+    ]
+   ],
+   "entry": "R89",
+   "formed": [
+    [
+     "Cl",
+     "C"
+    ],
+    [
+     "O",
+     "C"
+    ]
+   ],
+   "pair_key": "C/C=C/CO.O=S(Cl)Cl",
+   "reacting_pair": [
+    0,
+    5
+   ],
+   "ts": "ec-2/ts"
+  },
+  {
+   "broken": [
+    [
+     "S",
+     "Cl"
+    ]
+   ],
+   "entry": "R92",
+   "formed": [
+    [
+     "Cl",
+     "C"
+    ],
+    [
+     "O",
+     "C"
+    ]
+   ],
+   "pair_key": "C/C=C/CO.O=S(Cl)Cl",
+   "reacting_pair": [
+    0,
+    5
+   ],
+   "ts": "ec-2/ts"
+  },
+  {
+   "broken": [
+    [
+     "S",
+     "Cl"
+    ]
+   ],
+   "entry": "R93",
+   "formed": [
+    [
+     "Cl",
+     "C"
+    ],
+    [
+     "O",
+     "C"
+    ]
+   ],
+   "pair_key": "C/C=C/CO.O=S(Cl)Cl",
+   "reacting_pair": [
+    0,
+    5
+   ],
+   "ts": "ec-2/ts"
+  },
+  {
+   "broken": [
+    [
+     "C",
+     "H"
+    ]
+   ],
+   "entry": "R100",
+   "formed": [
+    [
+     "C",
+     "C"
+    ],
+    [
+     "O",
+     "H"
+    ]
+   ],
+   "pair_key": "C/C=C\\C.CC(=O)OO",
+   "reacting_pair": [
+    1,
+    10
+   ],
+   "ts": "ec-1/ts"
+  },
+  {
+   "broken": [
+    [
+     "C",
+     "H"
+    ]
+   ],
+   "entry": "R101",
+   "formed": [
+    [
+     "H",
+     "C"
+    ],
+    [
+     "O",
+     "C"
+    ]
+   ],
+   "pair_key": "C/C=C\\C.CC(=O)OO",
+   "reacting_pair": [
+    2,
+    11
+   ],
+   "ts": "ec-1/ts"
+  }
+ ],
+ "arms": {
+  "agent": {
+   "funnel": {
+    "a coarse barrier": 0,
+    "a passing TS": 0,
+    "built": 0,
+    "reached a reference reaction": 0,
+    "reactant pairs": 14
+   },
+   "stages": {
+    "another reaction": 0,
+    "built failed": 0,
+    "endpoints failed": 0,
+    "gate failed": 0,
+    "hit": 0,
+    "job failed": 0,
+    "limit": 0,
+    "no barrier": 0,
+    "not run": 14,
+    "out of scope": 0
+   }
+  },
+  "procedure": {
+   "funnel": {
+    "a coarse barrier": 34,
+    "a passing TS": 32,
+    "built": 58,
+    "hit": 9,
+    "in scope": 59
+   },
+   "stages": {
+    "another reaction": 20,
+    "built failed": 1,
+    "endpoints failed": 3,
+    "gate failed": 1,
+    "hit": 9,
+    "job failed": 1,
+    "limit": 0,
+    "no barrier": 24,
+    "not run": 0,
+    "out of scope": 27
+   }
+  }
+ },
+ "gap": [],
+ "gap_note": "the agent arm was not run, so there is no gap to show",
+ "header": {
+  "CREST": "3.0.2",
+  "ORCA": "6.1.1",
+  "cores": 8,
+  "date": "2026-10-26",
+  "driver and model": "the procedure arm (no model)",
+  "orcamon revision": "0ab3690",
+  "reaction.md revision": "0ab3690",
+  "solvent": "none: TS-tools' `run_ts_searcher.py` defaults `--solvent` to None at the set's commit, and the reference reactions are gas-phase",
+  "the set's commit": "c1ba9cdd124f1fc4bbef4fee8cdd410e5703cfdc",
+  "wall-clock limit per run": 12.0,
+  "xtb": "6.7.1"
+ },
+ "licence": "outcomes, stages, counts, bond-change signatures and wall times only: no energy, geometry, frequency or ORCA output text",
+ "out_of_scope": [
+  {
+   "entry": "R12",
+   "reason": "one reactant"
+  },
+  {
+   "entry": "R31",
+   "reason": "one reactant"
+  },
+  {
+   "entry": "R33",
+   "reason": "one reactant"
+  },
+  {
+   "entry": "R34",
+   "reason": "one reactant"
+  },
+  {
+   "entry": "R36",
+   "reason": "one reactant"
+  },
+  {
+   "entry": "R37",
+   "reason": "one reactant"
+  },
+  {
+   "entry": "R39",
+   "reason": "one reactant"
+  },
+  {
+   "entry": "R42",
+   "reason": "one reactant"
+  },
+  {
+   "entry": "R43",
+   "reason": "one reactant"
+  },
+  {
+   "entry": "R44",
+   "reason": "one reactant"
+  },
+  {
+   "entry": "R45",
+   "reason": "one reactant"
+  },
+  {
+   "entry": "R46",
+   "reason": "one reactant"
+  },
+  {
+   "entry": "R48",
+   "reason": "one reactant"
+  },
+  {
+   "entry": "R53",
+   "reason": "one reactant"
+  },
+  {
+   "entry": "R62",
+   "reason": "one reactant"
+  },
+  {
+   "entry": "R63",
+   "reason": "one reactant"
+  },
+  {
+   "entry": "R64",
+   "reason": "one reactant"
+  },
+  {
+   "entry": "R65",
+   "reason": "one reactant"
+  },
+  {
+   "entry": "R67",
+   "reason": "one reactant"
+  },
+  {
+   "entry": "R70",
+   "reason": "one reactant"
+  },
+  {
+   "entry": "R71",
+   "reason": "one reactant"
+  },
+  {
+   "entry": "R72",
+   "reason": "one reactant"
+  },
+  {
+   "entry": "R74",
+   "reason": "one reactant"
+  },
+  {
+   "entry": "R86",
+   "reason": "one reactant"
+  },
+  {
+   "entry": "R97",
+   "reason": "one reactant"
+  },
+  {
+   "entry": "R98",
+   "reason": "one reactant"
+  },
+  {
+   "entry": "R99",
+   "reason": "one reactant"
+  }
+ ],
+ "pairs": [
+  {
+   "entries": 6,
+   "hits": 0,
+   "pair_key": "[BH2-]=[NH2+].[BH2-]=[NH2+]",
+   "runs": 6
+  },
+  {
+   "entries": 2,
+   "hits": 0,
+   "pair_key": "[BH2-]=[NH2+].[BH3-][NH3+]",
+   "runs": 4
+  },
+  {
+   "entries": 11,
+   "hits": 2,
+   "pair_key": "C=CO.C=O",
+   "runs": 12
+  },
+  {
+   "entries": 2,
+   "hits": 0,
+   "pair_key": "CCOC(=O)C(F)(F)F.N",
+   "runs": 4
+  },
+  {
+   "entries": 3,
+   "hits": 0,
+   "pair_key": "C=O.N",
+   "runs": 5
+  },
+  {
+   "entries": 6,
+   "hits": 1,
+   "pair_key": "C/C=C(\\C)O.O",
+   "runs": 8
+  },
+  {
+   "entries": 6,
+   "hits": 1,
+   "pair_key": "C=O.CO",
+   "runs": 9
+  },
+  {
+   "entries": 1,
+   "hits": 0,
+   "pair_key": "C=C.CPC",
+   "runs": 2
+  },
+  {
+   "entries": 1,
+   "hits": 0,
+   "pair_key": "[H][H].[SiH2]",
+   "runs": 1
+  },
+  {
+   "entries": 1,
+   "hits": 1,
+   "pair_key": "C=C(C)C.O",
+   "runs": 2
+  },
+  {
+   "entries": 12,
+   "hits": 1,
+   "pair_key": "C=C.C=CC=C",
+   "runs": 6
+  },
+  {
+   "entries": 1,
+   "hits": 0,
+   "pair_key": "C1CO1.CP(C)C",
+   "runs": 2
+  },
+  {
+   "entries": 4,
+   "hits": 3,
+   "pair_key": "C/C=C/CO.O=S(Cl)Cl",
+   "runs": 5
+  },
+  {
+   "entries": 3,
+   "hits": 0,
+   "pair_key": "C/C=C\\C.CC(=O)OO",
+   "runs": 5
+  }
+ ],
+ "questions": [],
+ "runs": [
+  {
+   "hit": null,
+   "pair_key": "[BH2-]=[NH2+].[BH2-]=[NH2+]",
+   "reacting_pair": [
+    1,
+    6
+   ],
+   "verdict": "endpoints failed",
+   "wall_s": 266.7
+  },
+  {
+   "hit": null,
+   "pair_key": "[BH2-]=[NH2+].[BH2-]=[NH2+]",
+   "reacting_pair": [
+    0,
+    9
+   ],
+   "verdict": "no barrier",
+   "wall_s": 192.6
+  },
+  {
+   "hit": null,
+   "pair_key": "[BH2-]=[NH2+].[BH2-]=[NH2+]",
+   "reacting_pair": [
+    1,
+    9
+   ],
+   "verdict": "another reaction",
+   "wall_s": 290.9
+  },
+  {
+   "hit": null,
+   "pair_key": "[BH2-]=[NH2+].[BH2-]=[NH2+]",
+   "reacting_pair": [
+    1,
+    10
+   ],
+   "verdict": "no barrier",
+   "wall_s": 220.0
+  },
+  {
+   "hit": null,
+   "pair_key": "[BH2-]=[NH2+].[BH2-]=[NH2+]",
+   "reacting_pair": [
+    4,
+    6
+   ],
+   "verdict": "no barrier",
+   "wall_s": 205.0
+  },
+  {
+   "hit": null,
+   "pair_key": "[BH2-]=[NH2+].[BH2-]=[NH2+]",
+   "reacting_pair": [
+    0,
+    6
+   ],
+   "verdict": "endpoints failed",
+   "wall_s": 205.5
+  },
+  {
+   "hit": null,
+   "pair_key": "[BH2-]=[NH2+].[BH3-][NH3+]",
+   "reacting_pair": [
+    0,
+    7
+   ],
+   "verdict": "no barrier",
+   "wall_s": 115.8
+  },
+  {
+   "hit": null,
+   "pair_key": "[BH2-]=[NH2+].[BH3-][NH3+]",
+   "reacting_pair": [
+    1,
+    6
+   ],
+   "verdict": "job failed",
+   "wall_s": 191.6
+  },
+  {
+   "hit": null,
+   "pair_key": "[BH2-]=[NH2+].[BH3-][NH3+]",
+   "reacting_pair": [
+    1,
+    11
+   ],
+   "verdict": "no barrier",
+   "wall_s": 191.2
+  },
+  {
+   "hit": null,
+   "pair_key": "[BH2-]=[NH2+].[BH3-][NH3+]",
+   "reacting_pair": [
+    4,
+    10
+   ],
+   "verdict": "no barrier",
+   "wall_s": 161.1
+  },
+  {
+   "hit": null,
+   "pair_key": "C=CO.C=O",
+   "reacting_pair": [
+    0,
+    5
+   ],
+   "verdict": "no barrier",
+   "wall_s": 85.5
+  },
+  {
+   "hit": null,
+   "pair_key": "C=CO.C=O",
+   "reacting_pair": [
+    1,
+    10
+   ],
+   "verdict": "no barrier",
+   "wall_s": 175.6
+  },
+  {
+   "hit": null,
+   "pair_key": "C=CO.C=O",
+   "reacting_pair": [
+    2,
+    4
+   ],
+   "verdict": "no barrier",
+   "wall_s": 147.1
+  },
+  {
+   "hit": {
+    "entry": "R19",
+    "ts": "ec-1/ts"
+   },
+   "pair_key": "C=CO.C=O",
+   "reacting_pair": [
+    0,
+    4
+   ],
+   "verdict": "hit",
+   "wall_s": 135.0
+  },
+  {
+   "hit": null,
+   "pair_key": "C=CO.C=O",
+   "reacting_pair": [
+    3,
+    5
+   ],
+   "verdict": "no barrier",
+   "wall_s": 132.2
+  },
+  {
+   "hit": {
+    "entry": "R25",
+    "ts": "ec-1/ts/neb"
+   },
+   "pair_key": "C=CO.C=O",
+   "reacting_pair": [
+    0,
+    6
+   ],
+   "verdict": "another reaction",
+   "wall_s": 189.0
+  },
+  {
+   "hit": null,
+   "pair_key": "C=CO.C=O",
+   "reacting_pair": [
+    1,
+    9
+   ],
+   "verdict": "no barrier",
+   "wall_s": 129.8
+  },
+  {
+   "hit": null,
+   "pair_key": "C=CO.C=O",
+   "reacting_pair": [
+    1,
+    5
+   ],
+   "verdict": "no barrier",
+   "wall_s": 100.4
+  },
+  {
+   "hit": null,
+   "pair_key": "C=CO.C=O",
+   "reacting_pair": [
+    0,
+    9
+   ],
+   "verdict": "no barrier",
+   "wall_s": 115.4
+  },
+  {
+   "hit": null,
+   "pair_key": "C=CO.C=O",
+   "reacting_pair": [
+    3,
+    6
+   ],
+   "verdict": "no barrier",
+   "wall_s": 146.0
+  },
+  {
+   "hit": null,
+   "pair_key": "C=CO.C=O",
+   "reacting_pair": [
+    0,
+    10
+   ],
+   "verdict": "no barrier",
+   "wall_s": 145.3
+  },
+  {
+   "hit": null,
+   "pair_key": "C=CO.C=O",
+   "reacting_pair": [
+    1,
+    4
+   ],
+   "verdict": "no barrier",
+   "wall_s": 100.0
+  },
+  {
+   "hit": null,
+   "pair_key": "CCOC(=O)C(F)(F)F.N",
+   "reacting_pair": [
+    3,
+    6
+   ],
+   "verdict": "another reaction",
+   "wall_s": 458.2
+  },
+  {
+   "hit": null,
+   "pair_key": "CCOC(=O)C(F)(F)F.N",
+   "reacting_pair": [
+    0,
+    5
+   ],
+   "verdict": "another reaction",
+   "wall_s": 447.3
+  },
+  {
+   "hit": null,
+   "pair_key": "CCOC(=O)C(F)(F)F.N",
+   "reacting_pair": [
+    0,
+    7
+   ],
+   "verdict": "no barrier",
+   "wall_s": 314.4
+  },
+  {
+   "hit": null,
+   "pair_key": "CCOC(=O)C(F)(F)F.N",
+   "reacting_pair": [
+    3,
+    8
+   ],
+   "verdict": "no barrier",
+   "wall_s": 434.3
+  },
+  {
+   "hit": null,
+   "pair_key": "C=O.N",
+   "reacting_pair": [
+    0,
+    7
+   ],
+   "verdict": "no barrier",
+   "wall_s": 99.9
+  },
+  {
+   "hit": null,
+   "pair_key": "C=O.N",
+   "reacting_pair": [
+    2,
+    4
+   ],
+   "verdict": "no barrier",
+   "wall_s": 129.8
+  },
+  {
+   "hit": null,
+   "pair_key": "C=O.N",
+   "reacting_pair": [
+    1,
+    4
+   ],
+   "verdict": "another reaction",
+   "wall_s": 137.1
+  },
+  {
+   "hit": null,
+   "pair_key": "C=O.N",
+   "reacting_pair": [
+    0,
+    4
+   ],
+   "verdict": "no barrier",
+   "wall_s": 84.9
+  },
+  {
+   "hit": null,
+   "pair_key": "C=O.N",
+   "reacting_pair": [
+    1,
+    6
+   ],
+   "verdict": "no barrier",
+   "wall_s": 115.2
+  },
+  {
+   "hit": null,
+   "pair_key": "C/C=C(\\C)O.O",
+   "reacting_pair": [
+    2,
+    4
+   ],
+   "verdict": "no barrier",
+   "wall_s": 117.9
+  },
+  {
+   "hit": {
+    "entry": "R47",
+    "ts": "ec-1/ts"
+   },
+   "pair_key": "C/C=C(\\C)O.O",
+   "reacting_pair": [
+    0,
+    5
+   ],
+   "verdict": "hit",
+   "wall_s": 154.4
+  },
+  {
+   "hit": null,
+   "pair_key": "C/C=C(\\C)O.O",
+   "reacting_pair": [
+    0,
+    4
+   ],
+   "verdict": "no barrier",
+   "wall_s": 86.1
+  },
+  {
+   "hit": null,
+   "pair_key": "C/C=C(\\C)O.O",
+   "reacting_pair": [
+    2,
+    5
+   ],
+   "verdict": "no barrier",
+   "wall_s": 115.8
+  },
+  {
+   "hit": null,
+   "pair_key": "C/C=C(\\C)O.O",
+   "reacting_pair": [
+    1,
+    7
+   ],
+   "verdict": "no barrier",
+   "wall_s": 115.2
+  },
+  {
+   "hit": null,
+   "pair_key": "C/C=C(\\C)O.O",
+   "reacting_pair": [
+    0,
+    15
+   ],
+   "verdict": "no barrier",
+   "wall_s": 130.1
+  },
+  {
+   "hit": null,
+   "pair_key": "C/C=C(\\C)O.O",
+   "reacting_pair": [
+    0,
+    14
+   ],
+   "verdict": "no barrier",
+   "wall_s": 130.6
+  },
+  {
+   "hit": null,
+   "pair_key": "C/C=C(\\C)O.O",
+   "reacting_pair": [
+    1,
+    15
+   ],
+   "verdict": "no barrier",
+   "wall_s": 115.8
+  },
+  {
+   "hit": null,
+   "pair_key": "C=O.CO",
+   "reacting_pair": [
+    0,
+    5
+   ],
+   "verdict": "no barrier",
+   "wall_s": 85.6
+  },
+  {
+   "hit": null,
+   "pair_key": "C=O.CO",
+   "reacting_pair": [
+    1,
+    4
+   ],
+   "verdict": "another reaction",
+   "wall_s": 154.5
+  },
+  {
+   "hit": null,
+   "pair_key": "C=O.CO",
+   "reacting_pair": [
+    1,
+    9
+   ],
+   "verdict": "no barrier",
+   "wall_s": 145.2
+  },
+  {
+   "hit": {
+    "entry": "R58",
+    "ts": "ec-1/ts"
+   },
+   "pair_key": "C=O.CO",
+   "reacting_pair": [
+    0,
+    6
+   ],
+   "verdict": "hit",
+   "wall_s": 213.2
+  },
+  {
+   "hit": null,
+   "pair_key": "C=O.CO",
+   "reacting_pair": [
+    0,
+    9
+   ],
+   "verdict": "no barrier",
+   "wall_s": 130.1
+  },
+  {
+   "hit": null,
+   "pair_key": "C=O.CO",
+   "reacting_pair": [
+    1,
+    6
+   ],
+   "verdict": "no barrier",
+   "wall_s": 114.9
+  },
+  {
+   "hit": null,
+   "pair_key": "C=O.CO",
+   "reacting_pair": [
+    3,
+    5
+   ],
+   "verdict": "no barrier",
+   "wall_s": 145.3
+  },
+  {
+   "hit": null,
+   "pair_key": "C=O.CO",
+   "reacting_pair": [
+    2,
+    9
+   ],
+   "verdict": "job failed",
+   "wall_s": 160.4
+  },
+  {
+   "hit": null,
+   "pair_key": "C=O.CO",
+   "reacting_pair": [
+    0,
+    4
+   ],
+   "verdict": "no barrier",
+   "wall_s": 85.3
+  },
+  {
+   "hit": null,
+   "pair_key": "C=C.CPC",
+   "reacting_pair": [
+    1,
+    7
+   ],
+   "verdict": "no barrier",
+   "wall_s": 100.0
+  },
+  {
+   "hit": null,
+   "pair_key": "C=C.CPC",
+   "reacting_pair": [
+    0,
+    9
+   ],
+   "verdict": "no barrier",
+   "wall_s": 145.6
+  },
+  {
+   "hit": null,
+   "pair_key": "[H][H].[SiH2]",
+   "reacting_pair": [],
+   "verdict": "built failed",
+   "wall_s": 69.9
+  },
+  {
+   "hit": null,
+   "pair_key": "C=C(C)C.O",
+   "reacting_pair": [
+    2,
+    3
+   ],
+   "verdict": "no barrier",
+   "wall_s": 99.9
+  },
+  {
+   "hit": {
+    "entry": "R73",
+    "ts": "ec-1/ts"
+   },
+   "pair_key": "C=C(C)C.O",
+   "reacting_pair": [
+    0,
+    4
+   ],
+   "verdict": "hit",
+   "wall_s": 126.2
+  },
+  {
+   "hit": {
+    "entry": "R75",
+    "ts": "ec-2/ts"
+   },
+   "pair_key": "C=C.C=CC=C",
+   "reacting_pair": [
+    0,
+    6
+   ],
+   "verdict": "hit",
+   "wall_s": 267.0
+  },
+  {
+   "hit": null,
+   "pair_key": "C=C.C=CC=C",
+   "reacting_pair": [
+    1,
+    8
+   ],
+   "verdict": "no barrier",
+   "wall_s": 194.0
+  },
+  {
+   "hit": null,
+   "pair_key": "C=C.C=CC=C",
+   "reacting_pair": [
+    1,
+    15
+   ],
+   "verdict": "no barrier",
+   "wall_s": 374.0
+  },
+  {
+   "hit": null,
+   "pair_key": "C=C.C=CC=C",
+   "reacting_pair": [
+    3,
+    6
+   ],
+   "verdict": "no barrier",
+   "wall_s": 329.3
+  },
+  {
+   "hit": null,
+   "pair_key": "C=C.C=CC=C",
+   "reacting_pair": [
+    2,
+    7
+   ],
+   "verdict": "no barrier",
+   "wall_s": 329.0
+  },
+  {
+   "hit": null,
+   "pair_key": "C=C.C=CC=C",
+   "reacting_pair": [
+    1,
+    12
+   ],
+   "verdict": "no barrier",
+   "wall_s": 329.0
+  },
+  {
+   "hit": null,
+   "pair_key": "C1CO1.CP(C)C",
+   "reacting_pair": [
+    1,
+    8
+   ],
+   "verdict": "gate failed",
+   "wall_s": 161.1
+  },
+  {
+   "hit": null,
+   "pair_key": "C1CO1.CP(C)C",
+   "reacting_pair": [
+    2,
+    8
+   ],
+   "verdict": "no barrier",
+   "wall_s": 100.0
+  },
+  {
+   "hit": null,
+   "pair_key": "C/C=C/CO.O=S(Cl)Cl",
+   "reacting_pair": [
+    0,
+    5
+   ],
+   "verdict": "another reaction",
+   "wall_s": 489.0
+  },
+  {
+   "hit": null,
+   "pair_key": "C/C=C/CO.O=S(Cl)Cl",
+   "reacting_pair": [
+    0,
+    12
+   ],
+   "verdict": "no barrier",
+   "wall_s": 629.1
+  },
+  {
+   "hit": null,
+   "pair_key": "C/C=C/CO.O=S(Cl)Cl",
+   "reacting_pair": [
+    1,
+    8
+   ],
+   "verdict": "no barrier",
+   "wall_s": 358.8
+  },
+  {
+   "hit": {
+    "entry": "R91",
+    "ts": "ec-1/ts"
+   },
+   "pair_key": "C/C=C/CO.O=S(Cl)Cl",
+   "reacting_pair": [
+    2,
+    16
+   ],
+   "verdict": "hit",
+   "wall_s": 644.8
+  },
+  {
+   "hit": {
+    "entry": "R93",
+    "ts": "ec-1/ts"
+   },
+   "pair_key": "C/C=C/CO.O=S(Cl)Cl",
+   "reacting_pair": [
+    0,
+    6
+   ],
+   "verdict": "hit",
+   "wall_s": 491.9
+  },
+  {
+   "hit": null,
+   "pair_key": "C/C=C\\C.CC(=O)OO",
+   "reacting_pair": [
+    1,
+    10
+   ],
+   "verdict": "another reaction",
+   "wall_s": 212.8
+  },
+  {
+   "hit": null,
+   "pair_key": "C/C=C\\C.CC(=O)OO",
+   "reacting_pair": [
+    2,
+    17
+   ],
+   "verdict": "no barrier",
+   "wall_s": 206.5
+  },
+  {
+   "hit": null,
+   "pair_key": "C/C=C\\C.CC(=O)OO",
+   "reacting_pair": [
+    1,
+    16
+   ],
+   "verdict": "no barrier",
+   "wall_s": 178.0
+  },
+  {
+   "hit": null,
+   "pair_key": "C/C=C\\C.CC(=O)OO",
+   "reacting_pair": [
+    2,
+    11
+   ],
+   "verdict": "another reaction",
+   "wall_s": 259.1
+  },
+  {
+   "hit": null,
+   "pair_key": "C/C=C\\C.CC(=O)OO",
+   "reacting_pair": [
+    4,
+    10
+   ],
+   "verdict": "endpoints failed",
+   "wall_s": 234.3
+  }
+ ],
+ "signatures": [
+  {
+   "entries": 1,
+   "hits": 0,
+   "signature": "0 formed between the partners, 0 formed within them, 0 broken between, 1 broken within; hydrogen does not move"
+  },
+  {
+   "entries": 1,
+   "hits": 0,
+   "signature": "0 formed between the partners, 1 formed within them, 0 broken between, 0 broken within; hydrogen does not move"
+  },
+  {
+   "entries": 2,
+   "hits": 0,
+   "signature": "0 formed between the partners, 1 formed within them, 0 broken between, 1 broken within; hydrogen does not move"
+  },
+  {
+   "entries": 11,
+   "hits": 0,
+   "signature": "0 formed between the partners, 1 formed within them, 0 broken between, 1 broken within; hydrogen moves"
+  },
+  {
+   "entries": 3,
+   "hits": 0,
+   "signature": "0 formed between the partners, 1 formed within them, 0 broken between, 2 broken within; hydrogen does not move"
+  },
+  {
+   "entries": 5,
+   "hits": 0,
+   "signature": "0 formed between the partners, 1 formed within them, 0 broken between, 2 broken within; hydrogen moves"
+  },
+  {
+   "entries": 2,
+   "hits": 0,
+   "signature": "0 formed between the partners, 2 formed within them, 0 broken between, 1 broken within; hydrogen does not move"
+  },
+  {
+   "entries": 2,
+   "hits": 0,
+   "signature": "0 formed between the partners, 2 formed within them, 0 broken between, 1 broken within; hydrogen moves"
+  },
+  {
+   "entries": 2,
+   "hits": 1,
+   "signature": "2 formed between the partners, 0 formed within them, 0 broken between, 0 broken within; hydrogen does not move"
+  },
+  {
+   "entries": 6,
+   "hits": 2,
+   "signature": "2 formed between the partners, 0 formed within them, 0 broken between, 1 broken within; hydrogen does not move"
+  },
+  {
+   "entries": 24,
+   "hits": 4,
+   "signature": "2 formed between the partners, 0 formed within them, 0 broken between, 1 broken within; hydrogen moves"
+  },
+  {
+   "entries": 17,
+   "hits": 2,
+   "signature": "2 formed between the partners, 0 formed within them, 0 broken between, 2 broken within; hydrogen moves"
+  },
+  {
+   "entries": 2,
+   "hits": 0,
+   "signature": "2 formed between the partners, 0 formed within them, 0 broken between, 3 broken within; hydrogen moves"
+  },
+  {
+   "entries": 1,
+   "hits": 0,
+   "signature": "2 formed between the partners, 1 formed within them, 0 broken between, 0 broken within; hydrogen does not move"
+  },
+  {
+   "entries": 4,
+   "hits": 0,
+   "signature": "2 formed between the partners, 1 formed within them, 0 broken between, 1 broken within; hydrogen moves"
+  },
+  {
+   "entries": 3,
+   "hits": 0,
+   "signature": "2 formed between the partners, 1 formed within them, 0 broken between, 2 broken within; hydrogen moves"
+  }
+ ],
+ "terms": "TS-tools is given the product: its mapped reaction SMILES names what forms. The procedure arm is given the reacting pair only. The agent arm is given neither, just the two partners. TS-tools reports \"a success rate of 95% already at xTB level of theory\" on its mono- and bimolecular benchmark (Stuyver, J. Comput. Chem. 2024, 45, 2308), a figure that includes the 27 unimolecular reactions this benchmark leaves out. No TS-tools run was made here: its figure is quoted, not reproduced."
+}
