@@ -1,6 +1,90 @@
 {
  "another_reaction": [
   {
+   "broken": [
+    [
+     "O",
+     "O"
+    ],
+    [
+     "C",
+     "H"
+    ]
+   ],
+   "entry": "S4",
+   "formed": [
+    [
+     "O",
+     "C"
+    ],
+    [
+     "O",
+     "H"
+    ]
+   ],
+   "pair_key": "C=O.[O-]O",
+   "reacting_pair": [],
+   "same_products": false,
+   "sibling": null,
+   "ts": "ec-1/opt"
+  },
+  {
+   "broken": [
+    [
+     "O",
+     "O"
+    ],
+    [
+     "C",
+     "H"
+    ]
+   ],
+   "entry": "S5",
+   "formed": [
+    [
+     "O",
+     "C"
+    ],
+    [
+     "O",
+     "H"
+    ]
+   ],
+   "pair_key": "CC=O.[O-]O",
+   "reacting_pair": [],
+   "same_products": false,
+   "sibling": null,
+   "ts": "ec-1/opt"
+  },
+  {
+   "broken": [
+    [
+     "O",
+     "O"
+    ],
+    [
+     "C",
+     "H"
+    ]
+   ],
+   "entry": "S6",
+   "formed": [
+    [
+     "O",
+     "C"
+    ],
+    [
+     "O",
+     "H"
+    ]
+   ],
+   "pair_key": "CC(C)=O.[O-]O",
+   "reacting_pair": [],
+   "same_products": false,
+   "sibling": null,
+   "ts": "ec-1/opt"
+  },
+  {
    "broken": [],
    "entry": "S9",
    "formed": [],
@@ -43,20 +127,21 @@
    "funnel": {
     "a passing TS": 7,
     "a stable Target complex": 8,
-    "built": 18,
+    "built": 15,
     "hit": 6,
     "in scope": 18,
+    "the level's answer": 13,
     "the reference's products": 7
    },
    "label": "the set route: the mapped reaction (`propose --mapped`)",
    "stages": {
-    "another reaction": 1,
+    "another reaction": 4,
     "barrierless, product reached": 6,
     "built failed": 0,
     "endpoints failed": 0,
     "gate failed": 0,
     "hit": 6,
-    "job failed": 4,
+    "job failed": 1,
     "limit": 0,
     "no barrier": 0,
     "no stable product": 1,
@@ -74,6 +159,7 @@
    "built": 0,
    "hit": 0,
    "in scope": 18,
+   "the level's answer": 0,
    "the reference's products": 0
   },
   "label": "the given-product route: `propose --product` with the unmapped reference product, option 1",
@@ -98,8 +184,9 @@
   "cores": 8,
   "date": "2026-10-30",
   "driver and model": "the procedure arm (no model)",
-  "orcamon revision": "b6d0332",
-  "reaction.md revision": "e833a9d",
+  "line": "a development line: the set's results were looked at before this run, so it is not a held-out measurement",
+  "orcamon revision": "1d6c1da",
+  "reaction.md revision": "7c8caf9",
   "solvent": "ALPB(water)",
   "the set's commit": "unknown",
   "wall-clock limit per run": 12.0,
@@ -243,7 +330,7 @@
     3
    ],
    "verdict": "hit",
-   "wall_s": 117.5
+   "wall_s": 132.7
   },
   {
    "cgr": "S3",
@@ -256,7 +343,7 @@
     3
    ],
    "verdict": "barrierless, product reached",
-   "wall_s": 37.3
+   "wall_s": 36.7
   },
   {
    "cgr": "S4",
@@ -265,8 +352,8 @@
    "option": null,
    "pair_key": "C=O.[O-]O",
    "reacting_pair": [],
-   "verdict": "job failed",
-   "wall_s": 169.7
+   "verdict": "another reaction",
+   "wall_s": 324.9
   },
   {
    "cgr": "S5",
@@ -275,8 +362,8 @@
    "option": null,
    "pair_key": "CC=O.[O-]O",
    "reacting_pair": [],
-   "verdict": "job failed",
-   "wall_s": 124.6
+   "verdict": "another reaction",
+   "wall_s": 234.7
   },
   {
    "cgr": "S6",
@@ -285,8 +372,8 @@
    "option": null,
    "pair_key": "CC(C)=O.[O-]O",
    "reacting_pair": [],
-   "verdict": "job failed",
-   "wall_s": 124.6
+   "verdict": "another reaction",
+   "wall_s": 234.9
   },
   {
    "cgr": "S7",
@@ -302,7 +389,7 @@
     2
    ],
    "verdict": "hit",
-   "wall_s": 202.5
+   "wall_s": 203.1
   },
   {
    "cgr": "S8",
@@ -318,7 +405,7 @@
     2
    ],
    "verdict": "hit",
-   "wall_s": 229.7
+   "wall_s": 208.1
   },
   {
    "cgr": "S9",
@@ -331,7 +418,7 @@
     2
    ],
    "verdict": "another reaction",
-   "wall_s": 239.8
+   "wall_s": 222.9
   },
   {
    "cgr": "S10",
@@ -347,7 +434,7 @@
     2
    ],
    "verdict": "hit",
-   "wall_s": 137.0
+   "wall_s": 152.4
   },
   {
    "cgr": "S11",
@@ -360,7 +447,7 @@
     4
    ],
    "verdict": "barrierless, product reached",
-   "wall_s": 67.1
+   "wall_s": 67.4
   },
   {
    "cgr": "S12",
@@ -369,8 +456,8 @@
    "option": null,
    "pair_key": "COC=O.[OH-]",
    "reacting_pair": [],
-   "verdict": "barrierless, product reached",
-   "wall_s": 160.2
+   "verdict": "job failed",
+   "wall_s": 64.4
   },
   {
    "cgr": "S13",
@@ -386,7 +473,7 @@
     2
    ],
    "verdict": "hit",
-   "wall_s": 154.3
+   "wall_s": 170.5
   },
   {
    "cgr": "S14",
@@ -402,7 +489,7 @@
     2
    ],
    "verdict": "hit",
-   "wall_s": 151.6
+   "wall_s": 143.0
   },
   {
    "cgr": "S15",
@@ -412,7 +499,7 @@
    "pair_key": "C=CC=O.C[S-]",
    "reacting_pair": [],
    "verdict": "barrierless, product reached",
-   "wall_s": 219.8
+   "wall_s": 234.9
   },
   {
    "cgr": "S16",
@@ -421,8 +508,8 @@
    "option": null,
    "pair_key": "C=CC(C)=O.[C-]#N",
    "reacting_pair": [],
-   "verdict": "job failed",
-   "wall_s": 160.0
+   "verdict": "barrierless, product reached",
+   "wall_s": 144.6
   },
   {
    "cgr": "S17",
@@ -435,7 +522,7 @@
     4
    ],
    "verdict": "barrierless, product reached",
-   "wall_s": 104.6
+   "wall_s": 120.2
   },
   {
    "cgr": "S18",
@@ -448,7 +535,7 @@
     8
    ],
    "verdict": "no stable product",
-   "wall_s": 121.1
+   "wall_s": 136.9
   }
  ],
  "signatures": [
