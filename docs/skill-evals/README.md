@@ -292,7 +292,10 @@ a `barrierless: false` entry is a hit only through a TS whose IRC matches (its
 `barrierless, product reached` is that stage, above `no barrier`), and the run
 ends at an exploratory Seed set as every run does. The record of this set
 goes to `benchmark/solution/`, names ALPB(water) in its header, has no
-TS-tools figure and lists no out-of-scope entries.
+TS-tools figure and lists no out-of-scope entries. Its first record is the
+plain line on b6d0332 (#294), the set's first run; `benchmark/solution-peak-guess/`
+is the `--peak-guess` experiment's line on the same revision beside it,
+which is not the record.
 
 ```bash
 python3 docs/skill-evals/run.py --benchmark --set \
