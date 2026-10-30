@@ -358,8 +358,9 @@ so a change to `reaction.md` is compared with the record before it.
 stage, one column for this record and one for each record under `records/`,
 newest first by the header's date and then by the revision's commit time, and
 an em dash wherever a record has no such row. `records/aad5591/` is the first
-run, before the chain's `MaxIter 400` (#270); the top-level record before the
-next write is `0ab3690`'s and moves to `records/0ab3690/` with it.
+run, before the chain's `MaxIter 400` (#270); `records/0ab3690/` is the run
+before #294's fixes (a NEB-TS whose IRC is another reaction goes to the push
+fallback; an endpoint with no frequencies is re-optimised once).
 
 The procedure arm runs when `--dry` is left out:
 
