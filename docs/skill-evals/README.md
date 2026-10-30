@@ -470,4 +470,10 @@ python3 docs/skill-evals/run.py --benchmark --arm procedure --dry \
   --given product --entries R1
 ```
 
+`--peak-guess` is an experiment, off by default: the NEB-TS takes the push's
+peak, `ec-N/push/sK/job.xyz` for the highest interior step K, as its TS guess
+(`--neb-ts-guess`), and runs as before when the push has no interior maximum.
+The record's driver line says so. Write its record to its own `--out` and its
+outcomes to their own store, since a finished run is keyed without it.
+
 
