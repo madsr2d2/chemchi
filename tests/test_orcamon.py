@@ -37003,12 +37003,14 @@ def test_the_benchmark_procedure_arm_runs_neb_ts_after_a_revert_to_another_minim
 
 def test_the_benchmark_procedure_arm_takes_the_fallback_after_another_reaction():
     print("\n#294: a NEB-TS whose IRC is another reaction goes on to the push "
-          "fallback, which can reach hit; with no interior push maximum it stops")
+          "fallback, which can reach hit, also when an endpoint keeps a soft "
+          "mode; with no interior push maximum it stops")
     import tempfile
     from pathlib import Path
 
     repo = Path(__file__).resolve().parents[1]
-    for peaked, name in ((True, "peaked"), (False, "monotone")):
+    for peaked, soft, name in ((True, False, "peaked"), (True, True, "soft"),
+                               (False, False, "monotone")):
         with tempfile.TemporaryDirectory() as tmp:
             base = Path(tmp)
             standins = _bench_arm_standins(base)
@@ -37021,7 +37023,19 @@ def test_the_benchmark_procedure_arm_takes_the_fallback_after_another_reaction()
                                _bench_pair_atoms(1.52), energy=energy)
             # The Target complex matched, but the NEB-TS's IRC ends where
             # C0-C5 formed and H1-H2 did not: another reaction.
-            _bench_opt(prepared, "ec-1/ts/PC", _bench_pair_atoms(1.52))
+            pc = _bench_pair_atoms(1.52)
+            if soft:
+                # The PC and its displaced retry keep a -30 cm-1 mode: the
+                # retry is taken as a minimum, and its note is the pass's
+                # only line.
+                values = [0.0] * 6 + [-30.0] + [30.0 + index for index
+                                                in range(3 * len(pc) - 7)]
+                _bench_opt(prepared, "ec-1/ts/PC", pc, values=values,
+                           modes=_BENCH_TS_MODE)
+                _bench_opt(prepared, "ec-1/ts/PC-2", pc, values=values,
+                           modes=_BENCH_TS_MODE)
+            else:
+                _bench_opt(prepared, "ec-1/ts/PC", pc)
             tree = (base / "scratch" / "orcamon-scenarios" / "benchmark" / "runs"
                     / "run-1")
             outcomes = base / "outcomes.jsonl"

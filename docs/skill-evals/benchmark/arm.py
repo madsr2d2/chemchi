@@ -1152,8 +1152,9 @@ def _chain(plan: Plan, ec: str, number: int, ec_i: int, ec_j: int,
         return lines
 
     # 7. the IRC and the endpoints
-    lines += _irc_chain(plan, ec, ts_job)
-    if lines:
+    notes, pending = _irc_chain(plan, ec, ts_job)
+    lines += notes + pending
+    if pending:
         return lines
     announce(("irc-check",), f"orcamon changes {ts_job}/RC {ts_job}/PC "
              f"--against {set_job}")
@@ -1171,18 +1172,21 @@ def _chain(plan: Plan, ec: str, number: int, ec_i: int, ec_j: int,
     return lines
 
 
-def _irc_chain(plan: Plan, ec: str, ts_job: str) -> list:
-    """The IRC and the two endpoints under a passing TS: the next unfinished
-    step, or nothing when both endpoints are clean."""
+def _irc_chain(plan: Plan, ec: str, ts_job: str) -> tuple:
+    """The IRC and the two endpoints under a passing TS: (the notes on soft
+    modes taken as minima, the next unfinished step or the stop). The second
+    is empty when both endpoints are clean, so the chain goes on to the IRC's
+    set check even on a pass whose only line is a note."""
     view = plan.view
     lines = []
+    notes = []
 
     def done(job):
         return view is not None and view.finished(job)
 
     def stop(marker):
         lines.append(f"# {ec}: {marker}")
-        return lines
+        return notes, lines
 
     if not done(f"{ts_job}/irc"):
         lines.append(f"orcamon derive {ts_job} --irc --irc-steps {FRAMES} "
@@ -1190,7 +1194,7 @@ def _irc_chain(plan: Plan, ec: str, ts_job: str) -> list:
                      f"--draft {ts_job}/irc")
         lines.append(f"orcamon run {ts_job}/irc --no-focus")
         lines.append(f"orcamon wait {ts_job}/irc --until done --timeout {plan.timeout('IRC_TIMEOUT')}")
-        return lines
+        return notes, lines
     from . import scorer
 
     def kept(retry):
@@ -1201,7 +1205,7 @@ def _irc_chain(plan: Plan, ec: str, ts_job: str) -> list:
             return True
         if modes:
             cm1 = ", ".join(f"{mode['cm1']:.0f}" for mode in modes)
-            lines.extend(plan.announce(
+            notes.extend(plan.announce(
                 (ec, retry, "soft"),
                 f"# {ec}: {retry} keeps a soft mode ({cm1} cm-1, under "
                 f"{scorer.SOFT_MODE:.0f}): taken as a minimum"))
@@ -1218,7 +1222,7 @@ def _irc_chain(plan: Plan, ec: str, ts_job: str) -> list:
                              f"--inhess {ts_job} --no-focus --draft {job}")
                 lines.append(f"orcamon run {job} --no-focus")
                 lines.append(f"orcamon wait {job} --until done --timeout {plan.timeout('OPT_TIMEOUT')}")
-                return lines
+                return notes, lines
             if kept(retry):
                 return stop(f"endpoints failed: {retry} keeps an imaginary mode")
             continue
@@ -1232,7 +1236,7 @@ def _irc_chain(plan: Plan, ec: str, ts_job: str) -> list:
                              f"--no-focus --draft {retry}")
                 lines.append(f"orcamon run {retry} --no-focus")
                 lines.append(f"orcamon wait {retry} --until done --timeout {plan.timeout('OPT_TIMEOUT')}")
-                return lines
+                return notes, lines
             if view.imaginary(retry) is None:
                 return stop(f"endpoints failed: {retry} has no frequencies")
             if kept(retry):
@@ -1244,10 +1248,10 @@ def _irc_chain(plan: Plan, ec: str, ts_job: str) -> list:
                              f"--no-focus --draft {retry}")
                 lines.append(f"orcamon run {retry} --no-focus")
                 lines.append(f"orcamon wait {retry} --until done --timeout {plan.timeout('OPT_TIMEOUT')}")
-                return lines
+                return notes, lines
             if kept(retry):
                 return stop(f"endpoints failed: {retry} keeps an imaginary mode")
-    return lines
+    return notes, lines
 
 
 def _push_chain(plan: Plan, ec: str, source: str, set_job: str):
@@ -1349,8 +1353,9 @@ def _push_fallback(plan: Plan, ec: str, number: int, failed_jobs,
         return stop("gate failed: no TS passed")
     if view is not None and duplicate(plan, ts_job, number, ec):
         return stop(f"duplicate of ec-{number - 1}'s TS; the chain stops here")
-    lines += _irc_chain(plan, ec, ts_job)
-    if lines:
+    notes, pending = _irc_chain(plan, ec, ts_job)
+    lines += notes + pending
+    if pending:
         return lines
     lines.extend(plan.announce((ec, "push-irc-check"),
                                f"orcamon changes {ts_job}/RC {ts_job}/PC "
