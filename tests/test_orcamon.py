@@ -1882,7 +1882,9 @@ def test_dock_writes_a_checked_docker_job():
                                 "--no-focus", "--draft", str(t.root / "ec_json"))
         check("--json gives exactly the dock document, its draft meaning derive's",
               code == 0 and doc is not None
-              and set(doc) == {"schema", "host", "guest", "bias", "ec_atoms", "draft"}
+              and set(doc) == {"schema", "host", "guest", "bias", "topology_check",
+                               "ec_atoms", "draft"}
+              and doc["topology_check"] is True
               and set(doc["host"]) == {"job", "point", "atoms", "charge", "mult"}
               and set(doc["guest"]) == {"job", "points", "atoms", "charge", "mult"}
               and set(doc["bias"]) == {"host_atom", "guest_atom"}
@@ -1890,6 +1892,51 @@ def test_dock_writes_a_checked_docker_job():
               and set(doc["draft"]) == {"directory", "input", "guest_file", "warnings",
                                         "check", "focus_queued"},
               f"{code} {doc} {err}")
+
+
+def test_dock_without_the_topology_check():
+    print("\n#297: a docking job DOCKER's topology check emptied is flagged, and "
+          "dock --no-topology-check writes one that keeps the reacted poses")
+    with _Tree() as t:
+        _dock_host(t.root / "host")
+        _dock_guest(t.root / "guest")
+        code, out, err = t.run("dock", "host", "guest", "--host-atom", "0",
+                               "--guest-atom", "2", "--guest-points", "1",
+                               "--no-topology-check", "--no-focus",
+                               "--draft", str(t.root / "ec"))
+        written = (t.root / "ec" / "job.inp").read_text()
+        check("the block carries TOPOCHECK FALSE beside the bias, and the input checks",
+              code == 0 and "  BIAS {B 2 0} end\n  TOPOCHECK FALSE\nEND\n" in written
+              and "0 error(s)" in out, f"{code} {written!r} {out}{err}")
+        check("and the text says the topology is not checked",
+              "topology   not checked: a pose whose bonds changed is kept"
+              in out.splitlines(), out)
+        code, doc, err = t.json("dock", "host", "guest", "--host-atom", "0",
+                                "--guest-atom", "2", "--guest-points", "1",
+                                "--no-topology-check", "--no-focus",
+                                "--draft", str(t.root / "ec_json"))
+        check("--json says so", doc is not None and doc["topology_check"] is False,
+              f"{doc} {err}")
+
+        # The docking job as DOCKER ends it when every pose broke the topology.
+        (t.root / "ec" / "job.out").write_text(
+            "    1      topology broken                      0.01\n"
+            "DOCKER: All geometry optimizations failed,\n"
+            "        It seems like the topology was considered broken\n"
+            "        The current docking will be considered invalid.\n"
+            "[file orca_main/run.cpp, line 1]: ORCA finished with error return - "
+            "aborting the run\n")
+        code, doc, err = t.json("show", "ec")
+        job = (doc or {}).get("job") or {}
+        codes = [flag["code"] for flag in job.get("attention") or []]
+        check("show calls it failed, with DOCKER's line first, and flags the check",
+              job.get("status") == "failed"
+              and job.get("crash_lines", [""])[0].startswith(
+                  "DOCKER: All geometry optimizations failed")
+              and codes == ["failed", "docker_topology"], f"{job} {err}")
+        code, out, err = t.run("show", "ec")
+        check("and its text names the flag that keeps the poses",
+              "dock --no-topology-check" in out, out)
 
 
 def test_dock_refuses_a_bad_request():
@@ -2510,6 +2557,56 @@ def test_any_mode_is_drawn_and_described():
         code, out, err = _orcamon([*argv, "freqs", "modes_all"])
         check("plain freqs is unchanged",
               code == 0 and "9 modes (3 zero, 1 imaginary)" in out and "lowest 5 real:" in out, out)
+
+
+def test_freqs_and_its_mode_agree_on_a_starting_hessian():
+    print("\nfreqs and freqs --mode agree on an OptTS that stopped at MaxIter (#297)")
+    import tempfile
+    from pathlib import Path
+    from test_monitor import _MODE_FREQS, _MODE_VECTORS
+
+    # An OptTS with Calc_Hess prints its starting Hessian's frequencies in
+    # cycle 1, and none after an optimisation that never converged.
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        job_dir = root / "ts_maxiter"
+        job_dir.mkdir()
+        (job_dir / "job.inp").write_text(
+            "! B97-3c OptTS Freq\n%geom\n  Calc_Hess true\n  MaxIter 3\nend\n"
+            "* xyz 0 1\nO 0 0 0\n*\n")
+        cycles = _opt(3, [-80.00, -80.10, -80.20], converged=False).split("\n")
+        first = cycles.index(_CYCLE.format(n=2))
+        (job_dir / "job.out").write_text(
+            "\n".join(cycles[:first]) + "\n"
+            + _freqs(_MODE_FREQS) + _normal_modes(_MODE_VECTORS)
+            + "\n".join(cycles[first:]) + _MAXITER_TEXT + "\n" + _DONE + "\n")
+        argv = ["--root", str(root), "--liveness", "mtime", "--no-cache"]
+
+        code, out, err = _orcamon([*argv, "freqs", "ts_maxiter"])
+        lines = out.strip().split("\n")
+        check("freqs names the block as the starting Hessian's, not the result",
+              code in (0, 1) and lines[0] == "no frequencies of the result: the block "
+              "printed is the starting Hessian's (cycle 1)"
+              and "9 modes (3 zero, 1 imaginary)" in lines[1], f"{code} {out} {err}")
+        code, doc, err = _json([*argv, "freqs", "ts_maxiter"])
+        check("and its JSON gives the job no frequencies, naming the cycle",
+              doc is not None and doc["imaginary"] is None and doc["n_modes"] is None
+              and doc["lowest_real"] is None and doc["freq_cycle"] == 1, f"{doc} {err}")
+        code, out, err = _orcamon([*argv, "freqs", "ts_maxiter", "--mode", "3"])
+        check("freqs --mode refuses the same block, saying why",
+              code == 2 and "the starting Hessian's (cycle 1), not the result" in err,
+              f"{code} {out} {err}")
+
+        done = root / "ts_final"
+        done.mkdir()
+        (done / "job.inp").write_text(_OPT_FREQ)
+        (done / "job.out").write_text(
+            _opt(2, [-80.00, -80.10]) + _CONVERGED + "\n"
+            + _freqs(_MODE_FREQS) + _normal_modes(_MODE_VECTORS) + _DONE + "\n")
+        code, doc, err = _json([*argv, "freqs", "ts_final"])
+        check("a final block's JSON names no cycle",
+              doc is not None and doc["freq_cycle"] is None and doc["n_modes"] == 9,
+              f"{doc} {err}")
 
 
 def _multilayer_mode_job(root, stem, n_freqs, n_atoms, moving):
@@ -21252,6 +21349,19 @@ def test_propose_resolve_refuses_a_reacted_or_resolved_ec():
               f"{failed or ''} exit {code} {(out + err).strip()[:200]}")
         check("and it wrote no copy", not (root / "ec.json").exists(), "ec.json exists")
 
+        # Water's H moved to formaldehyde's O with no O-C bond: the complex
+        # holds neither the partners nor the set's product (#297).
+        failed = failed or _rc_geometry(root, "moved", [
+            ("O", 0.0, 0.0, 0.0), ("H", 0.96, 0.0, 0.0), ("H", 0.95, 1.6, 0.0),
+            ("C", 0.0, 3.0, 0.0), ("O", 0.0, 1.78, 0.0), ("H", 0.94, 3.55, 0.0),
+            ("H", -0.94, 3.55, 0.0)])
+        code, out, err = _resolve(root, "moved")
+        check("an EC that reacted otherwise names every bond it formed and broke",
+              failed is None and code == 2
+              and "the complex has reacted into another product: it formed H2–O4 and "
+                  "broke O0–H2" in (out + err),
+              f"{failed or ''} exit {code} {(out + err).strip()[:200]}")
+
         code, out, err = _resolve(root, "ec")
         check("resolving a partner set writes its copy", code == 0, f"{(out + err)[:200]}")
         code, out, err = _orcamon(["--root", str(root), "--liveness", "mtime", "--no-cache",
@@ -21332,8 +21442,8 @@ def test_propose_resolve_refuses_an_ec_that_holds_the_product():
                   and not (root / "ec.json").exists(),
                   f"{failed or ''} exit {code} {(out + err).strip()[:200]}")
         code, out, err = _resolve(root, "extra")
-        check("an EC with one bond more that is not the product keeps its old reason",
-              code == 2 and "a bond the two partners do not have" in (out + err)
+        check("an EC with one bond more that is not the product says it reacted",
+              code == 2 and "the complex has reacted" in (out + err)
               and "already holds the set's product" not in (out + err),
               f"exit {code} {(out + err).strip()[:200]}")
 
@@ -32660,8 +32770,21 @@ def test_the_benchmark_scores_a_reacted_ec_as_barrierless():
               and "already holds the set's product" not in (out + err),
               f"exit {code} {(out + err).strip()[:200]}")
         result = score("extra-set", tree, extra)
-        check("and that EC is built failed",
-              result.get("verdict") == "built failed", f"{result}")
+        check("and that EC is another reaction, its bonds named (#297)",
+              result.get("verdict") == "another reaction"
+              and result.get("reached") == "built failed"
+              and (result.get("other_changes") or [{}])[0].get("ts") == "ec-1/opt",
+              f"{result}")
+
+        # A second EC that reached the set's product with no barrier is the
+        # level's answer, and the EC that reacted otherwise stopped before it.
+        (tree / "ec-2").mkdir()
+        (tree / "ec-2" / "set.refused").write_text(
+            "orcamon: ec-2/opt already holds the set's product\n")
+        result = score("extra-and-product", tree, extra)
+        check("an EC that reacted into another product does not outrank one that "
+              "reached the product with no barrier",
+              result.get("verdict") == "barrierless, product reached", f"{result}")
 
 
 def test_the_benchmark_arm_dry_prints_the_set_chain_in_order():
@@ -33731,7 +33854,7 @@ def test_the_benchmark_writes_the_record():
               "Target complex, 2 with a passing TS, 1 hit",
               funnel == {"in scope": 3, "built": 3, "a stable Target complex": 0,
                          "a passing TS": 2, "the reference's products": 1,
-                         "hit": 1}, f"{funnel}")
+                         "hit": 1, "the level's answer": 1}, f"{funnel}")
         counts = record["arms"]["procedure"]["stages"]
         check("the stages count one of each and the out-of-scope entry",
               counts["hit"] == 1 and counts["another reaction"] == 1
@@ -33820,6 +33943,50 @@ def test_the_benchmark_record_counts_the_reference_products():
               and "same products" in text, text[:1200])
 
 
+def test_the_benchmark_record_counts_the_levels_answer():
+    print("\n#297: the funnel counts the level's answer: a hit, barrierless with the "
+          "product reached, or no stable product, and never a chain failure")
+    import json
+    import tempfile
+    from pathlib import Path
+
+    repo = Path(__file__).resolve().parents[1]
+    atoms = [(1, "C", 0), (2, "O", 0), (3, "H", 0), (4, "H", 1)]
+    bonds = [(1, 2, "kept"), (1, 3, "formed"), (3, 4, "broken")]
+    stages = {"H1": "hit", "B1": "barrierless, product reached",
+              "N1": "no stable product", "Z1": "no barrier", "G1": "gate failed",
+              "A1": "another reaction", "J1": "job failed"}
+    entries = [_bench_entry(name, atoms, bonds, smiles=("CO", "[H][H]"),
+                            forming=[[1, 3]]) for name in stages]
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        setfile = _bench_set(root, entries)
+        outcomes = root / "outcomes.jsonl"
+        lines = []
+        for name, stage in stages.items():
+            line = {"arm": "procedure", "entry": name, "pair_key": "CO.[H][H]",
+                    "tree": str(root / name), "verdict": stage, "stage": stage}
+            if stage == "job failed":
+                # A run whose job failed after one EC was barrierless is not
+                # answered: its other ECs never ended.
+                line.update(job="ec-2/opt", reached="barrierless, product reached")
+            lines.append(line)
+        outcomes.write_text("\n".join(json.dumps(line) for line in lines) + "\n")
+        out = root / "out"
+        done = _bench_cli(repo, "--benchmark", "--record", "--outcomes", str(outcomes),
+                          "--set", str(setfile), "--out", str(out))
+        check("the record is written", done.returncode == 0,
+              (done.stdout + done.stderr)[-300:])
+        funnel = _bench_json_file(out / "record.json")["arms"]["procedure"]["funnel"]
+        check("the level's answer counts the hit, the barrierless entry and the one "
+              "with no stable product", funnel.get("the level's answer") == 3
+              and funnel.get("hit") == 1, f"{funnel}")
+        text = (out / "record.md").read_text()
+        check("the Markdown funnel ends with the row and says what it means",
+              "| hit | 1 |\n| the level's answer | 3 |" in text
+              and "every other stage is a chain failure" in text, text[:1500])
+
+
 def test_the_benchmark_record_accounts_for_the_set():
     print("\n#261: with the committed set and an empty store, all 86 entries are accounted for")
     import tempfile
@@ -33894,7 +34061,8 @@ def test_the_benchmark_record_counts_the_new_stages():
               sum(counts.values()) == 86 and counts["out of scope"] == 27, f"{counts}")
         text = (out / "record.md").read_text()
         check("the record's prose does not call a barrierless verdict a miss",
-              "`barrierless, product reached` is a correct verdict" in text,
+              "`barrierless, product reached` or `no stable product`. A reaction "
+              "that has no barrier" in text and "is answered, not missed" in text,
               text[-800:])
 
 
@@ -33943,7 +34111,8 @@ def test_the_benchmark_record_funnel_counts_a_stable_target():
         check("one entry's Target matched; the null and false ones do not count",
               funnel == {"in scope": 3, "built": 3,
                          "a stable Target complex": 1, "a passing TS": 1,
-                         "the reference's products": 1, "hit": 1}, f"{funnel}")
+                         "the reference's products": 1, "hit": 1,
+                         "the level's answer": 3}, f"{funnel}")
         check("the barrierless verdict is counted in its own stage row, not as a hit",
               stages["barrierless, product reached"] == 1 and stages["hit"] == 1
               and funnel["hit"] == 1, f"{stages}")
@@ -35217,6 +35386,36 @@ def test_the_benchmark_arm_takes_guest_points():
               _bench_option(opt, "--point") == "2", opt)
 
 
+def test_the_benchmark_arm_skips_a_guest_with_no_docked_pose():
+    print("\n#297: a guest DOCKER kept no pose for is no EC, and the others go on")
+    import tempfile
+    from pathlib import Path
+
+    repo = Path(__file__).resolve().parents[1]
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        entry = _bench_pair_entry("S3", _BENCH_METHANE, _BENCH_BUTANE,
+                                  [[1, 6]], ("C", "CCCC"))
+        setfile = _bench_set(root, [entry])
+        tree = root / "tree"
+        tree.mkdir()
+        _bench_crest(tree, "crest/B", 5)
+        # Three guests docked, the second's section with no lowest pose: the
+        # docking job's energies list guests 1 and 3.
+        job = _multi_guest_docker_job(tree / "ec", complete=(1, 3))
+        (job / "job.inp").write_text("# EC atoms: 0 5\n" + (job / "job.inp").read_text())
+        done = _bench_arm(repo, "--tree", str(tree), "--entries", "S3",
+                          "--set", str(setfile), "--cores", "8")
+        derives = [line for line in done.stdout.splitlines()
+                   if line.startswith("orcamon derive ec --point")]
+        check("the chains start from guests 1 and 3, into ec-1 and ec-3",
+              [(_bench_option(line, "--point"), _bench_option(line, "--draft"))
+               for line in derives] == [("1", "ec-1/opt"), ("3", "ec-3/opt")],
+              f"{derives} / {(done.stdout + done.stderr)[-400:]}")
+        check("and the cores are divided between the two chains that run",
+              all("PAL4" in line for line in derives), f"{derives}")
+
+
 def test_the_benchmark_arm_redoes_a_push_step_that_leaves_the_set():
     print("\n#284: a push step that forms or breaks a bond outside the set is moved "
           "aside and redone with those pairs held where S has them, and every "
@@ -35660,14 +35859,14 @@ def test_the_benchmark_duplicate_measures_each_ecs_own_pairs():
     plan = types.SimpleNamespace(view=view, set_pairs=lambda ec: pairs[ec])
     check("ec-2's TS is a duplicate of ec-1's: the same saddle up to the water "
           "hydrogen swap",
-          arm.duplicate(plan, "ec-2/ts", 2, "ec-2") is True,
+          arm.duplicate(plan, "ec-2/ts", 2, "ec-2") == "ec-1",
           f"{arm.duplicate(plan, 'ec-2/ts', 2, 'ec-2')}")
 
     # The same two ECs whose TSs differ in one set bond by more than the arm's
     # 0.02 A tolerance are not duplicates.
     ts["ec-2/ts"][(4, 1)] = 1.35
     check("a set bond 0.05 A apart is not a duplicate",
-          arm.duplicate(plan, "ec-2/ts", 2, "ec-2") is False,
+          arm.duplicate(plan, "ec-2/ts", 2, "ec-2") is None,
           f"{arm.duplicate(plan, 'ec-2/ts', 2, 'ec-2')}")
 
 
@@ -35832,6 +36031,9 @@ def test_the_benchmark_arm_retries_an_endpoint_once():
               "--mode 6" in displace and "--draft ec-1/ts/RC-2" in displace
               and "orcamon run ec-1/ts/RC-2 --no-focus" in done.stdout,
               f"{displace} / {(done.stdout + done.stderr)[-300:]}")
+        check("and the retry starts from the endpoint's own Hessian, not the TS's "
+              "(#297)", _bench_option(displace, "--inhess") == "ec-1/ts/RC",
+              displace)
 
         tree = tree_with(True)
         done = _bench_arm(repo, "--tree", str(tree), "--entries", "S2",
@@ -36127,6 +36329,15 @@ if os.environ.get("ORCAMON_TEST_FAIL") == relative:
     with open("job.out", "w") as handle:
         handle.write("ORCA finished by error termination in SCF\\n")
     sys.exit(1)
+if (os.environ.get("ORCAMON_TEST_TOPOLOGY") == relative and os.path.isfile("job.inp")
+        and "TOPOCHECK FALSE" not in open("job.inp").read()):
+    # DOCKER's topology check rejected every pose, as for a pair that reacts.
+    with open("job.out", "w") as handle:
+        handle.write("    1      topology broken                      0.01\\n"
+                     "DOCKER: All geometry optimizations failed,\\n"
+                     "        It seems like the topology was considered broken\\n"
+                     "ORCA finished with error return - aborting the run\\n")
+    sys.exit(1)
 fail_if = os.environ.get("ORCAMON_TEST_FAIL_IF")
 if fail_if and os.path.isfile("job.inp") and fail_if in open("job.inp").read():
     with open("job.out", "w") as handle:
@@ -36195,6 +36406,7 @@ def _bench_arm_env(base, log, tree, prepared, fail=None):
     env.pop("ORCAMON_TEST_LATE_FAIL", None)
     env.pop("ORCAMON_TEST_SLEEP", None)
     env.pop("ORCAMON_TEST_PIDFILE", None)
+    env.pop("ORCAMON_TEST_TOPOLOGY", None)
     if fail:
         env["ORCAMON_TEST_FAIL"] = fail
     return env
@@ -36758,6 +36970,58 @@ def test_the_benchmark_procedure_arm_hits_end_to_end():
               f"{data['header']}")
 
 
+def test_the_benchmark_procedure_arm_docks_again_without_the_topology_check():
+    print("\n#297: a docking job DOCKER's topology check emptied is moved aside and "
+          "docked again without it, and the chain goes on")
+    import tempfile
+    from pathlib import Path
+
+    repo = Path(__file__).resolve().parents[1]
+    with tempfile.TemporaryDirectory() as tmp:
+        base = Path(tmp)
+        standins = _bench_arm_standins(base)
+        tree = base / "scratch" / "orcamon-scenarios" / "benchmark" / "runs" / "run-1"
+        prepared = _bench_arm_prepare(base)
+        setfile = _bench_set(base, [_bench_arm_entry()])
+        outcome = base / "outcomes.jsonl"
+        env = _bench_arm_env(base, base / "calls.log", tree, prepared)
+        env["ORCAMON_TEST_TOPOLOGY"] = "ec"
+        done = _bench_arm_run(repo, base, standins, outcome, base / "record",
+                              "--entries", "S2", "--set", str(setfile), "--keep",
+                              "--cores", "24", env=env)
+        check("the run exits 0", done.returncode == 0,
+              (done.stdout + done.stderr)[-600:])
+        check("the emptied docking job is moved aside, its input checked",
+              (tree / "ec-topology" / "job.out").is_file()
+              and "TOPOCHECK" not in (tree / "ec-topology" / "job.inp").read_text(),
+              f"{sorted(path.name for path in tree.iterdir())}")
+        check("and the docking job is written again without the check",
+              "TOPOCHECK FALSE" in (tree / "ec" / "job.inp").read_text(),
+              (tree / "ec" / "job.inp").read_text()[-300:])
+        stored = _bench_stored(outcome)
+        check("the chain goes on from it to its verdict, never job failed",
+              stored and stored[-1]["verdict"] == "hit", f"{stored[-1:]}")
+
+        # With the check off as well, a docking job that fails is the run's
+        # failed job: the retry is made once.
+        base2 = base / "again"
+        base2.mkdir()
+        standins = _bench_arm_standins(base2)
+        tree = base2 / "scratch" / "orcamon-scenarios" / "benchmark" / "runs" / "run-1"
+        prepared = _bench_arm_prepare(base2)
+        outcome = base2 / "outcomes.jsonl"
+        env = _bench_arm_env(base2, base2 / "calls.log", tree, prepared)
+        env["ORCAMON_TEST_TOPOLOGY"] = "ec"
+        env["ORCAMON_TEST_FAIL_IF"] = "TOPOCHECK FALSE"
+        done = _bench_arm_run(repo, base2, standins, outcome, base2 / "record",
+                              "--entries", "S2", "--set", str(setfile), "--keep",
+                              "--cores", "24", env=env)
+        stored = _bench_stored(outcome)
+        check("a retry that fails too ends the run as job failed at ec",
+              stored and stored[-1]["verdict"] == "job failed"
+              and stored[-1]["job"] == "ec", f"{stored[-1:]}")
+
+
 def _bench_fallback_prepare(base, entry):
     """The stand-in's outputs with a push profile peaked at s4 and a passing
     fallback TS under `ec-1/push/ts`."""
@@ -37034,6 +37298,10 @@ def test_the_benchmark_procedure_arm_takes_the_fallback_after_another_reaction()
                            modes=_BENCH_TS_MODE)
                 _bench_opt(prepared, "ec-1/ts/PC-2", pc, values=values,
                            modes=_BENCH_TS_MODE)
+                # An Opt Freq endpoint writes its Hessian, which the displaced
+                # retry starts from (#297).
+                (prepared / "ec-1" / "ts" / "PC" / "job.hess").write_text(
+                    "$hessian\n  3\n  0.1 0.0 0.0\n  0.0 0.1 0.0\n  0.0 0.0 0.1\n$end\n")
             else:
                 _bench_opt(prepared, "ec-1/ts/PC", pc)
             tree = (base / "scratch" / "orcamon-scenarios" / "benchmark" / "runs"
@@ -38297,7 +38565,7 @@ def test_the_benchmark_record_counts_limits_and_failed_jobs():
               "stable Target complex 0, a passing TS 0",
               funnel == {"in scope": 59, "built": 2, "a stable Target complex": 0,
                          "a passing TS": 0, "the reference's products": 0,
-                         "hit": 0}, f"{funnel}")
+                         "hit": 0, "the level's answer": 0}, f"{funnel}")
         text = (out / "record.md").read_text()
         check("the Markdown carries both rows",
               "| limit | 1 |" in text and "| job failed | 1 |" in text,
@@ -38765,6 +39033,7 @@ TESTS = [
     "test_derive_every_mode_carries_the_docker_complex_charge",
     "test_derive_from_a_docker_input_with_no_result_is_unchanged",
     "test_dock_writes_a_checked_docker_job",
+    "test_dock_without_the_topology_check",
     "test_dock_refuses_a_bad_request",
     "test_a_multilayer_job_uses_the_whole_system",
     "test_the_pane_draws_a_multilayer_job_whole",
@@ -38774,6 +39043,7 @@ TESTS = [
     "test_a_path_is_listed_and_drawn",
     "test_an_neb_is_listed_and_drawn",
     "test_any_mode_is_drawn_and_described",
+    "test_freqs_and_its_mode_agree_on_a_starting_hessian",
     "test_a_multilayer_mode_is_resolved_whole_by_every_command",
     "test_freqs_mode_reports_the_host_share",
     "test_an_addressed_cycle_is_never_replaced_by_the_input_geometry",
@@ -39222,6 +39492,7 @@ TESTS = [
     "test_the_benchmark_takes_bonds_from_connectivity",
     "test_the_benchmark_writes_the_record",
     "test_the_benchmark_record_counts_the_reference_products",
+    "test_the_benchmark_record_counts_the_levels_answer",
     "test_the_benchmark_record_accounts_for_the_set",
     "test_the_benchmark_record_names_its_header_and_terms",
     "test_the_benchmark_record_counts_the_new_stages",
@@ -39238,6 +39509,7 @@ TESTS = [
     "test_the_benchmark_arm_reads_bonds_like_connectivity",
     "test_the_benchmark_arm_plans_the_dock_line",
     "test_the_benchmark_arm_takes_guest_points",
+    "test_the_benchmark_arm_skips_a_guest_with_no_docked_pose",
     "test_the_benchmark_arm_redoes_a_push_step_that_leaves_the_set",
     "test_the_benchmark_arm_keeps_the_meant_spin_state",
     "test_the_benchmark_arm_steps_into_the_aligned_ec",
@@ -39265,6 +39537,7 @@ TESTS = [
     "test_the_benchmark_procedure_arm_reports_a_failed_job",
     "test_the_benchmark_arm_records_a_refused_resolve",
     "test_the_benchmark_procedure_arm_hits_end_to_end",
+    "test_the_benchmark_procedure_arm_docks_again_without_the_topology_check",
     "test_the_benchmark_procedure_arm_redoes_a_strayed_push_step_end_to_end",
     "test_the_benchmark_procedure_arm_restores_a_refused_held_step",
     "test_the_benchmark_procedure_arm_takes_the_push_fallback",

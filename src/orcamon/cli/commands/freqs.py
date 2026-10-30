@@ -66,17 +66,30 @@ def handler(args, job) -> Result:
     if top_asked is not None:
         raise UsageError("--top needs --mode")
     if freqs is None:
-        return Result(doc={"job": job.label, "n_modes": None, "imaginary": None, "lowest_real": None},
+        return Result(doc={"job": job.label, "n_modes": None, "imaginary": None,
+                           "lowest_real": None, "freq_cycle": None},
                       lines=["no frequency block yet"], code=_job_exit(job), capped=False)
+    from ...core import vibrations
+
     imaginary = [(i, f) for i, f in enumerate(freqs) if f < 0]
     real = sorted(((i, f) for i, f in enumerate(freqs) if f > 0), key=lambda m: m[1])[: max(0, lowest)]
-    doc = {
-        "job": job.label, "n_modes": len(freqs),
-        "imaginary": [{"mode": i, "cm1": f} for i, f in imaginary],
-        "lowest_real": [{"mode": i, "cm1": f} for i, f in real],
-    }
     zero = sum(1 for f in freqs if f == 0)
     lines = [f"{len(freqs)} modes ({zero} zero, {len(imaginary)} imaginary)"]
+    label = vibrations.hessian_label(job.state)
+    if label is not None:
+        # A Hessian an optimisation computed on its way, such as an OptTS's
+        # Calc_Hess block before it stopped at MaxIter: shown for what it is,
+        # and not the job's frequencies, as `--mode` holds too (#297).
+        doc = {"job": job.label, "n_modes": None, "imaginary": None, "lowest_real": None,
+               "freq_cycle": job.state.freq_cycle}
+        lines.insert(0, f"no frequencies of the result: the block printed is {label}")
+    else:
+        doc = {
+            "job": job.label, "n_modes": len(freqs),
+            "imaginary": [{"mode": i, "cm1": f} for i, f in imaginary],
+            "lowest_real": [{"mode": i, "cm1": f} for i, f in real],
+            "freq_cycle": None,
+        }
     if imaginary:
         lines.append("imaginary:")
         for i, f in imaginary:

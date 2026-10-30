@@ -316,8 +316,11 @@ the gate, `energies --json` for a path's rows, `input --json` for a draft's
 charge and multiplicity, `changes --against` for the Target and IRC checks),
 so no ORCA starts. It also reads `ec-G/set.json`, the set resolved to that
 EC's atoms, because the gate's atoms come from its `resolved.changes`, and
-`ec-G/set.refused` for a `propose --resolve` that refused. An entry's stage is
-the most advanced any encounter complex reached: `built failed`,
+`ec-G/set.refused` for a `propose --resolve` that refused: an EC that already
+holds the set's product is `barrierless, product reached`, one that reacted
+into another product is `another reaction` with the bonds the refusal names,
+ranked where its chain stopped, and any other refusal is `built failed`. An
+entry's stage is the most advanced any encounter complex reached: `built failed`,
 `no stable product`, `no barrier`, `barrierless, product reached`,
 `gate failed`, `endpoints failed`, `another reaction` (naming the sibling entry
 whose reaction the TS did, when one entry of the pair holds it) or `hit`; a `run.json`
@@ -345,11 +348,16 @@ in the store. The procedure funnel is `in scope`, `built`, `a stable Target
 complex` (an entry for which some EC's Target complex matched its set),
 `a passing TS`, `the reference's products` (the hits and every entry whose
 passing TS reached the reference's product graph by another mechanism, so its
-gap to `hit` is the same products by another mechanism) and `hit`; the
-Another reaction table marks each such entry `same products: yes`.
-`barrierless, product reached` is a stage, not a
-funnel row and not a miss: it is a correct verdict where the entry is
-barrierless. The record holds outcomes, stages, counts, bond-change
+gap to `hit` is the same products by another mechanism), `hit` and `the
+level's answer`; the Another reaction table marks each such entry `same
+products: yes`. `the level's answer` counts the entries whose run ended in
+what GFN2-xTB says about the planned reaction: `hit`, `barrierless, product
+reached` (the pair reached the product with no barrier) or `no stable product`
+(the product is no minimum at this level). These are answers, not misses,
+even where the reference gives a barrier, so `in scope` minus `the level's
+answer` is the chain's failures. `no barrier` is not counted, since the chain
+does not confirm the product there, and a run that ended `job failed` or
+`limit` is not either, whatever one of its ECs reached. The record holds outcomes, stages, counts, bond-change
 signatures and wall times only: no energy, geometry, frequency or output text
 from ORCA (#248).
 
@@ -444,10 +452,14 @@ TS whose observed CGR is another in-scope entry of the pair's is `another
 reaction` naming that entry as its `sibling`; a TS that matches no entry of the
 pair names none. Each run's lines are
 `reaction.md`'s own, decided from the set: the partner drafts, the conformer
-searches, the docking job, then per EC the optimisation, the resolved set,
+searches, the docking job (docked once more with `--no-topology-check`, the
+emptied one moved aside to `ec-topology`, when it fails with the
+`docker_topology` flag), then per EC (each guest point the docking job kept
+a pose for) the optimisation, the resolved set,
 the Aligned EC's constrained and free jobs, the push's six constrained steps,
 the Target complex's free job, the NEB-TS `Freq`, the gate, duplicate check,
-IRC and endpoints, and -- when the NEB-TS fails, its TS fails the gate or
+IRC and endpoints (an endpoint left with an imaginary mode displaced once and
+re-optimised from its own Hessian), and -- when the NEB-TS fails, its TS fails the gate or
 its IRC is another reaction -- the push's fallback `OptTS Freq` with its IRC
 and endpoints. A value the tree has not given yet is a named placeholder
 (`K`, `P`, `ATOMS`, `EC_I`, `IRC_RC_POINT`, ...). `--tree DIR` decides the next step from a synthetic

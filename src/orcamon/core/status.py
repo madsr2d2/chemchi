@@ -135,7 +135,7 @@ class Flag:
 FLAG_CODES = (
     "failed", "stopped", "quiet", "opt_not_converged", "scan_incomplete",
     "irc_not_converged", "ts_hessian", "ts_imaginary", "minimum_imaginary", "freq_missing",
-    "qm2_errors", "hessian_incomplete", "no_log",
+    "qm2_errors", "hessian_incomplete", "docker_topology", "no_log",
 )
 
 
@@ -225,6 +225,11 @@ def attention(
     if state.numerical_incomplete:
         flags.append(Flag("hessian_incomplete",
                           "the numerical Hessian did not finish: no frequencies were produced"))
+    if state.docker_topology_broken:
+        flags.append(Flag("docker_topology",
+                          "DOCKER kept no pose: its topology check rejected the "
+                          "optimisations, as when the pair reacts as it docks; "
+                          "`orcamon dock --no-topology-check` keeps them"))
     return flags
 
 
