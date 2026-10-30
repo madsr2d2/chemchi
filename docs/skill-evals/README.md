@@ -293,9 +293,11 @@ a `barrierless: false` entry is a hit only through a TS whose IRC matches (its
 ends at an exploratory Seed set as every run does. The record of this set
 goes to `benchmark/solution/`, names ALPB(water) in its header, has no
 TS-tools figure and lists no out-of-scope entries. Its first record is the
-plain line on b6d0332 (#294), the set's first run; `benchmark/solution-peak-guess/`
-is the `--peak-guess` experiment's line on the same revision beside it,
-which is not the record.
+plain line on b6d0332 (#294), the set's first run and its held-out
+measurement, now `benchmark/solution/records/b6d0332/`;
+`benchmark/solution-peak-guess/` is the `--peak-guess` experiment's line on
+the same revision beside it, which is not the record. Every later record of
+this set is a development line (`--development`, #297).
 
 ```bash
 python3 docs/skill-evals/run.py --benchmark --set \
@@ -371,7 +373,10 @@ newest first by the header's date and then by the revision's commit time, and
 an em dash wherever a record has no such row. `records/aad5591/` is the first
 run, before the chain's `MaxIter 400` (#270); `records/0ab3690/` is the run
 before #294's fixes (a NEB-TS whose IRC is another reaction goes to the push
-fallback; an endpoint with no frequencies is re-optimised once).
+fallback; an endpoint with no frequencies is re-optimised once);
+`records/e833a9d/` is the run before #297's fixes (a guest with no docked
+pose, a pair that reacts as it docks, the endpoint's own Hessian for its
+displaced retry, and the `the level's answer` row).
 
 The procedure arm runs when `--dry` is left out:
 
@@ -489,7 +494,10 @@ python3 docs/skill-evals/run.py --benchmark --arm procedure --dry \
 peak, `ec-N/push/sK/job.xyz` for the highest interior step K, as its TS guess
 (`--neb-ts-guess`), and runs as before when the push has no interior maximum.
 The record's driver line says so. Write its record to its own `--out` and its
-outcomes to their own store, since a finished run is keyed without it.
+outcomes to their own store, since a finished run is keyed without it. It
+was measured on the full TS-tools line in #297 and is not adopted: it lost
+R27's hit and did not gain R101 (`benchmark/peak-guess/`, beside the
+record).
 
 `--development` labels the record a development line: its header gains a
 `line` row saying the set's results were looked at before the run, so the
