@@ -1821,16 +1821,18 @@ def claim_tree(tree, run: dict) -> Path:
 
 def run_all(arm, root, document: dict, binaries: dict, cores: int,
             limit_seconds: float, outcomes, wanted=None, log=print,
-            created=None, given: str = "set", peak_guess: bool = False) -> list:
+            created=None, given: str = "set", peak_guess: bool = False,
+            development: bool = False) -> list:
     """Play every run on the person's binaries, store each as it lands, and
     return the scored results. `created` collects the trees this invocation
-    worked in, for `cleanup`."""
+    worked in, for `cleanup`; `development` labels the record a development
+    line."""
     global CHILDREN
     CHILDREN = Children()
     import threading
     import time
 
-    from . import scorer, store
+    from . import record, scorer, store
 
     root = Path(root)
     root.mkdir(parents=True, exist_ok=True)
@@ -1840,7 +1842,10 @@ def run_all(arm, root, document: dict, binaries: dict, cores: int,
     drafts = Drafts(arm, arm.scratch)
     driver = "the procedure arm (no model)" + (
         ", the NEB-TS guessed from the push's peak" if peak_guess else "")
-    append_header(outcomes, facts(binaries, cores, limit_seconds, driver=driver))
+    header = facts(binaries, cores, limit_seconds, driver=driver)
+    if development:
+        header["line"] = record.DEVELOPMENT
+    append_header(outcomes, header)
     results, current = [], {}
     try:
         for run in chosen:

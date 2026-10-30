@@ -491,4 +491,7 @@ peak, `ec-N/push/sK/job.xyz` for the highest interior step K, as its TS guess
 The record's driver line says so. Write its record to its own `--out` and its
 outcomes to their own store, since a finished run is keyed without it.
 
-
+`--development` labels the record a development line: its header gains a
+`line` row saying the set's results were looked at before the run, so the
+record is not a held-out measurement. A set's first run is held out; once
+its results have been looked at, every later run of it carries this flag.
