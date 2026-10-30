@@ -2830,7 +2830,8 @@ def _benchmark_procedure(args, listing, procedure) -> int:
     try:
         procedure.run_all(arm, root, document, binaries, cores, limit_seconds,
                           outcomes, wanted or None, created=created,
-                          given=args.given, peak_guess=args.peak_guess)
+                          given=args.given, peak_guess=args.peak_guess,
+                          development=args.development)
     finally:
         arm.remove()
         try:
@@ -3016,6 +3017,10 @@ def build_parser() -> argparse.ArgumentParser:
                         help="with --benchmark --arm procedure: an experiment, the "
                              "NEB-TS takes the push's peak as its TS guess when the "
                              "push has an interior maximum")
+    parser.add_argument("--development", action="store_true",
+                        help="with --benchmark --arm procedure: label the record a "
+                             "development line, for a set whose results were looked "
+                             "at before the run")
     parser.add_argument("--dry", action="store_true",
                         help="with --benchmark --arm: print the lines, starting no binary")
     parser.add_argument("--entries", metavar="R4,R75",

@@ -34360,6 +34360,8 @@ def test_the_benchmark_record_names_its_header_and_terms():
                   "wall-clock limit per run", "solvent")
         missing = [field for field in fields if f"- {field}:" not in text]
         check("the header names every field", not missing, f"{missing}")
+        check("and a line run without --development has no line row",
+              "- line:" not in text, text[:600])
         check("the header carries the set's commit and the reaction.md revision",
               "c1ba9cdd124f1fc4bbef4fee8cdd410e5703cfdc" in text, text[:600])
         check("the terms quote 95%, the citation and that no TS-tools run was made",
@@ -37382,6 +37384,32 @@ def test_the_benchmark_procedure_arm_takes_the_push_peak_as_its_ts_guess_on_requ
                       f"{header}")
 
 
+def test_the_benchmark_procedure_arm_labels_a_development_line_on_request():
+    print("\n#297: --development labels the record a development line, for a set "
+          "whose results were looked at before the run")
+    import tempfile
+    from pathlib import Path
+
+    repo = Path(__file__).resolve().parents[1]
+    with tempfile.TemporaryDirectory() as tmp:
+        base = Path(tmp)
+        standins = _bench_arm_standins(base)
+        entry = _bench_arm_entry()
+        prepared = _bench_fallback_prepare(base, entry)
+        tree = base / "scratch" / "orcamon-scenarios" / "benchmark" / "runs" / "run-1"
+        env = _bench_arm_env(base, base / "calls.log", tree, prepared)
+        done = _bench_arm_run(repo, base, standins, base / "outcomes.jsonl",
+                              base / "record", "--entries", "S2", "--set",
+                              str(_bench_set(base, [entry])), "--development", env=env)
+        check("the run exits 0", done.returncode == 0,
+              (done.stdout + done.stderr)[-500:])
+        record = base / "record" / "record.md"
+        text = record.read_text() if record.is_file() else ""
+        check("the record's header labels it a development line",
+              "- line: a development line: the set's results were looked at before "
+              "this run" in text, text[:800])
+
+
 def test_the_benchmark_procedure_arm_retries_an_endpoint_without_frequencies():
     print("\n#294: an endpoint that stopped at its iteration limit, with no "
           "frequencies, is re-optimised once with its own Hessian")
@@ -39546,6 +39574,7 @@ TESTS = [
     "test_the_benchmark_procedure_arm_runs_neb_ts_after_a_revert_to_another_minimum",
     "test_the_benchmark_procedure_arm_takes_the_fallback_after_another_reaction",
     "test_the_benchmark_procedure_arm_takes_the_push_peak_as_its_ts_guess_on_request",
+    "test_the_benchmark_procedure_arm_labels_a_development_line_on_request",
     "test_the_benchmark_procedure_arm_retries_an_endpoint_without_frequencies",
     "test_the_benchmark_procedure_arm_writes_a_constraint_free_neb_ts",
     "test_the_benchmark_procedure_arm_resumes",

@@ -410,6 +410,11 @@ def gap_table(document: dict, outcomes: list) -> tuple:
 
 
 EARLIER = "records"
+
+# The header's `line` row, on a line run with `--development`: a set whose
+# results were looked at before the run is a development set from then on.
+DEVELOPMENT = ("a development line: the set's results were looked at before this "
+               "run, so it is not a held-out measurement")
 MISSING = "\u2014"
 
 
@@ -509,7 +514,7 @@ def header(document: dict, facts: dict) -> dict:
         "wall-clock limit per run": (facts.get("limit_hours")
                                      if facts.get("limit_hours") is not None else NOT_RUN),
         "solvent": solvent_line(document),
-    }
+    } | ({"line": facts["line"]} if facts.get("line") else {})
 
 
 def build(document: dict, outcomes: list, facts: dict | None = None) -> dict:
