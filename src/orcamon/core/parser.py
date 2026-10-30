@@ -20,7 +20,12 @@ _EIGEN_RE = re.compile(r"Hessian has\s+(\d+)\s+negative eigenvalue")
 QM2_ERROR_RE = re.compile(r"error in the QM2 calculation")
 CRASH_RE = re.compile(
     r"Aborting|TERMINATING THE RUN|ORCA finished by error termination"
+    r"|ORCA finished with error return|DOCKER: All geometry optimizations failed"
 )
+# DOCKER's reason for keeping no pose when its topology check rejected the
+# optimisations: a pair that reacts as it docks breaks the guest's topology
+# in every one (#297).
+_DOCKER_TOPOLOGY_RE = re.compile(r"topology was considered broken")
 _NORMAL_DONE_RE = re.compile(r"ORCA TERMINATED NORMALLY")
 _OPT_DONE_RE = re.compile(r"OPTIMIZATION HAS CONVERGED|OPTIMIZATION RUN DONE")
 # ORCA wraps this sentence, and not always at the same word:
@@ -229,6 +234,8 @@ _INDEX_LINE_RE = re.compile(r"^\d+(?:\s+\d+)*$")
 _RARE_MARKERS_RE = re.compile(
     r"GEOMETRY OPTIMIZATION CYCLE|Hessian has|error in the QM2 calculation"
     r"|Aborting|TERMINATING THE RUN|ORCA finished by error termination"
+    r"|ORCA finished with error return|DOCKER: All geometry optimizations failed"
+    r"|topology was considered broken"
     r"|ORCA TERMINATED NORMALLY|OPTIMIZATION HAS CONVERGED|OPTIMIZATION RUN DONE"
     r"|FINAL SINGLE POINT ENERGY|TOTAL RUN TIME|RELAXED SURFACE SCAN STEP"
     r"|constrained geometry optimizations|to be scanned|Max\. no of cycles"
@@ -452,6 +459,8 @@ class JobState:
     eigen_history: deque = field(default_factory=lambda: deque(maxlen=HISTORY_LEN))
     qm2_error_count: int = 0
     crashed_marker: bool = False
+    # DOCKER kept no pose because its topology check rejected them (#297).
+    docker_topology_broken: bool = False
     crash_lines: deque = field(default_factory=lambda: deque(maxlen=10))
     normal_completion: bool = False
     opt_converged: bool = False
@@ -799,6 +808,8 @@ class JobState:
         if CRASH_RE.search(line):
             self.crashed_marker = True
             self.crash_lines.append(line.strip())
+        if _DOCKER_TOPOLOGY_RE.search(line):
+            self.docker_topology_broken = True
 
         if _NORMAL_DONE_RE.search(line):
             self.normal_completion = True

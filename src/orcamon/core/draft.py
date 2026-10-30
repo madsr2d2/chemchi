@@ -797,7 +797,8 @@ def write_new(atoms, directory, source: str, keywords: str, charge: int, mult: i
 def write_dock(host_atoms, host_comment: str, guest_frames, guest_comment: str,
                keywords: str, charge: int, mult: int, host_atom: int, guest_atom: int,
                ec_atoms, provenance: str, note: str,
-               directory, own_note: str | None = None) -> "Dock":
+               directory, own_note: str | None = None,
+               topology_check: bool = True) -> "Dock":
     """Write an ORCA-DOCKER job from two jobs' geometries (D20).
 
     The input names the host's geometry (`* xyzfile C M host.xyz`, with
@@ -810,8 +811,10 @@ def write_dock(host_atoms, host_comment: str, guest_frames, guest_comment: str,
     GUEST, `note` the Note that says what the job is, and `ec_atoms` the pair
     written into that Note as the complex's atom numbers. `own_note` is the
     person's `--note TEXT`, one comment line per line, as the other writers
-    write it. Every refusal -- an empty note, a directory that exists, a
-    parent that does not -- comes before anything is created."""
+    write it. Without `topology_check` the block carries `TOPOCHECK FALSE`,
+    so DOCKER keeps a pose whose bonds changed as it optimised (#297). Every
+    refusal -- an empty note, a directory that exists, a parent that does not
+    -- comes before anything is created."""
     directory = Path(directory)
     keywords = keywords.strip()
     if not keywords:
@@ -831,6 +834,7 @@ def write_dock(host_atoms, host_comment: str, guest_frames, guest_comment: str,
                + "%DOCKER\n"
                + '  GUEST "guest.xyz"\n'
                + f"  BIAS {{B {guest_atom} {host_atom}}} end\n"
+               + ("" if topology_check else "  TOPOCHECK FALSE\n")
                + "END\n"
                + f"* xyzfile {charge} {mult} host.xyz\n")
     directory.mkdir()

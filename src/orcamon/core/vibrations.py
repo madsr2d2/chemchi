@@ -45,8 +45,22 @@ def find_mode(state, index: int):
     return next((m for m in imaginary_modes(state) + real_modes(state) if m.index == index), None)
 
 
+def hessian_label(state) -> str | None:
+    """What the last frequency block is when it is not the job's result: the
+    starting Hessian's, or one computed at a later cycle of an optimisation
+    (#297). None when the block is the result, or there is none."""
+    if state.frequencies is None or state.freqs_final or state.freq_cycle is None:
+        return None
+    if state.freq_cycle == 1:
+        return "the starting Hessian's (cycle 1)"
+    return f"the Hessian's at cycle {state.freq_cycle}"
+
+
 def available_text(state) -> str:
     """What a 'no such mode' message offers instead."""
+    label = hessian_label(state)
+    if label is not None:
+        return f"available: none: the frequency block is {label}, not the result"
     imaginary = [m.index for m in imaginary_modes(state)]
     real = sorted(m.index for m in real_modes(state))
     text = f"available: {imaginary or 'none'} imaginary"

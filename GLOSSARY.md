@@ -338,8 +338,8 @@ _Avoid_: coordinate, reaction template, bond-change list
 
 **Encounter complex (EC)**:
 One of the up to three associated complexes ORCA-DOCKER returns, one per
-docked guest conformer, at the xtb level under a bias toward the reacting
-pair. Its optimisation at the xtb level gives the **optimised EC**: the
+docked guest conformer it kept a pose for, at the xtb level under a bias
+toward the reacting pair; a guest with no pose is no EC. Its optimisation at the xtb level gives the **optimised EC**: the
 minimum its chain's Aligned EC is built from, and the one its Reactant complex
 is compared with. It is geometry only.
 _Avoid_: reactant complex, docking pose, RC
@@ -442,15 +442,26 @@ partners gives the planned one.
 _Avoid_: reaction fingerprint, bond-change list (the Bond-change set is the plan, not the observation)
 
 **Miss stage**:
-The one step a benchmark run stopped at when it did not reach its product:
-built failed, no stable product, no barrier, gate failed, endpoints failed or
-another reaction, where another reaction includes reaching a sibling entry's
-reaction rather than the one planned. Barrierless, product reached is not a
-miss stage: it is a correct verdict where the entry is barrierless.
+The one step a benchmark run stopped at when it did not reach the Level's
+answer: built failed, no barrier, gate failed, endpoints failed or another
+reaction, where another reaction includes reaching a sibling entry's reaction
+rather than the one planned, and a failed job or the wall-clock limit.
+Barrierless, product reached and no stable product are not miss stages: they
+are the Level's answer.
 A run's stage is the most advanced any of its encounter complexes reached, so
 a run that stopped at one EC's gate is still scored from another EC that
 reached a TS.
 _Avoid_: failure kind, error stage
+
+**Level's answer**:
+What the exploration's level (GFN2-xTB, with its solvent) says about a
+planned reaction, as a benchmark run ends: a TS whose IRC is the planned
+reaction (hit), the pair reaching the planned product with no barrier
+(barrierless, product reached), or a product that is not a minimum at that
+level (no stable product). It is a correct verdict even where the reference
+gives a barrier; every other end is a chain failure, to be fixed or filed.
+No barrier is not one: the chain does not confirm the product there.
+_Avoid_: correct result, success (a level's answer may disagree with the reference)
 
 **Pair view**:
 Two jobs drawn in the one geometry pane for picking, each in its own

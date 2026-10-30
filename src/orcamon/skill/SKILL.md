@@ -91,12 +91,15 @@ ask them before reporting it stopped.
 | `freq_missing` | a finished job that asked for frequencies has no final frequency block (the negative-eigenvalue count is the optimizer's) | `orcamon show JOB`, `orcamon freqs JOB` |
 | `qm2_errors` | the low-level (QM2) region's calculation reported errors | `orcamon errors JOB` |
 | `hessian_incomplete` | a numerical frequency did not finish: no frequencies were produced | `orcamon errors JOB` |
+| `docker_topology` | DOCKER kept no pose because its topology check rejected every optimisation, as when the pair reacts as it docks | `orcamon dock --no-topology-check` (reaction.md) |
 | `no_log` | an xtb or CREST run found without a log: its status comes from its process and file ages | `orcamon show JOB` |
 
 Imaginary modes are counted, and every one is reported, however small. Whether a
 -15 cm⁻¹ mode matters is a chemistry judgement, so report it and let the
 person decide. Frequencies from a Hessian computed mid-optimization are
-shown as `(Hessian at cycle N, not the result)` and raise no flag.
+shown as `(Hessian at cycle N, not the result)` and raise no flag; `freqs`
+names such a block as the starting Hessian's, gives the job no frequencies,
+and `freqs --mode` refuses it.
 
 ## Waiting
 

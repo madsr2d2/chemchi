@@ -22,6 +22,10 @@ JOB_FAILED = "job failed"
 NOT_RUN = "not run"
 OUT_OF_SCOPE = "out of scope"
 ARMS = ("procedure", "agent")
+# The ends that are what the level says about the planned reaction, not a
+# chain failure: a TS whose IRC is the reaction, the pair reaching the product
+# with no barrier, or a product that is no minimum at this level (#297).
+LEVELS_ANSWER = ("hit", "barrierless, product reached", "no stable product")
 SOLVENT = ("none: TS-tools' `run_ts_searcher.py` defaults `--solvent` to None at the "
            "set's commit, and the reference reactions are gas-phase")
 TS_TOOLS_FIGURE = ('TS-tools reports "a success rate of 95% already at xTB level of '
@@ -37,6 +41,15 @@ SOLUTION_TERMS = ("The procedure arm is given each entry's Bond-change set "
                   "product. This set is orcamon's own solution-phase data, run under "
                   "ALPB(water) and scored by bond changes alone: no reference "
                   "energies and no TS-tools figure.")
+
+
+LEVELS_ANSWER_TEXT = (
+    "`the level's answer` counts the entries whose run ended in what the level "
+    "says about the planned reaction: `hit`, `barrierless, product reached` or "
+    "`no stable product`. A reaction that has no barrier, or no stable product, "
+    "at this level is answered, not missed, even where the reference gives a "
+    "barrier; every other stage is a chain failure. `no barrier` is not counted: "
+    "the chain does not confirm the product there.")
 
 
 def solution_set(document: dict) -> bool:
@@ -163,16 +176,21 @@ def funnel_procedure(document: dict, outcomes: list,
     `barrierless, product reached` entry has no Target complex and is not a
     miss. `the reference's products` counts the hits and every entry whose
     passing TS reached the reference's product graph by another mechanism, so
-    its gap to `hit` is the same products by another mechanism (#292)."""
+    its gap to `hit` is the same products by another mechanism (#292).
+    `the level's answer` counts the entries whose run ended in one of
+    LEVELS_ANSWER, whatever the reference says, so the rest are the chain's
+    failures (#297)."""
     in_scope = [entry for entry in document["entries"] if entry["scope"] == listing.IN_SCOPE]
     best = best_outcomes(outcomes, "procedure", given)
     counts = {"in scope": len(in_scope), "built": 0,
               "a stable Target complex": 0, "a passing TS": 0,
-              "the reference's products": 0, "hit": 0}
+              "the reference's products": 0, "hit": 0, "the level's answer": 0}
     for entry in in_scope:
         outcome = best.get(entry["id"])
         if outcome is None:
             continue
+        if _stage(outcome) in LEVELS_ANSWER:
+            counts["the level's answer"] += 1
         stage = reached(outcome)
         if _rank(stage) < _rank("no stable product"):
             continue
@@ -561,9 +579,7 @@ def render(document: dict, record: dict, earlier=None) -> str:
     lines.append("| --- | --- |")
     for name, value in funnel.items():
         lines.append(f"| {name} | {value} |")
-    lines += ["", "### Stages", "",
-              "`barrierless, product reached` is a correct verdict where the entry is "
-              "barrierless, not a miss.", ""]
+    lines += ["", LEVELS_ANSWER_TEXT, "", "### Stages", ""]
     lines.append(_table(["stage", "entries"],
                         [[name, count] for name, count in
                          record["arms"]["procedure"]["stages"].items()]))

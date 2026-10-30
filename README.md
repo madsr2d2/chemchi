@@ -87,7 +87,10 @@ was not followed by a reinstall, or a missing file.
 Flag codes are part of the JSON contract: `failed`, `stopped`, `quiet`,
 `opt_not_converged`, `scan_incomplete`, `irc_not_converged`,
 `ts_hessian`, `ts_imaginary`, `minimum_imaginary`, `freq_missing`, `qm2_errors`,
-`hessian_incomplete`, `no_log`.
+`hessian_incomplete`, `docker_topology`, `no_log`.
+A docking job that kept no pose because DOCKER's topology check rejected every
+optimisation raises `docker_topology`; `dock --no-topology-check` keeps such a
+pose, for a pair that reacts as it docks.
 A finished job that asked for frequencies but produced no final frequency
 block raises `freq_missing`: the negative-eigenvalue count it printed is the
 optimizer's, not a frequency result.
@@ -151,6 +154,14 @@ last recognized banner in its output, else `null`. schema 6 added
 `XTBEXE` for xtb, false when the output shows an xtb call without that
 line, and `null` when neither can be read. schema 7 removed the `stalled?`
 status value and the `stalled` flag code, with the key set unchanged.
+
+`freqs --json` gives the job's frequencies as `n_modes`, `imaginary` and
+`lowest_real`, and `freq_cycle`. When the only frequency block is one an
+optimisation computed on its way, such as an OptTS's `Calc_Hess` Hessian
+before it stopped at MaxIter, `freq_cycle` is that block's cycle and the
+other three are `null`: the block is not the job's result, and `freqs --mode`
+refuses it too. The text names it as the starting Hessian's (cycle 1) or the
+Hessian's at cycle N. `freq_cycle` is `null` for a final block.
 
 `freqs --mode --json` carries `mode.share`, a multilayer mode's host share:
 `{"qm_region": q, "host": h}`, each region's part of the mode's total squared
@@ -1873,7 +1884,8 @@ options:
 usage: orcamon dock [-h] [--root DIR] [--liveness {auto,process,slurm,mtime}]
                     [--quiet-after S] [--no-cache] --host-atom I --guest-atom J
                     [--host-point N] [--guest-points N,...] [--method {gfn2,gfnff}]
-                    [--solvent NAME] --draft DIR [--note TEXT] [--no-focus] [--json]
+                    [--solvent NAME] [--no-topology-check] --draft DIR [--note TEXT]
+                    [--no-focus] [--json]
                     HOST GUEST
 
 write an ORCA-DOCKER job from a host and a guest, with a bond bias toward their picked atoms
@@ -1905,6 +1917,9 @@ options:
                         (default: gfn2)
   --solvent NAME        ALPB implicit solvent, e.g. water; a plain name, since ALPB is
                         DOCKER's only solvation model
+  --no-topology-check   keep a pose whose bonds changed while DOCKER optimised it
+                        (TOPOCHECK FALSE), for a pair that reacts as it docks: by
+                        default DOCKER discards such a pose
   --draft DIR           the new job directory; it must not exist
   --note TEXT           the draft's own Note: one comment line per line of TEXT (at most
                         two lines), written after its Provenance lines and before its

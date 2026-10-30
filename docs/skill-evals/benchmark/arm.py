@@ -57,6 +57,7 @@ ONE_ENERGY = 0.4      # kJ/mol, the duplicate's energy
 ONE_FREQUENCY = 5.0   # cm-1, the duplicate's imaginary frequency
 ONE_DISTANCE = 0.02   # A, the duplicate's pair distance
 LOWEST_GUEST_POINTS = 3
+TOPOLOGY_ASIDE = "ec-topology"   # a docking job DOCKER's topology check emptied
 
 HARTREE_KJ = 2625.5
 
@@ -419,6 +420,14 @@ class View:
     def finished(self, job: str) -> bool:
         return self.status(job) == "finished"
 
+    def flagged(self, job: str, code: str) -> bool:
+        """Whether `show` raises the attention flag `code` on a job."""
+        if not self.exists(job):
+            return False
+        document = self.reader.json("show", job, "--json")
+        flags = ((document or {}).get("job") or {}).get("attention") or []
+        return any(flag.get("code") == code for flag in flags)
+
     def input_text(self, job: str) -> str:
         try:
             return (self.tree / job / "job.inp").read_text()
@@ -517,12 +526,31 @@ class Plan:
                     + COVALENT_RADII[drafts[self.guest].atoms[self.guest_atom][0]])
         self.points = self._guest_points()
         self.ecs = len(self.points.split(",")) if self.points else 1
+        # The ECs the chains follow, by number: each guest point the docking
+        # job planned, until it has docked; then the ones it kept a pose for.
+        self.numbers = list(range(1, self.ecs + 1))
         self.pal = pal_keyword(cores, self.ecs)
+        self.settle_ecs()
         # The set's solvent, or None for TS-tools' gas phase.
         self.solvent = run.get("solvent")
         # An experiment, off by default: the NEB-TS takes the push's peak
         # as its TS guess when the push has an interior maximum.
         self.peak_guess = bool(run.get("peak_guess"))
+
+    def settle_ecs(self) -> None:
+        """Once the docking job has finished, the ECs are the guest points it
+        kept a pose for: a guest DOCKER docked none of is no EC, and the run
+        goes on with the rest (#297). The cores are divided between the
+        chains that run."""
+        if self.view is None or not self.points or not self.view.finished("ec"):
+            return
+        kept = {row.get("point") for row in self.view.scan("ec")
+                if str(row.get("label") or "").startswith("guest ")}
+        if not kept:
+            return
+        self.numbers = [number for number in range(1, self.ecs + 1)
+                        if number in kept]
+        self.pal = pal_keyword(self.cores, max(1, len(self.numbers)))
 
     # -- who docks what ---------------------------------------------------
 
@@ -971,7 +999,7 @@ def _irc_full(plan: Plan, ts_job: str) -> list:
         f"--no-focus --draft {ts_job}/PC",
         f"orcamon run {ts_job}/PC --no-focus",
         f"orcamon wait {ts_job}/PC --until done --timeout {plan.timeout('OPT_TIMEOUT')}",
-        f"orcamon displace {ts_job}/RC --mode MODE --no-focus "
+        f"orcamon displace {ts_job}/RC --mode MODE --inhess {ts_job}/RC --no-focus "
         f"--draft {ts_job}/RC-2",
         f"orcamon run {ts_job}/RC-2 --no-focus",
         f"orcamon wait {ts_job}/RC-2 --until done --timeout {plan.timeout('OPT_TIMEOUT')}",
@@ -1024,12 +1052,24 @@ def _plan_prefix(plan: Plan) -> list:
         lines.append(f"orcamon run crest/{name} --no-focus")
         lines.append(f"orcamon wait crest/{name} --until done --timeout {plan.timeout('CREST_TIMEOUT')}")
     if view is None or not view.finished("ec"):
-        if not exists("ec"):
+        # A docking job that kept no pose because DOCKER's topology check
+        # rejected them, as when the pair reacts as it docks, is moved aside
+        # and docked once more without the check: the optimised EC then holds
+        # whatever formed, and `propose --resolve` names it (#297).
+        retry = (view is not None and not exists(TOPOLOGY_ASIDE)
+                 and view.flagged("ec", "docker_topology"))
+        if retry:
+            lines.append("# ec: DOCKER kept no pose, its topology check rejecting "
+                         "every optimisation: docked again without the check")
+            lines.append(f"mv ec {TOPOLOGY_ASIDE}")
+        if retry or not exists("ec"):
             lines.append(f"orcamon dock {plan.dock_job(plan.host)} "
                          f"{plan.dock_job(plan.guest)} "
                          f"--host-atom {plan.host_atom} --guest-atom {plan.guest_atom}"
                          + (f" --guest-points {plan.points}" if plan.points else "")
                          + (f" --solvent {plan.solvent}" if plan.solvent else "")
+                         + (" --no-topology-check"
+                            if retry or exists(TOPOLOGY_ASIDE) else "")
                          + " --no-focus --draft ec")
         lines.append("orcamon run ec --no-focus")
         lines.append(f"orcamon wait ec --until done --timeout {plan.timeout('DOCK_TIMEOUT')}")
@@ -1040,7 +1080,7 @@ def _chain_from_tree(plan: Plan) -> list:
     ec_i, ec_j = plan.docked() or (plan.host_atom,
                                    plan.drafts[plan.host].count + plan.guest_atom)
     lines = []
-    for number in range(1, plan.ecs + 1):
+    for number in plan.numbers:
         lines += _chain(plan, f"ec-{number}", number, ec_i, ec_j)
     return lines
 
@@ -1079,8 +1119,9 @@ def _chain(plan: Plan, ec: str, number: int, ec_i: int, ec_j: int,
     refusal = plan.refusal(ec)
     if refusal:
         from . import scorer
-        stage = ("barrierless, product reached"
-                 if scorer.PRODUCT_REACHED in refusal else "built failed")
+        stage = ("barrierless, product reached" if scorer.PRODUCT_REACHED in refusal
+                 else "another reaction" if scorer.REACTED in refusal
+                 else "built failed")
         stop(f"{stage}: {refusal}")
         return lines
     set_job = f"{ec}/set.json"
@@ -1159,8 +1200,9 @@ def _chain(plan: Plan, ec: str, number: int, ec_i: int, ec_j: int,
     if passed is not True:
         return _push_fallback(plan, ec, number, failed_jobs, reverted=reverted)
 
-    if view is not None and duplicate(plan, ts_job, number, ec):
-        stop(f"duplicate of ec-{number - 1}'s TS; the chain stops here")
+    earlier = duplicate(plan, ts_job, number, ec) if view is not None else None
+    if earlier:
+        stop(f"duplicate of {earlier}'s TS; the chain stops here")
         return lines
 
     # 7. the IRC and the endpoints
@@ -1256,8 +1298,10 @@ def _irc_chain(plan: Plan, ec: str, ts_job: str) -> tuple:
             continue
         if view is not None and view.imaginary(job):
             if not done(retry):
+                # The endpoint's own Hessian, from its frequencies, where the
+                # TS's would carry the saddle's curvature into the retry (#297).
                 lines.append(f"orcamon displace {job} --mode {plan.mode_of(job)} "
-                             f"--no-focus --draft {retry}")
+                             f"--inhess {job} --no-focus --draft {retry}")
                 lines.append(f"orcamon run {retry} --no-focus")
                 lines.append(f"orcamon wait {retry} --until done --timeout {plan.timeout('OPT_TIMEOUT')}")
                 return notes, lines
@@ -1363,8 +1407,9 @@ def _push_fallback(plan: Plan, ec: str, number: int, failed_jobs,
     passed = gate(view, ts_job, pairs) if view is not None else None
     if passed is not True:
         return stop("gate failed: no TS passed")
-    if view is not None and duplicate(plan, ts_job, number, ec):
-        return stop(f"duplicate of ec-{number - 1}'s TS; the chain stops here")
+    earlier = duplicate(plan, ts_job, number, ec) if view is not None else None
+    if earlier:
+        return stop(f"duplicate of {earlier}'s TS; the chain stops here")
     notes, pending = _irc_chain(plan, ec, ts_job)
     lines += notes + pending
     if pending:
@@ -1402,15 +1447,15 @@ def passing_ts(view: View, ec: str, pairs):
     return None
 
 
-def duplicate(plan: Plan, job: str, number: int, ec: str) -> bool:
-    """Whether a passing TS repeats a passing TS of a lower-numbered EC: the
+def duplicate(plan: Plan, job: str, number: int, ec: str):
+    """The lower-numbered EC whose passing TS this one repeats, or None: the
     energy within 0.4 kJ/mol, the imaginary frequency within 5 cm-1 and every
     changed bond in the set within 0.02 A. Each EC's pairs are measured on its
     own TS (#283), so two ECs that resolved the set to different
     symmetry-equivalent atoms still merge. Only a lower EC's TS that passed
-    the gate is compared."""
+    the gate is compared; an EC the docking job kept no pose for is none."""
     if number <= 1:
-        return False
+        return None
     view = plan.view
     from . import scorer
 
@@ -1418,10 +1463,10 @@ def duplicate(plan: Plan, job: str, number: int, ec: str) -> bool:
     imaginary = scorer.stiff_modes(view.imaginary(job))
     pairs = plan.set_pairs(ec)
     if energy is None or not imaginary or not pairs:
-        return False
+        return None
     distances = [view.measure(job, one, other) for one, other in pairs]
     if any(distance is None for distance in distances):
-        return False
+        return None
     for lower in range(1, number):
         lower_ec = f"ec-{lower}"
         lower_pairs = plan.set_pairs(lower_ec) or pairs
@@ -1446,8 +1491,8 @@ def duplicate(plan: Plan, job: str, number: int, ec: str) -> bool:
                 agrees = False
                 break
         if agrees:
-            return True
-    return False
+            return lower_ec
+    return None
 
 
 # --------------------------------------------------------------------------
@@ -1862,6 +1907,14 @@ def _draft_of(line: str) -> str:
     return argv[position] if position < len(argv) else ""
 
 
+def _topology_retry(plan: Plan, tree, state: dict) -> bool:
+    """Whether the prefix stopped at a docking job DOCKER's topology check
+    emptied that has not been docked again without it."""
+    return (state["failed"] == ["ec"] and not state["limit"]
+            and not (Path(tree) / TOPOLOGY_ASIDE).exists()
+            and plan.view.flagged("ec", "docker_topology"))
+
+
 def _run_once(arm, tree, run, entry, drafts, cores, limit_seconds, binaries,
               active, log):
     """One run's tree: the conformer searches, the docking job, the chains
@@ -1981,37 +2034,47 @@ def _run_once(arm, tree, run, entry, drafts, cores, limit_seconds, binaries,
 
     plan = Plan(run, entry, found, view, cores,
                 timeout=lambda name: str(max(1, int(deadline - time.time()))))
-    for line in _plan_prefix(plan):
-        if active["stop"].is_set() or time.time() >= deadline:
-            state["limit"].append(state["last"])
-            break
-        done = execute_line(line)
-        if not line.startswith("orcamon "):
+    for attempt in (1, 2):
+        for line in _plan_prefix(plan):
+            if active["stop"].is_set() or time.time() >= deadline:
+                state["limit"].append(state["last"])
+                break
+            if line.startswith("mv "):
+                # The moved job is no longer the interrupted draft it may have been.
+                preexisting.discard(shlex.split(line)[1])
+            done = execute_line(line)
+            if not line.startswith("orcamon "):
+                continue
+            verb = line.split()[1]
+            if verb in ("new", "derive", "dock", "displace") and done is not None \
+                    and done.returncode != 0:
+                state["failed"].append(refused(done, line))
+                break
+            if verb == "propose" and done is not None and done.returncode != 0:
+                refused_set(tree, line, done)
+                break
+            if verb == "run" and done is not None and done.returncode != 0:
+                job = _job_of(line)
+                if job in state["resumed"] and not view.finished(job):
+                    state["unrunnable"] = (job, (done.stdout + done.stderr).strip()[-300:])
+                else:
+                    state["failed"].append(job)
+                break
+            if verb == "wait":
+                job = _job_of(line)
+                shown = status(arm, tree, env, job)
+                if shown in ("failed", "stopped"):
+                    state["failed"].append(job)
+                    break
+                if done is not None and done.returncode != 0 and time.time() >= deadline:
+                    state["limit"].append(job)
+                    break
+        # A docking job that failed with DOCKER's topology flag gets one more
+        # pass: its lines now move it aside and dock without the check.
+        if attempt == 1 and _topology_retry(plan, tree, state):
+            state["failed"].clear()
             continue
-        verb = line.split()[1]
-        if verb in ("new", "derive", "dock", "displace") and done is not None \
-                and done.returncode != 0:
-            state["failed"].append(refused(done, line))
-            break
-        if verb == "propose" and done is not None and done.returncode != 0:
-            refused_set(tree, line, done)
-            break
-        if verb == "run" and done is not None and done.returncode != 0:
-            job = _job_of(line)
-            if job in state["resumed"] and not view.finished(job):
-                state["unrunnable"] = (job, (done.stdout + done.stderr).strip()[-300:])
-            else:
-                state["failed"].append(job)
-            break
-        if verb == "wait":
-            job = _job_of(line)
-            shown = status(arm, tree, env, job)
-            if shown in ("failed", "stopped"):
-                state["failed"].append(job)
-                break
-            if done is not None and done.returncode != 0 and time.time() >= deadline:
-                state["limit"].append(job)
-                break
+        break
     if state["unrunnable"] is not None:
         active["stop"].set()
         stop_started(arm, tree, env, active["started"])
@@ -2024,6 +2087,7 @@ def _run_once(arm, tree, run, entry, drafts, cores, limit_seconds, binaries,
 
     ec_i, ec_j = plan.docked() or (plan.host_atom,
                                    found[plan.host].count + plan.guest_atom)
+    plan.settle_ecs()
 
     def chain(number: int) -> None:
         ec = f"ec-{number}"
@@ -2126,7 +2190,7 @@ def _run_once(arm, tree, run, entry, drafts, cores, limit_seconds, binaries,
                         # Still running for another reason: wait again.
 
     threads = [threading.Thread(target=chain, args=(number,), daemon=True)
-               for number in range(1, plan.ecs + 1)]
+               for number in plan.numbers]
     for thread in threads:
         thread.start()
     for thread in threads:

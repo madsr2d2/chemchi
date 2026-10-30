@@ -9,8 +9,10 @@ check. It also reads two files directly, both of which the arm writes:
 `ec-G/set.json`, the Bond-change set resolved to that EC's atoms (the gate
 names its atoms from `resolved.changes`), and `ec-G/set.refused`, the message
 `propose --resolve` printed when it refused. A refusal saying the EC already
-holds the set's product is `barrierless, product reached`; any other is
-`built failed`. Nothing here starts ORCA, xtb or CREST.
+holds the set's product is `barrierless, product reached`; one saying the
+complex has reacted into another product is `another reaction`, at the rank
+of the step it stopped at; any other is `built failed`. Nothing here starts
+ORCA, xtb or CREST.
 
 A run ends in one stage, the most advanced any of its encounter complexes
 reached: built failed, no stable product, no barrier, barrierless product
@@ -40,6 +42,29 @@ JOB_FAILED = "job failed"
 # already formed the set's product: that EC reached the product without a
 # barrier (#283).
 PRODUCT_REACHED = "already holds the set's product"
+
+# The refusal for an EC whose bonds are neither the partners' nor the set's
+# product: the pair reacted on its own into another product, which the refusal
+# names (#297). Its stage is another reaction, ranked where its chain stopped,
+# at the resolved set, so an EC that went further wins.
+REACTED = "the complex has reacted"
+_NAMED_BOND = re.compile(r"([A-Z][a-z]?)\d+\u2013([A-Z][a-z]?)\d+")
+
+
+def reacted_changes(ec: str, refusal: str) -> list:
+    """A reacted EC's bond changes, as the Another reaction table lists a
+    TS's: the element pairs the refusal names as formed and broken."""
+    found = re.search(r"formed (.*?) and broke (.*)$", refusal)
+    if found is None:
+        # The one-bond reading, for a complex whose atoms are not in the
+        # partners' order: `the encounter complex's O0–C3 is a bond ...`.
+        one = re.search(r"complex's (\S+) is a bond", refusal)
+        pairs = _NAMED_BOND.findall(one.group(1)) if one else []
+        return [{"ts": f"{ec}/opt", "formed": [list(pair) for pair in pairs],
+                 "broken": []}] if pairs else []
+    return [{"ts": f"{ec}/opt",
+             "formed": [list(pair) for pair in _NAMED_BOND.findall(found.group(1))],
+             "broken": [list(pair) for pair in _NAMED_BOND.findall(found.group(2))]}]
 
 # An endpoint's leftover imaginary mode under this is a loose complex's soft
 # mode, xtb's flat surface rather than a saddle: the endpoint still counts as
@@ -399,6 +424,10 @@ def _ec_stage(entry: dict, reader: Reader, ec: str, reference: cgr.Graph,
             if PRODUCT_REACHED in refusal:
                 return _result(entry, "barrierless, product reached",
                                reason=refusal)
+            if REACTED in refusal:
+                return _result(entry, "another reaction", reason=refusal,
+                               reached="built failed",
+                               other_changes=reacted_changes(ec, refusal))
             return _result(entry, "built failed", reason=refusal)
         return None
     pairs = _change_pairs(document)
@@ -528,7 +557,9 @@ def score_entry(entry: dict, reader: Reader, tree, siblings=None) -> dict:
         if found is None:
             continue
         targets.append(found.get("target"))
-        if best is None or rank(found["stage"]) > rank(best["stage"]):
+        # The furthest the chain got: an EC that reacted before its set was
+        # resolved stopped there, whatever its stage is called.
+        if best is None or rank(found["reached"]) > rank(best["reached"]):
             best = found
     if best is None:
         best = _result(entry, "no barrier", reason="no encounter complex")
@@ -537,10 +568,10 @@ def score_entry(entry: dict, reader: Reader, tree, siblings=None) -> dict:
     best["target"] = True if True in targets else (
         False if False in targets else None)
     record = run_record(tree)
-    if record is not None and rank(best["stage"]) < rank("another reaction"):
+    if record is not None and rank(best["reached"]) < rank("another reaction"):
         stage, job = record
         best = _result(entry, stage, job=job, reacting_pair=best["reacting_pair"],
-                       reason=best["reason"], reached=best["stage"],
+                       reason=best["reason"], reached=best["reached"],
                        target=best["target"])
     # A barrierless entry is a hit when the run ends `barrierless, product
     # reached`; for every other entry that stage stays a stage, above
@@ -584,9 +615,11 @@ def render_text(results: list) -> str:
             head += f"  {result['job']}"
         if result.get("reacting_pair"):
             head += f"  {_pair_text(result['reacting_pair'])}"
-        if result["verdict"] in (OUT_OF_SCOPE, "built failed",
-                                 "no stable product", "no barrier",
-                                 "gate failed") and result.get("reason"):
+        if (result["verdict"] in (OUT_OF_SCOPE, "built failed",
+                                  "no stable product", "no barrier",
+                                  "gate failed")
+                or (result["verdict"] == "another reaction"
+                    and result.get("ts") is None)) and result.get("reason"):
             head += f": {result['reason']}"
         if result.get("sibling"):
             head += f"  (sibling {result['sibling']})"

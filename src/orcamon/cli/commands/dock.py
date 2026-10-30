@@ -43,6 +43,10 @@ def add_arguments(p) -> None:
     p.add_argument("--solvent", metavar="NAME",
                    help="ALPB implicit solvent, e.g. water; a plain name, since ALPB is "
                         "DOCKER's only solvation model")
+    p.add_argument("--no-topology-check", action="store_true",
+                   help="keep a pose whose bonds changed while DOCKER optimised it "
+                        "(TOPOCHECK FALSE), for a pair that reacts as it docks: by "
+                        "default DOCKER discards such a pose")
     draft_target(p, required=True, help_="the new job directory; it must not exist")
     no_focus(p, help_="do not show the new job in the person's TUI")
     output(p, lines=False)
@@ -59,6 +63,7 @@ class _Flags:
     guest_points: str | None
     method: str
     solvent: str | None
+    topology_check: bool
     draft: str
     no_focus: bool
     own_note: str | None
@@ -68,7 +73,8 @@ def _read(args) -> _Flags:
     return _Flags(host=args.host, guest=args.guest, host_atom=args.host_atom,
                   guest_atom=args.guest_atom, host_point=args.host_point,
                   guest_points=args.guest_points, method=args.method,
-                  solvent=args.solvent, draft=args.draft, no_focus=args.no_focus,
+                  solvent=args.solvent, topology_check=not args.no_topology_check,
+                  draft=args.draft, no_focus=args.no_focus,
                   own_note=args.note)
 
 
@@ -132,7 +138,8 @@ def handler(args) -> Result:
     """Write an ORCA-DOCKER job from HOST and GUEST (D20): the host's geometry
     as `host.xyz`, one `guest.xyz` record per chosen guest point with the
     guest's charge and multiplicity on its comment line, a `%DOCKER` block
-    naming the guest file and a guest-first `BIAS {B GUEST_ATOM HOST_ATOM}`, and
+    naming the guest file and a guest-first `BIAS {B GUEST_ATOM HOST_ATOM}` (and
+    `TOPOCHECK FALSE` with --no-topology-check), and
     the method line `! XTB` (gfn2) or `! GFN-FF` (gfnff), with `ALPB(NAME)` when
     --solvent is given. It never starts the job. It prints the EC atom numbers
     of the picked pair -- the host atom, and the guest atom as the host's atom
@@ -186,7 +193,8 @@ def handler(args) -> Result:
             host_atoms, f"{host.label} · {host_where}", frames,
             f"{guest_charge} {guest_mult}", keywords, host_charge, host_mult,
             flags.host_atom, flags.guest_atom, ec_atoms, provenance, note,
-            Path(flags.draft), own_note=flags.own_note)
+            Path(flags.draft), own_note=flags.own_note,
+            topology_check=flags.topology_check)
     except draft.DraftError as exc:
         raise UsageError(str(exc)) from None
     focus = None if flags.no_focus else draft.FocusIntent()
@@ -198,6 +206,7 @@ def handler(args) -> Result:
         "guest": {"job": guest.label, "points": guest_points, "atoms": n_guest,
                   "charge": guest_charge, "mult": guest_mult},
         "bias": {"host_atom": flags.host_atom, "guest_atom": flags.guest_atom},
+        "topology_check": flags.topology_check,
         "ec_atoms": ec_atoms,
         "draft": {
             "directory": str(written.directory),
@@ -215,6 +224,8 @@ def handler(args) -> Result:
             f"EC atoms   {ec_atoms[0]} {ec_atoms[1]} "
             f"(host atom {flags.host_atom}, guest atom {flags.guest_atom} at "
             f"{n_host} + {flags.guest_atom})"]
+    if not flags.topology_check:
+        text.append("topology   not checked: a pose whose bonds changed is kept")
     text += [f"warning: {w}" for w in written.warnings]
     text += found.lines()
     if outcome.queued:

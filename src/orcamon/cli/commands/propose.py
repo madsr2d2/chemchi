@@ -1126,6 +1126,9 @@ def _why_not_the_partners(document: dict, plan, observed, atoms: list) -> str:
                 f"{found.get(differing[0], 0)} in the complex")
     bonds = sorted({tuple(sorted((i, j))) for i in range(len(observed))
                     for j in observed.edges.get(i, {})})
+    reacted = _reacted(document, bonds, atoms)
+    if reacted is not None:
+        return reacted
     for removed in bonds:
         fewer = graph.graph(observed.labels,
                             [(i, j, "") for i, j in bonds if (i, j) != removed])
@@ -1137,6 +1140,38 @@ def _why_not_the_partners(document: dict, plan, observed, atoms: list) -> str:
     return (f"the encounter complex's bond graph is not the two partners': "
             f"{len(bonds)} bonds against "
             f"{sum(len(item) for item in plan.edges.values()) // 2}")
+
+
+def _reacted(document: dict, bonds: list, atoms: list) -> str | None:
+    """The bonds a reacted encounter complex formed and broke, against the two
+    partners laid end to end in its own atom order: a docked complex holds the
+    host's atoms, then the guest's, each in its partner's own order, so either
+    partner may come first. The order whose elements are the complex's and
+    whose bonds differ least is taken; None when neither order's elements
+    are, and the complex's numbering says nothing of the partners' (#297)."""
+    best = None
+    for order in (document["partners"], document["partners"][::-1]):
+        elements = [element for item in order for element in item["elements"]]
+        if elements != [atom[0] for atom in atoms]:
+            continue
+        start, before = 0, set()
+        for item in order:
+            before |= {tuple(sorted((start + first, start + second)))
+                       for first, second in item["bonds"]}
+            start += len(item["elements"])
+        formed = sorted(set(bonds) - before)
+        broken = sorted(before - set(bonds))
+        if formed or broken:
+            if best is None or len(formed) + len(broken) < len(best[0]) + len(best[1]):
+                best = (formed, broken)
+    if best is None:
+        return None
+
+    def named(pairs):
+        return ", ".join(f"{atoms[i][0]}{i}–{atoms[j][0]}{j}" for i, j in pairs) or "none"
+
+    return (f"the complex has reacted into another product: it formed "
+            f"{named(best[0])} and broke {named(best[1])}")
 
 
 # --- the command ------------------------------------------------------------
