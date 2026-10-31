@@ -1729,6 +1729,55 @@ def stop_started(arm, tree, env, started: list) -> None:
             continue
 
 
+# How often a conformer search's `wait` is run again when it exited non-zero
+# and `show` then said the job still runs: enough to ride out a transient
+# misread, few enough that a lasting one cannot spin until the deadline.
+SEARCH_REWAITS = 3
+
+
+def _line_failure(line: str, done, shown: str) -> dict:
+    """What a line that exited non-zero printed, and the status `show` gave
+    right after: a failure that names its cause (#302)."""
+    return {"line": line, "exit": done.returncode,
+            "output": (done.stdout + done.stderr).strip()[-300:], "show": shown}
+
+
+def _failure_text(failure: dict) -> str:
+    return (f"`{failure['line']}` exited {failure['exit']}, then `show` says "
+            f"{failure['show']}: {failure['output']!r}")
+
+
+def _search_waited(job: str, line: str, done, wait, shown, over, log) -> tuple:
+    """What a conformer search's `wait` that exited non-zero means, as
+    (`finished`, `failed` or `limit`, the failure it records).
+
+    `show`, asked right after, has the word, not the exit code, as in the
+    chains: one `wait` poll can meet a job `stopped` that a later read calls
+    finished (#302). A job `show` calls finished goes on; one it calls
+    failed or stopped failed; one it calls still running is waited for
+    again, up to SEARCH_REWAITS times, before the deadline; anything else
+    failed, or reached the limit past the deadline. Each non-zero exit is
+    logged with what it printed and what `show` said. `wait()` runs the
+    line again and returns it with its result."""
+    for attempt in range(SEARCH_REWAITS + 1):
+        failure = _line_failure(line, done, shown())
+        log(f"#   {job}: {_failure_text(failure)}")
+        if failure["show"] == "finished":
+            return "finished", None
+        if failure["show"] in ("failed", "stopped"):
+            return "failed", failure
+        if failure["show"] not in ("running", "quiet", "queued") \
+                or attempt == SEARCH_REWAITS:
+            return ("limit" if over() else "failed"), failure
+        if over():
+            return "limit", failure
+        line, done = wait()
+        if done is None:
+            return "limit", failure
+        if done.returncode == 0:
+            return "finished", None
+
+
 def write_run_json(tree, document: dict) -> None:
     (Path(tree) / "run.json").write_text(json.dumps(document) + "\n")
 
@@ -1947,7 +1996,7 @@ def _run_once(arm, tree, run, entry, drafts, cores, limit_seconds, binaries,
     deadline = time.time() + limit_seconds
     state = {"failed": [], "limit": [], "last": "ec-1/opt",
              "resumed": set(), "unrunnable": None, "neb_failed": set(),
-             "ts_failed": set(), "attempted": set()}
+             "ts_failed": set(), "attempted": set(), "failure": None}
 
     try:
         found = {name: drafts.ensure(tree, name,
@@ -2020,12 +2069,27 @@ def _run_once(arm, tree, run, entry, drafts, cores, limit_seconds, binaries,
                 continue
             job = refused(done, line) if line.startswith("orcamon derive") \
                 else (_job_of(line) if line.startswith("orcamon ") else f"crest/{name}")
+            if line.startswith("orcamon wait"):
+                def rewait(job=job):
+                    again = (f"orcamon wait {job} --until done --timeout "
+                             f"{max(1, int(deadline - time.time()))}")
+                    return again, execute_line(again)
+
+                outcome, failure = _search_waited(
+                    job, line, done, wait=rewait,
+                    shown=lambda: status(arm, tree, env, job),
+                    over=lambda: active["stop"].is_set() or time.time() >= deadline,
+                    log=log)
+                if outcome == "finished":
+                    continue
+                state[outcome].append(job)
+                state["failure"] = failure
+                break
+            state["failure"] = _line_failure(line, done, status(arm, tree, env, job))
+            log(f"#   {job}: {_failure_text(state['failure'])}")
             if line.startswith("orcamon run") and job in state["resumed"] \
                     and not view.finished(job):
                 state["unrunnable"] = (job, (done.stdout + done.stderr).strip()[-300:])
-            elif line.startswith("orcamon wait") and status(arm, tree, env, job) in (
-                    "failed", "stopped"):
-                state["failed"].append(job)
             elif time.time() >= deadline:
                 state["limit"].append(job)
             else:
@@ -2222,7 +2286,10 @@ def _finish_run(arm, tree, env, active, state, only_if_needed=False) -> None:
     if state["limit"]:
         write_run_json(tree, {"limit": state["limit"][0]})
     elif state["failed"]:
-        write_run_json(tree, {"failed_job": state["failed"][0]})
+        document = {"failed_job": state["failed"][0]}
+        if state.get("failure"):
+            document["failure"] = state["failure"]
+        write_run_json(tree, document)
 
 
 def cleanup(root, outcomes, trees=(), work=None) -> None:

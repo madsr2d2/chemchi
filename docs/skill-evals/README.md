@@ -327,7 +327,11 @@ entry's stage is the most advanced any encounter complex reached: `built failed`
 `gate failed`, `endpoints failed`, `another reaction` (naming the sibling entry
 whose reaction the TS did, when one entry of the pair holds it) or `hit`; a `run.json`
 naming `limit` or `failed_job` gives that stage instead when no TS reached
-`another reaction` or `hit`. A passing TS is one with exactly one imaginary
+`another reaction` or `hit`. A conformer search's failed job carries a
+`failure` beside it: the line that exited non-zero, its exit code, the end of
+what it printed and the status `show` gave right after. A search whose `wait`
+exits non-zero is failed only when `show` then calls it failed or stopped:
+one `show` calls finished goes on, and one still running is waited for again. A passing TS is one with exactly one imaginary
 mode that moves both atoms of at least one change in the set, and it is
 a hit when its RC-to-PC bond changes are the entry's condensed graph of
 reaction, up to symmetry. `--bonds` takes the same comparison with no tree,
