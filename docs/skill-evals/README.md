@@ -481,8 +481,8 @@ else runs.
 `--given product` runs the given-product line instead, with the same chain:
 the arm is given the reference product alone, with the atom-map numbers
 removed from the entry's mapped reaction's product side, and its first step is
-`orcamon propose partners/A partners/B --product 'PRODUCT' --option 1`. The
-set inference is therefore measured on its own, and the record carries the
+`orcamon propose partners/A partners/B --product 'PRODUCT'`, which writes
+the fewest-change set. The set inference is therefore measured on its own, and the record carries the
 given-product funnel and stages beside the headline's, labelled; an outcome's
 `given` field is `set` for the headline and `product` for this route, and a
 `propose` refusal ends the run as `built failed` with the refusal as its

@@ -2182,9 +2182,8 @@ usage: orcamon propose [-h] [--root DIR] [--liveness {auto,process,slurm,mtime}]
                        [--quiet-after S] [--no-cache]
                        [--class {addition,addition-xh,substitution,o-transfer,epoxidation,h-transfer,cycloaddition-4-2,cycloaddition-3-2,cycloaddition-2-2} | --mapped REACTION | --product SMILES | --resolve EC_JOB]
                        [--enumerate] [--pick N] [--candidates FILE] [--max-form N]
-                       [--max-break N] [--max-changes N] [--option N]
-                       [--atoms ATOM [ATOM ...]] [--set FILE] [--out FILE] [--json]
-                       [--max-lines N]
+                       [--max-break N] [--max-changes N] [--atoms ATOM [ATOM ...]]
+                       [--set FILE] [--out FILE] [--json] [--max-lines N]
                        [PARTNER ...]
 
 write a reaction's Bond-change set
@@ -2220,8 +2219,6 @@ options:
   --max-break N         with --enumerate: the most bonds a set breaks (default: 2)
   --max-changes N       with --enumerate: the most bonds a set changes in all (default:
                         5)
-  --option N            with --product: write option N when the product has several non-
-                        equivalent smallest sets
   --atoms ATOM [ATOM ...]
                         with --enumerate: the Search region, the atoms whose bonds may
                         change; with --class: the Reacting pair as aI bJ, a partner

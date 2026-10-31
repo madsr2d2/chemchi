@@ -34,12 +34,6 @@ EXAMPLE = ("orcamon propose partners/A partners/B --mapped "
 # dozen atoms has far fewer, and only the smallest is kept.
 _MAPPINGS = 2000
 
-# How many bond changes an inferred set may have, and how many non-equivalent
-# smallest sets a product may offer: the spec's bound of 5 and up to three
-# options (#280).
-PRODUCT_BOUND = 5
-PRODUCT_OPTIONS = 3
-
 # The reaction classes, in the order the skill's table lists them. Each is a
 # rule from the confirmed pair to the whole set (see the expanders below).
 CLASSES = (
@@ -100,9 +94,6 @@ def add_arguments(p) -> None:
     p.add_argument("--max-changes", type=int, default=5, metavar="N",
                    help="with --enumerate: the most bonds a set changes in all "
                         "(default: %(default)s)")
-    p.add_argument("--option", type=int, metavar="N",
-                   help="with --product: write option N when the product has several "
-                        "non-equivalent smallest sets")
     p.add_argument("--atoms", nargs="+", metavar="ATOM",
                    help="with --enumerate: the Search region, the atoms whose bonds may "
                         "change; with --class: the Reacting pair as aI bJ, a partner "
@@ -132,7 +123,6 @@ class _Flags:
     max_break: int
     max_changes: int
     atoms: tuple
-    option: int | None
     set: str
     out: str | None
 
@@ -144,7 +134,7 @@ def _read(args) -> _Flags:
                   pick=args.pick, candidates=args.candidates,
                   max_form=args.max_form, max_break=args.max_break,
                   max_changes=args.max_changes, atoms=tuple(args.atoms or ()),
-                  option=args.option, set=args.set, out=args.out)
+                  set=args.set, out=args.out)
 
 
 # --- the partners -----------------------------------------------------------
@@ -853,7 +843,7 @@ class _Inference:
     """
 
     def __init__(self, partner_labels, partner_bonds, partner_of,
-                 product_labels, product_bonds, bound=PRODUCT_BOUND):
+                 product_labels, product_bonds, bound=5):
         self.n = len(partner_labels)
         self.before = partner_bonds
         self.after = product_bonds
@@ -990,8 +980,12 @@ class _Inference:
         return graph.automorphism(self.product_graph, first, second, fixed)
 
 
-def _from_product(partners: list, smiles: str) -> list:
-    """The smallest sets a product explains, each on the partners' atoms."""
+def _product_sets(partners: list, smiles: str, bound: int) -> list:
+    """The smallest sets a product explains, each on the partners' atoms.
+
+    A product needing more than `bound` changes is refused naming the fewest
+    changes it does need, which a wider search finds.
+    """
     partner_labels, partner_bonds, partner_of = _partner_side(partners)
     product_labels, product_bonds = _product_side(smiles)
     if sorted(partner_labels) != sorted(product_labels):
@@ -999,15 +993,21 @@ def _from_product(partners: list, smiles: str) -> list:
                          f"{_formula(product_labels)}, the partners' is "
                          f"{_formula(partner_labels)}")
     search = _Inference(partner_labels, partner_bonds, partner_of,
-                        product_labels, product_bonds)
+                        product_labels, product_bonds, bound=bound)
     mappings = search.smallest()
-    if search.best_any < search.best:
-        raise UsageError("--product: the product's smallest set forms no bond "
-                         "between the partners: it is not a reaction of two "
-                         "partners")
     if not mappings:
-        raise UsageError(f"--product: the product needs more than "
-                         f"{PRODUCT_BOUND} bond changes")
+        if search.best_any < search.best:
+            raise UsageError("--product: the product's smallest set forms no bond "
+                             "between the partners: it is not a reaction of two "
+                             "partners")
+        wide_bound = len(partner_bonds) + len(product_bonds)
+        wide = _Inference(partner_labels, partner_bonds, partner_of,
+                          product_labels, product_bonds, bound=wide_bound)
+        needed = wide.minimum()
+        if needed is None:
+            raise UsageError("--product: no Bond-change set explains the product")
+        raise UsageError(f"--product: the product needs {needed} bond changes: "
+                         f"raise --max-changes")
 
     index, _labels = bondset.numbering({"partners": partners})
     atoms_of = {number: atom for atom, number in index.items()}
@@ -1061,15 +1061,83 @@ def _from_product(partners: list, smiles: str) -> list:
     return documents
 
 
-def _options_lines(documents: list) -> list:
-    """A product's non-equivalent smallest sets as numbered options, and the
-    line saying nothing was written."""
-    lines = [f"options: {len(documents)} non-equivalent smallest sets"]
-    for number, document in enumerate(documents, 1):
-        lines.append(f"{number}. " + bondset.lines(document)[0])
-    lines.append(f"nothing written: choose one as --option "
-                 f"{'1-' if len(documents) > 1 else ''}{len(documents)}")
-    return lines
+def _product_bounds(sets: list, flags: _Flags) -> dict:
+    """The enumeration's bounds, raised to the smallest set that reaches the
+    product: its formed and broken counts, and no lower than the person's."""
+    formed = max(sum(1 for change in document["changes"]
+                     if change["kind"] == graph.FORMED) for document in sets)
+    broken = max(sum(1 for change in document["changes"]
+                     if change["kind"] == graph.BROKEN) for document in sets)
+    return {"max_form": max(flags.max_form, formed),
+            "max_break": max(flags.max_break, broken),
+            "max_changes": flags.max_changes}
+
+
+def _product_candidates(partners: list, flags: _Flags) -> tuple[dict, int | None]:
+    """The Candidates a given product's enumeration leaves, ranked fewest
+    changes first, and the count without the Search region."""
+    from ...build import enumeration
+
+    sets = _product_sets(partners, flags.product, flags.max_changes)
+    bounds = _product_bounds(sets, flags)
+    region = _search_region(partners, flags.atoms)
+    product = _product_side(flags.product)
+    chosen = enumeration.enumerate_sets(partners, region=region, product=product,
+                                        **bounds)
+    everywhere = (len(enumeration.enumerate_sets(partners, product=product, **bounds))
+                  if region is not None else None)
+    if not chosen:
+        raise UsageError("--product: no Candidate makes the product at the raised "
+                         "bounds")
+    document = {
+        "schema": candidates.SCHEMA,
+        "partners": partners,
+        "bounds": bounds,
+        "region": [list(atom) for atom in region] if region is not None else None,
+        "solvent": None,
+        "open_shell": None,
+        "ceiling": None,
+        "candidates": chosen,
+    }
+    return document, everywhere
+
+
+def _mapped_candidates(partners: list, flags: _Flags) -> tuple[dict, None]:
+    """A given mapped reaction as the one Candidate."""
+    from ...build import enumeration
+
+    set_document = _from_mapped(partners, flags.mapped)
+    changes = set_document["changes"]
+    formed = sum(1 for change in changes if change["kind"] == graph.FORMED)
+    broken = len(changes) - formed
+    document = {
+        "schema": candidates.SCHEMA,
+        "partners": partners,
+        "bounds": {"max_form": formed, "max_break": broken,
+                   "max_changes": len(changes)},
+        "region": None,
+        "solvent": None,
+        "open_shell": None,
+        "ceiling": None,
+        "candidates": [{"rank": 1, "changes": changes,
+                        "reacting_pair": set_document["reacting_pair"],
+                        "products": enumeration.products_for(partners, changes),
+                        "screen": None}],
+    }
+    return document, None
+
+
+def _product_set(document: dict, flags: _Flags) -> dict:
+    """The smallest enumerated Candidate as an ordinary set file."""
+    candidate = document["candidates"][0]
+    return {
+        "schema": bondset.SCHEMA,
+        "partners": document["partners"],
+        "changes": candidate["changes"],
+        "reacting_pair": candidate["reacting_pair"],
+        "source": {"kind": "product", "value": flags.product},
+        "resolved": None,
+    }
 
 
 def _product_graph(document: dict):
@@ -1312,9 +1380,9 @@ def handler(args) -> Result:
             raise UsageError("--pick reads the Candidates file, not partner jobs: "
                              "give it as --pick N --candidates FILE")
         if any((flags.klass, flags.mapped, flags.product, flags.resolve,
-                flags.enumerate)) or flags.atoms or flags.option is not None:
+                flags.enumerate)) or flags.atoms:
             raise UsageError("--pick takes Candidate N of the Candidates file: "
-                             "give it no source, no --atoms and no --option")
+                             "give it no source and no --atoms")
         if Path(out).resolve() == Path(flags.candidates).resolve():
             raise UsageError(
                 f"--pick: --out and --candidates both name {out}: the picked set "
@@ -1335,8 +1403,6 @@ def handler(args) -> Result:
         if flags.atoms:
             raise UsageError("--atoms is for --enumerate (the Search region) or "
                              "--class: --resolve takes the encounter complex")
-        if flags.option is not None:
-            raise UsageError("--option is for --product")
         if Path(out).resolve() == Path(flags.set).resolve():
             raise UsageError(
                 f"--resolve: --out and --set both name {out}: the resolved copy "
@@ -1355,12 +1421,15 @@ def handler(args) -> Result:
             if flags.klass is not None:
                 raise UsageError("--enumerate takes the pair's atoms: it needs no "
                                  "--class")
-            if flags.mapped is not None or flags.product is not None:
-                raise UsageError("--enumerate takes the pair's atoms: it needs no "
-                                 "--mapped or --product")
-            if flags.option is not None:
-                raise UsageError("--option is for --product")
-            document, without_region = _enumerated(partners, flags)
+            if flags.mapped is not None:
+                if flags.atoms:
+                    raise UsageError("--enumerate --mapped is the one Candidate: it "
+                                     "takes no Search region")
+                document, without_region = _mapped_candidates(partners, flags)
+            elif flags.product is not None:
+                document, without_region = _product_candidates(partners, flags)
+            else:
+                document, without_region = _enumerated(partners, flags)
             replaced = candidates.write(out, document)
             lines = _enumerate_lines(document, without_region)
             lines.append(f"{'replaced' if replaced else 'wrote'} {out}")
@@ -1368,8 +1437,6 @@ def handler(args) -> Result:
                                "candidates": document},
                           lines=lines, capped=False)
         if flags.klass is not None:
-            if flags.option is not None:
-                raise UsageError("--option is for --product")
             if not flags.atoms:
                 raise UsageError("--class needs --atoms aI bJ: the Reacting pair, "
                                  "one atom on each partner")
@@ -1378,34 +1445,10 @@ def handler(args) -> Result:
             if flags.atoms:
                 raise UsageError("--atoms is for --enumerate or --class: name the "
                                  "class as well")
-            if flags.option is not None:
-                raise UsageError("--option is for --product")
             document = _from_mapped(partners, flags.mapped)
         elif flags.product is not None:
-            if flags.atoms:
-                raise UsageError("--atoms is for --enumerate or --class: --product "
-                                 "needs no atom")
-            documents = _from_product(partners, flags.product)
-            if len(documents) > PRODUCT_OPTIONS:
-                raise UsageError(
-                    f"--product: the product has {len(documents)} non-equivalent "
-                    f"smallest sets: at most {PRODUCT_OPTIONS} are offered, "
-                    "give one as a mapped reaction")
-            if flags.option is not None:
-                if not 1 <= flags.option <= len(documents):
-                    raise UsageError(
-                        f"--option {flags.option}: the product has "
-                        f"{len(documents)} option"
-                        f"{'s' if len(documents) != 1 else ''} (1-{len(documents)})")
-                document = documents[flags.option - 1]
-            elif len(documents) == 1:
-                document = documents[0]
-            else:
-                return Result(doc={"path": out, "replaced": False,
-                                   "set": None,
-                                   "options": [item for item in documents]},
-                              lines=_options_lines(documents),
-                              capped=False)
+            found, _without_region = _product_candidates(partners, flags)
+            document = _product_set(found, flags)
         else:
             raise UsageError("propose needs one source for the set: --class CLASS, "
                              "--mapped REACTION, --product SMILES, --resolve EC_JOB "
