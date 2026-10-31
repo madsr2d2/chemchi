@@ -125,7 +125,7 @@ These two drafts are the only files written before consent, and they are never r
 | `cycloaddition-3-2` | a 1,3-dipole terminus (its middle atom N, O or S), a dipolarophile atom | as above, the dipole's other terminus two bonds away |
 | `cycloaddition-2-2` | an alkene or alkyne atom on each partner | as above, each atom's multiply bonded neighbour |
 
-Within a role, prefer the higher-ranked candidate: the ranks follow the Fukui index that fits the role. When the chemistry disagrees with the ranks, as it can where a heteroatom dominates the indices, follow the chemistry and say why. For a partner that is an existing job, `orcamon sites` lists its candidates the same way.
+Within a role, prefer the higher-ranked candidate: the ranks follow the Fukui index that fits the role. A weak nucleophile (a neutral alcohol or ether O) needs deprotonation or activation, which this workflow never does: prefer a strong one, and if the step needs the deprotonated form, run `sites` on that protomer. When the chemistry disagrees with the ranks, as it can where a heteroatom dominates the indices, follow the chemistry and say why. For a partner that is an existing job, `orcamon sites` lists its candidates the same way.
 
 Show the pair with `orcamon focus partners/PARTNER_A --beside partners/PARTNER_B --atoms ATOM_I --beside-atoms ATOM_J`. It turns the two picked atoms to face each other, each numbered in its own molecule.
 
