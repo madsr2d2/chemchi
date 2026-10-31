@@ -23,9 +23,9 @@ transition state and its two endpoint complexes — and gives the forward
 the three geometry-tier frequency jobs (`--ts-freq`, `--rc-freq`, `--pc-freq`)
 and it also gives the free-energy barrier, built as the geometry tier's free
 energy plus the single-point change, with `dH` and `T*dS` shown separately and
-the fixed 1 atm→1 M standard-state term, the Wigner tunnelling coefficient
-from the transition state's imaginary frequency, and both TST rate constants
-(uncorrected and Wigner-corrected). When a frequency job computed several
+the 1 atm→1 M standard-state term (zero, as each endpoint is one species),
+the Wigner tunnelling coefficient from the transition state's imaginary
+frequency, and both TST rate constants (uncorrected and Wigner-corrected). When a frequency job computed several
 temperatures, `--temperature` chooses. A job that did not terminate normally,
 has no final energy, or — as a frequency job — no thermochemistry is refused
 with the reason rather than quoted, as is a transition state without exactly

@@ -15,6 +15,9 @@ EXAMPLE = "orcamon barrier ts rc pc"
 
 _ROLES = ("ts", "rc", "pc")
 _THERMO_TOL_K = 0.01
+# The change in the number of species from an endpoint to the transition
+# state: each of RC, TS and PC is one job and one species.
+_ONE_SPECIES_DN = 0
 
 
 def add_arguments(p) -> None:
@@ -138,14 +141,16 @@ def _free_energy(freq_refs: dict, e_sp: dict, loader, requested_temperature):
     composite = {role: barrier.composite_free_energy_eh(
                     entries[role].free_energy, freq[role].state.final_energy, e_sp[role])
                  for role in _ROLES}
-    std = barrier.standard_state_kj_mol(temperature)
+    # The 1 atm -> 1 M change of a free-energy difference is dn * RT ln(RT/p),
+    # dn the change in the number of species. RC, TS and PC are each one job,
+    # one species, so dn = 0 both ways and the term cancels.
+    std = _ONE_SPECIES_DN * barrier.standard_state_kj_mol(temperature)
     forward_g = (composite["ts"] - composite["rc"]) * EH_TO_KJ_PER_MOL + std
     reverse_g = (composite["ts"] - composite["pc"]) * EH_TO_KJ_PER_MOL + std
     # dH and T*dS are the geometry tier's own: the level change the composite
     # free energy adds is electronic, with no thermal part. The TST rates use
-    # the displayed G (composite + the standard-state term), so the number the
-    # person reads is the barrier behind the rate; the Wigner-corrected rate is
-    # the classical one times kappa.
+    # the displayed G, so the number the person reads is the barrier behind
+    # the rate; the Wigner-corrected rate is the classical one times kappa.
     forward_rate = barrier.tst_rate_s(forward_g, temperature)
     reverse_rate = barrier.tst_rate_s(reverse_g, temperature)
     free_block = {
@@ -171,10 +176,10 @@ def handler(args) -> Result:
     complexes, from finished jobs: the electronic barrier forward as
     `E(TS)-E(RC)` and reverse as `E(TS)-E(PC)` from the three single-point
     jobs, and -- when the three geometry-tier frequency jobs are given -- the
-    free-energy barrier with `dH` and `T*dS` shown separately, the fixed
-    1 atm->1 M term, the Wigner tunnelling coefficient from the transition
-    state's imaginary frequency, and both TST rate constants (uncorrected and
-    Wigner-corrected). A job that did not terminate normally, has no final
+    free-energy barrier with `dH` and `T*dS` shown separately, the 1 atm->1 M
+    term (zero: each endpoint is one species), the Wigner tunnelling
+    coefficient from the transition state's imaginary frequency, and both TST
+    rate constants (uncorrected and Wigner-corrected). A job that did not terminate normally, has no final
     energy (or, for a frequency job, no thermochemistry), or is a transition
     state without exactly one imaginary frequency, is refused with the reason
     rather than quoted; nothing is computed from a partial output."""
@@ -220,7 +225,8 @@ def handler(args) -> Result:
         lines.append(f"reverse  H(TS)-H(PC)  {free_block['reverse_h_kj_mol']:+.2f} kJ/mol"
                      f"   T*dS {free_block['reverse_t_s_kj_mol']:+.2f} kJ/mol")
         lines.append(f"at {temperature:g} K; standard state 1 atm -> 1 M"
-                     f"  {free_block['standard_state_kj_mol']:+.2f} kJ/mol")
+                     f"  {free_block['standard_state_kj_mol']:+.2f} kJ/mol"
+                     " (RC, TS and PC are each one species, so the term cancels)")
         lines.append(f"ts imaginary frequency  {free_block['imaginary_frequency_cm1']:.2f} cm-1"
                      f";  Wigner kappa {free_block['wigner_kappa']:.4f}")
         lines.append(f"forward  k(TST)  {free_block['forward_rate_s']:.3e} /s"

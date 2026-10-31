@@ -110,10 +110,10 @@ from it.
 With all six jobs finished, `orcamon barrier` takes the three single-point
 jobs as `TS RC PC` and the three geometry-tier jobs on `--ts-freq`,
 `--rc-freq` and `--pc-freq`: it gives the electronic barrier, and with the
-frequency jobs the free-energy barrier, `dH`, `T*dS`, the fixed 1 atm→1 M
-standard-state term, the Wigner coefficient and both rate constants. Give
-forward as `E(TS)-E(RC)` and reverse as `E(TS)-E(PC)`, at
-the temperature the jobs computed -- ask which when a job computed several.
+frequency jobs the free-energy barrier, `dH`, `T*dS`, the 1 atm→1 M
+standard-state term (zero: RC, TS and PC are one species each), the Wigner
+coefficient and both rate constants. Give forward as `E(TS)-E(RC)` and
+reverse as `E(TS)-E(PC)`, at the temperature the jobs computed -- ask which when a job computed several.
 The composite free energy, and why it is the geometry tier's free energy plus
 the single-point change rather than the geometry method's own energy, are in
 ADR-0006.

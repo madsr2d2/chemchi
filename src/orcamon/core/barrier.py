@@ -3,8 +3,10 @@
 The composite free energy of one species is the geometry tier's Gibbs free
 energy plus the single-point electronic change: a single-point job carries no
 thermochemistry, so the level change stays electronic and the thermal terms
-(enthalpy, entropy) come from the geometry tier that has the Hessian. The one
-standard-state term this workflow applies is the fixed 1 atm -> 1 M correction.
+(enthalpy, entropy) come from the geometry tier that has the Hessian. The
+1 atm -> 1 M standard-state change of a free-energy difference is
+`dn * RT ln(RT/p)`, `dn` the change in the number of species; between
+one-species endpoints and their transition state `dn` is 0.
 """
 from __future__ import annotations
 
@@ -25,11 +27,11 @@ _K_B_J_PER_K = 1.380649e-23
 
 def standard_state_kj_mol(temperature_k: float, pressure_atm: float = 1.0) -> float:
     """The 1 atm -> 1 M standard-state correction at `temperature_k`, in kJ/mol:
-    `RT ln(RT/p)`, about +7.93 kJ/mol at 298.15 K. Added once to a reported
-    free-energy barrier; a term applied identically to both endpoints cancels
-    in the difference, so it is a fixed display convention, not a per-species
-    count (the molecule counts a real standard-state correction needs cannot
-    be read off a geometry)."""
+    `RT ln(RT/p)`, about +7.93 kJ/mol at 298.15 K. This is the per-species
+    term: each species' G at 1 M is its G at 1 atm plus it, so a free-energy
+    difference changes by `dn` times it, `dn` the change in the number of
+    species (0 from a one-species complex to its transition state, -1 from
+    separated A + B)."""
     molar_volume_l = _R_L_ATM_PER_MOL_K * temperature_k / pressure_atm
     return _R_KJ_PER_MOL_K * temperature_k * math.log(molar_volume_l)
 

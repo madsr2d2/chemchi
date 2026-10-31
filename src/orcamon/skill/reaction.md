@@ -274,7 +274,7 @@ same time and are waited on together, for example `orcamon wait ec-1/ts ec-2/ts 
     - **No interior maximum.** When the highest of S, s1..sN is S or sN, the chain writes no TS and stops: **no barrier** after a matched Target complex, **no stable product** after a reverted one.
     - **The TS.** `orcamon derive ec-G/push/sK --like ec-G/opt --keywords '! XTB ALPB(SOLVENT) OptTS Freq PALn' --no-focus --draft ec-G/push/ts`, with K the guess. A push step's input holds the push's `Constraints` group, so `--like ec-G/opt` takes the optimised EC's constraint-free input; without it the OptTS would hold every set bond fixed. Add two lines to the draft's `%geom` block, the one step 1 started: `Calc_Hess true` and `TS_Active_Atoms {A B C …} end`, naming every atom of `resolved.changes` once, ascending. Start it and wait.
     - **The same gate, duplicates, IRC and endpoints**, all under `ec-G/push/ts`: `orcamon derive ec-G/push/ts --irc --irc-steps 50 --keywords '! XTB ALPB(SOLVENT) IRC PALn' --no-focus --draft ec-G/push/ts/irc`, then the RC and PC, then `orcamon changes ec-G/push/ts/RC ec-G/push/ts/PC --against ec-G/set.json`. A `push/ts` that fails or fails the gate is **gate failed: no TS passed**.
-12. **Barrier.** `orcamon barrier TS RC PC --ts-freq TS --rc-freq RC --pc-freq PC`, with the same GFN2-xTB jobs as both inputs. `barrier` takes any finished job with a final energy. Label the result "exploratory GFN2-xTB" wherever it appears. The report states that ΔG‡ includes the standard-state term `barrier` adds.
+12. **Barrier.** `orcamon barrier TS RC PC --ts-freq TS --rc-freq RC --pc-freq PC`, with the same GFN2-xTB jobs as both inputs. `barrier` takes any finished job with a final energy. Label the result "exploratory GFN2-xTB" wherever it appears. The report states that ΔG‡ has no standard-state term: the RC, TS and PC are one species each, so it cancels.
 
 ## Run rules
 
@@ -332,8 +332,8 @@ profile's upper estimate, not a saddle.
 
 Also give the chains that are barrierless, have no stable product or no
 barrier, or failed, and any fallback or run rule used. Show the lowest TS's
-mode with `orcamon focus --mode`. State that ΔG‡ includes the standard-state
-term `barrier` adds.
+mode with `orcamon focus --mode`. State that ΔG‡ has no standard-state
+term, since its endpoints are complexes.
 
 The TS, its optimised EC and its RC and PC are the **Seed set** for that TS:
 starting geometries for a refinement, not a result. The report ends by naming
