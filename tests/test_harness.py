@@ -5035,6 +5035,87 @@ def test_the_benchmark_procedure_arm_reports_a_failed_job():
               and scored[0].get("job") == "ec-1/target", f"{scored[:1]}")
 
 
+def test_the_benchmark_arm_asks_show_before_a_search_fails():
+    print("\n#302: a conformer search whose `wait` exits non-zero is failed only "
+          "when `show` says so, and a failure names its line, its exit and "
+          "what `show` said")
+    import json
+    import subprocess
+    import sys
+    import tempfile
+    import threading
+    from pathlib import Path
+
+    repo = Path(__file__).resolve().parents[1]
+    sys.path.insert(0, str(repo / "docs" / "skill-evals"))
+    from benchmark import arm, scorer
+
+    # The seam is the arm's own reading of a `wait` that ended: no stand-in
+    # makes the real `orcamon wait` meet a finished job `stopped` (that is
+    # the transient #302 saw and could not name), so the results `wait` and
+    # `show` return are given here, and the decision on them is what is
+    # checked.
+    line = "orcamon wait crest/B --until done --timeout 100"
+
+    def ran(code, text=""):
+        return subprocess.CompletedProcess(["orcamon"], code, text, "")
+
+    def decide(first, shows, rewaits=(), over=False):
+        shows, rewaits, logged, calls = list(shows), list(rewaits), [], []
+
+        def wait():
+            calls.append(1)
+            return line, rewaits.pop(0)
+        outcome, failure = arm._search_waited(
+            "crest/B", line, first, wait=wait, shown=lambda: shows.pop(0),
+            over=lambda: over, log=logged.append)
+        return outcome, failure, logged, len(calls)
+
+    outcome, failure, logged, calls = decide(
+        ran(1, "crest/B: met --until done (stopped)"), ["finished"])
+    check("a `wait` that met it stopped, when `show` says finished, goes on",
+          outcome == "finished" and failure is None and calls == 0,
+          f"{outcome} {failure} {calls}")
+    check("and the log names the line, its exit, its output and `show`'s word",
+          logged and line in logged[0] and "exited 1" in logged[0]
+          and "finished" in logged[0] and "(stopped)" in logged[0], f"{logged}")
+
+    outcome, failure, logged, calls = decide(ran(1, "met (failed)"), ["failed"])
+    check("one `show` calls failed is failed, with what both said",
+          outcome == "failed" and failure == {
+              "line": line, "exit": 1, "output": "met (failed)", "show": "failed"},
+          f"{outcome} {failure}")
+
+    outcome, failure, logged, calls = decide(ran(1), ["running"], [ran(0)])
+    check("one `show` says still runs is waited for again, and goes on when "
+          "that wait is met", outcome == "finished" and calls == 1,
+          f"{outcome} {calls}")
+
+    outcome, failure, logged, calls = decide(
+        ran(1), ["running"] * (arm.SEARCH_REWAITS + 1),
+        [ran(1)] * arm.SEARCH_REWAITS)
+    check(f"a wait that keeps failing is run again {arm.SEARCH_REWAITS} times, "
+          "then failed", outcome == "failed" and calls == arm.SEARCH_REWAITS,
+          f"{outcome} {calls}")
+
+    outcome, failure, logged, calls = decide(ran(4), ["running"], over=True)
+    check("past the deadline a job still running is the limit, not waited for",
+          outcome == "limit" and calls == 0, f"{outcome} {calls}")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        tree = Path(tmp)
+        failure = {"line": line, "exit": 1, "output": "met (failed)",
+                   "show": "failed"}
+        arm._finish_run(None, tree, {}, {"stop": threading.Event(), "started": []},
+                        {"failed": ["crest/B"], "limit": [], "failure": failure})
+        written = json.loads((tree / "run.json").read_text())
+        check("run.json keeps the failure beside the failed job",
+              written == {"failed_job": "crest/B", "failure": failure}, f"{written}")
+        check("and the scorer still reads it as the job failed",
+              scorer.run_record(tree) == (scorer.JOB_FAILED, "crest/B"),
+              f"{scorer.run_record(tree)}")
+
+
 def test_the_benchmark_arm_records_a_refused_resolve():
     print("\n#278: a propose --resolve that refuses leaves its reason beside the "
           "set, and the EC is built failed")
@@ -7422,6 +7503,7 @@ TESTS = [
     "test_the_benchmark_procedure_arm_uses_only_the_given_binaries",
     "test_the_benchmark_procedure_arm_stops_at_the_wall_limit",
     "test_the_benchmark_procedure_arm_reports_a_failed_job",
+    "test_the_benchmark_arm_asks_show_before_a_search_fails",
     "test_the_benchmark_arm_records_a_refused_resolve",
     "test_the_benchmark_procedure_arm_hits_end_to_end",
     "test_the_benchmark_procedure_arm_docks_again_without_the_topology_check",
