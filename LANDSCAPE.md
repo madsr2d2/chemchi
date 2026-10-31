@@ -8,7 +8,10 @@ orcamon 0.1.0; revised 2026-10-02 against `master` at `40e9097`; **revised
 after xtb and CREST runs, the job writers (`new`, `derive`, `dock`, `build`,
 `displace`), `barrier`, `sites`, the pair view and the reaction workflow went
 in, with a third survey made the same day on reaction and transition-state
-exploration and on agents for quantum chemistry.
+exploration and on agents for quantum chemistry. **Revised 2026-10-30**
+against `master` at `7c8caf9`, with a fourth survey on the tools that
+enumerate or generate reaction mechanisms, made to place the planned
+`explore` workflow (ADR 0020, #285, #286) against what exists.
 
 This document is a **development aid**, not marketing. Section 8 says exactly
 how far each claim was checked, and section 9 says how to repeat the survey.
@@ -35,6 +38,10 @@ Star counts and dates are as of the survey day and will drift.
   the partners, the pair and the run at gates. It is single-ended (no
   product is guessed; the IRC shows what forms), like Chemoton's NT2 and
   aRST, unlike autodE, TS-tools and AutoTS, which need the product.
+  ADR 0020 replaces it with `explore`: bounded enumeration of Bond-change
+  sets, a cheap GFN2 product screen, a top-K TS chain and three consent
+  points. #285 (two partners) and #286 (one molecule) carry the spec; none of
+  it is implemented at `7c8caf9`.
 - **The strongest outside evidence for orcamon's bet is a competitor's own
   baseline.** El Agente Quntur (58 agents, Claude Opus 4.5, ORCA 6.0)
   scored 90.5/100 on 17 quantum-chemistry tasks; Claude Code on the same
@@ -206,9 +213,9 @@ surveys, moved to 3.8: with `reaction.md` it is a competitor.
 
 ### 3.8 Reaction and transition-state exploration
 
-New in the third survey. These find transition states with little or no
-manual setup; the column that matters most is whether the product must be
-given.
+New in the third survey, extended by the fourth. These find transition states
+with little or no manual setup; the column that matters most is whether the
+product must be given.
 
 | Tool | Input | Product needed? | Levels and programs | Published evidence | Relation to orcamon |
 |---|---|---|---|---|---|
@@ -216,7 +223,13 @@ given.
 | [TS-tools](https://github.com/chimie-paristech-CTM/TS-tools) | A file of reaction SMILES | Yes | xtb and CREST; optional DFT through Gaussian 16; no ORCA | Stuyver, J. Comput. Chem. 2024: **95% success at xtb** on a mono- and bimolecular benchmark; MIT, 29 stars | Its benchmark set is the obvious external yardstick for `reaction.md` (7.2) |
 | [FIRECODE](https://pypi.org/project/firecode) (formerly [TSCoDe](https://tscode.readthedocs.io)) | The molecules and the reacting atoms | No | Its own ensemble embedding and refinement through external calculators | PyPI and docs; renamed at 1.0.0 (2024-07) | Builds the arrangements of two or three molecules a TS needs; overlaps `dock` and the encounter complexes |
 | [aRST](https://chemrxiv.org/engage/chemrxiv/article-details/680597f750018ac7c565d041) | Two reactants | No | Atom-partitioned frontier-orbital features from cheap electronic structure | ChemRxiv 2025-04, not peer reviewed: **about 97%** reproducing reference reaction outcomes; feature code in the SI, the package not found | **The same idea as `sites`**: choose the reacting atoms of a bimolecular reaction from frontier-orbital indices. Published, with a number |
-| [SCINE Chemoton](https://arxiv.org/html/2403.02865v3) | One or more molecules | No | Its own database and calculators; the NT2 algorithm scans along reactive atom pairs for TS guesses | Chemoton 2.0 (2022); a 2025 radical-molecule study; a "steering wheel" for human guidance | **The same idea as the coarse scan**, at the scale of a reaction network |
+| [SCINE Chemoton](https://arxiv.org/html/2403.02865v3) | One or more molecules | No | Its own database and calculators; the NT2 algorithm scans along reactive atom pairs for TS guesses | Chemoton 2.0 (2022); a 2025 radical-molecule study; a "steering wheel" for human guidance | **The nearest engine to `explore`**: bond-based elementary steps, TS guesses, network scale. No cheap product-screen tier and no person-in-the-loop gates |
+| [KinBot](https://github.com/zadorlab/KinBot) | One molecule, gas phase | No | Gaussian, Q-Chem, ORCA and UMA/FairChem; reaction-family heuristics propose saddles and IRC validates them | Van de Vijver & Zádor, *Comput. Phys. Commun.* 2020; Zádor et al., *J. Phys. Chem. A* 2023; v2.4.1, 64 stars | Closest to #286's one-molecule case and the nearest engine that maps a multiwell PES from one structure; families, not every bond change, and no two-partner docking |
+| [RMG](https://github.com/ReactionMechanismGenerator/RMG-Py) | Species plus a reaction-family database | No | Python; rate rules and thermo groups, optional QM through ARC | RMG v3.0, *Int. J. Chem. Kinet.* 2021; 540 stars | Enumerates reactions from a family database and gets rates from rules, not a TS per reaction; the mechanism-scale cousin of `explore`'s enumeration |
+| [ReactionAtlas](https://arxiv.org/abs/2606.30778) | A handful of seed molecules | No | A diffusion-model TS proposer and an ML force field (MD-ET), PBE0 refinement with ORCA and pySCF; GPU | arXiv 2026-06, preprint: about 47,000 reactions from 8 seeds; 86% of rearrangement TSs and 41% of bond-making/breaking ones valid before DFT | The new scale reference for rule-free discovery; MLFF, vacuum, network-scale, with no per-pair enumeration, screen or human gates |
+| Savoie group (Zhao 2021; Woulfe 2025) | Reactants | No | Reaction prediction from scratch plus kinetics-guided exploration, ML potentials | *Nat. Comput. Sci.* 2021; *J. Chem. Theory Comput.* 2025 | The closest published version of "rank the candidates before spending on TS"; research code, not packaged for a person's own ORCA |
+| [SCM Reaction Discovery](https://www.scm.com/tools/reaction-discovery/) | Reactants | No | ReaxFF or another AMS engine, nanoreactor or lattice-deformation MD, ChemTraYzer2, product ranking | Product page, AMS 2026 | The nanoreactor made commercial, with a ranking layer; dynamics-based, so no enumeration guarantee and no TS for each product |
+| [AutoMeKin](https://github.com/emartineznunez/AutoMeKin) | One molecule, or a few | No | Low-level MD, then TS search and refinement; Gaussian, ORCA | *J. Comput. Chem.* 2021; a 2026 update in *J. Chem. Theory Comput.*; 38 stars | MD-based discovery like the nanoreactor; no bounded enumeration and no per-pair workflow |
 | YARP (Purdue) | Reactants | No | Reaction-network exploration | APS 2021 abstract: pathways reproduced without heuristics, about 100x cheaper than its benchmarks | Network scale; abstract only |
 | [Schrödinger AutoTS](https://www.schrodinger.com/platform/products/ms-autots/) | Reactant and product | Yes | Commercial; a template library, optional IRC | Product page | Commercial, closed |
 | Rowan (3.5) | Reactant and product | Yes | Cloud | Listings | Double-ended, on Rowan's servers |
@@ -232,11 +245,18 @@ notes that string methods need much manual setup.
 
 The pattern: every engine is a program a script calls, built for many
 reactions without a person. Most need the product. The single-ended ones
-(Chemoton, aRST) choose reactive atoms and scan between them, as `reaction.md`
-does, but none hands a person the partners and the pair to confirm, gates the
-run on one consent, or leaves the chemistry choices visible as checked drafts
-in a TUI. orcamon's reaction workflow is one reaction, explored with a
-person, on the person's own ORCA.
+(Chemoton, aRST) choose reactive atoms and scan between them, as the old
+`reaction.md` did; KinBot starts from one molecule and a family library. The
+fourth survey's generative and dynamical entries (ReactionAtlas, the
+nanoreactor family, SCM's commercial wrapper, AutoMeKin) need neither a
+product nor a named pair, but work at network scale and guarantee no
+per-reaction result. `explore` is a fourth position: every Bond-change set
+within bounds for one pair, a cheap product screen, then the TS chain on the
+top K, with the person at three consent points. Chemoton is the nearest
+engine, and ReactionAtlas the nearest evidence that rule-free discovery
+scales; none was found that combines the bounded per-pair enumeration, a
+separate screen tier and the person-in-the-loop gates on the person's own
+ORCA.
 
 ### 3.9 The literature orcamon's guardrails answer
 
@@ -471,7 +491,10 @@ suggestion for the next planning round.
    the two partners from each reaction's reactant side, run the workflow, and
    score whether a passing TS's IRC product matches the reference product.
    That gives a number beside TS-tools' 95%, and shows where the one-distance
-   coordinate fails.
+   coordinate fails. Once `explore` ships, the same record is where Chemoton's
+   published network results can be compared: its funnel (Candidates, stable,
+   under the ceiling, pushed, reached the product, NEB-TS, TS, reference) is
+   what makes the two comparable.
 4. **Replay Quntur's comparison where it overlaps.** Claude Code bare
    against Claude Code with orcamon, on the benchmark's tasks that orcamon's
    commands cover (barriers, TS searches, frequencies), scored with their
@@ -587,6 +610,13 @@ baseline sections; the last part, with the appendix, was not read); the
 READMEs of TS-tools and autodE; autodE issues #340 and #259 as search
 summaries.
 
+**Fourth survey (2026-10-30), read directly:** orcamon's `LANDSCAPE.md`,
+ADR 0020, and issues #285 and #286; ReactionAtlas's arXiv HTML (abstract,
+results and methods); the KinBot README; the SCM Reaction Discovery product
+page. Chemoton's abstracts, RMG's documentation, AutoMeKin's abstracts and
+the Savoie papers were seen only as search results, so their rows claim only
+what those summaries say.
+
 **Seen only as search results or repository descriptions:** cclib's ORCA
 parser (code-search hit), ChemParse, orca_parser, ORCAParser, nomad-parser-orca,
 the radi0sus plotters, catgo-LRG, QMatSuite, chemsmart, AiiDA-ORCA,
@@ -603,8 +633,10 @@ not load in the second survey.
 
 **Not examined:** source code of any competitor beyond the files named above;
 the running output of MolTUI or any other tool, so no visual comparison has
-been made; any reaction engine run on the same reaction as `reaction.md`;
-Quntur's appendix (its tasks and rubrics); whether aRST's package is public;
+been made; any reaction engine run on the same reaction as `reaction.md` or
+`explore`, including Chemoton, KinBot and ReactionAtlas; `explore` itself, not
+implemented at `7c8caf9`; Quntur's appendix (its tasks and rubrics); whether
+aRST's package is public;
 Rowan's own documentation; OPI's `grepper` and whether it covers live or
 truncated logs; whether AtomFlow is open source; whether the ChimeraX or
 PyMOL MCPs can read the person's selection (only that their documentation does
@@ -641,6 +673,13 @@ gh search repos "moltui"
 gh repo view duartegroup/autodE --json stargazerCount,pushedAt,latestRelease
 gh repo view chimie-paristech-CTM/TS-tools --json stargazerCount,pushedAt
 
+# the mechanism and network engines (fourth survey)
+gh repo view zadorlab/KinBot --json stargazerCount,pushedAt,latestRelease
+gh repo view ReactionMechanismGenerator/RMG-Py --json stargazerCount,pushedAt
+gh repo view emartineznunez/AutoMeKin --json stargazerCount,pushedAt
+gh repo view mx-e/reaction-atlas --json stargazerCount,pushedAt
+curl -s "https://export.arxiv.org/api/query?search_query=all:%22reaction%20network%22+AND+all:transition&sortBy=submittedDate&sortOrder=descending&max_results=20"
+
 # ORCA output markers in code (surfaces parsers and tools that read logs)
 gh api -X GET search/code -f q='ORCA TERMINATED NORMALLY language:Python' -f per_page=30
 gh api -X GET search/code -f q='HURRAY THE OPTIMIZATION HAS CONVERGED' -f per_page=30
@@ -653,9 +692,11 @@ curl -s -o /dev/null -w "%{http_code}\n" https://pypi.org/pypi/orcamon/json
 Web searches worth repeating: "MCP server quantum chemistry ORCA", "Claude
 Code skills computational chemistry ORCA", "terminal molecular viewer kitty",
 "LLM agent quantum chemistry ORCA", "automated transition state search
-bimolecular xtb", "El Agente", and the latest review of agents in
-computational chemistry. Searches for ORCA's own features collide with
-unrelated products ("ORCA" with Orca Security, "NEB" with New England
+bimolecular xtb", "automated mechanism generation", "reaction network
+exploration", "ab origine reaction discovery", "nanoreactor reaction
+discovery", "KinBot", "ReactionAtlas", "El Agente", and the latest review of
+agents in computational chemistry. Searches for ORCA's own features collide
+with unrelated products ("ORCA" with Orca Security, "NEB" with New England
 Biolabs, "DOCKER" with Docker); search the FACCTs manual directly instead.
 
 Things worth checking by hand each time: whether OPI or MolTUI gained a
@@ -665,4 +706,7 @@ lets an agent read the person's selection; whether `dft-skills-market`,
 DELFIN or chemtoolsmcp split out a standalone checker; whether El Agente
 Quntur was released or its cloud platform opened; whether aRST's code was
 published; whether TS-tools gained ORCA; and whether any reaction engine
-added a person-in-the-loop gate.
+added a person-in-the-loop gate. Since the fourth survey, also: whether
+Chemoton, KinBot or ReactionAtlas gained a separate cheap screen tier or an
+ORCA-native per-pair mode; whether ReactionAtlas' code outgrew its "companion
+code" extraction; and whether SCM's Reaction Discovery remains commercial.
