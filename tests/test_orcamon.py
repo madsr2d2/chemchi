@@ -22361,10 +22361,13 @@ def test_explore_ts_runs_the_top_candidates_by_push_peak():
               code == 0 and "ts: 2 Candidates" in out
               and (folder / "explore.md").is_file(),
               f"exit {code} {(out + err)[:500]}")
-        check("the third Candidate, with the lowest push peak, is not searched",
-              not (folder / "c3" / "ec-1" / "ts").exists()
-              and not (folder / "c3" / "ec-1" / "push" / "ts").exists(),
-              f"{sorted(path.name for path in (folder / 'c3' / 'ec-1').iterdir())}")
+        # The push peak bounds the barrier from above, so the two lowest
+        # peaks (c3 at 0.002 Eh, c2 at 0.004 Eh) are searched and c1, the
+        # highest at 0.006 Eh, is not.
+        check("the first Candidate, with the highest push peak, is not searched",
+              not (folder / "c1" / "ec-1" / "ts").exists()
+              and not (folder / "c1" / "ec-1" / "push" / "ts").exists(),
+              f"{sorted(path.name for path in (folder / 'c1' / 'ec-1').iterdir())}")
         code, out, err = _explore(root, folder, "--status")
         check("--status reports the TS tier",
               code == 0 and "ts: 2 NEB-TS, 2 with a TS" in out,
@@ -22402,6 +22405,37 @@ def test_explore_ts_merges_duplicate_ts():
               text[:600])
 
 
+def test_explore_ts_merges_one_ts_found_by_sets_of_different_sizes():
+    print("\n#309: one TS found by Candidates whose sets differ in size is one TS")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        # c1's set also breaks a bond c2's does not; both reach the same
+        # saddle (same energy, mode and geometry) and the same reaction.
+        items = [
+            {"rank": 1, "second": True, "broken": True,
+             "target": _explore_target(True, True),
+             "push": [0.0, 0.006, 0.004, 0.002, 0.001, 0.0005],
+             "ts": {"ts_energy": -74.99}},
+            {"rank": 2, "second": True, "target": _explore_target(True),
+             "push": [0.0, 0.004, 0.003, 0.002, 0.001, 0.0005],
+             "ts": {"ts_energy": -74.99}},
+        ]
+        folder, prepared, standins = _explore_ts_folder(root, items)
+        with _explore_chain_env(root, folder, prepared):
+            code, out, err = _explore(root, folder, "--ts",
+                                      *_explore_binaries(root, standins),
+                                      "--cores", "1")
+        text = (folder / "explore.md").read_text()
+        ts_rows = [line for line in text.splitlines()
+                   if line.startswith("| c") and "ec-1" in line]
+        check("the TS both Candidates found is listed once",
+              code == 0 and len(ts_rows) == 1 and "TS found: 1" in out,
+              f"exit {code} rows {ts_rows} {(out + err)[:400]}")
+
+
 def test_explore_ts_gives_one_row_with_two_ts_ordered_by_barrier():
     print("\n#309: one reaction reached through two different TSs gives one "
           "row with two TSs, ordered by barrier")
@@ -22433,6 +22467,45 @@ def test_explore_ts_gives_one_row_with_two_ts_ordered_by_barrier():
               f"exit {code} rows {rows} {(out + err)[:400]}")
         check("the TSs are ordered by barrier", barriers == sorted(barriers),
               f"{barriers}")
+
+
+def test_explore_ts_row_energy_is_the_observed_reactions():
+    print("\n#309: a row's reaction energy is its observed reaction's, not the "
+          "best TS's Candidate's when that TS reached another reaction")
+    import json
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        # c1's set forms C-C alone, but its TS (the lower one) reaches c2's
+        # reaction, which forms H-H too. The row is c2's reaction, so its
+        # energy is c2's screen energy, 7.0, not c1's 5.0.
+        items = [
+            {"rank": 1, "second": False, "target": _explore_target(False),
+             "push": [0.0, 0.004, 0.003, 0.002, 0.001, 0.0005]},
+            {"rank": 2, "second": True, "target": _explore_target(True),
+             "push": [0.0, 0.006, 0.004, 0.002, 0.001, 0.0005],
+             "ts": {"ts_energy": -74.99}},
+        ]
+        folder, prepared, standins = _explore_ts_folder(root, items)
+        _explore_ts_outputs(prepared, 1, second=True, ts_energy=-74.995)
+        path = folder / "candidates.json"
+        document = json.loads(path.read_text())
+        for candidate, energy in zip(document["candidates"], (5.0, 7.0)):
+            candidate["screen"]["energy_kcal"] = energy
+        path.write_text(json.dumps(document))
+        with _explore_chain_env(root, folder, prepared):
+            code, out, err = _explore(root, folder, "--ts",
+                                      *_explore_binaries(root, standins),
+                                      "--cores", "1")
+        text = (folder / "explore.md").read_text()
+        rows = [line for line in text.splitlines() if line.startswith("| 1 |")]
+        energy = rows[0].split("|")[3].strip() if rows else None
+        check("the one row carries c2's reaction energy",
+              code == 0 and "reactions: 1" in out and energy is not None
+              and float(energy.replace("+", "")) == 7.0,
+              f"exit {code} rows {rows} {(out + err)[:500]}")
 
 
 def test_explore_ts_lists_a_miss_with_its_stage():
@@ -32936,7 +33009,9 @@ TESTS = [
     "test_explore_push_keeps_a_candidate_above_the_ceiling_marked",
     "test_explore_ts_runs_the_top_candidates_by_push_peak",
     "test_explore_ts_merges_duplicate_ts",
+    "test_explore_ts_merges_one_ts_found_by_sets_of_different_sizes",
     "test_explore_ts_gives_one_row_with_two_ts_ordered_by_barrier",
+    "test_explore_ts_row_energy_is_the_observed_reactions",
     "test_explore_ts_lists_a_miss_with_its_stage",
     "test_explore_ts_resumes_without_starting_a_finished_job",
     "test_explore_is_registered_and_named_in_the_skill",
