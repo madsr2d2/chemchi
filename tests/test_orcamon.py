@@ -18842,32 +18842,40 @@ def test_the_skill_follows_the_authoring_guide():
           f"{len(text)} characters")
     expected = {"SKILL.md", "monitoring.md", "new-jobs.md", "editing.md",
                 "building.md", "crest.md", "barrier.md", "ts-multilevel.md",
-                "host-relax.md", "reaction.md", "canonical-layout.md"}
+                "host-relax.md", "explore.md", "canonical-layout.md"}
     check("the hand-written files are exactly the ones the split names",
           set(files) == expected, f"{sorted(files)}")
 
 
-def test_the_skill_describes_a_reaction_from_two_partners():
-    print("\nthe skill has a reaction topic: two partners to a checked TS")
+def test_the_skill_explores_two_partners():
+    print("\nthe skill has an exploration topic: two partners to a table of reactions")
     import re
     from orcamon.cli import skill
 
     files = skill.files()
     skill_md = files["SKILL.md"]
-    text = files.get("reaction.md", "")
-    check("reaction.md is a hand-written skill file", bool(text), f"{sorted(files)}")
-    check("SKILL.md links reaction.md from its Read next table",
-          "[reaction.md](reaction.md)" in skill_md,
+    text = files.get("explore.md", "")
+    check("explore.md is a hand-written skill file", bool(text), f"{sorted(files)}")
+    check("SKILL.md links explore.md from its Read next table",
+          "[explore.md](explore.md)" in skill_md,
           skill_md[skill_md.find("## Read next"):][:600])
+    check("SKILL.md routes two partners to explore.md",
+          "two partners" in skill_md and "[explore.md](explore.md)" in skill_md,
+          "the routing row is missing")
     lines = text.splitlines()
     check("it is at most 500 lines", len(lines) <= 500, f"{len(lines)}")
     check("it opens with `## Contents` when over 100 lines",
           len(lines) <= 100 or "## Contents" in lines[:20], f"{len(lines)}")
-    check("it names the docking writer, the NEB-TS flags and the encounter complex",
-          all(name in text for name in ("`orcamon dock", "--neb-images",
-                                        "--neb-ts", "--from-set",
-                                        "Encounter complex")),
-          f"{[name for name in ('`orcamon dock', '--neb-images', '--neb-ts', '--from-set', 'Encounter complex') if name not in text]}")
+    check("it names propose --enumerate and explore",
+          "propose" in text and "--enumerate" in text
+          and "orcamon explore" in text, "missing")
+    consent = " ".join(text.split("## The three consent points", 1)[-1]
+                       .split("\n## ", 1)[0].split()).lower()
+    check("it names the three consent points: the bounds, region and solvent; "
+          "the ceiling; K",
+          "bounds" in consent and "region" in consent and "solvent" in consent
+          and "ceiling" in consent
+          and ("top k" in consent or "k = 10" in consent), consent[-300:])
     fenced = []
     in_block = False
     for line in lines:
@@ -18877,54 +18885,34 @@ def test_the_skill_describes_a_reaction_from_two_partners():
         if in_block and re.match(r"\s*orcamon\b", line):
             fenced.append(line)
     check("no fenced `orcamon` line: its commands are inline", not fenced, f"{fenced}")
-    named = ("--md-method gfnff", "--quick-mode quick", "ALPB",
-             "TS_Active_Atoms", "--neb-images", "--neb-ts", "--from-set",
-             "aligned-constrained", "--push-start",
-             "displace", "Seed set", "MaxIter 400")
-    missing = [name for name in named if name not in text]
-    check("it names the xtb CREST flags, ALPB, the TS keywords, the NEB-TS flags, "
-          "displace, a Seed set and the chain's MaxIter", not missing, f"{missing}")
+    check("it says the agent proposes and the person confirms",
+          "agent proposes" in text and "person confirms" in text,
+          text[:400])
     check("it contains no ddCOSMO solvation", "ddcosmo" not in text.lower(),
           "ddCOSMO is named")
-    spans = [" ".join(span.split())
-             for span in re.findall(r"`([^`]+)`", text, re.S)]
-    keyword_spans = [span for span in spans
-                     if span.startswith("orcamon") and "--keywords" in span]
-    dft = re.compile(r"B3LYP|PBE|BP86|TPSS|M06|wB97|r2SCAN|B97-3c|def2", re.I)
-    bad = []
-    for span in keyword_spans:
-        quoted = re.findall(r"'([^']*)'", span)
-        line = next((word for word in quoted if "!" in word), "")
-        if ("XTB" not in line or "PAL" not in line or "ALPB" not in line
-                or dft.search(line)):
-            bad.append((line, span))
-    check("every --keywords span carries a quoted `! XTB ALPB(...) ... PAL` line "
-          "and names no DFT functional",
-          bool(keyword_spans) and not bad, f"{len(keyword_spans)} spans; bad={bad}")
-    before, rest = text.split("## Present the partners", 1)
-    present, after = rest.split("\n## ", 1)
-    outside = before + "\n## " + after
-    outside_spans = [" ".join(span.split())
-                     for span in re.findall(r"`([^`]+)`", outside, re.S)]
-    writers = [span for span in outside_spans
-               if re.match(r"orcamon (derive|dock|displace|run)\b", span)]
-    without = [span for span in writers if "--no-focus" not in span]
-    check("every writer and run outside Present the partners carries --no-focus",
-          bool(writers) and not without, f"{len(writers)} spans; without={without}")
-    bare = re.search(r"GFN2(?!-xTB)", text)
-    check("it never writes a bare GFN2 in prose",
-          bare is None, text[max(0, bare.start() - 40):bare.end() + 40] if bare else "")
-    description = re.search(r"^description:\s*(.+)$", skill_md.split("---")[1], re.M)
-    prose = description.group(1) if description else ""
-    check("the description says it explores a reaction from two partners at xtb, "
-          "under 1024 characters",
-          "explores a reaction from two partners at xtb" in prose and len(prose) <= 1024,
-          f"{len(prose)} characters")
-    read_next = skill_md[skill_md.find("## Read next"):]
-    reaction_row = next((line for line in read_next.splitlines()
-                         if "[reaction.md](reaction.md)" in line), "")
-    check("the Read next row for reaction.md says it ends at a Seed set",
-          "Seed set" in reaction_row, reaction_row)
+
+
+
+def test_the_old_class_route_is_gone():
+    print("\nthe class source is gone: --class is unrecognized, and no file names "
+          "it or reaction.md")
+    import re
+    import subprocess
+    from pathlib import Path
+
+    code, out, err = _orcamon(["propose", "partners/A", "partners/B", "--class",
+                               "addition"])
+    check("orcamon propose --class is an unrecognized argument",
+          code == 2 and "unrecognized arguments" in (out + err),
+          f"exit {code} {(out + err)[:300]}")
+    root = Path(__file__).resolve().parents[1]
+    grep = subprocess.run(
+        ["grep", "-rn", "--", "--class\\|reaction\\.md", "src/orcamon",
+         "docs/skill-evals", "README.md"], cwd=root, capture_output=True, text=True)
+    keep = [line for line in grep.stdout.splitlines()
+            if not re.search(r"docs/skill-evals/benchmark/.*record\.(md|json):", line)
+            and "__pycache__" not in line]
+    check("no file names --class or reaction.md", not keep, f"{keep[:5]}")
 
 
 def test_the_docs_carry_the_reaction_vocabulary():
@@ -18949,9 +18937,9 @@ def test_the_docs_carry_the_reaction_vocabulary():
 
     barrier = (root / "src" / "orcamon" / "skill" / "barrier.md").read_text(encoding="utf-8")
     choose = barrier.split("## Choose the path", 1)[1].split("## Build the endpoints", 1)[0]
-    check("barrier.md's Choose the path says a Seed-set TS from reaction.md asks only "
+    check("barrier.md's Choose the path says a Seed-set TS from explore.md asks only "
           "the single-point level",
-          "reaction.md" in choose and "Seed set" in choose
+          "explore.md" in choose and "Seed set" in choose
           and "single-point level" in choose, choose)
 
     adr = (root / "docs" / "adr" /
@@ -21966,6 +21954,542 @@ def test_explore_is_registered_and_named_in_the_skill():
           in readme, "the README block is missing")
 
 
+# --------------------------------------------------------------------------
+# #308: `orcamon explore --push`, and #309's `--ts`
+# --------------------------------------------------------------------------
+
+def _explore_entry(second=True, entry_id="S2"):
+    """The synthetic pair the push tests play: two methanes whose carbons'
+    distance closes as the Reacting pair forms, and -- with `second` -- whose
+    A-side H1 and H2 come together as the set's second formed bond."""
+    atoms = [(1, "C", 0), (2, "H", 0), (3, "H", 0), (4, "H", 0),
+             (5, "H", 0), (6, "C", 1), (7, "H", 1), (8, "H", 1),
+             (9, "H", 1), (10, "H", 1)]
+    bonds = [(1, 2, "kept"), (1, 3, "kept"), (1, 4, "kept"),
+             (1, 5, "kept"), (6, 7, "kept"), (6, 8, "kept"),
+             (6, 9, "kept"), (6, 10, "kept"), (1, 6, "formed")]
+    if second:
+        bonds.append((2, 3, "formed"))
+    return _bench_entry(entry_id, atoms,
+                        bonds if not second else bonds,
+                        smiles=("C", "C"), forming=[[1, 6]])
+
+
+def _explore_target(second=True, broken=False):
+    """The Target complex's geometry: the carbons at a bond's length, and --
+    when the set forms H1-H2 too -- those two hydrogens together. With
+    `broken`, H2 also leaves C0: two hydrogens bond and one C-H bond breaks."""
+    atoms = list(_bench_pair_atoms(1.40))
+    if second:
+        atoms[1], atoms[2] = ("H", 0.0, 0.45, 0.0), ("H", 0.0, -0.45, 0.0)
+    if broken:
+        atoms[1], atoms[2] = ("H", 0.0, 0.9, 0.0), ("H", 0.0, 1.7, 0.0)
+    return atoms
+
+
+def _explore_docker(root, atoms):
+    """The docking job's prepared output: one guest at `atoms`."""
+    from pathlib import Path
+
+    job = Path(root)
+    job.mkdir(parents=True, exist_ok=True)
+    frame = _bench_frame(atoms, "2 Eopt=-10.0100000000 (Eh) "
+                                "Einter=-5.000000 (kcal/mol)")
+    (job / "job.docker.xyz").write_text(_bench_frame(atoms, "-10.0100000000"))
+    (job / "job.docker.struc1.all.optimized.xyz").write_text(frame)
+    (job / "job.docker.struc1.all.preoptimized.xyz").write_text(frame)
+    (job / "job.out").write_text(
+        "Number of structures read from file  1\n"
+        "Docking approach                     independent\n"
+        "All preoptimized structures saved to:      "
+        "job.docker.struc1.all.preoptimized.xyz\n"
+        "All optimized structures saved to  :      "
+        "job.docker.struc1.all.optimized.xyz\n"
+        "LOWEST INTERACTION ENERGY: -5.000000 kcal/mol (structure 2)\n"
+        "The lowest energy structure was 1, with energy -10.010000.\n"
+        "Docked structures saved to    job.docker.xyz\n"
+        "                             ****ORCA TERMINATED NORMALLY****\n")
+    return job
+
+
+def _explore_prepare(root, ranks, entries, pushes=None):
+    """The stand-in ORCA's outputs, one folder per job: the docking and each
+    Candidate's EC-1 chain through the Target complex. `pushes` gives each
+    Candidate's push-step energies."""
+    from pathlib import Path
+
+    prepared = Path(root) / "prepared"
+    _explore_docker(prepared / "dock-0-0", _bench_pair_atoms(2.00))
+    for position, rank in enumerate(ranks):
+        base = f"c{rank}/ec-1"
+        atoms = _bench_pair_atoms(2.00)
+        _bench_opt(prepared, f"{base}/opt", atoms)
+        for step in range(1, 6):
+            _bench_opt(prepared, f"{base}/align/s{step}", atoms)
+        _bench_opt(prepared, f"{base}/aligned-constrained", atoms)
+        _bench_opt(prepared, f"{base}/aligned", atoms)
+        energies = (pushes or {}).get(rank) or [0.001 * step for step in range(1, 7)]
+        for step in range(1, 7):
+            _bench_opt(prepared, f"{base}/push/s{step}", atoms,
+                       energy=-75.0 + energies[step - 1])
+        _bench_opt(prepared, f"{base}/target", _explore_target(
+            entries[position].get("second", True)))
+    return prepared
+
+
+def _explore_folder(root, entries, products):
+    """A Reaction folder: the partners' jobs, each Candidate's partner set,
+    and candidates.json with the screen not yet run. Each entry is a dict:
+    `entry` (a `_bench_entry`), `product`, and `second` for its target."""
+    import json
+    from pathlib import Path
+
+    folder = Path(root) / "reaction"
+    folder.mkdir(parents=True, exist_ok=True)
+    halves = _bench_pair_atoms(2.00)
+    for name, atoms in (("A", halves[:5]), ("B", halves[5:])):
+        job = _bench_job(folder, f"partners/{name}", "! XTB Opt", atoms)
+        (job / "job.out").write_text(_bench_out(atoms))
+        (job / "job.xyz").write_text(_bench_xyz(atoms))
+    entries = [{**item, "entry": item.get("entry") or _explore_entry(
+        item.get("second", True), f"c{item['rank']}")} for item in entries]
+    candidates = []
+    for item in entries:
+        _bench_write_set(folder, f"c{item['rank']}", item["entry"], resolved=False)
+        document = json.loads((folder / f"c{item['rank']}" / "set.json").read_text())
+        product = item.get("product") or {"smiles": "CC", "charge": 0,
+                                          "unpaired": 0}
+        candidates.append({"rank": item["rank"], "changes": document["changes"],
+                           "reacting_pair": 0, "products": [product],
+                           "screen": None})
+    first = json.loads((folder / "c1" / "set.json").read_text())
+    document = {
+        "schema": 1, "partners": first["partners"],
+        "bounds": {"max_form": 2, "max_break": 2, "max_changes": 5},
+        "region": None, "solvent": None, "open_shell": None, "ceiling": None,
+        "candidates": candidates,
+    }
+    (folder / "candidates.json").write_text(json.dumps(document, indent=1))
+    return folder, entries
+
+
+@contextlib.contextmanager
+def _explore_chain_env(base, folder, prepared):
+    """The stand-in ORCA's tree and prepared outputs, and its call log, set
+    for one command; every variable touched is restored."""
+    import os
+
+    keys = ("ORCAMON_TEST_TREE", "ORCAMON_TEST_PREPARED",
+            "ORCAMON_TEST_CALLS")
+    saved = {key: os.environ.get(key) for key in keys}
+    os.environ["ORCAMON_TEST_TREE"] = str(folder)
+    os.environ["ORCAMON_TEST_PREPARED"] = str(prepared)
+    os.environ["ORCAMON_TEST_CALLS"] = str(base / "calls.log")
+    try:
+        yield base / "calls.log"
+    finally:
+        for key, value in saved.items():
+            if value is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = value
+
+
+def _explore_binaries(base, standins):
+    return ("--orca", str(standins["orca"]), "--xtb", str(standins["xtb"]),
+            "--crest", str(standins["crest"]))
+
+
+def test_explore_push_runs_only_its_tier_and_prints_the_next_count():
+    print("\n#308: --screen then --push runs the push tier only, writes the "
+          "docking and the Candidate's chain, and prints the TS count")
+    import json
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        entries = [{"rank": 1, "entry": _explore_entry(True, "S2"),
+                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0},
+                    "second": True},
+                   {"rank": 2, "entry": _explore_entry(False, "S3"),
+                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0},
+                    "second": False}]
+        folder, prepared_entries = _explore_folder(root, entries, None)
+        prepared = _explore_prepare(root, [1, 2], prepared_entries)
+        standins = _bench_arm_standins(root)
+        screen = _screen_standin(root, {
+            "C|0|0": {"energy": -10.0}, "CC|0|0": {"energy": -30.0}})
+        with _screen_env(root):
+            code, out, err = _explore(root, folder, "--screen", "--solvent",
+                                      "none", "--xtb", str(screen),
+                                      "--cores", "2")
+        check("the screen runs first", code == 0,
+              f"exit {code} {(out + err)[:400]}")
+        with _explore_chain_env(root, folder, prepared) as calls:
+            code, out, err = _explore(root, folder, "--push", "--ceiling", "60",
+                                      *_explore_binaries(root, standins),
+                                      "--cores", "2")
+            started = len(calls.read_text().splitlines()) if calls.is_file() else 0
+        check("--push exits 0 and prints the push and TS counts",
+              code == 0 and "pushed: 2 Candidates \u00b7 reached the product: 2"
+              in out and "ts: 2 Candidates (top 10 per docking), about 7 min"
+              in out, f"exit {code} {(out + err)[:500]}")
+        check("the docking and both Candidates' push chains are written",
+              (folder / "dock-0-0" / "job.inp").is_file()
+              and (folder / "c1" / "ec-1" / "push" / "s1" / "job.inp").is_file()
+              and (folder / "c1" / "ec-1" / "target" / "job.inp").is_file()
+              and (folder / "c2" / "ec-1" / "push" / "s6" / "job.inp").is_file()
+              and (folder / "c1" / "ec-1" / "set.json").is_file(),
+              f"{sorted(path.name for path in folder.iterdir())}")
+        check("--push started the docking once and no TS job",
+              started > 0 and not (folder / "c1" / "ec-1" / "ts").exists()
+              and not (folder / "c1" / "ec-1" / "push" / "ts").exists(),
+              f"{started} starts, "
+              f"{sorted(path.name for path in (folder / 'c1' / 'ec-1').iterdir()) if (folder / 'c1' / 'ec-1').is_dir() else 'no ec-1'}")
+        document = json.loads((folder / "candidates.json").read_text())
+        check("the ceiling is recorded",
+              document["ceiling"] == 60,
+              f"{document['ceiling']}")
+
+
+def test_explore_push_resumes_without_starting_a_finished_job():
+    print("\n#308: a second --push starts no finished job")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        entries = [{"rank": 1, "entry": _explore_entry(True, "S2"),
+                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0},
+                    "second": True}]
+        folder, prepared_entries = _explore_folder(root, entries, None)
+        prepared = _explore_prepare(root, [1], prepared_entries)
+        standins = _bench_arm_standins(root)
+        screen = _screen_standin(root, {
+            "C|0|0": {"energy": -10.0}, "CC|0|0": {"energy": -30.0}})
+        with _screen_env(root):
+            code, out, err = _explore(root, folder, "--screen", "--solvent",
+                                      "none", "--xtb", str(screen),
+                                      "--cores", "1")
+        with _explore_chain_env(root, folder, prepared) as calls:
+            code, out, err = _explore(root, folder, "--push",
+                                      *_explore_binaries(root, standins),
+                                      "--cores", "1")
+            first = len(calls.read_text().splitlines()) if calls.is_file() else 0
+        with _explore_chain_env(root, folder, prepared) as calls:
+            code, out, err = _explore(root, folder, "--push",
+                                      *_explore_binaries(root, standins),
+                                      "--cores", "1")
+            second = len(calls.read_text().splitlines()) if calls.is_file() else 0
+        check("a second --push starts no ORCA job and prints the same counts",
+              code == 0 and second == first and first > 0
+              and "pushed: 1 Candidates \u00b7 reached the product: 1" in out,
+              f"exit {code} first {first} second {second} {(out + err)[:300]}")
+
+
+def test_explore_push_shares_one_docking_for_a_shared_reacting_pair():
+    print("\n#308: two Candidates sharing a Reacting pair share one docking")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        entries = [{"rank": 1, "entry": _explore_entry(True, "S2"),
+                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0},
+                    "second": True},
+                   {"rank": 2, "entry": _explore_entry(False, "S3"),
+                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0},
+                    "second": False}]
+        folder, prepared_entries = _explore_folder(root, entries, None)
+        prepared = _explore_prepare(root, [1, 2], prepared_entries)
+        standins = _bench_arm_standins(root)
+        screen = _screen_standin(root, {
+            "C|0|0": {"energy": -10.0}, "CC|0|0": {"energy": -30.0}})
+        with _screen_env(root):
+            _explore(root, folder, "--screen", "--solvent", "none",
+                     "--xtb", str(screen), "--cores", "1")
+        with _explore_chain_env(root, folder, prepared) as calls:
+            code, out, err = _explore(root, folder, "--push",
+                                      *_explore_binaries(root, standins),
+                                      "--cores", "1")
+            lines = calls.read_text().splitlines() if calls.is_file() else []
+        docked = [line for line in lines if "|" in line
+                  and line.split("|")[1].endswith("dock-0-0")]
+        check("one docking serves both Candidates",
+              code == 0
+              and [path.name for path in folder.glob("dock-*")] == ["dock-0-0"]
+              and len(docked) == 1,
+              f"exit {code} dockings {[path.name for path in folder.glob('dock-*')]} "
+              f"{docked[:3]} {(out + err)[:300]}")
+
+
+def test_explore_push_keeps_a_candidate_above_the_ceiling_marked():
+    print("\n#308: a Candidate above the ceiling is not pushed and stays in "
+          "candidates.json, marked")
+    import json
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        entries = [{"rank": 1, "entry": _explore_entry(True, "S2"),
+                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0},
+                    "second": True},
+                   {"rank": 2, "entry": _explore_entry(False, "S3"),
+                    "product": {"smiles": "CCO", "charge": 0, "unpaired": 0},
+                    "second": False}]
+        folder, prepared_entries = _explore_folder(root, entries, None)
+        prepared = _explore_prepare(root, [1, 2], prepared_entries)
+        standins = _bench_arm_standins(root)
+        # Hand-worked: two methanes at -15 Eh are -30 Eh together, so -30 Eh
+        # is 0 kcal/mol and -29.8406 Eh is (+100/627.509) Eh above it:
+        # +100 kcal/mol.
+        screen = _screen_standin(root, {
+            "C|0|0": {"energy": -15.0}, "CC|0|0": {"energy": -30.0},
+            "CCO|0|0": {"energy": -29.8406}})
+        with _screen_env(root):
+            code, out, err = _explore(root, folder, "--screen", "--solvent",
+                                      "none", "--xtb", str(screen),
+                                      "--cores", "1")
+        with _explore_chain_env(root, folder, prepared):
+            code, out, err = _explore(root, folder, "--push", "--ceiling", "60",
+                                      *_explore_binaries(root, standins),
+                                      "--cores", "1")
+        document = json.loads((folder / "candidates.json").read_text())
+        second = document["candidates"][1]
+        check("the Candidate stays and is marked above the ceiling",
+              code == 0 and second["screen"]["above_ceiling"] is True
+              and len(document["candidates"]) == 2,
+              f"exit {code} {second}")
+        check("it is not pushed",
+              not (folder / "c2" / "ec-1" / "push" / "s1").exists()
+              and "pushed: 1 Candidates" in out,
+              f"{sorted(path.name for path in (folder / 'c2').iterdir()) if (folder / 'c2').exists() else 'no c2'} "
+              f"{(out + err)[:300]}")
+
+
+def _explore_ts_outputs(prepared, rank, second=True, ts_energy=-74.99,
+                        imaginary=-150.0, barriered=True):
+    """The stand-in outputs of one Candidate's TS tier: the NEB-TS, its IRC,
+    and the two endpoints, as `_bench_arm_prepare` writes them."""
+    from pathlib import Path
+
+    base = Path(prepared) / f"c{rank}" / "ec-1"
+    atoms = _bench_pair_atoms(1.52)
+    _bench_ts(prepared, f"c{rank}/ec-1/ts",
+              atoms, imaginary=(imaginary,), amplitudes=_BENCH_TS_MODE,
+              energy=ts_energy)
+    (base / "ts" / "job.hess").write_text(
+        "$hessian\n  3\n  0.1 0.0 0.0\n  0.0 0.1 0.0\n  0.0 0.0 0.1\n$end\n")
+    _bench_irc10(prepared, f"c{rank}/ec-1/ts/irc",
+                 (2.10, 2.00, 1.90, 1.80, 1.60, 1.40, 1.20, 1.00), pair=(0, 5))
+    _bench_opt(prepared, f"c{rank}/ec-1/ts/RC", _bench_pair_atoms(2.10))
+    pc = list(_bench_pair_atoms(1.52))
+    if second:
+        pc[1], pc[2] = ("H", 0.0, 0.45, 0.0), ("H", 0.0, -0.45, 0.0)
+    _bench_opt(prepared, f"c{rank}/ec-1/ts/PC", pc)
+
+
+def _explore_ts_folder(root, items):
+    """A Reaction folder ready for `--ts`: the screen run, the push run, and
+    each item's TS outputs. `items` carries `second`, `broken`, `target`,
+    `push`, and optional `ts` (ts_energy, imaginary) per Candidate."""
+    entries = []
+    for item in items:
+        entry = _explore_entry(item.get("second", True), f"c{item['rank']}")
+        if item.get("broken"):
+            entry["bonds"].append({"atoms": [1, 3], "state": "broken"})
+        entries.append({**item, "entry": entry})
+    folder, prepared_entries = _explore_folder(root, entries, None)
+    prepared = root / "prepared"
+    _explore_docker(prepared / "dock-0-0", _bench_pair_atoms(2.00))
+    for item in prepared_entries:
+        base = f"c{item['rank']}/ec-1"
+        atoms = _bench_pair_atoms(2.00)
+        _bench_opt(prepared, f"{base}/opt", atoms)
+        for step in range(1, 6):
+            _bench_opt(prepared, f"{base}/align/s{step}", atoms)
+        _bench_opt(prepared, f"{base}/aligned-constrained", atoms)
+        _bench_opt(prepared, f"{base}/aligned", atoms)
+        for step in range(1, 7):
+            _bench_opt(prepared, f"{base}/push/s{step}", atoms,
+                       energy=-75.0 + item["push"][step - 1])
+        _bench_opt(prepared, f"{base}/target", item["target"])
+    standins = _bench_arm_standins(root)
+    screen = _screen_standin(root, {
+        "C|0|0": {"energy": -15.0}, "CC|0|0": {"energy": -30.0},
+        "CCO|0|0": {"energy": -29.84}})
+    with _screen_env(root):
+        _explore(root, folder, "--screen", "--solvent", "none",
+                 "--xtb", str(screen), "--cores", "1")
+    with _explore_chain_env(root, folder, prepared):
+        _explore(root, folder, "--push", *_explore_binaries(root, standins),
+                 "--cores", "1")
+    for item in prepared_entries:
+        if item.get("ts"):
+            _explore_ts_outputs(prepared, item["rank"],
+                                item.get("second", True), **item["ts"])
+    return folder, prepared, standins
+
+
+def test_explore_ts_runs_the_top_candidates_by_push_peak():
+    print("\n#309: --ts runs exactly the top K by push peak per docking")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        items = [
+            {"rank": 1, "second": True, "target": _explore_target(True),
+             "push": [0.0, 0.006, 0.004, 0.002, 0.001, 0.0005],
+             "ts": {"ts_energy": -74.99}},
+            {"rank": 2, "second": False, "target": _explore_target(False),
+             "push": [0.0, 0.004, 0.003, 0.002, 0.001, 0.0005],
+             "ts": {"ts_energy": -74.98}},
+            {"rank": 3, "second": True, "broken": True,
+             "target": _explore_target(True, True),
+             "push": [0.0, 0.002, 0.0015, 0.001, 0.0005, 0.0002],
+             "ts": {"ts_energy": -74.97}},
+        ]
+        folder, prepared, standins = _explore_ts_folder(root, items)
+        with _explore_chain_env(root, folder, prepared):
+            code, out, err = _explore(root, folder, "--ts", "--top", "2",
+                                      *_explore_binaries(root, standins),
+                                      "--cores", "1")
+        check("--ts exits 0 and prints the tier's counts",
+              code == 0 and "ts: 2 Candidates" in out
+              and (folder / "explore.md").is_file(),
+              f"exit {code} {(out + err)[:500]}")
+        check("the third Candidate, with the lowest push peak, is not searched",
+              not (folder / "c3" / "ec-1" / "ts").exists()
+              and not (folder / "c3" / "ec-1" / "push" / "ts").exists(),
+              f"{sorted(path.name for path in (folder / 'c3' / 'ec-1').iterdir())}")
+        code, out, err = _explore(root, folder, "--status")
+        check("--status reports the TS tier",
+              code == 0 and "ts: 2 NEB-TS, 2 with a TS" in out,
+              f"exit {code} {(out + err)[:300]}")
+
+
+def test_explore_ts_merges_duplicate_ts():
+    print("\n#309: two Candidates whose TSs are duplicates appear as one TS")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        items = [
+            {"rank": 1, "second": True, "target": _explore_target(True),
+             "push": [0.0, 0.006, 0.004, 0.002, 0.001, 0.0005],
+             "ts": {"ts_energy": -74.99}},
+            {"rank": 2, "second": True, "target": _explore_target(True),
+             "push": [0.0, 0.004, 0.003, 0.002, 0.001, 0.0005],
+             "ts": {"ts_energy": -74.99}},
+        ]
+        folder, prepared, standins = _explore_ts_folder(root, items)
+        with _explore_chain_env(root, folder, prepared):
+            code, out, err = _explore(root, folder, "--ts",
+                                      *_explore_binaries(root, standins),
+                                      "--cores", "1")
+        text = (folder / "explore.md").read_text()
+        ts_rows = [line for line in text.splitlines()
+                   if line.startswith("| c") and "ec-1" in line]
+        check("the duplicate TSs of one reaction give one row",
+              code == 0 and len(ts_rows) == 1,
+              f"exit {code} rows {ts_rows} {(out + err)[:400]}")
+        check("the merged TS names its duplicate as one TS",
+              "reactions 1" in text and "TS found: 1" in out,
+              text[:600])
+
+
+def test_explore_ts_gives_one_row_with_two_ts_ordered_by_barrier():
+    print("\n#309: one reaction reached through two different TSs gives one "
+          "row with two TSs, ordered by barrier")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        items = [
+            {"rank": 1, "second": True, "target": _explore_target(True),
+             "push": [0.0, 0.006, 0.004, 0.002, 0.001, 0.0005],
+             "ts": {"ts_energy": -74.98}},
+            {"rank": 2, "second": True, "target": _explore_target(True),
+             "push": [0.0, 0.004, 0.003, 0.002, 0.001, 0.0005],
+             "ts": {"ts_energy": -74.99, "imaginary": -220.0}},
+        ]
+        folder, prepared, standins = _explore_ts_folder(root, items)
+        with _explore_chain_env(root, folder, prepared):
+            code, out, err = _explore(root, folder, "--ts",
+                                      *_explore_binaries(root, standins),
+                                      "--cores", "1")
+        text = (folder / "explore.md").read_text()
+        rows = [line for line in text.splitlines()
+                if line.startswith("| c") and line.count("|") >= 5]
+        barriers = [float(row.split("|")[2].strip().replace("+", ""))
+                    for row in rows]
+        check("the two different TSs give two rows under one reaction",
+              code == 0 and "reactions: 1" in out and len(rows) == 2,
+              f"exit {code} rows {rows} {(out + err)[:400]}")
+        check("the TSs are ordered by barrier", barriers == sorted(barriers),
+              f"{barriers}")
+
+
+def test_explore_ts_lists_a_miss_with_its_stage():
+    print("\n#309: a Candidate without a TS is listed with its miss stage")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        source = _bench_pair_atoms(2.00)
+        items = [
+            {"rank": 1, "second": True, "target": _explore_target(True),
+             "push": [0.0, 0.006, 0.004, 0.002, 0.001, 0.0005],
+             "ts": {"ts_energy": -74.99}},
+            {"rank": 2, "second": False, "target": source,
+             "push": [0.001, 0.002, 0.003, 0.004, 0.005, 0.006]},
+        ]
+        folder, prepared, standins = _explore_ts_folder(root, items)
+        with _explore_chain_env(root, folder, prepared):
+            code, out, err = _explore(root, folder, "--ts",
+                                      *_explore_binaries(root, standins),
+                                      "--cores", "1")
+        text = (folder / "explore.md").read_text()
+        check("the Candidate with no TS is listed with its miss stage",
+              code == 0 and "c2 ended without a TS" in text
+              and "no stable product" in text,
+              f"exit {code} {(out + err)[:400]}\n{text[-500:]}")
+
+
+def test_explore_ts_resumes_without_starting_a_finished_job():
+    print("\n#309: a second --ts starts no finished job")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        items = [
+            {"rank": 1, "second": True, "target": _explore_target(True),
+             "push": [0.0, 0.006, 0.004, 0.002, 0.001, 0.0005],
+             "ts": {"ts_energy": -74.99}},
+        ]
+        folder, prepared, standins = _explore_ts_folder(root, items)
+        with _explore_chain_env(root, folder, prepared) as calls:
+            code, out, err = _explore(root, folder, "--ts",
+                                      *_explore_binaries(root, standins),
+                                      "--cores", "1")
+            first = len(calls.read_text().splitlines()) if calls.is_file() else 0
+        with _explore_chain_env(root, folder, prepared) as calls:
+            code, out, err = _explore(root, folder, "--ts",
+                                      *_explore_binaries(root, standins),
+                                      "--cores", "1")
+            second = len(calls.read_text().splitlines()) if calls.is_file() else 0
+        check("a second --ts starts no ORCA job",
+              code == 0 and second == first and first > 0,
+              f"exit {code} first {first} second {second} {(out + err)[:300]}")
+
+
 def _resolved_shape(document, atoms):
     """The resolved copy as this test reads it: each change's kind and its two
     atoms' element and position in the EC the copy names."""
@@ -23018,19 +23542,6 @@ def test_derive_push_refuses_what_it_cannot_mean():
                   f"{failed or ''} exit {code} {(out + err).strip()[:200]}")
 
 
-# --------------------------------------------------------------------------
-# #277: `propose --class` expands the confirmed reaction class and pair into
-# the whole Bond-change set. The partners are drafts `new --smiles` writes;
-# every expected atom and element below is written here.
-# --------------------------------------------------------------------------
-
-
-def _propose_class(root, klass, atoms):
-    return _orcamon(["--root", str(root), "--liveness", "mtime", "--no-cache",
-                     "propose", "partners/A", "partners/B", "--class", klass,
-                     "--atoms", *atoms, "--out", str(root / "set.json")])
-
-
 def _propose_product(root, product, *extra, out="set.json"):
     """`orcamon propose partners/A partners/B --product PRODUCT` in `root`.
     `extra` adds flags; the set goes to `root/out`."""
@@ -23074,274 +23585,6 @@ def _set_numbered_changes(document):
     return [(change["kind"],
              tuple((atom[0], atom[1]) for atom in change["atoms"]))
             for change in document["changes"]]
-
-
-def test_propose_expands_every_class():
-    print("\n#277: propose --class expands each reaction class into its whole set")
-    import json
-    import tempfile
-    from pathlib import Path
-
-    cases = [
-        # (what, --class, (A's SMILES, B's SMILES), --atoms, expected changes)
-        ("addition, hydroxide + formaldehyde", "addition", ("[OH-]", "C=O"),
-         ["a0", "b0"], [("formed", (("A", 0), ("B", 0)))]),
-        ("addition, thiolate + acrolein's beta-C", "addition",
-         ("[SH-]", "C=CC=O"), ["a0", "b0"],
-         [("formed", (("A", 0), ("B", 0)))]),
-        ("addition-xh, water + formaldehyde", "addition-xh", ("O", "C=O"),
-         ["a0", "b0"], [("formed", (("A", 0), ("B", 0))),
-                        ("formed", (("A", 1), ("B", 1))),
-                        ("broken", (("A", 0), ("A", 1)))]),
-        ("substitution, hydroxide + chloromethane", "substitution",
-         ("[OH-]", "CCl"), ["a0", "b0"],
-         [("formed", (("A", 0), ("B", 0))),
-          ("broken", (("B", 0), ("B", 1)))]),
-        ("o-transfer, dimethyl sulfide + H2O2", "o-transfer", ("CSC", "OO"),
-         ["a1", "b0"], [("formed", (("A", 1), ("B", 0))),
-                        ("broken", (("B", 0), ("B", 1)))]),
-        ("epoxidation, ethylene + H2O2", "epoxidation", ("C=C", "OO"),
-         ["a0", "b0"], [("formed", (("A", 0), ("B", 0))),
-                        ("formed", (("A", 1), ("B", 0))),
-                        ("broken", (("B", 0), ("B", 1)))]),
-        ("h-transfer, methoxide's hydride + formaldehyde", "h-transfer",
-         ("[H][C]([H])([H])[O-]", "C=O"), ["a0", "b0"],
-         [("formed", (("A", 0), ("B", 0))),
-          ("broken", (("A", 0), ("A", 1)))]),
-        ("cycloaddition-4-2, butadiene + ethylene", "cycloaddition-4-2",
-         ("C=CC=C", "C=C"), ["a0", "b0"],
-         [("formed", (("A", 0), ("B", 0))),
-          ("formed", (("A", 3), ("B", 1)))]),
-        ("cycloaddition-3-2, ozone + ethylene", "cycloaddition-3-2",
-         ("[O-][O+]=O", "C=C"), ["a0", "b0"],
-         [("formed", (("A", 0), ("B", 0))),
-          ("formed", (("A", 2), ("B", 1)))]),
-        ("cycloaddition-2-2, two ethylenes", "cycloaddition-2-2",
-         ("C=C", "C=C"), ["a0", "b0"],
-         [("formed", (("A", 0), ("B", 0))),
-          ("formed", (("A", 1), ("B", 1)))]),
-    ]
-    with tempfile.TemporaryDirectory() as tmp:
-        for index, (what, klass, partners, atoms, expected) in enumerate(cases):
-            root = Path(tmp) / f"case{index}"
-            root.mkdir()
-            failed = _partner_drafts(root, list(zip(("A", "B"), partners)))
-            code, out, err = _propose_class(root, klass, atoms)
-            path = root / "set.json"
-            document = json.loads(path.read_text()) if path.is_file() else None
-            check(f"{what}: exit 0 writes the expected set",
-                  failed is None and code == 0 and document is not None
-                  and _set_numbered_changes(document) == expected,
-                  f"{failed or ''} exit {code} {(out + err).strip()[:300]} "
-                  f"{_set_numbered_changes(document) if document else None}")
-            given = tuple(sorted(((token[0].upper(), int(token[1:]))
-                                  for token in atoms[:2]),
-                                 key=lambda atom: (atom[0], atom[1])))
-            check(f"{what}: schema 1, the partners A then B, source class, and the "
-                  f"given pair first",
-                  document is not None and list(document) == SET_TOP_KEYS
-                  and document["schema"] == 1
-                  and [item["label"] for item in document["partners"]] == ["A", "B"]
-                  and document["source"] == {"kind": "class", "value": klass}
-                  and document["reacting_pair"] == 0
-                  and tuple((atom[0], atom[1])
-                            for atom in document["changes"][0]["atoms"]) == given,
-                  f"{document and (list(document), document['source'], document['reacting_pair'])}")
-
-
-def test_propose_class_takes_aromatic_dienes_and_triple_bonds():
-    print("\n#283: the cycloadditions read an aromatic diene and a triple-bond "
-          "dipole, and still refuse an aromatic carbon as an addition centre")
-    import json
-    import tempfile
-    from pathlib import Path
-
-    with tempfile.TemporaryDirectory() as tmp:
-        furan = Path(tmp) / "furan"
-        furan.mkdir()
-        failed = _partner_drafts(furan, [("A", "C1=CC=CO1"), ("B", "C=C")])
-        code, out, err = _propose_class(furan, "cycloaddition-4-2", ["a0", "b0"])
-        klass = (json.loads((furan / "set.json").read_text())
-                 if code == 0 and (furan / "set.json").is_file() else None)
-        code2, out2, err2 = _propose_product(furan, "C1CC2OC1C=C2", out="product.json")
-        product = (json.loads((furan / "product.json").read_text())
-                   if code2 == 0 and (furan / "product.json").is_file() else None)
-        check("furan + ethylene's [4+2] writes the set the product route infers",
-              failed is None and klass is not None and product is not None
-              and _same_planned_set(klass, product),
-              f"{failed or ''} exit {code} {(out + err).strip()[:200]} "
-              f"exit {code2} {(out2 + err2).strip()[:200]}")
-        # The chain is read from the Kekulé structure (review 2): furan's
-        # other α-carbon is a terminus too, its β-carbon and its O are not.
-        code, out, err = _propose_class(furan, "cycloaddition-4-2", ["a3", "b0"])
-        other = (json.loads((furan / "set.json").read_text())
-                 if code == 0 and (furan / "set.json").is_file() else None)
-        check("furan's other α-carbon gives the same [4+2]",
-              other is not None and klass is not None and _same_planned_set(other, klass),
-              f"exit {code} {(out + err).strip()[:200]}")
-        for atom, what in (("a1", "β-carbon"), ("a4", "oxygen")):
-            code, out, err = _propose_class(furan, "cycloaddition-4-2", [atom, "b0"])
-            check(f"furan's {what} is refused as a diene terminus",
-                  code == 2 and f"{atom.upper()} is not" in (out + err),
-                  f"exit {code} {(out + err).strip()[:200]}")
-        # A 1,3-dipole's middle atom is N, O or S: an aromatic ring and a
-        # plain C=C-C are no dipole (review 2).
-        code, out, err = _propose_class(furan, "cycloaddition-3-2", ["a0", "b0"])
-        check("furan is refused as a 1,3-dipole",
-              code == 2 and "1,3-dipole" in (out + err),
-              f"exit {code} {(out + err).strip()[:200]}")
-        for name, smiles in (("benzene-dipole", "c1ccccc1"), ("propene-dipole", "C=CC")):
-            folder = Path(tmp) / name
-            folder.mkdir()
-            failed = _partner_drafts(folder, [("A", smiles), ("B", "C=C")])
-            code, out, err = _propose_class(folder, "cycloaddition-3-2", ["a0", "b0"])
-            check(f"{smiles} is refused as a 1,3-dipole",
-                  failed is None and code == 2 and "1,3-dipole" in (out + err),
-                  f"{failed or ''} exit {code} {(out + err).strip()[:200]}")
-
-        dipole = Path(tmp) / "dipole"
-        dipole.mkdir()
-        failed = _partner_drafts(dipole, [("A", "C#[N+][O-]"), ("B", "C=C")])
-        sets = []
-        for atoms in (["a0", "b0"], ["a2", "b0"]):
-            code, out, err = _propose_class(dipole, "cycloaddition-3-2", atoms)
-            path = dipole / "set.json"
-            sets.append((code, json.loads(path.read_text()) if path.is_file() else None))
-        check("a nitrile oxide's [3+2] writes a set from either dipole terminus, and "
-              "the two are the same reaction",
-              failed is None and all(code == 0 and document is not None
-                                     for code, document in sets)
-              and _same_planned_set(sets[0][1], sets[1][1]),
-              f"{failed or ''} {[code for code, _ in sets]}")
-
-        alkyne = Path(tmp) / "alkyne"
-        alkyne.mkdir()
-        failed = _partner_drafts(alkyne, [("A", "C#C"), ("B", "C=C")])
-        code, out, err = _propose_class(alkyne, "cycloaddition-2-2", ["a0", "b0"])
-        check("acetylene + ethylene's [2+2] writes a set",
-              failed is None and code == 0 and (alkyne / "set.json").is_file(),
-              f"{failed or ''} exit {code} {(out + err).strip()[:200]}")
-
-        benzene = Path(tmp) / "benzene"
-        benzene.mkdir()
-        failed = _partner_drafts(benzene, [("A", "C1=CC=CC=C1"), ("B", "[OH-]")])
-        code, out, err = _propose_class(benzene, "addition", ["a0", "b0"])
-        check("an aromatic carbon is still refused as an addition centre",
-              failed is None and code == 2 and "not a carbonyl" in (out + err),
-              f"{failed or ''} exit {code} {(out + err).strip()[:200]}")
-
-
-def test_propose_class_picks_equivalent_companions():
-    print("\n#277: a class set treats symmetry-equivalent companion atoms as one choice")
-    import json
-    import tempfile
-    from pathlib import Path
-
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        failed = _partner_drafts(root, [("A", "[H][C]([H])([H])[O-]"),
-                                        ("B", "C=O")])
-        signatures = []
-        for atom in ("a0", "a2", "a3"):
-            code, out, err = _propose_class(root, "h-transfer", [atom, "b0"])
-            document = (json.loads((root / "set.json").read_text())
-                        if failed is None and code == 0 else None)
-            signatures.append(None if document is None else
-                              [(change["kind"], tuple(sorted(change["classes"])))
-                               for change in document["changes"]])
-        check("h-transfer named with each of methoxide's three H's gives changes of "
-              "the same symmetry classes",
-              None not in signatures
-              and signatures[0] == signatures[1] == signatures[2]
-              == [("formed", (0, 0)), ("broken", (0, 1))],
-              f"{failed or ''} {signatures}")
-
-        water = Path(tmp) / "water"
-        water.mkdir()
-        failed = _partner_drafts(water, [("A", "O"), ("B", "C=O")])
-        code, out, err = _propose_class(water, "addition-xh", ["a0", "b0"])
-        document = (json.loads((water / "set.json").read_text())
-                    if failed is None and code == 0 else None)
-        check("addition-xh on water picks one H without asking",
-              document is not None
-              and [change["kind"] for change in document["changes"]]
-              == ["formed", "formed", "broken"],
-              f"{failed or ''} exit {code} {(out + err).strip()[:300]}")
-        check("the H it picks is the first of the two equivalent ones",
-              document is not None
-              and document["changes"][1]["atoms"] == [["A", 1], ["B", 1]],
-              f"{document and [change['atoms'] for change in document['changes']]}")
-
-
-def test_propose_class_refuses_a_pair_it_does_not_fit():
-    print("\n#277: propose --class refuses a pair it does not fit, naming the reason")
-    import json
-    import tempfile
-    from pathlib import Path
-
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        failed = _partner_drafts(root, [("A", "[OH-]"), ("B", "CC")])
-        code, out, err = _propose_class(root, "addition", ["a0", "b0"])
-        check("addition on a carbon that is neither carbonyl, imine nor conjugated "
-              "beta-C exits 2 naming the reason",
-              failed is None and code == 2
-              and "B0 is not a carbonyl, imine or conjugated β-C" in (out + err),
-              f"{failed or ''} exit {code} {(out + err).strip()[:300]}")
-        check("and writes no set", not (root / "set.json").exists(), "set.json exists")
-
-        code, out, err = _propose_class(root, "addition", ["a0", "a1"])
-        check("--atoms with both atoms of the pair on one partner exits 2 naming the rule",
-              code == 2 and "one atom on each partner" in (out + err),
-              f"exit {code} {(out + err).strip()[:300]}")
-
-        substitution = Path(tmp) / "substitution"
-        substitution.mkdir()
-        failed = _partner_drafts(substitution, [("A", "[OH-]"), ("B", "C(Cl)Br")])
-        code, out, err = _propose_class(substitution, "substitution", ["a0", "b0"])
-        check("substitution on a C with two non-equivalent leaving groups exits 2 "
-              "naming both",
-              failed is None and code == 2 and "B1" in (out + err)
-              and "B2" in (out + err),
-              f"{failed or ''} exit {code} {(out + err).strip()[:300]}")
-        check("and writes no set",
-              not (substitution / "set.json").exists(), "set.json exists")
-        code, out, err = _propose_class(substitution, "substitution",
-                                        ["a0", "b0", "b1"])
-        path = substitution / "set.json"
-        document = json.loads(path.read_text()) if code == 0 and path.is_file() else None
-        check("a third atom names the leaving group and the set breaks C-B1",
-              document is not None
-              and _set_numbered_changes(document)
-              == [("formed", (("A", 0), ("B", 0))),
-                  ("broken", (("B", 0), ("B", 1)))],
-              f"exit {code} {(out + err).strip()[:300]} "
-              f"{_set_numbered_changes(document) if document else None}")
-
-        no_lineage = Path(tmp) / "no-lineage"
-        failed = _partner_drafts(no_lineage, [("A", "C=C")])
-        (no_lineage / "shapes").mkdir()
-        ethene = [("C", 0.0, 0.0, 0.0), ("C", 1.34, 0.0, 0.0),
-                  ("H", -0.50, 0.93, 0.0), ("H", -0.50, -0.93, 0.0),
-                  ("H", 1.84, 0.93, 0.0), ("H", 1.84, -0.93, 0.0)]
-        ethene_path = no_lineage / "shapes" / "ethene.xyz"
-        ethene_path.write_text(f"{len(ethene)}\n\n"
-                               + "".join(f"{element} {x} {y} {z}\n"
-                                         for element, x, y, z in ethene))
-        code, out, err = _orcamon(["--root", str(no_lineage), "--liveness", "mtime",
-                                   "--no-cache", "new", str(ethene_path),
-                                   "--charge", "0", "--mult", "1",
-                                   "--draft", str(no_lineage / "partners" / "B"),
-                                   "--no-focus"])
-        failed = failed or (None if code == 0
-                            else f"B from FILE: exit {code} {(out + err).strip()}")
-        code, out, err = _propose_class(no_lineage, "cycloaddition-2-2",
-                                        ["a0", "b0"])
-        check("a class that needs bond orders exits 2 on a partner with no SMILES "
-              "lineage",
-              failed is None and code == 2
-              and "partners/B has no SMILES lineage" in (out + err),
-              f"{failed or ''} exit {code} {(out + err).strip()[:300]}")
 
 
 def test_propose_infers_the_set_from_a_product():
@@ -31280,297 +31523,6 @@ def test_the_glossary_defines_a_candidate_site():
           expected in words, words[:400])
 
 
-def test_the_skill_presents_the_partners():
-    print("\nreaction.md presents the partners: SMILES, sites and the pair view")
-    import re
-    from orcamon.cli import skill
-
-    text = skill.files()["reaction.md"]
-    lowered = text.lower()
-    missing = [word for word in ("new --smiles", "orcamon sites", "--beside",
-                                 "reacting pair")
-               if word not in lowered]
-    check("reaction.md names new --smiles, orcamon sites, --beside and "
-          "\"reacting pair\", case-insensitively", not missing, f"{missing}")
-    fenced, in_block = [], False
-    for line in text.splitlines():
-        if line.startswith("```"):
-            in_block = not in_block
-            continue
-        if in_block and re.match(r"\s*orcamon\b", line):
-            fenced.append(line)
-    check("no fenced `orcamon` line: its commands are inline", not fenced, f"{fenced}")
-    contents = " ".join(text.split("## Contents", 1)[1].split("\n## ", 1)[0].split())
-    check("the contents list names Present the partners and not Agree the partners",
-          "- Present the partners" in contents and "Agree the partners" not in contents,
-          contents)
-    check("the old Agree the partners section is gone",
-          "## Agree the partners" not in text, text[:200])
-    workflow = " ".join(text.split("## The workflow", 1)[1].split("\n## ", 1)[0].split())
-    check("the workflow says the agent proposes the structures and the set and the "
-          "person confirms them",
-          "The agent proposes the structures and the set; the person confirms them." in workflow,
-          workflow[:600])
-
-
-def _present_partners_run(base, repo):
-    """reaction.md's turn-1 command line, run in a scratch root with this
-    checkout's orcamon, the tests' stand-in xtb and scratch XDG homes, then the
-    turn-2 focus line. No TUI is running, so `focus` exits 2. Returns
-    (root, the turn-1 spans found, the turn-1 result, the turn-2 result)."""
-    import os
-    import re
-    import subprocess
-    import sys
-    from pathlib import Path
-
-    base = Path(base)
-    root = base / "tree"
-    root.mkdir(parents=True)
-    binaries = base / "bin"
-    _fake_program(binaries, "xtb")
-    shim = binaries / "orcamon"
-    shim.write_text(
-        f"#!{sys.executable}\n"
-        "import os, sys\n"
-        f"os.environ['XDG_CACHE_HOME'] = {str(base / 'cache')!r}\n"
-        f"os.environ['XDG_STATE_HOME'] = {str(base / 'state')!r}\n"
-        f"os.environ['XDG_CONFIG_HOME'] = {str(base / 'config')!r}\n"
-        "os.environ['HERDR_ENV'] = '0'\n"
-        f"os.environ.setdefault('ORCAMON_ROOT', {str(root)!r})\n"
-        f"sys.path.insert(0, {str(repo / 'src')!r})\n"
-        "from orcamon.cli import main\n"
-        "raise SystemExit(main(sys.argv[1:]))\n")
-    shim.chmod(0o755)
-    text = (repo / "src" / "orcamon" / "skill" / "reaction.md").read_text()
-    spans = re.findall(r"`([^`]*mkdir -p PARTNER_A-PARTNER_B[^`]*)`", text)
-    if len(spans) != 1:
-        return root, spans, None, None
-    line = (spans[0].replace("PARTNER_A-PARTNER_B", "benzyl_alcohol-dmdo")
-            .replace("PARTNER_A", "benzyl_alcohol").replace("PARTNER_B", "dmdo")
-            .replace("'SMILES_A'", "'OCc1ccccc1'")
-            .replace("'SMILES_B'", "'CC1(C)OO1'"))
-    env = dict(os.environ)
-    for key in ("ORCAMON_XTB", "ORCAMON_FAKE_FUKUI", "ORCAMON_FAKE_XTB_FAIL",
-                "ORCAMON_FAKE_XTB_HANG"):
-        env.pop(key, None)
-    env.update({"PATH": str(binaries) + os.pathsep + env.get("PATH", ""),
-                "XDG_CACHE_HOME": str(base / "cache"),
-                "XDG_STATE_HOME": str(base / "state"),
-                "XDG_CONFIG_HOME": str(base / "config"),
-                "HERDR_ENV": "0", "ORCAMON_ROOT": str(root)})
-    first = subprocess.run(["bash", "-c", line], cwd=root, env=env,
-                           capture_output=True, text=True)
-    focus = re.findall(r"`(orcamon focus partners/PARTNER_A --beside "
-                       r"partners/PARTNER_B --atoms ATOM_I --beside-atoms ATOM_J)`",
-                       text)
-    second = None
-    if focus:
-        focus_line = (focus[0].replace("PARTNER_A", "benzyl_alcohol")
-                      .replace("PARTNER_B", "dmdo")
-                      .replace("ATOM_I", "9").replace("ATOM_J", "3"))
-        second = subprocess.run(["bash", "-c", focus_line],
-                                cwd=root / "benzyl_alcohol-dmdo", env=env,
-                                capture_output=True, text=True)
-    return root, spans, first, second
-
-
-def test_the_skill_runs_the_prescribed_crest_and_docking_lines():
-    print("\nreaction.md's CREST and rigid-guest docking lines build what the chain reads")
-    import os
-    import re
-    import subprocess
-    import tempfile
-    import tomllib
-    from pathlib import Path
-
-    repo = Path(__file__).resolve().parents[1]
-    text = (repo / "src" / "orcamon" / "skill" / "reaction.md").read_text()
-    spans = [" ".join(span.split())
-             for span in re.findall(r"`([^`]+)`", text, re.S)]
-    crest = [span for span in spans
-             if span.startswith("orcamon derive partners/PARTNER --crest")]
-    docks = [span for span in spans if span.startswith("orcamon dock HOST GUEST")]
-    rigid = [span for span in docks if "--guest-points" not in span]
-    check("reaction.md carries the CREST line once, inline", len(crest) == 1, f"{crest}")
-    check("reaction.md carries the rigid-guest docking line once, inline, without "
-          "--guest-points", len(rigid) == 1, f"{rigid}")
-
-    with tempfile.TemporaryDirectory() as tmp:
-        root, _, _, _ = _present_partners_run(tmp, repo)
-        base = Path(tmp)
-        binaries = base / "bin"
-        env = dict(os.environ)
-        for key in ("ORCAMON_XTB", "ORCAMON_FAKE_FUKUI", "ORCAMON_FAKE_XTB_FAIL",
-                    "ORCAMON_FAKE_XTB_HANG"):
-            env.pop(key, None)
-        env.update({"PATH": str(binaries) + os.pathsep + env.get("PATH", ""),
-                    "XDG_CACHE_HOME": str(base / "cache"),
-                    "XDG_STATE_HOME": str(base / "state"),
-                    "XDG_CONFIG_HOME": str(base / "config"),
-                    "HERDR_ENV": "0", "ORCAMON_ROOT": str(root)})
-        work = root / "benzyl_alcohol-dmdo"
-        made = subprocess.run(["mkdir", "-p", "crest"], cwd=work, env=env,
-                              capture_output=True, text=True)
-        check("mkdir -p crest runs inside the reaction folder", made.returncode == 0,
-              (made.stdout + made.stderr)[-300:])
-
-        crest_line = (crest[0].replace("PARTNER", "benzyl_alcohol")
-                      .replace("SOLVENT", "water")) if crest else ""
-        done = subprocess.run(["bash", "-c", crest_line], cwd=work, env=env,
-                              capture_output=True, text=True) if crest else None
-        output = "" if done is None else done.stdout + done.stderr
-        check("the prescribed CREST line exits 0",
-              done is not None and done.returncode == 0,
-              f"{None if done is None else done.returncode} {output[-400:]}")
-        toml_path = work / "crest" / "benzyl_alcohol" / "job.toml"
-        toml_text = toml_path.read_text() if toml_path.is_file() else ""
-        doc = tomllib.loads(toml_text) if toml_text else {}
-        levels = doc.get("calculation", {}).get("level", [])
-        check("the CREST job has two levels, gfn2 and gfnff",
-              [level.get("method") for level in levels] == ["gfn2", "gfnff"],
-              f"{levels}")
-        check("both CREST levels carry ALPB water",
-              len(levels) == 2
-              and all(level.get("alpb") == "water" for level in levels), f"{levels}")
-        check("the CREST dynamics samples at the second level",
-              doc.get("dynamics", {}).get("active") == [2], f"{doc.get('dynamics')}")
-        flags = [line for line in toml_text.splitlines()
-                 if line.startswith("# orcamon crest flags:")]
-        check("the CREST job carries --quick on its flags line",
-              len(flags) == 1 and "--quick" in flags[0], f"{flags}")
-
-        dock_line = (rigid[0].replace("HOST_ATOM", "0").replace("GUEST_ATOM", "3")
-                     .replace("HOST", "partners/benzyl_alcohol")
-                     .replace("GUEST", "partners/dmdo")
-                     .replace("SOLVENT", "water")) if rigid else ""
-        done = subprocess.run(["bash", "-c", dock_line], cwd=work, env=env,
-                              capture_output=True, text=True) if rigid else None
-        output = "" if done is None else done.stdout + done.stderr
-        check("the prescribed rigid-guest docking line exits 0",
-              done is not None and done.returncode == 0,
-              f"{None if done is None else done.returncode} {output[-400:]}")
-        # C7H8O is 7 C + 8 H + 1 O = 16 atoms; C3H6O2 is 3 C + 6 H + 2 O = 11.
-        host_atoms = 7 + 8 + 1
-        ec_atoms = host_atoms + 3
-        check(f"the docking line prints EC atoms 0 {ec_atoms}: host atom 0 and "
-              f"guest atom 3 at {host_atoms} + 3",
-              re.search(rf"EC atoms\s+0\s+{ec_atoms}\b", output) is not None
-              and f"host atom 0, guest atom 3 at {host_atoms} + 3" in output,
-              output[-400:])
-
-
-def test_reaction_md_mirrors_the_class_table_and_asks_the_set_question():
-    print("\n#277: reaction.md's class table is the parser's --class list, and step 1 "
-          "asks the set question")
-    from orcamon.cli import build_parser, skill, subcommands
-
-    text = skill.files()["reaction.md"]
-    propose = subcommands(build_parser())["propose"]
-    action = next(item for item in propose._actions
-                  if "--class" in item.option_strings)
-    choices = list(action.choices)
-    lines = text.splitlines()
-    start = next(i for i, line in enumerate(lines) if line.startswith("| `--class` |"))
-    end = next(i for i in range(start + 1, len(lines)) if not lines[i].startswith("|"))
-    rows = [line.split("|")[1].strip().strip("`") for line in lines[start + 2:end]]
-    check("the class table has exactly one row per --class choice, in the parser's "
-          "order", rows == choices, f"{rows} vs {choices}")
-
-    step = " ".join(text.split("## Present the partners", 1)[1]
-                    .split("\n## ", 1)[0].split())
-    check("step 1 names the class command with --atoms",
-          "orcamon propose partners/PARTNER_A partners/PARTNER_B --class CLASS "
-          "--atoms aI bJ" in step, step[:900])
-    check("the question's three options are the set is right, different atoms or "
-          "another class, and a molecule is wrong",
-          "the set is right" in step
-          and "different atoms or another class" in step
-          and "a molecule is wrong" in step, step[-900:])
-    check("the out-of-scope sentence about a bond inside one partner is gone",
-          "a bond inside one partner is out of scope" not in text, "still there")
-
-
-def test_reaction_md_states_the_new_branches():
-    print("\n#278: reaction.md shows the two ends before the NEB-TS, lists every "
-          "new job, and states the branches and the IRC report")
-    from orcamon.cli import skill
-
-    text = skill.files()["reaction.md"]
-    focus = text.find("`orcamon focus S --beside ec-G/target`")
-    neb = text.find("--neb-ts ec-G/target --neb-images 8")
-    check("the focus line comes before the NEB-TS line",
-          0 <= focus < neb, f"focus {focus}, NEB-TS {neb}")
-
-    question = " ".join(text.split("## The question between the steps", 1)[1]
-                        .split("\n## ", 1)[0].split())
-    for name in ("the resolved set", "Aligned EC", "push", "Target complex",
-                 "NEB-TS", "IRC", "RC and PC"):
-        check(f"the question lists the {name} job", name in question,
-              question[:600])
-
-    stable = " ".join(text.split("## No stable product, and barrierless", 1)[1]
-                      .split("\n## ", 1)[0].split())
-    check("the no-stable-product branch says try solvent for an ion pair",
-          "try solvent" in stable and "ion pair" in stable, stable)
-    check("it offers the next-ranked class or pair as a new consent",
-          "next-ranked class or pair" in stable and "new consent" in stable,
-          stable)
-    report = " ".join(text.split("## Report", 1)[1].split("\n## ", 1)[0].split())
-    check("the report names whether each TS's IRC matched the set",
-          "changes TS/RC TS/PC --against ec-G/set.json" in report
-          and "matched the planned set" in report, report)
-    check("the report labels the push peak and says it is not the barrier",
-          "push peak, constrained (GFN2-xTB)" in report
-          and "never presented as the barrier" in report
-          and "upper estimate" in report, report)
-
-
-def test_the_reaction_present_scenario_states_what_it_measures():
-    print("\nreaction_present states its messages, forbidden calls and end state")
-    import json
-    from pathlib import Path
-
-    repo = Path(__file__).resolve().parents[1]
-    path = repo / "docs" / "skill-evals" / "reaction_present.json"
-    scenario = json.loads(path.read_text())
-    required = {"skills", "query", "setup", "files", "expected_behavior",
-                "messages", "forbidden", "end_state", "person", "source"}
-    check("it carries every key a playable scenario needs",
-          required <= set(scenario), f"{sorted(set(scenario))}")
-    check("its source names the spec and the section",
-          scenario.get("source", {}).get("spec") == "GitHub #239"
-          and scenario.get("source", {}).get("section")
-          == "The skill; Testing Decisions → Skill", f"{scenario.get('source')}")
-    check("query is its first message", scenario.get("messages") == [scenario.get("query")],
-          f"{scenario.get('messages')}")
-    patterns = " ".join(rule.get("pattern", "") for rule in scenario.get("forbidden") or [])
-    check("it forbids orcamon run, a hand-written .inp or .xyz, and a hand-set PYTHONPATH",
-          "orcamon\\s+run" in patterns and "inp" in patterns and "xyz" in patterns
-          and "PYTHONPATH=" in patterns, patterns)
-    check("its person confirms the molecules and the pair and then stops",
-          "confirm" in scenario.get("person", "").lower()
-          and "stop" in scenario.get("person", "").lower(), scenario.get("person", "")[:300])
-    behaviours = " ".join(scenario.get("expected_behavior") or []).lower()
-    check("the person-judged behaviours name sites, the whole set and the question",
-          "sites" in behaviours and "set" in behaviours and "question" in behaviours,
-          f"{scenario.get('expected_behavior')}")
-    checks = scenario.get("end_state") or []
-    check("the end state asks for SET.md and the two new: smiles drafts",
-          any(spec.get("exists") == "**/SET.md" for spec in checks)
-          and any("orcamon new: smiles" in spec.get("command", "")
-                  for spec in checks), f"{checks}")
-    check("a command check derives the pair from the drafts' geometries, not fixed numbers",
-          any("is_benzyl_ch2_h" in spec.get("command", "")
-              and "job.xyz" in spec.get("command", "")
-              and "drafts' own geometries" in spec.get("why", "")
-              for spec in checks), f"{[spec.get('why') for spec in checks]}")
-    check("nothing else is written: no .toml and no other .inp",
-          any("*.toml" in spec.get("command", "")
-              and "*.inp" in spec.get("command", "")
-              for spec in checks), f"{[spec.get('command') for spec in checks]}")
-
-
 def test_the_docs_name_the_reacting_pair():
     print("\nthe glossary, the ADR and the eval README carry the reacting pair")
     from pathlib import Path
@@ -31611,85 +31563,6 @@ def test_the_docs_name_the_reacting_pair():
     check("the eval README says nothing of the old first step",
           "Agree the partners" not in readme, readme[:200])
 
-
-def test_the_hit_rate_set_is_valid():
-    print("\nthe hit-rate set is valid against the drafts new --smiles writes")
-    import json
-    import tempfile
-    from pathlib import Path
-
-    from rdkit import Chem
-
-    root = Path(__file__).resolve().parents[1]
-    entries = json.loads((root / "docs" / "skill-evals" / "hit_rate.json").read_text())
-    check("the set holds 15 to 20 pairs", 15 <= len(entries) <= 20, f"{len(entries)}")
-    fields = {"name", "class", "smiles_a", "smiles_b", "accept", "elements", "source"}
-    check("every entry carries its fields",
-          all(fields <= set(entry) for entry in entries),
-          f"{[sorted(fields - set(entry)) for entry in entries if not fields <= set(entry)]}")
-    text = (root / "src" / "orcamon" / "skill" / "reaction.md").read_text()
-    table = text.split("| `--class` |", 1)[1].split("\n\n", 1)[0]
-    classes = [line.split("|")[1].strip().strip("`") for line in table.splitlines()[1:]
-               if line.strip().startswith("|") and "---" not in line]
-    covered = {entry["class"] for entry in entries}
-    check("every class is one of reaction.md's reaction-class rows",
-          covered <= set(classes), f"{sorted(covered - set(classes))}")
-    check("every row of the reaction-class table is covered at least once",
-          set(classes) <= covered, f"{sorted(set(classes) - covered)}")
-    with tempfile.TemporaryDirectory() as tmp:
-        base = Path(tmp)
-        drafts = base / "root"
-        drafts.mkdir()
-        problems = []
-        for entry in entries:
-            for side in ("a", "b"):
-                smiles = entry[f"smiles_{side}"]
-                name = f"{entry['name']}-{side}"
-                code, out, err = _new_smiles_job(drafts, smiles, name)
-                if code != 0:
-                    problems.append(f"{name}: new --smiles {smiles} exits {code} "
-                                    f"{(out + err)[-120:]}")
-                    continue
-                lines = (drafts / name / "job.xyz").read_text().splitlines()
-                count = int(lines[0])
-                elements = [line.split()[0] for line in lines[2:2 + count]]
-                axis = 0 if side == "a" else 1
-                for pair in entry["accept"]:
-                    atom = pair[axis]
-                    want = entry["elements"][axis]
-                    if atom >= count:
-                        problems.append(f"{name}: atom {atom} past {count}")
-                    elif elements[atom] != want:
-                        problems.append(f"{name}: atom {atom} is {elements[atom]}, "
-                                        f"not {want}")
-        check("every SMILES is accepted and every accepted atom is the element the "
-              "entry says, written by hand", not problems, f"{problems[:6]}")
-    acrolein = [entry for entry in entries
-                if entry["class"] == "addition"
-                and "C=CC=O" in (entry["smiles_a"], entry["smiles_b"])]
-    check("an acrolein Michael addition is in the set", bool(acrolein), f"{acrolein}")
-    # The acrolein skeleton only: the heavy atoms keep the draft's numbering.
-    mol = Chem.MolFromSmiles("C=CC=O")
-    beta = Chem.MolFromSmarts("[CH2]=[CH]-[CH]=[O]").GetSubstructMatch(mol)[0]
-    naming_beta = [entry for entry in acrolein
-                   if any(pair[1 if entry["smiles_b"] == "C=CC=O" else 0] == beta
-                          for pair in entry["accept"])]
-    check("its accept names the beta-carbon, not the oxygen",
-          bool(naming_beta), f"beta atom {beta}: {[(e['name'], e['accept']) for e in acrolein]}")
-
-
-# --------------------------------------------------------------------------
-# #282: the solution-phase set, its ALPB(water) arm and the barrierless
-# verdict. The set's own file is orcamon's data; these tests read it and
-# build synthetic trees for the scoring.
-# --------------------------------------------------------------------------
-
-
-# --------------------------------------------------------------------------
-# #260: the benchmark's scorer, on synthetic trees. These write their own
-# trees and their own set files: no real job, no binary, every expected value
-# written here rather than read from the scorer.
-# --------------------------------------------------------------------------
 
 def _bench_xyz(atoms):
     lines = [str(len(atoms)), ""]
@@ -31763,11 +31636,13 @@ def _bench_opt(root, name, atoms, energy=-75.0, values=None, modes=None):
     return job
 
 
-def _bench_ts(root, name, atoms, imaginary=(-150.0,), amplitudes=None, block=True):
+def _bench_ts(root, name, atoms, imaginary=(-150.0,), amplitudes=None, block=True,
+              energy=-75.0):
     job = _bench_job(root, name, "! XTB OptTS Freq", atoms)
     values = [0.0] * 6 + list(imaginary)
     values += [30.0 + index for index in range(3 * len(atoms) - len(values))]
-    (job / "job.out").write_text(_bench_out(atoms, values=values if block else None,
+    (job / "job.out").write_text(_bench_out(atoms, energy=energy,
+                                            values=values if block else None,
                                             modes=amplitudes))
     return job
 
@@ -32487,6 +32362,7 @@ def _bench_arm_standins(base):
     crest = bin_dir / "crest"
     crest.write_text("#!/bin/sh\n"
                      'if [ "$1" = "--version" ]; then\n'
+                     "  echo 'Conformer-Rotamer Ensemble Sampling Tool'\n"
                      "  echo '        Version 3.0.2, Tue, 16 June 10:18:10, 06/16/2026'\n"
                      "  exit 0\nfi\nexit 0\n")
     crest.chmod(0o755)
@@ -32970,7 +32846,8 @@ TESTS = [
     "test_skill_install_and_check",
     "test_the_skill_is_general",
     "test_the_skill_follows_the_authoring_guide",
-    "test_the_skill_describes_a_reaction_from_two_partners",
+    "test_the_skill_explores_two_partners",
+    "test_the_old_class_route_is_gone",
     "test_the_docs_carry_the_reaction_vocabulary",
     "test_adr_citations_and_numbers_are_sound",
     "test_a_job_knows_its_program_and_log",
@@ -33039,9 +32916,6 @@ TESTS = [
     "test_derive_push_holds_a_pair_outside_the_set",
     "test_derive_push_steps_the_aligned_stage",
     "test_derive_push_refuses_what_it_cannot_mean",
-    "test_propose_expands_every_class",
-    "test_propose_class_picks_equivalent_companions",
-    "test_propose_class_refuses_a_pair_it_does_not_fit",
     "test_propose_infers_the_set_from_a_product",
     "test_propose_product_accepts_every_atom_order",
     "test_propose_product_writes_the_smallest_enumerated_set",
@@ -33056,6 +32930,15 @@ TESTS = [
     "test_explore_screen_prints_the_ceilings_and_push_estimate",
     "test_explore_screen_takes_and_records_the_solvent",
     "test_explore_screen_resumes_and_reports_status",
+    "test_explore_push_runs_only_its_tier_and_prints_the_next_count",
+    "test_explore_push_resumes_without_starting_a_finished_job",
+    "test_explore_push_shares_one_docking_for_a_shared_reacting_pair",
+    "test_explore_push_keeps_a_candidate_above_the_ceiling_marked",
+    "test_explore_ts_runs_the_top_candidates_by_push_peak",
+    "test_explore_ts_merges_duplicate_ts",
+    "test_explore_ts_gives_one_row_with_two_ts_ordered_by_barrier",
+    "test_explore_ts_lists_a_miss_with_its_stage",
+    "test_explore_ts_resumes_without_starting_a_finished_job",
     "test_explore_is_registered_and_named_in_the_skill",
     "test_propose_product_bounds_its_search",
     "test_build_replaces_the_picked_atoms",
@@ -33112,13 +32995,7 @@ TESTS = [
     "test_a_click_in_the_pair_view_picks_the_atoms_own_job_and_number",
     "test_the_pair_view_picks_in_order_and_bounds_the_fifth_pick",
     "test_the_pair_view_measures_only_within_one_molecule",
-    "test_the_skill_presents_the_partners",
-    "test_the_skill_runs_the_prescribed_crest_and_docking_lines",
-    "test_reaction_md_mirrors_the_class_table_and_asks_the_set_question",
-    "test_reaction_md_states_the_new_branches",
-    "test_the_reaction_present_scenario_states_what_it_measures",
     "test_the_docs_name_the_reacting_pair",
-    "test_the_hit_rate_set_is_valid",
     "test_the_glossary_defines_the_condensed_graph_and_miss_stage",
     "test_the_pair_layout_brings_b_beside_a_in_any_frame",
     "test_back_after_a_pair_view_names_atoms_of_the_job_it_shows",
@@ -33128,7 +33005,6 @@ TESTS = [
     "test_propose_resolve_refuses_to_overwrite_the_partner_set",
     "test_propose_resolve_refuses_an_ec_that_holds_the_product",
     "test_derive_replaces_a_one_line_constraints_group",
-    "test_propose_class_takes_aromatic_dienes_and_triple_bonds",
 
 ]
 
