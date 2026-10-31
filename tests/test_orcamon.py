@@ -36162,6 +36162,29 @@ def test_the_benchmark_arm_divides_the_cores():
               "PAL8" in (_bench_option(opt, "--keywords") or ""), opt)
 
 
+def test_the_benchmark_arm_gives_crest_the_cores():
+    print("\n#293: the conformer search runs on the run's cores, as the ORCA jobs do")
+    import tempfile
+    from pathlib import Path
+
+    repo = Path(__file__).resolve().parents[1]
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        entry = _bench_pair_entry("S3", _BENCH_METHANE, _BENCH_BUTANE,
+                                  [[1, 6]], ("C", "CCCC"))
+        setfile = _bench_set(root, [entry])
+        for cores in ("8", "24"):
+            # A tree of its own each time: --dry --tree writes the drafts.
+            tree = root / f"tree-{cores}"
+            tree.mkdir()
+            done = _bench_arm(repo, "--tree", str(tree), "--entries", "S3",
+                              "--set", str(setfile), "--cores", cores)
+            crest = _bench_plan_line(done.stdout, "orcamon derive partners/B --crest")
+            check(f"under --cores {cores} the CREST draft takes --threads {cores}",
+                  _bench_option(crest, "--threads") == cores,
+                  f"{crest!r} / {(done.stdout + done.stderr)[-300:]}")
+
+
 def test_the_benchmark_arm_lines_run_past_argument_checking():
     print("\n#262: every line --dry prints for R4 and R75 runs past argparse")
     import json
@@ -39627,6 +39650,7 @@ TESTS = [
     "test_the_benchmark_arm_reads_the_irc_ends",
     "test_the_benchmark_arm_retries_an_endpoint_once",
     "test_the_benchmark_arm_divides_the_cores",
+    "test_the_benchmark_arm_gives_crest_the_cores",
     "test_the_benchmark_arm_lines_run_past_argument_checking",
     "test_the_benchmark_arm_dry_starts_no_binary",
     "test_the_benchmark_arm_is_documented_and_freezes_orcamon",

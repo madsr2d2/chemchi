@@ -212,6 +212,16 @@ def pal_keyword(cores: int, chains: int) -> str:
     return f" PAL{value}" if value is not None else ""
 
 
+def crest_line(name: str, solvent, cores: int) -> str:
+    """The `derive` line of partner `name`'s conformer search. It runs alone
+    with every CPU, so CREST takes the run's cores as its threads, as the
+    ORCA jobs take PALn (#293): left to itself it takes the machine's CPUs."""
+    return (f"orcamon derive partners/{name} --crest imtd-gc "
+            f"--md-method gfnff --method gfn2 --quick-mode quick"
+            + (f" --solvent {solvent}" if solvent else "")
+            + f" --threads {max(1, cores)} --no-focus --draft crest/{name}")
+
+
 # --------------------------------------------------------------------------
 # The runs
 # --------------------------------------------------------------------------
@@ -1045,10 +1055,7 @@ def _plan_prefix(plan: Plan) -> list:
             continue
         lines.append("mkdir -p crest")
         if not exists(f"crest/{name}"):
-            lines.append(f"orcamon derive partners/{name} --crest imtd-gc "
-                         f"--md-method gfnff --method gfn2 --quick-mode quick"
-                         + (f" --solvent {plan.solvent}" if plan.solvent else "")
-                         + f" --no-focus --draft crest/{name}")
+            lines.append(crest_line(name, plan.solvent, plan.cores))
         lines.append(f"orcamon run crest/{name} --no-focus")
         lines.append(f"orcamon wait crest/{name} --until done --timeout {plan.timeout('CREST_TIMEOUT')}")
     if view is None or not view.finished("ec"):
@@ -1998,10 +2005,7 @@ def _run_once(arm, tree, run, entry, drafts, cores, limit_seconds, binaries,
             continue
         (tree / "crest").mkdir(exist_ok=True)
         for line in (
-                f"orcamon derive partners/{name} --crest imtd-gc --md-method gfnff "
-                f"--method gfn2 --quick-mode quick"
-                + (f" --solvent {run['solvent']}" if run.get("solvent") else "")
-                + f" --no-focus --draft crest/{name}",
+                crest_line(name, run.get("solvent"), cores),
                 f"orcamon run crest/{name} --no-focus",
                 f"orcamon wait crest/{name} --until done --timeout "
                 f"{max(1, int(deadline - time.time()))}"):
