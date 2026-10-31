@@ -10,7 +10,8 @@ import argparse
 
 from . import (
     barrier, build, changes, check, clean, compare, connect, connectivity, conv, derive,
-    displace, dock, edit, energies, errors, files, focus, freqs, geom, input, ls,
+    displace, dock, edit, energies, errors, explore, files, focus, freqs, geom,
+    input, ls,
     measure, new, notes, propose, run, select, show, sites, skill as skill_command,
     snapshot, stop, tail, tui, view, wait,
 )
@@ -39,6 +40,7 @@ COMMANDS: list[Command] = [
     connectivity.COMMAND,
     sites.COMMAND,
     propose.COMMAND,
+    explore.COMMAND,
     changes.COMMAND,
     run.COMMAND,
     stop.COMMAND,

@@ -21664,6 +21664,308 @@ def test_propose_enumerate_mapped_gives_one_candidate():
               f"{document and (document['bounds'], document['region'])}")
 
 
+# --------------------------------------------------------------------------
+# #307: `orcamon explore --screen` and `--status`
+# --------------------------------------------------------------------------
+
+# The stand-in xtb the screen's tests run: it answers --version, logs the call,
+# and writes the geometry and energy the case's results file gives its species
+# key (the xyz comment line). A species with no entry gets -40 Eh and keeps its
+# geometry.
+_SCREEN_XTB = r'''import json, os, shutil, sys
+if "--version" in sys.argv:
+    print("   * xtb version 6.7.1 (fake, screen)")
+    sys.exit(0)
+calls = os.environ.get("FAKE_XTB_CALLS")
+if calls:
+    with open(calls, "a") as handle:
+        handle.write(" ".join(sys.argv[1:]) + "\n")
+geometry = next(arg for arg in sys.argv[1:] if arg.endswith(".xyz"))
+lines = open(geometry).read().splitlines()
+key = lines[1].strip()
+results = json.load(open(os.environ["FAKE_XTB_RESULTS"]))
+answer = results.get(key, {"energy": -40.0})
+print(f"          :: TOTAL ENERGY               {answer['energy']} Eh", flush=True)
+if answer.get("converged", True):
+    print("GEOMETRY OPTIMIZATION CONVERGED", flush=True)
+move = answer.get("move")
+if move:
+    count = int(lines[0])
+    atoms = [line.split() for line in lines[2:2 + count]]
+    atoms[-1][1] = str(float(atoms[-1][1]) + move)
+    open("xtbopt.xyz", "w").write(f"{count}\n\n" + "\n".join(" ".join(row) for row in atoms) + "\n")
+else:
+    shutil.copyfile(geometry, "xtbopt.xyz")
+'''
+
+
+def _screen_standin(root, results):
+    """The stand-in binary and its results file: a reaction folder per case
+    gets its own output."""
+    import json
+
+    script = root / "xtb"
+    script.write_text(f"#!{sys.executable}\n" + _SCREEN_XTB)
+    script.chmod(0o755)
+    (root / "results.json").write_text(json.dumps(results))
+    return script
+
+
+@contextlib.contextmanager
+def _screen_env(root):
+    """The stand-in's results and call log, set for one command."""
+    saved = {key: os.environ.get(key)
+             for key in ("FAKE_XTB_RESULTS", "FAKE_XTB_CALLS")}
+    os.environ["FAKE_XTB_RESULTS"] = str(root / "results.json")
+    os.environ["FAKE_XTB_CALLS"] = str(root / "calls.log")
+    try:
+        yield root / "calls.log"
+    finally:
+        for key, value in saved.items():
+            if value is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = value
+
+
+def _screen_key(product):
+    """A product's species key, as the stand-in reads it from the xyz comment."""
+    return f"{product['smiles']}|{product['charge']}|{product['unpaired']}"
+
+
+def _screen_folder(root, products):
+    """A Reaction folder with one Candidate per product dict, and the partners
+    the screen optimises: water A and methane B."""
+    import json
+
+    folder = root / "reaction"
+    folder.mkdir(parents=True)
+    candidates = []
+    for rank, product in enumerate(products, 1):
+        candidates.append({"rank": rank, "changes": [], "reacting_pair": 0,
+                           "products": [product], "screen": None})
+    document = {
+        "schema": 1,
+        "partners": [
+            {"label": "A", "job": "partners/A", "smiles": "O",
+             "elements": ["O", "H", "H"], "bonds": [[0, 1], [0, 2]]},
+            {"label": "B", "job": "partners/B", "smiles": "C",
+             "elements": ["C", "H", "H", "H", "H"],
+             "bonds": [[0, 1], [0, 2], [0, 3], [0, 4]]},
+        ],
+        "bounds": {"max_form": 2, "max_break": 2, "max_changes": 5},
+        "region": None, "solvent": None, "open_shell": None, "ceiling": None,
+        "candidates": candidates,
+    }
+    (folder / "candidates.json").write_text(json.dumps(document, indent=1))
+    return folder
+
+
+def _screen_results(products, product_energies, partners=(-10.0, -20.0)):
+    """The stand-in results: the two partners' energies and each product's
+    energy (and a moved geometry when one is given)."""
+    results = {"O|0|0": {"energy": partners[0]},
+               "C|0|0": {"energy": partners[1]}}
+    for product, answer in zip(products, product_energies):
+        results[_screen_key(product)] = answer
+    return results
+
+
+def _explore(root, folder, *extra):
+    return _orcamon(["--root", str(root), "--liveness", "mtime", "--no-cache",
+                     "explore", str(folder), *extra])
+
+
+def test_explore_screen_records_stability_and_reaction_energy():
+    print("\n#307: explore --screen marks a product that rearranges unstable, "
+          "and computes the reaction energy from the stand-in's energies")
+    import json
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        products = [{"smiles": "CO", "charge": 0, "unpaired": 0},
+                    {"smiles": "CC", "charge": 0, "unpaired": 0}]
+        folder = _screen_folder(root, products)
+        binary = _screen_standin(root, _screen_results(
+            products, [{"energy": -30.0}, {"energy": -30.0, "move": 5.0}]))
+        with _screen_env(root):
+            code, out, err = _explore(root, folder, "--screen", "--solvent",
+                                      "none", "--xtb", str(binary),
+                                      "--cores", "2")
+        document = json.loads((folder / "candidates.json").read_text())
+        first, second = (candidate["screen"] for candidate in document["candidates"])
+        # Hand-worked: the products' energies minus the partners' (-10 + -20
+        # = -30 Eh) is 0 Eh, and 0 Eh x 627.509 kcal/mol is 0.
+        check("a held product is stable with a zero reaction energy",
+              code == 0 and first["stable"] is True
+              and abs(first["energy_kcal"]) < 1e-9,
+              f"exit {code} {(out + err).strip()[:300]} {first}")
+        check("a product whose geometry changed its bond graph is unstable",
+              second["stable"] is False, f"{second}")
+        check("the screen records exactly stable, energy, above_ceiling and "
+              "open_shell",
+              list(first) == ["stable", "energy_kcal", "above_ceiling",
+                              "open_shell"],
+              f"{list(first)}")
+        check("no job folder is written under the Reaction folder",
+              not any(folder.rglob("job.inp")) and not any(folder.rglob("job.toml"))
+              and not any(folder.rglob("job.xtb")),
+              f"{sorted(path.name for path in folder.rglob('*'))}")
+
+
+def test_explore_screen_marks_an_open_shell_product():
+    print("\n#307: a product with unpaired electrons is marked open-shell")
+    import json
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        products = [{"smiles": "[H][C][H]", "charge": 0, "unpaired": 2}]
+        folder = _screen_folder(root, products)
+        binary = _screen_standin(root, _screen_results(
+            products, [{"energy": -30.0}]))
+        with _screen_env(root):
+            code, out, err = _explore(root, folder, "--screen", "--solvent",
+                                      "none", "--xtb", str(binary),
+                                      "--cores", "1")
+        document = json.loads((folder / "candidates.json").read_text())
+        screen = document["candidates"][0]["screen"]
+        check("the carbene product is marked open-shell and still screened",
+              code == 0 and screen["open_shell"] is True
+              and screen["stable"] is True,
+              f"exit {code} {(out + err).strip()[:300]} {screen}")
+
+
+def test_explore_screen_prints_the_ceilings_and_push_estimate():
+    print("\n#307: the screen prints the counts the ceiling keeps at +30, +60 "
+          "and +90, and the push tier's count and estimate")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        products = [{"smiles": "CO", "charge": 0, "unpaired": 0},
+                    {"smiles": "CCO", "charge": 0, "unpaired": 0},
+                    {"smiles": "C=O", "charge": 0, "unpaired": 0}]
+        folder = _screen_folder(root, products)
+        # Hand-worked: with the partners at -30 Eh, the products' energies put
+        # the reaction at 0, +45 and +75 kcal/mol.
+        binary = _screen_standin(root, _screen_results(products, [
+            {"energy": -30.0}, {"energy": -29.9283}, {"energy": -29.88}]))
+        with _screen_env(root):
+            code, out, err = _explore(root, folder, "--screen", "--solvent",
+                                      "none", "--xtb", str(binary),
+                                      "--cores", "2")
+        check("the counts are those of this test's energies",
+              code == 0
+              and "candidates: 3 · stable: 3 · unstable: 0 · open-shell: 0" in out
+              and "ceiling +30: 1 · +60: 2 · +90: 3" in out
+              and "push: 2 Candidates, about 2 min" in out,
+              f"exit {code} {(out + err).strip()[:400]}")
+
+
+def test_explore_screen_takes_and_records_the_solvent():
+    print("\n#307: --solvent water reaches the stand-in as --alpb water, gas "
+          "phase is absent, and the first screen must name one")
+    import json
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        products = [{"smiles": "CO", "charge": 0, "unpaired": 0}]
+        folder = _screen_folder(root, products)
+        binary = _screen_standin(root, _screen_results(
+            products, [{"energy": -30.0}]))
+        with _screen_env(root) as calls:
+            code, out, err = _explore(root, folder, "--screen", "--xtb",
+                                      str(binary), "--cores", "1")
+        check("a first --screen without --solvent is refused",
+              code == 2 and "--solvent" in (out + err), f"exit {code} {out + err!r}")
+        with _screen_env(root) as calls:
+            code, out, err = _explore(root, folder, "--screen", "--solvent",
+                                      "water", "--xtb", str(binary),
+                                      "--cores", "1")
+            water_calls = calls.read_text() if calls.is_file() else ""
+        document = json.loads((folder / "candidates.json").read_text())
+        check("--solvent water reaches the stand-in and is recorded",
+              code == 0 and "--alpb water" in water_calls
+              and document["solvent"] == "water",
+              f"exit {code} {water_calls!r} {document['solvent']!r}")
+
+        gas = _screen_folder(root / "gas", products)
+        binary = _screen_standin(root / "gas", _screen_results(
+            products, [{"energy": -30.0}]))
+        with _screen_env(root / "gas") as calls:
+            code, out, err = _explore(root / "gas", gas, "--screen", "--solvent",
+                                      "none", "--xtb", str(binary), "--cores", "1")
+            gas_calls = calls.read_text() if calls.is_file() else ""
+        check("--solvent none runs gas phase: no --alpb reaches the stand-in",
+              code == 0 and "--alpb" not in gas_calls
+              and json.loads((gas / "candidates.json").read_text())["solvent"] is None,
+              f"exit {code} {gas_calls!r}")
+
+
+def test_explore_screen_resumes_and_reports_status():
+    print("\n#307: --status says where the folder stands, and a second "
+          "--screen starts no finished species")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        products = [{"smiles": "CO", "charge": 0, "unpaired": 0}]
+        folder = _screen_folder(root, products)
+        binary = _screen_standin(root, _screen_results(
+            products, [{"energy": -30.0}]))
+        code, out, err = _explore(root, folder, "--status")
+        check("--status before the screen says it has not run",
+              code == 0 and "candidates: 1" in out and "screen: not run" in out,
+              f"exit {code} {(out + err).strip()[:300]}")
+        with _screen_env(root) as calls:
+            code, out, err = _explore(root, folder, "--screen", "--solvent",
+                                      "none", "--xtb", str(binary),
+                                      "--cores", "1")
+            first = len(calls.read_text().splitlines()) if calls.is_file() else 0
+        code, out, err = _explore(root, folder, "--status")
+        check("--status after the screen counts what it found",
+              code == 0 and "candidates: 1" in out
+              and "screen: 1 stable, 0 unstable, 0 open-shell" in out
+              and "ceiling: not chosen" in out,
+              f"exit {code} {(out + err).strip()[:300]}")
+        with _screen_env(root) as calls:
+            code, out, err = _explore(root, folder, "--screen", "--xtb",
+                                      str(binary), "--cores", "1")
+            second = len(calls.read_text().splitlines()) if calls.is_file() else 0
+        check("a second --screen starts no finished species and needs no solvent",
+              code == 0 and second == first and first > 0,
+              f"exit {code} first {first} second {second} {(out + err).strip()[:200]}")
+
+
+def test_explore_is_registered_and_named_in_the_skill():
+    print("\n#307: explore is a registered command, named in the skill, and "
+          "its --help is pasted into the README")
+    from pathlib import Path
+
+    from orcamon.cli import build_parser, subcommands
+
+    repo = Path(__file__).resolve().parents[1]
+    readme = (repo / "README.md").read_text(encoding="utf-8")
+    skill = (repo / "src" / "orcamon" / "skill" / "SKILL.md").read_text(
+        encoding="utf-8")
+    commands = subcommands(build_parser())
+    check("explore is a registered command with --screen and --status",
+          "explore" in commands, f"{sorted(commands)[:30]}")
+    check("the skill names explore in its prose", "orcamon explore" in skill,
+          "SKILL.md does not name it")
+    check("the README holds explore --help at COLUMNS=90",
+          "### `orcamon explore`" in readme and "with --screen: let Candidates"
+          in readme, "the README block is missing")
+
+
 def _resolved_shape(document, atoms):
     """The resolved copy as this test reads it: each change's kind and its two
     atoms' element and position in the EC the copy names."""
@@ -32749,6 +33051,12 @@ TESTS = [
     "test_propose_enumerate_refuses_a_product_past_max_changes",
     "test_propose_enumerate_given_product_ranks_fewest_changes_first",
     "test_propose_enumerate_mapped_gives_one_candidate",
+    "test_explore_screen_records_stability_and_reaction_energy",
+    "test_explore_screen_marks_an_open_shell_product",
+    "test_explore_screen_prints_the_ceilings_and_push_estimate",
+    "test_explore_screen_takes_and_records_the_solvent",
+    "test_explore_screen_resumes_and_reports_status",
+    "test_explore_is_registered_and_named_in_the_skill",
     "test_propose_product_bounds_its_search",
     "test_build_replaces_the_picked_atoms",
     "test_build_writes_a_checked_draft",
