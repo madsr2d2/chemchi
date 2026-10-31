@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import re
+import shlex
 import shutil
 import subprocess
 from pathlib import Path
@@ -212,16 +213,33 @@ def exploration_runs(document: dict, wanted=None) -> list:
     return found
 
 
-def exploration_lines(run: dict, cores: int, tree: str = "TREE") -> list:
-    """The four commands one exploration run lines up: the enumeration, the
-    screen, the push at +60 and the TS tier at K = 10 per docking."""
+def exploration_lines(run: dict, cores: int, tree: str = "TREE",
+                      given: str = "explore") -> list:
+    """The four commands one procedure run lines up: the enumeration, the
+    screen, the push and the TS tier. `given` says what the line is given:
+    the mapped reaction as one Candidate (no ceiling, no top), the product
+    with the exploration's ceiling and K, or two partners alone."""
     solvent = run.get("solvent") or "none"
     flags = f"--cores {cores}"
+    if given == "set":
+        propose = ("orcamon propose partners/A partners/B --enumerate --mapped "
+                   f"{shlex.quote(run['mapped'])} --out candidates.json")
+        push = f"orcamon explore {tree} --push {flags}"
+        ts = f"orcamon explore {tree} --ts {flags}"
+    elif given == "product":
+        propose = ("orcamon propose partners/A partners/B --enumerate --product "
+                   f"{shlex.quote(run['product'])} --out candidates.json")
+        push = f"orcamon explore {tree} --push --ceiling 60 {flags}"
+        ts = f"orcamon explore {tree} --ts --top 10 {flags}"
+    else:
+        propose = "orcamon propose partners/A partners/B --enumerate --out candidates.json"
+        push = f"orcamon explore {tree} --push --ceiling 60 {flags}"
+        ts = f"orcamon explore {tree} --ts --top 10 {flags}"
     return [
-        "orcamon propose partners/A partners/B --enumerate --out candidates.json",
+        propose,
         f"orcamon explore {tree} --screen --solvent {solvent} {flags}",
-        f"orcamon explore {tree} --push --ceiling 60 {flags}",
-        f"orcamon explore {tree} --ts --top 10 {flags}",
+        push,
+        ts,
     ]
 
 
@@ -266,71 +284,141 @@ def _job_wall_seconds(arm, tree, env) -> float:
     return round(total, 1)
 
 
+def _propose_line(given: str, run: dict) -> list:
+    """The `propose` argv that writes a run's candidates.json: the mapped
+    reaction as one Candidate, the product with the enumeration's bounds, or
+    the pair's whole enumeration."""
+    if given == "set":
+        return ["propose", "partners/A", "partners/B", "--enumerate", "--mapped",
+                run["mapped"], "--out", "candidates.json"]
+    if given == "product":
+        return ["propose", "partners/A", "partners/B", "--enumerate", "--product",
+                run["product"], "--out", "candidates.json"]
+    return ["propose", "partners/A", "partners/B", "--enumerate",
+            "--out", "candidates.json"]
+
+
 def run_exploration(arm, root, document, binaries, cores, limit_seconds, outcomes,
-                    wanted=None, log=print, created=None, development=False) -> list:
-    """Play the exploration line: enumerate each pair, screen it, push every
-    Candidate under +60, search the top 10 per docking, and score each entry
-    by the observed reaction the table holds."""
+                    wanted=None, log=print, created=None, development=False,
+                    given: str = "explore") -> list:
+    """Play a procedure line through `orcamon explore`: enumerate the run's
+    Candidates, screen them, push them, and search them for TSs. The
+    exploration line scores each entry by the table's reactions; the given-set
+    and given-product lines score each entry with the scorer's stages, reading
+    the Reaction folder's `c<rank>/ec-G/…` layout."""
     import time
 
-    from . import store
+    from . import record, scorer, store
     from orcamon.core import explore as exploration
 
     root = Path(root)
     root.mkdir(parents=True, exist_ok=True)
+    header = facts(binaries, cores, limit_seconds, driver="the procedure arm (no model)")
+    if development:
+        header["line"] = record.DEVELOPMENT
+    append_header(outcomes, header)
     by_id = {entry["id"]: entry for entry in document["entries"]}
-    chosen = exploration_runs(document, wanted)
+    chosen = (exploration_runs(document, wanted) if given == "explore"
+              else runs(document, wanted or None, given))
+    saved = store.read(outcomes)
     results = []
     for run in chosen:
-        tree = root / "runs" / f"explore-{run['number']}"
+        if given != "explore" and finished_runs(saved, run):
+            log(f"# run {run['number']}: finished, not scored again")
+            continue
+        folder = ("explore" if given == "explore" else
+                  "run" if given == "set" else "product")
+        tree = root / "runs" / f"{folder}-{run['number']}"
         tree.mkdir(parents=True, exist_ok=True)
         if created is not None:
             created.append(tree)
-        log(f"# explore {run['number']}: {' + '.join(run['smiles'])}")
+        log(f"# {'explore' if given == 'explore' else 'run'} {run['number']}: "
+            f"{' + '.join(run['smiles'])}")
+        started_at = time.time()
         env = run_env(arm, tree, binaries)
+        (tree / "partners").mkdir(parents=True, exist_ok=True)
         drafts = Drafts(arm, arm.scratch)
         try:
             for name in ("A", "B"):
                 drafts.ensure(tree, name, run["smiles"][0 if name == "A" else 1])
         except ArmError as exc:
-            log(f"# explore {run['number']}: built failed: {exc}")
-            continue
+            log(f"# {given} {run['number']}: built failed: {exc}")
 
         def run_command(argv):
             return subprocess.run([str(arm.bin / "orcamon"), *argv], cwd=tree,
                                   env=env, capture_output=True, text=True,
                                   timeout=limit_seconds)
 
+        refused = False
         if not (tree / "candidates.json").is_file():
-            propose = run_command(["propose", "partners/A", "partners/B",
-                                   "--enumerate", "--out", "candidates.json"])
+            propose = run_command(_propose_line(given, run))
             if propose.returncode != 0:
-                log(f"# explore {run['number']}: the enumeration failed: "
-                    f"{(propose.stdout + propose.stderr).strip()[-300:]}")
-                continue
+                text = (propose.stdout + propose.stderr).strip()[-300:]
+                if given == "explore":
+                    log(f"# explore {run['number']}: the enumeration failed: {text}")
+                    continue
+                (tree / "set.refused").write_text(text + "\n")
+                refused = True
         binary_flags = ["--orca", str(binaries["ORCA"]),
                         "--xtb", str(binaries["xtb"]),
                         "--crest", str(binaries["CREST"])]
-        screen_started = time.time()
-        screen = run_command(["explore", str(tree), "--screen", "--solvent",
-                              run.get("solvent") or "none", "--cores", str(cores),
-                              *binary_flags])
-        screen_seconds = round(time.time() - screen_started, 1)
-        if screen.returncode != 0:
-            log(f"# explore {run['number']}: the screen failed: "
-                f"{(screen.stdout + screen.stderr).strip()[-300:]}")
-            continue
-        for argv in (["explore", str(tree), "--push", "--ceiling", "60",
-                      "--cores", str(cores), *binary_flags],
-                     ["explore", str(tree), "--ts", "--top", "10",
-                      "--cores", str(cores), *binary_flags]):
-            done = run_command(argv)
-            if done.returncode != 0:
-                log(f"# explore {run['number']}: {argv[2]} failed: "
-                    f"{(done.stdout + done.stderr).strip()[-300:]}")
+        screen_seconds = 0.0
+        if not refused:
+            screen_started = time.time()
+            screen = run_command(["explore", str(tree), "--screen", "--solvent",
+                                  run.get("solvent") or "none", "--cores", str(cores),
+                                  *binary_flags])
+            screen_seconds = round(time.time() - screen_started, 1)
+            if screen.returncode != 0:
+                log(f"# {given} {run['number']}: the screen failed: "
+                    f"{(screen.stdout + screen.stderr).strip()[-300:]}")
+                continue
+            push = ["explore", str(tree), "--push"]
+            if given != "set":
+                push += ["--ceiling", "60"]
+            push += ["--cores", str(cores), *binary_flags]
+            ts = ["explore", str(tree), "--ts"]
+            if given != "set":
+                ts += ["--top", "10"]
+            ts += ["--cores", str(cores), *binary_flags]
+            for argv in (push, ts):
+                done = run_command(argv)
+                if done.returncode != 0:
+                    log(f"# {given} {run['number']}: {argv[2]} failed: "
+                        f"{(done.stdout + done.stderr).strip()[-300:]}")
         try:
             candidates = json.loads((tree / "candidates.json").read_text())
         except (OSError, ValueError):
+            candidates = None
+        if candidates is None and given == "explore":
+            continue
+        wall_s = round(time.time() - started_at, 1)
+        if given != "explore":
+            reader = scorer.ReactionReader(arm, tree)
+            siblings = [other for other in document["entries"]
+                        if other["scope"] == listing.IN_SCOPE
+                        and other["pair_key"] == run["pair_key"]
+                        and other["id"] not in run["serves"]]
+            for entry_id in run["serves"]:
+                entry = by_id[entry_id]
+                if scorer.screened_unstable(tree):
+                    result = scorer.no_stable_product(entry)
+                else:
+                    result = scorer.score_entry(entry, reader, tree, siblings)
+                result.update({"arm": "procedure", "wall_s": wall_s,
+                               "cgr": run["cgr"], "given": given,
+                               "option": None})
+                if development:
+                    result["development"] = True
+                store.append(outcomes, result, tree)
+                results.append(result)
+                extra = ""
+                if result.get("job"):
+                    extra = f" ({result['job']})"
+                elif result.get("reason"):
+                    extra = f" ({result['reason']})"
+                log(f"# run {run['number']} · {entry_id}: {result['verdict']}{extra}"
+                    f" · {wall_s} s")
             continue
         counts = exploration.read_status(tree, candidates)
         try:
@@ -407,10 +495,10 @@ def run_all(arm, root, document: dict, binaries: dict, cores: int,
 
     root = Path(root)
     root.mkdir(parents=True, exist_ok=True)
-    if given == "explore":
+    if given == "explore" or not peak_guess:
         return run_exploration(arm, root, document, binaries, cores, limit_seconds,
                                outcomes, wanted, log=log, created=created,
-                               development=development)
+                               development=development, given=given)
     by_id = {entry["id"]: entry for entry in document["entries"]}
     chosen = runs(document, wanted or None, given, peak_guess)
     saved = store.read(outcomes)

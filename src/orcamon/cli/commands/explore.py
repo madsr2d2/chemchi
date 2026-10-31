@@ -249,8 +249,10 @@ def _kept(document: dict, ceiling: float, allow_open_shell: bool) -> list:
 
 
 def _push_count(document: dict) -> int:
-    """The Candidates a push at the default ceiling would run."""
-    return len(_kept(document, DEFAULT_CEILING, bool(document["open_shell"])))
+    """The Candidates a push at the default ceiling would run; a mapped
+    document's one Candidate runs whatever its energy."""
+    return len(explore.chosen(document, DEFAULT_CEILING,
+                              bool(document["open_shell"])))
 
 
 def _screen_lines(document: dict) -> list:
@@ -261,11 +263,14 @@ def _screen_lines(document: dict) -> list:
     open_shell = sum(1 for result in results if result["open_shell"])
     lines = [f"candidates: {len(document['candidates'])} \u00b7 stable: {stable} \u00b7 "
              f"unstable: {unstable} \u00b7 open-shell: {open_shell}"]
-    counts = " \u00b7 ".join(f"+{ceiling}: "
-                             f"{len(_kept(document, ceiling, True))}"
-                             for ceiling in CEILINGS)
-    lines.append(f"ceiling {counts}")
-    pushed = len(_kept(document, DEFAULT_CEILING, bool(document["open_shell"])))
+    if explore.one_consent(document):
+        lines.append("ceiling: none (the mapped reaction's Candidate)")
+    else:
+        counts = " \u00b7 ".join(f"+{ceiling}: "
+                                 f"{len(_kept(document, ceiling, True))}"
+                                 for ceiling in CEILINGS)
+        lines.append(f"ceiling {counts}")
+    pushed = _push_count(document)
     minutes = pushed * PUSH_MINUTES
     lines.append(f"push: {pushed} Candidates, about {minutes:g} min")
     return lines
@@ -279,10 +284,13 @@ def _status_lines(document: dict, folder: Path) -> list:
         return lines
     lines.append(f"screen: {counts['stable']} stable, {counts['unstable']} unstable, "
                  f"{counts['open_shell']} open-shell")
-    if document["ceiling"] is None:
+    if explore.one_consent(document):
+        lines.append("ceiling: none (the mapped reaction's Candidate)")
+    elif document["ceiling"] is None:
         lines.append("ceiling: not chosen")
         return lines
-    lines.append(f"ceiling: {document['ceiling']:g} kcal/mol")
+    else:
+        lines.append(f"ceiling: {document['ceiling']:g} kcal/mol")
     lines.append(f"push: {counts['pushed']} pushed, {counts['reached']} reached "
                  f"the product")
     if counts["neb"] or counts["ts"]:
@@ -393,17 +401,22 @@ def _dockings(document: dict, candidates: list) -> dict:
 
 def _run_push(flags: _Flags, document: dict, path: Path) -> tuple:
     """The push tier: one docking per distinct Reacting pair, then every
-    Candidate under the ceiling pushed to its Target complex."""
+    Candidate under the ceiling pushed to its Target complex. A mapped
+    reaction's one Candidate has no ceiling: the screen alone decides."""
     if not any(candidate["screen"] is not None
                for candidate in document["candidates"]):
         raise UsageError("explore --push needs the product screen: run "
                          "--screen --solvent NAME first")
-    ceiling = (flags.ceiling if flags.ceiling is not None
-               else document["ceiling"] if document["ceiling"] is not None
-               else DEFAULT_CEILING)
-    explore.mark(document, ceiling)
-    candidates.write(path, document)
-    chosen = explore.kept(document, ceiling, bool(document["open_shell"]))
+    mapped = explore.one_consent(document)
+    if mapped:
+        ceiling = None
+    else:
+        ceiling = (flags.ceiling if flags.ceiling is not None
+                   else document["ceiling"] if document["ceiling"] is not None
+                   else DEFAULT_CEILING)
+        explore.mark(document, ceiling)
+        candidates.write(path, document)
+    chosen = explore.chosen(document, ceiling, bool(document["open_shell"]))
     folder = Path(flags.folder)
     notes = []
     if chosen:
@@ -413,13 +426,12 @@ def _run_push(flags: _Flags, document: dict, path: Path) -> tuple:
             arm = _arm(flags, binaries, launcher)
             env = arm.check_env(folder)
             preexisting = explore._preexisting(folder)
-            for rank in [candidate["rank"] for candidate in chosen]:
-                line = (f"orcamon propose --pick {rank} --candidates "
-                        f"candidates.json --out c{rank}/set.json")
-                failure = explore.drive(arm, folder, env, chain_view(folder, arm),
-                                        [line], preexisting)
+            for candidate in chosen:
+                failure = explore.write_set(arm, folder, env,
+                                            chain_view(folder, arm), document,
+                                            candidate)
                 if failure:
-                    notes.append(f"c{rank}: {failure}")
+                    notes.append(f"c{candidate['rank']}: {failure}")
             for name, group in sorted(_dockings(document, chosen).items()):
                 failure = explore.dock(arm, folder, env, document, group[0],
                                        cores, preexisting)
@@ -446,9 +458,15 @@ def _run_push(flags: _Flags, document: dict, path: Path) -> tuple:
         minutes = 0.0
         peaks = {}
     reached = sum(1 for state in peaks.values() if state["reached"])
+    if mapped:
+        noun = "Candidate" if wanted == 1 else "Candidates"
+        next_line = (f"ts: {wanted} {noun} (the mapped reaction, no top), "
+                     f"about {minutes:g} min")
+    else:
+        next_line = (f"ts: {wanted} Candidates (top {explore.TOP} per docking), "
+                     f"about {minutes:g} min")
     lines = [f"pushed: {len(chosen)} Candidates \u00b7 reached the product: {reached}",
-             f"ts: {wanted} Candidates (top {explore.TOP} per docking), "
-             f"about {minutes:g} min"]
+             next_line]
     lines += notes
     return lines, {"ceiling": ceiling, "pushed": len(chosen), "reached": reached,
                    "ts": wanted, "notes": notes}
@@ -463,14 +481,16 @@ def chain_view(folder: Path, arm) -> object:
 
 def _run_ts(flags: _Flags, document: dict, path: Path) -> tuple:
     """The TS tier: NEB-TS, its gate, the IRC and the push fallback for the
-    top K Candidates by push peak per docking, then `explore.md`."""
-    if document["ceiling"] is None:
+    top K Candidates by push peak per docking, then `explore.md`. A mapped
+    reaction's one Candidate is taken without a ceiling or a top."""
+    mapped = explore.one_consent(document)
+    if document["ceiling"] is None and not mapped:
         raise UsageError("explore --ts needs a ceiling: run --push first")
     top = flags.top if flags.top is not None else explore.TOP
     if top < 1:
         raise UsageError("--top takes at least 1")
-    chosen = explore.kept(document, document["ceiling"],
-                          bool(document["open_shell"]))
+    chosen = explore.chosen(document, document["ceiling"],
+                            bool(document["open_shell"]))
     folder = Path(flags.folder)
     if not chosen:
         raise UsageError("explore --ts: no Candidate is under the ceiling")
@@ -488,7 +508,7 @@ def _run_ts(flags: _Flags, document: dict, path: Path) -> tuple:
         if not pushed:
             raise UsageError("explore --ts: no Candidate has been pushed: run "
                              "--push first")
-        selected = explore.top(document, pushed, peaks, top)
+        selected = pushed if mapped else explore.top(document, pushed, peaks, top)
         for candidate in selected:
             failure = explore.ts_candidate(arm, folder, env, document, candidate,
                                            cores, preexisting)

@@ -57,6 +57,8 @@ from test_orcamon import (  # noqa: E402
     _bench_ts,
     _bench_write_set,
     _bench_xyz,
+    _explore_prepare,
+    _explore_ts_outputs,
     _json,
     _multi_guest_docker_job,
     _new_smiles_job,
@@ -64,6 +66,7 @@ from test_orcamon import (  # noqa: E402
     _orcamon,
     _partner_drafts,
     _propose_product,
+    _screen_standin,
     _suite_tmpdir,
     check,
 )
@@ -92,9 +95,8 @@ def test_propose_product_writes_one_set_and_the_benchmark_line_runs():
     with tempfile.TemporaryDirectory() as tmp:
         base = Path(tmp)
         standins = _bench_arm_standins(base)
-        tree = base / "scratch" / "orcamon-scenarios" / "benchmark" / "runs" / "run-1"
+        tree = base / "scratch" / "orcamon-scenarios" / "benchmark" / "runs" / "product-1"
         prepared = _bench_arm_prepare(base)
-        (tree / "set.json").unlink()
         entry = _bench_pair_entry(
             "T1",
             (["C", "C"] + ["H"] * 4, [(0, 1), (0, 2), (0, 3), (1, 4), (1, 5)]),
@@ -108,14 +110,16 @@ def test_propose_product_writes_one_set_and_the_benchmark_line_runs():
         env = _bench_arm_env(base, base / "calls.log", tree, prepared)
         done = _bench_arm_run(repo, base, standins, outcome, base / "record",
                               "--entries", "T1", "--set", str(setfile),
-                              "--given", "product", "--keep", env=env)
+                              "--given", "product", "--keep", env=env,
+                              chain_experiment=False)
         lines = [json.loads(line) for line in outcome.read_text().splitlines()
                  if line.strip() and '"entry"' in line]
-        check("the given-product line writes the set and no refusal",
-              done.returncode == 0 and (tree / "set.json").is_file()
+        check("the given-product line enumerates its Candidates and refuses "
+              "nothing",
+              done.returncode == 0 and (tree / "candidates.json").is_file()
               and not (tree / "set.refused").is_file(),
               f"{(done.stdout + done.stderr)[-300:]} "
-              f"{sorted(p.name for p in tree.glob('set*'))}")
+              f"{sorted(p.name for p in tree.glob('*'))}")
         check("the run is no longer built failed for non-equivalent sets",
               not (lines and "non-equivalent smallest sets"
                    in (lines[0].get("reason") or "")),
@@ -933,7 +937,8 @@ def test_the_benchmark_solution_arm_plans_alpb():
 
     repo = Path(__file__).resolve().parents[1]
     solution = repo / "docs" / "skill-evals" / "benchmark" / "solution.json"
-    done = _bench_arm(repo, "--entries", "S1", "--set", str(solution))
+    done = _bench_arm(repo, "--entries", "S1", "--set", str(solution),
+                      "--peak-guess")
     check("the S1 plan is printed", done.returncode == 0,
           (done.stdout + done.stderr)[-400:])
     lines = [line for line in done.stdout.splitlines()
@@ -946,7 +951,7 @@ def test_the_benchmark_solution_arm_plans_alpb():
     check("the docking line carries --solvent water",
           docks and "--solvent water" in docks[0], f"{docks[:1]}")
 
-    r1 = _bench_arm(repo, "--entries", "R1")
+    r1 = _bench_arm(repo, "--entries", "R1", "--peak-guess")
     check("R1's gas-phase plan has no ALPB keyword and no --solvent",
           r1.returncode == 0 and "ALPB" not in r1.stdout
           and "--solvent" not in r1.stdout,
@@ -955,7 +960,8 @@ def test_the_benchmark_solution_arm_plans_alpb():
     # A flexible solution partner gets a CREST line, and it carries the solvent.
     flexible = None
     for entry_id in ("S11", "S15", "S16", "S18", "S3"):
-        dry = _bench_arm(repo, "--entries", entry_id, "--set", str(solution))
+        dry = _bench_arm(repo, "--entries", entry_id, "--set", str(solution),
+                             "--peak-guess")
         if any("--crest" in line for line in dry.stdout.splitlines()):
             flexible = (entry_id, dry)
             break
@@ -1652,7 +1658,8 @@ def test_the_benchmark_arm_dry_prints_the_set_chain_in_order():
         two_set = _bench_set(root / "two", [two])
 
         def plan(entry_id, setfile):
-            done = _bench_arm(repo, "--entries", entry_id, "--set", str(setfile))
+            done = _bench_arm(repo, "--entries", entry_id, "--set", str(setfile),
+                              "--peak-guess")
             return done.stdout.splitlines()
 
         order = [
@@ -1739,7 +1746,8 @@ def test_the_benchmark_arm_plan_matches_the_full_plan():
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         setfile = _bench_set(root, [entry])
-        full = _bench_arm(repo, "--entries", "S2", "--set", str(setfile)).stdout
+        full = _bench_arm(repo, "--entries", "S2", "--set", str(setfile),
+                          "--peak-guess").stdout
 
         def full_line(prefix):
             return _bench_plan_line(full, prefix)
@@ -3531,8 +3539,8 @@ def test_the_benchmark_arm_lists_its_runs():
     check("exactly R80 R81, R83 R87 and R92 R93 share a run",
           shared == [("R80", "R81"), ("R83", "R87"), ("R92", "R93")],
           f"{shared}")
-    check("the header counts the runs and the set's forming bonds",
-          done.stdout.splitlines()[:1] == ["# 56 runs over 118 forming bonds"],
+    check("the header counts the runs",
+          done.stdout.splitlines()[:1] == ["# 56 runs"],
           done.stdout.splitlines()[:1])
     served = collections.Counter(entry for _header, entries in runs for entry in entries)
     from benchmark import listing
@@ -3543,10 +3551,9 @@ def test_the_benchmark_arm_lists_its_runs():
           set(served) == in_scope and set(served.values()) == {1},
           f"{sorted(in_scope - set(served))} {sorted(set(served) - in_scope)} "
           f"{collections.Counter(served.values())}")
-    failures = [line for line in done.stdout.splitlines() if "built failed" in line]
-    check("no entry fails to build: R69's [SiH2] is rebuilt as the set's singlet",
-          failures == [] and "orcamon new --smiles '[SiH2]' --mult 1 --no-focus "
-          "--draft partners/A" in done.stdout.splitlines(), f"{failures}")
+    check("no entry fails to build",
+          not any("built failed" in line for line in done.stdout.splitlines()),
+          f"{[line for line in done.stdout.splitlines() if 'built failed' in line][:2]}")
 
 
 def test_the_benchmark_arm_builds_r69_as_the_singlet():
@@ -3555,7 +3562,7 @@ def test_the_benchmark_arm_builds_r69_as_the_singlet():
     from pathlib import Path
 
     repo = Path(__file__).resolve().parents[1]
-    done = _bench_arm(repo, "--entries", "R69")
+    done = _bench_arm(repo, "--entries", "R69", "--peak-guess")
     lines = done.stdout.splitlines()
     check("the run is the only one and names R69's pair",
           done.returncode == 0 and "# 1 runs over 2 forming bonds" in lines
@@ -3808,7 +3815,8 @@ def test_the_benchmark_arm_keeps_the_meant_spin_state():
                                  ("[SiH2]", "[H][H]"))
         (root / "spin").mkdir()
         done = _bench_arm(repo, "--entries", "S2",
-                          "--set", str(_bench_set(root / "spin", [spin])))
+                          "--set", str(_bench_set(root / "spin", [spin])),
+                          "--peak-guess")
         line = _bench_plan_line(done.stdout, "orcamon new --smiles '[SiH2]'")
         check("the silylene is written with --mult 1",
               _bench_option(line, "--mult") == "1", (done.stdout + done.stderr)[-400:])
@@ -3819,7 +3827,8 @@ def test_the_benchmark_arm_keeps_the_meant_spin_state():
                                     ("[CH3]", "[H]"))
         (root / "radical").mkdir()
         done = _bench_arm(repo, "--entries", "S3",
-                          "--set", str(_bench_set(root / "radical", [radical])))
+                          "--set", str(_bench_set(root / "radical", [radical])),
+                          "--peak-guess")
         check("a doublet partner is not given --mult 1, and is named built failed",
               "--mult" not in done.stdout
               and "S3: built failed: [CH3]: multiplicity 2 (orcamon) vs 1 (set)"
@@ -4512,7 +4521,8 @@ def test_the_benchmark_arm_lines_run_past_argument_checking():
     one["mapped"] = "[CH4:1].[CH4:2]>>[CH3:1][CH3:2]"
     one_set = _bench_set(Path(tempfile.mkdtemp()), [one])
     cases = [("R4", ()), ("R75", ()), ("S2", ("--set", str(one_set))),
-             ("R4", ("--given", "explore"))]
+             ("R4", ("--given", "explore")), ("R1", ("--given", "product")),
+             ("R4", ("--given", "set")), ("R4", ("--peak-guess",))]
 
     problems, focus, solvent = [], [], []
     with _bench_orcamon_on_path(repo, None) as env:
@@ -4522,7 +4532,7 @@ def test_the_benchmark_arm_lines_run_past_argument_checking():
                   (done.stdout + done.stderr)[-400:])
             plans, current = [], None
             for line in done.stdout.splitlines():
-                if line.startswith("# run "):
+                if line.startswith(("# run ", "# explore ")):
                     current = []
                     plans.append(current)
                 elif current is not None and (line.startswith("orcamon ")
@@ -4530,18 +4540,21 @@ def test_the_benchmark_arm_lines_run_past_argument_checking():
                     current.append(fill(line))
             check(f"{entry_id} prints at least one run's lines", plans and plans[0],
                   done.stdout[:200])
-            exploring = "--given" in extra and "explore" in extra
+            # The given-set, given-product and exploration lines plan the
+            # commands an exploration runs; the peak-guess experiment still
+            # plans the chain's own steps, which this test runs.
+            command_plan = "--peak-guess" not in extra
             for lines in plans:
                 for line in lines:
                     if not line.startswith("orcamon "):
                         continue
-                    if not exploring and line.split()[1] in (
+                    if not command_plan and line.split()[1] in (
                             "new", "derive", "dock", "displace", "run") \
                             and "--no-focus" not in line:
                         focus.append(f"{entry_id}: {line}")
-                    if not exploring and ("--solvent" in line or "ALPB(" in line):
+                    if not command_plan and ("--solvent" in line or "ALPB(" in line):
                         solvent.append(f"{entry_id}: {line}")
-            if exploring:
+            if command_plan:
                 scratch = Path(tempfile.mkdtemp())
                 for lines in plans:
                     for line in lines:
@@ -4690,9 +4703,13 @@ def _bench_arm_env(base, log, tree, prepared, fail=None):
     return env
 
 
-def _bench_arm_run(repo, base, standins, outcomes, out, *extra, env=None, timeout=600):
+def _bench_arm_run(repo, base, standins, outcomes, out, *extra, env=None, timeout=600,
+                   chain_experiment=True):
     """`run.py --benchmark --arm procedure` with the stand-ins the test
-    wrote, and its own scratch root under `base`."""
+    wrote, and its own scratch root under `base`. `chain_experiment` adds
+    `--peak-guess`, the labelled experiment line that drives the chain
+    directly: the chain tests use it, since the shipped given-set and
+    given-product lines run through `orcamon explore`."""
     import os
     import subprocess
     import sys
@@ -4706,7 +4723,7 @@ def _bench_arm_run(repo, base, standins, outcomes, out, *extra, env=None, timeou
          "--orca", str(standins["orca"]), "--xtb", str(standins["xtb"]),
          "--crest", str(standins["crest"]),
          "--outcomes", str(outcomes), "--out", str(out),
-         *extra],
+         *extra, *(["--peak-guess"] if chain_experiment else [])],
         capture_output=True, text=True, timeout=timeout, env=env)
 
 
@@ -4784,7 +4801,7 @@ def test_the_benchmark_exploration_line_scores_a_pair():
              "CREST": standins["crest"]},
             1, 600, outcomes, wanted=None, log=lambda *args: None)
         lines = [json.loads(line) for line in outcomes.read_text().splitlines()
-                 if line.strip()]
+                 if line.strip() and '"entry"' in line]
         check("both of the pair's references are scored as hits",
               len(results) == 2 and all(line["verdict"] == "hit" for line in lines),
               f"{lines[:2]}")
@@ -4804,6 +4821,184 @@ def test_the_benchmark_exploration_line_scores_a_pair():
         check("the record renders the exploration line",
               "## The exploration line" in text
               and "reference reached" in text, text[-600:])
+
+
+# The given-set and given-product lines' synthetic pair, mapped with every
+# atom explicit so the mapping is balanced: two methanes to ethane and H2, and
+# methane and water to methanol and H2 (the screen's unstable product).
+_BENCH_MAPPED_ETHANE = (
+    "[H:2][C:1]([H:3])([H:4])[H:5].[H:7][C:6]([H:8])([H:9])[H:10]>>"
+    "[H:4][C:1]([H:3])([H:5])[C:6]([H:8])([H:9])[H:10].[H:2][H:7]")
+_BENCH_MAPPED_METHANOL = (
+    "[H:2][C:1]([H:3])([H:4])[H:5].[H:7][O:6][H:8]>>"
+    "[H:3][C:1]([H:4])([H:5])[O:6][H:8].[H:2][H:7]")
+
+
+def _bench_explore_hit_entry():
+    """The pair the given-set and given-product runs search: two methanes
+    whose four-change set forms the C-C and H-H bonds while breaking one C-H
+    on each side."""
+    atoms = [(1, "C", 0), (2, "H", 0), (3, "H", 0), (4, "H", 0), (5, "H", 0),
+             (6, "C", 1), (7, "H", 1), (8, "H", 1), (9, "H", 1), (10, "H", 1)]
+    bonds = [(1, 3, "kept"), (1, 4, "kept"), (1, 5, "kept"),
+             (6, 8, "kept"), (6, 9, "kept"), (6, 10, "kept"),
+             (1, 2, "broken"), (6, 7, "broken"),
+             (1, 6, "formed"), (2, 7, "formed")]
+    entry = _bench_entry("S2", atoms, bonds, smiles=("C", "C"),
+                         forming=[[1, 6]])
+    entry["mapped"] = _BENCH_MAPPED_ETHANE
+    return entry
+
+
+def _bench_explore_unstable_entry():
+    """The pair whose screen product rearranges: methane and water, mapped to
+    methanol and H2, with the stand-in's methanol moving."""
+    atoms = [(1, "C", 0), (2, "H", 0), (3, "H", 0), (4, "H", 0), (5, "H", 0),
+             (6, "O", 1), (7, "H", 1), (8, "H", 1)]
+    bonds = [(1, 3, "kept"), (1, 4, "kept"), (1, 5, "kept"), (6, 8, "kept"),
+             (1, 2, "broken"), (6, 7, "broken"),
+             (1, 6, "formed"), (2, 7, "formed")]
+    entry = _bench_entry("U1", atoms, bonds, smiles=("C", "O"),
+                         forming=[[1, 6]])
+    entry["mapped"] = _BENCH_MAPPED_METHANOL
+    return entry
+
+
+def _bench_screen_results(ethane=-19.5):
+    """The screen stand-in's energies, keyed by a species'
+    `smiles|charge|unpaired`: ethane and H2 hold their graphs, methanol moves
+    its last atom and so rearranges. Two methanes at -10 Eh each are -20 Eh
+    together, so ethane at -19.5 Eh is 0.5 Eh below them: (-313) kcal/mol.
+    At -18.9 Eh it is (+0.1 Eh) 62.75 kcal/mol above them, past +60."""
+    return {
+        "C|0|0": {"energy": -10.0},
+        "O|0|0": {"energy": -10.0},
+        "[H]C([H])([H])C([H])([H])[H]|0|0": {"energy": ethane},
+        "[H][H]|0|0": {"energy": -1.0},
+        "[H]OC([H])([H])[H]|0|0": {"energy": -40.0, "move": 5.0},
+    }
+
+
+def _bench_product_split():
+    """The Target complex and PC of the four-change set: the carbons at a
+    bond's length, and the two hydrogens that leave them for H2 together."""
+    atoms = list(_bench_pair_atoms(1.40))
+    atoms[1], atoms[6] = ("H", 0.0, 2.00, 0.0), ("H", 0.0, 2.90, 0.0)
+    return atoms
+
+
+def _bench_explore_prepared(base, ranks=(1,)):
+    """The stand-in ORCA's outputs for an exploration's chain: the docking and
+    each Candidate's `c<rank>/ec-1` through its Target, its TS and the PC of
+    the four-change set."""
+    from pathlib import Path
+
+    target = _bench_product_split()
+    entries = [{"second": False, "target": target} for _rank in ranks]
+    _explore_prepare(base, list(ranks), entries)
+    prepared = Path(base) / "prepared"
+    for rank in ranks:
+        _explore_ts_outputs(prepared, rank, second=False, product=target)
+    return prepared
+
+
+def test_the_benchmark_procedure_arm_runs_the_given_set_through_explore():
+    print("\n#312: the given-set line enumerates its mapped reaction, then "
+          "screens, pushes and searches it through explore; an entry is a hit "
+          "and the screen's unstable product is no stable product")
+    import json
+    import tempfile
+    from pathlib import Path
+
+    repo = Path(__file__).resolve().parents[1]
+    with tempfile.TemporaryDirectory() as tmp:
+        base = Path(tmp)
+        hit = _bench_explore_hit_entry()
+        unstable = _bench_explore_unstable_entry()
+        setfile = _bench_set(base, [hit, unstable])
+        standins = _bench_arm_standins(base)
+        # The Candidate is past the +60 default: a mapped folder has no
+        # ceiling, so it is pushed all the same.
+        screen = _screen_standin(base, _bench_screen_results(ethane=-18.9))
+        prepared = _bench_explore_prepared(base, ranks=(1,))
+        tree = base / "scratch" / "orcamon-scenarios" / "benchmark" / "runs" / "run-1"
+        outcome = base / "outcomes.jsonl"
+        env = _bench_arm_env(base, base / "calls.log", tree, prepared)
+        env["FAKE_XTB_RESULTS"] = str(base / "results.json")
+        env["FAKE_XTB_CALLS"] = str(base / "screen-calls.log")
+        done = _bench_arm_run(repo, base, {**standins, "xtb": screen}, outcome,
+                              base / "record", "--entries", "S2,U1",
+                              "--set", str(setfile), "--keep", env=env,
+                              chain_experiment=False)
+        check("the run exits 0", done.returncode == 0,
+              (done.stdout + done.stderr)[-600:])
+        lines = [json.loads(line) for line in outcome.read_text().splitlines()
+                 if line.strip() and '"entry"' in line]
+        by_id = {line["entry"]: line for line in lines}
+        check("the enumeration, screen, push and TS all ran the mapped "
+              "reaction through explore",
+              (tree / "candidates.json").is_file()
+              and (tree / "c1" / "ec-1" / "push" / "s1" / "job.inp").is_file()
+              and (tree / "c1" / "ec-1" / "ts" / "job.inp").is_file()
+              and (tree / "explore.md").is_file(),
+              f"{sorted(path.name for path in tree.iterdir()) if tree.is_dir() else 'no tree'}")
+        screened = json.loads((tree / "candidates.json").read_text())
+        energy = screened["candidates"][0]["screen"]["energy_kcal"]
+        check("the Candidate is past +60, and a mapped folder pushes it anyway",
+              screened["ceiling"] is None and energy is not None and energy > 60
+              and (tree / "c1" / "ec-1" / "push" / "s1" / "job.inp").is_file(),
+              f"ceiling {screened['ceiling']} energy {energy}")
+        check("the given-set line's entry is scored a hit through explore",
+              by_id.get("S2", {}).get("verdict") == "hit",
+              f"{by_id.get('S2')}")
+        check("and the screen's unstable product is no stable product",
+              by_id.get("U1", {}).get("verdict") == "no stable product"
+              and by_id["U1"].get("given") == "set",
+              f"{by_id.get('U1')}")
+
+
+def test_the_benchmark_procedure_arm_runs_the_given_product_through_explore():
+    print("\n#312: the given-product line enumerates the product's Candidates, "
+          "then screens, pushes and searches them through explore")
+    import json
+    import tempfile
+    from pathlib import Path
+
+    repo = Path(__file__).resolve().parents[1]
+    with tempfile.TemporaryDirectory() as tmp:
+        base = Path(tmp)
+        hit = _bench_explore_hit_entry()
+        unstable = _bench_explore_unstable_entry()
+        setfile = _bench_set(base, [hit, unstable])
+        standins = _bench_arm_standins(base)
+        screen = _screen_standin(base, _bench_screen_results())
+        prepared = _bench_explore_prepared(base, ranks=(1,))
+        tree = base / "scratch" / "orcamon-scenarios" / "benchmark" / "runs" / "product-1"
+        outcome = base / "outcomes.jsonl"
+        env = _bench_arm_env(base, base / "calls.log", tree, prepared)
+        env["FAKE_XTB_RESULTS"] = str(base / "results.json")
+        env["FAKE_XTB_CALLS"] = str(base / "screen-calls.log")
+        done = _bench_arm_run(repo, base, {**standins, "xtb": screen}, outcome,
+                              base / "record", "--entries", "S2,U1",
+                              "--set", str(setfile), "--given", "product",
+                              "--keep", env=env, chain_experiment=False)
+        check("the run exits 0", done.returncode == 0,
+              (done.stdout + done.stderr)[-600:])
+        lines = [json.loads(line) for line in outcome.read_text().splitlines()
+                 if line.strip() and '"entry"' in line]
+        by_id = {line["entry"]: line for line in lines}
+        check("the product's only Candidate ran the three tiers through explore",
+              (tree / "candidates.json").is_file()
+              and (tree / "c1" / "ec-1" / "ts" / "job.inp").is_file()
+              and (tree / "explore.md").is_file(),
+              f"{sorted(path.name for path in tree.iterdir()) if tree.is_dir() else 'no tree'}")
+        check("the given-product line's entry is scored a hit through explore",
+              by_id.get("S2", {}).get("verdict") == "hit"
+              and by_id["S2"].get("given") == "product",
+              f"{by_id.get('S2')}")
+        check("and the screen's unstable product is no stable product",
+              by_id.get("U1", {}).get("verdict") == "no stable product",
+              f"{by_id.get('U1')}")
 
 
 def test_the_benchmark_procedure_arm_needs_its_binaries():
@@ -5064,19 +5259,23 @@ def test_the_benchmark_arm_records_a_refused_resolve():
 
 
 def test_the_benchmark_given_product_dry_line():
-    print("\n#280: the given-product route plans propose --product with the map "
-          "numbers removed")
+    print("\n#280, #312: the given-product route enumerates the product's "
+          "Candidates and plans the explore tiers with the map numbers removed")
     import re
     from pathlib import Path
 
     repo = Path(__file__).resolve().parents[1]
     done = _bench_arm(repo, "--given", "product", "--entries", "R1")
-    line = _bench_plan_line(done.stdout,
-                            "orcamon propose partners/A partners/B --product")
-    check("the dry plan prints the --product line for R1", bool(line),
-          f"{(done.stdout + done.stderr)[-500:]}")
+    line = _bench_plan_line(
+        done.stdout, "orcamon propose partners/A partners/B --enumerate --product")
+    check("the dry plan prints the --enumerate --product line for R1",
+          bool(line), f"{(done.stdout + done.stderr)[-500:]}")
     check("the product has no atom-map number left in it",
           line and not re.search(r":\d+(?=[\]])", line), line)
+    check("the three explore tiers are planned beside it",
+          "--screen --solvent" in done.stdout
+          and "--push --ceiling 60" in done.stdout
+          and "--ts --top 10" in done.stdout, done.stdout[-600:])
     check("the mapped line is not planned", "--mapped" not in done.stdout,
           f"{[item for item in done.stdout.splitlines() if '--mapped' in item][:2]}")
 
@@ -5092,33 +5291,32 @@ def test_the_benchmark_given_product_records_a_refusal():
     with tempfile.TemporaryDirectory() as tmp:
         base = Path(tmp)
         standins = _bench_arm_standins(base)
-        tree = base / "scratch" / "orcamon-scenarios" / "benchmark" / "runs" / "run-1"
+        tree = base / "scratch" / "orcamon-scenarios" / "benchmark" / "runs" / "product-1"
         prepared = _bench_arm_prepare(base)
-        # The product route writes the set itself: the prepared partner set
-        # would make the plan skip propose.
-        (tree / "set.json").unlink()
         entry = _bench_arm_entry()
-        # A product of another formula: the route refuses it before the search.
+        # A product of another formula: the enumeration refuses it before the
+        # screen.
         entry["mapped"] = "[CH4:1].[CH4:2]>>[CH4:1].[NH3:2]"
         setfile = _bench_set(base, [entry])
         outcome = base / "outcomes.jsonl"
         env = _bench_arm_env(base, base / "calls.log", tree, prepared)
         done = _bench_arm_run(repo, base, standins, outcome, base / "record",
                               "--entries", "S2", "--set", str(setfile),
-                              "--given", "product", "--keep", env=env)
+                              "--given", "product", "--keep", env=env,
+                              chain_experiment=False)
         check("the run exits 0", done.returncode == 0,
               (done.stdout + done.stderr)[-500:])
         refused = tree / "set.refused"
-        check("the refusal is written at the run's root, beside the set",
+        check("the refusal is written at the Reaction folder's root",
               refused.is_file() and refused.read_text().strip(), f"{refused}")
         lines = [json.loads(line) for line in outcome.read_text().splitlines()
                  if line.strip() and '"entry"' in line]
         check("the entry is built failed with the refusal as its reason, given "
-              "the product",
+              "the product, and no option",
               lines and lines[0]["verdict"] == "built failed"
               and "the product's formula" in (lines[0].get("reason") or "")
               and lines[0].get("given") == "product"
-              and lines[0].get("option") == 1, f"{lines[:1]}")
+              and lines[0].get("option") is None, f"{lines[:1]}")
 
 
 def test_the_benchmark_record_separates_the_given_product():
@@ -5703,51 +5901,73 @@ def test_the_benchmark_procedure_arm_takes_the_fallback_after_another_reaction()
 
 
 def test_the_benchmark_procedure_arm_takes_the_push_peak_as_its_ts_guess_on_request():
-    print("\n#294: --peak-guess gives the NEB-TS the push's peak as its TS guess, "
-          "and the record's driver says so; without it the NEB-TS has none")
+    print("\n#294, #312: --peak-guess gives the NEB-TS the push's peak as its TS "
+          "guess, and the record's driver says so; the shipped given-set line's "
+          "NEB-TS has none")
     import json
     import tempfile
     from pathlib import Path
 
     repo = Path(__file__).resolve().parents[1]
-    for asked, name in ((True, "asked"), (False, "plain")):
-        with tempfile.TemporaryDirectory() as tmp:
-            base = Path(tmp)
-            standins = _bench_arm_standins(base)
-            entry = _bench_arm_entry()
-            prepared = _bench_fallback_prepare(base, entry)
-            tree = (base / "scratch" / "orcamon-scenarios" / "benchmark" / "runs"
-                    / "run-1")
-            outcomes = base / "outcomes.jsonl"
-            env = _bench_arm_env(base, base / "calls.log", tree, prepared)
-            done = _bench_arm_run(repo, base, standins, outcomes, base / "record",
-                                  "--entries", "S2", "--set",
-                                  str(_bench_set(base, [entry])), "--keep",
-                                  *(["--peak-guess"] if asked else []), env=env)
-            check(f"the {name} run exits 0", done.returncode == 0,
-                  (done.stdout + done.stderr)[-500:])
-            neb = tree / "ec-1" / "ts" / "job.inp"
-            text = neb.read_text() if neb.is_file() else ""
-            header = next((json.loads(line)["header"] for line
-                           in outcomes.read_text().splitlines()
-                           if '"header"' in line), {}) if outcomes.is_file() else {}
-            guessed = 'TS "tsguess.xyz"' in text
-            if asked:
-                guess = tree / "ec-1" / "ts" / "tsguess.xyz"
-                peak = tree / "ec-1" / "push" / "s4" / "job.xyz"
-                check("the NEB-TS draft names the TS guess", guessed, text)
-                check("and the guess is the peak's geometry, s4",
-                      guess.is_file() and peak.is_file()
-                      and _bench_geometry(guess) == _bench_geometry(peak),
-                      f"{base}")
-                check("and the record's driver names the guess",
-                      "push's peak" in header.get("driver", ""), f"{header}")
-            else:
-                check("the plain NEB-TS draft has no TS guess",
-                      neb.is_file() and not guessed, text)
-                check("and the plain driver is the arm's own",
-                      header.get("driver") == "the procedure arm (no model)",
-                      f"{header}")
+    with tempfile.TemporaryDirectory() as tmp:
+        base = Path(tmp)
+        standins = _bench_arm_standins(base)
+        entry = _bench_arm_entry()
+        prepared = _bench_fallback_prepare(base, entry)
+        tree = (base / "scratch" / "orcamon-scenarios" / "benchmark" / "runs"
+                / "run-1")
+        outcomes = base / "outcomes.jsonl"
+        env = _bench_arm_env(base, base / "calls.log", tree, prepared)
+        done = _bench_arm_run(repo, base, standins, outcomes, base / "record",
+                              "--entries", "S2", "--set",
+                              str(_bench_set(base, [entry])), "--keep",
+                              env=env, chain_experiment=True)
+        check("the asked run exits 0", done.returncode == 0,
+              (done.stdout + done.stderr)[-500:])
+        neb = tree / "ec-1" / "ts" / "job.inp"
+        text = neb.read_text() if neb.is_file() else ""
+        header = next((json.loads(line)["header"] for line
+                       in outcomes.read_text().splitlines()
+                       if '"header"' in line), {}) if outcomes.is_file() else {}
+        guessed = 'TS "tsguess.xyz"' in text
+        guess = tree / "ec-1" / "ts" / "tsguess.xyz"
+        peak = tree / "ec-1" / "push" / "s4" / "job.xyz"
+        check("the NEB-TS draft names the TS guess", guessed, text)
+        check("and the guess is the peak's geometry, s4",
+              guess.is_file() and peak.is_file()
+              and _bench_geometry(guess) == _bench_geometry(peak),
+              f"{base}")
+        check("and the record's driver names the guess",
+              "push's peak" in header.get("driver", ""), f"{header}")
+
+    # The shipped line runs the same chain through explore, with no guess.
+    with tempfile.TemporaryDirectory() as tmp:
+        base = Path(tmp)
+        standins = _bench_arm_standins(base)
+        hit = _bench_explore_hit_entry()
+        prepared = _bench_explore_prepared(base, ranks=(1,))
+        screen = _screen_standin(base, _bench_screen_results())
+        tree = (base / "scratch" / "orcamon-scenarios" / "benchmark" / "runs"
+                / "run-1")
+        outcomes = base / "outcomes.jsonl"
+        env = _bench_arm_env(base, base / "calls.log", tree, prepared)
+        env["FAKE_XTB_RESULTS"] = str(base / "results.json")
+        env["FAKE_XTB_CALLS"] = str(base / "screen-calls.log")
+        done = _bench_arm_run(repo, base, {**standins, "xtb": screen}, outcomes,
+                              base / "record", "--entries", "S2", "--set",
+                              str(_bench_set(base, [hit])), "--keep", env=env,
+                              chain_experiment=False)
+        check("the plain run exits 0", done.returncode == 0,
+              (done.stdout + done.stderr)[-500:])
+        neb = tree / "c1" / "ec-1" / "ts" / "job.inp"
+        text = neb.read_text() if neb.is_file() else ""
+        header = next((json.loads(line)["header"] for line
+                       in outcomes.read_text().splitlines()
+                       if '"header"' in line), {}) if outcomes.is_file() else {}
+        check("the plain NEB-TS draft has no TS guess",
+              neb.is_file() and 'TS "tsguess.xyz"' not in text, text[-400:])
+        check("and the plain driver is the arm's own",
+              header.get("driver") == "the procedure arm (no model)", f"{header}")
 
 
 def test_the_benchmark_procedure_arm_labels_a_development_line_on_request():
@@ -5947,7 +6167,7 @@ def test_the_benchmark_procedure_arm_is_interrupted():
              "--set", str(setfile),
              "--orca", str(standins["orca"]), "--xtb", str(standins["xtb"]),
              "--crest", str(standins["crest"]), "--outcomes", str(outcomes),
-             "--out", str(base / "record"), "--keep"],
+             "--out", str(base / "record"), "--keep", "--peak-guess"],
             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env)
         deadline = time.time() + 60
         while time.time() < deadline and not (pidfile.is_file()
@@ -6652,7 +6872,7 @@ def test_the_benchmark_arm_docks_a_flexible_partner_from_its_crest_job():
         scratch.mkdir()
         env = dict(os.environ)
         env["TMPDIR"] = str(scratch)
-        done = _bench_arm(repo, "--cores", "24", env=env)
+        done = _bench_arm(repo, "--cores", "24", "--peak-guess", env=env)
         check("the whole set's plan is printed", done.returncode == 0,
               (done.stdout + done.stderr)[-400:])
         runs = _bench_plan_runs(done.stdout)
@@ -6679,7 +6899,7 @@ def test_the_benchmark_arm_docks_a_flexible_partner_from_its_crest_job():
               f"{problems[:4]}")
         check("a flexible partner docks from its CREST job", crest > 0, f"{crest}")
 
-    done = _bench_arm(repo, "--entries", "R4")
+    done = _bench_arm(repo, "--entries", "R4", "--peak-guess")
     docks = [line for line in done.stdout.splitlines()
              if line.startswith("orcamon dock")]
     check("R4's rigid partners still dock from their drafts",
@@ -6824,7 +7044,7 @@ def test_the_benchmark_score_tree_and_dry_leave_other_state():
              "--benchmark", "--arm", "procedure", "--entries", "S2",
              "--set", str(setfile), "--orca", str(standins["orca"]),
              "--xtb", str(standins["xtb"]), "--crest", str(standins["crest"]),
-             "--out", str(base / "record"), "--keep"],
+             "--out", str(base / "record"), "--keep", "--peak-guess"],
             capture_output=True, text=True, env=env, timeout=600)
         store = root / "outcomes.jsonl"
         check("the kept run leaves its tree and the default store",
@@ -7012,7 +7232,8 @@ def test_the_benchmark_resumes_a_chain_cut_mid_run():
              "--benchmark", "--arm", "procedure", "--entries", "S2",
              "--set", str(setfile), "--orca", str(standins["orca"]),
              "--xtb", str(standins["xtb"]), "--crest", str(standins["crest"]),
-             "--outcomes", str(outcomes), "--out", str(base / "record"), "--keep"],
+             "--outcomes", str(outcomes), "--out", str(base / "record"), "--keep",
+             "--peak-guess"],
             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env)
         deadline = time.time() + 120
         while time.time() < deadline and not (tree / "ec-1" / "opt" / "job.inp").is_file():
@@ -7145,7 +7366,8 @@ def test_the_benchmark_cleans_and_resumes_an_interrupted_run():
                    "--benchmark", "--arm", "procedure", "--entries", "S2",
                    "--set", str(setfile), "--orca", str(standins["orca"]),
                    "--xtb", str(standins["xtb"]), "--crest", str(standins["crest"]),
-                   "--outcomes", str(outcomes), "--out", str(base / "record")],
+                   "--outcomes", str(outcomes), "--out", str(base / "record"),
+                   "--peak-guess"],
                   env, tree / "ec-1" / "opt" / "job.inp")
         left = sorted(str(path.relative_to(root)) for path in root.rglob("*")) \
             if root.exists() else []
@@ -7187,7 +7409,7 @@ def test_the_benchmark_cleans_and_resumes_an_interrupted_run():
                 "--benchmark", "--arm", "procedure", "--set", str(setfile),
                 "--orca", str(standins["orca"]), "--xtb", str(standins["xtb"]),
                 "--crest", str(standins["crest"]), "--outcomes", str(outcomes),
-                "--out", str(base / "record"), "--keep"]
+                "--out", str(base / "record"), "--keep", "--peak-guess"]
         draft = runs / "run-1" / "ec-1" / "opt" / "job.inp"
         interrupt(argv + ["--entries", "E2"], env, draft)
         left = _bench_processes_naming(base / "scratch")
@@ -7411,6 +7633,8 @@ TESTS = [
     "test_the_benchmark_arm_dry_starts_no_binary",
     "test_the_benchmark_arm_is_documented_and_freezes_orcamon",
     "test_the_benchmark_exploration_line_scores_a_pair",
+    "test_the_benchmark_procedure_arm_runs_the_given_set_through_explore",
+    "test_the_benchmark_procedure_arm_runs_the_given_product_through_explore",
     "test_the_benchmark_procedure_arm_needs_its_binaries",
     "test_the_benchmark_procedure_arm_uses_only_the_given_binaries",
     "test_the_benchmark_procedure_arm_stops_at_the_wall_limit",
