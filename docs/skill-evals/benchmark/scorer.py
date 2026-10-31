@@ -35,6 +35,58 @@ from orcamon.core.chain import (
     PRODUCT_REACHED, REACTED, Reader, mode_moves_the_set, stiff_modes,
 )
 
+_EC_DIR = re.compile(r"^ec-(\d+)$")
+_CANDIDATE_DIR = re.compile(r"^c(\d+)$")
+
+
+class ReactionReader(Reader):
+    """A Reaction folder's reader: its encounter complexes are
+    `c<rank>/ec-G/…`, under the Candidate that ran them, and a Candidate's
+    refused partner set sits at `c<rank>/set.refused`."""
+
+    def ecs(self) -> list:
+        found = []
+        for candidate in self.tree.iterdir():
+            rank = _CANDIDATE_DIR.match(candidate.name)
+            if rank is None or not candidate.is_dir():
+                continue
+            for child in candidate.iterdir():
+                match = _EC_DIR.match(child.name)
+                if match and child.is_dir():
+                    found.append((int(rank.group(1)), int(match.group(1)),
+                                  f"{candidate.name}/{child.name}"))
+        return [name for _rank, _number, name in sorted(found)]
+
+    def set_refusal(self, ec: str):
+        paths = []
+        if ec:
+            paths.append(self.tree / ec / "set.refused")
+        paths.append(self.tree / "set.refused")
+        paths += sorted(self.tree.glob("c*/set.refused"))
+        for path in paths:
+            try:
+                text = path.read_text().strip()
+            except OSError:
+                continue
+            if text:
+                return text
+        return None
+
+
+def screened_unstable(tree) -> bool:
+    """Whether the screen found every Candidate's product unstable. The
+    screen is the first tier, so such an entry never reaches a chain stage:
+    its stage is `no stable product`."""
+    try:
+        document = json.loads((Path(tree) / "candidates.json").read_text())
+    except (OSError, ValueError):
+        return False
+    candidates = document.get("candidates") or []
+    screened = [item for item in candidates if item.get("screen") is not None]
+    return (bool(candidates) and len(screened) == len(candidates)
+            and all(not item["screen"]["stable"] for item in screened))
+
+
 # Most advanced last: a run's stage is the furthest any EC reached.
 STAGES = ("built failed", "no stable product", "no barrier",
           "barrierless, product reached", "gate failed", "endpoints failed",
@@ -105,6 +157,13 @@ def _result(entry: dict, stage: str, **extra) -> dict:
     }
     result.update(extra)
     return result
+
+
+def no_stable_product(entry: dict) -> dict:
+    """An entry the screen stopped before the chain: its product did not hold
+    its bond graph, so no encounter complex can reach it."""
+    return _result(entry, "no stable product",
+                   reason="the screen found the product unstable")
 
 
 # --------------------------------------------------------------------------

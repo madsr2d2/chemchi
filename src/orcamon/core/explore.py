@@ -19,7 +19,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-from . import chain
+from . import candidates, chain
 
 # One Hartree in kcal/mol, for reaction energies and push peaks.
 HARTREE_KCAL = 627.509
@@ -41,20 +41,35 @@ class ExploreError(Exception):
 # The Candidates document's choices
 # --------------------------------------------------------------------------
 
-def kept(document: dict, ceiling: float, allow_open_shell: bool) -> list:
+def kept(document: dict, ceiling: float | None, allow_open_shell: bool) -> list:
     """The Candidates a ceiling keeps: stable, with an energy under it, and
-    with no unpaired electrons unless they may run."""
+    with no unpaired electrons unless they may run. A null ceiling keeps every
+    stable Candidate, which is a mapped reaction's one consent point."""
     found = []
     for candidate in document["candidates"]:
         result = candidate["screen"]
         if not result or not result["stable"] or result["energy_kcal"] is None:
             continue
-        if result["energy_kcal"] > ceiling:
+        if ceiling is not None and result["energy_kcal"] > ceiling:
             continue
         if result["open_shell"] and not allow_open_shell:
             continue
         found.append(candidate)
     return found
+
+
+def one_consent(document: dict) -> bool:
+    """Whether a given mapped reaction made this document. Its one Candidate
+    has no Energy ceiling and no top-K: the screen alone decides whether it
+    runs."""
+    return candidates.is_mapped(document)
+
+
+def chosen(document: dict, ceiling: float | None, allow_open_shell: bool) -> list:
+    """The Candidates a tier runs: a mapped document's one Candidate, kept by
+    the screen alone, or the Candidates a ceiling keeps."""
+    return kept(document, None if one_consent(document) else ceiling,
+                allow_open_shell)
 
 
 def mark(document: dict, ceiling: float) -> None:
@@ -332,6 +347,7 @@ def write_set(arm, tree, env, view, document: dict, candidate: dict) -> str | No
     path = Path(tree) / f"c{candidate['rank']}" / "set.json"
     if path.is_file():
         return None
+    path.parent.mkdir(parents=True, exist_ok=True)
     line = (f"orcamon propose --pick {candidate['rank']} --candidates "
             f"candidates.json --out c{candidate['rank']}/set.json")
     return drive(arm, tree, env, view, [line], _preexisting(tree))
@@ -735,9 +751,9 @@ def read_status(tree, document: dict) -> dict:
         "kept": 0, "pushed": 0, "reached": 0, "ts": 0, "neb": 0,
     }
     ceiling = document.get("ceiling")
-    if ceiling is not None:
-        counts["kept"] = len(kept(document, ceiling,
-                                  bool(document["open_shell"])))
+    if ceiling is not None or one_consent(document):
+        counts["kept"] = len(chosen(document, ceiling,
+                                    bool(document["open_shell"])))
     pushed = reached = neb = found = 0
     for candidate in document["candidates"]:
         folder = Path(tree) / f"c{candidate['rank']}"

@@ -21182,8 +21182,8 @@ def _rc_geometry(root, name, atoms):
 
 # The Candidates file's key sets. They are literals here on purpose: a changed
 # key set bumps the document's schema, as the set file's does.
-CANDIDATES_TOP_KEYS = ["schema", "partners", "bounds", "region", "solvent",
-                       "open_shell", "ceiling", "candidates"]
+CANDIDATES_TOP_KEYS = ["schema", "partners", "bounds", "region", "source",
+                       "solvent", "open_shell", "ceiling", "candidates"]
 CANDIDATES_BOUNDS_KEYS = ["max_form", "max_break", "max_changes"]
 CANDIDATES_CANDIDATE_KEYS = ["rank", "changes", "reacting_pair", "products", "screen"]
 CANDIDATES_PRODUCT_KEYS = ["smiles", "charge", "unpaired"]
@@ -21405,10 +21405,11 @@ def test_the_candidates_file_keys_are_stable():
         check("the bounds' keys are exactly these",
               document is not None
               and list(document["bounds"]) == CANDIDATES_BOUNDS_KEYS
-              and document["schema"] == 1
+              and document["schema"] == 2
+              and document["source"] == {"kind": "enumerated"}
               and document["bounds"] == {"max_form": 2, "max_break": 2,
                                          "max_changes": 5},
-              f"{document and (document['schema'], document['bounds'])}")
+              f"{document and (document['schema'], document['bounds'], document['source'])}")
         check("a Candidate's keys are exactly these",
               document is not None and all(
                   list(candidate) == CANDIDATES_CANDIDATE_KEYS
@@ -21644,12 +21645,14 @@ def test_propose_enumerate_mapped_gives_one_candidate():
               and document["candidates"][0]["reacting_pair"]
               == mapped["reacting_pair"],
               f"{code2} {(out2 + err2).strip()[:200]}")
-        check("its bounds are the set's own counts and it has no Search region",
+        check("its bounds are the set's own counts, its source the reaction, "
+              "and it has no Search region",
               document is not None
               and document["bounds"] == {"max_form": 1, "max_break": 0,
                                          "max_changes": 1}
+              and document["source"] == {"kind": "mapped", "value": reaction}
               and document["region"] is None,
-              f"{document and (document['bounds'], document['region'])}")
+              f"{document and (document['bounds'], document['source'], document['region'])}")
 
 
 # --------------------------------------------------------------------------
@@ -21733,7 +21736,7 @@ def _screen_folder(root, products):
         candidates.append({"rank": rank, "changes": [], "reacting_pair": 0,
                            "products": [product], "screen": None})
     document = {
-        "schema": 1,
+        "schema": 2,
         "partners": [
             {"label": "A", "job": "partners/A", "smiles": "O",
              "elements": ["O", "H", "H"], "bonds": [[0, 1], [0, 2]]},
@@ -21742,7 +21745,8 @@ def _screen_folder(root, products):
              "bonds": [[0, 1], [0, 2], [0, 3], [0, 4]]},
         ],
         "bounds": {"max_form": 2, "max_break": 2, "max_changes": 5},
-        "region": None, "solvent": None, "open_shell": None, "ceiling": None,
+        "region": None, "source": {"kind": "enumerated"},
+        "solvent": None, "open_shell": None, "ceiling": None,
         "candidates": candidates,
     }
     (folder / "candidates.json").write_text(json.dumps(document, indent=1))
@@ -22032,15 +22036,18 @@ def _explore_prepare(root, ranks, entries, pushes=None):
         for step in range(1, 7):
             _bench_opt(prepared, f"{base}/push/s{step}", atoms,
                        energy=-75.0 + energies[step - 1])
-        _bench_opt(prepared, f"{base}/target", _explore_target(
-            entries[position].get("second", True)))
+        target = (entries[position].get("target")
+                  or _explore_target(entries[position].get("second", True)))
+        _bench_opt(prepared, f"{base}/target", target)
     return prepared
 
 
-def _explore_folder(root, entries, products):
+def _explore_folder(root, entries, products, source=None):
     """A Reaction folder: the partners' jobs, each Candidate's partner set,
     and candidates.json with the screen not yet run. Each entry is a dict:
-    `entry` (a `_bench_entry`), `product`, and `second` for its target."""
+    `entry` (a `_bench_entry`), `product`, and `second` for its target.
+    `source` is the document's: the enumeration by default, a mapped
+    reaction or a product when the line gave one."""
     import json
     from pathlib import Path
 
@@ -22064,9 +22071,11 @@ def _explore_folder(root, entries, products):
                            "screen": None})
     first = json.loads((folder / "c1" / "set.json").read_text())
     document = {
-        "schema": 1, "partners": first["partners"],
+        "schema": 2, "partners": first["partners"],
         "bounds": {"max_form": 2, "max_break": 2, "max_changes": 5},
-        "region": None, "solvent": None, "open_shell": None, "ceiling": None,
+        "region": None,
+        "source": source or {"kind": "enumerated"},
+        "solvent": None, "open_shell": None, "ceiling": None,
         "candidates": candidates,
     }
     (folder / "candidates.json").write_text(json.dumps(document, indent=1))
@@ -22269,10 +22278,63 @@ def test_explore_push_keeps_a_candidate_above_the_ceiling_marked():
               f"{(out + err)[:300]}")
 
 
+def test_explore_push_gives_a_mapped_reaction_no_ceiling():
+    print("\n#312: a --mapped Reaction folder's one Candidate is pushed "
+          "whatever its reaction energy, past +60")
+    import json
+    import tempfile
+    from pathlib import Path
+
+    reaction = "[CH4:1].[CH4:2]>>[CH3:1][CH3:2]"
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        entries = [{"rank": 1, "entry": _explore_entry(True, "S2"),
+                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0},
+                    "second": True}]
+        folder, prepared_entries = _explore_folder(
+            root, entries, None, source={"kind": "mapped", "value": reaction})
+        prepared = _explore_prepare(root, [1], prepared_entries)
+        standins = _bench_arm_standins(root)
+        # Hand-worked: two methanes at -10 Eh are -20 Eh together, so -19.9 Eh
+        # is (+0.1 Eh) 62.7509 kcal/mol above them: past the +60 default.
+        screen = _screen_standin(root, {
+            "C|0|0": {"energy": -10.0}, "CC|0|0": {"energy": -19.9}})
+        with _screen_env(root):
+            code, out, err = _explore(root, folder, "--screen", "--solvent",
+                                      "none", "--xtb", str(screen),
+                                      "--cores", "1")
+        check("the screen prints no ceiling for a mapped folder",
+              code == 0
+              and "ceiling: none (the mapped reaction's Candidate)" in out
+              and "push: 1 Candidates" in out,
+              f"exit {code} {(out + err)[:400]}")
+        document = json.loads((folder / "candidates.json").read_text())
+        energy = document["candidates"][0]["screen"]["energy_kcal"]
+        check("its one Candidate's reaction energy is above +60",
+              energy is not None and energy > 60, f"{energy}")
+        with _explore_chain_env(root, folder, prepared):
+            code, out, err = _explore(root, folder, "--push",
+                                      *_explore_binaries(root, standins),
+                                      "--cores", "1")
+        document = json.loads((folder / "candidates.json").read_text())
+        check("--push takes it with no ceiling recorded",
+              code == 0 and document["ceiling"] is None
+              and "pushed: 1 Candidates" in out,
+              f"exit {code} {(out + err)[:400]}")
+        check("and its chain runs to the Target complex",
+              (folder / "c1" / "ec-1" / "push" / "s1" / "job.inp").is_file()
+              and (folder / "c1" / "ec-1" / "target" / "job.inp").is_file(),
+              f"{sorted(path.name for path in (folder / 'c1' / 'ec-1').iterdir()) if (folder / 'c1' / 'ec-1').is_dir() else 'no ec-1'}")
+        check("and nothing is marked above a ceiling it never had",
+              document["candidates"][0]["screen"]["above_ceiling"] is None,
+              f"{document['candidates'][0]['screen']}")
+
+
 def _explore_ts_outputs(prepared, rank, second=True, ts_energy=-74.99,
-                        imaginary=-150.0, barriered=True):
+                        imaginary=-150.0, barriered=True, product=None):
     """The stand-in outputs of one Candidate's TS tier: the NEB-TS, its IRC,
-    and the two endpoints, as `_bench_arm_prepare` writes them."""
+    and the two endpoints, as `_bench_arm_prepare` writes them. `product`
+    gives the PC's geometry when the set needs its own."""
     from pathlib import Path
 
     base = Path(prepared) / f"c{rank}" / "ec-1"
@@ -22285,13 +22347,13 @@ def _explore_ts_outputs(prepared, rank, second=True, ts_energy=-74.99,
     _bench_irc10(prepared, f"c{rank}/ec-1/ts/irc",
                  (2.10, 2.00, 1.90, 1.80, 1.60, 1.40, 1.20, 1.00), pair=(0, 5))
     _bench_opt(prepared, f"c{rank}/ec-1/ts/RC", _bench_pair_atoms(2.10))
-    pc = list(_bench_pair_atoms(1.52))
-    if second:
+    pc = list(product or _bench_pair_atoms(1.52))
+    if second and product is None:
         pc[1], pc[2] = ("H", 0.0, 0.45, 0.0), ("H", 0.0, -0.45, 0.0)
     _bench_opt(prepared, f"c{rank}/ec-1/ts/PC", pc)
 
 
-def _explore_ts_folder(root, items):
+def _explore_ts_folder(root, items, source=None):
     """A Reaction folder ready for `--ts`: the screen run, the push run, and
     each item's TS outputs. `items` carries `second`, `broken`, `target`,
     `push`, and optional `ts` (ts_energy, imaginary) per Candidate."""
@@ -22301,7 +22363,7 @@ def _explore_ts_folder(root, items):
         if item.get("broken"):
             entry["bonds"].append({"atoms": [1, 3], "state": "broken"})
         entries.append({**item, "entry": entry})
-    folder, prepared_entries = _explore_folder(root, entries, None)
+    folder, prepared_entries = _explore_folder(root, entries, None, source=source)
     prepared = root / "prepared"
     _explore_docker(prepared / "dock-0-0", _bench_pair_atoms(2.00))
     for item in prepared_entries:
@@ -22372,6 +22434,39 @@ def test_explore_ts_runs_the_top_candidates_by_push_peak():
         check("--status reports the TS tier",
               code == 0 and "ts: 2 NEB-TS, 2 with a TS" in out,
               f"exit {code} {(out + err)[:300]}")
+
+
+def test_explore_ts_gives_a_mapped_reaction_no_top():
+    print("\n#312: a --mapped Reaction folder's one Candidate is taken "
+          "without --top, and with no ceiling chosen")
+    import json
+    import tempfile
+    from pathlib import Path
+
+    reaction = "[CH4:1].[CH4:2]>>[CH3:1][CH3:2]"
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        items = [{"rank": 1, "second": True, "target": _explore_target(True),
+                  "push": [0.0, 0.006, 0.004, 0.002, 0.001, 0.0005],
+                  "ts": {"ts_energy": -74.99}}]
+        folder, prepared, standins = _explore_ts_folder(
+            root, items, source={"kind": "mapped", "value": reaction})
+        document = json.loads((folder / "candidates.json").read_text())
+        check("--push chose no ceiling for the mapped folder",
+              document["ceiling"] is None, f"{document['ceiling']}")
+        with _explore_chain_env(root, folder, prepared):
+            code, out, err = _explore(root, folder, "--ts",
+                                      *_explore_binaries(root, standins),
+                                      "--cores", "1")
+        check("--ts takes the one Candidate without --top",
+              code == 0 and "ts: 1 Candidates" in out
+              and (folder / "c1" / "ec-1" / "ts" / "job.inp").is_file(),
+              f"exit {code} {(out + err)[:500]}")
+        check("and the table names the reaction it reached",
+              (folder / "explore.md").is_file()
+              and "c1" in (folder / "explore.md").read_text(),
+              (folder / "explore.md").read_text()[:400]
+              if (folder / "explore.md").is_file() else "no explore.md")
 
 
 def test_explore_ts_merges_duplicate_ts():
@@ -33007,7 +33102,9 @@ TESTS = [
     "test_explore_push_resumes_without_starting_a_finished_job",
     "test_explore_push_shares_one_docking_for_a_shared_reacting_pair",
     "test_explore_push_keeps_a_candidate_above_the_ceiling_marked",
+    "test_explore_push_gives_a_mapped_reaction_no_ceiling",
     "test_explore_ts_runs_the_top_candidates_by_push_peak",
+    "test_explore_ts_gives_a_mapped_reaction_no_top",
     "test_explore_ts_merges_duplicate_ts",
     "test_explore_ts_merges_one_ts_found_by_sets_of_different_sizes",
     "test_explore_ts_gives_one_row_with_two_ts_ordered_by_barrier",

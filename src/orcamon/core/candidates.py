@@ -11,10 +11,12 @@ screen result.
 The document is versioned like the report and the set: a changed key set bumps
 `schema`, and the reader refuses a schema it does not know.
 
-    schema       1
+    schema       2
     partners     two entries, A then B, as the set file holds them
     bounds       max_form, max_break, max_changes
     region       the Search region's atoms as [label, index], or null
+    source       how the Candidates were made: `enumerated`, or `mapped` or
+                 `product` with the reaction or product that restricted them
     solvent      the ALPB solvent's name, null for gas phase, or null until
                  the screen names it
     open_shell   whether open-shell products may run, or null until the screen
@@ -26,10 +28,10 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-SCHEMA = 1
+SCHEMA = 2
 
-TOP_KEYS = ("schema", "partners", "bounds", "region", "solvent", "open_shell",
-            "ceiling", "candidates")
+TOP_KEYS = ("schema", "partners", "bounds", "region", "source", "solvent",
+            "open_shell", "ceiling", "candidates")
 BOUND_KEYS = ("max_form", "max_break", "max_changes")
 CANDIDATE_KEYS = ("rank", "changes", "reacting_pair", "products", "screen")
 PRODUCT_KEYS = ("smiles", "charge", "unpaired")
@@ -91,8 +93,11 @@ def candidate(document: dict, rank: int) -> dict:
 
 
 def source(document: dict) -> dict:
-    """The set source of an enumerated Candidate: the enumeration and the
-    bounds and region it was run with."""
+    """The set source of a Candidate the enumeration wrote: the presentation
+    asked for, or the enumeration and the bounds and region it was run with."""
+    found = document.get("source") or {"kind": "enumerated"}
+    if found.get("kind") != "enumerated":
+        return {"kind": found["kind"], "value": found.get("value")}
     bounds = document["bounds"]
     value = (f"form<={bounds['max_form']} break<={bounds['max_break']} "
              f"changes<={bounds['max_changes']}")
@@ -100,3 +105,9 @@ def source(document: dict) -> dict:
         atoms = " ".join(f"{label}{index}" for label, index in document["region"])
         value += f" region {atoms}"
     return {"kind": "enumeration", "value": value}
+
+
+def is_mapped(document: dict) -> bool:
+    """Whether a given mapped reaction made this document: one Candidate, the
+    one consent point `explore` gives it."""
+    return (document.get("source") or {}).get("kind") == "mapped"

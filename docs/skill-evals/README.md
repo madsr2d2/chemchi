@@ -432,42 +432,48 @@ One run is planned per in-scope entry; entries of one reactant pair whose
 reference condensed graphs of reaction are isomorphic share a run, and a run
 serves exactly the entries it was planned for. The procedure arm is **given**
 each entry's Bond-change set from its mapping: it runs
-`orcamon propose partners/A partners/B --mapped 'MAPPED'`, as TS-tools is
-given the mapped reaction, and each EC resolves that set onto its own atoms
-with `orcamon propose --resolve ec-G/opt --out ec-G/set.json`. A run carries
-its CGR class, the first served entry's mapped reaction and its Reacting
-pair. A run is scored only for its served entries, and a passing
-TS whose observed CGR is another in-scope entry of the pair's is `another
-reaction` naming that entry as its `sibling`; a TS that matches no entry of the
-pair names none. Each run's lines are
-`explore.md`'s own, decided from the set: the partner drafts, the conformer
-searches, the docking job (docked once more with `--no-topology-check`, the
-emptied one moved aside to `ec-topology`, when it fails with the
-`docker_topology` flag), then per EC (each guest point the docking job kept
-a pose for) the optimisation, the resolved set,
+`orcamon propose partners/A partners/B --enumerate --mapped 'MAPPED' --out
+candidates.json`, as TS-tools is given the mapped reaction, then the three
+tiers `orcamon explore` ships -- `--screen --solvent S`, `--push` and `--ts`.
+A mapped Reaction folder has one consent point: its one Candidate is pushed
+whatever its reaction energy and searched without `--top`. A run is scored
+only for its served entries, and a passing TS whose observed CGR is another
+in-scope entry of the pair's is `another reaction` naming that entry as its
+`sibling`; a TS that matches no entry of the pair names none. A product the
+screen found unstable, or open-shell without `--open-shell`, ends the entry as
+`no stable product` before the chain starts.
+
+The chain's own lines are `explore.md`'s, decided from the set: the partner
+drafts, the conformer searches, the docking job (docked once more with
+`--no-topology-check`, the emptied one moved aside to `ec-topology`, when it
+fails with the `docker_topology` flag), then per EC (each guest point the
+docking job kept a pose for) the optimisation, the resolved set,
 the Aligned EC's constrained and free jobs, the push's six constrained steps,
 the Target complex's free job, the NEB-TS `Freq`, the gate, duplicate check,
 IRC and endpoints (an endpoint left with an imaginary mode displaced once and
 re-optimised from its own Hessian), and -- when the NEB-TS fails, its TS fails the gate or
 its IRC is another reaction -- the push's fallback `OptTS Freq` with its IRC
-and endpoints. A value the tree has not given yet is a named placeholder
-(`K`, `P`, `ATOMS`, `EC_I`, `IRC_RC_POINT`, ...). `--tree DIR` decides the next step from a synthetic
+and endpoints. `--tree DIR` decides the chain's next step from a synthetic
 tree's finished jobs, so a pre-written tree at any stage shows real values;
-`--cores` sets the physical core count the `PALn` rule divides between the
-chains. No binary is started: the drafts are written with
-`orcamon new --smiles` and read with `orcamon sites --no-fukui`, and nothing
-else runs.
+the `--peak-guess` experiment prints the whole chain it would run. A value the
+tree has not given yet is a named placeholder
+(`K`, `P`, `ATOMS`, `EC_I`, `IRC_RC_POINT`, ...). `--cores` sets the physical
+core count the `PALn` rule divides between the chains. No binary is started:
+the drafts are written with `orcamon new --smiles` and read with
+`orcamon sites --no-fukui`, and nothing else runs.
 
-`--given product` runs the given-product line instead, with the same chain:
-the arm is given the reference product alone, with the atom-map numbers
-removed from the entry's mapped reaction's product side, and its first step is
-`orcamon propose partners/A partners/B --product 'PRODUCT'`, which writes
-the fewest-change set. The set inference is therefore measured on its own, and the record carries the
+`--given product` runs the given-product line instead, through the same
+command: the arm is given the reference product alone, with the atom-map
+numbers removed from the entry's mapped reaction's product side, and its first
+step is `orcamon propose partners/A partners/B --enumerate --product
+'PRODUCT' --out candidates.json`, which writes the Candidates that make it.
+The set inference is therefore measured on its own, and the record carries the
 given-product funnel and stages beside the headline's, labelled; an outcome's
-`given` field is `set` for the headline and `product` for this route, and a
-`propose` refusal ends the run as `built failed` with the refusal as its
-reason. A finished run is keyed by its pair, CGR class and route, so the two
-routes do not skip each other on a rerun.
+`given` field is `set` for the headline and `product` for this route, and an
+enumeration that refuses the product ends the run as `built failed` with the
+refusal as its reason. A product folder keeps the ceiling and the top K an
+exploration does. A finished run is keyed by its pair, CGR class and route, so
+the two routes do not skip each other on a rerun.
 
 ```bash
 python3 docs/skill-evals/run.py --benchmark --arm procedure --dry \
@@ -490,9 +496,11 @@ python3 docs/skill-evals/run.py --benchmark --arm procedure --dry \
   --given explore --entries R4
 ```
 
-`--peak-guess` is an experiment, off by default: the NEB-TS takes the push's
-peak, `ec-N/push/sK/job.xyz` for the highest interior step K, as its TS guess
-(`--neb-ts-guess`), and runs as before when the push has no interior maximum.
+`--peak-guess` is an experiment, off by default, and the one line that still
+drives the chain directly instead of through `explore`: the NEB-TS takes the
+push's peak, `ec-N/push/sK/job.xyz` for the highest interior step K, as its TS
+guess (`--neb-ts-guess`), and runs as before when the push has no interior
+maximum.
 The record's driver line says so. Write its record to its own `--out` and its
 outcomes to their own store, since a finished run is keyed without it. It
 was measured on the full TS-tools line in #297 and is not adopted: it lost

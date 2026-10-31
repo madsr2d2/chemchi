@@ -2467,15 +2467,25 @@ def _benchmark_plan(args, listing, procedure) -> int:
         if args.tree:
             return _benchmark_arm_tree(args, document, by_id, wanted, drafts, arm,
                                        scorer, cores)
-        if args.given == "explore":
-            runs = procedure.exploration_runs(document, wanted or None)
-            print(f"# {len(runs)} exploration runs")
+        if args.given == "explore" or not args.peak_guess:
+            exploring = args.given == "explore"
+            runs = (procedure.exploration_runs(document, wanted or None)
+                    if exploring else
+                    procedure.runs(document, wanted or None, args.given, False))
+            print(f"# {len(runs)} {'exploration' if exploring else 'run'}"
+                  f"{'' if len(runs) == 1 else 's'}")
             for run in runs:
-                print(f"# run {run['number']}: {' + '.join(run['smiles'])}")
+                print(f"# {'explore' if exploring else 'run'} {run['number']}: "
+                      f"{' + '.join(run['smiles'])}")
+                if run.get("serves"):
+                    print(f"#   serves {' '.join(run['serves'])}")
+                folder = ("explore" if exploring else
+                          "run" if args.given == "set" else "product")
                 print("\n".join(procedure.exploration_lines(
                     run, cores,
                     str(SCRATCH / "benchmark" / "runs"
-                        / f"explore-{run['number']}"))))
+                        / f"{folder}-{run['number']}"),
+                    given=args.given)))
             return 0
         runs = procedure.runs(document, wanted or None, args.given, args.peak_guess)
         chosen = set(wanted) if wanted else None
