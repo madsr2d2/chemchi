@@ -100,7 +100,7 @@ def facts(binaries: dict, cores: int, limit_seconds: float,
     found = versions(binaries)
     return {
         "orcamon_revision": revision(),
-        "reaction_revision": revision("src/orcamon/skill/reaction.md"),
+        "explore_revision": revision("src/orcamon/skill/explore.md"),
         "orca": found["ORCA"],
         "xtb": found["xtb"],
         "crest": found["CREST"],
@@ -190,6 +190,187 @@ def runs(document: dict, wanted=None, given: str = "set",
     return found
 
 
+def exploration_runs(document: dict, wanted=None) -> list:
+    """The exploration line's runs: one per reactant pair, in the order the
+    set lists them, carrying the pair's SMILES and its entries' solvent."""
+    found, seen = [], set()
+    for entry in document["entries"]:
+        if entry["scope"] != listing.IN_SCOPE:
+            continue
+        if wanted and entry["id"] not in wanted:
+            continue
+        key = entry["pair_key"]
+        if key in seen:
+            continue
+        seen.add(key)
+        found.append({"number": len(found) + 1, "pair_key": key,
+                      "smiles": list(entry["smiles"]),
+                      "solvent": entry.get("solvent"),
+                      "entries": [other["id"] for other in document["entries"]
+                                  if other["scope"] == listing.IN_SCOPE
+                                  and other["pair_key"] == key]})
+    return found
+
+
+def exploration_lines(run: dict, cores: int, tree: str = "TREE") -> list:
+    """The four commands one exploration run lines up: the enumeration, the
+    screen, the push at +60 and the TS tier at K = 10 per docking."""
+    solvent = run.get("solvent") or "none"
+    flags = f"--cores {cores}"
+    return [
+        "orcamon propose partners/A partners/B --enumerate --out candidates.json",
+        f"orcamon explore {tree} --screen --solvent {solvent} {flags}",
+        f"orcamon explore {tree} --push --ceiling 60 {flags}",
+        f"orcamon explore {tree} --ts --top 10 {flags}",
+    ]
+
+
+def _bench_to_core(graph):
+    """A benchmark CGR as the package's graph, for the isomorphism the
+    package's exploration reads."""
+    from orcamon.core import graph as core
+
+    edges = [(i, j, label) for i, row in graph.edges.items()
+             for j, label in row.items()]
+    return core.graph(graph.labels, edges)
+
+
+def _exploration_hits(document: dict, entries: list, records: list) -> dict:
+    """Which of a pair's in-scope entries the table reached: one hit per
+    entry whose reference CGR is isomorphic to an observed reaction's."""
+    from orcamon.core import graph as core
+
+    found = {}
+    for entry in entries:
+        reference = _bench_to_core(cgr.reference(entry))
+        found[entry["id"]] = any(
+            core.mapping(record["reaction"]["graph"], reference) is not None
+            for record in records)
+    return found
+
+
+def _job_wall_seconds(arm, tree, env) -> float:
+    """Every job's own run time in a tree, summed: the exploration line's
+    CPU cost, with the screen's own seconds added by its caller."""
+    total = 0.0
+    for path in sorted(Path(tree).rglob("job.inp")):
+        relative = str(path.parent.relative_to(tree))
+        shown = subprocess.run([str(arm.bin / "orcamon"), "show", relative, "--json"],
+                               cwd=tree, env=env, capture_output=True, text=True)
+        try:
+            wall = (json.loads(shown.stdout).get("job") or {}).get("wall_time_s")
+        except ValueError:
+            wall = None
+        if isinstance(wall, (int, float)):
+            total += wall
+    return round(total, 1)
+
+
+def run_exploration(arm, root, document, binaries, cores, limit_seconds, outcomes,
+                    wanted=None, log=print, created=None, development=False) -> list:
+    """Play the exploration line: enumerate each pair, screen it, push every
+    Candidate under +60, search the top 10 per docking, and score each entry
+    by the observed reaction the table holds."""
+    import time
+
+    from . import store
+    from orcamon.core import explore as exploration
+
+    root = Path(root)
+    root.mkdir(parents=True, exist_ok=True)
+    by_id = {entry["id"]: entry for entry in document["entries"]}
+    chosen = exploration_runs(document, wanted)
+    results = []
+    for run in chosen:
+        tree = root / "runs" / f"explore-{run['number']}"
+        tree.mkdir(parents=True, exist_ok=True)
+        if created is not None:
+            created.append(tree)
+        log(f"# explore {run['number']}: {' + '.join(run['smiles'])}")
+        env = run_env(arm, tree, binaries)
+        drafts = Drafts(arm, arm.scratch)
+        try:
+            for name in ("A", "B"):
+                drafts.ensure(tree, name, run["smiles"][0 if name == "A" else 1])
+        except ArmError as exc:
+            log(f"# explore {run['number']}: built failed: {exc}")
+            continue
+
+        def run_command(argv):
+            return subprocess.run([str(arm.bin / "orcamon"), *argv], cwd=tree,
+                                  env=env, capture_output=True, text=True,
+                                  timeout=limit_seconds)
+
+        if not (tree / "candidates.json").is_file():
+            propose = run_command(["propose", "partners/A", "partners/B",
+                                   "--enumerate", "--out", "candidates.json"])
+            if propose.returncode != 0:
+                log(f"# explore {run['number']}: the enumeration failed: "
+                    f"{(propose.stdout + propose.stderr).strip()[-300:]}")
+                continue
+        binary_flags = ["--orca", str(binaries["ORCA"]),
+                        "--xtb", str(binaries["xtb"]),
+                        "--crest", str(binaries["CREST"])]
+        screen_started = time.time()
+        screen = run_command(["explore", str(tree), "--screen", "--solvent",
+                              run.get("solvent") or "none", "--cores", str(cores),
+                              *binary_flags])
+        screen_seconds = round(time.time() - screen_started, 1)
+        if screen.returncode != 0:
+            log(f"# explore {run['number']}: the screen failed: "
+                f"{(screen.stdout + screen.stderr).strip()[-300:]}")
+            continue
+        for argv in (["explore", str(tree), "--push", "--ceiling", "60",
+                      "--cores", str(cores), *binary_flags],
+                     ["explore", str(tree), "--ts", "--top", "10",
+                      "--cores", str(cores), *binary_flags]):
+            done = run_command(argv)
+            if done.returncode != 0:
+                log(f"# explore {run['number']}: {argv[2]} failed: "
+                    f"{(done.stdout + done.stderr).strip()[-300:]}")
+        try:
+            candidates = json.loads((tree / "candidates.json").read_text())
+        except (OSError, ValueError):
+            continue
+        counts = exploration.read_status(tree, candidates)
+        try:
+            records = exploration.ts_records(arm, tree, candidates,
+                                            candidates["candidates"], cores)
+        except Exception:  # noqa: BLE001 -- a tree that cannot answer scores no hit
+            records = []
+        in_scope = [by_id[entry_id] for entry_id in run["entries"]]
+        hits = _exploration_hits(document, in_scope, records)
+        cpu_s = round(screen_seconds + _job_wall_seconds(arm, tree, env), 1)
+        funnel = {
+            "Candidates": counts["candidates"],
+            "stable": counts["stable"],
+            "under the ceiling": counts["kept"],
+            "pushed": counts["pushed"],
+            "reached the product": counts["reached"],
+            "NEB-TS": counts["neb"],
+            "TS found": counts["ts"],
+            "reference reached": sum(1 for value in hits.values() if value),
+        }
+        for entry in in_scope:
+            result = {"arm": "exploration", "entry": entry["id"],
+                      "pair_key": entry["pair_key"], "given": "explore",
+                      "verdict": "hit" if hits[entry["id"]] else "miss",
+                      "stage": "hit" if hits[entry["id"]] else "miss",
+                      "wall_s": cpu_s, "funnel": funnel,
+                      "candidates": counts["candidates"],
+                      "reached": hits[entry["id"]], "ts": len(records),
+                      "target": None, "reason": None, "job": None,
+                      "reacting_pair": None, "product_graph_matches": None,
+                      "sibling": None, "other_changes": [], "resumed": False}
+            if development:
+                result["development"] = True
+            store.append(outcomes, result, tree)
+            results.append(result)
+            log(f"# explore {run['number']} · {entry['id']}: "
+                f"{'hit' if hits[entry['id']] else 'miss'} · {cpu_s} s")
+    return results
+
+
 def unmapped_product(reaction: str) -> str:
     """The product side of an atom-mapped reaction with the map numbers
     removed, as `propose --product` takes it: `[CH3:4]` is `[CH3]`."""
@@ -226,6 +407,10 @@ def run_all(arm, root, document: dict, binaries: dict, cores: int,
 
     root = Path(root)
     root.mkdir(parents=True, exist_ok=True)
+    if given == "explore":
+        return run_exploration(arm, root, document, binaries, cores, limit_seconds,
+                               outcomes, wanted, log=log, created=created,
+                               development=development)
     by_id = {entry["id"]: entry for entry in document["entries"]}
     chosen = runs(document, wanted or None, given, peak_guess)
     saved = store.read(outcomes)

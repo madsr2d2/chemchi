@@ -21,7 +21,7 @@ LIMIT = "limit"
 JOB_FAILED = "job failed"
 NOT_RUN = "not run"
 OUT_OF_SCOPE = "out of scope"
-ARMS = ("procedure", "agent")
+ARMS = ("procedure", "agent", "exploration")
 # The ends that are what the level says about the planned reaction, not a
 # chain failure: a TS whose IRC is the reaction, the pair reaching the product
 # with no barrier, or a product that is no minimum at this level (#297).
@@ -238,6 +238,58 @@ def funnel_agent(document: dict, outcomes: list) -> dict:
         if line.get("reached"):
             counts["hit"] += 1
     return counts
+
+
+EXPLORATION_FUNNEL = ("Candidates", "stable", "under the ceiling", "pushed",
+                      "reached the product", "NEB-TS", "TS found",
+                      "reference reached")
+
+
+def _exploration_lines(outcomes: list) -> dict:
+    """Each reactant pair's last exploration line."""
+    found = {}
+    for outcome in outcomes:
+        if arm_of(outcome) != "exploration" or not outcome.get("pair_key"):
+            continue
+        found[outcome["pair_key"]] = outcome
+    return found
+
+
+def funnel_exploration(document: dict, outcomes: list) -> dict:
+    """The exploration line's funnel, summed over the pairs: the Candidates,
+    the stable ones, those under +60, the pushed ones, those that reached
+    their product, the NEB-TS ones, those with a TS, and the references
+    reached."""
+    lines = _exploration_lines(outcomes)
+    counts = {name: 0 for name in EXPLORATION_FUNNEL}
+    for line in lines.values():
+        funnel = line.get("funnel") or {}
+        for name in EXPLORATION_FUNNEL:
+            counts[name] += funnel.get(name) or 0
+    return counts
+
+
+def exploration_pairs(document: dict, outcomes: list) -> list:
+    """One row per reactant pair: its in-scope entries, the references the
+    table reached, its Candidates and its CPU seconds."""
+    lines = _exploration_lines(outcomes)
+    rows = []
+    for key in listing.pair_keys(document):
+        entries = [entry for entry in document["entries"]
+                   if entry["scope"] == listing.IN_SCOPE
+                   and entry["pair_key"] == key]
+        line = lines.get(key) or {}
+        found = {}
+        for item in outcomes:
+            if arm_of(item) != "exploration" or item.get("pair_key") != key:
+                continue
+            if item.get("entry"):
+                found[item["entry"]] = item
+        hits = sum(1 for item in found.values() if item.get("reached"))
+        rows.append({"pair_key": key, "entries": len(entries), "hits": hits,
+                     "candidates": (line.get("funnel") or {}).get("Candidates", 0),
+                     "cpu_s": line.get("wall_s")})
+    return rows
 
 
 def _planned_text(planned) -> str:
@@ -472,6 +524,8 @@ def earlier_rows(record: dict) -> list:
     rows = list(record["arms"]["procedure"]["funnel"])
     rows += [name for name in record["arms"]["procedure"]["stages"]
              if name not in rows]
+    rows += [name for name in (record.get("exploration") or {}).get("funnel") or {}
+             if name not in rows]
     return rows
 
 
@@ -489,7 +543,8 @@ def earlier_table(record: dict, earlier: list) -> tuple:
     def value(document, row):
         arms = document.get("arms") or {}
         procedure = arms.get("procedure") or {}
-        for table in (procedure.get("funnel") or {}, procedure.get("stages") or {}):
+        for table in (procedure.get("funnel") or {}, procedure.get("stages") or {},
+                      (document.get("exploration") or {}).get("funnel") or {}):
             if row in table:
                 return table[row]
         return MISSING
@@ -503,8 +558,8 @@ def header(document: dict, facts: dict) -> dict:
     return {
         "date": facts.get("date") or time.strftime("%Y-%m-%d"),
         "orcamon revision": facts.get("orcamon_revision") or _revision(),
-        "reaction.md revision": facts.get("reaction_revision") or _revision(
-            "src/orcamon/skill/reaction.md"),
+        "explore.md revision": facts.get("explore_revision") or _revision(
+            "src/orcamon/skill/explore.md"),
         "the set's commit": (document.get("source") or {}).get("commit", "unknown"),
         "ORCA": facts.get("orca") or NOT_RUN,
         "xtb": facts.get("xtb") or NOT_RUN,
@@ -534,6 +589,13 @@ def build(document: dict, outcomes: list, facts: dict | None = None) -> dict:
             "agent": {"funnel": funnel_agent(document, outcomes),
                       "stages": stages(document, outcomes, "agent"),
                       "planned": planned_table(outcomes)},
+        },
+        "exploration": {
+            "label": "the exploration line: `propose --enumerate` and "
+                     "`orcamon explore`, no Search region, bounds 2/2/5, "
+                     "ceiling +60 and K = 10 per docking",
+            "funnel": funnel_exploration(document, outcomes),
+            "pairs": exploration_pairs(document, outcomes),
         },
         "given_product": {
             "label": "the given-product route: `propose --product` with the "
@@ -595,6 +657,21 @@ def render(document: dict, record: dict, earlier=None) -> str:
                              for row in record["out_of_scope"]]))
     else:
         lines += ["", "No entry is out of scope.", ""]
+    lines += ["", "## The exploration line", "",
+              record["exploration"]["label"], ""]
+    lines.append("| funnel | count |")
+    lines.append("| --- | --- |")
+    for name, value in record["exploration"]["funnel"].items():
+        lines.append(f"| {name} | {value} |")
+    lines += ["", "### Exploration, per reactant pair", ""]
+    if record["exploration"]["pairs"]:
+        lines.append(_table(
+            ["reactant pair", "entries", "references reached", "Candidates",
+             "CPU time"],
+            [[row["pair_key"], row["entries"], row["hits"], row["candidates"],
+              _wall(row["cpu_s"])] for row in record["exploration"]["pairs"]]))
+    else:
+        lines.append("none: the exploration line was not run.")
     lines += ["", "## The procedure arm, given the product", "",
               record["given_product"]["label"], ""]
     lines.append("| funnel | count |")
