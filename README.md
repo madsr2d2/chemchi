@@ -1253,6 +1253,8 @@ positional arguments:
     connectivity        the bonds a run formed and broke
     sites               the candidate reacting atoms of a job, by role and Fukui index
     propose             write a reaction's Bond-change set
+    explore             run one tier of a Reaction folder's exploration, or report where
+                        it stands
     changes             the bonds between two jobs' geometries, against a planned set
     run                 start ORCA on a job on this machine, after checking it
     stop                stop a job's ORCA run on this machine: its whole process tree
@@ -2228,6 +2230,46 @@ options:
   --set FILE            with --resolve: the partner set to resolve (default: set.json)
   --out FILE            where to write the file (default: candidates.json with
                         --enumerate, set.json otherwise, in the reaction folder)
+  --json                print one JSON document instead of text
+  --max-lines N         cap on text output lines (default: 60)
+```
+
+### `orcamon explore`
+
+```
+usage: orcamon explore [-h] [--root DIR] [--liveness {auto,process,slurm,mtime}]
+                       [--quiet-after S] [--no-cache] (--screen | --status)
+                       [--solvent NAME] [--open-shell] [--xtb PATH] [--cores N] [--json]
+                       [--max-lines N]
+                       REACTION_FOLDER
+
+run one tier of a Reaction folder's exploration, or report where it stands
+
+example: orcamon explore reaction --screen --solvent water
+
+positional arguments:
+  REACTION_FOLDER       the folder holding candidates.json
+
+options:
+  -h, --help            show this help message and exit
+  --root DIR            where jobs are looked for (default: $ORCAMON_ROOT or .)
+  --liveness {auto,process,slurm,mtime}
+                        how a job is known to be running (default: auto)
+  --quiet-after S       seconds without output before a job of unknown liveness is
+                        called quiet (default: 1800)
+  --no-cache            parse every output from scratch; neither read nor write the
+                        state cache
+  --screen              run the product screen: optimise every product in the run's
+                        solvent and record what held
+  --status              print where the folder stands
+  --solvent NAME        for the first --screen: an ALPB solvent, or 'none' for gas
+                        phase; later tiers read it from candidates.json
+  --open-shell          with --screen: let Candidates whose product has unpaired
+                        electrons run
+  --xtb PATH            the xtb binary (default: $ORCAMON_XTB, or the env file, else xtb
+                        on PATH)
+  --cores N             physical cores to divide between the single-core xtb processes
+                        (default: the machine's)
   --json                print one JSON document instead of text
   --max-lines N         cap on text output lines (default: 60)
 ```

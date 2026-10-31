@@ -45,19 +45,19 @@ pair from that list, never by counting atoms. A weak nucleophile (a neutral
 alcohol or ether O) needs deprotonation or activation the workflow never does:
 prefer a strong one, or run `sites` on the deprotonated protomer.
 
+`orcamon explore FOLDER --screen` runs a two-partner exploration's product screen; `--status` says where it stands.
+
 In `ls`, PROGRESS `cyc 41/200` is cycle 41 of at most 200 (MaxIter), and
-`step 4/15·7` is scan step 4 of 15, cycle 7 within it. IMAG counts the
-imaginary modes of the job's final frequencies: `0` means none, `-` means
-there are no final frequencies. `ls` exits 1 when any listed job is failed or
-stopped. That is information about the jobs, not an error in the command.
+`step 4/15·7` is scan step 4 of 15, cycle 7 within it. IMAG counts the final
+frequencies' imaginary modes (`0` none, `-` none read); `ls` exits 1 when a
+listed job is failed or stopped, which is about the jobs, not the command.
 
-`orcamon ls --levels` lists the methods a tree uses, newest first, and
-`--method TEXT` keeps the jobs at one.
+`orcamon ls --levels` lists the methods a tree uses, newest first; `--method
+TEXT` keeps the jobs at one.
 
-Read the plain text yourself. Add `--json` when a program parses the output.
-Each command then prints one JSON document with a `schema` key; units are in
-the key names (`_eh`, `_kj_mol`, `_s`), and `attention` is a list of
-`{code, message}`.
+Read the plain text yourself. Add `--json` when a program parses it: one JSON
+document with a `schema` key, units in the key names (`_eh`, `_kj_mol`, `_s`),
+and `attention` a list of `{code, message}`.
 
 ## Status
 
