@@ -29443,7 +29443,7 @@ def test_the_pair_view_s_names_each_atom_with_its_molecule():
 
             await enter("a0 b1")
             picks = (0, first + 1)
-            doc = _pair_pick_doc()
+            _pair_pick_doc()
             check("s a0 b1 picks atom 0 of hex and atom 1 of four, each with "
                   "its own job and number",
                   await until(lambda: _pair_pick_doc().get("picks") == [
@@ -30425,7 +30425,7 @@ def test_sites_refuses_a_bad_point_and_a_remote_root():
 
     with tempfile.TemporaryDirectory() as tmp:
         base = Path(tmp)
-        root, binaries = base / "root", base / "bin"
+        root = base / "root"
         root.mkdir()
         code, out, err = _new_smiles_job(root, "CCO", "ethanol")
         check("the ethanol job is written", code == 0, f"{code} {(out + err)!r}")
@@ -31485,7 +31485,6 @@ Convergence thresholds                0.002000  0.000500
 def _bench_scan_job(root, name, energies, pair=(0, 5), atoms=None, steps=None):
     """A finished relaxed scan at `name`, each step's printed coordinate
     2.50 - 0.09 (step - 1): the values the real scan prints."""
-    from pathlib import Path
 
     steps = steps or len(energies)
     atoms = atoms or _bench_pair_atoms(2.00)
@@ -31578,7 +31577,6 @@ def _bench_pair_atoms(distance=1.52):
 def _bench_ec_job(tree, pair=(0, 5), distance=1.52):
     """The docking result: its input carries the EC atoms the plan reads, and
     its output makes the job finished."""
-    from pathlib import Path
 
     atoms = _bench_pair_atoms(distance)
     job = _bench_job(tree, "ec", "! XTB", atoms)

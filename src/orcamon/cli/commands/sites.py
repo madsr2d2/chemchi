@@ -15,7 +15,6 @@ standard-library-only at module level.
 from __future__ import annotations
 
 import glob
-import os
 import re
 import subprocess
 import tempfile

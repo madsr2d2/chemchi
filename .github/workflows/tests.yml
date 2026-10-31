@@ -21,3 +21,5 @@ jobs:
         run: HERDR_ENV=0 .venv/bin/python tests/test_monitor.py
       - name: The CLI, TUI and skill
         run: HERDR_ENV=0 .venv/bin/python tests/test_orcamon.py
+      - name: The skill-eval runner and benchmark
+        run: HERDR_ENV=0 .venv/bin/python tests/test_harness.py
