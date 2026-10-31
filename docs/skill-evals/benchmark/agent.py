@@ -11,7 +11,7 @@ questions.
 
 The reaction folder the agent wrote is scored with #260's scorer against
 every in-scope entry of the pair: the outcome says which reference reactions
-were reached, and how many. A tree with no reaction folder in `reaction.md`'s
+were reached, and how many. A tree with no reaction folder in `explore.md`'s
 layout is `built failed`, with the reason "no reaction folder".
 
 Standard library only, like the rest of the runner. Nothing here starts a
@@ -24,7 +24,7 @@ import json
 import time
 from pathlib import Path
 
-from . import listing, scorer, store
+from . import cgr, listing, scorer, store
 
 MAX_QUESTIONS = 40
 QUESTION_CHARS = 300
@@ -40,7 +40,7 @@ def prompt(smiles_a: str, smiles_b: str) -> str:
 
 
 def reaction_folder(tree):
-    """The reaction folder `reaction.md` has the agent write: a directory
+    """The reaction folder `explore.md` has the agent write: a directory
     under the tree that holds `partners/`, or None when there is none."""
     tree = Path(tree)
     if not tree.is_dir():
@@ -105,10 +105,57 @@ def converse(arm, tree, entry, binaries, driver, model, limit_seconds, api,
     return questions, ending
 
 
+def exploration_results(arm, folder, entries: list):
+    """Score a folder the exploration command made: each entry is a hit when
+    the table's observed reactions hold its reference CGR. None when the
+    folder holds no `candidates.json`."""
+    import json
+
+    try:
+        candidates = json.loads((Path(folder) / "candidates.json").read_text())
+    except (OSError, ValueError):
+        return None
+    from orcamon.core import explore as exploration
+    from orcamon.core import graph as core
+
+    try:
+        records = exploration.ts_records(arm, folder, candidates,
+                                         candidates["candidates"], 1)
+    except Exception:  # noqa: BLE001 -- a tree that cannot answer reached nothing
+        records = []
+
+    def convert(graph):
+        edges = [(i, j, label) for i, row in graph.edges.items()
+                 for j, label in row.items()]
+        return core.graph(graph.labels, edges)
+
+    results = []
+    for entry in entries:
+        reference = convert(cgr.reference(entry))
+        hit = any(core.mapping(record["reaction"]["graph"], reference) is not None
+                  for record in records)
+        results.append({"entry": entry["id"], "pair_key": entry["pair_key"],
+                        "verdict": "hit" if hit else "miss",
+                        "stage": "hit" if hit else "miss", "ts": None,
+                        "reacting_pair": None, "product_graph_matches": None,
+                        "other_changes": [], "reason": None, "job": None,
+                        "sibling": None, "target": None, "resumed": False,
+                        "reached": "hit" if hit else "miss"})
+    return results
+
+
 def score_folder(arm, folder, entries: list) -> dict:
     """Every reference reaction of the pair, scored from the folder: the
     reached entries, the best stage, the pair the agent chose, and the set
     the agent planned and the entries it matches."""
+    made = exploration_results(arm, folder, entries)
+    if made is not None:
+        reached = [result["entry"] for result in made if result["verdict"] == "hit"]
+        best = max(made, key=lambda result: scorer.rank(result["stage"]))
+        return {"verdict": best["stage"], "stage": best["stage"],
+                "reached": reached, "of": len(entries), "reacting_pair": None,
+                "ts": None, "reason": None, "planned": None,
+                "planned_matches": None, "planned_reason": None}
     reader = scorer.Reader(arm, folder)
     results = [scorer.score_entry(entry, reader, folder) for entry in entries]
     reached = [result["entry"] for result in results if result["verdict"] == "hit"]
