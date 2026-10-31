@@ -2180,9 +2180,11 @@ options:
 ```
 usage: orcamon propose [-h] [--root DIR] [--liveness {auto,process,slurm,mtime}]
                        [--quiet-after S] [--no-cache]
-                       (--class {addition,addition-xh,substitution,o-transfer,epoxidation,h-transfer,cycloaddition-4-2,cycloaddition-3-2,cycloaddition-2-2} | --mapped REACTION | --product SMILES | --resolve EC_JOB)
-                       [--option N] [--atoms ATOM [ATOM ...]] [--set FILE] [--out FILE]
-                       [--json] [--max-lines N]
+                       [--class {addition,addition-xh,substitution,o-transfer,epoxidation,h-transfer,cycloaddition-4-2,cycloaddition-3-2,cycloaddition-2-2} | --mapped REACTION | --product SMILES | --resolve EC_JOB]
+                       [--enumerate] [--pick N] [--candidates FILE] [--max-form N]
+                       [--max-break N] [--max-changes N] [--option N]
+                       [--atoms ATOM [ATOM ...]] [--set FILE] [--out FILE] [--json]
+                       [--max-lines N]
                        [PARTNER ...]
 
 write a reaction's Bond-change set
@@ -2205,19 +2207,30 @@ options:
                         the reaction class that expands the pair into the whole set
   --mapped REACTION     an atom-mapped reaction SMILES: the reactant molecules, '>>',
                         the product molecules; every atom mapped
-  --product SMILES      the product the step makes: infer the smallest Bond-change set
-                        that explains it, up to 5 changes
+  --product SMILES      the product the step makes: the smallest Bond-change set that
+                        explains it, up to --max-changes
   --resolve EC_JOB      write the set resolved onto an encounter complex's atoms,
                         choosing the nearest of its symmetry-equivalent atoms
+  --enumerate           enumerate every Bond-change set the pair could undergo within
+                        the bounds and write them as ranked Candidates
+  --pick N              write Candidate N of the Candidates file as a set file
+  --candidates FILE     with --pick: the Candidates file to read (default:
+                        candidates.json)
+  --max-form N          with --enumerate: the most bonds a set forms (default: 2)
+  --max-break N         with --enumerate: the most bonds a set breaks (default: 2)
+  --max-changes N       with --enumerate: the most bonds a set changes in all (default:
+                        5)
   --option N            with --product: write option N when the product has several non-
                         equivalent smallest sets
   --atoms ATOM [ATOM ...]
-                        with --class: the Reacting pair as aI bJ, a partner letter and a
-                        0-based atom in the form the TUI's `s` takes, then a companion
-                        atom when the class offers more than one candidate for it
+                        with --enumerate: the Search region, the atoms whose bonds may
+                        change; with --class: the Reacting pair as aI bJ, a partner
+                        letter and a 0-based atom in the form the TUI's `s` takes, then
+                        a companion atom when the class offers more than one candidate
+                        for it
   --set FILE            with --resolve: the partner set to resolve (default: set.json)
-  --out FILE            where to write the set (default: set.json, in the reaction
-                        folder)
+  --out FILE            where to write the file (default: candidates.json with
+                        --enumerate, set.json otherwise, in the reaction folder)
   --json                print one JSON document instead of text
   --max-lines N         cap on text output lines (default: 60)
 ```
