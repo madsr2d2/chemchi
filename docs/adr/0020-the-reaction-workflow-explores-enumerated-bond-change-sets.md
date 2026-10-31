@@ -26,6 +26,8 @@ The reasons are measured on the TS-tools set, whose 59 two-partner reactions com
 - **Cost of the screen.** It optimised 4,427 product species in 116 s on 8 cores. Product stability left 2,560 Candidates and a +60 kcal/mol ceiling left 426, keeping 48 of the 49 reachable references.
 - **Ordering.** The reaction energy orders the Candidates only weakly (the reference is in the top ten for 34 of 48), so it orders the work and does not cut it below the ceiling.
 
+Prior art. Bond-based elementary-step exploration is not new. SCINE Chemoton defines an elementary step as a bond rearrangement and searches reactive pairs for TS guesses at network scale; KinBot generates saddle guesses from gas-phase reaction families and validates them by IRC; RMG enumerates reactions from a family database and takes rates from rules rather than a TS per reaction; ReactionAtlas (2026) proposes TSs with a diffusion model and validates them with an ML force field, reaching about 47,000 reactions from eight seeds; the CREST nanoreactor and SCM's Reaction Discovery find products by compressed reactive MD. As far as the fourth survey found (LANDSCAPE §3.8), none combines a bounded per-pair enumeration, a separate cheap product screen, a top-K TS chain and consent points on the person's own ORCA. Chemoton is the nearest engine, and ReactionAtlas the nearest evidence that rule-free discovery scales; the gap this ADR buys is packaging, not chemistry.
+
 Rejected:
 - **Keeping the agent's class-and-atoms proposal as the default.** It cannot express most of the set's reactions.
 - **SMIRKS templates as the generator.** They find only what someone wrote a template for. They may return later as labels on Candidates.
