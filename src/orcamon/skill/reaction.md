@@ -187,7 +187,9 @@ chains running at the same time, rounded down to a value ORCA has a keyword
 for: 2 to 8, 16, 32 or 64. Below 2, leave `PALn` out. On 24 cores with three chains,
 n is 8. The docking job runs serially: `dock` writes no `%pal`, and the
 estimate counts it as serial (measured: about ten minutes for three guest
-conformers on a 27-atom complex). CREST takes every CPU, and the
+conformers on a 27-atom complex). Serial is the measured choice: with
+`PAL4` or `PAL8` the same docking job keeps the same poses but takes 1.4 to
+2.1 times as long. CREST takes every CPU, and the
 two searches run one after the other.
 
 Every writer (a derive, dock or displace command) and every run command in the
