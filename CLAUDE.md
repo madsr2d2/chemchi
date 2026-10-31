@@ -14,6 +14,7 @@ workflow that wrote them is retired, and work is tracked as GitHub issues
 HERDR_ENV=0 .venv/bin/python tests/test_monitor.py   # parser, renderer, edits: last line "0 failure(s)"
 HERDR_ENV=0 .venv/bin/python tests/test_orcamon.py   # CLI, TUI, skill: last line "0 failure(s)"
 HERDR_ENV=0 .venv/bin/python tests/test_harness.py   # docs/skill-evals runner and benchmark: last line "0 failure(s)"
+.venv/bin/ruff check .                               # CI's first gate: "All checks passed!"
 ```
 
 `test_harness.py` takes about 26 minutes, so it is not run for every change.

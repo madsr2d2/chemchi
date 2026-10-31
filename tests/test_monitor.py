@@ -6364,9 +6364,9 @@ def test_a_finished_freq_job_with_no_result_is_flagged():
     check("a finished ANFREQ job with no frequency block is flagged too",
           _codes(state, anfreq, gone) == ["freq_missing"], f"{_codes(state, anfreq, gone)}")
 
+    plain = _codes(state, "! B97-3c OptTS\n* xyz 0 1\n*\n", gone)
     check("a plain OptTS that did not ask for frequencies raises nothing",
-          _codes(state, "! B97-3c OptTS\n* xyz 0 1\n*\n", gone) == [],
-          f"{_codes(state, '! B97-3c OptTS\\n* xyz 0 1\\n*\\n', gone)}")
+          plain == [], f"{plain}")
 
     finished = _fed(f"      ***        THE OPTIMIZATION HAS CONVERGED     ***\n"
                     f"{_freq_block([0.0, 40.0])}\n{_TERMINATED}")

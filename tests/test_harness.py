@@ -11,12 +11,8 @@ changes what it accepts or prints. The fixtures they share with the CLI suite
 live in `test_orcamon.py` and are imported from it, with its `check` and
 `FAILURES`, so a failure in a shared helper fails this run.
 """
-import contextlib
 import os
-import subprocess
 import sys
-import tempfile
-import textwrap
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -34,30 +30,19 @@ from test_orcamon import (  # noqa: E402
     _BENCH_IRC_OUT,
     _BENCH_METHANE,
     _BENCH_METHANOL,
-    _BENCH_PAIR_TEN,
     _BENCH_PC,
     _BENCH_RC,
     _BENCH_TS_MODE,
-    _DONE,
-    _FAKE_CREST,
-    _FAKE_XTB,
-    _MACHINE_CPUS,
-    _MACHINE_MEMORY_MB,
-    _MULTI_GUEST_EINTER,
-    _MULTI_GUEST_EOPT,
     _RADIUS_C,
     _bench_arm_entry,
     _bench_arm_prepare,
     _bench_arm_standins,
     _bench_chain_ready,
-    _bench_cycle,
     _bench_ec_job,
     _bench_entry,
     _bench_frame,
-    _bench_freqs,
     _bench_irc10,
     _bench_job,
-    _bench_modes,
     _bench_opt,
     _bench_option,
     _bench_orcamon_on_path,
@@ -70,10 +55,6 @@ from test_orcamon import (  # noqa: E402
     _bench_ts,
     _bench_write_set,
     _bench_xyz,
-    _declared_machine,
-    _docker_job,
-    _fake_program,
-    _guest_atoms,
     _json,
     _multi_guest_docker_job,
     _new_smiles_job,
@@ -82,7 +63,6 @@ from test_orcamon import (  # noqa: E402
     _partner_drafts,
     _present_partners_run,
     _propose_product,
-    _sites_cli,
     _suite_tmpdir,
     check,
 )
@@ -1381,8 +1361,6 @@ def _bench_plain_tree(root, entry=None, entry_id="T1"):
 
 def test_the_benchmark_scores_a_plain_hit():
     print("\n#260: a passing TS whose RC-to-PC changes are the entry's is a hit")
-    import json
-    import sys
     import tempfile
     from pathlib import Path
 
@@ -2708,7 +2686,6 @@ def test_the_benchmark_scores_out_of_scope():
 
 def test_the_benchmark_resumes_from_its_store():
     print("\n#260: an outcome store's finished run is not scored again")
-    import json
     import tempfile
     from pathlib import Path
 
@@ -2821,7 +2798,6 @@ def test_the_benchmark_scores_every_entry_from_bonds():
 
 def test_the_benchmark_takes_bonds_from_connectivity():
     print("\n#260: the scorer's bonds are connectivity's, at 1.2 times the Cordero sum")
-    import json
     import subprocess
     import sys
     import tempfile
@@ -2874,7 +2850,6 @@ def test_the_benchmark_writes_the_record():
     repo = Path(__file__).resolve().parents[1]
 
     def entry(entry_id, pair_key, smiles, bonds, forming, scope="in", reason=None):
-        elements = ["C", "O", "H", "H"]
         atoms = [(1, "C", 0), (2, "O", 0), (3, "H", 0), (4, "H", 1)]
         return _bench_entry(entry_id, atoms, bonds, smiles=smiles, forming=forming,
                             scope=scope, reason=reason)
@@ -3420,8 +3395,8 @@ def test_the_benchmark_record_names_its_header_and_terms():
     repo = Path(__file__).resolve().parents[1]
     with tempfile.TemporaryDirectory() as tmp:
         out = Path(tmp) / "out"
-        done = _bench_cli(repo, "--benchmark", "--record", "--outcomes",
-                          str(Path(tmp) / "none.jsonl"), "--out", str(out))
+        _bench_cli(repo, "--benchmark", "--record", "--outcomes",
+                   str(Path(tmp) / "none.jsonl"), "--out", str(out))
         text = (out / "record.md").read_text()
         fields = ("date", "orcamon revision", "reaction.md revision", "the set's commit",
                   "ORCA", "xtb", "CREST", "driver and model", "cores",
@@ -3536,8 +3511,8 @@ def test_the_benchmark_record_shows_the_gap_between_the_arms():
         ]
         outcomes.write_text("\n".join(json.dumps(line) for line in lines) + "\n")
         out = root / "out"
-        done = _bench_cli(repo, "--benchmark", "--record", "--outcomes", str(outcomes),
-                          "--set", str(setfile), "--out", str(out))
+        _bench_cli(repo, "--benchmark", "--record", "--outcomes", str(outcomes),
+                   "--set", str(setfile), "--out", str(out))
         record = _bench_json_file(out / "record.json")
         check("the gap row says 2 against 1",
               record["gap"] and record["gap"][0]["procedure_hits"] == 2
@@ -3547,8 +3522,8 @@ def test_the_benchmark_record_shows_the_gap_between_the_arms():
 
         # Only one arm: no gap rows, and the record says the other arm was not run.
         outcomes.write_text("\n".join(json.dumps(line) for line in lines[:3]) + "\n")
-        done = _bench_cli(repo, "--benchmark", "--record", "--outcomes", str(outcomes),
-                          "--set", str(setfile), "--out", str(out))
+        _bench_cli(repo, "--benchmark", "--record", "--outcomes", str(outcomes),
+                   "--set", str(setfile), "--out", str(out))
         record = _bench_json_file(out / "record.json")
         check("one arm gives no gap rows and says the agent arm was not run",
               record["gap"] == [] and "agent arm was not run" in record["gap_note"],
@@ -4815,7 +4790,6 @@ def test_the_benchmark_arm_lines_run_past_argument_checking():
 def test_the_benchmark_arm_dry_starts_no_binary():
     print("\n#262: --dry starts no ORCA, xtb or CREST")
     import os
-    import subprocess
     import tempfile
     from pathlib import Path
 
@@ -4910,7 +4884,6 @@ def _bench_arm_run(repo, base, standins, outcomes, out, *extra, env=None, timeou
 def test_the_benchmark_procedure_arm_needs_its_binaries():
     print("\n#263: the procedure arm refuses to start without the binaries the "
           "person names, even when PATH would answer")
-    import os
     import subprocess
     import sys
     import tempfile
@@ -4919,7 +4892,7 @@ def test_the_benchmark_procedure_arm_needs_its_binaries():
     repo = Path(__file__).resolve().parents[1]
     with tempfile.TemporaryDirectory() as tmp:
         base = Path(tmp)
-        standins = _bench_arm_standins(base)
+        _bench_arm_standins(base)
         env = _bench_arm_env(base, base / "calls.log", base / "tree",
                              base / "prepared")
         for key in ("ORCAMON_ORCA", "ORCAMON_XTB", "ORCAMON_CREST"):
@@ -4943,7 +4916,6 @@ def test_the_benchmark_procedure_arm_needs_its_binaries():
 
 def test_the_benchmark_procedure_arm_uses_only_the_given_binaries():
     print("\n#263: the arm runs the binaries it was given, never PATH's")
-    import json
     import tempfile
     from pathlib import Path
 
@@ -5940,7 +5912,6 @@ def test_the_benchmark_procedure_arm_resumes():
 def test_the_benchmark_procedure_arm_is_interrupted():
     print("\n#263: SIGTERM stores no outcome, stops what it started, and a "
           "rerun starts the run again")
-    import json
     import os
     import signal
     import subprocess
@@ -6255,7 +6226,6 @@ def test_the_benchmark_agent_arm_scores_each_pair():
         base = Path(tmp)
         standins = _bench_agent_standins(base)
         setfile = _bench_agent_set(base)
-        root = base / "scratch" / "orcamon-scenarios" / "benchmark"
 
         prepared = base / "prepared-hit"
         _bench_agent_folder(prepared, with_ts=True)
@@ -6477,8 +6447,8 @@ def test_the_benchmark_record_shows_the_agents_questions_and_gap():
         ]
         outcomes.write_text("\n".join(json.dumps(line) for line in lines) + "\n")
         out = base / "out"
-        done = _bench_cli(repo, "--benchmark", "--record", "--outcomes",
-                          str(outcomes), "--set", str(setfile), "--out", str(out))
+        _bench_cli(repo, "--benchmark", "--record", "--outcomes",
+                   str(outcomes), "--set", str(setfile), "--out", str(out))
         record = _bench_json_file(out / "record.json") if (out / "record.json").is_file() else {}
         gap = {row["pair_key"]: row for row in record.get("gap") or []}
         check("the gap row says 2 procedure hits against 1 reached",
@@ -6545,7 +6515,6 @@ def test_the_benchmark_agent_arm_refuses_and_resumes():
 
 def test_the_benchmark_agent_arm_isolates_the_driver():
     print("\n#264: the driver gets the scratch home and no session variables")
-    import json
     import tempfile
     from pathlib import Path
 
