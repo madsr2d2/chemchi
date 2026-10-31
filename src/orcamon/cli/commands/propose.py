@@ -19,7 +19,7 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
-from ...core import bondset, graph
+from ...core import bondset, candidates, graph
 from ._shared import (
     Address, Command, Result, UsageError, _load, _requested_point, output,
     read_common,
@@ -74,30 +74,46 @@ _ATOM_TOKEN_RE = re.compile(r"([A-Za-z])(\d+)")
 def add_arguments(p) -> None:
     p.add_argument("partners", nargs="*", metavar="PARTNER",
                    help="the two partner jobs, A then B")
-    source = p.add_mutually_exclusive_group(required=True)
+    source = p.add_mutually_exclusive_group()
     source.add_argument("--class", dest="klass", choices=CLASSES,
                         help="the reaction class that expands the pair into the whole set")
     source.add_argument("--mapped", metavar="REACTION",
                         help="an atom-mapped reaction SMILES: the reactant molecules, "
                              "'>>', the product molecules; every atom mapped")
     source.add_argument("--product", metavar="SMILES",
-                        help="the product the step makes: infer the smallest Bond-change "
-                             "set that explains it, up to 5 changes")
+                        help="the product the step makes: the smallest Bond-change set "
+                             "that explains it, up to --max-changes")
     source.add_argument("--resolve", metavar="EC_JOB",
                         help="write the set resolved onto an encounter complex's atoms, "
                              "choosing the nearest of its symmetry-equivalent atoms")
+    p.add_argument("--enumerate", action="store_true",
+                   help="enumerate every Bond-change set the pair could undergo within "
+                        "the bounds and write them as ranked Candidates")
+    p.add_argument("--pick", type=int, metavar="N",
+                   help="write Candidate N of the Candidates file as a set file")
+    p.add_argument("--candidates", metavar="FILE", default="candidates.json",
+                   help="with --pick: the Candidates file to read (default: %(default)s)")
+    p.add_argument("--max-form", type=int, default=2, metavar="N",
+                   help="with --enumerate: the most bonds a set forms (default: %(default)s)")
+    p.add_argument("--max-break", type=int, default=2, metavar="N",
+                   help="with --enumerate: the most bonds a set breaks (default: %(default)s)")
+    p.add_argument("--max-changes", type=int, default=5, metavar="N",
+                   help="with --enumerate: the most bonds a set changes in all "
+                        "(default: %(default)s)")
     p.add_argument("--option", type=int, metavar="N",
                    help="with --product: write option N when the product has several "
                         "non-equivalent smallest sets")
     p.add_argument("--atoms", nargs="+", metavar="ATOM",
-                   help="with --class: the Reacting pair as aI bJ, a partner letter and a "
-                        "0-based atom in the form the TUI's `s` takes, then a companion "
-                        "atom when the class offers more than one candidate for it")
+                   help="with --enumerate: the Search region, the atoms whose bonds may "
+                        "change; with --class: the Reacting pair as aI bJ, a partner "
+                        "letter and a 0-based atom in the form the TUI's `s` takes, then "
+                        "a companion atom when the class offers more than one candidate "
+                        "for it")
     p.add_argument("--set", metavar="FILE", default="set.json",
                    help="with --resolve: the partner set to resolve (default: %(default)s)")
-    p.add_argument("--out", metavar="FILE", default="set.json",
-                   help="where to write the set (default: %(default)s, in the reaction "
-                        "folder)")
+    p.add_argument("--out", metavar="FILE",
+                   help="where to write the file (default: candidates.json with "
+                        "--enumerate, set.json otherwise, in the reaction folder)")
     output(p)
 
 
@@ -109,16 +125,25 @@ class _Flags:
     mapped: str | None
     product: str | None
     resolve: str | None
+    enumerate: bool
+    pick: int | None
+    candidates: str
+    max_form: int
+    max_break: int
+    max_changes: int
     atoms: tuple
     option: int | None
     set: str
-    out: str
+    out: str | None
 
 
 def _read(args) -> _Flags:
     return _Flags(partners=tuple(args.partners), klass=args.klass,
                   mapped=args.mapped, product=args.product,
-                  resolve=args.resolve, atoms=tuple(args.atoms or ()),
+                  resolve=args.resolve, enumerate=args.enumerate,
+                  pick=args.pick, candidates=args.candidates,
+                  max_form=args.max_form, max_break=args.max_break,
+                  max_changes=args.max_changes, atoms=tuple(args.atoms or ()),
                   option=args.option, set=args.set, out=args.out)
 
 
@@ -1058,6 +1083,104 @@ def _product_graph(document: dict):
     return graph.graph(planned.labels, bonds)
 
 
+def _search_region(partners: list, tokens) -> tuple | None:
+    """`--enumerate`'s `--atoms` as the Search region: `(partner label,
+    0-based atom)` in the order given, or None when no region was asked for.
+    A token is a letter and a number, `a3` or `b5`, as `--class` takes it."""
+    if not tokens:
+        return None
+    elements = {item["label"]: item["elements"] for item in partners}
+    atoms: list = []
+    for token in tokens:
+        for piece in re.split(r"[\s,]+", token.strip()):
+            if not piece:
+                continue
+            match = _ATOM_TOKEN_RE.fullmatch(piece)
+            if match is None:
+                raise UsageError(f"--atoms {piece!r}: name each atom as a partner "
+                                 "letter and a 0-based number, a3 b5")
+            label = match.group(1).upper()
+            if label not in elements:
+                raise UsageError(f"--atoms {piece!r}: the partners are A and B")
+            index = int(match.group(2))
+            count = len(elements[label])
+            if not 0 <= index < count:
+                raise UsageError(f"--atoms {piece!r}: partner {label} has {count} "
+                                 f"atoms (0-{count - 1})")
+            atom = (label, index)
+            if atom in atoms:
+                raise UsageError(f"--atoms: {_name(atom)} is named twice")
+            atoms.append(atom)
+    return tuple(atoms)
+
+
+def _bounds(flags: _Flags) -> dict:
+    """The enumeration's bounds, refused when a count cannot mean anything."""
+    if flags.max_form < 1 or flags.max_break < 0 or flags.max_changes < 1:
+        raise UsageError("--max-form takes at least 1, --max-break 0 or more, and "
+                         "--max-changes at least 1: a set forms a bond between the "
+                         "partners")
+    return {"max_form": flags.max_form, "max_break": flags.max_break,
+            "max_changes": flags.max_changes}
+
+
+def _enumerated(partners: list, flags: _Flags) -> tuple[dict, int | None]:
+    """The Candidates document the pair enumerates, and the count without the
+    Search region when one was given."""
+    from ...build import enumeration
+
+    region = _search_region(partners, flags.atoms)
+    bounds = _bounds(flags)
+    if region is not None:
+        everywhere = enumeration.enumerate_sets(partners, **bounds)
+        chosen = enumeration.enumerate_sets(partners, region=region, **bounds)
+        without_region = len(everywhere)
+    else:
+        chosen = enumeration.enumerate_sets(partners, **bounds)
+        without_region = None
+    document = {
+        "schema": candidates.SCHEMA,
+        "partners": partners,
+        "bounds": bounds,
+        "region": [list(atom) for atom in region] if region is not None else None,
+        "solvent": None,
+        "open_shell": None,
+        "ceiling": None,
+        "candidates": chosen,
+    }
+    return document, without_region
+
+
+def _enumerate_lines(document: dict, without_region: int | None) -> list:
+    """What `--enumerate` prints: the Candidate count without the Search
+    region, the count with it, and the file written."""
+    count = without_region if without_region is not None else len(document["candidates"])
+    lines = [f"candidates: {count}"]
+    if document["region"] is not None:
+        lines.append(f"with the search region: {len(document['candidates'])}")
+    return lines
+
+
+def _picked(flags: _Flags) -> dict:
+    """Candidate N of the Candidates file as an ordinary set."""
+    try:
+        document = candidates.read(flags.candidates)
+    except candidates.CandidatesFileError as exc:
+        raise UsageError(str(exc)) from None
+    try:
+        item = candidates.candidate(document, flags.pick)
+    except candidates.CandidatesFileError as exc:
+        raise UsageError(f"--pick: {exc}") from None
+    return {
+        "schema": bondset.SCHEMA,
+        "partners": document["partners"],
+        "changes": item["changes"],
+        "reacting_pair": item["reacting_pair"],
+        "source": candidates.source(document),
+        "resolved": None,
+    }
+
+
 def _resolved(opts, set_path: str, argument: str) -> dict:
     """The partner set resolved onto one encounter complex's atoms."""
     from ...core.edit import bonded_pairs
@@ -1179,22 +1302,44 @@ def _reacted(document: dict, bonds: list, atoms: list) -> str | None:
 
 def handler(args) -> Result:
     """Write the reaction's Bond-change set and print it as the step-1
-    question shows it."""
+    question shows it, or enumerate the pair's Candidates and print their
+    count."""
     flags = _read(args)
     opts = read_common(args)
-    documents = None
+    out = flags.out or ("candidates.json" if flags.enumerate else "set.json")
+    if flags.pick is not None:
+        if flags.partners:
+            raise UsageError("--pick reads the Candidates file, not partner jobs: "
+                             "give it as --pick N --candidates FILE")
+        if any((flags.klass, flags.mapped, flags.product, flags.resolve,
+                flags.enumerate)) or flags.atoms or flags.option is not None:
+            raise UsageError("--pick takes Candidate N of the Candidates file: "
+                             "give it no source, no --atoms and no --option")
+        if Path(out).resolve() == Path(flags.candidates).resolve():
+            raise UsageError(
+                f"--pick: --out and --candidates both name {out}: the picked set "
+                "would overwrite the Candidates file; pass --out")
+        document = _picked(flags)
+        replaced = bondset.write(out, document)
+        lines = bondset.lines(document)
+        lines.append(f"{'replaced' if replaced else 'wrote'} {out}")
+        return Result(doc={"path": out, "replaced": replaced, "set": document},
+                      lines=lines, capped=False)
     if flags.resolve is not None:
         if flags.partners:
             raise UsageError("--resolve takes the encounter complex, not partner jobs: "
                              "give it as --resolve EC_JOB")
-        if flags.atoms:
-            raise UsageError("--atoms is for --class: --resolve takes the encounter "
+        if flags.enumerate:
+            raise UsageError("--enumerate takes the two partners, not an encounter "
                              "complex")
+        if flags.atoms:
+            raise UsageError("--atoms is for --enumerate (the Search region) or "
+                             "--class: --resolve takes the encounter complex")
         if flags.option is not None:
             raise UsageError("--option is for --product")
-        if Path(flags.out).resolve() == Path(flags.set).resolve():
+        if Path(out).resolve() == Path(flags.set).resolve():
             raise UsageError(
-                f"--resolve: --out and --set both name {flags.out}: the resolved copy "
+                f"--resolve: --out and --set both name {out}: the resolved copy "
                 f"would overwrite the partner set; pass --out (for example "
                 f"{_resolved_out_example(flags.resolve)})")
         document = _resolved(opts, flags.set, flags.resolve)
@@ -1206,6 +1351,22 @@ def handler(args) -> Result:
         warnings: list = []
         partners = [_partner_document(argument, job, label, opts, warnings)
                     for argument, job, label in zip(flags.partners, jobs, ("A", "B"))]
+        if flags.enumerate:
+            if flags.klass is not None:
+                raise UsageError("--enumerate takes the pair's atoms: it needs no "
+                                 "--class")
+            if flags.mapped is not None or flags.product is not None:
+                raise UsageError("--enumerate takes the pair's atoms: it needs no "
+                                 "--mapped or --product")
+            if flags.option is not None:
+                raise UsageError("--option is for --product")
+            document, without_region = _enumerated(partners, flags)
+            replaced = candidates.write(out, document)
+            lines = _enumerate_lines(document, without_region)
+            lines.append(f"{'replaced' if replaced else 'wrote'} {out}")
+            return Result(doc={"path": out, "replaced": replaced,
+                               "candidates": document},
+                          lines=lines, capped=False)
         if flags.klass is not None:
             if flags.option is not None:
                 raise UsageError("--option is for --product")
@@ -1215,13 +1376,15 @@ def handler(args) -> Result:
             document = _from_class(partners, flags.klass, flags.atoms)
         elif flags.mapped is not None:
             if flags.atoms:
-                raise UsageError("--atoms is for --class: name the class as well")
+                raise UsageError("--atoms is for --enumerate or --class: name the "
+                                 "class as well")
             if flags.option is not None:
                 raise UsageError("--option is for --product")
             document = _from_mapped(partners, flags.mapped)
         elif flags.product is not None:
             if flags.atoms:
-                raise UsageError("--atoms is for --class: --product needs no atom")
+                raise UsageError("--atoms is for --enumerate or --class: --product "
+                                 "needs no atom")
             documents = _from_product(partners, flags.product)
             if len(documents) > PRODUCT_OPTIONS:
                 raise UsageError(
@@ -1238,21 +1401,21 @@ def handler(args) -> Result:
             elif len(documents) == 1:
                 document = documents[0]
             else:
-                return Result(doc={"path": flags.out, "replaced": False,
+                return Result(doc={"path": out, "replaced": False,
                                    "set": None,
                                    "options": [item for item in documents]},
                               lines=_options_lines(documents),
                               capped=False)
         else:
             raise UsageError("propose needs one source for the set: --class CLASS, "
-                             "--mapped REACTION, --product SMILES or "
-                             "--resolve EC_JOB")
-    replaced = bondset.write(flags.out, document)
+                             "--mapped REACTION, --product SMILES, --resolve EC_JOB "
+                             "or --enumerate")
+    replaced = bondset.write(out, document)
     lines = bondset.lines(document)
     if flags.resolve is None:
         lines += [f"warning: {warning}" for warning in warnings]
-    lines.append(f"{'replaced' if replaced else 'wrote'} {flags.out}")
-    return Result(doc={"path": flags.out, "replaced": replaced, "set": document},
+    lines.append(f"{'replaced' if replaced else 'wrote'} {out}")
+    return Result(doc={"path": out, "replaced": replaced, "set": document},
                   lines=lines, capped=False)
 
 

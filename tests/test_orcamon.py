@@ -21188,6 +21188,321 @@ def _rc_geometry(root, name, atoms):
     return None if code == 0 else f"{name}: exit {code} {(out + err).strip()}"
 
 
+# --------------------------------------------------------------------------
+# #304: propose --enumerate, the pair's Candidates and candidates.json
+# --------------------------------------------------------------------------
+
+# The Candidates file's key sets. They are literals here on purpose: a changed
+# key set bumps the document's schema, as the set file's does.
+CANDIDATES_TOP_KEYS = ["schema", "partners", "bounds", "region", "solvent",
+                       "open_shell", "ceiling", "candidates"]
+CANDIDATES_BOUNDS_KEYS = ["max_form", "max_break", "max_changes"]
+CANDIDATES_CANDIDATE_KEYS = ["rank", "changes", "reacting_pair", "products", "screen"]
+CANDIDATES_PRODUCT_KEYS = ["smiles", "charge", "unpaired"]
+
+
+def _propose_enumerate(root, *extra, out="candidates.json"):
+    """`orcamon propose partners/A partners/B --enumerate` in `root`, writing
+    `root/out`."""
+    return _orcamon(["--root", str(root), "--liveness", "mtime", "--no-cache",
+                     "propose", "partners/A", "partners/B", "--enumerate",
+                     "--out", str(root / out), *extra])
+
+
+def _candidate_shapes(document):
+    """Each Candidate's changes as this test writes them: `(kind, (element,
+    element))` in the file's own order, the Reacting pair first."""
+    return [[(change["kind"],
+              tuple(_set_element(document, atom) for atom in change["atoms"]))
+             for change in candidate["changes"]]
+            for candidate in document["candidates"]]
+
+
+def _candidate_degrees(document, candidate):
+    """Each partner atom's bond count after the Candidate's changes, by
+    `(label, index)`; the product's own connectivity, with no bond orders."""
+    degrees = {}
+    for item in document["partners"]:
+        for index in range(len(item["elements"])):
+            degrees[(item["label"], index)] = 0
+        for first, second in item["bonds"]:
+            degrees[(item["label"], first)] += 1
+            degrees[(item["label"], second)] += 1
+    for change in candidate["changes"]:
+        delta = 1 if change["kind"] == "formed" else -1
+        for atom in change["atoms"]:
+            degrees[(atom[0], atom[1])] += delta
+    return degrees
+
+
+def test_propose_enumerate_lists_water_and_formaldehydes_candidates():
+    print("\n#304: propose --enumerate lists the sets water + formaldehyde can "
+          "undergo at 2 formed / 2 broken")
+    import json
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        failed = _partner_drafts(root, [("A", "O"), ("B", "C=O")])
+        code, out, err = _propose_enumerate(root)
+        path = root / "candidates.json"
+        document = json.loads(path.read_text()) if path.is_file() else None
+        check("exit 0 writes candidates.json", failed is None and code == 0
+              and document is not None,
+              f"{failed or ''} exit {code} {(out + err).strip()[:300]}")
+        if document is None:
+            return
+        shapes = _candidate_shapes(document)
+        # Hand-worked from the two partners: A is water O0 H1 H2, B is
+        # formaldehyde C0 O1 H2 H3. Forming O0-C0 is the plain addition;
+        # forming O0-C0 and H1-O1 while breaking O0-H1 is the addition that
+        # moves water's hydrogen to the carbonyl oxygen.
+        plain = [("formed", ("O", "C"))]
+        addition_xh = [("formed", ("O", "C")), ("formed", ("H", "O")),
+                       ("broken", ("O", "H"))]
+        check("the plain O–C addition is one Candidate", plain in shapes,
+              f"{shapes}")
+        check("the addition-xh set is one Candidate", addition_xh in shapes,
+              f"{shapes}")
+        over = [candidate["rank"] for candidate in document["candidates"]
+                if any(atom[0] == "C" and count > 4
+                       for atom, count in _candidate_degrees(document, candidate).items())]
+        check("no Candidate gives carbon five bonds", over == [], f"{over}")
+
+
+def test_propose_enumerate_counts_each_symmetry_class_once():
+    print("\n#304: water's two equivalent hydrogens give one Candidate")
+    import json
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        failed = _partner_drafts(root, [("A", "O"), ("B", "C=O")])
+        code, out, err = _propose_enumerate(root)
+        path = root / "candidates.json"
+        document = json.loads(path.read_text()) if path.is_file() else None
+        addition_xh = [("formed", ("O", "C")), ("formed", ("H", "O")),
+                       ("broken", ("O", "H"))]
+        matching = [candidate for candidate in (document["candidates"] if document else [])
+                    if [(change["kind"],
+                         tuple(_set_element(document, atom)
+                               for atom in change["atoms"]))
+                        for change in candidate["changes"]] == addition_xh]
+        check("the addition-xh set appears once, whichever water hydrogen it moves",
+              failed is None and code == 0 and len(matching) == 1,
+              f"{failed or ''} exit {code} {len(matching)} "
+              f"{(out + err).strip()[:300]}")
+
+
+def test_propose_enumerate_counts_h2_and_a_carbene_by_hand():
+    print("\n#304: H2 + carbene's Candidate count is worked out by hand")
+    import json
+    import tempfile
+    from pathlib import Path
+
+    # The hand count at 2 formed / 2 broken, 5 changes in all. The partners
+    # are H0-H1 and C2(H3)(H4). An H already holds one bond and may hold only
+    # one, so it forms a bond only by breaking one.
+    #   - Form C2-H0 and C2-H1, break H0-H1: CH4, 3 changes. One Candidate.
+    #   - Form C2-H0 and H1-H3, break H0-H1 and C2-H3: H2 + CH2 again, with
+    #     each partner's symmetry making H0/H1 and H3/H4 one entry, 4 changes.
+    #     One Candidate.
+    #   - Forming one C-H alone leaves the other H bare, or the C with five
+    #     bonds, so no other combination survives.
+    # Two Candidates.
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        failed = _partner_drafts(root, [("A", "[H][H]"), ("B", "[CH2]")])
+        code, out, err = _propose_enumerate(root)
+        path = root / "candidates.json"
+        document = json.loads(path.read_text()) if path.is_file() else None
+        check("H2 + carbene at 2/2 has exactly two Candidates",
+              failed is None and code == 0 and document is not None
+              and len(document["candidates"]) == 2,
+              f"{failed or ''} exit {code} {(out + err).strip()[:300]} "
+              f"{len(document['candidates']) if document else None}")
+        check("the first Candidate is methane: two C–H bonds form and H–H breaks",
+              document is not None and _candidate_shapes(document)[0]
+              == [("formed", ("H", "C")), ("formed", ("H", "C")),
+                  ("broken", ("H", "H"))]
+              and [product["smiles"] for product in
+                   document["candidates"][0]["products"]] == ["[H]C([H])([H])[H]"],
+              f"{_candidate_shapes(document) if document else None}")
+
+
+def test_propose_enumerate_caps_the_total_changes():
+    print("\n#304: --max-changes caps the total number of changes")
+    import json
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        failed = _partner_drafts(root, [("A", "O"), ("B", "C=O")])
+        code, out, err = _propose_enumerate(root, "--max-changes", "2")
+        path = root / "candidates.json"
+        document = json.loads(path.read_text()) if path.is_file() else None
+        shapes = _candidate_shapes(document) if document else []
+        addition_xh = [("formed", ("O", "C")), ("formed", ("H", "O")),
+                       ("broken", ("O", "H"))]
+        check("every Candidate has at most two changes",
+              failed is None and code == 0 and document is not None
+              and all(len(candidate["changes"]) <= 2
+                      for candidate in document["candidates"]),
+              f"{failed or ''} exit {code} {shapes}")
+        check("the three-change addition-xh set is gone and the plain addition "
+              "remains", addition_xh not in shapes
+              and [("formed", ("O", "C"))] in shapes, f"{shapes}")
+
+
+def test_propose_enumerate_takes_a_search_region():
+    print("\n#304: --atoms is the Search region, the marked O brings its "
+          "hydrogens, and the count is printed with and without it")
+    import json
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        failed = _partner_drafts(root, [("A", "O"), ("B", "C=O")])
+        code, out, err = _propose_enumerate(root, out="everywhere.json")
+        everywhere = (json.loads((root / "everywhere.json").read_text())
+                      if code == 0 else None)
+        code, out, err = _propose_enumerate(root, "--atoms", "a0", "b0",
+                                            out="region.json")
+        region = (json.loads((root / "region.json").read_text())
+                  if code == 0 else None)
+        check("the region run exits 0 and writes its own file",
+              failed is None and code == 0 and region is not None,
+              f"{failed or ''} exit {code} {(out + err).strip()[:300]}")
+        if region is None or everywhere is None:
+            return
+        allowed = {("A", 0), ("A", 1), ("A", 2), ("B", 0), ("B", 2), ("B", 3)}
+        touched = {tuple(atom) for candidate in region["candidates"]
+                   for change in candidate["changes"] for atom in change["atoms"]}
+        check("no Candidate touches the unmarked formaldehyde oxygen B1",
+              ("B", 1) not in touched, f"{sorted(touched)}")
+        check("the marked water O brings H1 and H2 into the region",
+              ("A", 1) in touched or ("A", 2) in touched, f"{sorted(touched)}")
+        check("the marked formaldehyde C brings H2 and H3 into the region",
+              ("B", 2) in touched or ("B", 3) in touched, f"{sorted(touched)}")
+        check("every changed atom lies in the region",
+              touched <= allowed, f"{sorted(touched - allowed)}")
+        check("the printed count is the one without the region, then the one "
+              "with it",
+              f"candidates: {len(everywhere['candidates'])}" in out
+              and f"with the search region: {len(region['candidates'])}" in out,
+              f"{out!r}")
+        check("the region is recorded as the atoms the person marked",
+              region["region"] == [["A", 0], ["B", 0]], f"{region.get('region')}")
+
+
+def test_the_candidates_file_keys_are_stable():
+    print("\n#304: candidates.json's key sets and schema 1 are the contract")
+    import json
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        failed = _partner_drafts(root, [("A", "O"), ("B", "C=O")])
+        code, out, err = _propose_enumerate(root)
+        path = root / "candidates.json"
+        document = json.loads(path.read_text()) if path.is_file() else None
+        check("the Candidates document's top-level keys are exactly these",
+              document is not None and list(document) == CANDIDATES_TOP_KEYS,
+              f"{list(document) if document else None}")
+        check("the bounds' keys are exactly these",
+              document is not None
+              and list(document["bounds"]) == CANDIDATES_BOUNDS_KEYS
+              and document["schema"] == 1
+              and document["bounds"] == {"max_form": 2, "max_break": 2,
+                                         "max_changes": 5},
+              f"{document and (document['schema'], document['bounds'])}")
+        check("a Candidate's keys are exactly these",
+              document is not None and all(
+                  list(candidate) == CANDIDATES_CANDIDATE_KEYS
+                  for candidate in document["candidates"]),
+              f"{[list(candidate) for candidate in document['candidates'][:2]]}"
+              if document else None)
+        check("a product's keys are exactly these",
+              document is not None and all(
+                  list(product) == CANDIDATES_PRODUCT_KEYS
+                  for candidate in document["candidates"]
+                  for product in candidate["products"]),
+              "products")
+        check("the partners are the set file's, the region, solvent, open-shell "
+              "choice and ceiling are empty until the screen",
+              document is not None
+              and [item["label"] for item in document["partners"]] == ["A", "B"]
+              and document["region"] is None and document["solvent"] is None
+              and document["open_shell"] is None and document["ceiling"] is None,
+              f"{document and (document['region'], document['solvent'], document['ceiling'])}")
+        check("the Candidates are ranked from 1",
+              document is not None
+              and [candidate["rank"] for candidate in document["candidates"]]
+              == list(range(1, len(document["candidates"]) + 1)),
+              f"{[candidate['rank'] for candidate in document['candidates']]}")
+        code, doc, err = _json(["--root", str(root), "--liveness", "mtime",
+                                "--no-cache", "propose", "partners/A", "partners/B",
+                                "--enumerate", "--out", str(path)])
+        check("propose --json prints exactly schema, path, replaced and candidates",
+              failed is None and code == 0 and doc is not None
+              and list(doc) == ["schema", "path", "replaced", "candidates"]
+              and doc["candidates"] == document and doc["replaced"] is True,
+              f"{failed or ''} {code} {list(doc) if doc else None} "
+              f"{err.strip()[:200]}")
+
+
+def test_propose_pick_writes_candidate_n_as_a_set():
+    print("\n#304: propose --pick N writes Candidate N as a set file the set "
+          "reader accepts")
+    import json
+    import tempfile
+    from pathlib import Path
+
+    from orcamon.core import bondset
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        failed = _partner_drafts(root, [("A", "[H][H]"), ("B", "[CH2]")])
+        code, out, err = _propose_enumerate(root)
+        document = (json.loads((root / "candidates.json").read_text())
+                    if code == 0 else None)
+        check("the enumeration wrote its Candidates", failed is None
+              and document is not None, f"{failed or ''} exit {code}")
+        if document is None:
+            return
+        picked = root / "picked.json"
+        code, out, err = _orcamon([
+            "--root", str(root), "--liveness", "mtime", "--no-cache",
+            "propose", "--pick", "1", "--candidates", str(root / "candidates.json"),
+            "--out", str(picked)])
+        try:
+            set_document = bondset.read(picked)
+        except bondset.SetFileError as exc:
+            set_document = None
+            message = str(exc)
+        else:
+            message = ""
+        check("the picked file is a set the reader accepts, of Candidate 1's "
+              "changes", failed is None and code == 0 and set_document is not None
+              and set_document["schema"] == 1
+              and set_document["changes"] == document["candidates"][0]["changes"]
+              and set_document["reacting_pair"] == 0,
+              f"{failed or ''} exit {code} {message} {(out + err).strip()[:200]}")
+        code, out, err = _orcamon([
+            "--root", str(root), "--liveness", "mtime", "--no-cache",
+            "propose", "--pick", "3", "--candidates", str(root / "candidates.json"),
+            "--out", str(root / "past.json")])
+        check("a rank past the Candidates is refused, naming the range",
+              code == 2 and "2 Candidates (1-2)" in (out + err)
+              and not (root / "past.json").exists(),
+              f"exit {code} {(out + err).strip()[:300]}")
+
+
 def _resolved_shape(document, atoms):
     """The resolved copy as this test reads it: each change's kind and its two
     atoms' element and position in the EC the copy names."""
@@ -32234,6 +32549,13 @@ TESTS = [
     "test_the_reacting_pair_is_the_lowest_bond_formed_between_partners",
     "test_propose_refuses_what_is_not_a_reaction_of_two_partners",
     "test_the_set_file_keys_are_stable",
+    "test_propose_enumerate_lists_water_and_formaldehydes_candidates",
+    "test_propose_enumerate_counts_each_symmetry_class_once",
+    "test_propose_enumerate_counts_h2_and_a_carbene_by_hand",
+    "test_propose_enumerate_caps_the_total_changes",
+    "test_propose_enumerate_takes_a_search_region",
+    "test_the_candidates_file_keys_are_stable",
+    "test_propose_pick_writes_candidate_n_as_a_set",
     "test_changes_reports_the_bonds_between_two_geometries",
     "test_changes_matches_a_set_up_to_symmetry",
     "test_changes_refuses_two_different_systems",

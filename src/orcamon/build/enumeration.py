@@ -1,0 +1,277 @@
+"""The Bond-change sets a pair of partners could undergo: the enumeration
+behind `orcamon propose --enumerate`.
+
+Every combination of formed and broken bonds within the person's bounds is
+generated, with at least one bond formed between the partners. A combination
+is pruned as it goes by each atom's bond count (H at most 1, C at most 4, ...),
+which needs no RDKit, and the survivors are kept only when RDKit assigns the
+product valid bond orders and sanitises it. Two sets that are the same under
+the partners' symmetry are one Candidate: RDKit's canonical SMILES of the set
+encoded as one molecule, its kept, formed and broken bonds as three bond types,
+gives the same classes as the package's graph isomorphism on the measured set.
+
+The product molecules come from the assignment: each fragment's canonical
+SMILES, its formal charge and its unpaired electrons, which the product screen
+needs. The partners' total charge is the sum their SMILES state, since a set
+file holds no charge.
+
+RDKit is imported at module level: only `orcamon propose --enumerate` imports
+this module, and it does so behind the `build` extra.
+"""
+from __future__ import annotations
+
+import itertools
+
+from rdkit import Chem, RDLogger
+from rdkit.Chem import rdDetermineBonds
+
+from ..core import bondset, graph as graphs
+
+# RDKit's complaints about valence are expected while the enumeration tries
+# combinations, and are not the command's output.
+RDLogger.DisableLog("rdApp.*")
+
+# The most bonds an atom may hold in a product, by element. An element not
+# listed takes DEFAULT_DEGREE, so an unusual partner is bounded rather than
+# unbounded.
+MAX_DEGREE = {
+    "H": 1, "B": 4, "C": 4, "N": 4, "O": 3, "F": 1, "Si": 4, "P": 5, "S": 6,
+    "Cl": 1, "Br": 1, "I": 1,
+}
+DEFAULT_DEGREE = 4
+
+# The three bond types the symmetry key writes the set's bonds as.
+KEPT_BOND = Chem.BondType.SINGLE
+FORMED_BOND = Chem.BondType.DOUBLE
+BROKEN_BOND = Chem.BondType.TRIPLE
+
+
+class EnumerationError(ValueError):
+    """An enumeration that cannot run, with the reason as its message."""
+
+
+def total_charge(partners) -> int:
+    """The partners' total formal charge, as their SMILES state it. A partner
+    with no SMILES lineage contributes the neutral 0: a set file holds no
+    charge, and the enumeration has nothing else to read."""
+    charge = 0
+    for item in partners:
+        smiles = item.get("smiles")
+        if not smiles:
+            continue
+        mol = Chem.MolFromSmiles(smiles)
+        if mol is not None:
+            charge += Chem.GetFormalCharge(mol)
+    return charge
+
+
+def _side(partners):
+    """The partners as one atom order: their elements, each atom's partner
+    position, their bonds as sorted pairs, and `(label, index) -> number`."""
+    labels: list = []
+    side: list = []
+    before: set = set()
+    number: dict = {}
+    offset = 0
+    for position, item in enumerate(partners):
+        for index, element in enumerate(item["elements"]):
+            labels.append(element)
+            side.append(position)
+            number[(item["label"], index)] = offset + index
+        for first, second in item["bonds"]:
+            before.add(tuple(sorted((offset + first, offset + second))))
+        offset += len(item["elements"])
+    return labels, side, before, number
+
+
+def _region(partners, atoms) -> set | None:
+    """The Search region's flat atom numbers, with the hydrogens of every
+    marked heavy atom added. None when no region was given."""
+    if atoms is None:
+        return None
+    labels, _side_of, before, number = _side(partners)
+    allowed = {number[tuple(atom)] for atom in atoms}
+    changed = True
+    while changed:
+        changed = False
+        for first, second in before:
+            if (first in allowed and labels[first] != "H"
+                    and labels[second] == "H" and second not in allowed):
+                allowed.add(second)
+                changed = True
+            if (second in allowed and labels[second] != "H"
+                    and labels[first] == "H" and first not in allowed):
+                allowed.add(first)
+                changed = True
+    return allowed
+
+
+def _products(labels, bonds, charge):
+    """The product molecules `bonds` give at `charge`: each fragment's
+    canonical SMILES, charge and unpaired electrons, or None when RDKit cannot
+    assign valid bond orders and sanitise the result."""
+    rw = Chem.RWMol()
+    for element in labels:
+        atom = Chem.Atom(element)
+        atom.SetNoImplicit(True)
+        rw.AddAtom(atom)
+    for first, second in bonds:
+        rw.AddBond(first, second, Chem.BondType.SINGLE)
+    mol = rw.GetMol()
+    mol.AddConformer(Chem.Conformer(mol.GetNumAtoms()), assignId=True)
+    try:
+        rdDetermineBonds.DetermineBondOrders(mol, charge=charge, embedChiral=False)
+        Chem.SanitizeMol(mol)
+        fragments = Chem.GetMolFrags(mol, asMols=True, sanitizeFrags=True)
+    except Exception:
+        return None
+    return [{"smiles": Chem.MolToSmiles(fragment),
+             "charge": Chem.GetFormalCharge(fragment),
+             "unpaired": sum(atom.GetNumRadicalElectrons()
+                             for atom in fragment.GetAtoms())}
+            for fragment in fragments]
+
+
+def _symmetry_key(labels, before, after) -> str:
+    """The set's symmetry class: RDKit's canonical SMILES of the set encoded
+    as one molecule, its kept bonds single, formed bonds double and broken
+    bonds triple."""
+    rw = Chem.RWMol()
+    for element in labels:
+        atom = Chem.Atom(element)
+        atom.SetNoImplicit(True)
+        rw.AddAtom(atom)
+    for first, second in before & after:
+        rw.AddBond(first, second, KEPT_BOND)
+    for first, second in after - before:
+        rw.AddBond(first, second, FORMED_BOND)
+    for first, second in before - after:
+        rw.AddBond(first, second, BROKEN_BOND)
+    return Chem.MolToSmiles(rw.GetMol(), canonical=True)
+
+
+def _product_graph(labels, bonds) -> "graphs.Graph":
+    """A product's atoms and bonds as one unlabelled-bond graph."""
+    return graphs.graph(labels, [(first, second, "") for first, second in bonds])
+
+
+def makes_the_product(labels, after, product) -> bool:
+    """Whether the product's bond graph is isomorphic to the one `after`
+    gives, symmetry included."""
+    product_labels, product_bonds = product
+    if sorted(labels) != sorted(product_labels):
+        return False
+    return graphs.mapping(_product_graph(labels, after),
+                         _product_graph(product_labels, product_bonds)) is not None
+
+
+def _orbits(partners) -> dict:
+    """Each partner atom's symmetry class, by the set file's `classes` rule."""
+    found = {}
+    for item in partners:
+        orbits = graphs.orbits(graphs.graph(
+            item["elements"], [(first, second, "")
+                               for first, second in item["bonds"]]))
+        found[item["label"]] = orbits
+    return found
+
+
+def enumerate_sets(partners, *, max_form: int = 2, max_break: int = 2,
+                   max_changes: int = 5, region=None, product=None, charge=None):
+    """Every distinct Bond-change set the pair may undergo within the bounds,
+    ranked fewest changes first and then by symmetry class.
+
+    Each Candidate is `{rank, changes, reacting_pair, products}`: the set's
+    changes in the set file's form, with the Reacting pair first, and the
+    product molecules the product screen optimises. `region` is a sequence of
+    `(label, index)` Search-region atoms; `product` is a `(labels, bonds)`
+    product graph the candidates are restricted to.
+    """
+    labels, side_of, before, number = _side(partners)
+    n = len(labels)
+    allowed = _region(partners, region)
+    charge = total_charge(partners) if charge is None else charge
+    degrees = [0] * n
+    for first, second in before:
+        degrees[first] += 1
+        degrees[second] += 1
+    nonbonds = [(first, second) for first in range(n) for second in range(first + 1, n)
+                if (first, second) not in before]
+    existing = sorted(before)
+    orbits = _orbits(partners)
+    names = {position: atom for atom, position in number.items()}
+
+    def change(kind: str, pair) -> dict:
+        atoms = sorted((names[position] for position in pair),
+                       key=lambda atom: (atom[0], atom[1]))
+        return {"atoms": [[label, index] for label, index in atoms],
+                "classes": [orbits[label][index] for label, index in atoms],
+                "kind": kind}
+
+    found: dict = {}
+    for formed_count in range(1, max_form + 1):
+        for formed in itertools.combinations(nonbonds, formed_count):
+            if not any(side_of[first] != side_of[second] for first, second in formed):
+                continue
+            if allowed is not None and any(not (first in allowed and second in allowed)
+                                           for first, second in formed):
+                continue
+            for broken_count in range(0, max_break + 1):
+                if formed_count + broken_count > max_changes:
+                    continue
+                for broken in itertools.combinations(existing, broken_count):
+                    if allowed is not None and any(
+                            not (first in allowed and second in allowed)
+                            for first, second in broken):
+                        continue
+                    counts = list(degrees)
+                    for first, second in formed:
+                        counts[first] += 1
+                        counts[second] += 1
+                    for first, second in broken:
+                        counts[first] -= 1
+                        counts[second] -= 1
+                    if any(counts[position] > MAX_DEGREE.get(labels[position],
+                                                             DEFAULT_DEGREE)
+                           for position in range(n)):
+                        continue
+                    # No bare hydrogen: a hydrogen the set leaves with no bond
+                    # is a free atom, which the product screen cannot hold.
+                    if any(counts[position] == 0 and labels[position] == "H"
+                           for position in range(n)):
+                        continue
+                    after = sorted((before - set(broken)) | set(formed))
+                    products = _products(labels, after, charge)
+                    if products is None:
+                        continue
+                    if product is not None and not makes_the_product(labels, after, product):
+                        continue
+                    key = _symmetry_key(labels, before, set(after))
+                    if key in found:
+                        continue
+                    found_changes = sorted((change(graphs.FORMED, pair) for pair in formed),
+                                           key=bondset.change_key)
+                    broken_changes = sorted((change(graphs.BROKEN, pair) for pair in broken),
+                                            key=bondset.change_key)
+                    provisional = {
+                        "schema": bondset.SCHEMA,
+                        "partners": partners,
+                        "changes": found_changes + broken_changes,
+                        "reacting_pair": 0,
+                        "source": {"kind": "enumeration", "value": ""},
+                        "resolved": None,
+                    }
+                    chosen = bondset.reacting_pair(provisional)
+                    changes = (found_changes[chosen:chosen + 1] + found_changes[:chosen]
+                               + found_changes[chosen + 1:] + broken_changes)
+                    found[key] = {"changes": changes, "reacting_pair": 0,
+                                  "products": products}
+
+    ranked = sorted(found.items(),
+                    key=lambda item: (len(item[1]["changes"]), item[0]))
+    candidates = []
+    for rank, (_key, candidate) in enumerate(ranked, 1):
+        candidates.append({"rank": rank, "changes": candidate["changes"],
+                           "reacting_pair": candidate["reacting_pair"],
+                           "products": candidate["products"], "screen": None})
+    return candidates
