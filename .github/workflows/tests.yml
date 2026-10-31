@@ -22,4 +22,7 @@ jobs:
       - name: The CLI, TUI and skill
         run: HERDR_ENV=0 .venv/bin/python tests/test_orcamon.py
       - name: The skill-eval runner and benchmark
+        # Runs even when an earlier suite failed, so a flaky TUI check
+        # cannot hide the harness's result.
+        if: success() || failure()
         run: HERDR_ENV=0 .venv/bin/python tests/test_harness.py
