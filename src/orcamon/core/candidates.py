@@ -28,7 +28,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-SCHEMA = 2
+SCHEMA = 1
 
 TOP_KEYS = ("schema", "partners", "bounds", "region", "source", "solvent",
             "open_shell", "ceiling", "candidates")
