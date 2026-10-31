@@ -387,6 +387,22 @@ def _water_job(root, name="water"):
     return d
 
 
+
+def _water_pair(root):
+    """`water` and `water2`, with water's files the newest: the TUI opens on
+    the Job with the newest file (#212), and two jobs written a few
+    milliseconds apart can land in different filesystem timestamp ticks, so
+    without this the opening is water2 about one run in twenty-five and a
+    test that edits water edits water2 instead (#251)."""
+    import time as _time
+
+    _water_job(root, "water")
+    _water_job(root, "water2")
+    stamp = _time.time()
+    for name, age in (("water", 0), ("water2", 60)):
+        for path in (root / name).glob("*"):
+            os.utime(path, (stamp - age, stamp - age))
+
 def _select_jobs(root):
     """The `select` fixture: `sel`, the ten-atom cyclopropyl-methanethiol of
     `test_monitor.SELECT_ATOMS` with only an input, and `qm`, the same
@@ -6498,8 +6514,7 @@ def test_the_tui_selects_atoms_by_number():
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
-        _water_job(root, "water")
-        _water_job(root, "water2")
+        _water_pair(root)
         asyncio.run(drive(root))
 
 
@@ -7873,8 +7888,7 @@ def test_the_geometry_pane_names_its_job():
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
-        _water_job(root, "water")
-        _water_job(root, "water2")
+        _water_pair(root)
         asyncio.run(drive(root))
 
 
@@ -10087,15 +10101,7 @@ def test_the_tui_previews_an_edit():
         try:
             root = Path(tmp) / "tree"
             root.mkdir()
-            _water_job(root, "water")
-            _water_job(root, "water2")
-            # water's files are the newest, so the startup opening stays on
-            # it and this test follows the Job it edits; what it asserts is
-            # unchanged.
-            stamp = _time.time()
-            for name, age in (("water", 0), ("water2", 60)):
-                for path in (root / name).glob("*"):
-                    os.utime(path, (stamp - age, stamp - age))
+            _water_pair(root)
             asyncio.run(drive(root))
         finally:
             if saved is None:
@@ -10124,6 +10130,9 @@ def test_the_tui_holds_several_edits():
                        and pane.session.job is not None
                        and pane.session.job.label == "water") and _time.monotonic() < deadline:
                 await pilot.pause(0.05)
+            check("the TUI opens on water, the Job these edits are made on",
+                  pane.session.job is not None and pane.session.job.label == "water",
+                  f"{getattr(pane.session.job, 'label', None)}")
             seen = []
             real = app.notify
             app.notify = lambda message, **kw: (seen.append(str(message)), real(message, **kw))[1]
@@ -10274,8 +10283,7 @@ def test_the_tui_holds_several_edits():
         try:
             root = Path(tmp) / "tree"
             root.mkdir()
-            _water_job(root, "water")
-            _water_job(root, "water2")
+            _water_pair(root)
             asyncio.run(drive(root, tmp))
         finally:
             if saved is None:
@@ -25206,6 +25214,14 @@ def test_a_burst_starts_from_the_ceiling_after_an_idle_gap():
             check("a paced frame after a gap tells the pacer how long the pane "
                   "was idle", len(idles) == 2 and idles[1] >= FramePacer.IDLE_S,
                   f"{[round(i, 2) for i in idles]}")
+            # The interval is the longer of the wire's and the build rule's,
+            # and the pane's own frames feed the build rule: on a slow runner
+            # they took it to its 10 fps floor (0.100 in CI, #249). A window
+            # of fast frames, fed with nothing awaited before the check,
+            # leaves the wire's reset as the only thing this check sees; a
+            # wire left at its cap still answers 0.25 and fails it.
+            for _ in range(FramePacer.WINDOW):
+                pane.pacer.feed(0.001)
             check("so the first press of the next burst answers the ceiling",
                   abs(pane.pacer.interval() - ceiling) < 1e-9,
                   f"{pane.pacer.interval():.3f}")
