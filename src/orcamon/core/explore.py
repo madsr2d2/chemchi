@@ -69,8 +69,9 @@ def mark(document: dict, ceiling: float) -> None:
 
 
 def top(document: dict, selected: list, peaks: dict, limit: int) -> list:
-    """The top `limit` Candidates by push peak, per docking: one docking is
-    one distinct Reacting pair. A Candidate whose push profile cannot be read
+    """The `limit` Candidates with the lowest push peak, per docking: the
+    peak bounds the barrier from above, so the lowest is the likeliest to
+    pay. One docking is one distinct Reacting pair. A Candidate whose push profile cannot be read
     is ordered after the ones that can."""
     groups = {}
     for candidate in selected:
@@ -79,7 +80,7 @@ def top(document: dict, selected: list, peaks: dict, limit: int) -> list:
     for key in sorted(groups):
         ranked = sorted(groups[key],
                         key=lambda item: (peaks.get(item["rank"]) is None,
-                                          -(peaks.get(item["rank"]) or 0.0),
+                                          peaks.get(item["rank"]) or 0.0,
                                           item["rank"]))
         chosen.extend(ranked[:limit])
     return sorted(chosen, key=lambda item: item["rank"])
@@ -474,7 +475,9 @@ def reaction_of(reader, ts_job: str):
     pairs = lambda items: sorted((rc_elements[i], rc_elements[j])
                                  for i, j in items)
     return {"graph": tree, "rc": rc, "pc": pc,
-            "changes": {"formed": pairs(new - old), "broken": pairs(old - new)}}
+            "changes": {"formed": pairs(new - old), "broken": pairs(old - new)},
+            "bonds": {"formed": sorted(new - old), "broken": sorted(old - new)},
+            "elements": rc_elements}
 
 
 def barrier(reader, ts_job: str, found: dict):
@@ -487,20 +490,31 @@ def barrier(reader, ts_job: str, found: dict):
         return None
 
 
-def _distances(reader, ts_job: str, pairs) -> list | None:
-    found = []
-    for one, other in pairs:
-        value = reader.measure(ts_job, one, other)
-        if value is None:
-            return None
-        found.append(value)
-    return found
+def _changed_bonds(reader, record: dict) -> dict | None:
+    """The lengths, on a TS, of the bonds its observed reaction forms and
+    breaks, grouped by the change and the two elements and sorted: the
+    record's own atom numbers never enter, so two Candidates' TSs compare
+    whatever their sets and however their atoms are numbered."""
+    found = record["reaction"]
+    groups: dict = {}
+    for kind in ("formed", "broken"):
+        for one, other in found["bonds"][kind]:
+            value = reader.measure(record["job"], one, other)
+            if value is None:
+                return None
+            label = tuple(sorted((found["elements"][one],
+                                  found["elements"][other])))
+            groups.setdefault((kind, label), []).append(value)
+    return {key: sorted(values) for key, values in groups.items()}
 
 
-def duplicate(reader, first: dict, other: dict, pairs_for) -> bool:
+def duplicate(reader, first: dict, other: dict) -> bool:
     """The chain's duplicate rule across Candidates: energy within
-    0.4 kJ/mol, imaginary frequency within 5 cm-1, and every set bond within
-    0.02 A. Only TSs of sets of the same size can be duplicates."""
+    0.4 kJ/mol, imaginary frequency within 5 cm-1, and every bond the
+    observed reaction changes within 0.02 A. The caller compares only TSs
+    of one observed reaction, and the bonds are matched by their change and
+    their elements, not by either Candidate's set, so a TS that Candidates
+    with different sets both found is one TS."""
     from .chain import HARTREE_KJ, ONE_DISTANCE, ONE_ENERGY, ONE_FREQUENCY
 
     if first.get("energy") is None or other.get("energy") is None:
@@ -509,11 +523,13 @@ def duplicate(reader, first: dict, other: dict, pairs_for) -> bool:
         return False
     if abs(first["imaginary"] - other["imaginary"]) > ONE_FREQUENCY:
         return False
-    left = _distances(reader, first["job"], pairs_for(first))
-    right = _distances(reader, other["job"], pairs_for(other))
-    if left is None or right is None or len(left) != len(right):
+    left, right = _changed_bonds(reader, first), _changed_bonds(reader, other)
+    if left is None or right is None or left.keys() != right.keys():
         return False
-    return all(abs(one - two) <= ONE_DISTANCE for one, two in zip(left, right))
+    return all(len(left[key]) == len(right[key])
+               and all(abs(one - two) <= ONE_DISTANCE
+                       for one, two in zip(left[key], right[key]))
+               for key in left)
 
 
 def ts_records(arm, tree, document: dict, candidates: list, cores: int) -> list:
@@ -548,9 +564,7 @@ def ts_records(arm, tree, document: dict, candidates: list, cores: int) -> list:
                                             found["graph"]) is not None]
                 merged = False
                 for item in same_rows:
-                    if item["pairs"] and len(item["pairs"]) == len(changed) \
-                            and duplicate(reader, item, record,
-                                          lambda entry: entry["pairs"]):
+                    if duplicate(reader, item, record):
                         item.setdefault("duplicates", []).append(job)
                         merged = True
                         break
@@ -611,6 +625,38 @@ def graph_mapping(one, other):
     return cgr.mapping(one, other)
 
 
+def candidate_graph(document: dict, candidate: dict):
+    """A Candidate's own condensed graph of reaction, in the partners' one
+    numbering, to compare with an observed reaction's."""
+    from . import graph as cgr
+
+    offsets = _partner_offsets(document)
+    elements, before = [], set()
+    for partner in document["partners"]:
+        offset = offsets[partner["label"]]
+        elements.extend(partner["elements"])
+        before |= {tuple(sorted((offset + one, offset + two)))
+                   for one, two in partner["bonds"]}
+    after = set(before)
+    for change in candidate["changes"]:
+        pair = tuple(sorted(offsets[label] + index
+                            for label, index in change["atoms"]))
+        (after.add if change["kind"] == "formed" else after.discard)(pair)
+    return cgr.cgr(elements, sorted(before), sorted(after))
+
+
+def reaction_energy(document: dict, reaction: dict):
+    """An observed reaction's energy in kcal/mol: the screen's, from a
+    Candidate whose set is that reaction. None when no screened Candidate
+    is, as when every IRC that reached it began from another set."""
+    for candidate in document["candidates"]:
+        energy = (candidate.get("screen") or {}).get("energy_kcal")
+        if energy is not None and graph_mapping(
+                candidate_graph(document, candidate), reaction["graph"]) is not None:
+            return energy
+    return None
+
+
 def render_table(document: dict, candidates: list, records: list,
                  misses: list, counts: dict) -> str:
     """`explore.md`: one row per observed reaction, then each reaction's
@@ -643,10 +689,9 @@ def render_table(document: dict, candidates: list, records: list,
         for position, group in enumerate(groups, 1):
             best = min(group, key=lambda item: (item["barrier"] is None,
                                                 item["barrier"] or 0.0))
-            energy = best["candidate"]["screen"] or {}
             lines.append(
                 f"| {position} | {changes_text(best['reaction']['changes'])} | "
-                f"{_number(energy.get('energy_kcal'))} | "
+                f"{_number(reaction_energy(document, best['reaction']))} | "
                 f"{_number(best['barrier'], '+')} |")
         lines.append("")
         for position, group in enumerate(groups, 1):
