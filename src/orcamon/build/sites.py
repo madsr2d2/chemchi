@@ -2,11 +2,19 @@
 its flexibility.
 
 A candidate site is an atom with one or more roles from one fixed table of
-general substructure patterns below: nucleophile, electrophile, H donor, H
-acceptor or radical. The patterns are the table so the skill and the tests can
-name roles, never patterns, and a role's environment phrase says what the atom
-looks like. An atom with two roles is found once per role; a role found by two
-patterns keeps the first pattern's phrase.
+general substructure patterns below: strong nucleophile, weak nucleophile,
+electrophile, H donor, H acceptor or radical. The patterns are the table so the
+skill and the tests can name roles, never patterns, and a role's environment
+phrase says what the atom looks like. An atom with two roles is found once per
+role; a role found by two patterns keeps the first pattern's phrase.
+
+The nucleophile split follows the protomer the geometry describes, not the
+solution it came from: a **strong** nucleophile can act as drawn (a carbanion,
+alkoxide, thiolate, neutral amine, imine or pyridine-type N, phosphine, enol,
+enamine, alkene, alkyne, activated aromatic C, thiol or thioether S). A **weak**
+nucleophile needs deprotonation or activation first -- a neutral alcohol O or
+an ether O -- and a workflow that never changes the protomer cannot use it as a
+default candidate.
 
 Flexibility is reported on the molecule with its hydrogens removed: RDKit's
 strict rotatable-bond count and every non-aromatic ring of six or more atoms
@@ -25,9 +33,11 @@ from rdkit import Chem
 from rdkit.Chem import rdDetermineBonds, rdMolDescriptors
 
 # The order the roles are reported in, and the Fukui index each role ranks by.
-ROLE_ORDER = ("nucleophile", "electrophile", "H donor", "H acceptor", "radical")
+ROLE_ORDER = ("strong nucleophile", "weak nucleophile", "electrophile",
+              "H donor", "H acceptor", "radical")
 ROLE_INDEX = {
-    "nucleophile": "f_minus",
+    "strong nucleophile": "f_minus",
+    "weak nucleophile": "f_minus",
     "electrophile": "f_plus",
     "H donor": "f_minus",
     "H acceptor": "f_minus",
@@ -141,32 +151,38 @@ def _radicals(mol: Chem.Mol) -> list[int]:
 # The one table. Within a role the more specific pattern comes first, so an
 # atom found by both keeps the phrase of the more specific one.
 ROLE_PATTERNS: tuple[Pattern, ...] = (
-    # nucleophile
-    Pattern("nucleophile", "enol C", "[CX3;H1,H2]=[CX3]-[OX2H]"),
-    Pattern("nucleophile", "enamine C", "[CX3;H1,H2]=[CX3]-[NX3]"),
-    Pattern("nucleophile", "carbanion", "[C-]"),
-    Pattern("nucleophile", "alkoxide O", "[O-;!$(O[N,S,P])]"),
-    Pattern("nucleophile", "thiolate S", "[S-]"),
-    Pattern("nucleophile", "amine N", "[NX3;!$(N=*);!$(N[C,S,P]=[O,S])]"),
-    Pattern("nucleophile", "imine N", "[NX2]=[CX3]"),
+    # strong nucleophile: usable in the protomer as drawn
+    Pattern("strong nucleophile", "enol C", "[CX3;H1,H2]=[CX3]-[OX2H]"),
+    Pattern("strong nucleophile", "enamine C", "[CX3;H1,H2]=[CX3]-[NX3]"),
+    Pattern("strong nucleophile", "peroxide O", "[O-][OX2]", atoms=(0,)),
+    Pattern("strong nucleophile", "peroxide O", "[OX2][O-]", atoms=(1,)),
+    Pattern("strong nucleophile", "carbanion", "[C-]"),
+    Pattern("strong nucleophile", "alkoxide O", "[O-;!$(O[N,S,P])]"),
+    Pattern("strong nucleophile", "thiolate S", "[S-]"),
+    Pattern("strong nucleophile", "amine N", "[NX3;!$(N=*);!$(N[C,S,P]=[O,S])]"),
+    Pattern("strong nucleophile", "imine N", "[NX2]=[CX3]"),
     # A pyridine-type aromatic N holds its lone pair in the ring's plane; a
     # pyrrole-type or cationic one has given it to the ring.
-    Pattern("nucleophile", "pyridine-type N", "[nX2;H0;+0]"),
-    Pattern("nucleophile", "alcohol O", "[OX2H]"),
-    Pattern("nucleophile", "ether O",
+    Pattern("strong nucleophile", "pyridine-type N", "[nX2;H0;+0]"),
+    Pattern("strong nucleophile", "thiol S", "[SX2H]"),
+    Pattern("strong nucleophile", "thioether S", "[SX2;!H;!$(S=*)]"),
+    Pattern("strong nucleophile", "phosphine P", "[PX3;!$(P=*)]"),
+    Pattern("strong nucleophile", "alkene C", "[CX3]=[CX3]", atoms=(0, 1)),
+    Pattern("strong nucleophile", "alkyne C", "[CX2]#[CX2]", atoms=(0, 1)),
+    Pattern("strong nucleophile", "activated aromatic C", finder=_activated_aromatic),
+    # weak nucleophile: needs deprotonation or activation, so a workflow that
+    # keeps the protomer fixed cannot use it as a default
+    Pattern("weak nucleophile", "alcohol O", "[OX2H]"),
+    Pattern("weak nucleophile", "ether O",
             "[OX2;!H;!$(O-O);!$(O[CX3]=[OX1])]"),
-    Pattern("nucleophile", "thiol S", "[SX2H]"),
-    Pattern("nucleophile", "thioether S", "[SX2;!H;!$(S=*)]"),
-    Pattern("nucleophile", "phosphine P", "[PX3;!$(P=*)]"),
-    Pattern("nucleophile", "alkene C", "[CX3]=[CX3]", atoms=(0, 1)),
-    Pattern("nucleophile", "alkyne C", "[CX2]#[CX2]", atoms=(0, 1)),
-    Pattern("nucleophile", "activated aromatic C", finder=_activated_aromatic),
     # electrophile
     Pattern("electrophile", "acyl C", "[CX3](=[OX1])[F,Cl,Br,I,OX2,SX2]"),
     Pattern("electrophile", "dioxirane O", "[OX2;r3]1[OX2;r3][CX4;r3]1",
             atoms=(0, 1)),
     Pattern("electrophile", "epoxide C", "[CX4;r3]1[OX2;r3][CX4;r3]1",
             atoms=(0, 2)),
+    Pattern("electrophile", "peroxide O", "[O-][OX2]", atoms=(1,)),
+    Pattern("electrophile", "peroxide O", "[OX2][O-]", atoms=(0,)),
     Pattern("electrophile", "peroxide O", "[OX2][OX2]", atoms=(0, 1)),
     Pattern("electrophile", "carbonyl C", "[CX3]=[OX1]"),
     Pattern("electrophile", "imine C", "[CX3]=[NX2]"),

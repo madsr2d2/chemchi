@@ -41,7 +41,9 @@ handful of lines, and no scratch name is printed.
 
 `orcamon sites JOB` lists a geometry's candidate reacting atoms by role, with
 each role's Fukui index, and whether the molecule is rigid: propose a reacting
-pair from that list, never by counting atoms.
+pair from that list, never by counting atoms. A weak nucleophile (a neutral
+alcohol or ether O) needs deprotonation or activation the workflow never does:
+prefer a strong one, or run `sites` on the deprotonated protomer.
 
 In `ls`, PROGRESS `cyc 41/200` is cycle 41 of at most 200 (MaxIter), and
 `step 4/15·7` is scan step 4 of 15, cycle 7 within it. IMAG counts the

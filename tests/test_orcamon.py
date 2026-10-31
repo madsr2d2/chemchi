@@ -30423,7 +30423,7 @@ def _new_smiles_job(root, smiles, name, *extra):
 
 
 def test_sites_ranks_benzyl_alcohols_candidates():
-    print("\nsites: benzyl alcohol's benzylic H lead f(-), the O is a nucleophile")
+    print("\nsites: benzyl alcohol's benzylic H lead f(-), the O is a weak nucleophile")
     import tempfile
     from pathlib import Path
 
@@ -30458,12 +30458,15 @@ def test_sites_ranks_benzyl_alcohols_candidates():
                   and abs(h_donors[0]["index"] - 0.20) < 1e-9
                   and abs(h_donors[2]["index"] - 0.05) < 1e-9,
                   f"{h_donors}")
-            nucleophile = [row for row in doc["sites"] if row["role"] == "nucleophile"]
-            check("the O is a nucleophile, rank 1 at its f(-) value",
-                  [(row["atom"], row["element"], row["rank"]) for row in nucleophile]
+            weak = [row for row in doc["sites"] if row["role"] == "weak nucleophile"]
+            check("the neutral O is a weak nucleophile, rank 1 at its f(-) value",
+                  [(row["atom"], row["element"], row["rank"]) for row in weak]
                   == [(0, "O", 1)]
-                  and abs(nucleophile[0]["index"] - 0.10) < 1e-9,
-                  f"{nucleophile}")
+                  and abs(weak[0]["index"] - 0.10) < 1e-9,
+                  f"{weak}")
+            strong = [row for row in doc["sites"] if row["role"] == "strong nucleophile"]
+            check("no atom of benzyl alcohol is a strong nucleophile", strong == [],
+                  f"{strong}")
             check("fukui is GFN2 and its f_minus is in atom order",
                   doc["fukui"]["method"] == "GFN2"
                   and len(doc["fukui"]["f_minus"]) == 16
@@ -30485,6 +30488,68 @@ def test_sites_ranks_benzyl_alcohols_candidates():
                   and "#1" in h_lines[0] and "#2" in h_lines[1]
                   and "#3" in h_lines[2] and "f(-) 0.200" in h_lines[0],
                   f"{code} {lines} {err!r}")
+
+
+def test_sites_splits_nucleophiles_by_protomer_availability():
+    print("\nsites: a neutral alcohol or ether O is a weak nucleophile; an "
+          "alkoxide, amine N or thiol S is strong")
+    import tempfile
+    from pathlib import Path
+
+    # (SMILES, element, roles it must have, roles it must not have).
+    cases = [
+        ("CCO", "O", {"weak nucleophile"}, {"strong nucleophile"}),
+        ("CC[O-]", "O", {"strong nucleophile"}, {"weak nucleophile"}),
+        ("CN", "N", {"strong nucleophile"}, {"weak nucleophile"}),
+        ("COC", "O", {"weak nucleophile"}, {"strong nucleophile"}),
+        ("CCS", "S", {"strong nucleophile"}, {"weak nucleophile"}),
+    ]
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp) / "root"
+        root.mkdir()
+        for n, (smiles, element, must, must_not) in enumerate(cases):
+            code, out, err = _new_smiles_job(root, smiles, f"n{n}")
+            code2, doc, err2 = _json([*_sites_cli(root), "sites", f"n{n}",
+                                      "--no-fukui"])
+            rows = doc.get("sites", []) if doc else []
+            roles_by_atom = {}
+            element_of = {}
+            for row in rows:
+                roles_by_atom.setdefault(row["atom"], set()).add(row["role"])
+                element_of[row["atom"]] = row["element"]
+            found = [atom for atom, roles in roles_by_atom.items()
+                     if element_of[atom] == element
+                     and roles & {"strong nucleophile", "weak nucleophile"}]
+            have = roles_by_atom[found[0]] if found else set()
+            check(f"{smiles}: the {element} is "
+                  f"{' and '.join(sorted(must))} and not "
+                  f"{' or '.join(sorted(must_not))}",
+                  code == 0 and code2 == 0 and bool(found)
+                  and must <= have and not (must_not & have),
+                  f"{code} {code2} {roles_by_atom} {(err + err2)!r}")
+
+
+def test_sites_lists_an_anionic_peroxide_as_an_electrophile():
+    print("\nsites: in HOO- the O- is a strong nucleophile and the other O is an "
+          "electrophilic peroxide O")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp) / "root"
+        root.mkdir()
+        code, out, err = _new_smiles_job(root, "[O-]O", "hoo")
+        code2, doc, err2 = _json([*_sites_cli(root), "sites", "hoo", "--no-fukui"])
+        rows = doc.get("sites", []) if doc else []
+        by_atom = {}
+        for row in rows:
+            by_atom.setdefault(row["atom"], set()).add(row["role"])
+        check("the O- is a strong nucleophile and the other O is an electrophile",
+              code == 0 and code2 == 0
+              and by_atom.get(0, set()) >= {"strong nucleophile"}
+              and "electrophile" not in by_atom.get(0, set())
+              and by_atom.get(1, set()) >= {"electrophile"},
+              f"{code} {code2} {by_atom} {(err + err2)!r}")
 
 
 def test_sites_finds_dmdo_cyclohexane_and_benzoquinone_sites():
@@ -30585,10 +30650,10 @@ def test_sites_gives_aromatic_heteroatoms_and_five_membered_rings_their_roles():
     # A pyridine-type N (two ring neighbours, no H) holds a lone pair; a
     # pyrrole-type N gives its lone pair to the ring, and so does a cationic one.
     cases = [
-        ("c1ccncc1", {3: {"H acceptor", "nucleophile"}}, {}),
-        ("[H]n1cccc1", {0: {"H donor"}}, {1: {"H acceptor", "nucleophile"}}),
-        ("Cn1ccnc1", {4: {"H acceptor", "nucleophile"}}, {1: {"H acceptor", "nucleophile"}}),
-        ("c1cc[nH+]cc1", {}, {3: {"H acceptor", "nucleophile"}}),
+        ("c1ccncc1", {3: {"H acceptor", "strong nucleophile"}}, {}),
+        ("[H]n1cccc1", {0: {"H donor"}}, {1: {"H acceptor", "strong nucleophile"}}),
+        ("Cn1ccnc1", {4: {"H acceptor", "strong nucleophile"}}, {1: {"H acceptor", "strong nucleophile"}}),
+        ("c1cc[nH+]cc1", {}, {3: {"H acceptor", "strong nucleophile"}}),
         ("o1cccc1", {0: {"H acceptor"}}, {}),
         ("s1cccc1", {0: {"H acceptor"}}, {}),
     ]
@@ -30960,8 +31025,12 @@ def test_the_glossary_defines_a_candidate_site():
     section = glossary.split("## Reactions and barriers", 1)[1].split("\n## ", 1)[0]
     words = " ".join(section.split())
     expected = ("**Candidate site**: an atom `sites` lists with a role "
-                "(nucleophile, electrophile, H donor, H acceptor, radical) and "
-                "that role's Fukui index. _Avoid_: reactive centre, hot spot")
+                "(strong nucleophile, weak nucleophile, electrophile, H donor, "
+                "H acceptor, radical) and that role's Fukui index. A strong "
+                "nucleophile can act in the protomer as drawn; a weak one (a "
+                "neutral alcohol or ether O) needs deprotonation or activation "
+                "first, which a workflow that never changes the protomer cannot "
+                "do. _Avoid_: reactive centre, hot spot")
     check("the glossary's candidate site entry has the spec's words and Avoid list",
           expected in words, words[:400])
 
@@ -39461,6 +39530,8 @@ TESTS = [
     "test_view_prints_the_pair",
     "test_the_docs_name_the_pair_view",
     "test_sites_ranks_benzyl_alcohols_candidates",
+    "test_sites_splits_nucleophiles_by_protomer_availability",
+    "test_sites_lists_an_anionic_peroxide_as_an_electrophile",
     "test_sites_finds_dmdo_cyclohexane_and_benzoquinone_sites",
     "test_sites_finds_the_aromatic_electrophile_in_any_electron_poor_ring",
     "test_sites_gives_aromatic_heteroatoms_and_five_membered_rings_their_roles",
