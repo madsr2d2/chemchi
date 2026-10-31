@@ -22,7 +22,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 
-from ...core import candidates, runner
+from ...core import candidates, explore, runner
 from ...core.geometry import read_xyz
 from ..constants import EXIT_OK
 from ._shared import (
@@ -61,15 +61,33 @@ def add_arguments(p) -> None:
                            "run's solvent and record what held")
     tier.add_argument("--status", action="store_true",
                       help="print where the folder stands")
+    tier.add_argument("--push", action="store_true",
+                      help="dock each Reacting pair and push every Candidate under "
+                           "the ceiling to its Target complex")
+    tier.add_argument("--ts", action="store_true",
+                      help="run NEB-TS, its gate, the IRC and the push fallback for "
+                           "the top Candidates by push peak, then write explore.md")
     p.add_argument("--solvent", metavar="NAME",
                    help="for the first --screen: an ALPB solvent, or 'none' for gas "
                         "phase; later tiers read it from candidates.json")
     p.add_argument("--open-shell", action="store_true",
                    help="with --screen: let Candidates whose product has unpaired "
                         "electrons run")
+    p.add_argument("--ceiling", type=float, metavar="KCAL",
+                   help="with --push: the Energy ceiling in kcal/mol (default: 60, "
+                        "or the ceiling candidates.json already holds)")
+    p.add_argument("--top", type=int, metavar="K",
+                   help="with --ts: the Candidates per docking to search from "
+                        "(default: 10)")
+    p.add_argument("--orca", metavar="PATH",
+                   help="the ORCA binary (default: $ORCAMON_ORCA, or the env "
+                        "file, else orca on PATH)")
     p.add_argument("--xtb", metavar="PATH",
                    help="the xtb binary (default: $ORCAMON_XTB, or the env file, "
                         "else xtb on PATH)")
+    p.add_argument("--crest", metavar="PATH",
+                   help="the CREST binary (default: $ORCAMON_CREST, or the env "
+                        "file, else crest on PATH)")
     p.add_argument("--cores", type=int, metavar="N",
                    help="physical cores to divide between the single-core xtb "
                         "processes (default: the machine's)")
@@ -83,16 +101,24 @@ class _Flags:
     folder: str
     screen: bool
     status: bool
+    push: bool
+    ts: bool
     solvent: str | None
     open_shell: bool
+    ceiling: float | None
+    top: int | None
+    orca: str | None
     xtb: str | None
+    crest: str | None
     cores: int | None
 
 
 def _read(args) -> _Flags:
     return _Flags(opts=read_common(args), folder=args.folder, screen=args.screen,
-                  status=args.status, solvent=args.solvent,
-                  open_shell=args.open_shell, xtb=args.xtb, cores=args.cores)
+                  status=args.status, push=args.push, ts=args.ts,
+                  solvent=args.solvent, open_shell=args.open_shell,
+                  ceiling=args.ceiling, top=args.top, orca=args.orca,
+                  xtb=args.xtb, crest=args.crest, cores=args.cores)
 
 
 def _document(flags: _Flags) -> dict:
@@ -217,25 +243,14 @@ def _partner_species(item: dict, chemistry):
     return found
 
 
+def _kept(document: dict, ceiling: float, allow_open_shell: bool) -> list:
+    """The Candidates a ceiling keeps; the package's one rule."""
+    return explore.kept(document, ceiling, allow_open_shell)
+
+
 def _push_count(document: dict) -> int:
     """The Candidates a push at the default ceiling would run."""
     return len(_kept(document, DEFAULT_CEILING, bool(document["open_shell"])))
-
-
-def _kept(document: dict, ceiling: float, allow_open_shell: bool) -> list:
-    """The Candidates a ceiling keeps: stable, with an energy under it, and
-    with no unpaired electrons unless they may run."""
-    kept = []
-    for candidate in document["candidates"]:
-        result = candidate["screen"]
-        if not result or not result["stable"] or result["energy_kcal"] is None:
-            continue
-        if result["energy_kcal"] > ceiling:
-            continue
-        if result["open_shell"] and not allow_open_shell:
-            continue
-        kept.append(candidate)
-    return kept
 
 
 def _screen_lines(document: dict) -> list:
@@ -244,11 +259,11 @@ def _screen_lines(document: dict) -> list:
     stable = sum(1 for result in results if result["stable"])
     unstable = len(results) - stable
     open_shell = sum(1 for result in results if result["open_shell"])
-    lines = [f"candidates: {len(document['candidates'])} · stable: {stable} · "
-             f"unstable: {unstable} · open-shell: {open_shell}"]
-    counts = " · ".join(f"+{ceiling}: "
-                        f"{len(_kept(document, ceiling, True))}"
-                        for ceiling in CEILINGS)
+    lines = [f"candidates: {len(document['candidates'])} \u00b7 stable: {stable} \u00b7 "
+             f"unstable: {unstable} \u00b7 open-shell: {open_shell}"]
+    counts = " \u00b7 ".join(f"+{ceiling}: "
+                             f"{len(_kept(document, ceiling, True))}"
+                             for ceiling in CEILINGS)
     lines.append(f"ceiling {counts}")
     pushed = len(_kept(document, DEFAULT_CEILING, bool(document["open_shell"])))
     minutes = pushed * PUSH_MINUTES
@@ -256,22 +271,24 @@ def _screen_lines(document: dict) -> list:
     return lines
 
 
-def _status_lines(document: dict) -> list:
-    results = [candidate["screen"] for candidate in document["candidates"]
-               if candidate["screen"] is not None]
-    lines = [f"candidates: {len(document['candidates'])}"]
-    if not results:
+def _status_lines(document: dict, folder: Path) -> list:
+    counts = explore.read_status(folder, document)
+    lines = [f"candidates: {counts['candidates']}"]
+    if not counts["screened"]:
         lines.append("screen: not run")
         return lines
-    stable = sum(1 for result in results if result["stable"])
-    unstable = len(results) - stable
-    open_shell = sum(1 for result in results if result["open_shell"])
-    lines.append(f"screen: {stable} stable, {unstable} unstable, "
-                 f"{open_shell} open-shell")
+    lines.append(f"screen: {counts['stable']} stable, {counts['unstable']} unstable, "
+                 f"{counts['open_shell']} open-shell")
     if document["ceiling"] is None:
         lines.append("ceiling: not chosen")
+        return lines
+    lines.append(f"ceiling: {document['ceiling']:g} kcal/mol")
+    lines.append(f"push: {counts['pushed']} pushed, {counts['reached']} reached "
+                 f"the product")
+    if counts["neb"] or counts["ts"]:
+        lines.append(f"ts: {counts['neb']} NEB-TS, {counts['ts']} with a TS")
     else:
-        lines.append(f"ceiling: {document['ceiling']:g} kcal/mol")
+        lines.append("ts: not run")
     return lines
 
 
@@ -338,18 +355,203 @@ def _run_screen(flags: _Flags, document: dict, path: Path) -> None:
         candidates.write(path, document)
 
 
+def _binaries(flags: _Flags) -> dict:
+    """The ORCA, xtb and CREST a chain tier runs, by flag or by the person's
+    own variables, as `run` resolves them."""
+    env_path, env = _root_environment(flags.opts)
+    try:
+        return {
+            "ORCA": runner.find_orca(flags.orca, env=env, env_file=env_path),
+            "xtb": runner.find_program("xtb", explicit=flags.xtb, env=env,
+                                       env_file=env_path),
+            "CREST": runner.find_program("crest", explicit=flags.crest, env=env,
+                                         env_file=env_path),
+        }
+    except (runner.RunError, OSError) as exc:
+        raise UsageError(f"an exploration's chain needs ORCA, xtb and CREST "
+                         f"({exc})") from None
+
+
+def _arm(flags: _Flags, binaries: dict, launcher):
+    """The chain's arm: the launcher's `orcamon`, and an environment naming
+    the binaries the chain's steps run."""
+    bin_dir, env = launcher
+    env = dict(env)
+    env["ORCAMON_ORCA"] = str(binaries["ORCA"])
+    env["ORCAMON_XTB"] = str(binaries["xtb"])
+    env["ORCAMON_CREST"] = str(binaries["CREST"])
+    env["XTBEXE"] = str(binaries["xtb"])
+    return explore.Arm(bin_dir, env)
+
+
+def _dockings(document: dict, candidates: list) -> dict:
+    groups = {}
+    for candidate in candidates:
+        groups.setdefault(explore.docking_name(document, candidate), []).append(candidate)
+    return groups
+
+
+def _run_push(flags: _Flags, document: dict, path: Path) -> tuple:
+    """The push tier: one docking per distinct Reacting pair, then every
+    Candidate under the ceiling pushed to its Target complex."""
+    if not any(candidate["screen"] is not None
+               for candidate in document["candidates"]):
+        raise UsageError("explore --push needs the product screen: run "
+                         "--screen --solvent NAME first")
+    ceiling = (flags.ceiling if flags.ceiling is not None
+               else document["ceiling"] if document["ceiling"] is not None
+               else DEFAULT_CEILING)
+    explore.mark(document, ceiling)
+    candidates.write(path, document)
+    chosen = explore.kept(document, ceiling, bool(document["open_shell"]))
+    folder = Path(flags.folder)
+    notes = []
+    if chosen:
+        binaries = _binaries(flags)
+        cores = _cores(flags)
+        with explore.launcher() as launcher:
+            arm = _arm(flags, binaries, launcher)
+            env = arm.check_env(folder)
+            preexisting = explore._preexisting(folder)
+            for rank in [candidate["rank"] for candidate in chosen]:
+                line = (f"orcamon propose --pick {rank} --candidates "
+                        f"candidates.json --out c{rank}/set.json")
+                failure = explore.drive(arm, folder, env, chain_view(folder, arm),
+                                        [line], preexisting)
+                if failure:
+                    notes.append(f"c{rank}: {failure}")
+            for name, group in sorted(_dockings(document, chosen).items()):
+                failure = explore.dock(arm, folder, env, document, group[0],
+                                       cores, preexisting)
+                if failure:
+                    notes.append(f"{name}: {failure}")
+            with ThreadPoolExecutor(max_workers=min(cores, len(chosen))) as pool:
+                jobs = {pool.submit(explore.push_candidate, arm, folder, env,
+                                    document, candidate, cores, preexisting):
+                        candidate["rank"] for candidate in chosen}
+                for job, rank in jobs.items():
+                    failure = job.result()
+                    if failure:
+                        notes.append(f"c{rank}: {failure}")
+            states = explore.push_states(arm, folder, document, chosen, cores)
+            wanted = len(explore.top(document, chosen,
+                                     {rank: state["peak"]
+                                      for rank, state in states.items()},
+                                     explore.TOP))
+            minutes = explore.measured_seconds(
+                arm, folder, document, "ec-*/ts/**/job.inp", TS_MINUTES, wanted)
+            peaks = states
+    else:
+        wanted = 0
+        minutes = 0.0
+        peaks = {}
+    reached = sum(1 for state in peaks.values() if state["reached"])
+    lines = [f"pushed: {len(chosen)} Candidates \u00b7 reached the product: {reached}",
+             f"ts: {wanted} Candidates (top {explore.TOP} per docking), "
+             f"about {minutes:g} min"]
+    lines += notes
+    return lines, {"ceiling": ceiling, "pushed": len(chosen), "reached": reached,
+                   "ts": wanted, "notes": notes}
+
+
+def chain_view(folder: Path, arm) -> object:
+    """A `View` of the Reaction folder, for the driver's status checks."""
+    from ...core.chain import Reader, View
+
+    return View(Reader(arm, folder))
+
+
+def _run_ts(flags: _Flags, document: dict, path: Path) -> tuple:
+    """The TS tier: NEB-TS, its gate, the IRC and the push fallback for the
+    top K Candidates by push peak per docking, then `explore.md`."""
+    if document["ceiling"] is None:
+        raise UsageError("explore --ts needs a ceiling: run --push first")
+    top = flags.top if flags.top is not None else explore.TOP
+    if top < 1:
+        raise UsageError("--top takes at least 1")
+    chosen = explore.kept(document, document["ceiling"],
+                          bool(document["open_shell"]))
+    folder = Path(flags.folder)
+    if not chosen:
+        raise UsageError("explore --ts: no Candidate is under the ceiling")
+    binaries = _binaries(flags)
+    cores = _cores(flags)
+    notes = []
+    with explore.launcher() as launcher:
+        arm = _arm(flags, binaries, launcher)
+        env = arm.check_env(folder)
+        preexisting = explore._preexisting(folder)
+        states = explore.push_states(arm, folder, document, chosen, cores)
+        peaks = {rank: state["peak"] for rank, state in states.items()}
+        pushed = [candidate for candidate in chosen
+                  if peaks.get(candidate["rank"]) is not None]
+        if not pushed:
+            raise UsageError("explore --ts: no Candidate has been pushed: run "
+                             "--push first")
+        selected = explore.top(document, pushed, peaks, top)
+        for candidate in selected:
+            failure = explore.ts_candidate(arm, folder, env, document, candidate,
+                                           cores, preexisting)
+            if failure:
+                notes.append(f"c{candidate['rank']}: {failure}")
+        records = explore.ts_records(arm, folder, document, pushed, cores)
+        missed = []
+        for candidate in pushed:
+            if any(record["candidate"]["rank"] == candidate["rank"]
+                   for record in records):
+                continue
+            plan = explore.plan_for(arm, folder, document, candidate, cores,
+                                    stage="ts")
+            numbers = explore.ec_numbers(plan, plan.dock)
+            missed.append((candidate, explore.miss_stage(plan, candidate, numbers)))
+        counts = explore.read_status(folder, document)
+        counts["reactions"] = sum(1 for _ in _groups(records))
+        table = explore.render_table(document, chosen, records, missed, counts)
+        (folder / "explore.md").write_text(table)
+        found = len(records)
+    lines = [f"ts: {len(selected)} Candidates \u00b7 TS found: {found} \u00b7 "
+             f"reactions: {counts['reactions']}",
+             f"wrote {folder / 'explore.md'}"]
+    lines += notes
+    return lines, {"ts": len(selected), "found": found,
+                   "reactions": counts["reactions"], "notes": notes}
+
+
+def _groups(records: list) -> list:
+    found = []
+    for record in records:
+        for group in found:
+            if explore._same_reaction(group[0], record):
+                group.append(record)
+                break
+        else:
+            found.append([record])
+    return found
+
+
 def handler(args) -> Result:
-    """Run the tier the command line asks for: the product screen, or a
-    report of where the folder stands."""
+    """Run the tier the command line asks for: the product screen, the push,
+    the TS search, or a report of where the folder stands."""
     flags = _read(args)
     document = _document(flags)
     path = Path(flags.folder) / "candidates.json"
     if flags.status:
-        lines = _status_lines(document)
-        return Result(doc={"folder": str(Path(flags.folder)),
-                           "tier": "status",
-                           "candidates": len(document["candidates"]),
+        counts = explore.read_status(Path(flags.folder), document)
+        lines = _status_lines(document, Path(flags.folder))
+        return Result(doc={"folder": str(Path(flags.folder)), "tier": "status",
+                           **counts},
+                      lines=lines, code=EXIT_OK, capped=False)
+    if flags.push:
+        lines, extra = _run_push(flags, document, path)
+        return Result(doc={"folder": str(Path(flags.folder)), "tier": "push",
+                           "candidates": len(document["candidates"]), **extra,
                            "ceiling": document["ceiling"]},
+                      lines=lines, code=EXIT_OK, capped=False)
+    if flags.ts:
+        lines, extra = _run_ts(flags, document, path)
+        return Result(doc={"folder": str(Path(flags.folder)), "tier": "ts",
+                           "candidates": len(document["candidates"]),
+                           "ceiling": document["ceiling"], **extra},
                       lines=lines, code=EXIT_OK, capped=False)
     _run_screen(flags, document, path)
     lines = _screen_lines(document)

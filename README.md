@@ -2182,7 +2182,7 @@ options:
 ```
 usage: orcamon propose [-h] [--root DIR] [--liveness {auto,process,slurm,mtime}]
                        [--quiet-after S] [--no-cache]
-                       [--class {addition,addition-xh,substitution,o-transfer,epoxidation,h-transfer,cycloaddition-4-2,cycloaddition-3-2,cycloaddition-2-2} | --mapped REACTION | --product SMILES | --resolve EC_JOB]
+                       [--mapped REACTION | --product SMILES | --resolve EC_JOB]
                        [--enumerate] [--pick N] [--candidates FILE] [--max-form N]
                        [--max-break N] [--max-changes N] [--atoms ATOM [ATOM ...]]
                        [--set FILE] [--out FILE] [--json] [--max-lines N]
@@ -2204,8 +2204,6 @@ options:
                         called quiet (default: 1800)
   --no-cache            parse every output from scratch; neither read nor write the
                         state cache
-  --class {addition,addition-xh,substitution,o-transfer,epoxidation,h-transfer,cycloaddition-4-2,cycloaddition-3-2,cycloaddition-2-2}
-                        the reaction class that expands the pair into the whole set
   --mapped REACTION     an atom-mapped reaction SMILES: the reactant molecules, '>>',
                         the product molecules; every atom mapped
   --product SMILES      the product the step makes: the smallest Bond-change set that
@@ -2223,10 +2221,7 @@ options:
                         5)
   --atoms ATOM [ATOM ...]
                         with --enumerate: the Search region, the atoms whose bonds may
-                        change; with --class: the Reacting pair as aI bJ, a partner
-                        letter and a 0-based atom in the form the TUI's `s` takes, then
-                        a companion atom when the class offers more than one candidate
-                        for it
+                        change, each a partner letter and a 0-based atom such as a3 b5
   --set FILE            with --resolve: the partner set to resolve (default: set.json)
   --out FILE            where to write the file (default: candidates.json with
                         --enumerate, set.json otherwise, in the reaction folder)
@@ -2238,9 +2233,10 @@ options:
 
 ```
 usage: orcamon explore [-h] [--root DIR] [--liveness {auto,process,slurm,mtime}]
-                       [--quiet-after S] [--no-cache] (--screen | --status)
-                       [--solvent NAME] [--open-shell] [--xtb PATH] [--cores N] [--json]
-                       [--max-lines N]
+                       [--quiet-after S] [--no-cache]
+                       (--screen | --status | --push | --ts) [--solvent NAME]
+                       [--open-shell] [--ceiling KCAL] [--top K] [--orca PATH]
+                       [--xtb PATH] [--crest PATH] [--cores N] [--json] [--max-lines N]
                        REACTION_FOLDER
 
 run one tier of a Reaction folder's exploration, or report where it stands
@@ -2262,12 +2258,24 @@ options:
   --screen              run the product screen: optimise every product in the run's
                         solvent and record what held
   --status              print where the folder stands
+  --push                dock each Reacting pair and push every Candidate under the
+                        ceiling to its Target complex
+  --ts                  run NEB-TS, its gate, the IRC and the push fallback for the top
+                        Candidates by push peak, then write explore.md
   --solvent NAME        for the first --screen: an ALPB solvent, or 'none' for gas
                         phase; later tiers read it from candidates.json
   --open-shell          with --screen: let Candidates whose product has unpaired
                         electrons run
+  --ceiling KCAL        with --push: the Energy ceiling in kcal/mol (default: 60, or the
+                        ceiling candidates.json already holds)
+  --top K               with --ts: the Candidates per docking to search from (default:
+                        10)
+  --orca PATH           the ORCA binary (default: $ORCAMON_ORCA, or the env file, else
+                        orca on PATH)
   --xtb PATH            the xtb binary (default: $ORCAMON_XTB, or the env file, else xtb
                         on PATH)
+  --crest PATH          the CREST binary (default: $ORCAMON_CREST, or the env file, else
+                        crest on PATH)
   --cores N             physical cores to divide between the single-core xtb processes
                         (default: the machine's)
   --json                print one JSON document instead of text

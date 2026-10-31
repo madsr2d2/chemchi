@@ -1,7 +1,7 @@
 """The reaction chain: a Bond-change set's plan, its step machine, and the
 rules that decide each step.
 
-This is the workflow `reaction.md` describes, and the one `orcamon explore`
+This is the workflow `explore.md` describes, and the one `orcamon explore`
 will run: the optimised encounter complex, the set resolved onto it, the
 Aligned EC, the push and the Target complex, NEB-TS and its gate, the
 duplicate rule, the IRC with its endpoints, `changes --against`, and the
@@ -378,7 +378,7 @@ def graph_of(elements, bonds) -> "cgr.Graph":
 
 
 def physical_cores() -> int:
-    """The machine's physical core count, as `reaction.md` reads it from
+    """The machine's physical core count, as `explore.md` reads it from
     `lscpu`: cores per socket times sockets."""
     try:
         text = subprocess.run(["lscpu"], capture_output=True, text=True, timeout=10).stdout
@@ -468,7 +468,7 @@ class Drafts:
     def _as_meant(self, tree: Path, name: str, smiles: str, draft: Draft,
                   meant) -> Draft:
         """The draft rebuilt with `--mult meant` when `new` read another spin
-        state from the SMILES, as reaction.md's step 1 says to keep the
+        state from the SMILES, as explore.md's step 1 says to keep the
         multiplicity you meant. Only a spin state is kept this way: a
         multiplicity of the other parity is another electron count, and the
         scorer names it as built failed."""
@@ -621,12 +621,24 @@ class Plan:
     the tree. A value the tree has not given yet is a named placeholder."""
 
     def __init__(self, run: dict, entry: dict, drafts: dict, view, cores: int,
-                 timeout=None):
+                 timeout=None, dock: str = "ec", set_path: str = "set.json",
+                 stage: str = "full"):
         self.run = run
         self.entry = entry
         self.drafts = drafts
         self.view = view
         self.cores = cores
+        # The docking job's name, and the partner set `propose --resolve`
+        # reads. The benchmark's runs keep the names `explore.md` uses; an
+        # exploration names one docking per Reacting pair and keeps each
+        # Candidate's partner set in its own folder (#285).
+        self.dock = dock
+        self.aside = f"{dock}-topology"
+        self.set_path = set_path
+        # How far the chain goes: `full` for the benchmark's runs, `push` to
+        # stop after the Target complex's check, and `ts` to start at the
+        # TS tier an earlier push left (#285).
+        self.stage = stage
         # A step's wait limit: its named placeholder in the dry mode, the
         # run's remaining wall-clock seconds in a real run.
         self.timeout = timeout or (lambda name: name)
@@ -658,9 +670,9 @@ class Plan:
         kept a pose for: a guest DOCKER docked none of is no EC, and the run
         goes on with the rest (#297). The cores are divided between the
         chains that run."""
-        if self.view is None or not self.points or not self.view.finished("ec"):
+        if self.view is None or not self.points or not self.view.finished(self.dock):
             return
-        kept = {row.get("point") for row in self.view.scan("ec")
+        kept = {row.get("point") for row in self.view.scan(self.dock)
                 if str(row.get("label") or "").startswith("guest ")}
         if not kept:
             return
@@ -728,20 +740,20 @@ class Plan:
 
     def dock_job(self, name: str) -> str:
         """The job the partner is docked from: its CREST job when it is
-        flexible, its step-1 draft when it is rigid (`reaction.md`)."""
+        flexible, its step-1 draft when it is rigid (`explore.md`)."""
         return f"partners/{name}" if self.drafts[name].rigid else f"crest/{name}"
 
     def docked(self):
-        if self.view is None or not self.view.finished("ec"):
+        if self.view is None or not self.view.finished(self.dock):
             return None
-        return self.view.ec_atoms("ec") or (self.host_atom,
+        return self.view.ec_atoms(self.dock) or (self.host_atom,
                                             self.drafts[self.host].count + self.guest_atom)
 
     def opt_point(self, number: int) -> str:
         if self.points:
             return str(number)
-        if self.view is not None and self.view.finished("ec"):
-            found = self.view.docker_structure("ec")
+        if self.view is not None and self.view.finished(self.dock):
+            found = self.view.docker_structure(self.dock)
             return str(found) if found is not None else "P"
         return "P"
 
@@ -1160,28 +1172,28 @@ def _plan_prefix(plan: Plan) -> list:
             lines.append(crest_line(name, plan.solvent, plan.cores))
         lines.append(f"orcamon run crest/{name} --no-focus")
         lines.append(f"orcamon wait crest/{name} --until done --timeout {plan.timeout('CREST_TIMEOUT')}")
-    if view is None or not view.finished("ec"):
+    if view is None or not view.finished(plan.dock):
         # A docking job that kept no pose because DOCKER's topology check
         # rejected them, as when the pair reacts as it docks, is moved aside
         # and docked once more without the check: the optimised EC then holds
         # whatever formed, and `propose --resolve` names it (#297).
-        retry = (view is not None and not exists(TOPOLOGY_ASIDE)
-                 and view.flagged("ec", "docker_topology"))
+        retry = (view is not None and not exists(plan.aside)
+                 and view.flagged(plan.dock, "docker_topology"))
         if retry:
-            lines.append("# ec: DOCKER kept no pose, its topology check rejecting "
-                         "every optimisation: docked again without the check")
-            lines.append(f"mv ec {TOPOLOGY_ASIDE}")
-        if retry or not exists("ec"):
+            lines.append(f"# {plan.dock}: DOCKER kept no pose, its topology check "
+                         "rejecting every optimisation: docked again without the check")
+            lines.append(f"mv {plan.dock} {plan.aside}")
+        if retry or not exists(plan.dock):
             lines.append(f"orcamon dock {plan.dock_job(plan.host)} "
                          f"{plan.dock_job(plan.guest)} "
                          f"--host-atom {plan.host_atom} --guest-atom {plan.guest_atom}"
                          + (f" --guest-points {plan.points}" if plan.points else "")
                          + (f" --solvent {plan.solvent}" if plan.solvent else "")
                          + (" --no-topology-check"
-                            if retry or exists(TOPOLOGY_ASIDE) else "")
-                         + " --no-focus --draft ec")
-        lines.append("orcamon run ec --no-focus")
-        lines.append(f"orcamon wait ec --until done --timeout {plan.timeout('DOCK_TIMEOUT')}")
+                            if retry or exists(plan.aside) else "")
+                         + f" --no-focus --draft {plan.dock}")
+        lines.append(f"orcamon run {plan.dock} --no-focus")
+        lines.append(f"orcamon wait {plan.dock} --until done --timeout {plan.timeout('DOCK_TIMEOUT')}")
     return lines
 
 
@@ -1216,7 +1228,7 @@ def _chain(plan: Plan, ec: str, number: int, ec_i: int, ec_j: int,
     # 1. the optimised EC
     if not done(f"{ec}/opt"):
         point = plan.opt_point(number)
-        lines.append(f"orcamon derive ec --point {point} "
+        lines.append(f"orcamon derive {plan.dock} --point {point} "
                      f"--keywords {keywords('Opt', plan.pal, plan.solvent)} --no-focus "
                      f"--draft {ec}/opt")
         lines.append(f"# the draft's %geom block: MaxIter {MAX_ITER}")
@@ -1234,7 +1246,8 @@ def _chain(plan: Plan, ec: str, number: int, ec_i: int, ec_j: int,
         return lines
     set_job = f"{ec}/set.json"
     if plan.set_document(ec) is None:
-        lines.append(f"orcamon propose --resolve {ec}/opt --out {set_job}")
+        source = f" --set {plan.set_path}" if plan.set_path != "set.json" else ""
+        lines.append(f"orcamon propose --resolve {ec}/opt{source} --out {set_job}")
         return lines
     pairs = plan.set_pairs(ec)
 
@@ -1263,6 +1276,10 @@ def _chain(plan: Plan, ec: str, number: int, ec_i: int, ec_j: int,
     pending, target = _push_chain(plan, ec, source, set_job)
     lines += pending
     reverted = target is False
+    if plan.stage == "push":
+        # The exploration's push tier stops after the Target complex's check;
+        # the TS tier starts from what the jobs hold (#285).
+        return lines
     if reverted and plan.moved(source, f"{ec}/target") is not True:
         # A Target complex back at S gives NEB-TS no product end, but the
         # push profile still has its peak: the fallback looks for the TS there.
@@ -1816,13 +1833,13 @@ def geom_lines(path, lines: list) -> None:
 
 
 def opt_geom(path) -> None:
-    """The `MaxIter` `reaction.md` puts on the optimised EC's draft, which
+    """The `MaxIter` `explore.md` puts on the optimised EC's draft, which
     every later draft of the chain keeps."""
     geom_lines(path, [f"MaxIter {MAX_ITER}"])
 
 
 def ts_geom(path, atoms) -> None:
-    """The `%geom` lines `reaction.md` adds to a TS draft: an exact Hessian
+    """The `%geom` lines `explore.md` adds to a TS draft: an exact Hessian
     and every atom the set changes."""
     geom_lines(path, ["Calc_Hess true",
                       f"TS_Active_Atoms {{{' '.join(str(atom) for atom in atoms)}}} end"])
