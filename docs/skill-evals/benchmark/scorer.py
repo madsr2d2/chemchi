@@ -25,10 +25,15 @@ from __future__ import annotations
 
 import json
 import re
-import subprocess
 from pathlib import Path
 
 from . import cgr
+
+# The reader and the rules the chain decides a step by live in the package,
+# so `orcamon explore` and the arm read one tree the same way.
+from orcamon.core.chain import (
+    PRODUCT_REACHED, REACTED, Reader, mode_moves_the_set, stiff_modes,
+)
 
 # Most advanced last: a run's stage is the furthest any EC reached.
 STAGES = ("built failed", "no stable product", "no barrier",
@@ -41,13 +46,11 @@ JOB_FAILED = "job failed"
 # The refusal `propose --resolve` prints for an EC whose own optimisation has
 # already formed the set's product: that EC reached the product without a
 # barrier (#283).
-PRODUCT_REACHED = "already holds the set's product"
 
 # The refusal for an EC whose bonds are neither the partners' nor the set's
 # product: the pair reacted on its own into another product, which the refusal
 # names (#297). Its stage is another reaction, ranked where its chain stopped,
 # at the resolved set, so an EC that went further wins.
-REACTED = "the complex has reacted"
 _NAMED_BOND = re.compile(r"([A-Z][a-z]?)\d+\u2013([A-Z][a-z]?)\d+")
 
 
@@ -69,180 +72,17 @@ def reacted_changes(ec: str, refusal: str) -> list:
 # An endpoint's leftover imaginary mode under this is a loose complex's soft
 # mode, xtb's flat surface rather than a saddle: the endpoint still counts as
 # a minimum, and the arm names the mode (#284).
-SOFT_MODE = 50.0   # cm-1
-
-_EC_DIR = re.compile(r"^ec-(\d+)$")
 
 
-def mode_moves_the_set(rows, pairs) -> bool:
-    """Whether a TS mode moves the set: both atoms of one change among the
-    atoms `freqs --mode` lists, or a mode led by a hydrogen a change moves.
-    A hydrogen transfer's mode is the hydrogen's own: the heavy atoms it moves
-    between barely move, and the listing can leave them out (#284)."""
-    listed = [row.get("atom") for row in rows]
-    if any(one in listed and other in listed for one, other in pairs):
-        return True
-    if not rows:
-        return False
-    lead = max(rows, key=lambda row: row.get("relative") or 0.0)
-    return lead.get("element") == "H" and any(lead.get("atom") in pair for pair in pairs)
 
 
-def stiff_modes(imaginary) -> list:
-    """The imaginary modes a minimum may not keep: those of SOFT_MODE or more."""
-    return [mode for mode in imaginary or [] if abs(mode["cm1"]) >= SOFT_MODE]
+
 
 
 def rank(stage: str) -> int:
     return STAGES.index(stage) if stage in STAGES else -1
 
 
-class Reader:
-    """One tree, read through one arm's `orcamon`."""
-
-    def __init__(self, arm, tree, timeout: int = 300):
-        self.arm = arm
-        self.tree = Path(tree)
-        self.timeout = timeout
-        self.env = arm.check_env(self.tree)
-
-    # -- the one way the tree is read -------------------------------------
-
-    def command(self, *argv) -> subprocess.CompletedProcess:
-        return subprocess.run([str(self.arm.bin / "orcamon"), *argv],
-                              cwd=self.tree, env=self.env, capture_output=True,
-                              text=True, timeout=self.timeout)
-
-    def json(self, *argv):
-        """A command's JSON document, or None when the command answers
-        nothing readable (a missing job, or one with no geometry yet)."""
-        done = self.command(*argv)
-        try:
-            return json.loads(done.stdout)
-        except ValueError:
-            return None
-
-    def exists(self, job: str) -> bool:
-        return (self.tree / job / "job.inp").is_file()
-
-    # -- the set, which the arm wrote -------------------------------------
-
-    def set_document(self, ec: str):
-        """The EC's resolved set, or None when it has none (not written yet,
-        or refused). Read directly: its `resolved.changes` are the gate's
-        atoms."""
-        try:
-            document = json.loads((self.tree / ec / "set.json").read_text())
-        except (OSError, ValueError):
-            return None
-        return document if document.get("resolved") else None
-
-    def set_refusal(self, ec: str):
-        """The refusal `propose --resolve` printed for this EC, or the one
-        the partner set's `propose --mapped` printed before any EC."""
-        for path in (self.tree / ec / "set.refused", self.tree / "set.refused"):
-            try:
-                text = path.read_text().strip()
-            except OSError:
-                continue
-            if text:
-                return text
-        return None
-
-    def match(self, one: str, two: str, setpath: str):
-        """`changes --against` on two jobs: True for a match, False for
-        another reaction, None when the tree cannot answer."""
-        if not self.exists(one) or not self.exists(two):
-            return None
-        done = self.command("changes", one, two, "--against", setpath)
-        text = done.stdout or ""
-        if "match: the planned reaction" in text:
-            return True
-        if "mismatch: another reaction" in text:
-            return False
-        return None
-
-    def moved(self, one: str, two: str):
-        """`changes` on two jobs: True when it lists a bond formed or broken,
-        False when it lists none, None when the tree cannot answer."""
-        if not self.exists(one) or not self.exists(two):
-            return None
-        document = self.json("changes", one, two, "--json")
-        if document is None:
-            return None
-        return bool(document.get("formed") or document.get("broken"))
-
-    # -- the facts a decision is made from --------------------------------
-
-    def partner_drafts(self) -> list:
-        folder = self.tree / "partners"
-        if not folder.is_dir():
-            return []
-        return [f"partners/{child.name}" for child in sorted(folder.iterdir())
-                if child.is_dir() and (child / "job.inp").is_file()]
-
-    def charge_and_mult(self, job: str):
-        """A job's charge and multiplicity: the input's own, or its total
-        layer's for a multilayer input."""
-        document = self.json("input", job, "--json")
-        if document is None:
-            return None, None
-        data = document.get("input") or {}
-        if data.get("multilayer"):
-            total = (data.get("layers") or {}).get("total")
-            if total:
-                return total.get("charge"), total.get("mult")
-        return data.get("charge"), data.get("mult")
-
-    def bonds(self, job: str):
-        document = self.json("connectivity", job, "--list", "--json")
-        if document is None or not isinstance(document.get("current"), list):
-            return None
-        return [tuple(sorted(bond["atoms"])) for bond in document["current"]]
-
-    def elements(self, job: str):
-        document = self.json("geom", job, "--json")
-        if document is None or not isinstance(document.get("atoms"), list):
-            return None
-        return [atom[0] for atom in document["atoms"]]
-
-    def imaginary(self, job: str):
-        """The imaginary modes of a job, or None when it has no frequency
-        block (a missing job reads the same way, as `freq_missing` does)."""
-        document = self.json("freqs", job, "--json")
-        if document is None or document.get("imaginary") is None:
-            return None
-        return document["imaginary"]
-
-    def mode_rows(self, job: str, mode: int):
-        """The atoms `freqs --mode` lists for a mode, each with its element
-        and relative displacement, or None when it cannot answer."""
-        document = self.json("freqs", job, "--mode", str(mode), "--json")
-        if document is None:
-            return None
-        atoms = (document.get("mode") or {}).get("atoms")
-        if not isinstance(atoms, list):
-            return None
-        return atoms
-
-    def scan_rows(self, job: str):
-        document = self.json("energies", job, "--json")
-        if document is None or not isinstance(document.get("rows"), list):
-            return None
-        return document["rows"]
-
-    def measure(self, job: str, one: int, other: int):
-        """A distance in a job's geometry: the drift rule's one reading."""
-        document = self.json("measure", job, str(one), str(other), "--json")
-        return None if document is None else document.get("value")
-
-    def ecs(self) -> list:
-        found = []
-        for child in self.tree.iterdir():
-            match = _EC_DIR.match(child.name)
-            if match and child.is_dir():
-                found.append((int(match.group(1)), child.name))
-        return [name for _number, name in sorted(found)]
 
 
 def _result(entry: dict, stage: str, **extra) -> dict:
