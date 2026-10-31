@@ -68,63 +68,28 @@ from test_orcamon import (  # noqa: E402
 )
 
 
-def test_propose_product_refuses_past_three_with_an_option():
-    print("\n#283: a product with more than three smallest sets is refused with "
-          "their count even when the command asks for one")
+def test_propose_product_writes_one_set_and_the_benchmark_line_runs():
+    print("\n#305: the product route writes the smallest enumerated set, and the "
+          "benchmark's given-product line runs")
     import json
     import tempfile
     from pathlib import Path
-
-    from orcamon.core import bondset
 
     with tempfile.TemporaryDirectory() as tmp:
         four = Path(tmp) / "four"
         four.mkdir()
         failed = _partner_drafts(four, [("A", "C=C"), ("B", "C=CC")])
-        code, out, err = _propose_product(four, "CCCC=C", "--option", "1",
-                                          out="chosen.json")
-        check("a four-set product with --option 1 exits 2 naming 4, and writes nothing",
-              failed is None and code == 2 and "4" in (out + err)
-              and not (four / "chosen.json").exists(),
-              f"{failed or ''} exit {code} {(out + err).strip()[:300]}")
         code, out, err = _propose_product(four, "CCCC=C")
-        check("and without --option it is refused the same way",
-              code == 2 and "4" in (out + err) and not (four / "set.json").exists(),
-              f"exit {code} {(out + err).strip()[:300]}")
-
-        three = Path(tmp) / "three"
-        three.mkdir()
-        failed = _partner_drafts(three, [("A", "CCO"), ("B", "C=C")])
-        code, out, err = _propose_product(three, "CCCCO")
-        options = [line for line in out.splitlines()
-                   if line[:2] in ("1.", "2.", "3.")]
-        code2, out2, err2 = _propose_product(three, "CCCCO", "--option", "3",
-                                             out="third.json")
-        path = three / "third.json"
-        document = (json.loads(path.read_text())
-                    if code2 == 0 and path.is_file() else None)
-        check("a product with exactly three sets prints three options and writes "
-              "nothing",
-              failed is None and code == 0 and len(options) == 3
-              and not (three / "set.json").exists(),
-              f"{failed or ''} exit {code} {(out + err).strip()[:300]}")
-        check("--option 3 writes the third set",
-              document is not None and len(options) == 3
-              and bondset.lines(document)[0] == options[2][3:],
-              f"exit {code2} {(out2 + err2).strip()[:200]} "
-              f"{bondset.lines(document) if document else None}")
-
-        two = Path(tmp) / "two"
-        two.mkdir()
-        failed = _partner_drafts(two, [("A", "CCO"), ("B", "CO")])
-        code, out, err = _propose_product(two, "CCOC.O", "--option", "3")
-        check("a product with exactly two sets refuses --option 3, naming 2 options",
-              failed is None and code == 2 and "2 options" in (out + err)
-              and not (two / "set.json").exists(),
+        path = four / "set.json"
+        document = json.loads(path.read_text()) if path.is_file() else None
+        check("a product with four smallest sets now writes the first Candidate, "
+              "not a refusal",
+              failed is None and code == 0 and document is not None,
               f"{failed or ''} exit {code} {(out + err).strip()[:300]}")
 
-        repo = Path(__file__).resolve().parents[1]
-        base = Path(tmp) / "run"
+    repo = Path(__file__).resolve().parents[1]
+    with tempfile.TemporaryDirectory() as tmp:
+        base = Path(tmp)
         standins = _bench_arm_standins(base)
         tree = base / "scratch" / "orcamon-scenarios" / "benchmark" / "runs" / "run-1"
         prepared = _bench_arm_prepare(base)
@@ -145,13 +110,15 @@ def test_propose_product_refuses_past_three_with_an_option():
                               "--given", "product", "--keep", env=env)
         lines = [json.loads(line) for line in outcome.read_text().splitlines()
                  if line.strip() and '"entry"' in line]
-        check("the stand-in given-product run records the four-set product built "
-              "failed, with the count in its reason",
-              done.returncode == 0 and lines
-              and lines[0]["verdict"] == "built failed"
-              and "4 non-equivalent smallest sets" in (lines[0].get("reason") or "")
-              and lines[0].get("given") == "product" and lines[0].get("option") == 1,
-              f"{(done.stdout + done.stderr)[-300:]} {lines[:1]}")
+        check("the given-product line writes the set and no refusal",
+              done.returncode == 0 and (tree / "set.json").is_file()
+              and not (tree / "set.refused").is_file(),
+              f"{(done.stdout + done.stderr)[-300:]} "
+              f"{sorted(p.name for p in tree.glob('set*'))}")
+        check("the run is no longer built failed for non-equivalent sets",
+              not (lines and "non-equivalent smallest sets"
+                   in (lines[0].get("reason") or "")),
+              f"{lines[:1]}")
 
 
 # Every test this script runs, in order. The entry point runs only this list,
@@ -5185,7 +5152,8 @@ def test_the_benchmark_given_product_records_a_refusal():
         # would make the plan skip propose.
         (tree / "set.json").unlink()
         entry = _bench_arm_entry()
-        entry["mapped"] = "[CH4:1].[CH4:2]>>[CH4:1].[CH4:2]"
+        # A product of another formula: the route refuses it before the search.
+        entry["mapped"] = "[CH4:1].[CH4:2]>>[CH4:1].[NH3:2]"
         setfile = _bench_set(base, [entry])
         outcome = base / "outcomes.jsonl"
         env = _bench_arm_env(base, base / "calls.log", tree, prepared)
@@ -5202,7 +5170,7 @@ def test_the_benchmark_given_product_records_a_refusal():
         check("the entry is built failed with the refusal as its reason, given "
               "the product",
               lines and lines[0]["verdict"] == "built failed"
-              and "forms no bond between the partners" in (lines[0].get("reason") or "")
+              and "the product's formula" in (lines[0].get("reason") or "")
               and lines[0].get("given") == "product"
               and lines[0].get("option") == 1, f"{lines[:1]}")
 
@@ -7543,7 +7511,7 @@ TESTS = [
     "test_the_benchmark_agent_arm_stops_what_the_agent_started",
     "test_the_benchmark_duplicates_use_passing_ts_only",
     "test_the_benchmark_arm_reads_the_ecs_own_elements",
-    "test_propose_product_refuses_past_three_with_an_option",
+    "test_propose_product_writes_one_set_and_the_benchmark_line_runs",
     "test_the_benchmark_duplicate_measures_each_ecs_own_pairs",
     "test_the_benchmark_scores_a_reacted_ec_as_barrierless",
     "test_the_benchmark_solution_record_has_its_own_folder",

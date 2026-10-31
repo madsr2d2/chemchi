@@ -21503,6 +21503,167 @@ def test_propose_pick_writes_candidate_n_as_a_set():
               f"exit {code} {(out + err).strip()[:300]}")
 
 
+def _partner_draft_with(root, label, smiles, *extra):
+    """One partner draft from SMILES with extra `new` flags, as a class test
+    needs for a spin state the SMILES alone does not state."""
+    (root / "partners").mkdir(parents=True, exist_ok=True)
+    return _orcamon(["--root", str(root), "--liveness", "mtime", "--no-cache",
+                     "new", "--smiles", smiles, *extra,
+                     "--draft", str(root / "partners" / label), "--no-focus"])
+
+
+def test_propose_enumerate_restricts_to_a_given_product():
+    print("\n#305: --enumerate --product keeps only the Candidates that make "
+          "the product")
+    import json
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        failed = _partner_drafts(root, [("A", "O"), ("B", "C=O")])
+        code, out, err = _propose_enumerate(root, "--product", "OCO")
+        path = root / "candidates.json"
+        document = json.loads(path.read_text()) if path.is_file() else None
+        shapes = _candidate_shapes(document) if document else []
+        # Hand-worked: water O0 H1 H2 + formaldehyde C0 O1 H2 H3. The product
+        # graph HO-CH2-OH is O0 bonded to C0 and both H's, C0 bonded to O1.
+        # Only the addition-xh set gives it: form O0-C0 and H1-O1, break
+        # O0-H1. The plain O0-C0 addition leaves the carbonyl O with no H.
+        addition_xh = [("formed", ("O", "C")), ("formed", ("H", "O")),
+                       ("broken", ("O", "H"))]
+        check("exit 0 writes exactly the product's one Candidate",
+              failed is None and code == 0 and document is not None
+              and len(document["candidates"]) == 1
+              and shapes == [addition_xh],
+              f"{failed or ''} exit {code} {(out + err).strip()[:300]} "
+              f"{shapes}")
+        check("and it is printed as one Candidate",
+              "candidates: 1" in out, f"{out!r}")
+
+
+def test_propose_enumerate_raises_the_bounds_for_a_product():
+    print("\n#305: a product needing three formed bonds is reached at the "
+          "default --max-form 2")
+    import json
+    import tempfile
+    from pathlib import Path
+
+    # Hand-worked: atomic carbon plus water, CH2O in all. The product graph
+    # "C=O" (formaldehyde) needs C bonded to O and to water's two H's, and
+    # both O-H bonds broken: three formed and two broken.
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        first = _partner_draft_with(root, "A", "[C]", "--mult", "5")
+        second = _partner_draft_with(root, "B", "O")
+        failed = None if first[0] == 0 and second[0] == 0 else (
+            f"A: exit {first[0]} {(first[1] + first[2]).strip()[:200]}; "
+            f"B: exit {second[0]} {(second[1] + second[2]).strip()[:200]}")
+        code, out, err = _propose_enumerate(root, "--product", "C=O")
+        path = root / "candidates.json"
+        document = json.loads(path.read_text()) if path.is_file() else None
+        candidate = document["candidates"][0] if document else {}
+        formed = [change for change in candidate.get("changes", [])
+                  if change["kind"] == "formed"]
+        check("the default --max-form 2 is raised to 3 and the Candidate found",
+              failed is None and code == 0 and document is not None
+              and document["bounds"]["max_form"] == 3
+              and len(formed) == 3
+              and len(candidate["changes"]) == 5,
+              f"{failed or ''} exit {code} {(out + err).strip()[:300]} "
+              f"{document and document['bounds']}")
+
+
+def test_propose_enumerate_refuses_a_product_past_max_changes():
+    print("\n#305: a product needing more changes than --max-changes is "
+          "refused with its count")
+    import tempfile
+    from pathlib import Path
+
+    # Hand-worked: ammonia + atomic carbon, CH4N in all. The product graph
+    # "C#N.[H][H]" needs C-N and C-H formed, one N-H kept, two N-H broken and
+    # H-H formed: seven changes at the fewest.
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        first = _partner_draft_with(root, "A", "N")
+        second = _partner_draft_with(root, "B", "[C]", "--mult", "5")
+        failed = None if first[0] == 0 and second[0] == 0 else "a draft failed"
+        code, out, err = _propose_enumerate(root, "--product", "C#N.[H][H]",
+                                            "--max-changes", "5")
+        check("exit 2 names the product's count and the flag to raise",
+              failed is None and code == 2
+              and "the product needs 6 bond changes: raise --max-changes"
+              in (out + err)
+              and not (root / "candidates.json").exists(),
+              f"{failed or ''} exit {code} {(out + err).strip()[:300]}")
+
+
+def test_propose_enumerate_given_product_ranks_fewest_changes_first():
+    print("\n#305: a given product's Candidates rank fewest changes first")
+    import json
+    import tempfile
+    from pathlib import Path
+
+    # Hand-worked: water + formaldehyde's products OH- + CH2OH+ are the same
+    # graph whether one H moves (2 changes) or two bonds are made and unmade
+    # on the way (4 changes), so the list holds both sizes.
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        failed = _partner_drafts(root, [("A", "O"), ("B", "C=O")])
+        code, out, err = _propose_enumerate(
+            root, "--product", "[H][O-].[H][O+]=C([H])[H]")
+        path = root / "candidates.json"
+        document = json.loads(path.read_text()) if path.is_file() else None
+        counts = ([len(candidate["changes"])
+                   for candidate in document["candidates"]]
+                  if document else [])
+        check("the list holds Candidates of more than one size and is ordered "
+              "by it",
+              failed is None and code == 0 and len(set(counts)) > 1
+              and counts == sorted(counts),
+              f"{failed or ''} exit {code} {(out + err).strip()[:300]} {counts}")
+        check("the first Candidate has the fewest changes",
+              counts and counts[0] == min(counts), f"{counts}")
+
+
+def test_propose_enumerate_mapped_gives_one_candidate():
+    print("\n#305: --enumerate --mapped gives one Candidate, the mapped "
+          "reaction's own set")
+    import json
+    import tempfile
+    from pathlib import Path
+
+    reaction = "[OH-:1].[CH2:2]=[O:3]>>[O:1][CH2:2][O-:3]"
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        failed = _partner_drafts(root, [("A", "[OH-]"), ("B", "C=O")])
+        code, out, err = _propose_enumerate(root, "--mapped", reaction)
+        path = root / "candidates.json"
+        document = json.loads(path.read_text()) if path.is_file() else None
+        code2, out2, err2 = _orcamon(
+            ["--root", str(root), "--liveness", "mtime", "--no-cache",
+             "propose", "partners/A", "partners/B", "--mapped", reaction,
+             "--out", str(root / "set.json")])
+        mapped_path = root / "set.json"
+        mapped = json.loads(mapped_path.read_text()) if mapped_path.is_file() else None
+        check("exit 0 writes exactly one Candidate",
+              failed is None and code == 0 and document is not None
+              and len(document["candidates"]) == 1,
+              f"{failed or ''} exit {code} {(out + err).strip()[:300]}")
+        check("its set equals propose --mapped's for the reaction",
+              document is not None and mapped is not None
+              and document["candidates"][0]["changes"] == mapped["changes"]
+              and document["candidates"][0]["reacting_pair"]
+              == mapped["reacting_pair"],
+              f"{code2} {(out2 + err2).strip()[:200]}")
+        check("its bounds are the set's own counts and it has no Search region",
+              document is not None
+              and document["bounds"] == {"max_form": 1, "max_break": 0,
+                                         "max_changes": 1}
+              and document["region"] is None,
+              f"{document and (document['bounds'], document['region'])}")
+
+
 def _resolved_shape(document, atoms):
     """The resolved copy as this test reads it: each change's kind and its two
     atoms' element and position in the EC the copy names."""
@@ -22983,48 +23144,66 @@ def test_propose_product_accepts_every_atom_order():
                   f"{code2} {(out2 + err2).strip()[:200]}")
 
 
-def test_propose_product_offers_its_options():
-    print("\n#280: several non-equivalent smallest sets are numbered options, "
-          "and more than three are refused with their count")
+def test_propose_product_writes_the_smallest_enumerated_set():
+    print("\n#305: propose --product without --enumerate writes option 1 of the "
+          "enumerated list, and --option is gone")
     import json
     import tempfile
     from pathlib import Path
 
     with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp) / "two"
-        root.mkdir()
+        root = Path(tmp)
         failed = _partner_drafts(root, [("A", "CCO"), ("B", "CO")])
         code, out, err = _propose_product(root, "CCOC.O")
-        lines = out.strip().splitlines()
-        check("a product with two smallest sets prints two numbered options, "
-              "nothing written",
-              failed is None and code == 0 and "options: 2" in out
-              and any(line.startswith("1. ") for line in lines)
-              and any(line.startswith("2. ") for line in lines)
-              and not (root / "set.json").exists(),
+        path = root / "set.json"
+        document = json.loads(path.read_text()) if path.is_file() else None
+        code2, out2, err2 = _propose_enumerate(root, "--product", "CCOC.O",
+                                               out="candidates.json")
+        candidates_path = root / "candidates.json"
+        candidates = (json.loads(candidates_path.read_text())
+                      if candidates_path.is_file() else None)
+        check("one set is written, the first Candidate's changes",
+              failed is None and code == 0 and document is not None
+              and candidates is not None
+              and document["changes"] == candidates["candidates"][0]["changes"]
+              and document["reacting_pair"]
+              == candidates["candidates"][0]["reacting_pair"],
               f"{failed or ''} exit {code} {(out + err).strip()[:300]}")
+        check("its source is the given product",
+              document is not None
+              and document["source"] == {"kind": "product", "value": "CCOC.O"},
+              f"{document and document['source']}")
+        check("the enumerated list it chose from has more than one Candidate",
+              candidates is not None and len(candidates["candidates"]) > 1,
+              f"{candidates and len(candidates['candidates'])} "
+              f"{(out2 + err2).strip()[:200]}")
         code, out, err = _propose_product(root, "CCOC.O", "--option", "1",
                                           out="one.json")
-        one = json.loads((root / "one.json").read_text()) if code == 0 else None
-        code2, out2, err2 = _propose_product(root, "CCOC.O", "--option", "2",
-                                             out="two.json")
-        two = json.loads((root / "two.json").read_text()) if code2 == 0 else None
-        check("--option 1 and --option 2 write the two sets, which are not "
-              "isomorphic",
-              one is not None and two is not None
-              and not _same_planned_set(one, two),
-              f"{code} {(out + err).strip()[:200]} "
-              f"{code2} {(out2 + err2).strip()[:200]}")
+        check("--option is an unrecognized argument now",
+              code == 2 and "unrecognized" in (out + err)
+              and not (root / "one.json").exists(),
+              f"exit {code} {(out + err).strip()[:300]}")
 
-        four = Path(tmp) / "four"
-        four.mkdir()
-        failed = _partner_drafts(four, [("A", "C=C"), ("B", "C=CC")])
-        code, out, err = _propose_product(four, "CCCC=C")
-        check("a product with four smallest sets exits 2 naming 4 and writes "
-              "no file",
-              failed is None and code == 2 and "4" in (out + err)
-              and not (four / "set.json").exists(),
-              f"{failed or ''} exit {code} {(out + err).strip()[:300]}")
+
+def test_propose_product_json_keys():
+    print("\n#305: propose --product --json prints one set, with the set "
+          "document's keys")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        failed = _partner_drafts(root, [("A", "O"), ("B", "C=O")])
+        code, document, err = _json(["--root", str(root), "--liveness", "mtime",
+                                     "--no-cache", "propose", "partners/A",
+                                     "partners/B", "--product", "OCO",
+                                     "--out", str(root / "set.json"), "--json"])
+        check("the document's keys are exactly schema, path, replaced and set",
+              failed is None and code == 0 and document is not None
+              and list(document) == ["schema", "path", "replaced", "set"]
+              and document["set"]["schema"] == 1,
+              f"{failed or ''} exit {code} {list(document) if document else None} "
+              f"{err.strip()[:200]}")
 
 
 def test_propose_product_bounds_its_search():
@@ -23053,9 +23232,11 @@ def test_propose_product_bounds_its_search():
         past.mkdir()
         failed = _partner_drafts(past, [("A", "CO"), ("B", "CO")])
         code, out, err = _propose_product(past, "C=C.[H]O[H].[H]O[H]")
-        check("a product needing more than five changes exits 2 saying so",
+        check("a product needing more than five changes exits 2 naming the "
+              "count and the flag to raise",
               failed is None and code == 2
-              and "the product needs more than 5 bond changes" in (out + err)
+              and "the product needs 7 bond changes: raise --max-changes"
+              in (out + err)
               and not (past / "set.json").exists(),
               f"{failed or ''} exit {code} {(out + err).strip()[:300]}")
 
@@ -23070,27 +23251,6 @@ def test_propose_product_bounds_its_search():
               failed is None and code == 0 and document is not None
               and len(document["changes"]) == 5,
               f"{failed or ''} exit {code} {(out + err).strip()[:300]}")
-
-
-def test_propose_product_options_json_keys():
-    print("\n#283: propose --json's key set in options mode is the contract")
-    import tempfile
-    from pathlib import Path
-
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        failed = _partner_drafts(root, [("A", "CCO"), ("B", "CO")])
-        code, document, err = _json(["--root", str(root), "--liveness", "mtime",
-                                     "--no-cache", "propose", "partners/A",
-                                     "partners/B", "--product", "CCOC.O", "--json"])
-        check("the options document's keys are exactly schema, path, replaced, "
-              "set and options",
-              failed is None and code == 0 and document is not None
-              and list(document) == ["schema", "path", "replaced", "set", "options"]
-              and document["set"] is None and document["replaced"] is False
-              and len(document["options"]) == 2,
-              f"{failed or ''} exit {code} {list(document) if document else None} "
-              f"{err.strip()[:200]}")
 
 
 def test_build_replaces_the_picked_atoms():
@@ -32582,7 +32742,13 @@ TESTS = [
     "test_propose_class_refuses_a_pair_it_does_not_fit",
     "test_propose_infers_the_set_from_a_product",
     "test_propose_product_accepts_every_atom_order",
-    "test_propose_product_offers_its_options",
+    "test_propose_product_writes_the_smallest_enumerated_set",
+    "test_propose_product_json_keys",
+    "test_propose_enumerate_restricts_to_a_given_product",
+    "test_propose_enumerate_raises_the_bounds_for_a_product",
+    "test_propose_enumerate_refuses_a_product_past_max_changes",
+    "test_propose_enumerate_given_product_ranks_fewest_changes_first",
+    "test_propose_enumerate_mapped_gives_one_candidate",
     "test_propose_product_bounds_its_search",
     "test_build_replaces_the_picked_atoms",
     "test_build_writes_a_checked_draft",
@@ -32655,7 +32821,6 @@ TESTS = [
     "test_propose_resolve_refuses_an_ec_that_holds_the_product",
     "test_derive_replaces_a_one_line_constraints_group",
     "test_propose_class_takes_aromatic_dienes_and_triple_bonds",
-    "test_propose_product_options_json_keys",
 
 ]
 

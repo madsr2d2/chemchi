@@ -1044,7 +1044,7 @@ def _plan_prefix(plan: Plan) -> list:
     if run.get("given") == "product" and run.get("product"):
         if not (plan.tree is not None and (plan.tree / "set.json").is_file()):
             lines.append(f"orcamon propose partners/A partners/B "
-                         f"--product '{run['product']}' --option 1")
+                         f"--product '{run['product']}'")
     elif run.get("mapped") and not (plan.tree is not None
                                     and (plan.tree / "set.json").is_file()):
         lines.append(f"orcamon propose partners/A partners/B "

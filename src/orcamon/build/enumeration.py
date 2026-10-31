@@ -176,6 +176,21 @@ def _orbits(partners) -> dict:
     return found
 
 
+def products_for(partners, changes) -> list:
+    """The product molecules a set of changes gives, in the `changes` form a
+    set file holds: each fragment's canonical SMILES, charge and unpaired
+    electrons."""
+    labels, _side_of, before, number = _side(partners)
+    after = set(before)
+    for change in changes:
+        pair = tuple(sorted(number[tuple(atom)] for atom in change["atoms"]))
+        if change["kind"] == graphs.FORMED:
+            after.add(pair)
+        else:
+            after.discard(pair)
+    return _products(labels, sorted(after), total_charge(partners)) or []
+
+
 def enumerate_sets(partners, *, max_form: int = 2, max_break: int = 2,
                    max_changes: int = 5, region=None, product=None, charge=None):
     """Every distinct Bond-change set the pair may undergo within the bounds,
