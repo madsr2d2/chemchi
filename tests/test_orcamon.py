@@ -21405,7 +21405,7 @@ def test_the_candidates_file_keys_are_stable():
         check("the bounds' keys are exactly these",
               document is not None
               and list(document["bounds"]) == CANDIDATES_BOUNDS_KEYS
-              and document["schema"] == 2
+              and document["schema"] == 1
               and document["source"] == {"kind": "enumerated"}
               and document["bounds"] == {"max_form": 2, "max_break": 2,
                                          "max_changes": 5},
@@ -21736,7 +21736,7 @@ def _screen_folder(root, products):
         candidates.append({"rank": rank, "changes": [], "reacting_pair": 0,
                            "products": [product], "screen": None})
     document = {
-        "schema": 2,
+        "schema": 1,
         "partners": [
             {"label": "A", "job": "partners/A", "smiles": "O",
              "elements": ["O", "H", "H"], "bonds": [[0, 1], [0, 2]]},
@@ -22071,7 +22071,7 @@ def _explore_folder(root, entries, products, source=None):
                            "screen": None})
     first = json.loads((folder / "c1" / "set.json").read_text())
     document = {
-        "schema": 2, "partners": first["partners"],
+        "schema": 1, "partners": first["partners"],
         "bounds": {"max_form": 2, "max_break": 2, "max_changes": 5},
         "region": None,
         "source": source or {"kind": "enumerated"},
