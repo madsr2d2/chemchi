@@ -4845,7 +4845,19 @@ def _bench_arm_env(base, log, tree, prepared, fail=None):
     import os
 
     env = dict(os.environ)
-    env["PATH"] = str(base / "path-bin") + os.pathsep + env.get("PATH", "")
+    path_bin = base / "path-bin"
+    # `orcamon run` refuses a PALn input when no `mpirun` is on PATH, and the
+    # arm writes PALn from its cores: without this the chain passed only on a
+    # machine with MPI installed and failed at its first ORCA job on CI's
+    # runner. Only its presence is checked; the stand-in ORCA never calls it,
+    # so a call fails loudly.
+    path_bin.mkdir(parents=True, exist_ok=True)
+    mpirun = path_bin / "mpirun"
+    mpirun.write_text("#!/bin/sh\n"
+                      'echo "stand-in mpirun was called: $@" >&2\n'
+                      "exit 1\n")
+    mpirun.chmod(0o755)
+    env["PATH"] = str(path_bin) + os.pathsep + env.get("PATH", "")
     env["ORCAMON_TEST_CALLS"] = str(log)
     env["ORCAMON_TEST_PATH_CALLS"] = str(base / "path-calls.log")
     env["ORCAMON_TEST_TREE"] = str(tree)
