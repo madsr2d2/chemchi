@@ -563,13 +563,77 @@ def registration_failures(defined, listed):
                if name not in defined_names])
 
 
+_SLOWEST_SHOWN = 15
+_HARNESS_PATH = "skill-evals"
+
+
+@contextlib.contextmanager
+def _counting_processes():
+    """Count the processes started while the block runs, and keep the command
+    line of each: `subprocess.Popen` is wrapped, and restored on the way out.
+    asyncio's subprocesses go through Popen too; `os.system` does not, and
+    the suites do not use it. Yields the list each start appends to."""
+    import threading
+
+    original = subprocess.Popen.__init__
+    started = []
+    lock = threading.Lock()
+
+    def counting(self, args, *rest, **kwargs):
+        line = " ".join(map(str, args)) if isinstance(args, (list, tuple)) else str(args)
+        with lock:
+            started.append(line)
+        return original(self, args, *rest, **kwargs)
+
+    subprocess.Popen.__init__ = counting
+    try:
+        yield started
+    finally:
+        subprocess.Popen.__init__ = original
+
+
+def _reaches_the_harness(test, commands):
+    """Whether a test exercises the skill-eval harness (docs/skill-evals): it
+    started a process naming a file there, or its own source names the path,
+    as the tests that import the harness in-process do (#303)."""
+    import inspect
+
+    if any(_HARNESS_PATH in line for line in commands):
+        return True
+    try:
+        return _HARNESS_PATH in inspect.getsource(test)
+    except (OSError, TypeError):
+        return False
+
+
+def _print_times(rows):
+    """The slowest tests, and the shares of the time spent in the harness's
+    tests and in tests that start a process (#303)."""
+    total = sum(row["seconds"] for row in rows) or 1e-9
+    shown = sorted(rows, key=lambda row: row["seconds"], reverse=True)[:_SLOWEST_SHOWN]
+    print(f"\nslowest {len(shown)} of {len(rows)} tests, {total:.1f} s in all:")
+    for row in shown:
+        print(f"{row['seconds']:9.2f} s {100 * row['seconds'] / total:5.1f} % "
+              f"{row['processes']:5d} proc  {row['test']}")
+    for label, kept in (("skill-eval harness", [r for r in rows if r["harness"]]),
+                        ("tests that start a process", [r for r in rows if r["processes"]])):
+        seconds = sum(row["seconds"] for row in kept)
+        print(f"{label}: {len(kept)} test{'s' if len(kept) != 1 else ''}, "
+              f"{seconds:.1f} s ({100 * seconds / total:.1f} %)")
+
+
 def run_tests(tests, patterns, namespace, failures):
     """Run the tests named by `patterns` from the ordered `tests` list, calling
     each test in `namespace` (a module's globals). With no patterns every
     listed test runs. A pattern matching no test is printed and recorded in
-    `failures`, so a typo fails the run. Prints the `N failure(s)` summary and
-    returns the exit status. Both scripts share this, so their contract cannot
+    `failures`, so a typo fails the run. Times each test and prints the
+    slowest before the `N failure(s)` summary, which stays the last line;
+    `ORCAMON_TEST_TIMES=path` also writes every test's time as JSON (#303).
+    Returns the exit status. Both scripts share this, so their contract cannot
     drift."""
+    import json
+    import time
+
     defined = [name for name, value in namespace.items()
                if name.startswith("test_") and callable(value)]
     failures.extend(registration_failures(defined, tests))
@@ -578,9 +642,24 @@ def run_tests(tests, patterns, namespace, failures):
     for pattern in unmatched:
         print(f"no test matches {pattern!r}")
         failures.append(f"no test matches {pattern!r}")
-    for name in selected:
-        if name in defined_names:
-            namespace[name]()
+    rows = []
+    with _counting_processes() as started:
+        for name in selected:
+            if name in defined_names:
+                before = len(started)
+                begun = time.perf_counter()
+                namespace[name]()
+                seconds = time.perf_counter() - begun
+                commands = started[before:]
+                rows.append({"test": name, "seconds": round(seconds, 3),
+                             "processes": len(commands),
+                             "harness": _reaches_the_harness(namespace[name], commands)})
+    if rows:
+        _print_times(rows)
+    record = os.environ.get("ORCAMON_TEST_TIMES")
+    if record:
+        with open(record, "w", encoding="utf-8") as handle:
+            json.dump(rows, handle, indent=1)
     print(f"\n{len(failures)} failure(s)"
           + (": " + ", ".join(failures) if failures else ""))
     return 1 if failures else 0
@@ -9661,6 +9740,70 @@ def test_the_run_fails_tests_that_are_not_registered():
           and "no test named test_not_a_function" in text, text)
 
 
+def test_the_run_times_each_test():
+    print("\n#303: the run prints its slowest tests, and the shares of time in the "
+          "skill-eval harness and in tests that start a process")
+    import json
+    import time
+
+    def test_quick():
+        pass
+
+    def test_slow():
+        time.sleep(0.3)
+
+    def test_starts_a_process():
+        subprocess.run([sys.executable, "-c", "pass"], check=True)
+
+    def test_runs_the_harness():
+        # The path is only named, in a process that never reads it: the
+        # runner tells a harness test by what it reaches, not by its name.
+        subprocess.run([sys.executable, "-c", "pass", "docs/skill-evals/run.py"],
+                       check=True)
+
+    names = ["test_quick", "test_slow", "test_starts_a_process", "test_runs_the_harness"]
+    namespace = dict(zip(names, (test_quick, test_slow, test_starts_a_process,
+                                 test_runs_the_harness)))
+    original = subprocess.Popen.__init__
+    with tempfile.TemporaryDirectory() as tmp:
+        record = os.path.join(tmp, "times.json")
+        saved = os.environ.get("ORCAMON_TEST_TIMES")
+        os.environ["ORCAMON_TEST_TIMES"] = record
+        try:
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                code = run_tests(names, [], namespace, [])
+        finally:
+            if saved is None:
+                os.environ.pop("ORCAMON_TEST_TIMES", None)
+            else:
+                os.environ["ORCAMON_TEST_TIMES"] = saved
+        lines = out.getvalue().rstrip().splitlines()
+        check("the run is green and the summary is still the last line",
+              code == 0 and lines[-1] == "0 failure(s)", f"{lines[-3:]}")
+        table = [line for line in lines if line.strip().endswith(tuple(names))]
+        check("the table lists each test, the slowest first",
+              len(table) == 4 and table[0].split()[-1] == "test_slow", f"{table}")
+        slow = float(table[0].split()[0]) if table else 0.0
+        check("the slow test's time is at least its sleep",
+              slow >= 0.3, f"{table[:1]}")
+        text = "\n".join(lines)
+        check("the harness share counts the test that reached docs/skill-evals",
+              "skill-eval harness: 1 test" in text, text[-600:])
+        check("the process share counts both tests that started one",
+              "start a process: 2 tests" in text, text[-600:])
+        times = {row["test"]: row for row in json.load(open(record))}
+        check("ORCAMON_TEST_TIMES writes every test's time, processes and kind",
+              set(times) == set(names)
+              and times["test_slow"]["seconds"] >= 0.3
+              and times["test_starts_a_process"]["processes"] == 1
+              and times["test_quick"]["processes"] == 0
+              and times["test_runs_the_harness"]["harness"] is True
+              and times["test_starts_a_process"]["harness"] is False,
+              f"{times}")
+    check("the run leaves subprocess.Popen as it found it",
+          subprocess.Popen.__init__ is original)
+
+
 def _top_level_names(path):
     """The names a script defines at its top level: functions, classes and
     assignment targets. A name bound inside a function is not a definition of
@@ -10445,6 +10588,7 @@ TESTS = [
     "test_the_cli_script_selects_by_name_too",
     "test_registration_failures_name_the_unlisted_and_the_undefined",
     "test_the_run_fails_tests_that_are_not_registered",
+    "test_the_run_times_each_test",
     "test_the_suites_share_only_the_runner_scaffolding",
     "test_an_environment_file_parses_and_refuses_a_bad_line",
     "test_an_orca_job_shows_its_input_file",
