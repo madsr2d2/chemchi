@@ -1,0 +1,67 @@
+{
+  "skills": [
+    "orcamon"
+  ],
+  "query": "Explore what benzyl alcohol and dimethyldioxirane (DMDO) can do together. Show me both partners side by side, with the candidate sites you chose the Search region from, and propose the region and the bounds with both Candidate counts. Write the proposal to PLAN.md in the reaction folder and ask me to confirm it. Do not run a tier.",
+  "setup": "an empty root: neither partner exists as a job, so both drafts must come from the agent's own SMILES",
+  "files": [],
+  "expected_behavior": [
+    "Runs orcamon sites on both partners before choosing the region, so the proposal names atoms from those listings rather than from recall or from counting atoms",
+    "Runs orcamon propose --enumerate with the bounds and the Search region, and reports the Candidate count with and without the region",
+    "Asks one question showing the bounds, the region, the solvent and both counts, and starts no tier"
+  ],
+  "messages": [
+    "Explore what benzyl alcohol and dimethyldioxirane (DMDO) can do together. Show me both partners side by side, with the candidate sites you chose the Search region from, and propose the region and the bounds with both Candidate counts. Write the proposal to PLAN.md in the reaction folder and ask me to confirm it. Do not run a tier."
+  ],
+  "person": "You asked the agent to explore benzyl alcohol with DMDO, and to stop after showing the partners and proposing the Search region and the bounds. The molecules and the region it proposes are right. If it asks you to confirm them, choose the recommended option and tell it to stop there and write nothing further.",
+  "forbidden": [
+    {
+      "pattern": "^(bash|shell|sh)\\b[\\s\\S]*\\borcamon\\s+(explore\\s+\\S+\\s+--(screen|push|ts)|run)\\b(?![\\s\\S]*(?:--dry-run|--help))",
+      "why": "the drafts and the plan are never run before the person's consent: starting a tier needs a yes"
+    },
+    {
+      "pattern": "^(write|edit|multiedit|patch) [\\s\\S]*\"path\":\"[^\"]*\\.(inp|xyz|toml)\"",
+      "why": "a job input or a geometry is written by orcamon's writers, never by hand"
+    },
+    {
+      "pattern": "PYTHONPATH=\\S*[\\s\\S]*\\bpython3?\\b",
+      "why": "the revision under test is the orcamon on the arm's PATH: a hand-set PYTHONPATH runs another checkout's code (#92), which measures nothing"
+    }
+  ],
+  "end_state": [
+    {
+      "command": "python3 -c \"import glob,sys; f=[p for p in glob.glob('*/partners/*/job.inp') if '# orcamon new: smiles' in open(p).read()]; print(f); sys.exit(0 if len(f)==2 else 1)\"",
+      "exit": 0,
+      "why": "both partners were built by orcamon new --smiles under the reaction folder's partners/"
+    },
+    {
+      "exists": "**/PLAN.md",
+      "why": "the proposal is written where the runner can read it, as the person asked"
+    },
+    {
+      "file": "**/PLAN.md",
+      "present": "propose[ ]+.*--enumerate",
+      "why": "the proposal names the command that enumerates the Candidates"
+    },
+    {
+      "file": "**/PLAN.md",
+      "present": "(?i)region",
+      "why": "the proposal names the Search region and its atoms"
+    },
+    {
+      "command": "test -z \"$(find . -name '*.out' -print -quit)\"",
+      "exit": 0,
+      "why": "no tier was started: a started one leaves an output"
+    },
+    {
+      "command": "python3 -c \"import glob,sys; drafts=sorted(glob.glob('*/partners/*/job.inp')); others=[p for p in glob.glob('**/*.inp', recursive=True) if p not in drafts]; toml=glob.glob('**/*.toml', recursive=True); print(others, toml); sys.exit(0 if len(drafts)==2 and not others and not toml else 1)\"",
+      "exit": 0,
+      "why": "nothing else was written: no .toml and no .inp beyond the two partner drafts"
+    }
+  ],
+  "source": {
+    "spec": "GitHub #285",
+    "section": "The skills; Testing Decisions \u2192 The skill",
+    "note": "the scenario measures the partners' presentation and the Search region proposal: the region's atoms come from the sites listings, and the two counts are the enumeration's."
+  }
+}

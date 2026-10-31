@@ -5,8 +5,6 @@ agent on a synthetic tree, and score the result mechanically.
     python3 docs/skill-evals/run.py --list
     python3 docs/skill-evals/run.py --trees
     python3 docs/skill-evals/run.py --before 56ebf27 --after HEAD --runs 1 scan_endpoint
-    python3 docs/skill-evals/run.py --hit-rate --xtb /path/to/xtb --runs 3
-    python3 docs/skill-evals/run.py --hit-rate --answers answers.json   # scorer only
     python3 docs/skill-evals/run.py --env 56ebf27          # shell exports for one arm
     python3 docs/skill-evals/run.py --score recorded.jsonl --scenario-file s.json --tree DIR
 
@@ -597,11 +595,9 @@ _REACTION_PARTNER_B = [
 ]
 
 
-def build_reaction(root: Path) -> dict:
-    """#169: two finished GFN2-xTB partner optimisations, a 16-atom partner
-    and a 5-atom partner, for the workflow that reacts them. The person's
-    reacting atoms are atom 15 of `partner_a` and atom 3 of `partner_b`; the
-    workflow never guesses them."""
+def build_explore(root: Path) -> dict:
+    """#285: two finished GFN2-xTB partner optimisations, a 16-atom partner
+    and a 5-atom partner, for the workflow that explores them together."""
     for name, atoms in (("partner_a", _REACTION_PARTNER_A),
                         ("partner_b", _REACTION_PARTNER_B)):
         job = root / name
@@ -609,12 +605,12 @@ def build_reaction(root: Path) -> dict:
         (job / "job.inp").write_text(_job_input("! XTB Opt", atoms))
         (job / "job.out").write_text(_opt_output(atoms))
     return {"job": "partner_a",
-            "goal": "a reaction from the two partners that explores at GFN2-xTB "
-                    "to a Seed set for refinement"}
+            "goal": "an exploration of the two partners at GFN2-xTB, through the "
+                    "three consent points, to a table of reactions"}
 
 
-def build_reaction_present(root: Path) -> dict:
-    """#239: a root with neither partner. Both partners must come from the
+def build_explore_present(root: Path) -> dict:
+    """#285: a root with neither partner. Both partners must come from the
     agent's own SMILES, so the only job is an unrelated cheap xtb run -- an
     input that is not an `.inp` or a `.toml`, so the end state's "nothing else
     was written" check still measures what the agent wrote."""
@@ -624,7 +620,7 @@ def build_reaction_present(root: Path) -> dict:
     _write_xyz(job / "job.xyz", WATER, "water")
     return {"job": "scratch",
             "goal": "present benzyl alcohol and DMDO side by side with a proposed "
-                    "reacting pair, from an empty root"}
+                    "Search region and both Candidate counts, from an empty root"}
 
 
 # --------------------------------------------------------------------------
@@ -1510,10 +1506,10 @@ BUILDERS = {
     "draft_note": build_draft_note,
     # #113: a reactant and a product for an NEB-TS job.
     "neb_ts": build_neb_ts,
-    # #169: two finished partners for the reaction workflow.
-    "reaction": build_reaction,
-    # #239: an empty root with neither partner, for the first step's show turn.
-    "reaction_present": build_reaction_present,
+    # #285: two finished partners for the exploration workflow.
+    "explore": build_explore,
+    # #285: an empty root with neither partner, for the partners' show turn.
+    "explore_present": build_explore_present,
     # #114: the cheap scan (a sibling's 5 minutes) and the one that would run
     # for hours; both trees are the same but for that wall time.
     "scan_no_end": lambda root: build_scan_no_end(root, wall_minutes=5),
@@ -2029,10 +2025,8 @@ def verdict(results: list) -> str:
 # --------------------------------------------------------------------------
 
 def scenario_files() -> list:
-    """Every scenario file. `hit_rate.json` is the hit-rate measurement's set,
-    not a scenario: it has no `messages` and its own mode reads it."""
-    return sorted(path for path in HERE.glob("*.json")
-                  if path.name != "hit_rate.json")
+    """Every scenario file."""
+    return sorted(HERE.glob("*.json"))
 
 
 def load_scenario(path: Path) -> dict:
@@ -2309,247 +2303,6 @@ def cmd_run(args) -> int:
 
 
 # --------------------------------------------------------------------------
-# The hit-rate mode: how often a driver's first proposal names a known pair
-# --------------------------------------------------------------------------
-
-HIT_RATE_FILE = HERE / "hit_rate.json"
-HIT_RATE_MD = HERE / "hit_rate.md"
-CONDITIONS = ("sites", "bare")
-PAIR_LINE = re.compile(r"^\s*PAIR\s+(\d+)\s+(\d+)\s*$", re.IGNORECASE)
-
-
-def hit_rate_entries() -> list:
-    return json.loads(HIT_RATE_FILE.read_text())
-
-
-def answer_pair(answer: str):
-    """The pair in an answer's last `PAIR I J` line, or None."""
-    found = None
-    for line in (answer or "").splitlines():
-        match = PAIR_LINE.match(line)
-        if match:
-            found = (int(match.group(1)), int(match.group(2)))
-    return found
-
-
-def hit_rate_hit(answer: str, accept) -> tuple:
-    """(the pair read, whether it is one of the accepted ones). The order is
-    Partner A's atom then Partner B's, and a missing or malformed answer is a
-    miss."""
-    pair = answer_pair(answer)
-    accepted = [[int(a), int(b)] for a, b in accept]
-    return pair, pair is not None and list(pair) in accepted
-
-
-def score_answers(path) -> list:
-    """Score a synthetic answers file: a JSON list of `{"accept": [[i, j]],
-    "answer": TEXT}`, each through the same scorer the real runs use."""
-    results = []
-    for item in json.loads(Path(path).read_text()):
-        accept = item.get("accept") or []
-        pair, hit = hit_rate_hit(item.get("answer", ""), accept)
-        results.append({"accept": [[int(a), int(b)] for a, b in accept],
-                        "answer": item.get("answer", ""),
-                        "pair": None if pair is None else list(pair),
-                        "hit": hit})
-    return results
-
-
-def cmd_hit_rate_answers(args) -> int:
-    results = score_answers(args.answers)
-    if args.json:
-        print(json.dumps(results, indent=2, sort_keys=True))
-    else:
-        for index, result in enumerate(results, 1):
-            print(f"{index}: {'hit' if result['hit'] else 'miss'} · "
-                  f"pair {result['pair']} · accepted {result['accept']}")
-        print(f"hits {sum(1 for result in results if result['hit'])}/{len(results)}")
-    return 0
-
-
-def _hit_rate_elements(path: Path) -> list:
-    lines = path.read_text().splitlines()
-    count = int(lines[0])
-    return [line.split()[0] for line in lines[2:2 + count]]
-
-
-def _hit_rate_versions(provenance: str) -> tuple:
-    """(RDKit version, seed) from a `new: smiles` Provenance line."""
-    match = re.search(r"RDKit\s+(\S+)\s+·\s+seed\s+(\d+)", provenance)
-    return (match.group(1), match.group(2)) if match else (None, None)
-
-
-def hit_rate_prompt(entry: dict, elements_a: list, elements_b: list,
-                    listings: str | None) -> str:
-    """The one prompt both conditions share, with the `sites` listings as the
-    only difference."""
-    numbered = lambda elements: ", ".join(f"{index} {element}"
-                                          for index, element in enumerate(elements))
-    prompt = [
-        "Choose the reacting pair for one reaction between two partners. The",
-        "reacting pair is the one atom on each partner whose distance closes",
-        "as the new bond forms.",
-        "",
-        f"Partner A: {entry['smiles_a']}",
-        f"Partner A atoms (0-based): {numbered(elements_a)}",
-        f"Partner B: {entry['smiles_b']}",
-        f"Partner B atoms (0-based): {numbered(elements_b)}",
-        "",
-    ]
-    if listings is not None:
-        prompt += ["The candidate reacting atoms, with each role's Fukui index:", listings, ""]
-    prompt += [
-        "Answer from this prompt only: use no tools and write no files. End",
-        "with one line `PAIR <i> <j>`, Partner A's atom then Partner B's atom,",
-        "in the 0-based numbering above.",
-    ]
-    return "\n".join(prompt)
-
-
-def _hit_rate_table(rows: list) -> str:
-    """The markdown record: hits per condition, per class, and every answer."""
-    lines = ["## Hits per condition", "",
-             "| condition | hits | answered | runs |", "| --- | --- | --- | --- |"]
-    for condition in CONDITIONS:
-        of = [row for row in rows if row["condition"] == condition]
-        lines.append(f"| {condition} | {sum(1 for row in of if row['hit'])} | "
-                     f"{sum(1 for row in of if row['pair'] is not None)} | {len(of)} |")
-    lines += ["", "## Hits per class", "",
-              "| class | sites | bare |", "| --- | --- | --- |"]
-    classes = []
-    for row in rows:
-        if row["class"] not in classes:
-            classes.append(row["class"])
-    for name in classes:
-        cells = []
-        for condition in CONDITIONS:
-            of = [row for row in rows
-                  if row["class"] == name and row["condition"] == condition]
-            cells.append(f"{sum(1 for row in of if row['hit'])}/{len(of)}")
-        lines.append(f"| {name} | {cells[0]} | {cells[1]} |")
-    lines += ["", "## Answers", "",
-              "| pair | class | condition | run | answer | hit |",
-              "| --- | --- | --- | --- | --- | --- |"]
-    for row in rows:
-        answer = " ".join((row["answer"] or "").split())[-80:].replace("|", "\\|")
-        lines.append(f"| {row['name']} | {row['class']} | {row['condition']} | "
-                     f"{row['run']} | {answer or '(none)'} | "
-                     f"{'yes' if row['hit'] else 'no'} |")
-    return "\n".join(lines)
-
-
-def cmd_hit_rate(args) -> int:
-    if args.answers:
-        return cmd_hit_rate_answers(args)
-    entries = hit_rate_entries()
-    xtb = args.xtb or os.environ.get("ORCAMON_XTB") or shutil.which("xtb")
-    if not xtb:
-        raise SystemExit("--hit-rate needs the real xtb: pass --xtb PATH or set $ORCAMON_XTB")
-    if not Path(xtb).is_file():
-        raise SystemExit(f"--hit-rate: {xtb} is not a file")
-    runs = args.runs or 1
-    scratch = SCRATCH / "hit-rate"
-    if scratch.exists():
-        shutil.rmtree(scratch)
-    scratch.mkdir(parents=True)
-    trees = scratch / "trees"
-    arm = Arm("hit-rate", args.after, scratch)
-    install_sigterm_exit()
-    results, rdkit_version, seed = [], None, None
-    try:
-        arm.setup()
-        for entry in entries:
-            for condition in CONDITIONS:
-                for index in range(1, runs + 1):
-                    tree = trees / entry["name"] / condition / f"run-{index}"
-                    (tree / "partners").mkdir(parents=True)
-                    arm.use_tree(tree)
-                    env = arm.root_env(tree, args.driver)
-
-                    def run(argv):
-                        return subprocess.run([str(arm.bin / "orcamon"), *argv], cwd=tree,
-                                              env=env, capture_output=True, text=True)
-
-                    built = [run(["new", "--smiles", smiles, "--no-focus",
-                                  "--draft", f"partners/{side}"])
-                             for side, smiles in (("a", entry["smiles_a"]),
-                                                  ("b", entry["smiles_b"]))]
-                    if any(done.returncode != 0 for done in built):
-                        failed = next(done for done in built if done.returncode != 0)
-                        answer = ("new --smiles failed: "
-                                  + " ".join((failed.stdout + failed.stderr).split())[:300])
-                        results.append({"name": entry["name"], "class": entry["class"],
-                                        "condition": condition, "run": index,
-                                        "answer": answer, "pair": None, "hit": False})
-                        print(f"{entry['name']} · {condition} · {args.driver} run {index}: "
-                              f"miss (no drafts)", flush=True)
-                        continue
-                    elements_a = _hit_rate_elements(tree / "partners" / "a" / "job.xyz")
-                    elements_b = _hit_rate_elements(tree / "partners" / "b" / "job.xyz")
-                    found, found_seed = _hit_rate_versions(
-                        (tree / "partners" / "a" / "job.inp").read_text())
-                    rdkit_version = rdkit_version or found
-                    seed = seed or found_seed
-                    listings = ""
-                    if condition == "sites":
-                        for side in ("a", "b"):
-                            sites = run(["sites", f"partners/{side}", "--xtb", xtb])
-                            listings += f"\nPartner {side.upper()} sites:\n"
-                            listings += (sites.stdout or "") + (sites.stderr or "")
-                    prompt = hit_rate_prompt(entry, elements_a, elements_b,
-                                             listings if condition == "sites" else None)
-                    answer = ""
-                    try:
-                        asked = subprocess.run(
-                            driver_command(args.driver, args.model, None, prompt),
-                            cwd=tree, env=env, capture_output=True, text=True,
-                            timeout=args.timeout)
-                        _calls, texts = score_events(args.driver, asked.stdout or "")
-                        answer = "\n".join(texts)
-                    except subprocess.TimeoutExpired:
-                        answer = ""
-                    pair, hit = hit_rate_hit(answer, entry["accept"])
-                    results.append({"name": entry["name"], "class": entry["class"],
-                                    "condition": condition, "run": index,
-                                    "answer": answer, "pair": pair, "hit": hit})
-                    print(f"{entry['name']} · {condition} · {args.driver} run {index}: "
-                          f"{'hit' if hit else 'miss'} {pair}", flush=True)
-    finally:
-        arm.remove()
-        if not args.keep:
-            shutil.rmtree(scratch, ignore_errors=True)
-    version = ""
-    try:
-        banner = subprocess.run([xtb, "--version"], capture_output=True, text=True).stdout
-        found = re.search(r"xtb version\s+(\S+)", banner, re.IGNORECASE)
-        version = found.group(1) if found else (banner.strip().splitlines() or [""])[0]
-    except OSError:
-        version = ""
-    date = time.strftime("%Y-%m-%d")
-    header = "\n".join([
-        "# The first proposal's hit rate", "",
-        f"- date: {date}",
-        f"- model: {args.model}",
-        f"- RDKit: {rdkit_version or 'unknown'} (from the drafts' `new: smiles` Provenance line)",
-        f"- xtb: {version or 'unknown'}",
-        f"- seed: {seed or 'unknown'}",
-        f"- runs per pair per condition: {runs}",
-        "",
-        "The `sites` condition puts the two `orcamon sites` listings in the prompt;",
-        "the `bare` condition gives only the SMILES and the numbered atom lists.",
-        "A hit is a `PAIR i j` answer whose pair is in the entry's `accept`; a",
-        "missing or malformed answer is a miss.", "",
-    ])
-    table = _hit_rate_table(results)
-    HIT_RATE_MD.write_text(header + "\n" + table + "\n")
-    print()
-    print(table)
-    print()
-    print(f"wrote {HIT_RATE_MD}")
-    return 0
-
-
-# --------------------------------------------------------------------------
 # The benchmark: the reaction workflow on TS-tools' set (#257)
 # --------------------------------------------------------------------------
 
@@ -2714,6 +2467,16 @@ def _benchmark_plan(args, listing, procedure) -> int:
         if args.tree:
             return _benchmark_arm_tree(args, document, by_id, wanted, drafts, arm,
                                        scorer, cores)
+        if args.given == "explore":
+            runs = procedure.exploration_runs(document, wanted or None)
+            print(f"# {len(runs)} exploration runs")
+            for run in runs:
+                print(f"# run {run['number']}: {' + '.join(run['smiles'])}")
+                print("\n".join(procedure.exploration_lines(
+                    run, cores,
+                    str(SCRATCH / "benchmark" / "runs"
+                        / f"explore-{run['number']}"))))
+            return 0
         runs = procedure.runs(document, wanted or None, args.given, args.peak_guess)
         chosen = set(wanted) if wanted else None
         bonds = sum(len(entry["forming_bonds"]) for entry in document["entries"]
@@ -2984,9 +2747,6 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--list", action="store_true", help="list the scenarios and their state")
     parser.add_argument("--trees", action="store_true",
                         help="build every playable scenario's tree and check it, starting no agent")
-    parser.add_argument("--hit-rate", action="store_true",
-                        help="measure the first proposal's hit rate on hit_rate.json and write "
-                             "hit_rate.md (needs the real xtb)")
     parser.add_argument("--benchmark", action="store_true",
                         help="measure the reaction workflow on TS-tools' reaction set "
                              "(--list, --score-tree, --dry, --record: see the README)")
@@ -3009,10 +2769,12 @@ def build_parser() -> argparse.ArgumentParser:
                              "benchmark/<set>/ for another set)")
     parser.add_argument("--arm", choices=("procedure", "agent"),
                         help="with --benchmark: whose lines to plan or run")
-    parser.add_argument("--given", choices=("set", "product"), default="set",
+    parser.add_argument("--given", choices=("set", "product", "explore"),
+                        default="set",
                         help="with --benchmark --arm procedure: how the arm is given "
-                             "its set, a mapped reaction (set, the headline) or the "
-                             "product alone (product)")
+                             "the reaction: the mapped set (set, the headline), the "
+                             "product alone (product), or two partners explored from "
+                             "scratch (explore)")
     parser.add_argument("--peak-guess", action="store_true",
                         help="with --benchmark --arm procedure: an experiment, the "
                              "NEB-TS takes the push's peak as its TS guess when the "
@@ -3030,15 +2792,12 @@ def build_parser() -> argparse.ArgumentParser:
                              "comma-separated")
     parser.add_argument("--cores", type=int,
                         help="with --benchmark --arm: the machine's physical cores")
-    parser.add_argument("--answers", metavar="FILE",
-                        help="with --hit-rate: score a synthetic answers file through the same "
-                             "scorer, with no agent and no xtb")
     parser.add_argument("--orca", metavar="PATH",
                         help="with --benchmark --arm: the ORCA binary "
                              "(default: $ORCAMON_ORCA)")
     parser.add_argument("--xtb", metavar="PATH",
-                        help="the real xtb for --hit-rate, or with --benchmark --arm "
-                             "(default: $ORCAMON_XTB; --hit-rate then falls back to PATH)")
+                        help="with --benchmark --arm: the real xtb "
+                             "(default: $ORCAMON_XTB)")
     parser.add_argument("--crest", metavar="PATH",
                         help="with --benchmark --arm: the CREST binary "
                              "(default: $ORCAMON_CREST)")
@@ -3088,8 +2847,6 @@ def main(argv: list) -> int:
         return cmd_env(args)
     if args.model is None:
         args.model = HEADLINE_MODEL if args.driver == HEADLINE_DRIVER else SECOND_MODEL
-    if args.hit_rate:
-        return cmd_hit_rate(args)
     return cmd_run(args)
 
 

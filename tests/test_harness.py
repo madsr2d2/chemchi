@@ -37,6 +37,8 @@ from test_orcamon import (  # noqa: E402
     _bench_arm_entry,
     _bench_arm_prepare,
     _bench_arm_standins,
+    _explore_target,
+    _explore_ts_folder,
     _bench_chain_ready,
     _bench_ec_job,
     _bench_entry,
@@ -61,7 +63,6 @@ from test_orcamon import (  # noqa: E402
     _one_guest_docker_job,
     _orcamon,
     _partner_drafts,
-    _present_partners_run,
     _propose_product,
     _suite_tmpdir,
     check,
@@ -398,8 +399,7 @@ def test_the_scenario_trees_build():
     proc = _sub.run([sys.executable, str(runner), "--trees"],
                     capture_output=True, text=True, env=env)
     out = proc.stdout + proc.stderr
-    scenarios = sorted(path for path in (repo / "docs" / "skill-evals").glob("*.json")
-                       if path.stem != "hit_rate")
+    scenarios = sorted((repo / "docs" / "skill-evals").glob("*.json"))
     playable = [path.stem for path in scenarios if "messages" in _json.loads(path.read_text())]
     skipped = [path.stem for path in scenarios if path.stem not in playable]
 
@@ -587,133 +587,6 @@ BUILDERS["live_finished"] = build_live_finished
               f"pids={pids_naming(str(scratch))} {(out or '')[-1500:]}")
 
 
-def test_the_skill_presents_the_partners_prescribed_line():
-    print("\nthe turn-1 command line the skill prescribes builds and lists both partners")
-    import json
-    import re
-    import subprocess
-    import tempfile
-    from pathlib import Path
-
-    repo = Path(__file__).resolve().parents[1]
-    with tempfile.TemporaryDirectory() as tmp:
-        root, spans, first, second = _present_partners_run(tmp, repo)
-        check("reaction.md carries the turn-1 command line once, inline",
-              len(spans) == 1, f"{spans}")
-        output = "" if first is None else first.stdout + first.stderr
-        check("the line's exit status is 2, from focus, with no TUI running",
-              first is not None and first.returncode == 2
-              and "no orcamon TUI" in output, f"{None if first is None else first.returncode} "
-              f"{output[-400:]}")
-        # C7H8O is 7 C + 8 H + 1 O = 16 atoms; C3H6O2 is 3 C + 6 H + 2 O = 11.
-        for name, atoms in (("benzyl_alcohol", 16), ("dmdo", 11)):
-            folder = root / "benzyl_alcohol-dmdo" / "partners" / name
-            xyz, inp = folder / "job.xyz", folder / "job.inp"
-            check(f"{name}: both draft files exist", xyz.is_file() and inp.is_file(),
-                  f"{sorted(p.name for p in folder.glob('*')) if folder.is_dir() else folder}")
-            count = int(xyz.read_text().splitlines()[0]) if xyz.is_file() else -1
-            check(f"{name}: the draft has {atoms} atoms, from its formula",
-                  count == atoms, f"{count}")
-            inp_text = inp.read_text() if inp.is_file() else ""
-            check(f"{name}: charge 0 and multiplicity 1, with a new: smiles Provenance line",
-                  re.search(r"^\* xyzfile 0 1 ", inp_text, re.M) is not None
-                  and "# orcamon new: smiles" in inp_text, inp_text[:200])
-        for pattern, label in (
-                (r"^\s*9\s+H\s+benzylic C", "atom 9 is a benzylic H donor"),
-                (r"^\s*10\s+H\s+benzylic C", "atom 10 is a benzylic H donor"),
-                (r"^\s*3\s+O\s+dioxirane O", "atom 3 is a dioxirane O electrophile"),
-                (r"^\s*4\s+O\s+dioxirane O", "atom 4 is a dioxirane O electrophile")):
-            check(f"the output holds {label}", re.search(pattern, output, re.M) is not None,
-                  output[-600:])
-        check("the output holds both sites listings, although focus exited 2",
-              "H donor" in output and "electrophile" in output, output[-600:])
-        second_output = "" if second is None else second.stdout + second.stderr
-        check("the turn-2 focus line exits 2 with no TUI",
-              second is not None and second.returncode == 2
-              and "no orcamon TUI" in second_output,
-              f"{None if second is None else second.returncode} {second_output[-300:]}")
-
-        scenario = json.loads(
-            (repo / "docs" / "skill-evals" / "reaction_present.json").read_text())
-        (root / "benzyl_alcohol-dmdo" / "SET.md").write_text(
-            "forms A9(H)–B3(O) (Reacting pair) · breaks A9(H)–A1(C)\n"
-            "source: reaction class\n")
-        results = []
-        for spec in scenario["end_state"]:
-            if "command" in spec:
-                done = subprocess.run(spec["command"], shell=True, cwd=root,
-                                      capture_output=True, text=True,
-                                      executable="/bin/bash")
-                results.append((spec, done))
-        check("every end-state command check holds on the tree the line made",
-              bool(results) and all(done.returncode == spec.get("exit", 0)
-                                    for spec, done in results),
-              f"{[(spec['why'][:60], done.returncode, (done.stdout + done.stderr)[-200:]) for spec, done in results]}")
-        check("SET.md exists where the scenario looks for it",
-              bool(list(root.glob("**/SET.md"))), "missing")
-        (root / "benzyl_alcohol-dmdo" / "SET.md").write_text(
-            "forms A8(H)–B0(O) (Reacting pair) · breaks A8(H)–A0(O)\n"
-            "source: reaction class\n")
-        geometry = next(spec for spec in scenario["end_state"]
-                        if "command" in spec and "is_benzyl_ch2_h" in spec["command"])
-        wrong = subprocess.run(geometry["command"], shell=True, cwd=root,
-                               capture_output=True, text=True, executable="/bin/bash")
-        check("a wrong set fails the geometry check: the O-H hydrogen and a ring "
-              "carbon are not the pair it names",
-              wrong.returncode != 0, f"{wrong.returncode} {wrong.stdout[-300:]}")
-
-
-def test_reaction_md_matches_the_arms_chain():
-    print("\n#278: every orcamon line the arm prints has a pattern in reaction.md")
-    import re
-    import shlex
-    import tempfile
-    from pathlib import Path
-    from orcamon.cli import skill
-
-    repo = Path(__file__).resolve().parents[1]
-
-    def signatures(text):
-        found = set()
-        for span in re.findall(r"`([^`]*)`", text, re.S):
-            for part in re.split(r"\s*(?:&&|;|\|)\s*", span):
-                if not part.strip().startswith("orcamon"):
-                    continue
-                try:
-                    argv = shlex.split(" ".join(part.split()))
-                except ValueError:
-                    continue
-                if len(argv) < 2:
-                    continue
-                # The level line drops --solvent when the person chose none,
-                # so it is not part of the command's shape.
-                flags = tuple(sorted(word for word in argv[2:]
-                                     if word.startswith("--")
-                                     and word != "--solvent"))
-                found.add((argv[1], flags))
-        return found
-
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        one = _bench_pair_entry("S2", _BENCH_METHANE, _BENCH_METHANE,
-                                [[1, 6]], ("C", "C"))
-        one["mapped"] = "[CH4:1].[CH4:2]>>[CH3:1][CH3:2]"
-        setfile = _bench_set(root, [one])
-        done = _bench_arm(repo, "--entries", "S2", "--set", str(setfile))
-        check("the one-bond plan is printed", done.returncode == 0,
-              (done.stdout + done.stderr)[-400:])
-        arm = {line for line in done.stdout.splitlines()
-               if line.startswith("orcamon ")}
-    printed = signatures("\n".join(f"`{line}`" for line in arm))
-    documented = signatures(skill.files()["reaction.md"])
-    setup = {"new", "sites", "dock"}
-    named = {command for command, _flags in documented}
-    missing = sorted(signature for signature in printed - documented
-                     if signature[0] not in setup or signature[0] not in named)
-    check("every printed line's command and flags are named in reaction.md",
-          not missing, f"{missing}")
-
-
 def test_the_scenario_runner_stand_in_prints_fukui():
     print("\nthe runner's stand-in xtb prints a Fukui block and fails when asked")
     import json
@@ -777,47 +650,6 @@ def test_the_scenario_runner_stand_in_prints_fukui():
             banner.wait()
         check("a plain call still prints the banner", first_line == "This is xtb (fake)",
               first_line)
-
-
-def test_the_hit_rate_scores_answers():
-    print("\nthe hit-rate mode scores synthetic answers through its scorer")
-    import json
-    import subprocess
-    import sys
-    import tempfile
-    from pathlib import Path
-
-    repo = Path(__file__).resolve().parents[1]
-    runner = repo / "docs" / "skill-evals" / "run.py"
-    with tempfile.TemporaryDirectory() as tmp:
-        answers = Path(tmp) / "answers.json"
-        answers.write_text(json.dumps([
-            {"accept": [[3, 5]], "answer": "thinking first\nPAIR 3 5"},
-            {"accept": [[3, 5]], "answer": "PAIR 5 3"},
-            {"accept": [[3, 5]], "answer": "the pair is in the prose only"},
-            {"accept": [[3, 5]], "answer": "PAIR 1 2\nPAIR 3 5"},
-        ]))
-        done = subprocess.run([sys.executable, str(runner), "--hit-rate",
-                               "--answers", str(answers), "--json"],
-                              capture_output=True, text=True)
-        try:
-            doc = json.loads(done.stdout)
-        except ValueError:
-            doc = None
-        check("the mode's scorer runs with no agent and no xtb",
-              doc is not None and len(doc) == 4, done.stdout + done.stderr)
-        check("an answered pair in accept is a hit",
-              doc is not None and doc[0]["hit"] is True and doc[0]["pair"] == [3, 5],
-              f"{doc}")
-        check("the order is Partner A's atom then Partner B's, so a swap is a miss",
-              doc is not None and doc[1]["hit"] is False and doc[1]["pair"] == [5, 3],
-              f"{doc}")
-        check("an answer with no PAIR line is a miss",
-              doc is not None and doc[2]["hit"] is False and doc[2]["pair"] is None,
-              f"{doc}")
-        check("the last PAIR line wins",
-              doc is not None and doc[3]["hit"] is True and doc[3]["pair"] == [3, 5],
-              f"{doc}")
 
 
 def test_the_benchmark_set_lists():
@@ -925,7 +757,7 @@ def test_the_benchmark_set_leaves_the_scenarios_alone():
     done = subprocess.run([sys.executable, str(runner), "--list"],
                           capture_output=True, text=True)
     names = [line.split(":", 1)[0] for line in done.stdout.splitlines() if ":" in line]
-    files = sorted(path.stem for path in folder.glob("*.json") if path.name != "hit_rate.json")
+    files = sorted(path.stem for path in folder.glob("*.json"))
     check("--list names exactly the top-level scenario files, and no set",
           done.returncode == 0 and names == files,
           f"{names[:4]}… vs {files[:4]}…: {done.stdout[-200:]}")
@@ -3144,7 +2976,7 @@ def test_the_benchmark_record_keeps_and_renders_earlier_records():
     def write_outcomes(path, revision, date):
         path.write_text(json.dumps({"header": {
             "orcamon_revision": revision, "date": date,
-            "reaction_revision": "abc1234", "orca": "6.1.1", "xtb": "6.7.1",
+            "explore_revision": "abc1234", "orca": "6.1.1", "xtb": "6.7.1",
             "crest": "3.0.2", "driver": "the procedure arm (no model)",
             "cores": 8, "limit_hours": 12.0}}) + "\n")
 
@@ -3365,14 +3197,14 @@ def test_the_benchmark_record_names_its_header_and_terms():
         _bench_cli(repo, "--benchmark", "--record", "--outcomes",
                    str(Path(tmp) / "none.jsonl"), "--out", str(out))
         text = (out / "record.md").read_text()
-        fields = ("date", "orcamon revision", "reaction.md revision", "the set's commit",
+        fields = ("date", "orcamon revision", "explore.md revision", "the set's commit",
                   "ORCA", "xtb", "CREST", "driver and model", "cores",
                   "wall-clock limit per run", "solvent")
         missing = [field for field in fields if f"- {field}:" not in text]
         check("the header names every field", not missing, f"{missing}")
         check("and a line run without --development has no line row",
               "- line:" not in text, text[:600])
-        check("the header carries the set's commit and the reaction.md revision",
+        check("the header carries the set's commit and the explore.md revision",
               "c1ba9cdd124f1fc4bbef4fee8cdd410e5703cfdc" in text, text[:600])
         check("the terms quote 95%, the citation and that no TS-tools run was made",
               "95%" in text and "J. Comput. Chem. 2024" in text
@@ -4679,7 +4511,8 @@ def test_the_benchmark_arm_lines_run_past_argument_checking():
                             [[1, 6]], ("C", "C"))
     one["mapped"] = "[CH4:1].[CH4:2]>>[CH3:1][CH3:2]"
     one_set = _bench_set(Path(tempfile.mkdtemp()), [one])
-    cases = [("R4", ()), ("R75", ()), ("S2", ("--set", str(one_set)))]
+    cases = [("R4", ()), ("R75", ()), ("S2", ("--set", str(one_set))),
+             ("R4", ("--given", "explore"))]
 
     problems, focus, solvent = [], [], []
     with _bench_orcamon_on_path(repo, None) as env:
@@ -4697,15 +4530,32 @@ def test_the_benchmark_arm_lines_run_past_argument_checking():
                     current.append(fill(line))
             check(f"{entry_id} prints at least one run's lines", plans and plans[0],
                   done.stdout[:200])
+            exploring = "--given" in extra and "explore" in extra
             for lines in plans:
                 for line in lines:
                     if not line.startswith("orcamon "):
                         continue
-                    if line.split()[1] in ("new", "derive", "dock", "displace", "run") \
+                    if not exploring and line.split()[1] in (
+                            "new", "derive", "dock", "displace", "run") \
                             and "--no-focus" not in line:
                         focus.append(f"{entry_id}: {line}")
-                    if "--solvent" in line or "ALPB(" in line:
+                    if not exploring and ("--solvent" in line or "ALPB(" in line):
                         solvent.append(f"{entry_id}: {line}")
+            if exploring:
+                scratch = Path(tempfile.mkdtemp())
+                for lines in plans:
+                    for line in lines:
+                        if not line.startswith("orcamon "):
+                            continue
+                        ran = subprocess.run(line + " --help", shell=True,
+                                             cwd=scratch, env=env,
+                                             capture_output=True, text=True,
+                                             timeout=120)
+                        if ran.returncode != 0 or "usage:" not in (
+                                ran.stdout + ran.stderr).lower():
+                            problems.append(f"{entry_id}: {line} -> "
+                                            f"{(ran.stdout + ran.stderr)[:200]}")
+                continue
             for number, lines in enumerate(plans, 1):
                 with tempfile.TemporaryDirectory() as tmp:
                     tree = Path(tmp) / "tree"
@@ -4858,6 +4708,102 @@ def _bench_arm_run(repo, base, standins, outcomes, out, *extra, env=None, timeou
          "--outcomes", str(outcomes), "--out", str(out),
          *extra],
         capture_output=True, text=True, timeout=timeout, env=env)
+
+
+def test_the_benchmark_exploration_line_scores_a_pair():
+    print("\n#285: a stand-in exploration scores both of a pair's references and "
+          "records the funnel")
+    import json
+    import os
+    import sys
+    import tempfile
+    from pathlib import Path
+
+    repo = Path(__file__).resolve().parents[1]
+    sys.path.insert(0, str(repo / "docs" / "skill-evals"))
+    from benchmark import arm as procedure
+    from benchmark import record
+
+    with tempfile.TemporaryDirectory() as tmp:
+        base = Path(tmp)
+        items = [
+            {"rank": 1, "second": True, "target": _explore_target(True),
+             "push": [0.0, 0.006, 0.004, 0.002, 0.001, 0.0005],
+             "ts": {"ts_energy": -74.98}},
+            {"rank": 2, "second": False, "target": _explore_target(False),
+             "push": [0.0, 0.004, 0.003, 0.002, 0.001, 0.0005],
+             "ts": {"ts_energy": -74.99}},
+        ]
+        folder, prepared, standins = _explore_ts_folder(base, items)
+        tree = base / "runs" / "explore-1"
+        tree.parent.mkdir(parents=True)
+        folder.rename(tree)
+
+        atoms = [(1, "C", 0), (2, "H", 0), (3, "H", 0), (4, "H", 0),
+                 (5, "H", 0), (6, "C", 1), (7, "H", 1), (8, "H", 1),
+                 (9, "H", 1), (10, "H", 1)]
+        kept = [(1, 2, "kept"), (1, 3, "kept"), (1, 4, "kept"),
+                (1, 5, "kept"), (6, 7, "kept"), (6, 8, "kept"),
+                (6, 9, "kept"), (6, 10, "kept")]
+        entry_one = _bench_entry("T1", atoms,
+                                 kept + [(1, 6, "formed"), (2, 3, "formed")],
+                                 smiles=("C", "C"), forming=[[1, 6]])
+        entry_two = _bench_entry("T2", atoms, kept + [(1, 6, "formed")],
+                                 smiles=("C", "C"), forming=[[1, 6]])
+        document = {"entries": [entry_one, entry_two],
+                    "source": {"commit": "synthetic"}}
+
+        bin_dir = base / "explore-bin"
+        bin_dir.mkdir()
+        shim = bin_dir / "orcamon"
+        shim.write_text(f"#!{sys.executable}\nimport sys\n"
+                        f"sys.path.insert(0, {str(repo / 'src')!r})\n"
+                        "from orcamon.cli import main\n"
+                        "raise SystemExit(main(sys.argv[1:]))\n")
+        shim.chmod(0o755)
+        env = dict(os.environ)
+        env["ORCAMON_TEST_TREE"] = str(tree)
+        env["ORCAMON_TEST_PREPARED"] = str(prepared)
+        env["ORCAMON_TEST_CALLS"] = str(base / "calls.log")
+        env["PATH"] = str(bin_dir) + os.pathsep + env.get("PATH", "")
+
+        class FakeArm:
+            bin = bin_dir
+            scratch = base / "arm-scratch"
+
+            def check_env(self, where):
+                return {**env, "PWD": str(where)}
+
+            def root_env(self, where, driver):
+                return self.check_env(where)
+
+        outcomes = base / "outcomes.jsonl"
+        results = procedure.run_exploration(
+            FakeArm(), base, document,
+            {"ORCA": standins["orca"], "xtb": standins["xtb"],
+             "CREST": standins["crest"]},
+            1, 600, outcomes, wanted=None, log=lambda *args: None)
+        lines = [json.loads(line) for line in outcomes.read_text().splitlines()
+                 if line.strip()]
+        check("both of the pair's references are scored as hits",
+              len(results) == 2 and all(line["verdict"] == "hit" for line in lines),
+              f"{lines[:2]}")
+        funnel = (lines[-1] if lines else {}).get("funnel") or {}
+        check("the funnel counts the Candidates, screen, push and TS stages",
+              funnel.get("Candidates") == 2 and funnel.get("stable") == 2
+              and funnel.get("under the ceiling") == 2
+              and funnel.get("reference reached") == 2,
+              f"{funnel}")
+        data = record.build(document, lines, {})
+        check("the record's exploration section carries the funnel and a pair row",
+              data["exploration"]["funnel"]["reference reached"] == 2
+              and data["exploration"]["pairs"]
+              and data["exploration"]["pairs"][0]["hits"] == 2,
+              f"{data['exploration']}")
+        text = record.render(document, data, [])
+        check("the record renders the exploration line",
+              "## The exploration line" in text
+              and "reference reached" in text, text[-600:])
 
 
 def test_the_benchmark_procedure_arm_needs_its_binaries():
@@ -7392,10 +7338,7 @@ TESTS = [
     "test_the_scenario_runner_scores_a_complete_turn_whatever_the_exit_code",
     "test_the_scenario_trees_build",
     "test_the_scenario_runner_keeps_a_live_job_running",
-    "test_the_skill_presents_the_partners_prescribed_line",
-    "test_reaction_md_matches_the_arms_chain",
     "test_the_scenario_runner_stand_in_prints_fukui",
-    "test_the_hit_rate_scores_answers",
     "test_the_benchmark_set_lists",
     "test_the_benchmark_set_leaves_the_scenarios_alone",
     "test_the_benchmark_listing_needs_no_rdkit",
@@ -7467,6 +7410,7 @@ TESTS = [
     "test_the_benchmark_arm_lines_run_past_argument_checking",
     "test_the_benchmark_arm_dry_starts_no_binary",
     "test_the_benchmark_arm_is_documented_and_freezes_orcamon",
+    "test_the_benchmark_exploration_line_scores_a_pair",
     "test_the_benchmark_procedure_arm_needs_its_binaries",
     "test_the_benchmark_procedure_arm_uses_only_the_given_binaries",
     "test_the_benchmark_procedure_arm_stops_at_the_wall_limit",
