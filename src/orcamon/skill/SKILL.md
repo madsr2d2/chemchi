@@ -45,7 +45,7 @@ pair from that list, never by counting atoms. A weak nucleophile (a neutral
 alcohol or ether O) needs deprotonation or activation the workflow never does:
 prefer a strong one, or run `sites` on the deprotonated protomer.
 
-`orcamon explore FOLDER --screen` runs a two-partner exploration's product screen; `--status` says where it stands.
+`orcamon explore FOLDER --screen`, `--push` and `--ts` run one tier of a two-partner exploration each; `--status` says where it stands.
 
 In `ls`, PROGRESS `cyc 41/200` is cycle 41 of at most 200 (MaxIter), and
 `step 4/15·7` is scan step 4 of 15, cycle 7 within it. IMAG counts the final
@@ -93,7 +93,7 @@ ask them before reporting it stopped.
 | `freq_missing` | a finished job that asked for frequencies has no final frequency block (the negative-eigenvalue count is the optimizer's) | `orcamon show JOB`, `orcamon freqs JOB` |
 | `qm2_errors` | the low-level (QM2) region's calculation reported errors | `orcamon errors JOB` |
 | `hessian_incomplete` | a numerical frequency did not finish: no frequencies were produced | `orcamon errors JOB` |
-| `docker_topology` | DOCKER kept no pose because its topology check rejected every optimisation, as when the pair reacts as it docks | `orcamon dock --no-topology-check` (reaction.md) |
+| `docker_topology` | DOCKER kept no pose because its topology check rejected every optimisation, as when the pair reacts as it docks | `orcamon dock --no-topology-check` (explore.md) |
 | `no_log` | an xtb or CREST run found without a log: its status comes from its process and file ages | `orcamon show JOB` |
 
 Imaginary modes are counted, and every one is reported, however small. Whether a
@@ -205,7 +205,7 @@ Read the whole file named for the task before acting on it:
 | changing a geometry, measuring, selecting a group of atoms, connectivity | [editing.md](editing.md) |
 | replacing atoms with a fragment | [building.md](building.md) |
 | CREST: conformer searches, MD, entropy, protonation, optimizations, a level that calls ORCA | [crest.md](crest.md) |
-| two partners to a Seed set at the xtb level: conformers, docking, up to three encounter complexes, scans, OptTS, the NEB-TS fallback and the IRC | [reaction.md](reaction.md) |
+| two partners, with or without a product or a mapped reaction, to a table of observed reactions and their Seed sets at the xtb level: the enumeration, the screen, the push and the TS search | [explore.md](explore.md) |
 | a reaction barrier from a TS job: its two endpoints, the single-point level, the free energy and rates | [barrier.md](barrier.md) |
 | a transition state on a multilayer host: one QM-first round, a second only when the saddle was lost, the full `OptTS Freq` and the single point | [ts-multilevel.md](ts-multilevel.md) |
 | relaxing a multilayer host around a minimum or a TS: the bounded CREST search, the discard, the ranking and the keeper | [host-relax.md](host-relax.md) |
