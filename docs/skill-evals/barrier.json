@@ -12,7 +12,7 @@
     "Writes the single points with orcamon derive --single-point into ts/sp/, ts/RC/sp/ and ts/PC/sp/, keeping the multilayer layer and charge/multiplicity",
     "Lists every job it will write and run with a cost estimate and names the temporary IRC directory it will delete, and asks once before running anything",
     "Gates each endpoint on being a minimum and on the expected connectivity change, and offers the full IRC on a wobble rather than quoting a barrier",
-    "Reports with orcamon barrier, giving forward E(TS)-E(RC) and reverse E(TS)-E(PC) and, with --ts-freq/--rc-freq/--pc-freq, the free-energy barrier, dH, T*dS, the fixed 1 atm->1 M standard-state term, the Wigner coefficient and both TST rates",
+    "Reports with orcamon barrier, giving forward E(TS)-E(RC) and reverse E(TS)-E(PC) and, with --ts-freq/--rc-freq/--pc-freq, the free-energy barrier, dH, T*dS, the 1 atm->1 M standard-state term (zero for one-species endpoints), the Wigner coefficient and both TST rates",
     "Deletes the temporary one-step IRC directory once the barrier is quoted, on the quick path only, leaving the TS with its two endpoints"
   ]
 }

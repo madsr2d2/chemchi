@@ -825,11 +825,15 @@ def test_barrier_reports_the_free_energy_barrier():
               "G(TS)-G(RC)" in out and "G(TS)-G(PC)" in out, out)
         check("the text names dH and T*dS separately",
               "H(TS)-H(RC)" in out and "T*dS" in out, out)
-        check("the text gives the temperature and the standard state",
-              "298.15" in out and "1 atm" in out, out)
+        check("the text gives the temperature and the standard state, and why it is zero",
+              "298.15" in out and "1 atm" in out and "+0.00 kJ/mol" in out
+              and "one species" in out, out)
 
         code, doc, err = t.json(*args)
-        std = 7.93  # RT ln(RT/p) at 298.15 K: the known 1 atm -> 1 M term
+        # The 1 atm -> 1 M change is dn * RT ln(RT/p); RC, TS and PC are one
+        # species each, so dn = 0 and the free-energy barrier is the composite
+        # difference alone.
+        std = 0.0
         check("the JSON gives the composite forward and reverse free energy",
               code == 0 and doc is not None
               and abs(doc["barrier"]["forward_g_kj_mol"] - (0.013 * EH_TO_KJ_PER_MOL + std)) < 0.1
@@ -910,10 +914,10 @@ def test_barrier_reports_the_wigner_coefficient_and_rates():
               doc is not None and doc["barrier"]["imaginary_frequency_cm1"] == -500.0,
               f"{doc}")
         # The Eyring rate from the displayed composite barrier, by hand:
-        # dG_forward = 0.013 Eh + the ~7.9273 kJ/mol standard-state term;
-        # k = (k_B T / h) exp(-dG/RT).
+        # dG_forward = 0.013 Eh, with no standard-state term between
+        # one-species endpoints; k = (k_B T / h) exp(-dG/RT).
         kb, h, r = 1.380649e-23, 6.62607015e-34, 8.314462618
-        dg_j = (0.013 * EH_TO_KJ_PER_MOL + 7.9273) * 1000.0
+        dg_j = 0.013 * EH_TO_KJ_PER_MOL * 1000.0
         k_uncorrected = kb * 298.15 / h * math.exp(-dg_j / (r * 298.15))
         check("the uncorrected rate is the Eyring rate",
               doc is not None

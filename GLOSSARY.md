@@ -482,10 +482,9 @@ _Avoid_: product side, scan product, PC
 The energy a reaction climbs from an endpoint complex to its transition state:
 forward `E(TS)-E(RC)`, reverse `E(TS)-E(PC)`. The electronic barrier is the
 difference of the single-point energies; the free-energy barrier is the
-difference of the two species' composite free energies, plus a fixed
-1 atm→1 M term. In a reaction run, an exploratory barrier from the
-geometry-tier jobs themselves is reported only for a Seed set, and is always
-labelled exploratory.
+difference of the two species' composite free energies. In a reaction run,
+an exploratory barrier from the geometry-tier jobs themselves is reported only
+for a Seed set, and is always labelled exploratory.
 _Avoid_: activation energy, Ea
 
 **Round**:
@@ -519,6 +518,8 @@ uncorrected one times `κ`.
 _Avoid_: tunnelling factor
 
 **Standard-state correction**:
-The fixed 1 atm→1 M term `RT ln(RT/p)` orcamon adds once to a reported
-free-energy barrier; no solvent-concentration term.
+The 1 atm→1 M change of a free-energy difference, `Δn · RT ln(RT/p)`, with
+`Δn` the change in the number of species: each species' G at 1 M is its G at
+1 atm plus `RT ln(RT/p)`. Zero for a Barrier height, whose RC, TS and PC are
+one species each; no solvent-concentration term.
 _Avoid_: concentration correction
