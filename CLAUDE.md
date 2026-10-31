@@ -13,14 +13,23 @@ workflow that wrote them is retired, and work is tracked as GitHub issues
 ```bash
 HERDR_ENV=0 .venv/bin/python tests/test_monitor.py   # parser, renderer, edits: last line "0 failure(s)"
 HERDR_ENV=0 .venv/bin/python tests/test_orcamon.py   # CLI, TUI, skill: last line "0 failure(s)"
+HERDR_ENV=0 .venv/bin/python tests/test_harness.py   # docs/skill-evals runner and benchmark: last line "0 failure(s)"
 ```
 
+`test_harness.py` takes about 26 minutes, so it is not run for every change.
+Run it before landing a change to `docs/skill-evals/`, or to
+`src/orcamon/cli/` (what a command accepts or prints, which the harness
+drives). The other two run for every change.
+
 Each file runs its tests from the explicit list at its bottom; a test not in
-that list never runs. The only top-level names the two files may share are
-the runner scaffolding each standalone script needs — `check`, `FAILURES`,
-`TESTS` and `HERE`
-(`test_the_suites_share_only_the_runner_scaffolding`): a fixture both need
-lives in `test_monitor.py` and `test_orcamon.py` imports it.
+that list never runs. Each run prints its slowest tests before the summary
+line. The only top-level names `test_monitor.py` and `test_orcamon.py` may
+share are the runner scaffolding each standalone script needs: `check`,
+`FAILURES`, `TESTS` and `HERE`
+(`test_the_suites_share_only_the_runner_scaffolding`). A fixture both need
+lives in `test_monitor.py`, and `test_orcamon.py` imports it.
+`test_harness.py` imports its `check`, its `FAILURES` and the fixtures it
+shares from `test_orcamon.py`.
 
 ## Rules
 

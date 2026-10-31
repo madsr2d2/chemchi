@@ -9572,13 +9572,13 @@ def test_a_ring_shape_is_read():
 
 
 def test_the_test_scripts_import_their_own_checkout():
-    print("\nthe two test scripts import the checkout they live in, not the "
+    print("\nthe test scripts import the checkout they live in, not the "
           "editable install's (a git worktree stays isolated)")
     # The full run below executes this test again in a copy; the guard stops
     # that inner run from copying itself forever.
     if os.environ.get(_NESTED_SUITE) == "1":
         return
-    scripts = ("test_monitor.py", "test_orcamon.py")
+    scripts = ("test_monitor.py", "test_orcamon.py", "test_harness.py")
     checkout = Path(HERE).resolve().parent
     with tempfile.TemporaryDirectory(prefix="orcamon_checkout_") as tmp:
         sandbox = Path(tmp)
@@ -9851,6 +9851,13 @@ def test_the_suites_share_only_the_runner_scaffolding():
         if found)
     check("the only names defined in both suites are check, FAILURES, TESTS and HERE",
           shared == scaffolding, detail)
+    # The harness suite imports its check and FAILURES from the CLI suite and
+    # defines its own TESTS and HERE: past those, it shares no name (#303).
+    harness = _top_level_names(Path(HERE) / "test_harness.py")
+    extra = {name: sorted((harness & _top_level_names(Path(HERE) / name)) - scaffolding)
+             for name in scripts}
+    check("the harness suite shares only that scaffolding with either",
+          not any(extra.values()), f"{extra}")
 
 
 def test_an_environment_file_parses_and_refuses_a_bad_line():

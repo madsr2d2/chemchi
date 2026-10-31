@@ -1160,8 +1160,9 @@ terminal or multiplexer pane can go away without a clean exit).
 ```
 python3 -m venv .venv
 .venv/bin/pip install -e '.[tui,procs,build]'
-HERDR_ENV=0 .venv/bin/python tests/test_monitor.py    # ~3 s, last line "0 failure(s)"
-HERDR_ENV=0 .venv/bin/python tests/test_orcamon.py    # ~40 s, last line "0 failure(s)"
+HERDR_ENV=0 .venv/bin/python tests/test_monitor.py    # ~25 s, last line "0 failure(s)"
+HERDR_ENV=0 .venv/bin/python tests/test_orcamon.py    # ~8 min, last line "0 failure(s)"
+HERDR_ENV=0 .venv/bin/python tests/test_harness.py    # ~26 min, last line "0 failure(s)"
 ```
 
 orcamon is a general ORCA tool, not a reader for any one project's jobs, so
@@ -1179,6 +1180,13 @@ directories, so a run never touches your own TUI.
   tree. After changing a command or a flag, reinstall the skill wherever it
   is installed (`orcamon skill --check --project DIR` says whether it is
   stale).
+- **`test_harness.py`** runs the skill-eval runner and the benchmark in
+  `docs/skill-evals` through their own processes. It is the slowest of the
+  three, so run it after changing that code, or what a command accepts or
+  prints.
+
+Each run prints its slowest tests just before the summary line.
+`ORCAMON_TEST_TIMES=PATH` also writes every test's time to that file as JSON.
 
 `docs/plans/archive/` holds the old plans orcamon was built from, with their
 progress files: the reasoning behind most decisions is there, dated. That
