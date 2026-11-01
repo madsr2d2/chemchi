@@ -280,8 +280,7 @@ def _screen_lines(document: dict) -> list:
     return lines
 
 
-def _status_lines(document: dict, folder: Path) -> list:
-    counts = explore.read_status(folder, document)
+def _status_lines(document: dict, counts: dict) -> list:
     lines = [f"candidates: {counts['candidates']}"]
     if not counts["screened"]:
         lines.append("screen: not run")
@@ -519,18 +518,32 @@ def _run_ts(flags: _Flags, document: dict, path: Path) -> tuple:
             if failure:
                 notes.append(f"c{candidate['rank']}: {failure}")
         records = explore.ts_records(arm, folder, document, pushed, cores)
-        missed = []
-        for candidate in pushed:
-            if any(record["candidate"]["rank"] == candidate["rank"]
-                   for record in records):
+        # Every Candidate that has a passing TS, including one whose TS the
+        # duplicate rule merged into another Candidate's.
+        found_ranks = set()
+        for record in records:
+            found_ranks.add(record["candidate"]["rank"])
+            for job in record.get("duplicates") or []:
+                found_ranks.add(int(job.split("/", 1)[0].lstrip("c")))
+        selected_ranks = {candidate["rank"] for candidate in selected}
+        missed, unsearched = [], []
+        for candidate in chosen:
+            rank = candidate["rank"]
+            if rank in found_ranks:
+                continue
+            if peaks.get(rank) is not None and rank not in selected_ranks:
+                # Pushed, but a --top left it unsearched: the person releases
+                # it with a larger --top, so it is not a chain miss (#313).
+                unsearched.append((candidate, peaks[rank]))
                 continue
             plan = explore.plan_for(arm, folder, document, candidate, cores,
                                     stage="ts")
             numbers = explore.ec_numbers(plan, plan.dock)
             missed.append((candidate, explore.miss_stage(plan, candidate, numbers)))
-        counts = explore.read_status(folder, document)
+        counts = explore.read_status(folder, document, arm)
         counts["reactions"] = sum(1 for _ in _groups(records))
-        table = explore.render_table(document, chosen, records, missed, counts)
+        table = explore.render_table(document, chosen, records, missed, counts,
+                                     unsearched)
         (folder / "explore.md").write_text(table)
         found = len(records)
     lines = [f"ts: {len(selected)} Candidates \u00b7 TS found: {found} \u00b7 "
@@ -560,8 +573,10 @@ def handler(args) -> Result:
     document = _document(flags)
     path = Path(flags.folder) / "candidates.json"
     if flags.status:
-        counts = explore.read_status(Path(flags.folder), document)
-        lines = _status_lines(document, Path(flags.folder))
+        with explore.launcher() as launcher:
+            arm = explore.Arm(launcher[0], launcher[1])
+            counts = explore.read_status(Path(flags.folder), document, arm)
+        lines = _status_lines(document, counts)
         return Result(doc={"folder": str(Path(flags.folder)), "tier": "status",
                            **counts},
                       lines=lines, code=EXIT_OK, capped=False)

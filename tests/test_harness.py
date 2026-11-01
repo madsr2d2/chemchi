@@ -1551,6 +1551,29 @@ def test_the_benchmark_scorer_stage_order():
         check("the plain tree is a hit", result.get("verdict") == "hit", f"{result}")
 
 
+def test_the_benchmark_scorer_uses_the_packages_ec_stage():
+    print("\n#313: the scorer defines no EC stage classification of its own; "
+          "it imports the package's, and its stage names come from there too")
+    import sys
+    from pathlib import Path
+
+    repo = Path(__file__).resolve().parents[1]
+    sys.path.insert(0, str(repo / "docs" / "skill-evals"))
+    from benchmark import scorer
+
+    from orcamon.core import explore
+
+    source = (repo / "docs" / "skill-evals" / "benchmark" / "scorer.py").read_text()
+    check("scorer.py defines no EC stage classification of its own",
+          "def _ec_stage" not in source and "def reacted_changes" not in source,
+          "scorer.py still defines its own stage logic")
+    check("it uses the package's classification and stage names",
+          getattr(scorer, "ec_stage", None) is getattr(explore, "ec_stage", None)
+          and getattr(scorer, "STAGES", None) is getattr(explore, "STAGES", None)
+          and getattr(scorer, "rank", None) is getattr(explore, "rank", None),
+          f"{getattr(scorer, 'ec_stage', None)} {getattr(scorer, 'STAGES', None)}")
+
+
 def test_the_benchmark_scores_a_reacted_ec_as_barrierless():
     print("\n#283: a resolve refused because the EC already holds the set's product "
           "is barrierless, product reached, and only a barrierless entry calls it "
@@ -7576,6 +7599,7 @@ TESTS = [
     "test_the_benchmark_gates_a_ts_both_ways",
     "test_the_benchmark_scores_a_barrierless_neb_path",
     "test_the_benchmark_scorer_stage_order",
+    "test_the_benchmark_scorer_uses_the_packages_ec_stage",
     "test_the_benchmark_gate_reads_the_sets_changes",
     "test_the_benchmark_fails_on_endpoints",
     "test_the_benchmark_reads_no_barrier",

@@ -30,9 +30,11 @@ from pathlib import Path
 from . import cgr
 
 # The reader and the rules the chain decides a step by live in the package,
-# so `orcamon explore` and the arm read one tree the same way.
-from orcamon.core.chain import (
-    PRODUCT_REACHED, REACTED, Reader, mode_moves_the_set, stiff_modes,
+# so `orcamon explore` and the arm read one tree the same way. The encounter
+# complex's stage classification is the package's too, not a second copy.
+from orcamon.core.chain import Reader
+from orcamon.core.explore import (  # noqa: F401 -- re-exported as scorer.<name>
+    JOB_FAILED, LIMIT, OUT_OF_SCOPE, STAGES, ec_stage, rank,
 )
 
 _EC_DIR = re.compile(r"^ec-(\d+)$")
@@ -87,54 +89,10 @@ def screened_unstable(tree) -> bool:
             and all(not item["screen"]["stable"] for item in screened))
 
 
-# Most advanced last: a run's stage is the furthest any EC reached.
-STAGES = ("built failed", "no stable product", "no barrier",
-          "barrierless, product reached", "gate failed", "endpoints failed",
-          "another reaction", "hit")
-OUT_OF_SCOPE = "out of scope"
-LIMIT = "limit"
-JOB_FAILED = "job failed"
-
-# The refusal `propose --resolve` prints for an EC whose own optimisation has
-# already formed the set's product: that EC reached the product without a
-# barrier (#283).
-
-# The refusal for an EC whose bonds are neither the partners' nor the set's
-# product: the pair reacted on its own into another product, which the refusal
-# names (#297). Its stage is another reaction, ranked where its chain stopped,
-# at the resolved set, so an EC that went further wins.
-_NAMED_BOND = re.compile(r"([A-Z][a-z]?)\d+\u2013([A-Z][a-z]?)\d+")
-
-
-def reacted_changes(ec: str, refusal: str) -> list:
-    """A reacted EC's bond changes, as the Another reaction table lists a
-    TS's: the element pairs the refusal names as formed and broken."""
-    found = re.search(r"formed (.*?) and broke (.*)$", refusal)
-    if found is None:
-        # The one-bond reading, for a complex whose atoms are not in the
-        # partners' order: `the encounter complex's O0–C3 is a bond ...`.
-        one = re.search(r"complex's (\S+) is a bond", refusal)
-        pairs = _NAMED_BOND.findall(one.group(1)) if one else []
-        return [{"ts": f"{ec}/opt", "formed": [list(pair) for pair in pairs],
-                 "broken": []}] if pairs else []
-    return [{"ts": f"{ec}/opt",
-             "formed": [list(pair) for pair in _NAMED_BOND.findall(found.group(1))],
-             "broken": [list(pair) for pair in _NAMED_BOND.findall(found.group(2))]}]
-
-# An endpoint's leftover imaginary mode under this is a loose complex's soft
-# mode, xtb's flat surface rather than a saddle: the endpoint still counts as
-# a minimum, and the arm names the mode (#284).
-
-
-
-
-
-
-
-def rank(stage: str) -> int:
-    return STAGES.index(stage) if stage in STAGES else -1
-
-
+# The stage names and the classification of one encounter complex are the
+# package's (`orcamon.core.explore`): `STAGES`, `rank`, `OUT_OF_SCOPE`,
+# `LIMIT`, `JOB_FAILED` and `ec_stage` are imported above, so `explore.md`
+# and this scorer name a Candidate's outcome the same way (#313).
 
 
 def _result(entry: dict, stage: str, **extra) -> dict:
@@ -197,226 +155,8 @@ def built_failed(entry: dict, reader: Reader) -> dict | None:
     return None
 
 
-def _source(reader: Reader, ec: str, document) -> str:
-    """The EC's start S, by the arm's drift rule (one implementation, #288)."""
-    from . import arm
-
-    return arm.source_of(ec, document, reader.exists, reader.measure)
-
-
-def _final_energy(reader: Reader, job: str):
-    """A job's final energy, or None when it has no readable energy."""
-    rows = reader.scan_rows(job)
-    if not rows:
-        return None
-    return rows[-1].get("energy_eh")
-
-
-def _no_barrier(reader: Reader, ec: str, document):
-    """The push profile's reason for `no barrier` when its highest energy is S
-    or its last step, or None when the profile has an interior maximum, a
-    step whose energy cannot be read, or no push step at all."""
-    profile, step = [], 1
-    while reader.exists(f"{ec}/push/s{step}"):
-        profile.append(f"{ec}/push/s{step}")
-        step += 1
-    if not profile:
-        return None
-    jobs = [_source(reader, ec, document), *profile]
-    energies = [_final_energy(reader, job) for job in jobs]
-    if any(energy is None for energy in energies):
-        return None
-    top = max(range(len(energies)), key=lambda index: energies[index])
-    if top not in (0, len(energies) - 1):
-        return None
-    if top == 0:
-        return "the push profile's highest energy is S"
-    return "the push profile's highest energy is its last step"
-
-
-def _neb_edge(reader: Reader, job: str) -> bool:
-    """The NEB path's highest image is its first or its last: the path
-    reaches the product with no maximum."""
-    if not reader.exists(job):
-        return False
-    document = reader.json("energies", job, "--json")
-    if document is None or document.get("mode") != "neb":
-        return False
-    rows = document.get("rows") or []
-    energies = [row.get("energy_eh") for row in rows]
-    if not rows or any(energy is None for energy in energies):
-        return False
-    top = max(range(len(energies)), key=lambda index: energies[index])
-    return top in (0, len(rows) - 1)
-
-
-def _gate(reader: Reader, job: str, pairs) -> bool:
-    """Exactly one imaginary mode of SOFT_MODE or more, with any softer ones
-    beside it, and it moves the set (`mode_moves_the_set`) among the 8 atoms
-    `freqs --mode` lists by default. A TS with no frequency block does not
-    pass."""
-    if not pairs:
-        return False
-    imaginary = reader.imaginary(job)
-    stiff = stiff_modes(imaginary)
-    if imaginary is None or len(stiff) != 1:
-        return False
-    rows = reader.mode_rows(job, stiff[0]["mode"])
-    if rows is None:
-        return False
-    return mode_moves_the_set(rows, pairs)
-
-
-def _endpoint(reader: Reader, ts_job: str, name: str):
-    """The endpoint's bonds and elements, from its `-2` re-optimisation when
-    it exists: None when the job is missing, keeps an imaginary mode of
-    SOFT_MODE or more, or cannot be read."""
-    job = None
-    for candidate in (f"{ts_job}/{name}-2", f"{ts_job}/{name}"):
-        if reader.exists(candidate):
-            job = candidate
-            break
-    if job is None:
-        return None
-    imaginary = reader.imaginary(job)
-    if imaginary is None or stiff_modes(imaginary):
-        return None
-    bonds, elements = reader.bonds(job), reader.elements(job)
-    if bonds is None or elements is None:
-        return None
-    return job, bonds, elements
-
-
-def _passing_ts(reader: Reader, ec: str, pairs):
-    """Every TS job of the EC that passes the gate with the set's atoms: the
-    NEB-TS and the push's fallback TS."""
-    passing = []
-    for job in (f"{ec}/ts", f"{ec}/push/ts"):
-        if reader.exists(job) and _gate(reader, job, pairs):
-            passing.append(job)
-    return passing
-
-
-def _sibling(graph: cgr.Graph, siblings) -> str | None:
-    """The in-scope entry of the pair whose reference CGR is `graph`, or None.
-    A TS that does a sibling's reaction is "another reaction" naming it."""
-    for sibling in siblings or []:
-        if cgr.isomorphic(graph, sibling["graph"]):
-            return sibling["id"]
-    return None
-
-
-def _change_pairs(document: dict) -> list:
-    """Every changed bond's two atoms in the EC's numbering, in the set's
-    order (the Reacting pair first)."""
-    return [tuple(pair) for pair in document["resolved"]["changes"]]
-
-
-def _ec_stage(entry: dict, reader: Reader, ec: str, reference: cgr.Graph,
-              reference_product: cgr.Graph, siblings=None):
-    """One encounter complex's stage, or None when the chain had not reached
-    a stage the scorer can name. The most advanced reachable stage wins."""
-    document = reader.set_document(ec)
-    if document is None:
-        refusal = reader.set_refusal(ec)
-        if refusal:
-            if PRODUCT_REACHED in refusal:
-                return _result(entry, "barrierless, product reached",
-                               reason=refusal)
-            if REACTED in refusal:
-                return _result(entry, "another reaction", reason=refusal,
-                               reached="built failed",
-                               other_changes=reacted_changes(ec, refusal))
-            return _result(entry, "built failed", reason=refusal)
-        return None
-    pairs = _change_pairs(document)
-    reacting = pairs[document["reacting_pair"]] \
-        if document.get("reacting_pair") is not None else None
-    reacting = list(reacting) if reacting is not None else None
-    setpath = f"{ec}/set.json"
-    candidates = []
-
-    def offer(result):
-        candidates.append(result)
-
-    aligned = f"{ec}/aligned"
-    constrained = f"{ec}/aligned-constrained"
-    if reader.exists(aligned) and reader.exists(f"{ec}/opt") \
-            and reader.match(f"{ec}/opt", aligned, setpath) is True:
-        return _result(entry, "barrierless, product reached",
-                       reacting_pair=reacting)
-
-    sources = [job for job in (aligned, constrained) if reader.exists(job)]
-    target = f"{ec}/target"
-    target_match = None
-    if sources and reader.exists(target):
-        answers = [reader.match(source, target, setpath) for source in sources]
-        if any(answer is True for answer in answers):
-            target_match = True
-        elif any(answer is False for answer in answers):
-            target_match = False
-    if target_match is False:
-        # A reverted Target complex is no stable product, unless a TS takes
-        # the entry further: the NEB-TS to another minimum it reverted to, or
-        # the push fallback's.
-        offer(_result(entry, "no stable product", reacting_pair=reacting,
-                      target=False, reason="the Target complex reverted"))
-    if target_match is True and _neb_edge(reader, f"{ec}/ts"):
-        return _result(entry, "barrierless, product reached",
-                       reacting_pair=reacting, target=True)
-
-    if target_match is False:
-        # Only a Target complex that reverted to another minimum gets a
-        # NEB-TS; one back at S, or a NEB-TS path with no barrier to that
-        # minimum, sent the chain to the push fallback alone.
-        elsewhere = all(reader.moved(source, target) is True for source in sources)
-        named = (f"{ec}/ts", f"{ec}/push/ts") \
-            if elsewhere and not _neb_edge(reader, f"{ec}/ts") else (f"{ec}/push/ts",)
-    else:
-        named = (f"{ec}/ts",)
-    ts_jobs = [job for job in named if reader.exists(job)]
-    passing = _passing_ts(reader, ec, pairs) if pairs else []
-    if target_match is False:
-        passing = [job for job in passing if job in named]
-    if passing:
-        best = _result(entry, "endpoints failed", reacting_pair=reacting,
-                       ts=passing[0], target=target_match)
-        for ts_job in passing:
-            rc = _endpoint(reader, ts_job, "RC")
-            pc = _endpoint(reader, ts_job, "PC")
-            if rc is None or pc is None:
-                continue
-            _rc_job, rc_bonds, rc_elements = rc
-            _pc_job, pc_bonds, pc_elements = pc
-            if len(rc_elements) != len(pc_elements):
-                # The two complexes are one system in the same atom order; a
-                # different count cannot share one condensed graph.
-                continue
-            tree = cgr.cgr(rc_elements, rc_bonds, pc_bonds)
-            if cgr.isomorphic(tree, reference):
-                return _result(entry, "hit", reacting_pair=reacting, ts=ts_job,
-                               product_graph_matches=True, target=target_match)
-            if rank("another reaction") > rank(best["stage"]):
-                matches = cgr.isomorphic(cgr.product(pc_elements, pc_bonds),
-                                         reference_product)
-                best = _result(entry, "another reaction", reacting_pair=reacting,
-                               ts=ts_job, product_graph_matches=matches,
-                               sibling=_sibling(tree, siblings), target=target_match,
-                               other_changes=[{"ts": ts_job,
-                                               **cgr.changes(rc_elements, rc_bonds,
-                                                             pc_bonds)}])
-        offer(best)
-    elif ts_jobs:
-        reason = _no_barrier(reader, ec, document) if target_match is True else None
-        if reason is not None:
-            offer(_result(entry, "no barrier", reacting_pair=reacting,
-                          target=target_match, reason=reason))
-        else:
-            offer(_result(entry, "gate failed", reacting_pair=reacting,
-                          target=target_match, reason="no TS passed the gate"))
-    if not candidates:
-        return None
-    return max(candidates, key=lambda result: rank(result["stage"]))
+# The encounter complex's stage classification and the helpers it reads
+# are `orcamon.core.explore`'s: `score_entry` calls `ec_stage` there.
 
 
 def run_record(tree) -> tuple | None:
@@ -451,8 +191,9 @@ def score_entry(entry: dict, reader: Reader, tree, siblings=None) -> dict:
                       for other in (siblings or [])]
     best, targets = None, []
     for ec in reader.ecs():
-        found = _ec_stage(entry, reader, ec, reference, reference_product,
-                          sibling_graphs)
+        found = ec_stage(reader, ec, reference, reference_product,
+                         sibling_graphs,
+                         result=lambda stage, **extra: _result(entry, stage, **extra))
         if found is None:
             continue
         targets.append(found.get("target"))

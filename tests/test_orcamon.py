@@ -22796,6 +22796,208 @@ def test_explore_ts_resumes_without_starting_a_finished_job():
               f"exit {code} first {first} second {second} {(out + err)[:300]}")
 
 
+def _explore_ts_folder_with_opt(root, items, opt_atoms):
+    """`_explore_ts_folder`, with each rank's EC optimisation at
+    `opt_atoms[rank]` when given, so a Candidate can already hold its
+    product before the set is resolved."""
+    entries = []
+    for item in items:
+        entry = _explore_entry(item.get("second", True), f"c{item['rank']}")
+        entries.append({**item, "entry": entry})
+    folder, prepared_entries = _explore_folder(root, entries, None)
+    prepared = root / "prepared"
+    _explore_docker(prepared / "dock-0-0", _bench_pair_atoms(2.00))
+    for item in prepared_entries:
+        base = f"c{item['rank']}/ec-1"
+        atoms = _bench_pair_atoms(2.00)
+        _bench_opt(prepared, f"{base}/opt", opt_atoms.get(item["rank"], atoms))
+        for step in range(1, 6):
+            _bench_opt(prepared, f"{base}/align/s{step}", atoms)
+        _bench_opt(prepared, f"{base}/aligned-constrained", atoms)
+        _bench_opt(prepared, f"{base}/aligned", atoms)
+        for step in range(1, 7):
+            _bench_opt(prepared, f"{base}/push/s{step}", atoms,
+                       energy=-75.0 + item["push"][step - 1])
+        _bench_opt(prepared, f"{base}/target", item["target"])
+    standins = _bench_arm_standins(root)
+    screen = _screen_standin(root, {
+        "C|0|0": {"energy": -15.0}, "CC|0|0": {"energy": -30.0}})
+    with _screen_env(root):
+        _explore(root, folder, "--screen", "--solvent", "none",
+                 "--xtb", str(screen), "--cores", "1")
+    with _explore_chain_env(root, folder, prepared):
+        _explore(root, folder, "--push", *_explore_binaries(root, standins),
+                 "--cores", "1")
+    for item in prepared_entries:
+        if item.get("ts"):
+            _explore_ts_outputs(prepared, item["rank"],
+                                item.get("second", True), **item["ts"])
+    return folder, prepared, standins
+
+
+def test_explore_ts_does_not_report_an_unsearched_candidate_as_a_miss():
+    print("\n#313: a Candidate a --top left unsearched is listed as not "
+          "searched with its push peak, not as a chain miss")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        items = [
+            {"rank": 1, "second": True, "target": _explore_target(True),
+             "push": [0.0, 0.006, 0.004, 0.002, 0.001, 0.0005],
+             "ts": {"ts_energy": -74.99}},
+            {"rank": 2, "second": False, "target": _explore_target(False),
+             "push": [0.0, 0.004, 0.003, 0.002, 0.001, 0.0005],
+             "ts": {"ts_energy": -74.98}},
+            {"rank": 3, "second": True, "broken": True,
+             "target": _explore_target(True, True),
+             "push": [0.0, 0.002, 0.0015, 0.001, 0.0005, 0.0002],
+             "ts": {"ts_energy": -74.97}},
+        ]
+        folder, prepared, standins = _explore_ts_folder(root, items)
+        with _explore_chain_env(root, folder, prepared):
+            code, out, err = _explore(root, folder, "--ts", "--top", "2",
+                                      *_explore_binaries(root, standins),
+                                      "--cores", "1")
+        text = (folder / "explore.md").read_text()
+        check("c1, with the highest push peak, was not searched",
+              not (folder / "c1" / "ec-1" / "ts").exists(),
+              f"{sorted(path.name for path in (folder / 'c1' / 'ec-1').iterdir())}")
+        check("c1 is listed as not searched, never as a chain miss",
+              "c1 not searched" in text and "c1 ended without a TS" not in text,
+              text[-500:])
+        check("its push peak is shown", "push peak" in text, text[-500:])
+
+
+def test_explore_ts_names_a_gate_failure():
+    print("\n#313: a NEB-TS that fails the gate is named gate failed, and the "
+          "header's TS count agrees with --ts's")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        items = [
+            {"rank": 1, "second": True, "target": _explore_target(True),
+             "push": [0.0, 0.006, 0.004, 0.002, 0.001, 0.0005],
+             "ts": {"ts_energy": -74.99}},
+            {"rank": 2, "second": False, "target": _explore_target(False),
+             "push": [0.0, 0.004, 0.003, 0.002, 0.001, 0.0005],
+             "ts": {"ts_energy": -74.98, "imaginary": -20.0}},
+        ]
+        folder, prepared, standins = _explore_ts_folder(root, items)
+        with _explore_chain_env(root, folder, prepared):
+            code, out, err = _explore(root, folder, "--ts",
+                                      *_explore_binaries(root, standins),
+                                      "--cores", "1")
+        text = (folder / "explore.md").read_text()
+        check("c2's NEB-TS ran",
+              (folder / "c2" / "ec-1" / "ts" / "job.inp").is_file(),
+              f"exit {code} {(out + err)[:400]}")
+        check("c2 is listed as gate failed, not no barrier",
+              "c2 ended without a TS: gate failed" in text, text[-400:])
+        check("the header's TS count is the one passing TS, as --ts prints",
+              "TS found 1" in text and "TS found: 1" in out,
+              f"header: {text.splitlines()[2] if text.splitlines() else ''} "
+              f"printed: {out}")
+
+
+def test_explore_ts_lists_a_candidate_whose_ec_holds_the_product():
+    print("\n#313: a Candidate whose EC already holds its product is listed "
+          "with barrierless, product reached")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        items = [
+            {"rank": 1, "second": True, "target": _explore_target(True),
+             "push": [0.0, 0.006, 0.004, 0.002, 0.001, 0.0005],
+             "ts": {"ts_energy": -74.99}},
+            {"rank": 2, "second": False, "target": _explore_target(False),
+             "push": [0.0, 0.004, 0.003, 0.002, 0.001, 0.0005]},
+        ]
+        folder, prepared, standins = _explore_ts_folder_with_opt(
+            root, items, {2: _bench_pair_atoms(1.52)})
+        refused = folder / "c2" / "ec-1" / "set.refused"
+        with _explore_chain_env(root, folder, prepared):
+            code, out, err = _explore(root, folder, "--ts",
+                                      *_explore_binaries(root, standins),
+                                      "--cores", "1")
+        text = (folder / "explore.md").read_text()
+        check("c2's resolve was refused as barrierless", refused.is_file(),
+              f"exit {code} {(out + err)[:400]}")
+        check("c2, never given a push peak, is still listed",
+              "c2 ended without a TS: barrierless, product reached" in text,
+              text[-500:])
+
+
+def test_explore_status_reached_agrees_with_the_push():
+    print("\n#313: --status's reached-the-product count is the same result "
+          "--push prints")
+    import re
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        source = _bench_pair_atoms(2.00)
+        items = [
+            {"rank": 1, "second": True, "target": _explore_target(True),
+             "push": [0.0, 0.006, 0.004, 0.002, 0.001, 0.0005]},
+            {"rank": 2, "second": False, "target": source,
+             "push": [0.001, 0.002, 0.003, 0.004, 0.005, 0.006]},
+        ]
+        folder, prepared, _standins = _explore_ts_folder(root, items)
+        code, out, err = _explore(root, folder, "--status")
+        status = re.search(r"(\d+) reached the product", out)
+        check("--status's reached count is 1, as --push's",
+              code == 0 and status is not None and status.group(1) == "1",
+              f"exit {code} {(out + err)[:400]}")
+
+
+def test_explore_push_uses_the_partner_jobs_the_candidates_name():
+    print("\n#313: the push docks from the partner jobs candidates.json "
+          "names, and writes no partners/A or partners/B")
+    import json
+    import shutil
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        entries = [{"rank": 1, "second": False}]
+        folder, _prepared_entries = _explore_folder(root, entries, None)
+        for old, new_name in (("A", "methane_one"), ("B", "methane_two")):
+            shutil.move(str(folder / "partners" / old),
+                        str(folder / "partners" / new_name))
+        document = json.loads((folder / "candidates.json").read_text())
+        for partner, new_name in zip(document["partners"],
+                                     ("methane_one", "methane_two")):
+            partner["job"] = f"partners/{new_name}"
+        (folder / "candidates.json").write_text(json.dumps(document, indent=1))
+        prepared = _explore_prepare(root, [1], [{"second": False}])
+        standins = _bench_arm_standins(root)
+        screen = _screen_standin(root, {
+            "C|0|0": {"energy": -15.0}, "CC|0|0": {"energy": -30.0}})
+        with _screen_env(root):
+            _explore(root, folder, "--screen", "--solvent", "none",
+                     "--xtb", str(screen), "--cores", "1")
+        with _explore_chain_env(root, folder, prepared):
+            code, out, err = _explore(root, folder, "--push",
+                                      *_explore_binaries(root, standins),
+                                      "--cores", "1")
+        names = sorted(path.name for path in (folder / "partners").iterdir())
+        check("--push wrote no partners/A or partners/B draft",
+              not (folder / "partners" / "A").exists()
+              and not (folder / "partners" / "B").exists(), f"{names}")
+        docked = (folder / "dock-0-0" / "job.inp").read_text()
+        check("and its docking job names the partner jobs the document names",
+              code == 0 and "methane_one" in docked and "methane_two" in docked,
+              f"exit {code} {(out + err)[:400]} {docked[:300]}")
+
+
 def _resolved_shape(document, atoms):
     """The resolved copy as this test reads it: each change's kind and its two
     atoms' element and position in the EC the copy names."""
@@ -33252,6 +33454,11 @@ TESTS = [
     "test_explore_ts_row_energy_is_the_observed_reactions",
     "test_explore_ts_lists_a_miss_with_its_stage",
     "test_explore_ts_resumes_without_starting_a_finished_job",
+    "test_explore_ts_does_not_report_an_unsearched_candidate_as_a_miss",
+    "test_explore_ts_names_a_gate_failure",
+    "test_explore_ts_lists_a_candidate_whose_ec_holds_the_product",
+    "test_explore_status_reached_agrees_with_the_push",
+    "test_explore_push_uses_the_partner_jobs_the_candidates_name",
     "test_explore_is_registered_and_named_in_the_skill",
     "test_propose_product_bounds_its_search",
     "test_build_replaces_the_picked_atoms",
