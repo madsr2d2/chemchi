@@ -414,11 +414,13 @@ def pal_keyword(cores: int, chains: int) -> str:
     return f" PAL{value}" if value is not None else ""
 
 
-def crest_line(name: str, solvent, cores: int) -> str:
-    """The `derive` line of partner `name`'s conformer search. It runs alone
-    with every CPU, so CREST takes the run's cores as its threads, as the
-    ORCA jobs take PALn (#293): left to itself it takes the machine's CPUs."""
-    return (f"orcamon derive partners/{name} --crest imtd-gc "
+def crest_line(name: str, solvent, cores: int, job: str | None = None) -> str:
+    """The `derive` line of partner `name`'s conformer search, from its job
+    (`partners/<name>` by default). It runs alone with every CPU, so CREST
+    takes the run's cores as its threads, as the ORCA jobs take PALn (#293):
+    left to itself it takes the machine's CPUs."""
+    source = job or f"partners/{name}"
+    return (f"orcamon derive {source} --crest imtd-gc "
             f"--md-method gfnff --method gfn2 --quick-mode quick"
             + (f" --solvent {solvent}" if solvent else "")
             + f" --threads {max(1, cores)} --no-focus --draft crest/{name}")
@@ -622,12 +624,17 @@ class Plan:
 
     def __init__(self, run: dict, entry: dict, drafts: dict, view, cores: int,
                  timeout=None, dock: str = "ec", set_path: str = "set.json",
-                 stage: str = "full"):
+                 stage: str = "full", jobs: dict | None = None):
         self.run = run
         self.entry = entry
         self.drafts = drafts
         self.view = view
         self.cores = cores
+        # Each partner's job: the benchmark arm's own drafts by default, and
+        # the jobs `candidates.json` names for an exploration (#313).
+        self.jobs = {"A": "partners/A", "B": "partners/B"}
+        if jobs:
+            self.jobs.update(jobs)
         # The docking job's name, and the partner set `propose --resolve`
         # reads. The benchmark's runs keep the names `explore.md` uses; an
         # exploration names one docking per Reacting pair and keeps each
@@ -738,10 +745,16 @@ class Plan:
 
     # -- the values the tree gives ---------------------------------------
 
+    def job(self, name: str) -> str:
+        """The job the partner was built as: `partners/A` and `partners/B` for
+        the benchmark arm, the jobs `candidates.json` names for an
+        exploration."""
+        return self.jobs[name]
+
     def dock_job(self, name: str) -> str:
         """The job the partner is docked from: its CREST job when it is
-        flexible, its step-1 draft when it is rigid (`explore.md`)."""
-        return f"partners/{name}" if self.drafts[name].rigid else f"crest/{name}"
+        flexible, its own draft when it is rigid (`explore.md`)."""
+        return self.job(name) if self.drafts[name].rigid else f"crest/{name}"
 
     def docked(self):
         if self.view is None or not self.view.finished(self.dock):
@@ -1144,17 +1157,22 @@ def _plan_prefix(plan: Plan) -> list:
         return view is not None and view.exists(job)
 
     lines = []
-    if not all(exists(f"partners/{name}") for name in ("A", "B")):
-        lines.append("mkdir -p partners")
+    jobs = {name: plan.job(name) for name in ("A", "B")}
+    if not all(exists(jobs[name]) for name in ("A", "B")):
+        # Each draft's folder is its job's: an exploration's partners need not
+        # be the benchmark arm's `partners/A` and `partners/B` (#313).
+        for folder in sorted({str(Path(job).parent) for job in jobs.values()}):
+            if folder not in ("", "."):
+                lines.append(f"mkdir -p {folder}")
         for name in ("A", "B"):
-            if not exists(f"partners/{name}"):
+            if not exists(jobs[name]):
                 given = plan.drafts[name].mult_given
                 lines.append(f"orcamon new --smiles "
                              f"'{run['smiles'][0 if name == 'A' else 1]}' "
                              + (f"--mult {given} " if given is not None else "")
-                             + f"--no-focus --draft partners/{name}")
+                             + f"--no-focus --draft {jobs[name]}")
         for name in ("A", "B"):
-            lines.append(f"orcamon sites partners/{name} --no-fukui --json")
+            lines.append(f"orcamon sites {jobs[name]} --no-fukui --json")
     if run.get("given") == "product" and run.get("product"):
         if not (plan.tree is not None and (plan.tree / "set.json").is_file()):
             lines.append(f"orcamon propose partners/A partners/B "
@@ -1169,7 +1187,8 @@ def _plan_prefix(plan: Plan) -> list:
             continue
         lines.append("mkdir -p crest")
         if not exists(f"crest/{name}"):
-            lines.append(crest_line(name, plan.solvent, plan.cores))
+            lines.append(crest_line(name, plan.solvent, plan.cores,
+                                    job=jobs[name]))
         lines.append(f"orcamon run crest/{name} --no-focus")
         lines.append(f"orcamon wait crest/{name} --until done --timeout {plan.timeout('CREST_TIMEOUT')}")
     if view is None or not view.finished(plan.dock):

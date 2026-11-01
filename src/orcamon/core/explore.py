@@ -14,18 +14,35 @@ from __future__ import annotations
 
 import contextlib
 import os
+import re
 import shlex
 import sys
 import tempfile
 from pathlib import Path
 
 from . import candidates, chain
+from . import graph as cgr
 
 # One Hartree in kcal/mol, for reaction energies and push peaks.
 HARTREE_KCAL = 627.509
 
 # The top-K's default, per docking.
 TOP = 10
+
+# A run's stages, least advanced first: the furthest any of its encounter
+# complexes reached. `orcamon explore` names a Candidate's outcome in the same
+# words, so one implementation decides both (#313).
+STAGES = ("built failed", "no stable product", "no barrier",
+          "barrierless, product reached", "gate failed", "endpoints failed",
+          "another reaction", "hit")
+OUT_OF_SCOPE = "out of scope"
+LIMIT = "limit"
+JOB_FAILED = "job failed"
+
+
+def rank(stage: str) -> int:
+    """A stage's place in `STAGES`, or -1 for a name that is not one."""
+    return STAGES.index(stage) if stage in STAGES else -1
 
 # A step's wait limit: an exploration runs on the person's machine for hours,
 # so every `wait` gets one number it can pass to the binary.
@@ -178,14 +195,22 @@ def run_for(document: dict, candidate: dict) -> dict:
     }
 
 
+def partner_jobs(document: dict) -> dict:
+    """Each partner's job as the document names it, defaulting to the names
+    the chain's own plan uses for the benchmark arm's trees."""
+    return {name: partner.get("job") or f"partners/{name}"
+            for name, partner in zip(("A", "B"), document["partners"])}
+
+
 def drafts_for(arm, tree, document: dict) -> dict:
     """The two partner drafts the chain's docking and mapping read, taken
     from the jobs the Reaction folder already holds."""
     reader = chain.Reader(arm, tree)
+    jobs = partner_jobs(document)
     found = {}
     for name in ("A", "B"):
         partner = document["partners"][0 if name == "A" else 1]
-        job = partner.get("job") or f"partners/{name}"
+        job = jobs[name]
         shown = reader.json("geom", job, "--json") or {}
         atoms = [(atom[0], atom[1], atom[2], atom[3])
                  for atom in shown.get("atoms") or []]
@@ -208,7 +233,8 @@ def plan_for(arm, tree, document: dict, candidate: dict, cores: int,
                       drafts_for(arm, tree, document), view, cores,
                       timeout=lambda name: str(STEP_TIMEOUT_S),
                       dock=dock or docking_name(document, candidate),
-                      set_path=f"c{candidate['rank']}/set.json", stage=stage)
+                      set_path=f"c{candidate['rank']}/set.json", stage=stage,
+                      jobs=partner_jobs(document))
     return plan
 
 
@@ -455,21 +481,9 @@ def _energy(reader, job: str):
 
 
 def passing(reader, ec: str, pairs) -> list:
-    """Every TS job of the EC that passed the gate, NEB-TS first."""
-    found = []
-    for job in (f"{ec}/ts", f"{ec}/push/ts"):
-        if not reader.exists(job):
-            continue
-        imaginary = reader.imaginary(job)
-        from .chain import stiff_modes, mode_moves_the_set
-
-        stiff = stiff_modes(imaginary)
-        if imaginary is None or len(stiff) != 1:
-            continue
-        rows = reader.mode_rows(job, stiff[0]["mode"]) or []
-        if mode_moves_the_set(rows, pairs):
-            found.append(job)
-    return found
+    """Every TS job of the EC that passed the gate, NEB-TS first: the chain's
+    gate decides, so the table and the scorer agree (#313)."""
+    return _passing_ts(reader, ec, pairs)
 
 
 def reaction_of(reader, ts_job: str):
@@ -589,30 +603,269 @@ def ts_records(arm, tree, document: dict, candidates: list, cores: int) -> list:
     return records
 
 
+# --------------------------------------------------------------------------
+# A Candidate's stage, in the scorer's words
+# --------------------------------------------------------------------------
+
+_NAMED_BOND = re.compile(r"([A-Z][a-z]?)\d+\u2013([A-Z][a-z]?)\d+")
+
+
+def reacted_changes(ec: str, refusal: str) -> list:
+    """A reacted EC's bond changes, as the Another reaction table lists a
+    TS's: the element pairs the refusal names as formed and broken."""
+    found = re.search(r"formed (.*?) and broke (.*)$", refusal)
+    if found is None:
+        # The one-bond reading, for a complex whose atoms are not in the
+        # partners' order: `the encounter complex's O0–C3 is a bond ...`.
+        one = re.search(r"complex's (\S+) is a bond", refusal)
+        pairs = _NAMED_BOND.findall(one.group(1)) if one else []
+        return [{"ts": f"{ec}/opt", "formed": [list(pair) for pair in pairs],
+                 "broken": []}] if pairs else []
+    return [{"ts": f"{ec}/opt",
+             "formed": [list(pair) for pair in _NAMED_BOND.findall(found.group(1))],
+             "broken": [list(pair) for pair in _NAMED_BOND.findall(found.group(2))]}]
+
+
+def _change_pairs(document: dict) -> list:
+    """Every changed bond's two atoms in the EC's numbering, in the set's
+    order (the Reacting pair first)."""
+    return [tuple(pair) for pair in document["resolved"]["changes"]]
+
+
+def _final_energy(reader, job: str):
+    """A job's final energy, or None when it has no readable energy."""
+    rows = reader.scan_rows(job)
+    if not rows:
+        return None
+    return rows[-1].get("energy_eh")
+
+
+def _source(reader, ec: str, document):
+    """The EC's start S, by the chain's own drift rule."""
+    return chain.source_of(ec, document, reader.exists, reader.measure)
+
+
+def _no_barrier(reader, ec: str, document):
+    """The push profile's reason for `no barrier` when its highest energy is S
+    or its last step, or None when the profile has an interior maximum, a
+    step whose energy cannot be read, or no push step at all."""
+    profile, step = [], 1
+    while reader.exists(f"{ec}/push/s{step}"):
+        profile.append(f"{ec}/push/s{step}")
+        step += 1
+    if not profile:
+        return None
+    jobs = [_source(reader, ec, document), *profile]
+    energies = [_final_energy(reader, job) for job in jobs]
+    if any(energy is None for energy in energies):
+        return None
+    top = max(range(len(energies)), key=lambda index: energies[index])
+    if top not in (0, len(energies) - 1):
+        return None
+    if top == 0:
+        return "the push profile's highest energy is S"
+    return "the push profile's highest energy is its last step"
+
+
+def _neb_edge(reader, job: str) -> bool:
+    """The NEB path's highest image is its first or its last: the path
+    reaches the product with no maximum."""
+    if not reader.exists(job):
+        return False
+    document = reader.json("energies", job, "--json")
+    if document is None or document.get("mode") != "neb":
+        return False
+    rows = document.get("rows") or []
+    energies = [row.get("energy_eh") for row in rows]
+    if not rows or any(energy is None for energy in energies):
+        return False
+    top = max(range(len(energies)), key=lambda index: energies[index])
+    return top in (0, len(rows) - 1)
+
+
+def _stable_endpoint(reader, ts_job: str, name: str):
+    """The endpoint's bonds and elements, from its `-2` re-optimisation when
+    it exists: None when the job is missing, keeps an imaginary mode of
+    SOFT_MODE or more, or cannot be read."""
+    job = None
+    for candidate in (f"{ts_job}/{name}-2", f"{ts_job}/{name}"):
+        if reader.exists(candidate):
+            job = candidate
+            break
+    if job is None:
+        return None
+    imaginary = reader.imaginary(job)
+    if imaginary is None or chain.stiff_modes(imaginary):
+        return None
+    bonds, elements = reader.bonds(job), reader.elements(job)
+    if bonds is None or elements is None:
+        return None
+    return job, bonds, elements
+
+
+def _passing_ts(reader, ec: str, pairs):
+    """Every TS job of the EC that passes the gate with the set's atoms: the
+    NEB-TS and the push's fallback TS."""
+    view = chain.View(reader)
+    return [job for job in (f"{ec}/ts", f"{ec}/push/ts")
+            if chain.gate(view, job, pairs)]
+
+
+def _sibling(graph, siblings) -> str | None:
+    """The in-scope entry of the pair whose reference CGR is `graph`, or None.
+    A TS that does a sibling's reaction is "another reaction" naming it."""
+    for sibling in siblings or []:
+        if cgr.mapping(graph, sibling["graph"]) is not None:
+            return sibling["id"]
+    return None
+
+
+def _element_changes(labels, rc_bonds, pc_bonds) -> dict:
+    """The tree's bond changes as element pairs, for a TS that is not a hit."""
+    rc = {tuple(sorted(pair)) for pair in rc_bonds}
+    pc = {tuple(sorted(pair)) for pair in pc_bonds}
+
+    def pairs(items):
+        return sorted((labels[i], labels[j]) for i, j in items)
+
+    return {"formed": pairs(pc - rc), "broken": pairs(rc - pc)}
+
+
+def ec_stage(reader, ec: str, reference=None, reference_product=None,
+             siblings=None, result=None):
+    """One encounter complex's stage, or None when the chain had not reached a
+    stage that can be named. The most advanced reachable stage wins.
+
+    `result` builds the caller's own answer (`scorer._result(entry, ...)`);
+    without it the answers are plain dicts holding the stage. `reference` and
+    `reference_product` are the benchmark entry's graphs: without them a TS
+    that read both endpoints is `hit`, since no reference says otherwise."""
+    def answer(stage: str, **extra):
+        if result is not None:
+            return result(stage, **extra)
+        return {"stage": stage, **extra}
+
+    document = reader.set_document(ec)
+    if document is None:
+        refusal = reader.set_refusal(ec)
+        if refusal:
+            if chain.PRODUCT_REACHED in refusal:
+                return answer("barrierless, product reached", reason=refusal)
+            if chain.REACTED in refusal:
+                return answer("another reaction", reason=refusal,
+                              reached="built failed",
+                              other_changes=reacted_changes(ec, refusal))
+            return answer("built failed", reason=refusal)
+        return None
+    pairs = _change_pairs(document)
+    reacting = pairs[document["reacting_pair"]] \
+        if document.get("reacting_pair") is not None else None
+    reacting = list(reacting) if reacting is not None else None
+    setpath = f"{ec}/set.json"
+    candidates = []
+
+    def offer(item):
+        candidates.append(item)
+
+    aligned = f"{ec}/aligned"
+    constrained = f"{ec}/aligned-constrained"
+    if reader.exists(aligned) and reader.exists(f"{ec}/opt") \
+            and reader.match(f"{ec}/opt", aligned, setpath) is True:
+        return answer("barrierless, product reached", reacting_pair=reacting)
+
+    sources = [job for job in (aligned, constrained) if reader.exists(job)]
+    target = f"{ec}/target"
+    target_match = None
+    if sources and reader.exists(target):
+        answers = [reader.match(source, target, setpath) for source in sources]
+        if any(value is True for value in answers):
+            target_match = True
+        elif any(value is False for value in answers):
+            target_match = False
+    if target_match is False:
+        # A reverted Target complex is no stable product, unless a TS takes
+        # the entry further: the NEB-TS to another minimum it reverted to, or
+        # the push fallback's.
+        offer(answer("no stable product", reacting_pair=reacting,
+                     target=False, reason="the Target complex reverted"))
+    if target_match is True and _neb_edge(reader, f"{ec}/ts"):
+        return answer("barrierless, product reached", reacting_pair=reacting,
+                      target=True)
+
+    if target_match is False:
+        # Only a Target complex that reverted to another minimum gets a
+        # NEB-TS; one back at S, or a NEB-TS path with no barrier to that
+        # minimum, sent the chain to the push fallback alone.
+        elsewhere = all(reader.moved(source, target) is True for source in sources)
+        named = (f"{ec}/ts", f"{ec}/push/ts") \
+            if elsewhere and not _neb_edge(reader, f"{ec}/ts") else (f"{ec}/push/ts",)
+    else:
+        named = (f"{ec}/ts",)
+    ts_jobs = [job for job in named if reader.exists(job)]
+    passing = _passing_ts(reader, ec, pairs) if pairs else []
+    if target_match is False:
+        passing = [job for job in passing if job in named]
+    if passing:
+        best = answer("endpoints failed", reacting_pair=reacting,
+                      ts=passing[0], target=target_match)
+        for ts_job in passing:
+            rc = _stable_endpoint(reader, ts_job, "RC")
+            pc = _stable_endpoint(reader, ts_job, "PC")
+            if rc is None or pc is None:
+                continue
+            _rc_job, rc_bonds, rc_elements = rc
+            _pc_job, pc_bonds, pc_elements = pc
+            if len(rc_elements) != len(pc_elements):
+                # The two complexes are one system in the same atom order; a
+                # different count cannot share one condensed graph.
+                continue
+            tree = cgr.cgr(rc_elements, rc_bonds, pc_bonds)
+            if reference is None or cgr.mapping(tree, reference) is not None:
+                return answer("hit", reacting_pair=reacting, ts=ts_job,
+                              product_graph_matches=(None if reference is None
+                                                     else True),
+                              target=target_match)
+            if rank("another reaction") > rank(best["stage"]):
+                matches = (None if reference_product is None else
+                           cgr.mapping(cgr.product(pc_elements, pc_bonds),
+                                       reference_product) is not None)
+                best = answer("another reaction", reacting_pair=reacting,
+                              ts=ts_job, product_graph_matches=matches,
+                              sibling=_sibling(tree, siblings), target=target_match,
+                              other_changes=[{"ts": ts_job,
+                                              **_element_changes(rc_elements, rc_bonds,
+                                                                 pc_bonds)}])
+        offer(best)
+    elif ts_jobs:
+        reason = _no_barrier(reader, ec, document) if target_match is True else None
+        if reason is not None:
+            offer(answer("no barrier", reacting_pair=reacting,
+                         target=target_match, reason=reason))
+        else:
+            offer(answer("gate failed", reacting_pair=reacting,
+                         target=target_match, reason="no TS passed the gate"))
+    if not candidates:
+        return None
+    return max(candidates, key=lambda item: rank(item["stage"]))
+
+
+def candidate_stage(reader, ecs: list) -> str | None:
+    """A Candidate's stage: its furthest EC's, or None when no EC reached a
+    stage that can be named."""
+    best = None
+    for ec in ecs:
+        found = ec_stage(reader, ec)
+        if found is None:
+            continue
+        if best is None or rank(found["stage"]) > rank(best):
+            best = found["stage"]
+    return best
+
+
 def miss_stage(plan: chain.Plan, candidate: dict, numbers: list):
     """The stage a Candidate ended without a TS at, in the scorer's names."""
-    for number in numbers:
-        ec = f"c{candidate['rank']}/ec-{number}"
-        refusal = plan.refusal(ec)
-        if refusal:
-            from .chain import PRODUCT_REACHED, REACTED
-
-            if PRODUCT_REACHED in refusal:
-                return "barrierless, product reached"
-            if REACTED in refusal:
-                return "another reaction"
-            return "built failed"
-        if plan.set_document(ec) is None:
-            return "built failed"
-        if not plan.view.finished(f"{ec}/aligned"):
-            return "built failed"
-        source = plan.source(ec)
-        if plan.view.finished(f"{ec}/target"):
-            if plan.check(source, f"{ec}/target", f"{ec}/set.json") is False:
-                return "no stable product"
-            return "no barrier"
-        return "gate failed"
-    return "no barrier"
+    ecs = [f"c{candidate['rank']}/ec-{number}" for number in numbers]
+    return candidate_stage(plan.view.reader, ecs) or "built failed"
 
 
 def changes_text(changes: dict) -> str:
@@ -674,9 +927,10 @@ def reaction_energy(document: dict, reaction: dict):
 
 
 def render_table(document: dict, candidates: list, records: list,
-                 misses: list, counts: dict) -> str:
+                 misses: list, counts: dict, unsearched=None) -> str:
     """`explore.md`: one row per observed reaction, then each reaction's
-    distinct TSs, then the Candidates that ended without one."""
+    distinct TSs, then the Candidates that ended without one, and apart from
+    them the Candidates a `--top` left unsearched, with their push peak."""
     groups: list = []
     for record in records:
         for group in groups:
@@ -729,6 +983,11 @@ def render_table(document: dict, candidates: list, records: list,
         lines.append(f"- c{candidate['rank']} ended without a TS: {stage}")
     if misses:
         lines.append("")
+    for candidate, peak in unsearched or []:
+        lines.append(f"- c{candidate['rank']} not searched: its push peak is "
+                     f"{_number(peak, '+')} kcal/mol; raise --top to search it")
+    if unsearched:
+        lines.append("")
     return "\n".join(lines)
 
 
@@ -738,8 +997,14 @@ def _number(value, sign: str = "") -> str:
     return f"{value:{sign}.1f}"
 
 
-def read_status(tree, document: dict) -> dict:
-    """The counts `--status` prints, read from the document and the jobs."""
+def read_status(tree, document: dict, arm=None, cores: int = 1) -> dict:
+    """The counts `--status` prints, read from the document and the jobs.
+
+    A count is a result, not an attempt: `reached` counts the Candidates whose
+    Target complex holds the product, by the same check `--push` prints, and
+    `ts` counts the Candidates with a passing TS, the gate's verdict. Both
+    need the tree read through an arm; without one they stay 0 (#313)."""
+    tree = Path(tree)
     results = [candidate["screen"] for candidate in document["candidates"]
                if candidate["screen"] is not None]
     counts = {
@@ -754,23 +1019,37 @@ def read_status(tree, document: dict) -> dict:
     if ceiling is not None or one_consent(document):
         counts["kept"] = len(chosen(document, ceiling,
                                     bool(document["open_shell"])))
-    pushed = reached = neb = found = 0
+    pushed = []
+    neb = 0
     for candidate in document["candidates"]:
-        folder = Path(tree) / f"c{candidate['rank']}"
+        folder = tree / f"c{candidate['rank']}"
         ecs = sorted(folder.glob("ec-*")) if folder.is_dir() else []
         if not any((ec / "push" / "s1").is_dir() for ec in ecs):
             continue
-        pushed += 1
-        if any((ec / "target" / "job.inp").is_file() for ec in ecs):
-            reached += 1
+        pushed.append(candidate)
         if any((ec / "ts" / "job.inp").is_file() for ec in ecs):
             neb += 1
-        if any((ec / "ts" / "job.inp").is_file()
-               or (ec / "push" / "ts" / "job.inp").is_file() for ec in ecs):
-            found += 1
-    counts["pushed"] = pushed
-    counts["reached"] = reached
+    counts["pushed"] = len(pushed)
     counts["neb"] = neb
+    if arm is None or not pushed:
+        return counts
+    reader = chain.Reader(arm, tree)
+    try:
+        states = push_states(arm, tree, document, pushed, cores)
+    except Exception:  # noqa: BLE001 -- a tree that cannot answer counts none
+        states = {}
+    counts["reached"] = sum(1 for state in states.values() if state["reached"])
+    found = 0
+    for candidate in pushed:
+        try:
+            plan = plan_for(arm, tree, document, candidate, cores, stage="push")
+        except Exception:  # noqa: BLE001 -- the same tree cannot be read
+            continue
+        numbers = ec_numbers(plan, plan.dock)
+        if any(passing(reader, f"c{candidate['rank']}/ec-{number}",
+                       plan.set_pairs(f"c{candidate['rank']}/ec-{number}"))
+               for number in numbers):
+            found += 1
     counts["ts"] = found
     return counts
 

@@ -44,7 +44,7 @@ folder:
 - `--ts` runs NEB-TS, its gate, the IRC and the fallback for the top
   Candidates by push peak, and writes `explore.md`.
 
-`--status` prints where the folder stands and starts nothing.
+`--status` prints where the folder stands and starts no job.
 
 ## Present the partners
 
@@ -176,10 +176,12 @@ by the observed condensed graph's isomorphism class: its changes (for
 example `forms C–O · breaks O–H`), its reaction energy, and its best barrier.
 Under each reaction, every distinct TS is listed by barrier, with its
 imaginary frequency, the Candidate that found it, and its **Seed set**: the
-TS, its optimised EC, and its RC and PC jobs. A Candidate that ended without
-a TS is listed with its **miss stage** (`barrierless, product reached`,
-`no stable product`, `no barrier`, `gate failed`, `endpoints failed`,
-`another reaction` or `built failed`).
+TS, its optimised EC, and its RC and PC jobs. Every Candidate under the
+Energy ceiling that found no passing TS is listed with its **miss stage**
+(`barrierless, product reached`, `no stable product`, `no barrier`,
+`gate failed`, `endpoints failed`, `another reaction` or `built failed`); one
+the `--top` left unsearched is listed apart, as **not searched**, with its
+push peak, so a larger `--top` releases it.
 
 Barriers are exploratory GFN2-xTB, E(TS) − E(RC), and the push peak is never
 presented as the barrier. Every barrier and Seed set is a starting point for

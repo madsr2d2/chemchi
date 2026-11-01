@@ -420,7 +420,7 @@ def run_exploration(arm, root, document, binaries, cores, limit_seconds, outcome
                 log(f"# run {run['number']} · {entry_id}: {result['verdict']}{extra}"
                     f" · {wall_s} s")
             continue
-        counts = exploration.read_status(tree, candidates)
+        counts = exploration.read_status(tree, candidates, arm)
         try:
             records = exploration.ts_records(arm, tree, candidates,
                                             candidates["candidates"], cores)
