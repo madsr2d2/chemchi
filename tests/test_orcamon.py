@@ -22768,6 +22768,67 @@ def test_explore_ts_lists_a_miss_with_its_stage():
               f"exit {code} {(out + err)[:400]}\n{text[-500:]}")
 
 
+def test_explore_ts_keeps_a_searched_candidates_stage_under_a_smaller_top():
+    print("\n#313: a Candidate an earlier --ts searched keeps its stage when a "
+          "later --ts takes a smaller --top")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        items = [
+            {"rank": 1, "second": True, "target": _explore_target(True),
+             "push": [0.0, 0.004, 0.003, 0.002, 0.001, 0.0005],
+             "ts": {"ts_energy": -74.99}},
+            {"rank": 2, "second": False, "target": _explore_target(False),
+             "push": [0.0, 0.006, 0.004, 0.002, 0.001, 0.0005],
+             "ts": {"ts_energy": -74.98, "imaginary": -20.0}},
+        ]
+        folder, prepared, standins = _explore_ts_folder(root, items)
+        with _explore_chain_env(root, folder, prepared):
+            _explore(root, folder, "--ts", *_explore_binaries(root, standins),
+                     "--cores", "1")
+        with _explore_chain_env(root, folder, prepared):
+            code, out, err = _explore(root, folder, "--ts", "--top", "1",
+                                      *_explore_binaries(root, standins),
+                                      "--cores", "1")
+        text = (folder / "explore.md").read_text()
+        check("c2, searched by the first --ts, keeps gate failed",
+              code == 0 and "c2 ended without a TS: gate failed" in text
+              and "c2 not searched" not in text,
+              f"exit {code} {text[-400:]} {(out + err)[-300:]}")
+
+
+def test_explore_ts_lists_a_candidate_never_pushed_as_not_pushed():
+    print("\n#313: a Candidate under the ceiling whose push never ran is listed "
+          "as not pushed, not built failed")
+    import shutil
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        items = [
+            {"rank": 1, "second": True, "target": _explore_target(True),
+             "push": [0.0, 0.004, 0.003, 0.002, 0.001, 0.0005],
+             "ts": {"ts_energy": -74.99}},
+            {"rank": 2, "second": False, "target": _explore_target(False),
+             "push": [0.0, 0.006, 0.004, 0.002, 0.001, 0.0005]},
+        ]
+        folder, prepared, standins = _explore_ts_folder(root, items)
+        # As after a --push cut off before it reached c2.
+        shutil.rmtree(folder / "c2")
+        with _explore_chain_env(root, folder, prepared):
+            code, out, err = _explore(root, folder, "--ts",
+                                      *_explore_binaries(root, standins),
+                                      "--cores", "1")
+        text = (folder / "explore.md").read_text() if (folder / "explore.md").is_file() else ""
+        check("c2 is listed as not pushed",
+              code == 0 and "c2 ended without a TS: not pushed" in text
+              and "c2 ended without a TS: built failed" not in text,
+              f"exit {code} {text[-400:]} {(out + err)[-300:]}")
+
+
 def test_explore_ts_resumes_without_starting_a_finished_job():
     print("\n#309: a second --ts starts no finished job")
     import tempfile
@@ -33453,6 +33514,8 @@ TESTS = [
     "test_explore_ts_gives_one_row_with_two_ts_ordered_by_barrier",
     "test_explore_ts_row_energy_is_the_observed_reactions",
     "test_explore_ts_lists_a_miss_with_its_stage",
+    "test_explore_ts_keeps_a_searched_candidates_stage_under_a_smaller_top",
+    "test_explore_ts_lists_a_candidate_never_pushed_as_not_pushed",
     "test_explore_ts_resumes_without_starting_a_finished_job",
     "test_explore_ts_does_not_report_an_unsearched_candidate_as_a_miss",
     "test_explore_ts_names_a_gate_failure",

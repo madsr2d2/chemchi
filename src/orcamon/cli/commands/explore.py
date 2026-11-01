@@ -531,15 +531,18 @@ def _run_ts(flags: _Flags, document: dict, path: Path) -> tuple:
             rank = candidate["rank"]
             if rank in found_ranks:
                 continue
-            if peaks.get(rank) is not None and rank not in selected_ranks:
-                # Pushed, but a --top left it unsearched: the person releases
-                # it with a larger --top, so it is not a chain miss (#313).
+            if peaks.get(rank) is not None and rank not in selected_ranks \
+                    and not explore.ts_started(folder, rank):
+                # Pushed, but no --top has searched it yet: the person
+                # releases it with a larger --top, so it is not a chain miss
+                # (#313). One an earlier --ts searched keeps its stage.
                 unsearched.append((candidate, peaks[rank]))
                 continue
             plan = explore.plan_for(arm, folder, document, candidate, cores,
                                     stage="ts")
             numbers = explore.ec_numbers(plan, plan.dock)
-            missed.append((candidate, explore.miss_stage(plan, candidate, numbers)))
+            missed.append((candidate, explore.miss_stage(
+                plan, candidate, numbers, pushed=peaks.get(rank) is not None)))
         counts = explore.read_status(folder, document, arm)
         counts["reactions"] = sum(1 for _ in _groups(records))
         table = explore.render_table(document, chosen, records, missed, counts,
