@@ -862,10 +862,26 @@ def candidate_stage(reader, ecs: list) -> str | None:
     return best
 
 
-def miss_stage(plan: chain.Plan, candidate: dict, numbers: list):
-    """The stage a Candidate ended without a TS at, in the scorer's names."""
+NOT_PUSHED = "not pushed: run --push to push it"
+
+
+def ts_started(tree, rank: int) -> bool:
+    """Whether a `--ts` has searched Candidate `rank`: an NEB-TS or a push
+    fallback was written under one of its ECs."""
+    base = Path(tree) / f"c{rank}"
+    return any(base.glob("ec-*/ts/job.inp")) or any(base.glob("ec-*/push/ts/job.inp"))
+
+
+def miss_stage(plan: chain.Plan, candidate: dict, numbers: list,
+               pushed: bool = True):
+    """The stage a Candidate ended without a TS at, in the scorer's names.
+    A Candidate whose chain shows no stage and that has no push peak was
+    never pushed, as after a `--push` cut short: nothing of it failed."""
     ecs = [f"c{candidate['rank']}/ec-{number}" for number in numbers]
-    return candidate_stage(plan.view.reader, ecs) or "built failed"
+    stage = candidate_stage(plan.view.reader, ecs)
+    if stage is None:
+        return "built failed" if pushed else NOT_PUSHED
+    return stage
 
 
 def changes_text(changes: dict) -> str:
