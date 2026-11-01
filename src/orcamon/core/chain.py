@@ -881,6 +881,24 @@ class Plan:
         return (self.view.exists(found["job"])
                 and not self.view.finished(found["job"]))
 
+    def neb_ended(self, ec: str) -> bool:
+        """Whether this EC's NEB-TS has output that ended without success, so
+        it is not rerun and the chain goes to its push fallback (#321). This
+        holds for a NEB-TS an earlier orcamon left with no `neb.failed`
+        record too."""
+        job = f"{ec}/ts"
+        if self.view is None or not self.view.exists(job):
+            return False
+        return self.view.status(job) in ("failed", "stopped")
+
+    def neb_running(self, ec: str) -> bool:
+        """Whether this EC's NEB-TS has started and has not ended: the chain
+        waits for it rather than starting it or the fallback again (#321)."""
+        job = f"{ec}/ts"
+        if self.view is None or not self.view.exists(job):
+            return False
+        return self.view.status(job) in ("running", "quiet", "queued")
+
     def check(self, one: str, two: str, set_job: str):
         """Whether `changes --against` says a change is the planned reaction:
         True, False, or None when the tree cannot answer. Each answer runs
@@ -1260,17 +1278,9 @@ def _chain(plan: Plan, ec: str, number: int, ec_i: int, ec_j: int,
     def announce(key, line):
         lines.extend(plan.announce((ec, *key), line))
 
-    # A chain that already ended on a failed job is named, not restarted: only
-    # while that job is still there and unfinished (#316). A recorded NEB-TS
-    # failure still has the push fallback to try, which `neb_failed` says.
-    failure = plan.failure(ec) if view is not None else None
-    if failure is not None and failure["job"] == f"{ec}/ts" \
-            and plan.neb_failed(ec):
-        failure = None
-    if failure is not None and view.exists(failure["job"]) \
-            and not done(failure["job"]):
-        stop(f"job failed: {failure['job']} ({failure['reason'] or 'failed'})")
-        return lines
+    # A recorded failure never stops a later call from retrying the job, as on
+    # master; the one exception is a NEB-TS whose output already ended without
+    # success, handled at step 5 (#321).
 
     # 1. the optimised EC
     if not done(f"{ec}/opt"):
@@ -1347,6 +1357,16 @@ def _chain(plan: Plan, ec: str, number: int, ec_i: int, ec_j: int,
     if not done(ts_job):
         if ec in failed_ts or ec in attempted or plan.neb_failed(ec):
             return _push_fallback(plan, ec, number, failed_jobs, reverted=reverted)
+        if plan.neb_ended(ec):
+            # A NEB-TS whose output ended without success is not rerun: move
+            # its folder aside to retry it (#321).
+            return _push_fallback(plan, ec, number, failed_jobs, reverted=reverted)
+        if plan.neb_running(ec):
+            # It has started and has not ended: wait rather than start it or
+            # its fallback again.
+            lines.append(f"orcamon wait {ts_job} --until done "
+                         f"--timeout {plan.timeout('NEB_TIMEOUT')}")
+            return lines
         # `--like` takes the optimised EC's constraint-free input: a constrained
         # S's Constraints group is one ORCA refuses in an NEB.
         guess = ""
@@ -1869,7 +1889,9 @@ NEB_FAILED_FILE = "neb.failed"
 def _record(tree, ec: str, name: str, job: str, reason: str) -> None:
     path = Path(tree) / ec / name
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps({"job": job, "reason": reason}) + "\n")
+    # One line, so a table row that carries the reason stays one row (#321).
+    single = " ".join(str(reason).split())
+    path.write_text(json.dumps({"job": job, "reason": single}) + "\n")
 
 
 def _recorded(tree, ec: str, name: str) -> dict | None:
@@ -1958,15 +1980,53 @@ OPTIMISING_DRAFT_RE = re.compile(
 def draft_geom(plan: Plan, tree, draft: str) -> None:
     """Give the draft `draft` the `%geom` block its job calls for, once it has
     been written. The push fallback's OptTS gets the TS lines; every other
-    optimising draft gets `MaxIter 400` (#316)."""
+    optimising draft gets `MaxIter 400` (#316). A TS-tier draft kept from an
+    earlier run is given the tier's PAL too, before it starts (#321)."""
     if not draft or not OPTIMISING_DRAFT_RE.search(draft):
         return
     path = Path(tree) / draft / "job.inp"
     if draft.endswith("/push/ts"):
         plan_ec = draft.rsplit("/push/ts", 1)[0]
         ts_geom(path, plan.set_atoms(plan_ec))
+        draft_pal(path, plan.pal)
+    elif draft.endswith("/ts"):
+        opt_geom(path)
+        draft_pal(path, plan.pal)
     else:
         opt_geom(path)
+
+
+PAL_LINE_RE = re.compile(r"\bPAL\d+\b")
+
+
+def draft_pal(path, pal: str) -> None:
+    """Set the PAL keyword on a draft's `!` line, for a TS-tier draft an
+    earlier run wrote with another tier's cores (#321). A draft without a PAL
+    gets one before its solvent; nothing else on the line changes."""
+    if not pal:
+        return
+    try:
+        text = Path(path).read_text()
+    except OSError:
+        return
+    lines = text.splitlines(keepends=True)
+    for number, line in enumerate(lines):
+        if not line.lstrip().startswith("!"):
+            continue
+        if PAL_LINE_RE.search(line):
+            changed = PAL_LINE_RE.sub(pal.strip(), line, count=1)
+        else:
+            ending = "\n" if line.endswith("\n") else ""
+            body = line[:-1] if ending else line
+            solvent = body.find(" ALPB(")
+            if solvent >= 0:
+                changed = body[:solvent] + pal + body[solvent:] + ending
+            else:
+                changed = body.rstrip() + pal + ending
+        if changed != line:
+            lines[number] = changed
+            Path(path).write_text("".join(lines))
+        return
 
 
 def run_key(run: dict) -> tuple:

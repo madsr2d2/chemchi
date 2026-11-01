@@ -439,37 +439,42 @@ def _run_push(flags: _Flags, document: dict, path: Path) -> tuple:
     if chosen:
         binaries = _binaries(flags)
         cores = _cores(flags)
-        with explore.launcher() as launcher:
-            arm = _arm(flags, binaries, launcher)
-            env = arm.check_env(folder)
-            preexisting = explore._preexisting(folder)
-            for candidate in chosen:
-                failure = explore.write_set(arm, folder, env,
-                                            chain_view(folder, arm), document,
-                                            candidate)
-                if failure:
-                    notes.append(f"c{candidate['rank']}: {failure}")
-            for name, group in sorted(_dockings(document, chosen).items()):
-                failure = explore.dock(arm, folder, env, document, group[0],
-                                       cores, preexisting)
-                if failure:
-                    notes.append(f"{name}: {failure}")
-            with ThreadPoolExecutor(max_workers=min(cores, len(chosen))) as pool:
-                jobs = {pool.submit(explore.push_candidate, arm, folder, env,
-                                    document, candidate, cores, preexisting):
-                        candidate["rank"] for candidate in chosen}
-                for job, rank in jobs.items():
-                    failure = job.result()
+        wanted, minutes, peaks = 0, 0.0, {}
+        try:
+            with explore.launcher() as launcher:
+                arm = _arm(flags, binaries, launcher)
+                env = arm.check_env(folder)
+                preexisting = explore._preexisting(folder)
+                for candidate in chosen:
+                    failure = explore.write_set(arm, folder, env,
+                                                chain_view(folder, arm), document,
+                                                candidate)
                     if failure:
-                        notes.append(f"c{rank}: {failure}")
-            states = explore.push_states(arm, folder, document, chosen, cores)
-            wanted = len(explore.top(document, chosen,
-                                     {rank: state["peak"]
-                                      for rank, state in states.items()},
-                                     explore.TOP))
-            minutes = explore.measured_minutes(
-                arm, folder, document, "ec-*/ts/**/job.inp", TS_MINUTES, wanted)
-            peaks = states
+                        notes.append(f"c{candidate['rank']}: {failure}")
+                for name, group in sorted(_dockings(document, chosen).items()):
+                    failure = explore.dock(arm, folder, env, document, group[0],
+                                           cores, preexisting)
+                    if failure:
+                        notes.append(f"{name}: {failure}")
+                with ThreadPoolExecutor(max_workers=min(cores, len(chosen))) as pool:
+                    jobs = {pool.submit(explore.push_candidate, arm, folder, env,
+                                        document, candidate, cores, preexisting):
+                            candidate["rank"] for candidate in chosen}
+                    for job, rank in jobs.items():
+                        failure = job.result()
+                        if failure:
+                            notes.append(f"c{rank}: {failure}")
+                states = explore.push_states(arm, folder, document, chosen, cores)
+                wanted = len(explore.top(document, chosen,
+                                         {rank: state["peak"]
+                                          for rank, state in states.items()},
+                                         explore.TOP))
+                minutes = explore.measured_minutes(
+                    arm, folder, document, "ec-*/ts/**/job.inp", TS_MINUTES,
+                    wanted)
+                peaks = states
+        except explore.Stopped as stop:
+            notes.append(str(stop))
     else:
         wanted = 0
         minutes = 0.0
@@ -526,11 +531,18 @@ def _run_ts(flags: _Flags, document: dict, path: Path) -> tuple:
             raise UsageError("explore --ts: no Candidate has been pushed: run "
                              "--push first")
         selected = pushed if mapped else explore.top(document, pushed, peaks, top)
-        for candidate in selected:
-            failure = explore.ts_candidate(arm, folder, env, document, candidate,
-                                           cores, preexisting)
-            if failure:
-                notes.append(f"c{candidate['rank']}: {failure}")
+        try:
+            for candidate in selected:
+                failure = explore.ts_candidate(arm, folder, env, document,
+                                               candidate, cores, preexisting)
+                if failure:
+                    notes.append(f"c{candidate['rank']}: {failure}")
+        except explore.Stopped as stop:
+            # A cut wait, a timed-out wait or a refused draft stops the
+            # command with its note and records no failure (#321).
+            notes.append(str(stop))
+            return ([f"stopped: {stop}"],
+                    {"ts": 0, "found": 0, "reactions": 0, "notes": notes})
         records = explore.ts_records(arm, folder, document, pushed, cores)
         # Every Candidate that has a passing TS, including one whose TS the
         # duplicate rule merged into another Candidate's.

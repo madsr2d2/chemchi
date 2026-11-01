@@ -51,6 +51,10 @@ def rank(stage: str) -> int:
 # so every `wait` gets one number it can pass to the binary.
 STEP_TIMEOUT_S = 6 * 3600
 
+# The exit status a step's own `orcamon` returns when Ctrl-C interrupted it
+# (the CLI's `EXIT_INTERRUPTED`): not a job failure (#321).
+INTERRUPTED = 130
+
 
 class ExploreError(Exception):
     """An exploration step cannot run: a missing file, a partner it cannot
@@ -61,12 +65,22 @@ class ExploreError(Exception):
 class Failure:
     """A chain line that failed: the job it names and why. `job` is empty for
     a writer the chain could not run (a refused set), which no per-EC failure
-    file records."""
+    file records. The reason is one line, so a table row holds it (#321)."""
     job: str
     reason: str
 
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "reason",
+                           " ".join(str(self.reason).split()))
+
     def __str__(self) -> str:
         return f"{self.job}: {self.reason}" if self.job else self.reason
+
+
+class Stopped(Exception):
+    """A step that stops the command without a job failure: an interrupted
+    run, a `wait` that timed out with its job still running, or a `derive`
+    that refused a draft. Nothing is recorded as a failure (#321)."""
 
 
 # --------------------------------------------------------------------------
@@ -350,8 +364,10 @@ def _failure_reason(view, job: str, fallback: str) -> str:
 def drive(arm, tree, env, view, lines: list, preexisting: set,
           plan: chain.Plan | None = None) -> Failure | None:
     """Run a chain's printed lines, resuming what the tree holds. Returns the
-    failed line as a `Failure`, or None when every line ran. A draft's
-    `%geom` block is added once `derive` has written it (#316)."""
+    failed line as a `Failure`, or None when every line ran. A cut wait, a
+    wait that timed out with its job still running, and a `derive` that
+    refused a draft raise `Stopped` instead: they record no failure (#321). A
+    draft's `%geom` block is added once `derive` has written it (#316)."""
     for line in lines:
         if line.startswith(("mkdir ", "mv ")):
             try:
@@ -377,6 +393,9 @@ def drive(arm, tree, env, view, lines: list, preexisting: set,
                 continue
         if verb == "run" and job in preexisting and not view.finished(job) \
                 and "--rerun" not in line:
+            if chain.status(arm, tree, env, job) in ("running", "quiet",
+                                                     "queued"):
+                raise Stopped(f"{job}: the job is still running")
             line += " --rerun"
         if verb == "propose":
             done = chain.execute(arm, tree, env, line)
@@ -389,9 +408,23 @@ def drive(arm, tree, env, view, lines: list, preexisting: set,
             draft = ""
         done = chain.execute(arm, tree, env, line)
         if done is None:
-            return Failure(job or line, "the run was stopped")
+            raise Stopped(f"{job or line}: the run was stopped")
+        if done.returncode < 0 or done.returncode == INTERRUPTED:
+            raise Stopped(f"{job or line}: the run was interrupted")
         if done.returncode != 0:
             text = (done.stdout + done.stderr).strip()[-300:]
+            if verb in ("derive", "displace"):
+                # `derive` refused the draft (a folder in its way, a blocked
+                # path): the command stops and prints it, as on master.
+                raise Stopped(f"{draft or job or line}: {text or 'refused'}")
+            if verb == "run" and "is already running" in text:
+                raise Stopped(f"{job}: {text}")
+            if verb == "wait":
+                shown = chain.status(arm, tree, env, job)
+                if shown not in ("failed", "stopped"):
+                    raise Stopped(f"{job}: the wait stopped before it finished"
+                                  f" ({text or shown})")
+                return Failure(job, _failure_reason(view, job, text))
             return Failure(job or line, _failure_reason(view, job, text)
                            if job else text or "failed")
         if verb in ("derive", "displace") and plan is not None:
@@ -910,17 +943,24 @@ def ec_stage(reader, ec: str, reference=None, reference_product=None,
                                               **_element_changes(rc_elements, rc_bonds,
                                                                  pc_bonds)}])
         offer(best)
+    elif failed is not None:
+        # A chain that ended on a failed job without a passing TS is job
+        # failed, whatever its other jobs reached: never gate failed or no
+        # stable product (#321). Its `ts` is the TS job that ended it, when
+        # one did.
+        return answer(JOB_FAILED, job=failed["job"],
+                      reason=failed["reason"] or "failed",
+                      ts=(failed["job"]
+                          if failed["job"].endswith("/ts") else None))
     elif ts_jobs:
         reason = _no_barrier(reader, ec, document) if target_match is True else None
         if reason is not None:
             offer(answer("no barrier", reacting_pair=reacting,
-                         target=target_match, reason=reason))
+                         target=target_match, reason=reason, ts=ts_jobs[0]))
         else:
             offer(answer("gate failed", reacting_pair=reacting,
-                         target=target_match, reason="no TS passed the gate"))
-    if failed is not None:
-        offer(answer(JOB_FAILED, job=failed["job"],
-                     reason=failed["reason"] or "failed"))
+                         target=target_match, reason="no TS passed the gate",
+                         ts=ts_jobs[0]))
     if not candidates:
         return None
     return max(candidates, key=lambda item: rank(item["stage"]))
@@ -977,8 +1017,8 @@ def miss_stage(plan: chain.Plan, candidate: dict, numbers: list,
     if found is None:
         return "built failed" if pushed else NOT_PUSHED
     if found["stage"] == JOB_FAILED:
-        return (f"{JOB_FAILED}: {found.get('job', '')} "
-                f"({found.get('reason') or 'failed'})")
+        reason = " ".join(str(found.get("reason") or "failed").split())
+        return f"{JOB_FAILED}: {found.get('job', '')} ({reason})"
     return found["stage"]
 
 
@@ -1182,23 +1222,30 @@ def read_status(tree, document: dict, arm=None, cores: int = 1,
     except Exception:  # noqa: BLE001 -- a tree that cannot answer counts none
         states = {}
     counts["reached"] = sum(1 for state in states.values() if state["reached"])
-    for candidate in pushed:
+    for candidate in document["candidates"]:
         rank = candidate["rank"]
         row = rows[rank]
         row["reached"] = bool(states.get(rank, {}).get("reached"))
         row["push_peaks"] = states.get(rank, {}).get("peaks") or {}
+        folder = tree / f"c{rank}"
+        pushed_here = folder.is_dir() and any(
+            (ec / "push" / "s1").is_dir() for ec in sorted(folder.glob("ec-*")))
         try:
             plan = plan_for(arm, tree, document, candidate, cores, stage="push")
         except Exception:  # noqa: BLE001 -- the same tree cannot be read
+            row["stage"] = "not searched" if pushed_here else "not pushed"
             continue
         numbers = ec_numbers(plan, plan.dock)
         ecs = [f"c{rank}/ec-{number}" for number in numbers]
         found = _candidate_found(reader, ecs)
         if found is not None:
             row["ts"] = found.get("ts")
-        if ts_started(tree, rank):
-            row["stage"] = miss_stage(plan, candidate, numbers)
-        else:
+        if found is not None or ts_started(tree, rank):
+            # The same function as the table's miss lines, so a status row
+            # and the table never disagree (#321).
+            row["stage"] = miss_stage(plan, candidate, numbers,
+                                      pushed=pushed_here)
+        elif pushed_here:
             row["stage"] = "not searched"
     if records is None:
         try:

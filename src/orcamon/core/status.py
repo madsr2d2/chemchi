@@ -84,7 +84,9 @@ def compute_status(
         if queued:
             return Status.QUEUED
         return Status.RUNNING if alive else Status.NOT_RUN
-    if state.crashed_marker:
+    if state.crashed_marker or state.neb_lost_image is not None:
+        # A lost NEB image is an error ORCA printed (`GBW-File … not found`),
+        # whether or not its `run.cpp` marker follows (#321).
         return Status.FAILED
     if state.normal_completion:
         return Status.FINISHED

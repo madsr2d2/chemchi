@@ -875,6 +875,11 @@ class JobState:
 
         if OPT_MAXITER_RE.search(line):
             self.opt_maxiter_reached = True
+            # The maxiter box ends the optimisation it belongs to. A NEB-TS
+            # prints its NEB convergence banner first and then hits the limit
+            # in the TS optimisation that follows, so that banner no longer
+            # says this job converged (#321).
+            self.opt_converged = False
             if self.scan_step is not None and self.scan_step not in self.maxiter_scan_steps:
                 self.maxiter_scan_steps.append(self.scan_step)
 
