@@ -22649,7 +22649,7 @@ def test_explore_ts_runs_the_top_candidates_by_push_peak():
               f"{sorted(path.name for path in (folder / 'c1' / 'ec-1').iterdir())}")
         code, out, err = _explore(root, folder, "--status")
         check("--status reports the TS tier",
-              code == 0 and "ts: 2 NEB-TS, 2 with a TS" in out,
+              code == 0 and "ts: 2 NEB-TS, 2 TSs found" in out,
               f"exit {code} {(out + err)[:300]}")
 
 
@@ -23566,6 +23566,141 @@ def test_explore_ranks_job_failed_lowest_and_the_docs_name_it():
     miss = skill.split("**miss stage**", 1)[1].split("\n\n", 1)[0]
     check("explore.md's miss-stage list names job failed",
           "job failed" in miss, miss[:300])
+
+
+def test_explore_status_lists_each_candidate_and_bumps_its_schema():
+    print("\n#316: --status gives one line per Candidate and a candidates list "
+          "in JSON, under its own schema")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        items = [{"rank": 1, "second": True, "target": _explore_target(True),
+                  "push": [0.0, 0.006, 0.004, 0.002, 0.001, 0.0005],
+                  "ts": {"ts_energy": -74.99}}]
+        folder, prepared, standins = _explore_ts_folder(root, items)
+        with _explore_chain_env(root, folder, prepared):
+            _explore(root, folder, "--ts", *_explore_binaries(root, standins),
+                     "--cores", "1")
+        code, out, err = _explore(root, folder, "--status")
+        lines = out.strip().splitlines()
+        row = next((line for line in lines if line.startswith("c1  ")), "")
+        check("one text line per Candidate holds its rank, stage, reached flag, "
+              "per-EC peak and TS",
+              code == 0 and "hit" in row and "reached the product" in row
+              and "ec-1" in row and "c1/ec-1/ts" in row,
+              f"exit {code} {lines[-4:]} {err[-200:]}")
+        code, doc, err = _json(["--root", str(root), "--liveness", "mtime",
+                                "--no-cache", "explore", str(folder),
+                                "--status"])
+        candidates = (doc or {}).get("candidates")
+        first = candidates[0] if isinstance(candidates, list) and candidates else {}
+        check("--json carries a candidates list with the same fields",
+              code == 0 and isinstance(candidates, list) and len(candidates) == 1
+              and set(first) == {"rank", "stage", "reached", "push_peaks", "ts"}
+              and first.get("rank") == 1 and first.get("stage") == "hit"
+              and first.get("reached") is True
+              and list((first.get("push_peaks") or {}).keys()) == ["ec-1"]
+              and first.get("ts") == "c1/ec-1/ts",
+              f"exit {code} {first} {err[-200:]}")
+        check("and its schema is higher than the outer 1",
+              doc is not None and doc.get("schema") == 2,
+              f"{doc and doc.get('schema')}")
+
+
+def test_explore_status_is_capped_by_max_lines():
+    print("\n#316: --status's per-Candidate lines are under --max-lines")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        products = [{"smiles": "CO", "charge": 0, "unpaired": 0},
+                    {"smiles": "CC", "charge": 0, "unpaired": 0},
+                    {"smiles": "CCO", "charge": 0, "unpaired": 0}]
+        folder = _screen_folder(root, products)
+        binary = _screen_standin(root, _screen_results(
+            products, [{"energy": -30.0}] * len(products)))
+        with _screen_env(root):
+            _explore(root, folder, "--screen", "--solvent", "none",
+                     "--xtb", str(binary), "--cores", "1")
+        code, out, err = _explore(root, folder, "--status", "--max-lines", "4")
+        lines = out.strip().splitlines()
+        check("--max-lines caps the totals and the Candidate lines",
+              code == 0 and len(lines) == 4
+              and "more lines" in lines[-1] and "--json" in lines[-1],
+              f"exit {code} {lines} {err[-200:]}")
+
+
+def test_explore_counts_agree_between_stdout_and_the_table_header():
+    print("\n#316: stdout and explore.md count searched, TS found and "
+          "reactions the same way")
+    import re
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        items = [
+            {"rank": 1, "second": True, "target": _explore_target(True),
+             "push": [0.0, 0.006, 0.004, 0.002, 0.001, 0.0005],
+             "ts": {"ts_energy": -74.99}},
+            {"rank": 2, "second": False, "target": _explore_target(False),
+             "push": [0.0, 0.004, 0.003, 0.002, 0.001, 0.0005],
+             "ts": {"ts_energy": -74.98, "imaginary": -20.0}},
+        ]
+        folder, prepared, standins = _explore_ts_folder(root, items)
+        with _explore_chain_env(root, folder, prepared):
+            code, out, err = _explore(root, folder, "--ts",
+                                      *_explore_binaries(root, standins),
+                                      "--cores", "1")
+        header = next((line for line in (folder / "explore.md").read_text().splitlines()
+                       if "TS found" in line and "Candidates" in line), "")
+        printed = re.search(r"ts: (\d+) Candidates . TS found: (\d+) . "
+                            r"reactions: (\d+)", out)
+        table = re.search(r"searched (\d+) . TS found (\d+) . reactions (\d+)",
+                          header)
+        check("the three numbers are the same on stdout and in the header",
+              code == 0 and printed is not None and table is not None
+              and printed.groups() == table.groups(),
+              f"exit {code} printed {printed and printed.groups()} "
+              f"header {table and table.groups()} {(out + err)[-300:]}")
+        check("two Candidates searched, one distinct TS, one reaction",
+              printed is not None and printed.groups() == ("2", "1", "1"),
+              f"{printed and printed.groups()}")
+
+
+def test_explore_push_peak_is_the_best_ec_and_top_picks_it():
+    print("\n#316: a Candidate's push peak is its best EC's, so --top ranks "
+          "by the best start")
+    import json
+    import tempfile
+    from pathlib import Path
+    from orcamon.core import explore
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, _prepared, _entry = _explore_three_ec_folder(
+            root, numbers=(1, 2), peaks=(54.0, 60.0))
+        document = json.loads((folder / "candidates.json").read_text())
+        with explore.launcher() as (bin_dir, env):
+            arm = explore.Arm(bin_dir, env)
+            states = explore.push_states(arm, folder, document,
+                                         document["candidates"], 1)
+        peaks = states[1]["peaks"]
+        check("the two ECs carry 54 and 60 kcal/mol",
+              abs(peaks.get("ec-1", 0.0) - 54.0) < 0.02
+              and abs(peaks.get("ec-2", 0.0) - 60.0) < 0.02, f"{peaks}")
+        check("the Candidate's push peak is its best EC's 54",
+              abs(states[1]["peak"] - 54.0) < 0.02, f"{states[1]['peak']}")
+        other = json.loads(json.dumps(document["candidates"][0]))
+        other["rank"] = 2
+        chosen = explore.top(document, [document["candidates"][0], other],
+                             {1: states[1]["peak"], 2: 57.0}, 1)
+        check("--top 1 picks the 54 peak over the 57 one",
+              [candidate["rank"] for candidate in chosen] == [1],
+              f"{[candidate['rank'] for candidate in chosen]}")
 
 
 def _resolved_shape(document, atoms):
@@ -34053,6 +34188,10 @@ TESTS = [
     "test_explore_names_a_crashed_ec_job_failed_with_its_reason",
     "test_explore_names_a_candidate_by_its_furthest_ec_stage",
     "test_explore_ranks_job_failed_lowest_and_the_docs_name_it",
+    "test_explore_status_lists_each_candidate_and_bumps_its_schema",
+    "test_explore_status_is_capped_by_max_lines",
+    "test_explore_counts_agree_between_stdout_and_the_table_header",
+    "test_explore_push_peak_is_the_best_ec_and_top_picks_it",
     "test_explore_is_registered_and_named_in_the_skill",
     "test_propose_product_bounds_its_search",
     "test_build_replaces_the_picked_atoms",

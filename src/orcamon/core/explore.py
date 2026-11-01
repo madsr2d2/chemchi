@@ -467,25 +467,30 @@ def push_candidate(arm, tree, env, document: dict, candidate: dict, cores: int,
 
 
 def push_states(arm, tree, document: dict, candidates: list, cores: int) -> dict:
-    """Each Candidate's push peak, and whether its push reached the product,
-    read from the jobs that hold both. The peak is the highest of s1..sN
-    minus S, in kcal/mol."""
+    """Each Candidate's push peak per EC, and whether its push reached the
+    product, read from the jobs that hold both. An EC's peak is the highest
+    of s1..sN minus S, in kcal/mol; the Candidate's is its best EC's, the
+    lowest, so `--top` ranks by the best start (#316)."""
     states = {}
     for candidate in candidates:
         plan = plan_for(arm, tree, document, candidate, cores, stage="push")
         numbers = ec_numbers(plan, plan.dock)
-        peaks, reached = [], False
+        peaks, reached = {}, False
         for number in numbers:
             ec = f"c{candidate['rank']}/ec-{number}"
             profile = plan.push_profile(ec)
             if profile:
-                peaks.append((max(profile[1:]) - profile[0]) * HARTREE_KCAL)
+                peaks[f"ec-{number}"] = (max(profile[1:]) - profile[0]) * HARTREE_KCAL
             source = plan.source(ec)
             if plan.view is not None and plan.view.finished(f"{ec}/target"):
                 if plan.check(source, f"{ec}/target", f"{ec}/set.json") is True:
                     reached = True
-        states[candidate["rank"]] = {"peak": max(peaks) if peaks else None,
-                                     "reached": reached}
+        values = list(peaks.values())
+        states[candidate["rank"]] = {
+            "peak": min(values) if values else None,
+            "reached": reached,
+            "peaks": peaks,
+        }
     return states
 
 
@@ -1035,11 +1040,9 @@ def reaction_energy(document: dict, reaction: dict):
     return None
 
 
-def render_table(document: dict, candidates: list, records: list,
-                 misses: list, counts: dict, unsearched=None) -> str:
-    """`explore.md`: one row per observed reaction, then each reaction's
-    distinct TSs, then the Candidates that ended without one, and apart from
-    them the Candidates a `--top` left unsearched, with their push peak."""
+def reaction_groups(records: list) -> list:
+    """The observed reactions `records` hold, one group of distinct TSs each,
+    in the order the first TS of each was found."""
     groups: list = []
     for record in records:
         for group in groups:
@@ -1048,16 +1051,35 @@ def render_table(document: dict, candidates: list, records: list,
                 break
         else:
             groups.append([record])
+    return groups
+
+
+def result_counts(tree, candidates: list, records: list) -> dict:
+    """The three counts `--ts` prints and `explore.md`'s header carries, from
+    one place: the Candidates that entered the TS tier, the distinct TSs that
+    passed the gate, and the distinct observed reactions (#316)."""
+    searched = sum(1 for candidate in candidates
+                   if ts_started(tree, candidate["rank"]))
+    return {"searched": searched, "ts": len(records),
+            "reactions": len(reaction_groups(records))}
+
+
+def render_table(document: dict, candidates: list, records: list,
+                 misses: list, counts: dict, unsearched=None) -> str:
+    """`explore.md`: one row per observed reaction, then each reaction's
+    distinct TSs, then the Candidates that ended without one, and apart from
+    them the Candidates a `--top` left unsearched, with their push peak."""
+    groups = reaction_groups(records)
     groups.sort(key=lambda group: (min(item["barrier"] if item["barrier"]
                                        is not None else float("inf")
                                        for item in group),
                                    changes_text(group[0]["reaction"]["changes"])))
     lines = [f"# The reactions of {' + '.join(partner.get('smiles') or '?' for partner in document['partners'])}",
              "",
-             (f"Candidates {counts['candidates']} \u00b7 stable {counts['stable']} \u00b7 "
+             (f"Candidates {counts['candidate_count']} \u00b7 stable {counts['stable']} \u00b7 "
               f"under the ceiling {counts['kept']} \u00b7 pushed {counts['pushed']} \u00b7 "
-              f"reached the product {counts['reached']} \u00b7 NEB-TS {counts['neb']} \u00b7 "
-              f"TS found {counts['ts']} \u00b7 reactions {len(groups)}"),
+              f"reached the product {counts['reached']} \u00b7 searched {counts['searched']} \u00b7 "
+              f"TS found {counts['ts']} \u00b7 reactions {counts['reactions']}"),
              "",
              "Barriers are exploratory GFN2-xTB, E(TS) \u2212 E(RC); \u0394G\u2021 has "
              "no standard-state term here because RC, TS and PC are one species each.",
@@ -1106,23 +1128,32 @@ def _number(value, sign: str = "") -> str:
     return f"{value:{sign}.1f}"
 
 
-def read_status(tree, document: dict, arm=None, cores: int = 1) -> dict:
-    """The counts `--status` prints, read from the document and the jobs.
+def read_status(tree, document: dict, arm=None, cores: int = 1,
+                records: list | None = None) -> dict:
+    """The totals and each Candidate's state `--status` prints.
 
     A count is a result, not an attempt: `reached` counts the Candidates whose
-    Target complex holds the product, by the same check `--push` prints, and
-    `ts` counts the Candidates with a passing TS, the gate's verdict. Both
-    need the tree read through an arm; without one they stay 0 (#313)."""
+    Target complex holds the product, by the same check `--push` prints.
+    `searched`, `ts` and `reactions` are `result_counts`'s, the same three
+    `--ts` prints and `explore.md`'s header carries (#316). Each Candidate's
+    row names its rank, stage, reached flag, push peak per EC and its TS job;
+    a tree read without an arm cannot give the job-derived fields (#313)."""
     tree = Path(tree)
     results = [candidate["screen"] for candidate in document["candidates"]
                if candidate["screen"] is not None]
+    rows = {candidate["rank"]: {
+        "rank": candidate["rank"], "stage": "not pushed", "reached": False,
+        "push_peaks": {}, "ts": None}
+        for candidate in document["candidates"]}
     counts = {
-        "candidates": len(document["candidates"]),
+        "candidates": rows,
+        "candidate_count": len(document["candidates"]),
         "stable": sum(1 for result in results if result["stable"]),
         "unstable": sum(1 for result in results if not result["stable"]),
         "open_shell": sum(1 for result in results if result["open_shell"]),
         "screened": bool(results),
-        "kept": 0, "pushed": 0, "reached": 0, "ts": 0, "neb": 0,
+        "kept": 0, "pushed": 0, "reached": 0, "searched": 0, "ts": 0,
+        "reactions": 0, "neb": 0,
     }
     ceiling = document.get("ceiling")
     if ceiling is not None or one_consent(document):
@@ -1140,7 +1171,10 @@ def read_status(tree, document: dict, arm=None, cores: int = 1) -> dict:
             neb += 1
     counts["pushed"] = len(pushed)
     counts["neb"] = neb
-    if arm is None or not pushed:
+    if arm is None:
+        counts["candidates"] = [rows[candidate["rank"]]
+                                for candidate in document["candidates"]]
+        counts.update(result_counts(tree, document["candidates"], []))
         return counts
     reader = chain.Reader(arm, tree)
     try:
@@ -1148,18 +1182,32 @@ def read_status(tree, document: dict, arm=None, cores: int = 1) -> dict:
     except Exception:  # noqa: BLE001 -- a tree that cannot answer counts none
         states = {}
     counts["reached"] = sum(1 for state in states.values() if state["reached"])
-    found = 0
     for candidate in pushed:
+        rank = candidate["rank"]
+        row = rows[rank]
+        row["reached"] = bool(states.get(rank, {}).get("reached"))
+        row["push_peaks"] = states.get(rank, {}).get("peaks") or {}
         try:
             plan = plan_for(arm, tree, document, candidate, cores, stage="push")
         except Exception:  # noqa: BLE001 -- the same tree cannot be read
             continue
         numbers = ec_numbers(plan, plan.dock)
-        if any(passing(reader, f"c{candidate['rank']}/ec-{number}",
-                       plan.set_pairs(f"c{candidate['rank']}/ec-{number}"))
-               for number in numbers):
-            found += 1
-    counts["ts"] = found
+        ecs = [f"c{rank}/ec-{number}" for number in numbers]
+        found = _candidate_found(reader, ecs)
+        if found is not None:
+            row["ts"] = found.get("ts")
+        if ts_started(tree, rank):
+            row["stage"] = miss_stage(plan, candidate, numbers)
+        else:
+            row["stage"] = "not searched"
+    if records is None:
+        try:
+            records = ts_records(arm, tree, document, pushed, cores)
+        except Exception:  # noqa: BLE001 -- the same tree cannot be read
+            records = []
+    counts.update(result_counts(tree, document["candidates"], records))
+    counts["candidates"] = [rows[candidate["rank"]]
+                            for candidate in document["candidates"]]
     return counts
 
 

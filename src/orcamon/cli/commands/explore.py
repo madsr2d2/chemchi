@@ -51,6 +51,10 @@ DEFAULT_CEILING = 60
 # unscreened. The screen is analysis, not a job: nothing survives the call.
 SCREEN_TIMEOUT_S = 900.0
 
+# `explore --status --json` has its own schema, apart from the outer one every
+# command carries: 2 added `candidates`, one row per Candidate.
+STATUS_SCHEMA = 2
+
 
 def add_arguments(p) -> None:
     p.add_argument("folder", metavar="REACTION_FOLDER",
@@ -60,7 +64,7 @@ def add_arguments(p) -> None:
                       help="run the product screen: optimise every product in the "
                            "run's solvent and record what held")
     tier.add_argument("--status", action="store_true",
-                      help="print where the folder stands")
+                      help="print where the folder stands and each Candidate's stage")
     tier.add_argument("--push", action="store_true",
                       help="dock each Reacting pair and push every Candidate under "
                            "the ceiling to its Target complex")
@@ -281,25 +285,32 @@ def _screen_lines(document: dict) -> list:
 
 
 def _status_lines(document: dict, counts: dict) -> list:
-    lines = [f"candidates: {counts['candidates']}"]
+    lines = [f"candidates: {len(counts['candidates'])}"]
     if not counts["screened"]:
         lines.append("screen: not run")
-        return lines
-    lines.append(f"screen: {counts['stable']} stable, {counts['unstable']} unstable, "
-                 f"{counts['open_shell']} open-shell")
-    if explore.one_consent(document):
-        lines.append("ceiling: none (the mapped reaction's Candidate)")
-    elif document["ceiling"] is None:
-        lines.append("ceiling: not chosen")
-        return lines
     else:
-        lines.append(f"ceiling: {document['ceiling']:g} kcal/mol")
-    lines.append(f"push: {counts['pushed']} pushed, {counts['reached']} reached "
-                 f"the product")
-    if counts["neb"] or counts["ts"]:
-        lines.append(f"ts: {counts['neb']} NEB-TS, {counts['ts']} with a TS")
-    else:
-        lines.append("ts: not run")
+        lines.append(f"screen: {counts['stable']} stable, {counts['unstable']} unstable, "
+                     f"{counts['open_shell']} open-shell")
+        if explore.one_consent(document):
+            lines.append("ceiling: none (the mapped reaction's Candidate)")
+        elif document["ceiling"] is None:
+            lines.append("ceiling: not chosen")
+        else:
+            lines.append(f"ceiling: {document['ceiling']:g} kcal/mol")
+        lines.append(f"push: {counts['pushed']} pushed, {counts['reached']} reached "
+                     f"the product")
+        if counts["neb"] or counts["ts"]:
+            lines.append(f"ts: {counts['neb']} NEB-TS, {counts['ts']} TSs found")
+        else:
+            lines.append("ts: not run")
+    for row in counts["candidates"]:
+        peaks = " \u00b7 ".join(f"{ec} {value:+.1f}"
+                                for ec, value in row["push_peaks"].items())
+        lines.append(
+            f"c{row['rank']}  {row['stage']}  "
+            f"{'reached the product' if row['reached'] else 'not reached'}  "
+            f"{peaks or 'no push peak'}  "
+            f"{row['ts'] or 'no TS'}")
     return lines
 
 
@@ -546,30 +557,16 @@ def _run_ts(flags: _Flags, document: dict, path: Path) -> tuple:
             numbers = explore.ec_numbers(plan, plan.dock)
             missed.append((candidate, explore.miss_stage(
                 plan, candidate, numbers, pushed=peaks.get(rank) is not None)))
-        counts = explore.read_status(folder, document, arm)
-        counts["reactions"] = sum(1 for _ in _groups(records))
+        counts = explore.read_status(folder, document, arm, records=records)
         table = explore.render_table(document, chosen, records, missed, counts,
                                      unsearched)
         (folder / "explore.md").write_text(table)
-        found = len(records)
-    lines = [f"ts: {len(selected)} Candidates \u00b7 TS found: {found} \u00b7 "
+    lines = [f"ts: {counts['searched']} Candidates \u00b7 TS found: {counts['ts']} \u00b7 "
              f"reactions: {counts['reactions']}",
              f"wrote {folder / 'explore.md'}"]
     lines += notes
-    return lines, {"ts": len(selected), "found": found,
+    return lines, {"ts": counts["searched"], "found": counts["ts"],
                    "reactions": counts["reactions"], "notes": notes}
-
-
-def _groups(records: list) -> list:
-    found = []
-    for record in records:
-        for group in found:
-            if explore._same_reaction(group[0], record):
-                group.append(record)
-                break
-        else:
-            found.append([record])
-    return found
 
 
 def handler(args) -> Result:
@@ -583,9 +580,10 @@ def handler(args) -> Result:
             arm = explore.Arm(launcher[0], launcher[1])
             counts = explore.read_status(Path(flags.folder), document, arm)
         lines = _status_lines(document, counts)
-        return Result(doc={"folder": str(Path(flags.folder)), "tier": "status",
+        return Result(doc={"schema": STATUS_SCHEMA,
+                           "folder": str(Path(flags.folder)), "tier": "status",
                            **counts},
-                      lines=lines, code=EXIT_OK, capped=False)
+                      lines=lines, code=EXIT_OK)
     if flags.push:
         lines, extra = _run_push(flags, document, path)
         return Result(doc={"folder": str(Path(flags.folder)), "tier": "push",

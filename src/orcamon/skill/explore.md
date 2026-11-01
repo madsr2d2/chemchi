@@ -44,7 +44,10 @@ folder:
 - `--ts` runs NEB-TS, its gate, the IRC and the fallback for the top
   Candidates by push peak, and writes `explore.md`.
 
-`--status` prints where the folder stands and starts no job.
+`--status` prints where the folder stands and starts no job. Under the
+totals it gives one line per Candidate: its rank, stage, whether it reached
+its product, its push peak on each EC, and the TS it found. `--json` carries
+the same rows under `candidates`, with its own `schema`.
 
 ## Present the partners
 
@@ -153,9 +156,10 @@ per distinct Reacting pair, under `dock-<A>-<B>/`, and runs each Candidate's
 chain on those encounter complexes under `c<rank>/ec-G/`: the optimised
 encounter complex, the set resolved onto it, the Aligned EC with its drift
 rule, the push steps and the Target complex. It records whether each
-Candidate's push reached its product, and its **push peak**: the highest of
-the push steps minus the start, in kcal/mol. The small optimisations are
-single-core jobs run several at once.
+Candidate's push reached its product, and its **push peak**: on each EC the
+highest push step minus the start, in kcal/mol, and for the Candidate the
+lowest of those, its best EC's. The small optimisations are single-core jobs
+run several at once.
 
 `orcamon explore FOLDER --ts [--top K]` takes the top K Candidates by push
 peak, per docking, and runs NEB-TS, the gate, the duplicate rule, the IRC with
@@ -176,6 +180,9 @@ on a failed job is named `job failed` with the job and its reason.
 `explore.md` in the Reaction folder has one row per observed reaction, keyed
 by the observed condensed graph's isomorphism class: its changes (for
 example `forms C–O · breaks O–H`), its reaction energy, and its best barrier.
+Its header counts the Candidates that entered the TS search, the distinct TSs
+that passed the gate, and the distinct reactions the IRCs observed; the same
+three numbers are what `--ts` prints.
 Under each reaction, every distinct TS is listed by barrier, with its
 imaginary frequency, the Candidate that found it, and its **Seed set**: the
 TS, its optimised EC, and its RC and PC jobs. Every Candidate under the

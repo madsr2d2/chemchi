@@ -430,7 +430,7 @@ def run_exploration(arm, root, document, binaries, cores, limit_seconds, outcome
         hits = _exploration_hits(document, in_scope, records)
         cpu_s = round(screen_seconds + _job_wall_seconds(arm, tree, env), 1)
         funnel = {
-            "Candidates": counts["candidates"],
+            "Candidates": counts["candidate_count"],
             "stable": counts["stable"],
             "under the ceiling": counts["kept"],
             "pushed": counts["pushed"],
@@ -445,7 +445,7 @@ def run_exploration(arm, root, document, binaries, cores, limit_seconds, outcome
                       "verdict": "hit" if hits[entry["id"]] else "miss",
                       "stage": "hit" if hits[entry["id"]] else "miss",
                       "wall_s": cpu_s, "funnel": funnel,
-                      "candidates": counts["candidates"],
+                      "candidates": counts["candidate_count"],
                       "reached": hits[entry["id"]], "ts": len(records),
                       "target": None, "reason": None, "job": None,
                       "reacting_pair": None, "product_graph_matches": None,

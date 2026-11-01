@@ -122,7 +122,11 @@ An IRC direction that stopped at MaxIter before reaching a minimum raises
 
 Every command's `--json` prints one document, `{"schema": 1, ...}`, and
 nothing else on stdout. That outer `schema` is the same for every
-command. Units are in the key names (`_eh`, `_kj_mol`, `_s`); an
+command, except `explore --status`: its document carries its own `schema`,
+currently 2. Schema 2 added `candidates`, one row per Candidate with its
+`rank`, `stage`, `reached` flag, `push_peaks` (its peak in kcal/mol per EC)
+and `ts` (its TS job, or null); schema 1 had the totals only. Units are in
+the key names (`_eh`, `_kj_mol`, `_s`); an
 absent value is `null`. `show --json` carries the full report under
 `"job"`, with these keys:
 
@@ -2257,7 +2261,7 @@ options:
                         state cache
   --screen              run the product screen: optimise every product in the run's
                         solvent and record what held
-  --status              print where the folder stands
+  --status              print where the folder stands and each Candidate's stage
   --push                dock each Reacting pair and push every Candidate under the
                         ceiling to its Target complex
   --ts                  run NEB-TS, its gate, the IRC and the push fallback for the top
