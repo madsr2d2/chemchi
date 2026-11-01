@@ -666,6 +666,10 @@ class Plan:
         self.numbers = list(range(1, self.ecs + 1))
         self.pal = pal_keyword(cores, self.ecs)
         self.settle_ecs()
+        # A plan that renders or runs its ECs together divides the cores
+        # between the chains that run. An exploration's tier sets its own PAL
+        # after this, and `settle_ecs` never touches it again (#316).
+        self.pal = pal_keyword(cores, max(1, len(self.numbers)))
         # The set's solvent, or None for TS-tools' gas phase.
         self.solvent = run.get("solvent")
         # An experiment, off by default: the NEB-TS takes the push's peak
