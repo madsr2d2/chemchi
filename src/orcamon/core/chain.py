@@ -675,8 +675,8 @@ class Plan:
     def settle_ecs(self) -> None:
         """Once the docking job has finished, the ECs are the guest points it
         kept a pose for: a guest DOCKER docked none of is no EC, and the run
-        goes on with the rest (#297). The cores are divided between the
-        chains that run."""
+        goes on with the rest (#297). A tier owns its PAL, so this settles the
+        numbers only (#316)."""
         if self.view is None or not self.points or not self.view.finished(self.dock):
             return
         kept = {row.get("point") for row in self.view.scan(self.dock)
@@ -685,7 +685,6 @@ class Plan:
             return
         self.numbers = [number for number in range(1, self.ecs + 1)
                         if number in kept]
-        self.pal = pal_keyword(self.cores, max(1, len(self.numbers)))
 
     # -- who docks what ---------------------------------------------------
 
@@ -1834,12 +1833,17 @@ def write_run_json(tree, document: dict) -> None:
 def geom_lines(path, lines: list) -> None:
     """`lines` added to a draft's multi-line `%geom` block, or a new block of
     them before its geometry line when it has none: a second `%geom` block
-    beside the inherited one is never written."""
+    beside the inherited one is never written, and a line the draft already
+    carries is not repeated."""
     try:
         text = Path(path).read_text()
     except OSError:
         return
-    body = "".join(f"  {line}\n" for line in lines)
+    present = {line.strip().lower() for line in text.splitlines()}
+    body = "".join(f"  {line}\n" for line in lines
+                   if line.strip().lower() not in present)
+    if not body:
+        return
     opener = re.search(r"^[ \t]*%geom[ \t]*\n", text, re.MULTILINE | re.IGNORECASE)
     if opener is not None:
         Path(path).write_text(text[:opener.end()] + body + text[opener.end():])
@@ -1853,15 +1857,38 @@ def geom_lines(path, lines: list) -> None:
 
 def opt_geom(path) -> None:
     """The `MaxIter` `explore.md` puts on the optimised EC's draft, which
-    every later draft of the chain keeps."""
+    every later optimising draft of the chain keeps (#316)."""
     geom_lines(path, [f"MaxIter {MAX_ITER}"])
 
 
 def ts_geom(path, atoms) -> None:
-    """The `%geom` lines `explore.md` adds to a TS draft: an exact Hessian
-    and every atom the set changes."""
-    geom_lines(path, ["Calc_Hess true",
+    """The `%geom` lines `explore.md` adds to a TS draft: the chain's
+    `MaxIter`, an exact Hessian and every atom the set changes, in one block."""
+    geom_lines(path, [f"MaxIter {MAX_ITER}", "Calc_Hess true",
                       f"TS_Active_Atoms {{{' '.join(str(atom) for atom in atoms)}}} end"])
+
+
+# Every draft the chain optimises, by its path: the optimised EC, the align
+# steps and the Aligned EC, the push steps and the Target complex, the NEB-TS
+# (whose TS optimisation it governs), the push fallback's OptTS, and the RC and
+# PC endpoints and their retries. The IRC is not one: it keeps --irc-steps.
+OPTIMISING_DRAFT_RE = re.compile(
+    r"/(?:opt|align/s\d+|aligned-constrained|aligned|target|push/s\d+|ts"
+    r"|RC|PC|RC-\d+|PC-\d+)$")
+
+
+def draft_geom(plan: Plan, tree, draft: str) -> None:
+    """Give the draft `draft` the `%geom` block its job calls for, once it has
+    been written. The push fallback's OptTS gets the TS lines; every other
+    optimising draft gets `MaxIter 400` (#316)."""
+    if not draft or not OPTIMISING_DRAFT_RE.search(draft):
+        return
+    path = Path(tree) / draft / "job.inp"
+    if draft.endswith("/push/ts"):
+        plan_ec = draft.rsplit("/push/ts", 1)[0]
+        ts_geom(path, plan.set_atoms(plan_ec))
+    else:
+        opt_geom(path)
 
 
 def run_key(run: dict) -> tuple:
@@ -2111,6 +2138,10 @@ def _run_once(arm, tree, run, entry, drafts, cores, limit_seconds, binaries,
     ec_i, ec_j = plan.docked() or (plan.host_atom,
                                    found[plan.host].count + plan.guest_atom)
     plan.settle_ecs()
+    # The benchmark arm runs its ECs side by side, so its PAL divides the
+    # cores between the chains that run; the exploration's tiers set their
+    # own (#316).
+    plan.pal = pal_keyword(cores, max(1, len(plan.numbers)))
 
     def chain(number: int) -> None:
         ec = f"ec-{number}"
@@ -2150,10 +2181,7 @@ def _run_once(arm, tree, run, entry, drafts, cores, limit_seconds, binaries,
                     log(f"{line} -> {' '.join((done.stdout or '').split())}")
                 if verb == "derive":
                     draft = _draft_of(line)
-                    if draft.endswith("/opt"):
-                        opt_geom(tree / draft / "job.inp")
-                    if draft.endswith("/push/ts"):
-                        ts_geom(tree / draft / "job.inp", plan.set_atoms(ec))
+                    draft_geom(plan, tree, draft)
                     if done is not None and done.returncode != 0:
                         state["failed"].append(refused(done, line))
                         return

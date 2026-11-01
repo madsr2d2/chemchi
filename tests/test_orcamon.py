@@ -23138,6 +23138,252 @@ def test_explore_push_uses_the_partner_jobs_the_candidates_name():
               f"exit {code} {(out + err)[:400]} {docked[:300]}")
 
 
+def _explore_three_ec_folder(root):
+    """A Reaction folder whose Candidate has three encounter complexes: a
+    methane host and a flexible butane guest (whose reactions are not the
+    point), their finished push chains written directly, and the NEB-TS and
+    fallback outputs the stand-in ORCA copies. Returns (folder, prepared,
+    entry)."""
+    import json
+    from orcamon.core import chain
+    from orcamon.core.geometry import read_xyz
+
+    folder = root / "reaction"
+    (folder / "partners").mkdir(parents=True, exist_ok=True)
+    for name, smiles in (("A", "C"), ("B", "CCCC")):
+        code, out, err = _orcamon(["--root", str(root), "--liveness", "mtime",
+                                   "--no-cache", "new", "--smiles", smiles,
+                                   "--no-focus", "--draft",
+                                   str(folder / "partners" / name)])
+        if code != 0:
+            raise AssertionError(f"new {name}: exit {code} {(out + err)[:300]}")
+    atoms_a = read_xyz(folder / "partners" / "A" / "job.xyz")
+    atoms_b = read_xyz(folder / "partners" / "B" / "job.xyz")
+    offset = len(atoms_a)
+    entry_atoms = [(number + 1, element, 0)
+                   for number, (element, *_rest) in enumerate(atoms_a)]
+    entry_atoms += [(offset + number + 1, element, 1)
+                    for number, (element, *_rest) in enumerate(atoms_b)]
+    entry_bonds = [(one + 1, other + 1, "kept")
+                   for one, other in chain.bond_pairs(atoms_a)]
+    entry_bonds += [(offset + one + 1, offset + other + 1, "kept")
+                    for one, other in chain.bond_pairs(atoms_b)]
+    host = next(number for number, atom in enumerate(atoms_a)
+                if atom[0] == "C")
+    guest = next(number for number, atom in enumerate(atoms_b)
+                 if atom[0] == "C")
+    entry_bonds.append((host + 1, offset + guest + 1, "formed"))
+    entry = _bench_entry("S", entry_atoms, entry_bonds, smiles=("C", "CCCC"),
+                         forming=[[host + 1, offset + guest + 1]])
+    _bench_write_set(folder, "c1", entry, resolved=False)
+    first = json.loads((folder / "c1" / "set.json").read_text())
+    document = {
+        "schema": 1, "partners": first["partners"],
+        "bounds": {"max_form": 2, "max_break": 2, "max_changes": 5},
+        "region": None, "source": {"kind": "enumerated"},
+        "solvent": None, "open_shell": False, "ceiling": 60,
+        "candidates": [{
+            "rank": 1, "changes": first["changes"], "reacting_pair": 0,
+            "products": [{"smiles": "CCCC", "charge": 0, "unpaired": 0}],
+            "screen": {"stable": True, "energy_kcal": -10.0,
+                       "above_ceiling": False, "open_shell": False}}],
+    }
+    (folder / "candidates.json").write_text(json.dumps(document, indent=1))
+
+    def ec_atoms(distance):
+        x0, y0, z0 = atoms_a[host][1:]
+        gx, gy, gz = atoms_b[guest][1:]
+        dx, dy, dz = x0 + distance - gx, y0 - gy, z0 - gz
+        return list(atoms_a) + [(element, x + dx, y + dy, z + dz)
+                                for element, x, y, z in atoms_b]
+
+    # A finished three-guest docking: settle_ecs keeps ECs 1, 2 and 3.
+    _multi_guest_docker_job(folder / "dock-0-0")
+    prepared = root / "prepared"
+    for number in (1, 2, 3):
+        _bench_write_set(folder, f"c1/ec-{number}", entry)
+        near, far = ec_atoms(2.0), ec_atoms(1.4)
+        _bench_opt(folder, f"c1/ec-{number}/opt", near)
+        for step in range(1, 6):
+            _bench_opt(folder, f"c1/ec-{number}/align/s{step}", near)
+        _bench_opt(folder, f"c1/ec-{number}/aligned-constrained", near)
+        _bench_opt(folder, f"c1/ec-{number}/aligned", near)
+        peak = 0.012 - 0.002 * number
+        for step, energy in enumerate((0.0, peak, peak * 0.8, peak * 0.6,
+                                       peak * 0.4, peak * 0.2), 1):
+            _bench_opt(folder, f"c1/ec-{number}/push/s{step}", near,
+                       energy=-75.0 + energy)
+        _bench_opt(folder, f"c1/ec-{number}/target", far)
+        # A TS that failed the gate, so the chain goes to the fallback; the
+        # fallback fails it too, and the EC ends there.
+        _bench_ts(prepared, f"c1/ec-{number}/ts", ec_atoms(1.52),
+                  imaginary=(-20.0,))
+        _bench_ts(prepared, f"c1/ec-{number}/push/ts", ec_atoms(1.52),
+                  imaginary=(-20.0,))
+    return folder, prepared, entry
+
+
+def test_explore_ts_tier_uses_all_the_cores_for_every_ec():
+    print("\n#316: the TS tier's NEB-TS carries PAL8 for a Candidate with "
+          "three ECs, not the PAL2 the EC split gave it")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, prepared, _entry = _explore_three_ec_folder(root)
+        standins = _bench_arm_standins(root)
+        with _explore_chain_env(root, folder, prepared):
+            code, out, err = _explore(root, folder, "--ts",
+                                      *_explore_binaries(root, standins),
+                                      "--cores", "8")
+        check("--ts ran", code == 0, f"exit {code} {(out + err)[:400]}")
+        for number in (1, 2, 3):
+            path = folder / f"c1/ec-{number}/ts/job.inp"
+            text = path.read_text() if path.is_file() else ""
+            check(f"EC {number}'s NEB-TS carries PAL8 and not PAL2",
+                  " PAL8" in text and " PAL2" not in text,
+                  f"{text[:200]!r}")
+
+
+def test_explore_push_steps_carry_no_pal():
+    print("\n#316: a push step under --cores 8 carries no PAL keyword, even "
+          "with three ECs")
+    import shutil
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, prepared, _entry = _explore_three_ec_folder(root)
+        # The push tier drafts this one step again: its folder is gone, its
+        # output is what the stand-in copies.
+        target = prepared / "c1/ec-2/push/s6"
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copytree(folder / "c1/ec-2/push/s6", target)
+        shutil.rmtree(folder / "c1/ec-2/push/s6")
+        standins = _bench_arm_standins(root)
+        with _explore_chain_env(root, folder, prepared):
+            code, out, err = _explore(root, folder, "--push",
+                                      *_explore_binaries(root, standins),
+                                      "--cores", "8")
+        path = folder / "c1/ec-2/push/s6/job.inp"
+        text = path.read_text() if path.is_file() else ""
+        check("the redrafted push step has no PAL",
+              code == 0 and text and "PAL" not in text,
+              f"exit {code} {(out + err)[:400]} {text[:300]!r}")
+
+
+def test_explore_drafts_carry_maxiter_and_the_fallback_its_ts_lines():
+    print("\n#316: every optimising draft the chain writes carries MaxIter 400 "
+          "in one %geom block; the fallback OptTS also carries its TS lines")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        items = [{"rank": 1, "second": True, "target": _explore_target(True),
+                  "push": [0.0, 0.010, 0.008, 0.006, 0.004, 0.002]}]
+        folder, prepared_entries = _explore_folder(root, items, None)
+        prepared = _explore_prepare(root, [1], prepared_entries,
+                                    pushes={1: items[0]["push"]})
+        standins = _bench_arm_standins(root)
+        screen = _screen_standin(root, {"C|0|0": {"energy": -15.0},
+                                        "CC|0|0": {"energy": -30.0}})
+        with _screen_env(root):
+            _explore(root, folder, "--screen", "--solvent", "none",
+                     "--xtb", str(screen), "--cores", "1")
+        with _explore_chain_env(root, folder, prepared):
+            code, out, err = _explore(root, folder, "--push",
+                                      *_explore_binaries(root, standins),
+                                      "--cores", "1")
+        check("the push tier drafted its chain", code == 0,
+              f"exit {code} {(out + err)[:400]}")
+
+        atoms = _bench_pair_atoms(1.52)
+        # The NEB-TS fails the gate, so the fallback OptTS is drafted; its TS
+        # passes, and its RC's missing frequencies draft the retry.
+        _bench_ts(prepared, "c1/ec-1/ts", atoms, imaginary=(-20.0,))
+        _bench_ts(prepared, "c1/ec-1/push/ts", atoms, imaginary=(-150.0,),
+                  amplitudes=_BENCH_TS_MODE)
+        (prepared / "c1/ec-1/push/ts/job.hess").write_text(
+            "$hessian\n  3\n  0.1 0.0 0.0\n  0.0 0.1 0.0\n  0.0 0.0 0.1\n$end\n")
+        _bench_irc10(prepared, "c1/ec-1/push/ts/irc",
+                     (2.10, 2.00, 1.90, 1.80, 1.60, 1.40, 1.20, 1.00),
+                     pair=(0, 5))
+        rc = _bench_opt(prepared, "c1/ec-1/push/ts/RC", _bench_pair_atoms(2.10))
+        (rc / "job.out").write_text(
+            _bench_out(_bench_pair_atoms(2.10), values=None))
+        pc = list(_bench_pair_atoms(1.52))
+        pc[1], pc[2] = ("H", 0.0, 0.45, 0.0), ("H", 0.0, -0.45, 0.0)
+        _bench_opt(prepared, "c1/ec-1/push/ts/PC", pc)
+        _bench_opt(prepared, "c1/ec-1/push/ts/RC-2", _bench_pair_atoms(2.10))
+        with _explore_chain_env(root, folder, prepared):
+            code, out, err = _explore(root, folder, "--ts",
+                                      *_explore_binaries(root, standins),
+                                      "--cores", "1")
+        check("the TS tier drafted its chain", code == 0,
+              f"exit {code} {(out + err)[:400]}")
+
+        drafts = ("c1/ec-1/opt", "c1/ec-1/align/s1",
+                  "c1/ec-1/aligned-constrained", "c1/ec-1/aligned",
+                  "c1/ec-1/push/s1", "c1/ec-1/target", "c1/ec-1/ts",
+                  "c1/ec-1/push/ts", "c1/ec-1/push/ts/RC",
+                  "c1/ec-1/push/ts/PC", "c1/ec-1/push/ts/RC-2")
+        for draft in drafts:
+            path = folder / draft / "job.inp"
+            text = path.read_text() if path.is_file() else ""
+            lines = _geom_lines(path) if path.is_file() and "%geom" in text else []
+            check(f"{draft} has one %geom block with MaxIter 400",
+                  text and text.lower().count("%geom") == 1
+                  and "MaxIter 400" in lines,
+                  f"{text[:300]!r}")
+        fallback = _geom_lines(folder / "c1/ec-1/push/ts" / "job.inp")
+        check("the fallback OptTS's block also holds Calc_Hess and TS_Active_Atoms",
+              "Calc_Hess true" in fallback
+              and any(line.startswith("TS_Active_Atoms") for line in fallback),
+              f"{fallback}")
+
+
+def test_explore_arm_resolves_xtbexe_like_run():
+    print("\n#316: the explore arm takes XTBEXE from the process, else the "
+          "root's .orcamon.env, else the xtb binary")
+    import os
+    import tempfile
+    from pathlib import Path
+    from types import SimpleNamespace
+    from orcamon.cli.commands import explore as command
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        (root / ".orcamon.env").write_text("XTBEXE=/file/xtb_wrapper\n")
+        flags = SimpleNamespace(opts=SimpleNamespace(root=root))
+        binaries = {"ORCA": Path("/x/orca"), "xtb": Path("/x/xtb"),
+                    "CREST": Path("/x/crest")}
+        saved = os.environ.get("XTBEXE")
+        try:
+            os.environ["XTBEXE"] = "/process/xtb_wrapper"
+            arm = command._arm(flags, binaries, (root, dict(os.environ)))
+            check("the process's XTBEXE wins",
+                  arm.environment["XTBEXE"] == "/process/xtb_wrapper",
+                  arm.environment["XTBEXE"])
+            os.environ.pop("XTBEXE")
+            arm = command._arm(flags, binaries, (root, dict(os.environ)))
+            check("the env file's XTBEXE is second",
+                  arm.environment["XTBEXE"] == "/file/xtb_wrapper",
+                  arm.environment["XTBEXE"])
+            (root / ".orcamon.env").unlink()
+            arm = command._arm(flags, binaries, (root, dict(os.environ)))
+            check("the xtb binary is the fallback",
+                  arm.environment["XTBEXE"] == "/x/xtb",
+                  arm.environment["XTBEXE"])
+        finally:
+            if saved is None:
+                os.environ.pop("XTBEXE", None)
+            else:
+                os.environ["XTBEXE"] = saved
+
+
 def _resolved_shape(document, atoms):
     """The resolved copy as this test reads it: each change's kind and its two
     atoms' element and position in the EC the copy names."""
@@ -33602,6 +33848,10 @@ TESTS = [
     "test_explore_ts_lists_a_candidate_whose_ec_holds_the_product",
     "test_explore_status_reached_agrees_with_the_push",
     "test_explore_push_uses_the_partner_jobs_the_candidates_name",
+    "test_explore_ts_tier_uses_all_the_cores_for_every_ec",
+    "test_explore_push_steps_carry_no_pal",
+    "test_explore_drafts_carry_maxiter_and_the_fallback_its_ts_lines",
+    "test_explore_arm_resolves_xtbexe_like_run",
     "test_explore_is_registered_and_named_in_the_skill",
     "test_propose_product_bounds_its_search",
     "test_build_replaces_the_picked_atoms",

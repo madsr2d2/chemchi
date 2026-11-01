@@ -316,9 +316,11 @@ def _refuse(tree, line, done) -> str:
     return text
 
 
-def drive(arm, tree, env, view, lines: list, preexisting: set) -> str | None:
+def drive(arm, tree, env, view, lines: list, preexisting: set,
+          plan: chain.Plan | None = None) -> str | None:
     """Run a chain's printed lines, resuming what the tree holds. Returns the
-    failed job and its message, or None when every line ran."""
+    failed job and its message, or None when every line ran. A draft's
+    `%geom` block is added once `derive` has written it (#316)."""
     for line in lines:
         if line.startswith(("mkdir ", "mv ")):
             try:
@@ -339,6 +341,8 @@ def drive(arm, tree, env, view, lines: list, preexisting: set) -> str | None:
             if draft in preexisting and not view.finished(draft):
                 # The interrupted run wrote this draft; the run line after it
                 # starts it again.
+                if plan is not None:
+                    chain.draft_geom(plan, tree, draft)
                 continue
         if verb == "run" and job in preexisting and not view.finished(job) \
                 and "--rerun" not in line:
@@ -348,11 +352,17 @@ def drive(arm, tree, env, view, lines: list, preexisting: set) -> str | None:
             if done is not None and done.returncode != 0:
                 return _refuse(tree, line, done)
             continue
+        if verb in ("derive", "displace") and plan is not None:
+            draft = chain._draft_of(line)
+        else:
+            draft = ""
         done = chain.execute(arm, tree, env, line)
         if done is None:
             return f"{line}: the run was stopped"
         if done.returncode != 0:
             return f"{job or line}: {(done.stdout + done.stderr).strip()[-300:]}"
+        if verb in ("derive", "displace") and plan is not None:
+            chain.draft_geom(plan, tree, draft)
         if verb == "wait":
             shown = chain.status(arm, tree, env, job)
             if shown in ("failed", "stopped"):
@@ -361,7 +371,7 @@ def drive(arm, tree, env, view, lines: list, preexisting: set) -> str | None:
 
 
 def run_lines(arm, tree, env, view, plan, lines, preexisting) -> str | None:
-    return drive(arm, tree, env, view, lines, preexisting)
+    return drive(arm, tree, env, view, lines, preexisting, plan)
 
 
 # --------------------------------------------------------------------------
@@ -388,7 +398,7 @@ def dock(arm, tree, env, document: dict, candidate: dict, cores: int,
         lines = chain._plan_prefix(plan)
         if not lines:
             return None
-        failure = drive(arm, tree, env, plan.view, lines, preexisting)
+        failure = drive(arm, tree, env, plan.view, lines, preexisting, plan)
         if failure is not None:
             return failure
     return None
@@ -411,7 +421,7 @@ def push_candidate(arm, tree, env, document: dict, candidate: dict, cores: int,
             if not any(line.startswith(("orcamon ", "mv "))
                        for line in lines):
                 break
-            failure = drive(arm, tree, env, plan.view, lines, preexisting)
+            failure = drive(arm, tree, env, plan.view, lines, preexisting, plan)
             if failure is not None:
                 return failure
     return None
@@ -458,7 +468,7 @@ def ts_candidate(arm, tree, env, document: dict, candidate: dict, cores: int,
             if not any(line.startswith(("orcamon ", "mv "))
                        for line in lines):
                 break
-            failure = drive(arm, tree, env, plan.view, lines, preexisting)
+            failure = drive(arm, tree, env, plan.view, lines, preexisting, plan)
             if failure is not None:
                 return failure
     return None

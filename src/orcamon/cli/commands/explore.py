@@ -385,13 +385,16 @@ def _binaries(flags: _Flags) -> dict:
 
 def _arm(flags: _Flags, binaries: dict, launcher):
     """The chain's arm: the launcher's `orcamon`, and an environment naming
-    the binaries the chain's steps run."""
+    the binaries the chain's steps run. `XTBEXE` is resolved in `run`'s order
+    -- the process, else the root's `.orcamon.env`, else the xtb binary -- so
+    a project's wrapper reaches an ORCA job's xtb (#316)."""
     bin_dir, env = launcher
     env = dict(env)
     env["ORCAMON_ORCA"] = str(binaries["ORCA"])
     env["ORCAMON_XTB"] = str(binaries["xtb"])
     env["ORCAMON_CREST"] = str(binaries["CREST"])
-    env["XTBEXE"] = str(binaries["xtb"])
+    _env_path, resolved = _root_environment(flags.opts)
+    env["XTBEXE"] = resolved.get("XTBEXE") or str(binaries["xtb"])
     return explore.Arm(bin_dir, env)
 
 
