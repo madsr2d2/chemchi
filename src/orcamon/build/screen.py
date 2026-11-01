@@ -41,6 +41,17 @@ class Species:
     bonds: set
 
 
+def stated_state(smiles: str) -> tuple | None:
+    """The charge and unpaired electrons a SMILES states: its formal charges
+    and its radical electrons, as RDKit reads them. None when RDKit cannot
+    read it."""
+    mol = Chem.MolFromSmiles(smiles)
+    if mol is None:
+        return None
+    return (Chem.GetFormalCharge(mol),
+            sum(atom.GetNumRadicalElectrons() for atom in mol.GetAtoms()))
+
+
 def species(smiles: str, charge: int, unpaired: int) -> Species | None:
     """The molecule `smiles` describes, embedded and cleaned up, or None when
     RDKit cannot read, embed or relax it."""
