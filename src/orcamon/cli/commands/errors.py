@@ -6,7 +6,9 @@ import re
 from collections import deque
 from pathlib import Path
 
-from ...core.parser import CRASH_RE, QM2_ERROR_RE, READ_CHUNK_BYTES
+from ...core.parser import (
+    CRASH_RE, LOST_IMAGE_RE, OPT_MAXITER_RE, QM2_ERROR_RE, READ_CHUNK_BYTES,
+)
 from ._shared import Command, Result, UsageError, _job_exit, _orca_only, job_argument, output
 
 NAME = "errors"
@@ -15,7 +17,8 @@ EXAMPLE = "orcamon errors opt/ts --context 5"
 
 ERRORS_SHOWN = 20
 
-ERRORS_RE = re.compile(f"{CRASH_RE.pattern}|{QM2_ERROR_RE.pattern}")
+ERRORS_RE = re.compile(f"{CRASH_RE.pattern}|{QM2_ERROR_RE.pattern}"
+                       f"|{OPT_MAXITER_RE.pattern}|{LOST_IMAGE_RE.pattern}")
 
 
 def add_arguments(p) -> None:
@@ -43,8 +46,19 @@ def scan_errors(path: Path, context: int, keep: int = ERRORS_SHOWN) -> tuple[lis
             m["after"].append(line)
         open_after[:] = [m for m in open_after if len(m["after"]) < context]
         if ERRORS_RE.search(line):
-            kind = "crash" if CRASH_RE.search(line) else "qm2"
+            kind = "qm2" if QM2_ERROR_RE.search(line) else "crash"
             match = {"line": line_no, "kind": kind, "text": line, "before": list(before), "after": []}
+            lost = LOST_IMAGE_RE.search(line)
+            if lost is not None:
+                # The image's own xtb error, beside the output: why its GBW
+                # file was never written (#317).
+                image = path.parent / f"{lost.group(1)}_im{lost.group(2)}.xtberr"
+                try:
+                    text = image.read_text().strip()
+                except OSError:
+                    text = ""
+                if text:
+                    match["xtb_error"] = {"file": image.name, "text": text}
             if kind == "crash":
                 n_crash += 1
                 target = crashes
@@ -103,6 +117,8 @@ def handler(args, job) -> Result:
         for line in m["before"]:
             lines.append(f"  {line}")
         lines.append(f"> {m['text']}")
+        if m.get("xtb_error"):
+            lines.append(f"> {m['xtb_error']['file']}: {m['xtb_error']['text']}")
         for line in m["after"]:
             lines.append(f"  {line}")
     hidden = n_crash + n_qm2 - len(matches)

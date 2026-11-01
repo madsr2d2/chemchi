@@ -143,6 +143,22 @@ def _plural(n: int, word: str) -> str:
     return f"{n} {word}{'' if n == 1 else 's'}"
 
 
+def _lost_image_reason(state: JobState) -> str | None:
+    """The line an NEB image's own `.xtberr` holds, or None when ORCA named no
+    lost image or the file is not there. A lost image wrote no GBW, and the
+    xtb optimisation's error beside the output says why."""
+    image = state.neb_lost_image
+    if image is None:
+        return None
+    path = state.path / f"{state.stem}_im{image}.xtberr"
+    try:
+        lines = [line.strip() for line in path.read_text().splitlines()
+                 if line.strip()]
+    except OSError:
+        return None
+    return lines[-1] if lines else None
+
+
 def attention(
     state: JobState, inp: JobInput | None, status: Status, now: float | None = None,
 ) -> list[Flag]:
@@ -159,8 +175,19 @@ def attention(
     is_opt = bool(runs & OPT_RUN_TYPES)
 
     if status is Status.FAILED:
-        first = state.crash_lines[0] if state.crash_lines else "error marker in output"
-        flags.append(Flag("failed", f"{PROGRAM_NAMES[state.program]} error: {first}"))
+        if state.neb_lost_image is not None:
+            # A lost NEB image is the failure's cause, and the generic
+            # `run.cpp` marker only says ORCA aborted. Name the image and the
+            # xtb error beside it instead.
+            reason = _lost_image_reason(state)
+            where = f"NEB image {state.neb_lost_image}"
+            flags.append(Flag(
+                "failed",
+                f"{PROGRAM_NAMES[state.program]} error: {where}: "
+                + (reason or "its GBW file was not written")))
+        else:
+            first = state.crash_lines[0] if state.crash_lines else "error marker in output"
+            flags.append(Flag("failed", f"{PROGRAM_NAMES[state.program]} error: {first}"))
     if status is Status.STOPPED:
         flags.append(Flag("stopped", "ended without a termination line"))
     if status is Status.QUIET:

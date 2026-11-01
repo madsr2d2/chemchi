@@ -99,6 +99,7 @@ MARKER_CASES = [
      lambda s: s.opt_maxiter_reached),
     ("       The optimization did not converge but reached the maximum number of",
      lambda s: s.opt_maxiter_reached),
+    ("ERROR: GBW-File job_im4.gbw not found", lambda s: s.neb_lost_image == 4),
     ("                    *** OPTIMIZATION RUN DONE ***",
      lambda s: s.opt_converged),
     ("FINAL SINGLE POINT ENERGY      -647.909099472771",

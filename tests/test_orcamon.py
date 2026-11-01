@@ -3877,6 +3877,85 @@ def test_show_and_wait_report_the_phase():
               f"{code} {out!r} {err!r} | {code2} {doc2} {err2}")
 
 
+_ITERATION_LIMIT_BOX = (
+    "       The optimization did not converge but reached the maximum number of\n"
+    "       optimization cycles.\n\n"
+    "ERROR !!!\n"
+    "The optimization did not converge but reached the maximum number of optimization cycles.\n\n"
+    "    If you did not expect this failure, please check your input.\n")
+
+
+def test_errors_and_show_name_an_iteration_limit_and_a_lost_neb_image():
+    print("\n#317: errors quotes the iteration-limit box, and a lost NEB image's xtb error")
+    with _Tree() as t:
+        opt = t.root / "limit_opt"
+        opt.mkdir()
+        (opt / "job.inp").write_text("! XTB Opt Freq\n* xyz 0 1\nC 0 0 0\nH 1 0 0\n*\n")
+        (opt / "job.out").write_text("some output\n" + _ITERATION_LIMIT_BOX)
+        code, doc, err = t.json("show", "limit_opt")
+        flags = [f["code"] for f in ((doc or {}).get("job") or {}).get("attention", [])]
+        check("show lists opt_not_converged for an output that ended in the box",
+              "opt_not_converged" in flags, f"{code} {flags} {err}")
+        code, out, err = t.run("errors", "limit_opt", "--context", "1")
+        check("errors quotes the box's line",
+              "did not converge but reached the maximum" in out,
+              f"{code} {out!r} {err!r}")
+
+        neb = t.root / "limit_neb"
+        neb.mkdir()
+        (neb / "job.inp").write_text("! XTB NEB-TS Freq\n* xyz 0 1\nC 0 0 0\nH 1 0 0\n*\n")
+        (neb / "job.out").write_text(
+            "some output\n" + _ITERATION_LIMIT_BOX
+            + "[file orca_main/run.cpp, line 1557]: ORCA finished with error return"
+              " - aborting the run\n")
+        code, doc, err = t.json("show", "limit_neb")
+        flags = [f["code"] for f in ((doc or {}).get("job") or {}).get("attention", [])]
+        check("a NEB-TS whose TS optimisation hit the limit carries opt_not_converged",
+              "opt_not_converged" in flags, f"{code} {flags} {err}")
+        code, out, err = t.run("errors", "limit_neb", "--context", "1")
+        check("and errors quotes the box there too",
+              "did not converge but reached the maximum" in out,
+              f"{code} {out!r} {err!r}")
+
+        lost = t.root / "lost_image"
+        lost.mkdir()
+        (lost / "job.inp").write_text("! XTB NEB-TS Freq\n* xyz 0 1\nC 0 0 0\nH 1 0 0\n*\n")
+        (lost / "job.out").write_text(
+            "some output\nERROR: GBW-File job_im4.gbw not found\n"
+            "[file orca_main/run.cpp, line 1557]: ORCA finished with error return"
+            " - aborting the run\n")
+        (lost / "job_im4.xtberr").write_text(
+            "Self consistent charge iterator did not converge\n")
+        code, doc, err = t.json("show", "lost_image")
+        flags = {f["code"]: f["message"]
+                 for f in ((doc or {}).get("job") or {}).get("attention", [])}
+        message = flags.get("failed", "")
+        check("the failed flag names image 4 and its xtb reason, not the run.cpp marker",
+              "image 4" in message
+              and "Self consistent charge iterator did not converge" in message
+              and "run.cpp" not in message,
+              f"{code} {message!r} {err}")
+        code, out, err = t.run("errors", "lost_image", "--context", "1")
+        check("errors quotes the image's job_im4.xtberr line",
+              "job_im4.xtberr" in out
+              and "Self consistent charge iterator did not converge" in out,
+              f"{code} {out!r} {err!r}")
+
+        bare = t.root / "lost_image_bare"
+        bare.mkdir()
+        (bare / "job.inp").write_text("! XTB NEB-TS Freq\n* xyz 0 1\nC 0 0 0\nH 1 0 0\n*\n")
+        (bare / "job.out").write_text(
+            "some output\nERROR: GBW-File job_im4.gbw not found\n"
+            "[file orca_main/run.cpp, line 1557]: ORCA finished with error return"
+            " - aborting the run\n")
+        code, doc, err = t.json("show", "lost_image_bare")
+        flags = {f["code"]: f["message"]
+                 for f in ((doc or {}).get("job") or {}).get("attention", [])}
+        check("without the xtberr file the failed message still names image 4",
+              "image 4" in flags.get("failed", ""),
+              f"{code} {flags.get('failed')!r} {err}")
+
+
 def test_the_other_commands_answer_boundedly():
     print("\nconv, energies, freqs, input, errors, tail")
     with _Tree() as t:
@@ -33154,6 +33233,7 @@ TESTS = [
     "test_wait_takes_crest_conditions",
     "test_wait_reports_without_blocking",
     "test_show_and_wait_report_the_phase",
+    "test_errors_and_show_name_an_iteration_limit_and_a_lost_neb_image",
     "test_the_other_commands_answer_boundedly",
     "test_files_summarises_a_job_directory",
     "test_tail_grep_searches_the_whole_log",

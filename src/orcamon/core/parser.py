@@ -37,7 +37,11 @@ _OPT_DONE_RE = re.compile(r"OPTIMIZATION HAS CONVERGED|OPTIMIZATION RUN DONE")
 # both occur in real outputs, so only the part before the first wrap point is
 # matched. The run then goes on -- to the next scan step, or to a requested
 # frequency calculation -- and can still end "ORCA TERMINATED NORMALLY".
-_OPT_MAXITER_RE = re.compile(r"The optimization did not converge but reached the maximum")
+OPT_MAXITER_RE = re.compile(r"The optimization did not converge but reached the maximum")
+# A lost NEB image: the image's xtb optimisation wrote no density, and ORCA's
+# next image names the missing file. `job` is the job's own stem and `im4` its
+# image number; the image's own `job_im4.xtberr` beside the output says why.
+LOST_IMAGE_RE = re.compile(r"ERROR:\s+GBW-File\s+(\S*?)_im(\d+)\.gbw\s+not found")
 # Why ORCA called an optimization converged without all five criteria met,
 # printed between the cycle's convergence table and the HURRAY banner:
 #     The gradient convergence is overachieved with
@@ -240,7 +244,7 @@ _RARE_MARKERS_RE = re.compile(
     r"|FINAL SINGLE POINT ENERGY|TOTAL RUN TIME|RELAXED SURFACE SCAN STEP"
     r"|constrained geometry optimizations|to be scanned|Max\. no of cycles"
     r"|basis set information|utilizes the basis:"
-    r"|did not converge but reached the maximum|saved to"
+    r"|did not converge but reached the maximum|saved to|GBW-File"
     r"|convergence is overachieved|Everything but the energy has converged"
     r"|FORWARD IRC|BACKWARD IRC|STOPPING IRC RUN|trajectory in|dE\(kcal/mol\)"
     r"|E\(0\)|Current trajectory will be written|Numerical calculation"
@@ -468,6 +472,9 @@ class JobState:
     # cycles". A scan says it per step and carries on, so the steps it was
     # said for are kept too.
     opt_maxiter_reached: bool = False
+    # The NEB image whose GBW file ORCA could not find, or None. The image's
+    # own `.xtberr` beside the output says why it was never written.
+    neb_lost_image: int | None = None
     # ORCA's reason when it converged without all five criteria; None when all
     # five were met.
     opt_converged_reason: str | None = None
@@ -866,10 +873,14 @@ class JobState:
         if m:
             self.link_atoms = int(m.group(1))
 
-        if _OPT_MAXITER_RE.search(line):
+        if OPT_MAXITER_RE.search(line):
             self.opt_maxiter_reached = True
             if self.scan_step is not None and self.scan_step not in self.maxiter_scan_steps:
                 self.maxiter_scan_steps.append(self.scan_step)
+
+        m = LOST_IMAGE_RE.search(line)
+        if m:
+            self.neb_lost_image = int(m.group(2))
 
         m = _FINAL_ENERGY_RE.search(line)
         if m:
