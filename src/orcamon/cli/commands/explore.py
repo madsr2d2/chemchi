@@ -236,7 +236,11 @@ def _partner_species(item: dict, chemistry):
     if not smiles:
         raise UsageError(f"partner {item['label']} has no SMILES on its lineage: "
                          "the screen cannot optimise it")
-    found = chemistry.species(smiles, 0, 0)
+    # A partner goes to xtb at the charge and unpaired electrons its SMILES
+    # states, as a product does: an anion screened neutral shifts every
+    # reaction energy of the pair.
+    state = chemistry.stated_state(smiles)
+    found = chemistry.species(smiles, *state) if state is not None else None
     if found is None:
         raise UsageError(f"partner {item['label']} ({smiles}) could not be embedded: "
                          "the screen cannot optimise it")
@@ -450,7 +454,7 @@ def _run_push(flags: _Flags, document: dict, path: Path) -> tuple:
                                      {rank: state["peak"]
                                       for rank, state in states.items()},
                                      explore.TOP))
-            minutes = explore.measured_seconds(
+            minutes = explore.measured_minutes(
                 arm, folder, document, "ec-*/ts/**/job.inp", TS_MINUTES, wanted)
             peaks = states
     else:

@@ -11,7 +11,7 @@ screen result.
 The document is versioned like the report and the set: a changed key set bumps
 `schema`, and the reader refuses a schema it does not know.
 
-    schema       2
+    schema       1
     partners     two entries, A then B, as the set file holds them
     bounds       max_form, max_break, max_changes
     region       the Search region's atoms as [label, index], or null
@@ -89,7 +89,7 @@ def candidate(document: dict, rank: int) -> dict:
     raise CandidatesFileError(
         f"rank {rank}: the document has {count} Candidate"
         f"{'s' if count != 1 else ''} (1-{count})" if count else
-        "rank {rank}: the document has no Candidates")
+        f"rank {rank}: the document has no Candidates")
 
 
 def source(document: dict) -> dict:

@@ -775,24 +775,28 @@ def read_status(tree, document: dict) -> dict:
     return counts
 
 
-def measured_seconds(arm, tree, document: dict, pattern: str, default: float,
+def measured_minutes(arm, tree, document: dict, pattern: str, default: float,
                      count: int) -> float:
-    """A tier's estimated minutes for `count` Candidates: the mean wall time
-    the tier's own finished jobs measured in this folder, or the named
-    default until there are any."""
+    """A tier's estimated minutes for `count` Candidates: the mean, over the
+    Candidates whose jobs of the tier have finished in this folder, of the
+    wall time those jobs took together, or `default` minutes a Candidate
+    until there are any."""
     reader = chain.Reader(arm, tree)
-    total, measured = 0.0, 0
+    per_candidate = []
     for candidate in document["candidates"]:
         base = Path(tree) / f"c{candidate['rank']}"
         if not base.is_dir():
             continue
+        seconds, measured = 0.0, False
         for job in sorted(base.glob(pattern)):
             relative = str(job.parent.relative_to(tree))
             document_job = reader.json("show", relative, "--json") or {}
             wall = (document_job.get("job") or {}).get("wall_time_s")
             if isinstance(wall, (int, float)):
-                total += wall
-                measured += 1
-    if not measured:
+                seconds += wall
+                measured = True
+        if measured:
+            per_candidate.append(seconds / 60.0)
+    if not per_candidate:
         return default * count
-    return total / measured * max(1, count)
+    return sum(per_candidate) / len(per_candidate) * count

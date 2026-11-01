@@ -18847,6 +18847,144 @@ def test_the_skill_follows_the_authoring_guide():
           set(files) == expected, f"{sorted(files)}")
 
 
+def test_explore_md_runs_its_partners_line():
+    print("\nexplore.md's turn-1 line builds both partner drafts and lists their sites")
+    import os
+    import re
+    import subprocess
+    import sys
+    import tempfile
+    from pathlib import Path
+
+    repo = Path(__file__).resolve().parents[1]
+    text = (repo / "src" / "orcamon" / "skill" / "explore.md").read_text()
+    lowered = text.lower()
+    missing = [word for word in ("new --smiles", "orcamon sites", "--beside")
+               if word not in lowered]
+    check("explore.md names new --smiles, orcamon sites and --beside",
+          not missing, f"{missing}")
+    spans = re.findall(r"`([^`]*mkdir -p PARTNER_A-PARTNER_B[^`]*)`", text)
+    check("explore.md carries the turn-1 command line once, inline",
+          len(spans) == 1, f"{spans}")
+    if len(spans) != 1:
+        return
+    with tempfile.TemporaryDirectory() as tmp:
+        base = Path(tmp)
+        root = base / "tree"
+        root.mkdir()
+        binaries = base / "bin"
+        _fake_program(binaries, "xtb")
+        shim = binaries / "orcamon"
+        shim.write_text(
+            f"#!{sys.executable}\n"
+            "import os, sys\n"
+            f"sys.path.insert(0, {str(repo / 'src')!r})\n"
+            "from orcamon.cli import main\n"
+            "raise SystemExit(main(sys.argv[1:]))\n")
+        shim.chmod(0o755)
+        line = (spans[0].replace("PARTNER_A-PARTNER_B", "benzyl_alcohol-dmdo")
+                .replace("PARTNER_A", "benzyl_alcohol").replace("PARTNER_B", "dmdo")
+                .replace("'SMILES_A'", "'OCc1ccccc1'")
+                .replace("'SMILES_B'", "'CC1(C)OO1'"))
+        env = dict(os.environ)
+        for key in ("ORCAMON_XTB", "ORCAMON_FAKE_FUKUI", "ORCAMON_FAKE_XTB_FAIL",
+                    "ORCAMON_FAKE_XTB_HANG"):
+            env.pop(key, None)
+        env.update({"PATH": str(binaries) + os.pathsep + env.get("PATH", ""),
+                    "XDG_CACHE_HOME": str(base / "cache"),
+                    "XDG_STATE_HOME": str(base / "state"),
+                    "XDG_CONFIG_HOME": str(base / "config"),
+                    "HERDR_ENV": "0", "ORCAMON_ROOT": str(root)})
+        run = subprocess.run(["bash", "-c", line], cwd=root, env=env,
+                             capture_output=True, text=True)
+        output = run.stdout + run.stderr
+        check("the line's exit status is 2, from focus, with no TUI running",
+              run.returncode == 2 and "no orcamon TUI" in output,
+              f"{run.returncode} {output[-400:]}")
+        # C7H8O is 7 C + 8 H + 1 O = 16 atoms; C3H6O2 is 3 C + 6 H + 2 O = 11.
+        for name, atoms in (("benzyl_alcohol", 16), ("dmdo", 11)):
+            folder = root / "benzyl_alcohol-dmdo" / "partners" / name
+            xyz, inp = folder / "job.xyz", folder / "job.inp"
+            count = int(xyz.read_text().splitlines()[0]) if xyz.is_file() else -1
+            check(f"{name}: the draft has {atoms} atoms, from its formula",
+                  count == atoms, f"{count}")
+            inp_text = inp.read_text() if inp.is_file() else ""
+            check(f"{name}: charge 0 and multiplicity 1",
+                  re.search(r"^\* xyzfile 0 1 ", inp_text, re.M) is not None,
+                  inp_text[:200])
+        check("the output holds both sites listings, although focus exited 2",
+              "H donor" in output and "electrophile" in output, output[-600:])
+
+
+def test_explore_screen_takes_a_partners_charge_from_its_smiles():
+    print("\n#307: the screen optimises a charged or radical partner at the "
+          "charge and unpaired electrons its SMILES states")
+    import json
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        # The Candidate's products are the partners themselves, so the
+        # reaction energy is 0 exactly when each partner is screened as the
+        # same species: hydroxide at -1, methyl with one unpaired electron.
+        products = [{"smiles": "[OH-]", "charge": -1, "unpaired": 0},
+                    {"smiles": "[CH3]", "charge": 0, "unpaired": 1}]
+        folder = _screen_folder(root, [products[0]])
+        path = folder / "candidates.json"
+        document = json.loads(path.read_text())
+        document["partners"][0].update(
+            {"smiles": "[OH-]", "elements": ["O", "H"], "bonds": [[0, 1]]})
+        document["partners"][1].update(
+            {"smiles": "[CH3]", "elements": ["C", "H", "H", "H"],
+             "bonds": [[0, 1], [0, 2], [0, 3]]})
+        document["candidates"][0]["products"] = products
+        path.write_text(json.dumps(document, indent=1))
+        binary = _screen_standin(root, {"[OH-]|-1|0": {"energy": -10.0},
+                                        "[CH3]|0|1": {"energy": -20.0}})
+        with _screen_env(root):
+            code, out, err = _explore(root, folder, "--screen", "--solvent",
+                                      "water", "--open-shell", "--xtb",
+                                      str(binary), "--cores", "1")
+        screen = json.loads(path.read_text())["candidates"][0]["screen"]
+        check("the reaction energy is 0: each partner went to xtb as its "
+              "SMILES states it",
+              code == 0 and screen and screen["energy_kcal"] is not None
+              and abs(screen["energy_kcal"]) < 1e-9,
+              f"exit {code} {screen} {(out + err)[:300]}")
+
+
+def test_explore_ts_estimate_is_minutes_a_candidate():
+    print("\n#308: after a TS-tier job measured 10 min, the TS tier's estimate "
+          "for one Candidate is about 10 min")
+    import re
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        items = [
+            {"rank": 1, "second": True, "target": _explore_target(True),
+             "push": [0.0, 0.006, 0.004, 0.002, 0.001, 0.0005],
+             "ts": {"ts_energy": -74.99}},
+        ]
+        folder, prepared, standins = _explore_ts_folder(root, items)
+        with _explore_chain_env(root, folder, prepared):
+            _explore(root, folder, "--ts", *_explore_binaries(root, standins),
+                     "--cores", "1")
+        with (folder / "c1" / "ec-1" / "ts" / "job.out").open("a") as handle:
+            handle.write("\nTOTAL RUN TIME: 0 days 0 hours 10 minutes 0 seconds "
+                         "0 msec\n")
+        with _explore_chain_env(root, folder, prepared):
+            code, out, err = _explore(root, folder, "--push",
+                                      *_explore_binaries(root, standins),
+                                      "--cores", "1")
+        found = re.search(r"about ([0-9.]+) min", out)
+        check("the TS estimate is about 10 min, not 600",
+              found is not None and abs(float(found.group(1)) - 10.0) < 0.5,
+              f"{(out + err)[:400]}")
+
+
 def test_the_skill_explores_two_partners():
     print("\nthe skill has an exploration topic: two partners to a table of reactions")
     import re
@@ -33015,6 +33153,9 @@ TESTS = [
     "test_the_skill_is_general",
     "test_the_skill_follows_the_authoring_guide",
     "test_the_skill_explores_two_partners",
+    "test_explore_md_runs_its_partners_line",
+    "test_explore_screen_takes_a_partners_charge_from_its_smiles",
+    "test_explore_ts_estimate_is_minutes_a_candidate",
     "test_the_old_class_route_is_gone",
     "test_the_docs_carry_the_reaction_vocabulary",
     "test_adr_citations_and_numbers_are_sound",
