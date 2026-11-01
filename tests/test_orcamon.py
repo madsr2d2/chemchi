@@ -24198,6 +24198,409 @@ def test_the_skill_says_a_crashed_neb_ts_is_not_rerun():
           paragraph[:500])
 
 
+def test_the_skill_says_a_killed_neb_ts_is_rerun():
+    print("\n#322: explore.md says a NEB-TS killed from outside is started "
+          "again on the next call")
+    from pathlib import Path
+
+    text = (Path(__file__).resolve().parents[1]
+            / "src" / "orcamon" / "skill" / "explore.md").read_text()
+    paragraph = next((part for part in text.split("\n\n")
+                      if "cut exploration resumes" in part), "")
+    words = " ".join(paragraph.split())
+    check("explore.md names a killed NEB-TS as rerun",
+          "stopped without an ORCA error" in words
+          and "started again on the next call" in words,
+          paragraph[:600])
+
+
+# --------------------------------------------------------------------------
+# #322: a crashed NEB-TS read from disk, a stale record cleared, a killed one
+# rerun, and a stop that keeps its table
+# --------------------------------------------------------------------------
+
+def _explore_table_rows(folder, rank="c1"):
+    """The table's lines that name one Candidate."""
+    text = (folder / "explore.md").read_text() if (folder / "explore.md").is_file() else ""
+    return [line for line in text.splitlines()
+            if f"{rank} " in line or f"| {rank}" in line]
+
+
+def _explore_status_row(root, folder, rank="c1"):
+    """`--status`'s text line for one Candidate."""
+    code, out, err = _explore(root, folder, "--status")
+    return next((line for line in out.splitlines() if line.startswith(rank + " ")),
+                out[-200:])
+
+
+def _legacy_crashed_neb(folder, reason="Self consistent charge iterator did not converge"):
+    """A NEB-TS an earlier orcamon left crashed with no failure record: its
+    output names a lost image, and only the `.xtberr` beside it says why."""
+    import os
+    import time
+
+    job = _bench_job(folder, "c1/ec-1/ts", "! XTB NEB-TS Freq PAL2",
+                     _bench_pair_atoms(2.00))
+    (job / "job.out").write_text("ERROR: GBW-File job_im4.gbw not found\n")
+    (job / "job_im4.xtberr").write_text(reason + "\n")
+    old = time.time() - 86400
+    for path in job.iterdir():
+        os.utime(path, (old, old))
+    return job
+
+
+# The row both the recorded and the on-disk crash give: the spec's own
+# example, with the reason the image's `.xtberr` holds.
+_CRASHED_NEB_ROW = ("- c1 ended without a TS: job failed: c1/ec-1/ts "
+                    "(NEB image 4: Self consistent charge iterator did not converge)")
+
+
+def test_legacy_crashed_neb_then_fallback_fails_gate_is_job_failed():
+    print("\n#322: a NEB-TS that crashed in an earlier run with no record, "
+          "whose fallback then failed the gate, is still job failed")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, prepared, _entry = _explore_three_ec_folder(root, numbers=(1,))
+        _legacy_crashed_neb(folder)
+        standins = _bench_arm_standins(root)
+        with _explore_chain_env(root, folder, prepared):
+            code, out, err = _explore(root, folder, "--ts",
+                                      *_explore_binaries(root, standins),
+                                      "--cores", "1")
+            status = _explore_status_row(root, folder)
+        rows = _explore_table_rows(folder)
+        check("the earlier crash is read from the job on disk",
+              code == 0 and _CRASHED_NEB_ROW in rows,
+              f"exit {code} {rows} {(out + err)[-300:]}")
+        check("the fallback ran and did not compete with the NEB's reason",
+              (folder / "c1/ec-1/push/ts/job.out").is_file()
+              and "push/ts" not in " ".join(rows), f"{rows}")
+        check("--status names the same job and reason", "job failed" in status
+              and "NEB image 4" in status, status)
+
+
+def test_same_crash_with_a_record_reads_the_same():
+    print("\n#322: the same NEB-TS failing in this call, with its record, "
+          "gives the row the earlier crash gives")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, prepared, _entry = _explore_three_ec_folder(root, numbers=(1,))
+        standins = _bench_arm_standins(root)
+        with _explore_failure_env(fail="c1/ec-1/ts", kind="lost_image"):
+            with _explore_chain_env(root, folder, prepared):
+                code, out, err = _explore(root, folder, "--ts",
+                                          *_explore_binaries(root, standins),
+                                          "--cores", "1")
+        rows = _explore_table_rows(folder)
+        check("the recorded crash gives the same row",
+              code == 0 and _CRASHED_NEB_ROW in rows,
+              f"exit {code} {rows} {(out + err)[-300:]}")
+
+
+def test_stale_record_does_not_hide_a_crashed_fallback():
+    print("\n#322: a record naming a since-finished push step never hides "
+          "the fallback that crashed afterwards")
+    import json
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, prepared, _entry = _explore_three_ec_folder(root, numbers=(1,))
+        recorded = folder / "c1/ec-1/job.failed"
+        recorded.write_text(json.dumps(
+            {"job": "c1/ec-1/push/s2",
+             "reason": "an old failure, since retried"}) + "\n")
+        standins = _bench_arm_standins(root)
+        with _explore_failure_env(fail="c1/ec-1/push/ts", kind="other"):
+            with _explore_chain_env(root, folder, prepared):
+                code, out, err = _explore(root, folder, "--ts",
+                                          *_explore_binaries(root, standins),
+                                          "--cores", "1")
+        rows = _explore_table_rows(folder)
+        written = json.loads(recorded.read_text()) if recorded.is_file() else {}
+        check("the table names the crashed fallback, not the stale step",
+              code == 0 and any("job failed: c1/ec-1/push/ts" in line
+                                for line in rows),
+              f"exit {code} {rows} {(out + err)[-300:]}")
+        check("and the record is replaced by the real failure",
+              written.get("job") == "c1/ec-1/push/ts", f"{written}")
+
+
+def test_a_retried_push_step_clears_its_failure_record():
+    print("\n#322: a push step that failed and was retried to success leaves "
+          "no record naming it")
+    import json
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, prepared, standins = _review_push_folder(root)
+        with _explore_failure_env(fail="c1/ec-1/push/s2", kind="other"):
+            with _explore_chain_env(root, folder, prepared):
+                _explore(root, folder, "--push",
+                         *_explore_binaries(root, standins), "--cores", "1")
+        recorded = folder / "c1/ec-1/job.failed"
+        first = json.loads(recorded.read_text()) if recorded.is_file() else {}
+        check("the first push records the failed step",
+              first.get("job") == "c1/ec-1/push/s2", f"{first}")
+        with _explore_chain_env(root, folder, prepared):
+            code, out, err = _explore(root, folder, "--push",
+                                      *_explore_binaries(root, standins),
+                                      "--cores", "1")
+        second = json.loads(recorded.read_text()) if recorded.is_file() else {}
+        check("the retry reaches the product",
+              code == 0 and "reached the product: 1" in out,
+              f"exit {code} {out[:300]} {err[-200:]}")
+        check("the record is gone or names nothing",
+              not recorded.is_file() or second.get("job") != "c1/ec-1/push/s2",
+              f"{second}")
+
+
+def test_refused_run_of_a_never_run_neb_is_retried():
+    print("\n#322: a NEB-TS whose run refused its input prints the refusal "
+          "and is started on the next call once the input is fixed")
+    import shutil
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, prepared, _entry = _explore_three_ec_folder(root, numbers=(1,))
+        job = _bench_job(folder, "c1/ec-1/ts", "! XTB NEB-TS Freq",
+                         _bench_pair_atoms(2.00))
+        good = (job / "job.inp").read_text()
+        (job / "job.inp").write_text(
+            "! XTB NEB-TS Freq\n* xyzfile 0 1 missing_file.xyz\n")
+        standins = _bench_arm_standins(root)
+        with _explore_chain_env(root, folder, prepared):
+            code, out, err = _explore(root, folder, "--ts",
+                                      *_explore_binaries(root, standins),
+                                      "--cores", "1")
+        check("the first call prints the refusal",
+              "the input has 1 error" in (out + err), f"{out} {err}")
+        check("and records no NEB failure and starts nothing",
+              not (folder / "c1/ec-1/neb.failed").exists()
+              and not (job / "job.out").exists(),
+              f"neb.failed {folder / 'c1/ec-1/neb.failed'}")
+        (job / "job.inp").write_text(good)
+        shutil.rmtree(folder / "c1/ec-1/push/ts", ignore_errors=True)
+        with _explore_chain_env(root, folder, prepared) as calls:
+            code, out, err = _explore(root, folder, "--ts",
+                                      *_explore_binaries(root, standins),
+                                      "--cores", "1")
+            called = calls.read_text() if calls.is_file() else ""
+        started = [line for line in called.splitlines()
+                   if line.split("|")[1].endswith("c1/ec-1/ts")]
+        check("the fixed input starts the NEB-TS on the next call",
+              code == 0 and bool(started)
+              and (job / "job.out").is_file(),
+              f"exit {code} {[line.split('|')[1][-22:] for line in called.splitlines()]}")
+
+
+def test_a_stopped_neb_ts_is_started_again_on_the_next_call():
+    print("\n#322: a NEB-TS whose output ended with no termination line is "
+          "started again on the next --ts, and its fallback is not drafted")
+    import os
+    import tempfile
+    import time
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        items = [{"rank": 1, "second": True, "target": _explore_target(True),
+                  "push": [0.0, 0.006, 0.004, 0.002, 0.001, 0.0005],
+                  "ts": {"ts_energy": -74.99}}]
+        folder, prepared, standins = _explore_ts_folder(root, items)
+        job = _bench_job(folder, "c1/ec-1/ts", "! XTB NEB-TS Freq",
+                         _bench_pair_atoms(2.00))
+        (job / "job.out").write_text("partial output\n")
+        old = time.time() - 86400
+        for path in job.iterdir():
+            os.utime(path, (old, old))
+        with _explore_chain_env(root, folder, prepared) as calls:
+            code, out, err = _explore(root, folder, "--ts",
+                                      *_explore_binaries(root, standins),
+                                      "--cores", "1")
+            called = calls.read_text() if calls.is_file() else ""
+        started = [line for line in called.splitlines()
+                   if "|" in line and line.split("|")[1].endswith("c1/ec-1/ts")]
+        check("the stopped NEB-TS is started again",
+              code == 0 and bool(started),
+              f"exit {code} {[line.split('|')[1][-22:] for line in called.splitlines() if '|' in line]} "
+              f"{(out + err)[-300:]}")
+        check("the call drafted no fallback beside it",
+              not (folder / "c1/ec-1/push/ts").exists(),
+              f"{sorted(path.name for path in (folder / 'c1' / 'ec-1').iterdir())}")
+        check("and no neb failure is recorded",
+              not (folder / "c1/ec-1/neb.failed").exists(), "neb.failed written")
+
+
+def test_a_refused_draft_still_writes_the_table():
+    print("\n#322: a stop on a refused draft still writes explore.md")
+    import shutil
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        items = [{"rank": 1, "second": True, "target": _explore_target(True),
+                  "push": [0.0, 0.006, 0.004, 0.002, 0.001, 0.0005],
+                  "ts": {"ts_energy": -74.99}}]
+        folder, prepared, standins = _explore_ts_folder(root, items)
+        with _explore_chain_env(root, folder, prepared):
+            _explore(root, folder, "--ts", *_explore_binaries(root, standins),
+                     "--cores", "1")
+        (folder / "explore.md").unlink()
+        for side in ("irc", "RC", "PC", "RC-2", "PC-2"):
+            shutil.rmtree(folder / "c1/ec-1/ts" / side, ignore_errors=True)
+        (folder / "c1/ec-1/ts/irc").write_text("in the way\n")
+        with _explore_chain_env(root, folder, prepared):
+            code, out, err = _explore(root, folder, "--ts",
+                                      *_explore_binaries(root, standins),
+                                      "--cores", "1")
+        check("explore.md is written from what the folder holds",
+              code == 0 and (folder / "explore.md").is_file()
+              and "a draft never goes" in out, f"exit {code} {out[-300:]}")
+
+
+def test_a_stop_keeps_earlier_candidates_and_the_real_counts():
+    print("\n#322: with --top 2 and a refusal on the second Candidate, the "
+          "table and stdout still hold the first one's result and real counts")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        items = [
+            {"rank": 1, "second": True, "target": _explore_target(True),
+             "push": [0.0, 0.006, 0.004, 0.002, 0.001, 0.0005],
+             "ts": {"ts_energy": -74.99}},
+            {"rank": 2, "second": False, "target": _explore_target(False),
+             "push": [0.0, 0.004, 0.003, 0.002, 0.001, 0.0005]},
+        ]
+        folder, prepared, standins = _explore_ts_folder(root, items)
+        # `derive` refuses a draft into an existing folder: the second
+        # Candidate's NEB-TS cannot be written, after the first one finished.
+        (folder / "c2" / "ec-1" / "ts").mkdir(parents=True)
+        with _explore_chain_env(root, folder, prepared):
+            code, out, err = _explore(root, folder, "--ts", "--top", "2",
+                                      *_explore_binaries(root, standins),
+                                      "--cores", "1")
+        table = (folder / "explore.md").read_text()
+        check("stdout carries the first Candidate's real counts",
+              code == 0 and "ts: 1 Candidates \u00b7 TS found: 1 \u00b7 "
+              "reactions: 1" in out, f"exit {code} {out[-400:]}")
+        check("the table still holds the first Candidate's reaction",
+              "TS found 1" in table and "| 1 |" in table
+              and "forms C\u2013C" in table, f"{table[:500]}")
+        check("and the stop's own note is printed",
+              "exists" in out and "a draft never goes" in out, out[-300:])
+
+
+def test_status_agrees_with_the_table_on_a_reverted_candidate_no_top_searched():
+    print("\n#322: a reverted Candidate --top left out reads not searched in "
+          "--status and in the table")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        items = [
+            {"rank": 1, "second": True, "target": _explore_target(True),
+             "push": [0.0, 0.006, 0.004, 0.002, 0.001, 0.0005],
+             "ts": {"ts_energy": -74.99}},
+            {"rank": 2, "second": True, "target": _bench_pair_atoms(2.00),
+             "push": [0.0, 0.02, 0.03, 0.04, 0.03, 0.02]},
+        ]
+        folder, prepared, standins = _explore_ts_folder(root, items)
+        with _explore_chain_env(root, folder, prepared):
+            code, out, err = _explore(root, folder, "--ts", "--top", "1",
+                                      *_explore_binaries(root, standins),
+                                      "--cores", "1")
+            status = _explore_status_row(root, folder, "c2")
+        table = _explore_table_rows(folder, "c2")
+        check("the table lists c2 as not searched",
+              any("not searched" in line for line in table), f"{table}")
+        check("--status gives c2 the same stage",
+              code == 0 and "not searched" in status
+              and "no stable product" not in status, f"{status!r} {table}")
+
+
+def test_status_ts_names_a_barrierless_neb_ts():
+    print("\n#322: --status names the NEB-TS of a barrierless Candidate")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        items = [{"rank": 1, "second": True, "target": _explore_target(True),
+                  "push": [0.0, 0.006, 0.004, 0.002, 0.001, 0.0005],
+                  "ts": {"ts_energy": -74.99}}]
+        folder, prepared, standins = _explore_ts_folder(root, items)
+        with _explore_chain_env(root, folder, prepared):
+            _explore(root, folder, "--ts", *_explore_binaries(root, standins),
+                     "--cores", "1")
+        job = folder / "c1/ec-1/ts"
+        atoms = _bench_pair_atoms(1.52)
+        body = "".join(f"{element} {x:.6f} {y:.6f} {z:.6f}\n"
+                       for element, x, y, z in atoms)
+        (job / "job_MEP_trj.xyz").write_text("".join(
+            f"{len(atoms)}\nE {-75.00 - 0.01 * index:.2f} frame\n{body}"
+            for index in range(3)))
+        (job / "job.out").write_text(
+            (job / "job.out").read_text()
+            + "Current trajectory will be written to      .... job_MEP_trj.xyz\n")
+        code, out, err = _explore(root, folder, "--status")
+        row = next((line for line in out.splitlines()
+                    if line.startswith("c1 ")), "")
+        check("the row says barrierless and names the NEB-TS",
+              code == 0 and "barrierless" in row and "c1/ec-1/ts" in row,
+              f"{row!r} {err[-200:]}")
+
+
+def test_a_neb_that_died_with_no_flag_gets_a_reason_of_its_own():
+    print("\n#322: a NEB-TS that died with no flag records its status word, "
+          "never wait's printout")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, prepared, _entry = _explore_three_ec_folder(root, numbers=(1,))
+        standins = _bench_arm_standins(root)
+        text = standins["orca"].read_text().replace(
+            'tree = os.environ.get("ORCAMON_TEST_TREE")\n',
+            'tree = os.environ.get("ORCAMON_TEST_TREE")\n'
+            'if os.path.relpath(os.getcwd(), tree) == "c1/ec-1/ts":\n'
+            '    time.sleep(5)\n'
+            '    open("job.out", "w").write("partial output\\n")\n'
+            '    sys.exit(0)\n', 1)
+        standins["orca"].write_text(text)
+        with _explore_failure_env(fail="c1/ec-1/push/ts", kind="other"):
+            with _explore_chain_env(root, folder, prepared):
+                code, out, err = _explore(root, folder, "--ts",
+                                          *_explore_binaries(root, standins),
+                                          "--cores", "1")
+        recorded = folder / "c1/ec-1/job.failed"
+        reason = (recorded.read_text().strip() if recorded.is_file() else "")
+        check("the reason is the status word, not wait's printout",
+              code == 0 and "stopped:" in reason
+              and "met --until" not in reason and "\u2500" not in reason,
+              f"{reason}")
+        check("and the table keeps it short",
+              any("job failed: c1/ec-1/ts (stopped:" in line
+                  for line in _explore_table_rows(folder)),
+              f"{_explore_table_rows(folder)}")
+
+
 def _resolved_shape(document, atoms):
     """The resolved copy as this test reads it: each change's kind and its two
     atoms' element and position in the EC the copy names."""
@@ -34702,6 +35105,18 @@ TESTS = [
     "test_explore_status_names_a_gate_failed_candidates_ts",
     "test_explore_rewrites_a_never_run_neb_ts_for_the_ts_tier",
     "test_the_skill_says_a_crashed_neb_ts_is_not_rerun",
+    "test_the_skill_says_a_killed_neb_ts_is_rerun",
+    "test_legacy_crashed_neb_then_fallback_fails_gate_is_job_failed",
+    "test_same_crash_with_a_record_reads_the_same",
+    "test_stale_record_does_not_hide_a_crashed_fallback",
+    "test_a_retried_push_step_clears_its_failure_record",
+    "test_refused_run_of_a_never_run_neb_is_retried",
+    "test_a_stopped_neb_ts_is_started_again_on_the_next_call",
+    "test_a_refused_draft_still_writes_the_table",
+    "test_a_stop_keeps_earlier_candidates_and_the_real_counts",
+    "test_status_agrees_with_the_table_on_a_reverted_candidate_no_top_searched",
+    "test_status_ts_names_a_barrierless_neb_ts",
+    "test_a_neb_that_died_with_no_flag_gets_a_reason_of_its_own",
     "test_explore_is_registered_and_named_in_the_skill",
     "test_propose_product_bounds_its_search",
     "test_build_replaces_the_picked_atoms",

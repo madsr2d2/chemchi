@@ -436,15 +436,15 @@ def _run_push(flags: _Flags, document: dict, path: Path) -> tuple:
     chosen = explore.chosen(document, ceiling, bool(document["open_shell"]))
     folder = Path(flags.folder)
     notes = []
+    wanted, minutes, peaks = 0, 0.0, {}
     if chosen:
         binaries = _binaries(flags)
         cores = _cores(flags)
-        wanted, minutes, peaks = 0, 0.0, {}
-        try:
-            with explore.launcher() as launcher:
-                arm = _arm(flags, binaries, launcher)
-                env = arm.check_env(folder)
-                preexisting = explore._preexisting(folder)
+        with explore.launcher() as launcher:
+            arm = _arm(flags, binaries, launcher)
+            env = arm.check_env(folder)
+            preexisting = explore._preexisting(folder)
+            try:
                 for candidate in chosen:
                     failure = explore.write_set(arm, folder, env,
                                                 chain_view(folder, arm), document,
@@ -464,22 +464,26 @@ def _run_push(flags: _Flags, document: dict, path: Path) -> tuple:
                         failure = job.result()
                         if failure:
                             notes.append(f"c{rank}: {failure}")
-                states = explore.push_states(arm, folder, document, chosen, cores)
-                wanted = len(explore.top(document, chosen,
-                                         {rank: state["peak"]
-                                          for rank, state in states.items()},
-                                         explore.TOP))
-                minutes = explore.measured_minutes(
-                    arm, folder, document, "ec-*/ts/**/job.inp", TS_MINUTES,
-                    wanted)
-                peaks = states
-        except explore.Stopped as stop:
-            notes.append(str(stop))
+            except explore.Stopped as stop:
+                # A stop keeps what was done: the counts below are read from
+                # what the folder holds, with every earlier note and the
+                # stop's own (#322).
+                notes.append(str(stop))
+            states = explore.push_states(arm, folder, document, chosen, cores)
+            wanted = len(explore.top(document, chosen,
+                                     {rank: state["peak"]
+                                      for rank, state in states.items()},
+                                     explore.TOP))
+            minutes = explore.measured_minutes(
+                arm, folder, document, "ec-*/ts/**/job.inp", TS_MINUTES,
+                wanted)
+            peaks = states
     else:
         wanted = 0
         minutes = 0.0
         peaks = {}
     reached = sum(1 for state in peaks.values() if state["reached"])
+    pushed = sum(1 for state in peaks.values() if state["peak"] is not None)
     if mapped:
         noun = "Candidate" if wanted == 1 else "Candidates"
         next_line = (f"ts: {wanted} {noun} (the mapped reaction, no top), "
@@ -487,10 +491,10 @@ def _run_push(flags: _Flags, document: dict, path: Path) -> tuple:
     else:
         next_line = (f"ts: {wanted} Candidates (top {explore.TOP} per docking), "
                      f"about {minutes:g} min")
-    lines = [f"pushed: {len(chosen)} Candidates \u00b7 reached the product: {reached}",
+    lines = [f"pushed: {pushed} Candidates \u00b7 reached the product: {reached}",
              next_line]
     lines += notes
-    return lines, {"ceiling": ceiling, "pushed": len(chosen), "reached": reached,
+    return lines, {"ceiling": ceiling, "pushed": pushed, "reached": reached,
                    "ts": wanted, "notes": notes}
 
 
@@ -538,11 +542,10 @@ def _run_ts(flags: _Flags, document: dict, path: Path) -> tuple:
                 if failure:
                     notes.append(f"c{candidate['rank']}: {failure}")
         except explore.Stopped as stop:
-            # A cut wait, a timed-out wait or a refused draft stops the
-            # command with its note and records no failure (#321).
+            # A stop keeps what was done: the table and the real counts are
+            # written from what the folder holds, with every earlier note
+            # and the stop's own (#322).
             notes.append(str(stop))
-            return ([f"stopped: {stop}"],
-                    {"ts": 0, "found": 0, "reactions": 0, "notes": notes})
         records = explore.ts_records(arm, folder, document, pushed, cores)
         # Every Candidate that has a passing TS, including one whose TS the
         # duplicate rule merged into another Candidate's.
@@ -551,22 +554,21 @@ def _run_ts(flags: _Flags, document: dict, path: Path) -> tuple:
             found_ranks.add(record["candidate"]["rank"])
             for job in record.get("duplicates") or []:
                 found_ranks.add(int(job.split("/", 1)[0].lstrip("c")))
-        selected_ranks = {candidate["rank"] for candidate in selected}
         missed, unsearched = [], []
         for candidate in chosen:
             rank = candidate["rank"]
             if rank in found_ranks:
                 continue
-            if peaks.get(rank) is not None and rank not in selected_ranks \
-                    and not explore.ts_started(folder, rank):
-                # Pushed, but no --top has searched it yet: the person
-                # releases it with a larger --top, so it is not a chain miss
-                # (#313). One an earlier --ts searched keeps its stage.
-                unsearched.append((candidate, peaks[rank]))
-                continue
             plan = explore.plan_for(arm, folder, document, candidate, cores,
                                     stage="ts")
             numbers = explore.ec_numbers(plan, plan.dock)
+            if peaks.get(rank) is not None and explore.waits_for_a_search(
+                    plan, folder, candidate, numbers):
+                # Pushed, but no --top has searched it: the person releases
+                # it with a larger --top, so it is not a chain miss (#313).
+                # One an earlier --ts searched keeps its stage.
+                unsearched.append((candidate, peaks[rank]))
+                continue
             missed.append((candidate, explore.miss_stage(
                 plan, candidate, numbers, pushed=peaks.get(rank) is not None)))
         counts = explore.read_status(folder, document, arm, records=records)

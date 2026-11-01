@@ -55,6 +55,11 @@ STEP_TIMEOUT_S = 6 * 3600
 # (the CLI's `EXIT_INTERRUPTED`): not a job failure (#321).
 INTERRUPTED = 130
 
+# The exit status a step's own `orcamon` returns when it refused the command
+# (the CLI's `EXIT_USAGE`), as `run` does for an input with errors: the job
+# never started, so no failure and no output (#322).
+USAGE = 2
+
 
 class ExploreError(Exception):
     """An exploration step cannot run: a missing file, a partner it cannot
@@ -348,7 +353,8 @@ def _refuse(tree, line, done) -> str:
 def _failure_reason(view, job: str, fallback: str) -> str:
     """Why a failed job failed, from its own diagnostics: its iteration
     limit, else the failed flag's message (a lost NEB image names its xtb
-    error there), else `fallback`."""
+    error there), else the status word when the job stopped, else
+    `fallback`. The reason is always short: never `wait`'s printout (#322)."""
     document = view.reader.json("show", job, "--json") or {}
     flags = {flag.get("code"): flag.get("message") or ""
              for flag in ((document.get("job") or {}).get("attention") or [])}
@@ -358,6 +364,9 @@ def _failure_reason(view, job: str, fallback: str) -> str:
     if failed:
         prefix = "ORCA error: "
         return failed[len(prefix):] if failed.startswith(prefix) else failed
+    stopped = flags.get("stopped")
+    if stopped:
+        return f"stopped: {stopped}"
     return fallback or "failed"
 
 
@@ -417,14 +426,21 @@ def drive(arm, tree, env, view, lines: list, preexisting: set,
                 # `derive` refused the draft (a folder in its way, a blocked
                 # path): the command stops and prints it, as on master.
                 raise Stopped(f"{draft or job or line}: {text or 'refused'}")
-            if verb == "run" and "is already running" in text:
-                raise Stopped(f"{job}: {text}")
+            if verb == "run":
+                # `run` refused the command, so the job never started: no
+                # output, no failure. The next call starts it once the input
+                # is fixed, as on master (#322). A run that started and whose
+                # program died at once exits EXIT_JOB_BAD instead, and is a
+                # failure like any other.
+                if done.returncode == USAGE:
+                    raise Stopped(f"{job or line}: {text or 'refused'}")
+                return Failure(job, _failure_reason(view, job, text))
             if verb == "wait":
                 shown = chain.status(arm, tree, env, job)
                 if shown not in ("failed", "stopped"):
                     raise Stopped(f"{job}: the wait stopped before it finished"
                                   f" ({text or shown})")
-                return Failure(job, _failure_reason(view, job, text))
+                return Failure(job, _failure_reason(view, job, shown))
             return Failure(job or line, _failure_reason(view, job, text)
                            if job else text or "failed")
         if verb in ("derive", "displace") and plan is not None:
@@ -485,6 +501,9 @@ def push_candidate(arm, tree, env, document: dict, candidate: dict, cores: int,
         ec = f"c{candidate['rank']}/ec-{number}"
         (Path(tree) / ec).mkdir(parents=True, exist_ok=True)
         for _attempt in range(60):
+            # A record whose job has since finished names nothing, so the
+            # next failure in this EC is recorded and named (#322).
+            chain.clear_finished_failure(plan.view, tree, ec)
             lines = chain._chain(plan, ec, number, ec_i, ec_j)
             if not any(line.startswith(("orcamon ", "mv "))
                        for line in lines):
@@ -544,6 +563,9 @@ def ts_candidate(arm, tree, env, document: dict, candidate: dict, cores: int,
         (Path(tree) / ec).mkdir(parents=True, exist_ok=True)
         failed_ts, failed_jobs = set(), {}
         for _attempt in range(200):
+            # A record whose job has since finished names nothing: the next
+            # failure in this EC is recorded and named (#322).
+            chain.clear_finished_failure(plan.view, tree, ec)
             lines = chain._chain(plan, ec, number, ec_i, ec_j,
                                  failed_ts=failed_ts, failed_jobs=failed_jobs)
             if not any(line.startswith(("orcamon ", "mv "))
@@ -553,13 +575,22 @@ def ts_candidate(arm, tree, env, document: dict, candidate: dict, cores: int,
             if failure is None:
                 continue
             if failure.job == f"{ec}/ts" and plan.view.exists(failure.job):
-                # A failed NEB-TS goes to the push fallback on the next pass.
-                # Its failure is recorded as this EC's first, so a fallback
-                # that never passes the gate still names the NEB's reason.
-                chain.write_neb_failure(tree, ec, failure.job, failure.reason)
-                chain.write_failure(tree, ec, failure.job, failure.reason)
-                failed_ts.add(ec)
-                continue
+                if chain.job_failed(plan.view, failure.job):
+                    # A NEB-TS with an ORCA error goes to the push fallback on
+                    # the next pass. Its failure is recorded as this EC's
+                    # first, so a fallback that never passes the gate still
+                    # names the NEB's reason.
+                    chain.write_neb_failure(tree, ec, failure.job, failure.reason)
+                    chain.write_failure(tree, ec, failure.job, failure.reason)
+                    failed_ts.add(ec)
+                    continue
+                # A NEB-TS that only stopped (a reboot, `orcamon stop`) is
+                # named, but its fallback is not tried: the next call starts
+                # it again, so a cut tier resumes where it stopped (#322).
+                chain.write_failure(tree, ec, failure.job, failure.reason,
+                                    keep_first=True)
+                failures.append(failure)
+                break
             if failure.job:
                 chain.write_failure(tree, ec, failure.job, failure.reason,
                                     keep_first=True)
@@ -905,11 +936,15 @@ def ec_stage(reader, ec: str, reference=None, reference_product=None,
             if elsewhere and not _neb_edge(reader, f"{ec}/ts") else (f"{ec}/push/ts",)
     else:
         named = (f"{ec}/ts",)
-    failed = _failed_job(reader, ec)
+    passing = _passing_ts(reader, ec, pairs) if pairs else []
+    # Only a chain with no passing TS can end on a failed job, so the disk
+    # scan runs only then (#322). A caller that builds its own answer is the
+    # benchmark's scorer, whose arm accounts for its failures in `run.json`
+    # and must keep its own stage (#322).
+    failed = None if passing else _failed_job(reader, ec, on_disk=result is None)
     failed_job = failed["job"] if failed is not None else None
     ts_jobs = [job for job in named
                if reader.exists(job) and job != failed_job]
-    passing = _passing_ts(reader, ec, pairs) if pairs else []
     if target_match is False:
         passing = [job for job in passing if job in named]
     if passing:
@@ -966,15 +1001,74 @@ def ec_stage(reader, ec: str, reference=None, reference_product=None,
     return max(candidates, key=lambda item: rank(item["stage"]))
 
 
-def _failed_job(reader, ec: str) -> dict | None:
+def _failed_job(reader, ec: str, on_disk: bool = True) -> dict | None:
     """The failed job an EC's chain ended on, while that job is still there
-    and did not finish: the table's `job failed` (#316)."""
+    and did not finish: the table's `job failed` (#316). A record that still
+    names an unfinished job is used; with `on_disk`, the EC's jobs on disk
+    are read too, so a crash an earlier run left with no record is named
+    (#322). The benchmark's scorer passes `on_disk=False`: its own arm
+    records the failures it accepts in `run.json`."""
     found = chain.read_failure(reader.tree, ec)
-    if found is None or not reader.exists(found["job"]):
+    if found is not None and reader.exists(found["job"]) \
+            and _job_status(reader, found["job"]) != "finished":
+        return found
+    if not on_disk:
         return None
-    document = reader.json("show", found["job"], "--json")
-    status = ((document or {}).get("job") or {}).get("status")
-    return None if status == "finished" else found
+    view = chain.View(reader)
+    for job in _ec_jobs(reader, ec):
+        info = (reader.json("show", job, "--json") or {}).get("job") or {}
+        flags = {flag.get("code") for flag in info.get("attention") or []}
+        status = info.get("status")
+        if status != "failed" and not (status != "finished"
+                                       and "opt_not_converged" in flags):
+            continue
+        return {"job": job,
+                "reason": _failure_reason(view, job, "failed")}
+    return None
+
+
+def _job_status(reader, job: str) -> str:
+    """A job's status word from `show`, or "absent" when it cannot answer."""
+    document = reader.json("show", job, "--json") or {}
+    return ((document.get("job") or {}).get("status")) or "absent"
+
+
+# The chain's jobs under an EC, in the order the chain reaches them. A
+# superseded push redo (`-unheld-N`) and a refused redo are not in it.
+_JOB_PLACES = {"opt": 0, "aligned-constrained": 2, "aligned": 3, "target": 5,
+               "ts": 6, "push/ts": 7}
+_ENDPOINTS = ("irc", "RC", "PC", "RC-2", "PC-2")
+
+
+def _job_place(job: str, ec: str) -> tuple:
+    """Where a job sits in its EC's chain, for ordering a scan of the disk."""
+    rest = job[len(ec) + 1:]
+    if rest in _JOB_PLACES:
+        return (_JOB_PLACES[rest], 0)
+    parts = rest.split("/")
+    if parts[0] == "align" and len(parts) == 2 and parts[1].startswith("s"):
+        return (1, int(parts[1][1:] or 0))
+    if parts[0] == "push" and len(parts) == 2 and re.fullmatch(r"s\d+", parts[1]):
+        return (4, int(parts[1][1:]))
+    for prefix, place in (("ts", 8), ("push/ts", 9)):
+        if rest.startswith(prefix + "/"):
+            side = rest[len(prefix) + 1:]
+            if side in _ENDPOINTS:
+                return (place, _ENDPOINTS.index(side))
+    return (10, 0)
+
+
+def _ec_jobs(reader, ec: str) -> list:
+    """Every job folder under an EC that holds an input, in chain order."""
+    base = reader.tree / ec
+    try:
+        paths = sorted(path.parent for path in base.rglob("job.inp"))
+    except OSError:
+        return []
+    jobs = [str(path.relative_to(reader.tree)) for path in paths]
+    jobs = [job for job in jobs
+            if "-unheld-" not in job and not job.endswith("-refused")]
+    return sorted(jobs, key=lambda job: (_job_place(job, ec), job))
 
 
 def _candidate_found(reader, ecs: list) -> dict | None:
@@ -1005,6 +1099,40 @@ def ts_started(tree, rank: int) -> bool:
     fallback was written under one of its ECs."""
     base = Path(tree) / f"c{rank}"
     return any(base.glob("ec-*/ts/job.inp")) or any(base.glob("ec-*/push/ts/job.inp"))
+
+
+def waits_for_a_search(plan: chain.Plan, tree, candidate: dict,
+                       numbers: list) -> bool:
+    """Whether a pushed Candidate has no TS job yet and its next chain step
+    would draft one: a Candidate a `--top` left out, not one whose chain
+    ended. The table lists it as not searched, and `--status` reads the same
+    rule (#322)."""
+    if plan.view is None or ts_started(tree, candidate["rank"]):
+        return False
+    ec_i, ec_j = plan.docked() or (plan.host_atom,
+                                   plan.drafts[plan.host].count + plan.guest_atom)
+    for number in numbers:
+        ec = f"c{candidate['rank']}/ec-{number}"
+        if plan.push_profile(ec) is None:
+            continue
+        lines = chain._chain(plan, ec, number, ec_i, ec_j)
+        if any(line.rstrip().endswith((f"--draft {ec}/ts",
+                                       f"--draft {ec}/push/ts"))
+               for line in lines):
+            return True
+    return False
+
+
+def ran_ts(reader, ecs: list) -> str | None:
+    """The first TS job of the ECs that ran, the NEB-TS before the fallback.
+    `--status` names it when no stage answer does, a barrierless NEB-TS
+    included (#322)."""
+    for ec in ecs:
+        for job in (f"{ec}/ts", f"{ec}/push/ts"):
+            if reader.exists(job) and _job_status(reader, job) \
+                    not in ("absent", "not run"):
+                return job
+    return None
 
 
 def miss_stage(plan: chain.Plan, candidate: dict, numbers: list,
@@ -1231,7 +1359,10 @@ def read_status(tree, document: dict, arm=None, cores: int = 1,
         pushed_here = folder.is_dir() and any(
             (ec / "push" / "s1").is_dir() for ec in sorted(folder.glob("ec-*")))
         try:
-            plan = plan_for(arm, tree, document, candidate, cores, stage="push")
+            # The TS tier's plan, so `waits_for_a_search` reads the step
+            # after the Target complex (#322); a status line's stage does not
+            # depend on the plan's stage otherwise.
+            plan = plan_for(arm, tree, document, candidate, cores, stage="ts")
         except Exception:  # noqa: BLE001 -- the same tree cannot be read
             row["stage"] = "not searched" if pushed_here else "not pushed"
             continue
@@ -1240,7 +1371,15 @@ def read_status(tree, document: dict, arm=None, cores: int = 1,
         found = _candidate_found(reader, ecs)
         if found is not None:
             row["ts"] = found.get("ts")
-        if found is not None or ts_started(tree, rank):
+        if not row["ts"]:
+            # "any TS job that ran", whatever stage the EC ended at: a
+            # barrierless NEB-TS ran too (#322).
+            row["ts"] = ran_ts(reader, ecs)
+        if waits_for_a_search(plan, tree, candidate, numbers):
+            # The table lists this one as not searched: --top left it out,
+            # whatever its push ended in (#322).
+            row["stage"] = "not searched"
+        elif found is not None or ts_started(tree, rank):
             # The same function as the table's miss lines, so a status row
             # and the table never disagree (#321).
             row["stage"] = miss_stage(plan, candidate, numbers,

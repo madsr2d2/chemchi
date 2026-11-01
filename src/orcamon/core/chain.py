@@ -618,6 +618,20 @@ def keywords(run_type: str, pal: str, solvent: str | None = None) -> str:
     return f"'{line}'"
 
 
+def job_failed(view, job: str) -> bool:
+    """Whether a job's output shows an ORCA error, so its chain has failed:
+    a `failed` status, or (while the job has not finished normally) the
+    iteration-limit box ORCA prints before it aborts -- the box is an error
+    even when no `run.cpp` marker follows it (#322). A job that only stopped
+    shows no error and is not failed."""
+    if view is None or not view.exists(job):
+        return False
+    status = view.status(job)
+    if status == "failed":
+        return True
+    return status != "finished" and view.flagged(job, "opt_not_converged")
+
+
 class Plan:
     """One run's plan: the lines each step would run, decided from the set and
     the tree. A value the tree has not given yet is a named placeholder."""
@@ -874,22 +888,25 @@ class Plan:
 
     def neb_failed(self, ec: str) -> bool:
         """Whether this EC's NEB-TS failed and is still there, so the chain
-        goes to the push fallback rather than drafting the NEB again."""
+        goes to the push fallback rather than drafting the NEB again. Only a
+        NEB-TS whose output shows an ORCA error counts: one that stopped,
+        killed from outside, is started again on the next call (#322)."""
         found = read_neb_failure(self.tree, ec)
         if found is None or self.view is None:
             return False
         return (self.view.exists(found["job"])
-                and not self.view.finished(found["job"]))
+                and job_failed(self.view, found["job"]))
 
     def neb_ended(self, ec: str) -> bool:
-        """Whether this EC's NEB-TS has output that ended without success, so
-        it is not rerun and the chain goes to its push fallback (#321). This
-        holds for a NEB-TS an earlier orcamon left with no `neb.failed`
-        record too."""
+        """Whether this EC's NEB-TS has output showing an ORCA error, so it is
+        not rerun and the chain goes to its push fallback (#322). This holds
+        for a NEB-TS an earlier orcamon left with no `neb.failed` record too.
+        A NEB-TS that only stopped, with no error, is rerun: the tier resumes
+        where a reboot or `orcamon stop` cut it."""
         job = f"{ec}/ts"
         if self.view is None or not self.view.exists(job):
             return False
-        return self.view.status(job) in ("failed", "stopped")
+        return job_failed(self.view, job)
 
     def neb_running(self, ec: str) -> bool:
         """Whether this EC's NEB-TS has started and has not ended: the chain
@@ -1928,6 +1945,20 @@ def write_neb_failure(tree, ec: str, job: str, reason: str) -> None:
 
 def read_neb_failure(tree, ec: str) -> dict | None:
     return _recorded(tree, ec, NEB_FAILED_FILE)
+
+
+def clear_finished_failure(view, tree, ec: str) -> None:
+    """Drop a recorded failure whose job has since finished or gone, so a
+    stale record never hides a later failure in the same EC (#322)."""
+    found = read_failure(tree, ec)
+    if found is None or view is None:
+        return
+    if view.exists(found["job"]) and view.status(found["job"]) != "finished":
+        return
+    try:
+        (Path(tree) / ec / JOB_FAILED_FILE).unlink()
+    except OSError:
+        pass
 
 
 def geom_lines(path, lines: list) -> None:

@@ -174,9 +174,11 @@ Each tier skips finished work, so a cut exploration resumes where it
 stopped. A failed job ends only its own EC's chain: a failed NEB-TS goes to
 the push fallback, the Candidate's other ECs still run, and a chain that ends
 on a failed job is named `job failed` with the job and its reason. A failed
-job is retried on the next call, except a NEB-TS whose output already ended
-without success: it is not rerun and the call goes straight to its push
-fallback, so move its folder aside to retry it.
+job is retried on the next call, except a NEB-TS whose output shows an ORCA
+error: it is not rerun and the call goes straight to its push fallback, so
+move its folder aside to retry it. A NEB-TS that stopped without an ORCA
+error, as when a reboot or `orcamon stop` killed it, is started again on the
+next call.
 
 ## Reading the table
 
