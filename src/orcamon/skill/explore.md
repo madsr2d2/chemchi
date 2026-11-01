@@ -167,7 +167,9 @@ reaction can still be found, and identical saddles are merged. Each TS's
 reaction; one that is another reaction is reported as such.
 
 Each tier skips finished work, so a cut exploration resumes where it
-stopped. A job that fails ends its Candidate's chain; the table says where.
+stopped. A failed job ends only its own EC's chain: a failed NEB-TS goes to
+the push fallback, the Candidate's other ECs still run, and a chain that ends
+on a failed job is named `job failed` with the job and its reason.
 
 ## Reading the table
 
@@ -179,9 +181,9 @@ imaginary frequency, the Candidate that found it, and its **Seed set**: the
 TS, its optimised EC, and its RC and PC jobs. Every Candidate under the
 Energy ceiling that found no passing TS is listed with its **miss stage**
 (`barrierless, product reached`, `no stable product`, `no barrier`,
-`gate failed`, `endpoints failed`, `another reaction` or `built failed`); one
-the `--top` left unsearched is listed apart, as **not searched**, with its
-push peak, so a larger `--top` releases it.
+`gate failed`, `endpoints failed`, `another reaction`, `job failed` or
+`built failed`); one the `--top` left unsearched is listed apart, as **not
+searched**, with its push peak, so a larger `--top` releases it.
 
 Barriers are exploratory GFN2-xTB, E(TS) − E(RC), and the push peak is never
 presented as the barrier. Every barrier and Seed set is a starting point for

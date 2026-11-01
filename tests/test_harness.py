@@ -1449,9 +1449,10 @@ def test_the_benchmark_scorer_stage_order():
     from benchmark import scorer
 
     check("the stages are the ticket's, least advanced first",
-          scorer.STAGES == ("built failed", "no stable product", "no barrier",
-                            "barrierless, product reached", "gate failed",
-                            "endpoints failed", "another reaction", "hit"),
+          scorer.STAGES == ("job failed", "built failed", "no stable product",
+                            "no barrier", "barrierless, product reached",
+                            "gate failed", "endpoints failed",
+                            "another reaction", "hit"),
           f"{scorer.STAGES}")
 
     with tempfile.TemporaryDirectory() as tmp:

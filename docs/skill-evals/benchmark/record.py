@@ -14,7 +14,7 @@ from pathlib import Path
 
 from . import listing
 
-STAGE_ORDER = ("built failed", "no stable product", "no barrier",
+STAGE_ORDER = ("job failed", "built failed", "no stable product", "no barrier",
                "barrierless, product reached", "gate failed", "endpoints failed",
                "another reaction", "hit")
 LIMIT = "limit"

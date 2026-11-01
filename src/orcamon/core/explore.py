@@ -18,6 +18,7 @@ import re
 import shlex
 import sys
 import tempfile
+from dataclasses import dataclass
 from pathlib import Path
 
 from . import candidates, chain
@@ -31,13 +32,15 @@ TOP = 10
 
 # A run's stages, least advanced first: the furthest any of its encounter
 # complexes reached. `orcamon explore` names a Candidate's outcome in the same
-# words, so one implementation decides both (#313).
-STAGES = ("built failed", "no stable product", "no barrier",
+# words, so one implementation decides both (#313). A chain that ended on a
+# failed job ranks below a build that failed, and its stage names the job and
+# the reason (#316).
+JOB_FAILED = "job failed"
+STAGES = (JOB_FAILED, "built failed", "no stable product", "no barrier",
           "barrierless, product reached", "gate failed", "endpoints failed",
           "another reaction", "hit")
 OUT_OF_SCOPE = "out of scope"
 LIMIT = "limit"
-JOB_FAILED = "job failed"
 
 
 def rank(stage: str) -> int:
@@ -52,6 +55,18 @@ STEP_TIMEOUT_S = 6 * 3600
 class ExploreError(Exception):
     """An exploration step cannot run: a missing file, a partner it cannot
     read, or a job that failed."""
+
+
+@dataclass(frozen=True)
+class Failure:
+    """A chain line that failed: the job it names and why. `job` is empty for
+    a writer the chain could not run (a refused set), which no per-EC failure
+    file records."""
+    job: str
+    reason: str
+
+    def __str__(self) -> str:
+        return f"{self.job}: {self.reason}" if self.job else self.reason
 
 
 # --------------------------------------------------------------------------
@@ -316,17 +331,33 @@ def _refuse(tree, line, done) -> str:
     return text
 
 
+def _failure_reason(view, job: str, fallback: str) -> str:
+    """Why a failed job failed, from its own diagnostics: its iteration
+    limit, else the failed flag's message (a lost NEB image names its xtb
+    error there), else `fallback`."""
+    document = view.reader.json("show", job, "--json") or {}
+    flags = {flag.get("code"): flag.get("message") or ""
+             for flag in ((document.get("job") or {}).get("attention") or [])}
+    if flags.get("opt_not_converged"):
+        return flags["opt_not_converged"]
+    failed = flags.get("failed")
+    if failed:
+        prefix = "ORCA error: "
+        return failed[len(prefix):] if failed.startswith(prefix) else failed
+    return fallback or "failed"
+
+
 def drive(arm, tree, env, view, lines: list, preexisting: set,
-          plan: chain.Plan | None = None) -> str | None:
+          plan: chain.Plan | None = None) -> Failure | None:
     """Run a chain's printed lines, resuming what the tree holds. Returns the
-    failed job and its message, or None when every line ran. A draft's
+    failed line as a `Failure`, or None when every line ran. A draft's
     `%geom` block is added once `derive` has written it (#316)."""
     for line in lines:
         if line.startswith(("mkdir ", "mv ")):
             try:
                 chain.execute(arm, tree, env, line)
             except OSError as exc:
-                return f"{line}: {exc}"
+                return Failure(line, str(exc))
             continue
         if not line.startswith("orcamon "):
             continue
@@ -350,7 +381,7 @@ def drive(arm, tree, env, view, lines: list, preexisting: set,
         if verb == "propose":
             done = chain.execute(arm, tree, env, line)
             if done is not None and done.returncode != 0:
-                return _refuse(tree, line, done)
+                return Failure("", _refuse(tree, line, done))
             continue
         if verb in ("derive", "displace") and plan is not None:
             draft = chain._draft_of(line)
@@ -358,19 +389,21 @@ def drive(arm, tree, env, view, lines: list, preexisting: set,
             draft = ""
         done = chain.execute(arm, tree, env, line)
         if done is None:
-            return f"{line}: the run was stopped"
+            return Failure(job or line, "the run was stopped")
         if done.returncode != 0:
-            return f"{job or line}: {(done.stdout + done.stderr).strip()[-300:]}"
+            text = (done.stdout + done.stderr).strip()[-300:]
+            return Failure(job or line, _failure_reason(view, job, text)
+                           if job else text or "failed")
         if verb in ("derive", "displace") and plan is not None:
             chain.draft_geom(plan, tree, draft)
         if verb == "wait":
             shown = chain.status(arm, tree, env, job)
             if shown in ("failed", "stopped"):
-                return f"{job}: {shown}"
+                return Failure(job, _failure_reason(view, job, shown))
     return None
 
 
-def run_lines(arm, tree, env, view, plan, lines, preexisting) -> str | None:
+def run_lines(arm, tree, env, view, plan, lines, preexisting) -> Failure | None:
     return drive(arm, tree, env, view, lines, preexisting, plan)
 
 
@@ -407,12 +440,14 @@ def dock(arm, tree, env, document: dict, candidate: dict, cores: int,
 def push_candidate(arm, tree, env, document: dict, candidate: dict, cores: int,
                    preexisting: set) -> str | None:
     """One Candidate's chains through the push tier, on every EC its docking
-    kept, one step at a time so a cut call resumes."""
+    kept, one step at a time so a cut call resumes. A failed job ends only its
+    own EC's chain; the failures are returned together (#316)."""
     plan = plan_for(arm, tree, document, candidate, cores, stage="push")
     plan.pal = ""      # the push tier's small optimisations are single-core
     numbers = ec_numbers(plan, plan.dock)
     ec_i, ec_j = plan.docked() or (plan.host_atom,
                                    plan.drafts[plan.host].count + plan.guest_atom)
+    failures = []
     for number in numbers:
         ec = f"c{candidate['rank']}/ec-{number}"
         (Path(tree) / ec).mkdir(parents=True, exist_ok=True)
@@ -422,9 +457,13 @@ def push_candidate(arm, tree, env, document: dict, candidate: dict, cores: int,
                        for line in lines):
                 break
             failure = drive(arm, tree, env, plan.view, lines, preexisting, plan)
-            if failure is not None:
-                return failure
-    return None
+            if failure is None:
+                continue
+            if failure.job:
+                chain.write_failure(tree, ec, failure.job, failure.reason)
+            failures.append(failure)
+            break
+    return "; ".join(str(failure) for failure in failures) or None
 
 
 def push_states(arm, tree, document: dict, candidates: list, cores: int) -> dict:
@@ -454,24 +493,41 @@ def ts_candidate(arm, tree, env, document: dict, candidate: dict, cores: int,
                  preexisting: set) -> str | None:
     """One Candidate's chains through the TS tier, one EC at a time, with all
     the cores: NEB-TS, the gate, duplicates, IRC and endpoints, and the push
-    fallback."""
+    fallback. A failed NEB-TS goes to the fallback; any other failed job ends
+    only its own EC's chain, and the failures are returned together (#316)."""
     plan = plan_for(arm, tree, document, candidate, cores, stage="ts")
     plan.pal = chain.pal_keyword(cores, 1)
     numbers = ec_numbers(plan, plan.dock)
     ec_i, ec_j = plan.docked() or (plan.host_atom,
                                    plan.drafts[plan.host].count + plan.guest_atom)
+    failures = []
     for number in numbers:
         ec = f"c{candidate['rank']}/ec-{number}"
         (Path(tree) / ec).mkdir(parents=True, exist_ok=True)
+        failed_ts, failed_jobs = set(), {}
         for _attempt in range(200):
-            lines = chain._chain(plan, ec, number, ec_i, ec_j)
+            lines = chain._chain(plan, ec, number, ec_i, ec_j,
+                                 failed_ts=failed_ts, failed_jobs=failed_jobs)
             if not any(line.startswith(("orcamon ", "mv "))
                        for line in lines):
                 break
             failure = drive(arm, tree, env, plan.view, lines, preexisting, plan)
-            if failure is not None:
-                return failure
-    return None
+            if failure is None:
+                continue
+            if failure.job == f"{ec}/ts" and plan.view.exists(failure.job):
+                # A failed NEB-TS goes to the push fallback on the next pass.
+                # Its failure is recorded as this EC's first, so a fallback
+                # that never passes the gate still names the NEB's reason.
+                chain.write_neb_failure(tree, ec, failure.job, failure.reason)
+                chain.write_failure(tree, ec, failure.job, failure.reason)
+                failed_ts.add(ec)
+                continue
+            if failure.job:
+                chain.write_failure(tree, ec, failure.job, failure.reason,
+                                    keep_first=True)
+            failures.append(failure)
+            break
+    return "; ".join(str(failure) for failure in failures) or None
 
 
 # --------------------------------------------------------------------------
@@ -811,7 +867,10 @@ def ec_stage(reader, ec: str, reference=None, reference_product=None,
             if elsewhere and not _neb_edge(reader, f"{ec}/ts") else (f"{ec}/push/ts",)
     else:
         named = (f"{ec}/ts",)
-    ts_jobs = [job for job in named if reader.exists(job)]
+    failed = _failed_job(reader, ec)
+    failed_job = failed["job"] if failed is not None else None
+    ts_jobs = [job for job in named
+               if reader.exists(job) and job != failed_job]
     passing = _passing_ts(reader, ec, pairs) if pairs else []
     if target_match is False:
         passing = [job for job in passing if job in named]
@@ -854,22 +913,43 @@ def ec_stage(reader, ec: str, reference=None, reference_product=None,
         else:
             offer(answer("gate failed", reacting_pair=reacting,
                          target=target_match, reason="no TS passed the gate"))
+    if failed is not None:
+        offer(answer(JOB_FAILED, job=failed["job"],
+                     reason=failed["reason"] or "failed"))
     if not candidates:
         return None
     return max(candidates, key=lambda item: rank(item["stage"]))
 
 
-def candidate_stage(reader, ecs: list) -> str | None:
-    """A Candidate's stage: its furthest EC's, or None when no EC reached a
-    stage that can be named."""
+def _failed_job(reader, ec: str) -> dict | None:
+    """The failed job an EC's chain ended on, while that job is still there
+    and did not finish: the table's `job failed` (#316)."""
+    found = chain.read_failure(reader.tree, ec)
+    if found is None or not reader.exists(found["job"]):
+        return None
+    document = reader.json("show", found["job"], "--json")
+    status = ((document or {}).get("job") or {}).get("status")
+    return None if status == "finished" else found
+
+
+def _candidate_found(reader, ecs: list) -> dict | None:
+    """A Candidate's furthest EC answer, or None when no EC reached a stage
+    that can be named."""
     best = None
     for ec in ecs:
         found = ec_stage(reader, ec)
         if found is None:
             continue
-        if best is None or rank(found["stage"]) > rank(best):
-            best = found["stage"]
+        if best is None or rank(found["stage"]) > rank(best["stage"]):
+            best = found
     return best
+
+
+def candidate_stage(reader, ecs: list) -> str | None:
+    """A Candidate's stage: its furthest EC's, or None when no EC reached a
+    stage that can be named."""
+    found = _candidate_found(reader, ecs)
+    return found["stage"] if found is not None else None
 
 
 NOT_PUSHED = "not pushed: run --push to push it"
@@ -888,10 +968,13 @@ def miss_stage(plan: chain.Plan, candidate: dict, numbers: list,
     A Candidate whose chain shows no stage and that has no push peak was
     never pushed, as after a `--push` cut short: nothing of it failed."""
     ecs = [f"c{candidate['rank']}/ec-{number}" for number in numbers]
-    stage = candidate_stage(plan.view.reader, ecs)
-    if stage is None:
+    found = _candidate_found(plan.view.reader, ecs)
+    if found is None:
         return "built failed" if pushed else NOT_PUSHED
-    return stage
+    if found["stage"] == JOB_FAILED:
+        return (f"{JOB_FAILED}: {found.get('job', '')} "
+                f"({found.get('reason') or 'failed'})")
+    return found["stage"]
 
 
 def changes_text(changes: dict) -> str:

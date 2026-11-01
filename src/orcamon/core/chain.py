@@ -864,6 +864,19 @@ class Plan:
         return source_of(ec, self.set_document(ec), self.view.finished,
                          self.view.measure)
 
+    def failure(self, ec: str) -> dict | None:
+        """The failed job this EC's chain ended on, or None."""
+        return read_failure(self.tree, ec)
+
+    def neb_failed(self, ec: str) -> bool:
+        """Whether this EC's NEB-TS failed and is still there, so the chain
+        goes to the push fallback rather than drafting the NEB again."""
+        found = read_neb_failure(self.tree, ec)
+        if found is None or self.view is None:
+            return False
+        return (self.view.exists(found["job"])
+                and not self.view.finished(found["job"]))
+
     def check(self, one: str, two: str, set_job: str):
         """Whether `changes --against` says a change is the planned reaction:
         True, False, or None when the tree cannot answer. Each answer runs
@@ -1243,6 +1256,18 @@ def _chain(plan: Plan, ec: str, number: int, ec_i: int, ec_j: int,
     def announce(key, line):
         lines.extend(plan.announce((ec, *key), line))
 
+    # A chain that already ended on a failed job is named, not restarted: only
+    # while that job is still there and unfinished (#316). A recorded NEB-TS
+    # failure still has the push fallback to try, which `neb_failed` says.
+    failure = plan.failure(ec) if view is not None else None
+    if failure is not None and failure["job"] == f"{ec}/ts" \
+            and plan.neb_failed(ec):
+        failure = None
+    if failure is not None and view.exists(failure["job"]) \
+            and not done(failure["job"]):
+        stop(f"job failed: {failure['job']} ({failure['reason'] or 'failed'})")
+        return lines
+
     # 1. the optimised EC
     if not done(f"{ec}/opt"):
         point = plan.opt_point(number)
@@ -1316,7 +1341,7 @@ def _chain(plan: Plan, ec: str, number: int, ec_i: int, ec_j: int,
     # 5. the NEB-TS and its gate
     ts_job = f"{ec}/ts"
     if not done(ts_job):
-        if ec in failed_ts or ec in attempted:
+        if ec in failed_ts or ec in attempted or plan.neb_failed(ec):
             return _push_fallback(plan, ec, number, failed_jobs, reverted=reverted)
         # `--like` takes the optimised EC's constraint-free input: a constrained
         # S's Constraints group is one ORCA refuses in an NEB.
@@ -1525,7 +1550,8 @@ def _push_fallback(plan: Plan, ec: str, number: int, failed_jobs,
 
     if not done(ts_job):
         if ts_job in failed_jobs:
-            return stop("gate failed: no TS passed")
+            reason = failed_jobs.get(ts_job) if hasattr(failed_jobs, "get") else ""
+            return stop(f"job failed: {ts_job} ({reason or 'failed'})")
         decision, value = plan.push_decision(ec)
         if decision == "none":
             if reverted:
@@ -1830,6 +1856,54 @@ def write_run_json(tree, document: dict) -> None:
     (Path(tree) / "run.json").write_text(json.dumps(document) + "\n")
 
 
+# A chain that ended on a failed job: the job and the reason the table names.
+JOB_FAILED_FILE = "job.failed"
+# An EC whose NEB-TS failed: its next pass goes to the push fallback.
+NEB_FAILED_FILE = "neb.failed"
+
+
+def _record(tree, ec: str, name: str, job: str, reason: str) -> None:
+    path = Path(tree) / ec / name
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({"job": job, "reason": reason}) + "\n")
+
+
+def _recorded(tree, ec: str, name: str) -> dict | None:
+    try:
+        document = json.loads((Path(tree) / ec / name).read_text())
+    except (OSError, ValueError, TypeError):
+        return None
+    if not isinstance(document, dict) or not document.get("job"):
+        return None
+    return {"job": str(document["job"]), "reason": str(document.get("reason") or "")}
+
+
+def write_failure(tree, ec: str, job: str, reason: str,
+                  keep_first: bool = False) -> None:
+    """Record that this EC's chain ended on `job` (#316). The stage names it
+    only while that job is still there and unfinished. `keep_first` keeps a
+    failure already recorded, so a NEB-TS's reason survives the fallback that
+    was tried because of it."""
+    if keep_first and read_failure(tree, ec) is not None:
+        return
+    _record(tree, ec, JOB_FAILED_FILE, job, reason)
+
+
+def read_failure(tree, ec: str) -> dict | None:
+    """The failed job an EC's chain ended on: `{"job", "reason"}`, or None."""
+    return _recorded(tree, ec, JOB_FAILED_FILE)
+
+
+def write_neb_failure(tree, ec: str, job: str, reason: str) -> None:
+    """Record that this EC's NEB-TS failed, so the next pass goes to the push
+    fallback instead of drafting it again (#316)."""
+    _record(tree, ec, NEB_FAILED_FILE, job, reason)
+
+
+def read_neb_failure(tree, ec: str) -> dict | None:
+    return _recorded(tree, ec, NEB_FAILED_FILE)
+
+
 def geom_lines(path, lines: list) -> None:
     """`lines` added to a draft's multi-line `%geom` block, or a new block of
     them before its geometry line when it has none: a second `%geom` block
@@ -1973,7 +2047,7 @@ def _run_once(arm, tree, run, entry, drafts, cores, limit_seconds, binaries,
     deadline = time.time() + limit_seconds
     state = {"failed": [], "limit": [], "last": "ec-1/opt",
              "resumed": set(), "unrunnable": None, "neb_failed": set(),
-             "ts_failed": set(), "attempted": set(), "failure": None}
+             "ts_failed": {}, "attempted": set(), "failure": None}
 
     try:
         found = {name: drafts.ensure(tree, name,
@@ -2204,7 +2278,7 @@ def _run_once(arm, tree, run, entry, drafts, cores, limit_seconds, binaries,
                         state["neb_failed"].add(ec)
                         break
                     if job == f"{ec}/push/ts":
-                        state["ts_failed"].add(job)
+                        state["ts_failed"][job] = ""
                         return
                     if restore_unheld(tree, job):
                         break
@@ -2228,7 +2302,7 @@ def _run_once(arm, tree, run, entry, drafts, cores, limit_seconds, binaries,
                             # The fallback's OptTS failed after `run`'s
                             # settle window: the stage is the gate's, as
                             # when `run` itself reports it.
-                            state["ts_failed"].add(job)
+                            state["ts_failed"][job] = ""
                             return
                         if restore_unheld(tree, job):
                             break

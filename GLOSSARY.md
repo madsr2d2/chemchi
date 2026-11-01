@@ -446,9 +446,10 @@ _Avoid_: reaction fingerprint, bond-change list (the Bond-change set is the plan
 
 **Miss stage**:
 The one step a benchmark run stopped at when it did not reach the Level's
-answer: built failed, no barrier, gate failed, endpoints failed or another
-reaction, where another reaction includes reaching a sibling entry's reaction
-rather than the one planned, and a failed job or the wall-clock limit.
+answer: job failed, built failed, no barrier, gate failed, endpoints failed or
+another reaction, where another reaction includes reaching a sibling entry's
+reaction rather than the one planned, job failed names the job and the reason
+it died, and the wall-clock limit is a row of its own.
 Barrierless, product reached and no stable product are not miss stages: they
 are the Level's answer.
 A run's stage is the most advanced any of its encounter complexes reached, so

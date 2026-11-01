@@ -23138,19 +23138,20 @@ def test_explore_push_uses_the_partner_jobs_the_candidates_name():
               f"exit {code} {(out + err)[:400]} {docked[:300]}")
 
 
-def _explore_three_ec_folder(root):
+def _explore_three_ec_folder(root, numbers=(1, 2, 3), peaks=None):
     """A Reaction folder whose Candidate has three encounter complexes: a
-    methane host and a flexible butane guest (whose reactions are not the
-    point), their finished push chains written directly, and the NEB-TS and
-    fallback outputs the stand-in ORCA copies. Returns (folder, prepared,
-    entry)."""
+    methane host and a flexible S8 guest (whose reactions are not the point),
+    their finished push chains written directly, and the NEB-TS and fallback
+    outputs the stand-in ORCA copies. Returns (folder, prepared, entry).
+    `numbers` narrows the ECs and the docking's guests, so a test can play a
+    Candidate with fewer."""
     import json
     from orcamon.core import chain
     from orcamon.core.geometry import read_xyz
 
     folder = root / "reaction"
     (folder / "partners").mkdir(parents=True, exist_ok=True)
-    for name, smiles in (("A", "C"), ("B", "CCCC")):
+    for name, smiles in (("A", "C"), ("B", "S1SSSSSSS1")):
         code, out, err = _orcamon(["--root", str(root), "--liveness", "mtime",
                                    "--no-cache", "new", "--smiles", smiles,
                                    "--no-focus", "--draft",
@@ -23171,9 +23172,10 @@ def _explore_three_ec_folder(root):
     host = next(number for number, atom in enumerate(atoms_a)
                 if atom[0] == "C")
     guest = next(number for number, atom in enumerate(atoms_b)
-                 if atom[0] == "C")
+                 if atom[0] == "S")
     entry_bonds.append((host + 1, offset + guest + 1, "formed"))
-    entry = _bench_entry("S", entry_atoms, entry_bonds, smiles=("C", "CCCC"),
+    entry = _bench_entry("S", entry_atoms, entry_bonds,
+                         smiles=("C", "S1SSSSSSS1"),
                          forming=[[host + 1, offset + guest + 1]])
     _bench_write_set(folder, "c1", entry, resolved=False)
     first = json.loads((folder / "c1" / "set.json").read_text())
@@ -23184,31 +23186,84 @@ def _explore_three_ec_folder(root):
         "solvent": None, "open_shell": False, "ceiling": 60,
         "candidates": [{
             "rank": 1, "changes": first["changes"], "reacting_pair": 0,
-            "products": [{"smiles": "CCCC", "charge": 0, "unpaired": 0}],
+            "products": [{"smiles": "S1SSSSSSS1", "charge": 0, "unpaired": 0}],
             "screen": {"stable": True, "energy_kcal": -10.0,
                        "above_ceiling": False, "open_shell": False}}],
     }
     (folder / "candidates.json").write_text(json.dumps(document, indent=1))
 
     def ec_atoms(distance):
-        x0, y0, z0 = atoms_a[host][1:]
-        gx, gy, gz = atoms_b[guest][1:]
-        dx, dy, dz = x0 + distance - gx, y0 - gy, z0 - gz
-        return list(atoms_a) + [(element, x + dx, y + dy, z + dz)
-                                for element, x, y, z in atoms_b]
+        """The pair's atoms with the guest's forming S at `distance` from the
+        host's C, the rest of the ring pointing away from the host so the
+        geometry holds only the planned C-S bond."""
+        import math
 
-    # A finished three-guest docking: settle_ecs keeps ECs 1, 2 and 3.
-    _multi_guest_docker_job(folder / "dock-0-0")
+        def dot(one, other):
+            return sum(a * b for a, b in zip(one, other))
+
+        def cross(one, other):
+            return (one[1] * other[2] - one[2] * other[1],
+                    one[2] * other[0] - one[0] * other[2],
+                    one[0] * other[1] - one[1] * other[0])
+
+        centre = tuple(atoms_a[host][index + 1] for index in range(3))
+        pivot = tuple(atoms_b[guest][index + 1] for index in range(3))
+        # Away from the host's +x hydrogen: at the C-S bond's length every
+        # host H is then more than a bond away from the forming sulfur.
+        hydrogen = max((atom for atom in atoms_a if atom[0] == "H"),
+                       key=lambda atom: atom[1])
+        away = tuple(-(hydrogen[index + 1] - centre[index])
+                     for index in range(3))
+        length = math.sqrt(dot(away, away))
+        away = tuple(value / length for value in away)
+        centroid = tuple(sum(atom[index + 1] for atom in atoms_b) / len(atoms_b)
+                         - pivot[index] for index in range(3))
+        axis = cross(centroid, away)
+        length = math.sqrt(dot(centroid, centroid))
+        sine = math.sqrt(dot(axis, axis)) / length
+        cosine = dot(centroid, away) / length
+        if sine < 1e-9:
+            def rotate(vector):
+                return vector if cosine > 0 else tuple(-value for value in vector)
+        else:
+            unit_axis = tuple(value / math.sqrt(dot(axis, axis))
+                              for value in axis)
+
+            def rotate(vector):
+                turned = cross(unit_axis, vector)
+                along = dot(unit_axis, vector)
+                return tuple(cosine * vector[index] + sine * turned[index]
+                             + (1 - cosine) * along * unit_axis[index]
+                             for index in range(3))
+
+        relative = [rotate(tuple(atom[index + 1] - pivot[index]
+                                 for index in range(3)))
+                    for atom in atoms_b]
+        start = tuple(centre[index] + distance * away[index] for index in range(3))
+        return list(atoms_a) + [
+            (atom[0], *(start[index] + relative[number][index] for index in range(3)))
+            for number, atom in enumerate(atoms_b)]
+
+    # A finished docking: settle_ecs keeps the ECs whose guest sections the
+    # stand-in completes. One guest is read as a pose set (structure N), so
+    # even a one-EC Candidate needs a second, incomplete section.
+    all_guests = tuple(range(1, max(numbers) + 1))
+    if len(all_guests) == 1:
+        all_guests = (1, 2)
+    _multi_guest_docker_job(folder / "dock-0-0", structures=len(all_guests),
+                            guests=all_guests, complete=numbers,
+                            docked=numbers[0])
     prepared = root / "prepared"
-    for number in (1, 2, 3):
+    for number in numbers:
         _bench_write_set(folder, f"c1/ec-{number}", entry)
-        near, far = ec_atoms(2.0), ec_atoms(1.4)
+        near, far = ec_atoms(2.6), ec_atoms(1.8)
         _bench_opt(folder, f"c1/ec-{number}/opt", near)
         for step in range(1, 6):
             _bench_opt(folder, f"c1/ec-{number}/align/s{step}", near)
         _bench_opt(folder, f"c1/ec-{number}/aligned-constrained", near)
         _bench_opt(folder, f"c1/ec-{number}/aligned", near)
-        peak = 0.012 - 0.002 * number
+        peak = (peaks[number - 1] / 627.509 if peaks is not None
+                else 0.012 - 0.002 * number)
         for step, energy in enumerate((0.0, peak, peak * 0.8, peak * 0.6,
                                        peak * 0.4, peak * 0.2), 1):
             _bench_opt(folder, f"c1/ec-{number}/push/s{step}", near,
@@ -23216,9 +23271,9 @@ def _explore_three_ec_folder(root):
         _bench_opt(folder, f"c1/ec-{number}/target", far)
         # A TS that failed the gate, so the chain goes to the fallback; the
         # fallback fails it too, and the EC ends there.
-        _bench_ts(prepared, f"c1/ec-{number}/ts", ec_atoms(1.52),
+        _bench_ts(prepared, f"c1/ec-{number}/ts", ec_atoms(1.9),
                   imaginary=(-20.0,))
-        _bench_ts(prepared, f"c1/ec-{number}/push/ts", ec_atoms(1.52),
+        _bench_ts(prepared, f"c1/ec-{number}/push/ts", ec_atoms(1.9),
                   imaginary=(-20.0,))
     return folder, prepared, entry
 
@@ -23382,6 +23437,135 @@ def test_explore_arm_resolves_xtbexe_like_run():
                 os.environ.pop("XTBEXE", None)
             else:
                 os.environ["XTBEXE"] = saved
+
+
+@contextlib.contextmanager
+def _explore_failure_env(fail=None, fail_if=None, kind="maxiter"):
+    """The stand-in ORCA's failure switches, for one command; every variable
+    touched is restored."""
+    import os
+
+    keys = ("ORCAMON_TEST_FAIL", "ORCAMON_TEST_FAIL_IF",
+            "ORCAMON_TEST_FAIL_KIND")
+    saved = {key: os.environ.get(key) for key in keys}
+    for key, value in (("ORCAMON_TEST_FAIL", fail),
+                       ("ORCAMON_TEST_FAIL_IF", fail_if),
+                       ("ORCAMON_TEST_FAIL_KIND", kind)):
+        if value is None:
+            os.environ.pop(key, None)
+        else:
+            os.environ[key] = value
+    try:
+        yield
+    finally:
+        for key, value in saved.items():
+            if value is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = value
+
+
+def test_explore_failed_neb_goes_to_the_fallback_and_the_next_ec_runs():
+    print("\n#316: a failed NEB-TS drafts the push fallback, and the "
+          "Candidate's next EC still runs")
+    import shutil
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, prepared, _entry = _explore_three_ec_folder(root)
+        # EC-2's chain is this run's to draft: its prepared outputs are what
+        # the stand-in copies.
+        shutil.copytree(folder / "c1/ec-2", prepared / "c1/ec-2",
+                        dirs_exist_ok=True)
+        shutil.rmtree(folder / "c1/ec-2")
+        standins = _bench_arm_standins(root)
+        with _explore_failure_env(fail_if="TS"):
+            with _explore_chain_env(root, folder, prepared):
+                code, out, err = _explore(root, folder, "--ts",
+                                          *_explore_binaries(root, standins),
+                                          "--cores", "1")
+        check("the failed NEB-TS drafted the push fallback",
+              code == 0 and (folder / "c1/ec-1/push/ts/job.inp").is_file(),
+              f"exit {code} {(out + err)[:500]}")
+        check("the next EC's chain ran (its folder holds the jobs it drafted)",
+              (folder / "c1/ec-2/opt/job.inp").is_file()
+              and (folder / "c1/ec-2/push/s1/job.inp").is_file()
+              and (folder / "c1/ec-2/push/ts/job.inp").is_file(),
+              f"{sorted(path.name for path in (folder / 'c1').iterdir())}")
+
+
+def test_explore_names_a_crashed_ec_job_failed_with_its_reason():
+    print("\n#316: an EC whose NEB-TS and fallback both failed is named "
+          "job failed with the NEB's reason")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, prepared, _entry = _explore_three_ec_folder(root, numbers=(1,))
+        standins = _bench_arm_standins(root)
+        with _explore_failure_env(fail_if="TS"):
+            with _explore_chain_env(root, folder, prepared):
+                code, out, err = _explore(root, folder, "--ts",
+                                          *_explore_binaries(root, standins),
+                                          "--cores", "1")
+        text = (folder / "explore.md").read_text() if (folder / "explore.md").is_file() else ""
+        check("the table names job failed, the NEB job and its iteration limit",
+              code == 0
+              and "c1 ended without a TS: job failed: c1/ec-1/ts "
+                  "(optimization hit MaxIter without converging)" in text,
+              f"exit {code} {text[-600:]} {(out + err)[-300:]}")
+
+
+def test_explore_names_a_candidate_by_its_furthest_ec_stage():
+    print("\n#316: a Candidate with one job failed EC and one gate failed EC "
+          "is named gate failed")
+    import json
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, prepared, _entry = _explore_three_ec_folder(root, numbers=(1, 2))
+        standins = _bench_arm_standins(root)
+        with _explore_failure_env(fail="c1/ec-1/ts"):
+            with _explore_chain_env(root, folder, prepared):
+                code, out, err = _explore(root, folder, "--ts",
+                                          *_explore_binaries(root, standins),
+                                          "--cores", "1")
+        text = (folder / "explore.md").read_text() if (folder / "explore.md").is_file() else ""
+        failed = folder / "c1/ec-1/job.failed"
+        recorded = json.loads(failed.read_text()) if failed.is_file() else {}
+        check("EC 1's NEB-TS is the job its chain ended on",
+              recorded.get("job") == "c1/ec-1/ts", f"{recorded}")
+        check("the Candidate is named by EC 2's gate failure, not EC 1's job failure",
+              code == 0 and "c1 ended without a TS: gate failed" in text
+              and "c1 ended without a TS: job failed" not in text,
+              f"exit {code} {text[-600:]} {(out + err)[-300:]}")
+
+
+def test_explore_ranks_job_failed_lowest_and_the_docs_name_it():
+    print("\n#316: job failed is the lowest stage, and GLOSSARY and the "
+          "skill's explore.md name it among the miss stages")
+    from pathlib import Path
+
+    from orcamon.core import explore
+
+    root = Path(__file__).resolve().parents[1]
+    check("STAGES starts with job failed, below built failed",
+          explore.STAGES[0] == "job failed"
+          and explore.rank("job failed") < explore.rank("built failed"),
+          f"{explore.STAGES}")
+    glossary = (root / "GLOSSARY.md").read_text()
+    block = glossary.split("**Miss stage**:", 1)[1].split("\n**", 1)[0]
+    check("GLOSSARY's Miss stage entry names job failed",
+          "job failed" in block, block[:300])
+    skill = (root / "src" / "orcamon" / "skill" / "explore.md").read_text()
+    miss = skill.split("**miss stage**", 1)[1].split("\n\n", 1)[0]
+    check("explore.md's miss-stage list names job failed",
+          "job failed" in miss, miss[:300])
 
 
 def _resolved_shape(document, atoms):
@@ -33201,14 +33385,27 @@ if os.environ.get("ORCAMON_TEST_SLEEP"):
 tree = os.environ.get("ORCAMON_TEST_TREE")
 prepared = os.environ.get("ORCAMON_TEST_PREPARED")
 relative = os.path.relpath(os.getcwd(), tree) if tree else ""
+def fail_output():
+    kind = os.environ.get("ORCAMON_TEST_FAIL_KIND")
+    if kind == "maxiter":
+        return ("       The optimization did not converge but reached the maximum number of\\n"
+                "       optimization cycles.\\n\\n"
+                "ERROR !!!\\n"
+                "The optimization did not converge but reached the maximum number of optimization cycles.\\n")
+    if kind == "lost_image":
+        with open("job_im4.xtberr", "w") as handle:
+            handle.write("Self consistent charge iterator did not converge\\n")
+        return ("ERROR: GBW-File job_im4.gbw not found\\n"
+                "[file orca_main/run.cpp, line 1557]: ORCA finished with error return - aborting the run\\n")
+    return "ORCA finished by error termination in SCF\\n"
 if relative in (os.environ.get("ORCAMON_TEST_LATE_FAIL") or "").split(","):
     time.sleep(5)
     with open("job.out", "w") as handle:
-        handle.write("ORCA finished by error termination in SCF\\n")
+        handle.write(fail_output())
     sys.exit(1)
 if os.environ.get("ORCAMON_TEST_FAIL") == relative:
     with open("job.out", "w") as handle:
-        handle.write("ORCA finished by error termination in SCF\\n")
+        handle.write(fail_output())
     sys.exit(1)
 if (os.environ.get("ORCAMON_TEST_TOPOLOGY") == relative and os.path.isfile("job.inp")
         and "TOPOCHECK FALSE" not in open("job.inp").read()):
@@ -33222,7 +33419,7 @@ if (os.environ.get("ORCAMON_TEST_TOPOLOGY") == relative and os.path.isfile("job.
 fail_if = os.environ.get("ORCAMON_TEST_FAIL_IF")
 if fail_if and os.path.isfile("job.inp") and fail_if in open("job.inp").read():
     with open("job.out", "w") as handle:
-        handle.write("ORCA finished by error termination in GSTEP\\n")
+        handle.write(fail_output())
     sys.exit(1)
 source = os.path.join(prepared, relative) if prepared else ""
 if source and os.path.isdir(source):
@@ -33852,6 +34049,10 @@ TESTS = [
     "test_explore_push_steps_carry_no_pal",
     "test_explore_drafts_carry_maxiter_and_the_fallback_its_ts_lines",
     "test_explore_arm_resolves_xtbexe_like_run",
+    "test_explore_failed_neb_goes_to_the_fallback_and_the_next_ec_runs",
+    "test_explore_names_a_crashed_ec_job_failed_with_its_reason",
+    "test_explore_names_a_candidate_by_its_furthest_ec_stage",
+    "test_explore_ranks_job_failed_lowest_and_the_docs_name_it",
     "test_explore_is_registered_and_named_in_the_skill",
     "test_propose_product_bounds_its_search",
     "test_build_replaces_the_picked_atoms",
