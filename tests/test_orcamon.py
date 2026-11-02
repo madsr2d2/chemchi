@@ -35284,6 +35284,215 @@ _BENCH_METHANOL = (["C", "H", "H", "H", "O", "H"],
                    [(0, 1), (0, 2), (0, 3), (0, 4), (4, 5)])
 
 
+# How a Candidate's line reads when a chain job has not ended, whatever the
+# jobs before it say (#316): the fourth review's cases, in the suite's names.
+def _end_item(rank=1):
+    return {"rank": rank, "second": True, "target": _explore_target(True),
+            "push": [0.0, 0.006, 0.004, 0.002, 0.001, 0.0005], "ts": {"ts_energy": -74.99}}
+
+class _EndHang:
+    """The stand-in hangs in `job`; the wait times out after 5 s."""
+    def __init__(self, root, standins, job):
+        _review_hanging_standin(standins, job)
+        self.pids = root / "pids"
+    def __enter__(self):
+        from orcamon.core import explore
+        os.environ["REVIEW_PIDS"] = str(self.pids)
+        os.environ["REVIEW_HANG"] = "45"
+        self.saved = explore.STEP_TIMEOUT_S
+        explore.STEP_TIMEOUT_S = 5
+    def __exit__(self, *_):
+        from orcamon.core import explore
+        explore.STEP_TIMEOUT_S = self.saved
+        _kill_standin_pids(self.pids)
+        os.environ.pop("REVIEW_PIDS", None); os.environ.pop("REVIEW_HANG", None)
+
+
+def test_timed_out_irc_under_a_passing_ts_is_not_finished():
+    """The NEB-TS passes the gate; the wait on its IRC times out with the IRC running."""
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, prepared, standins = _explore_ts_folder(root, [_end_item()])
+        with _EndHang(root, standins, "c1/ec-1/ts/irc"):
+            with _explore_chain_env(root, folder, prepared):
+                code, out, err = _explore(root, folder, "--ts", *_explore_binaries(root, standins), "--cores", "1")
+                status = _explore_status_row(root, folder)
+        rows = _explore_table_rows(folder)
+        check("the table says not finished", any("not finished: c1/ec-1/ts/irc (running)" in l for l in rows), f"{rows}")
+        check("--status says not finished", "not finished: c1/ec-1/ts/irc (running)" in status, status)
+
+
+def test_killed_endpoint_under_a_passing_ts_is_not_finished():
+    """The chain ran to the end; then the IRC is left killed, with no endpoints (a reboot)."""
+    import shutil
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, prepared, standins = _explore_ts_folder(root, [_end_item()])
+        with _explore_chain_env(root, folder, prepared):
+            _explore(root, folder, "--ts", *_explore_binaries(root, standins), "--cores", "1")
+        for side in ("RC", "PC"):
+            shutil.rmtree(folder / f"c1/ec-1/ts/{side}")
+        job = folder / "c1/ec-1/ts/irc"
+        (job / "job.out").write_text("partial output\n")
+        _age_job(job)
+        row = _status_row_default_liveness(root, folder)
+        check("--status says not finished", "not finished: c1/ec-1/ts/irc (stopped)" in row, row)
+
+
+def _end_retry_setup(root):
+    """A crashed NEB-TS whose fallback then failed the gate; the person moves the NEB-TS
+    aside, as the skill says, to retry it."""
+    folder, prepared, _ = _explore_three_ec_folder(root, numbers=(1,))
+    _legacy_crashed_neb(folder)
+    standins = _bench_arm_standins(root)
+    with _explore_chain_env(root, folder, prepared):
+        code, out, err = _explore(root, folder, "--ts", *_explore_binaries(root, standins), "--cores", "1")
+    (folder / "c1/ec-1/ts").rename(folder / "c1/ec-1/ts.crashed")
+    return folder, prepared, standins
+
+
+def test_retried_neb_that_times_out_beside_an_old_fallback_is_not_finished():
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, prepared, standins = _end_retry_setup(root)
+        with _EndHang(root, standins, "c1/ec-1/ts"):
+            with _explore_chain_env(root, folder, prepared):
+                code, out, err = _explore(root, folder, "--ts", *_explore_binaries(root, standins), "--cores", "1")
+                status = _explore_status_row(root, folder)
+        rows = _explore_table_rows(folder)
+        check("the table says not finished", any("not finished: c1/ec-1/ts (running)" in l for l in rows), f"{rows}")
+        check("it does not say built failed", not any("built failed" in l for l in rows), f"{rows}")
+        check("--status says not finished", "not finished: c1/ec-1/ts (running)" in status, status)
+
+
+def test_killed_retried_neb_beside_an_old_fallback_is_not_finished():
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, prepared, standins = _end_retry_setup(root)
+        job = _bench_job(folder, "c1/ec-1/ts", "! XTB NEB-TS Freq", _bench_pair_atoms(2.00))
+        (job / "job.out").write_text("partial output\n")
+        _age_job(job)
+        row = _status_row_default_liveness(root, folder)
+        check("--status says not finished", "not finished: c1/ec-1/ts (stopped)" in row, row)
+
+
+def test_left_out_candidate_with_one_failed_ec_and_one_waiting_is_not_searched():
+    """c1 and c2 tie on peaks; --top 1 takes c1. c2's ec-1 Target complex crashed; its ec-2 is
+    fully pushed and has run no TS job, so c2's chain has not ended."""
+    import json
+    import shutil
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, prepared, _ = _explore_three_ec_folder(root, numbers=(1, 2))
+        shutil.copytree(folder / "c1", folder / "c2")
+        document = json.loads((folder / "candidates.json").read_text())
+        second = json.loads(json.dumps(document["candidates"][0]))
+        second["rank"] = 2
+        document["candidates"].append(second)
+        (folder / "candidates.json").write_text(json.dumps(document, indent=1))
+        target = folder / "c2/ec-1/target"
+        (target / "job.out").write_text("ORCA finished by error termination in XTB\n")
+        _age_job(target)
+        standins = _bench_arm_standins(root)
+        with _explore_chain_env(root, folder, prepared):
+            code, out, err = _explore(root, folder, "--ts", "--top", "1", *_explore_binaries(root, standins), "--cores", "1")
+            status = _explore_status_row(root, folder, "c2")
+        rows = _explore_table_rows(folder, "c2")
+        check("the table says not searched and advises raising --top",
+              any("not searched" in l and "raise --top" in l for l in rows), f"{rows}")
+        check("--status says not searched", "not searched" in status, status)
+
+
+def test_stdout_says_not_finished_for_a_killed_neb():
+    """#323 item 3: the table, stdout and --status all say it the same way."""
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, prepared, standins = _explore_ts_folder(root, [_end_item()])
+        _died_without_a_flag_standin(standins)
+        with _explore_chain_env(root, folder, prepared):
+            code, out, err = _explore(root, folder, "--ts", *_explore_binaries(root, standins), "--cores", "1")
+        rows = _explore_table_rows(folder)
+        check("the table says not finished", any("not finished: c1/ec-1/ts (stopped)" in l for l in rows), f"{rows}")
+        check("stdout says not finished", "not finished: c1/ec-1/ts (stopped)" in out, out[-300:])
+
+
+def test_stdout_says_not_finished_for_a_timed_out_neb():
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, prepared, standins = _explore_ts_folder(root, [_end_item()])
+        with _EndHang(root, standins, "c1/ec-1/ts"):
+            with _explore_chain_env(root, folder, prepared):
+                code, out, err = _explore(root, folder, "--ts", *_explore_binaries(root, standins), "--cores", "1")
+        check("stdout says not finished", "not finished: c1/ec-1/ts (running)" in out, out[-300:])
+
+
+def test_killed_neb_with_an_edge_path_is_not_finished():
+    """A killed NEB-TS whose last printed path peaks at an end. The chain reruns it."""
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, prepared, standins = _explore_ts_folder(root, [_end_item()])
+        job = _bench_job(folder, "c1/ec-1/ts", "! XTB NEB-TS Freq", _bench_pair_atoms(2.00))
+        atoms = _bench_pair_atoms(1.52)
+        body = "".join(f"{element} {x:.6f} {y:.6f} {z:.6f}\n" for element, x, y, z in atoms)
+        (job / "job_MEP_trj.xyz").write_text("".join(
+            f"{len(atoms)}\nE {-75.00 - 0.01 * index:.2f} frame\n{body}" for index in range(3)))
+        (job / "job.out").write_text("partial output\nCurrent trajectory will be written to      .... job_MEP_trj.xyz\n")
+        _age_job(job)
+        row = _status_row_default_liveness(root, folder)
+        check("--status says not finished", "not finished: c1/ec-1/ts (stopped)" in row, row)
+
+
+def test_table_and_status_agree_on_a_never_run_push_step():
+    """c2's push/s1 finished and its push/s2 has an input nobody ran (a refused run). No peak."""
+    import shutil
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, prepared, standins = _explore_ts_folder(root, [_end_item(1), _end_item(2)])
+        for name in ("push/s3", "push/s4", "push/s5", "push/s6", "target"):
+            shutil.rmtree(folder / f"c2/ec-1/{name}")
+        step = folder / "c2/ec-1/push/s2"
+        for path in step.iterdir():
+            if path.name != "job.inp" and path.is_file():
+                path.unlink()
+        with _explore_chain_env(root, folder, prepared):
+            code, out, err = _explore(root, folder, "--ts", "--top", "1", *_explore_binaries(root, standins), "--cores", "1")
+            status = _explore_status_row(root, folder, "c2")
+        rows = _explore_table_rows(folder, "c2")
+        check("the table and --status name the same stage",
+              ("not pushed" in " ".join(rows)) == ("not pushed" in status)
+              and ("not searched" in " ".join(rows)) == ("not searched" in status), f"{rows} {status!r}")
+
+
+def test_moved_aside_neb_with_an_old_fallback_before_the_rerun_is_not_built_failed():
+    """Between the move and the next --ts: --status must not name a build failure."""
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, prepared, standins = _end_retry_setup(root)
+        with _explore_chain_env(root, folder, prepared):
+            row = _explore_status_row(root, folder)
+        check("--status does not say built failed", "built failed" not in row, row)
+
+
 TESTS = [
     "test_the_core_needs_only_the_standard_library",
     "test_the_jobs_list_modules_stay_terminal_free",
@@ -35832,6 +36041,16 @@ TESTS = [
     "test_propose_resolve_refuses_to_overwrite_the_partner_set",
     "test_propose_resolve_refuses_an_ec_that_holds_the_product",
     "test_derive_replaces_a_one_line_constraints_group",
+    "test_timed_out_irc_under_a_passing_ts_is_not_finished",
+    "test_killed_endpoint_under_a_passing_ts_is_not_finished",
+    "test_retried_neb_that_times_out_beside_an_old_fallback_is_not_finished",
+    "test_killed_retried_neb_beside_an_old_fallback_is_not_finished",
+    "test_left_out_candidate_with_one_failed_ec_and_one_waiting_is_not_searched",
+    "test_stdout_says_not_finished_for_a_killed_neb",
+    "test_stdout_says_not_finished_for_a_timed_out_neb",
+    "test_killed_neb_with_an_edge_path_is_not_finished",
+    "test_table_and_status_agree_on_a_never_run_push_step",
+    "test_moved_aside_neb_with_an_old_fallback_before_the_rerun_is_not_built_failed",
 
 ]
 

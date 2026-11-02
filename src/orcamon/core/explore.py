@@ -959,6 +959,18 @@ def ec_stage(reader, ec: str, reference=None, reference_product=None,
     def offer(item):
         candidates.append(item)
 
+    # A job still running or killed means nothing has ended this chain, so it
+    # comes before every stage: the jobs around it say nothing yet (#316). A
+    # caller that builds its own answer is the benchmark's scorer, whose arm
+    # accounts for its failures in `run.json` and must keep its own stage: it
+    # reads the recorded failure and sees no unfinished job (#322).
+    failed = ended = None
+    if result is None:
+        failed, unfinished, ended = _chain_state(reader, ec)
+        if unfinished is not None:
+            return answer(NOT_FINISHED, job=unfinished["job"],
+                          status=unfinished["status"])
+
     aligned = f"{ec}/aligned"
     constrained = f"{ec}/aligned-constrained"
     if reader.exists(aligned) and reader.exists(f"{ec}/opt") \
@@ -994,22 +1006,11 @@ def ec_stage(reader, ec: str, reference=None, reference_product=None,
     else:
         named = (f"{ec}/ts",)
     passing = _passing_ts(reader, ec, pairs) if pairs else []
-    # Only a chain with no passing TS can end on a failed job or still be
-    # running, so the scan of its jobs runs only then (#322). A caller that
-    # builds its own answer is the benchmark's scorer, whose arm accounts for
-    # its failures in `run.json` and must keep its own stage: it reads the
-    # recorded failure and sees no unfinished job (#322).
-    failed = unfinished = ended = None
-    if not passing:
-        if result is None:
-            failed, unfinished, ended = _chain_state(reader, ec)
-        else:
-            failed = _recorded_failure(reader, ec)
-    if unfinished is not None:
-        # The EC's furthest job is running or was killed: nothing ended it, so
-        # no stage is named, whatever the jobs before it said (#323).
-        return answer(NOT_FINISHED, job=unfinished["job"],
-                      status=unfinished["status"])
+    # Only a chain with no passing TS can end on a failed job (#322).
+    if passing:
+        failed = ended = None
+    elif result is not None:
+        failed = _recorded_failure(reader, ec)
     failed_job = failed["job"] if failed is not None else None
     ts_jobs = [job for job in named
                if reader.exists(job) and job != failed_job
@@ -1091,17 +1092,20 @@ def _chain_state(reader, ec: str) -> tuple:
     """How an EC's own chain jobs stand, each classified by `chain.job_end`:
     `(failed, unfinished, finished)`. `failed` is the first job, in chain
     order, whose output shows an ORCA error; `unfinished` the furthest job
-    when it is running or was killed (then no chain has ended, and `failed`
-    is not the EC's answer); `finished` the set of finished jobs. A failure
+    that is running or was killed, wherever it sits: an older job after it in
+    chain order, such as the fallback beside a retried NEB-TS, does not end
+    the chain (then `failed` is not the EC's answer); `finished` the set of
+    finished jobs. A failure
     record may add a reason, never change what the job says (#323)."""
     view = chain.View(reader)
     ends = [(job, chain.job_end(view, job)) for job in _chain_jobs(reader, ec)]
     record = chain.read_failure(reader.tree, ec)
     finished = {job for job, end in ends if end.kind == "finished"}
     unfinished = None
-    if ends and ends[-1][1].kind in ("running", "killed"):
-        job, end = ends[-1]
-        unfinished = {"job": job, "status": end.status}
+    for job, end in reversed(ends):
+        if end.kind in ("running", "killed"):
+            unfinished = {"job": job, "status": end.status}
+            break
     failed = None
     for job, end in ends:
         if end.kind == "failed":
@@ -1202,7 +1206,14 @@ def waits_for_a_search(plan: chain.Plan, tree, candidate: dict,
     if plan.view is None:
         return False
     ecs = [f"c{candidate['rank']}/ec-{number}" for number in numbers]
-    if _ts_ran(plan.view, ecs):
+    return not _ts_ran(plan.view, ecs) and _steps_left(plan, candidate, numbers)
+
+
+def _steps_left(plan: chain.Plan, candidate: dict, numbers: list) -> bool:
+    """Whether an EC of the Candidate, none of whose jobs failed, has a next
+    step for the chain to run. A failed job is retried on the next call, but
+    it has ended that EC, so it is no step left to do."""
+    if plan.view is None:
         return False
     ec_i, ec_j = plan.docked() or (plan.host_atom,
                                    plan.drafts[plan.host].count + plan.guest_atom)
@@ -1214,7 +1225,8 @@ def waits_for_a_search(plan: chain.Plan, tree, candidate: dict,
         if any(line.startswith(("orcamon derive", "orcamon displace",
                                 "orcamon run", "orcamon wait", "orcamon propose",
                                 "mv "))
-               for line in lines):
+               for line in lines) \
+                and _chain_state(plan.view.reader, ec)[0] is None:
             return True
     return False
 
@@ -1234,28 +1246,32 @@ def ran_ts(reader, ecs: list) -> str | None:
 def miss_stage(plan: chain.Plan, candidate: dict, numbers: list,
                pushed: bool = True, found=None):
     """The stage a Candidate ended without a TS at, in the scorer's names,
-    or the line for one that has not ended. An EC that crashed reads
-    `job failed: <job> (<reason>)` and one whose furthest job is running or
-    was killed `not finished: <job> (<status>)`, both before anything else; a
-    pushed Candidate whose chain has run no TS and has steps to do reads
-    `not searched`, before a stage an early EC could name. A Candidate whose
+    or the line for one that has not ended. An EC with a job running or
+    killed reads `not finished: <job> (<status>)` before anything else; then
+    a pushed Candidate whose chain has run no TS and has steps to do reads
+    `not searched`, even if another EC crashed, since a larger `--top` would
+    still search it; then an EC that crashed reads `job failed: <job>
+    (<reason>)`, before a stage an early EC could name. A Candidate whose
     chain shows no stage and that has no push peak was never pushed, as
     after a `--push` cut short: nothing of it failed (#323)."""
     ecs = [f"c{candidate['rank']}/ec-{number}" for number in numbers]
     if found is None:
         found = _candidate_found(plan.view.reader, ecs)
-    if found is not None and found["stage"] == JOB_FAILED:
-        reason = " ".join(str(found.get("reason") or "failed").split())
-        return f"{JOB_FAILED}: {found.get('job', '')} ({reason})"
     if found is not None and found["stage"] == NOT_FINISHED:
         return f"{NOT_FINISHED}: {found['job']} ({found['status']})"
     if pushed and waits_for_a_search(plan, plan.view.tree, candidate, numbers):
         return NOT_SEARCHED
+    if found is not None and found["stage"] == JOB_FAILED:
+        reason = " ".join(str(found.get("reason") or "failed").split())
+        return f"{JOB_FAILED}: {found.get('job', '')} ({reason})"
     if found is not None:
         return found["stage"]
     if not pushed:
         return NOT_PUSHED
-    return "built failed" if _ts_ran(plan.view, ecs) else NOT_SEARCHED
+    # No stage and nothing crashed: only a chain with nothing left to do, and
+    # a TS job that ran, has failed to build.
+    return ("built failed" if _ts_ran(plan.view, ecs)
+            and not _steps_left(plan, candidate, numbers) else NOT_SEARCHED)
 
 
 def changes_text(changes: dict) -> str:
@@ -1469,14 +1485,21 @@ def read_status(tree, document: dict, arm=None, cores: int = 1,
     except Exception:  # noqa: BLE001 -- a tree that cannot answer counts none
         states = {}
     counts["reached"] = sum(1 for state in states.values() if state["reached"])
+    if states:
+        # A pushed Candidate has a push peak, as `--push` and `--ts` count it,
+        # not only a first push folder (#316).
+        counts["pushed"] = sum(1 for state in states.values()
+                               if state.get("peak") is not None)
     for candidate in document["candidates"]:
         rank = candidate["rank"]
         row = rows[rank]
         row["reached"] = bool(states.get(rank, {}).get("reached"))
         row["push_peaks"] = states.get(rank, {}).get("peaks") or {}
         folder = tree / f"c{rank}"
-        pushed_here = folder.is_dir() and any(
-            (ec / "push" / "s1").is_dir() for ec in sorted(folder.glob("ec-*")))
+        pushed_here = (states[rank].get("peak") is not None if rank in states
+                       else folder.is_dir() and any(
+                           (ec / "push" / "s1").is_dir()
+                           for ec in sorted(folder.glob("ec-*"))))
         try:
             # The TS tier's plan, so `waits_for_a_search` reads the step
             # after the Target complex (#322); a status line's stage does not

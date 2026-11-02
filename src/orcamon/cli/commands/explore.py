@@ -577,6 +577,8 @@ def _run_ts(flags: _Flags, document: dict, path: Path) -> tuple:
             numbers = explore.ec_numbers(plan, plan.dock)
             stage = explore.miss_stage(plan, candidate, numbers,
                                        pushed=peaks.get(rank) is not None)
+            if stage.startswith(explore.NOT_FINISHED + ":"):
+                notes.append(f"c{rank} {stage}")
             if stage != explore.NOT_SEARCHED:
                 missed.append((candidate, stage))
             elif rank in selected_ranks:
