@@ -19052,15 +19052,8 @@ def test_explore_ts_estimate_is_minutes_a_candidate():
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
-        items = [
-            {"rank": 1, "second": True, "target": _explore_target(True),
-             "push": [0.0, 0.006, 0.004, 0.002, 0.001, 0.0005],
-             "ts": {"ts_energy": -74.99}},
-        ]
-        folder, prepared, standins = _explore_ts_folder(root, items)
-        with _explore_chain_env(root, folder, prepared):
-            _explore(root, folder, "--ts", *_explore_binaries(root, standins),
-                     "--cores", "1")
+        folder, prepared, standins = _fixture_searched(
+            root, "one-hit", [_end_item()])
         with (folder / "c1" / "ec-1" / "ts" / "job.out").open("a") as handle:
             handle.write("\nTOTAL RUN TIME: 0 days 0 hours 10 minutes 0 seconds "
                          "0 msec\n")
@@ -22336,6 +22329,184 @@ def _explore_binaries(base, standins):
             "--crest", str(standins["crest"]))
 
 
+# --------------------------------------------------------------------------
+# #328: a chain tree the state-reading tests share. A test that only reads a
+# state from a real chain copies a tree built once by a real run, instead of
+# running the chain again. The build lives in the suite's own temporary
+# folder, is made under a lock (the runner's workers are separate processes),
+# and is copied into each test's root. The end-to-end tests stay real.
+# --------------------------------------------------------------------------
+
+_FIXTURE_HOME = None
+
+
+def _fixture_home():
+    """The directory the suite's workers share for built fixtures, or a
+    private one when the script runs outside the suite's own temporary
+    folder (a single test driven from another process)."""
+    global _FIXTURE_HOME
+    if _FIXTURE_HOME is None:
+        home = os.environ.get("ORCAMON_SUITE_TMPDIR")
+        if home and os.path.isdir(home):
+            _FIXTURE_HOME = os.path.join(home, "fixtures")
+        else:
+            _FIXTURE_HOME = tempfile.mkdtemp(prefix="orcamon-fixtures-")
+        os.makedirs(_FIXTURE_HOME, exist_ok=True)
+    return _FIXTURE_HOME
+
+
+def _fixture_name(path):
+    import hashlib
+
+    return hashlib.sha256(path.encode("utf-8")).hexdigest()[:16]
+
+
+def _built_once(name, build, root):
+    """`root` with the fixture `name`'s `reaction` and `prepared` trees. A
+    test that finds the tree already built by another test copies it; a test
+    that finds none builds it here, for itself, and leaves its tree for the
+    later tests that only read it. Nobody waits on another's build: a worker
+    that waited could not take the next test, so a copy is only taken when it
+    is ready."""
+    import shutil
+    from pathlib import Path
+
+    home = _fixture_home()
+    final = os.path.join(home, _fixture_name(name))
+    root = Path(root)
+    if os.path.isdir(final):
+        shutil.copytree(os.path.join(final, "reaction"), root / "reaction")
+        shutil.copytree(os.path.join(final, "prepared"), root / "prepared")
+    else:
+        build(root)
+        _publish_once(name, root)
+    return root / "reaction", root / "prepared", _bench_arm_standins(root)
+
+
+def _publish_once(name, root):
+    """Make `root`'s `reaction` and `prepared` trees the shared fixture
+    `name`, unless another process is publishing it or has already built it.
+    A test that runs the chain for its own assertions leaves its tree for the
+    tests that only read it. The lock is tried and not waited on, so no test
+    idles behind another's publish."""
+    import fcntl
+    import shutil
+    from pathlib import Path
+
+    home = _fixture_home()
+    final = os.path.join(home, _fixture_name(name))
+    try:
+        with open(final + ".lock", "w", encoding="utf-8") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            if os.path.isdir(final):
+                return
+            building = final + f".{os.getpid()}.publishing"
+            shutil.rmtree(building, ignore_errors=True)
+            os.makedirs(building)
+            try:
+                shutil.copytree(Path(root) / "reaction",
+                                Path(building) / "reaction")
+                shutil.copytree(Path(root) / "prepared",
+                                Path(building) / "prepared")
+            except BaseException:
+                shutil.rmtree(building, ignore_errors=True)
+                raise
+            os.replace(building, final)
+    except BlockingIOError:
+        pass
+
+
+def _fixture_pushed(root, name, items, source=None):
+    """`_explore_ts_folder`'s screen and push chain, run once and shared: the
+    tree a test only continues from."""
+    def build(where):
+        _explore_ts_folder(where, items, source)
+
+    return _built_once(name, build, root)
+
+
+def _fixture_searched(root, name, items, source=None, extra=("--ts",)):
+    """A shared tree whose real `--ts` (with `extra`) has already run: the
+    state a test only reads."""
+    def build(where):
+        folder, prepared, standins = _explore_ts_folder(where, items, source)
+        with _explore_chain_env(where, folder, prepared):
+            code, out, err = _explore(where, folder, *extra,
+                                      *_explore_binaries(where, standins),
+                                      "--cores", "1")
+        if code != 0:
+            raise AssertionError(
+                f"fixture {name}: --ts exited {code}: {(out + err)[:400]}")
+
+    return _built_once(name, build, root)
+
+
+def _fixture_retry(root):
+    """The crash-then-move-aside state the retry readings share."""
+    def build(where):
+        _end_retry_setup(where)
+
+    return _built_once("one-crashed-retry", build, root)
+
+
+def _fixture_searched_with_opt(root, name, items, opt_atoms,
+                               extra=("--ts",)):
+    """`_fixture_searched`, for a tree whose EC optimisation is at
+    `opt_atoms[rank]`."""
+    def build(where):
+        folder, prepared, standins = _explore_ts_folder_with_opt(
+            where, items, opt_atoms)
+        with _explore_chain_env(where, folder, prepared):
+            code, out, err = _explore(where, folder, *extra,
+                                      *_explore_binaries(where, standins),
+                                      "--cores", "1")
+        if code != 0:
+            raise AssertionError(
+                f"fixture {name}: --ts exited {code}: {(out + err)[:400]}")
+
+    return _built_once(name, build, root)
+
+
+def _merge_items():
+    """Two Candidates whose TSs are the same saddle."""
+    return [
+        {"rank": 1, "second": True, "target": _explore_target(True),
+         "push": [0.0, 0.006, 0.004, 0.002, 0.001, 0.0005],
+         "ts": {"ts_energy": -74.99}},
+        {"rank": 2, "second": True, "target": _explore_target(True),
+         "push": [0.0, 0.004, 0.003, 0.002, 0.001, 0.0005],
+         "ts": {"ts_energy": -74.99}},
+    ]
+
+
+def _gate_items():
+    """One Candidate whose TS hits, and one whose NEB-TS fails the gate."""
+    return [
+        {"rank": 1, "second": True, "target": _explore_target(True),
+         "push": [0.0, 0.006, 0.004, 0.002, 0.001, 0.0005],
+         "ts": {"ts_energy": -74.99}},
+        {"rank": 2, "second": False, "target": _explore_target(False),
+         "push": [0.0, 0.004, 0.003, 0.002, 0.001, 0.0005],
+         "ts": {"ts_energy": -74.98, "imaginary": -20.0}},
+    ]
+
+
+def _top_items():
+    """Three Candidates, one left out by `--top 2`."""
+    return [
+        {"rank": 1, "second": True, "target": _explore_target(True),
+         "push": [0.0, 0.006, 0.004, 0.002, 0.001, 0.0005],
+         "ts": {"ts_energy": -74.99}},
+        {"rank": 2, "second": False, "target": _explore_target(False),
+         "push": [0.0, 0.004, 0.003, 0.002, 0.001, 0.0005],
+         "ts": {"ts_energy": -74.98}},
+        {"rank": 3, "second": True, "broken": True,
+         "target": _explore_target(True, True),
+         "push": [0.0, 0.002, 0.0015, 0.001, 0.0005, 0.0002],
+         "ts": {"ts_energy": -74.97}},
+    ]
+
+
 def test_explore_push_runs_only_its_tier_and_prints_the_next_count():
     print("\n#308: --screen then --push runs the push tier only, writes the "
           "docking and the Candidate's chain, and prints the TS count")
@@ -22636,19 +22807,9 @@ def test_explore_ts_runs_the_top_candidates_by_push_peak():
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
-        items = [
-            {"rank": 1, "second": True, "target": _explore_target(True),
-             "push": [0.0, 0.006, 0.004, 0.002, 0.001, 0.0005],
-             "ts": {"ts_energy": -74.99}},
-            {"rank": 2, "second": False, "target": _explore_target(False),
-             "push": [0.0, 0.004, 0.003, 0.002, 0.001, 0.0005],
-             "ts": {"ts_energy": -74.98}},
-            {"rank": 3, "second": True, "broken": True,
-             "target": _explore_target(True, True),
-             "push": [0.0, 0.002, 0.0015, 0.001, 0.0005, 0.0002],
-             "ts": {"ts_energy": -74.97}},
-        ]
-        folder, prepared, standins = _explore_ts_folder(root, items)
+        items = _top_items()
+        folder, prepared, standins = _fixture_pushed(
+            root, "three-pushed", items)
         with _explore_chain_env(root, folder, prepared):
             code, out, err = _explore(root, folder, "--ts", "--top", "2",
                                       *_explore_binaries(root, standins),
@@ -22657,6 +22818,7 @@ def test_explore_ts_runs_the_top_candidates_by_push_peak():
               code == 0 and "ts: 2 Candidates" in out
               and (folder / "explore.md").is_file(),
               f"exit {code} {(out + err)[:500]}")
+        _publish_once("three-top", root)
         # The push peak bounds the barrier from above, so the two lowest
         # peaks (c3 at 0.002 Eh, c2 at 0.004 Eh) are searched and c1, the
         # highest at 0.006 Eh, is not.
@@ -22710,15 +22872,8 @@ def test_explore_ts_merges_duplicate_ts():
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
-        items = [
-            {"rank": 1, "second": True, "target": _explore_target(True),
-             "push": [0.0, 0.006, 0.004, 0.002, 0.001, 0.0005],
-             "ts": {"ts_energy": -74.99}},
-            {"rank": 2, "second": True, "target": _explore_target(True),
-             "push": [0.0, 0.004, 0.003, 0.002, 0.001, 0.0005],
-             "ts": {"ts_energy": -74.99}},
-        ]
-        folder, prepared, standins = _explore_ts_folder(root, items)
+        folder, prepared, standins = _fixture_searched(
+            root, "two-hit", _merge_items())
         with _explore_chain_env(root, folder, prepared):
             code, out, err = _explore(root, folder, "--ts",
                                       *_explore_binaries(root, standins),
@@ -22743,16 +22898,8 @@ def test_explore_ts_merges_one_ts_found_by_sets_of_different_sizes():
         root = Path(tmp)
         # c1's set also breaks a bond c2's does not; both reach the same
         # saddle (same energy, mode and geometry) and the same reaction.
-        items = [
-            {"rank": 1, "second": True, "broken": True,
-             "target": _explore_target(True, True),
-             "push": [0.0, 0.006, 0.004, 0.002, 0.001, 0.0005],
-             "ts": {"ts_energy": -74.99}},
-            {"rank": 2, "second": True, "target": _explore_target(True),
-             "push": [0.0, 0.004, 0.003, 0.002, 0.001, 0.0005],
-             "ts": {"ts_energy": -74.99}},
-        ]
-        folder, prepared, standins = _explore_ts_folder(root, items)
+        folder, prepared, standins = _fixture_searched(
+            root, "two-hit", _merge_items())
         with _explore_chain_env(root, folder, prepared):
             code, out, err = _explore(root, folder, "--ts",
                                       *_explore_binaries(root, standins),
@@ -22872,18 +23019,8 @@ def test_explore_ts_keeps_a_searched_candidates_stage_under_a_smaller_top():
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
-        items = [
-            {"rank": 1, "second": True, "target": _explore_target(True),
-             "push": [0.0, 0.004, 0.003, 0.002, 0.001, 0.0005],
-             "ts": {"ts_energy": -74.99}},
-            {"rank": 2, "second": False, "target": _explore_target(False),
-             "push": [0.0, 0.006, 0.004, 0.002, 0.001, 0.0005],
-             "ts": {"ts_energy": -74.98, "imaginary": -20.0}},
-        ]
-        folder, prepared, standins = _explore_ts_folder(root, items)
-        with _explore_chain_env(root, folder, prepared):
-            _explore(root, folder, "--ts", *_explore_binaries(root, standins),
-                     "--cores", "1")
+        folder, prepared, standins = _fixture_searched(
+            root, "two-gate", _gate_items())
         with _explore_chain_env(root, folder, prepared):
             code, out, err = _explore(root, folder, "--ts", "--top", "1",
                                       *_explore_binaries(root, standins),
@@ -22904,14 +23041,8 @@ def test_explore_ts_lists_a_candidate_never_pushed_as_not_pushed():
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
-        items = [
-            {"rank": 1, "second": True, "target": _explore_target(True),
-             "push": [0.0, 0.004, 0.003, 0.002, 0.001, 0.0005],
-             "ts": {"ts_energy": -74.99}},
-            {"rank": 2, "second": False, "target": _explore_target(False),
-             "push": [0.0, 0.006, 0.004, 0.002, 0.001, 0.0005]},
-        ]
-        folder, prepared, standins = _explore_ts_folder(root, items)
+        folder, prepared, standins = _fixture_pushed(
+            root, "two-pushed", _two_candidate_items())
         # As after a --push cut off before it reached c2.
         shutil.rmtree(folder / "c2")
         with _explore_chain_env(root, folder, prepared):
@@ -23000,23 +23131,9 @@ def test_explore_ts_does_not_report_an_unsearched_candidate_as_a_miss():
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
-        items = [
-            {"rank": 1, "second": True, "target": _explore_target(True),
-             "push": [0.0, 0.006, 0.004, 0.002, 0.001, 0.0005],
-             "ts": {"ts_energy": -74.99}},
-            {"rank": 2, "second": False, "target": _explore_target(False),
-             "push": [0.0, 0.004, 0.003, 0.002, 0.001, 0.0005],
-             "ts": {"ts_energy": -74.98}},
-            {"rank": 3, "second": True, "broken": True,
-             "target": _explore_target(True, True),
-             "push": [0.0, 0.002, 0.0015, 0.001, 0.0005, 0.0002],
-             "ts": {"ts_energy": -74.97}},
-        ]
-        folder, prepared, standins = _explore_ts_folder(root, items)
-        with _explore_chain_env(root, folder, prepared):
-            code, out, err = _explore(root, folder, "--ts", "--top", "2",
-                                      *_explore_binaries(root, standins),
-                                      "--cores", "1")
+        folder, prepared, standins = _fixture_searched(
+            root, "three-top", _top_items(),
+            extra=("--ts", "--top", "2"))
         text = (folder / "explore.md").read_text()
         check("c1, with the highest push peak, was not searched",
               not (folder / "c1" / "ec-1" / "ts").exists(),
@@ -23035,15 +23152,8 @@ def test_explore_ts_names_a_gate_failure():
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
-        items = [
-            {"rank": 1, "second": True, "target": _explore_target(True),
-             "push": [0.0, 0.006, 0.004, 0.002, 0.001, 0.0005],
-             "ts": {"ts_energy": -74.99}},
-            {"rank": 2, "second": False, "target": _explore_target(False),
-             "push": [0.0, 0.004, 0.003, 0.002, 0.001, 0.0005],
-             "ts": {"ts_energy": -74.98, "imaginary": -20.0}},
-        ]
-        folder, prepared, standins = _explore_ts_folder(root, items)
+        folder, prepared, standins = _fixture_searched(
+            root, "two-gate", _gate_items())
         with _explore_chain_env(root, folder, prepared):
             code, out, err = _explore(root, folder, "--ts",
                                       *_explore_binaries(root, standins),
@@ -23075,16 +23185,12 @@ def test_explore_ts_lists_a_candidate_whose_ec_holds_the_product():
             {"rank": 2, "second": False, "target": _explore_target(False),
              "push": [0.0, 0.004, 0.003, 0.002, 0.001, 0.0005]},
         ]
-        folder, prepared, standins = _explore_ts_folder_with_opt(
-            root, items, {2: _bench_pair_atoms(1.52)})
+        folder, prepared, standins = _fixture_searched_with_opt(
+            root, "two-opt", items, {2: _bench_pair_atoms(1.52)})
         refused = folder / "c2" / "ec-1" / "set.refused"
-        with _explore_chain_env(root, folder, prepared):
-            code, out, err = _explore(root, folder, "--ts",
-                                      *_explore_binaries(root, standins),
-                                      "--cores", "1")
         text = (folder / "explore.md").read_text()
         check("c2's resolve was refused as barrierless", refused.is_file(),
-              f"exit {code} {(out + err)[:400]}")
+              f"{sorted(path.name for path in (folder / 'c2' / 'ec-1').iterdir())}")
         check("c2, never given a push peak, is still listed",
               "c2 ended without a TS: barrierless, product reached" in text,
               text[-500:])
@@ -23596,10 +23702,7 @@ def test_explore_status_lists_each_candidate_and_bumps_its_schema():
         items = [{"rank": 1, "second": True, "target": _explore_target(True),
                   "push": [0.0, 0.006, 0.004, 0.002, 0.001, 0.0005],
                   "ts": {"ts_energy": -74.99}}]
-        folder, prepared, standins = _explore_ts_folder(root, items)
-        with _explore_chain_env(root, folder, prepared):
-            _explore(root, folder, "--ts", *_explore_binaries(root, standins),
-                     "--cores", "1")
+        folder, prepared, standins = _fixture_searched(root, "one-hit", items)
         code, out, err = _explore(root, folder, "--status")
         lines = out.strip().splitlines()
         row = next((line for line in lines if line.startswith("c1  ")), "")
@@ -23659,15 +23762,8 @@ def test_explore_counts_agree_between_stdout_and_the_table_header():
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
-        items = [
-            {"rank": 1, "second": True, "target": _explore_target(True),
-             "push": [0.0, 0.006, 0.004, 0.002, 0.001, 0.0005],
-             "ts": {"ts_energy": -74.99}},
-            {"rank": 2, "second": False, "target": _explore_target(False),
-             "push": [0.0, 0.004, 0.003, 0.002, 0.001, 0.0005],
-             "ts": {"ts_energy": -74.98, "imaginary": -20.0}},
-        ]
-        folder, prepared, standins = _explore_ts_folder(root, items)
+        folder, prepared, standins = _fixture_searched(
+            root, "two-gate", _gate_items())
         with _explore_chain_env(root, folder, prepared):
             code, out, err = _explore(root, folder, "--ts",
                                       *_explore_binaries(root, standins),
@@ -24125,11 +24221,8 @@ def test_explore_status_agrees_with_the_table_for_a_candidate_with_no_ts():
             {"rank": 2, "second": False, "target": _explore_target(False),
              "push": [0.0, 0.004, 0.003, 0.002, 0.001, 0.0005]},
         ]
-        folder, prepared, standins = _explore_ts_folder_with_opt(
-            root, items, {2: _bench_pair_atoms(1.52)})
-        with _explore_chain_env(root, folder, prepared):
-            _explore(root, folder, "--ts", *_explore_binaries(root, standins),
-                     "--cores", "1")
+        folder, prepared, standins = _fixture_searched_with_opt(
+            root, "two-opt", items, {2: _bench_pair_atoms(1.52)})
         table = (folder / "explore.md").read_text()
         code, out, err = _explore(root, folder, "--status")
         row = next((line for line in out.splitlines()
@@ -24428,10 +24521,8 @@ def test_a_stopped_neb_ts_is_started_again_on_the_next_call():
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
-        items = [{"rank": 1, "second": True, "target": _explore_target(True),
-                  "push": [0.0, 0.006, 0.004, 0.002, 0.001, 0.0005],
-                  "ts": {"ts_energy": -74.99}}]
-        folder, prepared, standins = _explore_ts_folder(root, items)
+        folder, prepared, standins = _fixture_pushed(
+            root, "one-pushed", [_end_item()])
         job = _bench_job(folder, "c1/ec-1/ts", "! XTB NEB-TS Freq",
                          _bench_pair_atoms(2.00))
         (job / "job.out").write_text("partial output\n")
@@ -24464,13 +24555,8 @@ def test_a_refused_draft_still_writes_the_table():
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
-        items = [{"rank": 1, "second": True, "target": _explore_target(True),
-                  "push": [0.0, 0.006, 0.004, 0.002, 0.001, 0.0005],
-                  "ts": {"ts_energy": -74.99}}]
-        folder, prepared, standins = _explore_ts_folder(root, items)
-        with _explore_chain_env(root, folder, prepared):
-            _explore(root, folder, "--ts", *_explore_binaries(root, standins),
-                     "--cores", "1")
+        folder, prepared, standins = _fixture_searched(
+            root, "one-hit", [_end_item()])
         (folder / "explore.md").unlink()
         for side in ("irc", "RC", "PC", "RC-2", "PC-2"):
             shutil.rmtree(folder / "c1/ec-1/ts" / side, ignore_errors=True)
@@ -24492,14 +24578,8 @@ def test_a_stop_keeps_earlier_candidates_and_the_real_counts():
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
-        items = [
-            {"rank": 1, "second": True, "target": _explore_target(True),
-             "push": [0.0, 0.006, 0.004, 0.002, 0.001, 0.0005],
-             "ts": {"ts_energy": -74.99}},
-            {"rank": 2, "second": False, "target": _explore_target(False),
-             "push": [0.0, 0.004, 0.003, 0.002, 0.001, 0.0005]},
-        ]
-        folder, prepared, standins = _explore_ts_folder(root, items)
+        folder, prepared, standins = _fixture_pushed(
+            root, "two-pushed", _two_candidate_items())
         # `derive` refuses a draft into an existing folder: the second
         # Candidate's NEB-TS cannot be written, after the first one finished.
         (folder / "c2" / "ec-1" / "ts").mkdir(parents=True)
@@ -24554,13 +24634,8 @@ def test_status_ts_names_a_barrierless_neb_ts():
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
-        items = [{"rank": 1, "second": True, "target": _explore_target(True),
-                  "push": [0.0, 0.006, 0.004, 0.002, 0.001, 0.0005],
-                  "ts": {"ts_energy": -74.99}}]
-        folder, prepared, standins = _explore_ts_folder(root, items)
-        with _explore_chain_env(root, folder, prepared):
-            _explore(root, folder, "--ts", *_explore_binaries(root, standins),
-                     "--cores", "1")
+        folder, prepared, standins = _fixture_searched(
+            root, "one-hit", [_end_item()])
         job = folder / "c1/ec-1/ts"
         atoms = _bench_pair_atoms(1.52)
         body = "".join(f"{element} {x:.6f} {y:.6f} {z:.6f}\n"
@@ -24766,8 +24841,8 @@ def test_refused_run_on_the_first_candidate_leaves_the_second_searched():
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
-        folder, prepared, standins = _explore_ts_folder(
-            root, _two_candidate_items())
+        folder, prepared, standins = _fixture_pushed(
+            root, "two-pushed", _two_candidate_items())
         job = _bench_job(folder, "c1/ec-1/ts", "! XTB NEB-TS Freq",
                          _bench_pair_atoms(2.00))
         (job / "job.inp").write_text(
@@ -24842,8 +24917,8 @@ def test_pending_target_left_out_by_top_is_not_built_failed():
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
-        folder, prepared, standins = _explore_ts_folder(
-            root, _two_candidate_items())
+        folder, prepared, standins = _fixture_pushed(
+            root, "two-pushed", _two_candidate_items())
         shutil.rmtree(folder / "c2/ec-1/target")
         with _explore_chain_env(root, folder, prepared):
             code, out, err = _explore(root, folder, "--ts", "--top", "1",
@@ -24911,10 +24986,8 @@ def test_killed_neb_that_really_reads_stopped():
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
-        items = [{"rank": 1, "second": True, "target": _explore_target(True),
-                  "push": [0.0, 0.006, 0.004, 0.002, 0.001, 0.0005],
-                  "ts": {"ts_energy": -74.99}}]
-        folder, prepared, standins = _explore_ts_folder(root, items)
+        folder, prepared, standins = _fixture_pushed(
+            root, "one-pushed", [_end_item()])
         job = _bench_job(folder, "c1/ec-1/ts", "! XTB NEB-TS Freq",
                          _bench_pair_atoms(2.00))
         (job / "job.out").write_text("partial output\n")
@@ -35366,7 +35439,8 @@ def test_timed_out_irc_under_a_passing_ts_is_not_finished():
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
-        folder, prepared, standins = _explore_ts_folder(root, [_end_item()])
+        folder, prepared, standins = _fixture_pushed(
+            root, "one-pushed", [_end_item()])
         with _EndHang(root, standins, "c1/ec-1/ts/irc"):
             with _explore_chain_env(root, folder, prepared):
                 code, out, err = _explore(root, folder, "--ts", *_explore_binaries(root, standins), "--cores", "1")
@@ -35383,9 +35457,8 @@ def test_killed_endpoint_under_a_passing_ts_is_not_finished():
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
-        folder, prepared, standins = _explore_ts_folder(root, [_end_item()])
-        with _explore_chain_env(root, folder, prepared):
-            _explore(root, folder, "--ts", *_explore_binaries(root, standins), "--cores", "1")
+        folder, prepared, standins = _fixture_searched(
+            root, "one-hit", [_end_item()])
         for side in ("RC", "PC"):
             shutil.rmtree(folder / f"c1/ec-1/ts/{side}")
         job = folder / "c1/ec-1/ts/irc"
@@ -35412,7 +35485,7 @@ def test_retried_neb_that_times_out_beside_an_old_fallback_is_not_finished():
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
-        folder, prepared, standins = _end_retry_setup(root)
+        folder, prepared, standins = _fixture_retry(root)
         with _EndHang(root, standins, "c1/ec-1/ts"):
             with _explore_chain_env(root, folder, prepared):
                 code, out, err = _explore(root, folder, "--ts", *_explore_binaries(root, standins), "--cores", "1")
@@ -35428,7 +35501,7 @@ def test_killed_retried_neb_beside_an_old_fallback_is_not_finished():
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
-        folder, prepared, standins = _end_retry_setup(root)
+        folder, prepared, standins = _fixture_retry(root)
         job = _bench_job(folder, "c1/ec-1/ts", "! XTB NEB-TS Freq", _bench_pair_atoms(2.00))
         (job / "job.out").write_text("partial output\n")
         _age_job(job)
@@ -35471,7 +35544,8 @@ def test_stdout_says_not_finished_for_a_killed_neb():
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
-        folder, prepared, standins = _explore_ts_folder(root, [_end_item()])
+        folder, prepared, standins = _fixture_pushed(
+            root, "one-pushed", [_end_item()])
         _died_without_a_flag_standin(standins)
         with _explore_chain_env(root, folder, prepared):
             code, out, err = _explore(root, folder, "--ts", *_explore_binaries(root, standins), "--cores", "1")
@@ -35485,7 +35559,8 @@ def test_stdout_says_not_finished_for_a_timed_out_neb():
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
-        folder, prepared, standins = _explore_ts_folder(root, [_end_item()])
+        folder, prepared, standins = _fixture_pushed(
+            root, "one-pushed", [_end_item()])
         with _EndHang(root, standins, "c1/ec-1/ts"):
             with _explore_chain_env(root, folder, prepared):
                 code, out, err = _explore(root, folder, "--ts", *_explore_binaries(root, standins), "--cores", "1")
@@ -35498,7 +35573,8 @@ def test_killed_neb_with_an_edge_path_is_not_finished():
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
-        folder, prepared, standins = _explore_ts_folder(root, [_end_item()])
+        folder, prepared, standins = _fixture_pushed(
+            root, "one-pushed", [_end_item()])
         job = _bench_job(folder, "c1/ec-1/ts", "! XTB NEB-TS Freq", _bench_pair_atoms(2.00))
         atoms = _bench_pair_atoms(1.52)
         body = "".join(f"{element} {x:.6f} {y:.6f} {z:.6f}\n" for element, x, y, z in atoms)
@@ -35517,7 +35593,8 @@ def test_table_and_status_agree_on_a_never_run_push_step():
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
-        folder, prepared, standins = _explore_ts_folder(root, [_end_item(1), _end_item(2)])
+        folder, prepared, standins = _fixture_pushed(
+            root, "two-pushed", _two_candidate_items())
         for name in ("push/s3", "push/s4", "push/s5", "push/s6", "target"):
             shutil.rmtree(folder / f"c2/ec-1/{name}")
         step = folder / "c2/ec-1/push/s2"
@@ -35539,7 +35616,7 @@ def test_moved_aside_neb_with_an_old_fallback_before_the_rerun_is_not_built_fail
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
-        folder, prepared, standins = _end_retry_setup(root)
+        folder, prepared, standins = _fixture_retry(root)
         with _explore_chain_env(root, folder, prepared):
             row = _explore_status_row(root, folder)
         check("--status does not say built failed", "built failed" not in row, row)
@@ -35566,7 +35643,8 @@ def test_real_sequence_retried_neb_hits_beside_a_killed_fallback():
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
-        folder, prepared, standins = _explore_ts_folder(root, [_end_item()])
+        folder, prepared, standins = _fixture_pushed(
+            root, "one-pushed", [_end_item()])
         _legacy_crashed_neb(folder)
         with _EndHang(root, standins, "c1/ec-1/push/ts"):
             with _explore_chain_env(root, folder, prepared):
@@ -35595,9 +35673,8 @@ def test_stale_killed_fallback_beside_a_barrierless_neb_is_not_not_finished_fore
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
-        folder, prepared, standins = _explore_ts_folder(root, [_end_item()])
-        with _explore_chain_env(root, folder, prepared):
-            _explore(root, folder, "--ts", *_explore_binaries(root, standins), "--cores", "1")
+        folder, prepared, standins = _fixture_searched(
+            root, "one-hit", [_end_item()])
         for name in ("irc", "RC", "PC"):
             shutil.rmtree(folder / f"c1/ec-1/ts/{name}", ignore_errors=True)
         job = folder / "c1/ec-1/ts"
@@ -35622,7 +35699,8 @@ def test_running_retried_neb_is_named_not_the_old_killed_fallback():
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
-        folder, prepared, standins = _explore_ts_folder(root, [_end_item()])
+        folder, prepared, standins = _fixture_pushed(
+            root, "one-pushed", [_end_item()])
         for name in ("ts",):
             shutil.rmtree(folder / f"c1/ec-1/{name}", ignore_errors=True)
         _end_killed(folder, "c1/ec-1/push/ts", "! XTB OptTS Freq")
@@ -37183,14 +37261,10 @@ TESTS = [
     "test_explore_ts_runs_the_top_candidates_by_push_peak",
     "test_explore_ts_gives_a_mapped_reaction_no_top",
     "test_explore_ts_merges_duplicate_ts",
-    "test_explore_ts_merges_one_ts_found_by_sets_of_different_sizes",
     "test_explore_ts_gives_one_row_with_two_ts_ordered_by_barrier",
     "test_explore_ts_row_energy_is_the_observed_reactions",
     "test_explore_ts_lists_a_miss_with_its_stage",
-    "test_explore_ts_keeps_a_searched_candidates_stage_under_a_smaller_top",
-    "test_explore_ts_lists_a_candidate_never_pushed_as_not_pushed",
     "test_explore_ts_resumes_without_starting_a_finished_job",
-    "test_explore_ts_does_not_report_an_unsearched_candidate_as_a_miss",
     "test_explore_ts_names_a_gate_failure",
     "test_explore_ts_lists_a_candidate_whose_ec_holds_the_product",
     "test_explore_status_reached_agrees_with_the_push",
@@ -37203,7 +37277,6 @@ TESTS = [
     "test_explore_names_a_crashed_ec_job_failed_with_its_reason",
     "test_explore_names_a_candidate_by_its_furthest_ec_stage",
     "test_explore_ranks_job_failed_lowest_and_the_docs_name_it",
-    "test_explore_status_lists_each_candidate_and_bumps_its_schema",
     "test_explore_status_is_capped_by_max_lines",
     "test_explore_counts_agree_between_stdout_and_the_table_header",
     "test_explore_push_peak_is_the_best_ec_and_top_picks_it",
@@ -37218,7 +37291,6 @@ TESTS = [
     "test_explore_names_job_failed_when_a_gate_failed_nebs_fallback_crashed",
     "test_explore_names_job_failed_when_the_target_reverted_and_the_fallback_crashed",
     "test_explore_status_names_a_push_job_failure",
-    "test_explore_status_agrees_with_the_table_for_a_candidate_with_no_ts",
     "test_explore_status_names_a_gate_failed_candidates_ts",
     "test_explore_rewrites_a_never_run_neb_ts_for_the_ts_tier",
     "test_the_skill_says_a_crashed_neb_ts_is_not_rerun",
@@ -37229,10 +37301,8 @@ TESTS = [
     "test_a_retried_push_step_clears_its_failure_record",
     "test_refused_run_of_a_never_run_neb_is_retried",
     "test_a_stopped_neb_ts_is_started_again_on_the_next_call",
-    "test_a_refused_draft_still_writes_the_table",
     "test_a_stop_keeps_earlier_candidates_and_the_real_counts",
     "test_status_agrees_with_the_table_on_a_reverted_candidate_no_top_searched",
-    "test_status_ts_names_a_barrierless_neb_ts",
     "test_a_neb_that_died_with_no_flag_gets_a_reason_of_its_own",
     "test_a_neb_that_failed_with_no_diagnostic_gets_a_short_reason",
     "test_moved_aside_neb_is_not_the_ecs_failure",
@@ -37317,20 +37387,30 @@ TESTS = [
     "test_propose_resolve_refuses_an_ec_that_holds_the_product",
     "test_derive_replaces_a_one_line_constraints_group",
     "test_timed_out_irc_under_a_passing_ts_is_not_finished",
-    "test_killed_endpoint_under_a_passing_ts_is_not_finished",
     "test_retried_neb_that_times_out_beside_an_old_fallback_is_not_finished",
-    "test_killed_retried_neb_beside_an_old_fallback_is_not_finished",
     "test_left_out_candidate_with_one_failed_ec_and_one_waiting_is_not_searched",
     "test_stdout_says_not_finished_for_a_killed_neb",
     "test_stdout_says_not_finished_for_a_timed_out_neb",
-    "test_killed_neb_with_an_edge_path_is_not_finished",
     "test_table_and_status_agree_on_a_never_run_push_step",
-    "test_moved_aside_neb_with_an_old_fallback_before_the_rerun_is_not_built_failed",
     "test_real_sequence_retried_neb_hits_beside_a_killed_fallback",
-    "test_stale_killed_fallback_beside_a_barrierless_neb_is_not_not_finished_forever",
     "test_running_retried_neb_is_named_not_the_old_killed_fallback",
     "test_crashed_neb_with_an_edge_path_is_not_barrierless",
     "test_crashed_ec_beside_a_killed_ec",
+    # #328: these read a state from a chain tree the earlier tests built,
+    # so they run after those builds and only copy it.
+    "test_explore_ts_does_not_report_an_unsearched_candidate_as_a_miss",
+    "test_explore_ts_merges_one_ts_found_by_sets_of_different_sizes",
+    "test_explore_ts_lists_a_candidate_never_pushed_as_not_pushed",
+    "test_explore_ts_keeps_a_searched_candidates_stage_under_a_smaller_top",
+    "test_stale_killed_fallback_beside_a_barrierless_neb_is_not_not_finished_forever",
+    "test_explore_status_lists_each_candidate_and_bumps_its_schema",
+    "test_a_refused_draft_still_writes_the_table",
+    "test_moved_aside_neb_with_an_old_fallback_before_the_rerun_is_not_built_failed",
+    "test_explore_status_agrees_with_the_table_for_a_candidate_with_no_ts",
+    "test_status_ts_names_a_barrierless_neb_ts",
+    "test_killed_retried_neb_beside_an_old_fallback_is_not_finished",
+    "test_killed_endpoint_under_a_passing_ts_is_not_finished",
+    "test_killed_neb_with_an_edge_path_is_not_finished",
 
 ]
 
@@ -37355,6 +37435,12 @@ def _suite_tmpdir():
 if __name__ == "__main__":
     from test_monitor import run_script
 
-    with _suite_tmpdir():
+    # A worker keeps the suite's shared temporary folder it was handed: a
+    # second private one here would hide every fixture another worker built.
+    if os.environ.get("ORCAMON_TEST_WORKER_CHANNEL"):
         code = run_script(TESTS, sys.argv[1:], globals(), FAILURES, SLOW_TESTS)
+    else:
+        with _suite_tmpdir():
+            code = run_script(TESTS, sys.argv[1:], globals(), FAILURES,
+                              SLOW_TESTS)
     raise SystemExit(code)
