@@ -7582,7 +7582,153 @@ def test_the_benchmark_duplicates_use_passing_ts_only():
               f"{(done.stdout + done.stderr)[-400:]}")
 
 
+# --------------------------------------------------------------------------
+# #327: a benchmark arm's reads run that arm's code
+# --------------------------------------------------------------------------
+
+def _benchmark_read_arm(root, with_helper=True):
+    """An arm cut from this source with a marker in its CLI: the sandbox's
+    `main` names its own file on stderr, so a read says which code ran it.
+    `with_helper=False` is a base revision before the helper module."""
+    import shutil
+    import sys
+    from pathlib import Path
+
+    source = Path(__file__).resolve().parents[1] / "src"
+    sandbox = Path(root) / "sandbox"
+    shutil.copytree(source, sandbox / "src",
+                    ignore=shutil.ignore_patterns("__pycache__"))
+    if not with_helper:
+        (sandbox / "src" / "orcamon" / "core" / "readhelper.py").unlink()
+    cli = sandbox / "src" / "orcamon" / "cli" / "__init__.py"
+    cli.write_text(cli.read_text()
+                   + "\n_marked_main = main\n"
+                   "def main(argv=None):\n"
+                   "    import sys\n"
+                   "    print('ORCAMON_READ_CODE:', __file__, file=sys.stderr)\n"
+                   "    return _marked_main(argv)\n")
+    bin_dir = Path(root) / ("bin-with-helper" if with_helper
+                            else "bin-base-revision")
+    bin_dir.mkdir()
+    shim = bin_dir / "orcamon"
+    shim.write_text(f"#!{sys.executable}\n"
+                    "import sys\n"
+                    f"sys.path.insert(0, {str(sandbox / 'src')!r})\n"
+                    "from orcamon.cli import main\n"
+                    "raise SystemExit(main(sys.argv[1:]))\n")
+    shim.chmod(0o755)
+    environment = {**os.environ, "HERDR_ENV": "0",
+                   "PYTHONPATH": str(sandbox / "src"),
+                   "ORCAMON_READ_HELPER_PID": str(Path(root) / "helper.pid")}
+    return bin_dir, sandbox / "src", environment
+
+
+def _benchmark_read_tree(root):
+    from pathlib import Path
+
+    tree = Path(root) / "tree"
+    tree.mkdir()
+    _bench_opt(tree, "opt", _bench_pair_atoms(2.00), energy=-75.25)
+    return tree
+
+
+def _benchmark_without_the_age(reply):
+    import json
+
+    document = json.loads(reply.stdout)
+    document["job"].pop("last_output_age_s", None)
+    return document
+
+
+def test_a_benchmark_arms_reads_run_that_arms_code():
+    print("\n#327: a benchmark arm's reads are answered by that arm's own "
+          "source, not by the checkout running the benchmark")
+    import json
+    import subprocess
+    import tempfile
+    from pathlib import Path
+
+    repo = Path(__file__).resolve().parents[1]
+    if str(repo / "docs" / "skill-evals") not in sys.path:
+        sys.path.insert(0, str(repo / "docs" / "skill-evals"))
+    from benchmark import scorer
+
+    from test_orcamon import _ReadHelperArm
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        bin_dir, src, environment = _benchmark_read_arm(root)
+        tree = _benchmark_read_tree(root)
+        reader = scorer.ReactionReader(_ReadHelperArm(bin_dir, environment), tree)
+        done = reader.command("show", "opt", "--json")
+        real = subprocess.run([str(bin_dir / "orcamon"), "show", "opt", "--json"],
+                              cwd=tree, env=environment, capture_output=True,
+                              text=True)
+        marker = f"ORCAMON_READ_CODE: {src}/orcamon/cli/__init__.py"
+        check("the read is the arm's own command's",
+              done.returncode == real.returncode
+              and _benchmark_without_the_age(done) == _benchmark_without_the_age(real)
+              and done.stderr == real.stderr,
+              f"exit {done.returncode} vs {real.returncode} "
+              f"{done.stderr[-200:]!r} {real.stderr[-200:]!r}")
+        check("the helper ran the arm's code",
+              marker in done.stderr, done.stderr[-300:])
+        check("and never the checkout running the benchmark",
+              f"{repo / 'src'}/orcamon" not in done.stderr,
+              done.stderr[-300:])
+        check("a helper served it",
+              Path(environment["ORCAMON_READ_HELPER_PID"]).is_file(),
+              environment["ORCAMON_READ_HELPER_PID"])
+        check("the reply is the command's JSON",
+              json.loads(done.stdout)["job"]["energy_eh"] == -75.248,
+              done.stdout[-200:])
+        reader.close()
+
+
+def test_a_benchmark_arm_without_the_helper_still_reads():
+    print("\n#327: a base revision with no helper module reads through real "
+          "processes and gives the same replies")
+    import tempfile
+    from pathlib import Path
+
+    repo = Path(__file__).resolve().parents[1]
+    if str(repo / "docs" / "skill-evals") not in sys.path:
+        sys.path.insert(0, str(repo / "docs" / "skill-evals"))
+    from benchmark import scorer
+
+    from test_orcamon import _ReadHelperArm
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        with_helper = _benchmark_read_arm(root / "new")
+        base = _benchmark_read_arm(root / "base", with_helper=False)
+        tree = _benchmark_read_tree(root)
+        pid = Path(base[2]["ORCAMON_READ_HELPER_PID"])
+        helper_arm = scorer.ReactionReader(
+            _ReadHelperArm(with_helper[0], dict(with_helper[2],
+                                                ORCAMON_READ_HELPER_PID=str(
+                                                    Path(root) / "new.pid"))),
+            tree)
+        base_arm = scorer.ReactionReader(_ReadHelperArm(base[0], base[2]), tree)
+        helped = helper_arm.command("show", "opt", "--json")
+        fell_back = base_arm.command("show", "opt", "--json")
+        marker = f"ORCAMON_READ_CODE: {base[1]}/orcamon/cli/__init__.py"
+        check("the base revision answered the same reply",
+              _benchmark_without_the_age(helped)
+              == _benchmark_without_the_age(fell_back)
+              and helped.stderr.replace(str(with_helper[1]), "") ==
+              fell_back.stderr.replace(str(base[1]), ""),
+              f"{fell_back.stdout[-200:]!r} {fell_back.stderr[-200:]!r}")
+        check("its read ran the base revision's own code",
+              marker in fell_back.stderr, fell_back.stderr[-300:])
+        check("and it started no helper",
+              not pid.is_file(), pid.read_text() if pid.is_file() else "")
+        helper_arm.close()
+        base_arm.close()
+
 TESTS = [
+    "test_a_benchmark_arms_reads_run_that_arms_code",
+    "test_a_benchmark_arm_without_the_helper_still_reads",
     "test_the_scenario_runner_scores_a_recorded_stream",
     "test_the_scenario_runner_judges_before_and_after",
     "test_the_scenario_runner_sends_every_scripted_message",
