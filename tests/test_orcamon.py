@@ -22480,13 +22480,14 @@ def _merge_items():
 
 
 def _gate_items():
-    """One Candidate whose TS hits, and one whose NEB-TS fails the gate."""
+    """One Candidate whose TS hits, and one whose NEB-TS fails the gate. The
+    failing one has the higher push peak, so a smaller --top leaves it out."""
     return [
         {"rank": 1, "second": True, "target": _explore_target(True),
-         "push": [0.0, 0.006, 0.004, 0.002, 0.001, 0.0005],
+         "push": [0.0, 0.004, 0.003, 0.002, 0.001, 0.0005],
          "ts": {"ts_energy": -74.99}},
         {"rank": 2, "second": False, "target": _explore_target(False),
-         "push": [0.0, 0.004, 0.003, 0.002, 0.001, 0.0005],
+         "push": [0.0, 0.006, 0.004, 0.002, 0.001, 0.0005],
          "ts": {"ts_energy": -74.98, "imaginary": -20.0}},
     ]
 
@@ -22898,8 +22899,17 @@ def test_explore_ts_merges_one_ts_found_by_sets_of_different_sizes():
         root = Path(tmp)
         # c1's set also breaks a bond c2's does not; both reach the same
         # saddle (same energy, mode and geometry) and the same reaction.
+        items = [
+            {"rank": 1, "second": True, "broken": True,
+             "target": _explore_target(True, True),
+             "push": [0.0, 0.006, 0.004, 0.002, 0.001, 0.0005],
+             "ts": {"ts_energy": -74.99}},
+            {"rank": 2, "second": True, "target": _explore_target(True),
+             "push": [0.0, 0.004, 0.003, 0.002, 0.001, 0.0005],
+             "ts": {"ts_energy": -74.99}},
+        ]
         folder, prepared, standins = _fixture_searched(
-            root, "two-hit", _merge_items())
+            root, "two-hit-sizes", items)
         with _explore_chain_env(root, folder, prepared):
             code, out, err = _explore(root, folder, "--ts",
                                       *_explore_binaries(root, standins),
