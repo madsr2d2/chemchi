@@ -1172,7 +1172,11 @@ HERDR_ENV=0 .venv/bin/python tests/test_harness.py    # last line "0 failure(s)"
 Each script runs its tests over worker processes: by default the smaller of 8
 and the machine's CPU count. `--jobs N` or `ORCAMON_TEST_JOBS=N` sets the count,
 and `--jobs 1` runs one test after another. Name patterns after the script run
-only the tests whose names contain them.
+only the tests whose names contain them. `--fast` runs the fast tier: every
+test except the script's slow list, plus every test a pattern names. A full run
+fails any test that starts 100 or more processes without being on that list, so
+the tier cannot quietly grow slow; `test_harness.py` has no fast tier and says
+so when asked for one.
 
 orcamon is a general ORCA tool, not a reader for any one project's jobs, so
 its tests never read real jobs, and never start ORCA (a stand-in plays it).

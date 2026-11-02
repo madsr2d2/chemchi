@@ -35,6 +35,12 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 # from a git worktree must import the worktree's own `src`.
 sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.join(os.path.dirname(HERE), "src"))
+# A child Python process a test starts without setting PYTHONPATH (a stand-in
+# program, or an `orcamon` child) must import this checkout too, so a green run
+# says something about this tree (#325). A test that sets its own still wins.
+os.environ["PYTHONPATH"] = os.pathsep.join(
+    filter(None, [os.path.join(os.path.dirname(HERE), "src"),
+                  os.environ.get("PYTHONPATH")]))
 
 from orcamon import validate  # noqa: E402
 from orcamon.core.orca_input import describe_spin, parse_input  # noqa: E402
@@ -622,17 +628,26 @@ def _print_times(rows):
               f"{seconds:.1f} s ({100 * seconds / total:.1f} %)")
 
 
-def _runnable_tests(tests, patterns, namespace, failures):
+def _runnable_tests(tests, patterns, namespace, failures, slow=None, fast=False):
     """The registered tests `patterns` selects that have a function. What would
-    silently never run, and a pattern matching no test, go into `failures`."""
+    silently never run, a slow-list name that is not a listed test, and a
+    pattern matching no test, go into `failures`. `fast` adds the fast tier:
+    every listed test that is not slow, plus every test a pattern names."""
     defined = [name for name, value in namespace.items()
                if name.startswith("test_") and callable(value)]
     failures.extend(registration_failures(defined, tests))
     defined_names = set(defined)
+    if slow is not None:
+        failures.extend(f"unregistered slow test {name}"
+                        for name in slow if name not in tests)
     selected, unmatched = select_tests(tests, patterns)
     for pattern in unmatched:
         print(f"no test matches {pattern!r}")
         failures.append(f"no test matches {pattern!r}")
+    if fast:
+        named = set(selected) if patterns else set()
+        selected = [name for name in tests
+                    if name not in set(slow or ()) or name in named]
     return [name for name in selected if name in defined_names]
 
 
@@ -667,7 +682,8 @@ def _finish_run(rows, failures):
     return 1 if failures else 0
 
 
-def run_tests(tests, patterns, namespace, failures):
+def run_tests(tests, patterns, namespace, failures, slow=None, fast=False,
+              check_processes=False):
     """Run the tests named by `patterns` from the ordered `tests` list, one
     after another in this process, calling each test in `namespace` (a module's
     globals). With no patterns every listed test runs. A pattern matching no
@@ -675,12 +691,34 @@ def run_tests(tests, patterns, namespace, failures):
     each test and prints the slowest before the `N failure(s)` summary, which
     stays the last line; `ORCAMON_TEST_TIMES=path` also writes every test's time
     as JSON (#303). Returns the exit status."""
-    runnable = _runnable_tests(tests, patterns, namespace, failures)
+    runnable = _runnable_tests(tests, patterns, namespace, failures, slow, fast)
+    return _run_these(runnable, namespace, failures, slow, check_processes)
+
+
+def _run_these(runnable, namespace, failures, slow, check_processes):
+    """Run already-selected tests one after another, and finish the run."""
     rows = []
     with _counting_processes() as started:
         for name in runnable:
             rows.append(_timed_test(name, namespace, started))
+    if check_processes:
+        failures.extend(_process_failures(rows, slow))
     return _finish_run(rows, failures)
+
+
+# A test that starts this many processes costs a fast tier its speed, and
+# process count is deterministic where wall time is not (#325).
+_PROCESS_LINE = 100
+
+
+def _process_failures(rows, slow):
+    """The tests a full run refuses: a test over the process line that is not
+    on the script's slow list, so the fast tier cannot silently grow slow."""
+    declared = set(slow or ())
+    return [f"{row['test']}: starts {row['processes']} processes, over the "
+            f"{_PROCESS_LINE}-process line, and is not on the slow list"
+            for row in rows
+            if row["processes"] >= _PROCESS_LINE and row["test"] not in declared]
 
 
 # The most worker processes a suite starts unless told otherwise: the suites
@@ -709,49 +747,72 @@ def _jobs_from(text):
 
 
 def _parse_run_arguments(argv):
-    """(process count, name patterns, error) from a script's arguments. `--jobs`
-    wins over the environment variable. A script a test starts as a whole run
-    stays one process by default, so a nested run cannot multiply workers."""
+    """(process count, name patterns, fast, error) from a script's arguments.
+    `--jobs` wins over the environment variable. `--fast` picks the fast tier
+    and is not a name, so `--fast NAME` runs the tier plus what `NAME`
+    selects. A script a test starts as a whole run stays one process by
+    default, so a nested run cannot multiply workers."""
     jobs_text = os.environ.get(_JOBS_VARIABLE) or None
     source = _JOBS_VARIABLE
     patterns = []
+    fast = False
     words = iter(argv)
     for word in words:
         if word == "--jobs":
             jobs_text, source = next(words, ""), "--jobs"
         elif word.startswith("--jobs="):
             jobs_text, source = word.split("=", 1)[1], "--jobs"
+        elif word == "--fast":
+            fast = True
         else:
             patterns.append(word)
     if jobs_text is None:
         nested = os.environ.get(_NESTED_SUITE) == "1"
-        return (1 if nested else min(_MAX_DEFAULT_JOBS, _cpu_count())), patterns, None
+        return (1 if nested else min(_MAX_DEFAULT_JOBS, _cpu_count())), patterns, fast, None
     jobs = _jobs_from(jobs_text)
     if jobs is None:
-        return 1, patterns, f"{source} needs a whole number above zero, not {jobs_text!r}"
-    return jobs, patterns, None
+        return 1, patterns, fast, f"{source} needs a whole number above zero, not {jobs_text!r}"
+    return jobs, patterns, fast, None
 
 
-def run_script(tests, argv, namespace, failures):
-    """A test script's whole command line: `[--jobs N] [NAME ...]`. Selects as
-    `run_tests` does, and runs the selection over worker processes, one at a
-    time as workers free up. One process, or one selected test, is exactly
-    `run_tests`. Returns the exit status."""
+def _no_fast_tier(namespace):
+    """Why a script that declares no slow list cannot run `--fast`."""
+    return (f"{os.path.basename(namespace['__file__'])} declares no slow list, "
+            "so it has no fast tier to run")
+
+
+def run_script(tests, argv, namespace, failures, slow=None):
+    """A test script's whole command line: `[--jobs N] [--fast] [NAME ...]`.
+    Selects as `run_tests` does, and runs the selection over worker processes,
+    one at a time as workers free up. One process, or one selected test, is
+    exactly `run_tests`. `slow` is the script's slow list, or None where a
+    script has no fast tier. A full run fails a test over the process line that
+    is not on the slow list; `--fast` and a named selection are not full runs,
+    and a script with no slow list has no process check. Returns the exit
+    status."""
     channel = os.environ.pop(_WORKER_CHANNEL, None)
     if channel is not None:
         return _serve_tests(int(channel), namespace, failures)
-    jobs, patterns, error = _parse_run_arguments(argv)
+    jobs, patterns, fast, error = _parse_run_arguments(argv)
     if error:
         print(error)
         return _finish_run([], [error])
-    if jobs == 1 or len(select_tests(tests, patterns)[0]) <= 1:
-        return run_tests(tests, patterns, namespace, failures)
-    runnable = _runnable_tests(tests, patterns, namespace, failures)
+    if fast and slow is None:
+        reason = _no_fast_tier(namespace)
+        print(reason)
+        return _finish_run([], [reason])
+    full = not patterns and not fast and slow is not None
+    runnable = _runnable_tests(tests, patterns, namespace, failures, slow, fast)
+    if jobs == 1 or len(runnable) <= 1:
+        return _run_these(runnable, namespace, failures, slow, full)
     script = os.path.abspath(namespace["__file__"])
     rows, lost = _run_in_workers(script, runnable, jobs)
     for name in runnable:
         failures.extend(lost.get(name, ()))
-    return _finish_run([rows[name] for name in runnable if name in rows], failures)
+    ordered = [rows[name] for name in runnable if name in rows]
+    if full:
+        failures.extend(_process_failures(ordered, slow))
+    return _finish_run(ordered, failures)
 
 
 def _serve_tests(channel, namespace, failures):
@@ -9894,10 +9955,14 @@ def test_the_test_scripts_import_their_own_checkout():
         # Executing a script's body (its sys.path setup, not its tests) then
         # importing orcamon names the checkout that script chose. This proves
         # the CLI script too, whose full suite would take minutes to run.
-        probe = ("import runpy, sys\n"
+        probe = ("import runpy, subprocess, sys\n"
                  "runpy.run_path(sys.argv[1], run_name='probe')\n"
                  "import orcamon\n"
-                 "print('PROBE_IMPORTED:', orcamon.__file__)\n")
+                 "print('PROBE_IMPORTED:', orcamon.__file__)\n"
+                 "child = subprocess.run([sys.executable, '-c',\n"
+                 "                        'import orcamon; print(orcamon.__file__)'],\n"
+                 "                       capture_output=True, text=True)\n"
+                 "print('CHILD_IMPORTED:', child.stdout.strip().splitlines()[-1])\n")
         for name in scripts:
             done = subprocess.run(
                 [sys.executable, "-c", probe, str(sandbox / "tests" / name)],
@@ -9905,6 +9970,11 @@ def test_the_test_scripts_import_their_own_checkout():
             check(f"{name} puts its own checkout's src before the install",
                   done.returncode == 0
                   and f"PROBE_IMPORTED: {own}" in done.stdout,
+                  (done.stdout + done.stderr)[-500:])
+            # A child the script starts without setting PYTHONPATH inherits
+            # the script's, so the copy is still the code under test (#325).
+            check(f"and a child of {name} inherits that checkout",
+                  done.returncode == 0 and f"CHILD_IMPORTED: {own}" in done.stdout,
                   (done.stdout + done.stderr)[-500:])
 
         # The fast script's documented command, run whole from the copy, is
@@ -10101,11 +10171,14 @@ def test_the_run_times_each_test():
           subprocess.Popen.__init__ is original)
 
 
-def _standin_suite(folder, body, names):
+def _standin_suite(folder, body, names, slow=()):
     """A test script of its own in `folder`, run through the real `run_script`,
     so the runner's tests see what a caller sees. Its tests find the folder in
-    STANDIN."""
+    STANDIN. `slow` is the script's declared slow list; None declares none, as
+    `test_harness.py` does."""
     path = Path(folder) / "suite.py"
+    slow_line = "" if slow is None else f"SLOW_TESTS = {list(slow)!r}\n"
+    slow_argument = "" if slow is None else ", SLOW_TESTS"
     path.write_text(
         "import os, subprocess, sys, time\n"
         "from pathlib import Path\n"
@@ -10127,10 +10200,10 @@ def _standin_suite(folder, body, names):
         "            return True\n"
         "        time.sleep(0.01)\n"
         "    return False\n"
-        + body +
+        + body + slow_line +
         f"\nTESTS = {list(names)!r}\n"
         "if __name__ == '__main__':\n"
-        "    raise SystemExit(run_script(TESTS, sys.argv[1:], globals(), FAILURES))\n")
+        f"    raise SystemExit(run_script(TESTS, sys.argv[1:], globals(), FAILURES{slow_argument}))\n")
     return path
 
 
@@ -10239,6 +10312,92 @@ def test_a_bad_process_count_fails_the_run_and_runs_nothing():
             _quiet_check(f"{arguments or extra} fails, names its source and runs no test",
                   code == 1 and last.startswith("1 failure(s)") and named in last
                   and "a ran" not in out, out[-300:])
+
+
+def test_fast_leaves_out_the_declared_slow_tests():
+    print("\n--fast runs every test but the declared slow tests, and a name still selects one")
+    if os.environ.get(_NESTED_SUITE) == "1":
+        return
+    names = ["test_quick", "test_slow_one", "test_other"]
+    body = "".join(f"def {name}():\n    print('ran {name}')\n" for name in names)
+    with tempfile.TemporaryDirectory() as tmp:
+        path = _standin_suite(tmp, body, names, slow=["test_slow_one"])
+        code, out = _run_standin(path, "--fast")
+        _quiet_check("--fast leaves the slow test out and the run is green",
+              code == 0 and out.rstrip().splitlines()[-1] == "0 failure(s)"
+              and "ran test_quick" in out and "ran test_other" in out
+              and "ran test_slow_one" not in out, out[-500:])
+        code, out = _run_standin(path, "--fast", "test_slow_one")
+        _quiet_check("--fast NAME runs the fast tier plus the named slow test",
+              code == 0 and all(f"ran {name}" in out for name in names), out[-500:])
+        code, out = _run_standin(path, "test_slow_one")
+        _quiet_check("a name without --fast still selects only what it matches",
+              code == 0 and "ran test_slow_one" in out and "ran test_quick" not in out,
+              out[-500:])
+        code, out = _run_standin(path, "--fast", "no_such_test")
+        _quiet_check("a --fast run still fails a name that matches no test",
+              code == 1 and "no test matches 'no_such_test'" in out.rstrip().splitlines()[-1],
+              out[-300:])
+
+
+def test_an_undeclared_test_over_the_process_line_fails_a_full_run():
+    print("\na full run fails a test that starts 100 processes unless the slow list declares it")
+    if os.environ.get(_NESTED_SUITE) == "1":
+        return
+
+    def starts(count):
+        return (f"def test_starts_{count}():\n"
+                f"    for _ in range({count}):\n"
+                "        subprocess.run(['true'])\n"
+                f"    check('{count} processes started', True)\n")
+
+    names = ["test_starts_99", "test_starts_100"]
+    with tempfile.TemporaryDirectory() as tmp:
+        path = _standin_suite(tmp, starts(99) + starts(100), names)
+        code, out = _run_standin(path)
+        last = out.rstrip().splitlines()[-1]
+        _quiet_check("99 passes and 100 fails the full run, which names the test",
+              code == 1 and last.startswith("1 failure(s)")
+              and "test_starts_100" in last and "test_starts_99" not in last, out[-500:])
+        _quiet_check("both tests ran and their own checks passed",
+              "pass  99 processes started" in out
+              and "pass  100 processes started" in out, out[-500:])
+        code, out = _run_standin(path, "--fast")
+        _quiet_check("--fast runs the same test without the process check",
+              code == 0 and "100 processes started" in out
+              and out.rstrip().splitlines()[-1] == "0 failure(s)", out[-500:])
+        code, out = _run_standin(path, "test_starts_100")
+        _quiet_check("a named selection runs it without the process check",
+              code == 0 and out.rstrip().splitlines()[-1] == "0 failure(s)", out[-500:])
+
+
+def test_a_slow_name_that_is_not_listed_fails_the_run():
+    print("\na slow-list name that is not a listed test fails the run by name")
+    if os.environ.get(_NESTED_SUITE) == "1":
+        return
+    with tempfile.TemporaryDirectory() as tmp:
+        path = _standin_suite(tmp, "def test_a():\n    print('a ran')\n", ["test_a"],
+                              slow=["test_ghost"])
+        code, out = _run_standin(path)
+        last = out.rstrip().splitlines()[-1]
+        _quiet_check("the run exits 1 and the summary names the unlisted slow test",
+              code == 1 and last.startswith("1 failure(s)") and "test_ghost" in last,
+              out[-400:])
+        _quiet_check("the listed test still runs", "a ran" in out, out[-400:])
+
+
+def test_fast_on_a_script_without_a_slow_list_is_refused():
+    print("\n--fast on test_harness.py says why and runs nothing")
+    if os.environ.get(_NESTED_SUITE) == "1":
+        return
+    code, out = _run_script("test_harness.py", "--fast")
+    last = out.rstrip().splitlines()[-1]
+    check("the run exits non-zero and the summary names the reason",
+          code != 0 and last.startswith("1 failure(s)") and "declares no slow list" in last,
+          out[-600:])
+    check("it says which script has no fast tier and runs no test",
+          "test_harness.py declares no slow list" in out and "slowest" not in out,
+          out[-600:])
 
 
 def test_each_selected_test_runs_once_and_its_output_stays_together():
@@ -10463,7 +10622,7 @@ def test_the_suites_share_only_the_runner_scaffolding():
     from pathlib import Path
 
     scripts = ("test_monitor.py", "test_orcamon.py")
-    scaffolding = {"check", "FAILURES", "TESTS", "HERE"}
+    scaffolding = {"check", "FAILURES", "TESTS", "HERE", "SLOW_TESTS"}
     # The two suites are separate scripts, never imported into one
     # interpreter, so a cross-file name clash has no runtime observer: their
     # sources are the only seam that can see it.
@@ -10476,8 +10635,8 @@ def test_the_suites_share_only_the_runner_scaffolding():
         for what, found in (("extra shared name(s)", extra),
                             ("scaffolding missing from the intersection", missing))
         if found)
-    check("the only names defined in both suites are check, FAILURES, TESTS and HERE",
-          shared == scaffolding, detail)
+    check("the only names defined in both suites are check, FAILURES, TESTS, HERE "
+          "and SLOW_TESTS", shared == scaffolding, detail)
     # The harness suite imports its check and FAILURES from the CLI suite and
     # defines its own TESTS and HERE: past those, it shares no name (#303).
     harness = _top_level_names(Path(HERE) / "test_harness.py")
@@ -11032,6 +11191,11 @@ def test_the_pair_session_refuses_every_write_with_one_notice():
           and len(session.edits) == 1, f"{session.pair} {len(session.edits)}")
 
 
+# The tests that start 100 or more processes, measured with
+# ORCAMON_TEST_TIMES on this branch (#325). A full run fails any test over the
+# line that is not here, so the fast tier cannot silently grow slow.
+SLOW_TESTS = []
+
 TESTS = [
     "test_the_frame_pacer_answers_the_interval_plain_numbers_show",
     "test_the_frame_pacer_paces_by_the_wire_backlog",
@@ -11226,6 +11390,10 @@ TESTS = [
     "test_a_script_runs_its_tests_in_parallel_by_default",
     "test_jobs_sets_the_process_count_and_the_flag_wins",
     "test_a_bad_process_count_fails_the_run_and_runs_nothing",
+    "test_fast_leaves_out_the_declared_slow_tests",
+    "test_an_undeclared_test_over_the_process_line_fails_a_full_run",
+    "test_a_slow_name_that_is_not_listed_fails_the_run",
+    "test_fast_on_a_script_without_a_slow_list_is_refused",
     "test_each_selected_test_runs_once_and_its_output_stays_together",
     "test_a_failure_in_a_worker_fails_the_run_by_name",
     "test_a_dead_worker_fails_its_test_and_the_others_still_run",
@@ -11250,4 +11418,4 @@ TESTS = [
 
 
 if __name__ == "__main__":
-    raise SystemExit(run_script(TESTS, sys.argv[1:], globals(), FAILURES))
+    raise SystemExit(run_script(TESTS, sys.argv[1:], globals(), FAILURES, SLOW_TESTS))

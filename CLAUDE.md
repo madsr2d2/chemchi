@@ -24,15 +24,25 @@ while a real ORCA job needs the cores, and use `--jobs 1` to rule parallelism in
 or out. A failed test is never retried, and a dead worker fails its test by
 name.
 
+`--fast` runs a script's fast tier: every test except the ones on the script's
+slow list, `SLOW_TESTS` beside the test list at its bottom, plus every test a
+name on the command line selects (`--fast NAME`). A full run fails any test
+over the 100-process line that is not on that list, so the tier cannot quietly
+grow slow; `--fast` and a named selection do not apply that check.
+`test_harness.py` declares no slow list and refuses `--fast` with the reason.
+
 `test_harness.py` is not run for every change. Run it before landing a change
 to `docs/skill-evals/`, or to `src/orcamon/cli/` (what a command accepts or
 prints, which the harness drives). The other two run for every change.
+
+During a ticket, run the fast tier and the tests named for what the ticket
+touches; on a ticket set's final commit, run the full suites.
 
 Each file runs its tests from the explicit list at its bottom; a test not in
 that list never runs. Each run prints its slowest tests and their total before
 the summary line, which is where to read what a suite costs. The only top-level names `test_monitor.py` and `test_orcamon.py` may
 share are the runner scaffolding each standalone script needs: `check`,
-`FAILURES`, `TESTS` and `HERE`
+`FAILURES`, `TESTS`, `HERE` and `SLOW_TESTS`
 (`test_the_suites_share_only_the_runner_scaffolding`). A fixture both need
 lives in `test_monitor.py`, and `test_orcamon.py` imports it.
 `test_harness.py` imports its `check`, its `FAILURES` and the fixtures it

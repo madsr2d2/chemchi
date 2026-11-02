@@ -16,6 +16,11 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
+# A child Python process a test starts without setting PYTHONPATH must import
+# this checkout too, so a green run says something about this tree (#325).
+os.environ["PYTHONPATH"] = os.pathsep.join(
+    filter(None, [os.path.join(os.path.dirname(HERE), "src"),
+                  os.environ.get("PYTHONPATH")]))
 
 from test_orcamon import (  # noqa: E402
     FAILURES,

@@ -24,6 +24,12 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 # from a git worktree must import the worktree's own `src`.
 sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.join(os.path.dirname(HERE), "src"))
+# A child Python process a test starts without setting PYTHONPATH (a stand-in
+# program, or an `orcamon` child) must import this checkout too, so a green run
+# says something about this tree (#325). A test that sets its own still wins.
+os.environ["PYTHONPATH"] = os.pathsep.join(
+    filter(None, [os.path.join(os.path.dirname(HERE), "src"),
+                  os.environ.get("PYTHONPATH")]))
 # The TUI tests run headless. Inheriting a herdr pane would draw the
 # molecule over the pane this runs in.
 os.environ["HERDR_ENV"] = "0"
@@ -35669,6 +35675,90 @@ def test_crashed_ec_beside_a_killed_ec():
               "not finished: c1/ec-2/target (stopped)" in status, status)
 
 
+# The tests that start 100 or more processes, measured with
+# ORCAMON_TEST_TIMES on this branch (#325). A full run fails any test over the
+# line that is not here, so the fast tier cannot silently grow slow.
+SLOW_TESTS = [
+    "test_explore_ts_estimate_is_minutes_a_candidate",
+    "test_explore_push_runs_only_its_tier_and_prints_the_next_count",
+    "test_explore_push_resumes_without_starting_a_finished_job",
+    "test_explore_push_shares_one_docking_for_a_shared_reacting_pair",
+    "test_explore_push_keeps_a_candidate_above_the_ceiling_marked",
+    "test_explore_push_gives_a_mapped_reaction_no_ceiling",
+    "test_explore_ts_runs_the_top_candidates_by_push_peak",
+    "test_explore_ts_gives_a_mapped_reaction_no_top",
+    "test_explore_ts_merges_duplicate_ts",
+    "test_explore_ts_merges_one_ts_found_by_sets_of_different_sizes",
+    "test_explore_ts_gives_one_row_with_two_ts_ordered_by_barrier",
+    "test_explore_ts_row_energy_is_the_observed_reactions",
+    "test_explore_ts_lists_a_miss_with_its_stage",
+    "test_explore_ts_keeps_a_searched_candidates_stage_under_a_smaller_top",
+    "test_explore_ts_lists_a_candidate_never_pushed_as_not_pushed",
+    "test_explore_ts_resumes_without_starting_a_finished_job",
+    "test_explore_ts_does_not_report_an_unsearched_candidate_as_a_miss",
+    "test_explore_ts_names_a_gate_failure",
+    "test_explore_ts_lists_a_candidate_whose_ec_holds_the_product",
+    "test_explore_status_reached_agrees_with_the_push",
+    "test_explore_push_uses_the_partner_jobs_the_candidates_name",
+    "test_explore_ts_tier_uses_all_the_cores_for_every_ec",
+    "test_explore_push_steps_carry_no_pal",
+    "test_explore_drafts_carry_maxiter_and_the_fallback_its_ts_lines",
+    "test_explore_failed_neb_goes_to_the_fallback_and_the_next_ec_runs",
+    "test_explore_names_a_crashed_ec_job_failed_with_its_reason",
+    "test_explore_names_a_candidate_by_its_furthest_ec_stage",
+    "test_explore_status_lists_each_candidate_and_bumps_its_schema",
+    "test_explore_counts_agree_between_stdout_and_the_table_header",
+    "test_explore_failed_push_is_retried_once_the_fault_is_gone",
+    "test_explore_ctrl_c_leaves_a_resumable_push_folder",
+    "test_explore_does_not_rerun_a_neb_ts_that_already_failed",
+    "test_explore_wait_timeout_is_not_a_neb_failure",
+    "test_explore_refused_irc_draft_is_not_a_neb_failure",
+    "test_explore_names_a_lost_image_without_a_crash_marker",
+    "test_explore_names_job_failed_when_a_gate_failed_nebs_fallback_crashed",
+    "test_explore_names_job_failed_when_the_target_reverted_and_the_fallback_crashed",
+    "test_explore_status_names_a_push_job_failure",
+    "test_explore_status_agrees_with_the_table_for_a_candidate_with_no_ts",
+    "test_explore_status_names_a_gate_failed_candidates_ts",
+    "test_explore_rewrites_a_never_run_neb_ts_for_the_ts_tier",
+    "test_legacy_crashed_neb_then_fallback_fails_gate_is_job_failed",
+    "test_same_crash_with_a_record_reads_the_same",
+    "test_stale_record_does_not_hide_a_crashed_fallback",
+    "test_a_retried_push_step_clears_its_failure_record",
+    "test_refused_run_of_a_never_run_neb_is_retried",
+    "test_a_stopped_neb_ts_is_started_again_on_the_next_call",
+    "test_a_refused_draft_still_writes_the_table",
+    "test_a_stop_keeps_earlier_candidates_and_the_real_counts",
+    "test_status_agrees_with_the_table_on_a_reverted_candidate_no_top_searched",
+    "test_status_ts_names_a_barrierless_neb_ts",
+    "test_a_neb_that_died_with_no_flag_gets_a_reason_of_its_own",
+    "test_a_neb_that_failed_with_no_diagnostic_gets_a_short_reason",
+    "test_moved_aside_neb_is_not_the_ecs_failure",
+    "test_refused_run_on_the_first_candidate_leaves_the_second_searched",
+    "test_a_refused_derive_ends_only_its_own_ec",
+    "test_pending_target_left_out_by_top_is_not_built_failed",
+    "test_timed_out_running_neb_does_not_read_as_ended",
+    "test_killed_neb_that_really_reads_stopped",
+    "test_stopped_neb_rerun_that_is_cut_does_not_read_job_failed_from_its_old_record",
+    "test_a_running_ec_and_a_gate_failed_ec_read_gate_failed",
+    "test_stopped_push_keeps_the_other_candidates_notes",
+    "test_a_refused_draft_in_push_keeps_the_other_candidates_notes",
+    "test_ctrl_c_during_ts_wait_exits_130_and_the_next_ts_resumes",
+    "test_timed_out_irc_under_a_passing_ts_is_not_finished",
+    "test_killed_endpoint_under_a_passing_ts_is_not_finished",
+    "test_retried_neb_that_times_out_beside_an_old_fallback_is_not_finished",
+    "test_killed_retried_neb_beside_an_old_fallback_is_not_finished",
+    "test_left_out_candidate_with_one_failed_ec_and_one_waiting_is_not_searched",
+    "test_stdout_says_not_finished_for_a_killed_neb",
+    "test_stdout_says_not_finished_for_a_timed_out_neb",
+    "test_killed_neb_with_an_edge_path_is_not_finished",
+    "test_table_and_status_agree_on_a_never_run_push_step",
+    "test_moved_aside_neb_with_an_old_fallback_before_the_rerun_is_not_built_failed",
+    "test_real_sequence_retried_neb_hits_beside_a_killed_fallback",
+    "test_stale_killed_fallback_beside_a_barrierless_neb_is_not_not_finished_forever",
+    "test_running_retried_neb_is_named_not_the_old_killed_fallback",
+    "test_crashed_neb_with_an_edge_path_is_not_barrierless",
+]
+
 TESTS = [
     "test_the_core_needs_only_the_standard_library",
     "test_the_jobs_list_modules_stay_terminal_free",
@@ -36258,5 +36348,5 @@ if __name__ == "__main__":
     from test_monitor import run_script
 
     with _suite_tmpdir():
-        code = run_script(TESTS, sys.argv[1:], globals(), FAILURES)
+        code = run_script(TESTS, sys.argv[1:], globals(), FAILURES, SLOW_TESTS)
     raise SystemExit(code)
