@@ -36088,7 +36088,8 @@ def test_a_helper_killed_mid_run_falls_back_and_the_reads_finish():
 
 def _read_helper_fake_source(root):
     """A package whose `orcamon` names itself and whose CLI sleeps: the
-    helper's forked child writes its pid and never answers."""
+    first process to reach it, the helper's forked child, writes its pid and
+    never answers. A retry as a process leaves that pid in place."""
     import shutil
     from pathlib import Path
 
@@ -36103,7 +36104,7 @@ def _read_helper_fake_source(root):
         "import os\nimport time\n\n"
         "def main(argv=None):\n"
         "    path = os.environ.get('ORCAMON_SLOW_PID')\n"
-        "    if path:\n"
+        "    if path and not os.path.exists(path):\n"
         "        with open(path, 'w') as handle:\n"
         "            handle.write(str(os.getpid()) + '\\n')\n"
         "    time.sleep(30)\n"
@@ -36363,6 +36364,44 @@ def test_a_relative_tree_reads_as_a_process_does():
                           _read_helper_report(argv[0], helper, real))
                 check("and the helper answered", pidfile.is_file(), "no helper")
                 reader.close()
+        finally:
+            os.chdir(here)
+
+
+def test_a_tree_through_a_symlink_and_dotdot_reads_the_folder_a_process_does():
+    print("\n#326 review: `link/../rxn` follows the link, as a process's chdir "
+          "does and as text would not")
+    import os
+    import tempfile
+    from pathlib import Path
+
+    from orcamon.core import chain, explore
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp).resolve()
+        (root / "elsewhere" / "sub").mkdir(parents=True)
+        tree = _read_helper_tree(root / "elsewhere")
+        (root / "work").mkdir()
+        (root / "work" / "link").symlink_to(root / "elsewhere" / "sub")
+        decoy = root / "work" / tree.name
+        (decoy / "opt").mkdir(parents=True)
+        (decoy / "opt" / "job.inp").write_text(
+            "! XTB1 Opt\n* xyz 0 1\nH 0 0 0\nH 0 0 0.74\n*\n")
+        here = os.getcwd()
+        os.chdir(root / "work")
+        try:
+            with explore.launcher() as (bin_dir, env):
+                arm = explore.Arm(bin_dir, env)
+                for label, path in (("relative", Path("link") / ".." / tree.name),
+                                    ("absolute", root / "work" / "link" / ".." / tree.name)):
+                    reader = chain.Reader(arm, path)
+                    helper, real = _read_helper_pair(
+                        reader, bin_dir, arm.check_env(path), path,
+                        "input", "opt", "--json")
+                    check(f"{label}: the folder the process reads",
+                          _same_reply(helper, real) and "XTB1" not in helper.stdout,
+                          _read_helper_report(label, helper, real))
+                    reader.close()
         finally:
             os.chdir(here)
 
@@ -36720,6 +36759,7 @@ TESTS = [
     "test_a_timed_out_read_leaves_no_helper_and_no_child",
     "test_no_helper_is_left_after_a_normal_end_a_stop_or_a_kill",
     "test_a_relative_tree_reads_as_a_process_does",
+    "test_a_tree_through_a_symlink_and_dotdot_reads_the_folder_a_process_does",
     "test_a_helper_that_stops_answering_falls_back_on_that_read",
     "test_the_helper_imports_nothing_from_the_folder_it_reads",
     "test_a_tree_that_has_gone_fails_as_a_process_does",

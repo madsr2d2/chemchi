@@ -204,7 +204,7 @@ class Reader:
         argv = [*_arm_python(self.arm), "-P", "-m", "orcamon.core.readhelper"]
         try:
             self._helper = subprocess.Popen(
-                argv, cwd=os.path.abspath(self.tree), env=dict(self.env),
+                argv, cwd=self.tree, env=dict(self.env),
                 stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                 stderr=subprocess.DEVNULL, bufsize=0, start_new_session=True)
             os.set_blocking(self._helper.stdin.fileno(), False)
@@ -214,10 +214,11 @@ class Reader:
 
     def _ask(self, argv, cwd=None, env=None) -> subprocess.CompletedProcess:
         # Absolute here, where a real process's relative folder would be read
-        # from: the helper is already inside the tree.
+        # from: the helper is already inside the tree. Joined, not `abspath`:
+        # collapsing `link/..` as text would read another folder than chdir does.
         request = json.dumps({
             "argv": [str(word) for word in argv],
-            "cwd": os.path.abspath(cwd if cwd is not None else self.tree),
+            "cwd": os.path.join(os.getcwd(), cwd if cwd is not None else self.tree),
             "env": {str(key): str(value) for key, value
                     in (env if env is not None else self.env).items()},
         }).encode("utf-8") + b"\n"
