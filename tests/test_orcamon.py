@@ -35675,6 +35675,639 @@ def test_crashed_ec_beside_a_killed_ec():
               "not finished: c1/ec-2/target (stopped)" in status, status)
 
 
+# --------------------------------------------------------------------------
+# #326: the read helper
+# --------------------------------------------------------------------------
+
+_READ_HELPER_ATOMS = [
+    ("C", 0.0, 0.0, 0.0),
+    ("H", 1.09, 0.0, 0.0),
+    ("H", -0.36, 1.03, 0.0),
+    ("H", -0.36, -0.51, 0.89),
+    ("H", -0.36, -0.51, -0.89),
+]
+
+
+def _age_into_the_future(tree):
+    """Give every output a future mtime, so `show`'s `last_output_age_s` is
+    0.0 in every run and two reads that are otherwise one line apart compare
+    equal. The age is the command's own clock reading, not the helper's."""
+    import os
+    import time
+
+    for path in tree.rglob("job.out"):
+        stamp = time.time() + 3600
+        os.utime(path, (stamp, stamp))
+
+
+def _read_helper_tree(root):
+    """A tree with a job for every read command: geometry, frequency and
+    normal-mode blocks, a scan, three finished endpoints and a set file."""
+    import json
+    from pathlib import Path
+
+    tree = Path(root) / "read-tree"
+    tree.mkdir()
+    values = [0.0] * 6 + [-150.0, 30.0, 40.0, 50.0, 60.0, 70.0,
+                          80.0, 90.0, 100.0]
+    modes = {6: [0.01 * (index + 1)
+                 for index in range(3 * len(_READ_HELPER_ATOMS))]}
+    _bench_opt(tree, "opt", _READ_HELPER_ATOMS, values=values, modes=modes)
+    _bench_opt(tree, "target", [(element, x + 0.15, y, z)
+                                for element, x, y, z in _READ_HELPER_ATOMS],
+               energy=-74.9)
+    _bench_scan(tree, "scan", [-75.0, -74.99, -74.98],
+                atoms=_READ_HELPER_ATOMS, steps=3)
+    for name, energy in (("ts", -74.95), ("rc", -75.0), ("pc", -75.05)):
+        _bench_opt(tree, name, _READ_HELPER_ATOMS, energy=energy)
+    document = {
+        "schema": 1,
+        "partners": [{
+            "label": "A", "job": "opt", "smiles": "C",
+            "elements": [atom[0] for atom in _READ_HELPER_ATOMS],
+            "bonds": [[0, 1], [0, 2], [0, 3], [0, 4]],
+        }],
+        "changes": [{"atoms": [["A", 1], ["A", 2]],
+                     "classes": ["formed"], "kind": "formed"}],
+        "reacting_pair": 0,
+        "source": {"kind": "given", "value": "chain"},
+        "resolved": None,
+    }
+    (tree / "set.json").write_text(json.dumps(document))
+    _age_into_the_future(tree)
+    return tree
+
+
+def _read_helper_commands(tree):
+    """Every read command, in JSON and plain, as `(label, argv)`."""
+    against = str(tree / "set.json")
+    return [
+        ("show plain", ("show", "opt")),
+        ("show json", ("show", "opt", "--json")),
+        ("input plain", ("input", "opt")),
+        ("input json", ("input", "opt", "--json")),
+        ("connectivity plain", ("connectivity", "opt", "--list")),
+        ("connectivity json", ("connectivity", "opt", "--list", "--json")),
+        ("geom plain", ("geom", "opt")),
+        ("geom json", ("geom", "opt", "--json")),
+        ("freqs plain", ("freqs", "opt")),
+        ("freqs json", ("freqs", "opt", "--json")),
+        ("freqs mode plain", ("freqs", "opt", "--mode", "6")),
+        ("freqs mode json", ("freqs", "opt", "--mode", "6", "--json")),
+        ("energies plain", ("energies", "scan/coarse")),
+        ("energies json", ("energies", "scan/coarse", "--json")),
+        ("measure plain", ("measure", "opt", "1", "2")),
+        ("measure json", ("measure", "opt", "1", "2", "--json")),
+        ("measure point plain", ("measure", "opt", "1", "2", "--point", "-1")),
+        ("measure point json",
+         ("measure", "opt", "1", "2", "--point", "-1", "--json")),
+        ("changes plain", ("changes", "opt", "target")),
+        ("changes json", ("changes", "opt", "target", "--json")),
+        ("changes against plain",
+         ("changes", "opt", "target", "--against", against)),
+        ("changes against json",
+         ("changes", "opt", "target", "--against", against, "--json")),
+        ("sites plain", ("sites", "opt", "--no-fukui")),
+        ("sites json", ("sites", "opt", "--no-fukui", "--json")),
+        ("barrier plain", ("barrier", "ts", "rc", "pc")),
+        ("barrier json", ("barrier", "ts", "rc", "pc", "--json")),
+    ]
+
+
+def _read_helper_missing_commands(tree):
+    """Each read command's failure path: a job that does not exist."""
+    against = str(tree / "set.json")
+    return [
+        ("show", ("show", "missing", "--json")),
+        ("input", ("input", "missing", "--json")),
+        ("connectivity", ("connectivity", "missing", "--list", "--json")),
+        ("geom", ("geom", "missing", "--json")),
+        ("freqs", ("freqs", "missing", "--json")),
+        ("freqs mode", ("freqs", "missing", "--mode", "6", "--json")),
+        ("energies", ("energies", "missing", "--json")),
+        ("measure", ("measure", "missing", "1", "2", "--json")),
+        ("measure point",
+         ("measure", "missing", "1", "2", "--point", "-1", "--json")),
+        ("changes", ("changes", "missing", "target", "--json")),
+        ("changes against",
+         ("changes", "opt", "missing", "--against", against, "--json")),
+        ("sites", ("sites", "missing", "--no-fukui", "--json")),
+        ("barrier", ("barrier", "missing", "rc", "pc", "--json")),
+    ]
+
+
+def _read_helper_settings(root, tree, env):
+    """Two (folder, environment) settings that must not change an answer: the
+    tree itself, and a parent folder with the root named in the environment
+    and a different cache and width."""
+    second = dict(env)
+    second["ORCAMON_ROOT"] = str(tree)
+    second["XDG_CACHE_HOME"] = str(root / "cache-second")
+    second["COLUMNS"] = "44"
+    return [(tree, env), (root, second)]
+
+
+def _read_helper_report(label, helper, real):
+    return (f"{label}: exit {helper.returncode} vs {real.returncode}\n"
+            f"helper out {helper.stdout[-200:]!r}\n"
+            f"real   out {real.stdout[-200:]!r}\n"
+            f"helper err {helper.stderr[-200:]!r}\n"
+            f"real   err {real.stderr[-200:]!r}")
+
+
+def test_the_read_helper_answers_every_read_like_a_process():
+    print("\n#326: the helper's reply is the command's own, for every read, "
+          "in two environments and two working folders")
+    import subprocess
+    import tempfile
+    from pathlib import Path
+
+    from orcamon.core import chain, explore
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        tree = _read_helper_tree(root)
+        with explore.launcher() as (bin_dir, env):
+            pidfile = root / "helper.pid"
+            arm = explore.Arm(bin_dir, dict(env,
+                                           ORCAMON_READ_HELPER_PID=str(pidfile)))
+            reader = chain.Reader(arm, tree)
+            covered = set()
+            for label, argv in _read_helper_commands(tree):
+                covered.add(argv[0])
+                problems = []
+                for where, run_env in _read_helper_settings(root, tree, env):
+                    helper = reader.command(*argv, cwd=where, env=run_env)
+                    real = subprocess.run(
+                        [str(bin_dir / "orcamon"), *argv], cwd=where,
+                        env=run_env, capture_output=True, text=True)
+                    if (helper.returncode, helper.stdout, helper.stderr) != (
+                            real.returncode, real.stdout, real.stderr):
+                        problems.append(_read_helper_report(
+                            f"{label} in {where}", helper, real))
+                check(f"{label} reads as the command does", not problems,
+                      "\n".join(problems))
+            for label, argv in _read_helper_missing_commands(tree):
+                helper = reader.command(*argv, cwd=tree, env=env)
+                real = subprocess.run(
+                    [str(bin_dir / "orcamon"), *argv], cwd=tree, env=env,
+                    capture_output=True, text=True)
+                check(f"a missing job fails the same way for {label}",
+                      (helper.returncode, helper.stdout, helper.stderr)
+                      == (real.returncode, real.stdout, real.stderr),
+                      _read_helper_report(label, helper, real))
+            check("the test covers every command the chain sends through Reader",
+                  covered == chain.READ_COMMANDS,
+                  f"covered {sorted(covered)} declared {sorted(chain.READ_COMMANDS)}")
+            check("and the helper served them itself",
+                  pidfile.is_file() and Path(
+                      f"/proc/{pidfile.read_text().strip()}").is_dir(),
+                  pidfile.read_text() if pidfile.is_file() else "no pid file")
+            reader.close()
+
+
+def test_a_read_that_is_neither_declared_nor_a_step_is_refused():
+    print("\n#326: Reader refuses a command name its read and step lists do "
+          "not hold, so a new read cannot skip the identity check")
+    import tempfile
+    from pathlib import Path
+
+    from orcamon.core import chain, explore
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        tree = root / "tree"
+        tree.mkdir()
+        with explore.launcher() as (bin_dir, env):
+            reader = chain.Reader(explore.Arm(bin_dir, env), tree)
+            try:
+                reader.command("standin", tree)
+            except ValueError as exc:
+                said = str(exc)
+            else:
+                said = "no error"
+        check("a stand-in command is named in the refusal",
+              "standin" in said and "neither a read nor a step" in said, said)
+        check("the declared reads and steps cover every name Reader sends",
+              "show" in chain.READ_COMMANDS and "stop" in chain.PROCESS_COMMANDS,
+              f"{chain.READ_COMMANDS} {chain.PROCESS_COMMANDS}")
+
+
+def test_a_read_helper_request_takes_its_own_environment_and_folder():
+    print("\n#326: two requests in different folders and environments, one "
+          "after the other and from two threads at once, get their own answer")
+    import json
+    import tempfile
+    import threading
+    from pathlib import Path
+
+    from orcamon.core import chain, explore
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+
+        def tree(name, energy):
+            folder = root / name
+            folder.mkdir()
+            _bench_opt(folder, "opt", _READ_HELPER_ATOMS, energy=energy)
+            _age_into_the_future(folder)
+            return folder
+
+        first, second = tree("first", -75.25), tree("second", -76.25)
+        with explore.launcher() as (bin_dir, env):
+            reader = chain.Reader(explore.Arm(bin_dir, env), first)
+
+            def energy(folder, run_env):
+                found = reader.command("show", "opt", "--json", cwd=folder,
+                                       env=run_env)
+                return json.loads(found.stdout)["job"]["energy_eh"]
+
+            def rooted(folder):
+                return dict(env, ORCAMON_ROOT=str(folder))
+
+            check("one after the other, each environment names its own tree",
+                  energy(root, rooted(first)) == -75.248
+                  and energy(root, rooted(second)) == -76.248,
+                  f"{energy(root, rooted(first))} {energy(root, rooted(second))}")
+            check("one after the other, each folder answers for itself",
+                  energy(first, env) == -75.248
+                  and energy(second, env) == -76.248,
+                  f"{energy(first, env)} {energy(second, env)}")
+
+            answers = {}
+
+            def ask(key, folder, run_env):
+                answers[key] = energy(folder, run_env)
+
+            threads = [
+                threading.Thread(target=ask, args=("first", root, rooted(first))),
+                threading.Thread(target=ask, args=("second", root, rooted(second))),
+            ]
+            for thread in threads:
+                thread.start()
+            for thread in threads:
+                thread.join()
+            check("two threads at once each get their own answer",
+                  answers.get("first") == -75.248
+                  and answers.get("second") == -76.248, f"{answers}")
+            reader.close()
+
+
+def _read_helper_sandbox(root, with_helper=True):
+    """A copy of this checkout's source for an arm to import: optionally
+    without the helper module, and always saying which copy it is."""
+    import shutil
+    from pathlib import Path
+
+    source = Path(__file__).resolve().parents[1] / "src"
+    sandbox = Path(root) / "sandbox"
+    shutil.copytree(source, sandbox / "src",
+                    ignore=shutil.ignore_patterns("__pycache__"))
+    if not with_helper:
+        (sandbox / "src" / "orcamon" / "core" / "readhelper.py").unlink()
+    cli = sandbox / "src" / "orcamon" / "cli" / "__init__.py"
+    cli.write_text(cli.read_text()
+                   + "\n_real_main = main\n"
+                   "def main(argv=None):\n"
+                   "    import sys\n"
+                   "    print('ORCAMON_READ_CODE:', __file__, file=sys.stderr)\n"
+                   "    return _real_main(argv)\n")
+    return sandbox / "src"
+
+
+def _read_helper_shim(root, src):
+    """An `orcamon` that runs the sandbox's own source."""
+    import sys
+    from pathlib import Path
+
+    bin_dir = Path(root) / "bin"
+    bin_dir.mkdir()
+    shim = bin_dir / "orcamon"
+    shim.write_text(f"#!{sys.executable}\n"
+                    "import sys\n"
+                    f"sys.path.insert(0, {str(src)!r})\n"
+                    "from orcamon.cli import main\n"
+                    "raise SystemExit(main(sys.argv[1:]))\n")
+    shim.chmod(0o755)
+    return bin_dir
+
+
+class _ReadHelperArm:
+    """The arm `core.chain` needs: a folder with an `orcamon`, and the
+    environment a read runs in."""
+
+    def __init__(self, bin_dir, environment):
+        from pathlib import Path
+        self.bin = Path(bin_dir)
+        self.environment = dict(environment)
+
+    def check_env(self, tree):
+        return dict(self.environment, PWD=str(tree))
+
+
+def test_a_helper_that_cannot_start_reads_as_a_real_process():
+    print("\n#326: a revision without the helper module still reads, through "
+          "a real process and with the same reply")
+    import os
+    import subprocess
+    import tempfile
+    from pathlib import Path
+
+    from orcamon.core import chain
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        src = _read_helper_sandbox(root, with_helper=False)
+        bin_dir = _read_helper_shim(root, src)
+        tree = root / "tree"
+        tree.mkdir()
+        _bench_opt(tree, "opt", _READ_HELPER_ATOMS, energy=-75.25)
+        _age_into_the_future(tree)
+        env = {**os.environ, "HERDR_ENV": "0", "PYTHONPATH": str(src),
+               "ORCAMON_READ_HELPER_PID": str(root / "pid")}
+        reader = chain.Reader(_ReadHelperArm(bin_dir, env), tree)
+        helper = reader.command("show", "opt", "--json")
+        real = subprocess.run([str(bin_dir / "orcamon"), "show", "opt", "--json"],
+                              cwd=tree, env=env, capture_output=True, text=True)
+        check("the reply is the real process's",
+              (helper.returncode, helper.stdout, helper.stderr)
+              == (real.returncode, real.stdout, real.stderr),
+              _read_helper_report("fallback", helper, real))
+        check("and it ran the arm's own code",
+              f"ORCAMON_READ_CODE: {src}/orcamon/cli/__init__.py"
+              in helper.stderr, helper.stderr[-300:])
+        check("no helper was left behind", not (root / "pid").exists(),
+              (root / "pid").read_text() if (root / "pid").exists() else "")
+        reader.close()
+
+
+def test_a_helper_killed_mid_run_falls_back_and_the_reads_finish():
+    print("\n#326: a helper killed mid-run is replaced by real processes, and "
+          "the reads still give the command's answers")
+    import os
+    import signal
+    import subprocess
+    import tempfile
+    import time
+    from pathlib import Path
+
+    from orcamon.core import chain, explore
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        tree = _read_helper_tree(root)
+        with explore.launcher() as (bin_dir, env):
+            pidfile = root / "helper.pid"
+            arm = explore.Arm(bin_dir, dict(env,
+                                           ORCAMON_READ_HELPER_PID=str(pidfile)))
+            reader = chain.Reader(arm, tree)
+            before = reader.command("show", "opt", "--json")
+            pid = int(pidfile.read_text())
+            os.kill(pid, signal.SIGKILL)
+            deadline = time.monotonic() + 5
+            while Path(f"/proc/{pid}").exists() and time.monotonic() < deadline:
+                time.sleep(0.02)
+            after = reader.command("show", "opt", "--json")
+            real = subprocess.run([str(bin_dir / "orcamon"), "show", "opt",
+                                   "--json"], cwd=tree, env=env,
+                                  capture_output=True, text=True)
+            check("the first read was the helper's",
+                  before.returncode == 0 and pidfile.read_text().strip() == str(pid),
+                  f"exit {before.returncode}")
+            check("the helper is gone", not Path(f"/proc/{pid}").exists(),
+                  f"/proc/{pid} still exists")
+            check("the next read is the real process's",
+                  (after.returncode, after.stdout, after.stderr)
+                  == (real.returncode, real.stdout, real.stderr),
+                  _read_helper_report("after the kill", after, real))
+            check("the reads after it finish too",
+                  reader.command("geom", "opt", "--json").returncode == 0,
+                  "geom failed")
+            reader.close()
+
+
+def _read_helper_fake_source(root):
+    """A package whose `orcamon` names itself and whose CLI sleeps: the
+    helper's forked child writes its pid and never answers."""
+    import shutil
+    from pathlib import Path
+
+    real = Path(__file__).resolve().parents[1] / "src" / "orcamon"
+    fake = Path(root) / "fake" / "orcamon"
+    (fake / "core").mkdir(parents=True)
+    (fake / "cli").mkdir()
+    (fake / "__init__.py").write_text("")
+    (fake / "core" / "__init__.py").write_text("")
+    shutil.copy2(real / "core" / "readhelper.py", fake / "core" / "readhelper.py")
+    (fake / "cli" / "__init__.py").write_text(
+        "import os\nimport time\n\n"
+        "def main(argv=None):\n"
+        "    path = os.environ.get('ORCAMON_SLOW_PID')\n"
+        "    if path:\n"
+        "        with open(path, 'w') as handle:\n"
+        "            handle.write(str(os.getpid()) + '\\n')\n"
+        "    time.sleep(30)\n"
+        "    return 0\n")
+    return Path(root) / "fake"
+
+
+def _read_helper_script(root):
+    from pathlib import Path
+
+    script = Path(root) / "drive.py"
+    script.write_text(
+        "import os, sys\n"
+        "from pathlib import Path\n"
+        "sys.path.insert(0, os.environ['READ_HELPER_SRC'])\n"
+        "from orcamon.core import chain\n\n"
+        "class Arm:\n"
+        "    def __init__(self):\n"
+        "        self.bin = Path(os.environ.get('READ_HELPER_BIN', '.'))\n"
+        "    def check_env(self, tree):\n"
+        "        env = dict(os.environ)\n"
+        "        env['PWD'] = str(tree)\n"
+        "        return env\n\n"
+        "reader = chain.Reader(Arm(), Path(os.environ['READ_HELPER_TREE']),\n"
+        "                      timeout=60)\n"
+        "reader.command('show', 'opt', '--json')\n"
+        "if os.environ.get('READ_HELPER_HOLD'):\n"
+        "    reader.command('show', 'opt', '--json')\n")
+    return script
+
+
+def test_a_timed_out_read_leaves_no_helper_and_no_child():
+    print("\n#326: a read slower than Reader's timeout raises the same failure "
+          "a process does, and leaves nothing running")
+    import os
+    import subprocess
+    import tempfile
+    from pathlib import Path
+
+    from orcamon.core import chain
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        fake = _read_helper_fake_source(root)
+        real = Path(__file__).resolve().parents[1] / "src"
+        tree = root / "tree"
+        tree.mkdir()
+        (tree / "opt").mkdir()
+        helper_pid = root / "helper.pid"
+        child_pid = root / "child.pid"
+        env = {**os.environ, "HERDR_ENV": "0",
+               "PYTHONPATH": os.pathsep.join([str(fake), str(real)]),
+               "ORCAMON_READ_HELPER_PID": str(helper_pid)}
+        reader = chain.Reader(_ReadHelperArm(root, env), tree, timeout=1)
+        try:
+            reader.command("show", "opt", "--json",
+                           env={**env, "ORCAMON_SLOW_PID": str(child_pid)})
+        except subprocess.TimeoutExpired:
+            raised = True
+        else:
+            raised = False
+        check("the caller gets subprocess.TimeoutExpired", raised, "no timeout")
+        check("the helper forked a child to time out on",
+              helper_pid.is_file() and child_pid.is_file(),
+              f"{helper_pid.is_file()} {child_pid.is_file()}")
+        check("the helper and its child are both gone",
+              _wait_for_no_process(helper_pid, child_pid),
+              f"{helper_pid.read_text() if helper_pid.exists() else 'no helper'} "
+              f"{child_pid.read_text() if child_pid.exists() else 'no child'}")
+        reader.close()
+
+
+def _wait_for_no_process(*pids, timeout=5):
+    """Whether every pid file's process has left `/proc` within `timeout`."""
+    import time
+    from pathlib import Path
+
+    deadline = time.monotonic() + timeout
+    while True:
+        alive = [path for path in pids
+                 if path.is_file() and Path(f"/proc/{path.read_text().strip()}").exists()]
+        if not alive:
+            return True
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(0.02)
+
+
+def test_no_helper_is_left_after_a_normal_end_a_stop_or_a_kill():
+    print("\n#326: the helper goes when its parent ends, is stopped or is "
+          "killed with SIGKILL")
+    import os
+    import signal
+    import subprocess
+    import sys
+    import tempfile
+    import time
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        src = Path(__file__).resolve().parents[1] / "src"
+        script = _read_helper_script(root)
+
+        def start(where, environment):
+            return subprocess.Popen([sys.executable, str(script)],
+                                    env=environment, cwd=str(where),
+                                    stdout=subprocess.DEVNULL,
+                                    stderr=subprocess.DEVNULL)
+
+        tree = root / "tree"
+        tree.mkdir()
+        (tree / "opt").mkdir()
+
+        # A normal end: the parent returns after its read.
+        case = root / "normal"
+        case.mkdir()
+        pidfile = case / "helper.pid"
+        environment = {**os.environ, "HERDR_ENV": "0",
+                       "READ_HELPER_SRC": str(src), "READ_HELPER_TREE": str(tree),
+                       "READ_HELPER_BIN": str(src), "PYTHONPATH": str(src),
+                       "ORCAMON_READ_HELPER_PID": str(pidfile)}
+        done = start(case, environment)
+        done.wait(timeout=30)
+        check("a normal end leaves no helper", _wait_for_no_process(pidfile),
+              pidfile.read_text() if pidfile.exists() else "no pid file")
+
+        fake = _read_helper_fake_source(root)
+        for number, number_of_signal in (("stop", signal.SIGTERM),
+                                         ("kill", signal.SIGKILL)):
+            case = root / number
+            case.mkdir()
+            helper = case / "helper.pid"
+            child = case / "child.pid"
+            environment = {**os.environ, "HERDR_ENV": "0",
+                           "READ_HELPER_SRC": str(src),
+                           "READ_HELPER_TREE": str(tree),
+                           "READ_HELPER_HOLD": "1",
+                           "PYTHONPATH": os.pathsep.join([str(fake), str(src)]),
+                           "ORCAMON_READ_HELPER_PID": str(helper),
+                           "ORCAMON_SLOW_PID": str(child)}
+            running = start(case, environment)
+            until = time.monotonic() + 15
+            while not (helper.is_file() and child.is_file()) \
+                    and time.monotonic() < until:
+                time.sleep(0.02)
+            check(f"the {number} case started a helper and its child",
+                  helper.is_file() and child.is_file(),
+                  f"{helper.is_file()} {child.is_file()}")
+            running.send_signal(number_of_signal)
+            running.wait(timeout=30)
+            check(f"a {number} leaves no helper or child",
+                  _wait_for_no_process(helper, child),
+                  f"{helper.read_text() if helper.exists() else 'no helper'} "
+                  f"{child.read_text() if child.exists() else 'no child'}")
+
+
+def test_run_wait_stop_and_derive_keep_real_processes():
+    print("\n#326: run, wait, stop and derive are real processes; a read is not")
+    import os
+    import tempfile
+    from pathlib import Path
+
+    from orcamon.core import chain, explore
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        tree = root / "tree"
+        tree.mkdir()
+        log = root / "calls.log"
+        bin_dir = root / "bin"
+        bin_dir.mkdir()
+        shim = bin_dir / "orcamon"
+        shim.write_text("#!/bin/sh\n"
+                        f'echo "$@" >> {str(log)!r}\n'
+                        "exit 0\n")
+        shim.chmod(0o755)
+        pidfile = root / "helper.pid"
+        environment = {**os.environ, "HERDR_ENV": "0",
+                       "ORCAMON_READ_HELPER_PID": str(pidfile)}
+        with explore.launcher() as (_real_bin, launcher_env):
+            environment["PYTHONPATH"] = launcher_env["PYTHONPATH"]
+            arm = explore.Arm(bin_dir, environment)
+        reader = chain.Reader(arm, tree)
+        for name in ("run", "wait", "stop", "derive"):
+            done = reader.command(name, "job")
+            check(f"{name} ran as a real process",
+                  done.returncode == 0, f"{name} exited {done.returncode}")
+        calls = log.read_text().splitlines() if log.is_file() else []
+        check("the four steps reached the arm's own executable",
+              len(calls) == 4
+              and all(line.startswith(name) for line, name in
+                      zip(calls, ("run", "wait", "stop", "derive"))),
+              f"{calls}")
+        check("and none of them started the helper", not pidfile.exists(),
+              pidfile.read_text() if pidfile.exists() else "")
+        reader.command("show", "missing", "--json")
+        calls = log.read_text().splitlines() if log.is_file() else []
+        check("a read does not reach the arm's executable",
+              len(calls) == 4, f"{calls}")
+        check("it started the helper", pidfile.is_file(),
+              pidfile.read_text() if pidfile.exists() else "no pid file")
+        reader.close()
+
 # The tests that start 100 or more processes, measured with
 # ORCAMON_TEST_TIMES (#325). A full run fails any test over the line that is
 # not here.
@@ -35760,6 +36393,14 @@ SLOW_TESTS = [
 ]
 
 TESTS = [
+    "test_the_read_helper_answers_every_read_like_a_process",
+    "test_a_read_that_is_neither_declared_nor_a_step_is_refused",
+    "test_a_read_helper_request_takes_its_own_environment_and_folder",
+    "test_a_helper_that_cannot_start_reads_as_a_real_process",
+    "test_a_helper_killed_mid_run_falls_back_and_the_reads_finish",
+    "test_a_timed_out_read_leaves_no_helper_and_no_child",
+    "test_no_helper_is_left_after_a_normal_end_a_stop_or_a_kill",
+    "test_run_wait_stop_and_derive_keep_real_processes",
     "test_the_core_needs_only_the_standard_library",
     "test_the_jobs_list_modules_stay_terminal_free",
     "test_the_edit_session_stays_terminal_free",

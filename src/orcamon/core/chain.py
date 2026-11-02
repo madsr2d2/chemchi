@@ -9,9 +9,11 @@ push-peak OptTS fallback. It plans lines and runs them through the person's
 `orcamon`; it starts no ORCA, xtb or CREST of its own.
 
 Standard library only, so the package keeps the command tier installable with
-nothing else. The benchmark's arm imports this module and keeps only what the
-benchmark itself needs: the entry lists, scoring, records, the agent arm and
-the stand-in binaries.
+nothing else. A read goes through a forking helper that has imported the CLI
+once (`core.readhelper`) and a step runs as a real `orcamon` process; the
+`Reader` seam and its reply are the same either way (#326). The benchmark's
+arm imports this module and keeps only what the benchmark itself needs: the
+entry lists, scoring, records, the agent arm and the stand-in binaries.
 """
 from __future__ import annotations
 
@@ -20,10 +22,14 @@ import json
 import math
 import os
 import re
+import select
 import shlex
 import shutil
+import signal
 import subprocess
+import sys
 import threading
+import time
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -69,21 +75,190 @@ def stiff_modes(imaginary) -> list:
     return [mode for mode in imaginary or [] if abs(mode["cm1"]) >= SOFT_MODE]
 
 
+# The commands a chain sends through `Reader` to read the tree. They go to
+# the read helper (`core.readhelper`), which forks a fresh child per request
+# (#326). A name outside both sets is refused, so a new read cannot skip the
+# helper's identity test by being neither declared nor routed.
+READ_COMMANDS = frozenset({
+    "show", "input", "connectivity", "geom", "freqs", "energies", "measure",
+    "changes", "sites", "barrier",
+})
+# The commands that change or wait on a job. They keep a real process: a
+# stopped job must see the signal it always did, and a wait has a job to
+# follow, not a tree to read.
+PROCESS_COMMANDS = frozenset({"run", "wait", "stop", "derive"})
+
+
+def _arm_python(arm) -> list:
+    """The interpreter the arm's own `orcamon` starts with, from its shebang,
+    so the helper imports the arm's code under the arm's interpreter;
+    `sys.executable` when the launcher is not a script."""
+    try:
+        with open(Path(arm.bin) / "orcamon", encoding="utf-8",
+                  errors="replace") as script:
+            first = script.readline().strip()
+    except OSError:
+        return [sys.executable]
+    if first.startswith("#!"):
+        parts = shlex.split(first[2:].strip())
+        words = parts[1:] if parts and Path(parts[0]).name == "env" else parts
+        if words and "python" in Path(words[0]).name.lower():
+            return parts
+    return [sys.executable]
+
+
 class Reader:
-    """One tree, read through one arm's `orcamon`."""
+    """One tree, read through one arm's `orcamon`.
+
+    Reads go to a single-threaded helper started from the arm's own code
+    (`core.readhelper`): it imports the CLI once and forks for each request,
+    which costs about a fifth of a fresh process. A helper that cannot start,
+    dies or stops answering is dropped and the read runs as a real process,
+    so the tree is read either way. The requests are serialised: the chain
+    reads a tree from several threads, and a helper forks one child at a
+    time.
+    """
 
     def __init__(self, arm, tree, timeout: int = 300):
         self.arm = arm
         self.tree = Path(tree)
         self.timeout = timeout
         self.env = arm.check_env(self.tree)
+        self._lock = threading.Lock()
+        self._helper = None
+        self._helper_buffer = b""
+        self._broken = False
+        self._closed = False
 
     # -- the one way the tree is read -------------------------------------
 
-    def command(self, *argv) -> subprocess.CompletedProcess:
+    def command(self, *argv, cwd=None, env=None) -> subprocess.CompletedProcess:
+        """Read the tree with the command `argv`. A read goes to the helper;
+        a step (`run`, `wait`, `stop`, `derive`) keeps a real process. `cwd`
+        and `env` default to this reader's tree and environment, and take
+        effect for this request alone."""
+        name = str(argv[0]) if argv else ""
+        if name in PROCESS_COMMANDS:
+            return self._process(argv, cwd, env)
+        if name not in READ_COMMANDS:
+            raise ValueError(f"Reader: {name!r} is neither a read nor a step")
+        with self._lock:
+            if self._helper is None and not self._broken and not self._closed:
+                self._start_helper()
+            if self._helper is not None:
+                try:
+                    return self._ask(argv, cwd, env)
+                except subprocess.TimeoutExpired:
+                    raise
+                except (BrokenPipeError, EOFError, ValueError, OSError):
+                    # The helper died or never answered: this read, and every
+                    # later one, runs as a real process.
+                    self._stop_helper()
+                    self._broken = True
+        return self._process(argv, cwd, env)
+
+    def _process(self, argv, cwd=None, env=None) -> subprocess.CompletedProcess:
         return subprocess.run([str(self.arm.bin / "orcamon"), *argv],
-                              cwd=self.tree, env=self.env, capture_output=True,
-                              text=True, timeout=self.timeout)
+                              cwd=Path(cwd) if cwd is not None else self.tree,
+                              env=dict(env) if env is not None else self.env,
+                              capture_output=True, text=True, timeout=self.timeout)
+
+    def _start_helper(self) -> None:
+        """Start the helper from the arm's own interpreter and code. A helper
+        that cannot start is no error: the read falls back to a process."""
+        argv = [*_arm_python(self.arm), "-m", "orcamon.core.readhelper"]
+        try:
+            self._helper = subprocess.Popen(
+                argv, cwd=str(self.tree), env=dict(self.env),
+                stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL, bufsize=0, start_new_session=True)
+        except OSError:
+            self._helper = None
+            self._broken = True
+
+    def _ask(self, argv, cwd=None, env=None) -> subprocess.CompletedProcess:
+        request = json.dumps({
+            "argv": [str(word) for word in argv],
+            "cwd": str(cwd) if cwd is not None else str(self.tree),
+            "env": {str(key): str(value) for key, value
+                    in (env if env is not None else self.env).items()},
+        }).encode("utf-8") + b"\n"
+        stdin = self._helper.stdin
+        written = 0
+        while written < len(request):
+            written += os.write(stdin.fileno(), request[written:])
+        deadline = time.monotonic() + self.timeout
+        fd = self._helper.stdout.fileno()
+        while b"\n" not in self._helper_buffer:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                self._timed_out(argv)
+            ready, _, _ = select.select([fd], [], [], remaining)
+            if not ready:
+                self._timed_out(argv)
+            chunk = os.read(fd, 65536)
+            if not chunk:
+                raise EOFError("the read helper ended")
+            self._helper_buffer += chunk
+        line, _, self._helper_buffer = self._helper_buffer.partition(b"\n")
+        reply = json.loads(line.decode("ascii"))
+        return subprocess.CompletedProcess(list(argv), reply["returncode"],
+                                           reply["stdout"], reply["stderr"])
+
+    def _timed_out(self, argv) -> None:
+        """A read slower than the timeout ends as a real process's does: the
+        helper and its forked child go, and `subprocess.TimeoutExpired`
+        reaches the caller."""
+        self._stop_helper(kill=True)
+        self._broken = True
+        raise subprocess.TimeoutExpired(
+            [str(self.arm.bin / "orcamon"), *argv], self.timeout)
+
+    def _stop_helper(self, kill: bool = False) -> None:
+        helper, self._helper = self._helper, None
+        self._helper_buffer = b""
+        if helper is None:
+            return
+        for stream in (helper.stdin, helper.stdout):
+            try:
+                stream.close()
+            except (OSError, ValueError):
+                pass
+        if helper.poll() is None:
+            self._signal(helper, signal.SIGKILL if kill else signal.SIGTERM)
+        try:
+            helper.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            self._signal(helper, signal.SIGKILL)
+            try:
+                helper.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                pass
+
+    @staticmethod
+    def _signal(helper, number) -> None:
+        """Signal the helper's whole process group: the forked child is in it,
+        so no read is left running."""
+        try:
+            os.killpg(helper.pid, number)
+        except OSError:
+            try:
+                helper.send_signal(number)
+            except OSError:
+                pass
+
+    def close(self) -> None:
+        """Stop the helper, if one is running. Idempotent; a reader used after
+        it reads through real processes."""
+        with self._lock:
+            self._closed = True
+            self._stop_helper()
+
+    def __del__(self):
+        try:
+            self.close()
+        except Exception:  # noqa: BLE001 -- interpreter shutdown
+            pass
 
     def json(self, *argv):
         """A command's JSON document, or None when the command answers
@@ -528,6 +703,10 @@ class View:
     def __init__(self, reader):
         self.reader = reader
         self.tree = Path(reader.tree)
+
+    def close(self) -> None:
+        """Stop the reader's helper, if one is running."""
+        self.reader.close()
 
     def exists(self, job: str) -> bool:
         folder = self.tree / job

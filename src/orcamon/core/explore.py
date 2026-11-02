@@ -8,7 +8,9 @@ Reacting pair under `dock-<A>-<B>/`, and each Candidate's chains under
 left, and a tier runs only what it was asked for.
 
 Standard library only: the binaries an ORCA job needs are resolved by the
-caller, and every step is run through the person's own `orcamon`.
+caller, and every step runs through the person's own `orcamon`. A read is a
+fork from a helper that imported the CLI once (`core.chain.Reader`), and a
+step that changes or waits on a job is a real process (#326).
 """
 from __future__ import annotations
 
@@ -344,8 +346,9 @@ class Arm:
 @contextlib.contextmanager
 def launcher():
     """A folder holding an `orcamon` that runs this checkout's code, and the
-    environment its children inherit. `core.chain` starts every step as a
-    process, so the command needs a real executable to point at."""
+    environment its children inherit. `core.chain` starts a step as a real
+    process and reads through a helper started from this same code, so both
+    need a real executable and this checkout on `PYTHONPATH` (#326)."""
     with tempfile.TemporaryDirectory(prefix="orcamon_explore_") as scratch:
         bin_dir = Path(scratch) / "bin"
         bin_dir.mkdir()
