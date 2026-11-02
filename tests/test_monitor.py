@@ -713,7 +713,8 @@ _PROCESS_LINE = 100
 
 def _process_failures(rows, slow):
     """The tests a full run refuses: a test over the process line that is not
-    on the script's slow list, so the fast tier cannot silently grow slow."""
+    on the script's slow list. It counts what the test starts itself, not what
+    its children start."""
     declared = set(slow or ())
     return [f"{row['test']}: starts {row['processes']} processes, over the "
             f"{_PROCESS_LINE}-process line, and is not on the slow list"
@@ -11192,8 +11193,8 @@ def test_the_pair_session_refuses_every_write_with_one_notice():
 
 
 # The tests that start 100 or more processes, measured with
-# ORCAMON_TEST_TIMES on this branch (#325). A full run fails any test over the
-# line that is not here, so the fast tier cannot silently grow slow.
+# ORCAMON_TEST_TIMES (#325). A full run fails any test over the line that is
+# not here.
 SLOW_TESTS = []
 
 TESTS = [

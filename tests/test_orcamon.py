@@ -35676,8 +35676,8 @@ def test_crashed_ec_beside_a_killed_ec():
 
 
 # The tests that start 100 or more processes, measured with
-# ORCAMON_TEST_TIMES on this branch (#325). A full run fails any test over the
-# line that is not here, so the fast tier cannot silently grow slow.
+# ORCAMON_TEST_TIMES (#325). A full run fails any test over the line that is
+# not here.
 SLOW_TESTS = [
     "test_explore_ts_estimate_is_minutes_a_candidate",
     "test_explore_push_runs_only_its_tier_and_prints_the_next_count",

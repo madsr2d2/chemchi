@@ -27,8 +27,10 @@ name.
 `--fast` runs a script's fast tier: every test except the ones on the script's
 slow list, `SLOW_TESTS` beside the test list at its bottom, plus every test a
 name on the command line selects (`--fast NAME`). A full run fails any test
-over the 100-process line that is not on that list, so the tier cannot quietly
-grow slow; `--fast` and a named selection do not apply that check.
+over the 100-process line that is not on that list; `--fast` and a named
+selection do not apply that check. The line counts the processes a test starts
+itself, not its children's, so a test that drives many processes through one
+child goes on the slow list by hand.
 `test_harness.py` declares no slow list and refuses `--fast` with the reason.
 
 `test_harness.py` is not run for every change. Run it before landing a change
