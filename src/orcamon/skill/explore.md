@@ -178,7 +178,12 @@ job is retried on the next call, except a NEB-TS whose output shows an ORCA
 error: it is not rerun and the call goes straight to its push fallback, so
 move its folder aside to retry it. A NEB-TS that stopped without an ORCA
 error, as when a reboot or `orcamon stop` killed it, is started again on the
-next call.
+next call. A job moved aside (`ts.crashed`) is not part of the chain, so
+moving a NEB-TS folder aside retries it. A `run` the program refuses for its
+input, or a `derive` it refuses for its draft, ends only that EC, with a
+printed note and no failure recorded; fix the cause and the next call tries
+the job again. A `wait` that times out, or a Ctrl-C, still stops the whole
+command.
 
 ## Reading the table
 
@@ -195,7 +200,13 @@ Energy ceiling that found no passing TS is listed with its **miss stage**
 (`barrierless, product reached`, `no stable product`, `no barrier`,
 `gate failed`, `endpoints failed`, `another reaction`, `job failed` or
 `built failed`); one the `--top` left unsearched is listed apart, as **not
-searched**, with its push peak, so a larger `--top` releases it.
+searched**, with its push peak, so a larger `--top` releases it. A Candidate
+whose furthest job is still running, or was killed, reads `not finished:
+<job> (<status>)`: it is not a miss stage and the scorer never sees it, and a
+Candidate with another EC that reached a stage keeps that EC's stage. A
+selected Candidate whose search did not start reads **not searched** with the
+reason (a refusal, or the stop that came before it), and no advice to raise
+`--top`.
 
 Barriers are exploratory GFN2-xTB, E(TS) − E(RC), and the push peak is never
 presented as the barrier. Every barrier and Seed set is a starting point for

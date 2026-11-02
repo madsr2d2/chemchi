@@ -455,6 +455,10 @@ are the Level's answer.
 A run's stage is the most advanced any of its encounter complexes reached, so
 a run that stopped at one EC's gate is still scored from another EC that
 reached a TS.
+An exploration table's `not finished: <job> (<status>)` is not a miss stage and
+not in the list: it is the line for an encounter complex whose furthest job is
+running or was killed, so nothing has ended it yet, and the scorer never sees
+it. Likewise `not searched`: a Candidate whose search has not started.
 _Avoid_: failure kind, error stage
 
 **Level's answer**:

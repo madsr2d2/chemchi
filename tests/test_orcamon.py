@@ -23740,18 +23740,21 @@ def _kill_standin_pids(path):
             pass
 
 
-def _review_push_folder(root):
-    """A one-Candidate Reaction folder the push-failure tests play: screened,
-    with the stand-in's push outputs prepared. Returns (folder, prepared,
-    standins)."""
-    entries = [{"rank": 1, "entry": _explore_entry(True, "S2"),
-                "product": {"smiles": "CC", "charge": 0, "unpaired": 0},
-                "second": True}]
+def _review_push_folder(root, ranks=(1,)):
+    """A Reaction folder the push-failure tests play: one screened Candidate
+    per rank, with the stand-in's push outputs prepared. Returns (folder,
+    prepared, standins)."""
+    entries = [{"rank": rank, "entry": _explore_entry(True, "S2"),
+                "product": {"smiles": "C" * (rank + 1), "charge": 0,
+                            "unpaired": 0},
+                "second": True} for rank in ranks]
     folder, prepared_entries = _explore_folder(root, entries, None)
-    prepared = _explore_prepare(root, [1], prepared_entries)
+    prepared = _explore_prepare(root, list(ranks), prepared_entries)
     standins = _bench_arm_standins(root)
-    screen = _screen_standin(root, {"C|0|0": {"energy": -10.0},
-                                    "CC|0|0": {"energy": -30.0}})
+    energies = {"C|0|0": {"energy": -10.0}}
+    for rank in ranks:
+        energies["C" * (rank + 1) + "|0|0"] = {"energy": -29.0 - rank}
+    screen = _screen_standin(root, energies)
     with _screen_env(root):
         _explore(root, folder, "--screen", "--solvent", "none",
                  "--xtb", str(screen), "--cores", "1")
@@ -24566,9 +24569,23 @@ def test_status_ts_names_a_barrierless_neb_ts():
               f"{row!r} {err[-200:]}")
 
 
+def _died_without_a_flag_standin(standins):
+    """The stand-in ORCA, with the NEB-TS dying after a pause with partial
+    output and no termination line: its status is stopped."""
+    text = standins["orca"].read_text().replace(
+        'tree = os.environ.get("ORCAMON_TEST_TREE")\n',
+        'tree = os.environ.get("ORCAMON_TEST_TREE")\n'
+        'if os.path.relpath(os.getcwd(), tree) == "c1/ec-1/ts":\n'
+        '    time.sleep(5)\n'
+        '    open("job.out", "w").write("partial output\\n")\n'
+        '    sys.exit(0)\n', 1)
+    standins["orca"].write_text(text)
+
+
 def test_a_neb_that_died_with_no_flag_gets_a_reason_of_its_own():
-    print("\n#322: a NEB-TS that died with no flag records its status word, "
-          "never wait's printout")
+    print("\n#323: a NEB-TS that died with partial output and no ORCA error "
+          "is killed, not failed: no record, no fallback, and the table and "
+          "--status read not finished")
     import tempfile
     from pathlib import Path
 
@@ -24576,29 +24593,645 @@ def test_a_neb_that_died_with_no_flag_gets_a_reason_of_its_own():
         root = Path(tmp)
         folder, prepared, _entry = _explore_three_ec_folder(root, numbers=(1,))
         standins = _bench_arm_standins(root)
-        text = standins["orca"].read_text().replace(
-            'tree = os.environ.get("ORCAMON_TEST_TREE")\n',
-            'tree = os.environ.get("ORCAMON_TEST_TREE")\n'
-            'if os.path.relpath(os.getcwd(), tree) == "c1/ec-1/ts":\n'
-            '    time.sleep(5)\n'
-            '    open("job.out", "w").write("partial output\\n")\n'
-            '    sys.exit(0)\n', 1)
-        standins["orca"].write_text(text)
-        with _explore_failure_env(fail="c1/ec-1/push/ts", kind="other"):
+        _died_without_a_flag_standin(standins)
+        with _explore_chain_env(root, folder, prepared):
+            code, out, err = _explore(root, folder, "--ts",
+                                      *_explore_binaries(root, standins),
+                                      "--cores", "1")
+            status = _explore_status_row(root, folder)
+        rows = _explore_table_rows(folder)
+        check("the table says not finished, with the job and its status",
+              code == 0 and any("not finished: c1/ec-1/ts (stopped)" in line
+                                for line in rows) and not any(
+                  "job failed" in line for line in rows),
+              f"exit {code} {rows} {(out + err)[-300:]}")
+        check("--status says it the same way",
+              "not finished: c1/ec-1/ts (stopped)" in status, status)
+        check("nothing is recorded and no fallback is drafted",
+              not (folder / "c1/ec-1/job.failed").exists()
+              and not (folder / "c1/ec-1/neb.failed").exists()
+              and not (folder / "c1/ec-1/push/ts").exists(),
+              f"{sorted(path.name for path in (folder / 'c1' / 'ec-1').iterdir())}")
+
+
+def test_a_neb_that_failed_with_no_diagnostic_gets_a_short_reason():
+    print("\n#323: a NEB-TS whose output shows a generic ORCA error reads "
+          "job failed with a short reason, never wait's printout")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, prepared, _entry = _explore_three_ec_folder(root, numbers=(1,))
+        standins = _bench_arm_standins(root)
+        with _explore_failure_env(fail_if="TS", kind="other"):
             with _explore_chain_env(root, folder, prepared):
                 code, out, err = _explore(root, folder, "--ts",
                                           *_explore_binaries(root, standins),
                                           "--cores", "1")
-        recorded = folder / "c1/ec-1/job.failed"
-        reason = (recorded.read_text().strip() if recorded.is_file() else "")
-        check("the reason is the status word, not wait's printout",
-              code == 0 and "stopped:" in reason
-              and "met --until" not in reason and "\u2500" not in reason,
-              f"{reason}")
-        check("and the table keeps it short",
-              any("job failed: c1/ec-1/ts (stopped:" in line
-                  for line in _explore_table_rows(folder)),
+        rows = _explore_table_rows(folder)
+        row = next((line for line in rows if "job failed: c1/ec-1/ts (" in line), "")
+        check("the table names job failed, the job and a short reason",
+              code == 0 and bool(row) and "met --until" not in row
+              and "\u2500" not in row, f"{rows}")
+        recorded = (folder / "c1/ec-1/job.failed").read_text() \
+            if (folder / "c1/ec-1/job.failed").is_file() else ""
+        check("and so does the record",
+              "met --until" not in recorded and "\u2500" not in recorded
+              and "c1/ec-1/ts" in recorded, recorded)
+
+
+# --------------------------------------------------------------------------
+# #323: one reading of how a job ended, a refusal that ends only its EC, and
+# an unfinished job that reads not finished
+# --------------------------------------------------------------------------
+
+def _two_candidate_items():
+    return [
+        {"rank": 1, "second": True, "target": _explore_target(True),
+         "push": [0.0, 0.006, 0.004, 0.002, 0.001, 0.0005],
+         "ts": {"ts_energy": -74.99}},
+        {"rank": 2, "second": True, "target": _explore_target(True),
+         "push": [0.0, 0.007, 0.004, 0.002, 0.001, 0.0005],
+         "ts": {"ts_energy": -74.98}},
+    ]
+
+
+def _age_job(job):
+    """Make every file of a job a day old, so its output reads as left behind."""
+    import os
+    import time
+
+    old = time.time() - 86400
+    for path in job.iterdir():
+        os.utime(path, (old, old))
+
+
+def _status_row_default_liveness(root, folder, rank="c1"):
+    """`--status`'s line for one Candidate, with the nested orcamon's own
+    liveness: an aged output with no process behind it reads stopped."""
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    src = str(Path(__file__).resolve().parents[1] / "src")
+    done = subprocess.run(
+        [sys.executable, "-c", "import sys; from orcamon.cli import main; "
+         "sys.exit(main(sys.argv[1:]))", "--root", str(root), "--no-cache",
+         "explore", str(folder), "--status"],
+        capture_output=True, text=True,
+        env={**os.environ, "HERDR_ENV": "0", "PYTHONPATH": src})
+    return next((line for line in done.stdout.splitlines()
+                 if line.startswith(rank + " ")), done.stdout[-200:])
+
+
+def test_moved_aside_neb_is_not_the_ecs_failure():
+    print("\n#323: a NEB-TS folder moved aside is not the EC's: the rerun "
+          "NEB-TS and its fallback finish and fail the gate, and the EC "
+          "reads gate failed in the table and --status")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, prepared, _entry = _explore_three_ec_folder(root, numbers=(1,))
+        _legacy_crashed_neb(folder)
+        (folder / "c1/ec-1/ts").rename(folder / "c1/ec-1/ts.crashed")
+        standins = _bench_arm_standins(root)
+        with _explore_chain_env(root, folder, prepared) as calls:
+            code, out, err = _explore(root, folder, "--ts",
+                                      *_explore_binaries(root, standins),
+                                      "--cores", "1")
+            status = _explore_status_row(root, folder)
+            called = calls.read_text() if calls.is_file() else ""
+        rows = _explore_table_rows(folder)
+        check("the NEB-TS was run again",
+              any(line.split("|")[1].endswith("c1/ec-1/ts")
+                  for line in called.splitlines() if "|" in line), called[-300:])
+        check("the table reads gate failed and names no moved-aside folder",
+              code == 0 and any("gate failed" in line for line in rows)
+              and not any("crashed" in line or "job failed" in line
+                          for line in rows), f"{rows}")
+        check("--status reads the same", "gate failed" in status
+              and "crashed" not in status and "job failed" not in status, status)
+
+
+def test_a_folder_moved_aside_anywhere_under_the_ec_is_ignored():
+    print("\n#323: the chain's own job paths are the only ones a scan reads")
+    import tempfile
+    from pathlib import Path
+
+    from orcamon.core import chain, explore
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, prepared, _entry = _explore_three_ec_folder(root, numbers=(1,))
+        for name in ("ts.crashed", "old/ts", "push/ts-old", "push/s2-unheld-1",
+                     "ts.crashed/RC", "x/push/s1"):
+            job = _bench_job(folder, f"c1/ec-1/{name}", "! XTB Opt",
+                             _bench_pair_atoms(2.00))
+            (job / "job.out").write_text("ERROR: GBW-File job_im4.gbw not found\n")
+        _bench_job(folder, "c1/ec-1/ts", "! XTB NEB-TS Freq",
+                   _bench_pair_atoms(2.00))
+        standins = _bench_arm_standins(root)
+        with _explore_chain_env(root, folder, prepared):
+            with explore.launcher() as launcher:
+                arm = explore.Arm(launcher[0], launcher[1])
+                jobs = explore._chain_jobs(chain.Reader(arm, folder),
+                                           "c1/ec-1")
+        del standins
+        moved = ("crashed", "old", "unheld", "ts-old", "x/")
+        check("the chain's own jobs are scanned",
+              "c1/ec-1/ts" in jobs and "c1/ec-1/push/s1" in jobs, f"{jobs}")
+        check("a folder that is not a chain job is not, wherever it was moved",
+              not any(word in job for job in jobs for word in moved), f"{jobs}")
+
+
+def test_refused_run_on_the_first_candidate_leaves_the_second_searched():
+    print("\n#323: a refused run ends only its own EC: the second Candidate "
+          "is searched, the count is 2, and the first reads not searched "
+          "with the refusal")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, prepared, standins = _explore_ts_folder(
+            root, _two_candidate_items())
+        job = _bench_job(folder, "c1/ec-1/ts", "! XTB NEB-TS Freq",
+                         _bench_pair_atoms(2.00))
+        (job / "job.inp").write_text(
+            "! XTB NEB-TS Freq\n* xyzfile 0 1 missing_file.xyz\n")
+        with _explore_chain_env(root, folder, prepared) as calls:
+            code, out, err = _explore(root, folder, "--ts", "--top", "2",
+                                      *_explore_binaries(root, standins),
+                                      "--cores", "1")
+            called = calls.read_text() if calls.is_file() else ""
+            status = _explore_status_row(root, folder)
+        started = [line for line in called.splitlines()
+                   if "|" in line and "c2/ec-1/ts" in line.split("|")[1]]
+        table = (folder / "explore.md").read_text() \
+            if (folder / "explore.md").is_file() else ""
+        check("the second Candidate is searched and finds its TS",
+              code == 0 and bool(started) and "TS found 1" in table,
+              f"exit {code} {out[-300:]}")
+        check("stdout counts both Candidates searched",
+              "ts: 2 Candidates" in out, out[-300:])
+        row = next((line for line in _explore_table_rows(folder)
+                    if line.startswith("- c1 ")), "")
+        check("the first reads not searched, with the refusal as its note",
+              row.startswith("- c1 not searched:") and "missing_file.xyz" in row,
               f"{_explore_table_rows(folder)}")
+        check("no table line tells the person to raise --top for a selected Candidate",
+              "raise --top" not in table, table[-400:])
+        check("--status reads the first as not searched too",
+              "not searched" in status, status)
+        check("nothing was recorded",
+              not (folder / "c1/ec-1/job.failed").exists()
+              and not (folder / "c1/ec-1/neb.failed").exists(), "record written")
+
+
+def test_a_refused_derive_ends_only_its_own_ec():
+    print("\n#323: a derive the program refuses ends that EC with a note; "
+          "the Candidate's next EC runs, once, and no failure is recorded")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, prepared, _entry = _explore_three_ec_folder(root, numbers=(1, 2))
+        # `derive` refuses a draft into an existing directory.
+        (folder / "c1/ec-1/ts").mkdir(parents=True)
+        standins = _bench_arm_standins(root)
+        with _explore_chain_env(root, folder, prepared) as calls:
+            code, out, err = _explore(root, folder, "--ts",
+                                      *_explore_binaries(root, standins),
+                                      "--cores", "1")
+            called = calls.read_text() if calls.is_file() else ""
+        second = [line for line in called.splitlines()
+                  if "|" in line and line.split("|")[1].endswith("c1/ec-2/ts")]
+        check("the next EC's NEB-TS ran exactly once",
+              code == 0 and len(second) == 1, f"{len(second)} {out[-300:]}")
+        check("the refusal is noted once", out.count("a draft never goes") == 1,
+              out[-500:])
+        check("no failure is recorded for either EC",
+              not (folder / "c1/ec-1/job.failed").exists()
+              and not (folder / "c1/ec-2/job.failed").exists()
+              and not (folder / "c1/ec-1/neb.failed").exists(), "recorded")
+        check("explore.md is written as usual",
+              (folder / "explore.md").is_file(), out[-300:])
+
+
+def test_pending_target_left_out_by_top_is_not_built_failed():
+    print("\n#323: a pushed Candidate whose Target complex is not built and "
+          "that --top left out reads not searched in the table and --status, "
+          "with the advice to raise --top")
+    import shutil
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, prepared, standins = _explore_ts_folder(
+            root, _two_candidate_items())
+        shutil.rmtree(folder / "c2/ec-1/target")
+        with _explore_chain_env(root, folder, prepared):
+            code, out, err = _explore(root, folder, "--ts", "--top", "1",
+                                      *_explore_binaries(root, standins),
+                                      "--cores", "1")
+            status = _explore_status_row(root, folder, "c2")
+        rows = _explore_table_rows(folder, "c2")
+        check("the table does not say built failed",
+              not any("built failed" in line for line in rows), f"{rows}")
+        check("the table says not searched and advises raising --top",
+              any("not searched" in line and "raise --top" in line
+                  for line in rows), f"{rows}")
+        check("--status gives the table's stage",
+              "not searched" in status and "built failed" not in status, status)
+
+
+def test_timed_out_running_neb_does_not_read_as_ended():
+    print("\n#323: a wait that times out writes the table with the NEB-TS "
+          "still running: not finished, in the table and --status")
+    import os
+    import tempfile
+    from pathlib import Path
+    from orcamon.core import explore as E
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, prepared, _entry = _explore_three_ec_folder(root, numbers=(1,))
+        standins = _bench_arm_standins(root)
+        _review_hanging_standin(standins, "c1/ec-1/ts")
+        pids = root / "pids"
+        os.environ["REVIEW_PIDS"] = str(pids)
+        os.environ["REVIEW_HANG"] = "60"
+        saved = E.STEP_TIMEOUT_S
+        E.STEP_TIMEOUT_S = 5
+        try:
+            with _explore_chain_env(root, folder, prepared):
+                code, out, err = _explore(root, folder, "--ts",
+                                          *_explore_binaries(root, standins),
+                                          "--cores", "1")
+                status = _explore_status_row(root, folder)
+            rows = _explore_table_rows(folder)
+            check("the table says not finished with the job and its status",
+                  any("not finished: c1/ec-1/ts (running)" in line
+                      for line in rows) and not any(
+                      "gate failed" in line or "job failed" in line
+                      for line in rows), f"{rows} {out[-300:]}")
+            check("--status says it the same way",
+                  "not finished: c1/ec-1/ts (running)" in status, status)
+            check("the wait's note is printed and nothing is recorded",
+                  "the wait stopped before it finished" in out
+                  and not (folder / "c1/ec-1/job.failed").exists(), out[-300:])
+        finally:
+            E.STEP_TIMEOUT_S = saved
+            _kill_standin_pids(pids)
+            os.environ.pop("REVIEW_PIDS", None)
+            os.environ.pop("REVIEW_HANG", None)
+
+
+def test_killed_neb_that_really_reads_stopped():
+    print("\n#323: a NEB-TS killed from outside reads not finished (stopped) "
+          "in --status, is run again by --ts, and reads the same in the "
+          "table when it dies again")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        items = [{"rank": 1, "second": True, "target": _explore_target(True),
+                  "push": [0.0, 0.006, 0.004, 0.002, 0.001, 0.0005],
+                  "ts": {"ts_energy": -74.99}}]
+        folder, prepared, standins = _explore_ts_folder(root, items)
+        job = _bench_job(folder, "c1/ec-1/ts", "! XTB NEB-TS Freq",
+                         _bench_pair_atoms(2.00))
+        (job / "job.out").write_text("partial output\n")
+        _age_job(job)
+        before = _status_row_default_liveness(root, folder)
+        check("--status reads the killed NEB-TS as not finished",
+              "not finished: c1/ec-1/ts (stopped)" in before
+              and "gate failed" not in before, before)
+        _died_without_a_flag_standin(standins)
+        with _explore_chain_env(root, folder, prepared):
+            code, out, err = _explore(root, folder, "--ts",
+                                      *_explore_binaries(root, standins),
+                                      "--cores", "1")
+        rows = _explore_table_rows(folder)
+        check("--ts ran it again and the table says not finished",
+              code == 0 and any("not finished: c1/ec-1/ts (stopped)" in line
+                                for line in rows), f"{rows} {out[-300:]}")
+
+
+def test_stopped_neb_rerun_that_is_cut_does_not_read_job_failed_from_its_old_record():
+    print("\n#323: a record from an earlier stopped run never makes a NEB-TS "
+          "that runs again read job failed")
+    import json
+    import os
+    import tempfile
+    from pathlib import Path
+    from orcamon.core import explore as E
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, prepared, _entry = _explore_three_ec_folder(root, numbers=(1,))
+        standins = _bench_arm_standins(root)
+        _review_hanging_standin(standins, "c1/ec-1/ts")
+        job = _bench_job(folder, "c1/ec-1/ts", "! XTB NEB-TS Freq",
+                         _bench_pair_atoms(2.00))
+        (job / "job.out").write_text("partial output\n")
+        _age_job(job)
+        (folder / "c1/ec-1/job.failed").write_text(json.dumps(
+            {"job": "c1/ec-1/ts",
+             "reason": "stopped: ended without a termination line"}) + "\n")
+        pids = root / "pids"
+        os.environ["REVIEW_PIDS"] = str(pids)
+        os.environ["REVIEW_HANG"] = "40"
+        saved = E.STEP_TIMEOUT_S
+        E.STEP_TIMEOUT_S = 5
+        try:
+            with _explore_chain_env(root, folder, prepared):
+                code, out, err = _explore(root, folder, "--ts",
+                                          *_explore_binaries(root, standins),
+                                          "--cores", "1")
+                status = _explore_status_row(root, folder)
+            rows = _explore_table_rows(folder)
+            check("the table says not finished, never job failed",
+                  any("not finished: c1/ec-1/ts (running)" in line
+                      for line in rows) and not any(
+                      "job failed" in line for line in rows),
+                  f"{rows} {out[-300:]}")
+            check("--status says the same", "not finished" in status
+                  and "job failed" not in status, status)
+        finally:
+            E.STEP_TIMEOUT_S = saved
+            _kill_standin_pids(pids)
+            os.environ.pop("REVIEW_PIDS", None)
+            os.environ.pop("REVIEW_HANG", None)
+
+
+def test_a_running_ec_and_a_gate_failed_ec_read_gate_failed():
+    print("\n#323: a Candidate with one running EC and one gate failed EC "
+          "keeps the gate failed EC's stage")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, prepared, _entry = _explore_three_ec_folder(root, numbers=(1, 2))
+        standins = _bench_arm_standins(root)
+        with _explore_chain_env(root, folder, prepared):
+            code, out, err = _explore(root, folder, "--ts",
+                                      *_explore_binaries(root, standins),
+                                      "--cores", "1")
+            both = _explore_status_row(root, folder)
+            # The first EC's fallback is running again: its output is fresh.
+            (folder / "c1/ec-1/push/ts/job.out").write_text("running\n")
+            status = _explore_status_row(root, folder)
+        check("both ECs failed the gate before", "gate failed" in both, both)
+        check("one running EC does not hide the other's stage",
+              "gate failed" in status and "not finished" not in status, status)
+        # With only the running EC left, it reads not finished.
+        import shutil
+        shutil.rmtree(folder / "c1/ec-2/ts")
+        shutil.rmtree(folder / "c1/ec-2/push/ts")
+        with _explore_chain_env(root, folder, prepared):
+            alone = _explore_status_row(root, folder)
+        check("the running EC alone reads not finished",
+              "not finished: c1/ec-1/push/ts (running)" in alone, alone)
+
+
+def test_not_finished_is_not_a_stage():
+    print("\n#323: not finished is a line, not a stage: STAGES lacks it and "
+          "ranks below every stage")
+    from orcamon.core import explore
+
+    check("STAGES does not hold not finished",
+          "not finished" not in explore.STAGES, f"{explore.STAGES}")
+    check("and it ranks below every stage",
+          explore.rank(explore.NOT_FINISHED) < min(
+              explore.rank(stage) for stage in explore.STAGES),
+          f"{explore.rank(explore.NOT_FINISHED)}")
+
+
+def test_one_function_says_how_a_job_ended():
+    print("\n#323: chain.job_end classifies a job from its folder: finished, "
+          "failed, running, killed and never run")
+    import tempfile
+    from pathlib import Path
+
+    from orcamon.core import chain, explore
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, prepared, _entry = _explore_three_ec_folder(root, numbers=(1,))
+        atoms = _bench_pair_atoms(2.00)
+        cases = {
+            "never": ("! XTB NEB-TS Freq", None),
+            "limit": ("! XTB NEB-TS Freq",
+                      "       The optimization did not converge but reached "
+                      "the maximum number of\n       optimization cycles.\n\n"
+                      "ERROR !!!\nThe optimization did not converge but "
+                      "reached the maximum number of optimization cycles.\n"),
+            "lost": ("! XTB NEB-TS Freq",
+                     "ERROR: GBW-File job_im4.gbw not found\n"),
+            "partial": ("! XTB NEB-TS Freq", "partial output\n"),
+        }
+        for name, (keywords, output) in cases.items():
+            job = _bench_job(folder, f"c1/ec-1/{name}", keywords, atoms)
+            if output is not None:
+                (job / "job.out").write_text(output)
+                _age_job(job)
+        (folder / "c1/ec-1/lost/job_im4.xtberr").write_text(
+            "abnormal termination of xtb\n")
+        standins = _bench_arm_standins(root)
+        with _explore_chain_env(root, folder, prepared):
+            with explore.launcher() as launcher:
+                arm = explore.Arm(launcher[0], launcher[1])
+                view = chain.View(chain.Reader(arm, folder))
+                ends = {name: chain.job_end(view, f"c1/ec-1/{name}")
+                        for name in (*cases, "target", "absent")}
+        del standins
+        check("an input with no output is never run",
+              ends["never"].kind == "never run", f"{ends['never']}")
+        check("the iteration-limit box is a failure, with its message",
+              ends["limit"].kind == "failed"
+              and "maximum number of optimization cycles" in ends["limit"].reason
+              or ends["limit"].kind == "failed" and "MaxIter" in ends["limit"].reason,
+              f"{ends['limit']}")
+        check("a lost image is a failure that names the image and xtb's error",
+              ends["lost"].kind == "failed"
+              and "NEB image 4" in ends["lost"].reason
+              and "abnormal termination of xtb" in ends["lost"].reason,
+              f"{ends['lost']}")
+        check("an aged output with no termination line is killed",
+              ends["partial"].kind == "killed", f"{ends['partial']}")
+        check("a finished job is finished", ends["target"].kind == "finished",
+              f"{ends['target']}")
+        check("a folder with no input is absent",
+              ends["absent"].kind == "absent", f"{ends['absent']}")
+
+
+def test_stopped_push_keeps_the_other_candidates_notes():
+    print("\n#323: a stopped --push keeps every Candidate's notes, and the "
+          "pushed:, ts: lines and the next --ts agree")
+    import os
+    import tempfile
+    from pathlib import Path
+    from orcamon.core import explore as E
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, prepared, standins = _review_push_folder(root, ranks=(1, 2))
+        # c1's wait times out with its step still running (the whole command
+        # stops); c2's push step fails.
+        _review_hanging_standin(standins, "c1/ec-1/push/s2")
+        pids = root / "pids"
+        os.environ["REVIEW_PIDS"] = str(pids)
+        os.environ["REVIEW_HANG"] = "60"
+        saved = E.STEP_TIMEOUT_S
+        E.STEP_TIMEOUT_S = 5
+        try:
+            with _explore_failure_env(fail="c2/ec-1/push/s2", kind="other"):
+                with _explore_chain_env(root, folder, prepared):
+                    code, out, err = _explore(
+                        root, folder, "--push",
+                        *_explore_binaries(root, standins), "--cores", "2")
+            lines = out.splitlines()
+            check("the stop's note and the other Candidate's failure are both printed",
+                  "c1: c1/ec-1/push/s2: the wait stopped before it finished" in out
+                  and "c2: c2/ec-1/push/s2: ORCA finished by error termination"
+                  in out, out[-700:])
+            pushed = next((line for line in lines if line.startswith("pushed:")), "")
+            then = next((line for line in lines if line.startswith("ts:")), "")
+            check("pushed: and ts: answer from the same count",
+                  pushed.startswith("pushed: 0 Candidates")
+                  and then.startswith("ts: 0 Candidates"), f"{pushed!r} {then!r}")
+            _kill_standin_pids(pids)
+            code, out2, err2 = _explore(root, folder, "--ts",
+                                        *_explore_binaries(root, standins),
+                                        "--cores", "1")
+            check("the next --ts agrees: nothing has been pushed",
+                  "no Candidate has been pushed" in (out2 + err2),
+                  (out2 + err2)[-300:])
+        finally:
+            E.STEP_TIMEOUT_S = saved
+            _kill_standin_pids(pids)
+            os.environ.pop("REVIEW_PIDS", None)
+            os.environ.pop("REVIEW_HANG", None)
+
+
+def test_a_refused_draft_in_push_keeps_the_other_candidates_notes():
+    print("\n#323: a refused draft ends only its EC in --push: the other "
+          "Candidate's failure is noted too, and the counts agree")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, prepared, standins = _review_push_folder(root, ranks=(1, 2))
+        (folder / "c1/ec-1/opt").mkdir(parents=True)  # derive refuses it
+        with _explore_failure_env(fail="c2/ec-1/push/s2", kind="other"):
+            with _explore_chain_env(root, folder, prepared):
+                code, out, err = _explore(root, folder, "--push",
+                                          *_explore_binaries(root, standins),
+                                          "--cores", "1")
+        check("both notes are printed",
+              "c1: c1/ec-1/opt:" in out
+              and "c2: c2/ec-1/push/s2: ORCA finished by error termination"
+              in out, out[-700:])
+        check("the refusal recorded nothing, the failure did",
+              not (folder / "c1/ec-1/job.failed").exists()
+              and (folder / "c2/ec-1/job.failed").is_file(), "records")
+        lines = out.splitlines()
+        pushed = next((line for line in lines if line.startswith("pushed:")), "")
+        then = next((line for line in lines if line.startswith("ts:")), "")
+        count = int(pushed.split()[1])
+        check("pushed: and ts: agree",
+              then.startswith(f"ts: {count} Candidates"), f"{pushed!r} {then!r}")
+
+
+def test_ctrl_c_during_ts_wait_exits_130_and_the_next_ts_resumes():
+    print("\n#323: the group's Ctrl-C during a TS wait keeps today's "
+          "behaviour: exit 130, no failure recorded, and the next --ts "
+          "resumes")
+    import signal
+    import subprocess
+    import sys
+    import time
+    from pathlib import Path
+
+    src = Path(__file__).resolve().parents[1] / "src"
+    import tempfile
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, prepared, _entry = _explore_three_ec_folder(root, numbers=(1,))
+        standins = _bench_arm_standins(root)
+        _review_hanging_standin(standins, "c1/ec-1/ts")
+        pids = root / "pids"
+        os.environ["REVIEW_PIDS"] = str(pids)
+        try:
+            with _explore_chain_env(root, folder, prepared):
+                process = subprocess.Popen(
+                    [sys.executable, "-c",
+                     "import sys; from orcamon.cli import main; "
+                     "sys.exit(main(sys.argv[1:]))",
+                     "--root", str(root), "--liveness", "mtime", "--no-cache",
+                     "explore", str(folder), "--ts",
+                     *_explore_binaries(root, standins), "--cores", "1"],
+                    env={**os.environ, "PYTHONPATH": str(src), "HERDR_ENV": "0"},
+                    start_new_session=True, stdout=subprocess.PIPE,
+                    stderr=subprocess.STDOUT, text=True)
+                deadline = time.time() + 120
+                while time.time() < deadline and not pids.is_file():
+                    time.sleep(0.5)
+                time.sleep(4)
+                os.killpg(process.pid, signal.SIGINT)
+                try:
+                    out, _ = process.communicate(timeout=120)
+                except subprocess.TimeoutExpired:
+                    os.killpg(process.pid, signal.SIGKILL)
+                    out, _ = process.communicate()
+                check("the process exits 130, interrupted",
+                      process.returncode == 130 and "interrupted" in out,
+                      f"exit {process.returncode} {out[-300:]}")
+                check("no failure is recorded",
+                      not (folder / "c1/ec-1/job.failed").exists()
+                      and not (folder / "c1/ec-1/neb.failed").exists(),
+                      "recorded")
+                _kill_standin_pids(pids)
+                time.sleep(1)
+                standins["orca"].write_text(_BENCH_ARM_STANDIN)
+                code, out2, err2 = _explore(root, folder, "--ts",
+                                            *_explore_binaries(root, standins),
+                                            "--cores", "1")
+                rows = _explore_table_rows(folder)
+                check("the next --ts resumes and writes the table",
+                      code == 0 and (folder / "explore.md").is_file()
+                      and any("gate failed" in line for line in rows),
+                      f"exit {code} {rows} {(out2 + err2)[-300:]}")
+        finally:
+            _kill_standin_pids(pids)
+            os.environ.pop("REVIEW_PIDS", None)
+
+
+def test_the_docs_say_not_finished_is_not_a_miss_stage():
+    print("\n#323: GLOSSARY's Miss stage entry and explore.md say not "
+          "finished is not a miss stage")
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1]
+    glossary = (root / "GLOSSARY.md").read_text()
+    block = glossary.split("**Miss stage**:", 1)[1].split("\n**", 1)[0]
+    words = " ".join(block.split())
+    check("GLOSSARY names not finished and says it is not a miss stage",
+          "not finished" in words and "not a miss stage" in words, words[:400])
+    skill = (root / "src" / "orcamon" / "skill" / "explore.md").read_text()
+    miss = " ".join(skill.split("**miss stage**", 1)[1].split("\n\n", 1)[0].split())
+    check("explore.md's miss-stage list says the same",
+          "not finished" in miss and "not a miss stage" in miss, miss[:400])
 
 
 def _resolved_shape(document, atoms):
@@ -35117,6 +35750,22 @@ TESTS = [
     "test_status_agrees_with_the_table_on_a_reverted_candidate_no_top_searched",
     "test_status_ts_names_a_barrierless_neb_ts",
     "test_a_neb_that_died_with_no_flag_gets_a_reason_of_its_own",
+    "test_a_neb_that_failed_with_no_diagnostic_gets_a_short_reason",
+    "test_moved_aside_neb_is_not_the_ecs_failure",
+    "test_a_folder_moved_aside_anywhere_under_the_ec_is_ignored",
+    "test_refused_run_on_the_first_candidate_leaves_the_second_searched",
+    "test_a_refused_derive_ends_only_its_own_ec",
+    "test_pending_target_left_out_by_top_is_not_built_failed",
+    "test_timed_out_running_neb_does_not_read_as_ended",
+    "test_killed_neb_that_really_reads_stopped",
+    "test_stopped_neb_rerun_that_is_cut_does_not_read_job_failed_from_its_old_record",
+    "test_a_running_ec_and_a_gate_failed_ec_read_gate_failed",
+    "test_not_finished_is_not_a_stage",
+    "test_one_function_says_how_a_job_ended",
+    "test_stopped_push_keeps_the_other_candidates_notes",
+    "test_a_refused_draft_in_push_keeps_the_other_candidates_notes",
+    "test_ctrl_c_during_ts_wait_exits_130_and_the_next_ts_resumes",
+    "test_the_docs_say_not_finished_is_not_a_miss_stage",
     "test_explore_is_registered_and_named_in_the_skill",
     "test_propose_product_bounds_its_search",
     "test_build_replaces_the_picked_atoms",

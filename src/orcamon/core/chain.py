@@ -24,6 +24,7 @@ import shlex
 import shutil
 import subprocess
 import threading
+from dataclasses import dataclass
 from pathlib import Path
 
 # The package's own graph module, under the name the chain's lines were
@@ -618,18 +619,58 @@ def keywords(run_type: str, pal: str, solvent: str | None = None) -> str:
     return f"'{line}'"
 
 
-def job_failed(view, job: str) -> bool:
-    """Whether a job's output shows an ORCA error, so its chain has failed:
-    a `failed` status, or (while the job has not finished normally) the
-    iteration-limit box ORCA prints before it aborts -- the box is an error
-    even when no `run.cpp` marker follows it (#322). A job that only stopped
-    shows no error and is not failed."""
+@dataclass(frozen=True)
+class JobEnd:
+    """How a chain job stands, from its folder: the one answer every reader of
+    the chain's failure, rerun and status decisions takes (#323).
+
+    `kind` is `finished`; `failed` (its output shows an ORCA error, or the
+    iteration-limit box of an optimisation that did not finish); `running`
+    (running, queued or quiet); `killed` (stopped, with no ORCA error); `never
+    run` (an input and no output); or `absent` (no input). `status` is
+    `show`'s word, and `reason` the job's own diagnostic -- the iteration
+    limit, the failed flag's message, the stopped flag's -- or empty."""
+    kind: str
+    status: str = ""
+    reason: str = ""
+
+
+ENDED_KINDS = ("finished", "failed")
+
+
+def job_end(view, job: str) -> JobEnd:
+    """Classify a chain job. One `show` answers it."""
     if view is None or not view.exists(job):
-        return False
-    status = view.status(job)
-    if status == "failed":
-        return True
-    return status != "finished" and view.flagged(job, "opt_not_converged")
+        return JobEnd("absent")
+    document = view.reader.json("show", job, "--json") or {}
+    info = document.get("job") or {}
+    status = info.get("status") or "absent"
+    flags = {flag.get("code"): flag.get("message") or ""
+             for flag in info.get("attention") or []}
+    if status == "finished":
+        return JobEnd("finished", status)
+    maxiter = flags.get("opt_not_converged")
+    if status == "failed" or maxiter:
+        # The iteration-limit box is an error even where no `run.cpp` marker
+        # follows it (#322).
+        message = flags.get("failed") or ""
+        prefix = "ORCA error: "
+        if message.startswith(prefix):
+            message = message[len(prefix):]
+        return JobEnd("failed", status, maxiter or message)
+    if status in ("running", "quiet", "queued"):
+        return JobEnd("running", status)
+    if status == "stopped":
+        return JobEnd("killed", status, flags.get("stopped") or "")
+    if status == "not run":
+        return JobEnd("never run", status)
+    return JobEnd("absent", status)
+
+
+def job_failed(view, job: str) -> bool:
+    """Whether a job's output shows an ORCA error, so its chain has failed.
+    A job that only stopped shows no error and is not failed."""
+    return job_end(view, job).kind == "failed"
 
 
 class Plan:
@@ -888,33 +929,24 @@ class Plan:
 
     def neb_failed(self, ec: str) -> bool:
         """Whether this EC's NEB-TS failed and is still there, so the chain
-        goes to the push fallback rather than drafting the NEB again. Only a
-        NEB-TS whose output shows an ORCA error counts: one that stopped,
-        killed from outside, is started again on the next call (#322)."""
+        goes to the push fallback rather than drafting the NEB again. The
+        record only names the job; `job_end` says whether it failed (#323)."""
         found = read_neb_failure(self.tree, ec)
         if found is None or self.view is None:
             return False
-        return (self.view.exists(found["job"])
-                and job_failed(self.view, found["job"]))
+        return job_failed(self.view, found["job"])
 
     def neb_ended(self, ec: str) -> bool:
-        """Whether this EC's NEB-TS has output showing an ORCA error, so it is
-        not rerun and the chain goes to its push fallback (#322). This holds
-        for a NEB-TS an earlier orcamon left with no `neb.failed` record too.
-        A NEB-TS that only stopped, with no error, is rerun: the tier resumes
-        where a reboot or `orcamon stop` cut it."""
-        job = f"{ec}/ts"
-        if self.view is None or not self.view.exists(job):
-            return False
-        return job_failed(self.view, job)
+        """Whether this EC's NEB-TS failed -- its output shows an ORCA error --
+        so it is not rerun and the chain goes to its push fallback. A NEB-TS
+        that was killed from outside (a reboot, `orcamon stop`) shows no
+        error and is run again: the tier resumes where it stopped (#323)."""
+        return job_failed(self.view, f"{ec}/ts")
 
     def neb_running(self, ec: str) -> bool:
         """Whether this EC's NEB-TS has started and has not ended: the chain
         waits for it rather than starting it or the fallback again (#321)."""
-        job = f"{ec}/ts"
-        if self.view is None or not self.view.exists(job):
-            return False
-        return self.view.status(job) in ("running", "quiet", "queued")
+        return job_end(self.view, f"{ec}/ts").kind == "running"
 
     def check(self, one: str, two: str, set_job: str):
         """Whether `changes --against` says a change is the planned reaction:
@@ -1948,12 +1980,13 @@ def read_neb_failure(tree, ec: str) -> dict | None:
 
 
 def clear_finished_failure(view, tree, ec: str) -> None:
-    """Drop a recorded failure whose job has since finished or gone, so a
-    stale record never hides a later failure in the same EC (#322)."""
+    """Drop a recorded failure whose job no longer shows an ORCA error -- it
+    finished, was killed, is running again, or is gone -- so a stale record
+    never hides what the job says now (#323)."""
     found = read_failure(tree, ec)
     if found is None or view is None:
         return
-    if view.exists(found["job"]) and view.status(found["job"]) != "finished":
+    if job_end(view, found["job"]).kind == "failed":
         return
     try:
         (Path(tree) / ec / JOB_FAILED_FILE).unlink()

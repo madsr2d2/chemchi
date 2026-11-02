@@ -18,7 +18,7 @@ import re
 import shlex
 import sys
 import tempfile
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from . import candidates, chain
@@ -36,6 +36,10 @@ TOP = 10
 # failed job ranks below a build that failed, and its stage names the job and
 # the reason (#316).
 JOB_FAILED = "job failed"
+# What an EC whose furthest job is running or was killed reads. It is not a
+# stage: it is not in `STAGES`, ranks below every one, and the scorer never
+# sees it (#323).
+NOT_FINISHED = "not finished"
 STAGES = (JOB_FAILED, "built failed", "no stable product", "no barrier",
           "barrierless, product reached", "gate failed", "endpoints failed",
           "another reaction", "hit")
@@ -68,11 +72,15 @@ class ExploreError(Exception):
 
 @dataclass(frozen=True)
 class Failure:
-    """A chain line that failed: the job it names and why. `job` is empty for
-    a writer the chain could not run (a refused set), which no per-EC failure
-    file records. The reason is one line, so a table row holds it (#321)."""
+    """A chain line that ended its job badly: the job it names and why. `job`
+    is empty for a writer the chain could not run (a refused set), which no
+    per-EC failure file records. `kind` is `failed` (the job's output shows an
+    ORCA error) or `killed` (it ended with no ORCA error, as when stopped from
+    outside: nothing is recorded and the next call runs it again). The reason is one line, so a table row
+    holds it (#321, #323)."""
     job: str
     reason: str
+    kind: str = "failed"
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "reason",
@@ -83,9 +91,36 @@ class Failure:
 
 
 class Stopped(Exception):
-    """A step that stops the command without a job failure: an interrupted
-    run, a `wait` that timed out with its job still running, or a `derive`
-    that refused a draft. Nothing is recorded as a failure (#321)."""
+    """A step that stops the whole command without a job failure: an
+    interrupted run, a `wait` that timed out with its job still running.
+    Nothing is recorded as a failure (#321)."""
+
+
+class Refused(Stopped):
+    """A `run` refused for its input, or a `derive` refused for its draft: it
+    ends only its own EC's chain, with a printed note, and records no failure.
+    The next call tries the job again (#323). A caller with no EC to end it
+    in -- the set writer, the docking -- lets it stop the command."""
+
+
+@dataclass
+class Report:
+    """What one Candidate's tier pass noted: the failed or killed jobs, the
+    refusals, and the stop that ended the whole command, if one did. It
+    reads as the joined notes, so a caller prints it as it always did."""
+    failures: list = field(default_factory=list)
+    refusals: list = field(default_factory=list)
+    stop: str | None = None
+
+    def notes(self) -> list:
+        return ([str(failure) for failure in self.failures] + list(self.refusals)
+                + ([self.stop] if self.stop else []))
+
+    def __bool__(self) -> bool:
+        return bool(self.notes())
+
+    def __str__(self) -> str:
+        return "; ".join(self.notes())
 
 
 # --------------------------------------------------------------------------
@@ -350,33 +385,35 @@ def _refuse(tree, line, done) -> str:
     return text
 
 
-def _failure_reason(view, job: str, fallback: str) -> str:
-    """Why a failed job failed, from its own diagnostics: its iteration
-    limit, else the failed flag's message (a lost NEB image names its xtb
-    error there), else the status word when the job stopped, else
-    `fallback`. The reason is always short: never `wait`'s printout (#322)."""
-    document = view.reader.json("show", job, "--json") or {}
-    flags = {flag.get("code"): flag.get("message") or ""
-             for flag in ((document.get("job") or {}).get("attention") or [])}
-    if flags.get("opt_not_converged"):
-        return flags["opt_not_converged"]
-    failed = flags.get("failed")
-    if failed:
-        prefix = "ORCA error: "
-        return failed[len(prefix):] if failed.startswith(prefix) else failed
-    stopped = flags.get("stopped")
-    if stopped:
-        return f"stopped: {stopped}"
-    return fallback or "failed"
+def _reason(view, job: str, fallback: str = "") -> str:
+    """Why a failed job failed, from its own diagnostics (`chain.job_end`):
+    its iteration limit, else the failed flag's message (a lost NEB image
+    names its xtb error there), else `fallback`, else "failed". The reason is
+    always short: never `wait`'s printout (#322)."""
+    return chain.job_end(view, job).reason or fallback or "failed"
+
+
+def _ended(view, job: str, fallback: str = "") -> Failure | None:
+    """The `Failure` a job that ended badly makes, or None when it did not:
+    `failed` for an ORCA error, `killed` for a job stopped from outside."""
+    end = chain.job_end(view, job)
+    if end.kind == "failed":
+        return Failure(job, end.reason or fallback or "failed")
+    if end.kind == "killed":
+        return Failure(job, f"stopped: {end.reason}" if end.reason
+                       else "stopped", kind="killed")
+    return None
 
 
 def drive(arm, tree, env, view, lines: list, preexisting: set,
           plan: chain.Plan | None = None) -> Failure | None:
     """Run a chain's printed lines, resuming what the tree holds. Returns the
-    failed line as a `Failure`, or None when every line ran. A cut wait, a
-    wait that timed out with its job still running, and a `derive` that
-    refused a draft raise `Stopped` instead: they record no failure (#321). A
-    draft's `%geom` block is added once `derive` has written it (#316)."""
+    line whose job ended badly as a `Failure`, or None when every line ran. A
+    cut wait and a wait that timed out with its job still running raise
+    `Stopped` (the whole command stops); a `run` or `derive` the program
+    refused raises `Refused` (that EC ends): neither records a failure
+    (#321, #323). A draft's `%geom` block is added once `derive` has written
+    it (#316)."""
     for line in lines:
         if line.startswith(("mkdir ", "mv ")):
             try:
@@ -402,8 +439,7 @@ def drive(arm, tree, env, view, lines: list, preexisting: set,
                 continue
         if verb == "run" and job in preexisting and not view.finished(job) \
                 and "--rerun" not in line:
-            if chain.status(arm, tree, env, job) in ("running", "quiet",
-                                                     "queued"):
+            if chain.job_end(view, job).kind == "running":
                 raise Stopped(f"{job}: the job is still running")
             line += " --rerun"
         if verb == "propose":
@@ -424,31 +460,33 @@ def drive(arm, tree, env, view, lines: list, preexisting: set,
             text = (done.stdout + done.stderr).strip()[-300:]
             if verb in ("derive", "displace"):
                 # `derive` refused the draft (a folder in its way, a blocked
-                # path): the command stops and prints it, as on master.
-                raise Stopped(f"{draft or job or line}: {text or 'refused'}")
+                # path): this EC ends with the note (#323).
+                raise Refused(f"{draft or job or line}: {text or 'refused'}")
             if verb == "run":
                 # `run` refused the command, so the job never started: no
                 # output, no failure. The next call starts it once the input
-                # is fixed, as on master (#322). A run that started and whose
-                # program died at once exits EXIT_JOB_BAD instead, and is a
-                # failure like any other.
+                # is fixed (#322). A run that started and whose program died
+                # at once exits EXIT_JOB_BAD instead, and is a failure like
+                # any other.
                 if done.returncode == USAGE:
-                    raise Stopped(f"{job or line}: {text or 'refused'}")
-                return Failure(job, _failure_reason(view, job, text))
+                    raise Refused(f"{job or line}: {text or 'refused'}")
+                return _ended(view, job, text) or Failure(job, text or "failed",
+                                                          kind="killed")
             if verb == "wait":
-                shown = chain.status(arm, tree, env, job)
-                if shown not in ("failed", "stopped"):
+                ended = _ended(view, job)
+                if ended is None:
+                    shown = chain.job_end(view, job).status or "unknown"
                     raise Stopped(f"{job}: the wait stopped before it finished"
                                   f" ({text or shown})")
-                return Failure(job, _failure_reason(view, job, shown))
-            return Failure(job or line, _failure_reason(view, job, text)
+                return ended
+            return Failure(job or line, _reason(view, job, text)
                            if job else text or "failed")
         if verb in ("derive", "displace") and plan is not None:
             chain.draft_geom(plan, tree, draft)
         if verb == "wait":
-            shown = chain.status(arm, tree, env, job)
-            if shown in ("failed", "stopped"):
-                return Failure(job, _failure_reason(view, job, shown))
+            ended = _ended(view, job)
+            if ended is not None:
+                return ended
     return None
 
 
@@ -487,35 +525,45 @@ def dock(arm, tree, env, document: dict, candidate: dict, cores: int,
 
 
 def push_candidate(arm, tree, env, document: dict, candidate: dict, cores: int,
-                   preexisting: set) -> str | None:
+                   preexisting: set) -> Report:
     """One Candidate's chains through the push tier, on every EC its docking
     kept, one step at a time so a cut call resumes. A failed job ends only its
-    own EC's chain; the failures are returned together (#316)."""
+    own EC's chain, and so does a refused one; the notes are returned
+    together (#316, #323). A stop that ends the command is in `stop`, with
+    the notes taken before it."""
     plan = plan_for(arm, tree, document, candidate, cores, stage="push")
     plan.pal = ""      # the push tier's small optimisations are single-core
     numbers = ec_numbers(plan, plan.dock)
     ec_i, ec_j = plan.docked() or (plan.host_atom,
                                    plan.drafts[plan.host].count + plan.guest_atom)
-    failures = []
+    report = Report()
     for number in numbers:
         ec = f"c{candidate['rank']}/ec-{number}"
         (Path(tree) / ec).mkdir(parents=True, exist_ok=True)
-        for _attempt in range(60):
-            # A record whose job has since finished names nothing, so the
-            # next failure in this EC is recorded and named (#322).
-            chain.clear_finished_failure(plan.view, tree, ec)
-            lines = chain._chain(plan, ec, number, ec_i, ec_j)
-            if not any(line.startswith(("orcamon ", "mv "))
-                       for line in lines):
+        try:
+            for _attempt in range(60):
+                # A record whose job no longer shows an ORCA error names
+                # nothing, so the next failure in this EC is recorded and
+                # named (#323).
+                chain.clear_finished_failure(plan.view, tree, ec)
+                lines = chain._chain(plan, ec, number, ec_i, ec_j)
+                if not any(line.startswith(("orcamon ", "mv "))
+                           for line in lines):
+                    break
+                failure = drive(arm, tree, env, plan.view, lines, preexisting,
+                                plan)
+                if failure is None:
+                    continue
+                if failure.job and failure.kind == "failed":
+                    chain.write_failure(tree, ec, failure.job, failure.reason)
+                report.failures.append(failure)
                 break
-            failure = drive(arm, tree, env, plan.view, lines, preexisting, plan)
-            if failure is None:
-                continue
-            if failure.job:
-                chain.write_failure(tree, ec, failure.job, failure.reason)
-            failures.append(failure)
+        except Refused as refusal:
+            report.refusals.append(str(refusal))
+        except Stopped as stop:
+            report.stop = str(stop)
             break
-    return "; ".join(str(failure) for failure in failures) or None
+    return report
 
 
 def push_states(arm, tree, document: dict, candidates: list, cores: int) -> dict:
@@ -547,35 +595,46 @@ def push_states(arm, tree, document: dict, candidates: list, cores: int) -> dict
 
 
 def ts_candidate(arm, tree, env, document: dict, candidate: dict, cores: int,
-                 preexisting: set) -> str | None:
+                 preexisting: set) -> Report:
     """One Candidate's chains through the TS tier, one EC at a time, with all
     the cores: NEB-TS, the gate, duplicates, IRC and endpoints, and the push
     fallback. A failed NEB-TS goes to the fallback; any other failed job ends
-    only its own EC's chain, and the failures are returned together (#316)."""
+    only its own EC's chain, as does a refused one, and the notes are
+    returned together (#316, #323). A stop that ends the command is in
+    `stop`, with the notes taken before it."""
     plan = plan_for(arm, tree, document, candidate, cores, stage="ts")
     plan.pal = chain.pal_keyword(cores, 1)
     numbers = ec_numbers(plan, plan.dock)
     ec_i, ec_j = plan.docked() or (plan.host_atom,
                                    plan.drafts[plan.host].count + plan.guest_atom)
-    failures = []
+    report = Report()
     for number in numbers:
         ec = f"c{candidate['rank']}/ec-{number}"
         (Path(tree) / ec).mkdir(parents=True, exist_ok=True)
         failed_ts, failed_jobs = set(), {}
-        for _attempt in range(200):
-            # A record whose job has since finished names nothing: the next
-            # failure in this EC is recorded and named (#322).
-            chain.clear_finished_failure(plan.view, tree, ec)
-            lines = chain._chain(plan, ec, number, ec_i, ec_j,
-                                 failed_ts=failed_ts, failed_jobs=failed_jobs)
-            if not any(line.startswith(("orcamon ", "mv "))
-                       for line in lines):
-                break
-            failure = drive(arm, tree, env, plan.view, lines, preexisting, plan)
-            if failure is None:
-                continue
-            if failure.job == f"{ec}/ts" and plan.view.exists(failure.job):
-                if chain.job_failed(plan.view, failure.job):
+        try:
+            for _attempt in range(200):
+                # A record whose job no longer shows an ORCA error names
+                # nothing: the next failure in this EC is recorded and named
+                # (#323).
+                chain.clear_finished_failure(plan.view, tree, ec)
+                lines = chain._chain(plan, ec, number, ec_i, ec_j,
+                                     failed_ts=failed_ts,
+                                     failed_jobs=failed_jobs)
+                if not any(line.startswith(("orcamon ", "mv "))
+                           for line in lines):
+                    break
+                failure = drive(arm, tree, env, plan.view, lines, preexisting,
+                                plan)
+                if failure is None:
+                    continue
+                if failure.kind != "failed":
+                    # A job killed from outside (a reboot, `orcamon stop`) is
+                    # named but not recorded and its fallback is not tried:
+                    # the next call runs it again (#323).
+                    report.failures.append(failure)
+                    break
+                if failure.job == f"{ec}/ts":
                     # A NEB-TS with an ORCA error goes to the push fallback on
                     # the next pass. Its failure is recorded as this EC's
                     # first, so a fallback that never passes the gate still
@@ -584,19 +643,17 @@ def ts_candidate(arm, tree, env, document: dict, candidate: dict, cores: int,
                     chain.write_failure(tree, ec, failure.job, failure.reason)
                     failed_ts.add(ec)
                     continue
-                # A NEB-TS that only stopped (a reboot, `orcamon stop`) is
-                # named, but its fallback is not tried: the next call starts
-                # it again, so a cut tier resumes where it stopped (#322).
-                chain.write_failure(tree, ec, failure.job, failure.reason,
-                                    keep_first=True)
-                failures.append(failure)
+                if failure.job:
+                    chain.write_failure(tree, ec, failure.job, failure.reason,
+                                        keep_first=True)
+                report.failures.append(failure)
                 break
-            if failure.job:
-                chain.write_failure(tree, ec, failure.job, failure.reason,
-                                    keep_first=True)
-            failures.append(failure)
+        except Refused as refusal:
+            report.refusals.append(str(refusal))
+        except Stopped as stop:
+            report.stop = str(stop)
             break
-    return "; ".join(str(failure) for failure in failures) or None
+    return report
 
 
 # --------------------------------------------------------------------------
@@ -937,14 +994,26 @@ def ec_stage(reader, ec: str, reference=None, reference_product=None,
     else:
         named = (f"{ec}/ts",)
     passing = _passing_ts(reader, ec, pairs) if pairs else []
-    # Only a chain with no passing TS can end on a failed job, so the disk
-    # scan runs only then (#322). A caller that builds its own answer is the
-    # benchmark's scorer, whose arm accounts for its failures in `run.json`
-    # and must keep its own stage (#322).
-    failed = None if passing else _failed_job(reader, ec, on_disk=result is None)
+    # Only a chain with no passing TS can end on a failed job or still be
+    # running, so the scan of its jobs runs only then (#322). A caller that
+    # builds its own answer is the benchmark's scorer, whose arm accounts for
+    # its failures in `run.json` and must keep its own stage: it reads the
+    # recorded failure and sees no unfinished job (#322).
+    failed = unfinished = ended = None
+    if not passing:
+        if result is None:
+            failed, unfinished, ended = _chain_state(reader, ec)
+        else:
+            failed = _recorded_failure(reader, ec)
+    if unfinished is not None:
+        # The EC's furthest job is running or was killed: nothing ended it, so
+        # no stage is named, whatever the jobs before it said (#323).
+        return answer(NOT_FINISHED, job=unfinished["job"],
+                      status=unfinished["status"])
     failed_job = failed["job"] if failed is not None else None
     ts_jobs = [job for job in named
-               if reader.exists(job) and job != failed_job]
+               if reader.exists(job) and job != failed_job
+               and (ended is None or job in ended)]
     if target_match is False:
         passing = [job for job in passing if job in named]
     if passing:
@@ -1001,29 +1070,14 @@ def ec_stage(reader, ec: str, reference=None, reference_product=None,
     return max(candidates, key=lambda item: rank(item["stage"]))
 
 
-def _failed_job(reader, ec: str, on_disk: bool = True) -> dict | None:
-    """The failed job an EC's chain ended on, while that job is still there
-    and did not finish: the table's `job failed` (#316). A record that still
-    names an unfinished job is used; with `on_disk`, the EC's jobs on disk
-    are read too, so a crash an earlier run left with no record is named
-    (#322). The benchmark's scorer passes `on_disk=False`: its own arm
-    records the failures it accepts in `run.json`."""
+def _recorded_failure(reader, ec: str) -> dict | None:
+    """The scorer's reading of a failed job: the EC's record, while its job is
+    still there and did not finish. The benchmark's arm records the failures
+    it accepts in `run.json` and `job.failed` (#322)."""
     found = chain.read_failure(reader.tree, ec)
     if found is not None and reader.exists(found["job"]) \
             and _job_status(reader, found["job"]) != "finished":
         return found
-    if not on_disk:
-        return None
-    view = chain.View(reader)
-    for job in _ec_jobs(reader, ec):
-        info = (reader.json("show", job, "--json") or {}).get("job") or {}
-        flags = {flag.get("code") for flag in info.get("attention") or []}
-        status = info.get("status")
-        if status != "failed" and not (status != "finished"
-                                       and "opt_not_converged" in flags):
-            continue
-        return {"job": job,
-                "reason": _failure_reason(view, job, "failed")}
     return None
 
 
@@ -1033,41 +1087,70 @@ def _job_status(reader, job: str) -> str:
     return ((document.get("job") or {}).get("status")) or "absent"
 
 
-# The chain's jobs under an EC, in the order the chain reaches them. A
-# superseded push redo (`-unheld-N`) and a refused redo are not in it.
+def _chain_state(reader, ec: str) -> tuple:
+    """How an EC's own chain jobs stand, each classified by `chain.job_end`:
+    `(failed, unfinished, finished)`. `failed` is the first job, in chain
+    order, whose output shows an ORCA error; `unfinished` the furthest job
+    when it is running or was killed (then no chain has ended, and `failed`
+    is not the EC's answer); `finished` the set of finished jobs. A failure
+    record may add a reason, never change what the job says (#323)."""
+    view = chain.View(reader)
+    ends = [(job, chain.job_end(view, job)) for job in _chain_jobs(reader, ec)]
+    record = chain.read_failure(reader.tree, ec)
+    finished = {job for job, end in ends if end.kind == "finished"}
+    unfinished = None
+    if ends and ends[-1][1].kind in ("running", "killed"):
+        job, end = ends[-1]
+        unfinished = {"job": job, "status": end.status}
+    failed = None
+    for job, end in ends:
+        if end.kind == "failed":
+            reason = end.reason or (record["reason"] if record is not None
+                                    and record["job"] == job else "")
+            failed = {"job": job, "reason": reason or "failed"}
+            break
+    return failed, unfinished, finished
+
+
+# The chain's own jobs under an EC, in the order the chain reaches them.
 _JOB_PLACES = {"opt": 0, "aligned-constrained": 2, "aligned": 3, "target": 5,
                "ts": 6, "push/ts": 7}
 _ENDPOINTS = ("irc", "RC", "PC", "RC-2", "PC-2")
+_STEP_DIRS = (("align", 1), ("push", 4))
 
 
 def _job_place(job: str, ec: str) -> tuple:
-    """Where a job sits in its EC's chain, for ordering a scan of the disk."""
+    """Where a chain job sits in its EC's chain, for ordering a scan."""
     rest = job[len(ec) + 1:]
     if rest in _JOB_PLACES:
         return (_JOB_PLACES[rest], 0)
     parts = rest.split("/")
-    if parts[0] == "align" and len(parts) == 2 and parts[1].startswith("s"):
-        return (1, int(parts[1][1:] or 0))
-    if parts[0] == "push" and len(parts) == 2 and re.fullmatch(r"s\d+", parts[1]):
-        return (4, int(parts[1][1:]))
+    for name, place in _STEP_DIRS:
+        if len(parts) == 2 and parts[0] == name and re.fullmatch(r"s\d+", parts[1]):
+            return (place, int(parts[1][1:]))
     for prefix, place in (("ts", 8), ("push/ts", 9)):
-        if rest.startswith(prefix + "/"):
-            side = rest[len(prefix) + 1:]
-            if side in _ENDPOINTS:
-                return (place, _ENDPOINTS.index(side))
+        if rest.startswith(prefix + "/") and rest[len(prefix) + 1:] in _ENDPOINTS:
+            return (place, _ENDPOINTS.index(rest[len(prefix) + 1:]))
     return (10, 0)
 
 
-def _ec_jobs(reader, ec: str) -> list:
-    """Every job folder under an EC that holds an input, in chain order."""
-    base = reader.tree / ec
-    try:
-        paths = sorted(path.parent for path in base.rglob("job.inp"))
-    except OSError:
-        return []
-    jobs = [str(path.relative_to(reader.tree)) for path in paths]
-    jobs = [job for job in jobs
-            if "-unheld-" not in job and not job.endswith("-refused")]
+def _chain_jobs(reader, ec: str) -> list:
+    """The jobs the chain itself writes under an EC that hold an input, in
+    chain order: `opt`, the align steps, `aligned-constrained`, `aligned`,
+    `push/sN`, `target`, `ts`, `push/ts`, and the endpoints and their
+    retries. Any other folder -- a job moved aside as `ts.crashed`, a
+    superseded `-unheld-N` redo, a refused one -- is not the EC's (#323)."""
+    names = list(_JOB_PLACES)
+    names += [f"{prefix}/{side}" for prefix in ("ts", "push/ts")
+              for side in _ENDPOINTS]
+    for directory, _place in _STEP_DIRS:
+        try:
+            entries = (reader.tree / ec / directory).iterdir()
+            names += [f"{directory}/{path.name}" for path in entries
+                      if re.fullmatch(r"s\d+", path.name)]
+        except OSError:
+            continue
+    jobs = [f"{ec}/{name}" for name in names if reader.exists(f"{ec}/{name}")]
     return sorted(jobs, key=lambda job: (_job_place(job, ec), job))
 
 
@@ -1092,22 +1175,34 @@ def candidate_stage(reader, ecs: list) -> str | None:
 
 
 NOT_PUSHED = "not pushed: run --push to push it"
+NOT_SEARCHED = "not searched"
 
 
 def ts_started(tree, rank: int) -> bool:
-    """Whether a `--ts` has searched Candidate `rank`: an NEB-TS or a push
-    fallback was written under one of its ECs."""
+    """Whether a `--ts` has entered Candidate `rank` into the TS tier: an
+    NEB-TS or a push fallback was written under one of its ECs. It counts as
+    searched even where the program refused to run it (#323)."""
     base = Path(tree) / f"c{rank}"
     return any(base.glob("ec-*/ts/job.inp")) or any(base.glob("ec-*/push/ts/job.inp"))
 
 
+def _ts_ran(view, ecs: list) -> bool:
+    """Whether any TS job of these ECs ran: its end is more than an input
+    nobody ran."""
+    return any(chain.job_end(view, job).kind not in ("absent", "never run")
+               for ec in ecs for job in (f"{ec}/ts", f"{ec}/push/ts"))
+
+
 def waits_for_a_search(plan: chain.Plan, tree, candidate: dict,
                        numbers: list) -> bool:
-    """Whether a pushed Candidate has no TS job yet and its next chain step
-    would draft one: a Candidate a `--top` left out, not one whose chain
-    ended. The table lists it as not searched, and `--status` reads the same
-    rule (#322)."""
-    if plan.view is None or ts_started(tree, candidate["rank"]):
+    """Whether a pushed Candidate has run no TS job and its chain has not
+    ended: some EC's next step is still to do -- the Target complex or the
+    TS job -- as for a Candidate a `--top` left out or a refusal left
+    waiting. The table and `--status` read the same rule (#323)."""
+    if plan.view is None:
+        return False
+    ecs = [f"c{candidate['rank']}/ec-{number}" for number in numbers]
+    if _ts_ran(plan.view, ecs):
         return False
     ec_i, ec_j = plan.docked() or (plan.host_atom,
                                    plan.drafts[plan.host].count + plan.guest_atom)
@@ -1116,8 +1211,9 @@ def waits_for_a_search(plan: chain.Plan, tree, candidate: dict,
         if plan.push_profile(ec) is None:
             continue
         lines = chain._chain(plan, ec, number, ec_i, ec_j)
-        if any(line.rstrip().endswith((f"--draft {ec}/ts",
-                                       f"--draft {ec}/push/ts"))
+        if any(line.startswith(("orcamon derive", "orcamon displace",
+                                "orcamon run", "orcamon wait", "orcamon propose",
+                                "mv "))
                for line in lines):
             return True
     return False
@@ -1127,27 +1223,39 @@ def ran_ts(reader, ecs: list) -> str | None:
     """The first TS job of the ECs that ran, the NEB-TS before the fallback.
     `--status` names it when no stage answer does, a barrierless NEB-TS
     included (#322)."""
+    view = chain.View(reader)
     for ec in ecs:
         for job in (f"{ec}/ts", f"{ec}/push/ts"):
-            if reader.exists(job) and _job_status(reader, job) \
-                    not in ("absent", "not run"):
+            if chain.job_end(view, job).kind not in ("absent", "never run"):
                 return job
     return None
 
 
 def miss_stage(plan: chain.Plan, candidate: dict, numbers: list,
-               pushed: bool = True):
-    """The stage a Candidate ended without a TS at, in the scorer's names.
-    A Candidate whose chain shows no stage and that has no push peak was
-    never pushed, as after a `--push` cut short: nothing of it failed."""
+               pushed: bool = True, found=None):
+    """The stage a Candidate ended without a TS at, in the scorer's names,
+    or the line for one that has not ended. An EC that crashed reads
+    `job failed: <job> (<reason>)` and one whose furthest job is running or
+    was killed `not finished: <job> (<status>)`, both before anything else; a
+    pushed Candidate whose chain has run no TS and has steps to do reads
+    `not searched`, before a stage an early EC could name. A Candidate whose
+    chain shows no stage and that has no push peak was never pushed, as
+    after a `--push` cut short: nothing of it failed (#323)."""
     ecs = [f"c{candidate['rank']}/ec-{number}" for number in numbers]
-    found = _candidate_found(plan.view.reader, ecs)
     if found is None:
-        return "built failed" if pushed else NOT_PUSHED
-    if found["stage"] == JOB_FAILED:
+        found = _candidate_found(plan.view.reader, ecs)
+    if found is not None and found["stage"] == JOB_FAILED:
         reason = " ".join(str(found.get("reason") or "failed").split())
         return f"{JOB_FAILED}: {found.get('job', '')} ({reason})"
-    return found["stage"]
+    if found is not None and found["stage"] == NOT_FINISHED:
+        return f"{NOT_FINISHED}: {found['job']} ({found['status']})"
+    if pushed and waits_for_a_search(plan, plan.view.tree, candidate, numbers):
+        return NOT_SEARCHED
+    if found is not None:
+        return found["stage"]
+    if not pushed:
+        return NOT_PUSHED
+    return "built failed" if _ts_ran(plan.view, ecs) else NOT_SEARCHED
 
 
 def changes_text(changes: dict) -> str:
@@ -1233,10 +1341,14 @@ def result_counts(tree, candidates: list, records: list) -> dict:
 
 
 def render_table(document: dict, candidates: list, records: list,
-                 misses: list, counts: dict, unsearched=None) -> str:
+                 misses: list, counts: dict, unsearched=None,
+                 held=None) -> str:
     """`explore.md`: one row per observed reaction, then each reaction's
     distinct TSs, then the Candidates that ended without one, and apart from
-    them the Candidates a `--top` left unsearched, with their push peak."""
+    them the Candidates a `--top` left unsearched, with their push peak.
+    `held` lists the selected Candidates whose search did not start, each
+    with its note; a Candidate that has not finished reads `not finished`,
+    not a miss (#323)."""
     groups = reaction_groups(records)
     groups.sort(key=lambda group: (min(item["barrier"] if item["barrier"]
                                        is not None else float("inf")
@@ -1279,8 +1391,15 @@ def render_table(document: dict, candidates: list, records: list,
                     + ", ".join(f"`{path}`" for path in seed) + " |")
             lines.append("")
     for candidate, stage in misses:
-        lines.append(f"- c{candidate['rank']} ended without a TS: {stage}")
+        if stage.startswith(NOT_FINISHED + ":"):
+            lines.append(f"- c{candidate['rank']} {stage}")
+        else:
+            lines.append(f"- c{candidate['rank']} ended without a TS: {stage}")
     if misses:
+        lines.append("")
+    for candidate, note in held or []:
+        lines.append(f"- c{candidate['rank']} {NOT_SEARCHED}: {note}")
+    if held:
         lines.append("")
     for candidate, peak in unsearched or []:
         lines.append(f"- c{candidate['rank']} not searched: its push peak is "
@@ -1364,7 +1483,7 @@ def read_status(tree, document: dict, arm=None, cores: int = 1,
             # depend on the plan's stage otherwise.
             plan = plan_for(arm, tree, document, candidate, cores, stage="ts")
         except Exception:  # noqa: BLE001 -- the same tree cannot be read
-            row["stage"] = "not searched" if pushed_here else "not pushed"
+            row["stage"] = NOT_SEARCHED if pushed_here else "not pushed"
             continue
         numbers = ec_numbers(plan, plan.dock)
         ecs = [f"c{rank}/ec-{number}" for number in numbers]
@@ -1375,17 +1494,11 @@ def read_status(tree, document: dict, arm=None, cores: int = 1,
             # "any TS job that ran", whatever stage the EC ended at: a
             # barrierless NEB-TS ran too (#322).
             row["ts"] = ran_ts(reader, ecs)
-        if waits_for_a_search(plan, tree, candidate, numbers):
-            # The table lists this one as not searched: --top left it out,
-            # whatever its push ended in (#322).
-            row["stage"] = "not searched"
-        elif found is not None or ts_started(tree, rank):
-            # The same function as the table's miss lines, so a status row
-            # and the table never disagree (#321).
-            row["stage"] = miss_stage(plan, candidate, numbers,
-                                      pushed=pushed_here)
-        elif pushed_here:
-            row["stage"] = "not searched"
+        # The same function as the table's miss lines, so a status row and the
+        # table never disagree (#321, #323).
+        stage = miss_stage(plan, candidate, numbers, pushed=pushed_here,
+                           found=found)
+        row["stage"] = "not pushed" if stage == NOT_PUSHED else stage
     if records is None:
         try:
             records = ts_records(arm, tree, document, pushed, cores)

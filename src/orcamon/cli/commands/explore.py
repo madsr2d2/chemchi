@@ -460,17 +460,23 @@ def _run_push(flags: _Flags, document: dict, path: Path) -> tuple:
                     jobs = {pool.submit(explore.push_candidate, arm, folder, env,
                                         document, candidate, cores, preexisting):
                             candidate["rank"] for candidate in chosen}
+                    # Every Candidate's notes are kept, whichever one stopped
+                    # the command (#323).
                     for job, rank in jobs.items():
-                        failure = job.result()
-                        if failure:
-                            notes.append(f"c{rank}: {failure}")
+                        report = job.result()
+                        if report:
+                            notes.append(f"c{rank}: {report}")
             except explore.Stopped as stop:
                 # A stop keeps what was done: the counts below are read from
                 # what the folder holds, with every earlier note and the
                 # stop's own (#322).
                 notes.append(str(stop))
             states = explore.push_states(arm, folder, document, chosen, cores)
-            wanted = len(explore.top(document, chosen,
+            # The same Candidates `pushed:` counts and `--ts` selects from:
+            # those with a push peak (#323).
+            pushed_here = [candidate for candidate in chosen
+                           if states[candidate["rank"]]["peak"] is not None]
+            wanted = len(explore.top(document, pushed_here,
                                      {rank: state["peak"]
                                       for rank, state in states.items()},
                                      explore.TOP))
@@ -535,16 +541,22 @@ def _run_ts(flags: _Flags, document: dict, path: Path) -> tuple:
             raise UsageError("explore --ts: no Candidate has been pushed: run "
                              "--push first")
         selected = pushed if mapped else explore.top(document, pushed, peaks, top)
+        reports, stopped = {}, False
         try:
             for candidate in selected:
-                failure = explore.ts_candidate(arm, folder, env, document,
-                                               candidate, cores, preexisting)
-                if failure:
-                    notes.append(f"c{candidate['rank']}: {failure}")
+                report = explore.ts_candidate(arm, folder, env, document,
+                                              candidate, cores, preexisting)
+                reports[candidate["rank"]] = report
+                if report:
+                    notes.append(f"c{candidate['rank']}: {report}")
+                if report.stop:
+                    stopped = True
+                    break
         except explore.Stopped as stop:
             # A stop keeps what was done: the table and the real counts are
             # written from what the folder holds, with every earlier note
             # and the stop's own (#322).
+            stopped = True
             notes.append(str(stop))
         records = explore.ts_records(arm, folder, document, pushed, cores)
         # Every Candidate that has a passing TS, including one whose TS the
@@ -554,7 +566,8 @@ def _run_ts(flags: _Flags, document: dict, path: Path) -> tuple:
             found_ranks.add(record["candidate"]["rank"])
             for job in record.get("duplicates") or []:
                 found_ranks.add(int(job.split("/", 1)[0].lstrip("c")))
-        missed, unsearched = [], []
+        missed, unsearched, held = [], [], []
+        selected_ranks = {candidate["rank"] for candidate in selected}
         for candidate in chosen:
             rank = candidate["rank"]
             if rank in found_ranks:
@@ -562,18 +575,25 @@ def _run_ts(flags: _Flags, document: dict, path: Path) -> tuple:
             plan = explore.plan_for(arm, folder, document, candidate, cores,
                                     stage="ts")
             numbers = explore.ec_numbers(plan, plan.dock)
-            if peaks.get(rank) is not None and explore.waits_for_a_search(
-                    plan, folder, candidate, numbers):
+            stage = explore.miss_stage(plan, candidate, numbers,
+                                       pushed=peaks.get(rank) is not None)
+            if stage != explore.NOT_SEARCHED:
+                missed.append((candidate, stage))
+            elif rank in selected_ranks:
+                # --top selected it and its search did not start: a refusal's
+                # note says why (#323).
+                report = reports.get(rank)
+                note = ("; ".join(report.refusals) if report and report.refusals
+                        else "the run stopped before it" if stopped
+                        else "its search did not start")
+                held.append((candidate, note))
+            else:
                 # Pushed, but no --top has searched it: the person releases
                 # it with a larger --top, so it is not a chain miss (#313).
-                # One an earlier --ts searched keeps its stage.
                 unsearched.append((candidate, peaks[rank]))
-                continue
-            missed.append((candidate, explore.miss_stage(
-                plan, candidate, numbers, pushed=peaks.get(rank) is not None)))
         counts = explore.read_status(folder, document, arm, records=records)
         table = explore.render_table(document, chosen, records, missed, counts,
-                                     unsearched)
+                                     unsearched, held)
         (folder / "explore.md").write_text(table)
     lines = [f"ts: {counts['searched']} Candidates \u00b7 TS found: {counts['ts']} \u00b7 "
              f"reactions: {counts['reactions']}",
