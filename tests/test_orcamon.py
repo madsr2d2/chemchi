@@ -37271,6 +37271,7 @@ TESTS = [
     "test_explore_ts_runs_the_top_candidates_by_push_peak",
     "test_explore_ts_gives_a_mapped_reaction_no_top",
     "test_explore_ts_merges_duplicate_ts",
+    "test_explore_ts_merges_one_ts_found_by_sets_of_different_sizes",
     "test_explore_ts_gives_one_row_with_two_ts_ordered_by_barrier",
     "test_explore_ts_row_energy_is_the_observed_reactions",
     "test_explore_ts_lists_a_miss_with_its_stage",
@@ -37409,7 +37410,6 @@ TESTS = [
     # #328: these read a state from a chain tree the earlier tests built,
     # so they run after those builds and only copy it.
     "test_explore_ts_does_not_report_an_unsearched_candidate_as_a_miss",
-    "test_explore_ts_merges_one_ts_found_by_sets_of_different_sizes",
     "test_explore_ts_lists_a_candidate_never_pushed_as_not_pushed",
     "test_explore_ts_keeps_a_searched_candidates_stage_under_a_smaller_top",
     "test_stale_killed_fallback_beside_a_barrierless_neb_is_not_not_finished_forever",
