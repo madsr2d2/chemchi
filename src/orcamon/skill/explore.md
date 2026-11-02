@@ -202,8 +202,9 @@ Energy ceiling that found no passing TS is listed with its **miss stage**
 `built failed`); one the `--top` left unsearched is listed apart, as **not
 searched**, with its push peak, so a larger `--top` releases it. A Candidate
 whose furthest job is still running, or was killed, reads `not finished:
-<job> (<status>)`: it is not a miss stage and the scorer never sees it, and a
-Candidate with another EC that reached a stage keeps that EC's stage. A
+<job> (<status>)`: it is not a miss stage and the scorer never sees it. A
+Candidate with another EC that reached a stage keeps that EC's stage, though
+not for `job failed`: a job still to run outranks another EC's crash. A
 selected Candidate whose search did not start reads **not searched** with the
 reason (a refusal, or the stop that came before it), and no advice to raise
 `--top`.

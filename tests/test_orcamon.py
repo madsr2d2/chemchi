@@ -35493,6 +35493,136 @@ def test_moved_aside_neb_with_an_old_fallback_before_the_rerun_is_not_built_fail
         check("--status does not say built failed", "built failed" not in row, row)
 
 
+def _end_killed(folder, name, keywords):
+    job = _bench_job(folder, name, keywords, _bench_pair_atoms(2.00))
+    (job / "job.out").write_text("partial output\n")
+    _age_job(job)
+    return job
+
+
+def _end_edge(job):
+    atoms = _bench_pair_atoms(1.52)
+    body = "".join(f"{e} {x:.6f} {y:.6f} {z:.6f}\n" for e, x, y, z in atoms)
+    (job / "job_MEP_trj.xyz").write_text("".join(
+        f"{len(atoms)}\nE {-75.00 - 0.01 * i:.2f} frame\n{body}" for i in range(3)))
+
+
+def test_real_sequence_retried_neb_hits_beside_a_killed_fallback():
+    """The skill's retry, run for real: the NEB-TS crashes, its fallback is left killed
+    (a reboot), the person moves the NEB-TS aside, the next --ts reruns it and it hits."""
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, prepared, standins = _explore_ts_folder(root, [_end_item()])
+        _legacy_crashed_neb(folder)
+        with _EndHang(root, standins, "c1/ec-1/push/ts"):
+            with _explore_chain_env(root, folder, prepared):
+                code, out, err = _explore(root, folder, "--ts", *_explore_binaries(root, standins), "--cores", "1")
+        fallback = folder / "c1/ec-1/push/ts"
+        _age_job(fallback)
+        (folder / "c1/ec-1/ts").rename(folder / "c1/ec-1/ts.crashed")
+        with _explore_chain_env(root, folder, prepared) as calls:
+            code, out, err = _explore(root, folder, "--ts", *_explore_binaries(root, standins), "--cores", "1")
+            calls.read_text() if calls.is_file() else ""
+        _explore_table_rows(folder)
+        status = _status_row_default_liveness(root, folder)
+        with _explore_chain_env(root, folder, prepared) as calls:
+            seen = len(calls.read_text()) if calls.is_file() else 0
+            code, out, err = _explore(root, folder, "--ts", *_explore_binaries(root, standins), "--cores", "1")
+            calls.read_text()[seen:] if calls.is_file() else ""
+        status = _status_row_default_liveness(root, folder)
+        check("--status reads the hit, not a job no --ts will run",
+              "not finished" not in status and " hit " in status, status)
+
+
+def test_stale_killed_fallback_beside_a_barrierless_neb_is_not_not_finished_forever():
+    """The rerun NEB-TS finished with no barrier, so the chain stops; the old fallback is killed."""
+    import shutil
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, prepared, standins = _explore_ts_folder(root, [_end_item()])
+        with _explore_chain_env(root, folder, prepared):
+            _explore(root, folder, "--ts", *_explore_binaries(root, standins), "--cores", "1")
+        for name in ("irc", "RC", "PC"):
+            shutil.rmtree(folder / f"c1/ec-1/ts/{name}", ignore_errors=True)
+        job = folder / "c1/ec-1/ts"
+        _end_edge(job)
+        (job / "job.out").write_text((job / "job.out").read_text()
+            + "Current trajectory will be written to      .... job_MEP_trj.xyz\n")
+        _end_killed(folder, "c1/ec-1/push/ts", "! XTB OptTS Freq")
+        with _explore_chain_env(root, folder, prepared) as calls:
+            seen = len(calls.read_text()) if calls.is_file() else 0
+            code, out, err = _explore(root, folder, "--ts", *_explore_binaries(root, standins), "--cores", "1")
+            called = calls.read_text()[seen:] if calls.is_file() else ""
+        rows = _explore_table_rows(folder); status = _status_row_default_liveness(root, folder)
+        check("the chain has ended, so the table does not say not finished", not any("not finished" in l for l in rows), f"{rows}")
+        check("--status reads barrierless", "barrierless, product reached" in status, status)
+        check("--ts ran no job", not [l for l in called.splitlines() if "|" in l], called)
+
+
+def test_running_retried_neb_is_named_not_the_old_killed_fallback():
+    """ts is running again; the old fallback is killed. The line should name what is running."""
+    import shutil
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, prepared, standins = _explore_ts_folder(root, [_end_item()])
+        for name in ("ts",):
+            shutil.rmtree(folder / f"c1/ec-1/{name}", ignore_errors=True)
+        _end_killed(folder, "c1/ec-1/push/ts", "! XTB OptTS Freq")
+        with _EndHang(root, standins, "c1/ec-1/ts"):
+            with _explore_chain_env(root, folder, prepared):
+                code, out, err = _explore(root, folder, "--ts", *_explore_binaries(root, standins), "--cores", "1")
+            rows = _explore_table_rows(folder); _status_row_default_liveness(root, folder)
+        check("the table names the running NEB-TS", any("c1/ec-1/ts (running)" in l for l in rows), f"{rows}")
+
+
+def test_crashed_neb_with_an_edge_path_is_not_barrierless():
+    """The NEB-TS crashed with a partial path peaking at an end; the chain went to the fallback,
+    which failed the gate. #319/#321: a chain that ended on a failed job reads job failed."""
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, prepared, _ = _explore_three_ec_folder(root, numbers=(1,))
+        job = _legacy_crashed_neb(folder)
+        _end_edge(job)
+        (job / "job.out").write_text("Current trajectory will be written to      .... job_MEP_trj.xyz\nERROR: GBW-File job_im4.gbw not found\n")
+        _age_job(job)
+        standins = _bench_arm_standins(root)
+        with _explore_chain_env(root, folder, prepared) as calls:
+            code, out, err = _explore(root, folder, "--ts", *_explore_binaries(root, standins), "--cores", "1")
+            calls.read_text() if calls.is_file() else ""
+        rows = _explore_table_rows(folder); status = _status_row_default_liveness(root, folder)
+        check("it reads job failed", any("job failed" in l for l in rows), f"{rows}")
+        check("not barrierless", not any("barrierless" in l for l in rows) and "barrierless" not in status, f"{rows} {status}")
+
+
+def test_crashed_ec_beside_a_killed_ec():
+    """ec-1's Target complex crashed; ec-2's was killed. miss_stage's docstring: an EC with a job
+    running or killed reads not finished before anything else."""
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, prepared, _ = _explore_three_ec_folder(root, numbers=(1, 2))
+        target = folder / "c1/ec-1/target"
+        (target / "job.out").write_text("ORCA finished by error termination in XTB\n"); _age_job(target)
+        target = folder / "c1/ec-2/target"
+        (target / "job.out").write_text("partial output\n")
+        for path in target.iterdir():
+            if path.suffix in (".xyz",) or path.name.endswith(("_property.txt",)):
+                pass
+        _age_job(target)
+        status = _status_row_default_liveness(root, folder)
+        check("--status names the job awaiting its rerun beside a crash",
+              "not finished: c1/ec-2/target (stopped)" in status, status)
+
+
 TESTS = [
     "test_the_core_needs_only_the_standard_library",
     "test_the_jobs_list_modules_stay_terminal_free",
@@ -36051,6 +36181,11 @@ TESTS = [
     "test_killed_neb_with_an_edge_path_is_not_finished",
     "test_table_and_status_agree_on_a_never_run_push_step",
     "test_moved_aside_neb_with_an_old_fallback_before_the_rerun_is_not_built_failed",
+    "test_real_sequence_retried_neb_hits_beside_a_killed_fallback",
+    "test_stale_killed_fallback_beside_a_barrierless_neb_is_not_not_finished_forever",
+    "test_running_retried_neb_is_named_not_the_old_killed_fallback",
+    "test_crashed_neb_with_an_edge_path_is_not_barrierless",
+    "test_crashed_ec_beside_a_killed_ec",
 
 ]
 

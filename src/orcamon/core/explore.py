@@ -964,9 +964,9 @@ def ec_stage(reader, ec: str, reference=None, reference_product=None,
     # caller that builds its own answer is the benchmark's scorer, whose arm
     # accounts for its failures in `run.json` and must keep its own stage: it
     # reads the recorded failure and sees no unfinished job (#322).
-    failed = ended = None
+    failed = ended = fallback = None
     if result is None:
-        failed, unfinished, ended = _chain_state(reader, ec)
+        failed, unfinished, ended, fallback = _chain_state(reader, ec)
         if unfinished is not None:
             return answer(NOT_FINISHED, job=unfinished["job"],
                           status=unfinished["status"])
@@ -992,7 +992,10 @@ def ec_stage(reader, ec: str, reference=None, reference_product=None,
         # the push fallback's.
         offer(answer("no stable product", reacting_pair=reacting,
                      target=False, reason="the Target complex reverted"))
-    if target_match is True and _neb_edge(reader, f"{ec}/ts"):
+    # Only a NEB-TS that finished has said its path has no barrier, as the
+    # chain reads it: a crashed one's partial path is no result (#316).
+    if target_match is True and (ended is None or f"{ec}/ts" in ended) \
+            and _neb_edge(reader, f"{ec}/ts"):
         return answer("barrierless, product reached", reacting_pair=reacting,
                       target=True)
 
@@ -1006,6 +1009,12 @@ def ec_stage(reader, ec: str, reference=None, reference_product=None,
     else:
         named = (f"{ec}/ts",)
     passing = _passing_ts(reader, ec, pairs) if pairs else []
+    # The fallback's jobs are the chain's only while its NEB-TS has not passed
+    # or found no barrier, the case returned above: a retried NEB-TS can leave
+    # an older killed fallback that no `--ts` will run again (#316).
+    if fallback is not None and f"{ec}/ts" not in passing:
+        return answer(NOT_FINISHED, job=fallback["job"],
+                      status=fallback["status"])
     # Only a chain with no passing TS can end on a failed job (#322).
     if passing:
         failed = ended = None
@@ -1090,22 +1099,26 @@ def _job_status(reader, job: str) -> str:
 
 def _chain_state(reader, ec: str) -> tuple:
     """How an EC's own chain jobs stand, each classified by `chain.job_end`:
-    `(failed, unfinished, finished)`. `failed` is the first job, in chain
-    order, whose output shows an ORCA error; `unfinished` the furthest job
-    that is running or was killed, wherever it sits: an older job after it in
-    chain order, such as the fallback beside a retried NEB-TS, does not end
-    the chain (then `failed` is not the EC's answer); `finished` the set of
-    finished jobs. A failure
+    `(failed, unfinished, finished, fallback)`. `failed` is the first job, in
+    chain order, whose output shows an ORCA error; `unfinished` the furthest
+    job outside the push fallback that is running or was killed, wherever it
+    sits (then `failed` is not the EC's answer); `finished` the set of
+    finished jobs; `fallback` the furthest such job of the push fallback,
+    which `ec_stage` weighs once it knows whether the NEB-TS passed. A failure
     record may add a reason, never change what the job says (#323)."""
     view = chain.View(reader)
     ends = [(job, chain.job_end(view, job)) for job in _chain_jobs(reader, ec)]
     record = chain.read_failure(reader.tree, ec)
     finished = {job for job, end in ends if end.kind == "finished"}
-    unfinished = None
+    unfinished = fallback = None
     for job, end in reversed(ends):
-        if end.kind in ("running", "killed"):
-            unfinished = {"job": job, "status": end.status}
+        if end.kind not in ("running", "killed"):
+            continue
+        state = {"job": job, "status": end.status}
+        if job != f"{ec}/push/ts" and not job.startswith(f"{ec}/push/ts/"):
+            unfinished = state
             break
+        fallback = fallback or state
     failed = None
     for job, end in ends:
         if end.kind == "failed":
@@ -1113,7 +1126,7 @@ def _chain_state(reader, ec: str) -> tuple:
                                     and record["job"] == job else "")
             failed = {"job": job, "reason": reason or "failed"}
             break
-    return failed, unfinished, finished
+    return failed, unfinished, finished, fallback
 
 
 # The chain's own jobs under an EC, in the order the chain reaches them.
@@ -1160,13 +1173,18 @@ def _chain_jobs(reader, ec: str) -> list:
 
 def _candidate_found(reader, ecs: list) -> dict | None:
     """A Candidate's furthest EC answer, or None when no EC reached a stage
-    that can be named."""
+    that can be named. `not finished` is no stage, but it outranks `job
+    failed`, the lowest: a Candidate with a job still to run has not ended
+    because another EC crashed (#316)."""
+    def standing(found: dict) -> float:
+        return 0.5 if found["stage"] == NOT_FINISHED else rank(found["stage"])
+
     best = None
     for ec in ecs:
         found = ec_stage(reader, ec)
         if found is None:
             continue
-        if best is None or rank(found["stage"]) > rank(best["stage"]):
+        if best is None or standing(found) > standing(best):
             best = found
     return best
 
@@ -1246,8 +1264,8 @@ def ran_ts(reader, ecs: list) -> str | None:
 def miss_stage(plan: chain.Plan, candidate: dict, numbers: list,
                pushed: bool = True, found=None):
     """The stage a Candidate ended without a TS at, in the scorer's names,
-    or the line for one that has not ended. An EC with a job running or
-    killed reads `not finished: <job> (<status>)` before anything else; then
+    or the line for one that has not ended. A Candidate whose furthest answer
+    is a job running or killed reads `not finished: <job> (<status>)`; then
     a pushed Candidate whose chain has run no TS and has steps to do reads
     `not searched`, even if another EC crashed, since a larger `--top` would
     still search it; then an EC that crashed reads `job failed: <job>
