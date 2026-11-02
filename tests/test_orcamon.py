@@ -36261,6 +36261,55 @@ def test_no_helper_is_left_after_a_normal_end_a_stop_or_a_kill():
                   f"{child.read_text() if child.exists() else 'no child'}")
 
 
+def test_a_helper_killed_during_an_exploration_falls_back_and_it_finishes():
+    print("\n#326: a helper killed while `explore --ts` runs is replaced by "
+          "real processes, and the exploration still finishes")
+    import os
+    import signal
+    import subprocess
+    import sys
+    import tempfile
+    import time
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        items = [{"rank": 1, "second": True, "target": _explore_target(True),
+                  "push": [0.0, 0.006, 0.004, 0.002, 0.001, 0.0005],
+                  "ts": {"ts_energy": -74.99}}]
+        folder, prepared, standins = _explore_ts_folder(root, items)
+        src = str(Path(__file__).resolve().parents[1] / "src")
+        pidfile = root / "helper.pid"
+        driver = root / "drive.py"
+        driver.write_text("import sys\n"
+                          f"sys.path.insert(0, {src!r})\n"
+                          "from orcamon.cli import main\n"
+                          "raise SystemExit(main(sys.argv[1:]))\n")
+        env = {**os.environ, "HERDR_ENV": "0", "PYTHONPATH": src,
+               "ORCAMON_READ_HELPER_PID": str(pidfile)}
+        argv = [sys.executable, str(driver), "--root", str(root),
+                "--liveness", "mtime", "--no-cache", "explore", str(folder),
+                "--ts", *_explore_binaries(root, standins), "--cores", "1"]
+        with _explore_chain_env(root, folder, prepared):
+            running = subprocess.Popen(argv, env=env, stdout=subprocess.PIPE,
+                                       stderr=subprocess.PIPE, text=True)
+            until = time.monotonic() + 60
+            while (not pidfile.is_file() and running.poll() is None
+                   and time.monotonic() < until):
+                time.sleep(0.02)
+            used = pidfile.is_file()
+            if used:
+                os.kill(int(pidfile.read_text()), signal.SIGKILL)
+            out, err = running.communicate(timeout=300)
+        check("the exploration's reads started a helper", used,
+              "no helper pid file")
+        check("the exploration finished after the helper was killed",
+              running.returncode == 0,
+              f"exit {running.returncode} {(out + err)[-500:]}")
+        check("and wrote its table and count",
+              (folder / "explore.md").is_file() and "ts: 1 Candidates" in out,
+              f"{(out + err)[-500:]}")
+
 def test_run_wait_stop_and_derive_keep_real_processes():
     print("\n#326: run, wait, stop and derive are real processes; a read is not")
     import os
@@ -36401,6 +36450,7 @@ TESTS = [
     "test_a_timed_out_read_leaves_no_helper_and_no_child",
     "test_no_helper_is_left_after_a_normal_end_a_stop_or_a_kill",
     "test_run_wait_stop_and_derive_keep_real_processes",
+    "test_a_helper_killed_during_an_exploration_falls_back_and_it_finishes",
     "test_the_core_needs_only_the_standard_library",
     "test_the_jobs_list_modules_stay_terminal_free",
     "test_the_edit_session_stays_terminal_free",
