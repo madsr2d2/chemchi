@@ -22467,18 +22467,6 @@ def _fixture_searched_with_opt(root, name, items, opt_atoms,
     return _built_once(name, build, root)
 
 
-def _merge_items():
-    """Two Candidates whose TSs are the same saddle."""
-    return [
-        {"rank": 1, "second": True, "target": _explore_target(True),
-         "push": [0.0, 0.006, 0.004, 0.002, 0.001, 0.0005],
-         "ts": {"ts_energy": -74.99}},
-        {"rank": 2, "second": True, "target": _explore_target(True),
-         "push": [0.0, 0.004, 0.003, 0.002, 0.001, 0.0005],
-         "ts": {"ts_energy": -74.99}},
-    ]
-
-
 def _gate_items():
     """One Candidate whose TS hits, and one whose NEB-TS fails the gate. The
     failing one has the higher push peak, so a smaller --top leaves it out."""
@@ -22873,8 +22861,15 @@ def test_explore_ts_merges_duplicate_ts():
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
-        folder, prepared, standins = _fixture_searched(
-            root, "two-hit", _merge_items())
+        items = [
+            {"rank": 1, "second": True, "target": _explore_target(True),
+             "push": [0.0, 0.006, 0.004, 0.002, 0.001, 0.0005],
+             "ts": {"ts_energy": -74.99}},
+            {"rank": 2, "second": True, "target": _explore_target(True),
+             "push": [0.0, 0.004, 0.003, 0.002, 0.001, 0.0005],
+             "ts": {"ts_energy": -74.99}},
+        ]
+        folder, prepared, standins = _explore_ts_folder(root, items)
         with _explore_chain_env(root, folder, prepared):
             code, out, err = _explore(root, folder, "--ts",
                                       *_explore_binaries(root, standins),
@@ -22908,8 +22903,7 @@ def test_explore_ts_merges_one_ts_found_by_sets_of_different_sizes():
              "push": [0.0, 0.004, 0.003, 0.002, 0.001, 0.0005],
              "ts": {"ts_energy": -74.99}},
         ]
-        folder, prepared, standins = _fixture_searched(
-            root, "two-hit-sizes", items)
+        folder, prepared, standins = _explore_ts_folder(root, items)
         with _explore_chain_env(root, folder, prepared):
             code, out, err = _explore(root, folder, "--ts",
                                       *_explore_binaries(root, standins),
