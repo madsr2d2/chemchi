@@ -18,23 +18,27 @@ safe from anything an import might print.
 
 The protocol is one JSON document per line each way. A request is
 `{"argv": [...], "cwd": DIR, "env": {...}}`; a reply is
-`{"returncode": N, "stdout": TEXT, "stderr": TEXT}`.
+`{"returncode": N, "stdout": BASE64, "stderr": BASE64}`, the command's own
+bytes, or `{"unserved": true}` when the child could not set the request up or
+`main` raised: such a read is the real process's to answer, traceback included.
 """
 from __future__ import annotations
 
+import base64
 import json
-import locale
 import os
 import select
 import signal
 import sys
 import tempfile
-import traceback
 
 # How often the helper looks for its parent's pipe closing while a forked
 # child runs, so a killed parent does not leave the helper (or its child)
 # behind.
 POLL_S = 0.005
+# A forked child's exit status for "this read is not mine to answer". A command
+# that really exits with it is read again as a process, which is still right.
+UNSERVED = 125
 
 
 def _write(protocol: int, document: dict) -> None:
@@ -43,9 +47,11 @@ def _write(protocol: int, document: dict) -> None:
         data = data[os.write(protocol, data):]
 
 
-def _child(protocol: int, cli_main, request: dict, out, err) -> None:
+def _child(protocol: int, cli_main, request: dict, out, err, streams) -> None:
     """The forked read: this request's environment and working folder, the
-    CLI's own `main`, and its output into the two files. Never returns."""
+    CLI's own `main`, and its output into the two files, written as the
+    interpreter would have written it. Never returns; anything but `main`
+    returning or exiting is `UNSERVED`."""
     try:
         os.close(protocol)
         cwd = request.get("cwd")
@@ -54,42 +60,37 @@ def _child(protocol: int, cli_main, request: dict, out, err) -> None:
         os.environ.clear()
         os.environ.update({str(key): str(value)
                            for key, value in (request.get("env") or {}).items()})
-        try:
-            locale.setlocale(locale.LC_ALL, "")
-        except (locale.Error, ValueError):
-            pass
         os.dup2(out.fileno(), 1)
         os.dup2(err.fileno(), 2)
         devnull = os.open(os.devnull, os.O_RDONLY)
         os.dup2(devnull, 0)
-        encoding = locale.getpreferredencoding(False)
-        sys.stdout = open(1, "w", encoding=encoding, errors="replace", closefd=False)
-        sys.stderr = open(2, "w", encoding=encoding, errors="replace", closefd=False)
+        sys.stdout = open(1, "w", closefd=False, **streams["stdout"])
+        sys.stderr = open(2, "w", closefd=False, **streams["stderr"])
         try:
             code = cli_main([str(word) for word in request.get("argv") or ()])
-        except BaseException:  # noqa: BLE001 -- the real process's traceback
-            traceback.print_exc()
+        except SystemExit as stop:
+            code = stop.code
+        if code is None:
+            code = 0
+        elif not isinstance(code, int):
+            print(code, file=sys.stderr)
             code = 1
-        finally:
-            try:
-                sys.stdout.flush()
-                sys.stderr.flush()
-            except Exception:  # noqa: BLE001 -- a broken pipe is no failure
-                pass
-        os._exit(int(code or 0))
+        sys.stdout.flush()
+        sys.stderr.flush()
+        os._exit(code & 0xFF)
     except BaseException:  # noqa: BLE001 -- never leave the fork running
-        os._exit(1)
+        os._exit(UNSERVED)
 
 
-def _serve(protocol: int, cli_main, request: dict) -> None:
+def _serve(protocol: int, cli_main, request: dict, streams) -> None:
     """Fork a child for one request, wait for it and write the reply: the
-    child's exit status and its captured output, as `subprocess.run` with
-    `capture_output=True, text=True` would report them."""
+    child's exit status and the bytes it wrote. The caller decodes them, as
+    `subprocess.run` with `capture_output=True, text=True` would."""
     out = tempfile.TemporaryFile()
     err = tempfile.TemporaryFile()
     pid = os.fork()
     if pid == 0:
-        _child(protocol, cli_main, request, out, err)
+        _child(protocol, cli_main, request, out, err, streams)
 
     # The child's output goes to files, so nothing can fill a pipe and stop
     # it. While it runs, watch the request pipe: its end means the parent is
@@ -111,17 +112,24 @@ def _serve(protocol: int, cli_main, request: dict) -> None:
             raise SystemExit(0)
     out.seek(0)
     err.seek(0)
-    encoding = locale.getpreferredencoding(False)
-    _write(protocol, {
-        "returncode": code,
-        "stdout": out.read().decode(encoding, "replace"),
-        "stderr": err.read().decode(encoding, "replace"),
-    })
+    if code == UNSERVED:
+        _write(protocol, {"unserved": True})
+    else:
+        _write(protocol, {
+            "returncode": code,
+            "stdout": base64.b64encode(out.read()).decode("ascii"),
+            "stderr": base64.b64encode(err.read()).decode("ascii"),
+        })
     out.close()
     err.close()
 
 
 def main() -> int:
+    # How this interpreter writes its streams, which is how a real process
+    # started in this environment would write its own.
+    streams = {name: {"encoding": getattr(sys, name).encoding,
+                      "errors": getattr(sys, name).errors}
+               for name in ("stdout", "stderr")}
     protocol = os.dup(1)
     devnull = os.open(os.devnull, os.O_WRONLY)
     os.dup2(devnull, 1)
@@ -144,7 +152,7 @@ def main() -> int:
             request = json.loads(line)
         except ValueError:
             break
-        _serve(protocol, cli_main, request)
+        _serve(protocol, cli_main, request, streams)
     return 0
 
 

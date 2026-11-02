@@ -33,11 +33,18 @@ state carries from one read to the next. The helper is single-threaded so
 that forking is safe, and `Reader.command` serialises requests to it: two
 threads asking at once each get their own answer, one after the other.
 
-A helper that cannot start (a revision before this module), dies, or stops
-answering is dropped, and that read and every later one run as a real
-process. A read slower than `Reader`'s timeout ends as a real process's does:
-the helper's whole process group is killed (so its forked child goes too) and
-`subprocess.TimeoutExpired` reaches the caller. The helper exits when its
+A helper that cannot start (a revision before this module), dies, or does not
+answer within `Reader`'s timeout is dropped, its whole process group killed (so
+its forked child goes too), and that read and every later one run as a real
+process. From the parent a stopped helper and a really slow read look the same,
+so both take this path: a stopped helper costs one timeout, and a slow read
+times out again as a process, so `subprocess.TimeoutExpired` reaches the caller
+after up to twice the timeout. A read the helper cannot reproduce goes to a
+real process and keeps the helper: a working folder that has gone, or `main`
+raising, whose traceback is the process's. So does a request that changes what
+a process takes from its environment at start (`LC_ALL`, `LC_CTYPE`, `LANG`,
+`PYTHON*`). The helper runs with `python -P`, so nothing in the explored folder
+can be imported, as a real read's `sys.path` never holds it. The helper exits when its
 parent closes the request pipe, however the parent ends; while it waits on a
 child it watches that pipe, so a `kill -9` of the parent leaves neither the
 helper nor the child.
