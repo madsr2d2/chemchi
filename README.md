@@ -1164,10 +1164,15 @@ terminal or multiplexer pane can go away without a clean exit).
 ```
 python3 -m venv .venv
 .venv/bin/pip install -e '.[tui,procs,build]'
-HERDR_ENV=0 .venv/bin/python tests/test_monitor.py    # ~25 s, last line "0 failure(s)"
-HERDR_ENV=0 .venv/bin/python tests/test_orcamon.py    # ~8 min, last line "0 failure(s)"
-HERDR_ENV=0 .venv/bin/python tests/test_harness.py    # ~26 min, last line "0 failure(s)"
+HERDR_ENV=0 .venv/bin/python tests/test_monitor.py    # last line "0 failure(s)"
+HERDR_ENV=0 .venv/bin/python tests/test_orcamon.py    # last line "0 failure(s)"
+HERDR_ENV=0 .venv/bin/python tests/test_harness.py    # last line "0 failure(s)"
 ```
+
+Each script runs its tests over worker processes: by default the smaller of 8
+and the machine's CPU count. `--jobs N` or `ORCAMON_TEST_JOBS=N` sets the count,
+and `--jobs 1` runs one test after another. Name patterns after the script run
+only the tests whose names contain them.
 
 orcamon is a general ORCA tool, not a reader for any one project's jobs, so
 its tests never read real jobs, and never start ORCA (a stand-in plays it).

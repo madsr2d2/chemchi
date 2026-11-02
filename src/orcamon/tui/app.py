@@ -3555,6 +3555,13 @@ class MonitorApp(App):
         self._rebuild_rows()
 
     def _select_label(self, label: str) -> None:
+        """Show the job someone chose. Choosing one retires the startup opening
+        rule (#212, #217), which would otherwise move the view away again while
+        the first pass runs (#229)."""
+        self._opening_armed = False
+        self._show_label(label)
+
+    def _show_label(self, label: str) -> None:
         """Show `label`'s job, opening the folders above it first (D8), then
         moving the table cursor to its row: the agent names the job, and its
         row can have moved since the agent read the view file. A label that
@@ -3940,7 +3947,7 @@ class MonitorApp(App):
         self.push_screen(ThemePicker(), chosen)
 
     def refresh_all(self) -> None:
-        self._scan(self.jobs_list.offsets())
+        self._scan()
 
     @work(thread=True, exclusive=True, group="sync")
     def _sync(self) -> None:
@@ -3982,7 +3989,7 @@ class MonitorApp(App):
                 self.refresh_all()
 
     @work(thread=True, exclusive=True)
-    def _scan(self, offsets: dict) -> None:
+    def _scan(self) -> None:
         """Read every job's new output, off the main thread.
 
         The first pass reads each job.out end to end -- 667 MB across this
@@ -3998,9 +4005,11 @@ class MonitorApp(App):
         once and the few big ones last. Results are pushed to the table every
         PROGRESS_APPLY_S rather than only at the end.
 
-        Nothing here writes the list: `offsets` is a snapshot the main thread
-        handed in, and the parsed `(Label, JobReport)` results and the
-        discovery pair cross back as plain data for the main thread to apply."""
+        Nothing here writes the list: `offsets` is a snapshot taken once this
+        pass holds the lock and handed back before it lets go, so the next pass
+        always knows what this one released (#229); the parsed `(Label,
+        JobReport)` results and the discovery pair cross back as plain data for
+        the main thread to apply."""
         if not self._scan_lock.acquire(blocking=False):
             return  # a previous scan is still going; this tick can be skipped
         started = time.monotonic()
@@ -4012,6 +4021,7 @@ class MonitorApp(App):
         discover_s: float | None = None
         read: list[tuple[str, float]] = []
         try:
+            offsets = self.call_from_thread(self.jobs_list.offsets)
             jobs = list(self.jobs)
             # ADR-0002: the per-Job stat drops a Job removed from disk within
             # a tick, without asking the walk to decide it.
@@ -4137,11 +4147,11 @@ class MonitorApp(App):
                 self.save_cache(offsets)
                 self._first_save_done = True
             self._publish_scan(started, full, discover_s, read)
+            self.call_from_thread(self._apply_offsets, dict(offsets))
         finally:
             self._scan_lock.release()
         self.call_from_thread(self._apply_scan, batch, cheap_batch, True, full,
                               after_first_sync)
-        self.call_from_thread(self._apply_offsets, dict(offsets))
 
     def _publish_scan(self, started: float, full: bool, discover_s: float | None,
                       read: list[tuple[str, float]]) -> None:
@@ -4408,7 +4418,7 @@ class MonitorApp(App):
             self.update_detail()
         if removed:
             if successor is not None:
-                self._select_label(successor)
+                self._show_label(successor)
             else:
                 self.update_detail()
 

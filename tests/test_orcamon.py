@@ -12878,9 +12878,13 @@ def test_g_moves_atoms_between_the_layers():
                 await pilot.pause(0.05)
 
             app._select_label("water")
-            deadline = _time.monotonic() + 3
+            # A pane still on qmx_qm would take the G and accept it (#229).
+            deadline = _time.monotonic() + 30
             while (pane.session.job is None or pane.session.job.label != "water") and _time.monotonic() < deadline:
                 await pilot.pause(0.05)
+            check("the pane reaches the water job",
+                  pane.session.job is not None and pane.session.job.label == "water",
+                  f"{pane.session.job}")
             pane.set_selection((0,))
             await press("G")
             check("G on an input without a QMAtoms list refuses and changes nothing",
@@ -30871,18 +30875,18 @@ def test_opening_a_job_shows_its_status_at_once_and_fills_on_read():
             # read is in flight, and nothing public can hold it otherwise.
             with done.lock:
                 app._select_label("opt_done")
-                await pilot.pause(0.2)
-                summary = _summary_text(app)
+                # The lock this test holds keeps the full read out for as long
+                # as it waits, so a generous wait still shows "before the read".
+                shown = await _until(lambda: "opt_done" in _summary_text(app)
+                                     and "finished" in _summary_text(app), 30, pilot)
                 check("the summary shows the Job's Label and its cheap status at once",
-                      "opt_done" in summary and "finished" in summary,
-                      f"{summary!r}")
+                      shown, f"{_summary_text(app)!r}")
                 await pilot.press("m")
-                await pilot.pause(0.1)
-                handled = app.maximized
+                handled = await _until(lambda: app.maximized, 30, pilot)
                 await pilot.press("m")
-                await pilot.pause(0.1)
+                restored = await _until(lambda: not app.maximized, 30, pilot)
                 check("a key press is still handled while the read is held",
-                      handled and not app.maximized, f"{handled} {app.maximized}")
+                      handled and restored, f"{handled} {restored}")
 
             def all_filled():
                 return (done.parsed and "cycle 3" in _summary_text(app)
@@ -30898,11 +30902,10 @@ def test_opening_a_job_shows_its_status_at_once_and_fills_on_read():
             maxiter = next(job for job in app.jobs if job.label == "opt_maxiter")
             with maxiter.lock:
                 app._select_label("opt_maxiter")
-                await pilot.pause(0.2)
+                shown = await _until(lambda: "opt_maxiter" in _summary_text(app)
+                                     and "finished" in _summary_text(app), 30, pilot)
                 check("another Job shows its cheap status while held",
-                      "opt_maxiter" in _summary_text(app)
-                      and "finished" in _summary_text(app),
-                      f"{_summary_text(app)!r}")
+                      shown, f"{_summary_text(app)!r}")
             filled = await _until(
                 lambda: maxiter.parsed
                 and "without converging" in _summary_text(app), 8, pilot)
@@ -30948,6 +30951,49 @@ def test_moving_away_releases_a_job_and_reopening_resumes_its_cache():
                 lambda: done.parsed and done.state.cycle == 99, 8, pilot)
             check("reopening resumes from the entry, not from zero", resumed,
                   f"parsed={done.parsed} cycle={done.state.cycle}")
+
+    with _Tree() as t:
+        asyncio.run(drive(t))
+
+
+def test_a_pass_starting_right_after_another_resumes_a_released_job():
+    print("\n#229: a pass that follows at once knows what the last one released")
+    import asyncio
+    import pickle
+
+    from orcamon.core import cache
+    from orcamon.tui.app import MonitorApp
+
+    async def drive(t):
+        app = MonitorApp(t.root, liveness="test", notify_mode="off")
+        async with app.run_test(size=(180, 50)) as pilot:
+            await _settle(app, pilot)
+            done = next(job for job in app.jobs if job.label == "opt_done")
+            app._select_label("opt_done")
+            await _until(lambda: done.parsed, 8, pilot)
+            real_apply = app._apply_offsets
+            reopened = []
+
+            def reopen_as_the_pass_ends(offsets):
+                # What a person's key can do at this moment: the pass has
+                # released the Job and is handing back its offsets. Only the
+                # hand-back is hooked, as nothing public can land in this gap.
+                if not reopened and not done.parsed:
+                    reopened.append(True)
+                    with open(cache.entry_path(done.out_path), "rb") as f:
+                        _key, state = pickle.load(f)
+                    state.cycle = 99
+                    cache.save(state)
+                    app._select_label("opt_done")
+                real_apply(offsets)
+
+            app._apply_offsets = reopen_as_the_pass_ends
+            app._select_label("scan_done")
+            resumed = await _until(
+                lambda: reopened and done.parsed and done.state.cycle == 99, 20, pilot)
+            check("the Job reopened as a pass ended resumes from its entry, not from zero",
+                  resumed, f"reopened={reopened} parsed={done.parsed} "
+                           f"cycle={done.state.cycle}")
 
     with _Tree() as t:
         asyncio.run(drive(t))
@@ -35708,6 +35754,7 @@ TESTS = [
     "test_unknown_liveness_reads_a_fresh_job_in_full_and_leaves_a_quiet_one",
     "test_opening_a_job_shows_its_status_at_once_and_fills_on_read",
     "test_moving_away_releases_a_job_and_reopening_resumes_its_cache",
+    "test_a_pass_starting_right_after_another_resumes_a_released_job",
     "test_the_full_states_follow_the_opened_and_running_jobs",
     "test_a_running_job_is_never_released_and_still_raises_its_event",
     "test_an_opened_finished_job_that_is_rerun_reads_running",
@@ -36208,8 +36255,8 @@ def _suite_tmpdir():
 
 
 if __name__ == "__main__":
-    from test_monitor import run_tests
+    from test_monitor import run_script
 
     with _suite_tmpdir():
-        code = run_tests(TESTS, sys.argv[1:], globals(), FAILURES)
+        code = run_script(TESTS, sys.argv[1:], globals(), FAILURES)
     raise SystemExit(code)

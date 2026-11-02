@@ -17,14 +17,20 @@ HERDR_ENV=0 .venv/bin/python tests/test_harness.py   # docs/skill-evals runner a
 .venv/bin/ruff check .                               # CI's first gate: "All checks passed!"
 ```
 
-`test_harness.py` takes about 26 minutes, so it is not run for every change.
-Run it before landing a change to `docs/skill-evals/`, or to
-`src/orcamon/cli/` (what a command accepts or prints, which the harness
-drives). The other two run for every change.
+Each script runs its tests over worker processes by default: the smaller of 8
+and the machine's CPU count, each worker with its own cache, state, config and
+temporary folders. `--jobs N` or `ORCAMON_TEST_JOBS=N` sets the count: lower it
+while a real ORCA job needs the cores, and use `--jobs 1` to rule parallelism in
+or out. A failed test is never retried, and a dead worker fails its test by
+name.
+
+`test_harness.py` is not run for every change. Run it before landing a change
+to `docs/skill-evals/`, or to `src/orcamon/cli/` (what a command accepts or
+prints, which the harness drives). The other two run for every change.
 
 Each file runs its tests from the explicit list at its bottom; a test not in
-that list never runs. Each run prints its slowest tests before the summary
-line. The only top-level names `test_monitor.py` and `test_orcamon.py` may
+that list never runs. Each run prints its slowest tests and their total before
+the summary line, which is where to read what a suite costs. The only top-level names `test_monitor.py` and `test_orcamon.py` may
 share are the runner scaffolding each standalone script needs: `check`,
 `FAILURES`, `TESTS` and `HERE`
 (`test_the_suites_share_only_the_runner_scaffolding`). A fixture both need

@@ -7712,8 +7712,8 @@ TESTS = [
 
 
 if __name__ == "__main__":
-    from test_monitor import run_tests
+    from test_monitor import run_script
 
     with _suite_tmpdir():
-        code = run_tests(TESTS, sys.argv[1:], globals(), FAILURES)
+        code = run_script(TESTS, sys.argv[1:], globals(), FAILURES)
     raise SystemExit(code)
