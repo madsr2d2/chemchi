@@ -1,0 +1,164 @@
+"""The Start pool's rules: the duplicate rule, one scoring function and the
+shortlist.
+
+Exploration starts every Candidate from a pool of docked poses (ADR 0023).
+This module holds the three rules over plain data and the standard library,
+so the CLI and the chain read the pool the same way:
+
+* **The duplicate rule.** Two poses -- or two Aligned ECs -- are one when
+  their energies are within `DUPLICATE_KJ` and their sorted heavy-atom
+  distances between the partners, per element pair, agree within
+  `DUPLICATE_ANGSTROM`.
+* **The scoring function.** A pose's score is the sum of the distances of
+  every bond the set forms, a bond inside a partner included, with the set
+  mapped onto the pose's atoms by the symmetry choice `propose --resolve`
+  makes: the mapping that puts the forming pairs closest.
+* **The shortlist.** The `count` closest distinct poses by that score, ties
+  to the lower energy. `count` is 3 unless `--starts` is above 3.
+
+The set document is `bondset`'s: its partners carry the atoms and the bonds
+the partner graph is built from, and every change names two partner atoms.
+"""
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass
+
+from . import bondset
+from . import graph as graphs
+from .edit import bonded_pairs
+from .units import EH_TO_KJ_PER_MOL
+
+DUPLICATE_KJ = 0.4
+DUPLICATE_ANGSTROM = 0.15
+SHORTLIST = 3
+
+
+@dataclass(frozen=True)
+class Pose:
+    """One pool pose as the rules need it: the number it is read under, its
+    atoms in the pose's own order and its Eopt in Eh."""
+    index: int
+    atoms: tuple
+    energy_eh: float
+
+
+@dataclass(frozen=True)
+class Resolved:
+    """A set resolved onto one pose: the mapping's score, the pose atom index
+    pairs the set's changes name, and the partner-to-partner contacts the
+    duplicate rule compares."""
+    score: float
+    changes: tuple
+    contacts: tuple
+
+
+def _elements(atoms) -> list:
+    return [atom[0] for atom in atoms]
+
+
+def _pose_graph(atoms) -> "graphs.Graph":
+    return graphs.graph(_elements(atoms),
+                        [(i, j, "") for i, j in bonded_pairs(atoms)])
+
+
+def _contacts(document: dict, atoms, found: list) -> tuple:
+    """The partner-to-partner heavy-atom distances of a mapped pose, sorted
+    within each element pair. The mapping says which pose atom is which
+    partner atom, so a pose whose atoms came guest-first is read the same."""
+    index, _labels = bondset.numbering(document)
+    mapped = []
+    for item in document["partners"]:
+        mapped.append([found[index[(item["label"], position)]]
+                       for position in range(len(item["elements"]))])
+    by_pair: dict = {}
+    for first in range(len(document["partners"])):
+        for second in range(first + 1, len(document["partners"])):
+            for i in mapped[first]:
+                if atoms[i][0] == "H":
+                    continue
+                for j in mapped[second]:
+                    if atoms[j][0] == "H":
+                        continue
+                    key = tuple(sorted((atoms[i][0], atoms[j][0])))
+                    by_pair.setdefault(key, []).append(
+                        math.dist(atoms[i][1:], atoms[j][1:]))
+    return tuple(sorted((key, tuple(sorted(values))) for key, values in by_pair.items()))
+
+
+def resolve(document: dict, atoms, bonds=None) -> Resolved | None:
+    """The set mapped onto `atoms` by the symmetry choice `propose --resolve`
+    makes: the one that puts the set's forming pairs closest, counting a bond
+    formed inside a partner as well as one between partners. None when the
+    atoms are not the two partners' complex at all.
+
+    `bonds` is the pose's bond graph when the caller already has it; without
+    it the edit bond rule reads one from the atoms. Scoring runs here, in
+    process: every pose of the pool is mapped without a process per pose."""
+    observed = (graphs.graph(_elements(atoms), [(i, j, "") for i, j in bonds])
+                if bonds is not None else _pose_graph(atoms))
+    plan = bondset.partner_graph(document)
+    index, _labels = bondset.numbering(document)
+
+    def distance(first: int, second: int) -> float:
+        return math.dist(atoms[first][1:], atoms[second][1:])
+
+    best = None
+    for found in graphs.mappings(plan, observed):
+        chosen = [[found[index[tuple(atom)]] for atom in change["atoms"]]
+                  for change in document["changes"]]
+        total = sum(distance(*pair)
+                    for pair, change in zip(chosen, document["changes"])
+                    if change["kind"] == graphs.FORMED)
+        key = (total, tuple(found))
+        if best is None or key < best[0]:
+            best = (key, chosen)
+    if best is None:
+        return None
+    return Resolved(best[0][0], tuple(tuple(pair) for pair in best[1]),
+                    _contacts(document, atoms, list(best[0][1])))
+
+
+def duplicates(one: Resolved, other: Resolved, energy_one: float,
+               energy_two: float) -> bool:
+    """Whether two mapped poses -- or Aligned ECs -- are one under the pool's
+    duplicate rule: energies within 0.4 kJ/mol and their sorted
+    partner-to-partner heavy-atom distances, per element pair, within 0.15 Å."""
+    if abs(energy_one - energy_two) * EH_TO_KJ_PER_MOL > DUPLICATE_KJ:
+        return False
+    if [key for key, _values in one.contacts] != [key for key, _values in other.contacts]:
+        return False
+    for (_key, mine), (_other, theirs) in zip(one.contacts, other.contacts):
+        if len(mine) != len(theirs):
+            return False
+        if any(abs(a - b) > DUPLICATE_ANGSTROM for a, b in zip(mine, theirs)):
+            return False
+    return True
+
+
+def score(document: dict, atoms, bonds=None) -> float | None:
+    """A pose's forming-distance sum, or None when the set does not map onto
+    it. It is `resolve`'s score: every formed bond, inside a partner or
+    between partners, with the mapping that makes the sum smallest."""
+    found = resolve(document, atoms, bonds)
+    return None if found is None else found.score
+
+
+def shortlist(document: dict, poses, count: int = SHORTLIST) -> list:
+    """The `count` closest distinct poses of `poses`: mapped onto the set,
+    scored by their forming-distance sums, ties to the lower energy, with a
+    pose the duplicate rule makes one of an earlier pose taking no place.
+    Poses the set does not map onto are not members of the pool."""
+    scored = []
+    for order, pose in enumerate(poses):
+        found = resolve(document, pose.atoms)
+        if found is None:
+            continue
+        scored.append((found.score, pose.energy_eh, order, pose, found))
+    scored.sort(key=lambda item: (item[0], item[1], item[2]))
+    distinct = []
+    for score_value, energy, _order, pose, found in scored:
+        if any(duplicates(found, kept[4], energy, kept[1]) for kept in distinct):
+            continue
+        distinct.append((score_value, energy, _order, pose, found))
+    return [pose for _score, _energy, _order, pose, _found in distinct[:count]]

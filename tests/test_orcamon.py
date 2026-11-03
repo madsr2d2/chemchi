@@ -27571,6 +27571,176 @@ def test_propose_resolve_keeps_each_partner_in_one_molecule():
               and length(resolved[1]) < 1.0, f"{resolved}")
 
 
+# The Start pool's rules (#348). A set whose partner A is two bonded carbons
+# and partner B an unbonded O and H: the formed changes are one bond between
+# the partners (A0-B0) and one inside B (B0-B1), so a score that ignores the
+# intra-partner bond is not the one the rules name.
+def _pool_document():
+    return {"schema": 1,
+            "partners": [
+                {"label": "A", "job": "A", "smiles": "",
+                 "elements": ["C", "C"], "bonds": [[0, 1]]},
+                {"label": "B", "job": "B", "smiles": "",
+                 "elements": ["O", "H"], "bonds": []}],
+            "changes": [
+                {"atoms": [["A", 0], ["B", 0]], "classes": [0, 0],
+                 "kind": "formed"},
+                {"atoms": [["B", 0], ["B", 1]], "classes": [0, 0],
+                 "kind": "formed"}],
+            "reacting_pair": 0, "source": {"kind": "given"}, "resolved": None}
+
+
+def _pool_atoms(cross, inside):
+    """Partner A's two carbons at x = 0 and -1.54, partner B's O at (cross, 0,
+    0) and H at (cross, 0, inside): A0 is the nearer carbon, so the mapping
+    keeps it, and both formed distances are the test's own values."""
+    return [("C", 0.0, 0.0, 0.0), ("C", -1.54, 0.0, 0.0),
+            ("O", cross, 0.0, 0.0), ("H", cross, 0.0, inside)]
+
+
+def test_the_duplicate_rule_merges_swapped_symmetric_atoms():
+    print("\n#348: two poses swapped by symmetry are one; a contact or an energy "
+          "difference keeps them two")
+    from orcamon.core import pool
+    from orcamon.core.units import EH_TO_KJ_PER_MOL
+
+    document = {"schema": 1,
+                "partners": [
+                    {"label": "A", "job": "A", "smiles": "",
+                     "elements": ["C", "C"], "bonds": [[0, 1]]},
+                    {"label": "B", "job": "B", "smiles": "",
+                     "elements": ["O", "O"], "bonds": []}],
+                "changes": [{"atoms": [["A", 0], ["B", 0]], "classes": [0, 0],
+                             "kind": "formed"}],
+                "reacting_pair": 0, "source": {"kind": "given"}, "resolved": None}
+
+    def pose(index, second_oxygen, energy=-10.0):
+        atoms = [("C", 0.0, 0.0, 0.0), ("C", -1.54, 0.0, 0.0),
+                 ("O", 2.0, 1.0, 0.0), ("O", second_oxygen[0], second_oxygen[1], 0.0)]
+        return pool.Pose(index, tuple(atoms), energy), atoms
+
+    one, one_atoms = pose(1, (2.0, -1.0))
+    swapped, swapped_atoms = pose(2, (2.0, 1.0))
+    # The same two oxygens, written the other way round: the pose differs from
+    # `one` only in which symmetric oxygen atom is which.
+    swapped_atoms = [swapped_atoms[0], swapped_atoms[1],
+                     ("O", 2.0, -1.0, 0.0), ("O", 2.0, 1.0, 0.0)]
+    close, close_atoms = pose(3, (2.0, -1.6))
+    hotter, hotter_atoms = pose(4, (2.0, -1.0), energy=-10.0 + 1.0 / EH_TO_KJ_PER_MOL)
+
+    one_found = pool.resolve(document, one_atoms)
+    check("the two poses are one: same energy, same sorted C-O contacts",
+          one_found is not None
+          and pool.duplicates(one_found, pool.resolve(document, swapped_atoms),
+                              one.energy_eh, swapped.energy_eh), one_found)
+    check("a contact that differs by more than 0.15 A keeps them apart",
+          not pool.duplicates(one_found, pool.resolve(document, close_atoms),
+                              one.energy_eh, close.energy_eh), "merged")
+    check("an energy that differs by more than 0.4 kJ/mol keeps them apart",
+          not pool.duplicates(one_found, pool.resolve(document, hotter_atoms),
+                              one.energy_eh, hotter.energy_eh), "merged")
+
+
+def test_the_shortlist_is_the_closest_forming_distances():
+    print("\n#348: the shortlist is the closest distinct poses by every formed "
+          "bond's distance, a bond inside a partner included")
+    from orcamon.core import pool
+
+    document = _pool_document()
+    # Each pose's score is written out here from its coordinates: the A0-B0
+    # distance plus B's own O-H distance. The first pose's cross bond is the
+    # shortest and its intra-partner bond the longest, so a score that left
+    # out the intra-partner bond would put it on the shortlist.
+    shape = [(1, 1.80, 2.50, -10.000), (2, 1.85, 1.90, -10.002),
+             (3, 1.90, 1.90, -10.004), (4, 1.85, 1.95, -10.003),
+             (5, 2.00, 1.90, -10.001)]
+    poses = [pool.Pose(index, tuple(_pool_atoms(cross, inside)), energy)
+             for index, cross, inside, energy in shape]
+    scores = {index: cross + inside for index, cross, inside, _e in shape}
+    # Poses 3 and 4 tie at 3.80 A; pose 3's lower energy ranks first.
+    check("poses 3 and 4 tie in score, so the energy breaks it", 
+          abs(scores[3] - scores[4]) < 1e-12 and shape[2][3] < shape[3][3],
+          f"{scores}")
+
+    chosen = pool.shortlist(document, poses, 3)
+    check("the three closest are 2, 3 and 4, and pose 1's short cross bond does "
+          "not save it",
+          [p.index for p in chosen] == [2, 3, 4],
+          [p.index for p in chosen])
+
+    duplicate = pool.Pose(6, tuple(_pool_atoms(1.85, 1.90)), -10.002)
+    four = pool.shortlist(document, poses + [duplicate], 4)
+    check("a duplicate takes no place, so the fourth place goes to pose 5",
+          [p.index for p in four] == [2, 3, 4, 5], [p.index for p in four])
+    check("N above 3 grows the shortlist", len(four) == 4, len(four))
+
+
+def test_propose_resolve_counts_a_bond_formed_inside_a_partner():
+    print("\n#348: --resolve's mapping scores a bond formed inside a partner too")
+    import json
+    import tempfile
+    from pathlib import Path
+
+    from orcamon.core import bondset
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        document = {"schema": 1,
+                    "partners": [
+                        {"label": label, "job": label, "smiles": "",
+                         "elements": ["O", "H", "H"], "bonds": [[0, 1], [0, 2]]}
+                        for label in ("A", "B")],
+                    "changes": [{"atoms": [["B", 1], ["B", 2]], "classes": [0, 0],
+                                 "kind": "formed"}],
+                    "reacting_pair": 0, "source": {"kind": "given"},
+                    "resolved": None}
+        bondset.write(root / "set.json", document)
+        # Two waters. Their hydrogens are 1.852 A apart in the first and 1.92 A
+        # in the second: the mapping that puts B's formed H-H on the first is
+        # the closer one, and the one the base branch's zero-total tie breaks
+        # to is the second.
+        atoms = [("O", 0.0, 0.0, 0.0), ("H", 0.256, 0.926, 0.0),
+                 ("H", 0.256, -0.926, 0.0),
+                 ("O", 5.0, 0.0, 0.0), ("H", 5.96, 0.0, 0.0),
+                 ("H", 4.04, 0.0, 0.0)]
+        failed = _rc_geometry(root, "ec", atoms)
+        code, out, err = _resolve(root, "ec")
+        path = root / "ec.json"
+        resolved = (json.loads(path.read_text())["resolved"]["changes"]
+                    if code == 0 and path.is_file() else None)
+        check("the mapping chosen puts B's formed H-H on the nearer pair",
+              failed is None and resolved is not None
+              and sorted(resolved[0]) == [1, 2], f"{failed or ''} {resolved} "
+              f"{err.strip()[:200]}")
+
+
+def test_pool_scoring_starts_no_process():
+    print("\n#348: scoring a pool runs in process, whatever the pool's size")
+    import os
+    import subprocess
+    from unittest import mock
+
+    from orcamon.core import pool
+
+    documents = [_pool_document() for _ in range(27)]
+    poses = [pool.Pose(index, tuple(_pool_atoms(1.8 + 0.005 * index,
+                                                 1.9 + 0.005 * (index % 5))),
+                       -10.0 - 0.0001 * index)
+             for index in range(1, 49)]
+    with mock.patch.object(subprocess, "Popen",
+                           side_effect=AssertionError("the scorer started a process")), \
+            mock.patch.object(subprocess, "run",
+                              side_effect=AssertionError("the scorer started a process")), \
+            mock.patch.object(os, "fork",
+                              side_effect=AssertionError("the scorer started a process")), \
+            mock.patch.object(os, "posix_spawn",
+                              side_effect=AssertionError("the scorer started a process")):
+        shortlists = [pool.shortlist(document, poses, 3) for document in documents]
+    check("every Candidate's shortlist was scored with no process started",
+          len(shortlists) == 27 and all(len(found) == 3 for found in shortlists),
+          [len(found) for found in shortlists])
+
+
 def test_propose_resolve_refuses_a_reacted_or_resolved_ec():
     print("\n#274: propose --resolve refuses an EC that has reacted and a set that is "
           "already resolved")
@@ -39400,6 +39570,10 @@ TESTS = [
     "test_propose_resolves_a_set_onto_an_encounter_complex",
     "test_propose_resolve_follows_distance_not_list_order",
     "test_propose_resolve_keeps_each_partner_in_one_molecule",
+    "test_the_duplicate_rule_merges_swapped_symmetric_atoms",
+    "test_the_shortlist_is_the_closest_forming_distances",
+    "test_propose_resolve_counts_a_bond_formed_inside_a_partner",
+    "test_pool_scoring_starts_no_process",
     "test_propose_resolve_refuses_a_reacted_or_resolved_ec",
     "test_derive_writes_a_constraints_block",
     "test_derive_constrains_from_a_resolved_set",

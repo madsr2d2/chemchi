@@ -794,6 +794,7 @@ def _picked(flags: _Flags) -> dict:
 
 def _resolved(opts, set_path: str, argument: str) -> dict:
     """The partner set resolved onto one encounter complex's atoms."""
+    from ...core import pool
     from ...core.edit import bonded_pairs
 
     try:
@@ -809,34 +810,20 @@ def _resolved(opts, set_path: str, argument: str) -> dict:
     observed = graph.graph([atom[0] for atom in atoms],
                            [(i, j, "") for i, j in bonds])
     plan = bondset.partner_graph(document)
-    index, _labels = bondset.numbering(document)
-
-    def distance(first: int, second: int) -> float:
-        import math
-
-        return math.dist(atoms[first][1:], atoms[second][1:])
 
     # One mapping for every change, so a hydrogen that forms one bond and
     # breaks another is the same hydrogen in both. Among the symmetry-
-    # equivalent mappings, the one that puts the set's forming pairs closest.
-    best = None
-    for found in graph.mappings(plan, observed):
-        chosen = [[found[index[tuple(atom)]] for atom in change["atoms"]]
-                  for change in document["changes"]]
-        total = sum(distance(*pair)
-                    for pair, change in zip(chosen, document["changes"])
-                    if change["kind"] == graph.FORMED
-                    and change["atoms"][0][0] != change["atoms"][1][0])
-        key = (total, tuple(found))
-        if best is None or key < best[0]:
-            best = (key, chosen)
-    if best is None:
+    # equivalent mappings, the one that puts the set's forming pairs closest,
+    # a bond formed inside a partner counted too (ADR 0023).
+    found = pool.resolve(document, atoms, bonds)
+    if found is None:
         if graph.mapping(_product_graph(document), observed) is not None:
             raise UsageError(f"{argument} already holds the set's product")
         raise UsageError(f"{argument}: {_why_not_the_partners(document, plan, observed, atoms)}")
 
     copy = dict(document)
-    copy["resolved"] = {"job": argument, "changes": best[1]}
+    copy["resolved"] = {"job": argument,
+                        "changes": [list(pair) for pair in found.changes]}
     return copy
 
 
