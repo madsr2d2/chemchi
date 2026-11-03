@@ -205,7 +205,10 @@ tier. Every energy in it is kJ/mol. It opens with the partners, `GFN2-xTB`,
 the run's solvent and `exploratory, not a result`, the bounds and ceiling
 (`Bounds: form 2, break 2 · ceiling +250`), `Stands at`, the funnel
 `Candidates → stable → under the ceiling → pushed → searched`, the counts
-`First steps · TS found · reactions`, and the Reference line.
+`First steps · TS found · reactions`, and the Reference line. `Stands at: TS
+search finished` means every searched Candidate's own jobs have ended;
+otherwise it counts how many searched Candidates still run, while the funnel's
+`searched` count says how many were entered.
 
 The **Reference** is the separated partners, the zero every TS is measured
 from, and the lowest docked complex on the same scale, labelled as electronic
@@ -215,7 +218,9 @@ job, and a rigid partner's internal xtb optimisation, run once. A Reference
 line that reads `not available: …` says why the reference could not be made
 and that the next call will try again; the heights read blank and the
 IRC-local barriers still show. `--screen` never makes a reference and
-`--status` only reads it.
+`--status` only reads it; in a folder that holds an optimised EC or a TS but
+no `reference.json`, a rewrite reads `not made yet: --push or --ts makes it`.
+That line never claims the folder holds nothing when it holds either.
 
 The table is `## Products, cheapest route first`. A **species** is the
 multiset of molecules at an IRC end, named by enumeration's bond-order SMILES

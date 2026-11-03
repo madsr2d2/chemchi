@@ -25562,7 +25562,8 @@ def test_explore_reference_line_is_true_after_a_rewrite():
               "no optimised" not in after, after)
         check("it says which tier makes the reference",
               "--push" in after and "--ts" in after, after)
-        code, out, err = _explore(root, folder, "--push", "--ceiling", "-1")
+        # -100 kJ/mol is below the Candidate's -41.8 kJ/mol screen energy.
+        code, out, err = _explore(root, folder, "--push", "--ceiling", "-100")
         check("a --push with nothing under the ceiling says the same",
               code == 0 and "--push" in line() and "--ts" in line()
               and "no optimised" not in line(),

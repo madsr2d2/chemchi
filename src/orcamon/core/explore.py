@@ -594,6 +594,13 @@ def push_states(arm, tree, document: dict, candidates: list, cores: int) -> dict
     lowest, so `--top` ranks by the best start (#316)."""
     states = {}
     for candidate in candidates:
+        # A Candidate with no encounter complex on disk holds no push job, so
+        # it costs no reader and no plan: a screen's render stays independent
+        # of how many Candidates the document holds (#343).
+        if not any((Path(tree) / f"c{candidate['rank']}").glob("ec-*")):
+            states[candidate["rank"]] = {"peak": None, "reached": False,
+                                         "peaks": {}}
+            continue
         plan = plan_for(arm, tree, document, candidate, cores, stage="push")
         numbers = ec_numbers(plan, plan.dock)
         peaks, reached = {}, False
@@ -1766,10 +1773,32 @@ def stands_at(document: dict, counts: dict, tree=None, reader=None) -> str:
     minutes = _minutes_text(_recorded_minutes(
         reader, tree, _TIER_PATTERNS.get(tier, ())))
     if tier == "ts":
-        done, total = counts.get("searched", 0), counts.get("pushed", 0)
-        if total and done >= total:
+        # "Searched" only means a TS input was written: the search is finished
+        # when every searched Candidate's own jobs have ended, and otherwise
+        # the line counts the ones still running (#343).
+        rows = counts.get("candidates") or []
+        if isinstance(rows, dict):
+            rows = list(rows.values())
+        searched = [row["rank"] for row in rows
+                    if ts_started(tree, row["rank"])]
+        if reader is None:
+            done, total = counts.get("searched", 0), counts.get("pushed", 0)
+            return (f"Stands at: TS search, {done} of {total} Candidates "
+                    f"searched{minutes}")
+        view = chain.View(reader)
+        running = 0
+        for rank in searched:
+            base = Path(tree) / f"c{rank}"
+            jobs = [job for ec in sorted(base.glob("ec-*"))
+                    for job in _chain_jobs(reader, f"c{rank}/{ec.name}")
+                    if "/ts" in job]
+            if any(chain.job_end(view, job).kind
+                   in ("running", "killed", "never run") for job in jobs):
+                running += 1
+        if not running:
             return f"Stands at: TS search finished{minutes}"
-        return f"Stands at: TS search, {done} of {total} Candidates searched{minutes}"
+        return (f"Stands at: TS search, {running} of {len(searched)} Candidates "
+                f"still running{minutes}")
     if tier == "push":
         done, total = counts.get("pushed", 0), counts.get("kept", 0)
         if total and done >= total:
@@ -1814,18 +1843,22 @@ def _kept_count(document: dict, counts: dict) -> int:
 def summary_head(document: dict, counts: dict, tree=None, reader=None,
                  reference: dict | None = None,
                  reference_note: str | None = None,
-                 first_steps: int | None = None) -> list:
+                 first_steps: int | None = None,
+                 reference_due: bool = False) -> list:
     """`explore.md`'s head: the partners, the level and solvent, the bounds
     and ceiling, where the folder stands, the funnel and counts that `--ts`
     prints, and the reference the TS heights are measured from (#337,
     #338)."""
     title = " + ".join(partner.get("smiles") or "?"
                        for partner in document["partners"])
+    # The funnel counts what the folder has reached, so a ceiling lowered
+    # after a push cannot read "under the ceiling 0 -> pushed 1" (#343).
+    kept = max(_kept_count(document, counts), counts.get("pushed", 0))
     lines = [f"# {title}", _level_line(document), _bounds_line(document), "",
              stands_at(document, counts, tree, reader),
              (f"Candidates {counts['candidate_count']} \u2192 "
               f"stable {counts['stable']} \u2192 "
-              f"under the ceiling {_kept_count(document, counts)} \u2192 "
+              f"under the ceiling {kept} \u2192 "
               f"pushed {counts['pushed']} \u2192 searched {counts['searched']}"),
              (f"First steps {first_steps} \u00b7 " if first_steps is not None else "")
              + f"TS found {counts['ts']} \u00b7 reactions {counts['reactions']}",
@@ -1839,6 +1872,10 @@ def summary_head(document: dict, counts: dict, tree=None, reader=None,
                      "(electronic energy, no entropy)")
     elif reference_note:
         lines.append(f"Reference: not available: {reference_note}")
+    elif reference_due:
+        # The folder holds what a reference is made from, so saying it holds
+        # nothing would be false (#343).
+        lines.append("Reference: not made yet: --push or --ts makes it")
     else:
         lines.append("Reference: not made yet: no optimised encounter complex "
                      "or TS")
@@ -2104,12 +2141,26 @@ def _render_step(step, reference, names) -> list:
     return lines
 
 
+def _found_by_rank(records: list) -> dict:
+    """The passing TS jobs each Candidate holds, the duplicate rule's merged
+    jobs included. A failed EC line may name only one of these: a TS job that
+    merely ran is no TS found (#343)."""
+    found: dict = {}
+    for record in records:
+        found.setdefault(record["candidate"]["rank"], []).append(record["job"])
+        for job in record.get("duplicates") or []:
+            rank = int(job.split("/", 1)[0].lstrip("c"))
+            found.setdefault(rank, []).append(job)
+    return found
+
+
 def render_table(document: dict, candidates: list, records: list,
                  misses: list, counts: dict, unsearched=None,
                  held=None, tree=None, reader=None,
                  reference: dict | None = None,
                  reference_note: str | None = None,
-                 names: list | None = None) -> str:
+                 names: list | None = None,
+                 reference_due: bool = False) -> str:
     """`explore.md`: the head, then the products cheapest route first, each
     with its steps, their ends and every distinct TS; then the Candidates
     that ended without one per EC; then the refinement's next steps. A step
@@ -2124,7 +2175,7 @@ def render_table(document: dict, candidates: list, records: list,
     _states(steps, reactants, nodes, reach, parent, depth, dist, notes)
     first_steps = sum(1 for step in steps if step.state == "first")
     lines = summary_head(document, counts, tree, reader, reference,
-                         reference_note, first_steps)
+                         reference_note, first_steps, reference_due)
     lines += ["Barriers are exploratory GFN2-xTB, E(TS) \u2212 E(RC) and every "
               "height is E(TS) \u2212 E(separated partners); \u0394G\u2021 has no "
               "standard-state term here because RC, TS and PC are one species each.",
@@ -2196,9 +2247,11 @@ def render_table(document: dict, candidates: list, records: list,
             lines.append(f"- c{candidate['rank']} {stage}")
         else:
             lines.append(f"- c{candidate['rank']} ended without a TS: {stage}")
+    found_jobs = _found_by_rank(records)
     for row in counts.get("candidates") or []:
+        jobs = found_jobs.get(row["rank"]) or []
+        found = f" (TS found: {', '.join(jobs)})" if jobs else ""
         for entry in row.get("ec_stages") or []:
-            found = f" (TS found: {row['ts']})" if row.get("ts") else ""
             lines.append(f"- {entry['ec']}: {entry['stage']}"
                          + (f": {entry['reason']}" if entry.get("reason") else "")
                          + found)
@@ -2333,10 +2386,15 @@ def read_status(tree, document: dict, arm=None, cores: int = 1,
         row["reached"] = bool(states.get(rank, {}).get("reached"))
         row["push_peaks"] = states.get(rank, {}).get("peaks") or {}
         folder = tree / f"c{rank}"
+        if not any(folder.glob("ec-*")):
+            # No encounter complex of this Candidate is on disk, so there is
+            # no chain to plan and no job to read: a screen's render costs the
+            # same per candidate with jobs, not per Candidate (#343).
+            row["stage"] = "not pushed"
+            continue
         pushed_here = (states[rank].get("peak") is not None if rank in states
-                       else folder.is_dir() and any(
-                           (ec / "push" / "s1").is_dir()
-                           for ec in sorted(folder.glob("ec-*"))))
+                       else any((ec / "push" / "s1").is_dir()
+                                for ec in sorted(folder.glob("ec-*"))))
         try:
             # The TS tier's plan, so `waits_for_a_search` reads the step
             # after the Target complex (#322); a status line's stage does not

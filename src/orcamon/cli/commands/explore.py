@@ -680,10 +680,13 @@ def _render_summary(arm, folder: Path, document: dict, cores: int = 1,
         except Exception:  # noqa: BLE001 -- a tree that cannot answer has no peaks
             states = {}
     peaks = {rank: state["peak"] for rank, state in states.items()}
-    pushed = [candidate for candidate in chosen
-              if peaks.get(candidate["rank"]) is not None]
     try:
-        records = explore.ts_records(arm, folder, document, pushed, cores)
+        # Reading is the whole folder's, not the current ceiling's: a TS an
+        # earlier tier found stays listed when the ceiling is lowered or the
+        # tier is run again (#343).
+        searched = [candidate for candidate in document["candidates"]
+                    if explore.ts_started(folder, candidate["rank"])]
+        records = explore.ts_records(arm, folder, document, searched, cores)
     except Exception:  # noqa: BLE001 -- the same tree cannot be read
         records = []
     # Every Candidate that has a passing TS, including one whose TS the
@@ -698,13 +701,22 @@ def _render_summary(arm, folder: Path, document: dict, cores: int = 1,
         for job in record.get("duplicates") or []:
             found_ranks.add(int(job.split("/", 1)[0].lstrip("c")))
     if selected is None:
-        selected = pushed
+        # A tier other than `--ts` has no evidence of a --top's choice, so
+        # every pushed but unsearched Candidate keeps the advice to raise it
+        # (#343).
+        selected = []
     reports = reports or {}
     missed, unsearched, held = [], [], []
     selected_ranks = {candidate["rank"] for candidate in selected}
     for candidate in chosen:
         rank = candidate["rank"]
         if rank in found_ranks:
+            continue
+        if not any((folder / f"c{rank}").glob("ec-*")):
+            # No encounter complex of the Candidate is on disk, so it was
+            # never pushed; reading a plan for it would cost a reader per
+            # Candidate (#343).
+            missed.append((candidate, explore.NOT_PUSHED))
             continue
         try:
             plan = explore.plan_for(arm, folder, document, candidate, cores,
@@ -735,11 +747,14 @@ def _render_summary(arm, folder: Path, document: dict, cores: int = 1,
     try:
         counts = explore.read_status(folder, document, arm, cores=cores,
                                      records=records, reader=reader)
+        due = (reference is None and reference_note is None
+               and explore.reference_wanted(folder))
         table = explore.render_table(document, chosen, records, missed, counts,
                                      unsearched, held, tree=folder,
                                      reader=reader, reference=reference,
                                      reference_note=reference_note,
-                                     names=_species_names(document, records))
+                                     names=_species_names(document, records),
+                                     reference_due=due)
     finally:
         reader.close()
     (folder / "explore.md").write_text(table)
