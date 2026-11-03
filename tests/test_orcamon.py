@@ -12893,10 +12893,11 @@ def test_g_moves_atoms_between_the_layers():
                   f"{pane.session.job}")
             pane.set_selection((0,))
             await press("G")
+            refusal = ("this input has no QMAtoms list: G changes the QM region of a "
+                       "multilayer job")
+            await _until(lambda: refusal in seen, 5, pilot)
             check("G on an input without a QMAtoms list refuses and changes nothing",
-                  "this input has no QMAtoms list: G changes the QM region of a "
-                  "multilayer job" in seen
-                  and pane.session.qm_change is None,
+                  refusal in seen and pane.session.qm_change is None,
                   f"{seen!r} {pane.session.qm_change}")
 
             check("G wrote nothing into qmx",
@@ -30617,11 +30618,15 @@ def test_notifications_are_off_by_default():
 # --- The scan reads in full only the opened Job and running Jobs (#204, #207)
 
 async def _settle(app, pilot, seconds=10):
-    """Wait for the first scan to give every Job a status."""
+    """Wait for the first scan to give every Job a status and every row its
+    fact. The worker sets the status; the fact lands later, when the main thread
+    applies the batch, so a slow machine can read between the two."""
     import time as _time
     deadline = _time.monotonic() + seconds
     while _time.monotonic() < deadline and not (
-            app.jobs and all(job.status_known for job in app.jobs)):
+            app.jobs and all(job.status_known
+                             and app.jobs_list.status_fact(job.label) is not None
+                             for job in app.jobs)):
         await pilot.pause(0.05)
 
 
@@ -30657,6 +30662,8 @@ def test_the_scan_reads_in_full_only_the_opened_and_running_jobs():
                       for job in app.jobs),
                   f"{[(j.label, app.jobs_list.status_fact(j.label)) for j in app.jobs]}")
             from orcamon.core import steer
+            # A progress batch can land every fact before the pass writes this.
+            await _until(lambda: steer.read_json(steer.scan_path()) is not None, 10, pilot)
             doc = steer.read_json(steer.scan_path())
             check("the scan-cost file's jobs are the Jobs read in full",
                   doc is not None
