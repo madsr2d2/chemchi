@@ -23,7 +23,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 
-from ...core import candidates, explore, runner
+from ...core import candidates, chain, explore, runner
 from ...core.geometry import read_xyz
 from ...core.units import EH_TO_KJ_PER_MOL, KCAL_TO_KJ
 from ..constants import EXIT_OK
@@ -46,9 +46,10 @@ TS_MINUTES = 3.5
 # `candidates.json` keeps; the package's constants convert it.
 HARTREE_KCAL = EH_TO_KJ_PER_MOL / KCAL_TO_KJ
 
-# The Energy ceiling's counts the screen prints, in kJ/mol, and its default.
-CEILINGS = (125, 250, 375)
-DEFAULT_CEILING = 250
+# The Energy ceiling's counts the screen prints, in kJ/mol, and its default:
+# `core.explore` holds both for the funnel too (#335, #337).
+CEILINGS = explore.CEILINGS
+DEFAULT_CEILING = explore.DEFAULT_CEILING
 
 # How long one xtb optimisation may take before the species counts as
 # unscreened. The screen is analysis, not a job: nothing survives the call.
@@ -326,6 +327,9 @@ def _status_lines(document: dict, counts: dict) -> list:
             f"{'reached the product' if row['reached'] else 'not reached'}  "
             f"{peaks or 'no push peak'}  "
             f"{_ts_text(row)}")
+        for entry in row.get("ec_stages") or []:
+            lines.append(f"  {entry['ec']}: {entry['stage']}"
+                         + (f": {entry['reason']}" if entry.get("reason") else ""))
     return lines
 
 
@@ -505,10 +509,15 @@ def _run_push(flags: _Flags, document: dict, path: Path) -> tuple:
                 arm, folder, document, "ec-*/ts/**/job.inp", TS_MINUTES,
                 wanted, per_candidate)
             peaks = states
+            _render_summary(arm, folder, document, cores, chosen=chosen,
+                            states=states)
     else:
         wanted = 0
         minutes = 0.0
         peaks = {}
+        with explore.launcher() as launcher:
+            arm = explore.Arm(launcher[0], launcher[1])
+            _render_summary(arm, folder, document, 1, chosen=chosen, states={})
     reached = sum(1 for state in peaks.values() if state["reached"])
     pushed = sum(1 for state in peaks.values() if state["peak"] is not None)
     if mapped:
@@ -530,6 +539,84 @@ def chain_view(folder: Path, arm) -> object:
     from ...core.chain import Reader, View
 
     return View(Reader(arm, folder))
+
+
+def _render_summary(arm, folder: Path, document: dict, cores: int = 1,
+                    chosen=None, states=None, selected=None, reports=None,
+                    stopped: bool = False, notes=None) -> dict:
+    """Write `explore.md` from what the folder holds, at any tier. Rendering
+    reads the whole folder, so a `--screen` or `--push` run again keeps the
+    TSs an earlier `--ts` found, and nothing comes from the clock (#337).
+    Returns the status document the tier's lines print."""
+    mapping = explore.one_consent(document)
+    ceiling = (None if mapping or document["ceiling"] is None
+               else document["ceiling"] * KCAL_TO_KJ)
+    if chosen is None:
+        chosen = explore.chosen(document, ceiling, bool(document["open_shell"]))
+    if states is None:
+        try:
+            states = explore.push_states(arm, folder, document, chosen, cores)
+        except Exception:  # noqa: BLE001 -- a tree that cannot answer has no peaks
+            states = {}
+    peaks = {rank: state["peak"] for rank, state in states.items()}
+    pushed = [candidate for candidate in chosen
+              if peaks.get(candidate["rank"]) is not None]
+    try:
+        records = explore.ts_records(arm, folder, document, pushed, cores)
+    except Exception:  # noqa: BLE001 -- the same tree cannot be read
+        records = []
+    # Every Candidate that has a passing TS, including one whose TS the
+    # duplicate rule merged into another Candidate's.
+    found_ranks = set()
+    for record in records:
+        found_ranks.add(record["candidate"]["rank"])
+        for job in record.get("duplicates") or []:
+            found_ranks.add(int(job.split("/", 1)[0].lstrip("c")))
+    if selected is None:
+        selected = pushed
+    reports = reports or {}
+    missed, unsearched, held = [], [], []
+    selected_ranks = {candidate["rank"] for candidate in selected}
+    for candidate in chosen:
+        rank = candidate["rank"]
+        if rank in found_ranks:
+            continue
+        try:
+            plan = explore.plan_for(arm, folder, document, candidate, cores,
+                                    stage="ts")
+            numbers = explore.ec_numbers(plan, plan.dock)
+            stage = explore.miss_stage(plan, candidate, numbers,
+                                       pushed=peaks.get(rank) is not None)
+        except Exception:  # noqa: BLE001 -- a Candidate the tree cannot plan answers nothing
+            continue
+        if stage.startswith(explore.NOT_FINISHED + ":"):
+            if notes is not None:
+                notes.append(f"c{rank} {stage}")
+        if stage != explore.NOT_SEARCHED:
+            missed.append((candidate, stage))
+        elif rank in selected_ranks:
+            # --top selected it and its search did not start: a refusal's
+            # note says why (#323).
+            report = reports.get(rank)
+            note = ("; ".join(report.refusals) if report and report.refusals
+                    else "the run stopped before it" if stopped
+                    else "its search did not start")
+            held.append((candidate, note))
+        else:
+            # Pushed, but no --top has searched it: the person releases it
+            # with a larger --top, so it is not a chain miss (#313).
+            unsearched.append((candidate, peaks[rank]))
+    reader = chain.Reader(arm, folder)
+    try:
+        counts = explore.read_status(folder, document, arm, cores=cores,
+                                     records=records, reader=reader)
+        table = explore.render_table(document, chosen, records, missed, counts,
+                                     unsearched, held, tree=folder,
+                                     reader=reader)
+    finally:
+        reader.close()
+    (folder / "explore.md").write_text(table)
+    return counts
 
 
 def _run_ts(flags: _Flags, document: dict, path: Path) -> tuple:
@@ -586,45 +673,9 @@ def _run_ts(flags: _Flags, document: dict, path: Path) -> tuple:
             # and the stop's own (#322).
             stopped = True
             notes.append(str(stop))
-        records = explore.ts_records(arm, folder, document, pushed, cores)
-        # Every Candidate that has a passing TS, including one whose TS the
-        # duplicate rule merged into another Candidate's.
-        found_ranks = set()
-        for record in records:
-            found_ranks.add(record["candidate"]["rank"])
-            for job in record.get("duplicates") or []:
-                found_ranks.add(int(job.split("/", 1)[0].lstrip("c")))
-        missed, unsearched, held = [], [], []
-        selected_ranks = {candidate["rank"] for candidate in selected}
-        for candidate in chosen:
-            rank = candidate["rank"]
-            if rank in found_ranks:
-                continue
-            plan = explore.plan_for(arm, folder, document, candidate, cores,
-                                    stage="ts")
-            numbers = explore.ec_numbers(plan, plan.dock)
-            stage = explore.miss_stage(plan, candidate, numbers,
-                                       pushed=peaks.get(rank) is not None)
-            if stage.startswith(explore.NOT_FINISHED + ":"):
-                notes.append(f"c{rank} {stage}")
-            if stage != explore.NOT_SEARCHED:
-                missed.append((candidate, stage))
-            elif rank in selected_ranks:
-                # --top selected it and its search did not start: a refusal's
-                # note says why (#323).
-                report = reports.get(rank)
-                note = ("; ".join(report.refusals) if report and report.refusals
-                        else "the run stopped before it" if stopped
-                        else "its search did not start")
-                held.append((candidate, note))
-            else:
-                # Pushed, but no --top has searched it: the person releases
-                # it with a larger --top, so it is not a chain miss (#313).
-                unsearched.append((candidate, peaks[rank]))
-        counts = explore.read_status(folder, document, arm, records=records)
-        table = explore.render_table(document, chosen, records, missed, counts,
-                                     unsearched, held)
-        (folder / "explore.md").write_text(table)
+        counts = _render_summary(arm, folder, document, cores, chosen=chosen,
+                                 states=states, selected=selected,
+                                 reports=reports, stopped=stopped, notes=notes)
     lines = [f"ts: {counts['searched']} Candidates \u00b7 TS found: {counts['ts']} \u00b7 "
              f"reactions: {counts['reactions']}",
              f"wrote {folder / 'explore.md'}"]
@@ -668,6 +719,9 @@ def handler(args) -> Result:
                            "ceiling": _ceiling_kj(document), **extra},
                       lines=lines, code=EXIT_OK, capped=False)
     _run_screen(flags, document, path)
+    with explore.launcher() as launcher:
+        arm = explore.Arm(launcher[0], launcher[1])
+        _render_summary(arm, path.parent, document, 1)
     lines = _screen_lines(document)
     return Result(doc={"folder": str(Path(flags.folder)),
                        "tier": "screen",

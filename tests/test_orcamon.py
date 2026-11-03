@@ -23006,30 +23006,31 @@ def test_explore_duplicates_compare_the_reaction_mode():
 
 
 def _explore_ts_outputs(prepared, rank, second=True, ts_energy=-74.99,
-                        imaginary=-150.0, barriered=True, product=None):
+                        imaginary=-150.0, barriered=True, product=None,
+                        ec="ec-1"):
     """The stand-in outputs of one Candidate's TS tier: the NEB-TS, its IRC,
     and the two endpoints, as `_bench_arm_prepare` writes them. `product`
     gives the PC's geometry when the set needs its own."""
     from pathlib import Path
 
-    base = Path(prepared) / f"c{rank}" / "ec-1"
+    base = Path(prepared) / f"c{rank}" / ec
     atoms = _bench_pair_atoms(1.52)
     modes = (tuple(imaginary) if isinstance(imaginary, (tuple, list))
              else (imaginary,))
     amplitudes = {index: _BENCH_TS_MODE[6]
                   for index in range(6, 6 + len(modes))}
-    _bench_ts(prepared, f"c{rank}/ec-1/ts",
+    _bench_ts(prepared, f"c{rank}/{ec}/ts",
               atoms, imaginary=modes, amplitudes=amplitudes,
               energy=ts_energy)
     (base / "ts" / "job.hess").write_text(
         "$hessian\n  3\n  0.1 0.0 0.0\n  0.0 0.1 0.0\n  0.0 0.0 0.1\n$end\n")
-    _bench_irc10(prepared, f"c{rank}/ec-1/ts/irc",
+    _bench_irc10(prepared, f"c{rank}/{ec}/ts/irc",
                  (2.10, 2.00, 1.90, 1.80, 1.60, 1.40, 1.20, 1.00), pair=(0, 5))
-    _bench_opt(prepared, f"c{rank}/ec-1/ts/RC", _bench_pair_atoms(2.10))
+    _bench_opt(prepared, f"c{rank}/{ec}/ts/RC", _bench_pair_atoms(2.10))
     pc = list(product or _bench_pair_atoms(1.52))
     if second and product is None:
         pc[1], pc[2] = ("H", 0.0, 0.45, 0.0), ("H", 0.0, -0.45, 0.0)
-    _bench_opt(prepared, f"c{rank}/ec-1/ts/PC", pc)
+    _bench_opt(prepared, f"c{rank}/{ec}/ts/PC", pc)
 
 
 def _explore_ts_folder(root, items, source=None):
@@ -24018,7 +24019,7 @@ def test_explore_status_lists_each_candidate_and_bumps_its_schema():
         check("--json carries a candidates list with the same fields",
               code == 0 and isinstance(candidates, list) and len(candidates) == 1
               and set(first) == {"rank", "stage", "reached", "push_peaks", "ts",
-                                 "imaginary_modes"}
+                                 "imaginary_modes", "ec_stages"}
               and first.get("rank") == 1 and first.get("stage") == "hit"
               and first.get("reached") is True
               and list((first.get("push_peaks") or {}).keys()) == ["ec-1"]
@@ -24075,20 +24076,196 @@ def test_explore_counts_agree_between_stdout_and_the_table_header():
             code, out, err = _explore(root, folder, "--ts",
                                       *_explore_binaries(root, standins),
                                       "--cores", "1")
-        header = next((line for line in (folder / "explore.md").read_text().splitlines()
-                       if "TS found" in line and "Candidates" in line), "")
+        text = (folder / "explore.md").read_text().splitlines()
+        funnel = next((line for line in text if line.startswith("Candidates ")), "")
+        counts_line = next((line for line in text
+                            if line.startswith("TS found ") and "reactions" in line), "")
         printed = re.search(r"ts: (\d+) Candidates . TS found: (\d+) . "
                             r"reactions: (\d+)", out)
-        table = re.search(r"searched (\d+) . TS found (\d+) . reactions (\d+)",
-                          header)
+        searched = re.search(r"searched (\d+)", funnel)
+        table = re.search(r"TS found (\d+) . reactions (\d+)", counts_line)
         check("the three numbers are the same on stdout and in the header",
-              code == 0 and printed is not None and table is not None
-              and printed.groups() == table.groups(),
+              code == 0 and printed is not None and searched is not None
+              and table is not None
+              and (searched.group(1), *table.groups()) == printed.groups(),
               f"exit {code} printed {printed and printed.groups()} "
-              f"header {table and table.groups()} {(out + err)[-300:]}")
+              f"header {funnel!r} {counts_line!r} {(out + err)[-300:]}")
         check("two Candidates searched, one distinct TS, one reaction",
               printed is not None and printed.groups() == ("2", "1", "1"),
               f"{printed and printed.groups()}")
+
+
+def _summary(folder):
+    path = folder / "explore.md"
+    return path.read_text() if path.is_file() else ""
+
+
+def test_explore_every_tier_writes_the_summary():
+    print("\n#337: --screen and --push each write explore.md, with the "
+          "partners, level, solvent, bounds, ceiling, stand and funnel")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        entries = [{"rank": 1, "entry": _explore_entry(True, "S2"),
+                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0},
+                    "second": True}]
+        folder, prepared_entries = _explore_folder(root, entries, None)
+        prepared = _explore_prepare(root, [1], prepared_entries)
+        standins = _bench_arm_standins(root)
+        screen = _screen_standin(root, {"C|0|0": {"energy": -10.0},
+                                        "CC|0|0": {"energy": -30.0}})
+        with _screen_env(root):
+            code, out, err = _explore(root, folder, "--screen", "--solvent",
+                                      "none", "--xtb", str(screen),
+                                      "--cores", "1")
+        text = _summary(folder)
+        check("--screen writes explore.md with the screen finished",
+              code == 0 and "Stands at: screen finished" in text,
+              f"exit {code} {text[:500]} {(out + err)[:200]}")
+        check("the head names the partners, the level, solvent and bounds",
+              text.startswith("# C + C\n")
+              and "GFN2-xTB, gas phase \u00b7 exploratory, not a result" in text
+              and "Bounds: form 2, break 2 \u00b7 ceiling +250 (default)" in text,
+              text[:300])
+        check("and the funnel counts the screen's Candidates",
+              "Candidates 1 \u2192 stable 1 \u2192 under the ceiling 1 \u2192 "
+              "pushed 0 \u2192 searched 0" in text, text[:500])
+        with _explore_chain_env(root, folder, prepared):
+            code, out, err = _explore(root, folder, "--push",
+                                      *_explore_binaries(root, standins),
+                                      "--cores", "1")
+        text = _summary(folder)
+        check("--push rewrites it with the push finished",
+              code == 0 and "Stands at: push finished" in text
+              and "pushed 1 \u2192 searched 0" in text
+              and "ceiling +250" in text,
+              f"exit {code} {text[:600]} {(out + err)[:200]}")
+
+
+def test_explore_rewrite_keeps_what_the_folder_holds():
+    print("\n#337: --screen and --push run again in a folder holding a TS "
+          "still list it")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, _prepared, _standins = _fixture_searched(
+            root, "one-hit", _gate_items()[:1])
+        before = _summary(folder)
+        check("the folder holds a TS in explore.md",
+              "c1/ec-1/ts" in before, before[:500])
+        code, out, err = _explore(root, folder, "--screen")
+        screen_text = _summary(folder)
+        check("a second --screen keeps the TS row",
+              code == 0 and "c1/ec-1/ts" in screen_text
+              and "TS found 1" in screen_text,
+              f"exit {code} {screen_text[-600:]} {(out + err)[:200]}")
+        prepared = root / "prepared"
+        with _explore_chain_env(root, folder, prepared):
+            code, out, err = _explore(root, folder, "--push",
+                                      *_explore_binaries(root, _standins))
+        push_text = _summary(folder)
+        check("a second --push keeps it too",
+              code == 0 and "c1/ec-1/ts" in push_text
+              and "TS found 1" in push_text,
+              f"exit {code} {push_text[-600:]} {(out + err)[:200]}")
+
+
+def test_explore_summary_is_the_same_on_a_second_render():
+    print("\n#337: two renders of an unchanged folder give identical text")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, _prepared, _standins = _fixture_searched(
+            root, "one-hit", _gate_items()[:1])
+        first_code, first_out, first_err = _explore(root, folder, "--screen")
+        first = _summary(folder)
+        second_code, second_out, second_err = _explore(root, folder, "--screen")
+        second = _summary(folder)
+        check("two renders are identical, so nothing comes from the clock",
+              first_code == 0 and second_code == 0 and first == second,
+              f"exits {first_code} {second_code} "
+              f"{(first_err + second_err)[:200]} "
+              f"{[line for line in first.splitlines() if 'Stands' in line]}")
+
+
+def test_explore_refusal_writes_no_summary():
+    print("\n#337: a --ts refused for a usage error leaves explore.md as it "
+          "was")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        entries = [{"rank": 1, "entry": _explore_entry(True, "S2"),
+                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0},
+                    "second": True}]
+        folder, _prepared_entries = _explore_folder(root, entries, None)
+        screen = _screen_standin(root, {"C|0|0": {"energy": -10.0},
+                                        "CC|0|0": {"energy": -30.0}})
+        with _screen_env(root):
+            _explore(root, folder, "--screen", "--solvent", "none",
+                     "--xtb", str(screen), "--cores", "1")
+        before = _summary(folder)
+        code, out, err = _explore(root, folder, "--ts")
+        check("--ts is refused before any work",
+              code == 2 and "--push" in (out + err),
+              f"exit {code} {(out + err)[:300]}")
+        check("and explore.md is unchanged",
+              before and _summary(folder) == before,
+              f"before {before[:200]!r} after {_summary(folder)[:200]!r}")
+
+
+def test_explore_reports_failures_per_ec():
+    print("\n#337: a Candidate with a TS in one EC and a failed job in "
+          "another shows both, with the reason, in explore.md and --status")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, prepared, _entry = _explore_three_ec_folder(root, numbers=(1, 2))
+        # EC 1 finds a passing TS; EC 2's NEB-TS fails its gate and its push
+        # fallback then fails outright.
+        _explore_ts_outputs(prepared, 1, ec="ec-1")
+        standins = _bench_arm_standins(root)
+        with _explore_failure_env(fail="c1/ec-2/push/ts", kind="other"):
+            with _explore_chain_env(root, folder, prepared):
+                code, out, err = _explore(root, folder, "--ts",
+                                          *_explore_binaries(root, standins),
+                                          "--cores", "1")
+        text = _summary(folder)
+        check("the table names EC 1's TS and EC 2's failure together",
+              code == 0 and "c1/ec-1/ts" in text
+              and any(line.startswith("- c1/ec-2: job failed:") for line in text.splitlines()),
+              f"exit {code} {text[-600:]} {(out + err)[:300]}")
+        check("the failed EC line carries the reason and the TS found",
+              any(line.startswith("- c1/ec-2: job failed:")
+                  and "error termination" in line and "TS found: c1/ec-1/ts"
+                  in line for line in text.splitlines()),
+              [line for line in text.splitlines() if "c1/ec-2" in line])
+        code, out, err = _explore(root, folder, "--status")
+        check("--status's text names the same EC failure",
+              code == 0 and any(line.strip().startswith("c1/ec-2:")
+                                and "job failed" in line
+                                and "error termination" in line
+                                for line in out.splitlines()),
+              f"exit {code} {out[-500:]} {err[-200:]}")
+        code, doc, err = _json(["--root", str(root), "--liveness", "mtime",
+                                "--no-cache", "explore", str(folder),
+                                "--status"])
+        first = ((doc or {}).get("candidates") or [{}])[0]
+        stages = {entry.get("ec"): entry for entry in first.get("ec_stages") or []}
+        check("and the JSON row carries the per-EC facts",
+              code == 0 and "c1/ec-2" in stages
+              and stages["c1/ec-2"].get("stage") == "job failed"
+              and "error termination" in stages["c1/ec-2"].get("reason", ""),
+              f"{first.get('ec_stages')} {err[-200:]}")
 
 
 def test_explore_push_peak_is_the_best_ec_and_top_picks_it():
@@ -37192,6 +37369,11 @@ SLOW_TESTS = [
     "test_explore_names_a_candidate_by_its_furthest_ec_stage",
     "test_explore_status_lists_each_candidate_and_bumps_its_schema",
     "test_explore_counts_agree_between_stdout_and_the_table_header",
+    "test_explore_every_tier_writes_the_summary",
+    "test_explore_rewrite_keeps_what_the_folder_holds",
+    "test_explore_summary_is_the_same_on_a_second_render",
+    "test_explore_refusal_writes_no_summary",
+    "test_explore_reports_failures_per_ec",
     "test_explore_failed_push_is_retried_once_the_fault_is_gone",
     "test_explore_ctrl_c_leaves_a_resumable_push_folder",
     "test_explore_does_not_rerun_a_neb_ts_that_already_failed",
@@ -37704,6 +37886,11 @@ TESTS = [
     "test_explore_ranks_job_failed_lowest_and_the_docs_name_it",
     "test_explore_status_is_capped_by_max_lines",
     "test_explore_counts_agree_between_stdout_and_the_table_header",
+    "test_explore_every_tier_writes_the_summary",
+    "test_explore_rewrite_keeps_what_the_folder_holds",
+    "test_explore_summary_is_the_same_on_a_second_render",
+    "test_explore_refusal_writes_no_summary",
+    "test_explore_reports_failures_per_ec",
     "test_explore_push_peak_is_the_best_ec_and_top_picks_it",
     "test_explore_failed_push_is_retried_once_the_fault_is_gone",
     "test_explore_ctrl_c_leaves_a_resumable_push_folder",

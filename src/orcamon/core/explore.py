@@ -34,6 +34,11 @@ from .units import EH_TO_KJ_PER_MOL, KCAL_TO_KJ
 # The top-K's default, per docking.
 TOP = 10
 
+# The Energy ceiling's counts the screen prints, in kJ/mol, and its default.
+# The screen and `explore.md`'s funnel both read them here (#337).
+CEILINGS = (125, 250, 375)
+DEFAULT_CEILING = 250
+
 # A run's stages, least advanced first: the furthest any of its encounter
 # complexes reached. `orcamon explore` names a Candidate's outcome in the same
 # words, so one implementation decides both (#313). A chain that ended on a
@@ -1407,30 +1412,157 @@ def result_counts(tree, candidates: list, records: list) -> dict:
             "reactions": len(reaction_groups(records))}
 
 
+# The jobs whose recorded wall times a tier's `Stands at` adds up. A tier's
+# minutes are the jobs' own, never the clock's, so two renders of one folder
+# agree (#337).
+_TIER_PATTERNS = {
+    "screen": (),
+    "push": ("c*/ec-*/opt/job.inp", "c*/ec-*/align/s*/job.inp",
+             "c*/ec-*/aligned/job.inp", "c*/ec-*/aligned-constrained/job.inp",
+             "c*/ec-*/push/s*/job.inp", "c*/ec-*/target/job.inp"),
+    "ts": ("c*/ec-*/ts/job.inp", "c*/ec-*/ts/*/job.inp",
+           "c*/ec-*/ts/irc/job.inp", "c*/ec-*/push/ts/job.inp",
+           "c*/ec-*/push/ts/*/job.inp"),
+}
+
+
+def _screened_count(document: dict) -> int:
+    return sum(1 for candidate in document["candidates"]
+               if candidate["screen"] is not None)
+
+
+def _tier(tree, counts: dict, document: dict) -> str:
+    """The furthest tier the folder holds: `ts`, `push`, `screen` or `none`."""
+    tree = Path(tree)
+    if counts.get("searched") or counts.get("neb") or counts.get("ts") \
+            or any(tree.glob("c*/ec-*/ts/job.inp")) \
+            or any(tree.glob("c*/ec-*/push/ts/job.inp")):
+        return "ts"
+    if counts.get("pushed") or any(tree.glob("c*/ec-*/push/s1/job.inp")) \
+            or any(tree.glob("dock-*")):
+        return "push"
+    if _screened_count(document):
+        return "screen"
+    return "none"
+
+
+def _recorded_minutes(reader, tree, patterns) -> float | None:
+    """The jobs of one tier whose output recorded a wall time, added up in
+    minutes; None when none recorded one. A reader that cannot answer adds
+    nothing."""
+    if reader is None:
+        return None
+    tree = Path(tree)
+    total, found = 0.0, False
+    for pattern in patterns:
+        for path in tree.glob(pattern):
+            job = str(path.parent.relative_to(tree))
+            document = reader.json("show", job, "--json") or {}
+            wall = (document.get("job") or {}).get("wall_time_s")
+            if isinstance(wall, (int, float)):
+                total += wall
+                found = True
+    return total / 60.0 if found else None
+
+
+def _minutes_text(minutes: float | None) -> str:
+    if minutes is None:
+        return ""
+    if minutes < 90:
+        return f", {minutes:.0f} min"
+    return f", {minutes / 60:.1f} h"
+
+
+def stands_at(document: dict, counts: dict, tree=None, reader=None) -> str:
+    """`Stands at`: the furthest tier the folder holds, whether that tier is
+    finished or how many of its targets are done, and the minutes its own
+    jobs recorded (#337)."""
+    if tree is None:
+        return "Stands at: not read"
+    tier = _tier(tree, counts, document)
+    minutes = _minutes_text(_recorded_minutes(
+        reader, tree, _TIER_PATTERNS.get(tier, ())))
+    if tier == "ts":
+        done, total = counts.get("searched", 0), counts.get("pushed", 0)
+        if total and done >= total:
+            return f"Stands at: TS search finished{minutes}"
+        return f"Stands at: TS search, {done} of {total} Candidates searched{minutes}"
+    if tier == "push":
+        done, total = counts.get("pushed", 0), counts.get("kept", 0)
+        if total and done >= total:
+            return f"Stands at: push finished{minutes}"
+        return f"Stands at: push, {done} of {total} Candidates pushed{minutes}"
+    if tier == "screen":
+        done = _screened_count(document)
+        total = len(document["candidates"])
+        if done >= total:
+            return f"Stands at: screen finished{minutes}"
+        return f"Stands at: screen, {done} of {total} Candidates screened{minutes}"
+    return "Stands at: screen not run"
+
+
+def _level_line(document: dict) -> str:
+    solvent = document.get("solvent")
+    medium = f"ALPB({solvent})" if solvent else "gas phase"
+    return f"GFN2-xTB, {medium} \u00b7 exploratory, not a result"
+
+
+def _bounds_line(document: dict) -> str:
+    bounds = document.get("bounds") or {}
+    ceiling = document.get("ceiling")
+    line = (f"Bounds: form {bounds.get('max_form', 0)}, "
+            f"break {bounds.get('max_break', 0)}")
+    if ceiling is not None:
+        return line + f" \u00b7 ceiling +{round(ceiling * KCAL_TO_KJ, 1):g}"
+    if one_consent(document):
+        return line + " \u00b7 ceiling none"
+    return line + f" \u00b7 ceiling +{DEFAULT_CEILING} (default)"
+
+
+def _kept_count(document: dict, counts: dict) -> int:
+    """The funnel's `under the ceiling`: the stored ceiling's count, or -- on
+    a folder a `--screen` has only just written -- the recommended default's,
+    the same one the screen prints (#337)."""
+    if document.get("ceiling") is not None or one_consent(document):
+        return counts["kept"]
+    return len(kept(document, DEFAULT_CEILING, bool(document["open_shell"])))
+
+
+def summary_head(document: dict, counts: dict, tree=None, reader=None) -> list:
+    """`explore.md`'s head: the partners, the level and solvent, the bounds
+    and ceiling, where the folder stands, and the funnel and counts that
+    `--ts` prints (#337)."""
+    title = " + ".join(partner.get("smiles") or "?"
+                       for partner in document["partners"])
+    lines = [f"# {title}", _level_line(document), _bounds_line(document), "",
+             stands_at(document, counts, tree, reader),
+             (f"Candidates {counts['candidate_count']} \u2192 "
+              f"stable {counts['stable']} \u2192 "
+              f"under the ceiling {_kept_count(document, counts)} \u2192 "
+              f"pushed {counts['pushed']} \u2192 searched {counts['searched']}"),
+             f"TS found {counts['ts']} \u00b7 reactions {counts['reactions']}",
+             ""]
+    return lines
+
+
 def render_table(document: dict, candidates: list, records: list,
                  misses: list, counts: dict, unsearched=None,
-                 held=None) -> str:
-    """`explore.md`: one row per observed reaction, then each reaction's
-    distinct TSs, then the Candidates that ended without one, and apart from
-    them the Candidates a `--top` left unsearched, with their push peak.
-    `held` lists the selected Candidates whose search did not start, each
-    with its note; a Candidate that has not finished reads `not finished`,
-    not a miss (#323)."""
+                 held=None, tree=None, reader=None) -> str:
+    """`explore.md`: the head, one row per observed reaction, then each
+    reaction's distinct TSs, then the Candidates that ended without one per
+    EC, and apart from them the Candidates a `--top` left unsearched, with
+    their push peak. `held` lists the selected Candidates whose search did
+    not start, each with its note; a Candidate that has not finished reads
+    `not finished`, not a miss (#323)."""
     groups = reaction_groups(records)
     groups.sort(key=lambda group: (min(item["barrier"] if item["barrier"]
                                        is not None else float("inf")
                                        for item in group),
                                    changes_text(group[0]["reaction"]["changes"])))
-    lines = [f"# The reactions of {' + '.join(partner.get('smiles') or '?' for partner in document['partners'])}",
-             "",
-             (f"Candidates {counts['candidate_count']} \u00b7 stable {counts['stable']} \u00b7 "
-              f"under the ceiling {counts['kept']} \u00b7 pushed {counts['pushed']} \u00b7 "
-              f"reached the product {counts['reached']} \u00b7 searched {counts['searched']} \u00b7 "
-              f"TS found {counts['ts']} \u00b7 reactions {counts['reactions']}"),
-             "",
-             "Barriers are exploratory GFN2-xTB, E(TS) \u2212 E(RC); \u0394G\u2021 has "
-             "no standard-state term here because RC, TS and PC are one species each.",
-             ""]
+    lines = summary_head(document, counts, tree, reader)
+    lines += ["Barriers are exploratory GFN2-xTB, E(TS) \u2212 E(RC); \u0394G\u2021 has "
+              "no standard-state term here because RC, TS and PC are one species each.",
+              ""]
     if groups:
         lines += ["| reaction | changes | reaction energy (kJ/mol) | best barrier (kJ/mol) |",
                   "|---|---|---|---|"]
@@ -1458,12 +1590,19 @@ def render_table(document: dict, candidates: list, records: list,
                     f"c{record['candidate']['rank']} | "
                     + ", ".join(f"`{path}`" for path in seed) + " |")
             lines.append("")
+    lines += ["## Candidates with no TS, and why", ""]
     for candidate, stage in misses:
         if stage.startswith(NOT_FINISHED + ":"):
             lines.append(f"- c{candidate['rank']} {stage}")
         else:
             lines.append(f"- c{candidate['rank']} ended without a TS: {stage}")
-    if misses:
+    for row in counts.get("candidates") or []:
+        for entry in row.get("ec_stages") or []:
+            found = f" (TS found: {row['ts']})" if row.get("ts") else ""
+            lines.append(f"- {entry['ec']}: {entry['stage']}"
+                         + (f": {entry['reason']}" if entry.get("reason") else "")
+                         + found)
+    if misses or any(row.get("ec_stages") for row in counts.get("candidates") or []):
         lines.append("")
     for candidate, note in held or []:
         lines.append(f"- c{candidate['rank']} {NOT_SEARCHED}: {note}")
@@ -1483,8 +1622,30 @@ def _number(value, sign: str = "") -> str:
     return f"{value:{sign}.1f}"
 
 
+def _ec_stages(reader, ecs: list) -> list:
+    """Every EC of a Candidate that ended without a passing TS, with its
+    stage and reason. `hit` is the one stage that has a TS, so it is left
+    out; a `not finished` EC keeps its job and status as the reason (#337)."""
+    found = []
+    for ec in ecs:
+        try:
+            answer = ec_stage(reader, ec)
+        except Exception:  # noqa: BLE001 -- one EC that cannot be read answers nothing
+            continue
+        if answer is None or answer["stage"] == "hit":
+            continue
+        entry = {"ec": ec, "stage": answer["stage"]}
+        reason = answer.get("reason")
+        if answer["stage"] == NOT_FINISHED:
+            reason = f"{answer.get('job', '')} ({answer.get('status', '')})"
+        if reason:
+            entry["reason"] = " ".join(str(reason).split())
+        found.append(entry)
+    return found
+
+
 def read_status(tree, document: dict, arm=None, cores: int = 1,
-                records: list | None = None) -> dict:
+                records: list | None = None, reader=None) -> dict:
     """The totals and each Candidate's state `--status` prints.
 
     A count is a result, not an attempt: `reached` counts the Candidates whose
@@ -1498,7 +1659,7 @@ def read_status(tree, document: dict, arm=None, cores: int = 1,
                if candidate["screen"] is not None]
     rows = {candidate["rank"]: {
         "rank": candidate["rank"], "stage": "not pushed", "reached": False,
-        "push_peaks": {}, "ts": None}
+        "push_peaks": {}, "ts": None, "ec_stages": []}
         for candidate in document["candidates"]}
     counts = {
         "candidates": rows,
@@ -1532,7 +1693,8 @@ def read_status(tree, document: dict, arm=None, cores: int = 1,
                                 for candidate in document["candidates"]]
         counts.update(result_counts(tree, document["candidates"], []))
         return counts
-    reader = chain.Reader(arm, tree)
+    if reader is None:
+        reader = chain.Reader(arm, tree)
     try:
         states = push_states(arm, tree, document, pushed, cores)
     except Exception:  # noqa: BLE001 -- a tree that cannot answer counts none
@@ -1564,6 +1726,10 @@ def read_status(tree, document: dict, arm=None, cores: int = 1,
         numbers = ec_numbers(plan, plan.dock)
         ecs = [f"c{rank}/ec-{number}" for number in numbers]
         found = _candidate_found(reader, ecs)
+        # Every EC that ended without a passing TS, with its stage and its
+        # reason: one EC's TS no longer hides another's failure (#337). The
+        # table's section and this row read the same list.
+        row["ec_stages"] = _ec_stages(reader, ecs)
         if found is not None:
             row["ts"] = found.get("ts")
         if not row["ts"]:
