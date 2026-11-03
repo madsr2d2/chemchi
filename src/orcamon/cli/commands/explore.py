@@ -576,6 +576,11 @@ def _make_reference(arm, folder: Path, document: dict, binaries: dict,
                 if result.get("energy") is None:
                     raise _ReferenceNotReady(
                         f"partner {item['label']} could not be optimised")
+                if not result.get("converged"):
+                    # An xtb cut at its cycle limit still prints a total
+                    # energy; it must not become the run's zero (#342).
+                    raise _ReferenceNotReady(
+                        f"partner {item['label']} did not converge")
                 partners.append({"label": item["label"], "job": jobs[name],
                                  "source": "xtb",
                                  "energy_eh": result["energy"]})
@@ -614,30 +619,44 @@ def _reference_for(arm, folder: Path, document: dict, binaries=None,
         return None, " ".join(str(exc).split()) or "the reference could not be made"
 
 
-def _species_names(document: dict, records: list) -> dict:
-    """The name of every species the table prints: enumeration's bond-order
-    assignment's SMILES, made public and imported lazily, or the species'
-    formula when RDKit is missing, assigns none, or raises (#339, gate 6).
-    Core never imports `build`, so the names are computed here."""
+def _species_names(document: dict, records: list) -> list:
+    """The name of every species the table prints, as `(species, name)` in
+    the order `every_species` gives them: enumeration's bond-order assignment's
+    SMILES, made public and imported lazily, or the species' formula when
+    RDKit is missing, assigns none, or raises (#339, gate 6).
+
+    A molecule's own charge cannot be read from a bond graph, so a species of
+    one molecule is named at the run's total charge, and a species of several
+    molecules only when that charge is zero; otherwise it reads its formula,
+    never one fragment's neutral SMILES (#342). Core never imports `build`,
+    so the names are computed here."""
     species_list = explore.every_species(document, records)
     try:
         from ...build import enumeration as chemistry
     except Exception:  # noqa: BLE001 -- no RDKit is a formula, not a failure
-        return {species.key: species.formula for species in species_list}
+        return [(species, species.formula) for species in species_list]
+    charge = chemistry.total_charge(document.get("partners") or [])
 
-    names = {}
+    def assigned(molecule, at: int) -> str:
+        found = chemistry.bond_order_assignment(
+            list(molecule[0]), list(molecule[1]), at)
+        if not found or len(found) != 1:
+            raise ValueError("no single assignment")
+        return found[0]["smiles"]
+
+    names = []
     for species in species_list:
         try:
-            parts = []
-            for labels, bonds in species.molecules:
-                found = chemistry.bond_order_assignment(
-                    list(labels), list(bonds), 0)
-                if not found or len(found) != 1:
-                    raise ValueError("no single assignment")
-                parts.append(found[0]["smiles"])
-            names[species.key] = " + ".join(sorted(parts))
+            if len(species.molecules) == 1:
+                parts = [assigned(species.molecules[0], charge)]
+            elif charge == 0:
+                parts = [assigned(molecule, 0) for molecule in species.molecules]
+            else:
+                raise ValueError("a charged species of several molecules")
         except Exception:  # noqa: BLE001 -- no name, so the formula is the name
-            names[species.key] = species.formula
+            names.append((species, species.formula))
+        else:
+            names.append((species, " + ".join(sorted(parts))))
     return names
 
 

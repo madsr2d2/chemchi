@@ -140,7 +140,7 @@ The person's three approvals are, in order:
    prints how many Candidates reached their product and the TS tier's count
    and time at the default K = 10 per docking. Recommend it and run
    `--ts --top K` with the person's answer; the TS tier's estimate is 3.5
-   minutes per Candidate's encounter complex.
+   minutes per default three-EC Candidate, about 1.2 minutes per EC.
 
 A Candidate above the ceiling stays in `candidates.json`, marked
 `above_ceiling`, and is never pushed or deleted: releasing it later needs no
@@ -239,13 +239,15 @@ listed as `no change of bonds` and adds no route; a TS whose IRC end cannot be
 read is listed under `## IRC ends not readable` as not connected, and `TS
 found` counts both.
 
-Each step shows both ends' complex energies against the separated partners,
-each labelled **complex**, and the screen's separated-products energy beside
-its product when a Candidate's graph matches, labelled as the screen's. It
-shows the step's height (its lowest TS's) and its IRC-local barrier, then each
-distinct TS by barrier, with its own height, its IRC-local barrier, every
-imaginary mode, the Candidate that found it, and its **Seed set**: the TS, its
-optimised EC, and its RC and PC jobs.
+Each step line prints its bond changes in the direction its arrow reads. It
+shows both ends' complex energies against the separated partners, each
+labelled **complex**, and the screen's separated-products energy beside its
+product, labelled as the screen's, when a Candidate's graph matches either
+way its TS's IRC ran. Its height, its IRC-local barrier and both ends' energies
+all come from one TS, its lowest-height one; then each distinct TS is listed by
+height, with its own height, its IRC-local barrier, every imaginary mode, the
+Candidate that found it, and its **Seed set**: the TS, its optimised EC, and
+its RC and PC jobs.
 
 Under `## Candidates with no TS, and why`, every EC that ended without a
 passing TS is listed with its **miss stage** and reason (`barrierless, product
@@ -259,8 +261,8 @@ whose furthest job is still running, or was killed, reads `not finished: <job>
 Candidate whose search did not start reads **not searched** with the reason
 (a refusal, or the stop that came before it), and no advice to raise `--top`.
 
-`## Next steps: refining a Seed set` closes the file with each connected
-step's Seed set, cheapest first. Every height and IRC-local barrier is a
+`## Next steps: refining a Seed set` closes the file with every TS's Seed
+set of each connected step, cheapest first, each with its own height. Every height and IRC-local barrier is a
 starting point for a refinement, not a result: name `ts-multilevel.md`, a DFT
 `OptTS Freq` derived from the seed TS, and `barrier.md`'s single points on the
 existing `irc/`, `RC/` and `PC/` as the routes, and start none unless the

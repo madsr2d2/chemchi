@@ -23249,9 +23249,9 @@ def test_explore_ts_merges_one_ts_found_by_sets_of_different_sizes():
               f"exit {code} rows {ts_rows} {(out + err)[:400]}")
 
 
-def test_explore_ts_gives_one_row_with_two_ts_ordered_by_barrier():
-    print("\n#309: one reaction reached through two different TSs gives one "
-          "row with two TSs, ordered by barrier")
+def test_explore_ts_gives_one_row_with_two_ts_ordered_by_height():
+    print("\n#309, #342: one reaction reached through two different TSs gives "
+          "one row with two TSs, ordered by height")
     import tempfile
     from pathlib import Path
 
@@ -23266,20 +23266,24 @@ def test_explore_ts_gives_one_row_with_two_ts_ordered_by_barrier():
              "ts": {"ts_energy": -74.99, "imaginary": -220.0}},
         ]
         folder, prepared, standins = _explore_ts_folder(root, items)
-        with _explore_chain_env(root, folder, prepared):
-            code, out, err = _explore(root, folder, "--ts",
-                                      *_explore_binaries(root, standins),
-                                      "--cores", "1")
+        # An xtb that converges makes the Reference, so both rows carry a
+        # height to order by.
+        xtb = _screen_standin(root, {"C|0|0": {"energy": -25.0}})
+        with _screen_env(root):
+            with _explore_chain_env(root, folder, prepared):
+                code, out, err = _explore(root, folder, "--ts",
+                                          *_explore_binaries(root, standins),
+                                          "--xtb", str(xtb), "--cores", "1")
         text = (folder / "explore.md").read_text()
         rows = [line for line in text.splitlines()
                 if line.startswith("| c") and line.count("|") >= 5]
-        barriers = [float(row.split("|")[3].strip().replace("+", ""))
-                    for row in rows]
+        heights = [float(row.split("|")[2].strip().replace("+", ""))
+                   for row in rows]
         check("the two different TSs give two rows under one reaction",
               code == 0 and "reactions: 1" in out and len(rows) == 2,
               f"exit {code} rows {rows} {(out + err)[:400]}")
-        check("the TSs are ordered by barrier", barriers == sorted(barriers),
-              f"{barriers}")
+        check("the TSs are ordered by height", heights == sorted(heights),
+              f"{heights}")
 
 
 def test_explore_ts_row_energy_is_the_observed_reactions():
@@ -24895,6 +24899,704 @@ def test_explore_a_ts_is_never_dropped():
         check("a TS whose two ends are one species reads no change of bonds",
               "no change of bonds" in text and "c5/ec-1/ts" in text,
               [line for line in text.splitlines() if "no change" in line])
+
+
+# --------------------------------------------------------------------------
+# #342: every number on a step line is true and belongs to one TS; #343: a
+# rewrite tells the truth about the whole folder and costs little.
+# --------------------------------------------------------------------------
+
+def _graph_summary(root, items, partner=-50.0, adjust=None):
+    """A real `--ts` run on a graph tree, with the test's two xtb partners at
+    `partner` Eh each. `adjust(folder, prepared)` edits the tree before the
+    run. Returns (folder, prepared, standins, xtb)."""
+    from pathlib import Path
+
+    folder, prepared, standins = _explore_ts_folder(Path(root), items)
+    if adjust is not None:
+        adjust(folder, prepared)
+    xtb = _screen_standin(Path(root), {"C|0|0": {"energy": partner}})
+    with _screen_env(Path(root)):
+        with _explore_chain_env(Path(root), folder, prepared):
+            code, out, err = _explore(
+                Path(root), folder, "--ts",
+                "--orca", str(standins["orca"]), "--xtb", str(xtb),
+                "--crest", str(standins["crest"]), "--cores", "1")
+    if code != 0:
+        raise AssertionError(f"graph fixture: --ts exited {code}: "
+                             f"{(out + err)[:500]}")
+    return folder, prepared, standins, xtb
+
+
+def _graph_fixture(root, name, items, partner=-50.0, adjust=None):
+    """`_graph_summary`'s tree, built once per suite and copied thereafter:
+    the tree the read-only render tests share."""
+    def build(where):
+        _graph_summary(where, items, partner=partner, adjust=adjust)
+
+    return _built_once(name, build, root)
+
+
+def _bench_neb_below_its_ts(prepared, job, images):
+    """Give a prepared TS job an NEB-TS output whose MEP trajectory's last
+    image has `images[-1]` Eh, as a real NEB-TS prints before the TS
+    optimisation that follows it (#342). The job's final single point stays
+    the TS's."""
+    from pathlib import Path
+
+    job = Path(prepared) / job
+    atoms = _bench_pair_atoms(2.10)
+    body = "".join(f"{element} {x:.6f} {y:.6f} {z:.6f}\n"
+                   for element, x, y, z in atoms)
+    (job / "job_MEP_trj.xyz").write_text("".join(
+        f"{len(atoms)}\nE {energy:.6f} image {index}\n{body}"
+        for index, energy in enumerate(images)))
+    (job / "job.out").write_text(
+        "Optim.  Iteration  CI   E(CI)-E(0)   max(|Fp|)   RMS(Fp)    dS"
+        "     max(|FCI|)   RMS(FCI)\n"
+        "  LBFGS    14      4    0.064973    0.020692   0.001725  24.0491"
+        "    0.017823    0.002398\n"
+        "Current trajectory will be written to      .... job_MEP_trj.xyz\n"
+        + (job / "job.out").read_text())
+
+
+def _step_numbers(line):
+    """A step line's height and IRC-local, in kJ/mol, as it prints them."""
+    import re
+
+    found = re.search(r"height ([+-]?[\d.]+) kJ/mol . IRC-local ([+-]?[\d.]+)",
+                      line)
+    return (float(found.group(1)), float(found.group(2))) if found else (None, None)
+
+
+def test_explore_height_reads_the_ts_not_the_last_image():
+    print("\n#342: a TS's height is E(TS) minus the partners, where E(TS) is "
+          "the energy the barrier reads, not a NEB path's last image")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        items = [_graph_item(1, -75.00, product=_graph_geometries()["p1"])]
+
+        def adjust(folder, prepared):
+            # The NEB's product end lies far below its TS: reading the last
+            # row of the path would put the TS 4,000 kJ/mol down. The middle
+            # image is the path's maximum, so the chain still runs its IRC.
+            _bench_neb_below_its_ts(prepared, "c1/ec-1/ts",
+                                    (-75.00, -74.50, -76.50))
+
+        folder, _prepared, _standins = _graph_fixture(
+            root, "graph-neb-height", items, partner=-37.45, adjust=adjust)
+        text = (folder / "explore.md").read_text()
+        steps = _graph_steps(folder)
+        # Hand-worked: the stand-in's last single point is 0.002 Eh below the
+        # energy given, and the two partners are -37.45 Eh each.
+        want = (-75.00 + 0.002 + 74.9) * 2625.4996394799
+        height, local = _step_numbers(steps[0]) if steps else (None, None)
+        check("the step's height is E(TS) minus the partners",
+              steps and height is not None and abs(height - want) < 0.05,
+              f"{steps} wanted {want:+.1f}")
+        ends = [float(line.split("|")[2].strip().replace("+", ""))
+                for line in text.splitlines() if line.startswith("| `")]
+        lower = min(ends) if ends else None
+        check("height - IRC-local is the lower end's complex energy",
+              height is not None and local is not None and lower is not None
+              and abs((height - local) - lower) <= 0.1,
+              f"height {height} local {local} ends {ends}")
+
+
+def test_explore_headline_can_be_negative():
+    print("\n#342: a product's headline may be negative, and negative "
+          "headlines sort by value")
+    import re
+    import tempfile
+    from pathlib import Path
+
+    def headings(folder):
+        return _graph_headings(folder)
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        geometries = _graph_geometries()
+        folder, *_ = _graph_fixture(
+            root, "graph-negative",
+            [_graph_item(1, -75.00, product=geometries["p1"])],
+            partner=-37.45)
+        want = (-75.00 + 0.002 + 74.9) * 2625.4996394799
+        heads = headings(folder)
+        check("a route below the partners heads its own negative height",
+              heads and f"{want:+.1f}" in heads[0] and "+0.0" not in heads[0],
+              f"{heads} wanted {want:+.1f}")
+        other = root / "two"
+        other.mkdir()
+        folder, *_ = _graph_fixture(
+            other, "graph-negative-two",
+            [_graph_item(1, -74.95, product=geometries["p1"]),
+             _graph_item(2, -75.00, product=geometries["p2"])],
+            partner=-37.45)
+        values = [float(re.search(r"([+-]\d+\.\d) kJ/mol", line).group(1))
+                  for line in headings(folder) if "kJ/mol" in line]
+        first = (-74.95 + 0.002 + 74.9) * 2625.4996394799
+        second = (-75.00 + 0.002 + 74.9) * 2625.4996394799
+        check("products at two negative headlines sort cheapest first",
+              len(values) >= 2
+              and abs(values[0] - second) < 0.05
+              and abs(values[1] - first) < 0.05,
+              f"{values} wanted {second:+.1f} then {first:+.1f}")
+
+
+def test_explore_step_line_is_one_ts():
+    print("\n#342: a step's height, IRC-local barrier and end energies all "
+          "come from its lowest-height TS, and its TSs sort by height")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        geometries = _graph_geometries()
+
+        def adjust(folder, prepared):
+            # c2's TS is higher but its RC lies above it: its IRC-local
+            # barrier is lower, so a mixed line would take c2's barrier.
+            _bench_opt(prepared, "c2/ec-1/ts/RC", geometries["p1"],
+                       energy=-74.0)
+
+        folder, *_ = _graph_fixture(
+            root, "graph-one-ts-step", _reverse_items(geometries),
+            partner=-37.45, adjust=adjust)
+        text = (folder / "explore.md").read_text()
+        steps = _graph_steps(folder)
+        height, local = _step_numbers(steps[0]) if steps else (None, None)
+        # Hand-worked: c1's TS is 0.002 Eh below -75.00 Eh, its RC is 0.002 Eh
+        # below -75.00 Eh, and the two partners are -37.45 Eh each.
+        want_height = (-75.00 + 0.002 + 74.9) * 2625.4996394799
+        check("the step's height is its lowest-height TS's",
+              steps and height is not None and abs(height - want_height) < 0.05,
+              f"{steps} wanted {want_height:+.1f}")
+        check("and its IRC-local barrier is that same TS's",
+              local is not None and abs(local) < 0.05,
+              f"{steps} (c2's own barrier is far lower)")
+        ends = [float(line.split("|")[2].strip().replace("+", ""))
+                for line in text.splitlines() if line.startswith("| `")]
+        check("and both ends' complex energies are that TS's own ends",
+              ends and all(abs(value - want_height) < 0.05 for value in ends),
+              f"{ends} wanted {want_height:+.1f}")
+        rows = [line for line in text.splitlines() if line.startswith("| c")]
+        order = [line.split("|")[1].strip() for line in rows]
+        heights = [float(line.split("|")[2].strip().replace("+", ""))
+                   for line in rows]
+        check("the TSs sort by height",
+              order[:2] == ["c1/ec-1/ts", "c2/ec-1/ts"]
+              and heights == sorted(heights),
+              f"{order} {heights}")
+
+
+def test_explore_next_steps_lists_every_seed_set():
+    print("\n#342: a step with two distinct TSs lists both Seed sets, each "
+          "with its own height")
+    import re
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, *_ = _fixture_graph(root, "graph-reverse",
+                                    _reverse_items(_graph_geometries()))
+        text = (folder / "explore.md").read_text()
+        section = text.split("## Next steps")[-1]
+        lines = [line for line in section.splitlines() if line.startswith("- ")]
+        heights = [float(re.search(r"height ([+-][\d.]+)", line).group(1))
+                   for line in lines if "height" in line]
+        check("both TSs of the step name their Seed set",
+              len(lines) >= 2 and any("c1/ec-1/ts" in line for line in lines)
+              and any("c2/ec-1/ts" in line for line in lines), f"{lines}")
+        check("each with its own height",
+              len(heights) == len(lines) and len(set(heights)) == len(heights),
+              f"{lines}")
+
+
+def test_explore_screen_value_follows_the_product():
+    print("\n#342: the screen's value stands beside the step's product end "
+          "whichever way each TS's IRC ran")
+    import tempfile
+    from pathlib import Path
+
+    def product_name(folder):
+        heads = _graph_headings(folder)
+        return heads[0].split("`")[1] if heads and "`" in heads[0] else ""
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        geometries = _graph_geometries()
+        folder, *_ = _graph_fixture(
+            root, "graph-reverse-screen",
+            [_graph_item(1, -74.40, product=geometries["r"],
+                         rc=geometries["p1"]),
+             _graph_item(2, -75.00, product=geometries["p1"])],
+            partner=-50.0)
+        name = product_name(folder)
+        rows = [line for line in (folder / "explore.md").read_text().splitlines()
+                if line.startswith("| `")]
+        screen_rows = [line for line in rows if "(screen)" in line]
+        check("exactly one end carries the screen's value",
+              len(screen_rows) == 1, f"{rows}")
+        check("and it is the product end, not the reactants",
+              bool(name) and screen_rows and f"`{name}`" in screen_rows[0],
+              f"product {name!r} rows {rows}")
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        geometries = _graph_geometries()
+        folder, *_ = _fixture_graph(
+            root, "graph-reversed-only",
+            [_graph_item(1, -74.40, product=geometries["r"],
+                         rc=geometries["p1"])])
+        name = product_name(folder)
+        rows = [line for line in (folder / "explore.md").read_text().splitlines()
+                if line.startswith("| `")]
+        screen_rows = [line for line in rows if "(screen)" in line]
+        check("a step whose only TS ran the other way still shows it",
+              len(screen_rows) == 1, f"{rows}")
+        check("beside its product end",
+              bool(name) and screen_rows and f"`{name}`" in screen_rows[0],
+              f"product {name!r} rows {rows}")
+
+
+def test_explore_reference_refuses_an_unconverged_partner():
+    print("\n#342: an xtb partner that did not converge makes no "
+          "reference.json, the Reference line says why, and the next call "
+          "tries again")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        items = [_graph_item(1, -75.00,
+                             product=_graph_geometries()["p1"])]
+        folder, prepared, standins = _explore_ts_folder(root, items)
+        xtb = _screen_standin(root, {"C|0|0": {"energy": -25.0,
+                                               "converged": False}})
+        with _screen_env(root):
+            with _explore_chain_env(root, folder, prepared):
+                code, out, err = _explore(
+                    root, folder, "--ts",
+                    "--orca", str(standins["orca"]), "--xtb", str(xtb),
+                    "--crest", str(standins["crest"]), "--cores", "1")
+        text = (folder / "explore.md").read_text()
+        line = next((item for item in text.splitlines()
+                     if item.startswith("Reference:")), "")
+        check("the run still exits as before",
+              code == 0 and "ts:" in out, f"exit {code} {(out + err)[:300]}")
+        check("an unconverged partner writes no reference.json",
+              not (folder / "reference.json").is_file(),
+              f"{sorted(path.name for path in folder.iterdir())}")
+        check("the Reference line says the partner did not converge",
+              line.startswith("Reference: not available:")
+              and "did not converge" in line, line)
+        converged = _screen_standin(root, {"C|0|0": {"energy": -25.0}})
+        with _screen_env(root):
+            with _explore_chain_env(root, folder, prepared):
+                code, out, err = _explore(
+                    root, folder, "--ts",
+                    "--orca", str(standins["orca"]), "--xtb", str(converged),
+                    "--crest", str(standins["crest"]), "--cores", "1")
+        check("the next call tries again and makes the reference",
+              code == 0 and (folder / "reference.json").is_file(),
+              f"exit {code} {(out + err)[:300]}")
+
+
+def test_explore_lowest_docked_needs_a_finished_opt():
+    print("\n#342: a crashed opt with a lower energy is not the lowest "
+          "docked complex")
+    import re
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, *_ = _graph_summary(
+            root, [_graph_item(1, -75.00,
+                               product=_graph_geometries()["p1"])],
+            partner=-50.0)
+        line = lambda: next(item for item in
+                            (folder / "explore.md").read_text().splitlines()
+                            if item.startswith("Reference:"))
+        before = line()
+        source, other = folder / "c1/ec-1/opt", folder / "c1/ec-2/opt"
+        other.mkdir(parents=True)
+        for path in source.iterdir():
+            if path.is_file():
+                (other / path.name).write_bytes(path.read_bytes())
+        text = (other / "job.out").read_text()
+        text = re.sub(r"(FINAL SINGLE POINT ENERGY\s+)-?\d+\.\d+",
+                      r"\1-80.000000", text)
+        text = text.replace("****ORCA TERMINATED NORMALLY****", "")
+        (other / "job.out").write_text(
+            text + "\nORCA finished by error termination in SCF\n")
+        code, out, err = _explore(root, folder, "--screen")
+        check("the crashed opt does not move the lowest docked complex",
+              code == 0 and line() == before,
+              f"exit {code} before {before} after {line()} {(out + err)[:200]}")
+
+
+def test_explore_minutes_count_irc_once():
+    print("\n#342: two jobs of 60 s, one of them ts/irc, read 2.0 min")
+    import tempfile
+    from pathlib import Path
+
+    from orcamon.core import explore
+
+    with tempfile.TemporaryDirectory() as tmp:
+        tree = Path(tmp)
+        for job in ("c1/ec-1/ts", "c1/ec-1/ts/irc"):
+            (tree / job).mkdir(parents=True)
+            (tree / job / "job.inp").write_text("")
+
+        class Reader:
+            def json(self, *argv):
+                return {"job": {"wall_time_s": 60.0}}
+
+        got = explore._recorded_minutes(Reader(), tree,
+                                        explore._TIER_PATTERNS["ts"])
+        check("each job's 60 s is counted once",
+              got == 2.0, f"two jobs of 60 s each read {got} min")
+
+
+def _hyd_bonds(bonds, count):
+    degree = [0] * count
+    for one, other in bonds:
+        degree[one] += 1
+        degree[other] += 1
+    labels = ["C"] * count
+    every = list(bonds)
+    for carbon in range(count):
+        for _ in range(4 - degree[carbon]):
+            labels.append("H")
+            every.append((carbon, len(labels) - 1))
+    return labels, every
+
+
+def test_explore_species_names_do_not_collide():
+    print("\n#342: decalin and bicyclopentyl get their own names, though the "
+          "fingerprint cannot tell them apart")
+    from orcamon.build import enumeration as chemistry
+    from orcamon.cli.commands import explore as cli
+    from orcamon.core import explore
+
+    decalin = _hyd_bonds(
+        [(0, 1), (1, 2), (2, 3), (3, 4), (4, 5), (5, 0), (4, 6), (6, 7),
+         (7, 8), (8, 9), (9, 5)], 10)
+    bicyclopentyl = _hyd_bonds(
+        [(0, 1), (1, 2), (2, 3), (3, 4), (4, 0), (0, 5), (5, 6), (6, 7),
+         (7, 8), (8, 9), (9, 5)], 10)
+    one, other = explore.Species([decalin]), explore.Species([bicyclopentyl])
+    document = {"partners": [
+        {"label": "A", "smiles": "C", "elements": ["C"],
+         "bonds": []},
+        {"label": "B", "smiles": "C", "elements": ["C"],
+         "bonds": []}]}
+    names = cli._species_names(document, [{"species": (one, other)}])
+    got_one, got_other = explore._name(one, names), explore._name(other, names)
+    expected_one = chemistry.bond_order_assignment(*decalin, 0)[0]["smiles"]
+    expected_other = chemistry.bond_order_assignment(*bicyclopentyl, 0)[0]["smiles"]
+    check("the fingerprint cannot tell the two apart",
+          one.key == other.key and not explore.same_species(one, other),
+          f"keys equal {one.key == other.key}")
+    check("each molecule reads its own SMILES, not one shared name",
+          got_one == expected_one and got_other == expected_other
+          and got_one != got_other, f"{got_one!r} {got_other!r}")
+
+
+def test_explore_names_follow_the_charge():
+    print("\n#342: a one-molecule species is named at the run's total charge; "
+          "a several-molecule species of a charged run reads its formula")
+    from orcamon.build import enumeration as chemistry
+    from orcamon.cli.commands import explore as cli
+    from orcamon.core import explore
+
+    hydroxide = (["O", "H"], [(0, 1)])
+    methane = (["C", "H", "H", "H", "H"], [(0, 1), (0, 2), (0, 3), (0, 4)])
+    single = explore.Species([hydroxide])
+    several = explore.Species([hydroxide, methane])
+    document = {"partners": [
+        {"label": "A", "smiles": "[OH-]", "elements": list(hydroxide[0]),
+         "bonds": [list(pair) for pair in hydroxide[1]]},
+        {"label": "B", "smiles": "C", "elements": list(methane[0]),
+         "bonds": [list(pair) for pair in methane[1]]}]}
+    names = cli._species_names(document, [{"species": (single, several)}])
+    assigned = chemistry.bond_order_assignment(
+        list(hydroxide[0]), list(hydroxide[1]), -1)
+    expected = assigned[0]["smiles"] if assigned and len(assigned) == 1 else ""
+    check("the one-molecule species is named at the run's -1 charge",
+          bool(expected) and explore._name(single, names) == expected,
+          f"{explore._name(single, names)!r} wanted {expected!r}")
+    check("the several-molecule species of a charged run reads its formula",
+          explore._name(several, names) == several.formula,
+          f"{explore._name(several, names)!r} wanted {several.formula!r}")
+
+
+def test_explore_step_line_prints_its_changes():
+    print("\n#342: a step line prints its bond changes in the direction its "
+          "arrow reads, whichever way its TS was found")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        geometries = _graph_geometries()
+        folder, *_ = _fixture_graph(root, "graph-reverse",
+                                    _reverse_items(geometries))
+        steps = _graph_steps(folder)
+        check("a forward step forms the set's bonds",
+              steps and "forms C\u2013C" in steps[0]
+              and "forms H\u2013H" in steps[0] and "breaks" not in steps[0],
+              f"{steps}")
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        geometries = _graph_geometries()
+        folder, *_ = _fixture_graph(
+            root, "graph-reversed-only",
+            [_graph_item(1, -74.40, product=geometries["r"],
+                         rc=geometries["p1"])])
+        steps = _graph_steps(folder)
+        check("a step whose TS ran the other way reads the same change, "
+              "in its arrow's direction",
+              steps and "breaks C\u2013C" in steps[0]
+              and "breaks H\u2013H" in steps[0] and "forms" not in steps[0],
+              f"{steps}")
+
+
+def test_explore_lowered_ceiling_keeps_found_ts():
+    print("\n#343: a lower ceiling keeps the TS a folder already holds, and "
+          "the funnel's counts stay in order")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, *_ = _graph_fixture(
+            root, "graph-lowered-ceiling",
+            [_graph_item(1, -75.00,
+                         product=_graph_geometries()["p1"])],
+            partner=-50.0)
+        check("the --ts run lists the TS", "c1/ec-1/ts" in
+              (folder / "explore.md").read_text())
+        code, out, err = _explore(root, folder, "--push", "--ceiling", "-1")
+        text = (folder / "explore.md").read_text()
+        status_code, status, status_err = _explore(root, folder, "--status")
+        check("a --push below the Candidate's energy keeps its TS",
+              code == 0 and "c1/ec-1/ts" in text and "TS found 1" in text,
+              f"exit {code} {(out + err)[:300]}\n{text[:600]}")
+        check("the funnel's counts stay in order",
+              "under the ceiling 1 \u2192 pushed 1 \u2192 searched 1" in text,
+              [line for line in text.splitlines()
+               if line.startswith("Candidates ")])
+        check("and TS found agrees with --status",
+              status_code == 0 and "1 TSs found" in status,
+              f"exit {status_code} {status[-300:]} {status_err[-200:]}")
+
+
+def test_explore_failure_line_names_only_a_found_ts():
+    print("\n#343: an EC without a passing TS does not say one was found; a "
+          "Candidate that has one names it")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, prepared, _entry = _explore_three_ec_folder(root, numbers=(1,))
+        standins = _bench_arm_standins(root)
+        with _explore_chain_env(root, folder, prepared):
+            code, out, err = _explore(
+                root, folder, "--ts", *_explore_binaries(root, standins),
+                "--cores", "1")
+        text = (folder / "explore.md").read_text()
+        lines = [line for line in text.splitlines()
+                 if line.startswith("- c1/ec-1:")]
+        check("the failed EC's line names no TS it did not find",
+              code == 0 and lines and not any("TS found:" in line
+                                              for line in lines),
+              f"exit {code} {lines} {(out + err)[:300]}")
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, prepared, _entry = _explore_three_ec_folder(root, numbers=(1, 2))
+        _explore_ts_outputs(prepared, 1, ec="ec-1")
+        standins = _bench_arm_standins(root)
+        with _explore_failure_env(fail="c1/ec-2/push/ts", kind="other"):
+            with _explore_chain_env(root, folder, prepared):
+                code, out, err = _explore(
+                    root, folder, "--ts", *_explore_binaries(root, standins),
+                    "--cores", "1")
+        text = (folder / "explore.md").read_text()
+        check("a Candidate with a real TS in another EC names that TS",
+              code == 0 and any(line.startswith("- c1/ec-2:")
+                                and "TS found: c1/ec-1/ts" in line
+                                for line in text.splitlines()),
+              f"exit {code} {[line for line in text.splitlines() if 'c1/ec-2' in line]} "
+              f"{(out + err)[:200]}")
+
+
+def _screen_process_starts(root, candidates):
+    """A fresh folder of `candidates` identical Candidates, screened, with
+    every process start counted (a helper or an xtb, whoever starts it)."""
+    import subprocess
+    from pathlib import Path
+    from unittest import mock
+
+    from orcamon.core import chain
+
+    folder, _entries = _explore_folder(
+        Path(root), [{"rank": rank, "second": True}
+                     for rank in range(1, candidates + 1)], None)
+    xtb = _screen_standin(Path(root), {"C|0|0": {"energy": -15.0},
+                                       "CC|0|0": {"energy": -30.0}})
+    started = []
+    real = subprocess.Popen
+
+    def counted(*args, **kwargs):
+        started.append(args[0] if args else kwargs.get("args"))
+        return real(*args, **kwargs)
+
+    with mock.patch.object(chain.subprocess, "Popen", counted):
+        with _screen_env(Path(root)):
+            code, out, err = _explore(
+                Path(root), folder, "--screen", "--solvent", "none",
+                "--xtb", str(xtb), "--cores", "1")
+    if code != 0:
+        raise AssertionError(f"screen of {candidates}: exit {code}: "
+                             f"{(out + err)[:400]}")
+    return len(started)
+
+
+def test_explore_screen_render_starts_no_process_per_candidate():
+    print("\n#343: --screen in a fresh folder starts the same number of "
+          "processes for 20 Candidates as for 60")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        twenty = _screen_process_starts(root / "twenty", 20)
+        sixty = _screen_process_starts(root / "sixty", 60)
+        check("the same number of processes",
+              twenty == sixty, f"20 Candidates: {twenty}, 60: {sixty}")
+        check("and the folder's size adds none", sixty < 10, f"{sixty}")
+
+
+def test_explore_stands_at_reads_the_search():
+    print("\n#343: --ts --top 2 of 3 finished reads finished; a searched "
+          "Candidate whose jobs have not ended reads how many still run")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, prepared, standins = _fixture_pushed(
+            root, "three-pushed", _top_items())
+        with _explore_chain_env(root, folder, prepared):
+            code, out, err = _explore(
+                root, folder, "--ts", "--top", "2",
+                *_explore_binaries(root, standins), "--cores", "1")
+        text = (folder / "explore.md").read_text()
+        check("a finished top-K search reads finished",
+              code == 0 and "Stands at: TS search finished" in text,
+              f"exit {code} {[line for line in text.splitlines() if line.startswith('Stands')]} "
+              f"{(out + err)[:200]}")
+        check("and the funnel carries how many were searched",
+              "pushed 3 \u2192 searched 2" in text,
+              [line for line in text.splitlines()
+               if line.startswith("Candidates ")])
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        items = [{"rank": 1, "second": True, "target": _explore_target(True),
+                  "push": [0.0, 0.006, 0.004, 0.002, 0.001, 0.0005],
+                  "ts": {"ts_energy": -74.99}}]
+        folder, prepared, standins = _explore_ts_folder(root, items)
+        with _explore_chain_env(root, folder, prepared):
+            code, out, err = _explore(
+                root, folder, "--ts", *_explore_binaries(root, standins),
+                "--cores", "1")
+        # The NEB-TS's output gone: the run was killed before it wrote.
+        for path in (folder / "c1/ec-1/ts").rglob("job.out"):
+            path.write_text("")
+        code, out, err = _explore(root, folder, "--screen")
+        text = (folder / "explore.md").read_text()
+        stands = [line for line in text.splitlines()
+                  if line.startswith("Stands at:")]
+        check("an unfinished search never reads finished",
+              code == 0 and stands
+              and "TS search finished" not in stands[0], f"{stands}")
+        check("it counts the searched Candidates still running",
+              stands and "still running" in stands[0] and "1 of 1" in stands[0],
+              f"{stands} {(out + err)[:200]}")
+
+
+def test_explore_reference_line_is_true_after_a_rewrite():
+    print("\n#343: a rewrite in a folder whose reference could not be made "
+          "says --push or --ts makes it, not that the folder has none")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, prepared, _entry = _explore_three_ec_folder(root, numbers=(1,))
+        standins = _bench_arm_standins(root)
+        xtb = _screen_standin(root, {"C|0|0": {"energy": -25.0}})
+        with _screen_env(root):
+            with _explore_chain_env(root, folder, prepared):
+                code, out, err = _explore(
+                    root, folder, "--ts",
+                    "--orca", str(standins["orca"]), "--xtb", str(xtb),
+                    "--crest", str(standins["crest"]), "--cores", "1")
+        line = lambda: next(item for item in
+                            (folder / "explore.md").read_text().splitlines()
+                            if item.startswith("Reference:"))
+        before = line()
+        code, out, err = _explore(root, folder, "--screen")
+        after = line()
+        check("after --ts the line says why the reference is not there",
+              code == 0 and before.startswith("Reference: not available:")
+              and "crest/B" in before, before)
+        check("a --screen rewrite does not say the folder has no "
+              "optimised EC or TS",
+              "no optimised" not in after, after)
+        check("it says which tier makes the reference",
+              "--push" in after and "--ts" in after, after)
+        code, out, err = _explore(root, folder, "--push", "--ceiling", "-1")
+        check("a --push with nothing under the ceiling says the same",
+              code == 0 and "--push" in line() and "--ts" in line()
+              and "no optimised" not in line(),
+              f"exit {code} {line()} {(out + err)[:200]}")
+
+
+def test_explore_rewrite_keeps_the_top_advice():
+    print("\n#343: a --push rewrite after --ts --top 2 still reads the peak "
+          "and the advice to raise --top")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, prepared, standins = _fixture_pushed(
+            root, "three-pushed", _top_items())
+        with _explore_chain_env(root, folder, prepared):
+            code, out, err = _explore(
+                root, folder, "--ts", "--top", "2",
+                *_explore_binaries(root, standins), "--cores", "1")
+        before = [line for line in
+                  (folder / "explore.md").read_text().splitlines()
+                  if "not searched" in line]
+        with _explore_chain_env(root, folder, prepared):
+            code, out, err = _explore(
+                root, folder, "--push",
+                *_explore_binaries(root, standins), "--cores", "1")
+        after = [line for line in
+                 (folder / "explore.md").read_text().splitlines()
+                 if "not searched" in line]
+        check("the excluded Candidate keeps its peak and advice",
+              code == 0 and before and after == before
+              and "raise --top" in after[0] and "peak" in after[0],
+              f"exit {code} before {before} after {after} {(out + err)[:200]}")
 
 
 def test_explore_push_peak_is_the_best_ec_and_top_picks_it():
@@ -37979,7 +38681,7 @@ SLOW_TESTS = [
     "test_explore_ts_gives_a_mapped_reaction_no_top",
     "test_explore_ts_merges_duplicate_ts",
     "test_explore_ts_merges_one_ts_found_by_sets_of_different_sizes",
-    "test_explore_ts_gives_one_row_with_two_ts_ordered_by_barrier",
+    "test_explore_ts_gives_one_row_with_two_ts_ordered_by_height",
     "test_explore_ts_row_energy_is_the_observed_reactions",
     "test_explore_ts_lists_a_miss_with_its_stage",
     "test_explore_ts_keeps_a_searched_candidates_stage_under_a_smaller_top",
@@ -38016,6 +38718,19 @@ SLOW_TESTS = [
     "test_explore_every_step_has_an_energy",
     "test_explore_names_species",
     "test_explore_a_ts_is_never_dropped",
+    "test_explore_height_reads_the_ts_not_the_last_image",
+    "test_explore_headline_can_be_negative",
+    "test_explore_step_line_is_one_ts",
+    "test_explore_next_steps_lists_every_seed_set",
+    "test_explore_screen_value_follows_the_product",
+    "test_explore_reference_refuses_an_unconverged_partner",
+    "test_explore_lowest_docked_needs_a_finished_opt",
+    "test_explore_step_line_prints_its_changes",
+    "test_explore_lowered_ceiling_keeps_found_ts",
+    "test_explore_failure_line_names_only_a_found_ts",
+    "test_explore_stands_at_reads_the_search",
+    "test_explore_reference_line_is_true_after_a_rewrite",
+    "test_explore_rewrite_keeps_the_top_advice",
     "test_explore_reference_not_ready_says_why",
     "test_explore_failed_push_is_retried_once_the_fault_is_gone",
     "test_explore_ctrl_c_leaves_a_resumable_push_folder",
@@ -38513,7 +39228,7 @@ TESTS = [
     "test_explore_ts_gives_a_mapped_reaction_no_top",
     "test_explore_ts_merges_duplicate_ts",
     "test_explore_ts_merges_one_ts_found_by_sets_of_different_sizes",
-    "test_explore_ts_gives_one_row_with_two_ts_ordered_by_barrier",
+    "test_explore_ts_gives_one_row_with_two_ts_ordered_by_height",
     "test_explore_ts_row_energy_is_the_observed_reactions",
     "test_explore_ts_lists_a_miss_with_its_stage",
     "test_explore_ts_resumes_without_starting_a_finished_job",
@@ -38549,6 +39264,23 @@ TESTS = [
     "test_explore_every_step_has_an_energy",
     "test_explore_names_species",
     "test_explore_a_ts_is_never_dropped",
+    "test_explore_height_reads_the_ts_not_the_last_image",
+    "test_explore_headline_can_be_negative",
+    "test_explore_step_line_is_one_ts",
+    "test_explore_next_steps_lists_every_seed_set",
+    "test_explore_screen_value_follows_the_product",
+    "test_explore_reference_refuses_an_unconverged_partner",
+    "test_explore_lowest_docked_needs_a_finished_opt",
+    "test_explore_minutes_count_irc_once",
+    "test_explore_species_names_do_not_collide",
+    "test_explore_names_follow_the_charge",
+    "test_explore_step_line_prints_its_changes",
+    "test_explore_lowered_ceiling_keeps_found_ts",
+    "test_explore_failure_line_names_only_a_found_ts",
+    "test_explore_screen_render_starts_no_process_per_candidate",
+    "test_explore_stands_at_reads_the_search",
+    "test_explore_reference_line_is_true_after_a_rewrite",
+    "test_explore_rewrite_keeps_the_top_advice",
     "test_explore_reference_not_ready_says_why",
     "test_explore_push_peak_is_the_best_ec_and_top_picks_it",
     "test_explore_failed_push_is_retried_once_the_fault_is_gone",

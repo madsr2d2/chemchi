@@ -723,10 +723,23 @@ def reaction_of(reader, ts_job: str):
     new = {tuple(sorted(pair)) for pair in pc_bonds}
     pairs = lambda items: sorted((rc_elements[i], rc_elements[j])
                                  for i, j in items)
-    return {"graph": tree, "rc": rc, "pc": pc,
+    return {"graph": tree,
+            # The same step read the other way, so a Candidate's condensed
+            # graph matches whichever way its TS's IRC ran (#342).
+            "reverse": cgr.cgr(rc_elements, pc_bonds, rc_bonds),
+            "rc": rc, "pc": pc,
             "changes": {"formed": pairs(new - old), "broken": pairs(old - new)},
             "bonds": {"formed": sorted(new - old), "broken": sorted(old - new)},
             "elements": rc_elements}
+
+
+def final_energy(reader, job: str):
+    """A job's final single point energy as `show` reads it, or None. This is
+    the TS energy `orcamon barrier` uses: for a NEB-TS the last row of the
+    NEB path is its product end, not its saddle (#342)."""
+    document = reader.json("show", job, "--json") or {}
+    energy = (document.get("job") or {}).get("energy_eh")
+    return float(energy) if isinstance(energy, (int, float)) else None
 
 
 def barrier(reader, ts_job: str, found: dict):
@@ -951,7 +964,10 @@ def ts_records(arm, tree, document: dict, candidates: list, cores: int) -> list:
                 found = reaction_of(reader, job)
                 base = {
                     "candidate": candidate, "ec": ec, "job": job,
-                    "energy": _energy(reader, job),
+                    # The TS's own final energy, not a NEB path's last image:
+                    # the height is E(TS) - E(partners), as `barrier` reads it
+                    # (#342).
+                    "energy": final_energy(reader, job),
                     # The reaction mode is the stiffest, not whichever a
                     # job's block lists first; every mode is kept beside it
                     # (#336).
@@ -1531,8 +1547,13 @@ def reaction_energy(document: dict, reaction: dict):
     is, as when every IRC that reached it began from another set."""
     for candidate in document["candidates"]:
         energy = (candidate.get("screen") or {}).get("energy_kcal")
-        if energy is not None and graph_mapping(
-                candidate_graph(document, candidate), reaction["graph"]) is not None:
+        if energy is None:
+            continue
+        graph = candidate_graph(document, candidate)
+        if graph_mapping(graph, reaction["graph"]) is not None:
+            return energy
+        reverse = reaction.get("reverse")
+        if reverse is not None and graph_mapping(graph, reverse) is not None:
             return energy
     return None
 
@@ -1635,11 +1656,17 @@ def crest_lowest(reader, job: str):
 
 def lowest_docked(reader, tree) -> float | None:
     """The lowest optimised encounter complex in the folder, in Eh: the
-    lowest `c*/ec-*/opt` energy the tree holds (#338)."""
+    lowest `c*/ec-*/opt` energy the tree holds. Only an optimisation that
+    finished is a docked complex; a crashed one's last energy is no result
+    (#338, #342)."""
     tree = Path(tree)
+    view = chain.View(reader)
     energies = []
     for path in tree.glob("c*/ec-*/opt/job.out"):
-        energies.append(_energy(reader, str(path.parent.relative_to(tree))))
+        job = str(path.parent.relative_to(tree))
+        if not view.finished(job):
+            continue
+        energies.append(_energy(reader, job))
     energies = [value for value in energies if value is not None]
     return min(energies) if energies else None
 
@@ -1708,14 +1735,16 @@ def _recorded_minutes(reader, tree, patterns) -> float | None:
         return None
     tree = Path(tree)
     total, found = 0.0, False
-    for pattern in patterns:
-        for path in tree.glob(pattern):
-            job = str(path.parent.relative_to(tree))
-            document = reader.json("show", job, "--json") or {}
-            wall = (document.get("job") or {}).get("wall_time_s")
-            if isinstance(wall, (int, float)):
-                total += wall
-                found = True
+    # The patterns overlap: `ts/*/job.inp` already matches `ts/irc/job.inp`,
+    # so a job once each (#342).
+    jobs = {path.parent for pattern in patterns for path in tree.glob(pattern)}
+    for folder in sorted(jobs):
+        job = str(folder.relative_to(tree))
+        document = reader.json("show", job, "--json") or {}
+        wall = (document.get("job") or {}).get("wall_time_s")
+        if isinstance(wall, (int, float)):
+            total += wall
+            found = True
     return total / 60.0 if found else None
 
 
@@ -1857,19 +1886,26 @@ def _find_node(nodes, species, notes) -> int:
 
 def _build_steps(reader, document: dict, records: list,
                  reference: dict | None, notes: list) -> list:
-    """Every observed step, its ends and the facts the table prints."""
+    """Every observed step, its ends and the facts the table prints. Every
+    fact on a step line comes from one TS, the step's lowest-height one, so
+    the line never mixes a height from one saddle with another's barrier or
+    ends (#342)."""
     steps = []
     for group in reaction_groups(records):
+        def measured(record):
+            return height(record.get("energy"), reference)
+
+        group = sorted(group, key=lambda record: (measured(record) is None,
+                                                  measured(record) or 0.0,
+                                                  record["job"]))
         step = Step()
         step.records = group
-        step.ends = group[0]["species"]
-        heights = [height(record.get("energy"), reference) for record in group]
-        heights = [value for value in heights if value is not None]
-        step.height = min(heights) if heights else None
-        barriers = [record["barrier"] for record in group
-                    if record.get("barrier") is not None]
-        step.barrier = min(barriers) if barriers else None
-        rc, pc = group[0]["reaction"]["rc"], group[0]["reaction"]["pc"]
+        representative = group[0]
+        step.ends = representative["species"]
+        step.height = measured(representative)
+        step.barrier = representative.get("barrier")
+        rc = representative["reaction"]["rc"]
+        pc = representative["reaction"]["pc"]
         step.energies = (_energy(reader, rc), _energy(reader, pc))
         for record in group:
             value = _reaction_energy_kj(document, record["reaction"])
@@ -1928,7 +1964,10 @@ def _route(steps, reactants, notes):
 
     infinite = float("inf")
     dist = [infinite] * len(nodes)
-    dist[0] = 0.0
+    # The zero is a floor only when heights are positive; a route below the
+    # partners has a negative maximum, so the reactants start at -infinity
+    # (#342).
+    dist[0] = -infinite
     for _round in range(len(nodes) + 1):
         changed = False
         for weight, _key, _index, step, u, v in edges:
@@ -1999,7 +2038,13 @@ def _states(steps, reactants, nodes, reach, parent, depth, dist, notes) -> None:
 
 
 def _name(species, names) -> str:
-    return (names or {}).get(species.key) or species.formula
+    """The name the caller computed for `species`: the entry that is the same
+    species by graph isomorphism, not merely the same fingerprint, so two
+    species whose fingerprints collide keep their own names (#342)."""
+    for candidate, name in names or ():
+        if candidate is species or same_species(species, candidate):
+            return name
+    return species.formula
 
 
 def _state_text(step) -> str:
@@ -2016,9 +2061,8 @@ def _state_text(step) -> str:
 
 
 def _ordered_records(step) -> list:
-    return sorted(step.records,
-                  key=lambda item: (item["barrier"] is None,
-                                    item["barrier"] or 0.0, item["job"]))
+    """A step's TSs, lowest height first: the order `_build_steps` set."""
+    return list(step.records)
 
 
 def _seed_paths(record) -> list:
@@ -2028,15 +2072,19 @@ def _seed_paths(record) -> list:
 
 def _render_step(step, reference, names) -> list:
     left, right = step.ends
+    changes = changes_text(step.records[0]["reaction"]["changes"])
     lines = [f"**Step {step.number}** `{_name(left, names)}` \u2192 "
              f"`{_name(right, names)}` \u00b7 {_state_text(step)} \u00b7 "
+             f"{changes} \u00b7 "
              f"height {_number(step.height, '+')} kJ/mol \u00b7 "
              f"IRC-local {_number(step.barrier, '+')} kJ/mol", "",
              "| end | complex (kJ/mol) | screen (kJ/mol) |",
              "|---|---|---|"]
     for index, species in enumerate(step.ends):
         screen = ""
-        if index == 1 and step.screen_kj is not None:
+        # The screen's reaction energy is the product's, so it stands beside
+        # the end this step reaches, whichever way its TS's IRC ran (#342).
+        if index == step.product_end and step.screen_kj is not None:
             screen = f"{_number(step.screen_kj, '+')} (screen)"
         lines.append(f"| `{_name(species, names)}` | "
                      f"{_number(height(step.energies[index], reference), '+')} | "
@@ -2061,7 +2109,7 @@ def render_table(document: dict, candidates: list, records: list,
                  held=None, tree=None, reader=None,
                  reference: dict | None = None,
                  reference_note: str | None = None,
-                 names: dict | None = None) -> str:
+                 names: list | None = None) -> str:
     """`explore.md`: the head, then the products cheapest route first, each
     with its steps, their ends and every distinct TS; then the Candidates
     that ended without one per EC; then the refinement's next steps. A step
@@ -2173,12 +2221,14 @@ def render_table(document: dict, candidates: list, records: list,
     if not connected:
         lines += ["No connected step has a Seed set to refine.", ""]
     for step in connected:
-        record = _ordered_records(step)[0]
-        lines.append(
-            f"- Step {step.number} (`{record['job']}`, height "
-            f"{_number(step.height, '+')} kJ/mol): refine with `ts-multilevel.md` "
-            "from Seed set "
-            + ", ".join(f"`{path}`" for path in _seed_paths(record)) + ".")
+        # Every TS of the step has its own Seed set and its own height, so a
+        # second saddle is never hidden behind the first (#342).
+        for record in _ordered_records(step):
+            lines.append(
+                f"- Step {step.number} (`{record['job']}`, height "
+                f"{_number(height(record.get('energy'), reference), '+')} kJ/mol): "
+                "refine with `ts-multilevel.md` from Seed set "
+                + ", ".join(f"`{path}`" for path in _seed_paths(record)) + ".")
     if connected:
         lines.append("")
     for note in notes:
