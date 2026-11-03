@@ -136,11 +136,13 @@ The person's three approvals are, in order:
    with ΔE ≤ +X kJ/mol". Recommend +250, show the counts beside the choice,
    and run `--push --ceiling KJ` with the person's answer. The push's
    estimated time is one minute per Candidate.
-3. **K**, the top Candidates per docking to search, after the push. The push
-   prints how many Candidates reached their product and the TS tier's count
-   and time at the default K = 10 per docking. Recommend it and run
-   `--ts --top K` with the person's answer; the TS tier's estimate is 3.5
-   minutes per default three-EC Candidate, about 1.2 minutes per EC.
+3. **The starts**, after the push. The push prints how many Candidates
+   reached their product and the TS tier's count and time. The TS search
+   takes every Candidate under the ceiling, lowest push top first; each
+   Candidate's `--starts N` (default 1) says how many push-chosen starts it
+   searches. The consent line reads "N Candidates, about T minutes, go?"; T
+   counts each chosen start. At N = 1 one start can run off to another
+   reaction, and raising N and running again is the remedy.
 
 A Candidate above the ceiling stays in `candidates.json`, marked
 `above_ceiling`, and is never pushed or deleted: releasing it later needs no
@@ -174,8 +176,8 @@ highest push step minus the start, in kJ/mol, and for the Candidate the
 lowest of those, its best EC's. The small optimisations are single-core jobs
 run several at once.
 
-`orcamon explore FOLDER --ts [--top K]` takes the top K Candidates by push
-peak, per docking, and runs NEB-TS, the gate, the duplicate rule, the IRC with
+`orcamon explore FOLDER --ts [--starts N]` takes every Candidate under the
+ceiling, lowest push top first, and runs NEB-TS, the gate, the duplicate rule, the IRC with
 its RC and PC, `changes --against`, and the push-peak OptTS fallback. The
 NEB-TS, OptTS and IRC jobs use all the cores, one at a time. No Candidate is
 skipped because another's IRC reached its reaction: a lower saddle for that
@@ -260,13 +262,14 @@ passing TS is listed with its **miss stage** and reason (`barrierless, product
 reached`, `no stable product`, `no barrier`, `gate failed`, `endpoints
 failed`, `another reaction`, `job failed` or `built failed`); a Candidate that
 found a TS in one EC and failed in another is listed there too, naming the TS
-it found. A Candidate the `--top` left unsearched is listed apart, as **not
-searched**, with its push peak, so a larger `--top` releases it; before any
+it found. A Candidate no tier has searched yet is listed apart, as **not
+searched**, with its push peak; before any
 `--ts` has run, the same line gives the peak with no such advice. A Candidate
 whose furthest job is still running, or was killed, reads `not finished: <job>
 (<status>)`: it is not a miss stage and the scorer never sees it. A selected
 Candidate whose search did not start reads **not searched** with the reason
-(a refusal, or the stop that came before it), and no advice to raise `--top`.
+(a refusal, or the stop that came before it), with no advice to raise a top
+that no longer exists.
 
 `## Next steps: refining a Seed set` closes the file with every TS's Seed
 set of each connected step, cheapest first, each with its own height. Every height and IRC-local barrier is a

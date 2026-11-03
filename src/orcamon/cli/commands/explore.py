@@ -67,8 +67,8 @@ def add_arguments(p) -> None:
     tier.add_argument("--status", action="store_true",
                       help="print where the folder stands and each Candidate's stage")
     tier.add_argument("--push", action="store_true",
-                      help="dock each Reacting pair and push every Candidate under "
-                           "the ceiling to its Target complex")
+                      help="dock the Start pool and push every Candidate under the "
+                           "ceiling to its Target complex")
     tier.add_argument("--ts", action="store_true",
                       help="run NEB-TS, its gate, the IRC and the push fallback for "
                            "the top Candidates by push peak, then write explore.md")
@@ -79,11 +79,11 @@ def add_arguments(p) -> None:
                    help="with --screen: let Candidates whose product has unpaired "
                         "electrons run")
     p.add_argument("--ceiling", type=float, metavar="KJ",
-                   help="with --push: the Energy ceiling in kJ/mol (default: 250, "
-                        "or the ceiling candidates.json already holds)")
-    p.add_argument("--top", type=int, metavar="K",
-                   help="with --ts: the Candidates per docking to search from "
-                        "(default: 10)")
+                   help="with --push or --ts: the Energy ceiling in kJ/mol (default: "
+                        "250, or the ceiling candidates.json already holds)")
+    p.add_argument("--starts", type=int, metavar="N",
+                   help="how many of a Candidate's push-chosen starts the TS search "
+                        "takes (default: 1), stored in candidates.json")
     p.add_argument("--orca", metavar="PATH",
                    help="the ORCA binary (default: $ORCAMON_ORCA, or the env "
                         "file, else orca on PATH)")
@@ -111,7 +111,7 @@ class _Flags:
     solvent: str | None
     open_shell: bool
     ceiling: float | None
-    top: int | None
+    starts: int | None
     orca: str | None
     xtb: str | None
     crest: str | None
@@ -122,8 +122,9 @@ def _read(args) -> _Flags:
     return _Flags(opts=read_common(args), folder=args.folder, screen=args.screen,
                   status=args.status, push=args.push, ts=args.ts,
                   solvent=args.solvent, open_shell=args.open_shell,
-                  ceiling=args.ceiling, top=args.top, orca=args.orca,
-                  xtb=args.xtb, crest=args.crest, cores=args.cores)
+                  ceiling=args.ceiling, starts=args.starts,
+                  orca=args.orca, xtb=args.xtb, crest=args.crest,
+                  cores=args.cores)
 
 
 def _document(flags: _Flags) -> dict:
@@ -280,7 +281,8 @@ def _screen_lines(document: dict) -> list:
                                  for ceiling in CEILINGS)
         lines.append(f"ceiling {counts}")
     pushed = _push_count(document)
-    minutes = pushed * PUSH_MINUTES
+    starts = max(explore.pool.SHORTLIST, explore.starts_count(document))
+    minutes = pushed * starts * PUSH_MINUTES / explore.DEFAULT_ECS
     lines.append(f"push: {pushed} Candidates, about {minutes:g} min")
     return lines
 
@@ -434,6 +436,16 @@ def _dockings(document: dict, candidates: list) -> dict:
     return groups
 
 
+def _record_starts(flags: _Flags, document: dict, path: Path) -> None:
+    """Store `--starts N` in candidates.json before a tier reads it (#351)."""
+    if flags.starts is None:
+        return
+    if flags.starts < 1:
+        raise UsageError("--starts takes at least 1")
+    document["starts"] = flags.starts
+    candidates.write(path, document)
+
+
 def _run_push(flags: _Flags, document: dict, path: Path) -> tuple:
     """The push tier: one docking per distinct Reacting pair, then every
     Candidate under the ceiling pushed to its Target complex. A mapped
@@ -496,18 +508,12 @@ def _run_push(flags: _Flags, document: dict, path: Path) -> tuple:
             # those with a push peak (#323).
             pushed_here = [candidate for candidate in chosen
                            if states[candidate["rank"]]["peak"] is not None]
-            chosen_ranks = [candidate["rank"] for candidate in explore.top(
-                document, pushed_here,
-                {rank: state["peak"] for rank, state in states.items()},
-                explore.TOP)]
-            wanted = len(chosen_ranks)
-            # Each selected Candidate's real ECs, counted where it was
-            # pushed; the estimate is per EC (#340).
-            ecs = [len(states[rank].get("peaks") or {}) for rank in chosen_ranks]
-            per_candidate = sum(ecs) / len(ecs) if ecs else 0.0
+            # Every pushed Candidate under the ceiling is searched, lowest
+            # push top first (#352). Each takes its document's chosen starts.
+            wanted = len(pushed_here)
             minutes = explore.measured_minutes(
                 arm, folder, document, "ec-*/ts/**/job.inp", TS_MINUTES,
-                wanted, per_candidate)
+                wanted, explore.starts_count(document))
             peaks = states
             reference, reference_note = _reference_for(
                 arm, folder, document, binaries, env)
@@ -524,13 +530,8 @@ def _run_push(flags: _Flags, document: dict, path: Path) -> tuple:
                             reference=explore.read_reference(folder))
     reached = sum(1 for state in peaks.values() if state["reached"])
     pushed = sum(1 for state in peaks.values() if state["peak"] is not None)
-    if mapped:
-        noun = "Candidate" if wanted == 1 else "Candidates"
-        next_line = (f"ts: {wanted} {noun} (the mapped reaction, no top), "
-                     f"about {minutes:g} min")
-    else:
-        next_line = (f"ts: {wanted} Candidates (top {explore.TOP} per docking), "
-                     f"about {minutes:g} min")
+    noun = "Candidate" if wanted == 1 else "Candidates"
+    next_line = f"ts: {wanted} {noun}, about {minutes:g} min"
     lines = [f"pushed: {pushed} Candidates \u00b7 reached the product: {reached}",
              next_line]
     lines += notes
@@ -700,11 +701,6 @@ def _render_summary(arm, folder: Path, document: dict, cores: int = 1,
         found_ranks.add(record["candidate"]["rank"])
         for job in record.get("duplicates") or []:
             found_ranks.add(int(job.split("/", 1)[0].lstrip("c")))
-    # A --top left a Candidate out only where a --ts ran: this one, or one the
-    # folder shows. A tier other than `--ts` has no selection of its own, so
-    # no Candidate is held by it (#343).
-    top_advice = selected is not None or (not mapping and any(
-        explore.ts_started(folder, candidate["rank"]) for candidate in chosen))
     if selected is None:
         selected = []
     reports = reports or {}
@@ -715,15 +711,24 @@ def _render_summary(arm, folder: Path, document: dict, cores: int = 1,
         if rank in found_ranks:
             continue
         if not any((folder / f"c{rank}").glob("ec-*")):
-            # No encounter complex of the Candidate is on disk, so it was
-            # never pushed; reading a plan for it would cost a reader per
-            # Candidate (#343).
-            missed.append((candidate, explore.NOT_PUSHED))
+            # No encounter complex of the Candidate is on disk. A reacted
+            # pool pose may already show its product (#353); otherwise it was
+            # never pushed. Only a folder with a docking job has a pool.
+            answered = None
+            if any((folder / "dock").glob("job.*")):
+                try:
+                    bare = explore.plan_for(arm, folder, document, candidate,
+                                            cores, stage="ts")
+                    answered = explore.docking_answer(bare)
+                except Exception:  # noqa: BLE001 -- a tree that cannot answer is not pushed
+                    answered = None
+            missed.append((candidate, "barrierless, product reached"
+                           if answered is not None else explore.NOT_PUSHED))
             continue
         try:
             plan = explore.plan_for(arm, folder, document, candidate, cores,
                                     stage="ts")
-            numbers = explore.ec_numbers(plan, plan.dock)
+            numbers = explore.report_numbers(plan, candidate, states.get(rank))
             stage = explore.miss_stage(plan, candidate, numbers,
                                        pushed=peaks.get(rank) is not None)
         except Exception:  # noqa: BLE001 -- a Candidate the tree cannot plan answers nothing
@@ -735,16 +740,15 @@ def _render_summary(arm, folder: Path, document: dict, cores: int = 1,
             missed.append((candidate, stage))
         elif rank in selected_ranks or mapping \
                 or explore.ts_started(folder, rank):
-            # Its search did not start, and no --top is why: this run's refusal
-            # says so (#323), and a mapped reaction has no --top.
+            # Its search did not start: this run's refusal says so (#323).
             report = reports.get(rank)
             note = ("; ".join(report.refusals) if report and report.refusals
                     else "the run stopped before it" if stopped
                     else "its search did not start")
             held.append((candidate, note))
         else:
-            # Pushed, but no --top has searched it: the person releases it
-            # with a larger --top, so it is not a chain miss (#313).
+            # Pushed, and no tier has searched it yet: a Candidate-level miss,
+            # never an unchosen start (#351, #352).
             unsearched.append((candidate, peaks[rank]))
     reader = chain.Reader(arm, folder)
     try:
@@ -752,10 +756,11 @@ def _render_summary(arm, folder: Path, document: dict, cores: int = 1,
                                      records=records, reader=reader)
         due = (reference is None and reference_note is None
                and explore.reference_wanted(folder))
-        table = explore.render_table(document, chosen, records, missed, counts,
-                                     unsearched, held, tree=folder,
-                                     reader=reader, top_advice=top_advice,
-                                     reference=reference,
+        table = explore.render_table(
+            document, chosen, records, missed, counts,
+            unsearched, held, tree=folder, reader=reader,
+            docking=explore.docking_reactions(arm, folder, document),
+            reference=reference,
                                      reference_note=reference_note,
                                      names=_species_names(document, records),
                                      reference_due=due)
@@ -766,18 +771,21 @@ def _render_summary(arm, folder: Path, document: dict, cores: int = 1,
 
 
 def _run_ts(flags: _Flags, document: dict, path: Path) -> tuple:
-    """The TS tier: NEB-TS, its gate, the IRC and the push fallback for the
-    top K Candidates by push peak per docking, then `explore.md`. A mapped
-    reaction's one Candidate is taken without a ceiling or a top."""
+    """The TS tier: NEB-TS, its gate, the IRC and the push fallback for every
+    Candidate under the ceiling, lowest push top first, then `explore.md`.
+    A mapped reaction's one Candidate is taken without a ceiling."""
     mapped = explore.one_consent(document)
-    if document["ceiling"] is None and not mapped:
-        raise UsageError("explore --ts needs a ceiling: run --push first")
-    top = flags.top if flags.top is not None else explore.TOP
-    if top < 1:
-        raise UsageError("--top takes at least 1")
     folder = Path(flags.folder)
+    if flags.ceiling is not None:
+        # The third consent point's `--ts --ceiling X` lowers the ceiling
+        # there, and records the verdicts it changes (#352).
+        explore.mark(document, flags.ceiling, explore.read_reference(folder))
+        candidates.write(path, document)
+    ceiling = flags.ceiling if flags.ceiling is not None else document["ceiling"]
+    if ceiling is None and not mapped:
+        raise UsageError("explore --ts needs a ceiling: run --push first")
     chosen = explore.chosen(
-        document, document["ceiling"], bool(document["open_shell"]),
+        document, ceiling, bool(document["open_shell"]),
         explore.read_reference(folder))
     if not chosen:
         raise UsageError("explore --ts: no Candidate is under the ceiling")
@@ -791,6 +799,24 @@ def _run_ts(flags: _Flags, document: dict, path: Path) -> tuple:
         arm = _arm(flags, binaries, launcher)
         env = arm.check_env(folder)
         preexisting = explore._preexisting(folder)
+        if flags.starts is not None:
+            # A larger --starts grows the shortlist; a start not pushed yet is
+            # pushed here, to the Candidate's same folder (#351).
+            for candidate in chosen:
+                try:
+                    plan = explore.plan_for(arm, folder, document, candidate,
+                                            cores, stage="push")
+                except Exception:  # noqa: BLE001 -- a tree that cannot plan is left alone
+                    continue
+                missing = [number for number in explore.ec_numbers(plan, plan.dock)
+                           if not (folder / f"c{candidate['rank']}"
+                                   / f"ec-{number}" / "push" / "s1").is_dir()]
+                if not missing:
+                    continue
+                report = explore.push_candidate(arm, folder, env, document,
+                                                candidate, cores, preexisting)
+                if report:
+                    notes.append(f"c{candidate['rank']}: {report}")
         states = explore.push_states(arm, folder, document, chosen, cores)
         peaks = {rank: state["peak"] for rank, state in states.items()}
         pushed = [candidate for candidate in chosen
@@ -798,13 +824,19 @@ def _run_ts(flags: _Flags, document: dict, path: Path) -> tuple:
         if not pushed:
             raise UsageError("explore --ts: no Candidate has been pushed: run "
                              "--push first")
-        selected = pushed if mapped else explore.top(document, pushed, peaks, top)
+        # Every Candidate under the ceiling is searched, lowest push top
+        # first, so a stopped run has done the likeliest (#352).
+        selected = sorted(pushed, key=lambda candidate: (
+            peaks.get(candidate["rank"]) is None,
+            peaks.get(candidate["rank"]) or 0.0, candidate["rank"]))
         reports, stopped = {}, False
         try:
             for candidate in selected:
-                report = explore.ts_candidate(arm, folder, env, document,
-                                              candidate, cores, preexisting,
-                                              progress)
+                ordered = explore.ordered_starts(states.get(candidate["rank"], {}))
+                report = explore.ts_candidate(
+                    arm, folder, env, document, candidate, cores, preexisting,
+                    progress, starts=[start["number"] for start in ordered],
+                    count=explore.starts_count(document))
                 reports[candidate["rank"]] = report
                 if report:
                     notes.append(f"c{candidate['rank']}: {report}")
@@ -844,6 +876,10 @@ def handler(args) -> Result:
     flags = _read(args)
     document = _document(flags)
     path = Path(flags.folder) / "candidates.json"
+    if flags.starts is not None and not (flags.push or flags.ts):
+        raise UsageError("--starts needs --push or --ts")
+    if flags.starts is not None:
+        _record_starts(flags, document, path)
     if flags.status:
         with explore.launcher() as launcher:
             arm = explore.Arm(launcher[0], launcher[1])

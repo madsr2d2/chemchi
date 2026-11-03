@@ -24,15 +24,12 @@ import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import candidates, chain
+from . import bondset, candidates, chain, pool
 from . import graph as cgr
 from .units import EH_TO_KJ_PER_MOL
 
 # A ceiling and every energy `explore` prints and `candidates.json` stores
 # are kJ/mol (#335, #349).
-
-# The top-K's default, per docking.
-TOP = 10
 
 # The Energy ceiling's counts the screen prints, in kJ/mol, and its default.
 # The screen and `explore.md`'s funnel both read them here (#337).
@@ -210,24 +207,6 @@ def mark(document: dict, ceiling: float, reference: dict | None = None) -> None:
         result["above_ceiling"] = energy > ceiling
 
 
-def top(document: dict, selected: list, peaks: dict, limit: int) -> list:
-    """The `limit` Candidates with the lowest push peak, per docking: the
-    peak bounds the barrier from above, so the lowest is the likeliest to
-    pay. One docking is one distinct Reacting pair. A Candidate whose push profile cannot be read
-    is ordered after the ones that can."""
-    groups = {}
-    for candidate in selected:
-        groups.setdefault(pair_key(document, candidate), []).append(candidate)
-    chosen = []
-    for key in sorted(groups):
-        ranked = sorted(groups[key],
-                        key=lambda item: (peaks.get(item["rank"]) is None,
-                                          peaks.get(item["rank"]) or 0.0,
-                                          item["rank"]))
-        chosen.extend(ranked[:limit])
-    return sorted(chosen, key=lambda item: item["rank"])
-
-
 # --------------------------------------------------------------------------
 # The Candidates document as the chain reads it
 # --------------------------------------------------------------------------
@@ -283,13 +262,15 @@ def pair_key(document: dict, candidate: dict) -> tuple:
 
 
 def docking_name(document: dict, candidate: dict) -> str:
-    first, second = reacting_pair(document, candidate)
-    return f"dock-{first}-{second}"
+    """The one docking job of a Reaction folder: every Candidate's starts come
+    from its Start pool, so no pair names it (#350)."""
+    return "dock"
 
 
 def run_for(document: dict, candidate: dict) -> dict:
     """One Candidate's run as the chain reads it: the pair's SMILES, its
-    Reacting pair in the partners' numbering, and the run's solvent."""
+    Reacting pair in the partners' numbering (still the chain's ordering rule
+    until #355), the run's solvent, and the Start pool's one docking."""
     offsets = _partner_offsets(document)
     first, second = reacting_pair(document, candidate)
     labels = [partner["label"] for partner in document["partners"]]
@@ -302,6 +283,11 @@ def run_for(document: dict, candidate: dict) -> dict:
         "product": None,
         "mapped": None,
         "peak_guess": False,
+        # The chain writes one unbiased docking and reads its poses as the
+        # Candidate's shortlisted starts (#350).
+        "pool": True,
+        "starts": document.get("starts") or 1,
+        "rank": candidate["rank"],
     }
 
 
@@ -337,7 +323,8 @@ def drafts_for(arm, tree, document: dict) -> dict:
 
 def plan_for(arm, tree, document: dict, candidate: dict, cores: int,
              stage: str, dock: str | None = None) -> chain.Plan:
-    """One Candidate's plan: its set, its run and the docking it shares."""
+    """One Candidate's plan: its set, its run and the docking it shares. A
+    Start pool's plan follows the Candidate's shortlisted pose numbers."""
     view = chain.View(chain.Reader(arm, tree))
     plan = chain.Plan(run_for(document, candidate), entry_for(document, candidate),
                       drafts_for(arm, tree, document), view, cores,
@@ -345,12 +332,77 @@ def plan_for(arm, tree, document: dict, candidate: dict, cores: int,
                       dock=dock or docking_name(document, candidate),
                       set_path=f"c{candidate['rank']}/set.json", stage=stage,
                       jobs=partner_jobs(document))
+    if plan.pool:
+        plan.set_numbers(shortlist_numbers(plan))
     return plan
 
 
+# The pool's poses are read once per process and folder: every Candidate
+# scores its shortlist from the same poses, and a read costs one `geom` per
+# pose (#348, #350).
+_POOL_CACHE: dict = {}
+
+
+def _pool_key(plan) -> tuple:
+    base = Path(plan.view.tree) / plan.dock
+    stamps = []
+    for path in sorted(base.glob("job.docker*.xyz")):
+        try:
+            stat = path.stat()
+        except OSError:
+            continue
+        stamps.append((path.name, stat.st_mtime_ns, stat.st_size))
+    return (str(base), tuple(stamps))
+
+
+def pool_poses(plan) -> list:
+    """Every pose of the docking job's Start pool, numbered and read as the
+    path reads them: `(point, atoms, Eopt)` per pose, the lowest energy
+    first. A folder with no finished docking job holds no pose."""
+    if plan.view is None or not plan.dock:
+        return []
+    key = _pool_key(plan)
+    if key in _POOL_CACHE:
+        return _POOL_CACHE[key]
+    poses = []
+    for row in plan.view.scan(plan.dock):
+        point = row.get("point")
+        energy = row.get("energy_eh")
+        if point is None or energy is None:
+            continue
+        document = plan.view.reader.json("geom", plan.dock, "--point",
+                                         str(point), "--json") or {}
+        atoms = tuple(tuple(atom) for atom in document.get("atoms") or [])
+        if atoms:
+            poses.append(pool.Pose(int(point), atoms, float(energy)))
+    _POOL_CACHE[key] = poses
+    return poses
+
+
+def shortlist_numbers(plan, count: int | None = None) -> list:
+    """A Candidate's shortlisted pose numbers: the closest distinct poses of
+    the Start pool, the shortlist grown to the run's `starts` when that is
+    above three (#350, #351)."""
+    if plan.tree is None:
+        return []
+    try:
+        document = bondset.read(plan.tree / plan.set_path)
+    except (OSError, bondset.SetFileError):
+        return []
+    poses = pool_poses(plan)
+    if not poses:
+        return []
+    wanted = count if count is not None else max(
+        pool.SHORTLIST, int(plan.run.get("starts") or 1))
+    return [pose.index for pose in pool.shortlist(document, poses, wanted)]
+
+
 def ec_numbers(plan: chain.Plan, dock: str) -> list:
-    """The encounter complexes the docking kept a pose for: each guest point
-    it docked, or the one structure a rigid guest gives."""
+    """The encounter complexes the Candidate follows: its shortlisted Start
+    pool poses (a pose number may be any, such as 33), or -- on the old
+    per-pair route -- each guest point the docking kept a pose for."""
+    if plan.pool:
+        return list(plan.numbers)
     if plan.points:
         plan.settle_ecs()
         return list(plan.numbers)
@@ -617,10 +669,11 @@ def push_candidate(arm, tree, env, document: dict, candidate: dict, cores: int,
 
 
 def push_states(arm, tree, document: dict, candidates: list, cores: int) -> dict:
-    """Each Candidate's push peak per EC, and whether its push reached the
-    product, read from the jobs that hold both. An EC's peak is the highest
-    of s1..sN minus S, in kJ/mol; the Candidate's is its best EC's, the
-    lowest, so `--top` ranks by the best start (#316)."""
+    """Each Candidate's push peak per EC, whether its push reached the
+    product, and the same per start, read from the jobs that hold both. An
+    EC's peak is the highest of s1..sN minus S, in kJ/mol; the Candidate's is
+    its best start's, the lowest (#316). Each start's own peak and whether
+    its Target complex holds the product give the push-chosen order (#351)."""
     states = {}
     for candidate in candidates:
         # A Candidate with no encounter complex on disk holds no push job, so
@@ -628,46 +681,310 @@ def push_states(arm, tree, document: dict, candidates: list, cores: int) -> dict
         # of how many Candidates the document holds (#343).
         if not any((Path(tree) / f"c{candidate['rank']}").glob("ec-*")):
             states[candidate["rank"]] = {"peak": None, "reached": False,
-                                         "peaks": {}}
+                                         "peaks": {}, "starts": []}
             continue
         plan = plan_for(arm, tree, document, candidate, cores, stage="push")
         numbers = ec_numbers(plan, plan.dock)
-        peaks, reached = {}, False
+        peaks, starts = {}, []
         for number in numbers:
             ec = f"c{candidate['rank']}/ec-{number}"
             profile = plan.push_profile(ec)
-            if profile:
-                peaks[f"ec-{number}"] = (max(profile[1:]) - profile[0]) * EH_TO_KJ_PER_MOL
+            peak = ((max(profile[1:]) - profile[0]) * EH_TO_KJ_PER_MOL
+                    if profile else None)
+            if peak is not None:
+                peaks[f"ec-{number}"] = peak
             source = plan.source(ec)
-            if plan.view is not None and plan.view.finished(f"{ec}/target"):
-                if plan.check(source, f"{ec}/target", f"{ec}/set.json") is True:
-                    reached = True
+            reached = bool(plan.view is not None
+                           and plan.view.finished(f"{ec}/target")
+                           and plan.check(source, f"{ec}/target",
+                                          f"{ec}/set.json") is True)
+            starts.append({"number": number, "ec": f"ec-{number}",
+                           "peak": peak, "reached": reached})
         values = list(peaks.values())
         states[candidate["rank"]] = {
             "peak": min(values) if values else None,
-            "reached": reached,
+            "reached": any(start["reached"] for start in starts),
             "peaks": peaks,
+            "starts": starts,
         }
     return states
 
 
+def starts_count(document: dict) -> int:
+    """How many starts a Candidate's TS search takes, at least one (#351)."""
+    return max(1, int(document.get("starts") or 1))
+
+
+def ordered_starts(state: dict) -> list:
+    """A Candidate's pushed starts, the push-chosen order: a start whose
+    Target complex holds the product first, then the lowest absolute push
+    top, ties to the pose number (#351)."""
+    return sorted(state.get("starts") or [],
+                  key=lambda start: (not start.get("reached"),
+                                     start.get("peak") is None,
+                                     start.get("peak") or 0.0,
+                                     start["number"]))
+
+
+def chosen_numbers(state: dict | None, count: int) -> list:
+    """The pose numbers a Candidate's TS search takes: the first `count` in
+    the push-chosen order (#351)."""
+    return [start["number"] for start in ordered_starts(state or {})[:max(1, count)]]
+
+
+def start_ts_started(tree, rank: int, number: int) -> bool:
+    """Whether this start was entered into the TS tier: its NEB-TS or push
+    fallback input was written, even if the program refused to run it."""
+    base = Path(tree) / f"c{rank}" / f"ec-{number}"
+    return (base / "ts" / "job.inp").is_file() \
+        or (base / "push" / "ts" / "job.inp").is_file()
+
+
+def report_numbers(plan: chain.Plan, candidate: dict,
+                   state: dict | None) -> list:
+    """The starts whose state the table and `--status` report: the chosen
+    ones and any start a search actually entered. A pushed start that was
+    never chosen is neither waiting nor `not searched` (#351)."""
+    numbers = ec_numbers(plan, plan.dock)
+    chosen = set(chosen_numbers(state, starts_count(plan.run)))
+    started = {number for number in numbers
+               if start_ts_started(plan.tree, candidate["rank"], number)}
+    return [number for number in numbers if number in chosen or number in started]
+
+
+def _partner_bonds(document: dict) -> list:
+    """Every partner's kept bond in the partners' one numbering."""
+    index, _labels = bondset.numbering(document)
+    return [tuple(sorted((index[(item["label"], first)],
+                          index[(item["label"], second)])))
+            for item in document["partners"] for first, second in item["bonds"]]
+
+
+def candidate_product(document: dict):
+    """A Candidate set's planned product as a graph: every partner bond kept
+    unless the set breaks it, plus every formed bond."""
+    clusters = cgr
+    index, labels = bondset.numbering(document)
+    before = set(_partner_bonds(document))
+    after = set(before)
+    for change in document["changes"]:
+        pair = tuple(sorted(index[tuple(atom)] for atom in change["atoms"]))
+        (after.add if change["kind"] == cgr.FORMED else after.discard)(pair)
+    return clusters.product(labels, sorted(after))
+
+
+def pose_reaction(document: dict, atoms, bonds=None):
+    """The reaction a docking pose shows against the set's partners, or None
+    when its bond graph is the partners' own. The pose's atoms may be in
+    either partner's order; the order that differs least is taken, as
+    `propose --resolve` reads one (#297, #353)."""
+    from .edit import bonded_pairs
+
+    observed = {tuple(sorted(pair)) for pair in
+                (bonds if bonds is not None else bonded_pairs(atoms))}
+    elements = [atom[0] for atom in atoms]
+    best = None
+    for order in (document["partners"], document["partners"][::-1]):
+        if [element for item in order for element in item["elements"]] != elements:
+            continue
+        start, before = 0, set()
+        for item in order:
+            before |= {tuple(sorted((start + first, start + second)))
+                       for first, second in item["bonds"]}
+            start += len(item["elements"])
+        formed = tuple(sorted(observed - before))
+        broken = tuple(sorted(before - observed))
+        if not formed and not broken:
+            return None
+        if best is None or len(formed) + len(broken) < len(best[0]) + len(best[1]):
+            best = (formed, broken, order)
+    if best is None:
+        return None
+    formed, broken, order = best
+    return {"formed": formed, "broken": broken,
+            "product": cgr.product(elements, sorted(observed)),
+            "elements": elements, "order": [item["label"] for item in order]}
+
+
+def _reaction_changes(document: dict, found: dict) -> dict:
+    """A pose reaction's changed bonds as element pairs."""
+    elements = found["elements"]
+    return {"formed": sorted((elements[one], elements[other])
+                             for one, other in found["formed"]),
+            "broken": sorted((elements[one], elements[other])
+                             for one, other in found["broken"])}
+
+
+def docking_answer(plan: chain.Plan) -> dict | None:
+    """The reaction a Start pool pose already shows that this Candidate's set
+    plans, or None: a Candidate whose product matches a reacted pose reads
+    `barrierless, product reached` and takes no TS search (#353)."""
+    if plan.tree is None or plan.view is None:
+        return None
+    try:
+        document = bondset.read(plan.tree / plan.set_path)
+    except (OSError, bondset.SetFileError):
+        return None
+    product = candidate_product(document)
+    for pose in pool_poses(plan):
+        found = pose_reaction(document, pose.atoms)
+        if found is not None and cgr.mapping(found["product"], product) is not None:
+            return {**found, "pose": pose.index, "changes":
+                    _reaction_changes(document, found)}
+    return None
+
+
+def docking_reactions(arm, tree, document: dict, plan=None) -> list:
+    """Every reaction the Start pool shows that no Candidate's product
+    matches, one entry per distinct reaction however many poses show it
+    (#353). Each entry holds the pose numbers and the element pairs formed
+    and broken."""
+    if plan is None:
+        candidates_list = document["candidates"]
+        if not candidates_list:
+            return []
+        try:
+            plan = plan_for(arm, tree, document, candidates_list[0], 1,
+                            stage="push")
+        except Exception:  # noqa: BLE001 -- no pool to read is no reaction
+            return []
+    if plan.tree is None:
+        return []
+    products = []
+    for candidate in document["candidates"]:
+        try:
+            found = bondset.read(plan.tree / f"c{candidate['rank']}/set.json")
+        except (OSError, bondset.SetFileError):
+            continue
+        products.append(candidate_product(found))
+    document_set = None
+    for candidate in document["candidates"]:
+        try:
+            document_set = bondset.read(plan.tree / f"c{candidate['rank']}/set.json")
+            break
+        except (OSError, bondset.SetFileError):
+            continue
+    if document_set is None:
+        return []
+    grouped: list = []
+    for pose in pool_poses(plan):
+        found = pose_reaction(document_set, pose.atoms)
+        if found is None:
+            continue
+        if any(cgr.mapping(found["product"], product) is not None
+               for product in products):
+            continue
+        for entry in grouped:
+            if cgr.mapping(entry["reaction"]["product"], found["product"]) is not None:
+                entry["poses"].append(pose.index)
+                break
+        else:
+            grouped.append({"reaction": found, "poses": [pose.index],
+                            "changes": _reaction_changes(document_set, found)})
+    return grouped
+
+
+def same_as_text(tree, ec: str):
+    """The `same as` line a start that relaxed to an earlier Aligned EC
+    recorded, or None. The second start stops there; no replacement runs
+    (#351)."""
+    try:
+        text = (Path(tree) / ec / "same.as").read_text().strip()
+    except OSError:
+        return None
+    return text or None
+
+
+def write_same_as(tree, ec: str, earlier: int) -> str:
+    """Record that this start relaxed to the Aligned EC of `ec-<earlier>`."""
+    path = Path(tree) / ec / "same.as"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    text = f"ec-{earlier}"
+    path.write_text(text + "\n")
+    return text
+
+
+def _aligned_resolved(plan: chain.Plan, ec: str):
+    """An Aligned EC mapped onto its Candidate's set, with its energy, or None
+    when the geometry, its bonds or the set cannot be read."""
+    document = plan.set_document(ec)
+    if document is None or plan.view is None:
+        return None
+    atoms = (plan.view.reader.json("geom", f"{ec}/aligned", "--json")
+             or {}).get("atoms") or []
+    bonds = plan.view.reader.bonds(f"{ec}/aligned")
+    energy = plan.view.energy(f"{ec}/aligned")
+    if not atoms or bonds is None or energy is None:
+        return None
+    found = pool.resolve(document,
+                         [tuple(atom) for atom in atoms], bonds)
+    return None if found is None else (found, energy)
+
+
+def aligned_same_as(plan: chain.Plan, number: int,
+                    earlier=None) -> int | None:
+    """The earlier start whose Aligned EC this one repeats under the pool's
+    duplicate rule, or None: within 0.4 kJ/mol and 0.15 A of contacts (#351).
+    Only an Aligned EC that is on disk is compared."""
+    if plan.view is None:
+        return None
+    rank = plan.run.get("rank")
+    prefix = f"c{rank}" if rank is not None else ""
+    ec = f"{prefix}/ec-{number}" if prefix else f"ec-{number}"
+    mine = _aligned_resolved(plan, ec)
+    if mine is None:
+        return None
+    numbers = list(plan.numbers if earlier is None else earlier)
+    for other in sorted(n for n in numbers if n != number):
+        other_ec = f"{prefix}/ec-{other}" if prefix else f"ec-{other}"
+        found = _aligned_resolved(plan, other_ec)
+        if found is None:
+            continue
+        if pool.duplicates(mine[0], found[0], mine[1], found[1]):
+            return other
+    return None
+
+
+
 def ts_candidate(arm, tree, env, document: dict, candidate: dict, cores: int,
-                 preexisting: set, progress=None) -> Report:
-    """One Candidate's chains through the TS tier, one EC at a time, with all
-    the cores: NEB-TS, the gate, duplicates, IRC and endpoints, and the push
-    fallback. A failed NEB-TS goes to the fallback; any other failed job ends
-    only its own EC's chain, as does a refused one, and the notes are
-    returned together (#316, #323). A stop that ends the command is in
-    `stop`, with the notes taken before it."""
+                 preexisting: set, progress=None, starts=None,
+                 count=None) -> Report:
+    """One Candidate's TS tier: only the push-chosen starts run, `count` of
+    them (default the document's `starts`), in the push-chosen order. A
+    chosen start whose chain ends `job failed` hands over to the next
+    shortlisted start; another reaction, a gate failure and the like end the
+    Candidate at that start, and a barrierless product is its answer. A start
+    that relaxed to an earlier start's Aligned EC stops as `same as ec-G`,
+    with no replacement (#351). A failed NEB-TS goes to the fallback; any
+    other failed job ends only its own start, as does a refused one, and the
+    notes are returned together (#316, #323). A stop that ends the command is
+    in `stop`, with the notes taken before it."""
     plan = plan_for(arm, tree, document, candidate, cores, stage="ts")
     plan.pal = chain.pal_keyword(cores, 1)
-    numbers = ec_numbers(plan, plan.dock)
+    report = Report()
+    if docking_answer(plan) is not None:
+        # A pool pose already shows this Candidate's product: its answer takes
+        # no TS search (#353).
+        return report
+    all_numbers = list(starts) if starts is not None else ec_numbers(plan, plan.dock)
+    count = max(1, int(count if count is not None else starts_count(document)))
+    queue = all_numbers[:count]
+    rest = [number for number in all_numbers if number not in queue]
+    attempted = []
     ec_i, ec_j = plan.docked() or (plan.host_atom,
                                    plan.drafts[plan.host].count + plan.guest_atom)
-    report = Report()
-    for number in numbers:
+    while queue:
+        number = queue.pop(0)
         ec = f"c{candidate['rank']}/ec-{number}"
         (Path(tree) / ec).mkdir(parents=True, exist_ok=True)
+        started = [other for other in attempted
+                   if start_ts_started(tree, candidate["rank"], other)]
+        same = aligned_same_as(plan, number, earlier=started or attempted)
+        if same is not None:
+            write_same_as(tree, ec, same)
+            attempted.append(number)
+            continue
+        attempted.append(number)
         failed_ts, failed_jobs = set(), {}
         try:
             chain.clear_finished_failure(plan.view, tree, ec)
@@ -675,7 +992,7 @@ def ts_candidate(arm, tree, env, document: dict, candidate: dict, cores: int,
             if record is not None and chain.gstep_abort(plan.view, record["job"]):
                 # ORCA could not impose the push's constraints; the same
                 # input cannot, so this EC is not retried (#334).
-                continue
+                break
             for _attempt in range(200):
                 # A record whose job no longer shows an ORCA error names
                 # nothing: the next failure in this EC is recorded and named
@@ -713,9 +1030,20 @@ def ts_candidate(arm, tree, env, document: dict, candidate: dict, cores: int,
                 break
         except Refused as refusal:
             report.refusals.append(str(refusal))
+            break
         except Stopped as stop:
             report.stop = str(stop)
             break
+        if report.stop:
+            break
+        stage = candidate_stage(plan.view.reader, [ec])
+        if stage == "barrierless, product reached":
+            # The start's own answer: no other start is searched.
+            break
+        if stage == JOB_FAILED and rest:
+            # A crash says nothing about the chemistry: hand over to the next
+            # shortlisted start (#351).
+            queue.append(rest.pop(0))
     return report
 
 
@@ -1181,6 +1509,9 @@ def ec_stage(reader, ec: str, reference=None, reference_product=None,
             return result(stage, **extra)
         return {"stage": stage, **extra}
 
+    same = same_as_text(reader.tree, ec)
+    if same:
+        return answer(f"same as {same}")
     document = reader.set_document(ec)
     if document is None:
         refusal = reader.set_refusal(ec)
@@ -1460,9 +1791,9 @@ def _ts_ran(view, ecs: list) -> bool:
 def waits_for_a_search(plan: chain.Plan, tree, candidate: dict,
                        numbers: list) -> bool:
     """Whether a pushed Candidate has run no TS job and its chain has not
-    ended: some EC's next step is still to do -- the Target complex or the
-    TS job -- as for a Candidate a `--top` left out or a refusal left
-    waiting. The table and `--status` read the same rule (#323)."""
+    ended: some chosen start's next step is still to do -- the Target complex
+    or the TS job -- as for a refusal left it waiting. The table and
+    `--status` read the same rule (#323)."""
     if plan.view is None:
         return False
     ecs = [f"c{candidate['rank']}/ec-{number}" for number in numbers]
@@ -1509,12 +1840,19 @@ def miss_stage(plan: chain.Plan, candidate: dict, numbers: list,
     or the line for one that has not ended. A Candidate whose furthest answer
     is a job running or killed reads `not finished: <job> (<status>)`; then
     a pushed Candidate whose chain has run no TS and has steps to do reads
-    `not searched`, even if another EC crashed, since a larger `--top` would
+    `not searched`, even if another EC crashed, since a later call would
     still search it; then an EC that crashed reads `job failed: <job>
     (<reason>)`, before a stage an early EC could name. A Candidate whose
     chain shows no stage and that has no push peak was never pushed, as
     after a `--push` cut short: nothing of it failed (#323)."""
     ecs = [f"c{candidate['rank']}/ec-{number}" for number in numbers]
+    for ec in ecs:
+        same = same_as_text(plan.view.tree, ec)
+        if same:
+            return f"same as {same}"
+    answered = docking_answer(plan)
+    if answered is not None:
+        return "barrierless, product reached"
     if found is None:
         found = _candidate_found(plan.view.reader, ecs)
     if found is not None and found["stage"] == NOT_FINISHED:
@@ -1753,7 +2091,7 @@ def _tier(tree, counts: dict, document: dict) -> str:
             or any(tree.glob("c*/ec-*/push/ts/job.inp")):
         return "ts"
     if counts.get("pushed") or any(tree.glob("c*/ec-*/push/s1/job.inp")) \
-            or any(tree.glob("dock-*")):
+            or any(tree.glob("dock/job.inp")) or any(tree.glob("dock-*/job.inp")):
         return "push"
     if _screened_count(document):
         return "screen"
@@ -2185,7 +2523,7 @@ def _found_by_rank(records: list) -> dict:
 
 def render_table(document: dict, candidates: list, records: list,
                  misses: list, counts: dict, unsearched=None,
-                 held=None, tree=None, reader=None, top_advice: bool = True,
+                 held=None, tree=None, reader=None, docking=None,
                  reference: dict | None = None,
                  reference_note: str | None = None,
                  names: list | None = None,
@@ -2291,10 +2629,16 @@ def render_table(document: dict, candidates: list, records: list,
     if held:
         lines.append("")
     for candidate, peak in unsearched or []:
-        advice = "; raise --top to search it" if top_advice else ""
         lines.append(f"- c{candidate['rank']} not searched: its push peak is "
-                     f"{_number(peak, '+')} kJ/mol{advice}")
+                     f"{_number(peak, '+')} kJ/mol")
     if unsearched:
+        lines.append("")
+    if docking:
+        lines += ["## Reactions seen while docking", ""]
+        for entry in docking:
+            poses = ", ".join(str(number) for number in entry["poses"])
+            lines.append(f"- pose{'' if len(entry['poses']) == 1 else 's'} {poses}: "
+                         f"{changes_text(entry['changes'])}")
         lines.append("")
 
     lines += ["## Next steps: refining a Seed set", ""]
@@ -2419,8 +2763,19 @@ def read_status(tree, document: dict, arm=None, cores: int = 1,
         if not any(folder.glob("ec-*")):
             # No encounter complex of this Candidate is on disk, so there is
             # no chain to plan and no job to read: a screen's render costs the
-            # same per candidate with jobs, not per Candidate (#343).
-            row["stage"] = "not pushed"
+            # same per candidate with jobs, not per Candidate (#343). A
+            # reacted pool pose may still be its answer (#353), read only when
+            # a docking job exists.
+            answered = None
+            if any((tree / "dock").glob("job.*")):
+                try:
+                    bare = plan_for(arm, tree, document, candidate, cores,
+                                    stage="ts")
+                    answered = docking_answer(bare)
+                except Exception:  # noqa: BLE001 -- the same tree cannot be read
+                    answered = None
+            row["stage"] = ("barrierless, product reached"
+                            if answered is not None else "not pushed")
             continue
         pushed_here = (states[rank].get("peak") is not None if rank in states
                        else any((ec / "push" / "s1").is_dir()
@@ -2433,7 +2788,7 @@ def read_status(tree, document: dict, arm=None, cores: int = 1,
         except Exception:  # noqa: BLE001 -- the same tree cannot be read
             row["stage"] = NOT_SEARCHED if pushed_here else "not pushed"
             continue
-        numbers = ec_numbers(plan, plan.dock)
+        numbers = report_numbers(plan, candidate, states.get(rank))
         ecs = [f"c{rank}/ec-{number}" for number in numbers]
         found = _candidate_found(reader, ecs)
         # Every EC that ended without a passing TS, with its stage and its

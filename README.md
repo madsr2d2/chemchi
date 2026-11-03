@@ -2257,7 +2257,7 @@ options:
 usage: orcamon explore [-h] [--root DIR] [--liveness {auto,process,slurm,mtime}]
                        [--quiet-after S] [--no-cache]
                        (--screen | --status | --push | --ts) [--solvent NAME]
-                       [--open-shell] [--ceiling KJ] [--top K] [--orca PATH]
+                       [--open-shell] [--ceiling KJ] [--starts N] [--orca PATH]
                        [--xtb PATH] [--crest PATH] [--cores N] [--json] [--max-lines N]
                        REACTION_FOLDER
 
@@ -2280,18 +2280,18 @@ options:
   --screen              run the product screen: optimise every product in the run's
                         solvent and record what held
   --status              print where the folder stands and each Candidate's stage
-  --push                dock each Reacting pair and push every Candidate under the
-                        ceiling to its Target complex
+  --push                dock the Start pool and push every Candidate under the ceiling
+                        to its Target complex
   --ts                  run NEB-TS, its gate, the IRC and the push fallback for the top
                         Candidates by push peak, then write explore.md
   --solvent NAME        for the first --screen: an ALPB solvent, or 'none' for gas
                         phase; later tiers read it from candidates.json
   --open-shell          with --screen: let Candidates whose product has unpaired
                         electrons run
-  --ceiling KJ          with --push: the Energy ceiling in kJ/mol (default: 250, or the
-                        ceiling candidates.json already holds)
-  --top K               with --ts: the Candidates per docking to search from (default:
-                        10)
+  --ceiling KJ          with --push or --ts: the Energy ceiling in kJ/mol (default: 250,
+                        or the ceiling candidates.json already holds)
+  --starts N            how many of a Candidate's push-chosen starts the TS search takes
+                        (default: 1), stored in candidates.json
   --orca PATH           the ORCA binary (default: $ORCAMON_ORCA, or the env file, else
                         orca on PATH)
   --xtb PATH            the xtb binary (default: $ORCAMON_XTB, or the env file, else xtb

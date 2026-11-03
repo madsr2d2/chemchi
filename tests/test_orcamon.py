@@ -19130,10 +19130,11 @@ def test_the_skill_explores_two_partners():
     consent = " ".join(text.split("## The three consent points", 1)[-1]
                        .split("\n## ", 1)[0].split()).lower()
     check("it names the three consent points: the bounds, region and solvent; "
-          "the ceiling; K",
+          "the ceiling; the starts",
           "bounds" in consent and "region" in consent and "solvent" in consent
           and "ceiling" in consent
-          and ("top k" in consent or "k = 10" in consent), consent[-300:])
+          and ("starts" in consent and "n candidates" in consent),
+          consent[-300:])
     fenced = []
     in_block = False
     for line in lines:
@@ -22465,29 +22466,34 @@ def _explore_docker(root, atoms):
     return job
 
 
-def _explore_prepare(root, ranks, entries, pushes=None):
-    """The stand-in ORCA's outputs, one folder per job: the docking and each
-    Candidate's EC-1 chain through the Target complex. `pushes` gives each
-    Candidate's push-step energies."""
+def _explore_prepare(root, ranks, entries, pushes=None, starts=None, poses=None):
+    """The stand-in ORCA's outputs, one folder per job: the Start pool's
+    docking and each Candidate's chain through the Target complex for the
+    ECs in `starts` (default: the first). `pushes` gives each Candidate's
+    push-step energies; `poses` gives the pool's pose geometries."""
     from pathlib import Path
 
     prepared = Path(root) / "prepared"
-    _explore_docker(prepared / "dock-0-0", _bench_pair_atoms(2.00))
+    if poses is None:
+        _explore_docker(prepared / "dock", _bench_pair_atoms(2.00))
+    else:
+        _pool_docker_job(prepared / "dock", poses)
     for position, rank in enumerate(ranks):
-        base = f"c{rank}/ec-1"
-        atoms = _bench_pair_atoms(2.00)
-        _bench_opt(prepared, f"{base}/opt", atoms)
-        for step in range(1, 6):
-            _bench_opt(prepared, f"{base}/align/s{step}", atoms)
-        _bench_opt(prepared, f"{base}/aligned-constrained", atoms)
-        _bench_opt(prepared, f"{base}/aligned", atoms)
-        energies = (pushes or {}).get(rank) or [0.001 * step for step in range(1, 7)]
-        for step in range(1, 7):
-            _bench_opt(prepared, f"{base}/push/s{step}", atoms,
-                       energy=-75.0 + energies[step - 1])
-        target = (entries[position].get("target")
-                  or _explore_target(entries[position].get("second", True)))
-        _bench_opt(prepared, f"{base}/target", target)
+        for number in (starts or {}).get(rank) or [1]:
+            base = f"c{rank}/ec-{number}"
+            atoms = _bench_pair_atoms(2.00)
+            _bench_opt(prepared, f"{base}/opt", atoms)
+            for step in range(1, 6):
+                _bench_opt(prepared, f"{base}/align/s{step}", atoms)
+            _bench_opt(prepared, f"{base}/aligned-constrained", atoms)
+            _bench_opt(prepared, f"{base}/aligned", atoms)
+            energies = (pushes or {}).get(rank) or [0.001 * step for step in range(1, 7)]
+            for step in range(1, 7):
+                _bench_opt(prepared, f"{base}/push/s{step}", atoms,
+                           energy=-75.0 + energies[step - 1])
+            target = (entries[position].get("target")
+                      or _explore_target(entries[position].get("second", True)))
+            _bench_opt(prepared, f"{base}/target", target)
     return prepared
 
 
@@ -22761,7 +22767,7 @@ def test_explore_push_runs_only_its_tier_and_prints_the_next_count():
               f"{2 * (3.5 / 3):g} min" in out,
               f"exit {code} {(out + err)[:500]}")
         check("the docking and both Candidates' push chains are written",
-              (folder / "dock-0-0" / "job.inp").is_file()
+              (folder / "dock" / "job.inp").is_file()
               and (folder / "c1" / "ec-1" / "push" / "s1" / "job.inp").is_file()
               and (folder / "c1" / "ec-1" / "target" / "job.inp").is_file()
               and (folder / "c2" / "ec-1" / "push" / "s6" / "job.inp").is_file()
@@ -22840,13 +22846,671 @@ def test_explore_push_shares_one_docking_for_a_shared_reacting_pair():
                                       "--cores", "1")
             lines = calls.read_text().splitlines() if calls.is_file() else []
         docked = [line for line in lines if "|" in line
-                  and line.split("|")[1].endswith("dock-0-0")]
+                  and line.split("|")[1].endswith("dock")]
         check("one docking serves both Candidates",
               code == 0
-              and [path.name for path in folder.glob("dock-*")] == ["dock-0-0"]
+              and [path.name for path in folder.iterdir() if path.name.startswith("dock")] == ["dock"]
               and len(docked) == 1,
-              f"exit {code} dockings {[path.name for path in folder.glob('dock-*')]} "
+              f"exit {code} dockings {[path.name for path in folder.iterdir() if path.name.startswith('dock')]} "
               f"{docked[:3]} {(out + err)[:300]}")
+
+
+def _push_a_folder(root, entries, folder, standins, starts=None, poses=None):
+    """Screen and push a Reaction folder through the stand-in, after writing
+    the pool and push outputs `_explore_prepare` needs."""
+    prepared = _explore_prepare(root, [item["rank"] for item in entries],
+                                entries, starts=starts, poses=poses)
+    screen = _screen_standin(root, {
+        "C|0|0": {"energy": -10.0}, "CC|0|0": {"energy": -30.0}})
+    with _screen_env(root):
+        code, out, err = _explore(root, folder, "--screen", "--solvent",
+                                  "none", "--xtb", str(screen), "--cores", "1")
+    with _explore_chain_env(root, folder, prepared):
+        code, out, err = _explore(root, folder, "--push",
+                                  *_explore_binaries(root, standins),
+                                  "--cores", "1")
+    return prepared, code, out + err
+
+
+def test_explore_has_one_docking():
+    print("\n#350: one unbias docking serves every Candidate, whatever their "
+          "first formed bonds")
+    import json
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        second = _bench_entry(
+            "S3",
+            [(1, "C", 0), (2, "H", 0), (3, "H", 0), (4, "H", 0), (5, "H", 0),
+             (6, "C", 1), (7, "H", 1), (8, "H", 1), (9, "H", 1), (10, "H", 1)],
+            [(1, 2, "kept"), (1, 3, "kept"), (1, 4, "kept"), (1, 5, "kept"),
+             (6, 7, "kept"), (6, 8, "kept"), (6, 9, "kept"), (6, 10, "kept"),
+             (2, 6, "formed")],
+            smiles=("C", "C"), forming=[[2, 6]])
+        entries = [{"rank": 1, "entry": _explore_entry(True, "S2"),
+                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0},
+                    "second": True},
+                   {"rank": 2, "entry": second,
+                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0},
+                    "second": False}]
+        folder, written = _explore_folder(root, entries, None)
+        standins = _bench_arm_standins(root)
+        first = json.loads((folder / "c1/set.json").read_text())
+        other = json.loads((folder / "c2/set.json").read_text())
+        check("the two Candidates' first changes name different bonds",
+              first["changes"][0]["atoms"] != other["changes"][0]["atoms"],
+              f"{first['changes'][0]} {other['changes'][0]}")
+        prepared, code, text = _push_a_folder(root, written, folder, standins)
+        dockings = [path.name for path in folder.iterdir()
+                    if path.name.startswith("dock")]
+        input_text = ((folder / "dock" / "job.inp").read_text()
+                      if (folder / "dock" / "job.inp").is_file() else "")
+        check("--push exits 0", code == 0, text[:400])
+        check("there is one dock/ and no dock-<A>-<B>/",
+              dockings == ["dock"], f"{dockings}")
+        check("the docking writes no BIAS block",
+              input_text and "BIAS" not in input_text,
+              input_text[-400:])
+
+
+def test_explore_pushes_the_shortlisted_poses():
+    print("\n#350: each Candidate pushes exactly its Start pool shortlist, "
+          "computed here from the poses' own forming distances")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        # The poses' energies order them 1..4 (frame 4 lowest); shifting the
+        # whole second molecule keeps each partner's own bonds, so all four
+        # are poses the set maps onto. The closest forming C0-C5 distances
+        # put pose 4 (2.0 A) first, then pose 1 (2.2 A), then pose 2 (2.5 A).
+        def pose(distance):
+            shift = distance - 1.52
+            return [(element, x, y, z) if index < 5
+                    else (element, x + shift, y, z)
+                    for index, (element, x, y, z) in enumerate(_BENCH_PAIR_TEN)]
+
+        poses = [(pose(2.0), -75.001), (pose(2.6), -75.002),
+                 (pose(2.5), -75.003), (pose(2.2), -75.004)]
+        # The test's own shortlist: every pose's C0-C5 distance, closest
+        # first, ties to the lower energy.
+        ranked = sorted(range(len(poses)),
+                        key=lambda index: (
+                            ((poses[index][0][0][1] - poses[index][0][5][1]) ** 2
+                             + (poses[index][0][0][2] - poses[index][0][5][2]) ** 2
+                             + (poses[index][0][0][3] - poses[index][0][5][3]) ** 2) ** 0.5,
+                            poses[index][1], index))
+        # A pose's number is its place by ascending energy, not its frame's.
+        by_energy = sorted(range(len(poses)),
+                           key=lambda index: (poses[index][1], index))
+        number_of = {frame: place + 1 for place, frame in enumerate(by_energy)}
+        expected = [number_of[frame] for frame in ranked[:3]]
+        check("the test's shortlist is the three closest poses",
+              expected == [4, 1, 2], f"{expected}")
+        entries = [{"rank": 1, "entry": _explore_entry(True, "S2"),
+                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0},
+                    "second": True}]
+        folder, written = _explore_folder(root, entries, None)
+        standins = _bench_arm_standins(root)
+        prepared, code, text = _push_a_folder(
+            root, written, folder, standins, starts={1: expected}, poses=poses)
+        starts = sorted(path.name for path in (folder / "c1").iterdir()
+                        if path.name.startswith("ec-"))
+        check("--push exits 0", code == 0, text[:400])
+        check("the Candidate's EC folders are exactly its shortlist",
+              starts == [f"ec-{number}" for number in sorted(expected)],
+              f"{starts} wanted {expected}")
+        check("a pose number above 3 is a start", "ec-4" in starts, f"{starts}")
+        optimised = [number for number in range(1, 5)
+                     if (folder / "c1" / f"ec-{number}" / "opt").is_dir()]
+        check("only the shortlisted poses have an opt folder",
+              optimised == sorted(expected),
+              f"{optimised} wanted {sorted(expected)}")
+        code, out, err = _explore(root, folder, "--status")
+        check("--status lists the starts by their real pose numbers",
+              code == 0 and all(f"ec-{number}" in out for number in expected),
+              f"exit {code} {(out + err)[:400]}")
+
+
+def test_explore_duplicate_rule_reads_a_high_start_number():
+    print("\n#350: two pool starts numbered 7 and 33 are compared by the "
+          "duplicate rule, with no range(1, number) reading")
+    from types import SimpleNamespace
+    from orcamon.core import chain
+
+    class View:
+        def __init__(self):
+            self.reader = SimpleNamespace(
+                json=lambda *argv: {"mode": {"atoms": [{"atom": 0},
+                                                       {"atom": 5}]}})
+
+        def exists(self, job):
+            return job in ("c1/ec-7/ts", "c1/ec-33/ts")
+
+        def energy(self, job):
+            return -75.0
+
+        def imaginary(self, job):
+            return [{"cm1": -150.0, "mode": 6}]
+
+        def measure(self, job, one, other):
+            return 1.52
+
+    plan = SimpleNamespace(view=View(), numbers=[7, 33],
+                           set_pairs=lambda ec: [(0, 5)])
+    check("ec-33 is a duplicate of ec-7",
+          chain.duplicate(plan, "c1/ec-33/ts", 33, "c1/ec-33") == "ec-7",
+          chain.duplicate(plan, "c1/ec-33/ts", 33, "c1/ec-33"))
+    check("and ec-7 is a duplicate of ec-33 when it is the one searched second",
+          chain.duplicate(plan, "c1/ec-7/ts", 7, "c1/ec-7") == "ec-33",
+          chain.duplicate(plan, "c1/ec-7/ts", 7, "c1/ec-7"))
+
+
+def _starts_folder(root, starts):
+    """A Reaction folder whose one Candidate has a Start pool of `len(starts)`
+    poses, all pushed: each start's push profile, Target complex, Aligned EC
+    and (when `ts`) its TS outputs. The push-chosen order is the test's."""
+
+    entries = [{"rank": 1, "entry": _explore_entry(True, "S2"),
+                "product": {"smiles": "CC", "charge": 0, "unpaired": 0},
+                "second": True}]
+    folder, written = _explore_folder(root, entries, None)
+    poses = [(_bench_pair_at(2.0 + 0.01 * number), -75.0 + 0.001 * number)
+             for number in range(1, len(starts) + 1)]
+    prepared = _explore_prepare(root, [1], written,
+                                starts={1: list(range(1, len(starts) + 1))},
+                                poses=poses)
+    for number, start in enumerate(starts, 1):
+        atoms = start.get("opt") or _bench_pair_at(2.0)
+        _bench_opt(prepared, f"c1/ec-{number}/opt", atoms)
+        aligned = start.get("aligned") or _bench_pair_at(2.0)
+        _bench_opt(prepared, f"c1/ec-{number}/aligned", aligned,
+                   energy=start.get("aligned_energy", -75.0))
+        for step, energy in enumerate(start["push"], 1):
+            _bench_opt(prepared, f"c1/ec-{number}/push/s{step}", atoms,
+                       energy=-75.0 + energy)
+        _bench_opt(prepared, f"c1/ec-{number}/target",
+                   start.get("target") or _explore_target(True))
+        if start.get("ts", True):
+            _explore_ts_outputs(prepared, 1, ec=f"ec-{number}",
+                                ts_energy=start.get("ts_energy", -74.99))
+            if start.get("barrierless"):
+                # The path's highest image is its last: no barrier to the
+                # product (#351).
+                _bench_neb_below_its_ts(
+                    prepared, f"c1/ec-{number}/ts",
+                    (start.get("ts_energy", -74.99) - 0.02,
+                     start.get("ts_energy", -74.99) - 0.01,
+                     start.get("ts_energy", -74.99) + 0.01))
+        elif start.get("gate_failed"):
+            _bench_ts(prepared, f"c1/ec-{number}/push/ts", atoms,
+                      imaginary=(-20.0,))
+    standins = _bench_arm_standins(root)
+    screen = _screen_standin(root, {
+        "C|0|0": {"energy": -10.0}, "CC|0|0": {"energy": -30.0}})
+    with _screen_env(root):
+        code, out, err = _explore(root, folder, "--screen", "--solvent",
+                                  "none", "--xtb", str(screen), "--cores", "1")
+    with _explore_chain_env(root, folder, prepared):
+        code, out, err = _explore(root, folder, "--push",
+                                  *_explore_binaries(root, standins),
+                                  "--cores", "1")
+    if code != 0:
+        raise AssertionError(f"the starts fixture's --push exited {code}: "
+                             f"{(out + err)[:400]}")
+    return folder, prepared, standins
+
+
+def _tops(value):
+    """A push profile of six steps whose highest is the given value."""
+    return [value] + [value * fraction for fraction in
+                      (0.8, 0.6, 0.4, 0.2, 0.1)]
+
+
+def test_explore_ts_searches_the_chosen_start():
+    print("\n#351: a start whose Target complex holds the product beats a "
+          "lower push top that does not")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        # Start 1 has the lowest push top but no product; start 2 holds the
+        # product and wins; start 3 holds it too but is hotter.
+        folder, prepared, standins = _starts_folder(root, [
+            {"push": _tops(0.002), "target": _explore_target(False),
+             "ts": False},
+            {"push": _tops(0.004), "target": _explore_target(True)},
+            {"push": _tops(0.006), "target": _explore_target(True)},
+        ])
+        with _explore_chain_env(root, folder, prepared):
+            code, out, err = _explore(root, folder, "--ts",
+                                      *_explore_binaries(root, standins),
+                                      "--cores", "1")
+        check("--ts exits 0", code == 0, f"exit {code} {(out + err)[:400]}")
+        check("the lowest top among the product-holding starts is searched",
+              (folder / "c1/ec-2/ts/job.inp").is_file(),
+              f"{sorted(path.name for path in (folder / 'c1/ec-2').iterdir())}")
+        check("the lower top without the product gets no TS search",
+              not (folder / "c1/ec-1/ts").exists(),
+              f"{sorted(path.name for path in (folder / 'c1/ec-1').iterdir())}")
+        check("and the hotter product-holding start gets none either",
+              not (folder / "c1/ec-3/ts").exists(),
+              f"{sorted(path.name for path in (folder / 'c1/ec-3').iterdir())}")
+
+
+def test_explore_more_starts_adds_to_the_folder():
+    print("\n#351: --ts --starts 2 adds the next start and leaves the first "
+          "one's output untouched")
+    import json
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, prepared, standins = _starts_folder(root, [
+            {"push": _tops(0.002), "target": _explore_target(True)},
+            {"push": _tops(0.004), "target": _explore_target(True),
+             "aligned": _bench_pair_at(2.4)},
+        ])
+        with _explore_chain_env(root, folder, prepared):
+            code, out, err = _explore(root, folder, "--ts",
+                                      *_explore_binaries(root, standins),
+                                      "--cores", "1")
+        check("the first --ts exits 0", code == 0, f"exit {code} {(out + err)[:300]}")
+        first = (folder / "c1/ec-1/ts/job.out").read_bytes()
+        check("the first start was searched and the second was not",
+              (folder / "c1/ec-1/ts/job.inp").is_file()
+              and not (folder / "c1/ec-2/ts").exists(),
+              f"{sorted(path.name for path in (folder / 'c1').iterdir())}")
+        with _explore_chain_env(root, folder, prepared):
+            code, out, err = _explore(root, folder, "--ts", "--starts", "2",
+                                      *_explore_binaries(root, standins),
+                                      "--cores", "1")
+        document = json.loads((folder / "candidates.json").read_text())
+        check("--starts 2 is stored in candidates.json",
+              code == 0 and document["starts"] == 2,
+              f"exit {code} {document.get('starts')} {(out + err)[:200]}")
+        check("the next start is added to the same folder",
+              (folder / "c1/ec-2/ts/job.inp").is_file(),
+              f"{sorted(path.name for path in (folder / 'c1/ec-2').iterdir())}")
+        check("the first start's own output is untouched",
+              (folder / "c1/ec-1/ts/job.out").read_bytes() == first,
+              "ec-1's TS output changed")
+
+
+def test_explore_starts_above_three_grows_the_shortlist():
+    print("\n#351: --starts 4 grows the shortlist to four pushed starts")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, _prepared, standins = _starts_folder(root, [
+            {"push": _tops(0.002), "target": _explore_target(True)},
+            {"push": _tops(0.003), "target": _explore_target(True)},
+            {"push": _tops(0.004), "target": _explore_target(True)},
+            {"push": _tops(0.005), "target": _explore_target(True)},
+        ])
+        # The fixture pushes three by default; `--push --starts 4` adds the
+        # fourth to the same folder.
+        with _explore_chain_env(root, folder, _prepared):
+            code, out, err = _explore(root, folder, "--push", "--starts", "4",
+                                      *_explore_binaries(root, standins),
+                                      "--cores", "1")
+        starts = sorted(path.name for path in (folder / "c1").iterdir()
+                        if path.name.startswith("ec-"))
+        check("--push --starts 4 pushes four shortlisted starts",
+              code == 0 and starts == ["ec-1", "ec-2", "ec-3", "ec-4"],
+              f"exit {code} {starts} {(out + err)[:200]}")
+
+
+def test_explore_job_failed_hands_over():
+    print("\n#351: a chosen start ending job failed hands over; a gate "
+          "failure does not; a barrierless start is the answer")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, prepared, standins = _starts_folder(root, [
+            {"push": _tops(0.002), "target": _explore_target(True)},
+            {"push": _tops(0.004), "target": _explore_target(True)},
+            {"push": _tops(0.006), "target": _explore_target(True)},
+        ])
+        (folder / "c1/ec-1/target/job.out").unlink()
+        import shutil
+        shutil.rmtree(prepared / "c1/ec-1/target")
+        with _explore_failure_env(fail="c1/ec-1/target"), \
+                _explore_chain_env(root, folder, prepared):
+            code, out, err = _explore(root, folder, "--ts",
+                                      *_explore_binaries(root, standins),
+                                      "--cores", "1")
+        check("the failed chosen start hands over to the next shortlisted start",
+              code == 0 and (folder / "c1/ec-2/ts/job.inp").is_file(),
+              f"exit {code} {(out + err)[:400]}")
+        check("the hand-over searches one replacement, not the whole shortlist",
+              not (folder / "c1/ec-3/ts").exists(),
+              f"{sorted(path.name for path in (folder / 'c1/ec-3').iterdir())}")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, prepared, standins = _starts_folder(root, [
+            {"push": _tops(0.002), "target": _explore_target(True),
+             "ts": False, "gate_failed": True},
+            {"push": _tops(0.004), "target": _explore_target(True)},
+        ])
+        with _explore_chain_env(root, folder, prepared):
+            code, out, err = _explore(root, folder, "--ts",
+                                      *_explore_binaries(root, standins),
+                                      "--cores", "1")
+        check("a gate failure at the chosen start does not hand over",
+              code == 0 and not (folder / "c1/ec-2/ts").exists(),
+              f"exit {code} {(out + err)[:400]}")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, prepared, standins = _starts_folder(root, [
+            {"push": _tops(0.002), "target": _explore_target(True),
+             "barrierless": True},
+            {"push": _tops(0.004), "target": _explore_target(True)},
+        ])
+        with _explore_chain_env(root, folder, prepared):
+            code, out, err = _explore(root, folder, "--ts",
+                                      *_explore_binaries(root, standins),
+                                      "--cores", "1")
+        text = (folder / "explore.md").read_text()
+        check("a barrierless start is the Candidate's answer",
+              code == 0 and "barrierless, product reached" in text,
+              f"exit {code} {text[:500]}")
+        check("and no other start is searched",
+              not (folder / "c1/ec-2/ts").exists(),
+              f"{sorted(path.name for path in (folder / 'c1/ec-2').iterdir())}")
+
+
+def test_two_starts_at_one_aligned_ec_read_the_same():
+    print("\n#351: two starts that relax to one Aligned EC read same as ec-G, "
+          "with values on each side of the 0.4 kJ/mol and 0.15 A rule")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, prepared, standins = _starts_folder(root, [
+            {"push": _tops(0.002), "target": _explore_target(True)},
+            {"push": _tops(0.004), "target": _explore_target(True),
+             "aligned": _bench_pair_at(2.0)},
+            {"push": _tops(0.006), "target": _explore_target(True),
+             "aligned": _bench_pair_at(2.4)},
+        ])
+        with _explore_chain_env(root, folder, prepared):
+            code, out, err = _explore(root, folder, "--ts", "--starts", "3",
+                                      *_explore_binaries(root, standins),
+                                      "--cores", "1")
+        text = (folder / "explore.md").read_text()
+        marker = ((folder / "c1/ec-2/same.as").read_text().strip()
+                  if (folder / "c1/ec-2/same.as").is_file() else "")
+        check("the second start reads same as ec-1",
+              code == 0 and marker == "ec-1"
+              and "same as ec-1" in text,
+              f"exit {code} marker {marker!r} {text[:600]}")
+        check("it runs no NEB-TS",
+              not (folder / "c1/ec-2/ts").exists(),
+              f"{sorted(path.name for path in (folder / 'c1/ec-2').iterdir())}")
+        check("the start outside the rule still searches",
+              (folder / "c1/ec-3/ts/job.inp").is_file(),
+              f"{sorted(path.name for path in (folder / 'c1/ec-3').iterdir())}")
+        check("no replacement is pushed",
+              not (folder / "c1/ec-4").exists(),
+              f"{sorted(path.name for path in (folder / 'c1').iterdir())}")
+
+
+def test_an_unchosen_start_is_not_waiting():
+    print("\n#351: a pushed start the TS search did not choose reads neither "
+          "not searched nor waiting")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, prepared, standins = _starts_folder(root, [
+            {"push": _tops(0.002), "target": _explore_target(True)},
+            {"push": _tops(0.004), "target": _explore_target(True),
+             "ts": False},
+            {"push": _tops(0.006), "target": _explore_target(True),
+             "ts": False},
+        ])
+        with _explore_chain_env(root, folder, prepared):
+            code, out, err = _explore(root, folder, "--ts",
+                                      *_explore_binaries(root, standins),
+                                      "--cores", "1")
+        code2, status, err2 = _explore(root, folder, "--status")
+        text = (folder / "explore.md").read_text()
+        check("the chosen start was searched",
+              code == 0 and (folder / "c1/ec-1/ts/job.inp").is_file(),
+              f"exit {code} {(out + err)[:300]}")
+        check("neither the table nor --status calls the unchosen start "
+              "not searched or waiting",
+              code2 == 0 and "not searched" not in text
+              and "not searched" not in status
+              and "not finished" not in status,
+              f"table {text[:600]} status {status[:600]}")
+
+
+def test_explore_ts_searches_every_candidate_under_the_ceiling():
+    print("\n#352: --ts searches every Candidate under the ceiling, lowest "
+          "push top first, and --ts --ceiling X narrows them")
+    import json
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        items = [
+            {"rank": 1, "second": True, "target": _explore_target(True),
+             "push": _tops(0.006), "ts": {"ts_energy": -74.99}},
+            {"rank": 2, "second": True, "target": _explore_target(True),
+             "push": _tops(0.004), "ts": {"ts_energy": -74.98}},
+            {"rank": 3, "second": True, "target": _explore_target(True),
+             "push": _tops(0.002), "ts": {"ts_energy": -74.97}},
+        ]
+        folder, prepared, standins = _explore_ts_folder(root, items)
+        with _explore_chain_env(root, folder, prepared):
+            code, out, err = _explore(root, folder, "--ts",
+                                      *_explore_binaries(root, standins),
+                                      "--cores", "1")
+        order = [line.split("job: ", 1)[1].split("/", 1)[0]
+                 for line in err.splitlines() if "job: c" in line]
+        first = list(dict.fromkeys(order))
+        check("every Candidate is searched, ascending push top",
+              code == 0 and first == ["c3", "c2", "c1"],
+              f"exit {code} order {first} {(out + err)[:400]}")
+        check("all three have a TS job",
+              all((folder / f"c{rank}/ec-1/ts/job.inp").is_file()
+                  for rank in (1, 2, 3)),
+              f"{[path.name for path in (folder / 'c1').iterdir()]}")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        items = [
+            {"rank": 1, "second": True, "target": _explore_target(True),
+             "push": _tops(0.006), "ts": {"ts_energy": -74.99}},
+            {"rank": 2, "second": True, "target": _explore_target(True),
+             "push": _tops(0.004), "ts": {"ts_energy": -74.98}},
+            {"rank": 3, "second": True, "target": _explore_target(True),
+             "push": _tops(0.002), "ts": {"ts_energy": -74.97}},
+        ]
+        folder, prepared, standins = _explore_ts_folder(root, items)
+        document = json.loads((folder / "candidates.json").read_text())
+        partners = sum(partner["energy_kj"] for partner in document["partners"])
+        # Hand-worked: +200 kJ/mol is above the lowered +125 ceiling and under
+        # the stored +250, so c3 is the one narrowed out.
+        document["candidates"][2]["screen"]["product_energy_kj"] = partners + 200
+        (folder / "candidates.json").write_text(json.dumps(document, indent=1))
+        with _explore_chain_env(root, folder, prepared):
+            code, out, err = _explore(root, folder, "--ts", "--ceiling", "125",
+                                      *_explore_binaries(root, standins),
+                                      "--cores", "1")
+        text = (folder / "explore.md").read_text()
+        check("--ts --ceiling 125 narrows the search to the two below it",
+              code == 0 and (folder / "c1/ec-1/ts/job.inp").is_file()
+              and (folder / "c2/ec-1/ts/job.inp").is_file()
+              and not (folder / "c3/ec-1/ts").exists(),
+              f"exit {code} {(out + err)[:400]}")
+        check("the stopped run's table shows the two it searched",
+              "searched 2" in text and "TS search" in text, text[:500])
+
+
+def test_explore_refuses_top():
+    print("\n#352: --top is an unknown argument")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder = _screen_folder(root, [{"smiles": "CO", "charge": 0,
+                                        "unpaired": 0}])
+        code, out, err = _explore(root, folder, "--ts", "--top", "1")
+        check("--top is refused as an unknown argument",
+              code == 2 and "--top" in (out + err), f"exit {code} {out + err!r}")
+
+
+def test_the_skill_consents_on_the_starts():
+    print("\n#352: explore.md's third consent names N and T, and at N = 1 the "
+          "run-off risk and its remedy")
+    from pathlib import Path
+
+    repo = Path(__file__).resolve().parents[1]
+    text = (repo / "src" / "orcamon" / "skill" / "explore.md").read_text(
+        encoding="utf-8")
+    check("the consent names N Candidates and about T minutes",
+          "N Candidates, about T minutes" in text, text[:200])
+    flat = " ".join(text.split())
+    check("at N = 1 it names the run-off risk and raising N as the remedy",
+          "run off to another reaction" in flat and "raising N" in flat,
+          text[:200])
+
+
+def test_explore_time_estimate_counts_starts():
+    print("\n#352: the TS estimate counts each Candidate's chosen starts")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, prepared, standins = _starts_folder(root, [
+            {"push": _tops(0.002), "target": _explore_target(True)},
+            {"push": _tops(0.004), "target": _explore_target(True),
+             "aligned": _bench_pair_at(2.4)},
+        ])
+        with _explore_chain_env(root, folder, prepared):
+            code, out, err = _explore(root, folder, "--push", "--starts", "2",
+                                      *_explore_binaries(root, standins),
+                                      "--cores", "1")
+        # Hand-worked: one Candidate and two starts at 3.5 minutes per default
+        # three-EC Candidate is 2 x 3.5 / 3 = 2.333... minutes.
+        check("the estimate is 2 x 3.5 / 3 minutes",
+              code == 0 and "ts: 1 Candidate, about 2.33333 min" in out,
+              f"exit {code} {(out + err)[:400]}")
+
+
+def _reacted_pool_folder(root):
+    """A Reaction folder whose Start pool holds a reacted pose matching
+    Candidate 1's product, two poses of one other reaction, and one unreacted
+    pose. Candidate 2's product is above the ceiling."""
+
+    def moved(atoms, index, where=(8.0, 8.0, 8.0)):
+        atoms = list(atoms)
+        atoms[index] = (atoms[index][0], *where)
+        return atoms
+
+    first = _bench_pair_atoms(1.40)
+    other_one = moved(first, 1)
+    other_two = moved(_bench_pair_atoms(1.50), 1)
+    # Energies descend, so the pose numbers are the list's order: 1 is the
+    # reacted target, 4 the unreacted pose.
+    poses = [(_explore_target(True), -75.004),
+             (other_one, -75.003),
+             (other_two, -75.002),
+             (_bench_pair_at(2.0), -75.001)]
+    entries = [
+        {"rank": 1, "entry": _explore_entry(True, "S2"),
+         "product": {"smiles": "CC", "charge": 0, "unpaired": 0},
+         "second": True},
+        {"rank": 2, "entry": _explore_entry(False, "S3"),
+         "product": {"smiles": "CCO", "charge": 0, "unpaired": 0},
+         "second": False},
+    ]
+    folder, written = _explore_folder(root, entries, None)
+    prepared = _explore_prepare(root, [1], written, starts={1: [4]}, poses=poses)
+    standins = _bench_arm_standins(root)
+    screen = _screen_standin(root, {
+        "C|0|0": {"energy": -10.0}, "CC|0|0": {"energy": -30.0},
+        "CCO|0|0": {"energy": -30.0 + 300 / 2625.4996}})
+    with _screen_env(root):
+        code, out, err = _explore(root, folder, "--screen", "--solvent",
+                                  "none", "--xtb", str(screen), "--cores", "1")
+    if code != 0:
+        raise AssertionError(f"the reacted fixture's --screen exited {code}: "
+                             f"{(out + err)[:400]}")
+    with _explore_chain_env(root, folder, prepared):
+        code, out, err = _explore(root, folder, "--push", "--ceiling", "250",
+                                  *_explore_binaries(root, standins),
+                                  "--cores", "1")
+    if code != 0:
+        raise AssertionError(f"the reacted fixture's --push exited {code}: "
+                             f"{(out + err)[:400]}")
+    return folder, prepared, standins
+
+
+def test_a_reacted_pose_is_never_a_start():
+    print("\n#353: a reacted pool pose, even the closest, is not a start")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, _prepared, _standins = _reacted_pool_folder(root)
+        starts = sorted(path.name for path in (folder / "c1").iterdir()
+                        if path.name.startswith("ec-"))
+        check("only the unreacted pose is a start",
+              starts == ["ec-4"], f"{starts}")
+        check("the reacted poses are not optimised",
+              not (folder / "c1/ec-1").exists()
+              and not (folder / "c1/ec-2").exists()
+              and not (folder / "c1/ec-3").exists(),
+              f"{starts}")
+
+
+def test_a_reacted_pool_reports_its_reactions():
+    print("\n#353: a pool of reacted poses gives the matching Candidate "
+          "barrierless, product reached, and lists the other reaction once")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, prepared, standins = _reacted_pool_folder(root)
+        with _explore_chain_env(root, folder, prepared):
+            code, out, err = _explore(root, folder, "--ts",
+                                      *_explore_binaries(root, standins),
+                                      "--cores", "1")
+        text = (folder / "explore.md").read_text()
+        lines = [line for line in text.splitlines()
+                 if line.startswith("- pose")]
+        check("the matching Candidate reads barrierless, product reached",
+              code == 0 and "barrierless, product reached" in text,
+              f"exit {code} {text[:800]}")
+        check("the other reaction is listed once, though two poses show it",
+              len(lines) == 1 and "poses 2, 3" in lines[0],
+              f"{lines}")
+        check("the matching Candidate's answer takes no TS search",
+              not any((folder / "c1").glob("ec-*/ts"))
+              and not any((folder / "c1").glob("ec-*/push/ts")),
+              f"{sorted(path.name for path in (folder / 'c1').iterdir())}")
 
 
 def test_explore_push_keeps_a_candidate_above_the_ceiling_marked():
@@ -23278,7 +23942,7 @@ def _explore_ts_folder(root, items, source=None):
         entries.append({**item, "entry": entry})
     folder, prepared_entries = _explore_folder(root, entries, None, source=source)
     prepared = root / "prepared"
-    _explore_docker(prepared / "dock-0-0", _bench_pair_atoms(2.00))
+    _explore_docker(prepared / "dock", _bench_pair_atoms(2.00))
     for item in prepared_entries:
         base = f"c{item['rank']}/ec-1"
         atoms = _bench_pair_atoms(2.00)
@@ -23632,7 +24296,7 @@ def _explore_ts_folder_with_opt(root, items, opt_atoms):
         entries.append({**item, "entry": entry})
     folder, prepared_entries = _explore_folder(root, entries, None)
     prepared = root / "prepared"
-    _explore_docker(prepared / "dock-0-0", _bench_pair_atoms(2.00))
+    _explore_docker(prepared / "dock", _bench_pair_atoms(2.00))
     for item in prepared_entries:
         base = f"c{item['rank']}/ec-1"
         atoms = _bench_pair_atoms(2.00)
@@ -23793,10 +24457,47 @@ def test_explore_push_uses_the_partner_jobs_the_candidates_name():
         check("--push wrote no partners/A or partners/B draft",
               not (folder / "partners" / "A").exists()
               and not (folder / "partners" / "B").exists(), f"{names}")
-        docked = (folder / "dock-0-0" / "job.inp").read_text()
+        docked = (folder / "dock" / "job.inp").read_text()
         check("and its docking job names the partner jobs the document names",
               code == 0 and "methane_one" in docked and "methane_two" in docked,
               f"exit {code} {(out + err)[:400]} {docked[:300]}")
+
+
+def _pool_docker_job(root, poses):
+    """A finished one-guest DOCKER job whose pose file holds `poses`: each a
+    13-atom complex, its frame comment ORCA's structure number and Eopt. The
+    pose numbers are the energies' order, so `poses` is read as 1..N."""
+    root.mkdir(parents=True, exist_ok=True)
+    (root / "job.inp").write_text(
+        "! XTB\n%DOCKER\n  GUEST \"guest.xyz\"\n  FIXHOST TRUE\n"
+        "  DOCKLEVEL COMPLETE\nEND\n* xyzfile 0 1 host.xyz\n")
+    (root / "host.xyz").write_text("4\nhost\nC 0.0 0.0 0.0\nC 1.5 0.0 0.0\n"
+                                   "C 3.0 0.0 0.0\nC 4.5 0.0 0.0\n")
+    (root / "guest.xyz").write_text("6\n0 1\nguest\n")
+    frames = []
+    for number, (atoms, energy) in enumerate(poses, 1):
+        frames.append(f"{len(atoms)}\n{number} Eopt={energy:.10f} (Eh) "
+                      f"Einter=-5.000000 (kcal/mol)\n"
+                      + "".join(f"{atom[0]} {atom[1]:.8f} {atom[2]:.8f} "
+                                f"{atom[3]:.8f}\n" for atom in atoms))
+    (root / "job.docker.struc1.all.optimized.xyz").write_text("".join(frames))
+    first_atoms, first_energy = poses[0]
+    (root / "job.docker.xyz").write_text(
+        f"{len(first_atoms)}\n{first_energy:.10f}\n"
+        + "".join(f"{atom[0]} {atom[1]:.8f} {atom[2]:.8f} {atom[3]:.8f}\n"
+                  for atom in first_atoms))
+    (root / "job.out").write_text(
+        "Number of structures read from file  1\n"
+        "Docking approach                     independent\n"
+        "All preoptimized structures saved to:      "
+        "job.docker.struc1.all.preoptimized.xyz\n"
+        "All optimized structures saved to  :      "
+        "job.docker.struc1.all.optimized.xyz\n"
+        "LOWEST INTERACTION ENERGY: -5.000000 kcal/mol (structure 1)\n"
+        f"The lowest energy structure was 1, with energy {first_energy:.6f}.\n"
+        "Docked structures saved to    job.docker.xyz\n"
+        + _DONE + "\n")
+    return root
 
 
 def _explore_three_ec_folder(root, numbers=(1, 2, 3), peaks=None):
@@ -23844,7 +24545,8 @@ def _explore_three_ec_folder(root, numbers=(1, 2, 3), peaks=None):
         "schema": 2, "partners": first["partners"],
         "bounds": {"max_form": 2, "max_break": 2, "max_changes": 5},
         "region": None, "source": {"kind": "enumerated"},
-        "solvent": None, "open_shell": False, "ceiling": 60, "starts": 1,
+        "solvent": None, "open_shell": False, "ceiling": 60,
+        "starts": max(1, len(numbers)),
         "candidates": [{
             "rank": 1, "changes": first["changes"],
             "products": [{"smiles": "S1SSSSSSS1", "charge": 0, "unpaired": 0}],
@@ -23907,15 +24609,12 @@ def _explore_three_ec_folder(root, numbers=(1, 2, 3), peaks=None):
             (atom[0], *(start[index] + relative[number][index] for index in range(3)))
             for number, atom in enumerate(atoms_b)]
 
-    # A finished docking: settle_ecs keeps the ECs whose guest sections the
-    # stand-in completes. One guest is read as a pose set (structure N), so
-    # even a one-EC Candidate needs a second, incomplete section.
-    all_guests = tuple(range(1, max(numbers) + 1))
-    if len(all_guests) == 1:
-        all_guests = (1, 2)
-    _multi_guest_docker_job(folder / "dock-0-0", structures=len(all_guests),
-                            guests=all_guests, complete=numbers,
-                            docked=numbers[0])
+    # A finished Start pool: one pose per EC the test plays, all of the
+    # Candidate's own complex, closest and lowest first, so the shortlist is
+    # exactly the ECs it names (#350).
+    poses = [(ec_atoms(2.6 + 0.05 * number), -75.0 + 0.001 * number)
+             for number in numbers]
+    _pool_docker_job(folder / "dock", poses)
     prepared = root / "prepared"
     for number in numbers:
         _bench_write_set(folder, f"c1/ec-{number}", entry)
@@ -25991,13 +26690,7 @@ def test_explore_push_peak_is_the_best_ec_and_top_picks_it():
         check("the Candidate's push peak is its best EC's 54 kcal/mol, in kJ",
               abs(states[1]["peak"] - 54.0 * 4.184) < 0.1,
               f"{states[1]['peak']}")
-        other = json.loads(json.dumps(document["candidates"][0]))
-        other["rank"] = 2
-        chosen = explore.top(document, [document["candidates"][0], other],
-                             {1: states[1]["peak"], 2: 57.0 * 4.184}, 1)
-        check("--top 1 picks the 54 peak over the 57 one",
-              [candidate["rank"] for candidate in chosen] == [1],
-              f"{[candidate['rank'] for candidate in chosen]}")
+
 
 
 def _review_hanging_standin(standins, job):
@@ -37545,6 +38238,14 @@ def _bench_pair_atoms(distance=1.52):
     return atoms
 
 
+def _bench_pair_at(distance=1.52):
+    """The pair with the WHOLE second molecule moved to `distance` from the
+    first's carbon, so each partner keeps its own bonds."""
+    shift = distance - 1.52
+    return [(element, x + shift, y, z) if index >= 5 else (element, x, y, z)
+            for index, (element, x, y, z) in enumerate(_BENCH_PAIR_TEN)]
+
+
 def _bench_ec_job(tree, pair=(0, 5), distance=1.52):
     """The docking result: its input carries the EC atoms the plan reads, and
     its output makes the job finished."""
@@ -39202,6 +39903,21 @@ SLOW_TESTS = [
     "test_explore_push_runs_only_its_tier_and_prints_the_next_count",
     "test_explore_push_resumes_without_starting_a_finished_job",
     "test_explore_push_shares_one_docking_for_a_shared_reacting_pair",
+    "test_explore_has_one_docking",
+    "test_explore_pushes_the_shortlisted_poses",
+    "test_explore_duplicate_rule_reads_a_high_start_number",
+    "test_explore_ts_searches_the_chosen_start",
+    "test_explore_more_starts_adds_to_the_folder",
+    "test_explore_starts_above_three_grows_the_shortlist",
+    "test_explore_job_failed_hands_over",
+    "test_two_starts_at_one_aligned_ec_read_the_same",
+    "test_an_unchosen_start_is_not_waiting",
+    "test_explore_ts_searches_every_candidate_under_the_ceiling",
+    "test_explore_refuses_top",
+    "test_the_skill_consents_on_the_starts",
+    "test_explore_time_estimate_counts_starts",
+    "test_a_reacted_pose_is_never_a_start",
+    "test_a_reacted_pool_reports_its_reactions",
     "test_explore_push_keeps_a_candidate_above_the_ceiling_marked",
     "test_explore_push_gives_a_mapped_reaction_no_ceiling",
     "test_explore_ceiling_selects_by_kj",
@@ -39762,6 +40478,21 @@ TESTS = [
     "test_explore_push_runs_only_its_tier_and_prints_the_next_count",
     "test_explore_push_resumes_without_starting_a_finished_job",
     "test_explore_push_shares_one_docking_for_a_shared_reacting_pair",
+    "test_explore_has_one_docking",
+    "test_explore_pushes_the_shortlisted_poses",
+    "test_explore_duplicate_rule_reads_a_high_start_number",
+    "test_explore_ts_searches_the_chosen_start",
+    "test_explore_more_starts_adds_to_the_folder",
+    "test_explore_starts_above_three_grows_the_shortlist",
+    "test_explore_job_failed_hands_over",
+    "test_two_starts_at_one_aligned_ec_read_the_same",
+    "test_an_unchosen_start_is_not_waiting",
+    "test_explore_ts_searches_every_candidate_under_the_ceiling",
+    "test_explore_refuses_top",
+    "test_the_skill_consents_on_the_starts",
+    "test_explore_time_estimate_counts_starts",
+    "test_a_reacted_pose_is_never_a_start",
+    "test_a_reacted_pool_reports_its_reactions",
     "test_explore_push_keeps_a_candidate_above_the_ceiling_marked",
     "test_explore_push_gives_a_mapped_reaction_no_ceiling",
     "test_explore_ceiling_selects_by_kj",

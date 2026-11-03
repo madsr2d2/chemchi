@@ -940,6 +940,10 @@ class Plan:
         self.dock = dock
         self.aside = f"{dock}-topology"
         self.set_path = set_path
+        # An exploration docks one unbias pool and starts each Candidate from
+        # a shortlist of its poses, so its ECs are pose numbers set from
+        # outside this plan (#350).
+        self.pool = bool(run.get("pool"))
         # How far the chain goes: `full` for the benchmark's runs, `push` to
         # stop after the Target complex's check, and `ts` to start at the
         # TS tier an earlier push left (#285).
@@ -974,11 +978,20 @@ class Plan:
         # as its TS guess when the push has an interior maximum.
         self.peak_guess = bool(run.get("peak_guess"))
 
+    def set_numbers(self, numbers) -> None:
+        """The EC numbers this plan's chains follow: an exploration sets its
+        Candidate's shortlisted pose numbers here (#350)."""
+        self.numbers = list(numbers)
+        self.pal = pal_keyword(self.cores, max(1, len(self.numbers)))
+
     def settle_ecs(self) -> None:
         """Once the docking job has finished, the ECs are the guest points it
         kept a pose for: a guest DOCKER docked none of is no EC, and the run
         goes on with the rest (#297). A tier owns its PAL, so this settles the
-        numbers only (#316)."""
+        numbers only (#316). A Start pool's ECs are its Candidate's shortlist,
+        set by `set_numbers` (#350)."""
+        if self.pool:
+            return
         if self.view is None or not self.points or not self.view.finished(self.dock):
             return
         kept = set()
@@ -1067,6 +1080,9 @@ class Plan:
                                             self.drafts[self.host].count + self.guest_atom)
 
     def opt_point(self, number: int) -> str:
+        if self.pool:
+            # A Start pool's EC number is the pose number `--point` takes (#350).
+            return str(number)
         if self.points:
             # A flexible guest is a guest number; the path numbers its poses by
             # energy, so the point is that guest's lowest pose (#347).
@@ -1540,14 +1556,25 @@ def _plan_prefix(plan: Plan) -> list:
                          "rejecting every optimisation: docked again without the check")
             lines.append(f"mv {plan.dock} {plan.aside}")
         if retry or not exists(plan.dock):
-            lines.append(f"orcamon dock {plan.dock_job(plan.host)} "
-                         f"{plan.dock_job(plan.guest)} "
-                         f"--host-atom {plan.host_atom} --guest-atom {plan.guest_atom}"
-                         + (f" --guest-points {plan.points}" if plan.points else "")
-                         + (f" --solvent {plan.solvent}" if plan.solvent else "")
-                         + (" --no-topology-check"
-                            if retry or exists(plan.aside) else "")
-                         + f" --no-focus --draft {plan.dock}")
+            if plan.pool:
+                # One unbiased docking per Reaction folder: DOCKER's own
+                # poses and energies are the pool (#350).
+                lines.append(f"orcamon dock {plan.dock_job(plan.host)} "
+                             f"{plan.dock_job(plan.guest)}"
+                             + (f" --guest-points {plan.points}" if plan.points else "")
+                             + (f" --solvent {plan.solvent}" if plan.solvent else "")
+                             + (" --no-topology-check"
+                                if retry or exists(plan.aside) else "")
+                             + f" --no-focus --draft {plan.dock}")
+            else:
+                lines.append(f"orcamon dock {plan.dock_job(plan.host)} "
+                             f"{plan.dock_job(plan.guest)} "
+                             f"--host-atom {plan.host_atom} --guest-atom {plan.guest_atom}"
+                             + (f" --guest-points {plan.points}" if plan.points else "")
+                             + (f" --solvent {plan.solvent}" if plan.solvent else "")
+                             + (" --no-topology-check"
+                                if retry or exists(plan.aside) else "")
+                             + f" --no-focus --draft {plan.dock}")
         lines.append(f"orcamon run {plan.dock} --no-focus")
         lines.append(f"orcamon wait {plan.dock} --until done --timeout {plan.timeout('DOCK_TIMEOUT')}")
     return lines
@@ -1940,14 +1967,13 @@ def passing_ts(view: View, ec: str, pairs):
 
 
 def duplicate(plan: Plan, job: str, number: int, ec: str):
-    """The lower-numbered EC whose passing TS this one repeats, or None: the
-    energy within 0.4 kJ/mol, the imaginary frequency within 5 cm-1 and every
-    changed bond in the set within 0.02 A. Each EC's pairs are measured on its
-    own TS (#283), so two ECs that resolved the set to different
-    symmetry-equivalent atoms still merge. Only a lower EC's TS that passed
-    the gate is compared; an EC the docking job kept no pose for is none."""
-    if number <= 1:
-        return None
+    """The EC whose passing TS this one repeats, or None: the energy within
+    0.4 kJ/mol, the imaginary frequency within 5 cm-1 and every changed bond
+    in the set within 0.02 A. Each EC's pairs are measured on its own TS
+    (#283), so two ECs that resolved the set to different symmetry-equivalent
+    atoms still merge. Only a TS that passed the gate is compared; an EC the
+    pool did not shortlist is none. The comparison is over the plan's actual
+    EC numbers -- a Start pool's poses are 7 and 33, not 1 and 2 (#350)."""
     view = plan.view
     energy = view.energy(job)
     imaginary = stiff_modes(view.imaginary(job))
@@ -1957,8 +1983,10 @@ def duplicate(plan: Plan, job: str, number: int, ec: str):
     distances = [view.measure(job, one, other) for one, other in pairs]
     if any(distance is None for distance in distances):
         return None
-    for lower in range(1, number):
-        lower_ec = f"ec-{lower}"
+    numbers = list(getattr(plan, "numbers", None) or [])
+    prefix = ec.rsplit("/", 1)[0] + "/" if "/" in ec else ""
+    for lower in sorted(n for n in numbers if n != number):
+        lower_ec = f"{prefix}ec-{lower}"
         lower_pairs = plan.set_pairs(lower_ec) or pairs
         earlier = passing_ts(view, lower_ec, lower_pairs)
         if earlier is None:
@@ -1981,7 +2009,7 @@ def duplicate(plan: Plan, job: str, number: int, ec: str):
                 agrees = False
                 break
         if agrees:
-            return lower_ec
+            return f"ec-{lower}"
     return None
 
 
