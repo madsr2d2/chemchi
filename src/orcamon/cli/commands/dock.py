@@ -15,8 +15,8 @@ from ._shared import (
 )
 
 NAME = "dock"
-HELP = ("write an ORCA-DOCKER job from a host and a guest, with a bond bias toward "
-        "their picked atoms")
+HELP = ("write an ORCA-DOCKER job from a host and a guest, with an optional bond bias "
+        "toward their picked atoms")
 EXAMPLE = ("orcamon dock host guest --host-atom 0 --guest-atom 1 "
            "--guest-points 1,2,3 --draft ec")
 
@@ -28,10 +28,12 @@ def add_arguments(p) -> None:
     p.add_argument("guest", metavar="GUEST",
                    help="the guest job: --guest-points' geometries (for a CREST job, "
                         "conformer numbers), or its latest geometry")
-    p.add_argument("--host-atom", type=int, required=True, metavar="I",
-                   help="the picked host atom, 0-based in HOST's own numbering")
-    p.add_argument("--guest-atom", type=int, required=True, metavar="J",
-                   help="the picked guest atom, 0-based in GUEST's own numbering")
+    p.add_argument("--host-atom", type=int, metavar="I",
+                   help="the picked host atom, 0-based in HOST's own numbering; give it "
+                        "with --guest-atom, or neither for a docking with no bias")
+    p.add_argument("--guest-atom", type=int, metavar="J",
+                   help="the picked guest atom, 0-based in GUEST's own numbering; give it "
+                        "with --host-atom, or neither for a docking with no bias")
     p.add_argument("--host-point", type=int, metavar="N",
                    help="the host geometry to take: a path point as --point takes it")
     p.add_argument("--guest-points", metavar="N,...",
@@ -57,8 +59,8 @@ class _Flags:
     """What `dock`'s command line asks for, as plain values."""
     host: str
     guest: str
-    host_atom: int
-    guest_atom: int
+    host_atom: int | None
+    guest_atom: int | None
     host_point: int | None
     guest_points: str | None
     method: str
@@ -138,15 +140,19 @@ def handler(args) -> Result:
     """Write an ORCA-DOCKER job from HOST and GUEST (D20): the host's geometry
     as `host.xyz`, one `guest.xyz` record per chosen guest point with the
     guest's charge and multiplicity on its comment line, a `%DOCKER` block
-    naming the guest file and a guest-first `BIAS {B GUEST_ATOM HOST_ATOM}` (and
-    `TOPOCHECK FALSE` with --no-topology-check), and
-    the method line `! XTB` (gfn2) or `! GFN-FF` (gfnff), with `ALPB(NAME)` when
-    --solvent is given. It never starts the job. It prints the EC atom numbers
-    of the picked pair -- the host atom, and the guest atom as the host's atom
-    count plus the guest pick -- and writes them into the draft's Note, so the
-    mapping survives in `orcamon notes`. Every refusal comes before a
-    directory exists."""
+    naming the guest file and, with both atoms, a guest-first
+    `BIAS {B GUEST_ATOM HOST_ATOM}` (and `TOPOCHECK FALSE` with
+    --no-topology-check), and the method line `! XTB` (gfn2) or `! GFN-FF`
+    (gfnff), with `ALPB(NAME)` when --solvent is given. With neither atom the
+    block has no `BIAS`, and DOCKER docks unbiased. It never starts the job.
+    With a bias it prints the EC atom numbers of the picked pair -- the host
+    atom, and the guest atom as the host's atom count plus the guest pick --
+    and writes them into the draft's Note, so the mapping survives in
+    `orcamon notes`. Every refusal comes before a directory exists."""
     opts, flags = read_common(args), _read(args)
+    if (flags.host_atom is None) != (flags.guest_atom is None):
+        raise UsageError("--host-atom and --guest-atom: give both, for a docking biased "
+                         "toward the pair, or neither for one with no bias")
     if flags.solvent is not None:
         if not flags.solvent.strip():
             raise UsageError("--solvent: name a solvent, e.g. water")
@@ -168,25 +174,27 @@ def handler(args) -> Result:
     guest_points, frames = _guest_frames(flags, guest)
     host_atoms = host_point.atoms
     n_host = len(host_atoms)
-    if not 0 <= flags.host_atom < n_host:
+    if flags.host_atom is not None and not 0 <= flags.host_atom < n_host:
         raise UsageError(f"--host-atom {flags.host_atom} is out of range: {host.label}'s "
                          f"geometry has {n_host} atoms (0-{n_host - 1})")
     n_guest = len(frames[0]) if frames else 0
-    if not 0 <= flags.guest_atom < n_guest:
+    if flags.guest_atom is not None and not 0 <= flags.guest_atom < n_guest:
         raise UsageError(f"--guest-atom {flags.guest_atom} is out of range: {guest.label}'s "
                          f"geometry has {n_guest} atoms (0-{n_guest - 1})")
 
     keywords = "! " + ("XTB" if flags.method == "gfn2" else "GFN-FF")
     if flags.solvent is not None:
         keywords += f" ALPB({flags.solvent.strip()})"
-    ec_atoms = [flags.host_atom, n_host + flags.guest_atom]
+    biased = flags.host_atom is not None
+    ec_atoms = [flags.host_atom, n_host + flags.guest_atom] if biased else []
     host_where = describe_point(host_point) or "latest"
     guest_where = (f"structure {guest_points[0]}" if len(guest_points) == 1
                    else "structures " + ", ".join(str(n) for n in guest_points)
                    if guest_points else "latest")
+    bias_text = (f" under a bond bias toward host atom {flags.host_atom} and guest atom "
+                 f"{flags.guest_atom}" if biased else ", with no bond bias")
     note = (f"the docking job: {guest.label} · {guest_where} docked onto "
-            f"{host.label} · {host_where} under a bond bias toward host atom "
-            f"{flags.host_atom} and guest atom {flags.guest_atom}")
+            f"{host.label} · {host_where}{bias_text}")
     provenance = (f"{host.label} · {host_where} · {guest.label} · {guest_where}")
     try:
         written = draft.write_dock(
@@ -205,7 +213,8 @@ def handler(args) -> Result:
                  "charge": host_charge, "mult": host_mult},
         "guest": {"job": guest.label, "points": guest_points, "atoms": n_guest,
                   "charge": guest_charge, "mult": guest_mult},
-        "bias": {"host_atom": flags.host_atom, "guest_atom": flags.guest_atom},
+        "bias": ({"host_atom": flags.host_atom, "guest_atom": flags.guest_atom}
+                 if biased else None),
         "topology_check": flags.topology_check,
         "ec_atoms": ec_atoms,
         "draft": {
@@ -219,11 +228,14 @@ def handler(args) -> Result:
     }
     text = [f"wrote DOCKER job {flags.draft}: {written.input.name}, "
             f"{written.geometry.name} ({n_host} atoms), {written.guest_file.name} "
-            f"({len(frames)} structure{'s' if len(frames) != 1 else ''})",
-            f"bias       guest atom {flags.guest_atom} to host atom {flags.host_atom}",
-            f"EC atoms   {ec_atoms[0]} {ec_atoms[1]} "
-            f"(host atom {flags.host_atom}, guest atom {flags.guest_atom} at "
-            f"{n_host} + {flags.guest_atom})"]
+            f"({len(frames)} structure{'s' if len(frames) != 1 else ''})"]
+    if biased:
+        text += [f"bias       guest atom {flags.guest_atom} to host atom {flags.host_atom}",
+                 f"EC atoms   {ec_atoms[0]} {ec_atoms[1]} "
+                 f"(host atom {flags.host_atom}, guest atom {flags.guest_atom} at "
+                 f"{n_host} + {flags.guest_atom})"]
+    else:
+        text.append("bias       none: DOCKER docks without a bias")
     if not flags.topology_check:
         text.append("topology   not checked: a pose whose bonds changed is kept")
     text += [f"warning: {w}" for w in written.warnings]

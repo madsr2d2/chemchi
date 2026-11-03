@@ -795,8 +795,8 @@ def write_new(atoms, directory, source: str, keywords: str, charge: int, mult: i
 
 
 def write_dock(host_atoms, host_comment: str, guest_frames, guest_comment: str,
-               keywords: str, charge: int, mult: int, host_atom: int, guest_atom: int,
-               ec_atoms, provenance: str, note: str,
+               keywords: str, charge: int, mult: int, host_atom: int | None,
+               guest_atom: int | None, ec_atoms, provenance: str, note: str,
                directory, own_note: str | None = None,
                topology_check: bool = True) -> "Dock":
     """Write an ORCA-DOCKER job from two jobs' geometries (D20).
@@ -804,21 +804,25 @@ def write_dock(host_atoms, host_comment: str, guest_frames, guest_comment: str,
     The input names the host's geometry (`* xyzfile C M host.xyz`, with
     `host.xyz` written beside it) and a `%DOCKER` block whose `GUEST
     "guest.xyz"` names the multi-XYZ written from `guest_frames`, one record
-    per chosen guest point. `BIAS {B GUEST_ATOM HOST_ATOM} end` is guest atom
-    first, each 0-based in its own molecule. `keywords` is the whole `!` line
+    per chosen guest point. With `host_atom` and `guest_atom` given,
+    `BIAS {B GUEST_ATOM HOST_ATOM} end` is written, guest atom first, each
+    0-based in its own molecule; with neither the block carries no `BIAS`,
+    and DOCKER docks unbiased. `keywords` is the whole `!` line
     (`! XTB` or `! GFN-FF`, with `ALPB(NAME)` when asked); the draft carries no
     `%pal` block. `provenance` is the `# orcamon dock:` line naming HOST and
     GUEST, `note` the Note that says what the job is, and `ec_atoms` the pair
-    written into that Note as the complex's atom numbers. `own_note` is the
-    person's `--note TEXT`, one comment line per line, as the other writers
-    write it. Without `topology_check` the block carries `TOPOCHECK FALSE`,
-    so DOCKER keeps a pose whose bonds changed as it optimised (#297). Every
-    refusal -- an empty note, a directory that exists, a parent that does not
-    -- comes before anything is created."""
+    written into that Note as the complex's atom numbers (empty for no bias).
+    `own_note` is the person's `--note TEXT`, one comment line per line, as the
+    other writers write it. Without `topology_check` the block carries `TOPOCHECK
+    FALSE`, so DOCKER keeps a pose whose bonds changed as it optimised (#297).
+    Every refusal -- an empty note, a directory that exists, a parent that does
+    not -- comes before anything is created."""
     directory = Path(directory)
     keywords = keywords.strip()
     if not keywords:
         raise DraftError("the keywords line is empty")
+    if (host_atom is None) != (guest_atom is None):
+        raise DraftError("a bias names both a host atom and a guest atom, or neither")
     if own_note is not None and not own_note.strip():
         raise DraftError("the note is empty")
     if directory.exists():
@@ -826,14 +830,16 @@ def write_dock(host_atoms, host_comment: str, guest_frames, guest_comment: str,
     if not directory.parent.is_dir():
         raise DraftError(f"{directory.parent} does not exist: a draft directory is made in an existing one")
     header = _with_note(f"# orcamon dock: {provenance}\n", own_note)
-    header += (f"# {note}\n"
-               f"# EC atoms: {ec_atoms[0]} {ec_atoms[1]}\n")
+    header += f"# {note}\n"
+    if len(ec_atoms) >= 2:
+        header += f"# EC atoms: {ec_atoms[0]} {ec_atoms[1]}\n"
     line = keywords if keywords.startswith("!") else f"! {keywords}"
+    bias = "" if host_atom is None else f"  BIAS {{B {guest_atom} {host_atom}}} end\n"
     content = (header
                + f"{line}\n"
                + "%DOCKER\n"
                + '  GUEST "guest.xyz"\n'
-               + f"  BIAS {{B {guest_atom} {host_atom}}} end\n"
+               + bias
                + ("" if topology_check else "  TOPOCHECK FALSE\n")
                + "END\n"
                + f"* xyzfile {charge} {mult} host.xyz\n")

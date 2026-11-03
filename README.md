@@ -1258,8 +1258,8 @@ positional arguments:
                         distance, an angle or a dihedral, or move a group
     derive              write a new job from one of a job's geometries, optionally with
                         new keywords
-    dock                write an ORCA-DOCKER job from a host and a guest, with a bond
-                        bias toward their picked atoms
+    dock                write an ORCA-DOCKER job from a host and a guest, with an
+                        optional bond bias toward their picked atoms
     new                 write a new job from a structure file or a SMILES, checked and
                         not run
     build               replace picked atoms (and what lies beyond them) with a
@@ -1909,13 +1909,13 @@ options:
 
 ```
 usage: orcamon dock [-h] [--root DIR] [--liveness {auto,process,slurm,mtime}]
-                    [--quiet-after S] [--no-cache] --host-atom I --guest-atom J
+                    [--quiet-after S] [--no-cache] [--host-atom I] [--guest-atom J]
                     [--host-point N] [--guest-points N,...] [--method {gfn2,gfnff}]
                     [--solvent NAME] [--no-topology-check] --draft DIR [--note TEXT]
                     [--no-focus] [--json]
                     HOST GUEST
 
-write an ORCA-DOCKER job from a host and a guest, with a bond bias toward their picked atoms
+write an ORCA-DOCKER job from a host and a guest, with an optional bond bias toward their picked atoms
 
 example: orcamon dock host guest --host-atom 0 --guest-atom 1 --guest-points 1,2,3 --draft ec
 
@@ -1934,8 +1934,10 @@ options:
                         called quiet (default: 1800)
   --no-cache            parse every output from scratch; neither read nor write the
                         state cache
-  --host-atom I         the picked host atom, 0-based in HOST's own numbering
-  --guest-atom J        the picked guest atom, 0-based in GUEST's own numbering
+  --host-atom I         the picked host atom, 0-based in HOST's own numbering; give it
+                        with --guest-atom, or neither for a docking with no bias
+  --guest-atom J        the picked guest atom, 0-based in GUEST's own numbering; give it
+                        with --host-atom, or neither for a docking with no bias
   --host-point N        the host geometry to take: a path point as --point takes it
   --guest-points N,...  the guest geometries to dock: path points as --point takes them,
                         comma-separated (default: GUEST's latest geometry)

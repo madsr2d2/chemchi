@@ -1920,6 +1920,34 @@ def test_dock_writes_a_checked_docker_job():
               f"{code} {doc} {err}")
 
 
+def test_dock_with_no_atoms_writes_no_bias():
+    print("\ndock: with neither atom the DOCKER job carries no BIAS block")
+    from orcamon.core.geometry import read_xyz_frames
+
+    with _Tree() as t:
+        _dock_host(t.root / "host")
+        _dock_guest(t.root / "guest")
+
+        code, out, err = t.run("dock", "host", "guest", "--guest-points", "1,2,3",
+                               "--no-focus", "--draft", str(t.root / "ec_free"))
+        written = (t.root / "ec_free" / "job.inp").read_text()
+        check("the input has no BIAS block and check accepts it",
+              code == 0 and "BIAS" not in written and "0 error(s)" in out,
+              f"{code} {written!r} {out}{err}")
+        check("the input still names the guest file and the host geometry",
+              'GUEST "guest.xyz"' in written and "* xyzfile 0 1 host.xyz" in written
+              and len(read_xyz_frames(t.root / "ec_free" / "guest.xyz")) == 3, written)
+        check("the text says the docking has no bias and prints no EC atoms",
+              "bias       none: DOCKER docks without a bias" in out
+              and "EC atoms" not in out, out + err)
+
+        code, doc, err = t.json("dock", "host", "guest", "--guest-points", "1",
+                                "--no-focus", "--draft", str(t.root / "ec_free_json"))
+        check("--json says there is no bias and no EC atom pair",
+              code == 0 and doc is not None and doc["bias"] is None
+              and doc["ec_atoms"] == [], f"{code} {doc} {err}")
+
+
 def test_dock_without_the_topology_check():
     print("\n#297: a docking job DOCKER's topology check emptied is flagged, and "
           "dock --no-topology-check writes one that keeps the reacted poses")
@@ -1999,6 +2027,16 @@ def test_dock_refuses_a_bad_request():
             code, out, err = t.run(*argv, *extra, "--no-focus", "--draft", str(draft))
             check(f"{extra or argv[2:]}: refused with its reason and no directory",
                   code == 2 and reason in err and not draft.exists(),
+                  f"{code} {out!r} {err!r}")
+
+        for k, atom_flag in enumerate(("--host-atom", "--guest-atom")):
+            draft = t.root / f"refused_one_atom_{k}"
+            code, out, err = t.run("dock", "host", "guest", atom_flag, "0",
+                                   "--guest-points", "1", "--no-focus", "--draft",
+                                   str(draft))
+            check(f"{atom_flag} without the other is refused with its reason and no "
+                  "directory",
+                  code == 2 and "--host-atom and --guest-atom" in err and not draft.exists(),
                   f"{code} {out!r} {err!r}")
 
         for side, argv in (("host", ["dock", "nocharge", "guest", "--host-atom", "0",
@@ -39009,6 +39047,7 @@ TESTS = [
     "test_derive_every_mode_carries_the_docker_complex_charge",
     "test_derive_from_a_docker_input_with_no_result_is_unchanged",
     "test_dock_writes_a_checked_docker_job",
+    "test_dock_with_no_atoms_writes_no_bias",
     "test_dock_without_the_topology_check",
     "test_dock_refuses_a_bad_request",
     "test_a_multilayer_job_uses_the_whole_system",
