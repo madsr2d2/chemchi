@@ -19044,9 +19044,9 @@ def test_explore_screen_takes_a_partners_charge_from_its_smiles():
               f"exit {code} {screen} {(out + err)[:300]}")
 
 
-def test_explore_ts_estimate_is_minutes_a_candidate():
-    print("\n#308: after a TS-tier job measured 10 min, the TS tier's estimate "
-          "for one Candidate is about 10 min")
+def test_explore_ts_estimate_is_minutes_an_ec():
+    print("\n#308, #340: after a TS-tier job measured 10 min on one EC, the "
+          "TS tier's estimate is about 10 min for that EC")
     import re
     import tempfile
     from pathlib import Path
@@ -22532,8 +22532,9 @@ def test_explore_push_runs_only_its_tier_and_prints_the_next_count():
             started = len(calls.read_text().splitlines()) if calls.is_file() else 0
         check("--push exits 0 and prints the push and TS counts",
               code == 0 and "pushed: 2 Candidates \u00b7 reached the product: 2"
-              in out and "ts: 2 Candidates (top 10 per docking), about 7 min"
-              in out, f"exit {code} {(out + err)[:500]}")
+              in out and "ts: 2 Candidates (top 10 per docking), about "
+              f"{2 * (3.5 / 3):g} min" in out,
+              f"exit {code} {(out + err)[:500]}")
         check("the docking and both Candidates' push chains are written",
               (folder / "dock-0-0" / "job.inp").is_file()
               and (folder / "c1" / "ec-1" / "push" / "s1" / "job.inp").is_file()
@@ -22837,6 +22838,99 @@ def test_explore_json_ceiling_is_kj():
         check("the file's stored ceiling stays 250 / 4.184 kcal/mol",
               abs(document["ceiling"] - 250 / 4.184) < 1e-9,
               f"{document['ceiling']}")
+
+
+def test_explore_ts_prints_a_line_per_job():
+    print("\n#340: --ts prints a line on stderr for every job it starts, and "
+          "keeps --json's stdout one document")
+    import os
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        items = [{"rank": 1, "second": True, "target": _explore_target(True),
+                  "push": [0.0, 0.006, 0.004, 0.002, 0.001, 0.0005],
+                  "ts": {"ts_energy": -74.99}}]
+        folder, prepared, standins = _explore_ts_folder(root, items)
+        with _explore_chain_env(root, folder, prepared) as calls:
+            before = len(calls.read_text().splitlines()) if calls.is_file() else 0
+            code, doc, err = _json(["--root", str(root), "--liveness", "mtime",
+                                    "--no-cache", "explore", str(folder),
+                                    "--ts", *_explore_binaries(root, standins),
+                                    "--cores", "1"])
+            lines = calls.read_text().splitlines() if calls.is_file() else []
+        started = {os.path.relpath(line.split("|")[1], folder)
+                   for line in lines[before:]}
+        missing = sorted(job for job in started if f"job: {job}" not in err)
+        check("stderr names every job the stand-in recorded",
+              code == 0 and started and not missing,
+              f"exit {code} started {sorted(started)} missing {missing} "
+              f"{(err or '')[-300:]}")
+        check("--json's stdout is still one document",
+              doc is not None and doc.get("tier") == "ts",
+              f"{doc if doc is None else doc.get('tier')}")
+
+
+def test_propose_enumerate_prints_progress():
+    print("\n#340: propose --enumerate reports each stage on stderr, never a "
+          "line per set, and keeps --json's stdout one document")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        failed = _partner_drafts(root, [("A", "O"), ("B", "C=O")])
+        code, doc, err = _json(["--root", str(root), "--liveness", "mtime",
+                                "--no-cache", "propose", "partners/A",
+                                "partners/B", "--enumerate", "--out",
+                                str(root / "candidates.json")])
+        candidates = ((doc or {}).get("candidates") or {}).get("candidates") or []
+        stages = ((doc or {}).get("candidates") or {}).get("bounds", {}).get(
+            "max_form") or 0
+        progress = [line for line in err.splitlines()
+                    if line.startswith("enumerate:")]
+        check("stdout is one document with the Candidates",
+              failed is None and code == 0 and candidates,
+              f"{failed or ''} exit {code} {err[-300:]}")
+        check("at least one line per stage, and fewer lines than sets",
+              len(progress) >= stages and 0 < len(progress) < len(candidates),
+              f"{len(progress)} lines, {stages} stages, "
+              f"{len(candidates)} sets: {progress[:8]}")
+
+
+def test_explore_estimate_counts_ecs():
+    print("\n#340: the TS estimate counts encounter complexes, so two plans "
+          "with the same Candidates scale with their ECs, and a default plan "
+          "keeps today's estimate")
+    import re
+    import tempfile
+    from pathlib import Path
+    from orcamon.cli.commands.explore import TS_MINUTES
+
+    minutes = {}
+    with tempfile.TemporaryDirectory() as tmp:
+        for label, numbers in (("two", (1, 2)), ("three", (1, 2, 3))):
+            root = Path(tmp) / label
+            root.mkdir()
+            folder, prepared, _entry = _explore_three_ec_folder(
+                root, numbers=numbers)
+            standins = _bench_arm_standins(root)
+            with _explore_chain_env(root, folder, prepared):
+                code, out, err = _explore(root, folder, "--push",
+                                          *_explore_binaries(root, standins),
+                                          "--cores", "1")
+            found = re.search(r"about ([0-9.]+) min", out)
+            check(f"{label} ECs' push prints an estimate",
+                  code == 0 and found is not None,
+                  f"exit {code} {(out + err)[:400]}")
+            minutes[label] = float(found.group(1)) if found else float("nan")
+        check("the estimates are in the ratio of the EC counts",
+              abs(minutes["two"] / minutes["three"] - 2 / 3) < 1e-3,
+              f"{minutes}")
+        check("a default plan's estimate is today's per-Candidate default",
+              abs(minutes["three"] - TS_MINUTES) < 1e-3,
+              f"{minutes['three']} wanted {TS_MINUTES}")
 
 
 def _explore_ts_outputs(prepared, rank, second=True, ts_energy=-74.99,
@@ -36979,7 +37073,7 @@ SLOW_TESTS = [
     # Under the line by its own count: most of its work runs through one
     # `explore --ts` child, which the count does not see.
     "test_a_helper_killed_during_an_exploration_falls_back_and_it_finishes",
-    "test_explore_ts_estimate_is_minutes_a_candidate",
+    "test_explore_ts_estimate_is_minutes_an_ec",
     "test_explore_push_runs_only_its_tier_and_prints_the_next_count",
     "test_explore_push_resumes_without_starting_a_finished_job",
     "test_explore_push_shares_one_docking_for_a_shared_reacting_pair",
@@ -36988,6 +37082,9 @@ SLOW_TESTS = [
     "test_explore_ceiling_selects_by_kj",
     "test_explore_every_energy_reads_kj",
     "test_explore_json_ceiling_is_kj",
+    "test_explore_ts_prints_a_line_per_job",
+    "test_propose_enumerate_prints_progress",
+    "test_explore_estimate_counts_ecs",
     "test_explore_ts_runs_the_top_candidates_by_push_peak",
     "test_explore_ts_gives_a_mapped_reaction_no_top",
     "test_explore_ts_merges_duplicate_ts",
@@ -37404,7 +37501,7 @@ TESTS = [
     "test_the_skill_explores_two_partners",
     "test_explore_md_runs_its_partners_line",
     "test_explore_screen_takes_a_partners_charge_from_its_smiles",
-    "test_explore_ts_estimate_is_minutes_a_candidate",
+    "test_explore_ts_estimate_is_minutes_an_ec",
     "test_the_old_class_route_is_gone",
     "test_the_docs_carry_the_reaction_vocabulary",
     "test_adr_citations_and_numbers_are_sound",
@@ -37496,6 +37593,9 @@ TESTS = [
     "test_explore_ceiling_selects_by_kj",
     "test_explore_every_energy_reads_kj",
     "test_explore_json_ceiling_is_kj",
+    "test_explore_ts_prints_a_line_per_job",
+    "test_propose_enumerate_prints_progress",
+    "test_explore_estimate_counts_ecs",
     "test_explore_ts_runs_the_top_candidates_by_push_peak",
     "test_explore_ts_gives_a_mapped_reaction_no_top",
     "test_explore_ts_merges_duplicate_ts",

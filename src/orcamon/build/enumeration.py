@@ -192,7 +192,8 @@ def products_for(partners, changes) -> list:
 
 
 def enumerate_sets(partners, *, max_form: int = 2, max_break: int = 2,
-                   max_changes: int = 5, region=None, product=None, charge=None):
+                   max_changes: int = 5, region=None, product=None, charge=None,
+                   progress=None):
     """Every distinct Bond-change set the pair may undergo within the bounds,
     ranked fewest changes first and then by symmetry class.
 
@@ -200,7 +201,9 @@ def enumerate_sets(partners, *, max_form: int = 2, max_break: int = 2,
     changes in the set file's form, with the Reacting pair first, and the
     product molecules the product screen optimises. `region` is a sequence of
     `(label, index)` Search-region atoms; `product` is a `(labels, bonds)`
-    product graph the candidates are restricted to.
+    product graph the candidates are restricted to. `progress`, when
+    given, is told each stage as it starts -- one line per count of formed
+    bonds, never one per set (#340).
     """
     labels, side_of, before, number = _side(partners)
     n = len(labels)
@@ -225,6 +228,9 @@ def enumerate_sets(partners, *, max_form: int = 2, max_break: int = 2,
 
     found: dict = {}
     for formed_count in range(1, max_form + 1):
+        if progress is not None:
+            progress(f"enumerate: forming up to {formed_count} "
+                     f"bond{'' if formed_count == 1 else 's'}")
         for formed in itertools.combinations(nonbonds, formed_count):
             if not any(side_of[first] != side_of[second] for first, second in formed):
                 continue

@@ -16,6 +16,7 @@ CLI stays standard library at module level.
 from __future__ import annotations
 
 import re
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -608,7 +609,8 @@ def _product_bounds(sets: list, flags: _Flags) -> dict:
             "max_changes": flags.max_changes}
 
 
-def _product_candidates(partners: list, flags: _Flags) -> tuple[dict, int | None]:
+def _product_candidates(partners: list, flags: _Flags,
+                        progress=None) -> tuple[dict, int | None]:
     """The Candidates a given product's enumeration leaves, ranked fewest
     changes first, and the count without the Search region."""
     from ...build import enumeration
@@ -618,7 +620,7 @@ def _product_candidates(partners: list, flags: _Flags) -> tuple[dict, int | None
     region = _search_region(partners, flags.atoms)
     product = _product_side(flags.product)
     chosen = enumeration.enumerate_sets(partners, region=region, product=product,
-                                        **bounds)
+                                        progress=progress, **bounds)
     everywhere = (len(enumeration.enumerate_sets(partners, product=product, **bounds))
                   if region is not None else None)
     if not chosen:
@@ -729,7 +731,8 @@ def _bounds(flags: _Flags) -> dict:
             "max_changes": flags.max_changes}
 
 
-def _enumerated(partners: list, flags: _Flags) -> tuple[dict, int | None]:
+def _enumerated(partners: list, flags: _Flags,
+                progress=None) -> tuple[dict, int | None]:
     """The Candidates document the pair enumerates, and the count without the
     Search region when one was given."""
     from ...build import enumeration
@@ -738,10 +741,12 @@ def _enumerated(partners: list, flags: _Flags) -> tuple[dict, int | None]:
     bounds = _bounds(flags)
     if region is not None:
         everywhere = enumeration.enumerate_sets(partners, **bounds)
-        chosen = enumeration.enumerate_sets(partners, region=region, **bounds)
+        chosen = enumeration.enumerate_sets(partners, region=region,
+                                            progress=progress, **bounds)
         without_region = len(everywhere)
     else:
-        chosen = enumeration.enumerate_sets(partners, **bounds)
+        chosen = enumeration.enumerate_sets(partners, progress=progress,
+                                            **bounds)
         without_region = None
     document = {
         "schema": candidates.SCHEMA,
@@ -956,15 +961,18 @@ def handler(args) -> Result:
         partners = [_partner_document(argument, job, label, opts, warnings)
                     for argument, job, label in zip(flags.partners, jobs, ("A", "B"))]
         if flags.enumerate:
+            def progress(text):
+                print(text, file=sys.stderr)
             if flags.mapped is not None:
                 if flags.atoms:
                     raise UsageError("--enumerate --mapped is the one Candidate: it "
                                      "takes no Search region")
                 document, without_region = _mapped_candidates(partners, flags)
             elif flags.product is not None:
-                document, without_region = _product_candidates(partners, flags)
+                document, without_region = _product_candidates(partners, flags,
+                                                               progress)
             else:
-                document, without_region = _enumerated(partners, flags)
+                document, without_region = _enumerated(partners, flags, progress)
             replaced = candidates.write(out, document)
             lines = _enumerate_lines(document, without_region)
             lines.append(f"{'replaced' if replaced else 'wrote'} {out}")

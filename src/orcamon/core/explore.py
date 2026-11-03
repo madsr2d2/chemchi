@@ -413,14 +413,14 @@ def _ended(view, job: str, fallback: str = "") -> Failure | None:
 
 
 def drive(arm, tree, env, view, lines: list, preexisting: set,
-          plan: chain.Plan | None = None) -> Failure | None:
+          plan: chain.Plan | None = None, progress=None) -> Failure | None:
     """Run a chain's printed lines, resuming what the tree holds. Returns the
     line whose job ended badly as a `Failure`, or None when every line ran. A
     cut wait and a wait that timed out with its job still running raise
     `Stopped` (the whole command stops); a `run` or `derive` the program
     refused raises `Refused` (that EC ends): neither records a failure
     (#321, #323). A draft's `%geom` block is added once `derive` has written
-    it (#316)."""
+    it (#316). `progress`, when given, is told each job as it starts (#340)."""
     for line in lines:
         if line.startswith(("mkdir ", "mv ")):
             try:
@@ -433,6 +433,8 @@ def drive(arm, tree, env, view, lines: list, preexisting: set,
         argv = shlex.split(line)
         verb = argv[1]
         job = chain._job_of(line)
+        if verb == "run" and progress is not None:
+            progress(f"job: {job}")
         if verb in ("derive", "displace"):
             draft = chain._draft_of(line)
             if draft:
@@ -608,7 +610,7 @@ def push_states(arm, tree, document: dict, candidates: list, cores: int) -> dict
 
 
 def ts_candidate(arm, tree, env, document: dict, candidate: dict, cores: int,
-                 preexisting: set) -> Report:
+                 preexisting: set, progress=None) -> Report:
     """One Candidate's chains through the TS tier, one EC at a time, with all
     the cores: NEB-TS, the gate, duplicates, IRC and endpoints, and the push
     fallback. A failed NEB-TS goes to the fallback; any other failed job ends
@@ -644,7 +646,7 @@ def ts_candidate(arm, tree, env, document: dict, candidate: dict, cores: int,
                            for line in lines):
                     break
                 failure = drive(arm, tree, env, plan.view, lines, preexisting,
-                                plan)
+                                plan, progress)
                 if failure is None:
                     continue
                 if failure.kind != "failed":
@@ -1578,19 +1580,32 @@ def read_status(tree, document: dict, arm=None, cores: int = 1,
     return counts
 
 
+# The encounter complexes one Candidate has before its docking has run: the
+# guest points the chain plans by default. A tier's per-Candidate default is
+# measured on it, so the per-EC default is that divided by this (#340).
+DEFAULT_ECS = chain.LOWEST_GUEST_POINTS
+
+
 def measured_minutes(arm, tree, document: dict, pattern: str, default: float,
-                     count: int) -> float:
-    """A tier's estimated minutes for `count` Candidates: the mean, over the
-    Candidates whose jobs of the tier have finished in this folder, of the
-    wall time those jobs took together, or `default` minutes a Candidate
-    until there are any."""
+                     count: int, ecs: float | None = None) -> float:
+    """A tier's estimated minutes for `count` Candidates, each with `ecs`
+    encounter complexes: the mean, over the Candidates whose jobs of the tier
+    have finished in this folder, of the wall time those jobs took together
+    divided by the ECs they ran, times `count * ecs`. Until there are any it
+    is `default` minutes a Candidate on `DEFAULT_ECS`, divided the same way,
+    so a default run's estimate does not move (#340).
+
+    `ecs` is the real count where the folder or the plan knows it, the
+    default after `--screen`."""
+    if ecs is None:
+        ecs = DEFAULT_ECS
     reader = chain.Reader(arm, tree)
-    per_candidate = []
+    per_ec = []
     for candidate in document["candidates"]:
         base = Path(tree) / f"c{candidate['rank']}"
         if not base.is_dir():
             continue
-        seconds, measured = 0.0, False
+        seconds, measured, ecs_done = 0.0, False, set()
         for job in sorted(base.glob(pattern)):
             relative = str(job.parent.relative_to(tree))
             document_job = reader.json("show", relative, "--json") or {}
@@ -1598,8 +1613,11 @@ def measured_minutes(arm, tree, document: dict, pattern: str, default: float,
             if isinstance(wall, (int, float)):
                 seconds += wall
                 measured = True
+                found = re.match(rf"c{candidate['rank']}/(ec-\d+)/", relative)
+                if found:
+                    ecs_done.add(found.group(1))
         if measured:
-            per_candidate.append(seconds / 60.0)
-    if not per_candidate:
-        return default * count
-    return sum(per_candidate) / len(per_candidate) * count
+            per_ec.append(seconds / 60.0 / max(1, len(ecs_done)))
+    if not per_ec:
+        return default / DEFAULT_ECS * count * ecs
+    return sum(per_ec) / len(per_ec) * count * ecs

@@ -17,6 +17,7 @@ standard library at module level.
 from __future__ import annotations
 
 import subprocess
+import sys
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
@@ -481,13 +482,18 @@ def _run_push(flags: _Flags, document: dict, path: Path) -> tuple:
             # those with a push peak (#323).
             pushed_here = [candidate for candidate in chosen
                            if states[candidate["rank"]]["peak"] is not None]
-            wanted = len(explore.top(document, pushed_here,
-                                     {rank: state["peak"]
-                                      for rank, state in states.items()},
-                                     explore.TOP))
+            chosen_ranks = [candidate["rank"] for candidate in explore.top(
+                document, pushed_here,
+                {rank: state["peak"] for rank, state in states.items()},
+                explore.TOP)]
+            wanted = len(chosen_ranks)
+            # Each selected Candidate's real ECs, counted where it was
+            # pushed; the estimate is per EC (#340).
+            ecs = [len(states[rank].get("peaks") or {}) for rank in chosen_ranks]
+            per_candidate = sum(ecs) / len(ecs) if ecs else 0.0
             minutes = explore.measured_minutes(
                 arm, folder, document, "ec-*/ts/**/job.inp", TS_MINUTES,
-                wanted)
+                wanted, per_candidate)
             peaks = states
     else:
         wanted = 0
@@ -537,6 +543,9 @@ def _run_ts(flags: _Flags, document: dict, path: Path) -> tuple:
     binaries = _binaries(flags)
     cores = _cores(flags)
     notes = []
+
+    def progress(text):
+        print(text, file=sys.stderr)
     with explore.launcher() as launcher:
         arm = _arm(flags, binaries, launcher)
         env = arm.check_env(folder)
@@ -553,7 +562,8 @@ def _run_ts(flags: _Flags, document: dict, path: Path) -> tuple:
         try:
             for candidate in selected:
                 report = explore.ts_candidate(arm, folder, env, document,
-                                              candidate, cores, preexisting)
+                                              candidate, cores, preexisting,
+                                              progress)
                 reports[candidate["rank"]] = report
                 if report:
                     notes.append(f"c{candidate['rank']}: {report}")
