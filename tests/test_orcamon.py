@@ -23374,7 +23374,7 @@ def test_explore_refuses_top():
         root = Path(tmp)
         folder = _screen_folder(root, [{"smiles": "CO", "charge": 0,
                                         "unpaired": 0}])
-        code, out, err = _explore(root, folder, "--ts")
+        code, out, err = _explore(root, folder, "--ts", "--top", "1")
         check("--top is refused as an unknown argument",
               code == 2 and "--top" in (out + err), f"exit {code} {out + err!r}")
 
@@ -24324,8 +24324,8 @@ def _explore_ts_folder_with_opt(root, items, opt_atoms):
 
 
 def test_explore_ts_does_not_report_an_unsearched_candidate_as_a_miss():
-    print("\n#313: a Candidate a --top left unsearched is listed as not "
-          "searched with its push peak, not as a chain miss")
+    print("\n#313, #352: every Candidate under the ceiling is searched, and "
+          "none is listed as not searched")
     import tempfile
     from pathlib import Path
 
@@ -24335,13 +24335,11 @@ def test_explore_ts_does_not_report_an_unsearched_candidate_as_a_miss():
             root, "three-top", _top_items(),
             extra=("--ts",))
         text = (folder / "explore.md").read_text()
-        check("c1, with the highest push peak, was not searched",
-              not (folder / "c1" / "ec-1" / "ts").exists(),
+        check("c1, with the highest push peak, is searched too",
+              (folder / "c1" / "ec-1" / "ts" / "job.inp").is_file(),
               f"{sorted(path.name for path in (folder / 'c1' / 'ec-1').iterdir())}")
-        check("c1 is listed as not searched, never as a chain miss",
-              "c1 not searched" in text and "c1 ended without a TS" not in text,
-              text[-500:])
-        check("its push peak is shown", "push peak" in text, text[-500:])
+        check("no Candidate is listed as not searched",
+              "not searched" not in text, text[-500:])
 
 
 def test_explore_ts_names_a_gate_failure():
@@ -38642,8 +38640,8 @@ def test_killed_retried_neb_beside_an_old_fallback_is_not_finished():
 
 
 def test_left_out_candidate_with_one_failed_ec_and_one_waiting_is_not_searched():
-    """c1 and c2 tie on peaks; --top 1 takes c1. c2's ec-1 Target complex crashed; its ec-2 is
-    fully pushed and has run no TS job, so c2's chain has not ended."""
+    """#352: with no --top both Candidates are searched. c2's ec-1 Target
+    complex crashed and its ec-2 has run no TS job, so c2 is not finished."""
     import json
     import shutil
     from pathlib import Path
@@ -38665,9 +38663,11 @@ def test_left_out_candidate_with_one_failed_ec_and_one_waiting_is_not_searched()
             code, out, err = _explore(root, folder, "--ts", *_explore_binaries(root, standins), "--cores", "1")
             status = _explore_status_row(root, folder, "c2")
         rows = _explore_table_rows(folder, "c2")
-        check("the table says not searched and advises raising --top",
-              any("not searched" in l and "raise --top" in l for l in rows), f"{rows}")
-        check("--status says not searched", "not searched" in status, status)
+        check("the table says not finished at the crashed Target complex",
+              any("not finished: c2/ec-1/target (running)" in line
+                  for line in rows), f"{rows}")
+        check("--status says the same", "not finished: c2/ec-1/target (running)"
+              in status, status)
 
 
 def test_stdout_says_not_finished_for_a_killed_neb():
