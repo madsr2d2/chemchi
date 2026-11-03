@@ -42,12 +42,19 @@ folder:
 - `--push` docks one encounter complex per distinct Reacting pair and pushes
   every Candidate under the Energy ceiling toward its Target complex;
 - `--ts` runs NEB-TS, its gate, the IRC and the fallback for the top
-  Candidates by push peak, and writes `explore.md`.
+  Candidates by push peak.
+
+Every tier rewrites `explore.md` from what the folder holds: the partners, the
+level and solvent, the bounds and ceiling, where the folder stands, the
+funnel, the reference, the products and the Candidates that found no TS, and
+the Seed sets to refine. A later tier rewrites it, so a `--screen` or `--push`
+run again in a folder holding TSs still lists them.
 
 `--status` prints where the folder stands and starts no job. Under the
 totals it gives one line per Candidate: its rank, stage, whether it reached
-its product, its push peak on each EC, and the TS it found. `--json` carries
-the same rows under `candidates`, with its own `schema`.
+its product, its push peak on each EC, and the TS it found, then one line per
+EC that ended without a passing TS. `--json` carries the same rows under
+`candidates`, with its own `schema`.
 
 ## Present the partners
 
@@ -103,8 +110,10 @@ the Candidates the bounds give without the Search region, and the count with
 it. The difference is what the region rules out. The bounds are
 `--max-form` (default 2), `--max-break` (default 2) and `--max-changes`
 (default 5); ask the person for all three, with the defaults recommended, and
-show both counts before anything computes. Each Candidate is a distinct
-Bond-change set up to symmetry, ranked fewest changes first.
+show both counts before anything computes. Raise `--max-break` to 3 when a
+concerted insertion is plausible: O-insertion into a C–H by a dioxirane needs
+3. Each Candidate is a distinct Bond-change set up to symmetry, ranked fewest
+changes first.
 
 A Candidate is a valid molecule only when RDKit's bond-order assignment and
 sanitisation accept its product, so the count is already the chemically
@@ -123,14 +132,15 @@ The person's three approvals are, in order:
    species, from the measured set; say how many species the Candidates hold
    and how long that is on the machine's cores.
 2. **The Energy ceiling**, after the screen. The screen prints how many
-   Candidates +30, +60 and +90 kcal/mol keep. Recommend +60, show the counts
-   beside the choice, and run `--push --ceiling KCAL` with the person's
-   answer. The push's estimated time is one minute per Candidate.
+   Candidates +125, +250 and +375 kJ/mol keep. The ceiling "keeps products
+   with ΔE ≤ +X kJ/mol". Recommend +250, show the counts beside the choice,
+   and run `--push --ceiling KJ` with the person's answer. The push's
+   estimated time is one minute per Candidate.
 3. **K**, the top Candidates per docking to search, after the push. The push
    prints how many Candidates reached their product and the TS tier's count
    and time at the default K = 10 per docking. Recommend it and run
    `--ts --top K` with the person's answer; the TS tier's estimate is 3.5
-   minutes per Candidate.
+   minutes per Candidate's encounter complex.
 
 A Candidate above the ceiling stays in `candidates.json`, marked
 `above_ceiling`, and is never pushed or deleted: releasing it later needs no
@@ -142,22 +152,25 @@ but not run unless the person allowed open-shell products at the screen.
 `orcamon explore FOLDER --screen --solvent NAME` (or `--solvent none`)
 optimises every distinct product molecule with GFN2 in the run's solvent and
 records, for each Candidate, whether the product held its bond graph
-(`stable`), its reaction energy in kcal/mol (products minus partners, at the
+(`stable`), its reaction energy in kJ/mol (products minus partners, at the
 same level and solvent), whether it is above the ceiling, and whether it is
-open-shell. A product that rearranges under optimisation is unstable: the
-chain never spends time on a product the level cannot hold. The screen runs
-in a temporary folder and writes no job. It prints the ceiling counts and the
-push tier's count and estimated time.
+open-shell. `candidates.json` keeps its reaction energy and ceiling in
+kcal/mol, the file's schema; every energy the exploration reports is
+converted to kJ/mol. A product that rearranges under optimisation is
+unstable: the chain never spends time on a product the level cannot hold.
+The screen runs in a temporary folder and writes no job. It prints the
+ceiling counts and the push tier's count and estimated time. It writes no
+`reference.json`: a flexible partner has no conformer search before docking.
 
 ## The push, then the TS search
 
-`orcamon explore FOLDER --push [--ceiling KCAL]` docks one encounter complex
+`orcamon explore FOLDER --push [--ceiling KJ]` docks one encounter complex
 per distinct Reacting pair, under `dock-<A>-<B>/`, and runs each Candidate's
 chain on those encounter complexes under `c<rank>/ec-G/`: the optimised
 encounter complex, the set resolved onto it, the Aligned EC with its drift
 rule, the push steps and the Target complex. It records whether each
 Candidate's push reached its product, and its **push peak**: on each EC the
-highest push step minus the start, in kcal/mol, and for the Candidate the
+highest push step minus the start, in kJ/mol, and for the Candidate the
 lowest of those, its best EC's. The small optimisations are single-core jobs
 run several at once.
 
@@ -187,33 +200,72 @@ command.
 
 ## Reading the table
 
-`explore.md` in the Reaction folder has one row per observed reaction, keyed
-by the observed condensed graph's isomorphism class: its changes (for
-example `forms C–O · breaks O–H`), its reaction energy, and its best barrier.
-Its header counts the Candidates that entered the TS search, the distinct TSs
-that passed the gate, and the distinct reactions the IRCs observed; the same
-three numbers are what `--ts` prints.
-Under each reaction, every distinct TS is listed by barrier, with its
-imaginary frequency, the Candidate that found it, and its **Seed set**: the
-TS, its optimised EC, and its RC and PC jobs. Every Candidate under the
-Energy ceiling that found no passing TS is listed with its **miss stage**
-(`barrierless, product reached`, `no stable product`, `no barrier`,
-`gate failed`, `endpoints failed`, `another reaction`, `job failed` or
-`built failed`); one the `--top` left unsearched is listed apart, as **not
-searched**, with its push peak, so a larger `--top` releases it. A Candidate
-whose furthest job is still running, or was killed, reads `not finished:
-<job> (<status>)`: it is not a miss stage and the scorer never sees it. A
-Candidate with another EC that reached a stage keeps that EC's stage, though
-not for `job failed`: a job still to run outranks another EC's crash. A
-selected Candidate whose search did not start reads **not searched** with the
-reason (a refusal, or the stop that came before it), and no advice to raise
-`--top`.
+`explore.md` is the one summary of the Reaction folder, rewritten by every
+tier. Every energy in it is kJ/mol. It opens with the partners, `GFN2-xTB`,
+the run's solvent and `exploratory, not a result`, the bounds and ceiling
+(`Bounds: form 2, break 2 · ceiling +250`), `Stands at`, the funnel
+`Candidates → stable → under the ceiling → pushed → searched`, the counts
+`First steps · TS found · reactions`, and the Reference line.
 
-Barriers are exploratory GFN2-xTB, E(TS) − E(RC), and the push peak is never
-presented as the barrier. Every barrier and Seed set is a starting point for
-a refinement, not a result: name `ts-multilevel.md`, a DFT `OptTS Freq`
-derived from the seed TS, and `barrier.md`'s single points on the existing
-`irc/`, `RC/` and `PC/` as the routes, and start none unless the person asks.
+The **Reference** is the separated partners, the zero every TS is measured
+from, and the lowest docked complex on the same scale, labelled as electronic
+energy with no entropy. `reference.json` holds each partner's source and
+energy: a flexible partner's lowest conformer, read from its finished CREST
+job, and a rigid partner's internal xtb optimisation, run once. A Reference
+line that reads `not available: …` says why the reference could not be made
+and that the next call will try again; the heights read blank and the
+IRC-local barriers still show. `--screen` never makes a reference and
+`--status` only reads it.
+
+The table is `## Products, cheapest route first`. A **species** is the
+multiset of molecules at an IRC end, named by enumeration's bond-order SMILES
+or, when none is assigned, by its formula. A **step** is the unordered pair
+of its two ends, so a step and its reverse are one step and their TSs are
+listed together. Each step is marked:
+
+- **first**, when one end is the reactants;
+- **later (step N)**, when one end is an end of step N; connection is read
+  through chains, so a later step's own later step is still connected;
+- **not connected**, when neither end is the reactants or an end of a
+  connected step.
+
+A **product** is every species other than the reactants that ends a connected
+step, intermediates included. A product's headline is the lowest, over
+connected routes from the reactants, of the route's highest TS height, so a
+product reached too late through another step's higher saddle reads that
+saddle's height. Products sort by that headline; a product with no connected
+route comes last, with no headline. A TS whose two ends are one species is
+listed as `no change of bonds` and adds no route; a TS whose IRC end cannot be
+read is listed under `## IRC ends not readable` as not connected, and `TS
+found` counts both.
+
+Each step shows both ends' complex energies against the separated partners,
+each labelled **complex**, and the screen's separated-products energy beside
+its product when a Candidate's graph matches, labelled as the screen's. It
+shows the step's height (its lowest TS's) and its IRC-local barrier, then each
+distinct TS by barrier, with its own height, its IRC-local barrier, every
+imaginary mode, the Candidate that found it, and its **Seed set**: the TS, its
+optimised EC, and its RC and PC jobs.
+
+Under `## Candidates with no TS, and why`, every EC that ended without a
+passing TS is listed with its **miss stage** and reason (`barrierless, product
+reached`, `no stable product`, `no barrier`, `gate failed`, `endpoints
+failed`, `another reaction`, `job failed` or `built failed`); a Candidate that
+found a TS in one EC and failed in another is listed there too, naming the TS
+it found. A Candidate the `--top` left unsearched is listed apart, as **not
+searched**, with its push peak, so a larger `--top` releases it. A Candidate
+whose furthest job is still running, or was killed, reads `not finished: <job>
+(<status>)`: it is not a miss stage and the scorer never sees it. A selected
+Candidate whose search did not start reads **not searched** with the reason
+(a refusal, or the stop that came before it), and no advice to raise `--top`.
+
+`## Next steps: refining a Seed set` closes the file with each connected
+step's Seed set, cheapest first. Every height and IRC-local barrier is a
+starting point for a refinement, not a result: name `ts-multilevel.md`, a DFT
+`OptTS Freq` derived from the seed TS, and `barrier.md`'s single points on the
+existing `irc/`, `RC/` and `PC/` as the routes, and start none unless the
+person asks. The table holds facts only; put your interpretation in the
+conversation, since the next tier rewrites the file.
 
 ## Cores, and what is written
 
@@ -224,8 +276,9 @@ caps the count.
 
 Every job is an ordinary folder the TUI shows, grouped per Candidate, so the
 person can read the work and fold each Candidate into one line. The Reaction
-folder holds `candidates.json`, `dock-<A>-<B>/`, `c<rank>/ec-G/…` and
-`explore.md`; nothing else is the command's to write.
+folder holds `candidates.json`, `dock-<A>-<B>/`, `c<rank>/ec-G/…`,
+`reference.json` once a push or a TS search has made it, and `explore.md`;
+nothing else is the command's to write.
 
 ## When the person already knows the reaction
 

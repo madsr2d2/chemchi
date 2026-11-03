@@ -19114,6 +19114,43 @@ def test_the_skill_explores_two_partners():
 
 
 
+def test_the_skill_describes_the_product_table():
+    print("\n#341: the skill's explore.md describes the product table, its "
+          "scale, the connection states, the ceiling and --max-break")
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1]
+    text = (root / "src" / "orcamon" / "skill" / "explore.md").read_text(
+        encoding="utf-8")
+    words = " ".join(text.split())
+    check("it names the separated partners as the scale",
+          "separated partners" in words, words[:300])
+    check("and the three connection states",
+          "first" in words and "later (step N)" in words
+          and "not connected" in words, words[:300])
+    check("it gives the ceiling wording",
+          "keeps products with ΔE ≤ +X kJ/mol" in words, words[:300])
+    check("it says to raise --max-break when a concerted insertion is plausible",
+          "--max-break" in words and "concerted insertion" in words
+          and "dioxirane" in words, words[:300])
+
+
+def test_the_docs_name_the_connection_states():
+    print("\n#341: GLOSSARY defines first, later and not connected, and its "
+          "Energy ceiling is in kJ/mol")
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1]
+    glossary = (root / "GLOSSARY.md").read_text(encoding="utf-8")
+    for term in ("First step", "Later step", "Not connected"):
+        check(f"GLOSSARY defines {term}",
+              f"**{term}**:" in glossary, f"{term} is missing")
+    start = glossary.find("**Energy ceiling**:")
+    block = glossary[start:].split("\n**", 1)[0] if start >= 0 else ""
+    check("its Energy ceiling entry says kJ/mol",
+          "kJ/mol" in block, block[:300])
+
+
 def test_the_old_class_route_is_gone():
     print("\nthe class source is gone: --class is unrecognized, and no file names "
           "it or reaction.md")
@@ -38367,6 +38404,8 @@ TESTS = [
     "test_the_skill_is_general",
     "test_the_skill_follows_the_authoring_guide",
     "test_the_skill_explores_two_partners",
+    "test_the_skill_describes_the_product_table",
+    "test_the_docs_name_the_connection_states",
     "test_explore_md_runs_its_partners_line",
     "test_explore_screen_takes_a_partners_charge_from_its_smiles",
     "test_explore_ts_estimate_is_minutes_an_ec",

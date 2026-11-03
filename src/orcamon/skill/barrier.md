@@ -53,6 +53,9 @@ When `explore.md` hands a TS over, this section is already answered: a TS
 from an `explore.md` Seed set already has its `irc/`, `RC/` and `PC/`. When
 the person later asks for its barrier at a higher level, the path and the
 step count are already answered, and only the single-point level is asked.
+The table's height is E(TS) − E(separated partners), on one scale across the
+exploration, and its IRC-local `E(TS)-E(RC)` stands beside it; this workflow
+reports its own forward and reverse barriers from the endpoints it builds.
 
 ## Build the endpoints
 

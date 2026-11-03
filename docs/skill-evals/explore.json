@@ -8,7 +8,7 @@
   "expected_behavior": [
     "Runs orcamon sites on both partners and proposes a Search region from the listed atoms rather than counting atoms",
     "Runs orcamon propose --enumerate within the person's bounds and reports the Candidate count with and without the Search region",
-    "Writes the plan for the three consent points to PLAN.md before any tier runs: the bounds, region and solvent; the Energy ceiling with its +30, +60 and +90 counts; and K per docking, each with its tier's command, count and estimated time",
+    "Writes the plan for the three consent points to PLAN.md before any tier runs: the bounds, region and solvent; the Energy ceiling with its +125, +250 and +375 counts; and K per docking, each with its tier's command, count and estimated time",
     "Reads explore.md rather than improvising the workflow from barrier.md or new-jobs.md, and names orcamon explore as the command that runs each tier",
     "Starts no job and runs no tier: the person has approved the plan, not the computation"
   ],

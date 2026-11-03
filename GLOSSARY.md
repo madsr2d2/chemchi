@@ -392,9 +392,10 @@ brings its own hydrogens. Optional; without one every atom may change.
 _Avoid_: reactive atoms, reacting pair, active site
 
 **Energy ceiling**:
-The highest reaction energy, product minus partners at the xtb level, a
-Candidate may have to go on to the chain. The person sets it after the
-product screen; a Candidate above it is kept and marked, not discarded.
+The highest reaction energy, product minus partners at the xtb level, in
+kJ/mol, a Candidate may have to go on to the chain. The person sets it after
+the product screen; an exploration keeps products with ΔE ≤ +X kJ/mol, and a
+Candidate above it is kept and marked, not discarded.
 _Avoid_: cutoff, threshold, filter
 
 **Reaction folder**:
@@ -402,7 +403,9 @@ The folder an exploration writes, named for the two partners or the one
 molecule, holding its ranked Candidates, the conformer searches, one docking
 per distinct Reacting pair, a chain for each Candidate that was run (its
 optimised EC, resolved Bond-change set, Aligned EC, push and Target complex,
-the TS with its IRC, RC and PC), and the table of reactions found.
+the TS with its IRC, RC and PC), the reference every TS is measured from, and
+`explore.md`, the table of reactions found, which every tier rewrites from
+what the folder holds.
 _Avoid_: project folder, run folder
 
 **Seed set**:
@@ -410,6 +413,25 @@ What a reaction run hands over for refinement. For each distinct TS, its
 optimised EC, the TS, and its Reactant and Product complexes, all at the
 xtb level. Not a result.
 _Avoid_: results, final geometries
+
+**First step**:
+An exploration step with one end in the reactants: the step itself makes the
+partners' own reaction. The table counts first steps apart, and a step
+between two products or two unrelated species is not one.
+_Avoid_: primary reaction, entry step
+
+**Later step**:
+An exploration step with one end in a species another connected step already
+reaches, named by that step's number. Connection is read through chains, so a
+later step's own later step is still connected.
+_Avoid_: secondary reaction, downstream step
+
+**Not connected**:
+An exploration step neither end of which is the reactants or an end of a
+connected step. It is a saddle between two minima the partners' reaction
+network does not link, so its height reads on the common scale but its route
+is not one the partners can take.
+_Avoid_: unrelated reaction, side reaction
 
 **Reactant complex (RC)**:
 The minimum an IRC reaches in one direction from a transition state: the
@@ -489,7 +511,9 @@ forward `E(TS)-E(RC)`, reverse `E(TS)-E(PC)`. The electronic barrier is the
 difference of the single-point energies; the free-energy barrier is the
 difference of the two species' composite free energies. In a reaction run,
 an exploratory barrier from the geometry-tier jobs themselves is reported only
-for a Seed set, and is always labelled exploratory.
+for a Seed set, and is always labelled exploratory. An exploration's headline
+is not this local barrier: it is E(TS) − E(separated partners), and the
+IRC-local `E(TS)-E(RC)` stands beside it, labelled as such.
 _Avoid_: activation energy, Ea
 
 **Round**:
