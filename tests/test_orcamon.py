@@ -23169,6 +23169,134 @@ def test_explore_starts_above_three_grows_the_shortlist():
               f"exit {code} {starts} {(out + err)[:200]}")
 
 
+_BENCH_MAPPED_ETHANE_354 = (
+    "[H:2][C:1]([H:3])([H:4])[H:5].[H:7][C:6]([H:8])([H:9])[H:10]>>"
+    "[H:4][C:1]([H:3])([H:5])[C:6]([H:8])([H:9])[H:10].[H:2][H:7]")
+
+
+def _four_change_target():
+    """The Target complex of ethane + H2: the carbons at a bond's length, and
+    each partner's H1 together as H2 (the test's own hand-worked product)."""
+    atoms = list(_bench_pair_atoms(1.40))
+    atoms[1], atoms[6] = ("H", 0.0, 2.00, 0.0), ("H", 0.0, 2.90, 0.0)
+    return atoms
+
+
+def _given_reaction_three_starts(root, propose):
+    """A Reaction folder made by `propose` (a mapped reaction or a product),
+    screened, pushed and prepared with three shortlisted starts. Returns
+    `(document, prepared, standins)`; the folder is `root` itself."""
+    import json
+
+    failed = _partner_drafts(root, [("A", "C"), ("B", "C")])
+    if failed:
+        raise AssertionError(failed)
+    code, out, err = propose(root)
+    if code != 0:
+        raise AssertionError(f"propose exited {code}: {(out + err)[:400]}")
+    document = json.loads((root / "candidates.json").read_text())
+    screen = _screen_standin(root, {
+        "C|0|0": {"energy": -10.0},
+        "[H]C([H])([H])C([H])([H])[H]|0|0": {"energy": -19.5},
+        "[H][H]|0|0": {"energy": -1.0}})
+    with _screen_env(root):
+        code, out, err = _explore(root, root, "--screen", "--solvent", "none",
+                                  "--xtb", str(screen), "--cores", "1")
+    if code != 0:
+        raise AssertionError(f"screen exited {code}: {(out + err)[:400]}")
+    poses = [(_bench_pair_at(2.0 + 0.01 * number), -75.0 + 0.001 * number)
+             for number in (1, 2, 3)]
+    prepared = _explore_prepare(root, [1],
+                                [{"second": True,
+                                  "target": _four_change_target()}],
+                                starts={1: [1, 2, 3]}, poses=poses)
+    # Three distinct Aligned ECs, so the duplicate rule keeps all three
+    # starts, and a passing TS under each so the tier searches rather than
+    # retrying a failed stand-in.
+    for number, distance in ((1, 2.00), (2, 2.40), (3, 2.80)):
+        _bench_opt(prepared, f"c1/ec-{number}/aligned", _bench_pair_at(distance))
+        _explore_ts_outputs(prepared, 1, ec=f"ec-{number}")
+    standins = _bench_arm_standins(root)
+    with _explore_chain_env(root, root, prepared):
+        code, out, err = _explore(root, root, "--push",
+                                  *_explore_binaries(root, standins),
+                                  "--cores", "1")
+    if code != 0:
+        raise AssertionError(f"push exited {code}: {(out + err)[:400]}")
+    return document, prepared, standins
+
+
+def test_an_open_exploration_starts_at_one_start():
+    print("\n#354: open exploration stores one start, a known reaction three")
+    import json
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        failed = _partner_drafts(root, [("A", "O"), ("B", "C=O")])
+        code, out, err = _propose_enumerate(root)
+        document = (json.loads((root / "candidates.json").read_text())
+                    if code == 0 else None)
+        check("an open enumeration stores starts 1",
+              failed is None and document is not None
+              and document["source"] == {"kind": "enumerated"}
+              and document["starts"] == 1,
+              f"{failed or ''} exit {code} "
+              f"{document and document.get('starts')} {(out + err)[:300]}")
+
+
+def test_a_mapped_reaction_runs_three_starts():
+    print("\n#354: a mapped reaction and a given product search three starts by "
+          "default, one unbiased docking, and --starts 1 overrides both")
+    import json
+    import tempfile
+    from pathlib import Path
+
+    reaction = _BENCH_MAPPED_ETHANE_354
+    for name, propose in (
+            ("mapped", lambda folder: _propose_enumerate(
+                folder, "--mapped", reaction)),
+            ("product", lambda folder: _propose_enumerate(
+                folder, "--product", "CC.[H][H]"))):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            document, prepared, standins = _given_reaction_three_starts(
+                root, propose)
+            start = (f"# a {name} reaction stores the three-start default")
+            with _explore_chain_env(root, root, prepared):
+                code, out, err = _explore(root, root, "--ts",
+                                          *_explore_binaries(root, standins),
+                                          "--cores", "1")
+            check(f"{start} and searches three starts",
+                  code == 0 and document["starts"] == 3
+                  and all((root / f"c1/ec-{number}/ts" / "job.inp").is_file()
+                          for number in (1, 2, 3)),
+                  f"exit {code} starts {document.get('starts')} "
+                  f"{(out + err)[:400]}")
+            dock = root / "dock" / "job.inp"
+            check(f"a {name} reaction has one unbiased dock/",
+                  dock.is_file() and "BIAS" not in dock.read_text(),
+                  dock.read_text()[:300] if dock.is_file() else "no dock/job.inp")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            document, prepared, standins = _given_reaction_three_starts(
+                root, propose)
+            with _explore_chain_env(root, root, prepared):
+                code, out, err = _explore(root, root, "--ts", "--starts", "1",
+                                          *_explore_binaries(root, standins),
+                                          "--cores", "1")
+            document = json.loads((root / "candidates.json").read_text())
+            check(f"--starts 1 overrides a {name} reaction's default",
+                  code == 0 and document["starts"] == 1
+                  and (root / "c1/ec-1/ts/job.inp").is_file()
+                  and not (root / "c1/ec-2/ts").exists()
+                  and not (root / "c1/ec-3/ts").exists(),
+                  f"exit {code} starts {document.get('starts')} "
+                  f"{(out + err)[:400]}")
+
+
 def test_explore_job_failed_hands_over():
     print("\n#351: a chosen start ending job failed hands over; a gate "
           "failure does not; a barrierless start is the answer")
@@ -39908,6 +40036,7 @@ SLOW_TESTS = [
     "test_explore_ts_searches_the_chosen_start",
     "test_explore_more_starts_adds_to_the_folder",
     "test_explore_starts_above_three_grows_the_shortlist",
+    "test_a_mapped_reaction_runs_three_starts",
     "test_explore_job_failed_hands_over",
     "test_two_starts_at_one_aligned_ec_read_the_same",
     "test_an_unchosen_start_is_not_waiting",
@@ -40483,6 +40612,8 @@ TESTS = [
     "test_explore_ts_searches_the_chosen_start",
     "test_explore_more_starts_adds_to_the_folder",
     "test_explore_starts_above_three_grows_the_shortlist",
+    "test_an_open_exploration_starts_at_one_start",
+    "test_a_mapped_reaction_runs_three_starts",
     "test_explore_job_failed_hands_over",
     "test_two_starts_at_one_aligned_ec_read_the_same",
     "test_an_unchosen_start_is_not_waiting",
