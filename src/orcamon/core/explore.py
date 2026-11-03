@@ -15,6 +15,7 @@ step that changes or waits on a job is a real process (#326).
 from __future__ import annotations
 
 import contextlib
+import json
 import os
 import re
 import shlex
@@ -1402,6 +1403,92 @@ def reaction_groups(records: list) -> list:
     return groups
 
 
+# --------------------------------------------------------------------------
+# The reference every TS is measured against: the separated partners
+# --------------------------------------------------------------------------
+
+REFERENCE_SCHEMA = 1
+REFERENCE_LEVEL = "GFN2-xTB"
+
+
+def reference_path(tree):
+    return Path(tree) / "reference.json"
+
+
+def read_reference(tree) -> dict | None:
+    """The folder's `reference.json`, or None when it holds none or cannot
+    be read. `--status` and a re-render only read it (#338)."""
+    try:
+        data = json.loads(reference_path(tree).read_text())
+    except (OSError, ValueError):
+        return None
+    if not isinstance(data, dict) or data.get("schema") != REFERENCE_SCHEMA \
+            or not isinstance(data.get("energy_eh"), (int, float)) \
+            or not isinstance(data.get("partners"), list):
+        return None
+    return data
+
+
+def write_reference(tree, document: dict, partners: list) -> dict:
+    """Write `reference.json`: each partner's source and energy, the level
+    and solvent, and the sum the TS heights are measured from. It is written
+    once, and a later call reads it (#338)."""
+    data = {
+        "schema": REFERENCE_SCHEMA,
+        "level": REFERENCE_LEVEL,
+        "solvent": document.get("solvent"),
+        "partners": partners,
+        "energy_eh": sum(float(partner["energy_eh"]) for partner in partners),
+    }
+    reference_path(tree).write_text(json.dumps(data, indent=1) + "\n")
+    return data
+
+
+def reference_wanted(tree) -> bool:
+    """Whether the folder holds what a reference is made from: an optimised
+    EC or a TS. `--screen` never makes one (#338)."""
+    tree = Path(tree)
+    for pattern in ("c*/ec-*/opt/job.out", "c*/ec-*/ts/job.out",
+                    "c*/ec-*/push/ts/job.out"):
+        if any(tree.glob(pattern)):
+            return True
+    return False
+
+
+def crest_lowest(reader, job: str):
+    """A CREST job's lowest conformer energy, read from the run's own
+    `E lowest` (its report's final energy), or None when the job has none
+    (#338)."""
+    document = reader.json("show", job, "--json") or {}
+    energy = (document.get("job") or {}).get("energy_eh")
+    if not isinstance(energy, (int, float)):
+        return None
+    return float(energy)
+
+
+def lowest_docked(reader, tree) -> float | None:
+    """The lowest optimised encounter complex in the folder, in Eh: the
+    lowest `c*/ec-*/opt` energy the tree holds (#338)."""
+    tree = Path(tree)
+    energies = []
+    for path in tree.glob("c*/ec-*/opt/job.out"):
+        energies.append(_energy(reader, str(path.parent.relative_to(tree))))
+    energies = [value for value in energies if value is not None]
+    return min(energies) if energies else None
+
+
+def height(energy_eh, reference: dict | None) -> float | None:
+    """`energy_eh` on the common scale: E − E(separated partners), in
+    kJ/mol. Negative values are allowed; None when the reference or the
+    energy is missing (#338)."""
+    if energy_eh is None or reference is None:
+        return None
+    total = reference.get("energy_eh")
+    if not isinstance(total, (int, float)):
+        return None
+    return (energy_eh - total) * EH_TO_KJ_PER_MOL
+
+
 def result_counts(tree, candidates: list, records: list) -> dict:
     """The three counts `--ts` prints and `explore.md`'s header carries, from
     one place: the Candidates that entered the TS tier, the distinct TSs that
@@ -1528,10 +1615,13 @@ def _kept_count(document: dict, counts: dict) -> int:
     return len(kept(document, DEFAULT_CEILING, bool(document["open_shell"])))
 
 
-def summary_head(document: dict, counts: dict, tree=None, reader=None) -> list:
+def summary_head(document: dict, counts: dict, tree=None, reader=None,
+                 reference: dict | None = None,
+                 reference_note: str | None = None) -> list:
     """`explore.md`'s head: the partners, the level and solvent, the bounds
-    and ceiling, where the folder stands, and the funnel and counts that
-    `--ts` prints (#337)."""
+    and ceiling, where the folder stands, the funnel and counts that `--ts`
+    prints, and the reference the TS heights are measured from (#337,
+    #338)."""
     title = " + ".join(partner.get("smiles") or "?"
                        for partner in document["partners"])
     lines = [f"# {title}", _level_line(document), _bounds_line(document), "",
@@ -1542,24 +1632,40 @@ def summary_head(document: dict, counts: dict, tree=None, reader=None) -> list:
               f"pushed {counts['pushed']} \u2192 searched {counts['searched']}"),
              f"TS found {counts['ts']} \u00b7 reactions {counts['reactions']}",
              ""]
+    if reference is not None:
+        value = None
+        if reader is not None and tree is not None:
+            value = height(lowest_docked(reader, tree), reference)
+        lines.append(f"Reference: separated partners = 0 \u00b7 lowest docked "
+                     f"complex {_number(value, '+')} kJ/mol "
+                     "(electronic energy, no entropy)")
+    elif reference_note:
+        lines.append(f"Reference: not available: {reference_note}")
+    else:
+        lines.append("Reference: not made yet: no optimised encounter complex "
+                     "or TS")
+    lines.append("")
     return lines
 
 
 def render_table(document: dict, candidates: list, records: list,
                  misses: list, counts: dict, unsearched=None,
-                 held=None, tree=None, reader=None) -> str:
+                 held=None, tree=None, reader=None,
+                 reference: dict | None = None,
+                 reference_note: str | None = None) -> str:
     """`explore.md`: the head, one row per observed reaction, then each
     reaction's distinct TSs, then the Candidates that ended without one per
     EC, and apart from them the Candidates a `--top` left unsearched, with
     their push peak. `held` lists the selected Candidates whose search did
     not start, each with its note; a Candidate that has not finished reads
-    `not finished`, not a miss (#323)."""
+    `not finished`, not a miss (#323). Every TS shows its height above the
+    separated partners beside its IRC-local barrier (#338)."""
     groups = reaction_groups(records)
     groups.sort(key=lambda group: (min(item["barrier"] if item["barrier"]
                                        is not None else float("inf")
                                        for item in group),
                                    changes_text(group[0]["reaction"]["changes"])))
-    lines = summary_head(document, counts, tree, reader)
+    lines = summary_head(document, counts, tree, reader, reference, reference_note)
     lines += ["Barriers are exploratory GFN2-xTB, E(TS) \u2212 E(RC); \u0394G\u2021 has "
               "no standard-state term here because RC, TS and PC are one species each.",
               ""]
@@ -1579,13 +1685,15 @@ def render_table(document: dict, candidates: list, records: list,
                                                       item["barrier"] or 0.0))
             lines += [f"## Reaction {position} \u00b7 "
                       f"{changes_text(ordered[0]['reaction']['changes'])}", "",
-                      "| TS | barrier (kJ/mol) | imaginary (cm-1) | candidate | seed set |",
-                      "|---|---|---|---|---|"]
+                      "| TS | height (kJ/mol) | IRC-local (kJ/mol) | imaginary (cm-1) | candidate | seed set |",
+                      "|---|---|---|---|---|---|"]
             for record in ordered:
                 seed = (f"{record['ec']}/opt", record["job"],
                         record["reaction"]["rc"], record["reaction"]["pc"])
                 lines.append(
-                    f"| {record['job']} | {_number(record['barrier'], '+')} | "
+                    f"| {record['job']} | "
+                    f"{_number(height(record.get('energy'), reference), '+')} | "
+                    f"{_number(record['barrier'], '+')} | "
                     f"{', '.join(f'{mode:.2f}' for mode in record['imaginary_modes'])} | "
                     f"c{record['candidate']['rank']} | "
                     + ", ".join(f"`{path}`" for path in seed) + " |")

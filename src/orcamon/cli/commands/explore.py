@@ -509,15 +509,19 @@ def _run_push(flags: _Flags, document: dict, path: Path) -> tuple:
                 arm, folder, document, "ec-*/ts/**/job.inp", TS_MINUTES,
                 wanted, per_candidate)
             peaks = states
+            reference, reference_note = _reference_for(
+                arm, folder, document, binaries, env)
             _render_summary(arm, folder, document, cores, chosen=chosen,
-                            states=states)
+                            states=states, reference=reference,
+                            reference_note=reference_note)
     else:
         wanted = 0
         minutes = 0.0
         peaks = {}
         with explore.launcher() as launcher:
             arm = explore.Arm(launcher[0], launcher[1])
-            _render_summary(arm, folder, document, 1, chosen=chosen, states={})
+            _render_summary(arm, folder, document, 1, chosen=chosen, states={},
+                            reference=explore.read_reference(folder))
     reached = sum(1 for state in peaks.values() if state["reached"])
     pushed = sum(1 for state in peaks.values() if state["peak"] is not None)
     if mapped:
@@ -541,9 +545,80 @@ def chain_view(folder: Path, arm) -> object:
     return View(Reader(arm, folder))
 
 
+class _ReferenceNotReady(Exception):
+    """The reference cannot be made now: an unfinished CREST job, an xtb
+    failure, or a partner with no SMILES. No file is written and the next
+    call tries again (#338)."""
+
+
+def _make_reference(arm, folder: Path, document: dict, binaries: dict,
+                    env: dict) -> dict:
+    """Make `reference.json` from each partner's own energy: a flexible
+    partner's lowest CREST conformer, read directly, and a rigid partner's
+    internal xtb optimisation in a temporary folder, as the screen does
+    (#338)."""
+    from ...build import screen as chemistry
+
+    reader = chain.Reader(arm, folder)
+    try:
+        drafts = explore.drafts_for(arm, folder, document)
+        jobs = explore.partner_jobs(document)
+        partners = []
+        for position, item in enumerate(document["partners"]):
+            name = "A" if position == 0 else "B"
+            if drafts[name].rigid:
+                try:
+                    species = _partner_species(item, chemistry)
+                except UsageError as exc:
+                    raise _ReferenceNotReady(str(exc)) from None
+                result = _optimise(binaries["xtb"], species,
+                                   document.get("solvent"), env)
+                if result.get("energy") is None:
+                    raise _ReferenceNotReady(
+                        f"partner {item['label']} could not be optimised")
+                partners.append({"label": item["label"], "job": jobs[name],
+                                 "source": "xtb",
+                                 "energy_eh": result["energy"]})
+            else:
+                crest = f"crest/{name}"
+                if not chain.View(reader).finished(crest):
+                    raise _ReferenceNotReady(
+                        f"{crest} is not finished, so its lowest conformer is "
+                        "not there")
+                energy = explore.crest_lowest(reader, crest)
+                if energy is None:
+                    raise _ReferenceNotReady(f"{crest} has no lowest conformer")
+                partners.append({"label": item["label"], "job": crest,
+                                 "source": "crest", "energy_eh": energy})
+        return explore.write_reference(folder, document, partners)
+    finally:
+        reader.close()
+
+
+def _reference_for(arm, folder: Path, document: dict, binaries=None,
+                   env=None) -> tuple:
+    """The folder's reference document and, when it is due but cannot be
+    made, why. An existing file is read and starts nothing; a folder with no
+    optimised EC or TS has none due; otherwise the tier makes it once
+    (#338)."""
+    existing = explore.read_reference(folder)
+    if existing is not None:
+        return existing, None
+    if binaries is None or not explore.reference_wanted(folder):
+        return None, None
+    try:
+        return _make_reference(arm, folder, document, binaries, env or {}), None
+    except _ReferenceNotReady as exc:
+        return None, " ".join(str(exc).split())
+    except Exception as exc:  # noqa: BLE001 -- rendering never raises (#338)
+        return None, " ".join(str(exc).split()) or "the reference could not be made"
+
+
 def _render_summary(arm, folder: Path, document: dict, cores: int = 1,
                     chosen=None, states=None, selected=None, reports=None,
-                    stopped: bool = False, notes=None) -> dict:
+                    stopped: bool = False, notes=None,
+                    reference: dict | None = None,
+                    reference_note: str | None = None) -> dict:
     """Write `explore.md` from what the folder holds, at any tier. Rendering
     reads the whole folder, so a `--screen` or `--push` run again keeps the
     TSs an earlier `--ts` found, and nothing comes from the clock (#337).
@@ -612,7 +687,8 @@ def _render_summary(arm, folder: Path, document: dict, cores: int = 1,
                                      records=records, reader=reader)
         table = explore.render_table(document, chosen, records, missed, counts,
                                      unsearched, held, tree=folder,
-                                     reader=reader)
+                                     reader=reader, reference=reference,
+                                     reference_note=reference_note)
     finally:
         reader.close()
     (folder / "explore.md").write_text(table)
@@ -673,9 +749,13 @@ def _run_ts(flags: _Flags, document: dict, path: Path) -> tuple:
             # and the stop's own (#322).
             stopped = True
             notes.append(str(stop))
+        reference, reference_note = _reference_for(
+            arm, folder, document, binaries, env)
         counts = _render_summary(arm, folder, document, cores, chosen=chosen,
                                  states=states, selected=selected,
-                                 reports=reports, stopped=stopped, notes=notes)
+                                 reports=reports, stopped=stopped, notes=notes,
+                                 reference=reference,
+                                 reference_note=reference_note)
     lines = [f"ts: {counts['searched']} Candidates \u00b7 TS found: {counts['ts']} \u00b7 "
              f"reactions: {counts['reactions']}",
              f"wrote {folder / 'explore.md'}"]
@@ -721,7 +801,8 @@ def handler(args) -> Result:
     _run_screen(flags, document, path)
     with explore.launcher() as launcher:
         arm = explore.Arm(launcher[0], launcher[1])
-        _render_summary(arm, path.parent, document, 1)
+        _render_summary(arm, path.parent, document, 1,
+                        reference=explore.read_reference(path.parent))
     lines = _screen_lines(document)
     return Result(doc={"folder": str(Path(flags.folder)),
                        "tier": "screen",

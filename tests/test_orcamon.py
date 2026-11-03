@@ -23235,7 +23235,7 @@ def test_explore_ts_gives_one_row_with_two_ts_ordered_by_barrier():
         text = (folder / "explore.md").read_text()
         rows = [line for line in text.splitlines()
                 if line.startswith("| c") and line.count("|") >= 5]
-        barriers = [float(row.split("|")[2].strip().replace("+", ""))
+        barriers = [float(row.split("|")[3].strip().replace("+", ""))
                     for row in rows]
         check("the two different TSs give two rows under one reaction",
               code == 0 and "reactions: 1" in out and len(rows) == 2,
@@ -24266,6 +24266,288 @@ def test_explore_reports_failures_per_ec():
               and stages["c1/ec-2"].get("stage") == "job failed"
               and "error termination" in stages["c1/ec-2"].get("reason", ""),
               f"{first.get('ec_stages')} {err[-200:]}")
+
+
+def _crest_job(folder, name="crest/B", lowest=-12.51, finished=True):
+    """A stand-in CREST job: the toml, its input geometry, and a log whose
+    last `E lowest` is `lowest`. An unfinished one lacks the termination
+    line, as a run still sampling does."""
+    from pathlib import Path
+
+    job = Path(folder) / name
+    job.mkdir(parents=True, exist_ok=True)
+    (job / "job.toml").write_text(_BENCH_CREST_TOML)
+    (job / "job.xyz").write_text(_bench_frame(_bench_pair_atoms(2.0), "input"))
+    text = _BENCH_CREST_LOG.replace("-12.51000", f"{lowest:.5f}")
+    if not finished:
+        text = text.replace("CREST terminated normally.", "")
+    (job / "job.out").write_text(text)
+    return job
+
+
+def test_explore_reference_reads_the_crest_lowest():
+    print("\n#338: a flexible partner's energy is its CREST job's lowest, and "
+          "no optimisation is started for it")
+    import json
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, _prepared, _entry = _explore_three_ec_folder(root, numbers=(1,))
+        _crest_job(folder, "crest/B", lowest=-12.51)
+        standins = _bench_arm_standins(root)
+        # A is the rigid methane: one internal optimisation. B is the flexible
+        # S8: its CREST job holds the energy, so no xtb call names it.
+        xtb = _screen_standin(root, {"C|0|0": {"energy": -25.0}})
+        with _screen_env(root) as calls:
+            with _explore_chain_env(root, folder, root / "prepared"):
+                code, out, err = _explore(root, folder, "--push",
+                                          "--xtb", str(xtb),
+                                          "--orca", str(standins["orca"]),
+                                          "--crest", str(standins["crest"]),
+                                          "--cores", "1")
+            lines = calls.read_text().splitlines() if calls.is_file() else []
+        reference = json.loads((folder / "reference.json").read_text()) \
+            if (folder / "reference.json").is_file() else {}
+        partners = reference.get("partners") or []
+        by_label = {partner.get("label"): partner for partner in partners}
+        check("the flexible partner's energy is the CREST job's lowest",
+              code == 0
+              and by_label.get("B", {}).get("source") == "crest"
+              and by_label.get("B", {}).get("job") == "crest/B"
+              and abs(by_label.get("B", {}).get("energy_eh", 0.0) + 12.51) < 1e-6,
+              f"exit {code} {partners} {(out + err)[:300]}")
+        check("the rigid partner comes from one internal xtb optimisation",
+              by_label.get("A", {}).get("source") == "xtb"
+              and abs(by_label.get("A", {}).get("energy_eh", 0.0) + 25.0) < 1e-9
+              and len(lines) == 1,
+              f"{by_label.get('A')} calls {lines}")
+        check("the file records the level, solvent and the partners' sum",
+              reference.get("level") == "GFN2-xTB"
+              and reference.get("solvent") is None
+              and abs(reference.get("energy_eh", 0.0) + 37.51) < 1e-6,
+              f"{reference}")
+
+
+def test_explore_reference_optimises_a_rigid_partner_once():
+    print("\n#338: two rigid partners are optimised once; a second call reads "
+          "reference.json and starts nothing")
+    import json
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        items = [{"rank": 1, "second": True, "target": _explore_target(True),
+                  "push": [0.0, 0.006, 0.004, 0.002, 0.001, 0.0005]}]
+        folder, prepared, standins = _fixture_pushed(root, "reference-rigid", items)
+        xtb = _screen_standin(root, {"C|0|0": {"energy": -20.0}})
+        (root / "calls.log").unlink(missing_ok=True)
+        with _screen_env(root) as calls:
+            with _explore_chain_env(root, folder, prepared):
+                code, out, err = _explore(root, folder, "--push",
+                                          "--orca", str(standins["orca"]),
+                                          "--xtb", str(xtb),
+                                          "--crest", str(standins["crest"]),
+                                          "--cores", "1")
+            first = len(calls.read_text().splitlines()) if calls.is_file() else 0
+        reference = json.loads((folder / "reference.json").read_text()) \
+            if (folder / "reference.json").is_file() else {}
+        check("both rigid partners are optimised, in one call each",
+              code == 0 and first == 2
+              and [partner.get("source") for partner in reference.get("partners") or []]
+              == ["xtb", "xtb"],
+              f"exit {code} calls {first} {reference}")
+        with _screen_env(root) as calls:
+            with _explore_chain_env(root, folder, prepared):
+                code, out, err = _explore(root, folder, "--push",
+                                          "--orca", str(standins["orca"]),
+                                          "--xtb", str(xtb),
+                                          "--crest", str(standins["crest"]),
+                                          "--cores", "1")
+            second = len(calls.read_text().splitlines()) if calls.is_file() else 0
+        check("a second --push reads the file and starts nothing",
+              code == 0 and second == first,
+              f"exit {code} first {first} second {second} {(out + err)[:300]}")
+
+
+def test_explore_status_starts_no_reference():
+    print("\n#338: --status in a folder with no reference.json writes none "
+          "and starts nothing")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        items = [{"rank": 1, "second": True, "target": _explore_target(True),
+                  "push": [0.0, 0.006, 0.004, 0.002, 0.001, 0.0005]}]
+        folder, _prepared, _standins = _fixture_pushed(root, "reference-status", items)
+        reference = folder / "reference.json"
+        if reference.is_file():
+            reference.unlink()
+        xtb = _screen_standin(root, {"C|0|0": {"energy": -20.0}})
+        calls = root / "calls.log"
+        calls.unlink(missing_ok=True)
+        with _screen_env(root) as calls:
+            code, out, err = _explore(root, folder, "--status", "--xtb", str(xtb))
+            started = len(calls.read_text().splitlines()) if calls.is_file() else 0
+        check("--status writes no reference and starts no xtb",
+              code == 0 and not reference.is_file() and started == 0,
+              f"exit {code} file {reference.is_file()} calls {started} "
+              f"{(out + err)[:200]}")
+
+
+def _one_ts_row(folder, job="c1/ec-1/ts"):
+    text = (folder / "explore.md").read_text() if (folder / "explore.md").is_file() else ""
+    for line in text.splitlines():
+        if line.startswith(f"| {job} "):
+            return line
+    return ""
+
+
+def test_explore_ts_height_is_against_the_partners():
+    print("\n#338: each TS's height is E(TS) minus the separated partners' "
+          "sum, in kJ/mol, and a TS below the partners reads negative")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        items = [{"rank": 1, "second": True, "target": _explore_target(True),
+                  "push": [0.0, 0.006, 0.004, 0.002, 0.001, 0.0005],
+                  "ts": {"ts_energy": -74.99}}]
+        folder, prepared, standins = _fixture_pushed(root, "reference-ts", items)
+        # The stand-in writes a 10-atom TS at -74.99 Eh; `_bench_out` prints
+        # its last single point 0.002 Eh lower.
+        ts_energy, partner = -74.99 + 0.002, -25.0
+        xtb = _screen_standin(root, {"C|0|0": {"energy": partner}})
+        with _screen_env(root):
+            with _explore_chain_env(root, folder, prepared):
+                code, out, err = _explore(root, folder, "--ts",
+                                          "--orca", str(standins["orca"]),
+                                          "--xtb", str(xtb),
+                                          "--crest", str(standins["crest"]),
+                                          "--cores", "1")
+        row = _one_ts_row(folder)
+        height = row.split("|")[2].strip().replace("+", "") if row else ""
+        # Hand-worked: E(TS) - (E(A) + E(B)), both partners at the test's
+        # -25.0 Eh, times the package's 2625.4996 kJ/mol per Hartree.
+        expected = (ts_energy - 2 * partner) * 2625.4996394799
+        check("the TS row's height is the test's own formula",
+              code == 0 and row and abs(float(height) - expected) < 0.05,
+              f"exit {code} row {row!r} wanted {expected} {(out + err)[:300]}")
+        check("a TS below the separated partners reads negative",
+              float(height) < 0, f"{height}")
+
+
+def test_explore_states_the_lowest_docked_complex_once():
+    print("\n#338: the Reference line states the lowest optimised EC once, "
+          "labelled electronic energy with no entropy, and no table column")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        items = [{"rank": 1, "second": True, "target": _explore_target(True),
+                  "push": [0.0, 0.006, 0.004, 0.002, 0.001, 0.0005],
+                  "ts": {"ts_energy": -74.99}}]
+        folder, prepared, standins = _fixture_pushed(root, "reference-ts", items)
+        partner = -25.0
+        xtb = _screen_standin(root, {"C|0|0": {"energy": partner}})
+        with _screen_env(root):
+            with _explore_chain_env(root, folder, prepared):
+                code, out, err = _explore(root, folder, "--ts",
+                                          "--orca", str(standins["orca"]),
+                                          "--xtb", str(xtb),
+                                          "--crest", str(standins["crest"]),
+                                          "--cores", "1")
+        text = (folder / "explore.md").read_text()
+        reference_lines = [line for line in text.splitlines()
+                           if line.startswith("Reference:")]
+        # Hand-worked: the EC optimisation's last single point is -75 + 0.002
+        # Eh, and 2 x -25.0 Eh is the separated partners.
+        expected = (-75.0 + 0.002 - 2 * partner) * 2625.4996394799
+        value = reference_lines[0].split("complex ")[1].split(" kJ/mol")[0] \
+            if reference_lines else ""
+        check("the lowest docked complex is on the Reference line",
+              code == 0 and len(reference_lines) == 1
+              and abs(float(value.replace("+", "")) - expected) < 0.05,
+              f"exit {code} {reference_lines} wanted {expected}")
+        check("the line labels it electronic energy with no entropy",
+              "electronic energy, no entropy" in reference_lines[0],
+              reference_lines[0] if reference_lines else "")
+        check("it is not a table column",
+              not any("docked" in line for line in text.splitlines()
+                      if line.startswith("|")),
+              [line for line in text.splitlines() if line.startswith("|")])
+
+
+def test_explore_keeps_the_local_barrier_labelled():
+    print("\n#338: each TS keeps its orcamon barrier value, labelled IRC-local")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        items = [{"rank": 1, "second": True, "target": _explore_target(True),
+                  "push": [0.0, 0.006, 0.004, 0.002, 0.001, 0.0005],
+                  "ts": {"ts_energy": -74.99}}]
+        folder, prepared, standins = _fixture_pushed(root, "reference-ts", items)
+        xtb = _screen_standin(root, {"C|0|0": {"energy": -25.0}})
+        with _screen_env(root):
+            with _explore_chain_env(root, folder, prepared):
+                code, out, err = _explore(root, folder, "--ts",
+                                          "--orca", str(standins["orca"]),
+                                          "--xtb", str(xtb),
+                                          "--crest", str(standins["crest"]),
+                                          "--cores", "1")
+        row = _one_ts_row(folder)
+        local = row.split("|")[3].strip().replace("+", "") if row else ""
+        rel = folder.relative_to(root)
+        code2, doc, err2 = _json(["--root", str(root), "--liveness", "mtime",
+                                  "--no-cache", "barrier",
+                                  str(rel / "c1/ec-1/ts"),
+                                  str(rel / "c1/ec-1/ts/RC"),
+                                  str(rel / "c1/ec-1/ts/PC"), "--json"])
+        value = ((doc or {}).get("barrier") or {}).get("forward_kj_mol")
+        check("the TS row carries the barrier command's value, labelled IRC-local",
+              code == 0 and code2 == 0 and value is not None
+              and "IRC-local" in (folder / "explore.md").read_text()
+              and abs(float(local) - float(value)) < 0.05,
+              f"exit {code}/{code2} row {row!r} barrier {value} {err2[:200]}")
+
+
+def test_explore_reference_not_ready_says_why():
+    print("\n#338: an unfinished CREST job leaves no reference.json, and the "
+          "Reference line says why while the run still exits as before")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, prepared, _entry = _explore_three_ec_folder(root, numbers=(1,))
+        standins = _bench_arm_standins(root)
+        xtb = _screen_standin(root, {"C|0|0": {"energy": -25.0}})
+        with _screen_env(root):
+            with _explore_chain_env(root, folder, prepared):
+                code, out, err = _explore(root, folder, "--ts",
+                                          "--orca", str(standins["orca"]),
+                                          "--xtb", str(xtb),
+                                          "--crest", str(standins["crest"]),
+                                          "--cores", "1")
+        text = (folder / "explore.md").read_text()
+        line = next((item for item in text.splitlines()
+                     if item.startswith("Reference:")), "")
+        check("the run still exits as before",
+              code == 0 and "ts:" in out, f"exit {code} {(out + err)[:300]}")
+        check("no reference.json is written",
+              not (folder / "reference.json").is_file(),
+              f"{sorted(path.name for path in folder.iterdir())}")
+        check("the Reference line says why, naming crest/B",
+              line.startswith("Reference: not available:")
+              and "crest/B" in line,
+              line)
 
 
 def test_explore_push_peak_is_the_best_ec_and_top_picks_it():
@@ -37374,6 +37656,13 @@ SLOW_TESTS = [
     "test_explore_summary_is_the_same_on_a_second_render",
     "test_explore_refusal_writes_no_summary",
     "test_explore_reports_failures_per_ec",
+    "test_explore_reference_reads_the_crest_lowest",
+    "test_explore_reference_optimises_a_rigid_partner_once",
+    "test_explore_status_starts_no_reference",
+    "test_explore_ts_height_is_against_the_partners",
+    "test_explore_states_the_lowest_docked_complex_once",
+    "test_explore_keeps_the_local_barrier_labelled",
+    "test_explore_reference_not_ready_says_why",
     "test_explore_failed_push_is_retried_once_the_fault_is_gone",
     "test_explore_ctrl_c_leaves_a_resumable_push_folder",
     "test_explore_does_not_rerun_a_neb_ts_that_already_failed",
@@ -37891,6 +38180,13 @@ TESTS = [
     "test_explore_summary_is_the_same_on_a_second_render",
     "test_explore_refusal_writes_no_summary",
     "test_explore_reports_failures_per_ec",
+    "test_explore_reference_reads_the_crest_lowest",
+    "test_explore_reference_optimises_a_rigid_partner_once",
+    "test_explore_status_starts_no_reference",
+    "test_explore_ts_height_is_against_the_partners",
+    "test_explore_states_the_lowest_docked_complex_once",
+    "test_explore_keeps_the_local_barrier_labelled",
+    "test_explore_reference_not_ready_says_why",
     "test_explore_push_peak_is_the_best_ec_and_top_picks_it",
     "test_explore_failed_push_is_retried_once_the_fault_is_gone",
     "test_explore_ctrl_c_leaves_a_resumable_push_folder",
