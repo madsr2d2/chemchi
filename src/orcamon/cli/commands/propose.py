@@ -300,12 +300,11 @@ def _from_mapped(partners: list, reaction: str) -> dict:
         "schema": bondset.SCHEMA,
         "partners": partners,
         "changes": formed + broken,
-        "reacting_pair": 0,
         "source": {"kind": "mapped", "value": reaction},
         "resolved": None,
     }
     try:
-        index = bondset.reacting_pair(document)
+        index = bondset.chosen_change(document)
     except bondset.SetFileError as exc:
         raise UsageError(f"--mapped: {exc}") from None
     document["changes"] = [formed[index]] + formed[:index] + formed[index + 1:] + broken
@@ -574,14 +573,13 @@ def _product_sets(partners: list, smiles: str, bound: int) -> list:
             "schema": bondset.SCHEMA,
             "partners": partners,
             "changes": formed + broken,
-            "reacting_pair": 0,
             "source": {"kind": "product", "value": smiles},
             "resolved": None,
         }
         if not formed:
             continue
         try:
-            chosen = bondset.reacting_pair(document)
+            chosen = bondset.chosen_change(document)
         except bondset.SetFileError:
             continue
         document["changes"] = ([formed[chosen]] + formed[:chosen]
@@ -635,6 +633,7 @@ def _product_candidates(partners: list, flags: _Flags,
         "solvent": None,
         "open_shell": None,
         "ceiling": None,
+        "starts": 3,
         "candidates": chosen,
     }
     return document, everywhere
@@ -658,8 +657,8 @@ def _mapped_candidates(partners: list, flags: _Flags) -> tuple[dict, None]:
         "solvent": None,
         "open_shell": None,
         "ceiling": None,
+        "starts": 3,
         "candidates": [{"rank": 1, "changes": changes,
-                        "reacting_pair": set_document["reacting_pair"],
                         "products": enumeration.products_for(partners, changes),
                         "screen": None}],
     }
@@ -673,7 +672,6 @@ def _product_set(document: dict, flags: _Flags) -> dict:
         "schema": bondset.SCHEMA,
         "partners": document["partners"],
         "changes": candidate["changes"],
-        "reacting_pair": candidate["reacting_pair"],
         "source": {"kind": "product", "value": flags.product},
         "resolved": None,
     }
@@ -757,6 +755,7 @@ def _enumerated(partners: list, flags: _Flags,
         "solvent": None,
         "open_shell": None,
         "ceiling": None,
+        "starts": 1,
         "candidates": chosen,
     }
     return document, without_region
@@ -786,7 +785,6 @@ def _picked(flags: _Flags) -> dict:
         "schema": bondset.SCHEMA,
         "partners": document["partners"],
         "changes": item["changes"],
-        "reacting_pair": item["reacting_pair"],
         "source": candidates.source(document),
         "resolved": None,
     }

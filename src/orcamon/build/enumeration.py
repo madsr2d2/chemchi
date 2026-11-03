@@ -205,8 +205,8 @@ def enumerate_sets(partners, *, max_form: int = 2, max_break: int = 2,
     """Every distinct Bond-change set the pair may undergo within the bounds,
     ranked fewest changes first and then by symmetry class.
 
-    Each Candidate is `{rank, changes, reacting_pair, products}`: the set's
-    changes in the set file's form, with the Reacting pair first, and the
+    Each Candidate is `{rank, changes, products}`: the set's changes in the
+    set file's form, the change the writer puts first at the front, and the
     product molecules the product screen optimises. `region` is a sequence of
     `(label, index)` Search-region atoms; `product` is a `(labels, bonds)`
     product graph the candidates are restricted to. `progress`, when
@@ -286,21 +286,18 @@ def enumerate_sets(partners, *, max_form: int = 2, max_break: int = 2,
                         "schema": bondset.SCHEMA,
                         "partners": partners,
                         "changes": found_changes + broken_changes,
-                        "reacting_pair": 0,
                         "source": {"kind": "enumeration", "value": ""},
                         "resolved": None,
                     }
-                    chosen = bondset.reacting_pair(provisional)
+                    chosen = bondset.chosen_change(provisional)
                     changes = (found_changes[chosen:chosen + 1] + found_changes[:chosen]
                                + found_changes[chosen + 1:] + broken_changes)
-                    found[key] = {"changes": changes, "reacting_pair": 0,
-                                  "products": products}
+                    found[key] = {"changes": changes, "products": products}
 
     ranked = sorted(found.items(),
                     key=lambda item: (len(item[1]["changes"]), item[0]))
     candidates = []
     for rank, (_key, candidate) in enumerate(ranked, 1):
         candidates.append({"rank": rank, "changes": candidate["changes"],
-                           "reacting_pair": candidate["reacting_pair"],
                            "products": candidate["products"], "screen": None})
     return candidates

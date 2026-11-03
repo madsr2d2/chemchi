@@ -35,6 +35,8 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
+from . import bondset
+
 # The package's own graph module, under the name the chain's lines were
 # written with: a Bond-change set's CGR compares to a geometry's by
 # isomorphism, labels and all.
@@ -314,11 +316,14 @@ class Reader:
 
     def set_document(self, ec: str):
         """The EC's resolved set, or None when it has none (not written yet,
-        or refused). Read directly: its `resolved.changes` are the gate's
-        atoms."""
+        refused, or a schema this orcamon does not read). Read directly: its
+        `resolved.changes` are the gate's atoms. A schema-1 file is refused
+        like every other reader's, by name, so it is never misread."""
         try:
             document = json.loads((self.tree / ec / "set.json").read_text())
         except (OSError, ValueError):
+            return None
+        if not isinstance(document, dict) or document.get("schema") != bondset.SCHEMA:
             return None
         return document if document.get("resolved") else None
 
@@ -1076,13 +1081,16 @@ class Plan:
 
     def set_document(self, ec: str):
         """The resolved set an encounter complex's `propose --resolve` wrote,
-        or None when it has not been written (yet, or because it refused)."""
+        or None when it has not been written (yet, because it refused, or
+        because it holds a schema this orcamon does not read)."""
         if self.tree is None:
             return None
         path = self.tree / ec / "set.json"
         try:
             document = json.loads(path.read_text())
         except (OSError, ValueError):
+            return None
+        if not isinstance(document, dict) or document.get("schema") != bondset.SCHEMA:
             return None
         return document if document.get("resolved") else None
 

@@ -1373,7 +1373,7 @@ def test_a_docker_job_is_a_path_of_poses():
               code == 0
               and lines[-2:] == [
                   "dE from the lowest pose; Einter is ORCA's interaction energy in kcal/mol",
-                  "job.docker.xyz is structure 2"]
+                  "job.docker.xyz is pose 1 (structure 2)"]
               and any("+13.13" in line and "-3.00" in line for line in lines),
               out + err)
 
@@ -1558,7 +1558,8 @@ def test_a_one_guest_docker_job_numbers_poses_by_energy():
 
         code, out, err = t.run("energies", "docker")
         check("the text still names the docked structure",
-              code == 0 and out.strip().split("\n")[-1] == "job.docker.xyz is structure 2",
+              code == 0 and out.strip().split("\n")[-1]
+              == "job.docker.xyz is pose 1 (structure 2)",
               out + err)
 
 
@@ -1604,7 +1605,7 @@ def test_a_multi_guest_docker_job_without_a_lowest_line():
         code, out, err = t.run("energies", "docker3")
         check("the text names the pose job.docker.xyz is",
               code == 0 and out.strip().split("\n")[-1]
-              == "job.docker.xyz is guest 3 · structure 2",
+              == "job.docker.xyz is pose 1 (guest 3 · structure 2)",
               out + err)
 
 
@@ -19070,12 +19071,14 @@ def test_explore_screen_takes_a_partners_charge_from_its_smiles():
             code, out, err = _explore(root, folder, "--screen", "--solvent",
                                       "water", "--open-shell", "--xtb",
                                       str(binary), "--cores", "1")
-        screen = json.loads(path.read_text())["candidates"][0]["screen"]
+        stored = json.loads(path.read_text())
+        screen = stored["candidates"][0]["screen"]
+        partners = sum(partner["energy_kj"] for partner in stored["partners"])
         check("the reaction energy is 0: each partner went to xtb as its "
               "SMILES states it",
-              code == 0 and screen and screen["energy_kcal"] is not None
-              and abs(screen["energy_kcal"]) < 1e-9,
-              f"exit {code} {screen} {(out + err)[:300]}")
+              code == 0 and screen and screen["product_energy_kj"] is not None
+              and abs(screen["product_energy_kj"] - partners) < 1e-9,
+              f"exit {code} {screen} {partners} {(out + err)[:300]}")
 
 
 def test_explore_ts_estimate_is_minutes_an_ec():
@@ -20268,6 +20271,12 @@ def test_the_readme_states_both_schemas():
     check("the README gives the report's own schema",
           f"The report has its own `schema`, currently {REPORT_SCHEMA}" in flat,
           "the report's schema is missing or stale")
+    from orcamon.core import bondset, candidates
+    check("the README gives the set's and the Candidates' schemas",
+          f"`set.json` and `candidates.json` each carry their own `schema`, "
+          f"currently {bondset.SCHEMA}" in flat
+          and bondset.SCHEMA == candidates.SCHEMA == 2,
+          "the set's or the Candidates' schema is missing or stale")
 
 
 def _pasted_help_blocks(readme):
@@ -20905,9 +20914,152 @@ def test_new_smiles_needs_the_build_extra():
 
 # The set file's key sets. They are literals here on purpose: a changed key
 # set bumps the set's schema, exactly as a report key bumps REPORT_SCHEMA.
-SET_TOP_KEYS = ["schema", "partners", "changes", "reacting_pair", "source", "resolved"]
+SET_TOP_KEYS = ["schema", "partners", "changes", "source", "resolved"]
 SET_PARTNER_KEYS = ["label", "job", "smiles", "elements", "bonds"]
 SET_CHANGE_KEYS = ["atoms", "classes", "kind"]
+
+
+def test_every_reader_refuses_a_schema_1_file():
+    print("\n#349: every reader refuses a schema-1 file, naming the schema")
+    import json
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        failed = _change_jobs(root, [("complex", _CH_COMPLEX),
+                                     ("hydrate", _CH_HYDRATE)])
+        failed = failed or _rc_geometry(root, "ec", _RC_EC)
+        bad_set = root / "schema1.json"
+        bad_set.write_text(json.dumps({
+            "schema": 1, "partners": [], "changes": [], "reacting_pair": 0,
+            "source": {"kind": "given"}, "resolved": None}))
+        folder = root / "reaction"
+        folder.mkdir()
+        (folder / "candidates.json").write_text(json.dumps({
+            "schema": 1, "partners": [], "bounds": {}, "region": None,
+            "source": {"kind": "enumerated"}, "solvent": None,
+            "open_shell": None, "ceiling": None, "candidates": []}))
+
+        calls = [
+            ("explore --screen", ["explore", str(folder), "--screen"]),
+            ("explore --push", ["explore", str(folder), "--push"]),
+            ("explore --ts", ["explore", str(folder), "--ts"]),
+            ("explore --status", ["explore", str(folder), "--status"]),
+            ("changes --against", ["changes", "complex", "hydrate",
+                                   "--against", str(bad_set)]),
+            ("derive --from-set", ["derive", "complex", "--from-set", str(bad_set),
+                                   "--stage", "aligned", "--no-focus",
+                                   "--draft", str(root / "refused_draft")]),
+            ("propose --resolve", ["propose", "--resolve", "ec", "--set",
+                                   str(bad_set), "--out", str(root / "out.json")]),
+            ("propose --pick", ["propose", "--pick", "1", "--candidates",
+                                str(folder / "candidates.json"), "--out",
+                                str(root / "picked.json")]),
+        ]
+        for name, argv in calls:
+            code, out, err = _orcamon(["--root", str(root), "--liveness", "mtime",
+                                       "--no-cache", *argv])
+            check(f"{name}: exits non-zero, naming schema 1",
+                  failed is None and code != 0 and "schema 1" in (out + err),
+                  f"{failed or ''} exit {code} {(out + err).strip()[:200]}")
+
+
+def test_propose_prints_no_reacting_pair():
+    print("\n#349: propose prints no Reacting pair mark, and keeps its order")
+    import json
+    import tempfile
+    from pathlib import Path
+
+    reaction = ("[CH2:1]=[CH:2][O-:3].[H:6][C:4]([H:7])=[O:5]"
+                ">>[CH2:1]=[C:2]([O:3][H:6])[CH:4]([H:7])[O-:5]")
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        failed = _partner_drafts(root, [("A", "[CH2]=[CH][O-]"),
+                                        ("B", "[H][CH]=O")])
+        code, out, err = _propose_mapped(root, reaction)
+        document = (json.loads((root / "set.json").read_text())
+                    if failed is None and code == 0 else None)
+        check("the printed set carries no Reacting pair mark",
+              failed is None and code == 0 and "(Reacting pair)" not in out,
+              f"{failed or ''} {out!r} {err!r}")
+        # The chosen bond is the heavy C-C, A1-B1. Then the other formed bond,
+        # A2-B0, then the broken B0-B1: the order the writer always used.
+        check("the chosen bond is first and the rest keep their order",
+              document is not None
+              and [change["atoms"] for change in document["changes"]] == [
+                  [["A", 1], ["B", 1]],
+                  [["A", 2], ["B", 0]],
+                  [["B", 0], ["B", 1]]],
+              f"{document and [c['atoms'] for c in document['changes']]}")
+
+
+def test_reaction_energy_moves_onto_the_reference():
+    print("\n#349: a Candidate's reaction energy and ceiling verdict follow "
+          "reference.json once it exists")
+    import json
+    import tempfile
+    from pathlib import Path
+
+    from orcamon.core.units import EH_TO_KJ_PER_MOL
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        products = [{"smiles": "CC", "charge": 0, "unpaired": 0},
+                    {"smiles": "CCO", "charge": 0, "unpaired": 0}]
+        entries = [{"rank": 1, "entry": _explore_entry(True, "S2"),
+                    "product": products[0], "second": True},
+                   {"rank": 2, "entry": _explore_entry(False, "S3"),
+                    "product": products[1], "second": False}]
+        folder, prepared_entries = _explore_folder(root, entries, None)
+        prepared = _explore_prepare(root, [1, 2], prepared_entries)
+        standins = _bench_arm_standins(root)
+        screen = _screen_standin(root, {
+            "C|0|0": {"energy": -15.0},
+            "CC|0|0": {"energy": -29.99},
+            "CCO|0|0": {"energy": -30.04}})
+        with _screen_env(root):
+            code, out, err = _explore(root, folder, "--screen", "--solvent",
+                                      "none", "--xtb", str(screen),
+                                      "--cores", "1")
+        document = json.loads((folder / "candidates.json").read_text())
+        partners_kj = sum(partner["energy_kj"] for partner in document["partners"])
+        # Hand-worked: two partners at -15 Eh are -30 Eh; -29.99 Eh is
+        # +0.01 Eh = +26.25 kJ/mol above them, and -30.04 Eh is -105.02.
+        first = document["candidates"][0]["screen"]["product_energy_kj"] - partners_kj
+        second = document["candidates"][1]["screen"]["product_energy_kj"] - partners_kj
+        check("the screen's product sums give the reaction energies in kJ/mol",
+              code == 0
+              and abs(first - 0.01 * EH_TO_KJ_PER_MOL) < 1e-6
+              and abs(second + 0.04 * EH_TO_KJ_PER_MOL) < 1e-6,
+              f"exit {code} {first} {second} {(out + err)[:300]}")
+
+        with _explore_chain_env(root, folder, prepared):
+            code, out, err = _explore(root, folder, "--push", "--ceiling", "125",
+                                      *_explore_binaries(root, standins),
+                                      "--cores", "1")
+        document = json.loads((folder / "candidates.json").read_text())
+        before = [candidate["screen"]["above_ceiling"]
+                  for candidate in document["candidates"]]
+        check("against the screen's partners, neither Candidate is above 125",
+              code == 0 and before == [False, False],
+              f"exit {code} {before} {(out + err)[:300]}")
+
+        (folder / "reference.json").write_text(json.dumps({
+            "schema": 1, "level": "GFN2-xTB", "solvent": None,
+            "partners": [], "energy_eh": -30.06}))
+        with _explore_chain_env(root, folder, prepared):
+            code, out, err = _explore(root, folder, "--push", "--ceiling", "125",
+                                      *_explore_binaries(root, standins),
+                                      "--cores", "1")
+        document = json.loads((folder / "candidates.json").read_text())
+        after = [candidate["screen"]["above_ceiling"]
+                 for candidate in document["candidates"]]
+        # Hand-worked: against -30.06 Eh, -29.99 is +0.07 Eh = +183.78 kJ/mol,
+        # above 125; -30.04 is +0.02 Eh = +52.51, still below.
+        check("against the reference, the first crosses 125 and the second stays",
+              code == 0 and after == [True, False],
+              f"exit {code} {after} {(out + err)[:300]}")
 
 
 def _partner_drafts(root, partners):
@@ -20993,9 +21145,9 @@ def test_the_bond_change_set_from_a_mapped_reaction():
                   f"{_set_changes(document) if document else None}")
             if document is None:
                 continue
-            check(f"{name}: schema 1, the two partners A then B, source mapped, "
+            check(f"{name}: schema 2, the two partners A then B, source mapped, "
                   f"resolved null",
-                  document["schema"] == 1
+                  document["schema"] == 2
                   and [item["label"] for item in document["partners"]] == ["A", "B"]
                   and all(item["job"] == f"partners/{item['label']}"
                           for item in document["partners"])
@@ -21010,10 +21162,10 @@ def test_the_bond_change_set_from_a_mapped_reaction():
         _partner_drafts(root, [("A", "[OH-]"), ("B", "C=O")])
         code, out, err = _propose_mapped(root, "[OH-:1].[CH2:2]=[O:3]>>[O:1][CH2:2][O-:3]")
         lines = out.strip().splitlines()
-        check("the text prints the set on one line, the Reacting pair marked, "
+        check("the text prints the set on one line, with no Reacting pair mark, "
               "then its source and what it wrote",
               code == 0 and len(lines) == 3
-              and re.fullmatch(r"forms A\d+\(O\)–B\d+\(C\) \(Reacting pair\)", lines[0])
+              and re.fullmatch(r"forms A\d+\(O\)–B\d+\(C\)", lines[0])
               is not None
               and lines[1] == "source: mapped reaction"
               and lines[2] == f"wrote {root / 'set.json'}",
@@ -21042,11 +21194,9 @@ def test_a_bond_change_set_ignores_the_order_the_reaction_writes():
             documents.append(json.loads((root / "set.json").read_text())
                              if failed is None and code == 0 else None)
     first, second = documents
-    check("the same reaction with B's molecule written first gives the same set, "
-          "Reacting pair included",
+    check("the same reaction with B's molecule written first gives the same set",
           first is not None and second is not None
-          and _set_changes(first) == _set_changes(second)
-          and first["reacting_pair"] == second["reacting_pair"] == 0,
+          and _set_changes(first) == _set_changes(second),
           f"{_set_changes(first) if first else None} "
           f"{_set_changes(second) if second else None}")
 
@@ -21075,9 +21225,9 @@ def test_a_bond_change_set_ignores_the_order_the_reaction_writes():
           f"{sets[0]}")
 
 
-def test_the_reacting_pair_is_the_lowest_bond_formed_between_partners():
-    print("\n#272: the Reacting pair is a heavy bond between the partners, "
-          "lowest atoms first")
+def test_the_writers_put_the_lowest_bond_formed_between_partners_first():
+    print("\n#272, #349: the change put first is a heavy bond between the "
+          "partners, lowest atoms first")
     import json
     import tempfile
     from pathlib import Path
@@ -21105,10 +21255,10 @@ def test_the_reacting_pair_is_the_lowest_bond_formed_between_partners():
             code, out, err = _propose_mapped(root, reaction)
             document = (json.loads((root / "set.json").read_text())
                         if failed is None and code == 0 else None)
-            chosen = (document["changes"][document["reacting_pair"]]["atoms"]
+            chosen = (document["changes"][0]["atoms"]
                       if document is not None else None)
-            check(f"{name}: the Reacting pair is {atoms}, {why}",
-                  document is not None and document["reacting_pair"] == 0
+            check(f"{name}: the first change is {atoms}, {why}",
+                  document is not None and "reacting_pair" not in document
                   and chosen == atoms,
                   f"{failed or ''} {chosen} of "
                   f"{[(c['atoms'], c['kind']) for c in document['changes']]}"
@@ -21146,16 +21296,16 @@ def test_propose_refuses_what_is_not_a_reaction_of_two_partners():
             check(f"{name} writes no set file",
                   not (root / "set.json").exists(), f"{root / 'set.json'}")
 
-        bad = root / "schema2.json"
-        bad.write_text('{"schema": 2, "partners": [], "changes": []}')
+        bad = root / "schema1.json"
+        bad.write_text('{"schema": 1, "partners": [], "changes": []}')
         try:
             bondset.read(bad)
         except bondset.SetFileError as exc:
             message = str(exc)
         else:
             message = "the reader accepted it"
-        check("the set reader refuses schema 2 and names it",
-              "schema 2" in message and "unknown" in message, message)
+        check("the set reader refuses schema 1 and names it",
+              "schema 1" in message and "unknown" in message, message)
 
 
 def test_the_set_file_keys_are_stable():
@@ -21174,7 +21324,8 @@ def test_the_set_file_keys_are_stable():
         document = bondset.read(root / "set.json")
         check("the two partner drafts were written", failed is None, f"{failed}")
         check("the set's top-level keys are exactly these",
-              list(document) == SET_TOP_KEYS, f"{list(document)}")
+              list(document) == SET_TOP_KEYS and document["schema"] == 2,
+              f"{list(document)}")
         check("a partner's keys are exactly these",
               all(list(item) == SET_PARTNER_KEYS for item in document["partners"]),
               f"{[list(item) for item in document['partners']]}")
@@ -21373,21 +21524,21 @@ def test_changes_refuses_two_different_systems():
               failed is None and code == 2 and "atom 0 is O in A and S in B" in (out + err),
               f"{code} {(out + err).strip()[:200]}")
 
-        bad = root / "schema2.json"
-        bad.write_text('{"schema": 2, "partners": [], "changes": []}')
+        bad = root / "schema1.json"
+        bad.write_text('{"schema": 1, "partners": [], "changes": []}')
         code, out, err = _orcamon(["--root", str(root), "--liveness", "mtime",
                                    "--no-cache", "changes", "complex", "hydrate",
                                    "--against", str(bad)])
-        check("a set of schema 2 exits 2 with the reader's refusal naming it",
-              code == 2 and "schema 2" in (out + err), f"{code} {(out + err).strip()[:200]}")
+        check("a set of schema 1 exits 2 with the reader's refusal naming it",
+              code == 2 and "schema 1" in (out + err), f"{code} {(out + err).strip()[:200]}")
         try:
             bondset.read(bad)
         except bondset.SetFileError as exc:
             message = str(exc)
         else:
             message = "the reader accepted it"
-        check("and the set reader itself refuses it, naming schema 2",
-              "schema 2" in message and "unknown" in message, message)
+        check("and the set reader itself refuses it, naming schema 1",
+              "schema 1" in message and "unknown" in message, message)
 
 
 def test_the_changes_json_keys_and_registration():
@@ -21479,9 +21630,9 @@ def _rc_geometry(root, name, atoms):
 # The Candidates file's key sets. They are literals here on purpose: a changed
 # key set bumps the document's schema, as the set file's does.
 CANDIDATES_TOP_KEYS = ["schema", "partners", "bounds", "region", "source",
-                       "solvent", "open_shell", "ceiling", "candidates"]
+                       "solvent", "open_shell", "ceiling", "starts", "candidates"]
 CANDIDATES_BOUNDS_KEYS = ["max_form", "max_break", "max_changes"]
-CANDIDATES_CANDIDATE_KEYS = ["rank", "changes", "reacting_pair", "products", "screen"]
+CANDIDATES_CANDIDATE_KEYS = ["rank", "changes", "products", "screen"]
 CANDIDATES_PRODUCT_KEYS = ["smiles", "charge", "unpaired"]
 
 
@@ -21684,7 +21835,7 @@ def test_propose_enumerate_takes_a_search_region():
 
 
 def test_the_candidates_file_keys_are_stable():
-    print("\n#304: candidates.json's key sets and schema 1 are the contract")
+    print("\n#304: candidates.json's key sets and schema 2 are the contract")
     import json
     import tempfile
     from pathlib import Path
@@ -21701,7 +21852,7 @@ def test_the_candidates_file_keys_are_stable():
         check("the bounds' keys are exactly these",
               document is not None
               and list(document["bounds"]) == CANDIDATES_BOUNDS_KEYS
-              and document["schema"] == 1
+              and document["schema"] == 2
               and document["source"] == {"kind": "enumerated"}
               and document["bounds"] == {"max_form": 2, "max_break": 2,
                                          "max_changes": 5},
@@ -21774,9 +21925,9 @@ def test_propose_pick_writes_candidate_n_as_a_set():
             message = ""
         check("the picked file is a set the reader accepts, of Candidate 1's "
               "changes", failed is None and code == 0 and set_document is not None
-              and set_document["schema"] == 1
+              and set_document["schema"] == 2
               and set_document["changes"] == document["candidates"][0]["changes"]
-              and set_document["reacting_pair"] == 0,
+              and "reacting_pair" not in set_document,
               f"{failed or ''} exit {code} {message} {(out + err).strip()[:200]}")
         code, out, err = _orcamon([
             "--root", str(root), "--liveness", "mtime", "--no-cache",
@@ -21938,8 +22089,7 @@ def test_propose_enumerate_mapped_gives_one_candidate():
         check("its set equals propose --mapped's for the reaction",
               document is not None and mapped is not None
               and document["candidates"][0]["changes"] == mapped["changes"]
-              and document["candidates"][0]["reacting_pair"]
-              == mapped["reacting_pair"],
+              and "reacting_pair" not in document["candidates"][0],
               f"{code2} {(out2 + err2).strip()[:200]}")
         check("its bounds are the set's own counts, its source the reaction, "
               "and it has no Search region",
@@ -22029,10 +22179,10 @@ def _screen_folder(root, products):
     folder.mkdir(parents=True)
     candidates = []
     for rank, product in enumerate(products, 1):
-        candidates.append({"rank": rank, "changes": [], "reacting_pair": 0,
+        candidates.append({"rank": rank, "changes": [],
                            "products": [product], "screen": None})
     document = {
-        "schema": 1,
+        "schema": 2,
         "partners": [
             {"label": "A", "job": "partners/A", "smiles": "O",
              "elements": ["O", "H", "H"], "bonds": [[0, 1], [0, 2]]},
@@ -22042,7 +22192,7 @@ def _screen_folder(root, products):
         ],
         "bounds": {"max_form": 2, "max_break": 2, "max_changes": 5},
         "region": None, "source": {"kind": "enumerated"},
-        "solvent": None, "open_shell": None, "ceiling": None,
+        "solvent": None, "open_shell": None, "ceiling": None, "starts": 1,
         "candidates": candidates,
     }
     (folder / "candidates.json").write_text(json.dumps(document, indent=1))
@@ -22086,15 +22236,16 @@ def test_explore_screen_records_stability_and_reaction_energy():
         first, second = (candidate["screen"] for candidate in document["candidates"])
         # Hand-worked: the products' energies minus the partners' (-10 + -20
         # = -30 Eh) is 0 Eh, and 0 Eh x 627.509 kcal/mol is 0.
+        partners = sum(partner["energy_kj"] for partner in document["partners"])
         check("a held product is stable with a zero reaction energy",
               code == 0 and first["stable"] is True
-              and abs(first["energy_kcal"]) < 1e-9,
-              f"exit {code} {(out + err).strip()[:300]} {first}")
+              and abs(first["product_energy_kj"] - partners) < 1e-9,
+              f"exit {code} {(out + err).strip()[:300]} {first} {partners}")
         check("a product whose geometry changed its bond graph is unstable",
               second["stable"] is False, f"{second}")
-        check("the screen records exactly stable, energy, above_ceiling and "
-              "open_shell",
-              list(first) == ["stable", "energy_kcal", "above_ceiling",
+        check("the screen records exactly stable, product energy, above_ceiling "
+              "and open_shell",
+              list(first) == ["stable", "product_energy_kj", "above_ceiling",
                               "open_shell"],
               f"{list(first)}")
         check("no job folder is written under the Reaction folder",
@@ -22365,15 +22516,14 @@ def _explore_folder(root, entries, products, source=None):
         product = item.get("product") or {"smiles": "CC", "charge": 0,
                                           "unpaired": 0}
         candidates.append({"rank": item["rank"], "changes": document["changes"],
-                           "reacting_pair": 0, "products": [product],
-                           "screen": None})
+                           "products": [product], "screen": None})
     first = json.loads((folder / "c1" / "set.json").read_text())
     document = {
-        "schema": 1, "partners": first["partners"],
+        "schema": 2, "partners": first["partners"],
         "bounds": {"max_form": 2, "max_break": 2, "max_changes": 5},
         "region": None,
         "source": source or {"kind": "enumerated"},
-        "solvent": None, "open_shell": None, "ceiling": None,
+        "solvent": None, "open_shell": None, "ceiling": None, "starts": 1,
         "candidates": candidates,
     }
     (folder / "candidates.json").write_text(json.dumps(document, indent=1))
@@ -22623,8 +22773,8 @@ def test_explore_push_runs_only_its_tier_and_prints_the_next_count():
               f"{started} starts, "
               f"{sorted(path.name for path in (folder / 'c1' / 'ec-1').iterdir()) if (folder / 'c1' / 'ec-1').is_dir() else 'no ec-1'}")
         document = json.loads((folder / "candidates.json").read_text())
-        check("the ceiling is recorded in kcal/mol, the file's unit",
-              abs(document["ceiling"] - 250 / 4.184) < 1e-9,
+        check("the ceiling is recorded in kJ/mol, the file's unit",
+              abs(document["ceiling"] - 250) < 1e-9,
               f"{document['ceiling']}")
 
 
@@ -22776,9 +22926,10 @@ def test_explore_push_gives_a_mapped_reaction_no_ceiling():
               and "push: 1 Candidates" in out,
               f"exit {code} {(out + err)[:400]}")
         document = json.loads((folder / "candidates.json").read_text())
-        energy = document["candidates"][0]["screen"]["energy_kcal"]
+        partners = sum(partner["energy_kj"] for partner in document["partners"])
+        energy = document["candidates"][0]["screen"]["product_energy_kj"] - partners
         check("its one Candidate's reaction energy is above 250 kJ/mol",
-              energy is not None and energy > 60, f"{energy}")
+              energy > 250, f"{energy}")
         with _explore_chain_env(root, folder, prepared):
             code, out, err = _explore(root, folder, "--push",
                                       *_explore_binaries(root, standins),
@@ -22836,7 +22987,9 @@ def test_explore_ceiling_selects_by_kj():
                     *_explore_binaries(root, standins), "--cores", "1")
             document = json.loads((folder / "candidates.json").read_text())
             first, second = document["candidates"]
-            screened = [(round(c["screen"]["energy_kcal"] * 4.184, 1),
+            partners_kj = sum(partner["energy_kj"]
+                              for partner in document["partners"])
+            screened = [(round(c["screen"]["product_energy_kj"] - partners_kj, 1),
                          c["screen"]["above_ceiling"])
                         for c in (first, second)]
             check(f"{'--ceiling 250' if given else 'the default ceiling'} "
@@ -22848,8 +23001,8 @@ def test_explore_ceiling_selects_by_kj():
                   and not (folder / "c2" / "ec-1" / "push").exists(),
                   f"exit {code} {screened} {(out + err)[:300]}")
             check(f"{'the given' if given else 'the default'} ceiling is stored "
-                  "as kcal/mol: 250 / 4.184",
-                  abs(document["ceiling"] - 250 / 4.184) < 1e-9,
+                  "in kJ/mol: 250",
+                  abs(document["ceiling"] - 250) < 1e-9,
                   f"{document['ceiling']}")
 
 
@@ -22882,8 +23035,8 @@ def test_explore_every_energy_reads_kj():
 
 
 def test_explore_json_ceiling_is_kj():
-    print("\n#335: --screen, --push, --ts and --status report the ceiling in "
-          "kJ/mol, and the file keeps 250 / 4.184")
+    print("\n#335, #349: --screen, --push, --ts and --status report the "
+          "ceiling in kJ/mol, and the file stores 250")
     import json
     import tempfile
     from pathlib import Path
@@ -22910,8 +23063,8 @@ def test_explore_json_ceiling_is_kj():
                            "--ts": 250.0, "--status": 250.0},
               f"{readings}")
         document = json.loads((folder / "candidates.json").read_text())
-        check("the file's stored ceiling stays 250 / 4.184 kcal/mol",
-              abs(document["ceiling"] - 250 / 4.184) < 1e-9,
+        check("the file's stored ceiling is 250 kJ/mol",
+              abs(document["ceiling"] - 250) < 1e-9,
               f"{document['ceiling']}")
 
 
@@ -23352,8 +23505,9 @@ def test_explore_ts_row_energy_is_the_observed_reactions():
         _explore_ts_outputs(prepared, 1, second=True, ts_energy=-74.995)
         path = folder / "candidates.json"
         document = json.loads(path.read_text())
+        partners = sum(partner["energy_kj"] for partner in document["partners"])
         for candidate, energy in zip(document["candidates"], (5.0, 7.0)):
-            candidate["screen"]["energy_kcal"] = energy
+            candidate["screen"]["product_energy_kj"] = partners + energy * 4.184
         path.write_text(json.dumps(document))
         with _explore_chain_env(root, folder, prepared):
             code, out, err = _explore(root, folder, "--ts",
@@ -23687,16 +23841,18 @@ def _explore_three_ec_folder(root, numbers=(1, 2, 3), peaks=None):
     _bench_write_set(folder, "c1", entry, resolved=False)
     first = json.loads((folder / "c1" / "set.json").read_text())
     document = {
-        "schema": 1, "partners": first["partners"],
+        "schema": 2, "partners": first["partners"],
         "bounds": {"max_form": 2, "max_break": 2, "max_changes": 5},
         "region": None, "source": {"kind": "enumerated"},
-        "solvent": None, "open_shell": False, "ceiling": 60,
+        "solvent": None, "open_shell": False, "ceiling": 60, "starts": 1,
         "candidates": [{
-            "rank": 1, "changes": first["changes"], "reacting_pair": 0,
+            "rank": 1, "changes": first["changes"],
             "products": [{"smiles": "S1SSSSSSS1", "charge": 0, "unpaired": 0}],
-            "screen": {"stable": True, "energy_kcal": -10.0,
+            "screen": {"stable": True, "product_energy_kj": -10.0,
                        "above_ceiling": False, "open_shell": False}}],
     }
+    for partner in document["partners"]:
+        partner["energy_kj"] = 0.0
     (folder / "candidates.json").write_text(json.dumps(document, indent=1))
 
     def ec_atoms(distance):
@@ -25172,11 +25328,11 @@ def test_explore_negative_ceiling_prints_one_sign():
     from orcamon.core import explore
 
     line = explore._bounds_line({"bounds": {"max_form": 2, "max_break": 2},
-                                 "ceiling": -100 / 4.184})
+                                 "ceiling": -100})
     check("no +- in the bounds line", "ceiling -100" in line and "+-" not in line,
           line)
     line = explore._bounds_line({"bounds": {"max_form": 2, "max_break": 2},
-                                 "ceiling": 250 / 4.184})
+                                 "ceiling": 250})
     check("a positive ceiling keeps its plus", "ceiling +250" in line, line)
 
 
@@ -27459,13 +27615,14 @@ def test_propose_resolves_a_set_onto_an_encounter_complex():
               f"{_resolved_shape(document, atoms) if document else None}")
         check("the copy keeps every other key and names the EC it was resolved to",
               document is not None
-              and list(document) == SET_TOP_KEYS and document["schema"] == 1
+              and list(document) == SET_TOP_KEYS and document["schema"] == 2
               and document["resolved"]["job"] == "ec"
               and document["partners"] == bondset.read(root / "set.json")["partners"]
               and document["changes"] == bondset.read(root / "set.json")["changes"],
               f"{document and list(document)}")
         check("the printed set shows each change's EC numbers beside the partners'",
-              code == 0 and "[EC 2–6]" in out and " [EC 0–3] (Reacting pair)" in out,
+              code == 0 and "[EC 2–6]" in out and "[EC 0–3]" in out
+              and "(Reacting pair)" not in out,
               f"{out!r}")
 
         # The resolved copy plans the same reaction as the partner set: the
@@ -27538,14 +27695,14 @@ def test_propose_resolve_keeps_each_partner_in_one_molecule():
     water = {"elements": ["O", "H", "H"], "bonds": [[0, 1], [0, 2]], "smiles": "O"}
     # A's O takes B's first H, which leaves B's O: a proton transfer between
     # two waters, the same shape as R1's homodimer.
-    document = {"schema": 1,
+    document = {"schema": 2,
                 "partners": [{"label": label, "job": f"partners/{label}", **water}
                              for label in ("A", "B")],
                 "changes": [{"atoms": [["A", 0], ["B", 1]], "classes": [0, 1],
                              "kind": "formed"},
                             {"atoms": [["B", 0], ["B", 1]], "classes": [0, 1],
                              "kind": "broken"}],
-                "reacting_pair": 0, "source": {"kind": "given"}, "resolved": None}
+                "source": {"kind": "given"}, "resolved": None}
     # Water A at the origin with its hydrogens pointing away; water B's first
     # H points at A's O from 1.95 A.
     atoms = [("O", 0.0, 0.0, 0.0), ("H", -0.24, 0.93, 0.0), ("H", -0.24, -0.93, 0.0),
@@ -27576,7 +27733,7 @@ def test_propose_resolve_keeps_each_partner_in_one_molecule():
 # the partners (A0-B0) and one inside B (B0-B1), so a score that ignores the
 # intra-partner bond is not the one the rules name.
 def _pool_document():
-    return {"schema": 1,
+    return {"schema": 2,
             "partners": [
                 {"label": "A", "job": "A", "smiles": "",
                  "elements": ["C", "C"], "bonds": [[0, 1]]},
@@ -27587,7 +27744,7 @@ def _pool_document():
                  "kind": "formed"},
                 {"atoms": [["B", 0], ["B", 1]], "classes": [0, 0],
                  "kind": "formed"}],
-            "reacting_pair": 0, "source": {"kind": "given"}, "resolved": None}
+            "source": {"kind": "given"}, "resolved": None}
 
 
 def _pool_atoms(cross, inside):
@@ -27604,7 +27761,7 @@ def test_the_duplicate_rule_merges_swapped_symmetric_atoms():
     from orcamon.core import pool
     from orcamon.core.units import EH_TO_KJ_PER_MOL
 
-    document = {"schema": 1,
+    document = {"schema": 2,
                 "partners": [
                     {"label": "A", "job": "A", "smiles": "",
                      "elements": ["C", "C"], "bonds": [[0, 1]]},
@@ -27612,7 +27769,7 @@ def test_the_duplicate_rule_merges_swapped_symmetric_atoms():
                      "elements": ["O", "O"], "bonds": []}],
                 "changes": [{"atoms": [["A", 0], ["B", 0]], "classes": [0, 0],
                              "kind": "formed"}],
-                "reacting_pair": 0, "source": {"kind": "given"}, "resolved": None}
+                "source": {"kind": "given"}, "resolved": None}
 
     def pose(index, second_oxygen, energy=-10.0):
         atoms = [("C", 0.0, 0.0, 0.0), ("C", -1.54, 0.0, 0.0),
@@ -27685,14 +27842,14 @@ def test_propose_resolve_counts_a_bond_formed_inside_a_partner():
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
-        document = {"schema": 1,
+        document = {"schema": 2,
                     "partners": [
                         {"label": label, "job": label, "smiles": "",
                          "elements": ["O", "H", "H"], "bonds": [[0, 1], [0, 2]]}
                         for label in ("A", "B")],
                     "changes": [{"atoms": [["B", 1], ["B", 2]], "classes": [0, 0],
                                  "kind": "formed"}],
-                    "reacting_pair": 0, "source": {"kind": "given"},
+                    "source": {"kind": "given"},
                     "resolved": None}
         bondset.write(root / "set.json", document)
         # Two waters. Their hydrogens are 1.852 A apart in the first and 1.92 A
@@ -28736,9 +28893,9 @@ def test_propose_infers_the_set_from_a_product():
                   and _set_changes(document) == expected,
                   f"{failed or ''} exit {code} {(out + err).strip()[:300]} "
                   f"{_set_changes(document) if document else None}")
-            check(f"{what}: schema 1, source product, resolved null",
+            check(f"{what}: schema 2, source product, resolved null",
                   document is not None and list(document) == SET_TOP_KEYS
-                  and document["schema"] == 1
+                  and document["schema"] == 2
                   and document["source"] == {"kind": "product", "value": product}
                   and document["resolved"] is None,
                   f"{document and (list(document), document['source'])}")
@@ -28807,9 +28964,7 @@ def test_propose_product_writes_the_smallest_enumerated_set():
         check("one set is written, the first Candidate's changes",
               failed is None and code == 0 and document is not None
               and candidates is not None
-              and document["changes"] == candidates["candidates"][0]["changes"]
-              and document["reacting_pair"]
-              == candidates["candidates"][0]["reacting_pair"],
+              and document["changes"] == candidates["candidates"][0]["changes"],
               f"{failed or ''} exit {code} {(out + err).strip()[:300]}")
         check("its source is the given product",
               document is not None
@@ -28843,7 +28998,7 @@ def test_propose_product_json_keys():
         check("the document's keys are exactly schema, path, replaced and set",
               failed is None and code == 0 and document is not None
               and list(document) == ["schema", "path", "replaced", "set"]
-              and document["set"]["schema"] == 1,
+              and document["set"]["schema"] == 2,
               f"{failed or ''} exit {code} {list(document) if document else None} "
               f"{err.strip()[:200]}")
 
@@ -36882,10 +37037,9 @@ def _bench_write_set(tree, ec, entry, resolved=None):
         if resolved is not False:
             resolved = [resolved[reacting]] + resolved[:reacting] + resolved[reacting + 1:]
     document = {
-        "schema": 1,
+        "schema": 2,
         "partners": partners,
         "changes": changes,
-        "reacting_pair": 0,
         "source": {"kind": "mapped", "value": "a mapped reaction"},
         "resolved": None if resolved is False else {
             "job": f"{ec}/opt", "changes": [list(pair) for pair in resolved]},
@@ -38077,7 +38231,7 @@ def _read_helper_tree(root):
     for name, energy in (("ts", -74.95), ("rc", -75.0), ("pc", -75.05)):
         _bench_opt(tree, name, _READ_HELPER_ATOMS, energy=energy)
     document = {
-        "schema": 1,
+        "schema": 2,
         "partners": [{
             "label": "A", "job": "opt", "smiles": "C",
             "elements": [atom[0] for atom in _READ_HELPER_ATOMS],
@@ -38085,7 +38239,6 @@ def _read_helper_tree(root):
         }],
         "changes": [{"atoms": [["A", 1], ["A", 2]],
                      "classes": ["formed"], "kind": "formed"}],
-        "reacting_pair": 0,
         "source": {"kind": "given", "value": "chain"},
         "resolved": None,
     }
@@ -39054,6 +39207,7 @@ SLOW_TESTS = [
     "test_explore_ceiling_selects_by_kj",
     "test_explore_every_energy_reads_kj",
     "test_explore_json_ceiling_is_kj",
+    "test_reaction_energy_moves_onto_the_reference",
     "test_explore_ts_prints_a_line_per_job",
     "test_propose_enumerate_prints_progress",
     "test_explore_estimate_counts_ecs",
@@ -39553,7 +39707,7 @@ TESTS = [
     "test_new_smiles_needs_the_build_extra",
     "test_the_bond_change_set_from_a_mapped_reaction",
     "test_a_bond_change_set_ignores_the_order_the_reaction_writes",
-    "test_the_reacting_pair_is_the_lowest_bond_formed_between_partners",
+    "test_the_writers_put_the_lowest_bond_formed_between_partners_first",
     "test_propose_refuses_what_is_not_a_reaction_of_two_partners",
     "test_the_set_file_keys_are_stable",
     "test_propose_enumerate_lists_water_and_formaldehydes_candidates",
@@ -39562,6 +39716,9 @@ TESTS = [
     "test_propose_enumerate_caps_the_total_changes",
     "test_propose_enumerate_takes_a_search_region",
     "test_the_candidates_file_keys_are_stable",
+    "test_every_reader_refuses_a_schema_1_file",
+    "test_propose_prints_no_reacting_pair",
+    "test_reaction_energy_moves_onto_the_reference",
     "test_propose_pick_writes_candidate_n_as_a_set",
     "test_changes_reports_the_bonds_between_two_geometries",
     "test_changes_matches_a_set_up_to_symmetry",

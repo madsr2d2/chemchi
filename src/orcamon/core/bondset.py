@@ -8,10 +8,10 @@ it, and the reader refuses a schema it does not know.
 
 The document's keys are the contract:
 
-    schema        1
-    partners      two entries, A then B: label, job, smiles, elements, bonds
+    schema        2
+    partners      one or two entries, A then B: label, job, smiles, elements,
+                  bonds
     changes       atoms (partner label and 0-based atom), classes and kind
-    reacting_pair the index in `changes` of the Reacting pair
     source        kind and value
     resolved      null in a partner set; the EC's numbering in its copy
 """
@@ -20,9 +20,9 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-SCHEMA = 1
+SCHEMA = 2
 
-TOP_KEYS = ("schema", "partners", "changes", "reacting_pair", "source", "resolved")
+TOP_KEYS = ("schema", "partners", "changes", "source", "resolved")
 PARTNER_KEYS = ("label", "job", "smiles", "elements", "bonds")
 CHANGE_KEYS = ("atoms", "classes", "kind")
 
@@ -109,14 +109,15 @@ def change_key(change: dict) -> tuple:
     return (change_atoms(change), change["kind"])
 
 
-def reacting_pair(document: dict) -> int:
-    """The index in `document["changes"]` of its Reacting pair: the bond
-    formed between the partners that involves no hydrogen, ties to the
-    lowest A atom then B atom; a bond to H only when every bond formed
-    between the partners carries one.
+def chosen_change(document: dict) -> int:
+    """The index in `document["changes"]` of the change a writer puts first:
+    the bond formed between the partners that involves no hydrogen, ties to
+    the lowest A atom then B atom; a bond to H only when every bond formed
+    between the partners carries one. It orders the changes; a schema-2 file
+    stores no index for it.
 
     Raises `SetFileError` when no bond forms between the partners, because
-    such a set has no Reacting pair and is not a reaction of two partners.
+    such a set is not a reaction of two partners.
     """
     from .graph import FORMED
 
@@ -125,7 +126,7 @@ def reacting_pair(document: dict) -> int:
                if change["atoms"][0][0] != change["atoms"][1][0]]
     if not between:
         raise SetFileError("the set forms no bond between the partners: "
-                           "a reaction of two partners has a Reacting pair")
+                           "a reaction of two partners forms one")
     heavy = [change for change in between
              if "H" not in (element(document, change["atoms"][0]),
                             element(document, change["atoms"][1]))]
@@ -222,9 +223,9 @@ def constraints(document: dict, stage: str, elements: list) -> list:
 
 def lines(document: dict) -> list:
     """The set as the step-1 question shows it: one line per change, every
-    atom with its label, number and element, the Reacting pair marked, then
-    the line naming the set's source. A resolved copy shows each change's
-    encounter-complex numbers beside the partners'."""
+    atom with its label, number and element, then the line naming the set's
+    source. A resolved copy shows each change's encounter-complex numbers
+    beside the partners'."""
     parts = []
     for index, change in enumerate(document["changes"]):
         first, second = change["atoms"]
@@ -234,8 +235,6 @@ def lines(document: dict) -> list:
         if document.get("resolved"):
             ec_first, ec_second = document["resolved"]["changes"][index]
             text += f" [EC {ec_first}–{ec_second}]"
-        if index == document["reacting_pair"]:
-            text += " (Reacting pair)"
         parts.append(text)
     return [" · ".join(parts),
             f"source: {SOURCE_WORDS.get(document['source']['kind'], document['source']['kind'])}"]

@@ -25,7 +25,7 @@ from pathlib import Path
 
 from ...core import candidates, chain, explore, runner
 from ...core.geometry import read_xyz
-from ...core.units import EH_TO_KJ_PER_MOL, KCAL_TO_KJ
+from ...core.units import EH_TO_KJ_PER_MOL
 from ..constants import EXIT_OK
 from ._shared import (
     Command, Result, UsageError, _root_environment, output, read_common,
@@ -41,10 +41,6 @@ EXAMPLE = "orcamon explore reaction --screen --solvent water"
 SCREEN_CORE_SECONDS = 0.21
 PUSH_MINUTES = 1.0
 TS_MINUTES = 3.5
-
-# The screen stores each reaction energy in kcal/mol, the unit
-# `candidates.json` keeps; the package's constants convert it.
-HARTREE_KCAL = EH_TO_KJ_PER_MOL / KCAL_TO_KJ
 
 # The Energy ceiling's counts the screen prints, in kJ/mol, and its default:
 # `core.explore` holds both for the funnel too (#335, #337).
@@ -312,7 +308,7 @@ def _status_lines(document: dict, counts: dict) -> list:
             lines.append("ceiling: not chosen")
         else:
             lines.append(f"ceiling: "
-                         f"{document['ceiling'] * KCAL_TO_KJ:g} kJ/mol")
+                         f"{document['ceiling']:g} kJ/mol")
         lines.append(f"push: {counts['pushed']} pushed, {counts['reached']} reached "
                      f"the product")
         if counts["neb"] or counts["ts"]:
@@ -373,7 +369,11 @@ def _run_screen(flags: _Flags, document: dict, path: Path) -> None:
     if any(result["energy"] is None for result in partner_screens):
         raise UsageError("explore --screen: a partner could not be optimised, so "
                          "no reaction energy can be computed")
-    partner_energy = sum(result["energy"] for result in partner_screens)
+    # The screen saves the partner energies and every Candidate's product
+    # energy sum, in kJ/mol; a reaction energy and the ceiling are taken from
+    # them at read time (Decided at gates 4).
+    for partner, result in zip(document["partners"], partner_screens):
+        partner["energy_kj"] = result["energy"] * EH_TO_KJ_PER_MOL
 
     for candidate in pending:
         species_results = []
@@ -384,11 +384,10 @@ def _run_screen(flags: _Flags, document: dict, path: Path) -> None:
                      for product, result in zip(candidate["products"], species_results))
         energies = [result["energy"] if result is not None else None
                     for result in species_results]
-        energy = (None if any(value is None for value in energies)
-                  else (sum(energies) - partner_energy) * HARTREE_KCAL)
         candidate["screen"] = {
             "stable": bool(stable),
-            "energy_kcal": energy,
+            "product_energy_kj": (None if any(value is None for value in energies)
+                                  else sum(energies) * EH_TO_KJ_PER_MOL),
             "above_ceiling": None,
             "open_shell": any(product["unpaired"] > 0
                               for product in candidate["products"]),
@@ -443,18 +442,19 @@ def _run_push(flags: _Flags, document: dict, path: Path) -> tuple:
                for candidate in document["candidates"]):
         raise UsageError("explore --push needs the product screen: run "
                          "--screen --solvent NAME first")
+    folder = Path(flags.folder)
     mapped = explore.one_consent(document)
     if mapped:
         ceiling = None
     else:
         ceiling = (flags.ceiling if flags.ceiling is not None
-                   else (document["ceiling"] * KCAL_TO_KJ
-                         if document["ceiling"] is not None
+                   else (document["ceiling"] if document["ceiling"] is not None
                          else DEFAULT_CEILING))
-        explore.mark(document, ceiling)
+        explore.mark(document, ceiling, explore.read_reference(folder))
         candidates.write(path, document)
-    chosen = explore.chosen(document, ceiling, bool(document["open_shell"]))
-    folder = Path(flags.folder)
+    reference = explore.read_reference(folder)
+    chosen = explore.chosen(document, ceiling, bool(document["open_shell"]),
+                            reference)
     notes = []
     wanted, minutes, peaks = 0, 0.0, {}
     if chosen:
@@ -670,10 +670,10 @@ def _render_summary(arm, folder: Path, document: dict, cores: int = 1,
     TSs an earlier `--ts` found, and nothing comes from the clock (#337).
     Returns the status document the tier's lines print."""
     mapping = explore.one_consent(document)
-    ceiling = (None if mapping or document["ceiling"] is None
-               else document["ceiling"] * KCAL_TO_KJ)
+    ceiling = None if mapping else document.get("ceiling")
     if chosen is None:
-        chosen = explore.chosen(document, ceiling, bool(document["open_shell"]))
+        chosen = explore.chosen(document, ceiling, bool(document["open_shell"]),
+                                reference)
     if states is None:
         try:
             states = explore.push_states(arm, folder, document, chosen, cores)
@@ -775,12 +775,10 @@ def _run_ts(flags: _Flags, document: dict, path: Path) -> tuple:
     top = flags.top if flags.top is not None else explore.TOP
     if top < 1:
         raise UsageError("--top takes at least 1")
-    chosen = explore.chosen(
-        document,
-        None if document["ceiling"] is None
-        else document["ceiling"] * KCAL_TO_KJ,
-        bool(document["open_shell"]))
     folder = Path(flags.folder)
+    chosen = explore.chosen(
+        document, document["ceiling"], bool(document["open_shell"]),
+        explore.read_reference(folder))
     if not chosen:
         raise UsageError("explore --ts: no Candidate is under the ceiling")
     binaries = _binaries(flags)
@@ -835,10 +833,9 @@ def _run_ts(flags: _Flags, document: dict, path: Path) -> tuple:
 
 
 def _ceiling_kj(document: dict):
-    """The folder's stored ceiling in kJ/mol, rounded to 0.1, or None.
-    `candidates.json` keeps kcal/mol and every document reports kJ/mol."""
+    """The folder's stored ceiling in kJ/mol, rounded to 0.1, or None."""
     value = document.get("ceiling")
-    return None if value is None else round(value * KCAL_TO_KJ, 1)
+    return None if value is None else round(value, 1)
 
 
 def handler(args) -> Result:

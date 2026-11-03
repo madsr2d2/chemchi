@@ -3742,8 +3742,8 @@ def test_the_benchmark_arm_takes_guest_points():
                    if line.startswith("orcamon derive ec --point")]
         check("a rigid guest takes no --guest-points and one EC",
               dock == "" and len(derives) == 1, f"{dock} {derives}")
-        check("its one EC is the structure energies names as job.docker.xyz",
-              _bench_option(opt, "--point") == "2", opt)
+        check("its one EC is the pose energies names as job.docker.xyz",
+              _bench_option(opt, "--point") == "1", opt)
 
 
 def test_the_benchmark_arm_skips_a_guest_with_no_docked_pose():
@@ -3760,9 +3760,10 @@ def test_the_benchmark_arm_skips_a_guest_with_no_docked_pose():
         tree = root / "tree"
         tree.mkdir()
         _bench_crest(tree, "crest/B", 5)
-        # Three guests docked, the second's section with no lowest pose: the
-        # docking job's energies list guests 1 and 3.
+        # Three guests docked, the second's pose file lost: the docking job's
+        # energies list guests 1 and 3 only.
         job = _multi_guest_docker_job(tree / "ec", complete=(1, 3))
+        (job / "job.docker.struc2.all.optimized.xyz").unlink()
         (job / "job.inp").write_text("# EC atoms: 0 5\n" + (job / "job.inp").read_text())
         done = _bench_arm(repo, "--tree", str(tree), "--entries", "S3",
                           "--set", str(setfile), "--cores", "8")
@@ -3770,7 +3771,7 @@ def test_the_benchmark_arm_skips_a_guest_with_no_docked_pose():
                    if line.startswith("orcamon derive ec --point")]
         check("the chains start from guests 1 and 3, into ec-1 and ec-3",
               [(_bench_option(line, "--point"), _bench_option(line, "--draft"))
-               for line in derives] == [("1", "ec-1/opt"), ("3", "ec-3/opt")],
+               for line in derives] == [("3", "ec-1/opt"), ("1", "ec-3/opt")],
               f"{derives} / {(done.stdout + done.stderr)[-400:]}")
         check("and the cores are divided between the two chains that run",
               all("PAL4" in line for line in derives), f"{derives}")
@@ -4973,10 +4974,11 @@ def test_the_benchmark_procedure_arm_runs_the_given_set_through_explore():
               and (tree / "explore.md").is_file(),
               f"{sorted(path.name for path in tree.iterdir()) if tree.is_dir() else 'no tree'}")
         screened = json.loads((tree / "candidates.json").read_text())
-        energy = screened["candidates"][0]["screen"]["energy_kcal"]
+        partners = sum(partner["energy_kj"] for partner in screened["partners"])
+        energy = screened["candidates"][0]["screen"]["product_energy_kj"] - partners
         check("the Candidate is past 250 kJ/mol, and a mapped folder pushes "
               "it anyway",
-              screened["ceiling"] is None and energy is not None and energy > 60
+              screened["ceiling"] is None and energy > 250
               and (tree / "c1" / "ec-1" / "push" / "s1" / "job.inp").is_file(),
               f"ceiling {screened['ceiling']} energy {energy}")
         check("the given-set line's entry is scored a hit through explore",
@@ -6538,16 +6540,15 @@ def test_the_benchmark_agent_arm_records_the_planned_set():
             {"atoms": list(pair), "state": state} for pair, state in extra_bonds]
         return entry
 
-    def prepared_folder(name, set_document, schema=1):
+    def prepared_folder(name, set_document, schema=2):
         prepared = base / name
         folder = _bench_agent_folder(prepared, with_ts=True)
         if set_document is not None:
             _bench_write_set(folder, "", set_document, resolved=False)
-            if schema != 1:
-                path = folder / "set.json"
-                document = json.loads(path.read_text())
-                document["schema"] = schema
-                path.write_text(json.dumps(document))
+            path = folder / "set.json"
+            document = json.loads(path.read_text())
+            document["schema"] = schema
+            path.write_text(json.dumps(document))
         return prepared
 
     def run(name, folder):
@@ -6585,12 +6586,12 @@ def test_the_benchmark_agent_arm_records_the_planned_set():
               done.returncode == 0 and line.get("planned") is None
               and line.get("planned_matches") is None, f"{line}")
 
-        done, line = run("schema", prepared_folder("schema", planned, schema=2))
-        check("a schema-2 set is unreadable: both keys null with the reason in "
+        done, line = run("schema", prepared_folder("schema", planned, schema=1))
+        check("a schema-1 set is unreadable: both keys null with the reason in "
               "the outcome, not a crash",
               done.returncode == 0 and line.get("planned") is None
               and line.get("planned_matches") is None
-              and "schema 2 is unknown" in (line.get("planned_reason") or ""),
+              and "schema 1 is unknown" in (line.get("planned_reason") or ""),
               f"{line}")
 
         done, line = run("other", prepared_folder(
@@ -6944,6 +6945,11 @@ def test_the_benchmark_arm_docks_a_flexible_partner_from_its_crest_job():
         base = Path(tmp)
         standins = _bench_arm_standins(base)
         prepared = _bench_arm_prepare(base)
+        # The docking job kept no pose: its pose file carries a frame whose
+        # comment names no Eopt, so every `--point` a guest number asks for is
+        # not on the path and `derive` refuses the draft.
+        (prepared / "ec" / "job.docker.struc1.all.optimized.xyz").write_text(
+            _bench_frame(_bench_pair_atoms(2.00), "no Eopt here"))
         tree = base / "scratch" / "orcamon-scenarios" / "benchmark" / "runs" / "run-1"
         tree.mkdir(parents=True, exist_ok=True)
         _bench_crest(tree, "crest/B", 5)

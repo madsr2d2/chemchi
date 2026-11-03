@@ -127,8 +127,10 @@ currently 3. Schema 2 added `candidates`, one row per Candidate with its
 `rank`, `stage`, `reached` flag, `push_peaks` (its peak per EC) and `ts` (its
 TS job, or null); schema 1 had the totals only. Schema 3 reads every energy
 `explore` reports — the `ceiling` and each `push_peaks` value — in kJ/mol,
-where schema 2 reported them in kcal/mol; `candidates.json` keeps its stored
-kcal/mol. A Candidate row whose TS job runs also carries `imaginary_modes`,
+where schema 2 reported them in kcal/mol. `set.json` and `candidates.json`
+each carry their own `schema`, currently 2: schema 2 removed the set's
+`reacting_pair`, added the Candidates' `starts`, and stores energies and the
+ceiling in kJ/mol, with a schema-1 file refused by every reader. A Candidate row whose TS job runs also carries `imaginary_modes`,
 every imaginary mode that job holds. Units are in
 the key names (`_eh`, `_kj_mol`, `_s`); an
 absent value is `null`. `show --json` carries the full report under

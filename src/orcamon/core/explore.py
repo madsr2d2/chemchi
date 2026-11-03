@@ -26,11 +26,10 @@ from pathlib import Path
 
 from . import candidates, chain
 from . import graph as cgr
-from .units import EH_TO_KJ_PER_MOL, KCAL_TO_KJ
+from .units import EH_TO_KJ_PER_MOL
 
-# A ceiling and every energy `explore` prints are kJ/mol; `candidates.json`
-# keeps its stored kcal/mol and a stored ceiling is kcal, converted at the
-# edges (#335).
+# A ceiling and every energy `explore` prints and `candidates.json` stores
+# are kJ/mol (#335, #349).
 
 # The top-K's default, per docking.
 TOP = 10
@@ -137,17 +136,45 @@ class Report:
 # The Candidates document's choices
 # --------------------------------------------------------------------------
 
-def kept(document: dict, ceiling: float | None, allow_open_shell: bool) -> list:
-    """The Candidates a ceiling in kJ/mol keeps: stable, with an energy under
-    it, and with no unpaired electrons unless they may run. A null ceiling
-    keeps every stable Candidate, which is a mapped reaction's one consent
-    point. The screen stored each energy in kcal/mol, converted here."""
+def partner_energy_kj(document: dict) -> float | None:
+    """The screen's summed partner energy in kJ/mol, or None until it saved
+    every partner's."""
+    values = [partner.get("energy_kj") for partner in document["partners"]]
+    if not values or any(value is None for value in values):
+        return None
+    return sum(values)
+
+
+def candidate_reaction_energy(document: dict, candidate: dict,
+                              reference: dict | None = None) -> float | None:
+    """A Candidate's reaction energy in kJ/mol: its products' summed energy
+    less the partners' -- the screen's own sum until `reference.json` exists,
+    the reference's from then on (Decided at gates 4). None when the screen
+    saved no product energy or there is no base to take it from."""
+    product = (candidate.get("screen") or {}).get("product_energy_kj")
+    if product is None:
+        return None
+    base = (reference["energy_eh"] * EH_TO_KJ_PER_MOL if reference is not None
+            else partner_energy_kj(document))
+    return None if base is None else product - base
+
+
+def kept(document: dict, ceiling: float | None, allow_open_shell: bool,
+         reference: dict | None = None) -> list:
+    """The Candidates a ceiling in kJ/mol keeps: stable, with a reaction
+    energy under it, and with no unpaired electrons unless they may run. A
+    null ceiling keeps every stable Candidate, which is a mapped reaction's
+    one consent point. The reaction energy is `candidate_reaction_energy`'s:
+    against the screen's partner sum, or `reference.json` once it exists."""
     found = []
     for candidate in document["candidates"]:
         result = candidate["screen"]
-        if not result or not result["stable"] or result["energy_kcal"] is None:
+        if not result or not result["stable"]:
             continue
-        if ceiling is not None and result["energy_kcal"] * KCAL_TO_KJ > ceiling:
+        energy = candidate_reaction_energy(document, candidate, reference)
+        if energy is None:
+            continue
+        if ceiling is not None and energy > ceiling:
             continue
         if result["open_shell"] and not allow_open_shell:
             continue
@@ -162,23 +189,25 @@ def one_consent(document: dict) -> bool:
     return candidates.is_mapped(document)
 
 
-def chosen(document: dict, ceiling: float | None, allow_open_shell: bool) -> list:
+def chosen(document: dict, ceiling: float | None, allow_open_shell: bool,
+           reference: dict | None = None) -> list:
     """The Candidates a tier runs: a mapped document's one Candidate, kept by
     the screen alone, or the Candidates a ceiling keeps."""
     return kept(document, None if one_consent(document) else ceiling,
-                allow_open_shell)
+                allow_open_shell, reference)
 
 
-def mark(document: dict, ceiling: float) -> None:
+def mark(document: dict, ceiling: float, reference: dict | None = None) -> None:
     """Record a ceiling given in kJ/mol, and each screened Candidate's place
-    against it. `candidates.json` keeps its ceiling in kcal/mol; a Candidate
-    above it stays in the document, marked, never deleted."""
-    document["ceiling"] = ceiling / KCAL_TO_KJ
+    against it. A Candidate above it stays in the document, marked, never
+    deleted; with `reference.json` present the verdict is taken against it."""
+    document["ceiling"] = ceiling
     for candidate in document["candidates"]:
         result = candidate["screen"]
-        if result is None or result["energy_kcal"] is None:
+        energy = candidate_reaction_energy(document, candidate, reference)
+        if result is None or energy is None:
             continue
-        result["above_ceiling"] = result["energy_kcal"] * KCAL_TO_KJ > ceiling
+        result["above_ceiling"] = energy > ceiling
 
 
 def top(document: dict, selected: list, peaks: dict, limit: int) -> list:
@@ -238,10 +267,10 @@ def entry_for(document: dict, candidate: dict) -> dict:
 
 
 def reacting_pair(document: dict, candidate: dict) -> tuple:
-    """A Candidate's Reacting pair as `(A index, B index)`: its first change,
-    whose atoms the writer keeps A first."""
-    index = candidate.get("reacting_pair") or 0
-    change = candidate["changes"][index]
+    """A Candidate's pair as `(A index, B index)`: its first change, whose
+    atoms the writer keeps A first. Schema 2 stores no index for it; the
+    writer's order still puts the chosen bond at the front (ADR 0023)."""
+    change = candidate["changes"][0]
     found = {}
     for label, atom in change["atoms"]:
         found[label] = atom
@@ -1165,9 +1194,7 @@ def ec_stage(reader, ec: str, reference=None, reference_product=None,
             return answer("built failed", reason=refusal)
         return None
     pairs = _change_pairs(document)
-    reacting = pairs[document["reacting_pair"]] \
-        if document.get("reacting_pair") is not None else None
-    reacting = list(reacting) if reacting is not None else None
+    reacting = list(pairs[0]) if pairs else None
     setpath = f"{ec}/set.json"
     candidates = []
 
@@ -1553,28 +1580,22 @@ def candidate_graph(document: dict, candidate: dict):
     return cgr.cgr(elements, sorted(before), sorted(after))
 
 
-def reaction_energy(document: dict, reaction: dict):
-    """An observed reaction's energy in kcal/mol: the screen's, from a
-    Candidate whose set is that reaction. None when no screened Candidate
-    is, as when every IRC that reached it began from another set."""
+def reaction_energy(document: dict, reaction: dict,
+                   reference: dict | None = None):
+    """An observed reaction's energy in kJ/mol: a Candidate's whose set is
+    that reaction, taken against the screen's partner sum or `reference.json`
+    (Decided at gates 4). None when no screened Candidate is, as when every
+    IRC that reached it began from another set."""
     for candidate in document["candidates"]:
-        energy = (candidate.get("screen") or {}).get("energy_kcal")
-        if energy is None:
+        if (candidate.get("screen") or {}).get("product_energy_kj") is None:
             continue
         graph = candidate_graph(document, candidate)
         if graph_mapping(graph, reaction["graph"]) is not None:
-            return energy
+            return candidate_reaction_energy(document, candidate, reference)
         reverse = reaction.get("reverse")
         if reverse is not None and graph_mapping(graph, reverse) is not None:
-            return energy
+            return candidate_reaction_energy(document, candidate, reference)
     return None
-
-
-def _reaction_energy_kj(document: dict, reaction: dict):
-    """`reaction_energy` in kJ/mol, the unit every energy `explore` prints
-    uses; the screen's stored value is kcal/mol (#335)."""
-    energy = reaction_energy(document, reaction)
-    return None if energy is None else energy * KCAL_TO_KJ
 
 
 def _same_step(one, other) -> bool:
@@ -1830,19 +1851,20 @@ def _bounds_line(document: dict) -> str:
     line = (f"Bounds: form {bounds.get('max_form', 0)}, "
             f"break {bounds.get('max_break', 0)}")
     if ceiling is not None:
-        return line + f" \u00b7 ceiling {round(ceiling * KCAL_TO_KJ, 1):+g}"
+        return line + f" \u00b7 ceiling {round(ceiling, 1):+g}"
     if one_consent(document):
         return line + " \u00b7 ceiling none"
     return line + f" \u00b7 ceiling +{DEFAULT_CEILING} (default)"
 
 
-def _kept_count(document: dict, counts: dict) -> int:
+def _kept_count(document: dict, counts: dict, tree=None) -> int:
     """The funnel's `under the ceiling`: the stored ceiling's count, or -- on
     a folder a `--screen` has only just written -- the recommended default's,
     the same one the screen prints (#337)."""
     if document.get("ceiling") is not None or one_consent(document):
         return counts["kept"]
-    return len(kept(document, DEFAULT_CEILING, bool(document["open_shell"])))
+    return len(kept(document, DEFAULT_CEILING, bool(document["open_shell"]),
+                    read_reference(tree) if tree is not None else None))
 
 
 def summary_head(document: dict, counts: dict, tree=None, reader=None,
@@ -1858,7 +1880,7 @@ def summary_head(document: dict, counts: dict, tree=None, reader=None,
                        for partner in document["partners"])
     # The funnel counts what the folder has reached, so a ceiling lowered
     # after a push cannot read "under the ceiling 0 -> pushed 1" (#343).
-    kept = max(_kept_count(document, counts), counts.get("pushed", 0))
+    kept = max(_kept_count(document, counts, tree), counts.get("pushed", 0))
     lines = [f"# {title}", _level_line(document), _bounds_line(document), "",
              stands_at(document, counts, tree, reader),
              (f"Candidates {counts['candidate_count']} \u2192 "
@@ -1952,7 +1974,7 @@ def _build_steps(reader, document: dict, records: list,
         pc = representative["reaction"]["pc"]
         step.energies = (_energy(reader, rc), _energy(reader, pc))
         for record in group:
-            value = _reaction_energy_kj(document, record["reaction"])
+            value = reaction_energy(document, record["reaction"], reference)
             if value is not None:
                 step.screen_kj = value
                 break
@@ -2357,8 +2379,8 @@ def read_status(tree, document: dict, arm=None, cores: int = 1,
     ceiling = document.get("ceiling")
     if ceiling is not None or one_consent(document):
         counts["kept"] = len(chosen(
-            document, None if ceiling is None else ceiling * KCAL_TO_KJ,
-            bool(document["open_shell"])))
+            document, ceiling, bool(document["open_shell"]),
+            read_reference(tree)))
     pushed = []
     neb = 0
     for candidate in document["candidates"]:

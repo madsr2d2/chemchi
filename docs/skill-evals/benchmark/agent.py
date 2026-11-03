@@ -29,7 +29,7 @@ from . import cgr, listing, scorer, store
 MAX_QUESTIONS = 40
 QUESTION_CHARS = 300
 NO_FOLDER = "no reaction folder"
-SET_SCHEMA = 1
+SET_SCHEMA = 2
 
 
 def prompt(smiles_a: str, smiles_b: str) -> str:
@@ -178,7 +178,7 @@ def score_folder(arm, folder, entries: list) -> dict:
 def set_of(folder):
     """(the set the agent's `propose` wrote, or None; why it cannot be read,
     or None). A folder with no `set.json` gives `(None, None)`; one whose
-    document is not a schema-1 set gives `(None, the reason)`, as the
+    document is not a schema-2 set gives `(None, the reason)`, as the
     package's reader refuses it."""
     path = Path(folder) / "set.json"
     try:
