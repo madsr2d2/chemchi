@@ -24850,8 +24850,12 @@ def test_explore_names_species():
         check("a species with no assignment reads its formula",
               code == 0 and len(headings) >= 2 and "C2H6 + H2" in headings[0],
               f"exit {code} {headings} {(out + err)[:200]}")
-        with mock.patch.object(chemistry, "bond_order_assignment",
-                               side_effect=RuntimeError("no RDKit")):
+        import sys
+        import orcamon.build as build_package
+        build_package.__dict__.pop("enumeration", None)
+        with mock.patch.dict(sys.modules, {
+                "orcamon.build.enumeration": None, "rdkit": None,
+                "rdkit.Chem": None, "rdkit.Chem.AllChem": None}):
             code, out, err = _explore(root, folder, "--screen")
         headings = _graph_headings(folder)
         check("a species with RDKit refused reads its formula",

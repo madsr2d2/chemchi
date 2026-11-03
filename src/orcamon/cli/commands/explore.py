@@ -619,10 +619,14 @@ def _species_names(document: dict, records: list) -> dict:
     assignment's SMILES, made public and imported lazily, or the species'
     formula when RDKit is missing, assigns none, or raises (#339, gate 6).
     Core never imports `build`, so the names are computed here."""
-    from ...build import enumeration as chemistry
+    species_list = explore.every_species(document, records)
+    try:
+        from ...build import enumeration as chemistry
+    except Exception:  # noqa: BLE001 -- no RDKit is a formula, not a failure
+        return {species.key: species.formula for species in species_list}
 
     names = {}
-    for species in explore.every_species(document, records):
+    for species in species_list:
         try:
             parts = []
             for labels, bonds in species.molecules:
