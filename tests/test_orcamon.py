@@ -22053,8 +22053,8 @@ def test_explore_screen_marks_an_open_shell_product():
 
 
 def test_explore_screen_prints_the_ceilings_and_push_estimate():
-    print("\n#307: the screen prints the counts the ceiling keeps at +30, +60 "
-          "and +90, and the push tier's count and estimate")
+    print("\n#307, #335: the screen prints the counts the ceiling keeps at "
+          "+125, +250 and +375 kJ/mol, and the push tier's count and estimate")
     import tempfile
     from pathlib import Path
 
@@ -22064,10 +22064,12 @@ def test_explore_screen_prints_the_ceilings_and_push_estimate():
                     {"smiles": "CCO", "charge": 0, "unpaired": 0},
                     {"smiles": "C=O", "charge": 0, "unpaired": 0}]
         folder = _screen_folder(root, products)
-        # Hand-worked: with the partners at -30 Eh, the products' energies put
-        # the reaction at 0, +45 and +75 kcal/mol.
+        # Hand-worked: the partners are at -30 Eh, so an energy of
+        # -30 + kJ/2625.4996 Eh is that many kJ/mol above them.
         binary = _screen_standin(root, _screen_results(products, [
-            {"energy": -30.0}, {"energy": -29.9283}, {"energy": -29.88}]))
+            {"energy": -30.0},
+            {"energy": -30.0 + 200 / 2625.4996},
+            {"energy": -30.0 + 300 / 2625.4996}]))
         with _screen_env(root):
             code, out, err = _explore(root, folder, "--screen", "--solvent",
                                       "none", "--xtb", str(binary),
@@ -22075,7 +22077,7 @@ def test_explore_screen_prints_the_ceilings_and_push_estimate():
         check("the counts are those of this test's energies",
               code == 0
               and "candidates: 3 · stable: 3 · unstable: 0 · open-shell: 0" in out
-              and "ceiling +30: 1 · +60: 2 · +90: 3" in out
+              and "ceiling +125: 1 · +250: 2 · +375: 3" in out
               and "push: 2 Candidates, about 2 min" in out,
               f"exit {code} {(out + err).strip()[:400]}")
 
@@ -22524,7 +22526,7 @@ def test_explore_push_runs_only_its_tier_and_prints_the_next_count():
         check("the screen runs first", code == 0,
               f"exit {code} {(out + err)[:400]}")
         with _explore_chain_env(root, folder, prepared) as calls:
-            code, out, err = _explore(root, folder, "--push", "--ceiling", "60",
+            code, out, err = _explore(root, folder, "--push", "--ceiling", "250",
                                       *_explore_binaries(root, standins),
                                       "--cores", "2")
             started = len(calls.read_text().splitlines()) if calls.is_file() else 0
@@ -22545,8 +22547,8 @@ def test_explore_push_runs_only_its_tier_and_prints_the_next_count():
               f"{started} starts, "
               f"{sorted(path.name for path in (folder / 'c1' / 'ec-1').iterdir()) if (folder / 'c1' / 'ec-1').is_dir() else 'no ec-1'}")
         document = json.loads((folder / "candidates.json").read_text())
-        check("the ceiling is recorded",
-              document["ceiling"] == 60,
+        check("the ceiling is recorded in kcal/mol, the file's unit",
+              abs(document["ceiling"] - 250 / 4.184) < 1e-9,
               f"{document['ceiling']}")
 
 
@@ -22650,7 +22652,7 @@ def test_explore_push_keeps_a_candidate_above_the_ceiling_marked():
                                       "none", "--xtb", str(screen),
                                       "--cores", "1")
         with _explore_chain_env(root, folder, prepared):
-            code, out, err = _explore(root, folder, "--push", "--ceiling", "60",
+            code, out, err = _explore(root, folder, "--push", "--ceiling", "250",
                                       *_explore_binaries(root, standins),
                                       "--cores", "1")
         document = json.loads((folder / "candidates.json").read_text())
@@ -22668,7 +22670,7 @@ def test_explore_push_keeps_a_candidate_above_the_ceiling_marked():
 
 def test_explore_push_gives_a_mapped_reaction_no_ceiling():
     print("\n#312: a --mapped Reaction folder's one Candidate is pushed "
-          "whatever its reaction energy, past +60")
+          "whatever its reaction energy, past +250 kJ/mol")
     import json
     import tempfile
     from pathlib import Path
@@ -22684,7 +22686,8 @@ def test_explore_push_gives_a_mapped_reaction_no_ceiling():
         prepared = _explore_prepare(root, [1], prepared_entries)
         standins = _bench_arm_standins(root)
         # Hand-worked: two methanes at -10 Eh are -20 Eh together, so -19.9 Eh
-        # is (+0.1 Eh) 62.7509 kcal/mol above them: past the +60 default.
+        # is (+0.1 Eh) 62.7509 kcal/mol above them: past the +250 kJ/mol
+        # default.
         screen = _screen_standin(root, {
             "C|0|0": {"energy": -10.0}, "CC|0|0": {"energy": -19.9}})
         with _screen_env(root):
@@ -22698,7 +22701,7 @@ def test_explore_push_gives_a_mapped_reaction_no_ceiling():
               f"exit {code} {(out + err)[:400]}")
         document = json.loads((folder / "candidates.json").read_text())
         energy = document["candidates"][0]["screen"]["energy_kcal"]
-        check("its one Candidate's reaction energy is above +60",
+        check("its one Candidate's reaction energy is above 250 kJ/mol",
               energy is not None and energy > 60, f"{energy}")
         with _explore_chain_env(root, folder, prepared):
             code, out, err = _explore(root, folder, "--push",
@@ -22716,6 +22719,124 @@ def test_explore_push_gives_a_mapped_reaction_no_ceiling():
         check("and nothing is marked above a ceiling it never had",
               document["candidates"][0]["screen"]["above_ceiling"] is None,
               f"{document['candidates'][0]['screen']}")
+
+
+def _kj_above(partners_eh, value_kj):
+    """A product's energy that many kJ/mol above the partners, in Hartree."""
+    return partners_eh + value_kj / 2625.4996
+
+
+def test_explore_ceiling_selects_by_kj():
+    print("\n#335: --push --ceiling 250 selects a Candidate at +249 kJ/mol "
+          "and not one at +251, and the default ceiling is the same")
+    import json
+    import tempfile
+    from pathlib import Path
+
+    partners = -30.0
+    products = [{"smiles": "CC", "charge": 0, "unpaired": 0},
+                {"smiles": "CCC", "charge": 0, "unpaired": 0}]
+    energies = {"C|0|0": {"energy": -15.0},
+                "CC|0|0": {"energy": _kj_above(partners, 249)},
+                "CCC|0|0": {"energy": _kj_above(partners, 251)}}
+    with tempfile.TemporaryDirectory() as tmp:
+        for given in (("--ceiling", "250"), ()):
+            root = Path(tmp) / ("given" if given else "default")
+            root.mkdir()
+            entries = [{"rank": 1, "entry": _explore_entry(True, "S2"),
+                        "product": products[0], "second": True},
+                       {"rank": 2, "entry": _explore_entry(False, "S3"),
+                        "product": products[1], "second": False}]
+            folder, prepared_entries = _explore_folder(root, entries, None)
+            prepared = _explore_prepare(root, [1, 2], prepared_entries)
+            standins = _bench_arm_standins(root)
+            screen = _screen_standin(root, energies)
+            with _screen_env(root):
+                _explore(root, folder, "--screen", "--solvent", "none",
+                         "--xtb", str(screen), "--cores", "1")
+            with _explore_chain_env(root, folder, prepared):
+                code, out, err = _explore(
+                    root, folder, "--push", *given,
+                    *_explore_binaries(root, standins), "--cores", "1")
+            document = json.loads((folder / "candidates.json").read_text())
+            first, second = document["candidates"]
+            screened = [(round(c["screen"]["energy_kcal"] * 4.184, 1),
+                         c["screen"]["above_ceiling"])
+                        for c in (first, second)]
+            check(f"{'--ceiling 250' if given else 'the default ceiling'} "
+                  "keeps the +249 Candidate and not the +251 one",
+                  code == 0 and "pushed: 1 Candidates" in out
+                  and first["screen"]["above_ceiling"] is False
+                  and second["screen"]["above_ceiling"] is True
+                  and (folder / "c1" / "ec-1" / "push" / "s1").is_dir()
+                  and not (folder / "c2" / "ec-1" / "push").exists(),
+                  f"exit {code} {screened} {(out + err)[:300]}")
+            check(f"{'the given' if given else 'the default'} ceiling is stored "
+                  "as kcal/mol: 250 / 4.184",
+                  abs(document["ceiling"] - 250 / 4.184) < 1e-9,
+                  f"{document['ceiling']}")
+
+
+def test_explore_every_energy_reads_kj():
+    print("\n#335: explore.md and --status report kJ/mol and never kcal")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        items = [
+            {"rank": 1, "second": True, "target": _explore_target(True),
+             "push": [0.0, 0.006, 0.004, 0.002, 0.001, 0.0005],
+             "ts": {"ts_energy": -74.99}},
+            {"rank": 2, "second": False, "target": _explore_target(False),
+             "push": [0.0, 0.004, 0.003, 0.002, 0.001, 0.0005],
+             "ts": {"ts_energy": -74.98}},
+        ]
+        folder, _prepared, _standins = _fixture_searched(
+            root, "kj-units", items, extra=("--ts", "--top", "1"))
+        text = (folder / "explore.md").read_text()
+        code, out, err = _explore(root, folder, "--status")
+        check("explore.md names no kcal and states kJ/mol",
+              "kcal" not in text and "kJ/mol" in text,
+              f"{[line for line in text.splitlines() if 'kcal' in line]}")
+        check("--status names no kcal",
+              code == 0 and "kcal" not in out and "kJ/mol" in out,
+              f"{[line for line in out.splitlines() if 'kcal' in line]} "
+              f"{err[-200:]}")
+
+
+def test_explore_json_ceiling_is_kj():
+    print("\n#335: --screen, --push, --ts and --status report the ceiling in "
+          "kJ/mol, and the file keeps 250 / 4.184")
+    import json
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        items = [{"rank": 1, "second": True, "target": _explore_target(True),
+                  "push": [0.0, 0.006, 0.004, 0.002, 0.001, 0.0005],
+                  "ts": {"ts_energy": -74.99}}]
+        folder, prepared, standins = _explore_ts_folder(root, items)
+        binaries = _explore_binaries(root, standins)
+        base = ["--root", str(root), "--liveness", "mtime", "--no-cache",
+                "explore", str(folder)]
+        with _explore_chain_env(root, folder, prepared):
+            readings = {}
+            for tier in ("--push", "--screen", "--ts", "--status"):
+                extra = (["--ceiling", "250", *binaries] if tier == "--push"
+                         else list(binaries) if tier == "--ts" else [])
+                code, doc, err = _json(base + [tier, *extra])
+                readings[tier] = ((doc or {}).get("ceiling")
+                                  if code == 0 else f"exit {code} {(err or '')[:200]}")
+        check("each tier's document reports 250.0 kJ/mol",
+              readings == {"--push": 250.0, "--screen": 250.0,
+                           "--ts": 250.0, "--status": 250.0},
+              f"{readings}")
+        document = json.loads((folder / "candidates.json").read_text())
+        check("the file's stored ceiling stays 250 / 4.184 kcal/mol",
+              abs(document["ceiling"] - 250 / 4.184) < 1e-9,
+              f"{document['ceiling']}")
 
 
 def _explore_ts_outputs(prepared, rank, second=True, ts_energy=-74.99,
@@ -23729,8 +23850,14 @@ def test_explore_status_lists_each_candidate_and_bumps_its_schema():
               and list((first.get("push_peaks") or {}).keys()) == ["ec-1"]
               and first.get("ts") == "c1/ec-1/ts",
               f"exit {code} {first} {err[-200:]}")
-        check("and its schema is higher than the outer 1",
-              doc is not None and doc.get("schema") == 2,
+        # Hand-worked: the push profile's S is -75.0 Eh and its highest step
+        # s2 is -75.0 + 0.006 Eh, so the peak is 0.006 Eh in kJ/mol.
+        peak = 0.006 * 2625.4996
+        check("its push peak is the profile in Hartree, in kJ/mol",
+              abs((first.get("push_peaks") or {}).get("ec-1", 0.0) - peak) < 1e-3,
+              f"{(first.get('push_peaks') or {}).get('ec-1')} wanted {peak}")
+        check("and its schema is 3, the kJ/mol schema",
+              doc is not None and doc.get("schema") == 3,
               f"{doc and doc.get('schema')}")
 
 
@@ -36858,6 +36985,9 @@ SLOW_TESTS = [
     "test_explore_push_shares_one_docking_for_a_shared_reacting_pair",
     "test_explore_push_keeps_a_candidate_above_the_ceiling_marked",
     "test_explore_push_gives_a_mapped_reaction_no_ceiling",
+    "test_explore_ceiling_selects_by_kj",
+    "test_explore_every_energy_reads_kj",
+    "test_explore_json_ceiling_is_kj",
     "test_explore_ts_runs_the_top_candidates_by_push_peak",
     "test_explore_ts_gives_a_mapped_reaction_no_top",
     "test_explore_ts_merges_duplicate_ts",
@@ -37363,6 +37493,9 @@ TESTS = [
     "test_explore_push_shares_one_docking_for_a_shared_reacting_pair",
     "test_explore_push_keeps_a_candidate_above_the_ceiling_marked",
     "test_explore_push_gives_a_mapped_reaction_no_ceiling",
+    "test_explore_ceiling_selects_by_kj",
+    "test_explore_every_energy_reads_kj",
+    "test_explore_json_ceiling_is_kj",
     "test_explore_ts_runs_the_top_candidates_by_push_peak",
     "test_explore_ts_gives_a_mapped_reaction_no_top",
     "test_explore_ts_merges_duplicate_ts",

@@ -257,7 +257,7 @@ def _exploration_lines(outcomes: list) -> dict:
 
 def funnel_exploration(document: dict, outcomes: list) -> dict:
     """The exploration line's funnel, summed over the pairs: the Candidates,
-    the stable ones, those under +60, the pushed ones, those that reached
+    the stable ones, those under +250 kJ/mol, the pushed ones, those that reached
     their product, the NEB-TS ones, those with a TS, and the references
     reached."""
     lines = _exploration_lines(outcomes)
@@ -593,7 +593,7 @@ def build(document: dict, outcomes: list, facts: dict | None = None) -> dict:
         "exploration": {
             "label": "the exploration line: `propose --enumerate` and "
                      "`orcamon explore`, no Search region, bounds 2/2/5, "
-                     "ceiling +60 and K = 10 per docking",
+                     "ceiling +250 and K = 10 per docking",
             "funnel": funnel_exploration(document, outcomes),
             "pairs": exploration_pairs(document, outcomes),
         },

@@ -488,7 +488,7 @@ python3 docs/skill-evals/run.py --benchmark --arm procedure --dry \
 and nothing else: one run per reactant pair, at the entry's own solvent, with
 `orcamon propose partners/A partners/B --enumerate` at the default 2/2/5
 bounds and no Search region, then `orcamon explore --screen`, `--push
---ceiling 60` and `--ts --top 10` per docking. Each in-scope entry of the pair
+--ceiling 250` and `--ts --top 10` per docking. Each in-scope entry of the pair
 is a hit when the table holds a reaction whose observed CGR is the entry's
 reference CGR; its CPU time is the sum of the jobs' run times plus the
 screen's. Its record section carries the funnel (Candidates, stable, under the

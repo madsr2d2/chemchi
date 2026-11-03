@@ -4898,7 +4898,8 @@ def _bench_screen_results(ethane=-19.5):
     `smiles|charge|unpaired`: ethane and H2 hold their graphs, methanol moves
     its last atom and so rearranges. Two methanes at -10 Eh each are -20 Eh
     together, so ethane at -19.5 Eh is 0.5 Eh below them: (-313) kcal/mol.
-    At -18.9 Eh it is (+0.1 Eh) 62.75 kcal/mol above them, past +60."""
+    At -18.9 Eh it is (+0.1 Eh) 62.75 kcal/mol above them, past the
+    +250 kJ/mol default."""
     return {
         "C|0|0": {"energy": -10.0},
         "O|0|0": {"energy": -10.0},
@@ -4946,8 +4947,8 @@ def test_the_benchmark_procedure_arm_runs_the_given_set_through_explore():
         unstable = _bench_explore_unstable_entry()
         setfile = _bench_set(base, [hit, unstable])
         standins = _bench_arm_standins(base)
-        # The Candidate is past the +60 default: a mapped folder has no
-        # ceiling, so it is pushed all the same.
+        # The Candidate is past the +250 kJ/mol default: a mapped folder
+        # has no ceiling, so it is pushed all the same.
         screen = _screen_standin(base, _bench_screen_results(ethane=-18.9))
         prepared = _bench_explore_prepared(base, ranks=(1,))
         tree = base / "scratch" / "orcamon-scenarios" / "benchmark" / "runs" / "run-1"
@@ -4973,7 +4974,8 @@ def test_the_benchmark_procedure_arm_runs_the_given_set_through_explore():
               f"{sorted(path.name for path in tree.iterdir()) if tree.is_dir() else 'no tree'}")
         screened = json.loads((tree / "candidates.json").read_text())
         energy = screened["candidates"][0]["screen"]["energy_kcal"]
-        check("the Candidate is past +60, and a mapped folder pushes it anyway",
+        check("the Candidate is past 250 kJ/mol, and a mapped folder pushes "
+              "it anyway",
               screened["ceiling"] is None and energy is not None and energy > 60
               and (tree / "c1" / "ec-1" / "push" / "s1" / "job.inp").is_file(),
               f"ceiling {screened['ceiling']} energy {energy}")
@@ -5303,7 +5305,7 @@ def test_the_benchmark_given_product_dry_line():
           line and not re.search(r":\d+(?=[\]])", line), line)
     check("the three explore tiers are planned beside it",
           "--screen --solvent" in done.stdout
-          and "--push --ceiling 60" in done.stdout
+          and "--push --ceiling 250" in done.stdout
           and "--ts --top 10" in done.stdout, done.stdout[-600:])
     check("the mapped line is not planned", "--mapped" not in done.stdout,
           f"{[item for item in done.stdout.splitlines() if '--mapped' in item][:2]}")

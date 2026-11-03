@@ -25,9 +25,11 @@ from pathlib import Path
 
 from . import candidates, chain
 from . import graph as cgr
+from .units import EH_TO_KJ_PER_MOL, KCAL_TO_KJ
 
-# One Hartree in kcal/mol, for reaction energies and push peaks.
-HARTREE_KCAL = 627.509
+# A ceiling and every energy `explore` prints are kJ/mol; `candidates.json`
+# keeps its stored kcal/mol and a stored ceiling is kcal, converted at the
+# edges (#335).
 
 # The top-K's default, per docking.
 TOP = 10
@@ -130,15 +132,16 @@ class Report:
 # --------------------------------------------------------------------------
 
 def kept(document: dict, ceiling: float | None, allow_open_shell: bool) -> list:
-    """The Candidates a ceiling keeps: stable, with an energy under it, and
-    with no unpaired electrons unless they may run. A null ceiling keeps every
-    stable Candidate, which is a mapped reaction's one consent point."""
+    """The Candidates a ceiling in kJ/mol keeps: stable, with an energy under
+    it, and with no unpaired electrons unless they may run. A null ceiling
+    keeps every stable Candidate, which is a mapped reaction's one consent
+    point. The screen stored each energy in kcal/mol, converted here."""
     found = []
     for candidate in document["candidates"]:
         result = candidate["screen"]
         if not result or not result["stable"] or result["energy_kcal"] is None:
             continue
-        if ceiling is not None and result["energy_kcal"] > ceiling:
+        if ceiling is not None and result["energy_kcal"] * KCAL_TO_KJ > ceiling:
             continue
         if result["open_shell"] and not allow_open_shell:
             continue
@@ -161,14 +164,15 @@ def chosen(document: dict, ceiling: float | None, allow_open_shell: bool) -> lis
 
 
 def mark(document: dict, ceiling: float) -> None:
-    """Record the ceiling and each screened Candidate's place against it. A
-    Candidate above it stays in the document, marked, never deleted."""
-    document["ceiling"] = ceiling
+    """Record a ceiling given in kJ/mol, and each screened Candidate's place
+    against it. `candidates.json` keeps its ceiling in kcal/mol; a Candidate
+    above it stays in the document, marked, never deleted."""
+    document["ceiling"] = ceiling / KCAL_TO_KJ
     for candidate in document["candidates"]:
         result = candidate["screen"]
         if result is None or result["energy_kcal"] is None:
             continue
-        result["above_ceiling"] = result["energy_kcal"] > ceiling
+        result["above_ceiling"] = result["energy_kcal"] * KCAL_TO_KJ > ceiling
 
 
 def top(document: dict, selected: list, peaks: dict, limit: int) -> list:
@@ -578,7 +582,7 @@ def push_candidate(arm, tree, env, document: dict, candidate: dict, cores: int,
 def push_states(arm, tree, document: dict, candidates: list, cores: int) -> dict:
     """Each Candidate's push peak per EC, and whether its push reached the
     product, read from the jobs that hold both. An EC's peak is the highest
-    of s1..sN minus S, in kcal/mol; the Candidate's is its best EC's, the
+    of s1..sN minus S, in kJ/mol; the Candidate's is its best EC's, the
     lowest, so `--top` ranks by the best start (#316)."""
     states = {}
     for candidate in candidates:
@@ -589,7 +593,7 @@ def push_states(arm, tree, document: dict, candidates: list, cores: int) -> dict
             ec = f"c{candidate['rank']}/ec-{number}"
             profile = plan.push_profile(ec)
             if profile:
-                peaks[f"ec-{number}"] = (max(profile[1:]) - profile[0]) * HARTREE_KCAL
+                peaks[f"ec-{number}"] = (max(profile[1:]) - profile[0]) * EH_TO_KJ_PER_MOL
             source = plan.source(ec)
             if plan.view is not None and plan.view.finished(f"{ec}/target"):
                 if plan.check(source, f"{ec}/target", f"{ec}/set.json") is True:
@@ -1365,6 +1369,13 @@ def reaction_energy(document: dict, reaction: dict):
     return None
 
 
+def _reaction_energy_kj(document: dict, reaction: dict):
+    """`reaction_energy` in kJ/mol, the unit every energy `explore` prints
+    uses; the screen's stored value is kcal/mol (#335)."""
+    energy = reaction_energy(document, reaction)
+    return None if energy is None else energy * KCAL_TO_KJ
+
+
 def reaction_groups(records: list) -> list:
     """The observed reactions `records` hold, one group of distinct TSs each,
     in the order the first TS of each was found."""
@@ -1414,14 +1425,14 @@ def render_table(document: dict, candidates: list, records: list,
              "no standard-state term here because RC, TS and PC are one species each.",
              ""]
     if groups:
-        lines += ["| reaction | changes | reaction energy (kcal/mol) | best barrier (kJ/mol) |",
+        lines += ["| reaction | changes | reaction energy (kJ/mol) | best barrier (kJ/mol) |",
                   "|---|---|---|---|"]
         for position, group in enumerate(groups, 1):
             best = min(group, key=lambda item: (item["barrier"] is None,
                                                 item["barrier"] or 0.0))
             lines.append(
                 f"| {position} | {changes_text(best['reaction']['changes'])} | "
-                f"{_number(reaction_energy(document, best['reaction']))} | "
+                f"{_number(_reaction_energy_kj(document, best['reaction']))} | "
                 f"{_number(best['barrier'], '+')} |")
         lines.append("")
         for position, group in enumerate(groups, 1):
@@ -1452,7 +1463,7 @@ def render_table(document: dict, candidates: list, records: list,
         lines.append("")
     for candidate, peak in unsearched or []:
         lines.append(f"- c{candidate['rank']} not searched: its push peak is "
-                     f"{_number(peak, '+')} kcal/mol; raise --top to search it")
+                     f"{_number(peak, '+')} kJ/mol; raise --top to search it")
     if unsearched:
         lines.append("")
     return "\n".join(lines)
@@ -1493,8 +1504,9 @@ def read_status(tree, document: dict, arm=None, cores: int = 1,
     }
     ceiling = document.get("ceiling")
     if ceiling is not None or one_consent(document):
-        counts["kept"] = len(chosen(document, ceiling,
-                                    bool(document["open_shell"])))
+        counts["kept"] = len(chosen(
+            document, None if ceiling is None else ceiling * KCAL_TO_KJ,
+            bool(document["open_shell"])))
     pushed = []
     neb = 0
     for candidate in document["candidates"]:

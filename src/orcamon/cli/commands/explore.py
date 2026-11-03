@@ -24,6 +24,7 @@ from pathlib import Path
 
 from ...core import candidates, explore, runner
 from ...core.geometry import read_xyz
+from ...core.units import EH_TO_KJ_PER_MOL, KCAL_TO_KJ
 from ..constants import EXIT_OK
 from ._shared import (
     Command, Result, UsageError, _root_environment, output, read_common,
@@ -40,20 +41,22 @@ SCREEN_CORE_SECONDS = 0.21
 PUSH_MINUTES = 1.0
 TS_MINUTES = 3.5
 
-# One Hartree in kcal/mol, for reaction energies.
-HARTREE_KCAL = 627.509
+# The screen stores each reaction energy in kcal/mol, the unit
+# `candidates.json` keeps; the package's constants convert it.
+HARTREE_KCAL = EH_TO_KJ_PER_MOL / KCAL_TO_KJ
 
-# The Energy ceiling's counts the screen prints, and its default.
-CEILINGS = (30, 60, 90)
-DEFAULT_CEILING = 60
+# The Energy ceiling's counts the screen prints, in kJ/mol, and its default.
+CEILINGS = (125, 250, 375)
+DEFAULT_CEILING = 250
 
 # How long one xtb optimisation may take before the species counts as
 # unscreened. The screen is analysis, not a job: nothing survives the call.
 SCREEN_TIMEOUT_S = 900.0
 
 # `explore --status --json` has its own schema, apart from the outer one every
-# command carries: 2 added `candidates`, one row per Candidate.
-STATUS_SCHEMA = 2
+# command carries: 2 added `candidates`, one row per Candidate; 3 reads every
+# energy, the ceiling and the push peaks, in kJ/mol.
+STATUS_SCHEMA = 3
 
 
 def add_arguments(p) -> None:
@@ -77,8 +80,8 @@ def add_arguments(p) -> None:
     p.add_argument("--open-shell", action="store_true",
                    help="with --screen: let Candidates whose product has unpaired "
                         "electrons run")
-    p.add_argument("--ceiling", type=float, metavar="KCAL",
-                   help="with --push: the Energy ceiling in kcal/mol (default: 60, "
+    p.add_argument("--ceiling", type=float, metavar="KJ",
+                   help="with --push: the Energy ceiling in kJ/mol (default: 250, "
                         "or the ceiling candidates.json already holds)")
     p.add_argument("--top", type=int, metavar="K",
                    help="with --ts: the Candidates per docking to search from "
@@ -296,7 +299,8 @@ def _status_lines(document: dict, counts: dict) -> list:
         elif document["ceiling"] is None:
             lines.append("ceiling: not chosen")
         else:
-            lines.append(f"ceiling: {document['ceiling']:g} kcal/mol")
+            lines.append(f"ceiling: "
+                         f"{document['ceiling'] * KCAL_TO_KJ:g} kJ/mol")
         lines.append(f"push: {counts['pushed']} pushed, {counts['reached']} reached "
                      f"the product")
         if counts["neb"] or counts["ts"]:
@@ -429,8 +433,9 @@ def _run_push(flags: _Flags, document: dict, path: Path) -> tuple:
         ceiling = None
     else:
         ceiling = (flags.ceiling if flags.ceiling is not None
-                   else document["ceiling"] if document["ceiling"] is not None
-                   else DEFAULT_CEILING)
+                   else (document["ceiling"] * KCAL_TO_KJ
+                         if document["ceiling"] is not None
+                         else DEFAULT_CEILING))
         explore.mark(document, ceiling)
         candidates.write(path, document)
     chosen = explore.chosen(document, ceiling, bool(document["open_shell"]))
@@ -521,8 +526,11 @@ def _run_ts(flags: _Flags, document: dict, path: Path) -> tuple:
     top = flags.top if flags.top is not None else explore.TOP
     if top < 1:
         raise UsageError("--top takes at least 1")
-    chosen = explore.chosen(document, document["ceiling"],
-                            bool(document["open_shell"]))
+    chosen = explore.chosen(
+        document,
+        None if document["ceiling"] is None
+        else document["ceiling"] * KCAL_TO_KJ,
+        bool(document["open_shell"]))
     folder = Path(flags.folder)
     if not chosen:
         raise UsageError("explore --ts: no Candidate is under the ceiling")
@@ -605,6 +613,13 @@ def _run_ts(flags: _Flags, document: dict, path: Path) -> tuple:
                    "reactions": counts["reactions"], "notes": notes}
 
 
+def _ceiling_kj(document: dict):
+    """The folder's stored ceiling in kJ/mol, rounded to 0.1, or None.
+    `candidates.json` keeps kcal/mol and every document reports kJ/mol."""
+    value = document.get("ceiling")
+    return None if value is None else round(value * KCAL_TO_KJ, 1)
+
+
 def handler(args) -> Result:
     """Run the tier the command line asks for: the product screen, the push,
     the TS search, or a report of where the folder stands."""
@@ -618,19 +633,19 @@ def handler(args) -> Result:
         lines = _status_lines(document, counts)
         return Result(doc={"schema": STATUS_SCHEMA,
                            "folder": str(Path(flags.folder)), "tier": "status",
-                           **counts},
+                           "ceiling": _ceiling_kj(document), **counts},
                       lines=lines, code=EXIT_OK)
     if flags.push:
         lines, extra = _run_push(flags, document, path)
         return Result(doc={"folder": str(Path(flags.folder)), "tier": "push",
                            "candidates": len(document["candidates"]), **extra,
-                           "ceiling": document["ceiling"]},
+                           "ceiling": _ceiling_kj(document)},
                       lines=lines, code=EXIT_OK, capped=False)
     if flags.ts:
         lines, extra = _run_ts(flags, document, path)
         return Result(doc={"folder": str(Path(flags.folder)), "tier": "ts",
                            "candidates": len(document["candidates"]),
-                           "ceiling": document["ceiling"], **extra},
+                           "ceiling": _ceiling_kj(document), **extra},
                       lines=lines, code=EXIT_OK, capped=False)
     _run_screen(flags, document, path)
     lines = _screen_lines(document)
@@ -640,7 +655,7 @@ def handler(args) -> Result:
                        "stable": sum(1 for candidate in document["candidates"]
                                      if candidate["screen"]
                                      and candidate["screen"]["stable"]),
-                       "ceiling": document["ceiling"]},
+                       "ceiling": _ceiling_kj(document)},
                   lines=lines, code=EXIT_OK, capped=False)
 
 
