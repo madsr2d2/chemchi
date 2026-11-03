@@ -614,6 +614,29 @@ def _reference_for(arm, folder: Path, document: dict, binaries=None,
         return None, " ".join(str(exc).split()) or "the reference could not be made"
 
 
+def _species_names(document: dict, records: list) -> dict:
+    """The name of every species the table prints: enumeration's bond-order
+    assignment's SMILES, made public and imported lazily, or the species'
+    formula when RDKit is missing, assigns none, or raises (#339, gate 6).
+    Core never imports `build`, so the names are computed here."""
+    from ...build import enumeration as chemistry
+
+    names = {}
+    for species in explore.every_species(document, records):
+        try:
+            parts = []
+            for labels, bonds in species.molecules:
+                found = chemistry.bond_order_assignment(
+                    list(labels), list(bonds), 0)
+                if not found or len(found) != 1:
+                    raise ValueError("no single assignment")
+                parts.append(found[0]["smiles"])
+            names[species.key] = " + ".join(sorted(parts))
+        except Exception:  # noqa: BLE001 -- no name, so the formula is the name
+            names[species.key] = species.formula
+    return names
+
+
 def _render_summary(arm, folder: Path, document: dict, cores: int = 1,
                     chosen=None, states=None, selected=None, reports=None,
                     stopped: bool = False, notes=None,
@@ -688,7 +711,8 @@ def _render_summary(arm, folder: Path, document: dict, cores: int = 1,
         table = explore.render_table(document, chosen, records, missed, counts,
                                      unsearched, held, tree=folder,
                                      reader=reader, reference=reference,
-                                     reference_note=reference_note)
+                                     reference_note=reference_note,
+                                     names=_species_names(document, records))
     finally:
         reader.close()
     (folder / "explore.md").write_text(table)

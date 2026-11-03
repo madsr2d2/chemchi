@@ -23007,10 +23007,10 @@ def test_explore_duplicates_compare_the_reaction_mode():
 
 def _explore_ts_outputs(prepared, rank, second=True, ts_energy=-74.99,
                         imaginary=-150.0, barriered=True, product=None,
-                        ec="ec-1"):
+                        ec="ec-1", rc=None):
     """The stand-in outputs of one Candidate's TS tier: the NEB-TS, its IRC,
     and the two endpoints, as `_bench_arm_prepare` writes them. `product`
-    gives the PC's geometry when the set needs its own."""
+    gives the PC's geometry and `rc` the RC's when the set needs its own."""
     from pathlib import Path
 
     base = Path(prepared) / f"c{rank}" / ec
@@ -23026,7 +23026,8 @@ def _explore_ts_outputs(prepared, rank, second=True, ts_energy=-74.99,
         "$hessian\n  3\n  0.1 0.0 0.0\n  0.0 0.1 0.0\n  0.0 0.0 0.1\n$end\n")
     _bench_irc10(prepared, f"c{rank}/{ec}/ts/irc",
                  (2.10, 2.00, 1.90, 1.80, 1.60, 1.40, 1.20, 1.00), pair=(0, 5))
-    _bench_opt(prepared, f"c{rank}/{ec}/ts/RC", _bench_pair_atoms(2.10))
+    _bench_opt(prepared, f"c{rank}/{ec}/ts/RC",
+               rc or _bench_pair_atoms(2.10))
     pc = list(product or _bench_pair_atoms(1.52))
     if second and product is None:
         pc[1], pc[2] = ("H", 0.0, 0.45, 0.0), ("H", 0.0, -0.45, 0.0)
@@ -23245,7 +23246,7 @@ def test_explore_ts_gives_one_row_with_two_ts_ordered_by_barrier():
 
 
 def test_explore_ts_row_energy_is_the_observed_reactions():
-    print("\n#309: a row's reaction energy is its observed reaction's, not the "
+    print("\n#309: a step's screen energy is its observed reaction's, not the "
           "best TS's Candidate's when that TS reached another reaction")
     import json
     import tempfile
@@ -23254,9 +23255,9 @@ def test_explore_ts_row_energy_is_the_observed_reactions():
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         # c1's set forms C-C alone, but its TS (the lower one) reaches c2's
-        # reaction, which forms H-H too. The row is c2's reaction, so its
-        # energy is c2's screen energy, 7.0 kcal/mol, not c1's 5.0; the
-        # table prints it in kJ/mol (7.0 x 4.184).
+        # reaction, which forms H-H too. The step is c2's reaction, so its
+        # screen energy is c2's 7.0 kcal/mol, not c1's 5.0; the table prints
+        # it in kJ/mol (7.0 x 4.184).
         items = [
             {"rank": 1, "second": False, "target": _explore_target(False),
              "push": [0.0, 0.004, 0.003, 0.002, 0.001, 0.0005]},
@@ -23276,9 +23277,9 @@ def test_explore_ts_row_energy_is_the_observed_reactions():
                                       *_explore_binaries(root, standins),
                                       "--cores", "1")
         text = (folder / "explore.md").read_text()
-        rows = [line for line in text.splitlines() if line.startswith("| 1 |")]
-        energy = rows[0].split("|")[3].strip() if rows else None
-        check("the one row carries c2's reaction energy in kJ/mol",
+        rows = [line for line in text.splitlines() if "(screen)" in line]
+        energy = (rows[0].split("|")[3].strip().split()[0] if rows else None)
+        check("the step carries c2's screen energy in kJ/mol",
               code == 0 and "reactions: 1" in out and energy is not None
               and abs(float(energy.replace("+", "")) - 7.0 * 4.184) < 0.05,
               f"exit {code} rows {rows} {(out + err)[:500]}")
@@ -24079,7 +24080,7 @@ def test_explore_counts_agree_between_stdout_and_the_table_header():
         text = (folder / "explore.md").read_text().splitlines()
         funnel = next((line for line in text if line.startswith("Candidates ")), "")
         counts_line = next((line for line in text
-                            if line.startswith("TS found ") and "reactions" in line), "")
+                            if line.startswith("First steps ") and "reactions" in line), "")
         printed = re.search(r"ts: (\d+) Candidates . TS found: (\d+) . "
                             r"reactions: (\d+)", out)
         searched = re.search(r"searched (\d+)", funnel)
@@ -24548,6 +24549,311 @@ def test_explore_reference_not_ready_says_why():
               line.startswith("Reference: not available:")
               and "crest/B" in line,
               line)
+
+
+# --------------------------------------------------------------------------
+# #339: the product table. The synthetic trees below build species by their
+# bond graphs: the pair system at a distance is the reactants (two methanes),
+# P1 is the same pair with an H-H bond, P2 is ethane, P3 is C2H7 + H, and X
+# and Y are two species no route reaches.
+# --------------------------------------------------------------------------
+
+def _graph_pair(distance, moves=None):
+    atoms = list(_bench_pair_atoms(distance))
+    for index, position in (moves or {}).items():
+        atoms[index] = (atoms[index][0], *position)
+    return atoms
+
+
+def _graph_geometries():
+    return {
+        "r": _bench_pair_atoms(2.10),
+        "p1": _graph_pair(1.52, {1: (0.0, 0.45, 0.0), 2: (0.0, -0.45, 0.0)}),
+        "p2": _graph_pair(1.52),
+        "p3": _graph_pair(1.52, {6: (1.52, 0.0, 4.0)}),
+        "x": _graph_pair(2.60, {1: (0.0, 0.0, 4.0)}),
+        "y": _graph_pair(1.52, {1: (0.0, 0.0, 4.0), 2: (0.0, 0.0, -4.0)}),
+        # Ethane and H2: a species whose molecules RDKit can assign.
+        "p4": [("C", 0.0, 0.0, 0.0), ("H", 0.0, 1.09, 0.0),
+               ("H", 0.0, -1.09, 0.0), ("H", 0.0, 0.0, 1.09),
+               ("H", 0.0, 0.0, 3.0), ("C", 1.52, 0.0, 0.0),
+               ("H", 1.52, 1.09, 0.0), ("H", 1.52, -1.09, 0.0),
+               ("H", 1.52, 0.0, 1.09), ("H", 0.0, 0.0, 3.74)],
+    }
+
+
+def _graph_item(rank, ts_energy, product=None, rc=None):
+    return {"rank": rank, "target": _explore_target(True),
+            "push": [0.0, 0.006, 0.004, 0.002, 0.001, 0.0005],
+            "ts": {"ts_energy": ts_energy, "product": product, "rc": rc}}
+
+
+def _connect_items(geometries):
+    """One first step, a later one, a later step of that later one, a step
+    between two unrelated species, and a TS whose two ends are one species."""
+    return [
+        _graph_item(1, -75.00, product=geometries["p1"]),
+        _graph_item(2, -74.50, product=geometries["p2"], rc=geometries["p1"]),
+        _graph_item(3, -74.98, product=geometries["p3"], rc=geometries["p2"]),
+        _graph_item(4, -74.90, product=geometries["y"], rc=geometries["x"]),
+        _graph_item(5, -74.97, product=geometries["p1"], rc=geometries["p1"]),
+    ]
+
+
+def _routes_items(geometries):
+    """A product reached through P4 and directly: the lower maximum wins."""
+    return [
+        _graph_item(1, -75.00, product=geometries["p4"]),
+        _graph_item(2, -74.50, product=geometries["p2"], rc=geometries["p4"]),
+        _graph_item(3, -74.10, product=geometries["p2"]),
+    ]
+
+
+def _reverse_items(geometries):
+    """One step found in both directions."""
+    return [
+        _graph_item(1, -75.00, product=geometries["p1"]),
+        _graph_item(2, -74.40, product=geometries["r"], rc=geometries["p1"]),
+    ]
+
+
+def _fixture_graph(root, name, items, partner=-50.0):
+    """A shared tree whose real `--ts` ran with a reference the test's xtb
+    stand-in made: two partners at `partner` Eh each."""
+    def build(where):
+        folder, prepared, standins = _explore_ts_folder(where, items)
+        xtb = _screen_standin(where, {"C|0|0": {"energy": partner}})
+        with _screen_env(where):
+            with _explore_chain_env(where, folder, prepared):
+                code, out, err = _explore(
+                    where, folder, "--ts",
+                    "--orca", str(standins["orca"]), "--xtb", str(xtb),
+                    "--crest", str(standins["crest"]), "--cores", "1")
+        if code != 0:
+            raise AssertionError(f"fixture {name}: --ts exited {code}: "
+                                 f"{(out + err)[:400]}")
+
+    return _built_once(name, build, root)
+
+
+def _graph_height(ts_energy, partner=-50.0):
+    """The test's own formula: E(TS) - the two partners, in kJ/mol. The
+    stand-in prints its last single point 0.002 Eh below the energy given."""
+    return (ts_energy + 0.002 - 2 * partner) * 2625.4996394799
+
+
+def _graph_complex(energy=-75.0, partner=-50.0):
+    return (energy + 0.002 - 2 * partner) * 2625.4996394799
+
+
+def _graph_headings(folder):
+    text = (folder / "explore.md").read_text() if (folder / "explore.md").is_file() else ""
+    return [line for line in text.splitlines() if line.startswith("### ")]
+
+
+def _graph_steps(folder):
+    text = (folder / "explore.md").read_text() if (folder / "explore.md").is_file() else ""
+    return [line for line in text.splitlines() if line.startswith("**Step ")]
+
+
+def test_explore_marks_each_step_connected():
+    print("\n#339: a first step, a later one reached through it, a later step "
+          "of that later one and a step between unrelated species each read "
+          "their state, and the header counts first steps")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, _prepared, _standins = _fixture_graph(
+            root, "graph-connect", _connect_items(_graph_geometries()))
+        steps = _graph_steps(folder)
+        text = (folder / "explore.md").read_text()
+        check("the first step reads first",
+              any(" \u00b7 first \u00b7 " in line for line in steps), f"{steps}")
+        check("the later step names the step it follows",
+              any("later (step 1)" in line for line in steps), f"{steps}")
+        check("a later step of that later step is connected too",
+              any("later (step 3)" in line for line in steps), f"{steps}")
+        check("the step between unrelated species is not connected",
+              any(" \u00b7 not connected" in line for line in steps), f"{steps}")
+        check("the header counts one first step",
+              "First steps 1 \u00b7" in text,
+              [line for line in text.splitlines() if line.startswith("First steps")])
+
+
+def test_explore_merges_a_step_and_its_reverse():
+    print("\n#339: a step found in both directions is one step listing both "
+          "TSs")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, _prepared, _standins = _fixture_graph(
+            root, "graph-reverse", _reverse_items(_graph_geometries()))
+        text = (folder / "explore.md").read_text()
+        steps = _graph_steps(folder)
+        rows = [line for line in text.splitlines() if line.startswith("| c")]
+        check("the reverse step is one step",
+              len(steps) == 1 and "reactions 1" in text,
+              f"{steps} {[line for line in text.splitlines() if 'reactions' in line]}")
+        check("both TSs are listed under it",
+              len(rows) == 2 and any("c1/ec-1/ts" in row for row in rows)
+              and any("c2/ec-1/ts" in row for row in rows), f"{rows}")
+
+
+def test_explore_product_headline_is_the_routes_highest_ts():
+    print("\n#339: a product reads the highest TS on its route, and of two "
+          "routes the lower maximum wins")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        geometries = _graph_geometries()
+        folder, _prepared, _standins = _fixture_graph(
+            root, "graph-connect", _connect_items(geometries))
+        headings = _graph_headings(folder)
+        # P2's route is R -> P1 (the test's -75.00) then P1 -> P2 (-74.50);
+        # P3 goes on through -74.98, so its highest is still the -74.50 step.
+        highest = f"{_graph_height(-74.50):+.1f}"
+        own = f"{_graph_height(-74.98):+.1f}"
+        check("P2 and P3 both read the route's highest TS",
+              len(headings) >= 3 and highest in headings[1] and highest in headings[2],
+              f"{headings} wanted {highest}")
+        check("P3's own lower TS is not its headline",
+              own not in headings[2], f"{headings[2]}")
+        direct_root = root / "routes"
+        direct_root.mkdir()
+        direct, _prepared, _standins = _fixture_graph(
+            direct_root, "graph-routes", _routes_items(geometries))
+        routes = _graph_headings(direct)
+        indirect = f"{_graph_height(-74.50):+.1f}"
+        via_direct = f"{_graph_height(-74.10):+.1f}"
+        check("the lower maximum of the two routes wins",
+              len(routes) >= 2 and indirect in routes[1]
+              and via_direct not in routes[1], f"{routes}")
+
+
+def test_explore_products_sort_by_headline_and_unconnected_last():
+    print("\n#339: products sort by headline, and one with no connected route "
+          "comes last with no headline")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, _prepared, _standins = _fixture_graph(
+            root, "graph-connect", _connect_items(_graph_geometries()))
+        headings = _graph_headings(folder)
+        headed = [line for line in headings if "kJ/mol" in line]
+        unheaded = [line for line in headings if "kJ/mol" not in line]
+        values = [float(line.rsplit(" ", 2)[-2].replace("+", ""))
+                  for line in headed]
+        check("the connected products come first, cheapest first",
+              len(headed) == 3 and values == sorted(values), f"{headings}")
+        check("the product with no connected route is last with no headline",
+              len(unheaded) == 1 and headings[-1] is unheaded[0], f"{headings}")
+
+
+def test_explore_every_step_has_an_energy():
+    print("\n#339: every step shows both ends' complex energies against the "
+          "partners, labelled complex, and the screen's only where one matches")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, _prepared, _standins = _fixture_graph(
+            root, "graph-connect", _connect_items(_graph_geometries()))
+        text = (folder / "explore.md").read_text()
+        expected = f"{_graph_complex():+.1f}"
+        end_rows = [line for line in text.splitlines() if line.startswith("| `")]
+        check("both ends of every step carry a complex energy",
+              "complex (kJ/mol)" in text and end_rows
+              and all(expected in line for line in end_rows),
+              f"{len(end_rows)} rows, wanted {expected}: {end_rows[:4]}")
+        check("the screen's value is shown where a Candidate matches",
+              "(screen)" in text,
+              [line for line in text.splitlines() if "(screen)" in line][:3])
+
+
+def test_explore_names_species():
+    print("\n#339: a species reads enumeration's SMILES, a species with none "
+          "or with RDKit refused reads its formula, and a free H is ordinary")
+    import tempfile
+    from pathlib import Path
+    from unittest import mock
+
+    import orcamon.build.enumeration as chemistry
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        geometries = _graph_geometries()
+        folder, _prepared, _standins = _fixture_graph(
+            root, "graph-routes", _routes_items(geometries))
+        headings = _graph_headings(folder)
+        check("a species with a bond-order assignment reads its SMILES",
+              len(headings) >= 2 and "[H][H]" in headings[0]
+              and "C2H6" not in headings[0], f"{headings}")
+        check("a species with no assignment reads its formula",
+              len(headings) >= 2 and "C2H8" in headings[1], f"{headings}")
+        connecting_root = root / "connect"
+        connecting_root.mkdir()
+        connecting, _prepared, _standins = _fixture_graph(
+            connecting_root, "graph-connect", _connect_items(geometries))
+        heads = _graph_headings(connecting)
+        check("a free H atom is an ordinary species",
+              any(" + H" in line or "[H]" in line for line in heads), f"{heads}")
+        with mock.patch.object(chemistry, "bond_order_assignment",
+                               return_value=None):
+            code, out, err = _explore(root, folder, "--screen")
+        headings = _graph_headings(folder)
+        check("a species with no assignment reads its formula",
+              code == 0 and len(headings) >= 2 and "C2H6 + H2" in headings[0],
+              f"exit {code} {headings} {(out + err)[:200]}")
+        with mock.patch.object(chemistry, "bond_order_assignment",
+                               side_effect=RuntimeError("no RDKit")):
+            code, out, err = _explore(root, folder, "--screen")
+        headings = _graph_headings(folder)
+        check("a species with RDKit refused reads its formula",
+              code == 0 and len(headings) >= 2 and "C2H6 + H2" in headings[0],
+              f"exit {code} {headings} {(out + err)[:200]}")
+
+
+def test_explore_a_ts_is_never_dropped():
+    print("\n#339: a TS whose ends are one species is listed as no change of "
+          "bonds, and one with an unreadable IRC end in its own group, both "
+          "counted by TS found")
+    import shutil
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, _prepared, _standins = _fixture_graph(
+            root, "graph-connect", _connect_items(_graph_geometries()))
+        # c4's IRC ends cannot be read: its RC and PC folders are gone.
+        shutil.rmtree(folder / "c4/ec-1/ts/RC")
+        shutil.rmtree(folder / "c4/ec-1/ts/PC")
+        code, out, err = _explore(root, folder, "--screen")
+        text = (folder / "explore.md").read_text()
+        unreadable = text.split("## IRC ends not readable", 1)[-1].split("\n##", 1)[0]
+        check("the TS with an unreadable end is listed as not connected",
+              code == 0 and "c4/ec-1/ts" in unreadable
+              and "not connected" in unreadable, f"exit {code} {unreadable[:400]}")
+        check("it still has its height",
+              any(line.startswith("| c4/ec-1/ts")
+                  and line.split("|")[3].strip() not in ("", "\u2014")
+                  for line in unreadable.splitlines()),
+              unreadable[:400])
+        check("TS found counts it",
+              "TS found 5" in text,
+              [line for line in text.splitlines() if "TS found" in line])
+        check("a TS whose two ends are one species reads no change of bonds",
+              "no change of bonds" in text and "c5/ec-1/ts" in text,
+              [line for line in text.splitlines() if "no change" in line])
 
 
 def test_explore_push_peak_is_the_best_ec_and_top_picks_it():
@@ -25404,8 +25710,8 @@ def test_a_stop_keeps_earlier_candidates_and_the_real_counts():
               code == 0 and "ts: 1 Candidates \u00b7 TS found: 1 \u00b7 "
               "reactions: 1" in out, f"exit {code} {out[-400:]}")
         check("the table still holds the first Candidate's reaction",
-              "TS found 1" in table and "| 1 |" in table
-              and "forms C\u2013C" in table, f"{table[:500]}")
+              "TS found 1" in table and "**Step 1**" in table
+              and "c1/ec-1/ts" in table, f"{table[:800]}")
         check("and the stop's own note is printed",
               "exists" in out and "a draft never goes" in out, out[-300:])
 
@@ -37662,6 +37968,13 @@ SLOW_TESTS = [
     "test_explore_ts_height_is_against_the_partners",
     "test_explore_states_the_lowest_docked_complex_once",
     "test_explore_keeps_the_local_barrier_labelled",
+    "test_explore_marks_each_step_connected",
+    "test_explore_merges_a_step_and_its_reverse",
+    "test_explore_product_headline_is_the_routes_highest_ts",
+    "test_explore_products_sort_by_headline_and_unconnected_last",
+    "test_explore_every_step_has_an_energy",
+    "test_explore_names_species",
+    "test_explore_a_ts_is_never_dropped",
     "test_explore_reference_not_ready_says_why",
     "test_explore_failed_push_is_retried_once_the_fault_is_gone",
     "test_explore_ctrl_c_leaves_a_resumable_push_folder",
@@ -38186,6 +38499,13 @@ TESTS = [
     "test_explore_ts_height_is_against_the_partners",
     "test_explore_states_the_lowest_docked_complex_once",
     "test_explore_keeps_the_local_barrier_labelled",
+    "test_explore_marks_each_step_connected",
+    "test_explore_merges_a_step_and_its_reverse",
+    "test_explore_product_headline_is_the_routes_highest_ts",
+    "test_explore_products_sort_by_headline_and_unconnected_last",
+    "test_explore_every_step_has_an_energy",
+    "test_explore_names_species",
+    "test_explore_a_ts_is_never_dropped",
     "test_explore_reference_not_ready_says_why",
     "test_explore_push_peak_is_the_best_ec_and_top_picks_it",
     "test_explore_failed_push_is_retried_once_the_fault_is_gone",

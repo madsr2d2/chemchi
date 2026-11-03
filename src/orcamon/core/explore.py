@@ -781,9 +781,159 @@ def duplicate(reader, first: dict, other: dict) -> bool:
                for key in left)
 
 
+def _species_graph(labels, bonds) -> "cgr.Graph":
+    return cgr.graph(list(labels), [(one, other, "") for one, other in bonds])
+
+
+def _molecule_signature(labels, bonds) -> tuple:
+    """A cheap fingerprint before graph isomorphism: the elements, each
+    atom's degree and the bond count. Two molecules whose fingerprints differ
+    are different; equal ones are not necessarily alike (#339)."""
+    degree = {index: 0 for index in range(len(labels))}
+    for one, other in bonds:
+        degree[one] = degree.get(one, 0) + 1
+        degree[other] = degree.get(other, 0) + 1
+    colours = cgr.colours(list(labels), [(one, other, "") for one, other in bonds])
+    return (tuple(sorted(labels)), tuple(sorted(degree.values())), len(bonds),
+            tuple(sorted(colours)))
+
+
+def _hill_formula(labels) -> str:
+    """A molecule's formula in the Hill order: C, H, then the rest by
+    element name."""
+    counts = {}
+    for element in labels:
+        counts[element] = counts.get(element, 0) + 1
+    order = ([element for element in ("C", "H") if element in counts]
+             + sorted(element for element in counts if element not in ("C", "H")))
+    return "".join(element + (str(counts[element]) if counts[element] > 1 else "")
+                   for element in order)
+
+
+class Species:
+    """A species at an IRC end: the multiset of molecules it holds, each
+    molecule its connected bond graph with atoms unmapped (#339)."""
+
+    __slots__ = ("molecules",)
+
+    def __init__(self, molecules):
+        self.molecules = tuple(
+            (tuple(labels), tuple(sorted(tuple(sorted(pair)) for pair in bonds)))
+            for labels, bonds in molecules)
+
+    @property
+    def key(self) -> str:
+        """A stable key for a name a caller computes once per species."""
+        return " | ".join(
+            sorted(f"{_molecule_signature(labels, bonds)}:{_hill_formula(labels)}"
+                   for labels, bonds in self.molecules))
+
+    @property
+    def formula(self) -> str:
+        """The species' formula: its molecules' formulas, joined."""
+        return " + ".join(sorted(_hill_formula(labels)
+                                 for labels, _bonds in self.molecules))
+
+
+def _same_molecule(one, other) -> bool:
+    if _molecule_signature(*one) != _molecule_signature(*other):
+        return False
+    return cgr.mapping(_species_graph(*one), _species_graph(*other)) is not None
+
+
+def _match_molecules(ones, others) -> bool:
+    if not ones:
+        return True
+    head = ones[0]
+    for position, other in enumerate(others):
+        if _same_molecule(head, other) \
+                and _match_molecules(ones[1:], others[:position] + others[position + 1:]):
+            return True
+    return False
+
+
+def same_species(one, other, notes=None) -> bool:
+    """Whether two species are the same multiset of molecules, by graph
+    isomorphism. A comparison whose fingerprints agree but whose graphs do
+    not is noted, so a mapping limit is never silently a "different"
+    (#339, gate 5)."""
+    if len(one.molecules) != len(other.molecules):
+        return False
+    if sorted(_molecule_signature(*molecule) for molecule in one.molecules) \
+            != sorted(_molecule_signature(*molecule) for molecule in other.molecules):
+        return False
+    if _match_molecules(list(one.molecules), list(other.molecules)):
+        return True
+    if notes is not None:
+        notes.append("a species comparison reached the graph's mapping limit "
+                     "and read the two as different")
+    return False
+
+
+def _components(elements, bonds) -> list:
+    """The molecule each connected component of a bond graph is."""
+    neighbours = {index: set() for index in range(len(elements))}
+    for one, other in bonds:
+        neighbours[one].add(other)
+        neighbours[other].add(one)
+    seen, molecules = set(), []
+    for start in range(len(elements)):
+        if start in seen:
+            continue
+        stack, component = [start], []
+        seen.add(start)
+        while stack:
+            atom = stack.pop()
+            component.append(atom)
+            for other in neighbours[atom]:
+                if other not in seen:
+                    seen.add(other)
+                    stack.append(other)
+        place = {atom: position for position, atom in enumerate(sorted(component))}
+        labels = [elements[atom] for atom in sorted(component)]
+        found = sorted((place[one], place[other]) for one, other in bonds
+                       if one in place and other in place)
+        molecules.append((tuple(labels), tuple(found)))
+    return molecules
+
+
+def species_at(reader, job: str) -> Species | None:
+    """The species an IRC end's job holds, or None when its geometry or
+    bonds cannot be read."""
+    elements, bonds = reader.elements(job), reader.bonds(job)
+    if elements is None or bonds is None:
+        return None
+    return Species(_components(elements, bonds))
+
+
+def reactant_species(document: dict) -> Species:
+    """The reactants' species from the partners' own `elements` and `bonds`,
+    as `candidate_graph` reads them (#339, gate 4)."""
+    molecules = []
+    for partner in document["partners"]:
+        molecules.append((tuple(partner["elements"]),
+                          tuple(sorted(tuple(sorted(pair))
+                                       for pair in partner["bonds"]))))
+    return Species(molecules)
+
+
+def every_species(document: dict, records: list) -> list:
+    """Each distinct species the table names, reactants first: what a caller
+    needs to compute every name once (#339, gate 6)."""
+    found = [reactant_species(document)]
+    for record in records:
+        for species in record.get("species") or ():
+            if not any(same_species(species, other) for other in found):
+                found.append(species)
+    return found
+
+
 def ts_records(arm, tree, document: dict, candidates: list, cores: int) -> list:
     """Every passing TS the selected Candidates' jobs hold, with its
-    Candidate, its reaction and its barrier, duplicates merged."""
+    Candidate, its reaction, its two end species and its barrier, duplicates
+    merged. A passing TS whose IRC ends cannot be read is kept with
+    `unreadable`, so `TS found` counts it and the table still shows it
+    (#339)."""
     from . import graph as cgr
 
     reader = chain.Reader(arm, tree)
@@ -796,12 +946,10 @@ def ts_records(arm, tree, document: dict, candidates: list, cores: int) -> list:
             if not changed:
                 continue
             for job in passing(reader, ec, changed):
-                found = reaction_of(reader, job)
-                if found is None:
-                    continue
                 imaginary = reader.imaginary(job) or []
                 stiff = chain.stiff_modes(imaginary)
-                record = {
+                found = reaction_of(reader, job)
+                base = {
                     "candidate": candidate, "ec": ec, "job": job,
                     "energy": _energy(reader, job),
                     # The reaction mode is the stiffest, not whichever a
@@ -809,13 +957,20 @@ def ts_records(arm, tree, document: dict, candidates: list, cores: int) -> list:
                     # (#336).
                     "imaginary": stiff[0]["cm1"] if stiff else 0.0,
                     "imaginary_modes": [mode["cm1"] for mode in imaginary],
-                    "reaction": found,
-                    "barrier": barrier(reader, job, found),
                     "pairs": changed,
                 }
+                if found is None:
+                    records.append({**base, "reaction": None, "species": None,
+                                    "barrier": None, "unreadable": True})
+                    continue
+                rc = species_at(reader, found["rc"])
+                pc = species_at(reader, found["pc"])
+                record = {**base, "reaction": found, "species": (rc, pc),
+                          "barrier": barrier(reader, job, found)}
                 same_rows = [item for item in records
-                             if cgr.mapping(item["reaction"]["graph"],
-                                            found["graph"]) is not None]
+                             if item.get("reaction") is not None
+                             and cgr.mapping(item["reaction"]["graph"],
+                                             found["graph"]) is not None]
                 merged = False
                 for item in same_rows:
                     if duplicate(reader, item, record):
@@ -1389,13 +1544,25 @@ def _reaction_energy_kj(document: dict, reaction: dict):
     return None if energy is None else energy * KCAL_TO_KJ
 
 
+def _same_step(one, other) -> bool:
+    left, right = one
+    first, second = other
+    return ((same_species(left, first) and same_species(right, second))
+            or (same_species(left, second) and same_species(right, first)))
+
+
 def reaction_groups(records: list) -> list:
-    """The observed reactions `records` hold, one group of distinct TSs each,
-    in the order the first TS of each was found."""
+    """The observed steps `records` hold, one group of distinct TSs each, in
+    the order the first TS of each was found. A step is the unordered pair of
+    its two end species, so a step and its reverse are one group; a TS whose
+    IRC ends cannot be read is no step (#339)."""
     groups: list = []
     for record in records:
+        species = record.get("species")
+        if not species:
+            continue
         for group in groups:
-            if _same_reaction(group[0], record):
+            if _same_step(group[0]["species"], species):
                 group.append(record)
                 break
         else:
@@ -1617,7 +1784,8 @@ def _kept_count(document: dict, counts: dict) -> int:
 
 def summary_head(document: dict, counts: dict, tree=None, reader=None,
                  reference: dict | None = None,
-                 reference_note: str | None = None) -> list:
+                 reference_note: str | None = None,
+                 first_steps: int | None = None) -> list:
     """`explore.md`'s head: the partners, the level and solvent, the bounds
     and ceiling, where the folder stands, the funnel and counts that `--ts`
     prints, and the reference the TS heights are measured from (#337,
@@ -1630,7 +1798,8 @@ def summary_head(document: dict, counts: dict, tree=None, reader=None,
               f"stable {counts['stable']} \u2192 "
               f"under the ceiling {_kept_count(document, counts)} \u2192 "
               f"pushed {counts['pushed']} \u2192 searched {counts['searched']}"),
-             f"TS found {counts['ts']} \u00b7 reactions {counts['reactions']}",
+             (f"First steps {first_steps} \u00b7 " if first_steps is not None else "")
+             + f"TS found {counts['ts']} \u00b7 reactions {counts['reactions']}",
              ""]
     if reference is not None:
         value = None
@@ -1648,56 +1817,331 @@ def summary_head(document: dict, counts: dict, tree=None, reader=None,
     return lines
 
 
+class Step:
+    """One observed step: the unordered pair of its IRC end species and every
+    distinct TS that reached it. `state` is `first`, `later` or `not
+    connected`; `no_change` marks a TS whose two ends are one species, which
+    adds no route (#339)."""
+
+    __slots__ = ("records", "ends", "energies", "height", "barrier",
+                 "screen_kj", "no_change", "state", "parent", "product_end",
+                 "number", "node")
+
+    def __init__(self):
+        self.records = []
+        self.ends = ()
+        self.energies = (None, None)
+        self.height = None
+        self.barrier = None
+        self.screen_kj = None
+        self.no_change = False
+        self.state = "not connected"
+        self.parent = None
+        self.product_end = 1
+        self.number = 0
+        self.node = (0, 0)
+
+
+def _step_key(step) -> tuple:
+    record = step.records[0]
+    return (record["job"], record["candidate"].get("rank", 0))
+
+
+def _find_node(nodes, species, notes) -> int:
+    for index, node in enumerate(nodes):
+        if same_species(species, node, notes):
+            return index
+    nodes.append(species)
+    return len(nodes) - 1
+
+
+def _build_steps(reader, document: dict, records: list,
+                 reference: dict | None, notes: list) -> list:
+    """Every observed step, its ends and the facts the table prints."""
+    steps = []
+    for group in reaction_groups(records):
+        step = Step()
+        step.records = group
+        step.ends = group[0]["species"]
+        heights = [height(record.get("energy"), reference) for record in group]
+        heights = [value for value in heights if value is not None]
+        step.height = min(heights) if heights else None
+        barriers = [record["barrier"] for record in group
+                    if record.get("barrier") is not None]
+        step.barrier = min(barriers) if barriers else None
+        rc, pc = group[0]["reaction"]["rc"], group[0]["reaction"]["pc"]
+        step.energies = (_energy(reader, rc), _energy(reader, pc))
+        for record in group:
+            value = _reaction_energy_kj(document, record["reaction"])
+            if value is not None:
+                step.screen_kj = value
+                break
+        step.no_change = same_species(step.ends[0], step.ends[1], notes)
+        steps.append(step)
+    return steps
+
+
+def _route(steps, reactants, notes):
+    """The species nodes, which are connected to the reactants, the BFS route
+    tree that names a later step's parent, and the minimax headline: the
+    lowest, over connected routes, of the route's highest TS height (#339)."""
+    nodes = [reactants]
+
+    def node_index(species):
+        return _find_node(nodes, species, notes)
+
+    edges = []
+    for step in steps:
+        if step.no_change:
+            step.node = (node_index(step.ends[0]),) * 2
+            continue
+        u, v = node_index(step.ends[0]), node_index(step.ends[1])
+        if u == v:
+            step.no_change = True
+            step.node = (u, u)
+            continue
+        step.node = (u, v)
+        edges.append((step.height, _step_key(step), len(edges), step, u, v))
+    edges.sort(key=lambda item: (item[0] is None, item[0] or 0.0,
+                                 item[1], item[2]))
+
+    reach = [False] * len(nodes)
+    parent = [None] * len(nodes)
+    depth = [0] * len(nodes)
+    reach[0] = True
+    queue = [0]
+    while queue:
+        here = queue.pop(0)
+        for _weight, _key, _index, step, u, v in edges:
+            if u == here:
+                other = v
+            elif v == here:
+                other = u
+            else:
+                continue
+            if reach[other]:
+                continue
+            reach[other] = True
+            parent[other] = step
+            depth[other] = depth[here] + 1
+            queue.append(other)
+
+    infinite = float("inf")
+    dist = [infinite] * len(nodes)
+    dist[0] = 0.0
+    for _round in range(len(nodes) + 1):
+        changed = False
+        for weight, _key, _index, step, u, v in edges:
+            if weight is None:
+                continue
+            for first, second in ((u, v), (v, u)):
+                if dist[first] == infinite:
+                    continue
+                candidate = max(dist[first], weight)
+                if candidate < dist[second] - 1e-9:
+                    dist[second] = candidate
+                    changed = True
+        if not changed:
+            break
+    return nodes, reach, parent, depth, dist
+
+
+def _states(steps, reactants, nodes, reach, parent, depth, dist, notes) -> None:
+    """Give each step its connection state, its parent and the end it reaches
+    (#339, gates 8 and 11)."""
+    for step in steps:
+        u, v = step.node
+        if step.no_change:
+            if same_species(step.ends[0], reactants, notes):
+                step.state, step.product_end = "first", 0
+            elif reach[u] and parent[u] is not step:
+                step.state, step.parent = "later", parent[u]
+            elif reach[u]:
+                step.state, step.parent = "later", None
+                step.state = "not connected"
+            else:
+                step.state = "not connected"
+            continue
+        first0 = same_species(step.ends[0], reactants, notes)
+        first1 = same_species(step.ends[1], reactants, notes)
+        if first0 or first1:
+            step.state, step.product_end = "first", (1 if first0 else 0)
+            continue
+        if not reach[u] and not reach[v]:
+            step.state, step.product_end = "not connected", 1
+            continue
+        # The end whose route does not come through this step is the parent
+        # side; the other end is the child the step reaches.
+        parent_end = None
+        for index, node in ((0, u), (1, v)):
+            if reach[node] and parent[node] is not step:
+                parent_end = index
+                break
+        if parent_end is None:
+            step.state, step.product_end = "not connected", 1
+            continue
+        step.parent = parent[u if parent_end == 0 else v]
+        step.state = "later"
+        child = 1 - parent_end
+        child_node = u if child == 0 else v
+        parent_node = u if parent_end == 0 else v
+        if dist[u] != float("inf") or dist[v] != float("inf"):
+            best = max(dist[u], dist[v])
+            candidates = [index for index, value in ((0, dist[u]), (1, dist[v]))
+                          if value == best]
+            if len(candidates) == 1:
+                child = candidates[0]
+        elif depth[child_node] < depth[parent_node]:
+            # Equal headlines and no known height: the deeper end is the
+            # child in the route tree.
+            child = parent_end
+        step.product_end = child
+
+
+def _name(species, names) -> str:
+    return (names or {}).get(species.key) or species.formula
+
+
+def _state_text(step) -> str:
+    if step.state == "first":
+        text = "first"
+    elif step.state == "later":
+        text = (f"later (step {step.parent.number})"
+                if step.parent is not None and step.parent.number else "later")
+    else:
+        text = "not connected"
+    if step.no_change:
+        text += ", no change of bonds"
+    return text
+
+
+def _ordered_records(step) -> list:
+    return sorted(step.records,
+                  key=lambda item: (item["barrier"] is None,
+                                    item["barrier"] or 0.0, item["job"]))
+
+
+def _seed_paths(record) -> list:
+    return [f"{record['ec']}/opt", record["job"],
+            record["reaction"]["rc"], record["reaction"]["pc"]]
+
+
+def _render_step(step, reference, names) -> list:
+    left, right = step.ends
+    lines = [f"**Step {step.number}** `{_name(left, names)}` \u2192 "
+             f"`{_name(right, names)}` \u00b7 {_state_text(step)} \u00b7 "
+             f"height {_number(step.height, '+')} kJ/mol \u00b7 "
+             f"IRC-local {_number(step.barrier, '+')} kJ/mol", "",
+             "| end | complex (kJ/mol) | screen (kJ/mol) |",
+             "|---|---|---|"]
+    for index, species in enumerate(step.ends):
+        screen = ""
+        if index == 1 and step.screen_kj is not None:
+            screen = f"{_number(step.screen_kj, '+')} (screen)"
+        lines.append(f"| `{_name(species, names)}` | "
+                     f"{_number(height(step.energies[index], reference), '+')} | "
+                     f"{screen or _number(None)} |")
+    lines += ["",
+              "| TS | height (kJ/mol) | IRC-local (kJ/mol) | imaginary (cm-1) | candidate | seed set |",
+              "|---|---|---|---|---|---|"]
+    for record in _ordered_records(step):
+        lines.append(
+            f"| {record['job']} | "
+            f"{_number(height(record.get('energy'), reference), '+')} | "
+            f"{_number(record['barrier'], '+')} | "
+            f"{', '.join(f'{mode:.2f}' for mode in record['imaginary_modes'])} | "
+            f"c{record['candidate']['rank']} | "
+            + ", ".join(f"`{path}`" for path in _seed_paths(record)) + " |")
+    lines.append("")
+    return lines
+
+
 def render_table(document: dict, candidates: list, records: list,
                  misses: list, counts: dict, unsearched=None,
                  held=None, tree=None, reader=None,
                  reference: dict | None = None,
-                 reference_note: str | None = None) -> str:
-    """`explore.md`: the head, one row per observed reaction, then each
-    reaction's distinct TSs, then the Candidates that ended without one per
-    EC, and apart from them the Candidates a `--top` left unsearched, with
-    their push peak. `held` lists the selected Candidates whose search did
-    not start, each with its note; a Candidate that has not finished reads
-    `not finished`, not a miss (#323). Every TS shows its height above the
-    separated partners beside its IRC-local barrier (#338)."""
-    groups = reaction_groups(records)
-    groups.sort(key=lambda group: (min(item["barrier"] if item["barrier"]
-                                       is not None else float("inf")
-                                       for item in group),
-                                   changes_text(group[0]["reaction"]["changes"])))
-    lines = summary_head(document, counts, tree, reader, reference, reference_note)
-    lines += ["Barriers are exploratory GFN2-xTB, E(TS) \u2212 E(RC); \u0394G\u2021 has "
-              "no standard-state term here because RC, TS and PC are one species each.",
+                 reference_note: str | None = None,
+                 names: dict | None = None) -> str:
+    """`explore.md`: the head, then the products cheapest route first, each
+    with its steps, their ends and every distinct TS; then the Candidates
+    that ended without one per EC; then the refinement's next steps. A step
+    is the unordered pair of its ends, marked first, later (naming its step)
+    or not connected, and shows both ends' complex energies beside the
+    screen's. Every TS shows its height above the separated partners beside
+    its IRC-local barrier (#338, #339)."""
+    notes: list = []
+    reactants = reactant_species(document)
+    steps = _build_steps(reader, document, records, reference, notes)
+    nodes, reach, parent, depth, dist = _route(steps, reactants, notes)
+    _states(steps, reactants, nodes, reach, parent, depth, dist, notes)
+    first_steps = sum(1 for step in steps if step.state == "first")
+    lines = summary_head(document, counts, tree, reader, reference,
+                         reference_note, first_steps)
+    lines += ["Barriers are exploratory GFN2-xTB, E(TS) \u2212 E(RC) and every "
+              "height is E(TS) \u2212 E(separated partners); \u0394G\u2021 has no "
+              "standard-state term here because RC, TS and PC are one species each.",
               ""]
-    if groups:
-        lines += ["| reaction | changes | reaction energy (kJ/mol) | best barrier (kJ/mol) |",
-                  "|---|---|---|---|"]
-        for position, group in enumerate(groups, 1):
-            best = min(group, key=lambda item: (item["barrier"] is None,
-                                                item["barrier"] or 0.0))
+    groups: dict = {}
+    for step in steps:
+        if step.no_change and same_species(step.ends[0], reactants, notes):
+            groups.setdefault(-1, []).append(step)
+            continue
+        node = step.node[step.product_end]
+        groups.setdefault(node, []).append(step)
+    product_nodes = [node for node in groups if node != -1]
+    product_nodes.sort(key=lambda node: (
+        0 if dist[node] != float("inf") else 1,
+        dist[node] if dist[node] != float("inf") else 0.0,
+        depth[node], nodes[node].key))
+    first = 0
+    for node in product_nodes:
+        for step in sorted(groups[node],
+                           key=lambda item: (item.height is None,
+                                             item.height or 0.0,
+                                             _step_key(item))):
+            step.number = first + 1
+            first += 1
+    number = first
+    for step in sorted(groups.get(-1, []), key=_step_key):
+        step.number = number + 1
+        number += 1
+
+    lines += ["## Products, cheapest route first", ""]
+    if not product_nodes and not groups.get(-1):
+        lines += ["No reaction reached a product.", ""]
+    for position, node in enumerate(product_nodes, 1):
+        headline = None if dist[node] == float("inf") else dist[node]
+        heading = f"### {position}. `{_name(nodes[node], names)}`"
+        if headline is not None:
+            heading += f" \u00b7 {_number(headline, '+')} kJ/mol"
+        lines += [heading, ""]
+        for step in sorted(groups[node],
+                           key=lambda item: (item.height is None,
+                                             item.height or 0.0,
+                                             _step_key(item))):
+            lines += _render_step(step, reference, names)
+    if groups.get(-1):
+        lines += [f"### No change of bonds: `{_name(reactants, names)}`", ""]
+        for step in sorted(groups[-1], key=_step_key):
+            lines += _render_step(step, reference, names)
+
+    unreadable = [record for record in records if record.get("unreadable")]
+    if unreadable:
+        lines += ["## IRC ends not readable", "",
+                  "Each TS's IRC end could not be read, so it is not connected.",
+                  "",
+                  "| TS | state | height (kJ/mol) | imaginary (cm-1) | candidate | seed set |",
+                  "|---|---|---|---|---|---|"]
+        for record in sorted(unreadable, key=lambda item: item["job"]):
+            seed = [f"{record['ec']}/opt", record["job"]]
             lines.append(
-                f"| {position} | {changes_text(best['reaction']['changes'])} | "
-                f"{_number(_reaction_energy_kj(document, best['reaction']))} | "
-                f"{_number(best['barrier'], '+')} |")
+                f"| {record['job']} | not connected | "
+                f"{_number(height(record.get('energy'), reference), '+')} | "
+                f"{', '.join(f'{mode:.2f}' for mode in record['imaginary_modes'])} | "
+                f"c{record['candidate']['rank']} | "
+                + ", ".join(f"`{path}`" for path in seed) + " |")
         lines.append("")
-        for position, group in enumerate(groups, 1):
-            ordered = sorted(group, key=lambda item: (item["barrier"] is None,
-                                                      item["barrier"] or 0.0))
-            lines += [f"## Reaction {position} \u00b7 "
-                      f"{changes_text(ordered[0]['reaction']['changes'])}", "",
-                      "| TS | height (kJ/mol) | IRC-local (kJ/mol) | imaginary (cm-1) | candidate | seed set |",
-                      "|---|---|---|---|---|---|"]
-            for record in ordered:
-                seed = (f"{record['ec']}/opt", record["job"],
-                        record["reaction"]["rc"], record["reaction"]["pc"])
-                lines.append(
-                    f"| {record['job']} | "
-                    f"{_number(height(record.get('energy'), reference), '+')} | "
-                    f"{_number(record['barrier'], '+')} | "
-                    f"{', '.join(f'{mode:.2f}' for mode in record['imaginary_modes'])} | "
-                    f"c{record['candidate']['rank']} | "
-                    + ", ".join(f"`{path}`" for path in seed) + " |")
-            lines.append("")
+
     lines += ["## Candidates with no TS, and why", ""]
     for candidate, stage in misses:
         if stage.startswith(NOT_FINISHED + ":"):
@@ -1720,6 +2164,26 @@ def render_table(document: dict, candidates: list, records: list,
         lines.append(f"- c{candidate['rank']} not searched: its push peak is "
                      f"{_number(peak, '+')} kJ/mol; raise --top to search it")
     if unsearched:
+        lines.append("")
+
+    lines += ["## Next steps: refining a Seed set", ""]
+    connected = [step for step in steps if step.state in ("first", "later")]
+    connected.sort(key=lambda step: (step.height is None, step.height or 0.0,
+                                     step.number))
+    if not connected:
+        lines += ["No connected step has a Seed set to refine.", ""]
+    for step in connected:
+        record = _ordered_records(step)[0]
+        lines.append(
+            f"- Step {step.number} (`{record['job']}`, height "
+            f"{_number(step.height, '+')} kJ/mol): refine with `ts-multilevel.md` "
+            "from Seed set "
+            + ", ".join(f"`{path}`" for path in _seed_paths(record)) + ".")
+    if connected:
+        lines.append("")
+    for note in notes:
+        lines.append(f"Note: {note}")
+    if notes:
         lines.append("")
     return "\n".join(lines)
 

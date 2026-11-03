@@ -132,6 +132,14 @@ def _products(labels, bonds, charge):
             for fragment in fragments]
 
 
+def bond_order_assignment(labels, bonds, charge):
+    """The product molecules `bonds` give at `charge`, made public for the
+    names `explore.md` prints (#339, gate 6): each fragment's canonical
+    SMILES, charge and unpaired electrons, or None when RDKit cannot assign
+    valid bond orders and sanitise the result."""
+    return _products(labels, bonds, charge)
+
+
 def _symmetry_key(labels, before, after) -> str:
     """The set's symmetry class: RDKit's canonical SMILES of the set encoded
     as one molecule, its kept bonds single, formed bonds double and broken
