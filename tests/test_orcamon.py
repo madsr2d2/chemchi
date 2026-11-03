@@ -24272,6 +24272,7 @@ def test_explore_rewrites_a_never_run_neb_ts_for_the_ts_tier():
           "tier's PAL and one %geom block holding MaxIter 400")
     import tempfile
     from pathlib import Path
+    from unittest import mock
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
@@ -24279,7 +24280,14 @@ def test_explore_rewrites_a_never_run_neb_ts_for_the_ts_tier():
         job = _bench_job(folder, "c1/ec-1/ts", "! XTB NEB-TS Freq PAL2",
                          _bench_pair_atoms(2.00))
         standins = _bench_arm_standins(root)
-        with _explore_chain_env(root, folder, prepared):
+        # `run` refuses PAL8 with no mpirun on PATH, and not every machine has one.
+        mpi = root / "mpi"
+        mpi.mkdir()
+        (mpi / "mpirun").write_text("#!/bin/sh\n")
+        (mpi / "mpirun").chmod(0o755)
+        path = f"{mpi}{os.pathsep}{os.environ.get('PATH', '')}"
+        with _explore_chain_env(root, folder, prepared), \
+                mock.patch.dict(os.environ, {"PATH": path}):
             code, out, err = _explore(root, folder, "--ts",
                                       *_explore_binaries(root, standins),
                                       "--cores", "8")
@@ -25058,6 +25066,33 @@ def test_stopped_neb_rerun_that_is_cut_does_not_read_job_failed_from_its_old_rec
             os.environ.pop("REVIEW_HANG", None)
 
 
+@contextlib.contextmanager
+def _standin_running_in(standins, job):
+    """A stand-in ORCA really running in `job`, for as long as the block lasts.
+    A fresh output alone reads running only where a scheduler's probe cannot
+    tell; the process table says stopped."""
+    import subprocess
+    import time
+
+    pidfile = standins["orca"].parent / "running.pid"
+    process = subprocess.Popen(
+        [str(standins["orca"]), "job.inp"], cwd=job,
+        env={**os.environ, "ORCAMON_TEST_SLEEP": "1",
+             "ORCAMON_TEST_PIDFILE": str(pidfile)})
+    try:
+        # It writes the file after it has renamed itself.
+        deadline = time.monotonic() + 30
+        while not (pidfile.is_file() and pidfile.read_text().strip()):
+            if time.monotonic() > deadline:
+                raise TimeoutError("the stand-in ORCA did not start")
+            time.sleep(0.01)
+        yield
+    finally:
+        process.kill()
+        process.wait()
+        pidfile.unlink(missing_ok=True)
+
+
 def test_a_running_ec_and_a_gate_failed_ec_read_gate_failed():
     print("\n#323: a Candidate with one running EC and one gate failed EC "
           "keeps the gate failed EC's stage")
@@ -25073,18 +25108,18 @@ def test_a_running_ec_and_a_gate_failed_ec_read_gate_failed():
                                       *_explore_binaries(root, standins),
                                       "--cores", "1")
             both = _explore_status_row(root, folder)
-            # The first EC's fallback is running again: its output is fresh.
+            # The first EC's fallback is running again.
             (folder / "c1/ec-1/push/ts/job.out").write_text("running\n")
-            status = _explore_status_row(root, folder)
+            with _standin_running_in(standins, folder / "c1/ec-1/push/ts"):
+                status = _explore_status_row(root, folder)
+                # With only the running EC left, it reads not finished.
+                import shutil
+                shutil.rmtree(folder / "c1/ec-2/ts")
+                shutil.rmtree(folder / "c1/ec-2/push/ts")
+                alone = _explore_status_row(root, folder)
         check("both ECs failed the gate before", "gate failed" in both, both)
         check("one running EC does not hide the other's stage",
               "gate failed" in status and "not finished" not in status, status)
-        # With only the running EC left, it reads not finished.
-        import shutil
-        shutil.rmtree(folder / "c1/ec-2/ts")
-        shutil.rmtree(folder / "c1/ec-2/push/ts")
-        with _explore_chain_env(root, folder, prepared):
-            alone = _explore_status_row(root, folder)
         check("the running EC alone reads not finished",
               "not finished: c1/ec-1/push/ts (running)" in alone, alone)
 
@@ -36622,6 +36657,18 @@ def test_a_shebang_only_the_kernel_reads_still_starts_the_helper():
             reader.close()
 
 
+def _reply_or_decode_error(read, *args, **kwargs):
+    """A read's reply. Where the locale writes a bad folder name's raw byte, as
+    C.UTF-8 does, `subprocess.run(text=True)` raises instead of replying: the
+    error then stands in as the reply, with the undecodable bytes it holds."""
+    import subprocess
+
+    try:
+        return read(*args, **kwargs)
+    except UnicodeDecodeError as error:
+        return subprocess.CompletedProcess([], "undecodable", repr(error), "")
+
+
 def test_a_read_that_cannot_finish_normally_is_the_real_processs_answer():
     print("\n#326 review: text and failures the helper cannot reproduce are "
           "byte-identical too: a bad folder name, a locale, a carriage return")
@@ -36643,19 +36690,26 @@ def test_a_read_that_cannot_finish_normally_is_the_real_processs_answer():
             b"! XTB2 Opt\r\n# a comment\rmore\r\n* xyz 0 1\r\nH 0 0 0\r\nH 0 0 0.74\r\n*\r\n")
         with explore.launcher() as (bin_dir, env):
             arm = explore.Arm(bin_dir, env)
-            reader = chain.Reader(arm, tree)
             cases = (["input", os.fsdecode(b"caf\xe9")],
                      ["input", "crlf"],
                      ["show", "no\rsuch"],
                      ["show", "opt", "--bogus"],
                      ["show", "nøpe"])
             check_env = arm.check_env(tree)
+            import subprocess
             for argv in cases:
-                helper, real = _read_helper_pair(reader, bin_dir, check_env, tree, *argv)
+                # A reply that cannot be decoded ends a reader's helper, so each
+                # case gets its own, and the later ones still reach a helper.
+                reader = chain.Reader(arm, tree)
+                helper = _reply_or_decode_error(reader.command, *argv)
+                reader.close()
+                real = _reply_or_decode_error(
+                    subprocess.run, [str(bin_dir / "orcamon"), *argv], cwd=tree,
+                    env=check_env, capture_output=True, text=True)
                 # A traceback names the script it ran from, here the same shim.
                 check(f"{argv!r}: the real process's reply", _same_reply(helper, real),
                       _read_helper_report(repr(argv), helper, real))
-            import subprocess
+            reader = chain.Reader(arm, tree)
             request = dict(check_env, LC_ALL="C")
             helper = reader.command("show", "nøpe", env=request)
             real = subprocess.run([str(bin_dir / "orcamon"), "show", "nøpe"],
