@@ -27,4 +27,4 @@ TAIL_CAP = 400
 # pose (D10).
 POINT_HELP = ("a point on an IRC or NEB path, a CREST ensemble or an ORCA-DOCKER pose set: "
               "the signed IRC point (0 is the TS, negative is backward), the NEB image, the "
-              "conformer (1 is the lowest), or the DOCKER structure number")
+              "conformer (1 is the lowest), or the DOCKER pose (1 is the lowest by energy)")

@@ -39,6 +39,9 @@ class PathPoint:
     monitors: dict = field(default_factory=dict)
     energy_label: str | None = None
     source: str = ""          # the file the atoms came from, "" when none
+    # An ORCA-DOCKER pose knows which guest structure it came from: ORCA's
+    # own guest number, or None for a pose file whose output named no guest.
+    guest: int | None = None
     scan_step: None = None
     cycle: int = 0
     key: None = None
@@ -52,14 +55,12 @@ class PathView:
     kind: str
     points: list              # PathPoint, in path order
     focus: int                # index into `points` the chart rings while following (D6)
-    # An ORCA-DOCKER pose set only: ORCA's structure number of the pose the
-    # docked-complex file holds, and that file's name; None when no pose
-    # matched it.
+    # An ORCA-DOCKER pose set only: the point index of the pose the
+    # docked-complex file holds, its label, and that file's name; None when
+    # no pose matched it.
     docked: int | None = None
     docked_file: str | None = None
-    # An ORCA-DOCKER job of several guest structures only: its points are the
-    # guests' best complexes, not poses, so the text calls them guests.
-    per_guest: bool = False
+    docked_label: str | None = None
 
 
 # Trajectory file name -> its frames, keyed on (path, mtime_ns, size). The
@@ -115,7 +116,7 @@ def reaction_path(job) -> PathView | None:
         # termination line makes that ensemble a result (D6, D10).
         return _ensemble_path(job)
     if state.docker_poses_file:
-        view = _docker_path(job)
+        view = _docker_pose_path(job)
         if view is not None:
             return view
     backward = state.irc_rows.get("backward", [])
@@ -415,25 +416,17 @@ _DOCKER_POSE_RE = re.compile(r"^\s*(\d+)\s+Eopt=(-?\d+\.\d+)\s*\(Eh\)\s+Einter=(
 
 def _docker_per_guest(state) -> bool:
     """Whether a DOCKER job docked several guest structures, each
-    independently: the one shape read as one point per guest. Any other
-    output -- one structure, or another approach such as cumulative docking
-    -- keeps the pose-by-pose reading."""
+    independently: the shape whose summary names one docked guest. Every
+    DOCKER job's poses are read pose by pose, whether it docked one guest or
+    several."""
     return (state.docker_structures_read is not None
             and state.docker_structures_read > 1
             and (state.docker_approach or "").lower() == "independent")
 
 
-def _docker_path(job) -> PathView | None:
-    """An ORCA-DOCKER job's result as a path: one point per guest structure
-    when the job docked several independently, one point per pose otherwise."""
-    if _docker_per_guest(job.state):
-        return _docker_guest_path(job)
-    return _docker_pose_path(job)
-
-
 def _last_docker_guest(state) -> int | None:
-    """ORCA's number for the guest whose pose file is the LAST section's --
-    the one the one-guest, pose-by-pose reading follows."""
+    """ORCA's number for the guest whose pose file is the LAST section's, or
+    None when no section named a file."""
     return next((g for g, guest in sorted(state.docker_guests.items())
                  if guest.poses_file == state.docker_poses_file), None)
 
@@ -442,18 +435,19 @@ def docker_guest_of(job, point) -> int | None:
     """The guest structure the DOCKER job's geometry `point` came from, or
     None when the point is not one of the DOCKER result's geometries.
 
-    A per-guest path point's guest is ORCA's own number, which is its index; a
-    pose of the pose-by-pose reading belongs to the section whose file it came
-    from. The docked complex -- the file the result's `Docked structures saved
-    to` line names, never a pose set -- is the guest `The lowest energy
-    structure was G` names, or the last section's guest when the output
-    printed no such line. `derive` reads the complex's charge from this
-    guest's section or its structure in the guest file."""
+    A pose carries ORCA's guest number in `guest`; a pose from an output that
+    named no guest belongs to the last section's. The docked complex -- the
+    file the result's `Docked structures saved to` line names, never a pose
+    set -- is the guest `The lowest energy structure was G` names, or the last
+    section's guest when the output printed no such line. `derive` reads the
+    complex's charge from this guest's section or its structure in the guest
+    file."""
     state = job.state
     if not state.docker_poses_file:
         return None
     if getattr(point, "kind", None) == "docker":
-        return point.index if _docker_per_guest(state) else _last_docker_guest(state)
+        guest = getattr(point, "guest", None)
+        return guest if guest is not None else _last_docker_guest(state)
     docked = state.result_geometry_file
     if docked is None or getattr(point, "source", None) != docked:
         return None
@@ -476,47 +470,76 @@ def docker_guest_charge(state, guest: int) -> tuple | None:
     return state.docker_charges[k] if k < len(state.docker_charges) else None
 
 
+def _docker_sources(state) -> list[tuple]:
+    """Every `(guest, pose file)` a DOCKER job wrote, guest first: each
+    section's own file, or the last file the output named when no section
+    did. A file named twice is read once."""
+    sources = [(g, guest.poses_file) for g, guest in sorted(state.docker_guests.items())
+               if guest.poses_file]
+    if not sources and state.docker_poses_file:
+        sources = [(None, state.docker_poses_file)]
+    seen, unique = set(), []
+    for guest, name in sources:
+        if name in seen:
+            continue
+        seen.add(name)
+        unique.append((guest, name))
+    return unique
+
+
 def _docker_pose_path(job) -> PathView | None:
-    """An ORCA-DOCKER job's optimized pose set as a path (D3): one point per
-    frame of the file the job's `All optimized structures saved to` line
-    names, each named by ORCA's own structure number from the frame's comment
-    -- never by its position in the file -- with its dE from the lowest Eopt
-    and ORCA's interaction energy in kcal/mol as a monitor (D5). The docked
-    complex's pose is the focus and carries ORCA's number in `docked` (D6);
-    focus 0 and `docked` None when no pose matched it."""
+    """An ORCA-DOCKER job's optimized poses as a path (D3), on every DOCKER
+    job: one point per pose frame of every pose file the output named, however
+    many guests it docked. Poses are numbered from 1 upward by ascending Eopt
+    -- ORCA's structure numbers repeat across guests, so they are not the
+    numbering -- and each keeps ORCA's own structure number in its label:
+    `structure N` for a one-guest job, `guest G · structure N` when the job
+    docked several. Each carries its dE from the lowest Eopt, ORCA's
+    interaction energy in kcal/mol as a monitor (D5), and the guest it came
+    from. The docked complex's pose is the focus and carries its point index
+    in `docked` and its label in `docked_label` (D6); focus 0 and `docked`
+    None when no pose matched it."""
     state = job.state
-    name = state.docker_poses_file
-    frames = _frames(state.path / name)
-    if not frames:
+    sources = _docker_sources(state)
+    if not sources:
         return None
     docked_name = state.result_geometry_file
-    if docked_name is None or docked_name == name:
+    if docked_name in {name for _g, name in sources}:
         docked_name = None
-    signature = (_stamp(state.path / name),
-                 _stamp(state.path / docked_name) if docked_name else None)
+    signature = (tuple(sources), state.docker_docked_guest,
+                 _stamp(state.path / docked_name) if docked_name else None,
+                 tuple(_stamp(state.path / name) for _g, name in sources))
     cached = getattr(job, "path_view", None)
     if cached is not None and cached[0] == signature:
         return cached[1]
     poses = []
-    seen: set[int] = set()
-    for comment, atoms in frames:
-        m = _DOCKER_POSE_RE.match(comment)
-        if m is None:
-            break
-        n = int(m.group(1))
-        if n in seen:
-            break
-        seen.add(n)
-        poses.append((n, float(m.group(2)), float(m.group(3)), atoms))
+    for guest, name in sources:
+        seen: set[int] = set()
+        for comment, atoms in _frames(state.path / name):
+            m = _DOCKER_POSE_RE.match(comment)
+            if m is None:
+                break
+            n = int(m.group(1))
+            if n in seen:
+                break
+            seen.add(n)
+            poses.append((guest, n, float(m.group(2)), float(m.group(3)), atoms, name))
     if not poses:
         return None
-    lowest = min(eopt for _n, eopt, _einter, _atoms in poses)
+    # ORCA writes each file lowest energy first; the pool's numbers are the
+    # energies' own order across every file. A tie keeps guest then structure
+    # order, so the numbering is stable.
+    poses.sort(key=lambda p: (p[2], p[0] if p[0] is not None else 0, p[1]))
+    lowest = poses[0][2]
+    several = len({guest for guest, _n, _e, _i, _a, _f in poses if guest is not None}) > 1
     points = [PathPoint(
-        kind="docker", index=n, label=f"structure {n}", energy=eopt,
-        de_kj_mol=(eopt - lowest) * EH_TO_KJ_PER_MOL, atoms=atoms,
-        monitors={"Einter_kcal_mol": einter}, source=name,
-    ) for n, eopt, einter, atoms in poses]
-    focus, docked = 0, None
+        kind="docker", index=k + 1,
+        label=(f"guest {guest} · structure {n}" if several and guest is not None
+               else f"structure {n}"),
+        energy=eopt, de_kj_mol=(eopt - lowest) * EH_TO_KJ_PER_MOL, atoms=atoms,
+        monitors={"Einter_kcal_mol": einter}, source=name, guest=guest,
+    ) for k, (guest, n, eopt, einter, atoms, name) in enumerate(poses)]
+    focus, docked, docked_label = 0, None, None
     docked_frames = _frames(state.path / docked_name) if docked_name else []
     if docked_frames:
         m = re.search(r"-?\d+\.\d+", docked_frames[0][0])
@@ -525,63 +548,10 @@ def _docker_pose_path(job) -> PathView | None:
             for k, point in enumerate(points):
                 if (abs(point.energy - energy) < 1e-8
                         and len(point.atoms) == len(docked_frames[0][1])):
-                    focus, docked = k, point.index
+                    focus, docked, docked_label = k, point.index, point.label
                     break
     view = PathView("docker", points, focus, docked,
-                    docked_name if docked is not None else None)
-    job.path_view = (signature, view)
-    return view
-
-
-def _docker_guest_path(job) -> PathView | None:
-    """A DOCKER job that docked several guest structures independently, as a
-    path of one point per guest: guest G's best complex, named `guest G`, with
-    the Eopt and Einter of its `LOWEST INTERACTION ENERGY` pose -- the pose
-    ORCA's number P names in that guest's own pose file, not the frame it sits
-    at. A guest whose section printed no such line gives no point, and the
-    other guests keep ORCA's numbers. The point `The lowest energy structure
-    was G` names is the focus and carries G in `docked`; focus 0 and `docked`
-    None until that line prints. None when no guest has a best pose yet."""
-    state = job.state
-    guest_files = tuple(
-        (g, guest.poses_file, guest.lowest_pose)
-        for g, guest in sorted(state.docker_guests.items()))
-    docked_name = state.result_geometry_file
-    if docked_name in {guest.poses_file for guest in state.docker_guests.values()}:
-        docked_name = None
-    signature = (guest_files, state.docker_docked_guest,
-                 _stamp(state.path / docked_name) if docked_name else None,
-                 tuple(_stamp(state.path / name) for _g, name, _p in guest_files))
-    cached = getattr(job, "path_view", None)
-    if cached is not None and cached[0] == signature:
-        return cached[1]
-    best = []
-    for g, guest in sorted(state.docker_guests.items()):
-        if guest.lowest_pose is None:
-            continue
-        for comment, atoms in _frames(state.path / guest.poses_file):
-            m = _DOCKER_POSE_RE.match(comment)
-            if m is None:
-                break
-            if int(m.group(1)) == guest.lowest_pose:
-                best.append((g, guest.poses_file, float(m.group(2)),
-                             float(m.group(3)), atoms))
-                break
-    if not best:
-        return None
-    lowest = min(eopt for _g, _name, eopt, _einter, _atoms in best)
-    points = [PathPoint(
-        kind="docker", index=g, label=f"guest {g}", energy=eopt,
-        de_kj_mol=(eopt - lowest) * EH_TO_KJ_PER_MOL, atoms=atoms,
-        monitors={"Einter_kcal_mol": einter}, source=name,
-    ) for g, name, eopt, einter, atoms in best]
-    focus, docked = 0, None
-    for k, point in enumerate(points):
-        if point.index == state.docker_docked_guest:
-            focus, docked = k, point.index
-            break
-    view = PathView("docker", points, focus, docked,
-                    docked_name if docked is not None else None, per_guest=True)
+                    docked_name if docked is not None else None, docked_label)
     job.path_view = (signature, view)
     return view
 

@@ -108,20 +108,16 @@ monitored internals. `orcamon geom JOB --point N` gives one point's geometry:
 N is the signed IRC point (0 is the TS, negative is backward) or the NEB
 image. An NEB path is the CURRENT one: ORCA rewrites it every iteration.
 
-On an ORCA-DOCKER job, `orcamon energies JOB` lists the optimized poses in
-the order ORCA's pose file holds them (lowest energy first), each by
-ORCA's own structure number, with its dE from the lowest pose and ORCA's
-interaction energy in kcal/mol, and names the structure the docked-complex
-file holds. `--point N` is structure N for `geom`, `measure`,
-`connectivity`, `derive` and `focus`: the number in ORCA's `LOWEST
-INTERACTION ENERGY … (structure N)` line, which is not the pose's
-position in the file. A job whose guest file held several structures docks
-each one independently, and there `energies` gives one point per guest --
-that guest's best pose -- labelled `guest G`, with its dE from the best
-guest; `--point G` is guest G, and the text names the guest whose complex
-the docked-complex file holds. `show` and `ls` name that guest too
-(`guest G docked`), not a pose number. Use these rather than reading the pose files
-yourself.
+On an ORCA-DOCKER job, `orcamon energies JOB` lists every pose of every pose file
+the job wrote, numbered from 1 upward by ascending energy, so point 1 is always
+the lowest pose. Each label keeps ORCA's own structure number -- `structure N`
+for a one-guest job, `guest G · structure N` when it docked several -- with its
+dE from the lowest pose and ORCA's interaction energy in kcal/mol, and the
+output names the pose the docked-complex file holds. `--point N` is that
+energy-order number for `geom`, `measure`, `connectivity`, `derive` and `focus`;
+ORCA's structure number is in the label, not the point. `show` and `ls` name
+the docked guest of a job that docked several independently (`guest G docked`).
+Use these rather than reading the pose files yourself.
 
 On a relaxed scan, `orcamon energies JOB` ends with the largest energy
 change between neighbouring steps. A jump much larger than the others

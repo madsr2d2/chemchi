@@ -398,14 +398,9 @@ class ConvergencePlot(PlotextPlot):
                     self.plt.title(f"NEB: {len(points)} images, dE from {self.baseline[1]}")
                     self.plt.xlabel("image")
                 elif mode == "docker":
-                    if self._view is not None and self._view.per_guest:
-                        self.plt.title(f"ORCA-DOCKER: {len(points)} guests, "
-                                       f"dE from {self.baseline[1]}")
-                        self.plt.xlabel("guest (ORCA's number)")
-                    else:
-                        self.plt.title(f"ORCA-DOCKER: {len(points)} poses, "
-                                       f"dE from {self.baseline[1]}")
-                        self.plt.xlabel("structure (ORCA's number)")
+                    self.plt.title(f"ORCA-DOCKER: {len(points)} poses, "
+                                   f"dE from {self.baseline[1]}")
+                    self.plt.xlabel("pose (by ascending energy)")
                 elif mode == "live":
                     if points:
                         # CREST has written conformers: the chart plots them

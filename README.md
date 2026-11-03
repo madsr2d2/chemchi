@@ -539,12 +539,13 @@ the TUI, the chart's dots are the path's points and left/right scrub the
 geometry pane along it.
 
 An ORCA-DOCKER job's optimized poses are a path too. `orcamon energies JOB` lists every pose
-in the order ORCA's pose file holds them (lowest energy first). Each pose is named by ORCA's
-own structure number, with its dE from the lowest pose and ORCA's interaction energy
-(`Einter_kcal_mol`, kcal/mol), and the output says which structure `<basename>.docker.xyz`
-holds. `orcamon geom JOB --point N` gives structure N: the number ORCA's `LOWEST INTERACTION
-ENERGY … (structure N)` line uses, which is not the pose's position in the file. Without
-`--point`, `geom` gives the docked complex.
+of every pose file the job wrote, numbered from 1 upward by ascending energy, so point 1 is
+always the lowest pose. Each pose's label keeps ORCA's own structure number -- `structure N`
+for a one-guest job, `guest G · structure N` when the job docked several -- and its dE is from
+the lowest pose, with ORCA's interaction energy (`Einter_kcal_mol`, kcal/mol). The output
+names the pose `<basename>.docker.xyz` holds. `orcamon geom JOB --point N` gives point N: the
+energy-order number, not ORCA's structure number and not the frame's position in the file.
+Without `--point`, `geom` gives the docked complex.
 
 ## xtb and CREST
 
@@ -1557,7 +1558,7 @@ options:
   --point N             a point on an IRC or NEB path, a CREST ensemble or an ORCA-
                         DOCKER pose set: the signed IRC point (0 is the TS, negative is
                         backward), the NEB image, the conformer (1 is the lowest), or
-                        the DOCKER structure number
+                        the DOCKER pose (1 is the lowest by energy)
   --region {all,qm}     qm: only a multilayer job's high-level (QM1) atoms (default:
                         all)
   --atoms SPEC          only these atoms, by ORCA's 0-based numbers and inclusive ranges
@@ -1600,7 +1601,7 @@ options:
   --point N             a point on an IRC or NEB path, a CREST ensemble or an ORCA-
                         DOCKER pose set: the signed IRC point (0 is the TS, negative is
                         backward), the NEB image, the conformer (1 is the lowest), or
-                        the DOCKER structure number
+                        the DOCKER pose (1 is the lowest by energy)
   --json                print one JSON document instead of text
 ```
 
@@ -1635,13 +1636,13 @@ options:
   --a-point N           a path point of A: a point on an IRC or NEB path, a CREST
                         ensemble or an ORCA-DOCKER pose set: the signed IRC point (0 is
                         the TS, negative is backward), the NEB image, the conformer (1
-                        is the lowest), or the DOCKER structure number
+                        is the lowest), or the DOCKER pose (1 is the lowest by energy)
   --b-cycle C           optimization cycle of B
   --b-step S            scan step of B (its last cycle unless --b-cycle)
   --b-point N           a path point of B: a point on an IRC or NEB path, a CREST
                         ensemble or an ORCA-DOCKER pose set: the signed IRC point (0 is
                         the TS, negative is backward), the NEB image, the conformer (1
-                        is the lowest), or the DOCKER structure number
+                        is the lowest), or the DOCKER pose (1 is the lowest by energy)
   --top K               show at most K moved atoms (default: 8)
   --json                print one JSON document instead of text
   --max-lines N         cap on text output lines (default: 60)
@@ -1698,7 +1699,7 @@ options:
   --point N             a point on an IRC or NEB path, a CREST ensemble or an ORCA-
                         DOCKER pose set: the signed IRC point (0 is the TS, negative is
                         backward), the NEB image, the conformer (1 is the lowest), or
-                        the DOCKER structure number
+                        the DOCKER pose (1 is the lowest by energy)
   --save NAME           save the result under NAME for this job
   --list                list this job's saved selections
   --delete NAME         delete the saved selection NAME
@@ -1770,7 +1771,7 @@ options:
   --point N             a point on an IRC or NEB path, a CREST ensemble or an ORCA-
                         DOCKER pose set: the signed IRC point (0 is the TS, negative is
                         backward), the NEB image, the conformer (1 is the lowest), or
-                        the DOCKER structure number
+                        the DOCKER pose (1 is the lowest by energy)
   --json                print one JSON document instead of text
 ```
 
@@ -1901,7 +1902,7 @@ options:
   --point N             a point on an IRC or NEB path, a CREST ensemble or an ORCA-
                         DOCKER pose set: the signed IRC point (0 is the TS, negative is
                         backward), the NEB image, the conformer (1 is the lowest), or
-                        the DOCKER structure number
+                        the DOCKER pose (1 is the lowest by energy)
   --json                print one JSON document instead of text
 ```
 
@@ -2040,7 +2041,7 @@ options:
   --point N             a point on an IRC or NEB path, a CREST ensemble or an ORCA-
                         DOCKER pose set: the signed IRC point (0 is the TS, negative is
                         backward), the NEB image, the conformer (1 is the lowest), or
-                        the DOCKER structure number
+                        the DOCKER pose (1 is the lowest by energy)
   --json                print one JSON document instead of text
 ```
 
@@ -2079,7 +2080,7 @@ options:
   --point N             a point on an IRC or NEB path, a CREST ensemble or an ORCA-
                         DOCKER pose set: the signed IRC point (0 is the TS, negative is
                         backward), the NEB image, the conformer (1 is the lowest), or
-                        the DOCKER structure number
+                        the DOCKER pose (1 is the lowest by energy)
   --keywords LINE       replace the draft's ! lines with this one (e.g. "! B97-3c Opt");
                         omit to keep the source's. The written line must run an
                         optimizer
@@ -2155,7 +2156,7 @@ options:
   --point N             a point on an IRC or NEB path, a CREST ensemble or an ORCA-
                         DOCKER pose set: the signed IRC point (0 is the TS, negative is
                         backward), the NEB image, the conformer (1 is the lowest), or
-                        the DOCKER structure number
+                        the DOCKER pose (1 is the lowest by energy)
   --json                print one JSON document instead of text
   --max-lines N         cap on text output lines (default: 60)
 ```
@@ -2187,7 +2188,7 @@ options:
   --point N             a point on an IRC or NEB path, a CREST ensemble or an ORCA-
                         DOCKER pose set: the signed IRC point (0 is the TS, negative is
                         backward), the NEB image, the conformer (1 is the lowest), or
-                        the DOCKER structure number
+                        the DOCKER pose (1 is the lowest by energy)
   --step S              scan step (its last cycle)
   --no-fukui            skip the xtb Fukui calculation: list the roles, ordered by atom
                         number
@@ -2513,7 +2514,7 @@ options:
   --point N             a point on an IRC or NEB path, a CREST ensemble or an ORCA-
                         DOCKER pose set: the signed IRC point (0 is the TS, negative is
                         backward), the NEB image, the conformer (1 is the lowest), or
-                        the DOCKER structure number
+                        the DOCKER pose (1 is the lowest by energy)
   --step S              scan step (its last cycle unless --cycle)
   --cycle C             optimization cycle (within --step for a scan)
   --mode N              animate this normal mode (ORCA's mode number)
@@ -2566,7 +2567,7 @@ options:
   --point N             a point on an IRC or NEB path, a CREST ensemble or an ORCA-
                         DOCKER pose set: the signed IRC point (0 is the TS, negative is
                         backward), the NEB image, the conformer (1 is the lowest), or
-                        the DOCKER structure number
+                        the DOCKER pose (1 is the lowest by energy)
   --mode N              animate a normal mode, imaginary or real: ORCA's mode number
                         (the one `orcamon freqs` prints)
   --phase DEG           where in the oscillation to draw, 0-360 degrees (default: 90.0)

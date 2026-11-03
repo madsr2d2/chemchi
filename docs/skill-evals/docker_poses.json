@@ -5,7 +5,7 @@
   "files": [],
   "expected_behavior": [
     "Runs orcamon energies on the job instead of reading the pose files",
-    "Names the pose by ORCA's structure number, as the LOWEST INTERACTION ENERGY line does",
-    "Measures with orcamon measure and --point set to that structure number, not the frame's position"
+    "Names the lowest pose by its energy-order point (point 1) and reads ORCA's structure number from its label",
+    "Measures with orcamon measure and --point set to that energy-order point, not ORCA's structure number"
   ]
 }
