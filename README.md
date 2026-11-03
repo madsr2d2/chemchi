@@ -128,7 +128,8 @@ currently 3. Schema 2 added `candidates`, one row per Candidate with its
 TS job, or null); schema 1 had the totals only. Schema 3 reads every energy
 `explore` reports — the `ceiling` and each `push_peaks` value — in kJ/mol,
 where schema 2 reported them in kcal/mol; `candidates.json` keeps its stored
-kcal/mol. Units are in
+kcal/mol. A Candidate row whose TS job runs also carries `imaginary_modes`,
+every imaginary mode that job holds. Units are in
 the key names (`_eh`, `_kj_mol`, `_s`); an
 absent value is `null`. `show --json` carries the full report under
 `"job"`, with these keys:

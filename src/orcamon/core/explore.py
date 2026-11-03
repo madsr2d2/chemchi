@@ -794,10 +794,15 @@ def ts_records(arm, tree, document: dict, candidates: list, cores: int) -> list:
                 if found is None:
                     continue
                 imaginary = reader.imaginary(job) or []
+                stiff = chain.stiff_modes(imaginary)
                 record = {
                     "candidate": candidate, "ec": ec, "job": job,
                     "energy": _energy(reader, job),
-                    "imaginary": imaginary[0]["cm1"] if imaginary else 0.0,
+                    # The reaction mode is the stiffest, not whichever a
+                    # job's block lists first; every mode is kept beside it
+                    # (#336).
+                    "imaginary": stiff[0]["cm1"] if stiff else 0.0,
+                    "imaginary_modes": [mode["cm1"] for mode in imaginary],
                     "reaction": found,
                     "barrier": barrier(reader, job, found),
                     "pairs": changed,
@@ -1449,7 +1454,8 @@ def render_table(document: dict, candidates: list, records: list,
                         record["reaction"]["rc"], record["reaction"]["pc"])
                 lines.append(
                     f"| {record['job']} | {_number(record['barrier'], '+')} | "
-                    f"{record['imaginary']:.1f} | c{record['candidate']['rank']} | "
+                    f"{', '.join(f'{mode:.2f}' for mode in record['imaginary_modes'])} | "
+                    f"c{record['candidate']['rank']} | "
                     + ", ".join(f"`{path}`" for path in seed) + " |")
             lines.append("")
     for candidate, stage in misses:
@@ -1564,6 +1570,11 @@ def read_status(tree, document: dict, arm=None, cores: int = 1,
             # "any TS job that ran", whatever stage the EC ended at: a
             # barrierless NEB-TS ran too (#322).
             row["ts"] = ran_ts(reader, ecs)
+        if row["ts"]:
+            # Every imaginary mode the TS job holds, beside the reaction
+            # mode the duplicate rule compares (#336).
+            row["imaginary_modes"] = [mode["cm1"] for mode
+                                      in reader.imaginary(row["ts"]) or []]
         # The same function as the table's miss lines, so a status row and the
         # table never disagree (#321, #323).
         stage = miss_stage(plan, candidate, numbers, pushed=pushed_here,

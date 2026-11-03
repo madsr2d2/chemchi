@@ -22933,6 +22933,78 @@ def test_explore_estimate_counts_ecs():
               f"{minutes['three']} wanted {TS_MINUTES}")
 
 
+def test_explore_shows_every_imaginary_mode():
+    print("\n#336: explore.md, --status text and --status JSON list every "
+          "imaginary mode of a TS, soft ones included")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        items = [{"rank": 1, "second": True, "target": _explore_target(True),
+                  "push": [0.0, 0.006, 0.004, 0.002, 0.001, 0.0005],
+                  "ts": {"ts_energy": -74.99,
+                         "imaginary": (-150.0, -17.14)}}]
+        folder, prepared, standins = _explore_ts_folder(root, items)
+        with _explore_chain_env(root, folder, prepared):
+            code, out, err = _explore(root, folder, "--ts",
+                                      *_explore_binaries(root, standins),
+                                      "--cores", "1")
+            code2, status, err2 = _explore(root, folder, "--status")
+            code3, doc, err3 = _json(["--root", str(root), "--liveness", "mtime",
+                                      "--no-cache", "explore", str(folder),
+                                      "--status"])
+        text = (folder / "explore.md").read_text() \
+            if (folder / "explore.md").is_file() else ""
+        row = next((line for line in status.splitlines()
+                    if line.startswith("c1 ")), "")
+        first = ((doc or {}).get("candidates") or [{}])[0]
+        check("explore.md shows both the reaction mode and the soft one",
+              code == 0 and "-150.00" in text and "-17.14" in text,
+              f"exit {code} {[line for line in text.splitlines() if 'cm-1' in line][:3]}")
+        check("--status's row shows both",
+              code2 == 0 and "-150.00" in row and "-17.14" in row,
+              f"{row!r} {err2[-200:]}")
+        check("--status's JSON carries the same list",
+              code3 == 0 and first.get("imaginary_modes") == [-150.0, -17.14],
+              f"{first.get('imaginary_modes')} {err3[-200:]}")
+
+
+def test_explore_duplicates_compare_the_reaction_mode():
+    print("\n#336: two TSs that differ only in a soft mode are one TS, and a "
+          "soft mode listed first is not the value compared")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        items = [
+            {"rank": 1, "second": True, "target": _explore_target(True),
+             "push": [0.0, 0.006, 0.004, 0.002, 0.001, 0.0005],
+             "ts": {"ts_energy": -74.99,
+                    "imaginary": (-17.14, -150.0)}},
+            {"rank": 2, "second": True, "target": _explore_target(True),
+             "push": [0.0, 0.004, 0.003, 0.002, 0.001, 0.0005],
+             "ts": {"ts_energy": -74.99,
+                    "imaginary": (-25.0, -150.0)}},
+        ]
+        folder, prepared, standins = _explore_ts_folder(root, items)
+        with _explore_chain_env(root, folder, prepared):
+            code, out, err = _explore(root, folder, "--ts",
+                                      *_explore_binaries(root, standins),
+                                      "--cores", "1")
+        text = (folder / "explore.md").read_text() \
+            if (folder / "explore.md").is_file() else ""
+        rows = [line for line in text.splitlines()
+                if line.startswith("| c") and "ec-1" in line]
+        check("the two TSs, whose soft modes differ, merge into one row",
+              code == 0 and len(rows) == 1 and "TS found: 1" in out,
+              f"exit {code} rows {rows} {(out + err)[:400]}")
+        check("the row keeps the reaction mode's own row and both modes",
+              len(rows) == 1 and "-17.14" in rows[0] and "-150.00" in rows[0],
+              f"{rows}")
+
+
 def _explore_ts_outputs(prepared, rank, second=True, ts_energy=-74.99,
                         imaginary=-150.0, barriered=True, product=None):
     """The stand-in outputs of one Candidate's TS tier: the NEB-TS, its IRC,
@@ -22942,8 +23014,12 @@ def _explore_ts_outputs(prepared, rank, second=True, ts_energy=-74.99,
 
     base = Path(prepared) / f"c{rank}" / "ec-1"
     atoms = _bench_pair_atoms(1.52)
+    modes = (tuple(imaginary) if isinstance(imaginary, (tuple, list))
+             else (imaginary,))
+    amplitudes = {index: _BENCH_TS_MODE[6]
+                  for index in range(6, 6 + len(modes))}
     _bench_ts(prepared, f"c{rank}/ec-1/ts",
-              atoms, imaginary=(imaginary,), amplitudes=_BENCH_TS_MODE,
+              atoms, imaginary=modes, amplitudes=amplitudes,
               energy=ts_energy)
     (base / "ts" / "job.hess").write_text(
         "$hessian\n  3\n  0.1 0.0 0.0\n  0.0 0.1 0.0\n  0.0 0.0 0.1\n$end\n")
@@ -22995,7 +23071,9 @@ def _explore_ts_folder(root, items, source=None):
         if item.get("ts"):
             _explore_ts_outputs(prepared, item["rank"],
                                 item.get("second", True), **item["ts"])
-            if float(item["ts"].get("imaginary", -150.0)) < 0:
+            modes = item["ts"].get("imaginary", -150.0)
+            first = modes[0] if isinstance(modes, (tuple, list)) else modes
+            if float(first) < 0:
                 # A NEB-TS that fails the gate is followed by the push
                 # fallback. Without this output the stand-in would exit with
                 # no output, and the chain would name the fallback crashed
@@ -23938,11 +24016,13 @@ def test_explore_status_lists_each_candidate_and_bumps_its_schema():
         first = candidates[0] if isinstance(candidates, list) and candidates else {}
         check("--json carries a candidates list with the same fields",
               code == 0 and isinstance(candidates, list) and len(candidates) == 1
-              and set(first) == {"rank", "stage", "reached", "push_peaks", "ts"}
+              and set(first) == {"rank", "stage", "reached", "push_peaks", "ts",
+                                 "imaginary_modes"}
               and first.get("rank") == 1 and first.get("stage") == "hit"
               and first.get("reached") is True
               and list((first.get("push_peaks") or {}).keys()) == ["ec-1"]
-              and first.get("ts") == "c1/ec-1/ts",
+              and first.get("ts") == "c1/ec-1/ts"
+              and first.get("imaginary_modes") == [-150.0],
               f"exit {code} {first} {err[-200:]}")
         # Hand-worked: the push profile's S is -75.0 Eh and its highest step
         # s2 is -75.0 + 0.006 Eh, so the peak is 0.006 Eh in kJ/mol.
@@ -37085,6 +37165,8 @@ SLOW_TESTS = [
     "test_explore_ts_prints_a_line_per_job",
     "test_propose_enumerate_prints_progress",
     "test_explore_estimate_counts_ecs",
+    "test_explore_shows_every_imaginary_mode",
+    "test_explore_duplicates_compare_the_reaction_mode",
     "test_explore_ts_runs_the_top_candidates_by_push_peak",
     "test_explore_ts_gives_a_mapped_reaction_no_top",
     "test_explore_ts_merges_duplicate_ts",
@@ -37596,6 +37678,8 @@ TESTS = [
     "test_explore_ts_prints_a_line_per_job",
     "test_propose_enumerate_prints_progress",
     "test_explore_estimate_counts_ecs",
+    "test_explore_shows_every_imaginary_mode",
+    "test_explore_duplicates_compare_the_reaction_mode",
     "test_explore_ts_runs_the_top_candidates_by_push_peak",
     "test_explore_ts_gives_a_mapped_reaction_no_top",
     "test_explore_ts_merges_duplicate_ts",

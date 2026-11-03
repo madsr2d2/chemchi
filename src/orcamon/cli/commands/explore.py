@@ -288,6 +288,16 @@ def _screen_lines(document: dict) -> list:
     return lines
 
 
+def _ts_text(row: dict) -> str:
+    """A status row's TS: its job and every imaginary mode it holds (#336)."""
+    if not row["ts"]:
+        return "no TS"
+    if not row.get("imaginary_modes"):
+        return row["ts"]
+    modes = ", ".join(f"{mode:.2f}" for mode in row["imaginary_modes"])
+    return f"{row['ts']} ({modes} cm-1)"
+
+
 def _status_lines(document: dict, counts: dict) -> list:
     lines = [f"candidates: {len(counts['candidates'])}"]
     if not counts["screened"]:
@@ -315,7 +325,7 @@ def _status_lines(document: dict, counts: dict) -> list:
             f"c{row['rank']}  {row['stage']}  "
             f"{'reached the product' if row['reached'] else 'not reached'}  "
             f"{peaks or 'no push peak'}  "
-            f"{row['ts'] or 'no TS'}")
+            f"{_ts_text(row)}")
     return lines
 
 
