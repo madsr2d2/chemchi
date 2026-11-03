@@ -18,9 +18,13 @@ READ_CHUNK_BYTES = 4 * 1024 * 1024
 _CYCLE_RE = re.compile(r"GEOMETRY OPTIMIZATION CYCLE\s+(\d+)")
 _EIGEN_RE = re.compile(r"Hessian has\s+(\d+)\s+negative eigenvalue")
 QM2_ERROR_RE = re.compile(r"error in the QM2 calculation")
+# ORCA's GSTEP abort: the optimizer could not impose the constraints at all,
+# so the same input ends the same way and a chain does not retry it (#334).
+GSTEP_ABORT = "GSTEP: could not impose initial constraints"
 CRASH_RE = re.compile(
     r"Aborting|TERMINATING THE RUN|ORCA finished by error termination"
     r"|ORCA finished with error return|DOCKER: All geometry optimizations failed"
+    r"|" + re.escape(GSTEP_ABORT)
 )
 # DOCKER's reason for keeping no pose when its topology check rejected the
 # optimisations: a pair that reacts as it docks breaks the guest's topology
@@ -239,6 +243,7 @@ _RARE_MARKERS_RE = re.compile(
     r"GEOMETRY OPTIMIZATION CYCLE|Hessian has|error in the QM2 calculation"
     r"|Aborting|TERMINATING THE RUN|ORCA finished by error termination"
     r"|ORCA finished with error return|DOCKER: All geometry optimizations failed"
+    r"|GSTEP: could not impose initial constraints"
     r"|topology was considered broken"
     r"|ORCA TERMINATED NORMALLY|OPTIMIZATION HAS CONVERGED|OPTIMIZATION RUN DONE"
     r"|FINAL SINGLE POINT ENERGY|TOTAL RUN TIME|RELAXED SURFACE SCAN STEP"

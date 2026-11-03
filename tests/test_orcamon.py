@@ -23872,6 +23872,43 @@ def _review_push_folder(root, ranks=(1,)):
     return folder, prepared, standins
 
 
+def test_explore_names_a_gstep_abort_job_failed():
+    print("\n#334: a push job that ends on ORCA's GSTEP abort reads job failed "
+          "with the reason, and the next --push starts no job for it")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, prepared, standins = _review_push_folder(root)
+        with _explore_failure_env(fail="c1/ec-1/push/s2", kind="gstep"):
+            with _explore_chain_env(root, folder, prepared) as calls:
+                _explore(root, folder, "--push",
+                         *_explore_binaries(root, standins), "--cores", "1")
+                first = len(calls.read_text().splitlines()) \
+                    if calls.is_file() else 0
+        code, out, err = _explore(root, folder, "--status")
+        row = next((line for line in out.splitlines()
+                    if line.startswith("c1 ")), "")
+        check("the Candidate reads job failed with ORCA's reason, not "
+              "not finished",
+              code == 0
+              and "job failed: c1/ec-1/push/s2 "
+                  "(GSTEP: could not impose initial constraints)" in row
+              and "not finished" not in row,
+              f"{row!r} {err[-200:]}")
+        with _explore_failure_env(fail="c1/ec-1/push/s2", kind="gstep"):
+            with _explore_chain_env(root, folder, prepared) as calls:
+                code, out, err = _explore(root, folder, "--push",
+                                          *_explore_binaries(root, standins),
+                                          "--cores", "1")
+                second = len(calls.read_text().splitlines()) \
+                    if calls.is_file() else 0
+        check("a second --push starts no job for the failed EC",
+              code == 0 and second == first and first > 0,
+              f"exit {code} first {first} second {second} {(out + err)[:300]}")
+
+
 def test_explore_failed_push_is_retried_once_the_fault_is_gone():
     print("\n#321: a failed push job is retried on the next --push, as on "
           "master, and the Candidate reaches its product")
@@ -35234,6 +35271,8 @@ def fail_output():
             handle.write("Self consistent charge iterator did not converge\\n")
         return ("ERROR: GBW-File job_im4.gbw not found\\n"
                 "[file orca_main/run.cpp, line 1557]: ORCA finished with error return - aborting the run\\n")
+    if kind == "gstep":
+        return "GSTEP: could not impose initial constraints\\n"
     return "ORCA finished by error termination in SCF\\n"
 if relative in (os.environ.get("ORCAMON_TEST_LATE_FAIL") or "").split(","):
     time.sleep(5)
@@ -36851,6 +36890,7 @@ SLOW_TESTS = [
     "test_explore_names_job_failed_when_a_gate_failed_nebs_fallback_crashed",
     "test_explore_names_job_failed_when_the_target_reverted_and_the_fallback_crashed",
     "test_explore_status_names_a_push_job_failure",
+    "test_explore_names_a_gstep_abort_job_failed",
     "test_explore_status_agrees_with_the_table_for_a_candidate_with_no_ts",
     "test_explore_status_names_a_gate_failed_candidates_ts",
     "test_explore_rewrites_a_never_run_neb_ts_for_the_ts_tier",
@@ -37357,6 +37397,7 @@ TESTS = [
     "test_explore_names_job_failed_when_a_gate_failed_nebs_fallback_crashed",
     "test_explore_names_job_failed_when_the_target_reverted_and_the_fallback_crashed",
     "test_explore_status_names_a_push_job_failure",
+    "test_explore_names_a_gstep_abort_job_failed",
     "test_explore_status_names_a_gate_failed_candidates_ts",
     "test_explore_rewrites_a_never_run_neb_ts_for_the_ts_tier",
     "test_the_skill_says_a_crashed_neb_ts_is_not_rerun",

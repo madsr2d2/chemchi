@@ -6570,6 +6570,22 @@ def test_status_names_the_outcome():
     check("no output yet but a live process is RUNNING", compute_status(empty, alive, now) is Status.RUNNING)
 
 
+def test_a_gstep_abort_reads_as_failed():
+    print("\n#334: ORCA's GSTEP abort is a failure, and its flag quotes the "
+          "reason")
+    now = 1_000_000.0
+    gone = Liveness(False, "process")
+    reason = "GSTEP: could not impose initial constraints"
+    state = _fed(f"some output\n{reason}\n")
+    job = _report_job(state, "! XTB Opt\n* xyz 0 1\n*\n", gone, now)
+    check("the GSTEP abort reads FAILED, not STOPPED",
+          job.status is Status.FAILED, job.status.value)
+    check("its reason is the flag's text",
+          [flag.message for flag in job.flags if flag.code == "failed"]
+          == [f"ORCA error: {reason}"],
+          f"{[(flag.code, flag.message) for flag in job.flags]}")
+
+
 def test_a_job_that_ends_during_its_refresh_is_not_stopped():
     print("\n#284: liveness is settled before the output is read, so a program that "
           "writes its last line and exits mid-refresh reads FINISHED, not STOPPED")
@@ -11318,6 +11334,7 @@ TESTS = [
     "test_the_neb_is_parsed_and_built",
     "test_an_neb_ts_keeps_its_path_after_the_ts_optimisation",
     "test_status_names_the_outcome",
+    "test_a_gstep_abort_reads_as_failed",
     "test_a_job_that_ends_during_its_refresh_is_not_stopped",
     "test_attention_flags",
     "test_a_finished_freq_job_with_no_result_is_flagged",

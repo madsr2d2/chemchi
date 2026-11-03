@@ -71,6 +71,7 @@ MARKER_CASES = [
     ("[file orca_main/run.cpp, line 1557]: ORCA finished with error return - aborting the run",
      lambda s: s.crashed_marker),
     ("DOCKER: All geometry optimizations failed,", lambda s: s.crashed_marker),
+    ("GSTEP: could not impose initial constraints", lambda s: s.crashed_marker),
     ("        It seems like the topology was considered broken",
      lambda s: s.docker_topology_broken),
     ("                 ****ORCA TERMINATED NORMALLY****",

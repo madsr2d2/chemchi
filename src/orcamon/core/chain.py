@@ -39,6 +39,7 @@ from pathlib import Path
 # written with: a Bond-change set's CGR compares to a geometry's by
 # isomorphism, labels and all.
 from . import graph as cgr
+from . import parser
 
 # The chain's own rules, shared with the benchmark's scorer so there is one
 # implementation: a loose complex's soft mode, a refusal that says the EC
@@ -887,6 +888,17 @@ def job_failed(view, job: str) -> bool:
     """Whether a job's output shows an ORCA error, so its chain has failed.
     A job that only stopped shows no error and is not failed."""
     return job_end(view, job).kind == "failed"
+
+
+def gstep_abort(view, job: str) -> bool:
+    """Whether `job` ended on ORCA's GSTEP abort. The constraints cannot be
+    imposed at all, so the same input ends the same way; the chain ends its
+    EC instead of retrying it (#334)."""
+    if view is None or not view.exists(job):
+        return False
+    document = view.reader.json("show", job, "--json") or {}
+    lines = (document.get("job") or {}).get("crash_lines") or []
+    return any(parser.GSTEP_ABORT in line for line in lines)
 
 
 class Plan:

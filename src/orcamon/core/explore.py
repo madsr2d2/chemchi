@@ -544,6 +544,12 @@ def push_candidate(arm, tree, env, document: dict, candidate: dict, cores: int,
         ec = f"c{candidate['rank']}/ec-{number}"
         (Path(tree) / ec).mkdir(parents=True, exist_ok=True)
         try:
+            chain.clear_finished_failure(plan.view, tree, ec)
+            record = chain.read_failure(tree, ec)
+            if record is not None and chain.gstep_abort(plan.view, record["job"]):
+                # ORCA could not impose the push's constraints; the same
+                # input cannot, so this EC is not retried (#334).
+                continue
             for _attempt in range(60):
                 # A record whose job no longer shows an ORCA error names
                 # nothing, so the next failure in this EC is recorded and
@@ -616,6 +622,12 @@ def ts_candidate(arm, tree, env, document: dict, candidate: dict, cores: int,
         (Path(tree) / ec).mkdir(parents=True, exist_ok=True)
         failed_ts, failed_jobs = set(), {}
         try:
+            chain.clear_finished_failure(plan.view, tree, ec)
+            record = chain.read_failure(tree, ec)
+            if record is not None and chain.gstep_abort(plan.view, record["job"]):
+                # ORCA could not impose the push's constraints; the same
+                # input cannot, so this EC is not retried (#334).
+                continue
             for _attempt in range(200):
                 # A record whose job no longer shows an ORCA error names
                 # nothing: the next failure in this EC is recorded and named
