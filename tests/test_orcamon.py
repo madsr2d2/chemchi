@@ -23059,6 +23059,10 @@ def _explore_ts_outputs(prepared, rank, second=True, ts_energy=-74.99,
     _bench_ts(prepared, f"c{rank}/{ec}/ts",
               atoms, imaginary=modes, amplitudes=amplitudes,
               energy=ts_energy)
+    # A real NEB-TS's path peaks near its TS and ends far below it, so a reading
+    # that takes a job's last row is wrong here too (#344).
+    _bench_neb_below_its_ts(prepared, f"c{rank}/{ec}/ts",
+                            (ts_energy - 0.03, ts_energy, ts_energy - 0.05))
     (base / "ts" / "job.hess").write_text(
         "$hessian\n  3\n  0.1 0.0 0.0\n  0.0 0.1 0.0\n  0.0 0.0 0.1\n$end\n")
     _bench_irc10(prepared, f"c{rank}/{ec}/ts/irc",
@@ -24951,13 +24955,16 @@ def _bench_neb_below_its_ts(prepared, job, images):
     (job / "job_MEP_trj.xyz").write_text("".join(
         f"{len(atoms)}\nE {energy:.6f} image {index}\n{body}"
         for index, energy in enumerate(images)))
+    output = (job / "job.out").read_text()
+    if "job_MEP_trj.xyz" in output:
+        return
     (job / "job.out").write_text(
         "Optim.  Iteration  CI   E(CI)-E(0)   max(|Fp|)   RMS(Fp)    dS"
         "     max(|FCI|)   RMS(FCI)\n"
         "  LBFGS    14      4    0.064973    0.020692   0.001725  24.0491"
         "    0.017823    0.002398\n"
         "Current trajectory will be written to      .... job_MEP_trj.xyz\n"
-        + (job / "job.out").read_text())
+        + output)
 
 
 def _step_numbers(line):
@@ -24967,6 +24974,29 @@ def _step_numbers(line):
     found = re.search(r"height ([+-]?[\d.]+) kJ/mol . IRC-local ([+-]?[\d.]+)",
                       line)
     return (float(found.group(1)), float(found.group(2))) if found else (None, None)
+
+
+def test_the_stand_in_neb_ts_ends_below_its_ts():
+    print("\n#344: the stand-in NEB-TS has a real path's shape: its last row is "
+          "not its TS, so a reading of the last row cannot pass by accident")
+    import json
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        _explore_ts_outputs(root, 1)
+        job = root / "c1" / "ec-1" / "ts"
+        code, shown, _err = _orcamon(["show", str(job), "--json"])
+        energy = json.loads(shown)["job"]["energy_eh"]
+        code2, scan, _err = _orcamon(["energies", str(job), "--json"])
+        rows = [row["energy_eh"] for row in json.loads(scan)["rows"]]
+        check("show and energies read the job", code == 0 and code2 == 0 and rows,
+              f"{code} {code2} {rows}")
+        check("the path's last image lies well below the TS",
+              rows and rows[-1] < energy - 0.04, f"{rows} TS {energy}")
+        check("the path's peak is an interior image, so the chain goes on",
+              rows and max(rows) not in (rows[0], rows[-1]), f"{rows}")
 
 
 def test_explore_near_identical_ts_stay_listed():
@@ -39429,6 +39459,7 @@ TESTS = [
     "test_explore_stands_at_reads_the_search",
     "test_explore_reference_line_is_true_after_a_rewrite",
     "test_explore_rewrite_keeps_the_top_advice",
+    "test_the_stand_in_neb_ts_ends_below_its_ts",
     "test_explore_near_identical_ts_stay_listed",
     "test_explore_top_advice_needs_a_top",
     "test_explore_stands_at_says_not_ended",
