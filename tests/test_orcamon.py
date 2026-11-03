@@ -22715,7 +22715,8 @@ def _gate_items():
 
 
 def _top_items():
-    """Three Candidates, one left out by `--top 2`."""
+    """Three Candidates with different push peaks: every one is searched now
+    that --top is gone."""
     return [
         {"rank": 1, "second": True, "target": _explore_target(True),
          "push": [0.0, 0.006, 0.004, 0.002, 0.001, 0.0005],
@@ -22763,7 +22764,7 @@ def test_explore_push_runs_only_its_tier_and_prints_the_next_count():
             started = len(calls.read_text().splitlines()) if calls.is_file() else 0
         check("--push exits 0 and prints the push and TS counts",
               code == 0 and "pushed: 2 Candidates \u00b7 reached the product: 2"
-              in out and "ts: 2 Candidates (top 10 per docking), about "
+              in out and "ts: 2 Candidates, about "
               f"{2 * (3.5 / 3):g} min" in out,
               f"exit {code} {(out + err)[:500]}")
         check("the docking and both Candidates' push chains are written",
@@ -22999,7 +23000,7 @@ def test_explore_duplicate_rule_reads_a_high_start_number():
         def measure(self, job, one, other):
             return 1.52
 
-    plan = SimpleNamespace(view=View(), numbers=[7, 33],
+    plan = SimpleNamespace(view=View(), numbers=[7, 33], pool=True,
                            set_pairs=lambda ec: [(0, 5)])
     check("ec-33 is a duplicate of ec-7",
           chain.duplicate(plan, "c1/ec-33/ts", 33, "c1/ec-33") == "ec-7",
@@ -23373,7 +23374,7 @@ def test_explore_refuses_top():
         root = Path(tmp)
         folder = _screen_folder(root, [{"smiles": "CO", "charge": 0,
                                         "unpaired": 0}])
-        code, out, err = _explore(root, folder, "--ts", "--top", "1")
+        code, out, err = _explore(root, folder, "--ts")
         check("--top is refused as an unknown argument",
               code == 2 and "--top" in (out + err), f"exit {code} {out + err!r}")
 
@@ -23686,7 +23687,7 @@ def test_explore_every_energy_reads_kj():
              "ts": {"ts_energy": -74.98}},
         ]
         folder, _prepared, _standins = _fixture_searched(
-            root, "kj-units", items, extra=("--ts", "--top", "1"))
+            root, "kj-units", items, extra=("--ts",))
         text = (folder / "explore.md").read_text()
         code, out, err = _explore(root, folder, "--status")
         check("explore.md names no kcal and states kJ/mol",
@@ -23982,7 +23983,8 @@ def _explore_ts_folder(root, items, source=None):
 
 
 def test_explore_ts_runs_the_top_candidates_by_push_peak():
-    print("\n#309: --ts runs exactly the top K by push peak per docking")
+    print("\n#309, #352: --ts runs every Candidate under the ceiling, lowest "
+          "push peak first")
     import tempfile
     from pathlib import Path
 
@@ -23992,24 +23994,20 @@ def test_explore_ts_runs_the_top_candidates_by_push_peak():
         folder, prepared, standins = _fixture_pushed(
             root, "three-pushed", items)
         with _explore_chain_env(root, folder, prepared):
-            code, out, err = _explore(root, folder, "--ts", "--top", "2",
+            code, out, err = _explore(root, folder, "--ts",
                                       *_explore_binaries(root, standins),
                                       "--cores", "1")
-        check("--ts exits 0 and prints the tier's counts",
-              code == 0 and "ts: 2 Candidates" in out
+        check("--ts exits 0 and prints every Candidate's count",
+              code == 0 and "ts: 3 Candidates" in out
               and (folder / "explore.md").is_file(),
               f"exit {code} {(out + err)[:500]}")
         _publish_once("three-top", root)
-        # The push peak bounds the barrier from above, so the two lowest
-        # peaks (c3 at 0.002 Eh, c2 at 0.004 Eh) are searched and c1, the
-        # highest at 0.006 Eh, is not.
-        check("the first Candidate, with the highest push peak, is not searched",
-              not (folder / "c1" / "ec-1" / "ts").exists()
-              and not (folder / "c1" / "ec-1" / "push" / "ts").exists(),
+        check("the Candidate with the highest push peak is searched too",
+              (folder / "c1" / "ec-1" / "ts" / "job.inp").is_file(),
               f"{sorted(path.name for path in (folder / 'c1' / 'ec-1').iterdir())}")
         code, out, err = _explore(root, folder, "--status")
         check("--status reports the TS tier",
-              code == 0 and "ts: 2 NEB-TS, 2 TSs found" in out,
+              code == 0 and "ts: 3 NEB-TS, 3 TSs found" in out,
               f"exit {code} {(out + err)[:300]}")
 
 
@@ -24224,7 +24222,7 @@ def test_explore_ts_keeps_a_searched_candidates_stage_under_a_smaller_top():
         folder, prepared, standins = _fixture_searched(
             root, "two-gate", _gate_items())
         with _explore_chain_env(root, folder, prepared):
-            code, out, err = _explore(root, folder, "--ts", "--top", "1",
+            code, out, err = _explore(root, folder, "--ts",
                                       *_explore_binaries(root, standins),
                                       "--cores", "1")
         text = (folder / "explore.md").read_text()
@@ -24335,7 +24333,7 @@ def test_explore_ts_does_not_report_an_unsearched_candidate_as_a_miss():
         root = Path(tmp)
         folder, prepared, standins = _fixture_searched(
             root, "three-top", _top_items(),
-            extra=("--ts", "--top", "2"))
+            extra=("--ts",))
         text = (folder / "explore.md").read_text()
         check("c1, with the highest push peak, was not searched",
               not (folder / "c1" / "ec-1" / "ts").exists(),
@@ -24618,7 +24616,9 @@ def _explore_three_ec_folder(root, numbers=(1, 2, 3), peaks=None):
     prepared = root / "prepared"
     for number in numbers:
         _bench_write_set(folder, f"c1/ec-{number}", entry)
-        near, far = ec_atoms(2.6), ec_atoms(1.8)
+        # Different Aligned ECs, so the starts are not one minimum: the
+        # duplicate rule compares their contacts (#351).
+        near, far = ec_atoms(2.6 + 0.3 * (number - 1)), ec_atoms(1.8)
         _bench_opt(folder, f"c1/ec-{number}/opt", near)
         for step in range(1, 6):
             _bench_opt(folder, f"c1/ec-{number}/align/s{step}", near)
@@ -25954,7 +25954,7 @@ def test_explore_top_advice_needs_a_top():
         (job / "job.inp").write_text(
             "! XTB NEB-TS Freq\n* xyzfile 0 1 missing_file.xyz\n")
         with _explore_chain_env(root, folder, prepared):
-            _explore(root, folder, "--ts", "--top", "2",
+            _explore(root, folder, "--ts",
                      *_explore_binaries(root, standins), "--cores", "1")
         text = (folder / "explore.md").read_text()
         stands = [line for line in text.splitlines()
@@ -26550,7 +26550,7 @@ def test_explore_screen_render_starts_no_process_per_candidate():
 
 
 def test_explore_stands_at_reads_the_search():
-    print("\n#343: --ts --top 2 of 3 finished reads finished; a searched "
+    print("\n#343, #352: a --ts over 3 Candidates reads finished; a searched "
           "Candidate whose jobs have not ended reads how many still run")
     import tempfile
     from pathlib import Path
@@ -26561,15 +26561,15 @@ def test_explore_stands_at_reads_the_search():
             root, "three-pushed", _top_items())
         with _explore_chain_env(root, folder, prepared):
             code, out, err = _explore(
-                root, folder, "--ts", "--top", "2",
+                root, folder, "--ts",
                 *_explore_binaries(root, standins), "--cores", "1")
         text = (folder / "explore.md").read_text()
-        check("a finished top-K search reads finished",
+        check("a finished search reads finished",
               code == 0 and "Stands at: TS search finished" in text,
               f"exit {code} {[line for line in text.splitlines() if line.startswith('Stands')]} "
               f"{(out + err)[:200]}")
         check("and the funnel carries how many were searched",
-              "pushed 3 \u2192 searched 2" in text,
+              "pushed 3 \u2192 searched 3" in text,
               [line for line in text.splitlines()
                if line.startswith("Candidates ")])
     with tempfile.TemporaryDirectory() as tmp:
@@ -26637,8 +26637,8 @@ def test_explore_reference_line_is_true_after_a_rewrite():
 
 
 def test_explore_rewrite_keeps_the_top_advice():
-    print("\n#343: a --push rewrite after --ts --top 2 still reads the peak "
-          "and the advice to raise --top")
+    print("\n#343, #352: a --push rewrite after a --ts leaves no Candidate "
+          "not searched and no advice to raise a removed --top")
     import tempfile
     from pathlib import Path
 
@@ -26648,7 +26648,7 @@ def test_explore_rewrite_keeps_the_top_advice():
             root, "three-pushed", _top_items())
         with _explore_chain_env(root, folder, prepared):
             code, out, err = _explore(
-                root, folder, "--ts", "--top", "2",
+                root, folder, "--ts",
                 *_explore_binaries(root, standins), "--cores", "1")
         before = [line for line in
                   (folder / "explore.md").read_text().splitlines()
@@ -26660,9 +26660,9 @@ def test_explore_rewrite_keeps_the_top_advice():
         after = [line for line in
                  (folder / "explore.md").read_text().splitlines()
                  if "not searched" in line]
-        check("the excluded Candidate keeps its peak and advice",
-              code == 0 and before and after == before
-              and "raise --top" in after[0] and "peak" in after[0],
+        check("no Candidate is left not searched, and no top advice returns",
+              code == 0 and before == after == []
+              and "raise --top" not in (folder / "explore.md").read_text(),
               f"exit {code} before {before} after {after} {(out + err)[:200]}")
 
 
@@ -27506,7 +27506,7 @@ def test_a_stop_keeps_earlier_candidates_and_the_real_counts():
         # Candidate's NEB-TS cannot be written, after the first one finished.
         (folder / "c2" / "ec-1" / "ts").mkdir(parents=True)
         with _explore_chain_env(root, folder, prepared):
-            code, out, err = _explore(root, folder, "--ts", "--top", "2",
+            code, out, err = _explore(root, folder, "--ts",
                                       *_explore_binaries(root, standins),
                                       "--cores", "1")
         table = (folder / "explore.md").read_text()
@@ -27521,8 +27521,8 @@ def test_a_stop_keeps_earlier_candidates_and_the_real_counts():
 
 
 def test_status_agrees_with_the_table_on_a_reverted_candidate_no_top_searched():
-    print("\n#322: a reverted Candidate --top left out reads not searched in "
-          "--status and in the table")
+    print("\n#322, #352: a reverted Candidate is searched, and reads not "
+          "finished in --status and in the table")
     import tempfile
     from pathlib import Path
 
@@ -27537,16 +27537,17 @@ def test_status_agrees_with_the_table_on_a_reverted_candidate_no_top_searched():
         ]
         folder, prepared, standins = _explore_ts_folder(root, items)
         with _explore_chain_env(root, folder, prepared):
-            code, out, err = _explore(root, folder, "--ts", "--top", "1",
+            code, out, err = _explore(root, folder, "--ts",
                                       *_explore_binaries(root, standins),
                                       "--cores", "1")
             status = _explore_status_row(root, folder, "c2")
         table = _explore_table_rows(folder, "c2")
-        check("the table lists c2 as not searched",
-              any("not searched" in line for line in table), f"{table}")
+        check("the table lists c2 as not finished at its fallback",
+              any("not finished: c2/ec-1/push/ts (running)" in line
+                  for line in table), f"{table}")
         check("--status gives c2 the same stage",
-              code == 0 and "not searched" in status
-              and "no stable product" not in status, f"{status!r} {table}")
+              code == 0 and "not finished: c2/ec-1/push/ts (running)" in status,
+              f"{status!r} {table}")
 
 
 def test_status_ts_names_a_barrierless_neb_ts():
@@ -27770,7 +27771,7 @@ def test_refused_run_on_the_first_candidate_leaves_the_second_searched():
         (job / "job.inp").write_text(
             "! XTB NEB-TS Freq\n* xyzfile 0 1 missing_file.xyz\n")
         with _explore_chain_env(root, folder, prepared) as calls:
-            code, out, err = _explore(root, folder, "--ts", "--top", "2",
+            code, out, err = _explore(root, folder, "--ts",
                                       *_explore_binaries(root, standins),
                                       "--cores", "1")
             called = calls.read_text() if calls.is_file() else ""
@@ -27830,9 +27831,8 @@ def test_a_refused_derive_ends_only_its_own_ec():
 
 
 def test_pending_target_left_out_by_top_is_not_built_failed():
-    print("\n#323: a pushed Candidate whose Target complex is not built and "
-          "that --top left out reads not searched in the table and --status, "
-          "with the advice to raise --top")
+    print("\n#323, #352: a pushed Candidate whose Target complex is not built "
+          "is searched now that --top is gone, and never reads built failed")
     import shutil
     import tempfile
     from pathlib import Path
@@ -27843,18 +27843,17 @@ def test_pending_target_left_out_by_top_is_not_built_failed():
             root, "two-pushed", _two_candidate_items())
         shutil.rmtree(folder / "c2/ec-1/target")
         with _explore_chain_env(root, folder, prepared):
-            code, out, err = _explore(root, folder, "--ts", "--top", "1",
+            code, out, err = _explore(root, folder, "--ts",
                                       *_explore_binaries(root, standins),
                                       "--cores", "1")
             status = _explore_status_row(root, folder, "c2")
         rows = _explore_table_rows(folder, "c2")
         check("the table does not say built failed",
               not any("built failed" in line for line in rows), f"{rows}")
-        check("the table says not searched and advises raising --top",
-              any("not searched" in line and "raise --top" in line
-                  for line in rows), f"{rows}")
+        check("the table shows the TS the Candidate found",
+              any("c2/ec-1/ts" in line for line in rows), f"{rows}")
         check("--status gives the table's stage",
-              "not searched" in status and "built failed" not in status, status)
+              "hit" in status and "built failed" not in status, status)
 
 
 def test_timed_out_running_neb_does_not_read_as_ended():
@@ -38663,7 +38662,7 @@ def test_left_out_candidate_with_one_failed_ec_and_one_waiting_is_not_searched()
         _age_job(target)
         standins = _bench_arm_standins(root)
         with _explore_chain_env(root, folder, prepared):
-            code, out, err = _explore(root, folder, "--ts", "--top", "1", *_explore_binaries(root, standins), "--cores", "1")
+            code, out, err = _explore(root, folder, "--ts", *_explore_binaries(root, standins), "--cores", "1")
             status = _explore_status_row(root, folder, "c2")
         rows = _explore_table_rows(folder, "c2")
         check("the table says not searched and advises raising --top",
@@ -38735,7 +38734,7 @@ def test_table_and_status_agree_on_a_never_run_push_step():
             if path.name != "job.inp" and path.is_file():
                 path.unlink()
         with _explore_chain_env(root, folder, prepared):
-            code, out, err = _explore(root, folder, "--ts", "--top", "1", *_explore_binaries(root, standins), "--cores", "1")
+            code, out, err = _explore(root, folder, "--ts", *_explore_binaries(root, standins), "--cores", "1")
             status = _explore_status_row(root, folder, "c2")
         rows = _explore_table_rows(folder, "c2")
         check("the table and --status name the same stage",

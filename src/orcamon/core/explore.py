@@ -746,6 +746,10 @@ def report_numbers(plan: chain.Plan, candidate: dict,
     ones and any start a search actually entered. A pushed start that was
     never chosen is neither waiting nor `not searched` (#351)."""
     numbers = ec_numbers(plan, plan.dock)
+    if not state:
+        # A Candidate with EC folders but no push profile (a refused set, a
+        # step not run) has no chosen order to filter by (#351, #352).
+        return numbers
     chosen = set(chosen_numbers(state, starts_count(plan.run)))
     started = {number for number in numbers
                if start_ts_started(plan.tree, candidate["rank"], number)}

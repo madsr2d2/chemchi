@@ -230,11 +230,11 @@ def exploration_lines(run: dict, cores: int, tree: str = "TREE",
         propose = ("orcamon propose partners/A partners/B --enumerate --product "
                    f"{shlex.quote(run['product'])} --out candidates.json")
         push = f"orcamon explore {tree} --push --ceiling 250 {flags}"
-        ts = f"orcamon explore {tree} --ts --top 10 {flags}"
+        ts = f"orcamon explore {tree} --ts {flags}"
     else:
         propose = "orcamon propose partners/A partners/B --enumerate --out candidates.json"
         push = f"orcamon explore {tree} --push --ceiling 250 {flags}"
-        ts = f"orcamon explore {tree} --ts --top 10 {flags}"
+        ts = f"orcamon explore {tree} --ts {flags}"
     return [
         propose,
         f"orcamon explore {tree} --screen --solvent {solvent} {flags}",
@@ -377,10 +377,8 @@ def run_exploration(arm, root, document, binaries, cores, limit_seconds, outcome
             if given != "set":
                 push += ["--ceiling", "250"]
             push += ["--cores", str(cores), *binary_flags]
-            ts = ["explore", str(tree), "--ts"]
-            if given != "set":
-                ts += ["--top", "10"]
-            ts += ["--cores", str(cores), *binary_flags]
+            ts = ["explore", str(tree), "--ts", "--cores", str(cores),
+                  *binary_flags]
             for argv in (push, ts):
                 done = run_command(argv)
                 if done.returncode != 0:

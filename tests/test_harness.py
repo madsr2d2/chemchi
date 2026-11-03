@@ -5308,7 +5308,7 @@ def test_the_benchmark_given_product_dry_line():
     check("the three explore tiers are planned beside it",
           "--screen --solvent" in done.stdout
           and "--push --ceiling 250" in done.stdout
-          and "--ts --top 10" in done.stdout, done.stdout[-600:])
+          and "--ts --cores" in done.stdout, done.stdout[-600:])
     check("the mapped line is not planned", "--mapped" not in done.stdout,
           f"{[item for item in done.stdout.splitlines() if '--mapped' in item][:2]}")
 

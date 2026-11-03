@@ -1983,7 +1983,11 @@ def duplicate(plan: Plan, job: str, number: int, ec: str):
     distances = [view.measure(job, one, other) for one, other in pairs]
     if any(distance is None for distance in distances):
         return None
-    numbers = list(getattr(plan, "numbers", None) or [])
+    numbers = list(getattr(plan, "numbers", None) or range(1, number + 1))
+    if not getattr(plan, "pool", False):
+        # The per-pair route runs its ECs together; only an earlier EC can
+        # have written the TS this one is compared with.
+        numbers = [other for other in numbers if other < number]
     prefix = ec.rsplit("/", 1)[0] + "/" if "/" in ec else ""
     for lower in sorted(n for n in numbers if n != number):
         lower_ec = f"{prefix}ec-{lower}"
