@@ -2252,7 +2252,7 @@ options:
 usage: orcamon explore [-h] [--root DIR] [--liveness {auto,process,slurm,mtime}]
                        [--quiet-after S] [--no-cache]
                        (--screen | --status | --push | --ts) [--solvent NAME]
-                       [--open-shell] [--ceiling KCAL] [--top K] [--orca PATH]
+                       [--open-shell] [--ceiling KJ] [--top K] [--orca PATH]
                        [--xtb PATH] [--crest PATH] [--cores N] [--json] [--max-lines N]
                        REACTION_FOLDER
 
@@ -2283,7 +2283,7 @@ options:
                         phase; later tiers read it from candidates.json
   --open-shell          with --screen: let Candidates whose product has unpaired
                         electrons run
-  --ceiling KCAL        with --push: the Energy ceiling in kcal/mol (default: 60, or the
+  --ceiling KJ          with --push: the Energy ceiling in kJ/mol (default: 250, or the
                         ceiling candidates.json already holds)
   --top K               with --ts: the Candidates per docking to search from (default:
                         10)

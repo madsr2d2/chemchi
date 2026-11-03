@@ -23254,7 +23254,8 @@ def test_explore_ts_row_energy_is_the_observed_reactions():
         root = Path(tmp)
         # c1's set forms C-C alone, but its TS (the lower one) reaches c2's
         # reaction, which forms H-H too. The row is c2's reaction, so its
-        # energy is c2's screen energy, 7.0, not c1's 5.0.
+        # energy is c2's screen energy, 7.0 kcal/mol, not c1's 5.0; the
+        # table prints it in kJ/mol (7.0 x 4.184).
         items = [
             {"rank": 1, "second": False, "target": _explore_target(False),
              "push": [0.0, 0.004, 0.003, 0.002, 0.001, 0.0005]},
@@ -23276,9 +23277,9 @@ def test_explore_ts_row_energy_is_the_observed_reactions():
         text = (folder / "explore.md").read_text()
         rows = [line for line in text.splitlines() if line.startswith("| 1 |")]
         energy = rows[0].split("|")[3].strip() if rows else None
-        check("the one row carries c2's reaction energy",
+        check("the one row carries c2's reaction energy in kJ/mol",
               code == 0 and "reactions: 1" in out and energy is not None
-              and float(energy.replace("+", "")) == 7.0,
+              and abs(float(energy.replace("+", "")) - 7.0 * 4.184) < 0.05,
               f"exit {code} rows {rows} {(out + err)[:500]}")
 
 
@@ -24108,15 +24109,16 @@ def test_explore_push_peak_is_the_best_ec_and_top_picks_it():
             states = explore.push_states(arm, folder, document,
                                          document["candidates"], 1)
         peaks = states[1]["peaks"]
-        check("the two ECs carry 54 and 60 kcal/mol",
-              abs(peaks.get("ec-1", 0.0) - 54.0) < 0.02
-              and abs(peaks.get("ec-2", 0.0) - 60.0) < 0.02, f"{peaks}")
-        check("the Candidate's push peak is its best EC's 54",
-              abs(states[1]["peak"] - 54.0) < 0.02, f"{states[1]['peak']}")
+        check("the two ECs carry 54 and 60 kcal/mol, printed in kJ",
+              abs(peaks.get("ec-1", 0.0) - 54.0 * 4.184) < 0.1
+              and abs(peaks.get("ec-2", 0.0) - 60.0 * 4.184) < 0.1, f"{peaks}")
+        check("the Candidate's push peak is its best EC's 54 kcal/mol, in kJ",
+              abs(states[1]["peak"] - 54.0 * 4.184) < 0.1,
+              f"{states[1]['peak']}")
         other = json.loads(json.dumps(document["candidates"][0]))
         other["rank"] = 2
         chosen = explore.top(document, [document["candidates"][0], other],
-                             {1: states[1]["peak"], 2: 57.0}, 1)
+                             {1: states[1]["peak"], 2: 57.0 * 4.184}, 1)
         check("--top 1 picks the 54 peak over the 57 one",
               [candidate["rank"] for candidate in chosen] == [1],
               f"{[candidate['rank'] for candidate in chosen]}")
