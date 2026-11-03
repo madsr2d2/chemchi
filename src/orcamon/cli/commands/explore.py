@@ -664,9 +664,13 @@ def _render_summary(arm, folder: Path, document: dict, cores: int = 1,
     except Exception:  # noqa: BLE001 -- the same tree cannot be read
         records = []
     # Every Candidate that has a passing TS, including one whose TS the
-    # duplicate rule merged into another Candidate's.
+    # duplicate rule merged into another Candidate's. A TS whose IRC ends are
+    # unreadable is no observed step, so it does not hide its Candidate's
+    # not finished or miss line; the IRC-ends section still lists it (#339).
     found_ranks = set()
     for record in records:
+        if record.get("species") is None:
+            continue
         found_ranks.add(record["candidate"]["rank"])
         for job in record.get("duplicates") or []:
             found_ranks.add(int(job.split("/", 1)[0].lstrip("c")))
