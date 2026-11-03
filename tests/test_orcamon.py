@@ -24969,6 +24969,149 @@ def _step_numbers(line):
     return (float(found.group(1)), float(found.group(2))) if found else (None, None)
 
 
+def test_explore_near_identical_ts_stay_listed():
+    print("\n#330: the duplicate rule keeps its comparison, so TSs at one energy "
+          "whose NEB paths end apart stay listed; a height still reads the TS")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        product = _graph_geometries()["p1"]
+        items = [_graph_item(1, -75.00, product=product),
+                 _graph_item(2, -75.00, product=product)]
+
+        def adjust(folder, prepared):
+            # 0.1 Eh apart at the product end, far over the rule's 0.4 kJ/mol.
+            _bench_neb_below_its_ts(prepared, "c1/ec-1/ts",
+                                    (-75.00, -74.50, -76.50))
+            _bench_neb_below_its_ts(prepared, "c2/ec-1/ts",
+                                    (-75.00, -74.50, -76.40))
+
+        folder, _prepared, _standins = _graph_fixture(
+            root, "graph-near-identical", items, partner=-37.45, adjust=adjust)
+        text = (folder / "explore.md").read_text()
+        rows = [line for line in text.splitlines() if line.startswith("| c")]
+        check("both TSs stay listed", len(rows) == 2, f"{rows}")
+        check("TS found counts both", "TS found 2" in text, text[:400])
+        want = (-75.00 + 0.002 + 74.9) * 2625.4996394799
+        heights = [float(row.split("|")[2].strip().replace("+", ""))
+                   for row in rows]
+        check("each height still reads the TS, not the last image",
+              len(heights) == 2 and all(abs(value - want) < 0.05
+                                        for value in heights),
+              f"{heights} wanted {want:+.1f}")
+
+
+def test_explore_top_advice_needs_a_top():
+    print("\n#330: `raise --top` is advice only where a --top left a Candidate "
+          "out: not a first push, a mapped reaction or a refused search")
+    import tempfile
+    from pathlib import Path
+
+    def rows(folder):
+        return [line for line in (folder / "explore.md").read_text().splitlines()
+                if line.startswith("- c")]
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, _prepared, _standins = _fixture_pushed(
+            root, "two-pushed", _two_candidate_items())
+        _explore(root, folder, "--screen")
+        lines = rows(folder)
+        check("a folder never searched gives its peak and no advice",
+              lines and all("raise --top" not in line for line in lines)
+              and any("push peak" in line for line in lines), f"{lines}")
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, prepared, standins = _fixture_pushed(
+            root, "two-pushed", _two_candidate_items())
+        job = _bench_job(folder, "c1/ec-1/ts", "! XTB NEB-TS Freq",
+                         _bench_pair_atoms(2.00))
+        (job / "job.inp").write_text(
+            "! XTB NEB-TS Freq\n* xyzfile 0 1 missing_file.xyz\n")
+        with _explore_chain_env(root, folder, prepared):
+            _explore(root, folder, "--ts", "--top", "2",
+                     *_explore_binaries(root, standins), "--cores", "1")
+        text = (folder / "explore.md").read_text()
+        stands = [line for line in text.splitlines()
+                  if line.startswith("Stands at")]
+        check("a refused search does not read as running",
+              stands and "still running" not in stands[0]
+              and "not ended" in stands[0], f"{stands}")
+        _explore(root, folder, "--screen")
+        lines = [line for line in rows(folder) if line.startswith("- c1 ")]
+        check("a rewrite gives a refused Candidate no advice",
+              lines and all("raise --top" not in line for line in lines),
+              f"{lines}")
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        items = [{"rank": 1, "second": True, "target": _explore_target(True),
+                  "push": [0.0, 0.006, 0.004, 0.002, 0.001, 0.0005],
+                  "ts": {"ts_energy": -74.99}}]
+        folder, _prepared, _standins = _explore_ts_folder(
+            root, items,
+            source={"kind": "mapped",
+                    "value": "[CH4:1].[CH4:2]>>[CH3:1][CH3:2]"})
+        _explore(root, folder, "--screen")
+        lines = rows(folder)
+        check("a mapped reaction gets no advice",
+              all("raise --top" not in line for line in lines), f"{lines}")
+
+
+def test_explore_stands_at_says_not_ended():
+    print("\n#330: a killed job is not running, and `Stands at` says so")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, _prepared, _standins = _fixture_pushed(
+            root, "one-pushed", [_end_item()])
+        job = _bench_job(folder, "c1/ec-1/ts", "! XTB NEB-TS Freq",
+                         _bench_pair_atoms(2.00))
+        (job / "job.out").write_text("partial output\n")
+        _age_job(job)
+        _explore(root, folder, "--screen")
+        stands = [line for line in (folder / "explore.md").read_text().splitlines()
+                  if line.startswith("Stands at")]
+        check("the count reads not ended",
+              stands and "1 of 1 Candidates not ended" in stands[0], f"{stands}")
+
+
+def test_explore_step_line_with_no_reference_reads_the_lowest_ts():
+    print("\n#330: with heights blank, a step still reads its lowest TS")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        product = _graph_geometries()["p1"]
+        items = [_graph_item(1, -74.60, product=product),
+                 _graph_item(2, -75.00, product=product)]
+        folder, prepared, standins = _explore_ts_folder(root, items)
+        with _explore_chain_env(root, folder, prepared):
+            _explore(root, folder, "--ts", *_explore_binaries(root, standins),
+                     "--cores", "1")
+        rows = [line for line in (folder / "explore.md").read_text().splitlines()
+                if line.startswith("| c")]
+        check("the lower TS comes first",
+              rows and rows[0].split("|")[1].strip() == "c2/ec-1/ts", f"{rows}")
+
+
+def test_explore_negative_ceiling_prints_one_sign():
+    print("\n#330: a ceiling below zero reads with its own sign")
+    from orcamon.core import explore
+
+    line = explore._bounds_line({"bounds": {"max_form": 2, "max_break": 2},
+                                 "ceiling": -100 / 4.184})
+    check("no +- in the bounds line", "ceiling -100" in line and "+-" not in line,
+          line)
+    line = explore._bounds_line({"bounds": {"max_form": 2, "max_break": 2},
+                                 "ceiling": 250 / 4.184})
+    check("a positive ceiling keeps its plus", "ceiling +250" in line, line)
+
+
 def test_explore_height_reads_the_ts_not_the_last_image():
     print("\n#342: a TS's height is E(TS) minus the partners, where E(TS) is "
           "the energy the barrier reads, not a NEB path's last image")
@@ -25526,8 +25669,8 @@ def test_explore_stands_at_reads_the_search():
         check("an unfinished search never reads finished",
               code == 0 and stands
               and "TS search finished" not in stands[0], f"{stands}")
-        check("it counts the searched Candidates still running",
-              stands and "still running" in stands[0] and "1 of 1" in stands[0],
+        check("it counts the searched Candidates not ended",
+              stands and "not ended" in stands[0] and "1 of 1" in stands[0],
               f"{stands} {(out + err)[:200]}")
 
 
@@ -38732,6 +38875,10 @@ SLOW_TESTS = [
     "test_explore_stands_at_reads_the_search",
     "test_explore_reference_line_is_true_after_a_rewrite",
     "test_explore_rewrite_keeps_the_top_advice",
+    "test_explore_near_identical_ts_stay_listed",
+    "test_explore_top_advice_needs_a_top",
+    "test_explore_stands_at_says_not_ended",
+    "test_explore_step_line_with_no_reference_reads_the_lowest_ts",
     "test_explore_reference_not_ready_says_why",
     "test_explore_failed_push_is_retried_once_the_fault_is_gone",
     "test_explore_ctrl_c_leaves_a_resumable_push_folder",
@@ -39282,6 +39429,11 @@ TESTS = [
     "test_explore_stands_at_reads_the_search",
     "test_explore_reference_line_is_true_after_a_rewrite",
     "test_explore_rewrite_keeps_the_top_advice",
+    "test_explore_near_identical_ts_stay_listed",
+    "test_explore_top_advice_needs_a_top",
+    "test_explore_stands_at_says_not_ended",
+    "test_explore_step_line_with_no_reference_reads_the_lowest_ts",
+    "test_explore_negative_ceiling_prints_one_sign",
     "test_explore_reference_not_ready_says_why",
     "test_explore_push_peak_is_the_best_ec_and_top_picks_it",
     "test_explore_failed_push_is_retried_once_the_fault_is_gone",

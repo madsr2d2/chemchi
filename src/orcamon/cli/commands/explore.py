@@ -700,10 +700,12 @@ def _render_summary(arm, folder: Path, document: dict, cores: int = 1,
         found_ranks.add(record["candidate"]["rank"])
         for job in record.get("duplicates") or []:
             found_ranks.add(int(job.split("/", 1)[0].lstrip("c")))
+    # A --top left a Candidate out only where a --ts ran: this one, or one the
+    # folder shows. A tier other than `--ts` has no selection of its own, so
+    # no Candidate is held by it (#343).
+    top_advice = selected is not None or (not mapping and any(
+        explore.ts_started(folder, candidate["rank"]) for candidate in chosen))
     if selected is None:
-        # A tier other than `--ts` has no evidence of a --top's choice, so
-        # every pushed but unsearched Candidate keeps the advice to raise it
-        # (#343).
         selected = []
     reports = reports or {}
     missed, unsearched, held = [], [], []
@@ -731,9 +733,10 @@ def _render_summary(arm, folder: Path, document: dict, cores: int = 1,
                 notes.append(f"c{rank} {stage}")
         if stage != explore.NOT_SEARCHED:
             missed.append((candidate, stage))
-        elif rank in selected_ranks:
-            # --top selected it and its search did not start: a refusal's
-            # note says why (#323).
+        elif rank in selected_ranks or mapping \
+                or explore.ts_started(folder, rank):
+            # Its search did not start, and no --top is why: this run's refusal
+            # says so (#323), and a mapped reaction has no --top.
             report = reports.get(rank)
             note = ("; ".join(report.refusals) if report and report.refusals
                     else "the run stopped before it" if stopped
@@ -751,7 +754,8 @@ def _render_summary(arm, folder: Path, document: dict, cores: int = 1,
                and explore.reference_wanted(folder))
         table = explore.render_table(document, chosen, records, missed, counts,
                                      unsearched, held, tree=folder,
-                                     reader=reader, reference=reference,
+                                     reader=reader, top_advice=top_advice,
+                                     reference=reference,
                                      reference_note=reference_note,
                                      names=_species_names(document, records),
                                      reference_due=due)

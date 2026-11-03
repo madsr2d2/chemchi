@@ -207,7 +207,8 @@ the run's solvent and `exploratory, not a result`, the bounds and ceiling
 `Candidates → stable → under the ceiling → pushed → searched`, the counts
 `First steps · TS found · reactions`, and the Reference line. `Stands at: TS
 search finished` means every searched Candidate's own jobs have ended;
-otherwise it counts how many searched Candidates still run, while the funnel's
+otherwise it counts the searched Candidates that have not ended (running, killed
+or refused), while the funnel's
 `searched` count says how many were entered.
 
 The **Reference** is the separated partners, the zero every TS is measured
@@ -260,7 +261,8 @@ reached`, `no stable product`, `no barrier`, `gate failed`, `endpoints
 failed`, `another reaction`, `job failed` or `built failed`); a Candidate that
 found a TS in one EC and failed in another is listed there too, naming the TS
 it found. A Candidate the `--top` left unsearched is listed apart, as **not
-searched**, with its push peak, so a larger `--top` releases it. A Candidate
+searched**, with its push peak, so a larger `--top` releases it; before any
+`--ts` has run, the same line gives the peak with no such advice. A Candidate
 whose furthest job is still running, or was killed, reads `not finished: <job>
 (<status>)`: it is not a miss stage and the scorer never sees it. A selected
 Candidate whose search did not start reads **not searched** with the reason

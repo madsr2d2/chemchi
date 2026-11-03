@@ -786,9 +786,9 @@ def duplicate(reader, first: dict, other: dict) -> bool:
     with different sets both found is one TS."""
     from .chain import HARTREE_KJ, ONE_DISTANCE, ONE_ENERGY, ONE_FREQUENCY
 
-    if first.get("energy") is None or other.get("energy") is None:
+    if first.get("compared_energy") is None or other.get("compared_energy") is None:
         return False
-    if abs(first["energy"] - other["energy"]) * HARTREE_KJ > ONE_ENERGY:
+    if abs(first["compared_energy"] - other["compared_energy"]) * HARTREE_KJ > ONE_ENERGY:
         return False
     if abs(first["imaginary"] - other["imaginary"]) > ONE_FREQUENCY:
         return False
@@ -975,6 +975,11 @@ def ts_records(arm, tree, document: dict, candidates: list, cores: int) -> list:
                     # the height is E(TS) - E(partners), as `barrier` reads it
                     # (#342).
                     "energy": final_energy(reader, job),
+                    # What the duplicate rule compares: a job's last row, for
+                    # a NEB-TS its path's last image. `energy` above is the
+                    # TS's own, which would merge near-identical TSs that
+                    # nothing shows are one saddle (#330).
+                    "compared_energy": _energy(reader, job),
                     # The reaction mode is the stiffest, not whichever a
                     # job's block lists first; every mode is kept beside it
                     # (#336).
@@ -1775,7 +1780,7 @@ def stands_at(document: dict, counts: dict, tree=None, reader=None) -> str:
     if tier == "ts":
         # "Searched" only means a TS input was written: the search is finished
         # when every searched Candidate's own jobs have ended, and otherwise
-        # the line counts the ones still running (#343).
+        # the line counts the ones not ended (#343).
         rows = counts.get("candidates") or []
         if isinstance(rows, dict):
             rows = list(rows.values())
@@ -1786,7 +1791,7 @@ def stands_at(document: dict, counts: dict, tree=None, reader=None) -> str:
             return (f"Stands at: TS search, {done} of {total} Candidates "
                     f"searched{minutes}")
         view = chain.View(reader)
-        running = 0
+        open_searches = 0
         for rank in searched:
             base = Path(tree) / f"c{rank}"
             jobs = [job for ec in sorted(base.glob("ec-*"))
@@ -1794,11 +1799,11 @@ def stands_at(document: dict, counts: dict, tree=None, reader=None) -> str:
                     if "/ts" in job]
             if any(chain.job_end(view, job).kind
                    in ("running", "killed", "never run") for job in jobs):
-                running += 1
-        if not running:
+                open_searches += 1
+        if not open_searches:
             return f"Stands at: TS search finished{minutes}"
-        return (f"Stands at: TS search, {running} of {len(searched)} Candidates "
-                f"still running{minutes}")
+        return (f"Stands at: TS search, {open_searches} of {len(searched)} "
+                f"Candidates not ended{minutes}")
     if tier == "push":
         done, total = counts.get("pushed", 0), counts.get("kept", 0)
         if total and done >= total:
@@ -1825,7 +1830,7 @@ def _bounds_line(document: dict) -> str:
     line = (f"Bounds: form {bounds.get('max_form', 0)}, "
             f"break {bounds.get('max_break', 0)}")
     if ceiling is not None:
-        return line + f" \u00b7 ceiling +{round(ceiling * KCAL_TO_KJ, 1):g}"
+        return line + f" \u00b7 ceiling {round(ceiling * KCAL_TO_KJ, 1):+g}"
     if one_consent(document):
         return line + " \u00b7 ceiling none"
     return line + f" \u00b7 ceiling +{DEFAULT_CEILING} (default)"
@@ -1932,8 +1937,10 @@ def _build_steps(reader, document: dict, records: list,
         def measured(record):
             return height(record.get("energy"), reference)
 
-        group = sorted(group, key=lambda record: (measured(record) is None,
-                                                  measured(record) or 0.0,
+        # By energy, not height: a height is blank with no reference, and E(TS)
+        # orders them the same.
+        group = sorted(group, key=lambda record: (record.get("energy") is None,
+                                                  record.get("energy") or 0.0,
                                                   record["job"]))
         step = Step()
         step.records = group
@@ -2156,7 +2163,7 @@ def _found_by_rank(records: list) -> dict:
 
 def render_table(document: dict, candidates: list, records: list,
                  misses: list, counts: dict, unsearched=None,
-                 held=None, tree=None, reader=None,
+                 held=None, tree=None, reader=None, top_advice: bool = True,
                  reference: dict | None = None,
                  reference_note: str | None = None,
                  names: list | None = None,
@@ -2262,8 +2269,9 @@ def render_table(document: dict, candidates: list, records: list,
     if held:
         lines.append("")
     for candidate, peak in unsearched or []:
+        advice = "; raise --top to search it" if top_advice else ""
         lines.append(f"- c{candidate['rank']} not searched: its push peak is "
-                     f"{_number(peak, '+')} kJ/mol; raise --top to search it")
+                     f"{_number(peak, '+')} kJ/mol{advice}")
     if unsearched:
         lines.append("")
 
