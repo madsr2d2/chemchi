@@ -818,9 +818,19 @@ class View:
         return None
 
     def docker_structure(self, job: str = "ec"):
+        """The pose number `energies` names as the one `job.docker.xyz` holds:
+        the path's energy-order point, which is what `--point` takes."""
         done = self.reader.command("energies", job)
-        found = re.search(r"(\S+)\s+is\s+(?:structure|guest)\s+(\d+)", done.stdout or "")
+        found = re.search(r"(\S+)\s+is\s+pose\s+(\d+)", done.stdout or "")
         return int(found.group(2)) if found else None
+
+    def docker_guest_point(self, job: str, guest: int):
+        """The pose number of `guest`'s lowest-energy pose: the first row of
+        the path whose label names that guest. None when no row does."""
+        for row in self.scan(job):
+            if str(row.get("label") or "").startswith(f"guest {guest} ·"):
+                return row.get("point")
+        return None
 
 
 def clean(line: str) -> str:
@@ -966,8 +976,11 @@ class Plan:
         numbers only (#316)."""
         if self.view is None or not self.points or not self.view.finished(self.dock):
             return
-        kept = {row.get("point") for row in self.view.scan(self.dock)
-                if str(row.get("label") or "").startswith("guest ")}
+        kept = set()
+        for row in self.view.scan(self.dock):
+            m = re.match(r"guest (\d+) · ", str(row.get("label") or ""))
+            if m:
+                kept.add(int(m.group(1)))
         if not kept:
             return
         self.numbers = [number for number in range(1, self.ecs + 1)
@@ -1050,6 +1063,11 @@ class Plan:
 
     def opt_point(self, number: int) -> str:
         if self.points:
+            # A flexible guest is a guest number; the path numbers its poses by
+            # energy, so the point is that guest's lowest pose (#347).
+            if self.view is not None and self.view.finished(self.dock):
+                found = self.view.docker_guest_point(self.dock, number)
+                return str(found) if found is not None else str(number)
             return str(number)
         if self.view is not None and self.view.finished(self.dock):
             found = self.view.docker_structure(self.dock)

@@ -58,7 +58,8 @@ def _energies_path(job, state, view, label: str | None, last: int | None) -> Res
         footer = "dE from the lowest structure"
     lines.append(footer)
     if view.kind == "docker" and view.docked is not None:
-        lines.append(f"{view.docked_file} is {view.docked_label or view.docked}")
+        lines.append(f"{view.docked_file} is pose {view.docked} "
+                     f"({view.docked_label or view.docked})")
     if label and view.kind not in ("ensemble", "docker"):
         lines.append(f"energies are the {label} total")
     return Result(doc=doc, lines=lines, code=_job_exit(job))
