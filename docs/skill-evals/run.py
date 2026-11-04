@@ -2366,7 +2366,12 @@ def cmd_benchmark_score(args) -> int:
         install_sigterm_exit()
         arm = Arm("benchmark", args.after, work)
         arm.setup(skill=False)
-        reader = scorer.Reader(arm, args.score_tree)
+        # A kept Reaction folder reads its Candidates' `c<rank>/ec-G`; a
+        # benchmark tree's own runs read the chain's root `ec-G` (#350).
+        reader_type = (scorer.ReactionReader
+                       if (Path(args.score_tree) / "candidates.json").is_file()
+                       else scorer.Reader)
+        reader = reader_type(arm, args.score_tree)
     results = []
     try:
         for rid in args.entry:
@@ -2467,33 +2472,26 @@ def _benchmark_plan(args, listing, procedure) -> int:
         if args.tree:
             return _benchmark_arm_tree(args, document, by_id, wanted, drafts, arm,
                                        scorer, cores)
-        if args.given == "explore" or not args.peak_guess:
-            exploring = args.given == "explore"
-            runs = (procedure.exploration_runs(document, wanted or None)
-                    if exploring else
-                    procedure.runs(document, wanted or None, args.given, False))
-            print(f"# {len(runs)} {'exploration' if exploring else 'run'}"
-                  f"{'' if len(runs) == 1 else 's'}")
-            for run in runs:
-                print(f"# {'explore' if exploring else 'run'} {run['number']}: "
-                      f"{' + '.join(run['smiles'])}")
-                if run.get("serves"):
-                    print(f"#   serves {' '.join(run['serves'])}")
-                folder = ("explore" if exploring else
-                          "run" if args.given == "set" else "product")
-                print("\n".join(procedure.exploration_lines(
-                    run, cores,
-                    str(SCRATCH / "benchmark" / "runs"
-                        / f"{folder}-{run['number']}"),
-                    given=args.given)))
-            return 0
-        runs = procedure.runs(document, wanted or None, args.given, args.peak_guess)
-        chosen = set(wanted) if wanted else None
-        bonds = sum(len(entry["forming_bonds"]) for entry in document["entries"]
-                    if entry["scope"] == listing.IN_SCOPE
-                    and (chosen is None or entry["id"] in chosen))
-        print(f"# {len(runs)} runs over {bonds} forming bonds")
+        exploring = args.given == "explore"
+        runs = (procedure.exploration_runs(document, wanted or None)
+                if exploring else
+                procedure.runs(document, wanted or None, args.given))
+        print(f"# {len(runs)} {'exploration' if exploring else 'run'}"
+              f"{'' if len(runs) == 1 else 's'}")
         for run in runs:
+            print(f"# {'explore' if exploring else 'run'} {run['number']}: "
+                  f"{' + '.join(run['smiles'])}")
+            if run.get("serves"):
+                print(f"#   serves {' '.join(run['serves'])}")
+            folder = ("explore" if exploring else
+                      "run" if args.given == "set" else "product")
+            tree = SCRATCH / "benchmark" / "runs" / f"{folder}-{run['number']}"
+            print("\n".join(procedure.exploration_lines(
+                run, cores, str(tree), given=args.given)))
+            if exploring:
+                continue
+            # The procedure line's chain, from the run's set alone: the one
+            # unbiased docking and the Candidate's `c<rank>/ec-G` steps.
             built, failures = {}, []
             for entry_id in run["serves"]:
                 entry = by_id[entry_id]
@@ -2509,18 +2507,20 @@ def _benchmark_plan(args, listing, procedure) -> int:
                 failure = _benchmark_built_failure(entry, found)
                 if failure:
                     failures.append((entry_id, failure))
-            print(f"# run {run['number']}: {' + '.join(run['smiles'])}")
-            print(f"#   serves {' '.join(run['serves'])}")
             for entry_id, failure in failures:
                 print(f"#   {entry_id}: {failure}")
-            if any(entry_id == run["entry"] for entry_id, _ in failures):
+            if built.get(run["entry"]) is None:
                 continue
-            try:
-                plan = procedure.Plan(run, by_id[run["entry"]], built[run["entry"]],
-                                      None, cores)
-            except procedure.ArmError as exc:
-                print(f"#   {run['entry']}: built failed: {exc}")
-                continue
+            entry = by_id[run["entry"]]
+            plan = procedure.Plan({
+                "pair_key": run["pair_key"], "cgr": run["cgr"],
+                "smiles": run["smiles"], "solvent": run.get("solvent"),
+                "given": run.get("given"), "product": run.get("product"),
+                "mapped": run.get("mapped"),
+                "starts": 1 if args.given == "explore" else 3,
+                "rank": 1,
+            }, entry, built[run["entry"]], None, cores,
+                dock="dock", set_path="c1/set.json")
             print("\n".join(procedure.render_plan_full(plan)))
         return 0
     finally:
@@ -2530,8 +2530,11 @@ def _benchmark_plan(args, listing, procedure) -> int:
 
 
 def _benchmark_arm_tree(args, document, by_id, wanted, drafts, arm, scorer, cores) -> int:
-    """One run's next lines, decided from a synthetic (or kept) tree."""
+    """One Reaction folder Candidate's next lines, decided from its tree."""
     from benchmark import arm as procedure
+    from orcamon.core import candidates as candidates_module
+    from orcamon.core import chain as chain_module
+    from orcamon.core import explore as exploration
 
     if not wanted:
         raise SystemExit("--benchmark --arm procedure --dry --tree needs --entries")
@@ -2541,31 +2544,22 @@ def _benchmark_arm_tree(args, document, by_id, wanted, drafts, arm, scorer, core
     entry = by_id[wanted[0]]
     if entry["scope"] != benchmark_code().IN_SCOPE:
         raise SystemExit(f"--benchmark: {entry['id']} is out of scope")
-    run = next(run for run in procedure.runs(document, [entry["id"]], args.given,
-                                             args.peak_guess)
-               if entry["id"] in run["serves"])
-    print(f"# run {run['number']}: {' + '.join(run['smiles'])}")
-    print(f"#   serves {' '.join(run['serves'])}")
-    (tree / "partners").mkdir(exist_ok=True)
     try:
-        found = {name: drafts.ensure(tree, name,
-                                     run["smiles"][0 if name == "A" else 1],
-                                     entry.get("multiplicity"))
-                 for name in ("A", "B")}
+        reaction = candidates_module.read(tree / "candidates.json")
+    except candidates_module.CandidatesFileError as exc:
+        raise SystemExit(f"--benchmark: --tree needs a Reaction folder ({exc})")
+    if not reaction["candidates"]:
+        raise SystemExit("--benchmark: --tree's Reaction folder has no Candidate")
+    candidate = reaction["candidates"][0]
+    print(f"# reaction {candidate['rank']}: {' + '.join(entry['smiles'])}")
+    print(f"#   serves {entry['id']}")
+    try:
+        plan = exploration.plan_for(arm, tree, reaction, candidate, cores,
+                                    stage="full")
     except procedure.ArmError as exc:
         print(f"#   {entry['id']}: built failed: {exc}")
         return 0
-    failure = _benchmark_built_failure(entry, found)
-    if failure:
-        print(f"#   {entry['id']}: {failure}")
-        return 0
-    try:
-        plan = procedure.Plan(run, entry, found,
-                              procedure.View(scorer.Reader(arm, tree)), cores)
-    except procedure.ArmError as exc:
-        print(f"#   {entry['id']}: built failed: {exc}")
-        return 0
-    lines = procedure.render_plan(plan)
+    lines = chain_module.render_plan(plan)
     print("\n".join(lines))
     _benchmark_write_draft(arm, tree, lines, plan)
     return 0
@@ -2603,9 +2597,13 @@ def _benchmark_procedure(args, listing, procedure) -> int:
     try:
         procedure.run_all(arm, root, document, binaries, cores, limit_seconds,
                           outcomes, wanted or None, created=created,
-                          given=args.given, peak_guess=args.peak_guess,
+                          given=args.given,
                           development=args.development)
     finally:
+        # A SIGTERM unwinds through here: stop the exploration command and
+        # every job it started before the tree goes.
+        procedure.stop_active()
+        procedure.stop_run(arm, created, binaries)
         arm.remove()
         try:
             header, lines = record.read_store(outcomes)
@@ -2662,6 +2660,10 @@ def _benchmark_agent(args, listing, procedure) -> int:
                                   driver=f"{driver} ({model})"),
             created=created)
     finally:
+        # A SIGTERM unwinds through here: stop the exploration command and
+        # every job it started before the tree goes.
+        procedure.stop_active()
+        procedure.stop_run(arm, created, binaries)
         arm.remove()
         try:
             header, lines = record.read_store(outcomes)
@@ -2785,10 +2787,6 @@ def build_parser() -> argparse.ArgumentParser:
                              "the reaction: the mapped set (set, the headline), the "
                              "product alone (product), or two partners explored from "
                              "scratch (explore)")
-    parser.add_argument("--peak-guess", action="store_true",
-                        help="with --benchmark --arm procedure: an experiment, the "
-                             "NEB-TS takes the push's peak as its TS guess when the "
-                             "push has an interior maximum")
     parser.add_argument("--development", action="store_true",
                         help="with --benchmark --arm procedure: label the record a "
                              "development line, for a set whose results were looked "

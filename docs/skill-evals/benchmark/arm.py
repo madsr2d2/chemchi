@@ -8,6 +8,7 @@ the agent arm and the stand-in binaries, and the arm's own wiring around them.
 from __future__ import annotations
 
 import json
+import os
 import re
 import shlex
 import shutil
@@ -18,13 +19,11 @@ from . import cgr, listing
 
 from orcamon.core.chain import (  # noqa: F401 -- re-exported as procedure.<name>
     CHILDREN, SEARCH_REWAITS, ArmError, Children, Draft, Drafts, Plan, View,
-    _draft_of, _failure_text, _finish_run, _line_failure, _run_once,
-    _search_waited, _topology_retry, bond_limit, bond_pairs, claim_tree, clean,
-    covalent_sum, crest_line, duplicate, execute, gate, geom_lines, graph_of,
-    keywords, opt_geom, pal_keyword, pal_value, parse_xyz, passing_ts,
-    physical_cores, render_plan, render_plan_full, reset_children, restore_unheld,
-    run_env, run_key, set_elements, source_of, status, stop_children,
-    stop_started, tree_key, ts_geom, write_run_json,
+    bond_limit, bond_pairs, clean, covalent_sum, crest_line, duplicate, execute,
+    gate, geom_lines, graph_of, keywords, opt_geom, pal_keyword, pal_value,
+    parse_xyz, passing_ts, physical_cores, render_plan, render_plan_full,
+    reset_children, restore_unheld, run_env, run_key, set_elements, source_of,
+    status, stop_children, ts_geom,
 )
 
 
@@ -32,6 +31,10 @@ from orcamon.core.chain import (  # noqa: F401 -- re-exported as procedure.<name
 
 
 LIMIT_HOURS = 12.0
+
+# The exploration command this invocation is running, so a SIGTERM can stop
+# it and the jobs it started.
+ACTIVE: dict = {"process": None, "tree": None}
 
 
 class MissingBinaries(Exception):
@@ -124,17 +127,6 @@ def element_of(entry: dict, map_number: int) -> str:
                 if atom["map"] == map_number)
 
 
-def reacting_pair(entry: dict) -> list:
-    """The Reacting pair (#271): the bond the reaction forms between the
-    partners that involves no hydrogen, the lowest atom numbers on a tie; a
-    bond to H only when every forming bond has one."""
-    formed = [sorted(pair) for pair in entry["forming_bonds"]]
-    heavy = [pair for pair in formed
-             if "H" not in (element_of(entry, pair[0]),
-                            element_of(entry, pair[1]))]
-    return list(sorted(heavy or formed)[0])
-
-
 def cgr_class(document: dict, entry: dict) -> str:
     """The run's CGR class, named by the lowest entry id of the reactant pair
     whose reference CGR is isomorphic to this entry's. Entries whose
@@ -150,15 +142,13 @@ def cgr_class(document: dict, entry: dict) -> str:
     return entry["id"]
 
 
-def runs(document: dict, wanted=None, given: str = "set",
-         peak_guess: bool = False) -> list:
+def runs(document: dict, wanted=None, given: str = "set") -> list:
     """The in-scope entries grouped into runs: one run per entry, except that
     entries of one reactant pair whose reference CGRs are isomorphic share a
-    run. A run carries its CGR class, the first served entry's mapped
-    reaction, and its Reacting pair, which docking uses. With `given` as
-    `product`, it also carries the product side of the mapped reaction with
-    its atom-map numbers removed: the `--product` route's line. With
-    `peak_guess`, its NEB-TS takes the push's peak as its TS guess."""
+    run. A run carries its CGR class and the first served entry's mapped
+    reaction. With `given` as `product`, it also carries the product side of
+    the mapped reaction with its atom-map numbers removed: the `--product`
+    route's line."""
     found, by_key = [], {}
     for entry in document["entries"]:
         if entry["scope"] != listing.IN_SCOPE:
@@ -169,11 +159,9 @@ def runs(document: dict, wanted=None, given: str = "set",
             by_key[key] = {"pair_key": entry["pair_key"],
                            "smiles": list(entry["smiles"]),
                            "cgr": class_id,
-                           "reacting_pair": reacting_pair(entry),
                            "entry": entry["id"],
                            "mapped": entry.get("mapped"),
                            "given": given,
-                           "peak_guess": peak_guess,
                            "solvent": entry.get("solvent"),
                            "product": (unmapped_product(entry["mapped"])
                                        if given == "product"
@@ -336,6 +324,10 @@ def run_exploration(arm, root, document, binaries, cores, limit_seconds, outcome
             f"{' + '.join(run['smiles'])}")
         started_at = time.time()
         env = run_env(arm, tree, binaries)
+        if "ORCAMON_TEST_TREE" in env:
+            # The suite's stand-ins copy each job's output by its path in the
+            # tree they are told about: each run gets its own.
+            env["ORCAMON_TEST_TREE"] = str(tree)
         (tree / "partners").mkdir(parents=True, exist_ok=True)
         drafts = Drafts(arm, arm.scratch)
         try:
@@ -345,9 +337,29 @@ def run_exploration(arm, root, document, binaries, cores, limit_seconds, outcome
             log(f"# {given} {run['number']}: built failed: {exc}")
 
         def run_command(argv):
-            return subprocess.run([str(arm.bin / "orcamon"), *argv], cwd=tree,
-                                  env=env, capture_output=True, text=True,
-                                  timeout=limit_seconds)
+            # The command's own process group, so a wall-limit stop takes the
+            # jobs it started with it.
+            process = subprocess.Popen(
+                [str(arm.bin / "orcamon"), *argv], cwd=tree, env=env,
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                start_new_session=True)
+            ACTIVE["process"], ACTIVE["tree"] = process, tree
+            try:
+                out, err = process.communicate(timeout=limit_seconds)
+            except subprocess.TimeoutExpired:
+                import signal as signals
+
+                os.killpg(process.pid, signals.SIGTERM)
+                try:
+                    out, err = process.communicate(timeout=10)
+                except subprocess.TimeoutExpired:
+                    os.killpg(process.pid, signals.SIGKILL)
+                    out, err = process.communicate()
+                ACTIVE["process"] = None
+                return subprocess.CompletedProcess(argv, -signals.SIGTERM,
+                                                   out, err)
+            ACTIVE["process"] = None
+            return subprocess.CompletedProcess(argv, process.returncode, out, err)
 
         refused = False
         if not (tree / "candidates.json").is_file():
@@ -381,6 +393,26 @@ def run_exploration(arm, root, document, binaries, cores, limit_seconds, outcome
                   *binary_flags]
             for argv in (push, ts):
                 done = run_command(argv)
+                if done.returncode == -15:
+                    # The wall limit stopped the tier: the tree keeps what it
+                    # did, and the outcome says the run was cut. The jobs the
+                    # tier started run in their own sessions, so each is
+                    # stopped by name.
+                    (tree / "run.json").write_text(
+                        json.dumps({"limit": argv[2].lstrip("-")}) + "\n")
+                    for path in sorted(tree.rglob("job.inp")):
+                        job = str(path.parent.relative_to(tree))
+                        try:
+                            subprocess.run(
+                                [str(arm.bin / "orcamon"), "stop", job,
+                                 "--grace", "2"],
+                                cwd=tree, env=env, capture_output=True,
+                                text=True, timeout=30)
+                        except (OSError, subprocess.TimeoutExpired):
+                            continue
+                    log(f"# {given} {run['number']}: the wall limit stopped "
+                        f"{argv[2].lstrip('-')}")
+                    break
                 if done.returncode != 0:
                     log(f"# {given} {run['number']}: {argv[2]} failed: "
                         f"{(done.stdout + done.stderr).strip()[-300:]}")
@@ -479,89 +511,52 @@ def finished_runs(lines: list, run: dict) -> bool:
 
 def run_all(arm, root, document: dict, binaries: dict, cores: int,
             limit_seconds: float, outcomes, wanted=None, log=print,
-            created=None, given: str = "set", peak_guess: bool = False,
+            created=None, given: str = "set",
             development: bool = False) -> list:
-    """Play every run on the person's binaries, store each as it lands, and
-    return the scored results. `created` collects the trees this invocation
-    worked in, for `cleanup`; `development` labels the record a development
-    line."""
+    """Play every run on the person's binaries through `orcamon explore`,
+    store each as it lands, and return the scored results. `created` collects
+    the trees this invocation worked in, for `cleanup`; `development` labels
+    the record a development line."""
     reset_children()
-    import threading
-    import time
+    return run_exploration(arm, root, document, binaries, cores, limit_seconds,
+                           outcomes, wanted, log=log, created=created,
+                           development=development, given=given)
 
-    from . import record, scorer, store
 
-    root = Path(root)
-    root.mkdir(parents=True, exist_ok=True)
-    if given == "explore" or not peak_guess:
-        return run_exploration(arm, root, document, binaries, cores, limit_seconds,
-                               outcomes, wanted, log=log, created=created,
-                               development=development, given=given)
-    by_id = {entry["id"]: entry for entry in document["entries"]}
-    chosen = runs(document, wanted or None, given, peak_guess)
-    saved = store.read(outcomes)
-    drafts = Drafts(arm, arm.scratch)
-    driver = "the procedure arm (no model)" + (
-        ", the NEB-TS guessed from the push's peak" if peak_guess else "")
-    header = facts(binaries, cores, limit_seconds, driver=driver)
-    if development:
-        header["line"] = record.DEVELOPMENT
-    append_header(outcomes, header)
-    results, current = [], {}
+def stop_active() -> None:
+    """Stop the exploration command this invocation is running, with the
+    process group it leads."""
+    import signal as signals
+
+    process = ACTIVE.get("process")
+    ACTIVE["process"] = None
+    if process is None or process.poll() is not None:
+        return
     try:
-        for run in chosen:
-            tree = root / "runs" / f"run-{run['number']}"
-            if finished_runs(saved, run):
-                log(f"# run {run['number']}: finished, not scored again")
+        os.killpg(process.pid, signals.SIGTERM)
+        process.wait(timeout=10)
+    except (OSError, subprocess.TimeoutExpired):
+        try:
+            os.killpg(process.pid, signals.SIGKILL)
+        except OSError:
+            pass
+
+
+def stop_run(arm, trees, binaries: dict) -> None:
+    """Stop every job a cut invocation left running in its trees."""
+    for tree in trees:
+        tree = Path(tree)
+        if not tree.is_dir():
+            continue
+        env = run_env(arm, tree, binaries)
+        for path in sorted(tree.rglob("job.inp")):
+            job = str(path.parent.relative_to(tree))
+            try:
+                subprocess.run([str(arm.bin / "orcamon"), "stop", job,
+                                "--grace", "2"], cwd=tree, env=env,
+                               capture_output=True, text=True, timeout=30)
+            except (OSError, subprocess.TimeoutExpired):
                 continue
-            log(f"# run {run['number']}: {' + '.join(run['smiles'])}"
-                f"; serves {' '.join(run['serves'])}")
-            # Each run has its own stop state: one run's failure or limit
-            # never stops the runs after it.
-            current["active"] = active = {"started": [],
-                                          "stop": threading.Event(), "tree": tree}
-            # The tree is this invocation's from the start, so a run cut by
-            # SIGTERM is cleaned up like a finished one.
-            if created is not None:
-                created.append(tree)
-            started_at = time.time()
-            problem = _run_once(arm, tree, run, by_id[run["entry"]], drafts,
-                                cores, limit_seconds, binaries, active, log)
-            wall_s = round(time.time() - started_at, 1)
-            if problem:
-                log(f"# run {run['number']}: not scored: {problem}")
-                continue
-            reader = scorer.Reader(arm, tree)
-            siblings = [other for other in document["entries"]
-                        if other["scope"] == listing.IN_SCOPE
-                        and other["pair_key"] == run["pair_key"]
-                        and other["id"] not in run["serves"]]
-            for entry_id in run["serves"]:
-                result = scorer.score_entry(by_id[entry_id], reader, tree, siblings)
-                result.update({"arm": "procedure", "wall_s": wall_s,
-                               "cgr": run["cgr"],
-                               "given": run.get("given") or "set",
-                               "option": 1 if run.get("given") == "product" else None})
-                store.append(outcomes, result, tree)
-                saved.append({**result, "tree": str(tree)})
-                results.append(result)
-                extra = ""
-                if result.get("job"):
-                    extra = f" ({result['job']})"
-                elif result.get("reason"):
-                    extra = f" ({result['reason']})"
-                log(f"# run {run['number']} · {entry_id}: {result['verdict']}{extra}"
-                    f" · {wall_s} s")
-    finally:
-        active = current.get("active")
-        if active is not None:
-            active["stop"].set()
-        stop_children()
-        if active is not None:
-            tree = Path(active["tree"])
-            stop_started(arm, tree, run_env(arm, tree, binaries),
-                         active["started"])
-    return results
 
 
 def cleanup(root, outcomes, trees=(), work=None) -> None:

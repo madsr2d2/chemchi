@@ -38383,11 +38383,64 @@ def _bench_ec_job(tree, pair=(0, 5), distance=1.52):
     return job
 
 
-def _bench_chain_ready(tree, entry, aligned=2.00, target=None, ec="ec-1"):
-    """A tree ready for an EC's Target stage: the docked complex, the
-    optimised EC, its resolved set, and the Aligned EC's constrained and free
-    jobs. `target` adds the Target complex's two jobs at that pair distance."""
-    _bench_ec_job(tree)
+def _bench_pool_dock(tree, atoms=None, energy=-75.0):
+    """A finished one-pose Start pool at `tree/dock`, its pose the pair's."""
+    from pathlib import Path
+
+    _pool_docker_job(Path(tree) / "dock",
+                     [(atoms or _bench_pair_atoms(2.00), energy)])
+
+
+def _bench_candidates_document(tree, entry, rank=1, starts=3, source=None):
+    """A Reaction folder's candidates.json and Candidate `rank`'s partner set,
+    with the mapped reaction's changes and a filled screen, so an exploration
+    tier reads it instead of running `propose` and `--screen`."""
+    import json
+    from pathlib import Path
+
+    tree = Path(tree)
+    document = json.loads(_bench_write_set(tree, f"c{rank}", entry,
+                                           resolved=False).read_text())
+    for partner in document["partners"]:
+        partner["energy_kj"] = 0.0
+    payload = {
+        "schema": 2,
+        "partners": document["partners"],
+        "bounds": {"max_form": 2, "max_break": 2, "max_changes": 5},
+        "region": None,
+        "source": source or {"kind": "mapped", "value": "a mapped reaction"},
+        "solvent": None,
+        "open_shell": False,
+        "ceiling": None,
+        "starts": starts,
+        "candidates": [{
+            "rank": rank,
+            "changes": document["changes"],
+            "products": [{"smiles": "CC", "charge": 0, "unpaired": 0}],
+            "screen": {"stable": True, "product_energy_kj": -100.0,
+                       "above_ceiling": None, "open_shell": False},
+        }],
+    }
+    (tree / "candidates.json").write_text(json.dumps(payload, indent=1) + "\n")
+    return payload
+
+
+def _bench_chain_ready(tree, entry, aligned=2.00, target=None,
+                       ec="c1/ec-1", starts=3):
+    """A pool-based tree ready for an EC's Target stage, read as the
+    benchmark's `--tree` mode reads a Reaction folder: the one unbiased
+    docking, the Candidate's partner set and candidates.json, the optimised
+    EC, its resolved set, and the Aligned EC's constrained and free jobs.
+    `target` adds the Target complex's two jobs at that pair distance."""
+    from pathlib import Path
+
+    tree = Path(tree)
+    _bench_pool_dock(tree)
+    for name, atoms in (("A", _bench_pair_atoms(2.00)[:5]),
+                        ("B", _bench_pair_atoms(2.00)[5:])):
+        _bench_opt(tree, f"partners/{name}", atoms)
+        (tree / "partners" / name / "job.xyz").write_text(_bench_xyz(atoms))
+    _bench_candidates_document(tree, entry, starts=starts)
     _bench_opt(tree, f"{ec}/opt", _bench_pair_atoms(2.00))
     _bench_write_set(tree, ec, entry)
     _bench_opt(tree, f"{ec}/aligned-constrained", _bench_pair_atoms(2.00))
@@ -38395,6 +38448,7 @@ def _bench_chain_ready(tree, entry, aligned=2.00, target=None, ec="ec-1"):
     if target is not None:
         _bench_opt(tree, f"{ec}/target-constrained", _bench_pair_atoms(aligned))
         _bench_opt(tree, f"{ec}/target", _bench_pair_atoms(target))
+    return tree
 
 
 def _bench_option(line, flag):
@@ -38534,47 +38588,42 @@ def _bench_arm_entry():
 
 
 def _bench_arm_prepare(root, entry_id="S2", entry=None):
-    """The outputs the stand-in ORCA copies, one directory per job; and the
-    partner Bond-change set at the run's root, which the arm is given instead
-    of running `propose --mapped`."""
+    """The outputs the stand-in ORCA copies, one directory per job, for an
+    exploration tree: the one unbiased Start pool at `dock`, the Candidate's
+    `c1/set.json` and `candidates.json`, and the chain under `c1/ec-1`."""
     from pathlib import Path
 
     tree = Path(root) / "scratch" / "orcamon-scenarios" / "benchmark" / "runs" / "run-1"
     tree.mkdir(parents=True, exist_ok=True)
-    _bench_write_set(tree, "", entry or _bench_arm_entry(), resolved=False)
+    entry = entry or _bench_arm_entry()
+    _bench_candidates_document(tree, entry)
+    _bench_write_set(tree, "c1/ec-1", entry)
     prepared = Path(root) / "prepared"
     prepared.mkdir(parents=True, exist_ok=True)
-    docker = _one_guest_docker_job(prepared / "ec")
     # The docked complex is the pair system: atom 5 is 2.00 A from atom 0.
     atoms = _bench_pair_atoms(2.00)
-    for name, comment in (
-            ("job.docker.xyz", "-10.0100000000"),
-            ("job.docker.struc1.all.optimized.xyz",
-             "2 Eopt=-10.0100000000 (Eh) Einter=-5.000000 (kcal/mol)"),
-            ("job.docker.struc1.all.preoptimized.xyz",
-             "2 Eopt=-10.0100000000 (Eh) Einter=-5.000000 (kcal/mol)")):
-        (docker / name).write_text(_bench_frame(atoms, comment))
-    _bench_opt(prepared, "ec-1/opt", atoms)
+    _bench_pool_dock(prepared, atoms)
+    _bench_opt(prepared, "c1/ec-1/opt", atoms)
     for step in range(1, 6):
-        _bench_opt(prepared, f"ec-1/align/s{step}", atoms)
-    _bench_opt(prepared, "ec-1/aligned-constrained", atoms)
-    _bench_opt(prepared, "ec-1/aligned", atoms)
+        _bench_opt(prepared, f"c1/ec-1/align/s{step}", atoms)
+    _bench_opt(prepared, "c1/ec-1/aligned-constrained", atoms)
+    _bench_opt(prepared, "c1/ec-1/aligned", atoms)
     for step in range(1, 7):
-        _bench_opt(prepared, f"ec-1/push/s{step}", atoms,
+        _bench_opt(prepared, f"c1/ec-1/push/s{step}", atoms,
                    energy=-75.0 + step * 0.001)
     target = list(_bench_pair_atoms(1.40))
     target[1], target[2] = ("H", 0.0, 0.45, 0.0), ("H", 0.0, -0.45, 0.0)
-    _bench_opt(prepared, "ec-1/target", target)
-    _bench_ts(prepared, "ec-1/ts", _bench_pair_atoms(1.52),
+    _bench_opt(prepared, "c1/ec-1/target", target)
+    _bench_ts(prepared, "c1/ec-1/ts", _bench_pair_atoms(1.52),
               amplitudes=_BENCH_TS_MODE)
-    (prepared / "ec-1" / "ts" / "job.hess").write_text(
+    (prepared / "c1" / "ec-1" / "ts" / "job.hess").write_text(
         "$hessian\n  3\n  0.1 0.0 0.0\n  0.0 0.1 0.0\n  0.0 0.0 0.1\n$end\n")
-    _bench_irc10(prepared, "ec-1/ts/irc", (2.10, 2.00, 1.90, 1.80, 1.60, 1.40,
-                                           1.20, 1.00), pair=(0, 5))
-    _bench_opt(prepared, "ec-1/ts/RC", _bench_pair_atoms(2.10))
+    _bench_irc10(prepared, "c1/ec-1/ts/irc",
+                 (2.10, 2.00, 1.90, 1.80, 1.60, 1.40, 1.20, 1.00), pair=(0, 5))
+    _bench_opt(prepared, "c1/ec-1/ts/RC", _bench_pair_atoms(2.10))
     pc = list(_bench_pair_atoms(1.52))
     pc[1], pc[2] = ("H", 0.0, 0.45, 0.0), ("H", 0.0, -0.45, 0.0)
-    _bench_opt(prepared, "ec-1/ts/PC", pc)
+    _bench_opt(prepared, "c1/ec-1/ts/PC", pc)
     return prepared
 
 

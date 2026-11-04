@@ -18,7 +18,6 @@ entry lists, scoring, records, the agent arm and the stand-in binaries.
 from __future__ import annotations
 
 import base64
-import hashlib
 import io
 import json
 import math
@@ -933,19 +932,13 @@ class Plan:
         self.jobs = {"A": "partners/A", "B": "partners/B"}
         if jobs:
             self.jobs.update(jobs)
-        # The docking job's name, and the partner set `propose --resolve`
-        # reads. The benchmark's runs keep the names `explore.md` uses; an
-        # exploration names one docking per Reacting pair and keeps each
-        # Candidate's partner set in its own folder (#285).
+        # The one docking job's name, and the partner set `propose --resolve`
+        # reads. Every Candidate starts from the same Start pool (#350).
         self.dock = dock
         self.aside = f"{dock}-topology"
         self.set_path = set_path
-        # An exploration docks one unbias pool and starts each Candidate from
-        # a shortlist of its poses, so its ECs are pose numbers set from
-        # outside this plan (#350).
-        self.pool = bool(run.get("pool"))
-        # How far the chain goes: `full` for the benchmark's runs, `push` to
-        # stop after the Target complex's check, and `ts` to start at the
+        # How far the chain goes: `full` for the benchmark's dry plan, `push`
+        # to stop after the Target complex's check, and `ts` to start at the
         # TS tier an earlier push left (#285).
         self.stage = stage
         # A step's wait limit: its named placeholder in the dry mode, the
@@ -958,25 +951,15 @@ class Plan:
         self.checks = {}
         self.announced = set()
         self.host, self.guest = self._host_guest()
-        self.host_atom, self.guest_atom = self._reacting_atoms()
-        self.end = (COVALENT_RADII[drafts[self.host].atoms[self.host_atom][0]]
-                    + COVALENT_RADII[drafts[self.guest].atoms[self.guest_atom][0]])
+        # The docking's guest points: the lowest conformers of a flexible
+        # guest. A Start pool is unbiased, so no atom pair names it.
         self.points = self._guest_points()
-        self.ecs = len(self.points.split(",")) if self.points else 1
-        # The ECs the chains follow, by number: each guest point the docking
-        # job planned, until it has docked; then the ones it kept a pose for.
-        self.numbers = list(range(1, self.ecs + 1))
-        self.pal = pal_keyword(cores, self.ecs)
-        self.settle_ecs()
-        # A plan that renders or runs its ECs together divides the cores
-        # between the chains that run. An exploration's tier sets its own PAL
-        # after this, and `settle_ecs` never touches it again (#316).
-        self.pal = pal_keyword(cores, max(1, len(self.numbers)))
+        # The ECs the chains follow: a Candidate's shortlisted Start pool
+        # poses, set by the tier that reads the pool (`set_numbers`).
+        self.numbers = []
+        self.pal = pal_keyword(cores, 1)
         # The set's solvent, or None for TS-tools' gas phase.
         self.solvent = run.get("solvent")
-        # An experiment, off by default: the NEB-TS takes the push's peak
-        # as its TS guess when the push has an interior maximum.
-        self.peak_guess = bool(run.get("peak_guess"))
 
     def set_numbers(self, numbers) -> None:
         """The EC numbers this plan's chains follow: an exploration sets its
@@ -984,25 +967,12 @@ class Plan:
         self.numbers = list(numbers)
         self.pal = pal_keyword(self.cores, max(1, len(self.numbers)))
 
-    def settle_ecs(self) -> None:
-        """Once the docking job has finished, the ECs are the guest points it
-        kept a pose for: a guest DOCKER docked none of is no EC, and the run
-        goes on with the rest (#297). A tier owns its PAL, so this settles the
-        numbers only (#316). A Start pool's ECs are its Candidate's shortlist,
-        set by `set_numbers` (#350)."""
-        if self.pool:
-            return
-        if self.view is None or not self.points or not self.view.finished(self.dock):
-            return
-        kept = set()
-        for row in self.view.scan(self.dock):
-            m = re.match(r"guest (\d+) · ", str(row.get("label") or ""))
-            if m:
-                kept.add(int(m.group(1)))
-        if not kept:
-            return
-        self.numbers = [number for number in range(1, self.ecs + 1)
-                        if number in kept]
+    def ec_label(self, number) -> str:
+        """The encounter complex's folder: a Candidate's `c<rank>/ec-G`, G a
+        Start pool pose number, or `ec-G` for a plan that carries no rank."""
+        rank = self.run.get("rank")
+        prefix = f"c{rank}/" if rank is not None else ""
+        return f"{prefix}ec-{number}"
 
     # -- who docks what ---------------------------------------------------
 
@@ -1032,34 +1002,6 @@ class Plan:
         return ",".join(str(point) for point in range(1, min(count,
                                                              LOWEST_GUEST_POINTS) + 1))
 
-    def _reacting_atoms(self):
-        """The forming bond mapped into each draft's own numbering."""
-        bond = self.run["reacting_pair"]
-        partner_of = {atom["map"]: atom["partner"] for atom in self.entry["atoms"]}
-        on = {partner_of[bond[0]]: bond[0], partner_of[bond[1]]: bond[1]}
-        atoms = {}
-        for name, partner in (("A", 0), ("B", 1)):
-            atoms[name] = self._mapped_atom(partner, on[partner], name)
-        return atoms[self.host], atoms[self.guest]
-
-    def _mapped_atom(self, partner: int, map_number: int, name: str) -> int:
-        draft = self.drafts[name]
-        atoms = [atom for atom in sorted(self.entry["atoms"], key=lambda a: a["map"])
-                 if atom["partner"] == partner]
-        index = {atom["map"]: position for position, atom in enumerate(atoms)}
-        bonds = [(index[bond["atoms"][0]], index[bond["atoms"][1]])
-                 for bond in self.entry["bonds"]
-                 if bond["state"] != cgr.FORMED and bond["atoms"][0] in index
-                 and bond["atoms"][1] in index]
-        found = cgr.mapping(graph_of([atom["element"] for atom in atoms], bonds),
-                            graph_of([atom[0] for atom in draft.atoms], draft.bonds))
-        if found is None:
-            raise ArmError(f"{self.entry['id']}: partner {partner} does not match its draft")
-        if map_number not in index or index[map_number] >= len(found):
-            raise ArmError(f"{self.entry['id']}: the forming bond's atom is not in "
-                           f"partner {partner}")
-        return found[index[map_number]]
-
     # -- the values the tree gives ---------------------------------------
 
     def job(self, name: str) -> str:
@@ -1073,27 +1015,10 @@ class Plan:
         flexible, its own draft when it is rigid (`explore.md`)."""
         return self.job(name) if self.drafts[name].rigid else f"crest/{name}"
 
-    def docked(self):
-        if self.view is None or not self.view.finished(self.dock):
-            return None
-        return self.view.ec_atoms(self.dock) or (self.host_atom,
-                                            self.drafts[self.host].count + self.guest_atom)
-
-    def opt_point(self, number: int) -> str:
-        if self.pool:
-            # A Start pool's EC number is the pose number `--point` takes (#350).
-            return str(number)
-        if self.points:
-            # A flexible guest is a guest number; the path numbers its poses by
-            # energy, so the point is that guest's lowest pose (#347).
-            if self.view is not None and self.view.finished(self.dock):
-                found = self.view.docker_guest_point(self.dock, number)
-                return str(found) if found is not None else str(number)
-            return str(number)
-        if self.view is not None and self.view.finished(self.dock):
-            found = self.view.docker_structure(self.dock)
-            return str(found) if found is not None else "P"
-        return "P"
+    def opt_point(self, number) -> str:
+        """The DOCKER point the EC starts from: its pose number in the Start
+        pool, or the `G` placeholder of a plan with no pool yet (#350)."""
+        return str(number)
 
     def set_document(self, ec: str):
         """The resolved set an encounter complex's `propose --resolve` wrote,
@@ -1360,19 +1285,20 @@ def render_plan(plan: Plan) -> list:
 
 def render_plan_full(plan: Plan) -> list:
     """Every line the run would run, from the set alone: the first step's
-    real values and the later steps' with named placeholders. Every set size
-    shows the push and its fallback."""
+    real values and the later steps' with named placeholders. A plan with no
+    pool yet renders one `ec-G` chain, G the pose the shortlist will choose;
+    a plan whose pool is read renders its own shortlisted numbers."""
     lines = _plan_prefix(plan)
-    ec_i, ec_j = plan.host_atom, plan.drafts[plan.host].count + plan.guest_atom
-    for number in range(1, plan.ecs + 1):
-        ec = f"ec-{number}"
+    numbers = list(plan.numbers) or ["G"]
+    for number in numbers:
+        ec = plan.ec_label(number)
         lines.append(f"mkdir -p {ec}")
-        lines.append(f"orcamon derive ec --point {plan.opt_point(number)} "
+        lines.append(f"orcamon derive {plan.dock} --point {plan.opt_point(number)} "
                      f"--keywords {keywords('Opt', plan.pal, plan.solvent)} --no-focus --draft {ec}/opt")
         lines.append(f"# the draft's %geom block: MaxIter {MAX_ITER}")
         lines.append(f"orcamon run {ec}/opt --no-focus")
         lines.append(f"orcamon wait {ec}/opt --until done --timeout {plan.timeout('OPT_TIMEOUT')}")
-        lines += _aligned_full(plan, ec, ec_i, ec_j)
+        lines += _aligned_full(plan, ec)
         lines += _push_full(plan, ec)
         lines += _neb_full(plan, ec)
         lines += _irc_full(plan, f"{ec}/ts")
@@ -1401,8 +1327,9 @@ def _aligned_step(plan: Plan, ec: str, step: int) -> list:
     ]
 
 
-def _aligned_full(plan: Plan, ec: str, ec_i: int, ec_j: int) -> list:
-    lines = [f"orcamon propose --resolve {ec}/opt --out {ec}/set.json"]
+def _aligned_full(plan: Plan, ec: str) -> list:
+    source = f" --set {plan.set_path}" if plan.set_path != "set.json" else ""
+    lines = [f"orcamon propose --resolve {ec}/opt{source} --out {ec}/set.json"]
     for step in range(1, ALIGN_STEPS + 1):
         lines += _aligned_step(plan, ec, step)
     return lines + [
@@ -1464,8 +1391,7 @@ def _neb_full(plan: Plan, ec: str) -> list:
     return [
         f"orcamon derive {ec}/aligned --like {ec}/opt --neb-ts {ec}/target "
         f"--neb-images 8 "
-        + (f"--neb-ts-guess {ec}/push/sK/job.xyz " if plan.peak_guess else "")
-        + f"--keywords {keywords('NEB-TS Freq', plan.pal, plan.solvent)} --no-focus "
+        f"--keywords {keywords('NEB-TS Freq', plan.pal, plan.solvent)} --no-focus "
         f"--draft {ec}/ts",
         f"orcamon run {ec}/ts --no-focus",
         f"orcamon wait {ec}/ts --until done --timeout {plan.timeout('NEB_TIMEOUT')}",
@@ -1556,40 +1482,28 @@ def _plan_prefix(plan: Plan) -> list:
                          "rejecting every optimisation: docked again without the check")
             lines.append(f"mv {plan.dock} {plan.aside}")
         if retry or not exists(plan.dock):
-            if plan.pool:
-                # One unbiased docking per Reaction folder: DOCKER's own
-                # poses and energies are the pool (#350).
-                lines.append(f"orcamon dock {plan.dock_job(plan.host)} "
-                             f"{plan.dock_job(plan.guest)}"
-                             + (f" --guest-points {plan.points}" if plan.points else "")
-                             + (f" --solvent {plan.solvent}" if plan.solvent else "")
-                             + (" --no-topology-check"
-                                if retry or exists(plan.aside) else "")
-                             + f" --no-focus --draft {plan.dock}")
-            else:
-                lines.append(f"orcamon dock {plan.dock_job(plan.host)} "
-                             f"{plan.dock_job(plan.guest)} "
-                             f"--host-atom {plan.host_atom} --guest-atom {plan.guest_atom}"
-                             + (f" --guest-points {plan.points}" if plan.points else "")
-                             + (f" --solvent {plan.solvent}" if plan.solvent else "")
-                             + (" --no-topology-check"
-                                if retry or exists(plan.aside) else "")
-                             + f" --no-focus --draft {plan.dock}")
+            # One unbiased docking per Reaction folder: DOCKER's own poses
+            # and energies are the pool (#350).
+            lines.append(f"orcamon dock {plan.dock_job(plan.host)} "
+                         f"{plan.dock_job(plan.guest)}"
+                         + (f" --guest-points {plan.points}" if plan.points else "")
+                         + (f" --solvent {plan.solvent}" if plan.solvent else "")
+                         + (" --no-topology-check"
+                            if retry or exists(plan.aside) else "")
+                         + f" --no-focus --draft {plan.dock}")
         lines.append(f"orcamon run {plan.dock} --no-focus")
         lines.append(f"orcamon wait {plan.dock} --until done --timeout {plan.timeout('DOCK_TIMEOUT')}")
     return lines
 
 
 def _chain_from_tree(plan: Plan) -> list:
-    ec_i, ec_j = plan.docked() or (plan.host_atom,
-                                   plan.drafts[plan.host].count + plan.guest_atom)
     lines = []
     for number in plan.numbers:
-        lines += _chain(plan, f"ec-{number}", number, ec_i, ec_j)
+        lines += _chain(plan, plan.ec_label(number), number)
     return lines
 
 
-def _chain(plan: Plan, ec: str, number: int, ec_i: int, ec_j: int,
+def _chain(plan: Plan, ec: str, number: int,
            failed_ts=(), failed_jobs=(), attempted=()) -> list:
     """The next step of one encounter complex's chain, from the set and the
     tree: the optimised EC, the resolved set, the Aligned EC, the push and
@@ -1699,13 +1613,8 @@ def _chain(plan: Plan, ec: str, number: int, ec_i: int, ec_j: int,
             return lines
         # `--like` takes the optimised EC's constraint-free input: a constrained
         # S's Constraints group is one ORCA refuses in an NEB.
-        guess = ""
-        if plan.peak_guess:
-            decision, value = plan.push_decision(ec)
-            if decision == "guess":
-                guess = f"--neb-ts-guess {ec}/push/s{value}/job.xyz "
         lines.append(f"orcamon derive {source} --like {ec}/opt --neb-ts {ec}/target "
-                     f"--neb-images 8 {guess}"
+                     f"--neb-images 8 "
                      f"--keywords {keywords('NEB-TS Freq', plan.pal, plan.solvent)} --no-focus "
                      f"--draft {ts_job}")
         lines.append(f"orcamon run {ts_job} --no-focus")
@@ -1902,6 +1811,17 @@ def _push_fallback(plan: Plan, ec: str, number: int, failed_jobs,
         lines.append(f"# {ec}: {marker}")
         return lines
 
+    def conclude(marker):
+        """The fallback is this EC's answer: the failed NEB-TS it was tried
+        for is no longer the EC's stage."""
+        record = read_failure(plan.tree, ec)
+        if record is not None and record["job"] == f"{ec}/ts":
+            try:
+                (Path(plan.tree) / ec / JOB_FAILED_FILE).unlink()
+            except OSError:
+                pass
+        return stop(marker)
+
     if not done(ts_job):
         if ts_job in failed_jobs:
             reason = failed_jobs.get(ts_job) if hasattr(failed_jobs, "get") else ""
@@ -1909,11 +1829,11 @@ def _push_fallback(plan: Plan, ec: str, number: int, failed_jobs,
         decision, value = plan.push_decision(ec)
         if decision == "none":
             if reverted:
-                return stop(f"no stable product: the Target complex reverted, "
-                            f"and {value}")
-            return stop(f"no barrier: {value}")
+                return conclude(f"no stable product: the Target complex reverted, "
+                                f"and {value}")
+            return conclude(f"no barrier: {value}")
         if decision == "unknown":
-            return stop("gate failed: no TS passed")
+            return conclude("gate failed: no TS passed")
         atoms = " ".join(str(atom) for atom in plan.set_atoms(ec))
         lines.append(f"orcamon derive {ec}/push/s{value} --like {ec}/opt "
                      f"--keywords {keywords('OptTS Freq', plan.pal, plan.solvent)} "
@@ -1927,10 +1847,10 @@ def _push_fallback(plan: Plan, ec: str, number: int, failed_jobs,
     pairs = plan.set_pairs(ec)
     passed = gate(view, ts_job, pairs) if view is not None else None
     if passed is not True:
-        return stop("gate failed: no TS passed")
+        return conclude("gate failed: no TS passed")
     earlier = duplicate(plan, ts_job, number, ec) if view is not None else None
     if earlier:
-        return stop(f"duplicate of {earlier}'s TS; the chain stops here")
+        return conclude(f"duplicate of {earlier}'s TS; the chain stops here")
     notes, pending = _irc_chain(plan, ec, ts_job)
     lines += notes + pending
     if pending:
@@ -1984,10 +1904,6 @@ def duplicate(plan: Plan, job: str, number: int, ec: str):
     if any(distance is None for distance in distances):
         return None
     numbers = list(getattr(plan, "numbers", None) or range(1, number + 1))
-    if not getattr(plan, "pool", False):
-        # The per-pair route runs its ECs together; only an earlier EC can
-        # have written the TS this one is compared with.
-        numbers = [other for other in numbers if other < number]
     prefix = ec.rsplit("/", 1)[0] + "/" if "/" in ec else ""
     for lower in sorted(n for n in numbers if n != number):
         lower_ec = f"{prefix}ec-{lower}"
@@ -2129,7 +2045,7 @@ def restore_unheld(tree, job: str) -> bool:
     it could not impose together: the redo is moved aside as `-refused` and
     the step's latest unheld run moved back, so the guard never ends a chain
     the push without it would have gone on with. False for any other job."""
-    if not re.fullmatch(r"ec-\d+/push/s\d+", job):
+    if not re.fullmatch(r"(?:c\d+/)?ec-\d+/push/s\d+", job):
         return False
     tree = Path(tree)
     runs = [number for number in range(1, PUSH_REDOS + 1)
@@ -2386,46 +2302,6 @@ def run_key(run: dict) -> tuple:
     return (run["pair_key"], run["cgr"], run.get("given") or "set")
 
 
-def tree_key(tree) -> tuple | None:
-    """The run key a tree holds, from the `run.key` file a run writes first.
-    None for a tree that carries none (one a test or an older run built)."""
-    try:
-        document = json.loads((Path(tree) / "run.key").read_text())
-        return (document["pair_key"], document["cgr"],
-                document.get("given") or "set")
-    except (OSError, ValueError, KeyError, TypeError):
-        return None
-
-
-def claim_tree(tree, run: dict) -> Path:
-    """The tree this run works in: `runs/run-N`. Another run's kept tree
-    sitting there is moved aside, never removed, and this run's own kept tree,
-    wherever an earlier invocation left it, is moved into place, so a rerun
-    that renumbers the runs resumes the right trees."""
-    tree = Path(tree)
-    held = tree_key(tree)
-    wanted = run_key(run)
-    if tree.is_dir() and held is not None and held != wanted:
-        stamp = hashlib.sha1(json.dumps(held).encode()).hexdigest()[:8]
-        shutil.move(str(tree), str(tree.with_name(f"{tree.name}-{stamp}")))
-        held = None
-    if held != wanted and tree.parent.is_dir():
-        # This run's own kept tree, moved aside or numbered otherwise by an
-        # earlier invocation, comes back to this run's place.
-        mine = next((other for other in sorted(tree.parent.iterdir())
-                     if other != tree and other.is_dir()
-                     and tree_key(other) == wanted), None)
-        if mine is not None and not (tree.is_dir() and any(tree.iterdir())):
-            if tree.is_dir():
-                tree.rmdir()
-            shutil.move(str(mine), str(tree))
-    tree.mkdir(parents=True, exist_ok=True)
-    (tree / "run.key").write_text(json.dumps({
-        "pair_key": run["pair_key"], "cgr": run["cgr"],
-        "given": run.get("given") or "set"}) + "\n")
-    return tree
-
-
 def _draft_of(line: str) -> str:
     """The draft a writer line would write, or "" when it names none."""
     argv = shlex.split(line)
@@ -2433,315 +2309,6 @@ def _draft_of(line: str) -> str:
         return ""
     position = argv.index("--draft") + 1
     return argv[position] if position < len(argv) else ""
-
-
-def _topology_retry(plan: Plan, tree, state: dict) -> bool:
-    """Whether the prefix stopped at a docking job DOCKER's topology check
-    emptied that has not been docked again without it."""
-    return (state["failed"] == ["ec"] and not state["limit"]
-            and not (Path(tree) / TOPOLOGY_ASIDE).exists()
-            and plan.view.flagged("ec", "docker_topology"))
-
-
-def _run_once(arm, tree, run, entry, drafts, cores, limit_seconds, binaries,
-              active, log):
-    """One run's tree: the conformer searches, the docking job, the chains
-    together, and run.json when a job failed or the limit was reached.
-
-    Returns None when the run ended in something the scorer can read, or a
-    line saying why an unfinished draft the rerun met cannot be run: such a
-    run is not scored at all."""
-    import threading
-    import time
-
-    tree = Path(tree)
-    tree = claim_tree(tree, run)
-    (tree / "partners").mkdir(parents=True, exist_ok=True)
-    env = run_env(arm, tree, binaries)
-    deadline = time.time() + limit_seconds
-    state = {"failed": [], "limit": [], "last": "ec-1/opt",
-             "resumed": set(), "unrunnable": None, "neb_failed": set(),
-             "ts_failed": {}, "attempted": set(), "failure": None}
-
-    try:
-        found = {name: drafts.ensure(tree, name,
-                                     run["smiles"][0 if name == "A" else 1],
-                                     entry.get("multiplicity"))
-                 for name in ("A", "B")}
-    except ArmError as exc:
-        log(f"#   built failed: {exc}")
-        return None
-    view = View(Reader(arm, tree))
-    # A job an earlier, interrupted run left has its input and no finished
-    # output: it is run again with --rerun, never written again.
-    preexisting = set()
-    for pattern in ("job.inp", "job.toml", "job.xtb"):
-        for path in tree.rglob(pattern):
-            preexisting.add(str(path.parent.relative_to(tree)))
-
-    def drafted(job: str) -> bool:
-        return job in preexisting and not view.finished(job)
-
-    def execute_line(line):
-        # The job is named before its process starts, so a SIGTERM during
-        # the run has something to stop. A draft an earlier, interrupted run
-        # left is run again with --rerun, which keeps its input.
-        if line.startswith("orcamon run"):
-            job = _job_of(line)
-            active["started"].append(job)
-            state["last"] = job
-            if drafted(job):
-                state["resumed"].add(job)
-                if "--rerun" not in line:
-                    line += " --rerun"
-        return execute(arm, tree, env, line)
-
-    def refused(done, line):
-        """The job a refused writer line would have written."""
-        return _draft_of(line) or _job_of(line)
-
-    def refused_set(tree, line, done):
-        """`propose` refused the set it was asked to write: its message goes
-        beside the set's path, where the scorer reads it as built failed."""
-        import shlex
-
-        argv = shlex.split(line)
-        out = argv[argv.index("--out") + 1] if "--out" in argv else "set.json"
-        path = Path(tree) / out
-        refusal = path.parent / "set.refused"
-        refusal.parent.mkdir(parents=True, exist_ok=True)
-        refusal.write_text((done.stdout + done.stderr).strip()[-300:] + "\n")
-
-    # The conformer searches run first, each alone with every CPU: the guest
-    # points the docking job takes are read from their finished ensembles.
-    for name in ("A", "B"):
-        if found[name].rigid or view.finished(f"crest/{name}"):
-            continue
-        (tree / "crest").mkdir(exist_ok=True)
-        for line in (
-                crest_line(name, run.get("solvent"), cores),
-                f"orcamon run crest/{name} --no-focus",
-                f"orcamon wait crest/{name} --until done --timeout "
-                f"{max(1, int(deadline - time.time()))}"):
-            if line.startswith("orcamon derive") and drafted(_draft_of(line)):
-                continue
-            if active["stop"].is_set() or time.time() >= deadline:
-                state["limit"].append(state["last"])
-                _finish_run(arm, tree, env, active, state)
-                return None
-            done = execute_line(line)
-            if done is None or done.returncode == 0:
-                continue
-            job = refused(done, line) if line.startswith("orcamon derive") \
-                else (_job_of(line) if line.startswith("orcamon ") else f"crest/{name}")
-            if line.startswith("orcamon wait"):
-                def rewait(job=job):
-                    again = (f"orcamon wait {job} --until done --timeout "
-                             f"{max(1, int(deadline - time.time()))}")
-                    return again, execute_line(again)
-
-                outcome, failure = _search_waited(
-                    job, line, done, wait=rewait,
-                    shown=lambda: status(arm, tree, env, job),
-                    over=lambda: active["stop"].is_set() or time.time() >= deadline,
-                    log=log)
-                if outcome == "finished":
-                    continue
-                state[outcome].append(job)
-                state["failure"] = failure
-                break
-            state["failure"] = _line_failure(line, done, status(arm, tree, env, job))
-            log(f"#   {job}: {_failure_text(state['failure'])}")
-            if line.startswith("orcamon run") and job in state["resumed"] \
-                    and not view.finished(job):
-                state["unrunnable"] = (job, (done.stdout + done.stderr).strip()[-300:])
-            elif time.time() >= deadline:
-                state["limit"].append(job)
-            else:
-                state["failed"].append(job)
-            break
-    if state["unrunnable"] is not None:
-        active["stop"].set()
-        stop_started(arm, tree, env, active["started"])
-        job, text = state["unrunnable"]
-        log(f"#   cannot run {job}: {text}")
-        return f"cannot run {job}: {text}"
-    if state["limit"] or state["failed"]:
-        _finish_run(arm, tree, env, active, state)
-        return None
-
-    plan = Plan(run, entry, found, view, cores,
-                timeout=lambda name: str(max(1, int(deadline - time.time()))))
-    for attempt in (1, 2):
-        for line in _plan_prefix(plan):
-            if active["stop"].is_set() or time.time() >= deadline:
-                state["limit"].append(state["last"])
-                break
-            if line.startswith("mv "):
-                # The moved job is no longer the interrupted draft it may have been.
-                preexisting.discard(shlex.split(line)[1])
-            done = execute_line(line)
-            if not line.startswith("orcamon "):
-                continue
-            verb = line.split()[1]
-            if verb in ("new", "derive", "dock", "displace") and done is not None \
-                    and done.returncode != 0:
-                state["failed"].append(refused(done, line))
-                break
-            if verb == "propose" and done is not None and done.returncode != 0:
-                refused_set(tree, line, done)
-                break
-            if verb == "run" and done is not None and done.returncode != 0:
-                job = _job_of(line)
-                if job in state["resumed"] and not view.finished(job):
-                    state["unrunnable"] = (job, (done.stdout + done.stderr).strip()[-300:])
-                else:
-                    state["failed"].append(job)
-                break
-            if verb == "wait":
-                job = _job_of(line)
-                shown = status(arm, tree, env, job)
-                if shown in ("failed", "stopped"):
-                    state["failed"].append(job)
-                    break
-                if done is not None and done.returncode != 0 and time.time() >= deadline:
-                    state["limit"].append(job)
-                    break
-        # A docking job that failed with DOCKER's topology flag gets one more
-        # pass: its lines now move it aside and dock without the check.
-        if attempt == 1 and _topology_retry(plan, tree, state):
-            state["failed"].clear()
-            continue
-        break
-    if state["unrunnable"] is not None:
-        active["stop"].set()
-        stop_started(arm, tree, env, active["started"])
-        job, text = state["unrunnable"]
-        log(f"#   cannot run {job}: {text}")
-        return f"cannot run {job}: {text}"
-    if state["failed"] or state["limit"]:
-        _finish_run(arm, tree, env, active, state)
-        return None
-
-    ec_i, ec_j = plan.docked() or (plan.host_atom,
-                                   found[plan.host].count + plan.guest_atom)
-    plan.settle_ecs()
-    # The benchmark arm runs its ECs side by side, so its PAL divides the
-    # cores between the chains that run; the exploration's tiers set their
-    # own (#316).
-    plan.pal = pal_keyword(cores, max(1, len(plan.numbers)))
-
-    def chain(number: int) -> None:
-        ec = f"ec-{number}"
-        (tree / ec).mkdir(parents=True, exist_ok=True)
-        while not active["stop"].is_set():
-            if time.time() >= deadline:
-                state["limit"].append(state["last"])
-                return
-            lines = _chain(plan, ec, number, ec_i, ec_j,
-                           failed_ts=state["neb_failed"],
-                           failed_jobs=state["ts_failed"],
-                           attempted=state["attempted"])
-            steps = [line for line in lines if line.startswith(("orcamon ", "mv "))]
-            if not steps:
-                return
-            for line in steps:
-                if active["stop"].is_set():
-                    return
-                if line.startswith("mv "):
-                    # The push guard moves a step aside before redoing it.
-                    execute_line(line)
-                    continue
-                verb = line.split()[1]
-                if verb in ("derive", "displace"):
-                    draft = _draft_of(line)
-                    if draft:
-                        (tree / Path(draft).parent).mkdir(parents=True,
-                                                          exist_ok=True)
-                if verb in ("derive", "displace") and drafted(_draft_of(line)):
-                    # The interrupted run wrote this draft; the run line
-                    # after it starts it again with --rerun.
-                    continue
-                done = execute_line(line)
-                if verb == "run" and _job_of(line) == f"{ec}/ts":
-                    state["attempted"].add(ec)
-                if verb == "changes" and done is not None:
-                    log(f"{line} -> {' '.join((done.stdout or '').split())}")
-                if verb == "derive":
-                    draft = _draft_of(line)
-                    draft_geom(plan, tree, draft)
-                    if done is not None and done.returncode != 0:
-                        state["failed"].append(refused(done, line))
-                        return
-                    continue
-                if verb == "propose":
-                    if done is not None and done.returncode != 0:
-                        refused_set(tree, line, done)
-                        return
-                    continue
-                if verb == "displace":
-                    if done is not None and done.returncode != 0:
-                        state["failed"].append(refused(done, line))
-                        return
-                    continue
-                if verb == "run" and done is not None and done.returncode != 0:
-                    job = _job_of(line)
-                    if job == f"{ec}/ts":
-                        # The NEB-TS failed: the next pass falls back to the
-                        # push's TS, never recording the NEB job as failed.
-                        state["neb_failed"].add(ec)
-                        break
-                    if job == f"{ec}/push/ts":
-                        state["ts_failed"][job] = ""
-                        return
-                    if restore_unheld(tree, job):
-                        break
-                    if job in state["resumed"] and not view.finished(job):
-                        state["unrunnable"] = (
-                            job, (done.stdout + done.stderr).strip()[-300:])
-                    else:
-                        state["failed"].append(job)
-                    return
-                if verb == "wait":
-                    job = _job_of(line)
-                    shown = status(arm, tree, env, job)
-                    if shown in ("failed", "stopped"):
-                        if job == f"{ec}/ts":
-                            # The NEB-TS failed: the next pass falls back to
-                            # the push, and the NEB job is never the run's
-                            # failed job.
-                            state["neb_failed"].add(ec)
-                            continue
-                        if job == f"{ec}/push/ts":
-                            # The fallback's OptTS failed after `run`'s
-                            # settle window: the stage is the gate's, as
-                            # when `run` itself reports it.
-                            state["ts_failed"][job] = ""
-                            return
-                        if restore_unheld(tree, job):
-                            break
-                        state["failed"].append(job)
-                        return
-                    if done is not None and done.returncode != 0:
-                        if time.time() >= deadline:
-                            state["limit"].append(job)
-                            return
-                        # Still running for another reason: wait again.
-
-    threads = [threading.Thread(target=chain, args=(number,), daemon=True)
-               for number in plan.numbers]
-    for thread in threads:
-        thread.start()
-    for thread in threads:
-        thread.join()
-    if state["unrunnable"] is not None:
-        active["stop"].set()
-        stop_started(arm, tree, env, active["started"])
-        job, text = state["unrunnable"]
-        log(f"#   cannot run {job}: {text}")
-        return f"cannot run {job}: {text}"
-    _finish_run(arm, tree, env, active, state, only_if_needed=True)
-    return None
 
 
 def _finish_run(arm, tree, env, active, state, only_if_needed=False) -> None:

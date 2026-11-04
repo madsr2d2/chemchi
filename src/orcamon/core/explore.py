@@ -245,22 +245,6 @@ def entry_for(document: dict, candidate: dict) -> dict:
             "scope": "in", "mapped": None}
 
 
-def reacting_pair(document: dict, candidate: dict) -> tuple:
-    """A Candidate's pair as `(A index, B index)`: its first change, whose
-    atoms the writer keeps A first. Schema 2 stores no index for it; the
-    writer's order still puts the chosen bond at the front (ADR 0023)."""
-    change = candidate["changes"][0]
-    found = {}
-    for label, atom in change["atoms"]:
-        found[label] = atom
-    labels = [partner["label"] for partner in document["partners"]]
-    return (found[labels[0]], found[labels[1]])
-
-
-def pair_key(document: dict, candidate: dict) -> tuple:
-    return reacting_pair(document, candidate)
-
-
 def docking_name(document: dict, candidate: dict) -> str:
     """The one docking job of a Reaction folder: every Candidate's starts come
     from its Start pool, so no pair names it (#350)."""
@@ -268,24 +252,16 @@ def docking_name(document: dict, candidate: dict) -> str:
 
 
 def run_for(document: dict, candidate: dict) -> dict:
-    """One Candidate's run as the chain reads it: the pair's SMILES, its
-    Reacting pair in the partners' numbering (still the chain's ordering rule
-    until #355), the run's solvent, and the Start pool's one docking."""
-    offsets = _partner_offsets(document)
-    first, second = reacting_pair(document, candidate)
-    labels = [partner["label"] for partner in document["partners"]]
+    """One Candidate's run as the chain reads it: the partners' SMILES, the
+    run's solvent, the Start pool's one docking and the Candidate's rank."""
     return {
         "smiles": [partner.get("smiles") or "" for partner in document["partners"]],
-        "reacting_pair": [offsets[labels[0]] + first + 1,
-                          offsets[labels[1]] + second + 1],
         "solvent": document["solvent"],
         "given": None,
         "product": None,
         "mapped": None,
-        "peak_guess": False,
         # The chain writes one unbiased docking and reads its poses as the
         # Candidate's shortlisted starts (#350).
-        "pool": True,
         "starts": document.get("starts") or 1,
         "rank": candidate["rank"],
     }
@@ -332,8 +308,7 @@ def plan_for(arm, tree, document: dict, candidate: dict, cores: int,
                       dock=dock or docking_name(document, candidate),
                       set_path=f"c{candidate['rank']}/set.json", stage=stage,
                       jobs=partner_jobs(document))
-    if plan.pool:
-        plan.set_numbers(shortlist_numbers(plan))
+    plan.set_numbers(shortlist_numbers(plan))
     return plan
 
 
@@ -399,16 +374,8 @@ def shortlist_numbers(plan, count: int | None = None) -> list:
 
 def ec_numbers(plan: chain.Plan, dock: str) -> list:
     """The encounter complexes the Candidate follows: its shortlisted Start
-    pool poses (a pose number may be any, such as 33), or -- on the old
-    per-pair route -- each guest point the docking kept a pose for."""
-    if plan.pool:
-        return list(plan.numbers)
-    if plan.points:
-        plan.settle_ecs()
-        return list(plan.numbers)
-    # A rigid guest is one point, whose ORCA structure number may be any:
-    # `opt_point` names it, and the EC's folder is the first one.
-    return [1]
+    pool poses (a pose number may be any, such as 33)."""
+    return list(plan.numbers)
 
 
 # --------------------------------------------------------------------------
@@ -535,8 +502,8 @@ def drive(arm, tree, env, view, lines: list, preexisting: set,
                 continue
         if verb == "run" and job in preexisting and not view.finished(job) \
                 and "--rerun" not in line:
-            if chain.job_end(view, job).kind == "running":
-                raise Stopped(f"{job}: the job is still running")
+            # The tree's unfinished job is started again, as a rerun of a
+            # stopped or killed arm does (#265).
             line += " --rerun"
         if verb == "propose":
             done = chain.execute(arm, tree, env, line)
@@ -607,15 +574,20 @@ def write_set(arm, tree, env, view, document: dict, candidate: dict) -> str | No
 
 def dock(arm, tree, env, document: dict, candidate: dict, cores: int,
          preexisting: set) -> str | None:
-    """The conformer searches and one docking for the Candidate's Reacting
-    pair, resumable from the jobs. The docking's solvent is the run's."""
+    """The conformer searches and one docking for the Start pool, resumable
+    from the jobs. The docking's solvent is the run's. A docking DOCKER's
+    topology check emptied is docked once more without the check (#297)."""
     plan = plan_for(arm, tree, document, candidate, cores, stage="push")
-    for _attempt in range(2):
+    for attempt in range(2):
         lines = chain._plan_prefix(plan)
         if not lines:
             return None
         failure = drive(arm, tree, env, plan.view, lines, preexisting, plan)
-        if failure is not None:
+        if failure is None:
+            return None
+        retry = (attempt == 0
+                 and plan.view.flagged(plan.dock, "docker_topology"))
+        if not retry:
             return failure
     return None
 
@@ -630,8 +602,6 @@ def push_candidate(arm, tree, env, document: dict, candidate: dict, cores: int,
     plan = plan_for(arm, tree, document, candidate, cores, stage="push")
     plan.pal = ""      # the push tier's small optimisations are single-core
     numbers = ec_numbers(plan, plan.dock)
-    ec_i, ec_j = plan.docked() or (plan.host_atom,
-                                   plan.drafts[plan.host].count + plan.guest_atom)
     report = Report()
     for number in numbers:
         ec = f"c{candidate['rank']}/ec-{number}"
@@ -648,7 +618,7 @@ def push_candidate(arm, tree, env, document: dict, candidate: dict, cores: int,
                 # nothing, so the next failure in this EC is recorded and
                 # named (#323).
                 chain.clear_finished_failure(plan.view, tree, ec)
-                lines = chain._chain(plan, ec, number, ec_i, ec_j)
+                lines = chain._chain(plan, ec, number)
                 if not any(line.startswith(("orcamon ", "mv "))
                            for line in lines):
                     break
@@ -657,6 +627,10 @@ def push_candidate(arm, tree, env, document: dict, candidate: dict, cores: int,
                 if failure is None:
                     continue
                 if failure.job and failure.kind == "failed":
+                    if chain.restore_unheld(tree, failure.job):
+                        # The held redo was refused: the unheld step is back,
+                        # and the chain goes on without the guard (#284).
+                        continue
                     chain.write_failure(tree, ec, failure.job, failure.reason)
                 report.failures.append(failure)
                 break
@@ -975,8 +949,6 @@ def ts_candidate(arm, tree, env, document: dict, candidate: dict, cores: int,
     queue = all_numbers[:count]
     rest = [number for number in all_numbers if number not in queue]
     attempted = []
-    ec_i, ec_j = plan.docked() or (plan.host_atom,
-                                   plan.drafts[plan.host].count + plan.guest_atom)
     while queue:
         number = queue.pop(0)
         ec = f"c{candidate['rank']}/ec-{number}"
@@ -1002,7 +974,7 @@ def ts_candidate(arm, tree, env, document: dict, candidate: dict, cores: int,
                 # nothing: the next failure in this EC is recorded and named
                 # (#323).
                 chain.clear_finished_failure(plan.view, tree, ec)
-                lines = chain._chain(plan, ec, number, ec_i, ec_j,
+                lines = chain._chain(plan, ec, number,
                                      failed_ts=failed_ts,
                                      failed_jobs=failed_jobs)
                 if not any(line.startswith(("orcamon ", "mv "))
@@ -1810,13 +1782,11 @@ def _steps_left(plan: chain.Plan, candidate: dict, numbers: list) -> bool:
     it has ended that EC, so it is no step left to do."""
     if plan.view is None:
         return False
-    ec_i, ec_j = plan.docked() or (plan.host_atom,
-                                   plan.drafts[plan.host].count + plan.guest_atom)
     for number in numbers:
         ec = f"c{candidate['rank']}/ec-{number}"
         if plan.push_profile(ec) is None:
             continue
-        lines = chain._chain(plan, ec, number, ec_i, ec_j)
+        lines = chain._chain(plan, ec, number)
         if any(line.startswith(("orcamon derive", "orcamon displace",
                                 "orcamon run", "orcamon wait", "orcamon propose",
                                 "mv "))
