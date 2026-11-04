@@ -1817,7 +1817,8 @@ def _push_fallback(plan: Plan, ec: str, number: int, failed_jobs,
         table (#316). A NEB path whose image was lost is the failure itself,
         not a fallback's answer."""
         record = read_failure(plan.tree, ec)
-        if record is not None and "NEB image" in str(record.get("reason") or ""):
+        if record is None or "NEB image" in str(record.get("reason") or ""):
+            # An earlier run's crash, or a lost image, is the failure itself.
             return stop(marker)
         path = Path(plan.tree) / ec / "neb.concluded"
         path.parent.mkdir(parents=True, exist_ok=True)
