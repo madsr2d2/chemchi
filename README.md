@@ -2282,8 +2282,9 @@ options:
   --status              print where the folder stands and each Candidate's stage
   --push                dock the Start pool and push every Candidate under the ceiling
                         to its Target complex
-  --ts                  run NEB-TS, its gate, the IRC and the push fallback for the top
-                        Candidates by push peak, then write explore.md
+  --ts                  run NEB-TS, its gate, the IRC and the push fallback for every
+                        Candidate under the ceiling, lowest push top first, then write
+                        explore.md
   --solvent NAME        for the first --screen: an ALPB solvent, or 'none' for gas
                         phase; later tiers read it from candidates.json
   --open-shell          with --screen: let Candidates whose product has unpaired

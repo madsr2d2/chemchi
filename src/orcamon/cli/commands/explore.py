@@ -40,7 +40,11 @@ EXAMPLE = "orcamon explore reaction --screen --solvent water"
 # 4 h 12 min over 59 entries for each later tier.
 SCREEN_CORE_SECONDS = 0.21
 PUSH_MINUTES = 1.0
-TS_MINUTES = 3.5
+# A chosen start's TS search: NEB-TS, its gate, the IRC, its two ends, the
+# fallback where one runs, and orcamon's own reads between them. Measured at
+# 3.6 minutes a start on 8 cores, 25 Candidates at one start each.
+# `measured_minutes` takes its default per `DEFAULT_ECS` starts.
+TS_MINUTES = 3.5 * explore.DEFAULT_ECS
 
 # The Energy ceiling's counts the screen prints, in kJ/mol, and its default:
 # `core.explore` holds both for the funnel too (#335, #337).
@@ -71,7 +75,8 @@ def add_arguments(p) -> None:
                            "ceiling to its Target complex")
     tier.add_argument("--ts", action="store_true",
                       help="run NEB-TS, its gate, the IRC and the push fallback for "
-                           "the top Candidates by push peak, then write explore.md")
+                           "every Candidate under the ceiling, lowest push top "
+                           "first, then write explore.md")
     p.add_argument("--solvent", metavar="NAME",
                    help="for the first --screen: an ALPB solvent, or 'none' for gas "
                         "phase; later tiers read it from candidates.json")
@@ -447,7 +452,7 @@ def _record_starts(flags: _Flags, document: dict, path: Path) -> None:
 
 
 def _run_push(flags: _Flags, document: dict, path: Path) -> tuple:
-    """The push tier: one docking per distinct Reacting pair, then every
+    """The push tier: one docking for the folder's Start pool, then every
     Candidate under the ceiling pushed to its Target complex. A mapped
     reaction's one Candidate has no ceiling: the screen alone decides."""
     if not any(candidate["screen"] is not None
@@ -508,15 +513,30 @@ def _run_push(flags: _Flags, document: dict, path: Path) -> tuple:
             # those with a push peak (#323).
             pushed_here = [candidate for candidate in chosen
                            if states[candidate["rank"]]["peak"] is not None]
+            peaks = states
+            reference, reference_note = _reference_for(
+                arm, folder, document, binaries, env)
+            if reference is not None and ceiling is not None:
+                # The reference is often made only now. The ceiling judges the
+                # value it gives, so `ts:` counts what --ts will search and a
+                # Candidate that crossed the line is named here, at the third
+                # consent point.
+                explore.mark(document, ceiling, reference)
+                candidates.write(path, document)
+                for candidate in pushed_here:
+                    value = explore.above_ceiling(document, candidate, folder)
+                    if value is not None:
+                        notes.append(f"c{candidate['rank']} "
+                                     f"{explore.above_ceiling_text(value)}")
+                pushed_here = [candidate for candidate in pushed_here
+                               if explore.above_ceiling(document, candidate,
+                                                        folder) is None]
             # Every pushed Candidate under the ceiling is searched, lowest
             # push top first (#352). Each takes its document's chosen starts.
             wanted = len(pushed_here)
             minutes = explore.measured_minutes(
                 arm, folder, document, "ec-*/ts/**/job.inp", TS_MINUTES,
                 wanted, explore.starts_count(document))
-            peaks = states
-            reference, reference_note = _reference_for(
-                arm, folder, document, binaries, env)
             _render_summary(arm, folder, document, cores, chosen=chosen,
                             states=states, reference=reference,
                             reference_note=reference_note)
@@ -730,7 +750,8 @@ def _render_summary(arm, folder: Path, document: dict, cores: int = 1,
                                     stage="ts")
             numbers = explore.report_numbers(plan, candidate, states.get(rank))
             stage = explore.miss_stage(plan, candidate, numbers,
-                                       pushed=peaks.get(rank) is not None)
+                                       pushed=peaks.get(rank) is not None,
+                                       document=document)
         except Exception:  # noqa: BLE001 -- a Candidate the tree cannot plan answers nothing
             continue
         if stage.startswith(explore.NOT_FINISHED + ":"):
@@ -750,6 +771,18 @@ def _render_summary(arm, folder: Path, document: dict, cores: int = 1,
             # Pushed, and no tier has searched it yet: a Candidate-level miss,
             # never an unchosen start (#351, #352).
             unsearched.append((candidate, peaks[rank]))
+    # A pushed Candidate over the ceiling is outside `chosen`: it says why it
+    # got no search, instead of leaving the funnel's count unexplained.
+    chosen_ranks = {candidate["rank"] for candidate in chosen}
+    for candidate in document["candidates"]:
+        rank = candidate["rank"]
+        if rank in chosen_ranks or rank in found_ranks \
+                or not any((folder / f"c{rank}").glob("ec-*/push/s1")) \
+                or explore.ts_started(folder, rank):
+            continue
+        value = explore.above_ceiling(document, candidate, folder)
+        if value is not None:
+            missed.append((candidate, explore.above_ceiling_text(value)))
     reader = chain.Reader(arm, folder)
     try:
         counts = explore.read_status(folder, document, arm, cores=cores,
@@ -819,6 +852,7 @@ def _run_ts(flags: _Flags, document: dict, path: Path) -> tuple:
                     notes.append(f"c{candidate['rank']}: {report}")
         states = explore.push_states(arm, folder, document, chosen, cores)
         peaks = {rank: state["peak"] for rank, state in states.items()}
+        tops = {rank: state["top"] for rank, state in states.items()}
         pushed = [candidate for candidate in chosen
                   if peaks.get(candidate["rank"]) is not None]
         if not pushed:
@@ -827,8 +861,8 @@ def _run_ts(flags: _Flags, document: dict, path: Path) -> tuple:
         # Every Candidate under the ceiling is searched, lowest push top
         # first, so a stopped run has done the likeliest (#352).
         selected = sorted(pushed, key=lambda candidate: (
-            peaks.get(candidate["rank"]) is None,
-            peaks.get(candidate["rank"]) or 0.0, candidate["rank"]))
+            tops.get(candidate["rank"]) is None,
+            tops.get(candidate["rank"]) or 0.0, candidate["rank"]))
         reports, stopped = {}, False
         try:
             for candidate in selected:

@@ -54,8 +54,10 @@ run again in a folder holding TSs still lists them.
 
 `--status` prints where the folder stands and starts no job. Under the
 totals it gives one line per Candidate: its rank, stage, whether it reached
-its product, its push peak on each EC, and the TS it found, then one line per
-EC that ended without a passing TS. `--json` carries the same rows under
+its product, its push peak on each EC (that start's climb from its own Aligned
+EC; the choice between starts compares the push's highest energy itself, so
+it can differ), and the TS it found, then one line per EC that ended without a
+passing TS. `--json` carries the same rows under
 `candidates`, with its own `schema`.
 
 ## Present the partners
@@ -148,7 +150,10 @@ The person's three approvals are, in order:
 
 A Candidate above the ceiling stays in `candidates.json`, marked
 `above_ceiling`, and is never pushed or deleted: releasing it later needs no
-rerun. A Candidate whose product has unpaired electrons is kept and marked
+rerun. The ceiling judges the value the table shows, so once `reference.json`
+exists a pushed Candidate near the line can cross it: the push names it, it
+reads `above the ceiling` with no search, and `--ts --ceiling X` releases it.
+A Candidate whose product has unpaired electrons is kept and marked
 but not run unless the person allowed open-shell products at the screen.
 
 ## The screen

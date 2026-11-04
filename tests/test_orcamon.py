@@ -23103,6 +23103,153 @@ def test_explore_ts_searches_the_chosen_start():
               f"{sorted(path.name for path in (folder / 'c1/ec-3').iterdir())}")
 
 
+def test_explore_chooses_the_lowest_absolute_push_top():
+    print("\n#351: starts and Candidates compare absolute push tops, not each "
+          "one's climb from its own Aligned EC")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        # Hand-worked. Start 1 sits at -75.010 and tops out at -74.996: a climb
+        # of 0.014 Eh. Start 2 sits at -75.000 and tops out at -74.994: a climb
+        # of only 0.006 Eh, but the higher point. Both hold the product.
+        folder, prepared, standins = _starts_folder(root, [
+            {"push": _tops(0.004), "target": _explore_target(True),
+             "aligned_energy": -75.010},
+            {"push": _tops(0.006), "target": _explore_target(True),
+             "aligned_energy": -75.000},
+        ])
+        with _explore_chain_env(root, folder, prepared):
+            code, out, err = _explore(root, folder, "--ts",
+                                      *_explore_binaries(root, standins),
+                                      "--cores", "1")
+        check("the lower absolute top is searched despite its larger climb",
+              code == 0 and (folder / "c1/ec-1/ts/job.inp").is_file()
+              and not (folder / "c1/ec-2/ts").exists(),
+              f"exit {code} {(out + err)[:400]}")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        # The same energies on two Candidates: c1's top is the lower.
+        items = [
+            {"rank": 1, "second": True, "target": _explore_target(True),
+             "push": _tops(0.004), "aligned_energy": -75.010,
+             "ts": {"ts_energy": -74.99}},
+            {"rank": 2, "second": True, "target": _explore_target(True),
+             "push": _tops(0.006), "aligned_energy": -75.000,
+             "ts": {"ts_energy": -74.98}},
+        ]
+        folder, prepared, standins = _explore_ts_folder(root, items)
+        with _explore_chain_env(root, folder, prepared):
+            code, out, err = _explore(root, folder, "--ts",
+                                      *_explore_binaries(root, standins),
+                                      "--cores", "1")
+        order = list(dict.fromkeys(
+            line.split("job: ", 1)[1].split("/", 1)[0]
+            for line in err.splitlines() if "job: c" in line))
+        check("Candidates are searched by absolute push top too",
+              code == 0 and order == ["c1", "c2"],
+              f"exit {code} order {order} {(out + err)[:400]}")
+
+
+def test_a_crashed_neb_whose_fallback_fails_the_gate_reads_gate_failed():
+    print("\n#351: a NEB-TS that crashed with the product reached, and a "
+          "fallback that fails the gate, is gate failed, never built failed")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, prepared, standins = _starts_folder(root, [
+            {"push": _tops(0.002), "target": _explore_target(True),
+             "ts": False, "gate_failed": True},
+            {"push": _tops(0.004), "target": _explore_target(True)},
+        ])
+        with _explore_failure_env(fail="c1/ec-1/ts"), \
+                _explore_chain_env(root, folder, prepared):
+            code, out, err = _explore(root, folder, "--ts",
+                                      *_explore_binaries(root, standins),
+                                      "--cores", "1")
+        text = (folder / "explore.md").read_text()
+        check("the table reads gate failed",
+              code == 0 and "c1 ended without a TS: gate failed" in text,
+              f"exit {code} {text[-500:]} {(out + err)[:300]}")
+        code, out, err = _explore(root, folder, "--status")
+        row = next((line for line in out.splitlines()
+                    if line.startswith("c1 ")), "")
+        check("--status reads the same", code == 0 and "gate failed" in row,
+              f"{row!r} {err[-200:]}")
+        check("a gate failure hands nothing over",
+              not (folder / "c1/ec-2/ts").exists(),
+              f"{sorted(path.name for path in (folder / 'c1/ec-2').iterdir())}")
+
+
+def test_a_candidate_that_crosses_the_ceiling_says_so():
+    print("\n#349: a pushed Candidate over the ceiling once reference.json "
+          "exists reads above the ceiling, and --ts leaves it out in the open")
+    import json
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        items = [{"rank": rank, "second": True, "target": _explore_target(True),
+                  "push": [0.0, 0.006, 0.004, 0.002, 0.001, 0.0005]}
+                 for rank in (1, 2)]
+        folder, prepared, standins = _fixture_pushed(root, "ceiling-crossing",
+                                                     items)
+        document = json.loads((folder / "candidates.json").read_text())
+        partners = sum(partner["energy_kj"] for partner in document["partners"])
+        document["candidates"][0]["screen"]["product_energy_kj"] = partners
+        document["candidates"][1]["screen"]["product_energy_kj"] = partners + 100
+        (folder / "candidates.json").write_text(json.dumps(document, indent=1))
+        (folder / "reference.json").unlink(missing_ok=True)
+        # Hand-worked: partners at -15.0 Eh on the screen and -15.1 Eh in the
+        # reference move every value up 0.2 Eh = 525.10 kJ/mol: c1 to +525.1,
+        # c2 to +625.1. The ceiling of 600 kept both, and now keeps only c1.
+        xtb = _screen_standin(root, {"C|0|0": {"energy": -15.1}})
+        binaries = ("--orca", str(standins["orca"]), "--xtb", str(xtb),
+                    "--crest", str(standins["crest"]))
+        with _screen_env(root), _explore_chain_env(root, folder, prepared):
+            code, out, err = _explore(root, folder, "--push", "--ceiling", "600",
+                                      *binaries, "--cores", "1")
+        check("the push's own count is what --ts will search",
+              code == 0 and "ts: 1 Candidate, " in out,
+              f"exit {code} {(out + err)[:500]}")
+        check("and it names the Candidate that crossed, with its new value",
+              "c2 above the ceiling: +625.1" in out, out[:500])
+        stored = json.loads((folder / "candidates.json").read_text())
+        check("candidates.json marks it",
+              [item["screen"]["above_ceiling"] for item in stored["candidates"]]
+              == [False, True], str(stored["candidates"])[:300])
+        code, out, err = _explore(root, folder, "--status")
+        row = next((line for line in out.splitlines()
+                    if line.startswith("c2 ")), "")
+        check("--status reads above the ceiling, not not searched",
+              code == 0 and "above the ceiling: +625.1" in row
+              and "not searched" not in row, f"{row!r} {err[-200:]}")
+        _explore_ts_outputs(prepared, 1)
+        with _screen_env(root), _explore_chain_env(root, folder, prepared):
+            code, out, err = _explore(root, folder, "--ts", *binaries,
+                                      "--cores", "1")
+        text = (folder / "explore.md").read_text()
+        check("--ts searches c1 and leaves c2 out",
+              code == 0 and (folder / "c1/ec-1/ts/job.inp").is_file()
+              and not (folder / "c2/ec-1/ts").exists(),
+              f"exit {code} {(out + err)[:400]}")
+        check("and explore.md lists c2 with its value and the remedy",
+              "c2 ended without a TS: above the ceiling: +625.1" in text
+              and "--ts --ceiling" in text, text[-500:])
+        with _screen_env(root), _explore_chain_env(root, folder, prepared):
+            code, out, err = _explore(root, folder, "--push", "--ceiling", "700",
+                                      *binaries, "--cores", "1")
+        check("raising the ceiling releases it",
+              code == 0 and "above the ceiling" not in out
+              and "ts: 2 Candidates, " in out,
+              f"exit {code} {(out + err)[:400]}")
+
+
 def test_explore_more_starts_adds_to_the_folder():
     print("\n#351: --ts --starts 2 adds the next start and leaves the first "
           "one's output untouched")
@@ -23539,10 +23686,10 @@ def test_explore_time_estimate_counts_starts():
             code, out, err = _explore(root, folder, "--push", "--starts", "2",
                                       *_explore_binaries(root, standins),
                                       "--cores", "1")
-        # Hand-worked: one Candidate and two starts at 3.5 minutes per default
-        # three-EC Candidate is 2 x 3.5 / 3 = 2.333... minutes.
-        check("the estimate is 2 x 3.5 / 3 minutes",
-              code == 0 and "ts: 1 Candidate, about 2.33333 min" in out,
+        # Hand-worked: one Candidate and two starts at 3.5 minutes a start is
+        # 2 x 3.5 = 7 minutes.
+        check("the estimate is 2 x 3.5 minutes",
+              code == 0 and "ts: 1 Candidate, about 7 min" in out,
               f"exit {code} {(out + err)[:400]}")
 
 
@@ -24079,7 +24226,8 @@ def _explore_ts_folder(root, items, source=None):
         for step in range(1, 6):
             _bench_opt(prepared, f"{base}/align/s{step}", atoms)
         _bench_opt(prepared, f"{base}/aligned-constrained", atoms)
-        _bench_opt(prepared, f"{base}/aligned", atoms)
+        _bench_opt(prepared, f"{base}/aligned", atoms,
+                   energy=item.get("aligned_energy", -75.0))
         for step in range(1, 7):
             _bench_opt(prepared, f"{base}/push/s{step}", atoms,
                        energy=-75.0 + item["push"][step - 1])
@@ -40665,6 +40813,9 @@ TESTS = [
     "test_explore_pushes_the_shortlisted_poses",
     "test_explore_duplicate_rule_reads_a_high_start_number",
     "test_explore_ts_searches_the_chosen_start",
+    "test_explore_chooses_the_lowest_absolute_push_top",
+    "test_a_crashed_neb_whose_fallback_fails_the_gate_reads_gate_failed",
+    "test_a_candidate_that_crosses_the_ceiling_says_so",
     "test_explore_more_starts_adds_to_the_folder",
     "test_explore_starts_above_three_grows_the_shortlist",
     "test_an_open_exploration_starts_at_one_start",

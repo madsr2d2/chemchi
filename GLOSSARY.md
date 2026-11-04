@@ -401,7 +401,9 @@ _Avoid_: reactive atoms, reacting pair, active site
 The highest reaction energy, product minus partners at the xtb level, in
 kJ/mol, a Candidate may have to go on to the chain. The person sets it after
 the product screen; an exploration keeps products with ΔE ≤ +X kJ/mol, and a
-Candidate above it is kept and marked, not discarded.
+Candidate above it is kept and marked, not discarded. It judges the value the
+table shows: against the screen's partners, then against `reference.json` once
+that exists, so a pushed Candidate near the line can cross it and get no search.
 _Avoid_: cutoff, threshold, filter
 
 **Reaction folder**:

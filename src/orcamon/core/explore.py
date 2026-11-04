@@ -2,8 +2,8 @@
 
 `orcamon explore REACTION_FOLDER --push` and `--ts` run this module. It takes
 the Candidates document `propose --enumerate` wrote and drives the chain in
-`core.chain` over the jobs of one Reaction folder: one docking per distinct
-Reacting pair under `dock-<A>-<B>/`, and each Candidate's chains under
+`core.chain` over the jobs of one Reaction folder: one unbiased docking under
+`dock/`, the Start pool, and each Candidate's chains under
 `c<rank>/ec-<G>/`. The jobs are the state, so a call resumes what a cut one
 left, and a tier runs only what it was asked for.
 
@@ -646,16 +646,19 @@ def push_states(arm, tree, document: dict, candidates: list, cores: int) -> dict
     """Each Candidate's push peak per EC, whether its push reached the
     product, and the same per start, read from the jobs that hold both. An
     EC's peak is the highest of s1..sN minus S, in kJ/mol; the Candidate's is
-    its best start's, the lowest (#316). Each start's own peak and whether
-    its Target complex holds the product give the push-chosen order (#351)."""
+    its best start's, the lowest (#316). Each start's `top` is that highest
+    point itself, in Eh: the one number comparable across starts and across
+    Candidates, whose S differ. It and whether the start's Target complex
+    holds the product give the push-chosen order (#351)."""
     states = {}
     for candidate in candidates:
         # A Candidate with no encounter complex on disk holds no push job, so
         # it costs no reader and no plan: a screen's render stays independent
         # of how many Candidates the document holds (#343).
         if not any((Path(tree) / f"c{candidate['rank']}").glob("ec-*")):
-            states[candidate["rank"]] = {"peak": None, "reached": False,
-                                         "peaks": {}, "starts": []}
+            states[candidate["rank"]] = {"peak": None, "top": None,
+                                         "reached": False, "peaks": {},
+                                         "starts": []}
             continue
         plan = plan_for(arm, tree, document, candidate, cores, stage="push")
         numbers = ec_numbers(plan, plan.dock)
@@ -665,6 +668,7 @@ def push_states(arm, tree, document: dict, candidates: list, cores: int) -> dict
             profile = plan.push_profile(ec)
             peak = ((max(profile[1:]) - profile[0]) * EH_TO_KJ_PER_MOL
                     if profile else None)
+            top = max(profile[1:]) if profile else None
             if peak is not None:
                 peaks[f"ec-{number}"] = peak
             source = plan.source(ec)
@@ -673,10 +677,12 @@ def push_states(arm, tree, document: dict, candidates: list, cores: int) -> dict
                            and plan.check(source, f"{ec}/target",
                                           f"{ec}/set.json") is True)
             starts.append({"number": number, "ec": f"ec-{number}",
-                           "peak": peak, "reached": reached})
+                           "peak": peak, "top": top, "reached": reached})
         values = list(peaks.values())
+        tops = [start["top"] for start in starts if start["top"] is not None]
         states[candidate["rank"]] = {
             "peak": min(values) if values else None,
+            "top": min(tops) if tops else None,
             "reached": any(start["reached"] for start in starts),
             "peaks": peaks,
             "starts": starts,
@@ -695,8 +701,8 @@ def ordered_starts(state: dict) -> list:
     top, ties to the pose number (#351)."""
     return sorted(state.get("starts") or [],
                   key=lambda start: (not start.get("reached"),
-                                     start.get("peak") is None,
-                                     start.get("peak") or 0.0,
+                                     start.get("top") is None,
+                                     start.get("top") or 0.0,
                                      start["number"]))
 
 
@@ -1559,6 +1565,11 @@ def ec_stage(reader, ec: str, reference=None, reference_product=None,
             if elsewhere and not _neb_edge(reader, f"{ec}/ts") else (f"{ec}/push/ts",)
     else:
         named = (f"{ec}/ts",)
+    if (Path(reader.tree) / ec / "neb.concluded").is_file() \
+            and f"{ec}/push/ts" not in named:
+        # The NEB-TS crashed and the fallback answered for it: that TS job is
+        # the one a gate failure names, whatever the Target complex held.
+        named = (*named, f"{ec}/push/ts")
     passing = _passing_ts(reader, ec, pairs) if pairs else []
     # The fallback's jobs are the chain's only while its NEB-TS has not passed
     # or found no barrier, the case returned above: a retried NEB-TS can leave
@@ -1760,6 +1771,7 @@ def candidate_stage(reader, ecs: list) -> str | None:
 
 NOT_PUSHED = "not pushed: run --push to push it"
 NOT_SEARCHED = "not searched"
+ABOVE_CEILING = "above the ceiling"
 
 
 def ts_started(tree, rank: int) -> bool:
@@ -1821,8 +1833,33 @@ def ran_ts(reader, ecs: list) -> str | None:
     return None
 
 
+def above_ceiling(document: dict, candidate: dict, tree) -> float | None:
+    """A Candidate's reaction energy when it is over the folder's ceiling, on
+    the value the table shows. The ceiling judges that value, so a Candidate
+    pushed against the screen's partners can cross it once `reference.json`
+    exists, and only its stage says why it gets no search."""
+    ceiling = document.get("ceiling")
+    if ceiling is None or one_consent(document):
+        return None
+    value = candidate_reaction_energy(document, candidate, read_reference(tree))
+    return value if value is not None and value > ceiling else None
+
+
+def above_ceiling_text(value: float) -> str:
+    """The stage of a Candidate over the ceiling, and how to release it."""
+    return (f"{ABOVE_CEILING}: {_number(value, '+')} kJ/mol; "
+            "--ts --ceiling X searches it")
+
+
+def _waiting_stage(document: dict | None, candidate: dict, tree) -> str:
+    """The stage of a pushed Candidate with no search yet: over the ceiling
+    no search will come, so it is not waiting for one."""
+    value = None if document is None else above_ceiling(document, candidate, tree)
+    return NOT_SEARCHED if value is None else above_ceiling_text(value)
+
+
 def miss_stage(plan: chain.Plan, candidate: dict, numbers: list,
-               pushed: bool = True, found=None):
+               pushed: bool = True, found=None, document: dict | None = None):
     """The stage a Candidate ended without a TS at, in the scorer's names,
     or the line for one that has not ended. A Candidate whose furthest answer
     is a job running or killed reads `not finished: <job> (<status>)`; then
@@ -1845,7 +1882,7 @@ def miss_stage(plan: chain.Plan, candidate: dict, numbers: list,
     if found is not None and found["stage"] == NOT_FINISHED:
         return f"{NOT_FINISHED}: {found['job']} ({found['status']})"
     if pushed and waits_for_a_search(plan, plan.view.tree, candidate, numbers):
-        return NOT_SEARCHED
+        return _waiting_stage(document, candidate, plan.view.tree)
     if found is not None and found["stage"] == JOB_FAILED:
         reason = " ".join(str(found.get("reason") or "failed").split())
         return f"{JOB_FAILED}: {found.get('job', '')} ({reason})"
@@ -1856,7 +1893,8 @@ def miss_stage(plan: chain.Plan, candidate: dict, numbers: list,
     # No stage and nothing crashed: only a chain with nothing left to do, and
     # a TS job that ran, has failed to build.
     return ("built failed" if _ts_ran(plan.view, ecs)
-            and not _steps_left(plan, candidate, numbers) else NOT_SEARCHED)
+            and not _steps_left(plan, candidate, numbers)
+            else _waiting_stage(document, candidate, plan.view.tree))
 
 
 def changes_text(changes: dict) -> str:
@@ -2796,7 +2834,7 @@ def read_status(tree, document: dict, arm=None, cores: int = 1,
         # The same function as the table's miss lines, so a status row and the
         # table never disagree (#321, #323).
         stage = miss_stage(plan, candidate, numbers, pushed=pushed_here,
-                           found=found)
+                           found=found, document=document)
         row["stage"] = "not pushed" if stage == NOT_PUSHED else stage
     if records is None:
         try:
