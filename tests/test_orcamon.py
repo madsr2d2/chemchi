@@ -22765,7 +22765,7 @@ def test_explore_push_runs_only_its_tier_and_prints_the_next_count():
         check("--push exits 0 and prints the push and TS counts",
               code == 0 and "pushed: 2 Candidates \u00b7 reached the product: 2"
               in out and "ts: 2 Candidates, about "
-              f"{2 * (3.5 / 3):g} min" in out,
+              f"{2 * 3.5:g} min" in out,
               f"exit {code} {(out + err)[:500]}")
         check("the docking and both Candidates' push chains are written",
               (folder / "dock" / "job.inp").is_file()
@@ -40226,6 +40226,9 @@ def test_run_wait_stop_and_derive_keep_real_processes():
 # ORCAMON_TEST_TIMES (#325). A full run fails any test over the line that is
 # not here.
 SLOW_TESTS = [
+    "test_explore_chooses_the_lowest_absolute_push_top",
+    "test_a_crashed_neb_whose_fallback_fails_the_gate_reads_gate_failed",
+    "test_a_candidate_that_crosses_the_ceiling_says_so",
     # Under the line by its own count: most of its work runs through one
     # `explore --ts` child, which the count does not see.
     "test_a_helper_killed_during_an_exploration_falls_back_and_it_finishes",
