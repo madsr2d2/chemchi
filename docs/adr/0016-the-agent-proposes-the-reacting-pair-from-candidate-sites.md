@@ -1,4 +1,5 @@
 # The agent proposes the reacting pair from candidate sites
+Superseded by ADR 0023: the Reacting pair is retired; a Candidate starts from the Start pool and pushes a shortlist of its poses.
 
 The reaction workflow's first step is now **Present the partners**. The agent
 writes each partner's SMILES, builds the two drafts, lists each partner's

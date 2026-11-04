@@ -37642,37 +37642,23 @@ def test_the_glossary_defines_a_candidate_site():
 
 
 def test_the_docs_name_the_reacting_pair():
-    print("\nthe glossary, the ADR and the eval README carry the reacting pair")
+    print("\nthe glossary retires the reacting pair and points at the Start pool")
     from pathlib import Path
 
     root = Path(__file__).resolve().parents[1]
     glossary = (root / "GLOSSARY.md").read_text()
     section = glossary.split("## Reactions and barriers", 1)[1].split("\n## ", 1)[0]
     words = " ".join(section.split())
-    expected = ("**Reacting pair**: The Bond-change set's first bond formed between "
-                "the partners: one atom on each partner whose distance closes as "
-                "that bond forms. For one molecule it is the set's first formed "
-                "bond, or its first broken bond when none forms. Docking brings a "
-                "pair's two atoms together. _Avoid_: picked pair, reactive atoms")
-    check("the glossary defines Reacting pair with the spec's words and Avoid list",
+    expected = ("**Reacting pair**: Retired; a Candidate's start is a pose of the "
+                "**Start pool**.")
+    check("the glossary's Reacting pair is a one-line pointer to Start pool",
           expected in words, words[:400])
 
     adrs = sorted((root / "docs" / "adr").glob("0016-*.md"))
-    check("ADR 0016 is the next ADR", len(adrs) == 1, f"{adrs}")
+    check("ADR 0016 is there", len(adrs) == 1, f"{adrs}")
     adr = " ".join(adrs[0].read_text().split()) if adrs else ""
-    for label, phrases in (
-            ("the agent proposes the pair from candidate sites and the person confirms it",
-             ("candidate sites", "person confirms")),
-            ("the product is still not guessed", ("product", "IRC")),
-            ("a temporary-folder property calculation is analysis, not a job",
-             ("temporary folder", "analysis, not a job")),
-            ("the pair view is one pane, not two", ("one pane", "two panes")),
-            ("partner structures may come from the agent's SMILES",
-             ("SMILES", "recognisable")),
-            ("new --smiles relaxes D9 for charge and multiplicity",
-             ("D9", "charge and multiplicity"))):
-        check(f"the ADR records that {label}",
-              all(phrase in adr for phrase in phrases), f"{phrases}")
+    check("ADR 0016 is superseded by ADR 0023",
+          "ADR 0023" in adr and "Superseded" in adr, adr[:300])
     new_jobs = " ".join(
         (root / "src" / "orcamon" / "skill" / "new-jobs.md").read_text().split())
     check("new-jobs.md still names new --smiles beside new FILE",
@@ -37680,6 +37666,26 @@ def test_the_docs_name_the_reacting_pair():
     readme = (root / "docs" / "skill-evals" / "README.md").read_text()
     check("the eval README says nothing of the old first step",
           "Agree the partners" not in readme, readme[:200])
+
+
+def test_the_docs_name_the_start_pool():
+    print("\nthe glossary and explore.md define the Start pool and its start rule")
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1]
+    glossary = (root / "GLOSSARY.md").read_text()
+    section = glossary.split("## Reactions and barriers", 1)[1].split("\n## ", 1)[0]
+    words = " ".join(section.split())
+    check("the glossary defines Start pool",
+          "**Start pool**:" in words and "unbiased ORCA-DOCKER job" in words,
+          words[:400])
+    skill = " ".join((root / "src" / "orcamon" / "skill" / "explore.md")
+                     .read_text(encoding="utf-8").split())
+    check("explore.md describes one pool and one start rule",
+          "Start pool" in skill and "push-chosen start" in skill
+          and "no Reacting pair" not in skill, skill[:400])
+    check("explore.md gives --starts and its default",
+          "--starts N" in skill and "default 1" in skill, skill[:400])
 
 
 def _bench_xyz(atoms):
@@ -40845,6 +40851,7 @@ TESTS = [
     "test_the_pair_view_picks_in_order_and_bounds_the_fifth_pick",
     "test_the_pair_view_measures_only_within_one_molecule",
     "test_the_docs_name_the_reacting_pair",
+    "test_the_docs_name_the_start_pool",
     "test_the_glossary_defines_the_condensed_graph_and_miss_stage",
     "test_the_pair_layout_brings_b_beside_a_in_any_frame",
     "test_back_after_a_pair_view_names_atoms_of_the_job_it_shows",

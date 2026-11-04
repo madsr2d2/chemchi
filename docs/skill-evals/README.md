@@ -273,7 +273,7 @@ goes to `benchmark/solution/`, names ALPB(water) in its header, has no
 TS-tools figure and lists no out-of-scope entries. Its first record is the
 plain line on b6d0332 (#294), the set's first run and its held-out
 measurement, now `benchmark/solution/records/b6d0332/`;
-`benchmark/solution-peak-guess/` is the `--peak-guess` experiment's line on
+`benchmark/solution-peak-guess/` is the retired `--peak-guess` experiment's line on
 the same revision beside it, which is not the record. Every later record of
 this set is a development line (`--development`, #297).
 
@@ -329,7 +329,7 @@ from the whole store: a header naming the date, the orcamon and `explore.md`
 revisions, the set's commit, the ORCA, xtb and CREST versions, the driver and
 model, the cores, the wall-clock limit and the solvent; each arm's funnel and
 stages; a table by reactant pair and one by bond-change signature; each run's
-wall time and the reacting pair of every hit; every passing TS that led
+wall time and each hit's TS; every passing TS that led
 somewhere else, with its sibling entry when one holds that reaction and with
 its bond changes; and the gap between the arms per reactant pair when both are
 in the store. The procedure funnel is `in scope`, `built`, `a stable Target
@@ -385,7 +385,7 @@ python3 docs/skill-evals/run.py --benchmark --arm agent \
 
 The arm installs its own skill into the scratch home and gives the driver one
 message naming the two partners by SMILES, asking for the reaction between
-them to be explored: it names no reacting pair and no product, and nothing
+them to be explored: it names no start and no product, and nothing
 says this is a benchmark. The scripted person takes the recommended option at
 every question (`yes`), logging each question and answer; a run ends when a
 turn ends on no question, at the wall-clock limit, or after 40 answered
@@ -440,7 +440,8 @@ each entry's Bond-change set from its mapping: it runs
 candidates.json`, as TS-tools is given the mapped reaction, then the three
 tiers `orcamon explore` ships -- `--screen --solvent S`, `--push` and `--ts`.
 A mapped Reaction folder has one consent point: its one Candidate is pushed
-whatever its reaction energy and searched without `--top`. A run is scored
+whatever its reaction energy and searched without a top-K; its `starts`
+defaults to 3. A run is scored
 only for its served entries, and a passing TS whose observed CGR is another
 in-scope entry of the pair's is `another reaction` naming that entry as its
 `sibling`; a TS that matches no entry of the pair names none. A product the
@@ -448,20 +449,20 @@ screen found unstable, or open-shell without `--open-shell`, ends the entry as
 `no stable product` before the chain starts.
 
 The chain's own lines are `explore.md`'s, decided from the set: the partner
-drafts, the conformer searches, the docking job (docked once more with
-`--no-topology-check`, the emptied one moved aside to `ec-topology`, when it
-fails with the `docker_topology` flag), then per EC (each guest point the
-docking job kept a pose for) the optimisation, the resolved set,
+drafts, the conformer searches, the one unbiased docking job (docked once more with
+`--no-topology-check`, the emptied one moved aside to `dock-topology`, when it
+fails with the `docker_topology` flag), then per shortlisted Start pool pose
+the optimisation, the resolved set,
 the Aligned EC's constrained and free jobs, the push's six constrained steps,
 the Target complex's free job, the NEB-TS `Freq`, the gate, duplicate check,
 IRC and endpoints (an endpoint left with an imaginary mode displaced once and
 re-optimised from its own Hessian), and -- when the NEB-TS fails, its TS fails the gate or
 its IRC is another reaction -- the push's fallback `OptTS Freq` with its IRC
-and endpoints. `--tree DIR` decides the chain's next step from a synthetic
-tree's finished jobs, so a pre-written tree at any stage shows real values;
-the `--peak-guess` experiment prints the whole chain it would run. A value the
+and endpoints. `--tree DIR` decides the chain's next step from a Reaction folder's finished
+jobs, so a pre-written tree at any stage shows real values, and the `--dry`
+plan with no tree names each Candidate's shortlisted pose `G`. A value the
 tree has not given yet is a named placeholder
-(`K`, `P`, `ATOMS`, `EC_I`, `IRC_RC_POINT`, ...). `--cores` sets the physical
+(`K`, `G`, `ATOMS`, `IRC_RC_POINT`, ...). `--cores` sets the physical
 core count the `PALn` rule divides between the chains. No binary is started:
 the drafts are written with `orcamon new --smiles` and read with
 `orcamon sites --no-fukui`, and nothing else runs.
@@ -475,8 +476,8 @@ The set inference is therefore measured on its own, and the record carries the
 given-product funnel and stages beside the headline's, labelled; an outcome's
 `given` field is `set` for the headline and `product` for this route, and an
 enumeration that refuses the product ends the run as `built failed` with the
-refusal as its reason. A product folder keeps the ceiling and the top K an
-exploration does. A finished run is keyed by its pair, CGR class and route, so
+refusal as its reason. A product folder keeps the ceiling and the number of
+starts an exploration does. A finished run is keyed by its pair, CGR class and route, so
 the two routes do not skip each other on a rerun.
 
 ```bash
@@ -488,7 +489,7 @@ python3 docs/skill-evals/run.py --benchmark --arm procedure --dry \
 and nothing else: one run per reactant pair, at the entry's own solvent, with
 `orcamon propose partners/A partners/B --enumerate` at the default 2/2/5
 bounds and no Search region, then `orcamon explore --screen`, `--push
---ceiling 250` and `--ts --top 10` per docking. Each in-scope entry of the pair
+--ceiling 250` and `--ts` (every Candidate under the ceiling). Each in-scope entry of the pair
 is a hit when the table holds a reaction whose observed CGR is the entry's
 reference CGR; its CPU time is the sum of the jobs' run times plus the
 screen's. Its record section carries the funnel (Candidates, stable, under the
@@ -500,16 +501,11 @@ python3 docs/skill-evals/run.py --benchmark --arm procedure --dry \
   --given explore --entries R4
 ```
 
-`--peak-guess` is an experiment, off by default, and the one line that still
-drives the chain directly instead of through `explore`: the NEB-TS takes the
-push's peak, `ec-N/push/sK/job.xyz` for the highest interior step K, as its TS
-guess (`--neb-ts-guess`), and runs as before when the push has no interior
-maximum.
-The record's driver line says so. Write its record to its own `--out` and its
-outcomes to their own store, since a finished run is keyed without it. It
-was measured on the full TS-tools line in #297 and is not adopted: it lost
-R27's hit and did not gain R101 (`benchmark/peak-guess/`, beside the
-record).
+`--peak-guess` was removed with the per-pair route: its committed records
+(`benchmark/peak-guess/` and `benchmark/solution-peak-guess/`) stay as
+history, read only by their own records. It was measured on the full
+TS-tools line in #297 and was not adopted: it lost R27's hit and did not gain
+R101.
 
 `--development` labels the record a development line: its header gains a
 `line` row saying the set's results were looked at before the run, so the

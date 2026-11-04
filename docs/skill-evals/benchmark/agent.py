@@ -34,7 +34,7 @@ SET_SCHEMA = 2
 
 def prompt(smiles_a: str, smiles_b: str) -> str:
     """The driver's one message: the two partners, and the reaction to
-    explore. It names no reacting pair, no product, and no benchmark."""
+    explore. It names no start, no product, and no benchmark."""
     return (f"Find the reaction between these two partners: {smiles_a} and "
             f"{smiles_b}. Explore it with the installed orcamon skill.")
 

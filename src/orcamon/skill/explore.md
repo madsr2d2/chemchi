@@ -29,20 +29,22 @@ them. Ask each through the ask-user widget, with options and your
 recommendation. Do not start a tier the person has not approved.
 
 The reaction coordinate is the **Bond-change set**: every bond the step forms
-or breaks, between the partners or within either. The **Reacting pair** is
-the set's first bond formed between the partners; docking brings those two
-atoms together. Only orcamon writes a set: never write one by hand, and
-never write a Candidate.
+or breaks, between the partners or within either. One unbiased docking gives
+the **Start pool**: every pose DOCKER optimised, numbered by ascending
+energy. A Candidate shortlists the closest distinct poses, pushes them all,
+and searches the TS from the one whose push is cheapest. Only orcamon writes
+a set: never write one by hand, and never write a Candidate.
 
 The workflow has three tiers, one command each, run from inside the Reaction
 folder:
 
 - `--screen` optimises each Candidate's product at GFN2, in the run's
   solvent, and records whether it held its bond graph and its reaction energy;
-- `--push` docks one encounter complex per distinct Reacting pair and pushes
-  every Candidate under the Energy ceiling toward its Target complex;
-- `--ts` runs NEB-TS, its gate, the IRC and the fallback for the top
-  Candidates by push peak.
+- `--push` docks one Start pool under `dock/`, then pushes every Candidate
+  under the Energy ceiling from its shortlisted poses toward its Target
+  complex;
+- `--ts` runs NEB-TS, its gate, the IRC and the fallback for every Candidate
+  under the ceiling, lowest push top first, from its push-chosen starts.
 
 Every tier rewrites `explore.md` from what the folder holds: the partners, the
 level and solvent, the bounds and ceiling, where the folder stands, the
@@ -154,11 +156,11 @@ but not run unless the person allowed open-shell products at the screen.
 `orcamon explore FOLDER --screen --solvent NAME` (or `--solvent none`)
 optimises every distinct product molecule with GFN2 in the run's solvent and
 records, for each Candidate, whether the product held its bond graph
-(`stable`), its reaction energy in kJ/mol (products minus partners, at the
+(`stable`), its product energy in kJ/mol (products minus partners, at the
 same level and solvent), whether it is above the ceiling, and whether it is
-open-shell. `candidates.json` keeps its reaction energy and ceiling in
-kcal/mol, the file's schema; every energy the exploration reports is
-converted to kJ/mol. A product that rearranges under optimisation is
+open-shell. `candidates.json` keeps every stored energy and the ceiling in
+kJ/mol, and a reaction energy is taken against the screen's partner sum until
+`reference.json` exists. A product that rearranges under optimisation is
 unstable: the chain never spends time on a product the level cannot hold.
 The screen runs in a temporary folder and writes no job. It prints the
 ceiling counts and the push tier's count and estimated time. It writes no
@@ -166,19 +168,25 @@ ceiling counts and the push tier's count and estimated time. It writes no
 
 ## The push, then the TS search
 
-`orcamon explore FOLDER --push [--ceiling KJ]` docks one encounter complex
-per distinct Reacting pair, under `dock-<A>-<B>/`, and runs each Candidate's
-chain on those encounter complexes under `c<rank>/ec-G/`: the optimised
-encounter complex, the set resolved onto it, the Aligned EC with its drift
-rule, the push steps and the Target complex. It records whether each
-Candidate's push reached its product, and its **push peak**: on each EC the
-highest push step minus the start, in kJ/mol, and for the Candidate the
-lowest of those, its best EC's. The small optimisations are single-core jobs
-run several at once.
+`orcamon explore FOLDER --push [--ceiling KJ]` docks one unbiased Start pool
+under `dock/`, shortlists each Candidate's three closest distinct poses (more
+when `--starts` is above three), and runs each Candidate's chain on those
+under `c<rank>/ec-G/`: the optimised encounter complex, the set
+resolved onto it, the Aligned EC with its drift rule, the push steps and the
+Target complex. It records whether each Candidate's push reached its product,
+and its **push peak**: on each start the highest push step minus the start, in
+kJ/mol, and for the Candidate the lowest of those, its best start's. The small
+optimisations are single-core jobs run several at once.
 
 `orcamon explore FOLDER --ts [--starts N]` takes every Candidate under the
-ceiling, lowest push top first, and runs NEB-TS, the gate, the duplicate rule, the IRC with
-its RC and PC, `changes --against`, and the push-peak OptTS fallback. The
+ceiling, lowest push top first, and runs NEB-TS, the gate, the duplicate rule,
+the IRC with its RC and PC, `changes --against`, and the push-peak OptTS
+fallback. N is how many of a Candidate's push-chosen starts get the search,
+default 1; a start whose Target complex holds the product beats one whose
+does not, and then the lowest push top wins. A `job failed` start hands over
+to the next shortlisted start; `another reaction`, `gate failed` and a
+barrierless answer end the Candidate there, and raising N and running again
+adds the next start to the same folder. The
 NEB-TS, OptTS and IRC jobs use all the cores, one at a time. No Candidate is
 skipped because another's IRC reached its reaction: a lower saddle for that
 reaction can still be found, and identical saddles are merged. Each TS's
@@ -288,7 +296,7 @@ caps the count.
 
 Every job is an ordinary folder the TUI shows, grouped per Candidate, so the
 person can read the work and fold each Candidate into one line. The Reaction
-folder holds `candidates.json`, `dock-<A>-<B>/`, `c<rank>/ec-G/…`,
+folder holds `candidates.json`, `dock/`, `c<rank>/ec-G/…`,
 `reference.json` once a push or a TS search has made it, and `explore.md`;
 nothing else is the command's to write.
 
@@ -296,12 +304,14 @@ nothing else is the command's to write.
 
 A given product keeps only the Candidates that make it: run
 `orcamon propose partners/PARTNER_A partners/PARTNER_B --enumerate --product 'PRODUCT_SMILES'`.
-The bounds rise to the smallest set that reaches the product, up to
+Its `starts` defaults to 3, so one bad start does not lose the one Candidate;
+`--starts N` overrides it. The bounds rise to the smallest set that reaches the product, up to
 `--max-changes`; a product beyond that is refused with its count, and the
 Candidates are ranked fewest changes first. The three consent points are the
 same, and the screen runs on those Candidates only.
 
 A given mapped reaction is the one Candidate:
 `orcamon propose partners/PARTNER_A partners/PARTNER_B --enumerate --mapped REACTION`,
-with both sides' atoms mapped. The exploration then has one consent point,
-and the screen runs on that one Candidate.
+with both sides' atoms mapped. Its `starts` also defaults to 3, and an
+explicit `--starts` wins. The exploration then has one consent point, and the
+screen runs on that one Candidate.

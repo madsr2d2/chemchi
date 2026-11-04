@@ -1,6 +1,7 @@
 # The encounter complex is docked at GFN
 Superseded in part by ADR 0017: the reaction workflow no longer reoptimises the EC at the project level, and every EC's chain runs at the xtb level.
 Amended by ADR 0022: the Reactant complex stays the IRC-local barrier's reference, but an exploration's headline measures every TS from the separated partners.
+Amended by ADR 0023: an exploration now docks one unbiased Start pool and starts each Candidate from a push-chosen pose of it.
 
 The reaction workflow takes ORCA-DOCKER's lowest docked complex as the Encounter complex (EC) and then reoptimises it at the project level before any scan or TS search. Docking is therefore a GFN step: ORCA-DOCKER supports only the GFN-xTB methods and GFN-FF, with ALPB as its one solvation model, so the docked complex cannot be written at the project's DFT level or in the project's solvation model.
 

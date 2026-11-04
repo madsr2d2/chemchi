@@ -320,36 +320,42 @@ _Avoid_: live result, partial ensemble
 
 ## Reactions and barriers
 
+**Start pool**:
+Every pose of one unbiased ORCA-DOCKER job, under `dock/`, numbered from 1
+upward by ascending energy and labelled `guest G · structure N`. A Candidate
+pushes a shortlist of its closest distinct poses and searches its
+push-chosen start first; the pool's duplicate rule counts two poses as one
+when their energies are within 0.4 kJ/mol and their sorted
+partner-to-partner heavy-atom distances agree within 0.15 Å.
+_Avoid_: docking pool, pose set, guest list
+
 **Reacting pair**:
-The Bond-change set's first bond formed between the partners: one atom on
-each partner whose distance closes as that bond forms. For one molecule it is
-the set's first formed bond, or its first broken bond when none forms.
-Docking brings a pair's two atoms together.
-_Avoid_: picked pair, reactive atoms
+Retired; a Candidate's start is a pose of the **Start pool**.
 
 **Bond-change set**:
 The reaction a run plans: every bond the step forms or breaks, between the
 partners or within either, or within the one molecule, named on its atoms up
-to symmetry. For two partners at least one bond forms between them, and the
-first is the Reacting pair. Applied to the partners' bond graphs it gives the
-planned CGR, which the observed CGR of a transition state's IRC is compared
-with. The agent never writes one by hand.
+to symmetry. For two partners at least one bond forms between them. Applied
+to the partners' bond graphs it gives the planned CGR, which the observed CGR
+of a transition state's IRC is compared with. The agent never writes one by
+hand.
 _Avoid_: coordinate, reaction template, bond-change list
 
 **Encounter complex (EC)**:
-One of the up to three associated complexes ORCA-DOCKER returns, one per
-docked guest conformer it kept a pose for, at the xtb level under a bias
-toward the reacting pair; a guest with no pose is no EC. Its optimisation at the xtb level gives the **optimised EC**: the
-minimum its chain's Aligned EC is built from, and the one its Reactant complex
-is compared with. It is geometry only.
+A pose of the **Start pool** a Candidate starts from, numbered by ascending
+energy and written as the Candidate's `c<rank>/ec-G`, at the xtb level. Its
+optimisation gives the **optimised EC**: the minimum its chain's Aligned EC is
+built from, and the one its Reactant complex is compared with. It is geometry
+only.
 _Avoid_: reactant complex, docking pose, RC
 
 **Aligned EC**:
 An optimised EC with every bond its Bond-change set forms between the
 partners brought to a pre-reaction distance in a few constrained steps, each
-from the last, and then relaxed: the reactant end of the chain's NEB-TS path. It aligns a second forming bond, such as a
-cycloaddition's, that docking toward the Reacting pair alone leaves
-misaligned. It is not the Reactant complex, which only an IRC reaches.
+from the last, and then relaxed: the reactant end of the chain's NEB-TS path.
+It aligns a second forming bond, such as a cycloaddition's, that an unbiased
+docking pose leaves misaligned. It is not the Reactant complex, which only an
+IRC reaches.
 _Avoid_: reactive complex, pre-reaction complex, RC
 
 **Target complex**:
@@ -400,8 +406,8 @@ _Avoid_: cutoff, threshold, filter
 
 **Reaction folder**:
 The folder an exploration writes, named for the two partners or the one
-molecule, holding its ranked Candidates, the conformer searches, one docking
-per distinct Reacting pair, a chain for each Candidate that was run (its
+molecule, holding its ranked Candidates, the conformer searches, one unbiased **Start
+pool**, a chain for each Candidate that was run (its
 optimised EC, resolved Bond-change set, Aligned EC, push and Target complex,
 the TS with its IRC, RC and PC), the reference every TS is measured from, and
 `explore.md`, the table of reactions found, which every tier rewrites from
