@@ -46,7 +46,6 @@ from test_orcamon import (  # noqa: E402
     _explore_ts_folder,
     _bench_chain_ready,
     _bench_candidates_document,
-    _bench_ec_job,
     _bench_entry,
     _bench_frame,
     _bench_irc10,
@@ -58,7 +57,6 @@ from test_orcamon import (  # noqa: E402
     _bench_pair_atoms,
     _bench_pair_at,
     _pool_docker_job,
-    _bench_pool_dock,
     _bench_pair_entry,
     _bench_scan,
     _bench_scan_job,
@@ -69,7 +67,6 @@ from test_orcamon import (  # noqa: E402
     _explore_prepare,
     _explore_ts_outputs,
     _json,
-    _multi_guest_docker_job,
     _new_smiles_job,
     _one_guest_docker_job,
     _orcamon,
@@ -3742,7 +3739,6 @@ def test_the_benchmark_arm_reads_the_pool_poses_that_remain():
 
 def test_the_benchmark_arm_takes_guest_points():
     print("\n#262: a flexible guest's conformers give its guest points")
-    import shutil
     import tempfile
     from pathlib import Path
 
@@ -6727,7 +6723,6 @@ def _bench_sites_rigidity(repo, smiles):
 def test_the_benchmark_arm_docks_from_the_jobs_rigidity_gives_it():
     print("\n#265: a flexible partner docks from its CREST job, a rigid one from "
           "its draft")
-    import json
     import os
     import shlex
     import subprocess
