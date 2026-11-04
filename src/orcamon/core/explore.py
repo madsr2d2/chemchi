@@ -1519,6 +1519,8 @@ def ec_stage(reader, ec: str, reference=None, reference_product=None,
         if unfinished is not None:
             return answer(NOT_FINISHED, job=unfinished["job"],
                           status=unfinished["status"])
+        if failed is not None and _neb_concluded(reader, ec, failed["job"]):
+            failed = None
 
     aligned = f"{ec}/aligned"
     constrained = f"{ec}/aligned-constrained"
@@ -1569,6 +1571,8 @@ def ec_stage(reader, ec: str, reference=None, reference_product=None,
         failed = ended = None
     elif result is not None:
         failed = _recorded_failure(reader, ec)
+        if failed is not None and _neb_concluded(reader, ec, failed["job"]):
+            failed = None
     failed_job = failed["job"] if failed is not None else None
     ts_jobs = [job for job in named
                if reader.exists(job) and job != failed_job
@@ -1627,6 +1631,15 @@ def ec_stage(reader, ec: str, reference=None, reference_product=None,
     if not candidates:
         return None
     return max(candidates, key=lambda item: rank(item["stage"]))
+
+
+def _neb_concluded(reader, ec: str, job: str) -> bool:
+    """Whether the push fallback concluded this EC after its NEB-TS failed,
+    so that failure is not the EC's stage (the job's record stays for the
+    table)."""
+    if not job.endswith("/ts") or not (Path(reader.tree) / ec / "neb.concluded").is_file():
+        return False
+    return True
 
 
 def _recorded_failure(reader, ec: str) -> dict | None:

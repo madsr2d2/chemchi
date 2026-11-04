@@ -1813,13 +1813,11 @@ def _push_fallback(plan: Plan, ec: str, number: int, failed_jobs,
 
     def conclude(marker):
         """The fallback is this EC's answer: the failed NEB-TS it was tried
-        for is no longer the EC's stage."""
-        record = read_failure(plan.tree, ec)
-        if record is not None and record["job"] == f"{ec}/ts":
-            try:
-                (Path(plan.tree) / ec / JOB_FAILED_FILE).unlink()
-            except OSError:
-                pass
+        for is no longer the EC's stage, though its record stays for the
+        table (#316)."""
+        path = Path(plan.tree) / ec / "neb.concluded"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(marker + "\n")
         return stop(marker)
 
     if not done(ts_job):
