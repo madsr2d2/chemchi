@@ -1814,7 +1814,11 @@ def _push_fallback(plan: Plan, ec: str, number: int, failed_jobs,
     def conclude(marker):
         """The fallback is this EC's answer: the failed NEB-TS it was tried
         for is no longer the EC's stage, though its record stays for the
-        table (#316)."""
+        table (#316). A NEB path whose image was lost is the failure itself,
+        not a fallback's answer."""
+        record = read_failure(plan.tree, ec)
+        if record is not None and "NEB image" in str(record.get("reason") or ""):
+            return stop(marker)
         path = Path(plan.tree) / ec / "neb.concluded"
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(marker + "\n")
@@ -1831,7 +1835,7 @@ def _push_fallback(plan: Plan, ec: str, number: int, failed_jobs,
                                 f"and {value}")
             return conclude(f"no barrier: {value}")
         if decision == "unknown":
-            return conclude("gate failed: no TS passed")
+            return stop("gate failed: no TS passed")
         atoms = " ".join(str(atom) for atom in plan.set_atoms(ec))
         lines.append(f"orcamon derive {ec}/push/s{value} --like {ec}/opt "
                      f"--keywords {keywords('OptTS Freq', plan.pal, plan.solvent)} "
