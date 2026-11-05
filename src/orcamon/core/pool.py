@@ -14,7 +14,7 @@ so the CLI and the chain read the pool the same way:
   mapped onto the pose's atoms by the symmetry choice `propose --resolve`
   makes: the mapping that puts the forming pairs closest.
 * **The shortlist.** The `count` closest distinct poses by that score, ties
-  to the lower energy. `count` is 3 unless `--starts` is above 3.
+  to the lower energy. `count` is the run's starts, 2 by default.
 
 The set document is `bondset`'s: its partners carry the atoms and the bonds
 the partner graph is built from, and every change names two partner atoms.
@@ -31,9 +31,6 @@ from .units import EH_TO_KJ_PER_MOL
 
 DUPLICATE_KJ = 0.4
 DUPLICATE_ANGSTROM = 0.15
-SHORTLIST = 3
-
-
 @dataclass(frozen=True)
 class Pose:
     """One pool pose as the rules need it: the number it is read under, its
@@ -154,7 +151,7 @@ def score(document: dict, atoms, bonds=None) -> float | None:
     return None if found is None else found.score
 
 
-def shortlist(document: dict, poses, count: int = SHORTLIST) -> list:
+def shortlist(document: dict, poses, count: int = 2) -> list:
     """The `count` closest distinct poses of `poses`: mapped onto the set,
     scored by their forming-distance sums, ties to the lower energy, with a
     pose the duplicate rule makes one of an earlier pose taking no place.

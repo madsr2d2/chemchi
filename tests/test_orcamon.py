@@ -15,6 +15,7 @@ fail on whatever happened to be running.
 import contextlib
 import json
 import os
+import signal
 import subprocess
 import sys
 import tempfile
@@ -23141,6 +23142,12 @@ def _route_prepare(root, folder, plan, modes, full=None):
             "$hessian\n$end\n")
         _bench_irc10(prepared, f"scans/{name}/irc",
                      (2.10, 2.00, 1.90, 1.80, 1.60, 1.40, 1.00), pair=(0, 5))
+        for stage in ("ts-active", "full", "irc"):
+            path = prepared / "scans" / name / stage / "job.out"
+            if path.is_file():
+                with path.open("a") as handle:
+                    handle.write("TOTAL RUN TIME: 0 days 0 hours 0 minutes "
+                                 "0 seconds 0 msec\n")
     return prepared
 
 
@@ -24914,6 +24921,361 @@ def test_explore_every_tier_writes_the_summary():
               f"{code} {after_ts[:300]}")
 
 
+# --------------------------------------------------------------------------
+# #376: a stop stops, and the last leftovers go.
+# --------------------------------------------------------------------------
+
+def _start_route(root, folder, standins, xtb, env):
+    return subprocess.Popen(
+        [sys.executable, "-c",
+         "import sys; from orcamon.cli import main; sys.exit(main(sys.argv[1:]))",
+         "--root", str(root), "--liveness", "mtime", "--no-cache",
+         "explore", str(folder), "--ts",
+         "--orca", str(standins["orca"]), "--xtb", str(xtb),
+         "--crest", str(standins["crest"]), "--cores", "1"],
+        env=env, start_new_session=True, stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT, text=True)
+
+
+def _children_named(text):
+    done = subprocess.run(["pgrep", "-af", text], capture_output=True, text=True)
+    return [line for line in done.stdout.splitlines() if "pgrep" not in line]
+
+
+def _stop_cleanup(process, folder):
+    try:
+        os.killpg(process.pid, signal.SIGKILL)
+    except OSError:
+        pass
+    process.communicate()
+    for line in _children_named(str(folder)):
+        try:
+            os.kill(int(line.split()[0]), signal.SIGKILL)
+        except OSError:
+            pass
+
+
+def test_sigterm_during_an_orca_job_stops_the_run():
+    print("\n#358: SIGTERM during an OptTS job ends the command, writes the "
+          "table and leaves no wait behind")
+    import tempfile
+    import time
+    from pathlib import Path
+    from orcamon.core import explore
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, plan, standins, xtb = _route_folder(
+            root, [{"rank": 1, "entry": _explore_entry(False),
+                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
+            poses=[_bench_pair_at(2.0)])
+        name = explore.scan_folder_name(plan["scans"][0])
+        modes = {explore.scan_folder_name(scan): "last"
+                 for scan in plan["scans"]}
+        modes[name] = "interior"
+        prepared = _route_prepare(root, folder, plan, modes)
+        with _route_env(root, folder, prepared, modes):
+            marker = root / "orca-sleep.marker"
+            env = {**os.environ, "ORCAMON_TEST_SLEEP": "1",
+                   "ORCAMON_TEST_SLEEP_MARKER": str(marker)}
+            process = _start_route(root, folder, standins, xtb, env)
+            job = folder / "scans" / name / "ts-active" / "job.inp"
+            deadline = time.time() + 120
+            while time.time() < deadline and not (job.is_file()
+                                                  and marker.is_file()):
+                time.sleep(0.2)
+            time.sleep(0.5)
+            process.terminate()
+            try:
+                out = process.communicate(timeout=40)[0]
+                stopped = True
+            except subprocess.TimeoutExpired:
+                stopped = False
+                out = ""
+            waits = _children_named(f"wait scans/{name}/ts-active")
+            deadline = time.time() + 3
+            while waits and time.time() < deadline:
+                time.sleep(0.2)
+                waits = _children_named(f"wait scans/{name}/ts-active")
+        check("SIGTERM during an ORCA job ends the command within 40 s",
+              stopped and process.returncode == 130,
+              f"code {process.returncode} {out[-300:]}")
+        check("the wait did not outlive it", not waits, f"{waits}")
+        check("the stopped run wrote explore.md",
+              (folder / "explore.md").is_file(), out[-300:])
+        for line in waits:
+            try:
+                os.kill(int(line.split()[0]), signal.SIGKILL)
+            except OSError:
+                pass
+        _stop_cleanup(process, folder)
+
+
+def _orca_bystander(root):
+    """A live process whose program name is `orca`, not started by the run."""
+    from pathlib import Path
+
+    path = Path(root) / "bystander" / "orca"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.symlink_to("/bin/sleep")
+    return subprocess.Popen([str(path), "60"], start_new_session=True)
+
+
+def test_a_stop_signals_only_the_runs_children():
+    print("\n#358: a stop signals only the run's own children, never a "
+          "bystander named orca")
+    import tempfile
+    import time
+    from pathlib import Path
+    from orcamon.core import explore
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, plan, standins, xtb = _route_folder(
+            root, [{"rank": 1, "entry": _explore_entry(False),
+                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
+            poses=[_bench_pair_at(2.0)])
+        name = explore.scan_folder_name(plan["scans"][0])
+        modes = {explore.scan_folder_name(scan): "last"
+                 for scan in plan["scans"]}
+        modes[name] = "interior"
+        prepared = _route_prepare(root, folder, plan, modes)
+        bystander = _orca_bystander(root)
+        try:
+            with _route_env(root, folder, prepared, modes):
+                marker = root / "orca-sleep.marker"
+                env = {**os.environ, "ORCAMON_TEST_SLEEP": "1",
+                       "ORCAMON_TEST_SLEEP_MARKER": str(marker)}
+                process = _start_route(root, folder, standins, xtb, env)
+                job = folder / "scans" / name / "ts-active" / "job.inp"
+                deadline = time.time() + 120
+                while time.time() < deadline and not (job.is_file()
+                                                      and marker.is_file()):
+                    time.sleep(0.2)
+                time.sleep(0.5)
+                process.terminate()
+                try:
+                    process.communicate(timeout=40)
+                except subprocess.TimeoutExpired:
+                    pass
+            check("the bystander named orca is still alive",
+                  bystander.poll() is None, f"return {bystander.poll()}")
+            for line in _children_named(f"wait scans/{name}/ts-active"):
+                try:
+                    os.kill(int(line.split()[0]), signal.SIGKILL)
+                except OSError:
+                    pass
+        finally:
+            try:
+                process.kill()
+            except Exception:  # noqa: BLE001 -- already gone is fine
+                pass
+            bystander.kill()
+            bystander.wait()
+            _stop_cleanup(process, folder)
+
+
+def test_ctrl_c_during_an_orca_job_stops_the_run():
+    print("\n#358: Ctrl-C during an OptTS job starts no next stage and ends "
+          "the command")
+    import tempfile
+    import time
+    from pathlib import Path
+    from orcamon.core import explore
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        poses = [_bench_pair_at(2.0), _bench_pair_at(2.5)]
+        folder, plan, standins, xtb = _route_folder(
+            root, [{"rank": 1, "entry": _explore_entry(False),
+                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
+            poses=poses)
+        names = [explore.scan_folder_name(scan) for scan in plan["scans"]]
+        modes = {name: "interior" for name in names}
+        prepared = _route_prepare(root, folder, plan, modes)
+        with _route_env(root, folder, prepared, modes):
+            marker = root / "orca-sleep.marker"
+            env = {**os.environ, "ORCAMON_TEST_SLEEP": "1",
+                   "ORCAMON_TEST_SLEEP_MARKER": str(marker)}
+            process = _start_route(root, folder, standins, xtb, env)
+            deadline = time.time() + 120
+            first = None
+            while time.time() < deadline and first is None:
+                if marker.is_file():
+                    for name in sorted(names):
+                        if (folder / "scans" / name / "ts-active" /
+                                "job.inp").is_file():
+                            first = name
+                            break
+                time.sleep(0.2)
+            time.sleep(0.5)
+            os.killpg(process.pid, signal.SIGINT)
+            time.sleep(25)
+            started = sorted(str(path.parent.relative_to(folder))
+                             for path in folder.glob("scans/*/*/job.inp"))
+            running = process.poll() is None
+            print("started after the signal:", started, "still running:", running)
+        check("Ctrl-C starts no further ORCA job", len(started) == 1, str(started))
+        check("Ctrl-C ends the command within 25 s", not running)
+        _stop_cleanup(process, folder)
+
+
+def _sleepy_xtb(root, log):
+    """The route's stand-in xtb, with each scan taking 2 s and logging its
+    start."""
+    from pathlib import Path
+
+    path = Path(root) / "sleepy-xtb"
+    path.write_text(f"#!{sys.executable}\n"
+                    "import sys, time, os\n"
+                    "if '--input' in sys.argv[1:]:\n"
+                    f"    open({str(log)!r}, 'a').write(os.getcwd() + chr(10))\n"
+                    "    time.sleep(2)\n"
+                    + _ROUTE_SCAN_XTB)
+    path.chmod(0o755)
+    return path
+
+
+def test_ctrl_c_stops_the_queue():
+    print("\n#367: Ctrl-C starts no further scan and writes the table")
+    import tempfile
+    import time
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        poses = [_bench_pair_at(2.0 + 0.1 * index) for index in range(4)]
+        folder, _plan, standins, _xtb = _route_folder(
+            root, [{"rank": 1, "entry": _explore_entry(False),
+                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
+            poses=poses)
+        with _route_env(root, folder, root / "prepared"):
+            code, out, err = _route_plan_run(root, folder, standins, _xtb,
+                                             "--starts", "4")
+        plan = json.loads((folder / "plan.json").read_text())
+        log = root / "scans.log"
+        xtb = _sleepy_xtb(root, log)
+        with _route_env(root, folder, root / "prepared"):
+            process = _start_route(root, folder, standins, xtb, dict(os.environ))
+            deadline = time.time() + 60
+            while time.time() < deadline and not log.is_file():
+                time.sleep(0.1)
+            time.sleep(0.5)
+            at_signal = len(log.read_text().splitlines())
+            os.killpg(process.pid, signal.SIGINT)
+            try:
+                out = process.communicate(timeout=60)[0]
+            except subprocess.TimeoutExpired:
+                os.killpg(process.pid, signal.SIGKILL)
+                out = process.communicate()[0]
+        total = len(log.read_text().splitlines())
+        table = folder / "explore.md"
+        check("Ctrl-C starts no further scan", total == at_signal,
+              f"{at_signal} at the signal, {total} in all of {len(plan['scans'])}")
+        check("Ctrl-C writes the table as SIGTERM does", table.is_file(),
+              out[-300:])
+        _stop_cleanup(process, folder)
+
+
+def test_a_crash_in_one_guess_ends_only_it():
+    print("\n#358: a scan that crashes ends only its guess; the other runs")
+    import tempfile
+    from pathlib import Path
+    from orcamon.core import explore
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, plan, standins, xtb = _route_folder(
+            root, [{"rank": 1, "entry": _explore_entry(False),
+                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
+            poses=[_bench_pair_at(2.0)])
+        names = [explore.scan_folder_name(scan) for scan in plan["scans"]]
+        modes = {name: "interior" for name in names}
+        prepared = _route_prepare(root, folder, plan, modes)
+        bad = names[0]
+        crashing = root / "crashing-xtb"
+        crashing.write_text(
+            f"#!{sys.executable}\n"
+            "import os, sys\n"
+            "here = os.path.basename(os.path.dirname(os.getcwd()))\n"
+            f"if here == {bad!r} and '--input' in sys.argv[1:]:\n"
+            "    print('normal termination of xtb', flush=True)\n"
+            "    sys.exit(0)\n"
+            + _ROUTE_SCAN_XTB)
+        crashing.chmod(0o755)
+        with _route_env(root, folder, prepared, modes):
+            code, out, err = _route_ts(root, folder, standins, crashing)
+        guesses = sorted(path.parent.name for path in
+                          (folder / "scans").glob("*/ts-active"))
+        check("the crashed scan ends only its guess",
+              code == 0 and guesses == sorted(names[1:]),
+              f"exit {code} guesses {guesses} {(out + err)[-300:]}")
+
+
+def test_timings_hold_only_jobs_started():
+    print("\n#358: a resumed --ts writes no timing row for a job it did not "
+          "start")
+    import tempfile
+    from pathlib import Path
+    from orcamon.core import explore
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, plan, standins, xtb = _route_folder(
+            root, [{"rank": 1, "entry": _explore_entry(False),
+                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
+            poses=[_bench_pair_at(2.0)])
+        name = explore.scan_folder_name(plan["scans"][0])
+        modes = {explore.scan_folder_name(scan): "last"
+                 for scan in plan["scans"]}
+        modes[name] = "interior"
+        prepared = _route_prepare(root, folder, plan, modes)
+        with _route_env(root, folder, prepared, modes):
+            _route_ts(root, folder, standins, xtb)
+            before = (folder / "timings.jsonl").read_text().splitlines()
+            _route_ts(root, folder, standins, xtb)
+        after = (folder / "timings.jsonl").read_text().splitlines()
+        check("a second --ts over a finished folder adds no timing row",
+              len(after) == len(before),
+              f"{len(before)} -> {len(after)}: "
+              + str([json.loads(line)["kind"] for line in after[len(before):]]))
+
+
+def test_orcamon_overhead_on_an_orca_job():
+    print("\n#358: an instant ORCA job costs under 2 s of orcamon's own time, "
+          "read from job_start and job_end")
+    import tempfile
+    from pathlib import Path
+    from orcamon.core import explore
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, plan, standins, xtb = _route_folder(
+            root, [{"rank": 1, "entry": _explore_entry(False),
+                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
+            poses=[_bench_pair_at(2.0)])
+        name = explore.scan_folder_name(plan["scans"][0])
+        modes = {explore.scan_folder_name(scan): "last"
+                 for scan in plan["scans"]}
+        modes[name] = "interior"
+        prepared = _route_prepare(root, folder, plan, modes)
+        with _route_env(root, folder, prepared, modes):
+            code, out, err = _route_ts(root, folder, standins, xtb)
+        rows = [json.loads(line) for line in
+                (folder / "timings.jsonl").read_text().splitlines()]
+        orca = [row for row in rows
+                if row["kind"] in ("ts-active", "full", "irc")]
+        check("every ORCA timing row has the job's own start and end",
+              code == 0 and orca
+              and all("job_start" in row and "job_end" in row for row in orca),
+              f"{code} {[(r['kind'], list(r)) for r in rows]}")
+        check("an instant ORCA job costs under 2 s of orcamon's time",
+              orca and max((row["job_start"] - row["start"])
+                           + (row["end"] - row["job_end"])
+                           for row in orca) < 2.0,
+              f"{[(r['kind'], round((r.get('job_start', r['start']) - r['start']) + (r['end'] - r.get('job_end', r['end'])), 2)) for r in orca]}")
+
+
 def test_an_unplanned_reaction_is_in_the_table():
     print("\n#358: a saddle whose IRC is another reaction is in the table, "
           "verified, and not a hit")
@@ -25240,7 +25602,13 @@ def test_the_route_adds_little_between_jobs():
         plan = json.loads((folder / "plan.json").read_text())
         modes = {explore.scan_folder_name(scan): "last"
                  for scan in plan["scans"]}
-        prepared = _route_prepare(root, folder, plan, modes)
+        firsts = [explore.scan_folder_name(scan) for scan in plan["scans"]][:3]
+        for number, name in enumerate(firsts):
+            modes[name] = "interior"
+        prepared = _route_prepare(
+            root, folder, plan, modes,
+            full={name: (-75.0 - 1.0 * number / 2625.5, -460.0 - 10 * number)
+                  for number, name in enumerate(firsts)})
         with _route_env(root, folder, prepared, modes):
             code, out, err = _explore(root, folder, "--ts",
                                       "--orca", str(standins["orca"]),
@@ -25251,13 +25619,16 @@ def test_the_route_adds_little_between_jobs():
                        (folder / "timings.jsonl").read_text().splitlines()),
                       key=lambda row: row["start"])
         scans = [row for row in rows if row["kind"] == "scan"]
-        gaps = [later["start"] - earlier["end"]
-                for earlier, later in zip(scans, scans[1:])]
-        median = statistics.median(gaps) if gaps else None
         check("forty scans ran", code == 0 and len(scans) == 40,
               f"{code} {len(scans)} {(out + err)[:300]}")
-        check("the median gap between them is under 2 s",
-              median is not None and median < 2.0, f"{median} {gaps[:10]}")
+        for kind in ("scan", "ts-active", "full", "irc"):
+            kind_rows = [row for row in rows if row["kind"] == kind]
+            gaps = [later["start"] - earlier["end"]
+                    for earlier, later in zip(kind_rows, kind_rows[1:])]
+            median = statistics.median(gaps) if gaps else 0.0
+            check(f"the median gap between {kind} jobs is under 2 s",
+                  len(kind_rows) >= 2 and median < 2.0,
+                  f"{len(kind_rows)} rows, median {median} {gaps[:10]}")
 
 
 def test_status_is_quick_on_a_large_route():
@@ -27536,71 +27907,6 @@ def _hyd_bonds(bonds, count):
             labels.append("H")
             every.append((carbon, len(labels) - 1))
     return labels, every
-
-
-def test_explore_species_names_do_not_collide():
-    print("\n#342: decalin and bicyclopentyl get their own names, though the "
-          "fingerprint cannot tell them apart")
-    from orcamon.build import enumeration as chemistry
-    from orcamon.cli.commands import explore as cli
-    from orcamon.core import explore
-
-    decalin = _hyd_bonds(
-        [(0, 1), (1, 2), (2, 3), (3, 4), (4, 5), (5, 0), (4, 6), (6, 7),
-         (7, 8), (8, 9), (9, 5)], 10)
-    bicyclopentyl = _hyd_bonds(
-        [(0, 1), (1, 2), (2, 3), (3, 4), (4, 0), (0, 5), (5, 6), (6, 7),
-         (7, 8), (8, 9), (9, 5)], 10)
-    one, other = explore.Species([decalin]), explore.Species([bicyclopentyl])
-    document = {"partners": [
-        {"label": "A", "smiles": "C", "elements": ["C"],
-         "bonds": []},
-        {"label": "B", "smiles": "C", "elements": ["C"],
-         "bonds": []}]}
-    names = cli._species_names(document, [{"species": (one, other)}])
-    got_one, got_other = explore._name(one, names), explore._name(other, names)
-    expected_one = chemistry.bond_order_assignment(*decalin, 0)[0]["smiles"]
-    expected_other = chemistry.bond_order_assignment(*bicyclopentyl, 0)[0]["smiles"]
-    check("the fingerprint cannot tell the two apart",
-          one.key == other.key and not explore.same_species(one, other),
-          f"keys equal {one.key == other.key}")
-    check("each molecule reads its own SMILES, not one shared name",
-          got_one == expected_one and got_other == expected_other
-          and got_one != got_other, f"{got_one!r} {got_other!r}")
-
-
-def test_explore_names_follow_the_charge():
-    print("\n#342: a one-molecule species is named at the run's total charge; "
-          "a several-molecule species of a charged run reads its formula")
-    from orcamon.build import enumeration as chemistry
-    from orcamon.cli.commands import explore as cli
-    from orcamon.core import explore
-
-    hydroxide = (["O", "H"], [(0, 1)])
-    methane = (["C", "H", "H", "H", "H"], [(0, 1), (0, 2), (0, 3), (0, 4)])
-    single = explore.Species([hydroxide])
-    several = explore.Species([hydroxide, methane])
-    document = {"partners": [
-        {"label": "A", "smiles": "[OH-]", "elements": list(hydroxide[0]),
-         "bonds": [list(pair) for pair in hydroxide[1]]},
-        {"label": "B", "smiles": "C", "elements": list(methane[0]),
-         "bonds": [list(pair) for pair in methane[1]]}]}
-    names = cli._species_names(document, [{"species": (single, several)}])
-    assigned = chemistry.bond_order_assignment(
-        list(hydroxide[0]), list(hydroxide[1]), -1)
-    expected = assigned[0]["smiles"] if assigned and len(assigned) == 1 else ""
-    check("the one-molecule species is named at the run's -1 charge",
-          bool(expected) and explore._name(single, names) == expected,
-          f"{explore._name(single, names)!r} wanted {expected!r}")
-    check("the several-molecule species of a charged run reads its formula",
-          explore._name(several, names) == several.formula,
-          f"{explore._name(several, names)!r} wanted {several.formula!r}")
-
-
-
-
-
-
 
 
 def _screen_process_starts(root, candidates):
@@ -38199,6 +38505,10 @@ if os.environ.get("ORCAMON_TEST_PIDFILE"):
     with open(os.environ["ORCAMON_TEST_PIDFILE"], "w") as handle:
         handle.write(str(os.getpid()))
 if os.environ.get("ORCAMON_TEST_SLEEP"):
+    marker = os.environ.get("ORCAMON_TEST_SLEEP_MARKER")
+    if marker:
+        with open(marker, "w") as handle:
+            handle.write("sleeping\\n")
     time.sleep(3600)
     sys.exit(0)
 tree = os.environ.get("ORCAMON_TEST_TREE")
@@ -39560,6 +39870,9 @@ def test_run_wait_stop_and_derive_keep_real_processes():
 # ORCAMON_TEST_TIMES (#325). A full run fails any test over the line that is
 # not here.
 SLOW_TESTS = [
+    # 40 scans and the OptTS/IRC jobs of three of them: over the 100-process
+    # line by its own count.
+    "test_the_route_adds_little_between_jobs",
     # Under the line by its own count: most of its work runs through one
     # `explore --ts` child, which the count does not see.
     "test_explore_duplicate_rule_reads_a_high_start_number",
@@ -40057,6 +40370,13 @@ TESTS = [
     "test_charge_skips_reach_the_table_and_a_fresh_ts",
     "test_status_cost_on_a_large_document",
     "test_explore_every_tier_writes_the_summary",
+    "test_sigterm_during_an_orca_job_stops_the_run",
+    "test_a_stop_signals_only_the_runs_children",
+    "test_ctrl_c_during_an_orca_job_stops_the_run",
+    "test_ctrl_c_stops_the_queue",
+    "test_a_crash_in_one_guess_ends_only_it",
+    "test_timings_hold_only_jobs_started",
+    "test_orcamon_overhead_on_an_orca_job",
     "test_the_route_runs_a_saddle_end_to_end",
     "test_the_scan_input_is_the_measured_one",
     "test_a_scan_peak_at_either_end_gives_no_guess",
@@ -40102,8 +40422,6 @@ TESTS = [
     "test_explore_arm_resolves_xtbexe_like_run",
     "test_explore_summary_is_the_same_on_a_second_render",
     "test_explore_minutes_count_irc_once",
-    "test_explore_species_names_do_not_collide",
-    "test_explore_names_follow_the_charge",
     "test_explore_screen_render_starts_no_process_per_candidate",
     "test_the_stand_in_neb_ts_ends_below_its_ts",
     "test_explore_negative_ceiling_prints_one_sign",

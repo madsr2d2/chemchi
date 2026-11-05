@@ -1218,6 +1218,9 @@ def run_route(arm, tree, env, document: dict, plan: dict, binaries: dict,
 
     def interrupt(signum, frame):
         stop.set()
+        # This run's own `orcamon` children only, never a process by name:
+        # a bystander called `orca` is not ours to signal (#358, #376).
+        chain.stop_children()
         with active_lock:
             for process in list(active):
                 try:
@@ -1226,17 +1229,25 @@ def run_route(arm, tree, env, document: dict, plan: dict, binaries: dict,
                     pass
         raise KeyboardInterrupt
 
+    previous = None
     try:
         previous = signal.signal(signal.SIGTERM, interrupt)
     except (ValueError, AttributeError):
-        previous = None
+        pass
+    try:
+        previous_int = signal.signal(signal.SIGINT, interrupt)
+    except (ValueError, AttributeError):
+        previous_int = None
 
-    def timing(kind: str, scan: str, start: float, end: float) -> None:
+    def timing(kind: str, scan: str, start: float, end: float,
+               job_span: tuple[float, float] | None = None) -> None:
+        row = {"kind": kind, "scan": scan, "start": start, "end": end}
+        if job_span is not None:
+            row["job_start"], row["job_end"] = job_span
         with timings_lock:
             path = tree / "timings.jsonl"
             with path.open("a") as handle:
-                handle.write(json.dumps({"kind": kind, "scan": scan,
-                                         "start": start, "end": end}) + "\n")
+                handle.write(json.dumps(row) + "\n")
 
     def note(text: str) -> None:
         if progress is not None:
@@ -1310,9 +1321,14 @@ def run_route(arm, tree, env, document: dict, plan: dict, binaries: dict,
                     scan["atoms"], scan["atoms"], solvent, charge, mult,
                     "guess.xyz", threads))
             start = time.time()
-            failure = _run_orca_job(arm, tree, run_env, active.relative_to(tree))
-            timing("ts-active", name, start, time.time())
-            if failure and not failure.startswith("stopped"):
+            failure, started = _run_orca_job(
+                arm, tree, run_env, active.relative_to(tree))
+            if started:
+                timing("ts-active", name, start, time.time(),
+                       _job_span(arm, tree, active.relative_to(tree)))
+            if failure == "stopped" or stop.is_set():
+                return
+            if failure:
                 notes.append(f"{name} ts-active: {failure}")
             view = chain.View(chain.Reader(arm, tree))
             try:
@@ -1331,11 +1347,17 @@ def run_route(arm, tree, env, document: dict, plan: dict, binaries: dict,
                     scan["atoms"], None, solvent, charge, mult, "guess.xyz",
                     threads))
             start = time.time()
-            failure = _run_orca_job(arm, tree, run_env, full.relative_to(tree))
-            timing("full", name, start, time.time())
+            failure, started = _run_orca_job(
+                arm, tree, run_env, full.relative_to(tree))
+            if started:
+                timing("full", name, start, time.time(),
+                       _job_span(arm, tree, full.relative_to(tree)))
             if failure:
-                if not failure.startswith("stopped"):
+                if failure != "stopped":
                     notes.append(f"{name} full: {failure}")
+                view.reader.close()
+                return
+            if stop.is_set():
                 view.reader.close()
                 return
             pairs = [tuple(change["bond"]) for change in scan["changes"]]
@@ -1445,12 +1467,16 @@ def run_route(arm, tree, env, document: dict, plan: dict, binaries: dict,
                     solvent, charge, mult, "../full/job.hess", "../full/ts.xyz",
                     threads))
             start = time.time()
-            failure = _run_orca_job(arm, tree, run_env,
-                                    irc.relative_to(tree),
-                                    retry=(irc / "job.out").is_file())
-            timing("irc", name, start, time.time())
+            failure, started = _run_orca_job(
+                arm, tree, run_env, irc.relative_to(tree),
+                retry=(irc / "job.out").is_file())
+            if started:
+                timing("irc", name, start, time.time(),
+                       _job_span(arm, tree, irc.relative_to(tree)))
             if failure:
                 notes.append(f"{name} irc: {failure}")
+                return
+            if stop.is_set():
                 return
             if not hess.is_file():
                 # A prepared or real full OptTS may write the Hessian under the
@@ -1508,9 +1534,18 @@ def run_route(arm, tree, env, document: dict, plan: dict, binaries: dict,
         return {"saddles": read_saddles(tree), "guesses": len(guesses),
                 "scans": len(entries), "notes": notes}
     finally:
+        if stop.is_set():
+            # A child the stop raced with is stopped before the command can
+            # leave it behind (#376).
+            chain.stop_children()
         if previous is not None:
             try:
                 signal.signal(signal.SIGTERM, previous)
+            except (ValueError, AttributeError):
+                pass
+        if previous_int is not None:
+            try:
+                signal.signal(signal.SIGINT, previous_int)
             except (ValueError, AttributeError):
                 pass
 
@@ -1556,17 +1591,36 @@ def irc_end(folder, side: str):
     return frames[-1][1] if frames else None
 
 
-def _run_orca_job(arm, tree, env, job, retry: bool = False) -> str | None:
+def _job_span(arm, tree, job) -> tuple[float, float] | None:
+    """The job's own start and end as epoch seconds, from its `show`
+    record's wall time and last output age, or None when it has neither."""
+    view = chain.View(chain.Reader(arm, tree))
+    try:
+        document = view.reader.json("show", str(job), "--json") or {}
+    finally:
+        view.reader.close()
+    info = document.get("job") or {}
+    wall, age = info.get("wall_time_s"), info.get("last_output_age_s")
+    if not isinstance(wall, (int, float)) or not isinstance(age, (int, float)):
+        return None
+    end = time.time() - age
+    return end - wall, end
+
+
+def _run_orca_job(arm, tree, env, job,
+                  retry: bool = False) -> tuple[str | None, bool]:
     """Start and wait for one route job through the arm's own `orcamon`.
-    None when it finished, a note when it was refused, failed or stopped.
-    `retry` starts a job whose output ended badly again, keeping the old
-    output: the route retries a failed IRC on the next `--ts` (#367)."""
+    `(None, started)` when it finished, `(note, started)` when it was refused,
+    failed or stopped. `started` is False when this call started nothing, so
+    a resumed `--ts` writes no timing row for a job it did not start. `retry`
+    starts a job whose output ended badly again, keeping the old output: the
+    route retries a failed IRC on the next `--ts` (#367)."""
     tree = Path(tree)
     view = chain.View(chain.Reader(arm, tree))
     try:
         end = chain.job_end(view, job)
         if end.kind == "finished":
-            return None
+            return None, False
         # A job that stopped without an answer is resumed; one that failed is
         # this guess's answer and starts again only when the caller asks (an
         # IRC retry). A job still running is stopped first: this tier owns it.
@@ -1575,9 +1629,9 @@ def _run_orca_job(arm, tree, env, job, retry: bool = False) -> str | None:
         if end.kind == "running":
             chain.execute(arm, tree, env, f"orcamon stop {job} --grace 1")
         if end.kind == "failed" and not retry:
-            return f"failed: {end.status or 'ended'}"
+            return f"failed: {end.status or 'ended'}", False
         if (tree / job / "job.out").is_file() and not restart:
-            return f"failed: {end.status or 'ended'}"
+            return f"failed: {end.status or 'ended'}", False
         # The route's own waits are short: the old chain's 3 s settle and
         # 15 s poll were most of the 12.9 s it added between jobs (#368).
         line = f"orcamon run {job} --no-focus --settle 1"
@@ -1585,23 +1639,27 @@ def _run_orca_job(arm, tree, env, job, retry: bool = False) -> str | None:
             line += " --rerun"
         done = chain.execute(arm, tree, env, line)
         if done is None:
-            return "stopped"
+            return "stopped", False
+        if done.returncode < 0 or done.returncode == INTERRUPTED:
+            return "stopped", True
         if done.returncode != 0:
             text = (done.stdout + done.stderr).strip()[-300:]
             if done.returncode == USAGE:
-                return f"refused: {text or 'refused'}"
-            return f"failed: {text or 'failed'}"
+                return f"refused: {text or 'refused'}", False
+            return f"failed: {text or 'failed'}", True
         wait = chain.execute(
             arm, tree, env,
             f"orcamon wait {job} --until done --interval 1 "
             f"--timeout {STEP_TIMEOUT_S}")
         if wait is None:
-            return "stopped"
+            return "stopped", True
+        if wait.returncode < 0 or wait.returncode == INTERRUPTED:
+            return "stopped", True
         status = view.status(str(job))
         if status == "finished":
-            return None
+            return None, True
         text = (wait.stdout + wait.stderr).strip()[-300:]
-        return f"failed: {text or status}"
+        return f"failed: {text or status}", True
     finally:
         view.reader.close()
 
@@ -1619,8 +1677,8 @@ def shortlist_numbers(plan, count: int | None = None) -> list:
     poses = pool_poses(plan)
     if not poses:
         return []
-    wanted = count if count is not None else max(
-        pool.SHORTLIST, int(plan.run.get("starts") or 1))
+    wanted = count if count is not None else int(
+        plan.run.get("starts") or 2)
     return [pose.index for pose in pool.shortlist(document, poses, wanted)]
 
 
@@ -3497,150 +3555,6 @@ def _found_by_rank(records: list) -> dict:
             rank = int(job.split("/", 1)[0].lstrip("c"))
             found.setdefault(rank, []).append(job)
     return found
-
-
-def render_table(document: dict, candidates: list, records: list,
-                 misses: list, counts: dict, unsearched=None,
-                 held=None, tree=None, reader=None, docking=None,
-                 reference: dict | None = None,
-                 reference_note: str | None = None,
-                 names: list | None = None,
-                 reference_due: bool = False) -> str:
-    """`explore.md`: the head, then the products cheapest route first, each
-    with its steps, their ends and every distinct TS; then the Candidates
-    that ended without one per EC; then the refinement's next steps. A step
-    is the unordered pair of its ends, marked first, later (naming its step)
-    or not connected, and shows both ends' complex energies beside the
-    screen's. Every TS shows its height above the separated partners beside
-    its IRC-local barrier (#338, #339)."""
-    notes: list = []
-    reactants = reactant_species(document)
-    steps = _build_steps(reader, document, records, reference, notes)
-    nodes, reach, parent, depth, dist = _route(steps, reactants, notes)
-    _states(steps, reactants, nodes, reach, parent, depth, dist, notes)
-    first_steps = sum(1 for step in steps if step.state == "first")
-    lines = summary_head(document, counts, tree, reader, reference,
-                         reference_note, first_steps, reference_due)
-    lines += ["Barriers are exploratory GFN2-xTB, E(TS) \u2212 E(RC) and every "
-              "height is E(TS) \u2212 E(separated partners); \u0394G\u2021 has no "
-              "standard-state term here because RC, TS and PC are one species each.",
-              ""]
-    groups: dict = {}
-    for step in steps:
-        if step.no_change and same_species(step.ends[0], reactants, notes):
-            groups.setdefault(-1, []).append(step)
-            continue
-        node = step.node[step.product_end]
-        groups.setdefault(node, []).append(step)
-    product_nodes = [node for node in groups if node != -1]
-    product_nodes.sort(key=lambda node: (
-        0 if dist[node] != float("inf") else 1,
-        dist[node] if dist[node] != float("inf") else 0.0,
-        depth[node], nodes[node].key))
-    first = 0
-    for node in product_nodes:
-        for step in sorted(groups[node],
-                           key=lambda item: (item.height is None,
-                                             item.height or 0.0,
-                                             _step_key(item))):
-            step.number = first + 1
-            first += 1
-    number = first
-    for step in sorted(groups.get(-1, []), key=_step_key):
-        step.number = number + 1
-        number += 1
-
-    lines += ["## Products, cheapest route first", ""]
-    if not product_nodes and not groups.get(-1):
-        lines += ["No reaction reached a product.", ""]
-    for position, node in enumerate(product_nodes, 1):
-        headline = None if dist[node] == float("inf") else dist[node]
-        heading = f"### {position}. `{_name(nodes[node], names)}`"
-        if headline is not None:
-            heading += f" \u00b7 {_number(headline, '+')} kJ/mol"
-        lines += [heading, ""]
-        for step in sorted(groups[node],
-                           key=lambda item: (item.height is None,
-                                             item.height or 0.0,
-                                             _step_key(item))):
-            lines += _render_step(step, reference, names)
-    if groups.get(-1):
-        lines += [f"### No change of bonds: `{_name(reactants, names)}`", ""]
-        for step in sorted(groups[-1], key=_step_key):
-            lines += _render_step(step, reference, names)
-
-    unreadable = [record for record in records if record.get("unreadable")]
-    if unreadable:
-        lines += ["## IRC ends not readable", "",
-                  "Each TS's IRC end could not be read, so it is not connected.",
-                  "",
-                  "| TS | state | height (kJ/mol) | imaginary (cm-1) | candidate | seed set |",
-                  "|---|---|---|---|---|---|"]
-        for record in sorted(unreadable, key=lambda item: item["job"]):
-            seed = [f"{record['ec']}/opt", record["job"]]
-            lines.append(
-                f"| {record['job']} | not connected | "
-                f"{_number(height(record.get('energy'), reference), '+')} | "
-                f"{', '.join(f'{mode:.2f}' for mode in record['imaginary_modes'])} | "
-                f"c{record['candidate']['rank']} | "
-                + ", ".join(f"`{path}`" for path in seed) + " |")
-        lines.append("")
-
-    lines += ["## Candidates with no TS, and why", ""]
-    for candidate, stage in misses:
-        if stage.startswith(NOT_FINISHED + ":"):
-            lines.append(f"- c{candidate['rank']} {stage}")
-        else:
-            lines.append(f"- c{candidate['rank']} ended without a TS: {stage}")
-    found_jobs = _found_by_rank(records)
-    for row in counts.get("candidates") or []:
-        jobs = found_jobs.get(row["rank"]) or []
-        found = f" (TS found: {', '.join(jobs)})" if jobs else ""
-        for entry in row.get("ec_stages") or []:
-            lines.append(f"- {entry['ec']}: {entry['stage']}"
-                         + (f": {entry['reason']}" if entry.get("reason") else "")
-                         + found)
-    if misses or any(row.get("ec_stages") for row in counts.get("candidates") or []):
-        lines.append("")
-    for candidate, note in held or []:
-        lines.append(f"- c{candidate['rank']} {NOT_SEARCHED}: {note}")
-    if held:
-        lines.append("")
-    for candidate, peak in unsearched or []:
-        lines.append(f"- c{candidate['rank']} not searched: its push peak is "
-                     f"{_number(peak, '+')} kJ/mol")
-    if unsearched:
-        lines.append("")
-    if docking:
-        lines += ["## Reactions seen while docking", ""]
-        for entry in docking:
-            poses = ", ".join(str(number) for number in entry["poses"])
-            lines.append(f"- pose{'' if len(entry['poses']) == 1 else 's'} {poses}: "
-                         f"{changes_text(entry['changes'])}")
-        lines.append("")
-
-    lines += ["## Next steps: refining a Seed set", ""]
-    connected = [step for step in steps if step.state in ("first", "later")]
-    connected.sort(key=lambda step: (step.height is None, step.height or 0.0,
-                                     step.number))
-    if not connected:
-        lines += ["No connected step has a Seed set to refine.", ""]
-    for step in connected:
-        # Every TS of the step has its own Seed set and its own height, so a
-        # second saddle is never hidden behind the first (#342).
-        for record in _ordered_records(step):
-            lines.append(
-                f"- Step {step.number} (`{record['job']}`, height "
-                f"{_number(height(record.get('energy'), reference), '+')} kJ/mol): "
-                "refine with `ts-multilevel.md` from Seed set "
-                + ", ".join(f"`{path}`" for path in _seed_paths(record)) + ".")
-    if connected:
-        lines.append("")
-    for note in notes:
-        lines.append(f"Note: {note}")
-    if notes:
-        lines.append("")
-    return "\n".join(lines)
 
 
 def _number(value, sign: str = "") -> str:

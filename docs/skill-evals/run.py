@@ -1973,7 +1973,7 @@ def _median(values):
     return statistics.median(values) if values else None
 
 
-def render_table(scenario_name: str, results: list) -> str:
+def render_eval_table(scenario_name: str, results: list) -> str:
     """One markdown table per scenario: arm, runs, median calls, forbidden
     hits, end-state passes, median output size. An errored run is shown as
     its own row and left out of the medians."""
@@ -2197,7 +2197,7 @@ def cmd_recorded(args) -> int:
         result = RunResult(item["arm"], scenario["name"], Path(item["file"]).read_text(), False)
         result.scored(scenario, args.tree)
         results.append(result)
-    print(render_table(scenario["name"], results))
+    print(render_eval_table(scenario["name"], results))
     print()
     print(verdict(results))
     return 0
@@ -2287,7 +2287,7 @@ def cmd_run(args) -> int:
                           f"{'errored: ' + result.note if result.errored else 'scored'}",
                           flush=True)
             print()
-            print(render_table(name, results))
+            print(render_eval_table(name, results))
             print()
             print(verdict(results))
             print()

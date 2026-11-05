@@ -840,47 +840,6 @@ def _reference_for(arm, folder: Path, document: dict, binaries=None,
         return None, " ".join(str(exc).split()) or "the reference could not be made"
 
 
-def _species_names(document: dict, records: list) -> list:
-    """The name of every species the table prints, as `(species, name)` in
-    the order `every_species` gives them: enumeration's bond-order assignment's
-    SMILES, made public and imported lazily, or the species' formula when
-    RDKit is missing, assigns none, or raises (#339, gate 6).
-
-    A molecule's own charge cannot be read from a bond graph, so a species of
-    one molecule is named at the run's total charge, and a species of several
-    molecules only when that charge is zero; otherwise it reads its formula,
-    never one fragment's neutral SMILES (#342). Core never imports `build`,
-    so the names are computed here."""
-    species_list = explore.every_species(document, records)
-    try:
-        from ...build import enumeration as chemistry
-    except Exception:  # noqa: BLE001 -- no RDKit is a formula, not a failure
-        return [(species, species.formula) for species in species_list]
-    charge = chemistry.total_charge(document.get("partners") or [])
-
-    def assigned(molecule, at: int) -> str:
-        found = chemistry.bond_order_assignment(
-            list(molecule[0]), list(molecule[1]), at)
-        if not found or len(found) != 1:
-            raise ValueError("no single assignment")
-        return found[0]["smiles"]
-
-    names = []
-    for species in species_list:
-        try:
-            if len(species.molecules) == 1:
-                parts = [assigned(species.molecules[0], charge)]
-            elif charge == 0:
-                parts = [assigned(molecule, 0) for molecule in species.molecules]
-            else:
-                raise ValueError("a charged species of several molecules")
-        except Exception:  # noqa: BLE001 -- no name, so the formula is the name
-            names.append((species, species.formula))
-        else:
-            names.append((species, " + ".join(sorted(parts))))
-    return names
-
-
 def _render_summary(arm, folder: Path, document: dict, cores: int = 1,
                     chosen=None, states=None, selected=None, reports=None,
                     stopped: bool = False, notes=None,
@@ -985,6 +944,7 @@ def _ceiling_kj(document: dict):
 def handler(args) -> Result:
     """Run the tier the command line asks for: the product screen, the plan,
     the TS search, or a report of where the folder stands."""
+    chain.reset_children()
     flags = _read(args)
     if flags.push:
         raise UsageError("explore --push is gone: run --plan, then --ts")
