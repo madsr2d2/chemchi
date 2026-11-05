@@ -15,17 +15,23 @@ step that changes or waits on a job is a real process (#326).
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import json
+import math
 import os
 import re
 import shlex
+import subprocess
 import sys
 import tempfile
+import threading
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
 from . import bondset, candidates, chain, paths, pool
 from . import graph as cgr
+from .geometry import read_xyz, read_xyz_frames
 from .units import EH_TO_KJ_PER_MOL
 
 # A ceiling and every energy `explore` prints and `candidates.json` stores
@@ -422,8 +428,9 @@ def plan_scans(document: dict, sets: dict, poses: list, starts: int,
     hydrogen; a concerted scan is planned for a charge-free Candidate, over
     all its changed bonds. A pose and bond (or pose and bond list) is one
     scan, whichever Candidates share it, and it answers to the first in rank
-    order that planned it. Its `atoms` are that Candidate's resolved atoms,
-    so the TS-active OptTS and the gate read one Candidate's set (#358)."""
+    order that planned it. Its `bonds` are the scanned bonds; its `atoms` and
+    `changes` are that Candidate's whole resolved set, so the TS-active OptTS
+    and the gate read one Candidate's set (#358)."""
     scans, seen, skipped = [], set(), []
     for candidate in document["candidates"]:
         rank = candidate["rank"]
@@ -451,7 +458,7 @@ def plan_scans(document: dict, sets: dict, poses: list, starts: int,
                     continue
                 scan = {"kind": "one-bond", "pose": pose.index,
                         "bonds": [change["bond"]], "answer": rank,
-                        "atoms": atoms, "changes": [change]}
+                        "atoms": atoms, "changes": changes}
                 key = _scan_key(scan)
                 if key in seen:
                     continue
@@ -476,6 +483,565 @@ def merged_scans(old: list, new: list) -> tuple[list, int]:
     held = {_scan_key(scan) for scan in old}
     fresh = [scan for scan in new if _scan_key(scan) not in held]
     return [*old, *fresh], len(fresh)
+
+
+# --------------------------------------------------------------------------
+# The route: xtb scans, two OptTS stages, the gate, the merge and one IRC
+# --------------------------------------------------------------------------
+
+# The two OptTS stages and the IRC use this many threads per job; at most
+# `cores // 2` jobs run at once (gate 6). A lone core gets one thread and no
+# `%pal`.
+ROUTE_THREADS = 2
+ROUTE_ENERGY = 0.4      # kJ/mol, the merge's energy
+ROUTE_FREQUENCY = 5.0   # cm-1, the merge's lowest imaginary mode
+SCAN_POINTS = 19
+
+
+def scan_folder_name(scan: dict) -> str:
+    """A scan's folder, named by its pose and atoms, never by a rank: a
+    one-bond scan `p<pose>-<i>-<j>` (0-based, lower first), a concerted one
+    `p<pose>-all-<first 8 hex of the sha1 of the sorted bond list>`."""
+    if scan["kind"] == "one-bond":
+        first, second = sorted(scan["bonds"][0])
+        return f"p{scan['pose']}-{first}-{second}"
+    bonds = tuple(sorted(tuple(sorted(bond)) for bond in scan["bonds"]))
+    digest = hashlib.sha1(repr(bonds).encode("utf-8")).hexdigest()[:8]
+    return f"p{scan['pose']}-all-{digest}"
+
+
+def route_scan_paths(tree, scan: dict) -> Path:
+    return Path(tree) / "scans" / scan_folder_name(scan)
+
+
+def scan_xyz(atoms, comment: str) -> str:
+    return (f"{len(atoms)}\n{comment}\n"
+            + "".join(f"{element} {x:.8f} {y:.8f} {z:.8f}\n"
+                      for element, x, y, z in atoms))
+
+
+def _scan_target(elements, change: dict) -> float:
+    """The length a scanned bond moves to: a formed bond its covalent sum, a
+    broken bond 1.6 times it."""
+    first, second = change["bond"]
+    length = bondset.covalent_sum(elements[first], elements[second])
+    return length if change["kind"] == cgr.FORMED else length * bondset.TARGET_BROKEN
+
+
+def scan_input(scan: dict, atoms) -> str:
+    """The measured xtb `$scan` input: `$constrain` holds each scanned bond,
+    and `$scan` moves it from the pose's own distance to its target in 19
+    points. A concerted scan moves every bond together."""
+    elements = [atom[0] for atom in atoms]
+    changes = {tuple(sorted(change["bond"])): change
+               for change in scan["changes"]}
+    lines = ["$constrain", "  force constant=1.0"]
+    for bond in scan["bonds"]:
+        first, second = sorted(bond)
+        lines.append(f"  distance: {first + 1}, {second + 1}, auto")
+    lines.append("$scan")
+    if scan["kind"] == "concerted":
+        lines.append("  mode=concerted")
+    for number, bond in enumerate(scan["bonds"], 1):
+        first, second = sorted(bond)
+        begin = math.dist(atoms[first][1:], atoms[second][1:])
+        target = _scan_target(elements, changes[tuple(sorted(bond))])
+        lines.append(f"  {number}: {begin:.6f}, {target:.6f}, {SCAN_POINTS}")
+    lines.append("$end")
+    return "\n".join(lines) + "\n"
+
+
+def scan_command(xtb, solvent: str | None, charge: int, mult: int) -> list:
+    """The command a scan runs: xtb on the pose with the scan's own input."""
+    command = [str(xtb), "pose.xyz", "--opt", "--input", "scan.inp", "--gfn2"]
+    if solvent:
+        command += ["--alpb", solvent]
+    return command + ["--chrg", str(charge), "--uhf", str(mult - 1)]
+
+
+def read_scan_profile(path) -> list:
+    """A scan's frames as `(energy, atoms)`, from `xtbscan.log`'s comments
+    (`energy: E`). Frames without an energy are left out."""
+    found = []
+    for comment, atoms in read_xyz_frames(Path(path)):
+        match = re.search(r"energy:\s*([-+]?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?)",
+                          comment)
+        if match and atoms:
+            found.append((float(match.group(1)), atoms))
+    return found
+
+
+def scan_guess(profile: list):
+    """A scan's TS guess: the highest frame's atoms when the log holds exactly
+    19 frames and that frame is neither the first nor the last; else None."""
+    if len(profile) != SCAN_POINTS:
+        return None
+    top = max(range(len(profile)), key=lambda index: profile[index][0])
+    if top in (0, len(profile) - 1):
+        return None
+    return profile[top][1]
+
+
+def _route_keywords(run_type: str, solvent: str | None) -> str:
+    return "! XTB" + (f" ALPB({solvent})" if solvent else "") + f" {run_type}"
+
+
+def ts_input(atoms, active, solvent: str | None, charge: int, mult: int,
+             guess: str, threads: int) -> str:
+    """The pinned OptTS input: `%pal` for a job above one thread, `OptTS
+    Freq`, `Calc_Hess true`, `MaxIter 300`, and -- for TS-active -- the
+    answering Candidate's atoms, 0-based."""
+    lines = []
+    if threads > 1:
+        lines.append(f"%pal nprocs {threads} end")
+    lines.append(_route_keywords("OptTS Freq", solvent))
+    lines.append("%geom")
+    lines.append("  Calc_Hess true")
+    if active is not None:
+        lines.append("  TS_Active_Atoms { "
+                     + " ".join(str(atom) for atom in active) + " } end")
+    lines.append("  MaxIter 300")
+    lines.append("end")
+    lines.append(f"* xyzfile {charge} {mult} {guess}")
+    return "\n".join(lines) + "\n"
+
+
+def irc_input(solvent: str | None, charge: int, mult: int, hess: str,
+              geometry: str, threads: int) -> str:
+    """The pinned IRC input: 50 cycles both ways, the full OptTS's Hessian
+    and a 0.1 initial displacement."""
+    lines = []
+    if threads > 1:
+        lines.append(f"%pal nprocs {threads} end")
+    lines.append(_route_keywords("IRC", solvent))
+    lines.append("%irc")
+    lines.append("  MaxIter 50")
+    lines.append("  Direction Both")
+    lines.append("  InitHess Read")
+    lines.append(f"  Hess_Filename {hess}")
+    lines.append("  DE_Init_Displ 0.1")
+    lines.append("end")
+    lines.append(f"* xyzfile {charge} {mult} {geometry}")
+    return "\n".join(lines) + "\n"
+
+
+def end_command(xtb, side: str, solvent: str | None, charge: int,
+                mult: int) -> list:
+    """One IRC end's xtb minimisation, read back from `min<side>.xtbopt.xyz`."""
+    command = [str(xtb), f"end{side}.xyz", "--opt", "tight", "--gfn2"]
+    if solvent:
+        command += ["--alpb", solvent]
+    return command + ["--chrg", str(charge), "--uhf", str(mult - 1),
+                      "--cycles", "500", "--namespace", f"min{side}"]
+
+
+def _comment_energy(comment: str) -> float | None:
+    match = re.search(r"energy:\s*([-+]?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?)",
+                      comment)
+    if match is not None:
+        return float(match.group(1))
+    match = re.search(r"[-+]?\d+\.\d+", comment)
+    return float(match.group(0)) if match else None
+
+
+def read_end(path) -> dict | None:
+    """A minimised IRC end: its energy, elements and bond graph, read from
+    the geometry xtb wrote. None when the file cannot be read or has no
+    energy in its comment."""
+    try:
+        text = Path(path).read_text()
+    except OSError:
+        return None
+    lines = text.splitlines()
+    if len(lines) < 2:
+        return None
+    energy = _comment_energy(lines[1])
+    try:
+        atoms = read_xyz(path)
+    except (OSError, ValueError):
+        return None
+    if energy is None or not atoms:
+        return None
+    return {"energy_eh": energy, "atoms": atoms,
+            "elements": [atom[0] for atom in atoms],
+            "bonds": chain.bond_pairs(atoms)}
+
+
+def saddle_path(tree, scan: dict) -> Path:
+    return route_scan_paths(tree, scan) / "saddle.json"
+
+
+def read_saddles(tree) -> list:
+    """Every saddle the route finished, from each scan folder's
+    `saddle.json`, ordered by energy."""
+    found = []
+    for path in sorted(Path(tree).glob("scans/*/saddle.json")):
+        try:
+            record = json.loads(path.read_text())
+        except (OSError, ValueError):
+            continue
+        if isinstance(record, dict):
+            found.append(record)
+    found.sort(key=lambda item: (item.get("energy_eh") is None,
+                                 item.get("energy_eh") or 0.0,
+                                 item.get("scan") or ""))
+    return found
+
+
+def _write_saddle(tree, scan: dict, record: dict) -> None:
+    path = saddle_path(tree, scan)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(record, indent=1) + "\n")
+
+
+def render_route_table(document: dict, plan: dict, saddles: list,
+                       notes=None) -> str:
+    """`explore.md` for the route: the plan's counts, then each saddle with
+    its height, its modes and the reaction its IRC showed (#358)."""
+    lines = ["# The exploration route", "",
+             f"Candidates: {len(document['candidates'])} \u00b7 scans: "
+             f"{len(plan.get('scans') or [])} \u00b7 poses: "
+             f"{len(plan.get('poses') or [])} \u00b7 starts: "
+             f"{plan.get('starts')} \u00b7 ceiling: "
+             f"{_number(plan.get('ceiling'))}", "",
+             "Barriers are exploratory GFN2-xTB heights above the separated "
+             "partners.", "",
+             "## Saddles", "",
+             "| saddle | scan | height (kJ/mol) | imaginary (cm-1) | verified | reaction |",
+             "|---|---|---|---|---|---|"]
+    if not saddles:
+        lines += ["", "No saddle finished.", ""]
+    for record in saddles:
+        reaction = record.get("reaction") or {}
+        changed = []
+        for kind, word in (("formed", "forms"), ("broken", "breaks")):
+            for first, second in reaction.get(kind) or []:
+                changed.append(f"{word} {first}\u2013{second}")
+        modes = ", ".join(f"{mode:.2f}"
+                          for mode in record.get("imaginary_modes") or [])
+        changed_text = " \u00b7 ".join(changed) or "\u2014"
+        lines.append(
+            f"| {record.get('job')} | {record.get('scan')} | "
+            f"{_number(record.get('height_kj'), '+')} | {modes} | "
+            f"{'yes' if record.get('verified') else 'no'} | {changed_text} |")
+    lines.append("")
+    for note in notes or []:
+        lines.append(f"Note: {note}")
+    if notes:
+        lines.append("")
+    return "\n".join(lines)
+
+
+def route_scan_entries(tree) -> list:
+    """`plan.json`'s scans with the folder each one runs in."""
+    plan = read_plan(tree) or {"scans": []}
+    return [{**scan, "folder": scan_folder_name(scan)} for scan in plan["scans"]]
+
+
+def run_route(arm, tree, env, document: dict, plan: dict, binaries: dict,
+              cores: int, progress=None) -> dict:
+    """Run the route's jobs for a folder that holds `plan.json`: every
+    planned scan, each guess's two OptTS stages, the gate, the merge and one
+    IRC per distinct saddle, with both ends minimised. Returns the saddles
+    and the notes; a refused or failed job ends only its own guess."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    tree = Path(tree)
+    worker_count = max(1, cores // 2)
+    threads = ROUTE_THREADS if cores >= 2 else 1
+    run_env = dict(env)
+    run_env["OMP_NUM_THREADS"] = str(threads)
+    run_env["MKL_NUM_THREADS"] = str(threads)
+    run_env["OMP_STACKSIZE"] = "1G"
+    timings_lock = threading.Lock()
+
+    def timing(kind: str, scan: str, start: float, end: float) -> None:
+        with timings_lock:
+            path = tree / "timings.jsonl"
+            with path.open("a") as handle:
+                handle.write(json.dumps({"kind": kind, "scan": scan,
+                                         "start": start, "end": end}) + "\n")
+
+    def note(text: str) -> None:
+        if progress is not None:
+            progress(text)
+
+    poses = {pose.index: pose for pose in dock_pool(tree / "dock")}
+    entries = route_scan_entries(tree)
+    notes = []
+    scans = {}
+    charge, mult = pair_charge_mult(arm, tree, document)
+
+    def run_scan(entry: dict) -> None:
+        scan = entry
+        folder = route_scan_paths(tree, scan)
+        job = folder / "scan"
+        job.mkdir(parents=True, exist_ok=True)
+        answer = folder / "answer.json"
+        if not answer.is_file():
+            answer.write_text(json.dumps({"answer": scan["answer"],
+                                          "atoms": scan["atoms"],
+                                          "changes": scan["changes"]},
+                                         indent=1) + "\n")
+        pose = poses.get(scan["pose"])
+        if pose is None:
+            notes.append(f"{entry['folder']}: no pose {scan['pose']} in the pool")
+            return
+        if not (job / "pose.xyz").is_file():
+            (job / "pose.xyz").write_text(scan_xyz(pose.atoms, pose.label))
+        if not (job / "scan.inp").is_file():
+            (job / "scan.inp").write_text(scan_input(scan, pose.atoms))
+        command = scan_command(binaries["xtb"], plan.get("solvent") or None,
+                               charge, mult)
+        (job / "job.xtb").write_text(" ".join(command) + "\n")
+        finished = (job / "job.out").is_file() and _normal_termination(job / "job.out")
+        if not finished:
+            start = time.time()
+            try:
+                done = subprocess.run(command, cwd=job, env=run_env,
+                                      stdin=subprocess.DEVNULL,
+                                      capture_output=True, text=True)
+                text = done.stdout + done.stderr
+                (job / "job.out").write_text(text)
+            except OSError as exc:
+                (job / "job.out").write_text(str(exc) + "\n")
+            timing("scan", entry["folder"], start, time.time())
+        profile = read_scan_profile(job / "xtbscan.log")
+        scans[entry["folder"]] = scan_guess(profile)
+
+    with ThreadPoolExecutor(max_workers=worker_count) as pool:
+        list(pool.map(run_scan, entries))
+
+    guesses = {name: guess for name, guess in scans.items() if guess is not None}
+    passes = []
+
+    def run_stages(name: str) -> None:
+        scan = next(entry for entry in entries if entry["folder"] == name)
+        folder = route_scan_paths(tree, scan)
+        solvent = plan.get("solvent") or None
+        guess = guesses[name]
+        active = folder / "ts-active"
+        active.mkdir(parents=True, exist_ok=True)
+        (active / "guess.xyz").write_text(scan_xyz(guess, "the scan's top frame"))
+        if not (active / "job.inp").is_file():
+            (active / "job.inp").write_text(ts_input(
+                scan["atoms"], scan["atoms"], solvent, charge, mult,
+                "guess.xyz", threads))
+        start = time.time()
+        failure = _run_orca_job(arm, tree, run_env, active.relative_to(tree))
+        timing("ts-active", name, start, time.time())
+        if failure and not failure.startswith("stopped"):
+            notes.append(f"{name} ts-active: {failure}")
+        view = chain.View(chain.Reader(arm, tree))
+        try:
+            final = view.reader.json("geom", str((active.relative_to(tree))),
+                                     "--json") or {}
+        except Exception:  # noqa: BLE001 -- a job without a geometry is no geometry
+            final = {}
+        full = folder / "full"
+        full.mkdir(parents=True, exist_ok=True)
+        atoms = final.get("atoms") or []
+        (full / "guess.xyz").write_text(
+            scan_xyz(atoms, "the TS-active final geometry") if atoms
+            else scan_xyz(guess, "the scan's top frame"))
+        if not (full / "job.inp").is_file():
+            (full / "job.inp").write_text(ts_input(
+                scan["atoms"], None, solvent, charge, mult, "guess.xyz",
+                threads))
+        start = time.time()
+        failure = _run_orca_job(arm, tree, run_env, full.relative_to(tree))
+        timing("full", name, start, time.time())
+        if failure:
+            if not failure.startswith("stopped"):
+                notes.append(f"{name} full: {failure}")
+            view.reader.close()
+            return
+        pairs = [tuple(change["bond"]) for change in scan["changes"]]
+        if not chain.gate(view, str(full.relative_to(tree)), pairs):
+            view.reader.close()
+            return
+        geometry = view.reader.json("geom", str(full.relative_to(tree)), "--json") or {}
+        full_atoms = [tuple(atom) for atom in geometry.get("atoms") or []]
+        if full_atoms:
+            (full / "ts.xyz").write_text(scan_xyz(full_atoms, "the full OptTS geometry"))
+        energy = view.energy(str(full.relative_to(tree)))
+        imaginary = view.imaginary(str(full.relative_to(tree))) or []
+        stiff = chain.stiff_modes(imaginary)
+        view.reader.close()
+        if energy is None or not stiff:
+            notes.append(f"{name}: the full OptTS has no energy or no stiff mode")
+            return
+        passes.append({"scan": name, "kind": scan["kind"],
+                       "answer": scan["answer"],
+                       "energy_eh": energy, "imaginary": stiff[0]["cm1"],
+                       "imaginary_modes": [mode["cm1"] for mode in imaginary],
+                       "pairs": pairs})
+
+    with ThreadPoolExecutor(max_workers=worker_count) as pool:
+        list(pool.map(run_stages, sorted(guesses)))
+
+    kept = []
+    for candidate in sorted(passes, key=lambda item: (item["energy_eh"],
+                                                      item["scan"])):
+        if any(abs(candidate["energy_eh"] - known["energy_eh"])
+               * EH_TO_KJ_PER_MOL <= ROUTE_ENERGY
+               and abs(candidate["imaginary"] - known["imaginary"])
+               <= ROUTE_FREQUENCY
+               for known in kept):
+            continue
+        kept.append(candidate)
+
+    def run_irc(pass_record: dict) -> None:
+        name = pass_record["scan"]
+        scan = next(entry for entry in entries if entry["folder"] == name)
+        folder = route_scan_paths(tree, scan)
+        if saddle_path(tree, scan).is_file():
+            return
+        solvent = plan.get("solvent") or None
+        irc = folder / "irc"
+        irc.mkdir(parents=True, exist_ok=True)
+        hess = folder / "full" / "job.hess"
+        geometry = folder / "full" / "ts.xyz"
+        if not geometry.is_file():
+            notes.append(f"{name}: no full OptTS geometry for the IRC")
+            return
+        if not (irc / "job.inp").is_file():
+            (irc / "job.inp").write_text(irc_input(
+                solvent, charge, mult, "../full/job.hess", "../full/ts.xyz",
+                threads))
+        start = time.time()
+        failure = _run_orca_job(arm, tree, run_env, irc.relative_to(tree))
+        timing("irc", name, start, time.time())
+        if failure:
+            notes.append(f"{name} irc: {failure}")
+            return
+        if not hess.is_file():
+            # A prepared or real full OptTS may write the Hessian under the
+            # job's own name; the IRC reads what is there.
+            notes.append(f"{name} irc: the full OptTS wrote no job.hess")
+        ends = {}
+        for side in ("F", "B"):
+            atoms = irc_end(folder / "irc", side)
+            if atoms is None:
+                notes.append(f"{name} irc: no {side} end")
+                return
+            (irc / f"end{side}.xyz").write_text(scan_xyz(atoms, f"IRC {side} end"))
+            product = irc / f"min{side}.xtbopt.xyz"
+            if not product.is_file():
+                command = end_command(binaries["xtb"], side, solvent, charge, mult)
+                start = time.time()
+                try:
+                    done = subprocess.run(command, cwd=irc, env=run_env,
+                                          stdin=subprocess.DEVNULL,
+                                          capture_output=True, text=True)
+                    (irc / f"min{side}.out").write_text(done.stdout + done.stderr)
+                except OSError as exc:
+                    (irc / f"min{side}.out").write_text(str(exc) + "\n")
+                timing("end", name, start, time.time())
+            ends[side] = read_end(product)
+            if ends[side] is None:
+                notes.append(f"{name} irc: the {side} end was not minimised")
+                return
+        reaction = reaction_between(ends["F"]["elements"],
+                                    ends["F"]["bonds"], ends["B"]["bonds"])
+        reference = read_reference(tree)
+        record = {
+            "scan": name, "kind": scan["kind"], "answer": scan["answer"],
+            "job": f"{name}/full", "energy_eh": pass_record["energy_eh"],
+            "imaginary": pass_record["imaginary"],
+            "imaginary_modes": pass_record["imaginary_modes"],
+            "height_kj": (None if reference is None else
+                          (pass_record["energy_eh"] - reference["energy_eh"])
+                          * EH_TO_KJ_PER_MOL),
+            "verified": reaction is not None,
+            "reaction": None if reaction is None else {
+                "formed": reaction["changes"]["formed"],
+                "broken": reaction["changes"]["broken"]},
+            "ends": {"rc": f"{name}/irc/endF", "pc": f"{name}/irc/endB"},
+        }
+        _write_saddle(tree, scan, record)
+
+    with ThreadPoolExecutor(max_workers=worker_count) as pool:
+        list(pool.map(run_irc, kept))
+
+    return {"saddles": read_saddles(tree), "guesses": len(guesses),
+            "scans": len(entries), "notes": notes}
+
+
+def pair_charge_mult(arm, tree, document: dict) -> tuple:
+    """The pair's whole-system charge and multiplicity, from each partner
+    job's own input, as the docking combines them."""
+    reader = chain.Reader(arm, tree)
+    try:
+        charge, mult = 0, 1
+        for name, job in sorted(partner_jobs(document).items()):
+            found = reader.json("input", job, "--json") or {}
+            data = found.get("input") or {}
+            charge += int(data.get("charge") or 0)
+            mult += int(data.get("mult") or 1) - 1
+        return charge, max(1, mult)
+    finally:
+        reader.close()
+
+
+def _normal_termination(path) -> bool:
+    try:
+        text = Path(path).read_text(errors="replace")
+    except OSError:
+        return False
+    return any(line.strip() == "normal termination of xtb"
+               for line in text.splitlines())
+
+
+def irc_end(folder, side: str):
+    """An IRC's end geometry: `job_IRC_<side>.xyz`, else the last complete
+    frame of `job_IRC_<side>_trj.xyz`."""
+    single = Path(folder) / f"job_IRC_{side}.xyz"
+    if single.is_file():
+        try:
+            atoms = read_xyz(single)
+        except (OSError, ValueError):
+            atoms = []
+        if atoms:
+            return atoms
+    frames = read_xyz_frames(Path(folder) / f"job_IRC_{side}_trj.xyz")
+    return frames[-1][1] if frames else None
+
+
+def _run_orca_job(arm, tree, env, job) -> str | None:
+    """Start and wait for one route job through the arm's own `orcamon`.
+    None when it finished, a note when it was refused, failed or stopped."""
+    tree = Path(tree)
+    view = chain.View(chain.Reader(arm, tree))
+    try:
+        status = view.status(str(job))
+        if status == "finished":
+            return None
+        if (tree / job / "job.out").is_file():
+            # An output that ended without success is this guess's answer:
+            # nothing starts it again in the same tier.
+            return f"failed: {status or 'ended'}"
+        line = f"orcamon run {job} --no-focus"
+        done = chain.execute(arm, tree, env, line)
+        if done is None:
+            return "stopped"
+        if done.returncode != 0:
+            text = (done.stdout + done.stderr).strip()[-300:]
+            if done.returncode == USAGE:
+                return f"refused: {text or 'refused'}"
+            return f"failed: {text or 'failed'}"
+        wait = chain.execute(
+            arm, tree, env,
+            f"orcamon wait {job} --until done --timeout {STEP_TIMEOUT_S}")
+        if wait is None:
+            return "stopped"
+        status = view.status(str(job))
+        if status == "finished":
+            return None
+        text = (wait.stdout + wait.stderr).strip()[-300:]
+        return f"failed: {text or status}"
+    finally:
+        view.reader.close()
 
 
 def shortlist_numbers(plan, count: int | None = None) -> list:
@@ -1175,32 +1741,45 @@ def passing(reader, ec: str, pairs) -> list:
     return _passing_ts(reader, ec, pairs)
 
 
-def reaction_of(reader, ts_job: str):
-    """A TS's observed reaction: its endpoints' condensed graph, and the
-    changes as element pairs. None when an endpoint cannot be read."""
+def reaction_between(rc_elements, rc_bonds, pc_bonds):
+    """A reaction read from two end geometries: the condensed graph, its
+    reverse and the changed bonds as element pairs. None when the two ends
+    do not hold the same atoms."""
     from . import graph as cgr
 
-    rc, pc = _endpoint(reader, ts_job, "RC"), _endpoint(reader, ts_job, "PC")
-    if rc is None or pc is None:
+    if rc_elements is None or rc_bonds is None or pc_bonds is None:
         return None
-    rc_bonds, pc_bonds = reader.bonds(rc), reader.bonds(pc)
-    rc_elements, pc_elements = reader.elements(rc), reader.elements(pc)
-    if rc_bonds is None or pc_bonds is None or rc_elements is None \
-            or pc_elements is None or len(rc_elements) != len(pc_elements):
-        return None
-    tree = cgr.cgr(rc_elements, rc_bonds, pc_bonds)
     old = {tuple(sorted(pair)) for pair in rc_bonds}
     new = {tuple(sorted(pair)) for pair in pc_bonds}
+    indices = ({atom for pair in old for atom in pair}
+               | {atom for pair in new for atom in pair})
+    if indices - set(range(len(rc_elements))):
+        return None
+    tree = cgr.cgr(rc_elements, rc_bonds, pc_bonds)
     pairs = lambda items: sorted((rc_elements[i], rc_elements[j])
                                  for i, j in items)
     return {"graph": tree,
             # The same step read the other way, so a Candidate's condensed
             # graph matches whichever way its TS's IRC ran (#342).
             "reverse": cgr.cgr(rc_elements, pc_bonds, rc_bonds),
-            "rc": rc, "pc": pc,
             "changes": {"formed": pairs(new - old), "broken": pairs(old - new)},
             "bonds": {"formed": sorted(new - old), "broken": sorted(old - new)},
             "elements": rc_elements}
+
+
+def reaction_of(reader, ts_job: str):
+    """A TS's observed reaction: its endpoints' condensed graph, and the
+    changes as element pairs. None when an endpoint cannot be read."""
+    rc, pc = _endpoint(reader, ts_job, "RC"), _endpoint(reader, ts_job, "PC")
+    if rc is None or pc is None:
+        return None
+    rc_bonds, pc_bonds = reader.bonds(rc), reader.bonds(pc)
+    rc_elements, pc_elements = reader.elements(rc), reader.elements(pc)
+    if rc_elements is None or pc_elements is None \
+            or len(rc_elements) != len(pc_elements):
+        return None
+    found = reaction_between(rc_elements, rc_bonds, pc_bonds)
+    return None if found is None else {**found, "rc": rc, "pc": pc}
 
 
 def final_energy(reader, job: str):
@@ -1380,13 +1959,18 @@ def _components(elements, bonds) -> list:
     return molecules
 
 
-def species_at(reader, job: str) -> Species | None:
-    """The species an IRC end's job holds, or None when its geometry or
-    bonds cannot be read."""
-    elements, bonds = reader.elements(job), reader.bonds(job)
+def species_of(elements, bonds) -> Species | None:
+    """The species a geometry and its bond graph hold, or None when either
+    cannot be read."""
     if elements is None or bonds is None:
         return None
     return Species(_components(elements, bonds))
+
+
+def species_at(reader, job: str) -> Species | None:
+    """The species an IRC end's job holds, or None when its geometry or
+    bonds cannot be read."""
+    return species_of(reader.elements(job), reader.bonds(job))
 
 
 def reactant_species(document: dict) -> Species:
@@ -2855,6 +3439,23 @@ def _ec_stages(reader, ecs: list) -> list:
     return found
 
 
+def _route_counts(tree, counts: dict) -> None:
+    """The route's plan, scan count and saddles on a status document. A
+    folder with no `plan.json` is the old route's and gains nothing."""
+    plan = read_plan(tree)
+    if plan is None:
+        return
+    counts["plan"] = {
+        "scans": len(plan.get("scans") or []),
+        "poses": len(plan.get("poses") or []),
+        "starts": plan.get("starts"),
+        "ceiling": plan.get("ceiling"),
+        "solvent": plan.get("solvent"),
+    }
+    counts["scans"] = counts["plan"]["scans"]
+    counts["saddles"] = read_saddles(tree)
+
+
 def read_status(tree, document: dict, arm=None, cores: int = 1,
                 records: list | None = None, reader=None) -> dict:
     """The totals and each Candidate's state `--status` prints.
@@ -2899,6 +3500,7 @@ def read_status(tree, document: dict, arm=None, cores: int = 1,
             neb += 1
     counts["pushed"] = len(pushed)
     counts["neb"] = neb
+    _route_counts(tree, counts)
     if arm is None:
         counts["candidates"] = [rows[candidate["rank"]]
                                 for candidate in document["candidates"]]
@@ -2979,6 +3581,7 @@ def read_status(tree, document: dict, arm=None, cores: int = 1,
         except Exception:  # noqa: BLE001 -- the same tree cannot be read
             records = []
     counts.update(result_counts(tree, document["candidates"], records))
+    _route_counts(tree, counts)
     counts["candidates"] = [rows[candidate["rank"]]
                             for candidate in document["candidates"]]
     return counts

@@ -311,6 +311,11 @@ def _ts_text(row: dict) -> str:
 
 def _status_lines(document: dict, counts: dict) -> list:
     lines = [f"candidates: {len(counts['candidates'])}"]
+    if counts.get("plan"):
+        plan = counts["plan"]
+        lines.append(f"plan: {plan['scans']} scans \u00b7 {plan['poses']} poses "
+                     f"\u00b7 {plan['starts']} starts")
+        lines.append(f"saddles: {len(counts.get('saddles') or [])}")
     if not counts["screened"]:
         lines.append("screen: not run")
     else:
@@ -1019,10 +1024,41 @@ def _render_summary(arm, folder: Path, document: dict, cores: int = 1,
     return counts
 
 
+def _run_route(flags: _Flags, document: dict, path: Path, plan: dict) -> tuple:
+    """The route's TS tier: every planned scan, each guess's two OptTS
+    stages, the gate, the merge and one IRC per distinct saddle (#358)."""
+    folder = Path(flags.folder)
+    binaries = _binaries(flags)
+    cores = _cores(flags)
+    notes: list = []
+    with explore.launcher() as launcher:
+        arm = _arm(flags, binaries, launcher)
+        env = arm.check_env(folder)
+        result = explore.run_route(arm, folder, env, document, plan, binaries,
+                                   cores, progress=lambda text:
+                                   print(text, file=sys.stderr))
+        saddles = explore.read_saddles(folder)
+        (folder / "explore.md").write_text(
+            explore.render_route_table(document, plan, saddles,
+                                       notes=result["notes"]))
+    notes = result["notes"]
+    verified = sum(1 for saddle in saddles if saddle.get("verified"))
+    lines = [f"ts: {len(saddles)} saddles \u00b7 {result['guesses']} TS guesses "
+             f"\u00b7 {result['scans']} scans",
+             f"verified: {verified} \u00b7 wrote {folder / 'explore.md'}"]
+    lines += [f"note: {note}" for note in notes]
+    return lines, {"scans": result["scans"], "guesses": result["guesses"],
+                   "saddles": saddles, "verified": verified, "notes": notes}
+
+
 def _run_ts(flags: _Flags, document: dict, path: Path) -> tuple:
     """The TS tier: NEB-TS, its gate, the IRC and the push fallback for every
     Candidate under the ceiling, lowest push top first, then `explore.md`.
-    A mapped reaction's one Candidate is taken without a ceiling."""
+    A mapped reaction's one Candidate is taken without a ceiling. A folder
+    holding `plan.json` takes the route instead (#358, gate 9)."""
+    plan = explore.read_plan(Path(flags.folder))
+    if plan is not None:
+        return _run_route(flags, document, path, plan)
     mapped = explore.one_consent(document)
     folder = Path(flags.folder)
     if flags.ceiling is not None:

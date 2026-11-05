@@ -13,6 +13,7 @@ orcamon is a general tool, and a test that read someone's jobs would pass or
 fail on whatever happened to be running.
 """
 import contextlib
+import json
 import os
 import subprocess
 import sys
@@ -23047,6 +23048,615 @@ def test_plan_json_keys_are_stable():
               f"{[list(scan) for scan in plan['scans']]}")
 
 
+_ROUTE_SCAN_XTB = r'''import json, os, shutil, sys
+args = sys.argv[1:]
+log = os.environ.get("ROUTE_XTB_CALLS")
+if log:
+    with open(log, "a") as handle:
+        handle.write(" ".join(args) + "\n")
+if "--version" in args:
+    print("   * xtb version 6.7.0 (fake, route)")
+    sys.exit(0)
+if "dock" in args:
+    host = open("host.xyz").read().splitlines()
+    guest = open("guest.xyz").read().splitlines()
+    atoms = host[2:2 + int(host[0])] + guest[2:2 + int(guest[0])]
+    open("final_structures.xyz", "w").write(
+        f"{len(atoms)}\n-41.0000000000\n" + "\n".join(atoms) + "\n")
+    print("normal termination of xtb", flush=True)
+    sys.exit(0)
+if "--input" in args:
+    here = os.path.basename(os.path.dirname(os.getcwd()))
+    modes = {}
+    if os.environ.get("ROUTE_SCAN_PEAKS"):
+        modes = json.load(open(os.environ["ROUTE_SCAN_PEAKS"]))
+    mode = modes.get(here, "last")
+    lines = open("pose.xyz").read().splitlines()
+    count = int(lines[0])
+    atoms = lines[2:2 + count]
+    points = 10 if mode == "short" else 19
+    energies = []
+    for index in range(points):
+        if mode == "interior":
+            energies.append(-20.0 - 0.001 * abs(index - (points // 2)))
+        elif mode == "first":
+            energies.append(-20.0 - 0.001 * index)
+        else:
+            energies.append(-20.0 - 0.001 * (points - 1 - index))
+    frames = "".join(f"{count}\nenergy: {energy:.10f}\n" + "\n".join(atoms) + "\n"
+                     for energy in energies)
+    open("xtbscan.log", "w").write(frames)
+    print("          :: TOTAL ENERGY  -20.0000000000 Eh", flush=True)
+    print("normal termination of xtb", flush=True)
+    sys.exit(0)
+if "--opt" in args:
+    geometry = args[0]
+    namespace = "xtbopt"
+    if "--namespace" in args:
+        namespace = args[args.index("--namespace") + 1]
+    prepared = os.environ.get("ROUTE_PREPARED")
+    tree = os.environ.get("ROUTE_TREE")
+    relative = os.path.relpath(os.getcwd(), tree) if tree else ""
+    source = os.path.join(prepared, relative, f"{namespace}.xtbopt.xyz") if prepared else ""
+    if source and os.path.isfile(source):
+        shutil.copyfile(source, f"{namespace}.xtbopt.xyz")
+    else:
+        lines = open(geometry).read().splitlines()
+        count = int(lines[0])
+        atoms = lines[2:2 + count]
+        open(f"{namespace}.xtbopt.xyz", "w").write(
+            f"{count}\nenergy: -20.0000000000 gnorm: 0.001\n"
+            + "\n".join(atoms) + "\n")
+    print("          :: TOTAL ENERGY  -20.0000000000 Eh", flush=True)
+    print("GEOMETRY OPTIMIZATION CONVERGED", flush=True)
+    print("normal termination of xtb", flush=True)
+    sys.exit(0)
+print("normal termination of xtb", flush=True)
+sys.exit(0)
+'''
+
+
+def _route_xtb(root):
+    path = root / "route-scan-xtb"
+    path.write_text(f"#!{sys.executable}\n" + _ROUTE_SCAN_XTB)
+    path.chmod(0o755)
+    return path
+
+
+@contextlib.contextmanager
+def _route_env(root, folder, prepared, modes=None, tree=None):
+    keys = ("ROUTE_SCAN_PEAKS", "ROUTE_PREPARED", "ROUTE_TREE",
+            "ROUTE_XTB_CALLS", "ORCAMON_TEST_TREE", "ORCAMON_TEST_PREPARED",
+            "ORCAMON_TEST_CALLS")
+    saved = {key: os.environ.get(key) for key in keys}
+    peaks = root / "scan-peaks.json"
+    peaks.write_text(json.dumps(modes or {}))
+    os.environ["ROUTE_SCAN_PEAKS"] = str(peaks)
+    os.environ["ROUTE_PREPARED"] = str(prepared)
+    os.environ["ROUTE_TREE"] = str(tree or folder)
+    os.environ["ROUTE_XTB_CALLS"] = str(root / "route-xtb-calls.log")
+    os.environ["ORCAMON_TEST_TREE"] = str(folder)
+    os.environ["ORCAMON_TEST_PREPARED"] = str(prepared)
+    os.environ["ORCAMON_TEST_CALLS"] = str(root / "orca-calls.log")
+    try:
+        yield root / "route-xtb-calls.log"
+    finally:
+        for key, value in saved.items():
+            if value is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = value
+
+
+def _route_folder(root, entries, poses):
+    """A planned folder: the screen, the reference, the xtb pool and
+    `plan.json`."""
+    import json
+
+    folder, _entries = _plan_folder(root, entries, poses=poses)
+    xtb = _route_xtb(root)
+    standins = _bench_arm_standins(root)
+    prepared = root / "prepared"
+    prepared.mkdir(exist_ok=True)
+    with _route_env(root, folder, prepared):
+        code, out, err = _explore(root, folder, "--plan",
+                                  "--orca", str(standins["orca"]),
+                                  "--xtb", str(xtb),
+                                  "--crest", str(standins["crest"]),
+                                  "--cores", "1")
+    if code != 0:
+        raise AssertionError(f"the route fixture's --plan exited {code}: {out}{err}")
+    return folder, json.loads((folder / "plan.json").read_text()), standins, xtb
+
+
+def _route_prepare(root, folder, plan, modes, full=None):
+    """The ORCA outputs the stand-in copies for each interior-peak scan:
+    TS-active, full and an IRC; and the xtb ends the IRC leaves."""
+    prepared = root / "prepared"
+    prepared.mkdir(exist_ok=True)
+    from orcamon.core import explore
+
+    for scan in plan["scans"]:
+        name = explore.scan_folder_name(scan)
+        if modes.get(name, "last") != "interior":
+            continue
+        energy, imaginary = (full or {}).get(name, (-75.0, -460.0))
+        _bench_ts(prepared, f"scans/{name}/ts-active", _bench_pair_at(1.60),
+                  imaginary=(-150.0,), amplitudes=_BENCH_TS_MODE)
+        (prepared / "scans" / name / "ts-active" / "job.hess").write_text(
+            "$hessian\n$end\n")
+        _bench_ts(prepared, f"scans/{name}/full", _bench_pair_at(1.55),
+                  imaginary=(imaginary,), amplitudes=_BENCH_TS_MODE,
+                  energy=energy)
+        (prepared / "scans" / name / "full" / "job.hess").write_text(
+            "$hessian\n$end\n")
+        _bench_irc10(prepared, f"scans/{name}/irc",
+                     (2.10, 2.00, 1.90, 1.80, 1.60, 1.40, 1.00), pair=(0, 5))
+    return prepared
+
+
+def test_the_route_runs_a_saddle_end_to_end():
+    print("\n#358: --ts on a planned folder runs a scan, both OptTS stages, "
+          "the gate, one IRC and both ends, and --status holds the saddle")
+    import json
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        from orcamon.core import explore
+
+        folder, plan, standins, xtb = _route_folder(
+            root, [{"rank": 1, "entry": _explore_entry(True),
+                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
+            poses=[_bench_pair_at(2.0)])
+        name = explore.scan_folder_name(plan["scans"][0])
+        modes = {explore.scan_folder_name(scan):
+                 ("interior" if explore.scan_folder_name(scan) == name else "last")
+                 for scan in plan["scans"]}
+        prepared = _route_prepare(root, folder, plan, modes)
+        with _route_env(root, folder, prepared, modes):
+            code, out, err = _explore(root, folder, "--ts",
+                                      "--orca", str(standins["orca"]),
+                                      "--xtb", str(xtb),
+                                      "--crest", str(standins["crest"]),
+                                      "--cores", "1")
+        tree = folder / "scans" / name
+        record = json.loads((tree / "saddle.json").read_text())
+        check("the route exits 0 and writes one saddle",
+              code == 0 and record["scan"] == name
+              and record["verified"] is True,
+              f"{code} {record} {(out + err)[:500]}")
+        check("both OptTS stages ran, the gate passed and one IRC ran",
+              (tree / "ts-active" / "job.out").is_file()
+              and (tree / "full" / "job.out").is_file()
+              and (tree / "irc" / "job.out").is_file()
+              and record["imaginary"] == -460.0,
+              f"{sorted(p.name for p in tree.iterdir())}")
+        check("both ends were minimised and their reaction was read",
+              (tree / "irc" / "minF.xtbopt.xyz").is_file()
+              and (tree / "irc" / "minB.xtbopt.xyz").is_file()
+              and record["reaction"] is not None,
+              f"{record.get('reaction')}")
+        code, status, err = _json(["--root", str(root), "--liveness", "mtime",
+                                   "--no-cache", "explore", str(folder),
+                                   "--status"])
+        saddles = (status or {}).get("saddles") or []
+        check("--status --json names the saddle and its reaction",
+              code == 0 and len(saddles) == 1
+              and saddles[0]["scan"] == name
+              and saddles[0]["reaction"] == record["reaction"],
+              f"{code} {saddles} {err[-300:]}")
+
+
+def test_the_scan_input_is_the_measured_one():
+    print("\n#358: a one-bond and a concerted scan.inp equal the measured text")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, plan, standins, xtb = _route_folder(
+            root, [{"rank": 1, "entry": _explore_entry(True),
+                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
+            poses=[_bench_pair_at(2.0)])
+        from orcamon.core import explore
+
+        poses = {pose.index: pose for pose in explore.dock_pool(folder / "dock")}
+        one = next(scan for scan in plan["scans"]
+                   if scan["kind"] == "one-bond" and scan["bonds"] == [[0, 5]])
+        both = next(scan for scan in plan["scans"]
+                    if scan["kind"] == "concerted")
+        atoms = poses[one["pose"]].atoms
+        # Hand-worked from the pose's own distance: C0-C5 is 2.000000, its
+        # target the C+C covalent sum 1.52; the resolved H-H pair is 2 and 4
+        # (their symmetry choice), 1.541493 apart, and its target 0.62.
+        one_text = ("$constrain\n  force constant=1.0\n"
+                    "  distance: 1, 6, auto\n"
+                    "$scan\n  1: 2.000000, 1.520000, 19\n$end\n")
+        concerted_text = (
+            "$constrain\n  force constant=1.0\n"
+            "  distance: 1, 6, auto\n  distance: 2, 4, auto\n"
+            "$scan\n  mode=concerted\n"
+            "  1: 2.000000, 1.520000, 19\n"
+            "  2: 1.541493, 0.620000, 19\n$end\n")
+        check("the one-bond scan input is the measured text",
+              explore.scan_input(one, atoms) == one_text,
+              repr(explore.scan_input(one, atoms)))
+        check("the concerted scan input is the measured text",
+              explore.scan_input(both, atoms) == concerted_text,
+              repr(explore.scan_input(both, atoms)))
+
+
+def test_a_scan_peak_at_either_end_gives_no_guess():
+    print("\n#358: an interior peak is a guess; an edge peak or a short log is none")
+    import tempfile
+    from pathlib import Path
+    from orcamon.core import explore
+
+    atoms = _bench_pair_at(2.0)
+
+    def profile(energies):
+        return [(energy, atoms) for energy in energies]
+
+    interior = profile([-20.0 - (0.001 * abs(index - 9)) for index in range(19)])
+    first = profile([-20.0 - 0.001 * index for index in range(19)])
+    last = profile([-20.0 - 0.001 * (18 - index) for index in range(19)])
+    short = profile([-20.0 - 0.001 * index for index in range(10)])
+    check("an interior peak gives the top frame as its guess",
+          explore.scan_guess(interior) == atoms, f"{explore.scan_guess(interior)}")
+    check("a profile highest at its first point gives no guess",
+          explore.scan_guess(first) is None, f"{explore.scan_guess(first)}")
+    check("a profile highest at its last point gives no guess",
+          explore.scan_guess(last) is None, f"{explore.scan_guess(last)}")
+    check("a log with fewer than 19 frames gives no guess",
+          explore.scan_guess(short) is None, f"{explore.scan_guess(short)}")
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / "xtbscan.log"
+        path.write_text("".join(
+            f"{len(atoms)}\nenergy: {energy:.10f}\n"
+            + "".join(f"{element} {x:.8f} {y:.8f} {z:.8f}\n"
+                      for element, x, y, z in atoms)
+            for energy in [item[0] for item in interior]))
+        check("the profile reader reads each frame's comment energy",
+              len(explore.read_scan_profile(path)) == 19
+              and explore.read_scan_profile(path)[9][0] == -20.0,
+              f"{len(explore.read_scan_profile(path))}")
+
+
+def test_ts_active_uses_the_answering_candidate_atoms():
+    print("\n#358: a shared pose and bond scans once, and TS-active uses the "
+          "lower rank's atoms and set")
+    import tempfile
+    from pathlib import Path
+    from orcamon.core import explore
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, plan, standins, xtb = _route_folder(
+            root, [{"rank": 1, "entry": _explore_entry(False),
+                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0}},
+                   {"rank": 2, "entry": _explore_entry(True),
+                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
+            poses=[_bench_pair_at(2.0)])
+        shared = next(scan for scan in plan["scans"]
+                      if scan["kind"] == "one-bond" and scan["bonds"] == [[0, 5]])
+        check("the shared one-bond scan answers to the lower rank",
+              shared["answer"] == 1 and shared["atoms"] == [0, 5],
+              f"{shared}")
+        modes = {explore.scan_folder_name(scan): "last" for scan in plan["scans"]}
+        modes[explore.scan_folder_name(shared)] = "interior"
+        prepared = _route_prepare(root, folder, plan, modes)
+        with _route_env(root, folder, prepared, modes):
+            code, out, err = _explore(root, folder, "--ts",
+                                      "--orca", str(standins["orca"]),
+                                      "--xtb", str(xtb),
+                                      "--crest", str(standins["crest"]),
+                                      "--cores", "1")
+        name = explore.scan_folder_name(shared)
+        text = (folder / "scans" / name / "ts-active" / "job.inp").read_text()
+        answer = json.loads((folder / "scans" / name / "answer.json").read_text())
+        check("TS-active names the lower rank's atoms, 0-based",
+              code == 0 and "TS_Active_Atoms { 0 5 } end" in text,
+              f"{code} {text[:300]}")
+        check("the scan's recorded answer stays the lower rank",
+              answer["answer"] == 1 and answer["atoms"] == [0, 5], f"{answer}")
+
+
+def test_ts_active_failure_does_not_stop_the_full_stage():
+    print("\n#358: a TS-active that wrote no geometry leaves the full stage "
+          "starting from the scan's guess")
+    import tempfile
+    from pathlib import Path
+    from orcamon.core import explore
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, plan, standins, xtb = _route_folder(
+            root, [{"rank": 1, "entry": _explore_entry(False),
+                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
+            poses=[_bench_pair_at(2.0)])
+        name = explore.scan_folder_name(plan["scans"][0])
+        modes = {name: "interior"}
+        prepared = _route_prepare(root, folder, plan, modes)
+        broken = prepared / "scans" / name / "ts-active"
+        _bench_job(broken, "", "! XTB OptTS Freq", _bench_pair_at(1.60))
+        (broken / "job.out").write_text(
+            "ORCA finished by error termination in SCF\n")
+        with _route_env(root, folder, prepared, modes):
+            code, out, err = _explore(root, folder, "--ts",
+                                      "--orca", str(standins["orca"]),
+                                      "--xtb", str(xtb),
+                                      "--crest", str(standins["crest"]),
+                                      "--cores", "1")
+        guess = (folder / "scans" / name / "full" / "guess.xyz").read_text()
+        top = (folder / "scans" / name / "scan" / "pose.xyz").read_text()
+        check("the full stage ran from the scan's top frame",
+              code == 0 and "TS_Active_Atoms" not in
+              (folder / "scans" / name / "full" / "job.inp").read_text()
+              and guess.splitlines()[2:] == top.splitlines()[2:],
+              f"{code} {(out + err)[:400]}")
+
+
+def test_two_guesses_reaching_one_saddle_get_one_irc():
+    print("\n#358: two guesses within 0.4 kJ/mol and 5 cm-1 get one IRC; a "
+          "third outside them gets its own")
+    import tempfile
+    from pathlib import Path
+    from orcamon.core import explore
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        # Two poses give four one-bond and two concerted scans at two poses.
+        folder, plan, standins, xtb = _route_folder(
+            root, [{"rank": 1, "entry": _explore_entry(False),
+                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
+            poses=[_bench_pair_at(2.0), _bench_pair_at(2.05)])
+        names = [explore.scan_folder_name(scan) for scan in plan["scans"]]
+        modes = {name: "interior" for name in names}
+        first, second, third = names[0], names[1], names[2]
+        prepared = _route_prepare(root, folder, plan, modes, full={
+            first: (-75.0, -460.0),
+            # 0.0001 Eh is 0.26 kJ/mol and 3 cm-1 away: one saddle.
+            second: (-75.0001, -463.0),
+            # 0.0002 Eh is 0.53 kJ/mol away: another saddle.
+            third: (-75.0002, -460.0),
+        })
+        with _route_env(root, folder, prepared, modes):
+            code, out, err = _explore(root, folder, "--ts",
+                                      "--orca", str(standins["orca"]),
+                                      "--xtb", str(xtb),
+                                      "--crest", str(standins["crest"]),
+                                      "--cores", "1")
+        ircs = [name for name in names if (folder / "scans" / name / "irc").is_dir()]
+        saddles = explore.read_saddles(folder)
+        check("three guesses within the rule's distance are two saddles",
+              code == 0 and len(saddles) == 2
+              and saddles[0]["imaginary"] == -460.0,
+              f"{code} {[(s['scan'], s['imaginary']) for s in saddles]} "
+              f"{(out + err)[:400]}")
+        check("only the two distinct saddles ran an IRC",
+              len(ircs) == 2, f"{ircs}")
+
+
+def test_a_refused_job_ends_only_its_guess():
+    print("\n#358: a refused OptTS job ends its own guess; every other guess runs")
+    import tempfile
+    from pathlib import Path
+    from orcamon.core import explore
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, plan, standins, xtb = _route_folder(
+            root, [{"rank": 1, "entry": _explore_entry(False),
+                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
+            poses=[_bench_pair_at(2.0), _bench_pair_at(2.05)])
+        names = [explore.scan_folder_name(scan) for scan in plan["scans"]]
+        modes = {name: "interior" for name in names}
+        prepared = _route_prepare(root, folder, plan, modes)
+        # The first guess's full input is already there and unreadable: `run`
+        # refuses it and no other guess may stop.
+        bad = folder / "scans" / names[0] / "full"
+        bad.mkdir(parents=True, exist_ok=True)
+        (bad / "job.inp").write_text("! XTB OptTS Freq\n")
+        with _route_env(root, folder, prepared, modes):
+            code, out, err = _explore(root, folder, "--ts",
+                                      "--orca", str(standins["orca"]),
+                                      "--xtb", str(xtb),
+                                      "--crest", str(standins["crest"]),
+                                      "--cores", "1")
+        other = folder / "scans" / names[1] / "full" / "job.out"
+        check("the refused guess is named and the other guess finished",
+              code == 0 and "refused" in (out + err)
+              and other.is_file() and other.read_text().strip(),
+              f"{code} {(out + err)[-500:]}")
+        check("the other guess's saddle was kept", bool(explore.read_saddles(folder)),
+              f"{explore.read_saddles(folder)}")
+
+
+def test_the_route_runs_jobs_at_the_core_budget():
+    print("\n#358: --cores 8 runs four jobs at two threads; --cores 1 runs one "
+          "with no %pal")
+    import json
+    import os
+    import tempfile
+    from pathlib import Path
+    from orcamon.core import explore
+
+    overlap = r'''import json, os, shutil, sys, time
+args = sys.argv[1:]
+log = os.environ["ROUTE_OVERLAP"]
+with open(log, "a") as handle:
+    handle.write(json.dumps({"event": "start", "argv": args,
+                             "omp": os.environ.get("OMP_NUM_THREADS")}) + "\n")
+time.sleep(0.25)
+tree = os.environ.get("ORCAMON_TEST_TREE")
+prepared = os.environ.get("ORCAMON_TEST_PREPARED")
+relative = os.path.relpath(os.getcwd(), tree) if tree else ""
+source = os.path.join(prepared, relative) if prepared else ""
+if source and os.path.isdir(source):
+    for name in os.listdir(source):
+        path = os.path.join(source, name)
+        if name in ("job.inp", "job.xyz") or not os.path.isfile(path):
+            continue
+        shutil.copy2(path, name)
+with open(log, "a") as handle:
+    handle.write(json.dumps({"event": "end", "argv": args}) + "\n")
+sys.exit(0)
+'''
+    def peak(log):
+        active = high = 0
+        for line in log.read_text().splitlines():
+            event = json.loads(line)
+            active += 1 if event["event"] == "start" else -1
+            high = max(high, active)
+        return high
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, plan, standins, xtb = _route_folder(
+            root, [{"rank": 1, "entry": _explore_entry(False),
+                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
+            poses=[_bench_pair_at(2.0), _bench_pair_at(2.05)])
+        names = [explore.scan_folder_name(scan) for scan in plan["scans"]]
+        modes = {name: "interior" for name in names}
+        prepared = _route_prepare(root, folder, plan, modes)
+        orca = root / "overlap-orca"
+        orca.write_text(f"#!{sys.executable}\n" + overlap)
+        orca.chmod(0o755)
+        for number in range(10):
+            (root / f"orca_{number}").write_text("")
+        (root / "bin").mkdir(exist_ok=True)
+        mpirun = root / "bin" / "mpirun"
+        mpirun.write_text("#!/bin/sh\n")
+        mpirun.chmod(0o755)
+        saved_path = os.environ.get("PATH")
+        os.environ["PATH"] = str(root / "bin") + os.pathsep + (saved_path or "")
+        try:
+            with _route_env(root, folder, prepared, modes):
+                os.environ["ROUTE_OVERLAP"] = str(root / "overlap.jsonl")
+                code, out, err = _explore(root, folder, "--ts",
+                                          "--orca", str(orca),
+                                          "--xtb", str(xtb),
+                                          "--crest", str(standins["crest"]),
+                                          "--cores", "8")
+            events = [json.loads(line) for line in
+                      (root / "overlap.jsonl").read_text().splitlines()]
+            starts = [event for event in events if event["event"] == "start"]
+            sample = (folder / "scans" / names[0] / "full" / "job.inp").read_text()
+            check("the 8-core run holds at most four jobs at once",
+                  code == 0 and peak(root / "overlap.jsonl") <= 4
+                  and len(starts) >= 4,
+                  f"{code} peak {peak(root / 'overlap.jsonl')} {(out + err)[:300]}")
+            check("each job ran at two threads and named %pal nprocs 2",
+                  all(event["omp"] == "2" for event in starts)
+                  and "%pal nprocs 2 end" in sample,
+                  f"{[event['omp'] for event in starts]} {sample[:200]}")
+        finally:
+            if saved_path is None:
+                os.environ.pop("PATH", None)
+            else:
+                os.environ["PATH"] = saved_path
+        # A lone core: no %pal and one thread.
+        folder2, plan2, standins2, xtb2 = _route_folder(
+            root / "one", [{"rank": 1, "entry": _explore_entry(False),
+                            "product": {"smiles": "CC", "charge": 0,
+                                        "unpaired": 0}}],
+            poses=[_bench_pair_at(2.0)])
+        name2 = explore.scan_folder_name(plan2["scans"][0])
+        modes2 = {name2: "interior"}
+        prepared2 = _route_prepare(root / "one", folder2, plan2, modes2)
+        with _route_env(root / "one", folder2, prepared2, modes2):
+            os.environ["ROUTE_OVERLAP"] = str(root / "one" / "overlap.jsonl")
+            code2, out2, err2 = _explore(root / "one", folder2, "--ts",
+                                         "--orca", str(orca),
+                                         "--xtb", str(xtb2),
+                                         "--crest", str(standins2["crest"]),
+                                         "--cores", "1")
+        sample2 = (folder2 / "scans" / name2 / "full" / "job.inp").read_text()
+        events2 = [json.loads(line) for line in
+                   (root / "one" / "overlap.jsonl").read_text().splitlines()]
+        starts2 = [event for event in events2 if event["event"] == "start"]
+        check("a lone core runs one thread and no %pal",
+              code2 == 0 and "%pal" not in sample2
+              and all(event["omp"] == "1" for event in starts2),
+              f"{code2} {[event['omp'] for event in starts2]} {sample2[:200]}")
+
+
+def test_a_charged_pair_carries_its_charge_through_the_route():
+    print("\n#358: scans, both OptTS stages, the IRC and the ends carry the "
+          "pair's charge and multiplicity")
+    import tempfile
+    from pathlib import Path
+    from orcamon.core import explore
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, plan, standins, xtb = _route_folder(
+            root, [{"rank": 1, "entry": _explore_entry(False),
+                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
+            poses=[_bench_pair_at(2.0)])
+        for name, charge, mult in (("A", -1, 2), ("B", 0, 1)):
+            path = folder / "partners" / name / "job.inp"
+            path.write_text(path.read_text().replace("* xyz 0 1",
+                                                     f"* xyz {charge} {mult}"))
+        name = explore.scan_folder_name(plan["scans"][0])
+        modes = {name: "interior"}
+        prepared = _route_prepare(root, folder, plan, modes)
+        calls = root / "route-xtb-calls.log"
+        with _route_env(root, folder, prepared, modes):
+            code, out, err = _explore(root, folder, "--ts",
+                                      "--orca", str(standins["orca"]),
+                                      "--xtb", str(xtb),
+                                      "--crest", str(standins["crest"]),
+                                      "--cores", "1")
+        scan = (folder / "scans" / name / "scan" / "job.xtb").read_text()
+        stage = (folder / "scans" / name / "full" / "job.inp").read_text()
+        irc = (folder / "scans" / name / "irc" / "job.inp").read_text()
+        end = next((line for line in calls.read_text().splitlines()
+                    if line.startswith("endF.xyz")), "")
+        check("the scan carries --chrg -1 --uhf 1",
+              code == 0 and "--chrg -1" in scan and "--uhf 1" in scan,
+              f"{code} {scan} {(out + err)[:300]}")
+        check("both OptTS stages and the IRC name -1 2",
+              "* xyzfile -1 2" in stage and "* xyzfile -1 2" in irc,
+              f"{stage[:200]} {irc[:200]}")
+        check("the end minimisation carries --chrg -1 --uhf 1",
+              end and "--chrg -1" in end and "--uhf 1" in end, end)
+
+
+def test_timings_name_every_job():
+    print("\n#358: timings.jsonl holds one line per job started, end >= start")
+    import json
+    import tempfile
+    from pathlib import Path
+    from orcamon.core import explore
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, plan, standins, xtb = _route_folder(
+            root, [{"rank": 1, "entry": _explore_entry(False),
+                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
+            poses=[_bench_pair_at(2.0)])
+        name = explore.scan_folder_name(plan["scans"][0])
+        modes = {name: "interior"}
+        prepared = _route_prepare(root, folder, plan, modes)
+        with _route_env(root, folder, prepared, modes):
+            code, out, err = _explore(root, folder, "--ts",
+                                      "--orca", str(standins["orca"]),
+                                      "--xtb", str(xtb),
+                                      "--crest", str(standins["crest"]),
+                                      "--cores", "1")
+        lines = [json.loads(line) for line in
+                 (folder / "timings.jsonl").read_text().splitlines()]
+        kinds = {line["kind"] for line in lines}
+        check("a scan, both stages, the IRC and both ends are timed",
+              code == 0 and {"scan", "ts-active", "full", "irc", "end"} <= kinds,
+              f"{code} {kinds} {(out + err)[:300]}")
+        check("every line has end >= start",
+              all(line["end"] >= line["start"] for line in lines), f"{lines}")
+
+
 def test_explore_screen_records_stability_and_reaction_energy():
     print("\n#307: explore --screen marks a product that rearranges unstable, "
           "and computes the reaction energy from the stand-in's energies")
@@ -41692,6 +42302,16 @@ TESTS = [
     "test_a_charged_pair_carries_its_charge_through_the_plan",
     "test_plan_runs_in_order",
     "test_plan_json_keys_are_stable",
+    "test_the_route_runs_a_saddle_end_to_end",
+    "test_the_scan_input_is_the_measured_one",
+    "test_a_scan_peak_at_either_end_gives_no_guess",
+    "test_ts_active_uses_the_answering_candidate_atoms",
+    "test_ts_active_failure_does_not_stop_the_full_stage",
+    "test_two_guesses_reaching_one_saddle_get_one_irc",
+    "test_a_refused_job_ends_only_its_guess",
+    "test_the_route_runs_jobs_at_the_core_budget",
+    "test_a_charged_pair_carries_its_charge_through_the_route",
+    "test_timings_name_every_job",
     "test_the_screen_counts_read_the_reference",
     "test_explore_screen_takes_and_records_the_solvent",
     "test_explore_screen_resumes_and_reports_status",
